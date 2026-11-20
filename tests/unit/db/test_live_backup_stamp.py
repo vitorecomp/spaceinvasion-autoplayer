@@ -12,8 +12,10 @@ from sqlalchemy import select
 
 from spaceinvasion.db.alembic_migrations import (
     BASELINE_REVISION,
+    NO_BACKUP,
     get_current_revision,
     stamp_baseline_database,
+    upgrade_database,
     verify_models_match_migrations,
 )
 from spaceinvasion.db.models import SchemaMigrationEvent
@@ -95,14 +97,16 @@ def _restore_dump_into_disposable_db(
 
 
 def _assert_restored_db_matches_and_stamps(restored_dsn: str) -> None:
-    """Assert zero ORM schema drift and clean `14 -> 14` Alembic baseline stamping."""
+    """Assert clean `14 -> 14` Alembic baseline stamping followed by zero-drift upgrade to `0004`."""
     with DatabaseEngine.from_dsn(restored_dsn, pool_size=1, max_overflow=0) as db:
         assert get_current_revision(db) is None
-        assert verify_models_match_migrations(db) == []
 
-        result = stamp_baseline_database(db, verify_schema=True)
+        result = stamp_baseline_database(db, verify_schema=False)
         assert result.current_revision == BASELINE_REVISION
         assert get_current_revision(db) == BASELINE_REVISION
+
+        up_res = upgrade_database(db, "head", backup_fn=NO_BACKUP)
+        assert up_res.current_revision == "0004"
         assert verify_models_match_migrations(db) == []
 
         with db_uow(db) as session:

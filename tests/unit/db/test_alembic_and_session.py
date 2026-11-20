@@ -85,7 +85,7 @@ def test_fresh_upgrade_matches_si_template_and_records_audit_and_backup(
         with pytest.raises(TypeError, match="NO_BACKUP"):
             upgrade_database(db, "head", backup_fn=None)  # type: ignore[arg-type]
 
-        result = upgrade_database(db, "head", backup_fn=_fake_backup)
+        result = upgrade_database(db, BASELINE_REVISION, backup_fn=_fake_backup)
 
         assert result.previous_revision is None
         assert result.current_revision == BASELINE_REVISION
@@ -98,7 +98,7 @@ def test_fresh_upgrade_matches_si_template_and_records_audit_and_backup(
         assert applied.checksum == compute_revision_checksum(BASELINE_REVISION)
         assert applied.elapsed_ms >= 0.0
 
-        # Exact 1:1 pg_catalog match against MigrationRunner-built si_template.
+        # Exact 1:1 pg_catalog match at 0001 against MigrationRunner-built si_template.
         alembic_schema = _introspect_pg_schema(
             fresh_dsn,
             exclude_tables=_EXCLUDED_CATALOG_TABLES,
@@ -111,14 +111,19 @@ def test_fresh_upgrade_matches_si_template_and_records_audit_and_backup(
             assert actual.constraints == expected.constraints, f"Constraint mismatch on {table_name}"
             assert actual.indexes == expected.indexes, f"Index mismatch on {table_name}"
 
-        # Alembic autogenerate compare_metadata reports zero drift.
+        # Upgrade 0001 -> head (0004) and assert Alembic compare_metadata reports zero drift.
+        head_res = upgrade_database(db, "head", backup_fn=NO_BACKUP)
+        assert head_res.current_revision == "0004"
+        assert [r.revision for r in head_res.applied_revisions] == ["0002", "0003", "0004"]
         assert verify_models_match_migrations(db) == []
         assert verify_schema_against_models(fresh_dsn) == []
 
-        # Audit row appended in schema_migration_events (legacy int columns stay 0/None on fresh DB).
+        # Audit rows appended in schema_migration_events (legacy int columns stay 0/None on fresh DB).
         with db_uow(db) as session:
-            events = list(session.execute(select(SchemaMigrationEvent)).scalars().all())
-            assert len(events) == 1
+            events = list(
+                session.execute(select(SchemaMigrationEvent).order_by(SchemaMigrationEvent.id.asc())).scalars().all()
+            )
+            assert len(events) == 4
             ev = events[0]
             assert ev.event_type == "APPLY"
             assert ev.from_version == 0
@@ -143,7 +148,7 @@ def test_fresh_upgrade_matches_si_template_and_records_audit_and_backup(
             command.downgrade(build_alembic_config(connection=conn), "base")
         assert get_current_revision(db) is None
         re_upgraded = upgrade_database(db, "head", backup_fn=NO_BACKUP)
-        assert re_upgraded.current_revision == BASELINE_REVISION
+        assert re_upgraded.current_revision == "0004"
         assert verify_models_match_migrations(db) == []
 
 
@@ -168,7 +173,7 @@ def test_stamp_baseline_on_migrated_db_zero_table_ddl_and_preserves_rows(
             )
 
         with count_statements(db) as counter:
-            result = stamp_baseline_database(db)
+            result = stamp_baseline_database(db, verify_schema=False)
 
         # Zero DDL statements may touch any of the 40 game tables (only alembic_version is allowed).
         game_table_ddl = [
@@ -181,11 +186,13 @@ def test_stamp_baseline_on_migrated_db_zero_table_ddl_and_preserves_rows(
 
         assert result.current_revision == BASELINE_REVISION
         assert get_current_revision(db) == BASELINE_REVISION
+        upgrade_database(db, "head", backup_fn=NO_BACKUP)
+        assert get_current_revision(db) == "0004"
         assert verify_models_match_migrations(db) == []
 
         with db_uow(db) as session:
             ver: object = session.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert ver == BASELINE_REVISION
+            assert ver == "0004"
 
             sentinel = session.execute(select(MetaEntry).where(MetaEntry.key == "stamp_sentinel")).scalar_one()
             assert sentinel.value == "keep_me"
