@@ -12,9 +12,15 @@ The plans were made between 2026-11-18 and 2026-11-21 in one working session bet
 | 1 | [Plan v1: adaptive MPC](01-plan-v1-adaptive-mpc.md) | 2026-11-19, 06:39 to 07:45 | Dropped before any code | Re-run the planner's decision step on the live state every cycle |
 | 2 | [Plan v2: the empire does what the plan says](02-plan-v2-execution-follows-the-plan.md) | 2026-11-19, switched on at 14:36:33 | Built | Furnaces per colony, research on time, ships in flight counted, a transport fleet sized by the plan |
 | 3 | [Plan v3: plan on the income that arrives](03-plan-v3-real-income.md) | 2026-11-19, live at 18:26:36 | Built | Raid income is what was received, and ship budgets are hourly rates |
-| 4 | [Plan v4: the empire as one pool](04-plan-v4-pooled-empire.md) | 2026-11-20, live at 07:51:42 | Built; verdict pending | Smelt for the empire, fill idle builders, lend savings in plan order |
+| 4 | [Plan v4: the empire as one pool](04-plan-v4-pooled-empire.md) | 2026-11-20, live at 07:51:42 | Built; judged after 24 hours: it worked (2.52 million of resources per hour into buildings against 1.38 million under plan v3; two of four marks passed) | Smelt for the empire, fill idle builders, lend savings in plan order |
 
 [Check after the refactor](05-refactor-check.md) records how the rules of plans 2 to 4 were compared before and after the refactor of 2026-11-20 and 21.
+
+[Measurement for the next plan](06-measurement-for-the-next-plan.md) records what the bot stores since 2026-11-21 so that the next plan can be judged from the database.
+
+[Fleet plan: cargo space to the raids](07-fleet-plan-cargo-to-the-raids.md) records the fleet strategy review of 2026-11-21 and the changes that followed. It is not an AI-Planner plan: it changes the rule-based fleet planner.
+
+[Idle stock: flight times and smelting ahead](08-idle-stock-flight-times-and-smelting.md) records why 34 million of Pig iron sat idle on 2026-11-21, the flight times the server really takes, and the rule that keeps furnaces running on spare Pig iron.
 
 ## The thread through them
 
@@ -68,15 +74,15 @@ Paths are the ones after the refactor. The older note linked at the end of this 
 | Tuning constants | v2 to v4 | | `backend/planner/heuristics/_types.py`, `backend/planner/ai/live_fill.py`, `backend/planner/ai/_fill_helpers.py`, `backend/runtime/bridge/_context_init.py` |
 | Tests written for these plans | v3, v4 | | `tests/unit/planner/test_adaptive_followup.py` (11 tests), `tests/unit/planner/test_adaptive_v4.py` (30 tests) |
 
-## How plan v4 will be judged
+## How plan v4 was judged
 
-Not before 07:52 on 2026-11-21, and not with fewer than 12 running hours. Then:
+At 07:52 on 2026-11-21, 24 hours after the landing, with:
 
 ```bash
 python3 scripts/validate_adaptive_execution.py
 ```
 
-The script only reads the local bridge and prints the four pass marks. The marks, what they mean and what to check before concluding are in [plan v4](04-plan-v4-pooled-empire.md#how-it-will-be-judged). The full procedure, the baseline and every reading taken so far are in the measurement record below.
+The script only reads the local bridge and prints the four pass marks. The marks and what they mean are in [plan v4](04-plan-v4-pooled-empire.md#how-it-was-judged), and the result is in its [verdict](04-plan-v4-pooled-empire.md#verdict-after-24-hours). The full procedure, the baseline and every reading taken so far are in the measurement record below.
 
 ## Related
 

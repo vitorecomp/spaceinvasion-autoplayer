@@ -7,6 +7,11 @@ All times are UTC on 2026-11-19 unless a date is given; everything about plan v4
 > [!NOTE]
 > Since 2026-11-21 each plan has its own page in [docs/ai-strategy-plan](../ai-strategy-plan/README.md), with what it changed from the plan before and who decided what. This note stays as the measurement record and the validation procedure. It was written before the refactor of 2026-11-20 and 21: the file and function names in its "Where" columns are the old ones, and the [code map](../ai-strategy-plan/README.md#where-the-rules-live-in-the-code) gives the current ones. Commit hashes were updated to the ones on `main`.
 
+## Status on 2026-11-21 at 07:52
+
+- Plan v4 was judged after 24 hours, 23.1 of them running: **it worked** (2.52 million of resources per hour into buildings against 1.38 million under plan v3; two of four marks passed). The verdict, the comparison of the periods from the database and what the plan did not solve are in [plan v4](../ai-strategy-plan/04-plan-v4-pooled-empire.md#verdict-after-24-hours).
+- Since this day the bot records what a plan is judged on: [measurement for the next plan](../ai-strategy-plan/06-measurement-for-the-next-plan.md).
+
 ## Status on 2026-11-21 at 02:41
 
 - Plan v4 has run for 18.8 hours, 17.95 of them running. **No verdict yet**: it needs 24 hours. The reading and what else changed in those hours are in [plan v4](../ai-strategy-plan/04-plan-v4-pooled-empire.md#after-188-hours-not-a-verdict): builders busy 3.36 of 11, building levels 11.58 per hour, idle with an affordable step 49.0%, and Metal made at 48% of what the furnaces could make.

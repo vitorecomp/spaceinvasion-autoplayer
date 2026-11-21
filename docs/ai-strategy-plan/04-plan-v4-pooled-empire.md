@@ -1,6 +1,6 @@
 # Plan v4: the empire as one pool
 
-**Status: built; verdict pending.** Live since **07:51:42 UTC on 2026-11-20** (commit `d233335`, refined in `676949b`), behind the same switch as plans v2 and v3. It cannot be judged before 07:52 on 2026-11-21.
+**Status: built; judged after 24 hours on 2026-11-21. It worked: it put 2.52 million of resources per hour into buildings against 1.38 million under plan v3, passed two of its four marks and failed two.** Live since **07:51:42 UTC on 2026-11-20** (commit `d233335`, refined in `676949b`), behind the same switch as plans v2 and v3. The verdict is in [Verdict after 24 hours](#verdict-after-24-hours).
 
 The operator asked the assistant to review everything, to implement what would give the best results, and not to ask for decisions. Every decision below was taken by the assistant. Each is listed with how to reverse it.
 
@@ -69,9 +69,9 @@ Left as it was: the operator's 10% spare ship budget, how raids pick targets and
 | Cargo limit in the simulator | Its gate did trip: delivered cargo was 14% of planned, against a gate of 80%. It was still not built. Most hulls were on raids, which a cargo limit does not change, and the simulator was left alone while another work session was changing the planner |
 | A tie-break that prefers the busier of two plans with nearly the same score | It changes what the planner optimizes |
 
-## How it will be judged
+## How it was judged
 
-After 07:52 on 2026-11-21, with at least 12 running hours, run `python3 scripts/validate_adaptive_execution.py`. It judges the period since the landing against four marks. The assistant set the marks; the operator has not confirmed them.
+After 07:52 on 2026-11-21, with at least 12 running hours, `python3 scripts/validate_adaptive_execution.py` was run. It judges the period since the landing against four marks. The assistant set the marks; the operator has not confirmed them.
 
 | # | Measure | Plan v3 | Mark |
 |---|---|---|---|
@@ -118,6 +118,48 @@ Mark 3 falls on its own as the empire matures: the levels being built now take l
 
 The fleet is above the ceiling of rule E4 (2,661,000 cargo at 02:41), so no plan-sized order is pending. How it got above was not traced. The target moves with every re-tune and the ceiling moves with it, and hulls bought toward the operator's own shipyard targets are not bound by the ceiling.
 
+### Verdict after 24 hours
+
+Read at 07:52 on 2026-11-21, 24.0 hours after the landing, 23.1 of them running.
+
+**Plan v4 worked, and it left a problem it did not solve.** The empire put 2.52 million of resources per hour into buildings, against 1.38 million under plan v3 and 0.80 million before any change. Server points rose by 1,604 per hour, against 699 under plan v3. Against the four marks it passes two and fails two.
+
+| # | Measure | Reading | Against the mark |
+|---|---|---|---|
+| 1 | Metal made as a share of what the furnaces could make | 418,751 per hour, 60% (between 58% and 61%) | Below 80%: fail |
+| 2 | Builders busy | 3.09 of 11. 2.19 over the last 6 hours | Above 3.0: pass |
+| 3 | Building levels per hour | 9.54 (229 levels) | Below 12: fail |
+| 4 | Idle with an affordable step, last 24 hours | 44.4% | Below 50%: pass |
+
+The periods compared on measures that do not depend on the marks, from the PostgreSQL database (`state_snapshots`, `planet_snapshots`, `rank_snapshots`, `loot_recycle_hourly`):
+
+| Measure | Before any change | Plan v3 | Plan v4 |
+|---|---|---|---|
+| Resources put into buildings, per hour | 0.80 million | 1.38 million | 2.52 million |
+| Server points gained per hour | 502 | 699 | 1,604 |
+| Builders busy while the bot ran | 2.08 | 1.45 | 3.10 |
+| Metal made per hour | 60,400 | 260,100 | 418,700 |
+| Loot per hour (per raid) | 0 | 73,000 (41,000) | 300,000 (217,000) |
+| Colony samples with a full Pig iron, Kryptonite or Spice warehouse | 29%, 13%, 22% | 36%, 36%, 43% | 7%, 4%, 11% |
+
+**Why it worked**, in order of size:
+
+1. **Warehouses stopped a loss nobody was measuring.** A mine drops to 5% output when its warehouse is full. Under plan v3 a third or more of the colony samples had a full warehouse. The fill rule lets a free builder start a later step while its next step waits, and the steps it could afford were mostly warehouses: 136 of the 231 levels built.
+2. **More Metal.** The furnaces ran at 96% in the first four hours and 20 furnace levels were built in that time. What the furnaces can make went from 427,100 to 780,000 Metal per hour.
+3. **Bigger raids.** Loot per raid rose from 41,000 to 217,000. This comes mostly from the transport fleet built under plan v3, not from a plan v4 rule.
+
+**What it did not solve:**
+
+- **Resources pile up unspent.** Stock on the colonies went from 20.6 million at the landing to 52.4 million. Pig iron alone went from 13.1 million to 32.9 million.
+- **The furnaces are switched off as soon as the next steps are covered.** Rule E1 looks one step ahead. Between 23:51 and 03:51 the furnaces made 24% of what they could; in the hours after, every colony was waiting for Metal again and the furnaces ran at 98%. With Pig iron in surplus the whole time, they should have kept running. Mark 1 fails for this reason, not because of how the mark is computed. The paragraph on mark 1 in the reading after 18.8 hours said otherwise and was too generous.
+- **The last hours were weak.** Builders busy fell to 2.66 between 23:51 and 03:51 and to 2.31 between 03:51 and 07:51. In those two four-hour stretches 19 and then 8 levels were built, against 60 in the best one. Kryptonite mine output has not grown since 23:51.
+
+**What the marks missed.** Mark 3 counts levels, and a cheap warehouse level counts like a mine level that costs 500,000; it fell as the levels got dearer while the resources put into buildings stayed level. No mark looked at production lost to full warehouses or at stock left unspent, the two largest effects. The next plan should be judged on resources put into buildings per hour, mine output growth, production lost to full warehouses and the share of income left unspent. [Measurement for the next plan](06-measurement-for-the-next-plan.md) records them.
+
+**What could change this reading.** The periods ran one after another on one account, so the plan cannot be separated from the hour of the day or from the state the plan before left behind. A growing empire earns more whatever the plan does: nominal mine output was about a fifth higher than under plan v3. The bot stopped 26 times for 5 to 22 minutes, most of them restarts for the refactor. The stack was restarted once more at 07:00 on 2026-11-21, 51 minutes before the mark, when the three-mode galaxy scanner reached `main`; the reading up to 06:57 (2.49 million per hour into buildings, 1,667 points per hour, 3.04 builders busy) agrees with the one at 24 hours.
+
+**A fault that ran through the last eight hours.** From 23:45 on 2026-11-20 every `activate_transmitter` command failed with an error the refactor introduced: the hook that records a Transmitter spin was wired to a method with other argument names. Nothing was recorded, the planner kept the action ready, and the commander repeated it tick after tick (570 failed ticks in the ten hours to 08:00). It was found and fixed on 2026-11-21 at 08:01 (commit `fc1a580`). Executed actions fell from about 41 per hour to about 25 over the same hours. Building steps were not left waiting by it: ready but not started stayed at 0.6% of colony time. The weak last hours are therefore put down to Metal, but the share of this fault is not known.
+
 ### What else changed in the window
 
 Period E is not plan v4 alone.
@@ -130,6 +172,8 @@ Period E is not plan v4 alone.
 | 2026-11-20 22:11 | The refactored backend reached `main`, with fixes until 23:43 |
 | 2026-11-21 00:04 | The package was renamed to `backend/` and the stack restarted |
 | 2026-11-21 00:29 | Database schema changes and console polish reached `main` |
+| 2026-11-20 23:45 to 2026-11-21 08:01 | Every `activate_transmitter` command failed (a wiring error from the refactor); the commander repeated it tick after tick |
+| 2026-11-21 06:57 | The three-mode galaxy scanner reached `main`; the stack restarted at 07:00 |
 
 The recorded series shows 26 stops of 5 to 22 minutes since the landing. Every restart of the stack costs one.
 
@@ -148,6 +192,8 @@ These differences are not evidence about the refactor. The [check after the refa
 ## Known problems
 
 - **Builders stay partly idle.** Income decides how many steps can be paid for. Plan v4 uses the income better; it does not create more.
+- **The furnaces stop too early.** Rule E1 switches them off once the next steps have their Metal and starts from nothing when the following steps need it, while Pig iron sits in surplus. See the verdict.
+- **Stock piles up unspent.** See the verdict.
 - **Raids take every parked transport.** Loans and other shipments happen in the minutes a colony's hulls are home.
 - **A fill can leave its colony short of Kryptonite or Pig iron for the waiting step.** The rule allows it when the colony earns the amount back in time or the empire holds a surplus.
 - **The fill rule fails quietly.** An error inside it is caught so that the plan's own steps still run. Since the refactor it is logged as a warning. The sign would be no fills over a long time.
