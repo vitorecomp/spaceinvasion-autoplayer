@@ -41,6 +41,7 @@ const LOGISTICS_NUM_KEYS = ["min_colony_fields", "max_planets"] as const;
 
 const SCANNER_NUM_KEYS = [
   "home_galaxy_sweeps_per_day",
+  "home_galaxy_min_page_delay_seconds",
   "strategic_sweep_budget",
   "strategic_sweep_min_interval_minutes",
   "strategic_sweep_min_spacia",

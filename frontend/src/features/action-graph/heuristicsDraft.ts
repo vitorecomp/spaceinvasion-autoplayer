@@ -31,6 +31,7 @@ export const AG_NUM_DEFAULTS: Record<string, number> = {
   min_colony_fields: 300,
   max_planets: 11,
   home_galaxy_sweeps_per_day: 2,
+  home_galaxy_min_page_delay_seconds: 0.15,
   strategic_sweep_budget: 50,
   strategic_sweep_min_interval_minutes: 60,
   strategic_sweep_min_spacia: 2,

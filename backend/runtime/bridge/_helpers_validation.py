@@ -39,6 +39,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "raid_min_loot_spice_eq": (0.0, 1e12),
     "attack_min_res_per_hour": (0.0, 1e12),
     "recycle_min_res_per_hour": (0.0, 1e12),
+    "home_galaxy_min_page_delay_seconds": (0.0, 60.0),
     "galaxy_scan_click_delay_seconds": (0.2, 60.0),
     "galaxy_scan_click_jitter_seconds": (0.0, 30.0),
     "galaxy_scan_near_weight": (0.0, 20.0),

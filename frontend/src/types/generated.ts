@@ -254,6 +254,7 @@ export interface StrategyConfigData {
   min_colony_fields?: number;
   max_planets?: number;
   home_galaxy_sweeps_per_day?: number;
+  home_galaxy_min_page_delay_seconds?: number;
   strategic_sweep_budget?: number;
   strategic_sweep_min_interval_minutes?: number;
   strategic_sweep_min_spacia?: number;
@@ -855,6 +856,8 @@ export interface ScannedSectorsSummary {
   home_galaxy?: number;
   home_galaxy_sweeps_per_day?: number;
   saved_home_galaxy_sweeps_per_day?: number;
+  home_galaxy_min_page_delay_seconds?: number;
+  saved_home_galaxy_min_page_delay_seconds?: number;
   last_home_sweep_ts?: number;
   next_home_sweep_due_ts?: number;
   strategic_sweep_budget?: number;
@@ -1379,6 +1382,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "runs/day"
         },
         {
+          "key": "home_galaxy_min_page_delay_seconds",
+          "id": "cfg-home_galaxy_min_page_delay_seconds",
+          "title": "Current Galaxy Sweep Min Time Between Pages (s)",
+          "boundsLabel": "default: 0.15 · 0.0–60.0 s",
+          "description": "Type 1 (Current Galaxy Sweep): minimum elapsed wall-clock seconds between consecutive in-place arrow steps across systems 1–400 (measured from the start of the previous page step so AJAX and DB time is already subtracted, reusing a single attached ChromeDriver session across the entire sweep). Set to 0.0 for unthrottled arrow speed (server rate-limit guards remain active). Accepts floats from 0.0 to 60.0 seconds.",
+          "control": "number",
+          "defaultValue": 0.15,
+          "min": 0.0,
+          "max": 60.0,
+          "step": 0.05,
+          "unit": "s"
+        },
+        {
           "key": "strategic_sweep_budget",
           "id": "cfg-strategic_sweep_budget",
           "title": "Strategic Sector Sweep Budget (Systems / Run)",
@@ -1707,6 +1723,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "home_galaxy_sweeps_per_day",
+    "home_galaxy_min_page_delay_seconds",
     "strategic_sweep_budget",
     "strategic_sweep_min_interval_minutes",
     "strategic_sweep_min_spacia",
@@ -1766,6 +1783,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hot_planet_solar_temp_threshold": 40,
     "storage_warn_ratio": 0.85,
     "home_galaxy_sweeps_per_day": 2,
+    "home_galaxy_min_page_delay_seconds": 0.15,
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,

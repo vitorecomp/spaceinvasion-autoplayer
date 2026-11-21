@@ -223,6 +223,8 @@ class ScannedSectorsSummary:
     home_galaxy: int = field(default=1, metadata=OPT)
     home_galaxy_sweeps_per_day: int = field(default=2, metadata=OPT)
     saved_home_galaxy_sweeps_per_day: int = field(default=2, metadata=OPT)
+    home_galaxy_min_page_delay_seconds: float = field(default=0.15, metadata=OPT)
+    saved_home_galaxy_min_page_delay_seconds: float = field(default=0.15, metadata=OPT)
     last_home_sweep_ts: float = field(default=0.0, metadata=OPT)
     next_home_sweep_due_ts: float = field(default=0.0, metadata=OPT)
     strategic_sweep_budget: int = field(default=50, metadata=OPT)

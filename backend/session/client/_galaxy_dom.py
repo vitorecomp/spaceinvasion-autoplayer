@@ -259,13 +259,17 @@ class GalaxyDomOps:
         """Poll `window.si` inside `F_Hauptframe` until `(expected_galaxy, expected_system)` lands."""
         started = client_monotonic()
         deadline = started + min(4.0, max(0.4, self._state.timeout * 0.35))
+        self._frames.switch_frame("F_Hauptframe")
         while client_monotonic() < deadline:
-            client_sleep(0.06)
-            self._frames.switch_frame("F_Hauptframe")
+            client_sleep(0.025)
             try:
                 status = self._state.driver.execute_script(WAIT_GALAXY_STEP_LANDED_JS)
             except SELENIUM_NAV_ERRORS:
-                break
+                try:
+                    self._frames.switch_frame("F_Hauptframe")
+                    status = self._state.driver.execute_script(WAIT_GALAXY_STEP_LANDED_JS)
+                except SELENIUM_NAV_ERRORS:
+                    break
             if not isinstance(status, dict):
                 continue
             if status.get("throttled"):

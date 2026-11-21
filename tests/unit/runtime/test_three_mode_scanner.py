@@ -179,7 +179,9 @@ def test_bridge_three_modes_universe_resume_reset_and_strategic_queue(pg_dsn: st
     save_strategy_config(
         StrategyConfig(
             allow_galaxy_scan=True,
+            galaxy_scan_block_other_actions=True,
             home_galaxy_sweeps_per_day=3,
+            home_galaxy_min_page_delay_seconds=0.0,
             strategic_sweep_budget=10,
             strategic_sweep_min_interval_minutes=60,
             strategic_sweep_min_spacia=2,
@@ -187,12 +189,14 @@ def test_bridge_three_modes_universe_resume_reset_and_strategic_queue(pg_dsn: st
         cfg_path,
     )
     visited: list[tuple[int, int]] = []
+    factory_opens: list[int] = []
 
     class _FakeSweepClient:
         last_galaxy_nav_method = "arrow"
         last_galaxy_max_galaxies = 14
 
         def __enter__(self) -> _FakeSweepClient:
+            factory_opens.append(1)
             return self
 
         def __exit__(self, *args: object) -> bool:
@@ -272,11 +276,14 @@ def test_bridge_three_modes_universe_resume_reset_and_strategic_queue(pg_dsn: st
         assert res_strat_cool["pages_scanned"] == 0
         assert visited == []
 
-        # 3. Run Type 1 Home Sweep (5 pages slice) -> sweeps G2 sequentially from 1..5 and schedules 8h cadence (3/day)
+        # 3. Run Type 1 Home Sweep (5 pages slice) -> sweeps G2 sequentially from 1..5 using a SINGLE attached client!
         visited.clear()
-        res_home = bridge.run_galaxy_sweep(mode="home", pages=5, delay_range=(0.0, 0.0), manual=True)
+        factory_opens.clear()
+        res_home = bridge.run_galaxy_sweep(mode="home", pages=5, manual=True)
         assert res_home["executed"] is True
         assert visited == [(2, 1), (2, 2), (2, 3), (2, 4), (2, 5)]
+        assert len(factory_opens) == 1
+        assert res_home["click_delay_seconds"] == 0.0
         sw_home = res_home["galaxy_sweep"]
         assert abs((sw_home["next_home_sweep_due_ts"] - sw_home["last_sweep_started_ts"]) - 28800.0) < 5.0
 

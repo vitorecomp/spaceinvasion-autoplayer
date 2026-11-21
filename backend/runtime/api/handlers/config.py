@@ -51,6 +51,7 @@ def _galaxy_scan_config_key(cfg: StrategyConfig) -> tuple[object, ...]:
         cfg.allow_galaxy_scan,
         cfg.galaxy_scan_block_other_actions,
         cfg.home_galaxy_sweeps_per_day,
+        cfg.home_galaxy_min_page_delay_seconds,
         cfg.strategic_sweep_budget,
         cfg.strategic_sweep_min_interval_minutes,
         cfg.strategic_sweep_min_spacia,

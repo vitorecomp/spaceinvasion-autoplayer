@@ -23,6 +23,8 @@ class SectorConfigSnapshot:
     allow_scan: bool
     home_sweeps_per_day: int
     saved_home_sweeps_per_day: int
+    home_min_page_delay_seconds: float
+    saved_home_min_page_delay_seconds: float
     strategic_budget: int
     saved_strategic_budget: int
     strategic_min_interval_minutes: int
@@ -49,6 +51,7 @@ def resolve_sector_config(
     saved_explore = bool(cfg.galaxy_scan_explore_first)
     saved_all = bool(cfg.galaxy_scan_all_galaxies)
     saved_home_runs = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))
+    saved_home_delay = round(max(0.0, min(60.0, safe_api_float(cfg.home_galaxy_min_page_delay_seconds, 0.15))), 3)
     saved_strat_budget = max(0, min(400, safe_api_int(cfg.strategic_sweep_budget, 50)))
     saved_strat_iv = max(5, min(1440, safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)))
     saved_strat_spacia = max(1, min(16, safe_api_int(cfg.strategic_sweep_min_spacia, 2)))
@@ -68,6 +71,8 @@ def resolve_sector_config(
             preview_home_sweeps_per_day if preview_home_sweeps_per_day is not None else saved_home_runs
         ),
         saved_home_sweeps_per_day=saved_home_runs,
+        home_min_page_delay_seconds=saved_home_delay,
+        saved_home_min_page_delay_seconds=saved_home_delay,
         strategic_budget=preview_strategic_budget if preview_strategic_budget is not None else saved_strat_budget,
         saved_strategic_budget=saved_strat_budget,
         strategic_min_interval_minutes=(
@@ -158,6 +163,8 @@ def build_sectors_summary(
         "home_galaxy": home_galaxy,
         "home_galaxy_sweeps_per_day": snap.home_sweeps_per_day,
         "saved_home_galaxy_sweeps_per_day": snap.saved_home_sweeps_per_day,
+        "home_galaxy_min_page_delay_seconds": snap.home_min_page_delay_seconds,
+        "saved_home_galaxy_min_page_delay_seconds": snap.saved_home_min_page_delay_seconds,
         "last_home_sweep_ts": safe_api_float(sweep_summary.get("last_home_sweep_ts"), 0.0),
         "next_home_sweep_due_ts": safe_api_float(sweep_summary.get("next_home_sweep_due_ts"), 0.0),
         "strategic_sweep_budget": snap.strategic_budget,
