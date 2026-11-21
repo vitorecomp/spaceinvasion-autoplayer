@@ -10398,6 +10398,7 @@ class TestApiAndCommander(unittest.TestCase):
                     self.assertIs(m_budget.call_args.kwargs["config"], cfg_cur)
                     td_arg = m_fleet.call_args.kwargs["transport_demand"]
                     self.assertEqual(m_bf.call_args.kwargs["enable_donor_smelting"], adaptive_flag)
+                    self.assertEqual(m_bf.call_args.kwargs["enable_surplus_smelting"], adaptive_flag)
                     if adaptive_flag:
                         self.assertEqual(td_arg["cargo_per_hour_24h"], 200_000.0)
                         self.assertIn("realized_utilization", td_arg)

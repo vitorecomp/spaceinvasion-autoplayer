@@ -55,6 +55,7 @@ Database revision `0005` adds two tables and one column. All three are append-on
 | `plan_transport` | Any other shipment for a plan step |
 | `infra_cargo` | A transport ordered to reach the cargo capacity the plan needs |
 | `empire_smelt` | A furnace switched on for other colonies (plan v4) |
+| `surplus_smelt` | A furnace switched on to smelt ahead: on Pig iron its colony's own steps do not need (2026-11-21, [page 08](08-idle-stock-flight-times-and-smelting.md)) |
 | `ai_throttle` | Any other furnace order of the AI-Planner |
 | `manual_queue` | An item the operator queued |
 | `other` | Everything the rule-based planner emits: raids, recycling, fleet builds, scans |

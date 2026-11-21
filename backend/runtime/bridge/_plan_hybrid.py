@@ -209,6 +209,7 @@ def plan_hybrid_ai_actions(
         in_progress_rem_by_planet=in_prog_rem,
         in_progress_research_rem_seconds=in_prog_res_rem,
         enable_donor_smelting=bool(adaptive_on and transport_demand),
+        enable_surplus_smelting=bool(adaptive_on),
     )
     runtime_dirty = False
     if record_conflicts and cleared_overflow_pids:
