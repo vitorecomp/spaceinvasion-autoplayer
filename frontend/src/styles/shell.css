@@ -332,6 +332,55 @@
   border-color: var(--line-bright);
 }
 
+.ruler-colony-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ruler-colony-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  padding: 0;
+  font-size: 0.8rem;
+  line-height: 1;
+  background: var(--bg-inset);
+  border: 1px solid var(--line-mid);
+  border-radius: var(--radius);
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.ruler-colony-step-btn:hover:not(:disabled) {
+  border-color: var(--cyan);
+  background: var(--bg-header);
+  color: var(--cyan);
+}
+
+.ruler-colony-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ruler-colony-step-arrow {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+}
+
+.ruler-colony-step-arrow.is-up {
+  border-bottom: 6px solid currentColor;
+}
+
+.ruler-colony-step-arrow.is-down {
+  border-top: 6px solid currentColor;
+}
+
 .gal-cov-pill {
   display: inline-flex;
   align-items: center;

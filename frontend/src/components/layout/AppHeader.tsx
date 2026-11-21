@@ -22,6 +22,17 @@ function fmtClock(tsSec: unknown): string {
   return `SYNC ${d.toTimeString().slice(0, 8)}`;
 }
 
+function formatColonyOptionLabel(
+  planet: Record<string, any>,
+  customNames: Record<string, string> | null | undefined
+): string {
+  const resolvedName =
+    (customNames && typeof customNames === "object" ? customNames[String(planet.planet_id)] : "") ||
+    planet.custom_name ||
+    planet.name;
+  return `${planet.coords} ${resolvedName}`;
+}
+
 export function computeSelectedBlastFurnacePct(
   dash: Record<string, any> | null | undefined,
   activePlanet: Record<string, any> | null | undefined,
@@ -64,6 +75,17 @@ export const AppHeader: React.FC = () => {
 
   const gs = dashboard?.state || {};
   const planets = Array.isArray(gs.planets) ? gs.planets : [];
+  const customPlanetNames = dashboard?.custom_planet_names;
+  const canCyclePlanets = planets.length > 1;
+  const activePlanetIdx = activePlanet
+    ? planets.findIndex((p) => Number(p.planet_id) === Number(activePlanet.planet_id))
+    : -1;
+  const prevPlanet = canCyclePlanets
+    ? planets[(activePlanetIdx >= 0 ? activePlanetIdx - 1 + planets.length : planets.length - 1) % planets.length]
+    : null;
+  const nextPlanet = canCyclePlanets
+    ? planets[(activePlanetIdx >= 0 ? activePlanetIdx + 1 : 0) % planets.length]
+    : null;
   const universeText = dashboard
     ? `U${gs.universe_id || 31} · ${gs.nickname || "COMMANDER"}`
     : "U31 · COMMANDER";
@@ -238,22 +260,49 @@ export const AppHeader: React.FC = () => {
               {planets.length === 0 ? (
                 <option value="">Loading...</option>
               ) : (
-                planets.map((p) => {
-                  const customMap = dashboard?.custom_planet_names;
-                  const resolvedName =
-                    (customMap && typeof customMap === "object"
-                      ? customMap[String(p.planet_id)]
-                      : "") ||
-                    p.custom_name ||
-                    p.name;
-                  return (
-                    <option key={p.planet_id} value={String(p.planet_id)}>
-                      {p.coords} {resolvedName}
-                    </option>
-                  );
-                })
+                planets.map((p) => (
+                  <option key={p.planet_id} value={String(p.planet_id)}>
+                    {formatColonyOptionLabel(p, customPlanetNames)}
+                  </option>
+                ))
               )}
             </select>
+            <div className="ruler-colony-stepper" role="group" aria-label="Quick colony switch">
+              <button
+                type="button"
+                className="ruler-colony-step-btn"
+                id="btn-planet-prev"
+                aria-label="Previous planet"
+                title={
+                  prevPlanet
+                    ? `Previous colony: ${formatColonyOptionLabel(prevPlanet, customPlanetNames)}`
+                    : "Previous colony"
+                }
+                disabled={!canCyclePlanets}
+                onClick={() => {
+                  if (prevPlanet) setSelectedPlanetId(Number(prevPlanet.planet_id));
+                }}
+              >
+                <span className="ruler-colony-step-arrow is-up" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="ruler-colony-step-btn"
+                id="btn-planet-next"
+                aria-label="Next planet"
+                title={
+                  nextPlanet
+                    ? `Next colony: ${formatColonyOptionLabel(nextPlanet, customPlanetNames)}`
+                    : "Next colony"
+                }
+                disabled={!canCyclePlanets}
+                onClick={() => {
+                  if (nextPlanet) setSelectedPlanetId(Number(nextPlanet.planet_id));
+                }}
+              >
+                <span className="ruler-colony-step-arrow is-down" aria-hidden="true" />
+              </button>
+            </div>
           </div>
           <span className="ruler-sep" aria-hidden="true" />
           <span className="ruler-node tabular" id="planet-specs">

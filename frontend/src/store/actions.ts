@@ -522,6 +522,10 @@ export function createConsoleActions(
     store.setRuntime({ simPopulatedOnce: false });
     store.setSelectedPlanetId(pid);
     const snap = store.getSnapshot();
+    const curDashScope = snap.uiPrefs.dashQueuePlanetScope;
+    if (pid !== null && curDashScope && curDashScope !== "all") {
+      store.setUiPref("dashQueuePlanetScope", String(pid));
+    }
     if (snap.dashboard) {
       void refreshers.refreshBuildingsEtaForSelectedPlanet();
       if (snap.activePage === "combat") void refreshers.refreshCombatForSelectedPlanet({ refresh: false });

@@ -324,6 +324,28 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect((container.querySelector("#btn-b2-pause") as HTMLButtonElement).disabled).toBe(true);
       expect((container.querySelector("#btn-b2-resume") as HTMLButtonElement).disabled).toBe(false);
     });
+
+    // Fast Up/Down arrows cycle colonies with wrap-around
+    const prevBtn = container.querySelector("#btn-planet-prev") as HTMLButtonElement;
+    const nextBtn = container.querySelector("#btn-planet-next") as HTMLButtonElement;
+    expect(prevBtn).not.toBeNull();
+    expect(nextBtn).not.toBeNull();
+    expect(prevBtn.disabled).toBe(false);
+    expect(nextBtn.disabled).toBe(false);
+
+    // From BetaPaused (102) -> Next wraps around to Alpha (101)
+    fireEvent.click(nextBtn);
+    await waitFor(() => {
+      expect((container.querySelector("#planet-select") as HTMLSelectElement).value).toBe("101");
+      expect(container.querySelector("#hud-bf-pill")?.textContent).toContain("B2: 100%");
+    });
+
+    // From Alpha (101) -> Previous wraps around to BetaPaused (102)
+    fireEvent.click(prevBtn);
+    await waitFor(() => {
+      expect((container.querySelector("#planet-select") as HTMLSelectElement).value).toBe("102");
+      expect(container.querySelector("#hud-bf-pill")?.textContent).toContain("0% PAUSED");
+    });
   });
 
   it("dispatches dry_run Sim commands (including DEMOLISH_BUILDING) and renders clean non-error feedback banner", async () => {
