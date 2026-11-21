@@ -269,16 +269,16 @@ def apply_raid_transport_ship_colony_effects(
                 ),
                 None,
             )
-        row_exempt = bool(
-            target_row is not None
-            and (
-                target_row.get("is_spacia")
-                or target_row.get("is_inactive")
-                or game_data.safe_key(target_row.get("status_color") or "").lower() == "yellow"
-            )
+        row: Mapping[str, object] = target_row or {}
+        is_spacia = bool(row.get("is_spacia")) or "spacia" in reason_l
+        is_inactive = bool(
+            row.get("is_inactive")
+            or game_data.safe_key(row.get("status_color") or "").lower() == "yellow"
+            or "inactive" in reason_l
+            or "yellow" in reason_l
         )
-        is_exempt = row_exempt or ("spacia" in reason_l or "inactive" in reason_l or "yellow" in reason_l)
-        ctx.db.record_raid(t_coords, is_exempt=is_exempt, outcome=res.message)
+        # A raid on a Spacia counts toward its three attacks in 24 hours; one on an inactive player does not.
+        ctx.db.record_raid(t_coords, is_exempt=is_inactive and not is_spacia, outcome=res.message)
         state_cache.refresh_raid_targets_locked(limit=100, state_override=state)
 
     if res.executed and res.action.kind == "TRANSPORT" and hooks.on_record_transport_dispatch is not None:

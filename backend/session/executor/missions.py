@@ -7,6 +7,7 @@ from dataclasses import replace
 from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
+from backend.core.raid_ships import parse_raid_fleet_note
 from backend.parsing.models import GalaxySlot, GameState
 from backend.session.executor._fleet_step1 import (
     BuildUpdatedStateFn,
@@ -102,10 +103,10 @@ class MissionRunner:
         *,
         active_planet_confirmed: bool = True,
     ) -> ExecutionResult:
-        """Dispatch an `ATTACK` fleet with all stationed combat and cargo ships."""
+        """Dispatch an `ATTACK` fleet: the hulls its `[Fleet: ...]` note names, or every docked raid hull."""
         act = coerce_action(action)
         planet = find_origin_planet(state, act.planet_id)
-        ships_to_send = select_attack_ships(planet)
+        ships_to_send = select_attack_ships(planet, parse_raid_fleet_note(act.reason))
         if not ships_to_send:
             return ExecutionResult(
                 executed=False,

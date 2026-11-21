@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import re
 
 from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
+from backend.core.raid_ships import raid_hulls_to_send
 from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_hulls_available
 from backend.parsing.fleet_page import parse_station_ships_spec
 from backend.parsing.models import GameState, PlanetState, Resources
@@ -32,7 +34,6 @@ _ESCAPE_PREFERRED_ORDER: tuple[str, ...] = (
     "s15",
     "s16",
 )
-_ATTACK_SHIP_KEYS: tuple[str, ...] = ("s4", "s5", "s6", "s7", "s13", "s14", "s15", "s16", "s1", "s2", "s3")
 _OWN_DEST_COORDS_RE = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
 
 
@@ -64,15 +65,15 @@ def select_escape_ships(planet: PlanetState | None, action: PlannedAction) -> di
     return dict(stationed)
 
 
-def select_attack_ships(planet: PlanetState | None) -> dict[str, int]:
-    """Select all stationed combat and cargo ships eligible for an `ATTACK` dispatch."""
+def select_attack_ships(planet: PlanetState | None, wanted: Mapping[str, int] | None = None) -> dict[str, int]:
+    """Select the docked raid hulls for an `ATTACK` dispatch: every one, or the `wanted` ones still docked.
+
+    `wanted` is the fleet named in the action's `[Fleet: ...]` note. Recyclers are not raid hulls and
+    are never selected, whatever the note says.
+    """
     if planet is None:
         return {}
-    return {
-        k: qty
-        for k in _ATTACK_SHIP_KEYS
-        if (qty := catalog.cap_json_int(catalog.safe_int(planet.ships.get(k, 0), 0))) > 0
-    }
+    return {k: catalog.cap_json_int(qty) for k, qty in raid_hulls_to_send(planet.ships, wanted).items()}
 
 
 def resolve_own_origin_and_dest(

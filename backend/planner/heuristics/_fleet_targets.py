@@ -28,6 +28,7 @@ from backend.planner.heuristics._fleet_helper_builds import (
     _ColonizeSortKey,
     _ColonySpySortKey,
 )
+from backend.planner.heuristics._fleet_target_stock import stock_after_own_raids
 from backend.planner.heuristics._types import PlannedAction
 
 _SpySortKey = tuple[int, int, int, float]
@@ -120,8 +121,9 @@ def _classify_occupied_target(
     if not is_spacia and not owner and not pname and not alt_name:
         return
     res_map = raw.get("resources") if isinstance(raw.get("resources"), Mapping) else raw
-    res = _resources_from_dict(res_map)
     spied_ts = _safe_strategy_float(raw.get("last_spied_ts"), 0.0)
+    own_raids = ctx.own_raids.get(norm_coords, ())
+    res = stock_after_own_raids(_resources_from_dict(res_map), norm_coords, spied_ts, own_raids)
     raw_fleet_obj = raw.get("fleet")
     raw_fleet: Mapping[object, object] = raw_fleet_obj if isinstance(raw_fleet_obj, Mapping) else {}
     raw_defense_obj = raw.get("defense")

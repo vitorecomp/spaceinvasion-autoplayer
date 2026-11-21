@@ -724,7 +724,7 @@
      "planet_id": 20001,
      "planet_name": "Golden Prime",
      "priority": "P2",
-     "reason": "Inactive raid ~63,000 res (39m RT \u00b7 97,154 res/h) (ratio 71.97551020408163x) [Safe >=1.4x]",
+     "reason": "Inactive raid ~63,000 res (39m RT \u00b7 97,154 res/h) (ratio 71.97551020408163x) [Safe >=1.4x] [Fleet: 30x s4, 6x s5, 12x s1, 4x s2]",
      "status": "ready",
      "target_id": null,
      "target_level": null,

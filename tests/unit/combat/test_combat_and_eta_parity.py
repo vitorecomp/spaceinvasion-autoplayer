@@ -193,16 +193,17 @@ def test_flight_timing_bash_tracker_and_mission_banner_parity() -> None:
     assert flight.parse_station_ships_spec(spec_str) == {"s11": 15, "s4": 6}
     assert flight.format_station_ships_spec({"s11": 15, "s4": 6, "s9": 10})
 
-    # BashTracker 3/24h active cap, yellow/Spacia exemption, and server block override
+    # BashTracker 3/24h cap on active players and Spacia, yellow inactive exemption, and server block override
     bt_new = flight.BashTracker()
     base_ts = 1_700_000_000.0
     for offset in (0.0, 100.0, 200.0):
         bt_new.record_attack("2:380:4", timestamp=base_ts + offset)
     assert bt_new.can_attack("02:380:04", timestamp=base_ts + 300.0) is False
     assert bt_new.can_attack("02:380:04", is_inactive=True, timestamp=base_ts + 300.0) is True
-    assert bt_new.can_attack("02:380:04", is_spacia=True, timestamp=base_ts + 300.0) is True
-    bt_new.record_block("02:380:04", base_ts + 7200.0, reason="Attack (forbidden): Bash")
     assert bt_new.can_attack("02:380:04", is_spacia=True, timestamp=base_ts + 300.0) is False
+    assert bt_new.can_attack("02:380:05", is_spacia=True, timestamp=base_ts + 300.0) is True
+    bt_new.record_block("02:380:05", base_ts + 7200.0, reason="Attack (forbidden): Bash")
+    assert bt_new.can_attack("02:380:05", is_spacia=True, timestamp=base_ts + 300.0) is False
 
     banners = [
         ("<div>Attack (forbidden): You attacked this planet too often!</div><p>Reset in 12:30:00</p>", "ATTACK"),

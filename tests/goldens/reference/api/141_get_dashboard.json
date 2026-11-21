@@ -1371,7 +1371,7 @@
      "planet_id": 20001,
      "planet_name": "Golden Prime",
      "priority": "P2",
-     "reason": "Inactive raid ~63,000 res (39m RT \u00b7 97,154 res/h) (ratio 71.97551020408163x) [Safe >=1.4x]",
+     "reason": "Inactive raid ~63,000 res (39m RT \u00b7 97,154 res/h) (ratio 71.97551020408163x) [Safe >=1.4x] [Fleet: 30x s4, 6x s5, 12x s1, 4x s2]",
      "status": "ready",
      "target_id": null,
      "target_level": null,
@@ -5570,7 +5570,7 @@
     "zone": 3
    },
    "az_rule": "Eligible targets within AZ \u00b12 (Top 50 bypass AZ outside Newbie Shield)",
-   "bash_rule": "Max 3 attacks / 24h on active planets (exempt: yellow inactives & Spacia)",
+   "bash_rule": "Max 3 attacks / 24h on active planets and on Spacia (exempt: yellow inactive players)",
    "combat_model": "1:1 zero-rapidfire combat; attacker retreats unless ratio >= safety margin",
    "combat_techs": {
     "defense": 0,
@@ -8398,7 +8398,7 @@
     "planet_id": 20001,
     "planet_name": "Golden Prime",
     "priority": "P2",
-    "reason": "Inactive raid ~63,000 res (39m RT \u00b7 97,154 res/h) (ratio 71.97551020408163x) [Safe >=1.4x]",
+    "reason": "Inactive raid ~63,000 res (39m RT \u00b7 97,154 res/h) (ratio 71.97551020408163x) [Safe >=1.4x] [Fleet: 30x s4, 6x s5, 12x s1, 4x s2]",
     "target_id": null,
     "target_level": null,
     "target_name": "03:120:03 (DormantOne)",

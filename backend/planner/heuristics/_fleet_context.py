@@ -33,6 +33,7 @@ from backend.planner.heuristics._fleet_bash import (
     _parse_scanned_systems,
 )
 from backend.planner.heuristics._fleet_slot_limits import default_fleet_slot_limit, fleet_slot_limits
+from backend.planner.heuristics._fleet_target_stock import _OwnRaid, own_raids_by_target
 from backend.planner.heuristics._tutorial_tasks import (
     _tutorial_colonize_task,
     _tutorial_escape_task,
@@ -131,6 +132,7 @@ class _FleetContext:
     used_spy_slots_by_pid: dict[int, int]
     own_fleet_in_flight: bool
     slot_limit_by_pid: dict[int, int]
+    own_raids: dict[str, list[_OwnRaid]]
 
     @property
     def tutorial_fight_pending(self) -> bool:
@@ -375,4 +377,5 @@ def _build_fleet_context(
         used_spy_slots_by_pid={p.planet_id: count_in_flight_spy_fleets_for_planet(state, p) for p in state.planets},
         own_fleet_in_flight=used_fleet_slots > 0,
         slot_limit_by_pid=fleet_slot_limits(state, raid_stats),
+        own_raids=own_raids_by_target(stats_sources),
     )

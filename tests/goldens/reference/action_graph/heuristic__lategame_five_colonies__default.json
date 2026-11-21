@@ -2291,7 +2291,7 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "priority": "P2",
-   "reason": "Inactive raid ~865,000 res (33m RT \u00b7 1,569,145 res/h) (ratio 104.86170068027211x) [Hold: allow_raids=false in Config]",
+   "reason": "Inactive raid ~865,000 res (33m RT \u00b7 1,569,145 res/h) (ratio 104.86170068027211x) [Hold: allow_raids=false in Config] [Fleet: 220x s4, 90x s5, 40x s6, 18x s7, 60x s1, 45x s2]",
    "status": "blocked_gate",
    "target_id": null,
    "target_level": null,

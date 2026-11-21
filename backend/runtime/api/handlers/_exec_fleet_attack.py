@@ -7,10 +7,12 @@ from dataclasses import dataclass, replace
 import re
 import time
 
+from backend.combat.raid_fleet import select_raid_fleet
 from backend.combat.simulator import simulate_raid_outcome
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
-from backend.core.model import GameState, PlanetState, PlannedAction, Resources
+from backend.core.model import GameState, PlannedAction, Resources
+from backend.core.raid_ships import format_raid_fleet_note, raid_hulls_docked
 from backend.parsing import SpyReport
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
@@ -23,8 +25,6 @@ from backend.runtime.bridge._helpers import (
     safe_api_float,
     safe_api_int,
 )
-
-_ATTACK_SHIP_KEYS: tuple[str, ...] = ("s4", "s5", "s6", "s7", "s13", "s14", "s15", "s16", "s1", "s2", "s3")
 
 
 @dataclass(frozen=True)
@@ -172,17 +172,8 @@ def _check_attack_bash_and_cooldown(
     return None
 
 
-def _check_attack_combat_safety(
-    bridge: BrowserBridgeFacade,
-    *,
-    state: GameState,
-    planet: PlanetState,
-    planned: PlannedAction,
-    norm_target: str,
-    dry_run: bool,
-    target_row: Mapping[str, object] | None,
-    is_spacia: bool,
-) -> dict[str, object] | None:
+def _target_report(target_row: Mapping[str, object] | None, norm_target: str, is_spacia: bool) -> SpyReport | None:
+    """Build the spy report of a target from its stored row; `None` when nothing is known about it."""
     if target_row is None:
         return None
     raw_res = target_row.get("resources")
@@ -207,10 +198,7 @@ def _check_attack_combat_safety(
     )
     if not (bool(target_row.get("has_spy_intel")) or not rep_res.is_zero() or rep_fleet or rep_def):
         return None
-    atk_ships = {k: cnt for k in _ATTACK_SHIP_KEYS if (cnt := max(0, safe_api_int(planet.ships.get(k, 0), 0))) > 0}
-    if not atk_ships:
-        return None
-    rep_obj = SpyReport(
+    return SpyReport(
         target_coords=norm_target,
         owner=game_data.safe_key(target_row.get("owner") or ""),
         resources=rep_res,
@@ -219,9 +207,22 @@ def _check_attack_combat_safety(
         dug_in=bool(target_row.get("dug_in", False)),
         is_spacia=is_spacia,
     )
+
+
+def _check_attack_combat_safety(
+    bridge: BrowserBridgeFacade,
+    *,
+    state: GameState,
+    planned: PlannedAction,
+    dry_run: bool,
+    report: SpyReport | None,
+    fleet: Mapping[str, int],
+) -> dict[str, object] | None:
+    if report is None or not fleet:
+        return None
     sim = simulate_raid_outcome(
-        atk_ships,
-        rep_obj,
+        fleet,
+        report,
         attacker_researches=state.researches,
         safety_margin=bridge.ctx.strategy_config.combat_safety_margin,
     )
@@ -294,15 +295,24 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
         )
         if bash_abort is not None:
             return bash_abort
+        # The fleet is chosen again from the hulls docked now, so a raid never waits for hulls that left.
+        report = _target_report(target_row, norm_target, is_spacia)
+        docked = raid_hulls_docked(planet.ships)
+        fleet = docked
+        if report is not None:
+            fleet = select_raid_fleet(docked, report, planet.coords, norm_target, researches=state.researches)
+        if docked and not fleet:
+            return aborted_action_response(
+                bridge,
+                cmd="attack",
+                dry_run=params.dry_run,
+                message=f"Aborted: no cargo ship docked on [{planet.coords}]; combat ships stay home from an undefended target.",
+                planned=planned,
+                state=state,
+            )
+        planned = replace(planned, reason=f"{planned.reason} {format_raid_fleet_note(fleet)}".rstrip())
         sim_abort = _check_attack_combat_safety(
-            bridge,
-            state=state,
-            planet=planet,
-            planned=planned,
-            norm_target=norm_target,
-            dry_run=params.dry_run,
-            target_row=target_row,
-            is_spacia=is_spacia,
+            bridge, state=state, planned=planned, dry_run=params.dry_run, report=report, fleet=fleet
         )
         if sim_abort is not None:
             return sim_abort
