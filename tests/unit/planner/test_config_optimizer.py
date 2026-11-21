@@ -888,6 +888,51 @@ class ConfigOptimizerUnitTests(unittest.TestCase):
                 params=_fast_params(min_warehouse_level=61),
             )
 
+    def test_min_weapons_factory_level_enforced_across_all_colonies_and_prereqs(self) -> None:
+        p1 = _make_planet(411, "02:380:01", "Hub", temperature=20, fields_max=280, buildings={"b1": 10, "b5": 10})
+        p2 = _make_planet(
+            412, "02:380:02", "MetalSpec", temperature=10, fields_max=280, buildings={"b1": 12, "b2": 10, "b5": 12}
+        )
+        state = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="B9Min",
+            timestamp=1_700_000_000.0,
+            planets=(p1, p2),
+            active_planet_id=411,
+            researches={"r1": 8, "r2": 8, "r6": 8, "r15": 1},
+            speedup_factor=5.0,
+        )
+        misc_zero_b7 = {**co.DEFAULT_CONFIG_OPTIMIZER_PARAMS["misc_building_levels"], "b7": 0}
+        res = co.run_config_optimizer(
+            state,
+            universe_research_max={"r1": 8, "r2": 8, "r6": 8, "r15": 1},
+            params=_fast_params(
+                min_weapons_factory_level=8,
+                misc_building_levels=misc_zero_b7,
+                planet_specializations={"412": "metal"},
+                optimized_building_max_levels={
+                    "b1": 25,
+                    "b2": 25,
+                    "b3": 25,
+                    "b4": 25,
+                    "b5": 25,
+                    "b9": 25,
+                    "b17": 5,
+                },
+            ),
+        )
+        self.assertEqual(res["meta_parameters"]["min_weapons_factory_level"], 8)
+        for pl in res["planets"]:
+            b_by_key = {row["key"]: row["target_level"] for row in pl["buildings"]}
+            self.assertGreaterEqual(b_by_key["b9"], 8, f"{pl['coords']} b9={b_by_key['b9']} < 8")
+            self.assertGreaterEqual(b_by_key["b7"], 2, f"{pl['coords']} b7={b_by_key['b7']} < 2")
+
+        with self.assertRaises(ValueError):
+            co.run_config_optimizer(state, params=_fast_params(min_weapons_factory_level=-1))
+        with self.assertRaises(ValueError):
+            co.run_config_optimizer(state, params=_fast_params(min_weapons_factory_level=101))
+
     def test_allow_demolition_reclaims_off_role_mines_while_honoring_reserved_floors(self) -> None:
         # Tight 230-field shipyard planet loaded with off-role mines + b6 Thermosolar,
         # plus 5 Metal colonies + Kryptonite + Spice colonies so shipyard & central reserve bind.

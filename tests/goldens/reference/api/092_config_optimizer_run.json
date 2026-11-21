@@ -141,6 +141,7 @@
      "s2": 10
     },
     "min_warehouse_level": 0,
+    "min_weapons_factory_level": 0,
     "misc_building_levels": {
      "b10": 5,
      "b11": 0,

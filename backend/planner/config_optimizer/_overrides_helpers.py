@@ -297,6 +297,7 @@ def _merge_and_validate_cfg(
         map_float(cfg, "warehouse_hours_of_production", 24.0),
         map_int(cfg, "central_planet_min_warehouse_level", 15),
         map_int(cfg, "min_warehouse_level", 0),
+        map_int(cfg, "min_weapons_factory_level", 0),
     )
     return cfg, misc_by_slot_int
 
@@ -375,6 +376,7 @@ def _prepare_override_setup(
         research_costs=research_upgrade_costs(own, planned_lvls),
         reserved_floors_by_planet=_nested_int_dict(cfg.get("reserved_floors_by_planet")),
         min_warehouse_level=map_int(cfg, "min_warehouse_level", 0),
+        min_weapons_factory_level=map_int(cfg, "min_weapons_factory_level", 0),
         planet_specializations=as_str_dict(cfg.get("planet_specializations")),
         allow_demolition=bool(cfg["allow_demolition"]),
         planet_names=as_str_dict(cfg.get("planet_names")),

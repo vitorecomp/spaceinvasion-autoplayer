@@ -71,6 +71,13 @@ export const CONFIG_OPTIMIZER_PARAM_DOCS: Record<string, ActionGraphParamDoc> = 
     description:
       "Hard minimum level enforced across all four resource warehouses—Pig iron (b11), Metal (b12), Kryptonite (b13), and Spice (b14)—on every colony in the roster (capacity 100,000 × 2^level per resource). Ensures specialist colonies still hold a baseline buffer of non-specialty resources; automatically raised higher whenever hourly output, upgrade costs, per-warehouse floors, or central_planet_min_warehouse_level require more storage. Accepts integers from 0 to 60.",
   },
+  min_weapons_factory_level: {
+    title: "Weapons factory (b9)",
+    paramKey: "min_weapons_factory_level",
+    boundsLabel: "default: 0 · 0–100 lvl",
+    description:
+      "Minimum Weapons factory (b9) floor enforced across every normal colony (automatically satisfies Development center b7 L2 prerequisite), ensuring non-shipyard colonies can still construct local probes, transports, or recyclers while shipyard colonies remain free to optimize b9 higher up to optimized_building_max_levels.b9.",
+  },
   central_planet_slot: {
     title: "Central Hub Planet Slot",
     paramKey: "central_planet_slot",

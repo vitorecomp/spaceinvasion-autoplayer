@@ -164,6 +164,7 @@ def check_optimizer_settings(
     warehouse_hours: float,
     central_min_warehouse_level: int,
     min_warehouse_level: int = 0,
+    min_weapons_factory_level: int = 0,
 ) -> None:
     """Raise ``ValueError`` when optimizer parameters contradict ``game_data`` or each other."""
     building_keys = {f"b{int(building_id)}" for building_id in game_data.BUILDING_BY_ID}
@@ -196,12 +197,16 @@ def check_optimizer_settings(
         *min_fleet.values(),
         central_min_warehouse_level,
         min_warehouse_level,
+        min_weapons_factory_level,
     ]
     if any(int(count) != count or count < 0 for count in counts):
         raise ValueError("Building levels and fleet sizes must be whole numbers of 0 or more")
     top_wh = min(catalog_top_level(key) for key in WAREHOUSE_KEYS)
     if int(min_warehouse_level) > top_wh or int(central_min_warehouse_level) > top_wh:
         raise ValueError(f"Warehouse minimum levels cannot exceed catalog top level {top_wh}")
+    top_b9 = catalog_top_level("b9")
+    if int(min_weapons_factory_level) > top_b9:
+        raise ValueError(f"Weapons factory minimum level cannot exceed catalog top level {top_b9}")
     if not (math.isfinite(warehouse_hours) and warehouse_hours >= 0.0):
         raise ValueError("warehouse_hours_of_production must be a finite number >= 0")
     for key in optimized_max_levels:
