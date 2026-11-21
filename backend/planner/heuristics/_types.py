@@ -101,3 +101,9 @@ AI_THROTTLE_COOLDOWN_SECONDS: float = 60.0
 METAL_OVERFLOW_RESUME_PCT: int = 95
 EMPIRE_SMELT_HOLD_RATIO: float = 1.10
 EMPIRE_SMELT_MIN_SPARE_PIG: int = 50_000
+# Smelting ahead: a furnace starts on spare Pig iron worth this many hours of its own use, and
+# keeps running down to the lower mark, while the colony's Metal warehouse is below the fill mark.
+SURPLUS_SMELT_START_HOURS: float = 6.0
+SURPLUS_SMELT_STOP_HOURS: float = 2.0
+SURPLUS_SMELT_METAL_FILL_MAX: float = 0.85
+AI_SURPLUS_SMELT_REASON_PREFIX: str = "AI-Planner surplus:"

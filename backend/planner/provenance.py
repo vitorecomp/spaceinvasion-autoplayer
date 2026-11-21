@@ -13,7 +13,11 @@ import re
 
 from backend.core.model import PlannedAction
 from backend.planner.ai._types import AI_FILL_REASON_PREFIX, AI_STEP_SEQ_RE
-from backend.planner.heuristics._types import AI_INFRA_CARGO_TAG, AI_PLAN_ORDER_LOAN_TAG
+from backend.planner.heuristics._types import (
+    AI_INFRA_CARGO_TAG,
+    AI_PLAN_ORDER_LOAN_TAG,
+    AI_SURPLUS_SMELT_REASON_PREFIX,
+)
 
 PLAN_TAG_FILL: str = "fill"
 PLAN_TAG_PLAN_STEP: str = "plan_step"
@@ -21,6 +25,7 @@ PLAN_TAG_LOAN: str = "loan"
 PLAN_TAG_PLAN_TRANSPORT: str = "plan_transport"
 PLAN_TAG_INFRA_CARGO: str = "infra_cargo"
 PLAN_TAG_EMPIRE_SMELT: str = "empire_smelt"
+PLAN_TAG_SURPLUS_SMELT: str = "surplus_smelt"
 PLAN_TAG_AI_THROTTLE: str = "ai_throttle"
 PLAN_TAG_MANUAL_QUEUE: str = "manual_queue"
 PLAN_TAG_OTHER: str = "other"
@@ -32,6 +37,7 @@ PLAN_TAGS: tuple[str, ...] = (
     PLAN_TAG_PLAN_TRANSPORT,
     PLAN_TAG_INFRA_CARGO,
     PLAN_TAG_EMPIRE_SMELT,
+    PLAN_TAG_SURPLUS_SMELT,
     PLAN_TAG_AI_THROTTLE,
     PLAN_TAG_MANUAL_QUEUE,
     PLAN_TAG_OTHER,
@@ -57,8 +63,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
     """Name the planner rule behind `reason` and the plan step number it carries, if any.
 
     The tags are checked from the most specific rule to the least: a manual queue item, a fill, a
-    plan-order loan (its step number is the borrower's), a transport-fleet order, empire smelting, a
-    plan step, a shipment for a plan step, another AI-Planner furnace order, and `other` for
+    plan-order loan (its step number is the borrower's), a transport-fleet order, empire smelting,
+    smelting ahead, a plan step, a shipment for a plan step, another AI-Planner furnace order, and `other` for
     everything the heuristic planner emits.
     """
     text = str(reason or "")
@@ -75,6 +81,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_INFRA_CARGO, seq
     if text.startswith(AI_EMPIRE_SMELT_REASON_PREFIX):
         return PLAN_TAG_EMPIRE_SMELT, seq
+    if text.startswith(AI_SURPLUS_SMELT_REASON_PREFIX):
+        return PLAN_TAG_SURPLUS_SMELT, seq
     if AI_STEP_SEQ_RE.match(text):
         return PLAN_TAG_PLAN_STEP, seq
     if _AI_TRANSPORT_MARKER in text and str(kind or "").upper() in _DEST_PLANET_KINDS:
@@ -145,6 +153,7 @@ __all__ = [
     "PLAN_TAG_OTHER",
     "PLAN_TAG_PLAN_STEP",
     "PLAN_TAG_PLAN_TRANSPORT",
+    "PLAN_TAG_SURPLUS_SMELT",
     "classify_plan_reason",
     "find_planned_action",
 ]

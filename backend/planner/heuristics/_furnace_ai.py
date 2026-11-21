@@ -114,6 +114,8 @@ def _resolve_colony_smelt_intent(
             empire_pig_tight=adaptive_ctx.empire_pig_tight,
             empire_pig_short=adaptive_ctx.empire_pig_short,
             empire_energy_ok=empire_energy_ok,
+            surplus_smelting=adaptive_ctx.surplus_smelting,
+            pig_mined_per_hour=adaptive_ctx.pig_mined_by_pid.get(planet.planet_id, 0.0),
         )
         return want_smelt, active_step, metal_gap, pig_gap, on_reason, ""
 

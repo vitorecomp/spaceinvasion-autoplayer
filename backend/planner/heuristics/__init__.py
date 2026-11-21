@@ -160,6 +160,15 @@ from backend.planner.heuristics._types import (
     SPICE_WAREHOUSE as SPICE_WAREHOUSE,
 )
 from backend.planner.heuristics._types import (
+    SURPLUS_SMELT_METAL_FILL_MAX as SURPLUS_SMELT_METAL_FILL_MAX,
+)
+from backend.planner.heuristics._types import (
+    SURPLUS_SMELT_START_HOURS as SURPLUS_SMELT_START_HOURS,
+)
+from backend.planner.heuristics._types import (
+    SURPLUS_SMELT_STOP_HOURS as SURPLUS_SMELT_STOP_HOURS,
+)
+from backend.planner.heuristics._types import (
     THERMOSOLAR_PLANT as THERMOSOLAR_PLANT,
 )
 from backend.planner.heuristics._types import (
@@ -237,6 +246,9 @@ __all__ = [
     "SOLAR_CELLS_ID",
     "SPICE_MINE",
     "SPICE_WAREHOUSE",
+    "SURPLUS_SMELT_METAL_FILL_MAX",
+    "SURPLUS_SMELT_START_HOURS",
+    "SURPLUS_SMELT_STOP_HOURS",
     "THERMOSOLAR_PLANT",
     "WEAPONS_FACTORY",
     "PlannedAction",

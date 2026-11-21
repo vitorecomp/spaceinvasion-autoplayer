@@ -256,6 +256,7 @@ def plan_ai_blast_furnace_throttles(
     in_progress_rem_by_planet: Mapping[int, float] | None = None,
     in_progress_research_rem_seconds: float | None = None,
     enable_donor_smelting: bool = False,
+    enable_surplus_smelting: bool = False,
 ) -> list[PlannedAction]:
     """Strict binary (`100%` / `0%`) Blast furnace (`b2`) control for active `ai_planner` mode."""
     _ = (fleet_actions, storage_warn_ratio)
@@ -307,6 +308,7 @@ def plan_ai_blast_furnace_throttles(
             in_progress_rem_by_planet=in_progress_rem_by_planet,
             in_progress_research_rem_seconds=in_progress_research_rem_seconds,
             enable_donor_smelting=enable_donor_smelting,
+            enable_surplus_smelting=enable_surplus_smelting,
         )
         if adaptive
         else None
