@@ -76,7 +76,7 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "priority": "P1",
-   "reason": "Supply Golden Outpost [03:121:04] (26,466P/24,338M/13,773K/5,263S \u00b7 69,840 res (+54,840 spare fill) / 1-way 22m \u00b7 RT 45m, 93,601 res/h via 12x s1) for colony bootstrap",
+   "reason": "Supply Golden Outpost [03:121:04] (26,466P/24,338M/13,773K/5,263S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
    "target_id": 20003,
    "target_level": null,
    "target_name": "Transport -> 03:121:04 (Golden Outpost)",

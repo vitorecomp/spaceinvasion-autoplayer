@@ -1381,7 +1381,7 @@ class TestFleetAndCombat(unittest.TestCase):
         )
         self.assertLess(rt_same, rt_near)
         self.assertLess(rt_near, rt_far)
-        self.assertAlmostEqual(rt_near, ow_near * 2.0, places=2)
+        self.assertAlmostEqual(rt_near, ow_near * 2.0, delta=0.02)  # each value is rounded to 0.01 s
 
         # Resource-per-hour = total_resources / (flight_seconds / 3600)
         self.assertAlmostEqual(estimate_resource_per_hour(10_000, 1800.0), 20_000.0, places=2)
