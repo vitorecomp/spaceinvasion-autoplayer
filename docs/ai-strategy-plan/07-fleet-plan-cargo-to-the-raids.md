@@ -1,6 +1,6 @@
 # Fleet plan: cargo space to the raids
 
-**Status: built on 2026-11-21 and live since 08:06 UTC that day. Not judged yet: see [How it will be judged](#how-it-will-be-judged).** It is not an AI-Planner plan. It changes how the rule-based fleet planner uses fleet slots and cargo ships, whichever planner runs the buildings.
+**Status: built on 2026-11-21 and live since 08:06 UTC that day. Not judged yet: see [How it will be judged](#how-it-will-be-judged).** A fourth rule, for small raids on targets with an attack cap, went live at 23:55 UTC the same day: see [After the first day](#after-the-first-day-small-raids-on-capped-targets). It is not an AI-Planner plan. It changes how the rule-based fleet planner uses fleet slots and cargo ships, whichever planner runs the buildings.
 
 The operator asked for a review of the fleet strategy with two observations: "a lot of attacks on nearby players are being missed" and "we are missing Transmitters so large amounts of cargo can be moved". The review was delivered on 2026-11-21 at 05:10 UTC. The operator answered "yes recycler can be used to transport" and then "go, dont use recycler on attack".
 
@@ -44,7 +44,7 @@ The server allows three attacks on a Spacia in 24 hours. `02:331:07` used two of
 
 ## What changed
 
-Three commits, each tested on its own, on top of the measurement of [page 06](06-measurement-for-the-next-plan.md).
+Three commits on the first morning, each tested on its own, on top of the measurement of [page 06](06-measurement-for-the-next-plan.md), and a fourth after the first day's raids were read.
 
 | # | Commit | Live since (UTC, 2026-11-21) | What it does |
 |---|---|---|---|
@@ -52,10 +52,11 @@ Three commits, each tested on its own, on top of the measurement of [page 06](06
 | 1 | `c36d363` | 08:02:56 | The planner uses the slot count the game reports. No slot is held for probes while probes may not fly. The origin of a raid is chosen by yield. The plan always keeps the best three raids the cap would cut |
 | 2 | `cc9bb05` | 08:04:01 | Transports between own colonies load Small transports first, then Recyclers above a reserve of 20 per colony, and Large transports and Transmitters only when the others cannot carry the load |
 | 3 | `edd2110` | 08:06:13 | A raid on an undefended target with a known stock takes cargo hulls only, fastest types first while the loot per hour rises. Every docked hull is counted once. Spacia are limited to three attacks in 24 hours. A target is priced on what own raids left |
+| 4 | `2a4c253` | 23:55:13 | A raid that is small for a target with an attack cap flies only as the first attack on that target in 24 hours. See [After the first day](#after-the-first-day-small-raids-on-capped-targets) |
 
 Between commits 0 and 1 a fault of the refactor was fixed (`fc1a580`, live at 08:01:35): every `activate_transmitter` command had failed since 23:45 on 2026-11-20 and the commander repeated it tick after tick. It is not a fleet change, but it sits inside every "before" number taken after that time: executed actions fell from about 41 to about 25 per hour over those hours.
 
-The rules are described in [heuristic-strategy.md](../heuristic-strategy.md) (tiers 2 and 4). The code is in `backend/core/transport_hulls.py`, `backend/core/raid_ships.py`, `backend/combat/raid_fleet.py` and `backend/planner/heuristics/_fleet_raid_pairs.py`, `_fleet_target_stock.py`, `_fleet_slot_limits.py`.
+The rules are described in [heuristic-strategy.md](../heuristic-strategy.md) (tiers 2 and 4). The code is in `backend/core/transport_hulls.py`, `backend/core/raid_ships.py`, `backend/combat/raid_fleet.py` and `backend/planner/heuristics/_fleet_raid_pairs.py`, `_fleet_harvest.py`, `_fleet_target_stock.py`, `_fleet_slot_limits.py`.
 
 ## Decisions
 
@@ -75,6 +76,8 @@ Taken by the assistant, with how to reverse each:
 | Spare fill never takes another raid hauler and never adds a slower hull type | Spare fill is surplus the trip did not need | `spare_fill_hulls` |
 | No combat hulls on a raid against an undefended target | They carry next to nothing (a Small fighter 60, a Battleship 1,000) and are the colony's defence. A defended target still gets every raid hull | `select_raid_fleet` in `backend/combat/raid_fleet.py` |
 | The richest raid of a colony takes all its cargo hulls | Fleet slots are short, and one flight with all the cargo uses one slot | `plan_raid_pairs` |
+| A raid is large from a twentieth of the empire's raid cargo room, or when it can carry everything the target has to give | The first day's raids fall in two groups, 36,000 to 120,000 and 330,000 to 1,000,000, and a twentieth was 190,700. A fixed number would stop a young empire from raiding a Spacia at all | `CAPPED_TARGET_CARGO_DIVISOR` in `backend/combat/raid_fleet.py` |
+| A small raid may be the first attack on a capped target in 24 hours, never the second or third | An attack frees up 24 hours after it was flown and the hulls docked at that moment took it. Holding every small raid would leave four colonies that have less cargo room than the floor without a Spacia to raid | `_score_pair` in `_fleet_raid_pairs.py`: without the `attacks_last_24h` condition every small raid is held; without the whole condition none is |
 
 Left as they were, because they are the operator's settings: attacks on active players stay off (`allow_pvp_in_az`), the combat ship quotas, and the order of the slot ladder (probes, transports, colonizing, stationing, then raids and recycling).
 
@@ -88,7 +91,7 @@ Left as they were, because they are the operator's settings: attacks on active p
 
 ## How it will be judged
 
-Read 24 hours after the last of the four commits went live, with the bot running at least 20 of them. Compare with the 24 hours to 2026-11-21 05:00.
+Measures 1 to 6: read 24 hours after commit 3 went live, with the bot running at least 20 of them, and compare with the 24 hours to 2026-11-21 05:00. Measures 7 and 8 belong to commit 4: read them over 24 running hours after 23:55 UTC on 2026-11-21 and compare with the first day.
 
 | # | Measure | Before | What would count as working |
 |---|---|---|---|
@@ -98,6 +101,8 @@ Read 24 hours after the last of the four commits went live, with the bot running
 | 4 | Server refusals of a fourth attack on a Spacia (`bash_blocks`) | 11 in three days, each right after a third attack | None right after a third attack. A Spacia may still refuse once a day, when the bot asks up to one flight time too early (see [Known problems](#known-problems)) |
 | 5 | Attacks on a rich Spacia that bring home less than 100,000 | Three of seven | None from a colony that had more cargo docked |
 | 6 | Brought in by recycling, 24 hours | 7.45 million | It may fall: transports on Recyclers hold slots longer (2 hours 22 minutes for a round trip to a neighbouring system, against 1 hour 29 minutes on Large transports). The fall must be smaller than the gain of measure 2 |
+| 7 | Second and third attacks in 24 hours on a Spacia flown by a small fleet (under a twentieth of the raid cargo room, and not able to empty the target) | 7 of the 22 raids on Spacia launched from 08:06 to 23:30 on 2026-11-21 | None planned by the bot. The operator's own attacks are not bound by the rule |
+| 8 | Cargo room per attack on the seven rich Spacia of the first day | 349,000 (7.32 million on 21 attacks) | More. Raid income (measure 2) must not fall because of the raids that now wait |
 
 The marks are the assistant's; the operator has not confirmed them. Measures 1 and 2 are the outcome. The others say why.
 
@@ -105,7 +110,7 @@ How to read them: the plan evaluation samples of [page 06](06-measurement-for-th
 
 **The flight times in the review were wrong.** The review and the first version of this page gave a Recycler 52 minutes for a round trip to a neighbouring colony and a Large transport 21. Those figures came from the planner's own formula, not from flights. Measured on the day the changes went live, the round trips take 2 hours 22 minutes and 1 hour 29 minutes: a Recycler is 1.6 times slower than a Large transport, not 2.5 times, and every transport holds its fleet slot 2.7 to 4 times longer than the review said. The loading order of commit 2 still holds, since Recyclers do not raid, but the cost in fleet slots is larger than was assumed when it was chosen. [Page 08](08-idle-stock-flight-times-and-smelting.md) has the measured rule and the correction of the planner's formula.
 
-What else changes in the window must be listed before concluding. Three things are already known: the three-mode galaxy scanner reached `main` at 06:57 UTC on 2026-11-21; while a galaxy sweep runs the commander launches nothing (`galaxy_scan_block_other_actions`), and the sweeps of each window can be read from `galaxy_scan_history`; and the income of an empire that grows rises by itself. Four more arrived on the first day. The operator raised the Fleet bases, which took the fleet slots from 58 to 84, and ran new target configurations. Anti-bot gates stopped the bot from 19:13 to 22:08 and from 22:27 to 22:29. The flight-time correction of [page 08](08-idle-stock-flight-times-and-smelting.md) (22:49) changed which raids and recycling runs rank first. And smelting ahead (same page) changes how much Metal the empire makes.
+What else changes in the window must be listed before concluding. Three things are already known: the three-mode galaxy scanner reached `main` at 06:57 UTC on 2026-11-21; while a galaxy sweep runs the commander launches nothing (`galaxy_scan_block_other_actions`), and the sweeps of each window can be read from `galaxy_scan_history`; and the income of an empire that grows rises by itself. Four more arrived on the first day. The operator raised the Fleet bases, which took the fleet slots from 58 to 84, and ran new target configurations. Anti-bot gates stopped the bot from 19:13 to 22:08 and from 22:27 to 22:29. The flight-time correction of [page 08](08-idle-stock-flight-times-and-smelting.md) (22:49) changed which raids and recycling runs rank first. And smelting ahead (same page) changes how much Metal the empire makes. Commit 4 itself went live 16 hours into the window of measures 1 to 6.
 
 ## First minutes live
 
@@ -123,19 +128,70 @@ Read from the live stack with read-only probes on 2026-11-21. This is a check th
 | 08:47 to 08:55 | Three transports left on 48, 12 and 47 Recyclers, two of them with Small transports |
 | 08:50 | The first raid under commit 3: 3 Transmitters alone from the homeworld to `02:331:07`, the Spacia whose earlier attacks had brought 12,560 and 24,360 |
 | 11:16 | That raid brought home 750,000, a full load. The three earlier attacks on that Spacia had brought 163,000 together |
-| 12:53 and 13:53 | The other two attacks of the day on `02:331:07` left from a colony with two Large transports docked and brought 60,000 each: the weak raid of [Known problems](#known-problems), on a Spacia holding 15.9 million |
+| 12:53 and 13:53 | The other two attacks of the day on `02:331:07` left from a colony with two Large transports docked and brought 60,000 each, on a Spacia that held 20.2 million at its spy report of 09:30: the small raids of [After the first day](#after-the-first-day-small-raids-on-capped-targets) |
 | 12:32 | The Mining technology research started. Its Pig iron (2.95 million) had been planned as one flight of 129 Recyclers; in the 24 hours before, the homeworld had received 15 transports, most of 1 to 8 ships |
 
 These rows show that the changes run. They are not a result: the reading of [How it will be judged](#how-it-will-be-judged) is.
 
 **Interim count, not the reading.** Battle reports stored by 22:45 show 5.94 million of loot from 26 raids launched after commit 3, 229,000 each, in 14.6 hours of which the bot was stopped for about three and a half. The baseline was 7.14 million from 32 attacks in 24 hours, 223,000 each. So raids left about twice as often and were no larger on average: 17 of the 26 brought 120,000 or less. Fleet slots rose from 58 to 84 in the same hours.
 
+## After the first day: small raids on capped targets
+
+Read on 2026-11-21 at 23:30 UTC from `raid_history`, `spy_targets` and the executed actions. Thirty-six raids left after commit 3 went live, 22 of them on Spacia. Seven rich Spacia used all three attacks the server allows in 24 hours:
+
+| Spacia | Systems from the homeworld | In stock at its last spy report | The three attacks: launch (UTC), fleet, cargo room |
+|---|---|---|---|
+| `02:373:05` | 7 | 1.29 million, after the first two raids | 10:43, 28 Large transports, 840,000. 12:59, 13 Large, 390,000. 16:16, 3 Transmitters, 750,000 |
+| `02:349:09` | 31 | 3.18 million | 09:28, 2 Large, 60,000. 13:00, 4 Large, 120,000. 13:12, 4 Large, 120,000 |
+| `02:339:07` | 41 | 8.19 million | 09:55, 2 Large, 60,000. 12:32, 6 Small transports, 36,000. 14:22, 15 Large, 450,000 |
+| `02:331:07` | 49 | 20.2 million | 08:50, 3 Transmitters, 750,000. 12:53, 2 Large, 60,000. 13:53, 2 Large, 60,000 |
+| `02:323:11` | 57 | 33.0 million | 17:52, 3 Transmitters, 750,000. 23:03, 4 Transmitters, 1,000,000. 23:04, 15 Large, 450,000 |
+| `02:308:03` | 72 | 16.3 million | 17:15, 7 Small, 42,000. 19:01, 2 Large, 60,000. 23:19, 3 Transmitters, 750,000 |
+| `02:303:16` | 77 | 31.7 million | 14:30, 4 Large, 120,000. 15:03, 2 Large, 60,000. 16:16, 13 Large, 390,000 |
+
+Eleven of the 21 attacks carried 36,000 to 120,000: 798,000 of cargo room together, on planets where one attack can take 1.6 to 16 million. The 21 attacks carried 7.32 million of cargo room, 349,000 each.
+
+**Why it happens.** An attack on a Spacia frees up 24 hours after it was flown, one attack at a time. A large fleet is in flight most of the day (Transmitters need about five hours for the round trip to `02:331:07`), so the hulls docked when an attack frees up are mostly the two to four Large transports of a small colony, or Small transports left behind. The planner sent them, because any raid with a positive yield flies while `attack_min_res_per_hour` is 0. By 16:16 the four nearest rich Spacia had no attack left. The large fleets that came home later flew 56 to 72 systems, to `02:323:11` and `02:308:03`, or to the inactive player `02:400:05`, who had little left: eleven Large transports went there twice, for an expected 307,000 and 154,000.
+
+**The rule (commit 4, `2a4c253`, live since 23:55:13 UTC on 2026-11-21).** A raid is *large* when its cargo room reaches a twentieth of the raid cargo room the empire owns (Small and Large transports and Transmitters, docked at a raid origin or in flight: 3.81 million that evening, so 190,700), or when it can carry everything the target has to give. On a Spacia, and on an active player if attacks on players are ever turned on, a raid that is not large flies only as the first attack on that target in 24 hours. That leaves two attacks for a large fleet. A small raid that would be a second or third attack is not chosen and takes no hull. Its target stays in the plan and says why: `[Hold: fleet too small for a target attacked in the last day (120,000 of 190,700 cargo room)]`. Inactive players have no attack limit and are raided as before. A target whose stock is unknown is not held, and neither is the first fight of the tutorial.
+
+Applied to the first day's launches as they were, the rule lets four of the eleven small raids fly, each the first attack on its target in 24 hours (282,000 of cargo room), and holds seven (516,000). Seven attacks would have stayed open for a large fleet: two each on `02:331:07` and `02:349:09`, one each on `02:339:07`, `02:303:16` and `02:308:03`. This is a count over what was flown. With the rule the day would have gone differently, and the count does not say how.
+
+**What it should do, and what it may cost.** If the large fleets use the attacks kept for them, each carries 330,000 to 1,000,000 instead of 36,000 to 120,000, and the large fleets fly shorter trips. If they do not, the cost is the load of the raids that waited: at most 516,000 on the first day. The assistant expects a gain of a few hundred thousand a day. That is an estimate from one day's launches, not a measurement; measures 7 and 8 of [How it will be judged](#how-it-will-be-judged) decide.
+
+**Considered and not chosen.**
+
+- *Holding every small raid on a capped target.* It keeps all three attacks for large fleets. But at 23:24 four colonies had less raid cargo room than the floor, docked and in flight together (144,000, 144,000, 120,000 and 36,000): they could not raid a rich Spacia at all, and the load of their raids would be lost for certain, while the gain depends on the large fleets.
+- *A fixed floor of 250,000*, one Transmitter. A young empire could not raid a Spacia.
+- *Checking again at launch.* The `attack` command chooses the fleet from the hulls docked at that moment, so a raid planned as large could leave small if its hulls left in between. On the first day the fleet sent differed from the plan in 2 of 36 launches, and both times it was larger (see [Known problems](#known-problems)). The command also serves the operator's own attacks, and those stay the operator's choice.
+
+**How to read measures 7 and 8.** The plan evaluation samples count the hold as `fleet too small for a target attacked in the last day` under `fleet_actions`. The raids themselves:
+
+```sql
+select to_char(to_timestamp(r.attacked_ts), 'DD HH24:MI') as launch,
+       r.target_coords,
+       substring(r.outcome from '\(([^)]*)\)') as fleet,
+       (select count(*) from raid_history p
+         where p.target_coords = r.target_coords
+           and p.attacked_ts < r.attacked_ts
+           and p.attacked_ts >= r.attacked_ts - 86400) as attacks_in_the_24_hours_before,
+       t.pig_iron + t.metal + t.kryptonite + t.spice as stock_at_last_spy_report
+  from raid_history r
+  join spy_targets t on t.coords = r.target_coords
+ where t.is_spacia = 1
+   and r.attacked_ts >= extract(epoch from timestamptz '2026-11-21 23:55:13+00')
+ order by r.attacked_ts;
+```
+
+A Small transport (`s1`) carries 6,000, a Large one (`s2`) 30,000 and a Transmitter (`s3`) 250,000. A raid is small when its cargo room is under the floor and under half the stock. The stock is the one of the last spy report, which may be older or newer than the raid.
+
 ## Known problems
 
 - **Transports are slower.** A Recycler is the slowest hull: 71 minutes one way to a neighbouring system, against 45 for a Large transport. Transports hold fleet slots for longer, and they keep their place ahead of raids in the slot ladder.
 - **Spare fill grows with the Recyclers.** A transport tops itself up with surplus the destination can store, and it may now load every Recycler above the reserve to carry it. At 08:14 the plan held seven transports with 7.1 million of cargo, of which 6.0 million was spare fill, most of it Pig iron; one of them would carry 3.1 million on 128 Recyclers for a need of 90,000 Metal. No harm was found: every colony's Pig iron mine makes more than its Blast furnace uses, so no furnace lives on the stock that leaves, and fuel is small (about 60 Spice for 2 Small transports and 4 Recyclers to a neighbour, read from the colony's stock before and after the launch). No gain was shown either: the empire held 33.7 million of Pig iron and mined 2 million an hour more than its furnaces used. Watch Metal, Kryptonite and Spice: a donor is drained to its cushion, and its own later steps may then need a trip back. To bound it, give `spare_fill_hulls` a limit on the Recyclers it adds.
-- **A weak raid can still fly, and did.** When a colony's Large transports and Transmitters are away, the Small transports left behind may raid on their own: at 08:14 the plan held a raid of three Small transports (18,000 for a round trip of 4 hours 37 minutes) on a Spacia holding 15.9 million. It ranks below that colony's recycling runs, so it flies only when nothing better is open, but it then holds a slot for hours and uses one of that Spacia's three attacks. The setting `attack_min_res_per_hour` (0 on 2026-11-21) stops such raids; about 10,000 would have stopped this one.
-- **Stationing still moves cargo ships between colonies.** A colony that has just received Large transports raids with them, so the cargo is not lost, but it flies in several small fleets instead of one large one, and each uses one of a Spacia's three attacks.
+- **A small raid can still fly.** Commit 4 keeps the second and third attack on a Spacia for a large fleet ([After the first day](#after-the-first-day-small-raids-on-capped-targets)). A small fleet may still fly the first attack on a Spacia in 24 hours, and any number of attacks on an inactive player or on a target it can empty. At 23:21 on 2026-11-21 the plan held a raid of six Small transports on a Spacia in the next galaxy: 36,000 for a round trip of 11 hours 20 minutes, 3,175 per hour, about the yield of a recycling run, and a fleet slot held for half a day. The setting `attack_min_res_per_hour` (0 on 2026-11-21) stops such raids; about 10,000 would have stopped this one.
+- **The `attack` command prices the target on its spied stock, without the own raids since.** The planner subtracts them and sends fewer hulls; the command then chooses the fleet again and may send more. On 2026-11-21 this happened in 2 of 36 launches: four Large transports instead of three, and eleven instead of six, to an inactive player whose stock earlier raids had taken. The extra hulls fly for nothing and are away for the trip.
+- **Stationing still moves cargo ships between colonies.** A colony that has just received Large transports raids with them, so the cargo is not lost, but it flies in several small fleets instead of one large one, and each uses one of a Spacia's three attacks. Since commit 4 the second and third of those attacks wait for a large fleet.
 - **The first raid of a colony takes every cargo hull.** Small nearby targets are raided only when no rich target is open.
 - **The bot counts a Spacia's three attacks from the launch; the server counts from the battle.** Six refusals on record give the same rule: the fourth attack may start 24 hours after the oldest of the last three battles (`02:382:07`: battles on 2026-11-21 at 03:28:49, 04:39:23 and 04:43:12, reset at 03:29 the next day). The bot frees the target 24 hours after the oldest launch, one flight time earlier, so it can ask once too early. The server then refuses, the refusal is stored with the server's reset time, and the target stays closed until then; no ship leaves. To close the gap, count battle reports and attack fleets still on their way out instead of launches.
 - **The AI-Planner's simulator and the action graph still count Fleet base level + 1 slots.**
@@ -145,5 +201,6 @@ These rows show that the changes run. They are not a result: the reading of [How
 ## Tests
 
 - `tests/unit/planner/test_fleet_slot_faults.py` (9), `test_recycler_transports.py` (7), `test_raid_fleets.py` (13), and changed cases in `test_strategy.py`, `tests/unit/combat/`, `tests/invariants/test_combat_invariants.py`, `tests/unit/db/test_runtime_db_gateway.py` and `tests/e2e/test_tier2_r2.py`.
+- Commit 4: `tests/unit/planner/test_raid_floor.py` (12). No recorded reference output changed. The full suites on `2a4c253` gave 893 passed and 159 passed (end to end); two static checks failed, as they do on `main` since `dc2132f`, a commit of other work whose `backend/runtime/bridge/_sweep_finalize.py` has 405 lines against a limit of 400. Commit 4 does not touch that file.
 - Every commit passed the full suites on its own (unit, goldens, integration and invariants; then end to end): 825 and 159 for the measurement, 834 and 159 for commit 1, 841 and 159 for commit 2, 854 and 159 for commit 3. These runs were made before the three fleet commits were moved on top of the Transmitter fix, which changes one line of wiring and adds one test; the fix passed 826 and 159, and the final code (`edd2110`) passed 855 and 159.
 - Replayed offline on the live state of 2026-11-21 04:57 UTC: the old code planned 12 recycling runs, no raid and no transport. The new code plans the homeworld's raid on `02:286:15` with 24 Large transports and 2 Transmitters (1.22 million, 237,000 per hour) and seven transports on 6 to 135 Recyclers for the building steps the plan was waiting on.
