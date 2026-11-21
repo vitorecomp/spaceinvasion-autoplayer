@@ -259,6 +259,17 @@ export function draftFromParams(
         )
       )
     ),
+    min_weapons_factory_level: String(
+      Math.max(
+        0,
+        Math.round(
+          safeFiniteNumber(
+            get("min_weapons_factory_level", "MIN_WEAPONS_FACTORY_LEVEL", 0),
+            0
+          ) ?? 0
+        )
+      )
+    ),
     central_planet_slot: String(
       Math.max(
         1,
@@ -337,6 +348,7 @@ export function buildParamsPayload(draft: ConfigOptimizerDraft): Record<string, 
     ),
     warehouse_hours_of_production: Math.max(0, num(draft.warehouse_hours_of_production, 24)),
     min_warehouse_level: Math.min(60, intNum(draft.min_warehouse_level, 0, 0)),
+    min_weapons_factory_level: Math.min(100, intNum(draft.min_weapons_factory_level, 0, 0)),
     central_planet_slot: intNum(draft.central_planet_slot, 1, 1),
     central_planet_min_warehouse_level: Math.min(
       60,

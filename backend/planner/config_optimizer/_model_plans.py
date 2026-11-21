@@ -83,6 +83,7 @@ def _compute_fixed_and_required(
     misc_levels: Mapping[str, int],
     min_fleet: Mapping[str, int],
     *,
+    min_weapons_factory_level: int = 0,
     allow_demolition: bool,
 ) -> tuple[dict[str, int], dict[str, int]]:
     wanted = {
@@ -93,10 +94,12 @@ def _compute_fixed_and_required(
         )
         for key, level in misc_levels.items()
     }
-    required: dict[str, int] = {}
+    min_b9 = max(0, int(min_weapons_factory_level))
+    required: dict[str, int] = {"b9": min_b9} if min_b9 > 0 else {}
     for needs in (
         *(same_planet_building_requirements(ship) for ship, count in min_fleet.items() if count > 0),
         *(same_planet_building_requirements(key, level) for key, level in wanted.items() if level > 0),
+        *([same_planet_building_requirements("b9", min_b9)] if min_b9 > 0 else []),
         *(
             same_planet_building_requirements(key, reserved[key])
             for key in optimized_max_levels
@@ -168,6 +171,28 @@ def _compute_warehouse_mins(
     return warehouse_min_levels, warehouse_min_set_by
 
 
+def _compute_fleet_and_upgrade_capacity(
+    planet: PlanetLike,
+    built: Mapping[str, int],
+    fixed_levels: Mapping[str, int],
+    min_fleet: Mapping[str, int],
+) -> tuple[dict[str, int], dict[str, int], dict[str, float], dict[str, str], float]:
+    stationed = {ship: max(0, coerce_int(planet.ships.get(ship, 0), 0)) for ship in {*min_fleet, "s9"}}
+    fleet_missing = {ship: max(0, int(count) - stationed[ship]) for ship, count in min_fleet.items()}
+    cost_entries: list[tuple[str, Mapping[str, object]]] = [
+        *(cost for key, level in fixed_levels.items() for cost in building_upgrade_costs(key, built[key], level)),
+    ]
+    for ship, missing in fleet_missing.items():
+        if missing > 0:
+            raw_bc = ship_info(ship).get("base_cost")
+            cost_entries.append((ship, dict(raw_bc) if isinstance(raw_bc, Mapping) else {}))
+    capacity_needed, capacity_needed_for = largest_costs(cost_entries)
+    fleet_cost_spice_eq = float(
+        sum(count * spice_eq(full_cost(ship_info(ship).get("base_cost"))) for ship, count in fleet_missing.items())
+    )
+    return stationed, fleet_missing, capacity_needed, capacity_needed_for, fleet_cost_spice_eq
+
+
 def build_planet_plan(
     *,
     slot_index: int,
@@ -178,6 +203,7 @@ def build_planet_plan(
     min_fleet: Mapping[str, int],
     reserved_floors: Mapping[str, int],
     min_warehouse_level: int = 0,
+    min_weapons_factory_level: int = 0,
     central_min_warehouse_level: int | None = None,
     specialization: str = "auto",
     allow_demolition: bool = False,
@@ -191,9 +217,14 @@ def build_planet_plan(
     reserved_nonzero = {key: lvl for key, lvl in reserved.items() if lvl > 0}
     locked_spec = normalize_planet_specialization(specialization)
     allowed_for_spec = SPECIALIZATION_ALLOWED_BUILDINGS.get(locked_spec)
-
     fixed_levels, required = _compute_fixed_and_required(
-        built, reserved, optimized_max_levels, misc_levels, min_fleet, allow_demolition=allow_demolition
+        built,
+        reserved,
+        optimized_max_levels,
+        misc_levels,
+        min_fleet,
+        min_weapons_factory_level=min_weapons_factory_level,
+        allow_demolition=allow_demolition,
     )
     min_levels, max_levels, locked_by = _compute_opt_bounds(
         built,
@@ -211,18 +242,9 @@ def build_planet_plan(
         min_warehouse_level=min_warehouse_level,
         central_min_warehouse_level=central_min_warehouse_level,
     )
-
-    stationed = {ship: max(0, coerce_int(planet.ships.get(ship, 0), 0)) for ship in {*min_fleet, "s9"}}
-    fleet_missing = {ship: max(0, int(count) - stationed[ship]) for ship, count in min_fleet.items()}
-    cost_entries: list[tuple[str, Mapping[str, object]]] = [
-        *(cost for key, level in fixed_levels.items() for cost in building_upgrade_costs(key, built[key], level)),
-    ]
-    for ship, missing in fleet_missing.items():
-        if missing > 0:
-            raw_bc = ship_info(ship).get("base_cost")
-            cost_entries.append((ship, dict(raw_bc) if isinstance(raw_bc, Mapping) else {}))
-    capacity_needed, capacity_needed_for = largest_costs(cost_entries)
-
+    stationed, fleet_missing, capacity_needed, capacity_needed_for, fleet_cost_spice_eq = (
+        _compute_fleet_and_upgrade_capacity(planet, built, fixed_levels, min_fleet)
+    )
     fixed_fields = sum(fixed_levels.values())
     fields_max = max(int(planet.fields_max), sum(built.values()))
     resolved_game_name = normalize_planet_name(game_name) or normalize_planet_name(planet.name) or str(planet.coords)
@@ -231,9 +253,6 @@ def build_planet_plan(
         or normalize_planet_name(planet.name)
         or resolved_game_name
         or str(planet.coords)
-    )
-    fleet_cost_spice_eq = float(
-        sum(count * spice_eq(full_cost(ship_info(ship).get("base_cost"))) for ship, count in fleet_missing.items())
     )
     return {
         "slot_index": int(slot_index),
@@ -282,6 +301,7 @@ def build_planet_plans(
     research_costs: list[tuple[str, dict[str, object]]],
     reserved_floors_by_planet: Mapping[str, Mapping[str, int]],
     min_warehouse_level: int = 0,
+    min_weapons_factory_level: int = 0,
     planet_specializations: Mapping[str, str] | None = None,
     allow_demolition: bool = False,
     planet_names: Mapping[str, str] | None = None,
@@ -308,6 +328,7 @@ def build_planet_plans(
                 min_fleet=min_fleet,
                 reserved_floors=reserved,
                 min_warehouse_level=min_warehouse_level,
+                min_weapons_factory_level=min_weapons_factory_level,
                 central_min_warehouse_level=(
                     central_min_warehouse_level if slot_index == central_planet_slot else None
                 ),

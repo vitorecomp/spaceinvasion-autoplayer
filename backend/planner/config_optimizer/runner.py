@@ -105,6 +105,7 @@ def _prepare_normalized_config(
         map_float(cfg, "warehouse_hours_of_production", 24.0),
         map_int(cfg, "central_planet_min_warehouse_level", 15),
         map_int(cfg, "min_warehouse_level", 0),
+        map_int(cfg, "min_weapons_factory_level", 0),
     )
     return cfg, misc_by_slot_int
 
@@ -176,6 +177,7 @@ def _build_production_model(
         research_costs=research_upgrade_costs(prepared.own_researches, prepared.planned_research_levels),
         reserved_floors_by_planet=_extract_reserved_floors(cfg.get("reserved_floors_by_planet")),
         min_warehouse_level=map_int(cfg, "min_warehouse_level", 0),
+        min_weapons_factory_level=map_int(cfg, "min_weapons_factory_level", 0),
         planet_specializations=as_str_dict(cfg["planet_specializations"]),
         allow_demolition=bool(cfg["allow_demolition"]),
         planet_names=as_str_dict(cfg["planet_names"]),

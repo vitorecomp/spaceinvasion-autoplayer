@@ -96,6 +96,7 @@ DEFAULT_CONFIG_OPTIMIZER_PARAMS: dict[str, object] = {
     "misc_building_levels_by_slot": {"1": {"b8": 12}},
     "warehouse_hours_of_production": 24.0,
     "min_warehouse_level": 0,
+    "min_weapons_factory_level": 0,
     "central_planet_slot": 1,
     "central_planet_min_warehouse_level": 15,
     "optimized_building_max_levels": {
@@ -140,6 +141,7 @@ _UPPER_PARAM_ALIASES: dict[str, str] = {
     "MISC_BUILDING_LEVELS_BY_SLOT": "misc_building_levels_by_slot",
     "WAREHOUSE_HOURS_OF_PRODUCTION": "warehouse_hours_of_production",
     "MIN_WAREHOUSE_LEVEL": "min_warehouse_level",
+    "MIN_WEAPONS_FACTORY_LEVEL": "min_weapons_factory_level",
     "CENTRAL_PLANET_SLOT": "central_planet_slot",
     "CENTRAL_PLANET_MIN_WAREHOUSE_LEVEL": "central_planet_min_warehouse_level",
     "OPTIMIZED_BUILDING_MAX_LEVELS": "optimized_building_max_levels",

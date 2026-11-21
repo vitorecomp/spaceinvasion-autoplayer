@@ -1827,6 +1827,15 @@ describe("ActionGraph 4-Tab Workspace", () => {
     fireEvent.click(allowDemCheckbox);
 
     fireEvent.change(minWhInput, { target: { value: "10" } });
+
+    const minB9Input = document.getElementById("co-param-min_weapons_factory_level") as HTMLInputElement;
+    expect(minB9Input).not.toBeNull();
+    expect(minB9Input.value).toBe("0");
+    const minB9Row = minB9Input.closest(".ag-param-item")!;
+    expect(minB9Row.querySelector(".ag-param-item-key")?.textContent).toBe("min_weapons_factory_level");
+    expect((minB9Row.querySelector(".ag-param-item-desc")?.textContent || "").length).toBeGreaterThan(80);
+    fireEvent.change(minB9Input, { target: { value: "8" } });
+
     fireEvent.click(document.getElementById("btn-co-run")!);
     await waitFor(() => {
       expect(
@@ -1834,6 +1843,7 @@ describe("ActionGraph 4-Tab Workspace", () => {
           (c) =>
             c.command === "config_optimizer_run" &&
             c.params?.min_warehouse_level === 10 &&
+            c.params?.min_weapons_factory_level === 8 &&
             c.params?.allow_demolition === true
         )
       ).toBe(true);

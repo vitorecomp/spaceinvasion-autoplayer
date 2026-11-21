@@ -308,28 +308,48 @@ export const ConfigOptimizerParamPanel: React.FC<ConfigOptimizerParamPanelProps>
               <p className="ag-param-group-sub">{CONFIG_OPTIMIZER_GROUP_SUBTITLES.miscLevels}</p>
             </div>
             <div className="ag-param-list">
-              {MISC_BUILDING_KEYS.map((bk) => (
-                <SchemaSettingField
-                  key={bk}
-                  variant="panel"
-                  id={`co-param-misc-${bk}`}
-                  doc={getConfigOptimizerMiscDoc(bk)}
-                  control="number"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={draft.misc_building_levels[bk] ?? "0"}
-                  onChange={(val) =>
-                    onPatchDraft((prev) => ({
-                      ...prev,
-                      misc_building_levels: {
-                        ...prev.misc_building_levels,
-                        [bk]: String(val),
-                      },
-                    }))
-                  }
-                />
-              ))}
+              {[...MISC_BUILDING_KEYS.slice(0, 3), "b9", ...MISC_BUILDING_KEYS.slice(3)].map((bk) =>
+                bk === "b9" ? (
+                  <SchemaSettingField
+                    key="b9"
+                    variant="panel"
+                    id="co-param-min_weapons_factory_level"
+                    doc={CONFIG_OPTIMIZER_PARAM_DOCS.min_weapons_factory_level}
+                    control="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={draft.min_weapons_factory_level ?? "0"}
+                    onChange={(val) =>
+                      onPatchDraft((prev) => ({
+                        ...prev,
+                        min_weapons_factory_level: String(val),
+                      }))
+                    }
+                  />
+                ) : (
+                  <SchemaSettingField
+                    key={bk}
+                    variant="panel"
+                    id={`co-param-misc-${bk}`}
+                    doc={getConfigOptimizerMiscDoc(bk)}
+                    control="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={draft.misc_building_levels[bk] ?? "0"}
+                    onChange={(val) =>
+                      onPatchDraft((prev) => ({
+                        ...prev,
+                        misc_building_levels: {
+                          ...prev.misc_building_levels,
+                          [bk]: String(val),
+                        },
+                      }))
+                    }
+                  />
+                )
+              )}
             </div>
           </div>
 

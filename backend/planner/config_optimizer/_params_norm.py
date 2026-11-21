@@ -276,6 +276,7 @@ def _normalize_params(raw_params: Mapping[str, object] | None) -> dict[str, obje
     merged["research_percent_of_universe_max"] = coerce_finite_float(merged["research_percent_of_universe_max"], 100.0)
     merged["warehouse_hours_of_production"] = coerce_finite_float(merged["warehouse_hours_of_production"], 24.0)
     merged["min_warehouse_level"] = coerce_int(merged.get("min_warehouse_level", 0), 0)
+    merged["min_weapons_factory_level"] = coerce_int(merged.get("min_weapons_factory_level", 0), 0)
     merged["central_planet_slot"] = coerce_int(merged["central_planet_slot"], 1)
     merged["central_planet_min_warehouse_level"] = coerce_int(merged["central_planet_min_warehouse_level"], 15)
     merged["catalogue_grid_size"] = max(16, coerce_int(merged["catalogue_grid_size"], 25000))

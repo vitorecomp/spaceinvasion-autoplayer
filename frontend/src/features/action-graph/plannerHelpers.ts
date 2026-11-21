@@ -201,6 +201,7 @@ export interface ConfigOptimizerDraft {
   research_percent_of_universe_max: string;
   warehouse_hours_of_production: string;
   min_warehouse_level: string;
+  min_weapons_factory_level: string;
   central_planet_slot: string;
   central_planet_min_warehouse_level: string;
   preserve_previous_specializations: boolean;
@@ -222,6 +223,7 @@ export const DEFAULT_CONFIG_OPTIMIZER_DRAFT: ConfigOptimizerDraft = {
   research_percent_of_universe_max: "100",
   warehouse_hours_of_production: "24",
   min_warehouse_level: "0",
+  min_weapons_factory_level: "0",
   central_planet_slot: "1",
   central_planet_min_warehouse_level: "15",
   preserve_previous_specializations: true,
