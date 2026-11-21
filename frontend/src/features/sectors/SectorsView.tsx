@@ -15,7 +15,11 @@ import type {
 } from "../../types/api";
 import { finiteNum, fmtInt } from "../../utils/formatters";
 import { SectorsAllTable } from "./SectorsAllTable";
-import { buildGalaxyStats } from "./sectorsHelpers";
+import {
+  buildGalaxyStats,
+  deriveSectorsTelemetry,
+  resolveSavedScannerSettings,
+} from "./sectorsHelpers";
 import { SectorsKpiStrip } from "./SectorsKpiStrip";
 import { SectorsQueueTable } from "./SectorsQueueTable";
 import { SectorsSplitPolicyCard } from "./SectorsSplitPolicyCard";
@@ -50,6 +54,7 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
       : {};
 
   const [homeRunsInput, setHomeRunsInput] = useState<string>("2");
+  const [homeMinDelayInput, setHomeMinDelayInput] = useState<string>("0.15");
   const [strategicBudgetInput, setStrategicBudgetInput] = useState<string>("50");
   const [strategicIntervalInput, setStrategicIntervalInput] = useState<string>("60");
   const [strategicMinSpaciaInput, setStrategicMinSpaciaInput] = useState<string>("2");
@@ -61,70 +66,24 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isPreviewPayload = Boolean(sectorsData?.preview);
-  const savedHomeRuns = Math.max(
-    0,
-    Math.min(
-      24,
-      Math.round(
-        finiteNum(
-          summary.saved_home_galaxy_sweeps_per_day ??
-            (!isPreviewPayload ? summary.home_galaxy_sweeps_per_day : undefined) ??
-            dashboard?.config?.home_galaxy_sweeps_per_day,
-          2
-        )
-      )
-    )
-  );
-  const savedBudget = Math.max(
-    0,
-    Math.min(
-      400,
-      Math.round(
-        finiteNum(
-          summary.saved_strategic_sweep_budget ??
-            (!isPreviewPayload ? summary.strategic_sweep_budget : undefined) ??
-            dashboard?.config?.strategic_sweep_budget,
-          50
-        )
-      )
-    )
-  );
-  const savedInterval = Math.max(
-    5,
-    Math.min(
-      1440,
-      Math.round(
-        finiteNum(
-          summary.saved_strategic_sweep_min_interval_minutes ??
-            (!isPreviewPayload ? summary.strategic_sweep_min_interval_minutes : undefined) ??
-            dashboard?.config?.strategic_sweep_min_interval_minutes,
-          60
-        )
-      )
-    )
-  );
-  const savedMinSpacia = Math.max(
-    1,
-    Math.min(
-      16,
-      Math.round(
-        finiteNum(
-          summary.saved_strategic_sweep_min_spacia ??
-            (!isPreviewPayload ? summary.strategic_sweep_min_spacia : undefined) ??
-            dashboard?.config?.strategic_sweep_min_spacia,
-          2
-        )
-      )
-    )
-  );
+  const saved = resolveSavedScannerSettings(summary, dashboard?.config, isPreviewPayload);
 
   useEffect(() => {
     if (scannerDirty || savingScanner) return;
-    setHomeRunsInput(String(savedHomeRuns));
-    setStrategicBudgetInput(String(savedBudget));
-    setStrategicIntervalInput(String(savedInterval));
-    setStrategicMinSpaciaInput(String(savedMinSpacia));
-  }, [savedHomeRuns, savedBudget, savedInterval, savedMinSpacia, scannerDirty, savingScanner]);
+    setHomeRunsInput(String(saved.homeRuns));
+    setHomeMinDelayInput(String(saved.homeMinDelay));
+    setStrategicBudgetInput(String(saved.budget));
+    setStrategicIntervalInput(String(saved.interval));
+    setStrategicMinSpaciaInput(String(saved.minSpacia));
+  }, [
+    saved.homeRuns,
+    saved.homeMinDelay,
+    saved.budget,
+    saved.interval,
+    saved.minSpacia,
+    scannerDirty,
+    savingScanner,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -132,20 +91,24 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     };
   }, []);
 
-  const parsedHomeRuns = Math.max(0, Math.min(24, Math.round(finiteNum(homeRunsInput, savedHomeRuns))));
-  const parsedBudget = Math.max(0, Math.min(400, Math.round(finiteNum(strategicBudgetInput, savedBudget))));
+  const parsedHomeRuns = Math.max(0, Math.min(24, Math.round(finiteNum(homeRunsInput, saved.homeRuns))));
+  const parsedHomeMinDelay =
+    Math.round(Math.max(0, Math.min(60, finiteNum(homeMinDelayInput, saved.homeMinDelay))) * 1000) /
+    1000;
+  const parsedBudget = Math.max(0, Math.min(400, Math.round(finiteNum(strategicBudgetInput, saved.budget))));
   const parsedInterval = Math.max(
     5,
-    Math.min(1440, Math.round(finiteNum(strategicIntervalInput, savedInterval)))
+    Math.min(1440, Math.round(finiteNum(strategicIntervalInput, saved.interval)))
   );
   const parsedMinSpacia = Math.max(
     1,
-    Math.min(16, Math.round(finiteNum(strategicMinSpaciaInput, savedMinSpacia)))
+    Math.min(16, Math.round(finiteNum(strategicMinSpaciaInput, saved.minSpacia)))
   );
 
   const scheduleQueuePreview = useCallback(
     (
       nextRuns: number,
+      nextMinDelay: number,
       nextBudget: number,
       nextInterval: number,
       nextMinSpacia: number,
@@ -156,10 +119,11 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
         previewTimerRef.current = null;
       }
       const matchesSaved =
-        nextRuns === savedHomeRuns &&
-        nextBudget === savedBudget &&
-        nextInterval === savedInterval &&
-        nextMinSpacia === savedMinSpacia;
+        nextRuns === saved.homeRuns &&
+        Math.abs(nextMinDelay - saved.homeMinDelay) < 1e-6 &&
+        nextBudget === saved.budget &&
+        nextInterval === saved.interval &&
+        nextMinSpacia === saved.minSpacia;
       setScannerDirty(!matchesSaved);
       const previewArg = matchesSaved
         ? null
@@ -189,10 +153,11 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     [
       galaxyFilter,
       refreshSectorsView,
-      savedBudget,
-      savedHomeRuns,
-      savedInterval,
-      savedMinSpacia,
+      saved.budget,
+      saved.homeMinDelay,
+      saved.homeRuns,
+      saved.interval,
+      saved.minSpacia,
       statusFilter,
     ]
   );
@@ -204,11 +169,29 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     if (v !== null) {
       scheduleQueuePreview(
         Math.max(0, Math.min(24, Math.round(v))),
+        parsedHomeMinDelay,
         parsedBudget,
         parsedInterval,
         parsedMinSpacia
       );
     }
+  };
+
+  const handleHomeMinDelayChange = (raw: string) => {
+    setHomeMinDelayInput(raw);
+    const v = raw.trim() === "" ? null : finiteNum(raw, null);
+    if (v === null) {
+      setScannerDirty(true);
+      return;
+    }
+    const clamped = Math.round(Math.max(0, Math.min(60, v)) * 1000) / 1000;
+    const matchesSaved =
+      parsedHomeRuns === saved.homeRuns &&
+      Math.abs(clamped - saved.homeMinDelay) < 1e-6 &&
+      parsedBudget === saved.budget &&
+      parsedInterval === saved.interval &&
+      parsedMinSpacia === saved.minSpacia;
+    setScannerDirty(!matchesSaved);
   };
 
   const handleStrategicBudgetChange = (raw: string) => {
@@ -218,6 +201,7 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     if (v !== null) {
       scheduleQueuePreview(
         parsedHomeRuns,
+        parsedHomeMinDelay,
         Math.max(0, Math.min(400, Math.round(v))),
         parsedInterval,
         parsedMinSpacia
@@ -232,6 +216,7 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     if (v !== null) {
       scheduleQueuePreview(
         parsedHomeRuns,
+        parsedHomeMinDelay,
         parsedBudget,
         Math.max(5, Math.min(1440, Math.round(v))),
         parsedMinSpacia
@@ -246,6 +231,7 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     if (v !== null) {
       scheduleQueuePreview(
         parsedHomeRuns,
+        parsedHomeMinDelay,
         parsedBudget,
         parsedInterval,
         Math.max(1, Math.min(16, Math.round(v)))
@@ -287,6 +273,7 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
 
   const buildScannerConfigPatch = () => ({
     home_galaxy_sweeps_per_day: parsedHomeRuns,
+    home_galaxy_min_page_delay_seconds: parsedHomeMinDelay,
     strategic_sweep_budget: parsedBudget,
     strategic_sweep_min_interval_minutes: parsedInterval,
     strategic_sweep_min_spacia: parsedMinSpacia,
@@ -302,13 +289,14 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     try {
       await apiCommand({ command: "update_config", config: patch });
       setHomeRunsInput(String(patch.home_galaxy_sweeps_per_day));
+      setHomeMinDelayInput(String(patch.home_galaxy_min_page_delay_seconds));
       setStrategicBudgetInput(String(patch.strategic_sweep_budget));
       setStrategicIntervalInput(String(patch.strategic_sweep_min_interval_minutes));
       setStrategicMinSpaciaInput(String(patch.strategic_sweep_min_spacia));
       setScannerDirty(false);
       setPreviewPending(false);
       showFeedback(
-        `Scanner settings saved: Home ${patch.home_galaxy_sweeps_per_day}x/day · Strategic budget ${patch.strategic_sweep_budget} sys (>=${patch.strategic_sweep_min_spacia} Spacia, ${patch.strategic_sweep_min_interval_minutes}m cooldown).`,
+        `Scanner settings saved: Home ${patch.home_galaxy_sweeps_per_day}x/day (>=${patch.home_galaxy_min_page_delay_seconds}s/page) · Strategic budget ${patch.strategic_sweep_budget} sys (>=${patch.strategic_sweep_min_spacia} Spacia, ${patch.strategic_sweep_min_interval_minutes}m cooldown).`,
         "ok"
       );
       await refreshSectorsView(galaxyFilter, galaxyFilter > 0 || statusFilter === "unscanned", null);
@@ -409,88 +397,23 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     }
   };
 
-  const sweepMeta = dashboard?.galaxy_sweep;
-  const homeGalaxy = Math.max(
-    1,
-    Math.min(14, Math.round(finiteNum(summary.home_galaxy ?? sweepMeta?.home_galaxy, 1)))
-  );
-  const galCovPct = Math.max(
-    0,
-    Math.min(100, finiteNum(summary.coverage_pct ?? sweepMeta?.coverage_pct, 0))
-  );
-  const galExplored = Math.round(
-    finiteNum(summary.explored_systems ?? sweepMeta?.explored_systems, allSectors.length)
-  );
-  const galTotal = Math.max(
-    1,
-    Math.round(finiteNum(summary.total_systems ?? sweepMeta?.total_systems, 400))
-  );
-  const uniExplored = Math.round(
-    finiteNum(
-      summary.universe_explored_systems ?? sweepMeta?.universe_explored_systems,
-      galExplored
-    )
-  );
-  const uniTotal = Math.max(
-    1,
-    Math.round(finiteNum(summary.universe_total_systems ?? sweepMeta?.universe_total_systems, 5600))
-  );
-  const uniCovPct = Math.max(
-    0,
-    Math.min(
-      100,
-      finiteNum(
-        summary.universe_coverage_pct ?? sweepMeta?.universe_coverage_pct,
-        (uniExplored / uniTotal) * 100
-      )
-    )
-  );
-  const totalScannedAll = Math.round(
-    finiteNum(summary.total_scanned_all_galaxies ?? summary.scanned_sectors, allSectors.length)
+  const tel = deriveSectorsTelemetry(
+    summary,
+    dashboard?.galaxy_sweep,
+    allSectors.length,
+    scanQueue.length
   );
   const queueDiscCount = scanQueue.filter((q) => q.phase === "exploratory").length;
   const queueRefCount = scanQueue.length - queueDiscCount;
   const originLabel = sectorsData?.origin_coords || activePlanet?.coords || "--";
-  const queueScopeLabel = `G≠${homeGalaxy} SPACIA`;
+  const queueScopeLabel = `G≠${tel.homeGalaxy} SPACIA`;
   const isShowingPreview = scannerDirty || isPreviewPayload;
-  const sweepInProgress = Boolean(sweepMeta?.in_progress);
-  const activeSweepMode = String(sweepMeta?.active_sweep_mode || "");
-  const strategicEligibleCount = Math.max(
-    0,
-    Math.round(finiteNum(summary.strategic_eligible_count, scanQueue.length))
-  );
-  const strategicDueCount = Math.max(
-    0,
-    Math.round(finiteNum(summary.strategic_due_count, scanQueue.length))
-  );
-  const universeCursorGalaxy = Math.max(
-    1,
-    Math.min(
-      14,
-      Math.round(finiteNum(summary.universe_cursor_galaxy ?? sweepMeta?.universe_cursor_galaxy, 1))
-    )
-  );
-  const universeCursorSystem = Math.max(
-    1,
-    Math.min(
-      400,
-      Math.round(finiteNum(summary.universe_cursor_system ?? sweepMeta?.universe_cursor_system, 1))
-    )
-  );
-  const universePagesDone = Math.max(
-    0,
-    Math.round(finiteNum(summary.universe_pages_done ?? sweepMeta?.universe_pages_done, 0))
-  );
-  const universeTotalPages = Math.max(
-    400,
-    Math.round(finiteNum(summary.universe_total_pages ?? sweepMeta?.universe_total_pages, uniTotal))
-  );
   const autoEnabled = Boolean(dashboard?.config?.allow_galaxy_scan ?? summary.allow_galaxy_scan);
-  const statusReadoutText = sweepInProgress
-    ? `RUNNING ${(activeSweepMode || "SWEEP").toUpperCase()} · BLOCK=${dashboard?.config?.galaxy_scan_block_other_actions !== false ? "ON" : "OFF"}`
+  const statusReadoutText = tel.sweepInProgress
+    ? `RUNNING ${(tel.activeSweepMode || "SWEEP").toUpperCase()} · BLOCK=${dashboard?.config?.galaxy_scan_block_other_actions !== false ? "ON" : "OFF"}`
     : previewPending
       ? `UPDATING PREVIEW · BUDGET ${fmtInt(parsedBudget)} SYS · >=${parsedMinSpacia} SPACIA · ${parsedInterval}M`
-      : `${autoEnabled ? "AUTO ON" : "AUTO SUSPENDED"} · HOME G${homeGalaxy} ${parsedHomeRuns}x/DAY · STRATEGIC ${fmtInt(scanQueue.length)} QUEUED (${fmtInt(strategicDueCount)} DUE)${isShowingPreview ? " · PREVIEW*" : ""}`;
+      : `${autoEnabled ? "AUTO ON" : "AUTO SUSPENDED"} · HOME G${tel.homeGalaxy} ${parsedHomeRuns}x/DAY (>=${parsedHomeMinDelay}s) · STRATEGIC ${fmtInt(scanQueue.length)} QUEUED (${fmtInt(tel.strategicDueCount)} DUE)${isShowingPreview ? " · PREVIEW*" : ""}`;
 
   return (
     <section
@@ -501,40 +424,46 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     >
       <SectorsKpiStrip
         summary={summary}
-        totalScannedAll={totalScannedAll}
-        galCovPct={galCovPct}
-        galExplored={galExplored}
-        galTotal={galTotal}
-        uniCovPct={uniCovPct}
-        uniExplored={uniExplored}
-        uniTotal={uniTotal}
+        totalScannedAll={tel.totalScannedAll}
+        galCovPct={tel.galCovPct}
+        galExplored={tel.galExplored}
+        galTotal={tel.galTotal}
+        uniCovPct={tel.uniCovPct}
+        uniExplored={tel.uniExplored}
+        uniTotal={tel.uniTotal}
       />
 
       <SectorsSplitPolicyCard
-        homeGalaxy={homeGalaxy}
+        homeGalaxy={tel.homeGalaxy}
         homeRunsInput={homeRunsInput}
+        homeMinDelayInput={homeMinDelayInput}
         strategicBudgetInput={strategicBudgetInput}
         strategicIntervalInput={strategicIntervalInput}
         strategicMinSpaciaInput={strategicMinSpaciaInput}
         parsedHomeRuns={parsedHomeRuns}
-        strategicEligibleCount={strategicEligibleCount}
-        strategicDueCount={strategicDueCount}
-        universeCursorGalaxy={universeCursorGalaxy}
-        universeCursorSystem={universeCursorSystem}
-        universePagesDone={universePagesDone}
-        universeTotalPages={universeTotalPages}
-        activeSweepMode={activeSweepMode}
-        sweepInProgress={sweepInProgress}
+        parsedHomeMinDelay={parsedHomeMinDelay}
+        strategicEligibleCount={tel.strategicEligibleCount}
+        strategicDueCount={tel.strategicDueCount}
+        universeCursorGalaxy={tel.universeCursorGalaxy}
+        universeCursorSystem={tel.universeCursorSystem}
+        universePagesDone={tel.universePagesDone}
+        universeTotalPages={tel.universeTotalPages}
+        activeSweepMode={tel.activeSweepMode}
+        sweepInProgress={tel.sweepInProgress}
         scannerDirty={scannerDirty}
         savingScanner={savingScanner}
         busyMode={busyMode}
         statusReadoutText={statusReadoutText}
         onHomeRunsChange={handleHomeRunsChange}
+        onHomeMinDelayChange={handleHomeMinDelayChange}
         onStrategicBudgetChange={handleStrategicBudgetChange}
         onStrategicIntervalChange={handleStrategicIntervalChange}
         onStrategicMinSpaciaChange={handleStrategicMinSpaciaChange}
         onHomeRunsBlur={() => {
           if (homeRunsInput.trim() === "") setHomeRunsInput(String(parsedHomeRuns));
+        }}
+        onHomeMinDelayBlur={() => {
+          if (homeMinDelayInput.trim() === "") setHomeMinDelayInput(String(parsedHomeMinDelay));
         }}
         onStrategicBudgetBlur={() => {
           if (strategicBudgetInput.trim() === "") setStrategicBudgetInput(String(parsedBudget));
@@ -572,8 +501,8 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
         galaxyStats={galaxyStats}
         galaxyFilter={galaxyFilter}
         statusFilter={statusFilter}
-        totalScannedAll={totalScannedAll}
-        uniTotal={uniTotal}
+        totalScannedAll={tel.totalScannedAll}
+        uniTotal={tel.uniTotal}
         originLabel={originLabel}
         refreshingSector={refreshingSector}
         onSelectGalaxy={handleSelectGalaxy}

@@ -123,3 +123,117 @@ export function buildGalaxyStats(
     };
   });
 }
+
+export interface SavedScannerSettings {
+  homeRuns: number;
+  homeMinDelay: number;
+  budget: number;
+  interval: number;
+  minSpacia: number;
+}
+
+export function resolveSavedScannerSettings(
+  summary: Record<string, any>,
+  cfg: Record<string, any> | undefined,
+  isPreviewPayload: boolean
+): SavedScannerSettings {
+  const clampInt = (val: unknown, fb: number, lo: number, hi: number) =>
+    Math.max(lo, Math.min(hi, Math.round(finiteNum(val, fb))));
+  const rawDelay = finiteNum(
+    summary.saved_home_galaxy_min_page_delay_seconds ??
+      (!isPreviewPayload ? summary.home_galaxy_min_page_delay_seconds : undefined) ??
+      cfg?.home_galaxy_min_page_delay_seconds,
+    0.15
+  );
+  return {
+    homeRuns: clampInt(
+      summary.saved_home_galaxy_sweeps_per_day ??
+        (!isPreviewPayload ? summary.home_galaxy_sweeps_per_day : undefined) ??
+        cfg?.home_galaxy_sweeps_per_day,
+      2,
+      0,
+      24
+    ),
+    homeMinDelay: Math.round(Math.max(0, Math.min(60, rawDelay)) * 1000) / 1000,
+    budget: clampInt(
+      summary.saved_strategic_sweep_budget ??
+        (!isPreviewPayload ? summary.strategic_sweep_budget : undefined) ??
+        cfg?.strategic_sweep_budget,
+      50,
+      0,
+      400
+    ),
+    interval: clampInt(
+      summary.saved_strategic_sweep_min_interval_minutes ??
+        (!isPreviewPayload ? summary.strategic_sweep_min_interval_minutes : undefined) ??
+        cfg?.strategic_sweep_min_interval_minutes,
+      60,
+      5,
+      1440
+    ),
+    minSpacia: clampInt(
+      summary.saved_strategic_sweep_min_spacia ??
+        (!isPreviewPayload ? summary.strategic_sweep_min_spacia : undefined) ??
+        cfg?.strategic_sweep_min_spacia,
+      2,
+      1,
+      16
+    ),
+  };
+}
+
+export function deriveSectorsTelemetry(
+  summary: Record<string, any>,
+  sweepMeta: Record<string, any> | undefined,
+  allSectorsLen: number,
+  scanQueueLen: number
+) {
+  const homeGalaxy = Math.max(1, Math.min(14, Math.round(finiteNum(summary.home_galaxy ?? sweepMeta?.home_galaxy, 1))));
+  const galCovPct = Math.max(0, Math.min(100, finiteNum(summary.coverage_pct ?? sweepMeta?.coverage_pct, 0)));
+  const galExplored = Math.round(finiteNum(summary.explored_systems ?? sweepMeta?.explored_systems, allSectorsLen));
+  const galTotal = Math.max(1, Math.round(finiteNum(summary.total_systems ?? sweepMeta?.total_systems, 400)));
+  const uniExplored = Math.round(
+    finiteNum(summary.universe_explored_systems ?? sweepMeta?.universe_explored_systems, galExplored)
+  );
+  const uniTotal = Math.max(
+    1,
+    Math.round(finiteNum(summary.universe_total_systems ?? sweepMeta?.universe_total_systems, 5600))
+  );
+  const uniCovPct = Math.max(
+    0,
+    Math.min(100, finiteNum(summary.universe_coverage_pct ?? sweepMeta?.universe_coverage_pct, (uniExplored / uniTotal) * 100))
+  );
+  const totalScannedAll = Math.round(
+    finiteNum(summary.total_scanned_all_galaxies ?? summary.scanned_sectors, allSectorsLen)
+  );
+  return {
+    homeGalaxy,
+    galCovPct,
+    galExplored,
+    galTotal,
+    uniExplored,
+    uniTotal,
+    uniCovPct,
+    totalScannedAll,
+    sweepInProgress: Boolean(sweepMeta?.in_progress),
+    activeSweepMode: String(sweepMeta?.active_sweep_mode || ""),
+    strategicEligibleCount: Math.max(0, Math.round(finiteNum(summary.strategic_eligible_count, scanQueueLen))),
+    strategicDueCount: Math.max(0, Math.round(finiteNum(summary.strategic_due_count, scanQueueLen))),
+    universeCursorGalaxy: Math.max(
+      1,
+      Math.min(14, Math.round(finiteNum(summary.universe_cursor_galaxy ?? sweepMeta?.universe_cursor_galaxy, 1)))
+    ),
+    universeCursorSystem: Math.max(
+      1,
+      Math.min(400, Math.round(finiteNum(summary.universe_cursor_system ?? sweepMeta?.universe_cursor_system, 1)))
+    ),
+    universePagesDone: Math.max(
+      0,
+      Math.round(finiteNum(summary.universe_pages_done ?? sweepMeta?.universe_pages_done, 0))
+    ),
+    universeTotalPages: Math.max(
+      400,
+      Math.round(finiteNum(summary.universe_total_pages ?? sweepMeta?.universe_total_pages, uniTotal))
+    ),
+  };
+}

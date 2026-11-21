@@ -195,6 +195,11 @@ def _prepare_explicit_mode_batch(
     cfg_jitter_s: float,
     owned_gals: Sequence[int],
 ) -> SweepBatchPlan:
+    if eff_mode == "home":
+        cfg_delay_s = round(
+            max(0.0, min(60.0, safe_api_float(ctx.strategy_config.home_galaxy_min_page_delay_seconds, 0.15))), 3
+        )
+        cfg_jitter_s = 0.0
     targets, sel_mode, phase_lbl, pure_arrows, plan_d, summary = build_mode_sweep_targets_locked(
         ctx,
         sw_state,
@@ -251,9 +256,9 @@ def prepare_sweep_batch_locked(
     collect_colonies = bool(allocated_normal < max_planets_cap)
     cfg_delay_s = round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3)
     cfg_jitter_s = round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3)
-    eff_mode = normalize_sweep_mode(mode)
-    if eff_mode is None and pages is None and galaxy is None and start_system is None:
-        eff_mode = "home"
+    eff_mode = normalize_sweep_mode(mode) or (
+        "home" if (pages is None and galaxy is None and start_system is None) else None
+    )
     if eff_mode is not None:
         return _prepare_explicit_mode_batch(
             ctx,
@@ -275,12 +280,8 @@ def prepare_sweep_batch_locked(
     cur_gal, cur_sys = resolve_initial_cursor(
         ctx, sw_state, owned_gals, galaxy=galaxy, start_system=start_system, total_pages=total_pages, max_g=max_g
     )
-
-    smart_plan: dict[str, object] | None = None
-    sweep_targets: list[tuple[int, int]] = []
-    contiguous_tail: tuple[int, int] | None = None
-    if start_system is None:
-        smart_plan, sweep_targets = _select_smart_targets(
+    smart_plan, sweep_targets = (
+        _select_smart_targets(
             ctx,
             sw_state,
             total_pages=total_pages,
@@ -289,6 +290,10 @@ def prepare_sweep_batch_locked(
             sweep_started_ts=sweep_started_ts,
             max_g=max_g,
         )
+        if start_system is None
+        else (None, [])
+    )
+    contiguous_tail: tuple[int, int] | None = None
     selection_mode = "smart" if sweep_targets else "contiguous"
     if not sweep_targets:
         sweep_targets, contiguous_tail, smart_plan, smart_summary = _build_contiguous_fallback(

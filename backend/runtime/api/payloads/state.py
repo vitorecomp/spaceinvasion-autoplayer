@@ -314,6 +314,7 @@ class StrategyConfigData:
     min_colony_fields: int = field(default=300, metadata=OPT)
     max_planets: int = field(default=11, metadata=OPT)
     home_galaxy_sweeps_per_day: int = field(default=2, metadata=OPT)
+    home_galaxy_min_page_delay_seconds: float = field(default=0.15, metadata=OPT)
     strategic_sweep_budget: int = field(default=50, metadata=OPT)
     strategic_sweep_min_interval_minutes: int = field(default=60, metadata=OPT)
     strategic_sweep_min_spacia: int = field(default=2, metadata=OPT)

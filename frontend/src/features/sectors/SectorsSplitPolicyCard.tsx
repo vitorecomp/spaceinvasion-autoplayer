@@ -4,10 +4,12 @@ import { fmtInt } from "../../utils/formatters";
 export interface SectorsSplitPolicyCardProps {
   homeGalaxy: number;
   homeRunsInput: string;
+  homeMinDelayInput: string;
   strategicBudgetInput: string;
   strategicIntervalInput: string;
   strategicMinSpaciaInput: string;
   parsedHomeRuns: number;
+  parsedHomeMinDelay: number;
   strategicEligibleCount: number;
   strategicDueCount: number;
   universeCursorGalaxy: number;
@@ -21,10 +23,12 @@ export interface SectorsSplitPolicyCardProps {
   busyMode: string | null;
   statusReadoutText: string;
   onHomeRunsChange: (raw: string) => void;
+  onHomeMinDelayChange: (raw: string) => void;
   onStrategicBudgetChange: (raw: string) => void;
   onStrategicIntervalChange: (raw: string) => void;
   onStrategicMinSpaciaChange: (raw: string) => void;
   onHomeRunsBlur: () => void;
+  onHomeMinDelayBlur: () => void;
   onStrategicBudgetBlur: () => void;
   onStrategicIntervalBlur: () => void;
   onStrategicMinSpaciaBlur: () => void;
@@ -39,10 +43,12 @@ export interface SectorsSplitPolicyCardProps {
 export const SectorsSplitPolicyCard: React.FC<SectorsSplitPolicyCardProps> = ({
   homeGalaxy,
   homeRunsInput,
+  homeMinDelayInput,
   strategicBudgetInput,
   strategicIntervalInput,
   strategicMinSpaciaInput,
   parsedHomeRuns,
+  parsedHomeMinDelay,
   strategicEligibleCount,
   strategicDueCount,
   universeCursorGalaxy,
@@ -56,10 +62,12 @@ export const SectorsSplitPolicyCard: React.FC<SectorsSplitPolicyCardProps> = ({
   busyMode,
   statusReadoutText,
   onHomeRunsChange,
+  onHomeMinDelayChange,
   onStrategicBudgetChange,
   onStrategicIntervalChange,
   onStrategicMinSpaciaChange,
   onHomeRunsBlur,
+  onHomeMinDelayBlur,
   onStrategicBudgetBlur,
   onStrategicIntervalBlur,
   onStrategicMinSpaciaBlur,
@@ -74,10 +82,11 @@ export const SectorsSplitPolicyCard: React.FC<SectorsSplitPolicyCardProps> = ({
   const clampedDone = Math.max(0, Math.min(safeUniTot, universePagesDone));
   const uniPct = Math.max(0, Math.min(100, (clampedDone / safeUniTot) * 100));
   const cursorLabel = `${String(universeCursorGalaxy).padStart(2, "0")}:${String(universeCursorSystem).padStart(3, "0")}`;
+  const delayTag = `>=${parsedHomeMinDelay.toFixed(2).replace(/\.?0+$/, (m) => (m.startsWith(".") ? "" : m))}s/page`;
   const homeCadence =
     parsedHomeRuns <= 0
-      ? "Auto schedule OFF (manual only)"
-      : `Every ${(24 / parsedHomeRuns).toFixed(1)}h · 400 sys via arrows`;
+      ? `Auto OFF (manual only) · ${delayTag} · 400 sys`
+      : `Every ${(24 / parsedHomeRuns).toFixed(1)}h · ${delayTag} · 400 sys via arrows`;
   const uniBtnLabel =
     busyMode === "universe" || (sweepInProgress && activeSweepMode === "universe")
       ? "Scanning Universe..."
@@ -135,6 +144,19 @@ export const SectorsSplitPolicyCard: React.FC<SectorsSplitPolicyCardProps> = ({
                 value={homeRunsInput}
                 onChange={(e) => onHomeRunsChange(e.target.value)}
                 onBlur={onHomeRunsBlur}
+              />
+            </label>
+            <label className="sector-split-field tabular" htmlFor="sec-home-min-delay">
+              Min Delay (s)
+              <input
+                type="number"
+                id="sec-home-min-delay"
+                min={0}
+                max={60}
+                step={0.05}
+                value={homeMinDelayInput}
+                onChange={(e) => onHomeMinDelayChange(e.target.value)}
+                onBlur={onHomeMinDelayBlur}
               />
             </label>
             <button

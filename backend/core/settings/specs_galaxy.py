@@ -59,6 +59,27 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="home_galaxy_min_page_delay_seconds",
+        title="Current Galaxy Sweep Min Time Between Pages (s)",
+        group="galaxy",
+        kind="float",
+        default=0.15,
+        min_value=0.0,
+        max_value=60.0,
+        step=0.05,
+        unit="s",
+        control="number",
+        bounds_label="default: 0.15 · 0.0–60.0 s",
+        summary="Minimum elapsed seconds between consecutive arrow steps during Current Galaxy Sweep.",
+        mechanics_help=(
+            "Type 1 (Current Galaxy Sweep): minimum elapsed wall-clock seconds between consecutive "
+            "in-place arrow steps across systems 1–400 (measured from the start of the previous "
+            "page step so AJAX and DB time is already subtracted, reusing a single attached "
+            "ChromeDriver session across the entire sweep). Set to 0.0 for unthrottled arrow speed "
+            "(server rate-limit guards remain active). Accepts floats from 0.0 to 60.0 seconds."
+        ),
+    ),
+    SettingSpec(
         key="strategic_sweep_budget",
         title="Strategic Sector Sweep Budget (Systems / Run)",
         group="galaxy",
