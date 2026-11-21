@@ -93,6 +93,8 @@ HISTORY_TABLES: tuple[str, ...] = (
     "field_conflict_events",
     "hourly_production_history",
     "schema_migration_events",
+    "plan_eval_samples",
+    "runtime_events",
 )
 
 GAME_REQUIRED_TABLES: tuple[str, ...] = (*HOT_TABLES, *HISTORY_TABLES)
@@ -137,7 +139,7 @@ def query_db_summary(
     recent_actions_limit: int = 12,
     spy_targets_limit: int = 25,
 ) -> DbSummaryRecord:
-    """Collect PostgreSQL size, 40-table row counts, tiers, latest timestamps, and dashboard previews."""
+    """Collect PostgreSQL size, 42-table row counts, tiers, latest timestamps, and dashboard previews."""
     count_exprs: list[ColumnElement[object]] = [
         select(func.count()).select_from(Base.metadata.tables[tbl]).scalar_subquery().label(tbl)
         for tbl in GAME_REQUIRED_TABLES

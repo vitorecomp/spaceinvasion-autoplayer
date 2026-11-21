@@ -50,7 +50,7 @@ from tests.unit.db.test_live_backup_stamp import LIVE_BACKUP_ENV_VAR, _restore_d
 from tests.unit.db.test_repos_wave_a import _audit_module_standards
 
 _REPO_ROOT: Path = Path(__file__).resolve().parents[3]
-_HEAD_REVISION: str = "0004"
+_HEAD_REVISION: str = "0005"
 _LARGE_TABLES: frozenset[str] = frozenset(
     {
         "galaxy_slot_history",
@@ -137,7 +137,7 @@ def _assert_0003_constraints_enforce(db: DatabaseEngine) -> None:
 def test_phase3c_upgrade_downgrade_roundtrip_preserves_data_and_zero_drift(
     pg_harness: DisposablePostgresServer,
 ) -> None:
-    """`0001 -> 0002 -> 0003 -> 0004 -> downgrade('0001') -> upgrade('0004')` is lossless with zero drift."""
+    """`0001 -> 0002 -> 0003 -> head -> downgrade('0001') -> upgrade(head)` is lossless with zero drift."""
     dsn = pg_harness.create_database(prefix="p3c_rt", from_template=False)
 
     with DatabaseEngine.from_dsn(dsn, pool_size=2, max_overflow=0) as db:
@@ -162,7 +162,7 @@ def test_phase3c_upgrade_downgrade_roundtrip_preserves_data_and_zero_drift(
             brin_cnt: object = s.execute(
                 text("SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public' AND indexdef ILIKE '%USING brin%'")
             ).scalar_one()
-            assert isinstance(brin_cnt, int) and brin_cnt == 7
+            assert isinstance(brin_cnt, int) and brin_cnt == 9
             ev_names = list(
                 s.execute(select(SchemaMigrationEvent.name).order_by(SchemaMigrationEvent.id.asc())).scalars().all()
             )
@@ -171,6 +171,7 @@ def test_phase3c_upgrade_downgrade_roundtrip_preserves_data_and_zero_drift(
                 "0002_jsonb_payload_columns",
                 "0003_foreign_keys_and_checks",
                 "0004_composite_partial_brin_indexes",
+                "0005_plan_eval_telemetry",
             ]
 
         with db.engine.begin() as conn:

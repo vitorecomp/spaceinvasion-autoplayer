@@ -16,6 +16,7 @@ from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_cooldown_s
 from backend.runtime.bridge._helpers import bounded_api_str, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
+from backend.runtime.bridge._ledgers_plan_eval import safe_action_details
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -333,6 +334,7 @@ def record_action_and_manual_queue(
         executed=res.executed,
         dry_run=res.dry_run,
         message=res.message,
+        details=safe_action_details(ctx, res.action),
     )
     if res.executed and not dry_run:
         if manual_queue_id is not None and hooks.on_record_manual_queue_completion is not None:

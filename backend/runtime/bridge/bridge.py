@@ -15,6 +15,7 @@ from backend.runtime.bridge._context import BridgeContext, ClientFactory
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import sanitize_json_dict
+from backend.runtime.bridge._ledgers_plan_eval import record_boot_event
 from backend.runtime.bridge.execution import ActionExecutionService
 from backend.runtime.bridge.galaxy_sweep import GalaxySweepService
 from backend.runtime.bridge.intel_sync import IntelSyncService
@@ -126,6 +127,7 @@ class ModularGameApiBridge:
         if self.ctx.db is not None:
             self.state_cache.refresh_raid_targets_locked(limit=100)
             self.intel_sync.hydrate_colony_attempt_seen()
+            record_boot_event(self.ctx)
         self.views.publish_snapshot()
 
     @property

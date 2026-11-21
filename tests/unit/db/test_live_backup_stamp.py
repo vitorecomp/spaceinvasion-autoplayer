@@ -106,7 +106,7 @@ def _assert_restored_db_matches_and_stamps(restored_dsn: str) -> None:
         assert get_current_revision(db) == BASELINE_REVISION
 
         up_res = upgrade_database(db, "head", backup_fn=NO_BACKUP)
-        assert up_res.current_revision == "0004"
+        assert up_res.current_revision == "0005"
         assert verify_models_match_migrations(db) == []
 
         with db_uow(db) as session:

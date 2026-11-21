@@ -1,0 +1,246 @@
+"""Pure period metrics for `plan_outcomes_report.py`: no database, no clock, plain rows in and numbers out.
+
+A period is a half-open time range `[start, end)`. Every function takes rows already read from
+PostgreSQL (tuples in time order) and returns the figure for one period, so each can be tested alone.
+"""
+
+from __future__ import annotations
+
+import bisect
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+import datetime as dt
+
+RESOURCES: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
+STOP_GAP_SECONDS: float = 300.0
+BUILDING_GROUPS: dict[str, frozenset[str]] = {
+    "mines": frozenset({"b1", "b3", "b4"}),
+    "furnace": frozenset({"b2"}),
+    "energy": frozenset({"b5", "b6"}),
+    "warehouses": frozenset({"b11", "b12", "b13", "b14"}),
+}
+
+# (ts, active_builders, pig_iron/h, metal/h, kryptonite/h, spice/h): one row per recorded minute.
+SeriesRow = tuple[float, int, float, float, float, float]
+# (ts, planet_id, {building key: level}, Blast furnace % or None when the row did not say).
+SnapshotRow = tuple[float, int, Mapping[str, int], int | None]
+# (ts, {resource: stock}, {resource: warehouse capacity}) for one colony at one moment.
+StorageRow = tuple[float, Mapping[str, float], Mapping[str, float]]
+LevelUp = tuple[str, int, int]
+
+
+@dataclass(frozen=True)
+class Period:
+    """A labelled half-open time range `[start, end)` in epoch seconds."""
+
+    label: str
+    start: float
+    end: float
+
+    @property
+    def hours(self) -> float:
+        return max(0.0, self.end - self.start) / 3600.0
+
+    def holds(self, ts: float) -> bool:
+        return self.start <= ts < self.end
+
+
+def parse_utc(text: str) -> float:
+    """Parse an ISO 8601 date-time as epoch seconds; a value without an offset is read as UTC."""
+    parsed = dt.datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.timestamp()
+
+
+def build_periods(marks: Sequence[tuple[str, float]], until: float) -> list[Period]:
+    """Turn `label=time` marks into consecutive periods; the last one ends at `until`.
+
+    A mark at or after `until` starts no period.
+    """
+    ordered = sorted((mark for mark in marks if mark[1] < until), key=lambda mark: mark[1])
+    periods: list[Period] = []
+    for idx, (label, start) in enumerate(ordered):
+        end = ordered[idx + 1][1] if idx + 1 < len(ordered) else until
+        if end > start:
+            periods.append(Period(label, start, end))
+    return periods
+
+
+def running_stats(series: Sequence[SeriesRow], period: Period, *, gap_s: float = STOP_GAP_SECONDS) -> dict[str, float]:
+    """Builders busy and Metal made per hour, weighted by time while the bot ran (gaps over 5 minutes left out)."""
+    weighted_builders = weighted_metal = seconds = 0.0
+    for cur, nxt in zip(series, series[1:], strict=False):
+        step = nxt[0] - cur[0]
+        if not period.holds(cur[0]) or step <= 0.0 or step > gap_s:
+            continue
+        weighted_builders += cur[1] * step
+        weighted_metal += cur[3] * step
+        seconds += step
+    if seconds <= 0.0:
+        return {"builders": float("nan"), "metal_per_hour": float("nan"), "running_hours": 0.0}
+    return {
+        "builders": weighted_builders / seconds,
+        "metal_per_hour": weighted_metal / seconds,
+        "running_hours": seconds / 3600.0,
+    }
+
+
+def growth_pct_per_hour(series: Sequence[SeriesRow], period: Period, column: int, *, window_s: float = 900.0) -> float:
+    """Growth of one hourly rate over the period, in percent per hour, from the mean near each end."""
+    times = [row[0] for row in series]
+
+    def mean_near(ts: float) -> float:
+        lo, hi = bisect.bisect_left(times, ts - window_s), bisect.bisect_right(times, ts + window_s)
+        values = [series[i][column] for i in range(lo, hi)]
+        return sum(values) / len(values) if values else float("nan")
+
+    first, last = mean_near(period.start), mean_near(period.end)
+    if not (first > 0.0) or last != last or period.hours <= 0.0:
+        return float("nan")
+    return 100.0 * (last / first - 1.0) / period.hours
+
+
+class EmpireTimeline:
+    """Building levels and furnace settings of every colony over time, rebuilt from colony snapshots."""
+
+    def __init__(self, snapshots: Sequence[SnapshotRow]) -> None:
+        self._times: list[float] = []
+        self._levels: list[dict[int, dict[str, int]]] = []
+        self._furnace_pct: list[dict[int, int]] = []
+        self._level_ups: list[tuple[float, LevelUp]] = []
+        levels: dict[int, dict[str, int]] = {}
+        pct: dict[int, int] = {}
+        for ts, planet_id, buildings, furnace_pct in snapshots:
+            previous = levels.get(planet_id)
+            if previous is not None:
+                for key, level in buildings.items():
+                    if level > previous.get(key, 0):
+                        self._level_ups.append((ts, (key, previous.get(key, 0), level)))
+            levels = {**levels, planet_id: dict(buildings)}
+            if furnace_pct is not None:
+                pct = {**pct, planet_id: max(0, min(100, furnace_pct))}
+            self._times.append(ts)
+            self._levels.append(levels)
+            self._furnace_pct.append(pct)
+
+    def level_ups(self, period: Period) -> list[LevelUp]:
+        """Every `(building, from level, to level)` seen to rise inside the period."""
+        return [step for ts, step in self._level_ups if period.holds(ts)]
+
+    def furnace(self, period: Period, capacity_of: Callable[[int], float]) -> dict[str, float]:
+        """Time-weighted furnace capacity and the part of it switched on; `capacity_of` maps a level to Metal/h."""
+        capacity = switched_on = seconds = 0.0
+        idx = max(0, bisect.bisect_right(self._times, period.start) - 1)
+        while idx < len(self._times) and self._times[idx] < period.end:
+            start = max(period.start, self._times[idx])
+            end = min(period.end, self._times[idx + 1]) if idx + 1 < len(self._times) else period.end
+            if end > start:
+                pct = self._furnace_pct[idx]
+                for planet_id, buildings in self._levels[idx].items():
+                    cap = capacity_of(buildings.get("b2", 0))
+                    capacity += cap * (end - start)
+                    switched_on += cap * pct.get(planet_id, 100) / 100.0 * (end - start)
+                seconds += end - start
+            idx += 1
+        if seconds <= 0.0 or capacity <= 0.0:
+            return {"capacity": float("nan"), "on": float("nan"), "share_on": float("nan")}
+        return {"capacity": capacity / seconds, "on": switched_on / seconds, "share_on": switched_on / capacity}
+
+
+def spend_by_group(
+    level_ups: Sequence[LevelUp], cost_of: Callable[[str, int], Mapping[str, float]]
+) -> dict[str, float]:
+    """Levels gained and resources put into them, in total and per building group; `cost_of(building, level)`."""
+    out: dict[str, float] = {"levels": 0.0, "resources": 0.0, "metal": 0.0}
+    for name in (*BUILDING_GROUPS, "other"):
+        out[f"{name}_levels"] = 0.0
+        out[f"{name}_resources"] = 0.0
+    for key, low, high in level_ups:
+        group = next((name for name, keys in BUILDING_GROUPS.items() if key in keys), "other")
+        for level in range(low + 1, high + 1):
+            cost = cost_of(key, level)
+            total = sum(float(cost.get(res, 0.0) or 0.0) for res in RESOURCES)
+            out["levels"] += 1.0
+            out["resources"] += total
+            out["metal"] += float(cost.get("metal", 0.0) or 0.0)
+            out[f"{group}_levels"] += 1.0
+            out[f"{group}_resources"] += total
+    return out
+
+
+def storage_full_share(rows: Sequence[StorageRow], period: Period, *, full_ratio: float = 0.99) -> dict[str, float]:
+    """Share of colony samples whose warehouse of each resource was full (a full warehouse cuts the mine to 5%)."""
+    samples = 0
+    full = dict.fromkeys(RESOURCES, 0)
+    for ts, stock, caps in rows:
+        if not period.holds(ts):
+            continue
+        samples += 1
+        for res in RESOURCES:
+            cap = float(caps.get(res, 0.0) or 0.0)
+            if cap > 0.0 and float(stock.get(res, 0.0) or 0.0) >= cap * full_ratio:
+                full[res] += 1
+    return {res: (full[res] / samples if samples else float("nan")) for res in RESOURCES} | {"samples": float(samples)}
+
+
+def overlap_sum(buckets: Sequence[tuple[float, float]], period: Period, *, width_s: float = 3600.0) -> float:
+    """Sum hourly-bucket values over the period, splitting a bucket by the share of it inside the period."""
+    total = 0.0
+    for start, value in buckets:
+        shared = min(period.end, start + width_s) - max(period.start, start)
+        if shared > 0.0:
+            total += value * shared / width_s
+    return total
+
+
+def value_change_per_hour(rows: Sequence[tuple[float, float]], period: Period) -> float:
+    """Change per hour of a running total (server points) between the last readings at or before each end."""
+    times = [row[0] for row in rows]
+
+    def at(ts: float) -> float:
+        idx = bisect.bisect_right(times, ts) - 1
+        return rows[idx][1] if idx >= 0 else float("nan")
+
+    first, last = at(period.start), at(period.end)
+    if first != first or last != last or period.hours <= 0.0:
+        return float("nan")
+    return (last - first) / period.hours
+
+
+def count_by_key(rows: Sequence[tuple[float, str]], period: Period) -> dict[str, int]:
+    """Count rows inside the period by their key (action kind, plan rule, idle state, event kind)."""
+    counts: dict[str, int] = {}
+    for ts, key in rows:
+        if period.holds(ts):
+            counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+
+def mean_in_period(rows: Sequence[tuple[float, float]], period: Period) -> float:
+    """Plain mean of the sampled values inside the period (evaluation samples are evenly spaced while running)."""
+    values = [value for ts, value in rows if period.holds(ts) and value == value]
+    return sum(values) / len(values) if values else float("nan")
+
+
+__all__ = [
+    "BUILDING_GROUPS",
+    "RESOURCES",
+    "STOP_GAP_SECONDS",
+    "EmpireTimeline",
+    "LevelUp",
+    "Period",
+    "SeriesRow",
+    "SnapshotRow",
+    "StorageRow",
+    "build_periods",
+    "count_by_key",
+    "growth_pct_per_hour",
+    "mean_in_period",
+    "overlap_sum",
+    "parse_utc",
+    "running_stats",
+    "spend_by_group",
+    "storage_full_share",
+    "value_change_per_hour",
+]

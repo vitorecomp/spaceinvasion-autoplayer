@@ -1,4 +1,4 @@
-"""Typed SQLAlchemy 2.0 declarative ORM models covering all 40 PostgreSQL game tables."""
+"""Typed SQLAlchemy 2.0 declarative ORM models covering all 42 PostgreSQL game tables."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from backend.db.models.intel import (
 )
 from backend.db.models.messages import BattleReport, GameMessage, RecycleReport
 from backend.db.models.notifications import UiNotification
+from backend.db.models.plan_eval import PlanEvalSample, RuntimeEvent
 from backend.db.models.planner_runs import (
     AiPlannerActive,
     AiPlannerRun,
@@ -76,10 +77,12 @@ __all__ = [
     "ManualQueueEvent",
     "ManualQueueItem",
     "MetaEntry",
+    "PlanEvalSample",
     "PlanetSnapshot",
     "RaidHistory",
     "RankSnapshot",
     "RecycleReport",
+    "RuntimeEvent",
     "SchemaMigration",
     "SchemaMigrationEvent",
     "SpyReportRecord",

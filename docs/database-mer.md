@@ -8,13 +8,13 @@
 
 | Module | Responsibility |
 |---|---|
-| `backend/db/models/` | Typed SQLAlchemy 2.0 declarative models covering all **40 PostgreSQL tables**, grouped by family (`colonies`, `galaxy`, `intel`, `messages`, `notifications`, `planner_runs`, `queue`, `raids`, `settings`, `snapshots`, `telemetry`). All relationships set `lazy="raise_on_sql"`. |
+| `backend/db/models/` | Typed SQLAlchemy 2.0 declarative models covering all **42 PostgreSQL tables**, grouped by family (`colonies`, `galaxy`, `intel`, `messages`, `notifications`, `plan_eval`, `planner_runs`, `queue`, `raids`, `settings`, `snapshots`, `telemetry`). All relationships set `lazy="raise_on_sql"`. |
 | `backend/db/session.py` | Pooled `DatabaseEngine` (`psycopg` 3 driver), `statement_timeout` enforcement, atomic `UnitOfWork` / `db_uow`, and `count_statements` test instrumentation. |
-| `backend/db/repos/` | 11 domain repositories (`ColoniesRepository`, `GalaxyRepository`, `IntelRepository`, `ManualQueueRepository`, `MessagesRepository`, `NotificationsRepository`, `PlannerRunsRepository`, `RaidsRepository`, `SettingsRepository`, `SnapshotsRepository`, `TelemetryRepository`) using batched `INSERT ... ON CONFLICT` upserts and returning immutable DTOs. |
+| `backend/db/repos/` | 12 domain repositories (`ColoniesRepository`, `GalaxyRepository`, `IntelRepository`, `ManualQueueRepository`, `MessagesRepository`, `NotificationsRepository`, `PlanEvalRepository`, `PlannerRunsRepository`, `RaidsRepository`, `SettingsRepository`, `SnapshotsRepository`, `TelemetryRepository`) using batched `INSERT ... ON CONFLICT` upserts and returning immutable DTOs. |
 | `backend/db/queries/` | Set-based SQLAlchemy read queries (`colonies`, `dashboard`, `galaxy`, `intel`, `raids`) pushing aggregation and ranking into PostgreSQL. |
 | `backend/db/dto/` | Immutable dataclass records crossing the `db/` package boundary (ORM entities never leak outside `db/`). |
 | `backend/db/store.py` | `DatabaseStore` composition root wiring `DatabaseEngine`, Alembic `ensure_ready`, repositories, and `summary()` / `verify()`. |
-| `backend/db/migrations/` | Programmatic Alembic runner (`upgrade_database` with mandatory pre-upgrade `pg_dump` backup callback, `stamp_baseline_database`, `verify_models_match_migrations`) and versioned revision scripts (`versions/0001..0004`). |
+| `backend/db/migrations/` | Programmatic Alembic runner (`upgrade_database` with mandatory pre-upgrade `pg_dump` backup callback, `stamp_baseline_database`, `verify_models_match_migrations`) and versioned revision scripts (`versions/0001..0005`). |
 
 ---
 
@@ -42,7 +42,7 @@ erDiagram
 
 ---
 
-## 3. Complete 40-Table Inventory (19 Hot + 21 History)
+## 3. Complete 42-Table Inventory (19 Hot + 23 History)
 
 ### Hot / Materialized State Tables (19 Tables)
 
@@ -68,14 +68,14 @@ erDiagram
 | 18 | `loot_recycle_hourly` | `hour_bucket` | Hourly aggregated stolen combat loot and recycled debris rollups. |
 | 19 | `schema_migrations` | `version` | Legacy migration checksum ledger (preserved append-only alongside `alembic_version`). |
 
-### Append-Only History & Audit Tables (21 Tables)
+### Append-Only History & Audit Tables (23 Tables)
 
 | # | Table | Primary Key | Purpose |
 |---:|---|---|---|
 | 20 | `rank_snapshots` | `id` | Account rank, points, points/hour, and empire spice-value time series. |
 | 21 | `planet_snapshots` | `id` | Per-planet resource, building, ship, defense, and research snapshots. |
 | 22 | `state_snapshots` | `id` | Full serialized empire state and plan archive. |
-| 23 | `action_history` | `id` | Audit log of executed and dry-run commander/operator actions. |
+| 23 | `action_history` | `id` | Audit log of executed and dry-run commander/operator actions. `details_json` holds the action's cost and the plan rule that asked for it (`plan.tag`, `plan.seq`, `plan.reason`). |
 | 24 | `config_history` | `id` | Immutable history of `StrategyConfig` revisions. |
 | 25 | `spy_reports` | `id` | Append-only archive of parsed espionage reports (`buildings`/`fleet`/`defense`/`researches`). |
 | 26 | `galaxy_scan_history` | `id` | Append-only history of galaxy system scans. |
@@ -93,6 +93,8 @@ erDiagram
 | 38 | `field_conflict_events` | `id` | Append-only history of field-conflict prompt creation and operator decisions. |
 | 39 | `hourly_production_history` | `id` (`minute_bucket` unique) | Minute-bucketed empire resource production rates and active builders. |
 | 40 | `schema_migration_events` | `id` | Append-only audit log of every Alembic `APPLY` and `STAMP_BASELINE` event with SHA-256 checksums and backup paths. |
+| 41 | `plan_eval_samples` | `id` (`sample_bucket` unique) | One sample every 5 minutes of what the live plan is doing: builders busy, each colony's idle state, stock against warehouse capacity, mine output lost to full warehouses, next-step costs, furnace use, plan actions by rule, and the fleet. |
+| 42 | `runtime_events` | `id` | Process and automation lifecycle events: API boot (with a code digest), pause, resume, anti-bot gate detected and cleared. |
 
 ---
 
@@ -106,6 +108,7 @@ Schema evolution is managed exclusively by **Alembic** (`backend/db/migrations/`
 | `0002` | `0002_jsonb_payload_columns.py` | Converts 43 structured domain `*_json` payload columns from `TEXT` to native PostgreSQL `JSONB` (lossless `downgrade()` back to `TEXT`). |
 | `0003` | `0003_foreign_keys_and_checks.py` | Adds 6 verified parent-child foreign keys and 32 `CHECK` constraints on 0/1 flags, status/priority/severity enums, and coordinate bounds (lossless `downgrade()`). |
 | `0004` | `0004_composite_partial_brin_indexes.py` | Adds 24 measured composite, partial (active `spy_targets`, `colony_candidates_hot`, pending `manual_queue`, unread `ui_notifications`, executed `action_history`), and `BRIN` indexes on append-only history tables (`pg_stat_statements` & `EXPLAIN ANALYZE` verified `< 50 ms` with zero large-table `Seq Scan`s). |
+| `0005` | `0005_plan_eval_telemetry.py` | Adds `plan_eval_samples` and `runtime_events` (each with a `BRIN` index on `ts`) and the nullable `action_history.details_json` column. Additive only; see [the measurement page](./ai-strategy-plan/06-measurement-for-the-next-plan.md). |
 
 ### Statement Performance Monitoring (`pg_stat_statements`)
 

@@ -55,8 +55,8 @@ class TestDatabaseMigrationsAndVersioning(unittest.TestCase):
         with DatabaseStore.from_dsn(dsn, pool_size=1, max_overflow=0) as store:
             self.assertIsNone(get_current_revision(store.db_engine))
             res = upgrade_database(store.db_engine, "head", backup_fn=NO_BACKUP)
-            self.assertEqual(res.current_revision, "0004")
-            self.assertEqual(get_current_revision(store.db_engine), "0004")
+            self.assertEqual(res.current_revision, "0005")
+            self.assertEqual(get_current_revision(store.db_engine), "0005")
             self.assertEqual(verify_models_match_migrations(store.db_engine), [])
 
             # Injecting an unmodeled table must be caught by verify_models_match_migrations
@@ -68,8 +68,8 @@ class TestDatabaseMigrationsAndVersioning(unittest.TestCase):
     def test_pg_cli_status_migrate_verify_and_http_api_commands(self) -> None:
         cli_dsn = get_shared_pg_harness().create_database(prefix="mig_cli", from_template=False)
 
-        # Fresh empty DB -> CLI status --json reports pending revisions 0001..0004
-        expected_revs = [BASELINE_REVISION, "0002", "0003", "0004"]
+        # Fresh empty DB -> CLI status --json reports pending revisions 0001..0005
+        expected_revs = [BASELINE_REVISION, "0002", "0003", "0004", "0005"]
         buf_st = io.StringIO()
         with contextlib.redirect_stdout(buf_st):
             rc = migrations_cli_main(["--db-url", cli_dsn, "--json", "status"])
@@ -96,7 +96,7 @@ class TestDatabaseMigrationsAndVersioning(unittest.TestCase):
                 bkp_file.write_bytes(b"PGDMP-TEST")
                 return bkp_file
 
-            # CLI migrate --backup upgrades cleanly to head "0004"
+            # CLI migrate --backup upgrades cleanly to head "0005"
             buf_mig = io.StringIO()
             with contextlib.redirect_stdout(buf_mig):
                 rc_m = migrations_cli_main(
@@ -106,7 +106,7 @@ class TestDatabaseMigrationsAndVersioning(unittest.TestCase):
             self.assertEqual(rc_m, 0)
             mig_payload = json.loads(buf_mig.getvalue())
             self.assertTrue(mig_payload["ok"])
-            self.assertEqual(mig_payload["current_revision"], "0004")
+            self.assertEqual(mig_payload["current_revision"], "0005")
             self.assertTrue(bkp_file.exists())
 
             # CLI verify --full-integrity
@@ -120,7 +120,7 @@ class TestDatabaseMigrationsAndVersioning(unittest.TestCase):
             self.assertEqual(ver_payload["missing_tables"], [])
             self.assertEqual(ver_payload["schema_diffs"], [])
             self.assertEqual(len(ver_payload["table_tiers"]["hot_tables"]), 19)
-            self.assertEqual(len(ver_payload["table_tiers"]["history_tables"]), 21)
+            self.assertEqual(len(ver_payload["table_tiers"]["history_tables"]), 23)
 
             # HTTP API command: db_summary + direct DB snapshot redaction verification
             cfg_path = root / "config.json"
@@ -249,11 +249,11 @@ class TestDatabaseMigrationsAndVersioning(unittest.TestCase):
         hist_set = set(HISTORY_TABLES)
         req_set = set(GAME_REQUIRED_TABLES)
         self.assertEqual(len(hot_set), 19)
-        self.assertEqual(len(hist_set), 21)
-        self.assertEqual(len(req_set), 40)
+        self.assertEqual(len(hist_set), 23)
+        self.assertEqual(len(req_set), 42)
         self.assertEqual(hot_set & hist_set, set())
         self.assertEqual(hot_set | hist_set, req_set)
-        self.assertEqual(len(TABLE_TIER_BY_NAME), 40)
+        self.assertEqual(len(TABLE_TIER_BY_NAME), 42)
         for tbl in hot_set:
             self.assertEqual(TABLE_TIER_BY_NAME[tbl], "hot")
         for tbl in hist_set:
