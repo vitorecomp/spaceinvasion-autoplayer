@@ -80,6 +80,47 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="home_galaxy_block_size",
+        title="Galaxy Scan Block Size (Systems / Block)",
+        group="galaxy",
+        kind="int",
+        default=50,
+        min_value=1,
+        max_value=400,
+        step=10,
+        unit="systems",
+        control="number",
+        bounds_label="default: 50 · 1–400 systems",
+        summary="Maximum solar systems scanned per block before pausing to avoid anti-bot triggers.",
+        mechanics_help=(
+            "Chunk size X (systems per block) for sequential arrow scans (Current Galaxy Sweep "
+            "1–400 and Full Universe Scan). After scanning X systems, the scanner releases Chrome "
+            "and waits home_galaxy_block_interval_minutes before resuming at the saved cursor. "
+            "Set to 400 to scan an entire galaxy in a single block. Accepts integers from 1 to 400."
+        ),
+    ),
+    SettingSpec(
+        key="home_galaxy_block_interval_minutes",
+        title="Galaxy Scan Interval Between Blocks (min)",
+        group="galaxy",
+        kind="float",
+        default=5.0,
+        min_value=0.0,
+        max_value=1440.0,
+        step=1.0,
+        unit="min",
+        control="number",
+        bounds_label="default: 5 · 0–1440 min",
+        summary="Cooldown interval in minutes between consecutive X-system scan blocks.",
+        mechanics_help=(
+            "Cooldown interval Y (in minutes) waited between consecutive blocks of "
+            "home_galaxy_block_size systems during Current Galaxy Sweep and Full Universe Scan so "
+            "rapid arrow bursts never trigger server anti-bot gates. Normal bot actions continue "
+            "freely during the interval. Set to 0 to disable inter-block cooldowns. Accepts "
+            "numbers from 0 to 1440 minutes."
+        ),
+    ),
+    SettingSpec(
         key="strategic_sweep_budget",
         title="Strategic Sector Sweep Budget (Systems / Run)",
         group="galaxy",

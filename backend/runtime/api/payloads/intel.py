@@ -225,6 +225,13 @@ class ScannedSectorsSummary:
     saved_home_galaxy_sweeps_per_day: int = field(default=2, metadata=OPT)
     home_galaxy_min_page_delay_seconds: float = field(default=0.15, metadata=OPT)
     saved_home_galaxy_min_page_delay_seconds: float = field(default=0.15, metadata=OPT)
+    home_galaxy_block_size: int = field(default=50, metadata=OPT)
+    saved_home_galaxy_block_size: int = field(default=50, metadata=OPT)
+    home_galaxy_block_interval_minutes: float = field(default=5.0, metadata=OPT)
+    saved_home_galaxy_block_interval_minutes: float = field(default=5.0, metadata=OPT)
+    home_cursor_system: int = field(default=1, metadata=OPT)
+    home_pages_done: int = field(default=0, metadata=OPT)
+    home_manual_active: bool = field(default=False, metadata=OPT)
     last_home_sweep_ts: float = field(default=0.0, metadata=OPT)
     next_home_sweep_due_ts: float = field(default=0.0, metadata=OPT)
     strategic_sweep_budget: int = field(default=50, metadata=OPT)
@@ -241,6 +248,8 @@ class ScannedSectorsSummary:
     universe_cursor_system: int = field(default=1, metadata=OPT)
     universe_pages_done: int = field(default=0, metadata=OPT)
     universe_total_pages: int = field(default=5600, metadata=OPT)
+    universe_manual_active: bool = field(default=False, metadata=OPT)
+    next_universe_sweep_due_ts: float = field(default=0.0, metadata=OPT)
 
 
 @dataclass(frozen=True)

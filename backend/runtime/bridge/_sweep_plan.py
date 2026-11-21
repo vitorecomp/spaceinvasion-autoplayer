@@ -49,6 +49,8 @@ class SweepBatchPlan:
     cur_sys: int
     sweep_mode: str = ""
     pure_arrows: bool = False
+    is_chunked_cycle: bool = False
+    is_manual_run: bool = False
 
 
 @dataclass
@@ -178,6 +180,15 @@ def _build_contiguous_fallback(
     return targets, tail, smart_plan, summary
 
 
+def _scan_scope_sets(
+    ctx: BridgeContext, summary: Mapping[str, object], owned_gals: Sequence[int]
+) -> tuple[set[str], set[int]]:
+    known = {str(k) for k, ts_v in get_scanned_systems_for_ctx(ctx).items() if safe_api_float(ts_v, 0.0) > 0.0}
+    raw_sg = summary.get("scan_galaxies")
+    sg_seq = raw_sg if isinstance(raw_sg, Sequence) and not isinstance(raw_sg, (str, bytes)) else owned_gals
+    return known, {safe_api_int(g, 0) for g in sg_seq if safe_api_int(g, 0) > 0}
+
+
 def _prepare_explicit_mode_batch(
     ctx: BridgeContext,
     sw_state: Mapping[str, object],
@@ -187,19 +198,19 @@ def _prepare_explicit_mode_batch(
     galaxy: int | None,
     start_system: int | None,
     reset_cursor: bool,
+    is_manual: bool,
     sweep_started_ts: float,
     allocated_normal: int,
-    max_planets_cap: int,
-    collect_colonies: bool,
-    cfg_delay_s: float,
-    cfg_jitter_s: float,
-    owned_gals: Sequence[int],
 ) -> SweepBatchPlan:
-    if eff_mode == "home":
-        cfg_delay_s = round(
-            max(0.0, min(60.0, safe_api_float(ctx.strategy_config.home_galaxy_min_page_delay_seconds, 0.15))), 3
-        )
+    cfg = ctx.strategy_config
+    owned_gals = owned_sweep_galaxies_for_ctx(ctx)
+    max_planets_cap = max(1, safe_api_int(cfg.max_planets, 11))
+    if eff_mode in ("home", "universe"):
+        cfg_delay_s = round(max(0.0, min(60.0, safe_api_float(cfg.home_galaxy_min_page_delay_seconds, 0.15))), 3)
         cfg_jitter_s = 0.0
+    else:
+        cfg_delay_s = round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3)
+        cfg_jitter_s = round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3)
     targets, sel_mode, phase_lbl, pure_arrows, plan_d, summary = build_mode_sweep_targets_locked(
         ctx,
         sw_state,
@@ -211,10 +222,7 @@ def _prepare_explicit_mode_batch(
         sweep_started_ts=sweep_started_ts,
     )
     cur_gal, cur_sys = targets[0] if targets else (owned_gals[0], 1)
-    known_keys = {str(k) for k, ts_v in get_scanned_systems_for_ctx(ctx).items() if safe_api_float(ts_v, 0.0) > 0.0}
-    raw_sg = summary.get("scan_galaxies")
-    sg_seq = raw_sg if isinstance(raw_sg, Sequence) and not isinstance(raw_sg, (str, bytes)) else owned_gals
-    scan_gal_set = {safe_api_int(g, 0) for g in sg_seq if safe_api_int(g, 0) > 0}
+    known_keys, scan_gal_set = _scan_scope_sets(ctx, summary, owned_gals)
     return SweepBatchPlan(
         sweep_targets=targets,
         contiguous_tail=None,
@@ -224,7 +232,7 @@ def _prepare_explicit_mode_batch(
         smart_summary=summary,
         known_scanned_keys=known_keys,
         scan_gal_set=scan_gal_set,
-        collect_colonies=collect_colonies,
+        collect_colonies=bool(allocated_normal < max_planets_cap),
         allocated_normal=allocated_normal,
         max_planets_cap=max_planets_cap,
         cfg_delay_s=cfg_delay_s,
@@ -233,6 +241,8 @@ def _prepare_explicit_mode_batch(
         cur_sys=cur_sys,
         sweep_mode=eff_mode,
         pure_arrows=pure_arrows,
+        is_chunked_cycle=bool(pages is None and eff_mode in ("home", "universe")),
+        is_manual_run=bool(is_manual),
     )
 
 
@@ -242,6 +252,7 @@ def prepare_sweep_batch_locked(
     *,
     mode: str | None = None,
     reset_cursor: bool = False,
+    is_manual: bool = False,
     pages: int | None,
     galaxy: int | None,
     start_system: int | None,
@@ -249,13 +260,6 @@ def prepare_sweep_batch_locked(
     allocated_normal: int,
 ) -> SweepBatchPlan:
     """Compute 3-mode (`home`/`strategic`/`universe`) or legacy sweep target coordinates."""
-    cfg = ctx.strategy_config
-    max_g = max_galaxies_for_ctx(ctx)
-    owned_gals = owned_sweep_galaxies_for_ctx(ctx)
-    max_planets_cap = max(1, safe_api_int(cfg.max_planets, 11))
-    collect_colonies = bool(allocated_normal < max_planets_cap)
-    cfg_delay_s = round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3)
-    cfg_jitter_s = round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3)
     eff_mode = normalize_sweep_mode(mode) or (
         "home" if (pages is None and galaxy is None and start_system is None) else None
     )
@@ -268,14 +272,15 @@ def prepare_sweep_batch_locked(
             galaxy=galaxy,
             start_system=start_system,
             reset_cursor=reset_cursor,
+            is_manual=is_manual,
             sweep_started_ts=sweep_started_ts,
             allocated_normal=allocated_normal,
-            max_planets_cap=max_planets_cap,
-            collect_colonies=collect_colonies,
-            cfg_delay_s=cfg_delay_s,
-            cfg_jitter_s=cfg_jitter_s,
-            owned_gals=owned_gals,
         )
+    cfg = ctx.strategy_config
+    max_g = max_galaxies_for_ctx(ctx)
+    owned_gals = owned_sweep_galaxies_for_ctx(ctx)
+    max_planets_cap = max(1, safe_api_int(cfg.max_planets, 11))
+    collect_colonies = bool(allocated_normal < max_planets_cap)
     total_pages = max(1, min(400, int(pages if pages is not None else safe_api_int(cfg.galaxy_sweep_pages, 100))))
     cur_gal, cur_sys = resolve_initial_cursor(
         ctx, sw_state, owned_gals, galaxy=galaxy, start_system=start_system, total_pages=total_pages, max_g=max_g
@@ -313,12 +318,7 @@ def prepare_sweep_batch_locked(
         smart_summary = store_smart_sweep_summary_for_ctx(
             ctx, smart_plan, selection_mode="smart", now_ts=sweep_started_ts
         )
-
-    cur_gal, cur_sys = sweep_targets[0]
-    known_keys = {str(k) for k, ts_v in get_scanned_systems_for_ctx(ctx).items() if safe_api_float(ts_v, 0.0) > 0.0}
-    raw_sg = smart_summary.get("scan_galaxies")
-    sg_seq = raw_sg if isinstance(raw_sg, Sequence) and not isinstance(raw_sg, (str, bytes)) else owned_gals
-    scan_gal_set = {safe_api_int(g, 0) for g in sg_seq if safe_api_int(g, 0) > 0}
+    known_keys, scan_gal_set = _scan_scope_sets(ctx, smart_summary, owned_gals)
     return SweepBatchPlan(
         sweep_targets=sweep_targets,
         contiguous_tail=contiguous_tail,
@@ -331,10 +331,10 @@ def prepare_sweep_batch_locked(
         collect_colonies=collect_colonies,
         allocated_normal=allocated_normal,
         max_planets_cap=max_planets_cap,
-        cfg_delay_s=cfg_delay_s,
-        cfg_jitter_s=cfg_jitter_s,
-        cur_gal=cur_gal,
-        cur_sys=cur_sys,
+        cfg_delay_s=round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3),
+        cfg_jitter_s=round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3),
+        cur_gal=sweep_targets[0][0],
+        cur_sys=sweep_targets[0][1],
     )
 
 

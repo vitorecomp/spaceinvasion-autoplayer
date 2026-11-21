@@ -149,6 +149,10 @@ class _MetaGatewayMixin(_GatewayCore):
             "active_sweep_mode": _clean_str(data.get("active_sweep_mode"), 32).strip(),
             "last_sweep_mode": _clean_str(data.get("last_sweep_mode"), 32).strip(),
             "home_galaxy": cap_json_int(max(1, min(14, _safe_int(data.get("home_galaxy"), 1)))),
+            "home_cursor_system": cap_json_int(max(1, min(400, _safe_int(data.get("home_cursor_system"), 1)))),
+            "home_pages_done": cap_json_int(max(0, min(400, _safe_int(data.get("home_pages_done"), 0)))),
+            "home_cycle_started_ts": _safe_float(data.get("home_cycle_started_ts"), 0.0),
+            "home_manual_active": bool(data.get("home_manual_active", False)),
             "last_home_sweep_ts": _safe_float(data.get("last_home_sweep_ts"), 0.0),
             "next_home_sweep_due_ts": _safe_float(data.get("next_home_sweep_due_ts"), 0.0),
             "last_strategic_sweep_ts": _safe_float(data.get("last_strategic_sweep_ts"), 0.0),
@@ -159,6 +163,8 @@ class _MetaGatewayMixin(_GatewayCore):
             "universe_total_pages": cap_json_int(
                 max(400, min(5600, _safe_int(data.get("universe_total_pages"), 5600)))
             ),
+            "universe_manual_active": bool(data.get("universe_manual_active", False)),
+            "next_universe_sweep_due_ts": _safe_float(data.get("next_universe_sweep_due_ts"), 0.0),
             "last_sweep_started_ts": _safe_float(data.get("last_sweep_started_ts"), 0.0),
             "last_sweep_completed_ts": _safe_float(data.get("last_sweep_completed_ts"), 0.0),
             "next_sweep_due_ts": next_due,
@@ -170,7 +176,7 @@ class _MetaGatewayMixin(_GatewayCore):
             "last_debris_found": cap_json_int(max(0, _safe_int(data.get("last_debris_found"), 0))),
             "total_sweeps": cap_json_int(max(0, _safe_int(data.get("total_sweeps"), 0))),
             "total_pages_scanned": cap_json_int(max(0, _safe_int(data.get("total_pages_scanned"), 0))),
-            "click_delay_seconds": round(max(0.2, min(60.0, _safe_float(data.get("click_delay_seconds"), 1.5))), 3),
+            "click_delay_seconds": round(max(0.0, min(60.0, _safe_float(data.get("click_delay_seconds"), 1.5))), 3),
             "click_jitter_seconds": round(max(0.0, min(30.0, _safe_float(data.get("click_jitter_seconds"), 0.6))), 3),
         }
 

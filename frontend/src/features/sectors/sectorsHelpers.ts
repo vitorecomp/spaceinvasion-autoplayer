@@ -126,10 +126,27 @@ export function buildGalaxyStats(
 
 export interface SavedScannerSettings {
   homeRuns: number;
+  homeBlockSize: number;
+  homeBlockInterval: number;
   homeMinDelay: number;
   budget: number;
   interval: number;
   minSpacia: number;
+}
+
+export function matchesSavedScannerSettings(
+  saved: SavedScannerSettings,
+  cand: SavedScannerSettings
+): boolean {
+  return (
+    cand.homeRuns === saved.homeRuns &&
+    cand.homeBlockSize === saved.homeBlockSize &&
+    Math.abs(cand.homeBlockInterval - saved.homeBlockInterval) < 1e-6 &&
+    Math.abs(cand.homeMinDelay - saved.homeMinDelay) < 1e-6 &&
+    cand.budget === saved.budget &&
+    cand.interval === saved.interval &&
+    cand.minSpacia === saved.minSpacia
+  );
 }
 
 export function resolveSavedScannerSettings(
@@ -145,6 +162,12 @@ export function resolveSavedScannerSettings(
       cfg?.home_galaxy_min_page_delay_seconds,
     0.15
   );
+  const rawBlkIv = finiteNum(
+    summary.saved_home_galaxy_block_interval_minutes ??
+      (!isPreviewPayload ? summary.home_galaxy_block_interval_minutes : undefined) ??
+      cfg?.home_galaxy_block_interval_minutes,
+    5
+  );
   return {
     homeRuns: clampInt(
       summary.saved_home_galaxy_sweeps_per_day ??
@@ -154,6 +177,15 @@ export function resolveSavedScannerSettings(
       0,
       24
     ),
+    homeBlockSize: clampInt(
+      summary.saved_home_galaxy_block_size ??
+        (!isPreviewPayload ? summary.home_galaxy_block_size : undefined) ??
+        cfg?.home_galaxy_block_size,
+      50,
+      1,
+      400
+    ),
+    homeBlockInterval: Math.round(Math.max(0, Math.min(1440, rawBlkIv)) * 1000) / 1000,
     homeMinDelay: Math.round(Math.max(0, Math.min(60, rawDelay)) * 1000) / 1000,
     budget: clampInt(
       summary.saved_strategic_sweep_budget ??
@@ -217,6 +249,16 @@ export function deriveSectorsTelemetry(
     totalScannedAll,
     sweepInProgress: Boolean(sweepMeta?.in_progress),
     activeSweepMode: String(sweepMeta?.active_sweep_mode || ""),
+    homeCursorSystem: Math.max(
+      1,
+      Math.min(400, Math.round(finiteNum(summary.home_cursor_system ?? sweepMeta?.home_cursor_system, 1)))
+    ),
+    homePagesDone: Math.max(
+      0,
+      Math.min(400, Math.round(finiteNum(summary.home_pages_done ?? sweepMeta?.home_pages_done, 0)))
+    ),
+    homeManualActive: Boolean(summary.home_manual_active ?? sweepMeta?.home_manual_active),
+    universeManualActive: Boolean(summary.universe_manual_active ?? sweepMeta?.universe_manual_active),
     strategicEligibleCount: Math.max(0, Math.round(finiteNum(summary.strategic_eligible_count, scanQueueLen))),
     strategicDueCount: Math.max(0, Math.round(finiteNum(summary.strategic_due_count, scanQueueLen))),
     universeCursorGalaxy: Math.max(

@@ -255,6 +255,8 @@ export interface StrategyConfigData {
   max_planets?: number;
   home_galaxy_sweeps_per_day?: number;
   home_galaxy_min_page_delay_seconds?: number;
+  home_galaxy_block_size?: number;
+  home_galaxy_block_interval_minutes?: number;
   strategic_sweep_budget?: number;
   strategic_sweep_min_interval_minutes?: number;
   strategic_sweep_min_spacia?: number;
@@ -858,6 +860,13 @@ export interface ScannedSectorsSummary {
   saved_home_galaxy_sweeps_per_day?: number;
   home_galaxy_min_page_delay_seconds?: number;
   saved_home_galaxy_min_page_delay_seconds?: number;
+  home_galaxy_block_size?: number;
+  saved_home_galaxy_block_size?: number;
+  home_galaxy_block_interval_minutes?: number;
+  saved_home_galaxy_block_interval_minutes?: number;
+  home_cursor_system?: number;
+  home_pages_done?: number;
+  home_manual_active?: boolean;
   last_home_sweep_ts?: number;
   next_home_sweep_due_ts?: number;
   strategic_sweep_budget?: number;
@@ -874,6 +883,8 @@ export interface ScannedSectorsSummary {
   universe_cursor_system?: number;
   universe_pages_done?: number;
   universe_total_pages?: number;
+  universe_manual_active?: boolean;
+  next_universe_sweep_due_ts?: number;
   [key: string]: any;
 }
 
@@ -993,6 +1004,10 @@ export interface GalaxySweepPayload {
   active_sweep_mode?: string;
   last_sweep_mode?: string;
   home_galaxy?: number;
+  home_cursor_system?: number;
+  home_pages_done?: number;
+  home_cycle_started_ts?: number;
+  home_manual_active?: boolean;
   last_home_sweep_ts?: number;
   next_home_sweep_due_ts?: number;
   last_strategic_sweep_ts?: number;
@@ -1001,6 +1016,8 @@ export interface GalaxySweepPayload {
   universe_cursor_system?: number;
   universe_pages_done?: number;
   universe_total_pages?: number;
+  universe_manual_active?: boolean;
+  next_universe_sweep_due_ts?: number;
   scan_phase?: string;
   selection_mode?: string;
   explored_systems?: number;
@@ -1395,6 +1412,32 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "s"
         },
         {
+          "key": "home_galaxy_block_size",
+          "id": "cfg-home_galaxy_block_size",
+          "title": "Galaxy Scan Block Size (Systems / Block)",
+          "boundsLabel": "default: 50 · 1–400 systems",
+          "description": "Chunk size X (systems per block) for sequential arrow scans (Current Galaxy Sweep 1–400 and Full Universe Scan). After scanning X systems, the scanner releases Chrome and waits home_galaxy_block_interval_minutes before resuming at the saved cursor. Set to 400 to scan an entire galaxy in a single block. Accepts integers from 1 to 400.",
+          "control": "number",
+          "defaultValue": 50,
+          "min": 1,
+          "max": 400,
+          "step": 10,
+          "unit": "systems"
+        },
+        {
+          "key": "home_galaxy_block_interval_minutes",
+          "id": "cfg-home_galaxy_block_interval_minutes",
+          "title": "Galaxy Scan Interval Between Blocks (min)",
+          "boundsLabel": "default: 5 · 0–1440 min",
+          "description": "Cooldown interval Y (in minutes) waited between consecutive blocks of home_galaxy_block_size systems during Current Galaxy Sweep and Full Universe Scan so rapid arrow bursts never trigger server anti-bot gates. Normal bot actions continue freely during the interval. Set to 0 to disable inter-block cooldowns. Accepts numbers from 0 to 1440 minutes.",
+          "control": "number",
+          "defaultValue": 5.0,
+          "min": 0.0,
+          "max": 1440.0,
+          "step": 1.0,
+          "unit": "min"
+        },
+        {
           "key": "strategic_sweep_budget",
           "id": "cfg-strategic_sweep_budget",
           "title": "Strategic Sector Sweep Budget (Systems / Run)",
@@ -1724,6 +1767,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "galaxy_scan_block_other_actions",
     "home_galaxy_sweeps_per_day",
     "home_galaxy_min_page_delay_seconds",
+    "home_galaxy_block_size",
+    "home_galaxy_block_interval_minutes",
     "strategic_sweep_budget",
     "strategic_sweep_min_interval_minutes",
     "strategic_sweep_min_spacia",
@@ -1784,6 +1829,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "storage_warn_ratio": 0.85,
     "home_galaxy_sweeps_per_day": 2,
     "home_galaxy_min_page_delay_seconds": 0.15,
+    "home_galaxy_block_size": 50,
+    "home_galaxy_block_interval_minutes": 5.0,
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,

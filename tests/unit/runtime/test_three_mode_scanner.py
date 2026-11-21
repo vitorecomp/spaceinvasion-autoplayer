@@ -457,3 +457,98 @@ def test_bonus_preflight_refreshes_all_16_slots_and_aborts_on_owner_or_protectio
         assert len(dispatched) == 1
     finally:
         bridge.close()
+
+
+def test_home_galaxy_sweep_runs_in_blocks_of_x_with_interval_y_minutes(pg_dsn: str, tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.json"
+    save_strategy_config(
+        StrategyConfig(
+            allow_galaxy_scan=False,
+            galaxy_scan_block_other_actions=True,
+            home_galaxy_sweeps_per_day=2,
+            home_galaxy_block_size=150,
+            home_galaxy_block_interval_minutes=5.0,
+            home_galaxy_min_page_delay_seconds=0.0,
+        ),
+        cfg_path,
+    )
+    visited: list[tuple[int, int]] = []
+
+    class _BlockClient:
+        last_galaxy_nav_method = "arrow"
+        last_galaxy_max_galaxies = 14
+
+        def __enter__(self) -> _BlockClient:
+            return self
+
+        def __exit__(self, *args: object) -> bool:
+            return False
+
+        def ensure_in_game(self, priority: str = "normal") -> None:
+            return None
+
+        def step_galaxy_system(
+            self,
+            *,
+            galaxy: int,
+            system: int,
+            pace: bool = False,
+            priority: str = "normal",
+            max_arrow_distance: int = 5,
+            on_intermediate_page: object = None,
+        ) -> tuple[str, int, int]:
+            _ = (pace, priority, max_arrow_distance, on_intermediate_page)
+            visited.append((int(galaxy), int(system)))
+            return _render_2d_galaxy_html(int(galaxy), int(system), {}), int(galaxy), int(system)
+
+    bridge = GameApiBridge(
+        debug_port=9222,
+        config_path=cfg_path,
+        db_path=pg_dsn,
+        log_dir=None,
+        client_factory=lambda _port: _BlockClient(),
+        ensure_session_fn=lambda: None,
+    )
+    try:
+        p_home = _make_planet(101, "Homeworld", "02:200:08")
+        bridge.ctx.last_state = GameState(31, 7, "cmdr", 1_760_000_000.0, (p_home,), active_planet_id=101)
+
+        # Block 1: scans 150 systems (02:001 .. 02:150), pauses for 5 min (300s), keeps home_manual_active=True
+        res1 = bridge.run_galaxy_sweep(mode="home", manual=True)
+        assert res1["pages_scanned"] == 150
+        assert visited[0] == (2, 1) and visited[-1] == (2, 150)
+        sw1 = res1["galaxy_sweep"]
+        assert sw1["home_cursor_system"] == 151
+        assert sw1["home_pages_done"] == 150
+        assert sw1["home_manual_active"] is True
+        assert abs((sw1["next_home_sweep_due_ts"] - sw1["last_sweep_completed_ts"]) - 300.0) < 2.0
+
+        # Block 2: resumes at 02:151 .. 02:300 (150 systems)
+        visited.clear()
+        res2 = bridge.run_galaxy_sweep(mode="home", manual=True)
+        assert res2["pages_scanned"] == 150
+        assert visited[0] == (2, 151) and visited[-1] == (2, 300)
+        sw2 = res2["galaxy_sweep"]
+        assert sw2["home_cursor_system"] == 301
+        assert sw2["home_pages_done"] == 300
+        assert sw2["home_manual_active"] is True
+
+        # Block 3: scans final 100 systems (02:301 .. 02:400) -> completes 400-system cycle & resets cursor to 1
+        visited.clear()
+        res3 = bridge.run_galaxy_sweep(mode="home", manual=True)
+        assert res3["pages_scanned"] == 100
+        assert visited[0] == (2, 301) and visited[-1] == (2, 400)
+        sw3 = res3["galaxy_sweep"]
+        assert sw3["home_cursor_system"] == 1
+        assert sw3["home_pages_done"] == 0
+        assert sw3["home_manual_active"] is False
+        assert sw3["last_home_sweep_ts"] > 0.0
+        assert (sw3["next_home_sweep_due_ts"] - sw3["last_home_sweep_ts"]) > 40_000.0
+
+        # Verify Stop cancels a pending manual cycle while resting between blocks
+        bridge.run_galaxy_sweep(mode="home", manual=True)
+        stop_res = bridge.handle_command({"command": "galaxy_sweep", "action": "stop"})
+        assert stop_res["stopped"] is True
+        assert stop_res["galaxy_sweep"]["home_manual_active"] is False
+    finally:
+        bridge.close()
