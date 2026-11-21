@@ -10,7 +10,7 @@ from backend.core.model import PlannedAction, count_allocated_normal_planets
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
-from backend.runtime.bridge._sweep_modes import resolve_ctx_home_galaxy
+from backend.runtime.bridge._sweep_modes import apply_mode_sweep_completion_updates, resolve_ctx_home_galaxy
 from backend.runtime.bridge._sweep_plan import (
     SweepBatchPlan,
     SweepRunCounters,
@@ -42,9 +42,9 @@ def _record_sweep_action_log(
         return
     ap_log = ctx.last_state.active_planet() if ctx.last_state is not None else None
     reason_by_mode = {
-        "home": f"Current Galaxy Sweep (G{batch.cur_gal} 1-400 arrows, coverage {cov_txt})",
+        "home": f"Current Galaxy Sweep (G{batch.cur_gal} block {counters.pages_scanned} sys, coverage {cov_txt})",
         "strategic": f"Strategic Sector Sweep (out-of-galaxy Spacia refresh, {counters.pages_scanned} sectors)",
-        "universe": f"Full Universe Scan (serpentine pure arrows, {counters.universe_pages_done or counters.pages_scanned} done)",
+        "universe": f"Full Universe Scan (serpentine arrows, {counters.universe_pages_done or counters.pages_scanned} done)",
     }
     reason_txt = reason_by_mode.get(
         batch.sweep_mode,
@@ -108,26 +108,22 @@ def _build_sweep_state_updates(
         "total_sweeps": safe_api_int(cur_prev.get("total_sweeps"), 0) + (1 if counters.pages_scanned > 0 else 0),
         "total_pages_scanned": safe_api_int(cur_prev.get("total_pages_scanned"), 0) + counters.pages_scanned,
     }
-    if batch.sweep_mode == "home":
-        runs_day = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))
-        if counters.pages_scanned > 0:
-            updates["last_home_sweep_ts"] = now_done
-        if runs_day > 0:
-            partial = bool(aborted_reason) and counters.pages_scanned < len(batch.sweep_targets)
-            updates["next_home_sweep_due_ts"] = round(
-                (now_done + 120.0) if partial else (sweep_started_ts + (86400.0 / float(runs_day))),
-                3,
-            )
-    elif batch.sweep_mode == "strategic" and counters.pages_scanned > 0:
-        min_iv_s = max(300.0, float(safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)) * 60.0)
-        updates["last_strategic_sweep_ts"] = now_done
-        updates["next_strategic_sweep_due_ts"] = round(now_done + min_iv_s, 3)
-    elif batch.sweep_mode == "universe":
-        if counters.universe_next_coords is not None:
-            updates["universe_cursor_galaxy"] = counters.universe_next_coords[0]
-            updates["universe_cursor_system"] = counters.universe_next_coords[1]
-        if counters.universe_pages_done is not None:
-            updates["universe_pages_done"] = counters.universe_pages_done
+    apply_mode_sweep_completion_updates(
+        ctx,
+        updates,
+        cur_prev,
+        sweep_mode=batch.sweep_mode,
+        start_sys=batch.cur_sys,
+        planned_count=len(batch.sweep_targets),
+        pages_scanned=counters.pages_scanned,
+        is_chunked_cycle=batch.is_chunked_cycle,
+        is_manual_run=batch.is_manual_run,
+        universe_next_coords=counters.universe_next_coords,
+        universe_pages_done=counters.universe_pages_done,
+        sweep_started_ts=sweep_started_ts,
+        now_done=now_done,
+        aborted_reason=aborted_reason,
+    )
     return updates
 
 
@@ -280,6 +276,7 @@ def _init_sweep_batch_locked(
             sw_state,
             mode=mode,
             reset_cursor=reset_cursor,
+            is_manual=is_manual,
             pages=pages,
             galaxy=galaxy,
             start_system=start_system,
@@ -293,10 +290,18 @@ def _init_sweep_batch_locked(
         }
         if not dry_run:
             start_upd["active_sweep_mode"] = batch.sweep_mode or batch.selection_mode
-            if batch.sweep_mode == "universe" and reset_cursor:
-                start_upd["universe_cursor_galaxy"] = 1
-                start_upd["universe_cursor_system"] = 1
-                start_upd["universe_pages_done"] = 0
+            if batch.sweep_mode == "home":
+                if reset_cursor:
+                    start_upd["home_cursor_system"], start_upd["home_pages_done"] = 1, 0
+                    start_upd["home_cycle_started_ts"] = sweep_started_ts
+                if batch.is_chunked_cycle and is_manual:
+                    start_upd["home_manual_active"] = True
+            elif batch.sweep_mode == "universe":
+                if reset_cursor:
+                    start_upd["universe_cursor_galaxy"], start_upd["universe_cursor_system"] = 1, 1
+                    start_upd["universe_pages_done"] = 0
+                if batch.is_chunked_cycle and is_manual:
+                    start_upd["universe_manual_active"] = True
         save_state_fn(start_upd, sweep_started_ts)
     return batch
 

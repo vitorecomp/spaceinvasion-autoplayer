@@ -46,7 +46,10 @@ def record_sweep_page_locked(
     intel_sync.persist_galaxy_slots(slots, refresh_targets=False)
     if count_as_planned:
         counters.pages_scanned += 1
-    if batch.sweep_mode == "universe":
+    if batch.sweep_mode == "home" and batch.is_chunked_cycle:
+        ctx.galaxy_sweep_mem["home_pages_done"] = 0 if page_sys >= 400 else max(0, int(page_sys))
+        ctx.galaxy_sweep_mem["home_cursor_system"] = 1 if page_sys >= 400 else max(1, int(page_sys) + 1)
+    elif batch.sweep_mode == "universe":
         max_g = max_galaxies_for_ctx(ctx)
         tot_uni = max_g * 400
         done_idx = min(tot_uni, serpentine_index_of(page_gal, page_sys, max_galaxies=max_g) + 1)
@@ -315,7 +318,7 @@ def _compute_inter_page_wait(
 ) -> float:
     if delay_range is not None:
         return random.uniform(lo_d, hi_d)
-    if batch.sweep_mode == "home":
+    if batch.pure_arrows or batch.sweep_mode == "home":
         min_d = max(0.0, min(60.0, safe_api_float(ctx.strategy_config.home_galaxy_min_page_delay_seconds, 0.15)))
         elapsed = (time.monotonic() - prev_step_mono) if prev_step_mono is not None else min_d
         return max(0.0, min_d - elapsed)

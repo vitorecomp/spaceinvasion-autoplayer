@@ -91,10 +91,16 @@ class GalaxySweepService:
         )
         st["in_progress"] = bool(self._ctx.sweep_in_progress)
         st.setdefault("home_galaxy", resolve_ctx_home_galaxy(self._ctx))
+        st.setdefault("home_cursor_system", 1)
+        st.setdefault("home_pages_done", 0)
+        st.setdefault("home_cycle_started_ts", 0.0)
+        st.setdefault("home_manual_active", False)
         st.setdefault("universe_cursor_galaxy", 1)
         st.setdefault("universe_cursor_system", 1)
         st.setdefault("universe_pages_done", 0)
         st.setdefault("universe_total_pages", max_galaxies_for_ctx(self._ctx) * 400)
+        st.setdefault("universe_manual_active", False)
+        st.setdefault("next_universe_sweep_due_ts", 0.0)
         if include_blocking:
             st["blocking_other_actions"] = bool(self.is_galaxy_scan_blocking_locked())
         return st
@@ -160,6 +166,16 @@ class GalaxySweepService:
                 "universe_cursor_system": eff_sys,
                 "universe_pages_done": done_idx,
                 "universe_total_pages": max_g * 400,
+                "universe_manual_active": False,
+                "next_universe_sweep_due_ts": 0.0,
+            }
+        elif eff_mode == "home":
+            upd = {
+                "home_cursor_system": eff_sys,
+                "home_pages_done": max(0, eff_sys - 1),
+                "home_cycle_started_ts": 0.0,
+                "home_manual_active": False,
+                "next_home_sweep_due_ts": 0.0,
             }
         else:
             upd = {"cursor_galaxy": eff_gal, "cursor_system": eff_sys, "next_sweep_due_ts": 0.0}
@@ -244,20 +260,28 @@ class GalaxySweepService:
             ctx.sweep_preempt_event.set()
 
     def stop_galaxy_sweep_now(self) -> dict[str, object]:
-        """Explicitly stop any in-progress galaxy sweep (manual or automatic)."""
+        """Explicitly stop any in-progress galaxy sweep or pending manual multi-block cycle."""
         was_running = self.preempt_galaxy_sweep_if_running("Galaxy sweep stopped by operator.", wait_timeout=3.0)
-        with self._ctx.state_lock:
-            sw_state = self.get_galaxy_sweep_state_locked(include_smart=False)
+        with self._ctx.lock:
+            cur_st = self.get_galaxy_sweep_state_locked(include_smart=False)
+            had_manual_cycle = bool(cur_st.get("home_manual_active")) or bool(cur_st.get("universe_manual_active"))
+            if had_manual_cycle:
+                sw_state = self.save_galaxy_sweep_state_locked(
+                    {"home_manual_active": False, "universe_manual_active": False}
+                )
+            else:
+                sw_state = cur_st
+        was_stopped = was_running or had_manual_cycle
         if self._on_publish_snapshot is not None:
             self._on_publish_snapshot()
         return sanitize_json_dict(
             {
                 "ok": True,
                 "command": "galaxy_sweep",
-                "stopped": was_running,
+                "stopped": was_stopped,
                 "in_progress": bool(self._ctx.sweep_in_progress),
                 "galaxy_sweep": sw_state,
-                "message": "Stopped active galaxy sweep." if was_running else "No galaxy sweep is currently running.",
+                "message": "Stopped active galaxy sweep." if was_stopped else "No galaxy sweep is currently running.",
             }
         )
 

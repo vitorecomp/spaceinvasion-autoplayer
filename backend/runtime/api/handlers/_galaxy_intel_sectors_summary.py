@@ -25,6 +25,10 @@ class SectorConfigSnapshot:
     saved_home_sweeps_per_day: int
     home_min_page_delay_seconds: float
     saved_home_min_page_delay_seconds: float
+    home_block_size: int
+    saved_home_block_size: int
+    home_block_interval_minutes: float
+    saved_home_block_interval_minutes: float
     strategic_budget: int
     saved_strategic_budget: int
     strategic_min_interval_minutes: int
@@ -52,6 +56,8 @@ def resolve_sector_config(
     saved_all = bool(cfg.galaxy_scan_all_galaxies)
     saved_home_runs = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))
     saved_home_delay = round(max(0.0, min(60.0, safe_api_float(cfg.home_galaxy_min_page_delay_seconds, 0.15))), 3)
+    saved_home_blk = max(1, min(400, safe_api_int(cfg.home_galaxy_block_size, 50)))
+    saved_home_blk_iv = round(max(0.0, min(1440.0, safe_api_float(cfg.home_galaxy_block_interval_minutes, 5.0))), 3)
     saved_strat_budget = max(0, min(400, safe_api_int(cfg.strategic_sweep_budget, 50)))
     saved_strat_iv = max(5, min(1440, safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)))
     saved_strat_spacia = max(1, min(16, safe_api_int(cfg.strategic_sweep_min_spacia, 2)))
@@ -73,6 +79,10 @@ def resolve_sector_config(
         saved_home_sweeps_per_day=saved_home_runs,
         home_min_page_delay_seconds=saved_home_delay,
         saved_home_min_page_delay_seconds=saved_home_delay,
+        home_block_size=saved_home_blk,
+        saved_home_block_size=saved_home_blk,
+        home_block_interval_minutes=saved_home_blk_iv,
+        saved_home_block_interval_minutes=saved_home_blk_iv,
         strategic_budget=preview_strategic_budget if preview_strategic_budget is not None else saved_strat_budget,
         saved_strategic_budget=saved_strat_budget,
         strategic_min_interval_minutes=(
@@ -82,6 +92,48 @@ def resolve_sector_config(
         strategic_min_spacia=preview_min_spacia if preview_min_spacia is not None else saved_strat_spacia,
         saved_strategic_min_spacia=saved_strat_spacia,
     )
+
+
+def _build_scanner_modes_fields(
+    *,
+    snap: SectorConfigSnapshot,
+    sweep_summary: Mapping[str, object],
+    strategic_plan: Mapping[str, object],
+    home_galaxy: int,
+    uni_tot: int,
+) -> dict[str, object]:
+    return {
+        "home_galaxy": home_galaxy,
+        "home_galaxy_sweeps_per_day": snap.home_sweeps_per_day,
+        "saved_home_galaxy_sweeps_per_day": snap.saved_home_sweeps_per_day,
+        "home_galaxy_min_page_delay_seconds": snap.home_min_page_delay_seconds,
+        "saved_home_galaxy_min_page_delay_seconds": snap.saved_home_min_page_delay_seconds,
+        "home_galaxy_block_size": snap.home_block_size,
+        "saved_home_galaxy_block_size": snap.saved_home_block_size,
+        "home_galaxy_block_interval_minutes": snap.home_block_interval_minutes,
+        "saved_home_galaxy_block_interval_minutes": snap.saved_home_block_interval_minutes,
+        "home_cursor_system": safe_api_int(sweep_summary.get("home_cursor_system"), 1),
+        "home_pages_done": safe_api_int(sweep_summary.get("home_pages_done"), 0),
+        "home_manual_active": bool(sweep_summary.get("home_manual_active", False)),
+        "last_home_sweep_ts": safe_api_float(sweep_summary.get("last_home_sweep_ts"), 0.0),
+        "next_home_sweep_due_ts": safe_api_float(sweep_summary.get("next_home_sweep_due_ts"), 0.0),
+        "strategic_sweep_budget": snap.strategic_budget,
+        "saved_strategic_sweep_budget": snap.saved_strategic_budget,
+        "strategic_sweep_min_interval_minutes": snap.strategic_min_interval_minutes,
+        "saved_strategic_sweep_min_interval_minutes": snap.saved_strategic_min_interval_minutes,
+        "strategic_sweep_min_spacia": snap.strategic_min_spacia,
+        "saved_strategic_min_spacia": snap.saved_strategic_min_spacia,
+        "strategic_eligible_count": safe_api_int(strategic_plan.get("eligible_count"), 0),
+        "strategic_due_count": safe_api_int(strategic_plan.get("due_count"), 0),
+        "last_strategic_sweep_ts": safe_api_float(sweep_summary.get("last_strategic_sweep_ts"), 0.0),
+        "next_strategic_sweep_due_ts": safe_api_float(sweep_summary.get("next_strategic_sweep_due_ts"), 0.0),
+        "universe_cursor_galaxy": safe_api_int(sweep_summary.get("universe_cursor_galaxy"), 1),
+        "universe_cursor_system": safe_api_int(sweep_summary.get("universe_cursor_system"), 1),
+        "universe_pages_done": safe_api_int(sweep_summary.get("universe_pages_done"), 0),
+        "universe_total_pages": safe_api_int(sweep_summary.get("universe_total_pages"), uni_tot),
+        "universe_manual_active": bool(sweep_summary.get("universe_manual_active", False)),
+        "next_universe_sweep_due_ts": safe_api_float(sweep_summary.get("next_universe_sweep_due_ts"), 0.0),
+    }
 
 
 def build_sectors_summary(
@@ -160,25 +212,11 @@ def build_sectors_summary(
         "queue_refresh_count": q_ref,
         "queue_galaxies": list(queue_gals),
         "scan_phase": str(scope_src.get("scan_phase") or scope_src.get("phase") or "exploratory"),
-        "home_galaxy": home_galaxy,
-        "home_galaxy_sweeps_per_day": snap.home_sweeps_per_day,
-        "saved_home_galaxy_sweeps_per_day": snap.saved_home_sweeps_per_day,
-        "home_galaxy_min_page_delay_seconds": snap.home_min_page_delay_seconds,
-        "saved_home_galaxy_min_page_delay_seconds": snap.saved_home_min_page_delay_seconds,
-        "last_home_sweep_ts": safe_api_float(sweep_summary.get("last_home_sweep_ts"), 0.0),
-        "next_home_sweep_due_ts": safe_api_float(sweep_summary.get("next_home_sweep_due_ts"), 0.0),
-        "strategic_sweep_budget": snap.strategic_budget,
-        "saved_strategic_sweep_budget": snap.saved_strategic_budget,
-        "strategic_sweep_min_interval_minutes": snap.strategic_min_interval_minutes,
-        "saved_strategic_sweep_min_interval_minutes": snap.saved_strategic_min_interval_minutes,
-        "strategic_sweep_min_spacia": snap.strategic_min_spacia,
-        "saved_strategic_min_spacia": snap.saved_strategic_min_spacia,
-        "strategic_eligible_count": safe_api_int(strategic_plan.get("eligible_count"), 0),
-        "strategic_due_count": safe_api_int(strategic_plan.get("due_count"), 0),
-        "last_strategic_sweep_ts": safe_api_float(sweep_summary.get("last_strategic_sweep_ts"), 0.0),
-        "next_strategic_sweep_due_ts": safe_api_float(sweep_summary.get("next_strategic_sweep_due_ts"), 0.0),
-        "universe_cursor_galaxy": safe_api_int(sweep_summary.get("universe_cursor_galaxy"), 1),
-        "universe_cursor_system": safe_api_int(sweep_summary.get("universe_cursor_system"), 1),
-        "universe_pages_done": safe_api_int(sweep_summary.get("universe_pages_done"), 0),
-        "universe_total_pages": safe_api_int(sweep_summary.get("universe_total_pages"), uni_tot),
+        **_build_scanner_modes_fields(
+            snap=snap,
+            sweep_summary=sweep_summary,
+            strategic_plan=strategic_plan,
+            home_galaxy=home_galaxy,
+            uni_tot=uni_tot,
+        ),
     }

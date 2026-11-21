@@ -144,6 +144,8 @@ class StrategyConfig:
     max_planets: int = 11
     home_galaxy_sweeps_per_day: int = 2
     home_galaxy_min_page_delay_seconds: float = 0.15
+    home_galaxy_block_size: int = 50
+    home_galaxy_block_interval_minutes: float = 5.0
     strategic_sweep_budget: int = 50
     strategic_sweep_min_interval_minutes: int = 60
     strategic_sweep_min_spacia: int = 2

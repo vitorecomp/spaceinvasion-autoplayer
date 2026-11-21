@@ -110,6 +110,7 @@ def run_galaxy_sweep_worker_loop(
     next_idle_probe_mono = 0.0
     while not ctx.sweep_stop_event.is_set():
         chosen_mode: str | None = None
+        is_manual_cycle = False
         mono_now = time.monotonic()
         if mono_now >= next_idle_probe_mono:
             with ctx.lock:
@@ -117,8 +118,11 @@ def run_galaxy_sweep_worker_loop(
                 sw = get_state_fn(now_ts=now_ts, include_smart=False)
                 p0_urg, _ = has_p0_escape_fn()
                 cmd_idle_ok = (mono_now - ctx.last_live_command_mono) >= 3.0
+                manual_home = bool(sw.get("home_manual_active"))
+                manual_uni = bool(sw.get("universe_manual_active"))
+                scan_permitted = bool(ctx.strategy_config.allow_galaxy_scan) or manual_home or manual_uni
                 if (
-                    bool(ctx.strategy_config.allow_galaxy_scan)
+                    scan_permitted
                     and not bool(ctx.bot_control.get("paused"))
                     and not bool(ctx.bot_control.get("captcha_blocked"))
                     and ctx.bot_control.get("mode_override") != "dry-run"
@@ -128,12 +132,22 @@ def run_galaxy_sweep_worker_loop(
                     and ctx.is_browser_port_open()
                 ):
                     chosen_mode = pick_due_worker_sweep_mode_locked(ctx, sw, now_ts=now_ts)
-                    if chosen_mode is None:
-                        next_idle_probe_mono = mono_now + 20.0
+                    if chosen_mode is not None:
+                        is_manual_cycle = (chosen_mode == "home" and manual_home) or (
+                            chosen_mode == "universe" and manual_uni
+                        )
+                    else:
+                        pending_block = manual_home or manual_uni or bool(sw.get("home_pages_done"))
+                        next_idle_probe_mono = mono_now + (4.0 if pending_block else 20.0)
         if chosen_mode is not None:
             next_idle_probe_mono = 0.0
             try:
-                run_sweep_fn(mode=chosen_mode, priority="normal", automatic=True, manual=False)
+                run_sweep_fn(
+                    mode=chosen_mode,
+                    priority="normal",
+                    automatic=not is_manual_cycle,
+                    manual=is_manual_cycle,
+                )
             except BRIDGE_RUNTIME_ERRORS as exc:
                 _LOGGER.warning("Automatic galaxy sweep (%s) failed", chosen_mode, exc_info=True)
                 if ctx.log_dir is not None:
