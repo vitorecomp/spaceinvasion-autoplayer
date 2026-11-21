@@ -73,7 +73,7 @@ def test_a_rich_undefended_target_gets_the_cargo_hulls_that_raise_the_yield() ->
     docked = {"s1": 12, "s2": 24, "s3": 2, "s4": 50, "s6": 12, "s11": 400}
     rich = _report(40_000_000)
     assert lootable_resources(rich) == 20_000_000
-    # Small transports would add 72,000 of room and make the trip two thirds longer; combat hulls carry
+    # Small transports would add 72,000 of room (6%) and make the trip 29% longer; combat hulls carry
     # next to nothing; Recyclers never raid.
     assert _pick(docked, rich) == {"s2": 24, "s3": 2}
     # Small transports alone are still a raid fleet.
@@ -86,8 +86,11 @@ def test_a_small_target_takes_only_the_hulls_its_loot_needs() -> None:
     docked = {"s2": 24, "s3": 1}
     assert _pick(docked, _report(200_000)) == {"s3": 1}  # 100,000 of loot: one Transmitter, the fastest hull
     assert _pick(docked, _report(300_000)) == {"s3": 1}  # 150,000 of loot still fits
-    # 300,000 of loot: the Transmitter leaves 50,000 behind, which is not worth a trip 40% longer.
-    assert _pick(docked, _report(600_000)) == {"s3": 1}
+    # Large transports make the trip 18% longer (the time falls with the square root of the speed).
+    # 280,000 of loot: the Transmitter leaves 30,000 behind, which is not worth it.
+    assert _pick(docked, _report(560_000)) == {"s3": 1}
+    # 300,000 of loot: two Large transports bring the 50,000 the Transmitter would leave, 20% more.
+    assert _pick(docked, _report(600_000)) == {"s2": 2, "s3": 1}
     # 600,000 of loot: twelve Large transports more than double the haul.
     assert _pick(docked, _report(1_200_000)) == {"s2": 12, "s3": 1}
     assert _pick({"s2": 24}, _report(200_000)) == {"s2": 4}  # 4 x 30,000 for 100,000

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TypeVar
 
-from backend.combat.flight import estimate_fleet_flight_seconds, ship_effective_speed
+from backend.combat.flight import ship_effective_speed
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.coords import flight_distance as _flight_distance_units
 from backend.core.coords import normalize_coords
@@ -41,6 +41,17 @@ def _pick_transport_hull(pool: Mapping[str, object] | None) -> str | None:
     return "s2" if s2 > 0 else ("s3" if s3 > 0 else None)
 
 
+def _plan_travel_seconds(distance_units: float, speed: float) -> float:
+    """Return the one-way travel time the plan assumes for ``distance_units`` at ``speed``.
+
+    The live server is slower: between neighbouring systems a Large transport needs 44.7 minutes
+    where this gives 10.5 (``backend.combat.flight.estimate_fleet_flight_seconds`` holds the measured
+    law). The assumption stays as it was because the plan derives its round trips per hour from it,
+    and the size of the cargo fleet the shipyards are asked to build follows from those.
+    """
+    return round(max(1.0, 10.0 + (4765.0 * distance_units) / max(1.0, speed)), 2)
+
+
 def estimate_interplanet_transport_seconds(
     origin_coords: str,
     target_coords: str,
@@ -50,18 +61,21 @@ def estimate_interplanet_transport_seconds(
     researches: Mapping[str, object] | None = None,
     fallback_distance_units: float = 1175.0,
 ) -> tuple[float, float, str]:
-    """Return ``(one_way_seconds, distance_units, representative_hull)`` between two colonies."""
+    """Return ``(one_way_seconds, distance_units, representative_hull)`` between two colonies.
+
+    The seconds are the plan's own travel-time assumption (``_plan_travel_seconds``), not the
+    measured flight time.
+    """
     orig, dest = str(origin_coords or "").strip(), str(target_coords or "").strip()
     if orig and dest and normalize_coords(orig) == normalize_coords(dest):
         return 0.0, 0.0, "local"
     hull = _pick_transport_hull(origin_ships) or _pick_transport_hull(empire_ships) or "s2"
+    hull_speed = float(ship_effective_speed(hull, researches))
     if is_valid_coords(orig) and is_valid_coords(dest):
         dist = float(_flight_distance_units(orig, dest))
-        one_way = float(estimate_fleet_flight_seconds(orig, dest, {hull: 1}, researches=researches, round_trip=False))
-        return round(max(1.0, one_way), 2), round(dist, 2), hull
+        return _plan_travel_seconds(dist, hull_speed if hull_speed > 0.0 else 3000.0), round(dist, 2), hull
     dist = max(100.0, float(fallback_distance_units))
-    eff_speed = max(100.0, float(ship_effective_speed(hull, researches)))
-    return round(max(1.0, 10.0 + (4765.0 * dist) / max(1.0, eff_speed)), 2), round(dist, 2), hull
+    return _plan_travel_seconds(dist, max(100.0, hull_speed)), round(dist, 2), hull
 
 
 def resolve_untagged_building_job_planet(

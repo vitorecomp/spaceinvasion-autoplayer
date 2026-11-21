@@ -345,7 +345,7 @@
    "planet_id": 20002,
    "planet_name": "Golden Forge",
    "priority": "P1",
-   "reason": "Supply Golden Prime [03:120:07] (12,128M/2,039K/3,833S \u00b7 18,000 res / 1-way 19m \u00b7 RT 39m, 27,758 res/h via 3x s1) for Development center",
+   "reason": "Supply Golden Prime [03:120:07] (12,128M/2,039K/3,833S \u00b7 18,000 res / 1-way 39m \u00b7 RT 1h 17m, 13,998 res/h via 3x s1) for Development center",
    "status": "ready",
    "target_id": 20001,
    "target_level": null,

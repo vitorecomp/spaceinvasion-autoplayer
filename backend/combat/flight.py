@@ -23,6 +23,7 @@ from backend.core.coords import (
     flight_distance as flight_distance_units,
 )
 from backend.core.coords import (
+    flight_time_factor,
     normalize_coords,
 )
 
@@ -30,10 +31,12 @@ __all__ = [
     "BashTracker",
     "DEFAULT_UNKNOWN_DEBRIS_RESOURCES",
     "ENGINE_RESEARCH_BY_NAME",
+    "FLIGHT_SECONDS_SCALE",
     "estimate_fleet_flight_seconds",
     "estimate_resource_per_hour",
     "fleet_effective_speed",
     "flight_distance_units",
+    "flight_time_factor",
     "format_flight_duration",
     "format_station_ships_spec",
     "normalize_coords",
@@ -49,6 +52,9 @@ ENGINE_RESEARCH_BY_NAME: dict[str, str] = {
 }
 
 DEFAULT_UNKNOWN_DEBRIS_RESOURCES: int = 25_000
+
+# One-way flight seconds are `FLIGHT_SECONDS_SCALE * flight_time_factor / sqrt(speed)`.
+FLIGHT_SECONDS_SCALE: float = 1000.0
 
 _STATION_SHIP_TOKEN_RE = re.compile(r"\b(\d{1,9})\s*x\s*(s\d{1,3})\b", re.IGNORECASE | re.ASCII)
 
@@ -105,12 +111,21 @@ def estimate_fleet_flight_seconds(
     researches: Mapping[str, object] | None = None,
     round_trip: bool = True,
 ) -> float:
-    """Estimate SpaceInvasion Classic flight duration in seconds (round-trip by default)."""
+    """Estimate a fleet's flight time in seconds (round trip by default) with the measured law.
+
+    One way takes `1000 * flight_time_factor(origin, target) / sqrt(speed)` seconds, `speed` being
+    the engine-boosted speed of the slowest hull. The time falls with the square root of the speed:
+    a Recycler (3,600) needs 1.58 times as long as a Large transport (9,000), not 2.5 times. Between
+    neighbouring systems the live server takes 37.8 minutes for a Transmitter, 44.7 for a Large
+    transport, 57.8 for a Small transport and 70.8 for a Recycler (Rocket and Diffusion engine 8).
+
+    Until 2026-11-21 this function computed `10 + 4765 * distance / speed`, which was 1.5 to 5.6
+    times too short for the flights measured.
+    """
     speed = fleet_effective_speed(ships, researches)
     if speed <= 0.0:
         speed = 3000.0
-    dist = flight_distance_units(origin_coords, target_coords)
-    one_way_s = 10.0 + (4765.0 * dist) / max(1.0, speed)
+    one_way_s = FLIGHT_SECONDS_SCALE * flight_time_factor(origin_coords, target_coords) / math.sqrt(speed)
     total_s = (2.0 * one_way_s) if round_trip else one_way_s
     return round(max(1.0, total_s), 2)
 

@@ -6,7 +6,7 @@ All ship and defense stats match official Wiki fact sheets indexed in [../spacei
 
 ## 1. Standard Ships Catalog `[WIKI-SPEC]`
 
-Engine speed bonus: **`+10%` per level** of the ship's governing engine (`Rocket`, `Diffusion`, `Warp`). Every multi-ship fleet travels strictly at the speed of its **slowest ship**.
+Engine speed bonus: **`+10%` per level** of the ship's governing engine (`Rocket`, `Diffusion`, `Warp`). Every multi-ship fleet travels strictly at the speed of its **slowest ship**. Flight time falls with the square root of that speed (REQ-FLT-014 in [05](05-fleet-missions-and-progression.md)).
 
 | Key | Ship | Cost (`P / M / K / S`) | Hull | Shield | Attack | Base Speed | Cargo | Fuel | Engine | Prerequisites |
 |---|---|---|---|---|---|---|---|---|---|---|

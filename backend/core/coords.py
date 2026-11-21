@@ -234,7 +234,11 @@ def coords_distance(a: object, b: object) -> float:
 
 
 def flight_distance(origin: object, target: object) -> float:
-    """Compute SpaceInvasion Classic linear flight distance calibrated to live RETRO timings."""
+    """Return the distance units of the AI-Planner's travel-time assumption between two planets.
+
+    These units do not give real flight times: ``flight_time_factor`` holds the measured law. They
+    remain because the AI-Planner sizes the plan's cargo fleet from them.
+    """
     pa = _extract_three_parts(origin)
     pb = _extract_three_parts(target)
     if len(pa) < 3 or len(pb) < 3:
@@ -249,6 +253,45 @@ def flight_distance(origin: object, target: object) -> float:
     if dp > 0:
         return 1000.0 + 5.0 * dp
     return 500.0
+
+
+FLIGHT_FACTOR_PER_GALAXY: float = 1500.0
+FLIGHT_FACTOR_SYSTEM_BASE: float = 240.0
+FLIGHT_FACTOR_PER_SYSTEM: float = 15.0
+FLIGHT_FACTOR_SAME_SYSTEM: float = 150.0
+FLIGHT_FACTOR_SAME_PLANET: float = 75.0
+FLIGHT_SYSTEMS_PER_GALAXY: int = 400
+
+
+def flight_time_factor(origin: object, target: object) -> float:
+    """Return the distance factor ``F`` of the flight-time law measured on the live server.
+
+    One way, a fleet flies ``1000 * F / sqrt(speed)`` seconds, ``speed`` being the engine-boosted speed
+    of its slowest hull (``backend.combat.flight.estimate_fleet_flight_seconds``). The factors come
+    from the launch and arrival times of the bot's own fleets, 2026-11-18 to 2026-11-21:
+
+    - another galaxy: 1500 per galaxy, whatever the systems (16 flights; 1, 2 and 4 galaxies apart);
+    - another system of the same galaxy: ``240 + 15 * systems apart``, counted the short way round
+      the 400 systems of a galaxy (192 of 220 flights within 1% at 1 to 94 systems apart, and 28
+      of 30 flights whose short way is 120 to 191 systems);
+    - the same system: the time depends on the two planets, not on the positions between them
+      (factors of 107 to 201 for the eleven pairs seen), so a middle value stands in for all pairs.
+
+    A flight to the fleet's own coordinates (a debris field in its orbit) was not measured and gets
+    half of the same-system value. Unreadable coordinates count as the same system.
+    """
+    pa = _extract_three_parts(origin)
+    pb = _extract_three_parts(target)
+    if len(pa) < 3 or len(pb) < 3:
+        return FLIGHT_FACTOR_SAME_SYSTEM
+    galaxies = abs(pa[0] - pb[0])
+    if galaxies > 0:
+        return FLIGHT_FACTOR_PER_GALAXY * galaxies
+    systems = abs(pa[1] - pb[1])
+    if systems > 0:
+        short_way = min(systems, max(0, FLIGHT_SYSTEMS_PER_GALAXY - systems))
+        return FLIGHT_FACTOR_SYSTEM_BASE + FLIGHT_FACTOR_PER_SYSTEM * max(1, short_way)
+    return FLIGHT_FACTOR_SAME_SYSTEM if pa[2] != pb[2] else FLIGHT_FACTOR_SAME_PLANET
 
 
 def galaxy_sector_distance(
