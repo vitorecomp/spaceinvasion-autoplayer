@@ -35,6 +35,18 @@ from backend.planner.heuristics._types import PlannedAction
 __all__ = ["_plan_combat_and_raid_actions"]
 
 
+def _maybe_tutorial_bootstrap_scan(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    spy_actions: Sequence[tuple[_SpySortKey, PlannedAction]],
+    harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]],
+) -> PlannedAction | None:
+    if (ctx.tutorial_fight_pending or ctx.tutorial_spy_pending) and not spy_actions and not harvest_actions:
+        return _next_spiral_scan_action(state, cfg, ctx)
+    return None
+
+
 def _assemble_fleet_output(
     state: GameState,
     cfg: StrategyConfig,
@@ -58,6 +70,8 @@ def _assemble_fleet_output(
         if colony_ship_build_act is not None:
             out_tut_spy.insert(0, colony_ship_build_act)
         return out_tut_spy
+
+    tut_boot_scan = _maybe_tutorial_bootstrap_scan(state, cfg, ctx, spy_actions, harvest_actions)
 
     if (
         transport_actions
@@ -89,10 +103,8 @@ def _assemble_fleet_output(
             harvest_actions.sort(key=lambda item: item[0])
             harvest_cap = min(12, max(5, 3 * max(len(ctx.pools.attack_planets), len(ctx.pools.recycler_planets), 1)))
             out_actions.extend(act for _, act in harvest_actions[:harvest_cap])
-        if (ctx.want_colonize or ctx.want_colony_probes) and not colonize_actions and not colony_spy_actions:
-            nxt_scan = _next_spiral_scan_action(state, cfg, ctx)
-            if nxt_scan is not None:
-                out_actions.append(nxt_scan)
+        if tut_boot_scan is not None:
+            out_actions.append(tut_boot_scan)
         return out_actions
 
     if spy_actions or colony_spy_actions or designated_probe_build_act is not None:
@@ -107,14 +119,15 @@ def _assemble_fleet_output(
         if spy_actions:
             spy_actions.sort(key=lambda item: item[0])
             out_spy_only.extend(act for _, act in spy_actions[:3])
+        if tut_boot_scan is not None:
+            out_spy_only.append(tut_boot_scan)
         return out_spy_only
 
-    nxt_scan = _next_spiral_scan_action(state, cfg, ctx)
     out_tail: list[PlannedAction] = []
     if colony_ship_build_act is not None:
         out_tail.append(colony_ship_build_act)
-    if nxt_scan is not None:
-        out_tail.append(nxt_scan)
+    if tut_boot_scan is not None:
+        out_tail.append(tut_boot_scan)
     return out_tail
 
 

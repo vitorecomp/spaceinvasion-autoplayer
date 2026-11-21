@@ -35,6 +35,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._sweep_modes import normalize_sweep_mode
 
 
 def _handle_espionage_intel(bridge: BridgeApiFacade, params: EspionageIntelParams) -> dict[str, object]:
@@ -117,6 +118,11 @@ def _handle_scanned_sectors(bridge: BridgeApiFacade, params: ScannedSectorsParam
         preview_refresh_pct=params.preview_refresh_pct,
         preview_sweep_pages=params.preview_sweep_pages,
         preview_all_galaxies=preview_all,
+        queue_mode=params.queue_mode,
+        preview_strategic_budget=params.preview_strategic_budget,
+        preview_min_interval_minutes=params.preview_min_interval_minutes,
+        preview_min_spacia=params.preview_min_spacia,
+        preview_home_sweeps_per_day=params.preview_home_sweeps_per_day,
         now_ts=time.time(),
     )
 
@@ -262,12 +268,18 @@ def _handle_recycler_results(bridge: BridgeApiFacade, params: RecyclerResultsPar
 
 
 def _handle_galaxy_sweep(bridge: BridgeApiFacade, params: GalaxySweepParams) -> dict[str, object]:
-    """Start, stop, reset, inspect, or dry-run the background smart galaxy sweep."""
+    """Start, stop, reset, inspect, or dry-run the 3-mode background galaxy scanner."""
     action = (params.action or "").strip().lower()
     if action and action not in ("start", "stop", "reset", "status"):
         raise ApiRequestError(
             "Command parameter 'action' must be one of: 'start', 'stop', 'reset', 'status'.", field="action"
         )
+    try:
+        eff_mode = normalize_sweep_mode(params.mode)
+    except ValueError as exc:
+        raise ApiRequestError(str(exc), field="mode") from exc
+    if params.pages is not None and params.pages > 400 and eff_mode != "universe":
+        raise ApiRequestError("Command parameter 'pages' must be <= 400.", field="pages")
     eff_gal = params.start_galaxy if params.start_galaxy is not None else params.galaxy
     eff_sys = params.start_system if params.start_system is not None else params.system
     if action == "status":
@@ -280,16 +292,34 @@ def _handle_galaxy_sweep(bridge: BridgeApiFacade, params: GalaxySweepParams) -> 
         return sanitize_json_dict({"ok": True, "command": "galaxy_sweep", **res})
     if action == "reset":
         with bridge.ctx.state_lock:
-            state = bridge.reset_galaxy_sweep_cursor_locked(galaxy=eff_gal or 1, system=eff_sys or 1)
+            state = bridge.reset_galaxy_sweep_cursor_locked(galaxy=eff_gal or 1, system=eff_sys or 1, mode=eff_mode)
         bridge.publish_snapshot()
         return sanitize_json_dict({"ok": True, "command": "galaxy_sweep", "galaxy_sweep": state})
     if action == "start":
         if params.dry_run:
+            if eff_mode is not None:
+                return sanitize_json_dict(
+                    bridge.run_galaxy_sweep(
+                        mode=eff_mode,
+                        reset_cursor=bool(params.reset_cursor),
+                        pages=params.pages,
+                        galaxy=eff_gal,
+                        start_system=eff_sys,
+                        dry_run=True,
+                        priority="interactive",
+                        manual=True,
+                    )
+                )
             return run_dry_galaxy_sweep(
                 bridge, pages=params.pages, galaxy=eff_gal, start_system=eff_sys, now_ts=time.time()
             )
         started = bridge.start_galaxy_sweep_background(
-            manual=True, pages=params.pages, start_galaxy=eff_gal, start_system=eff_sys
+            manual=True,
+            mode=eff_mode,
+            reset_cursor=bool(params.reset_cursor),
+            pages=params.pages,
+            start_galaxy=eff_gal,
+            start_system=eff_sys,
         )
         bridge.publish_snapshot()
         return sanitize_json_dict({"ok": True, "command": "galaxy_sweep", **started})
@@ -300,6 +330,8 @@ def _handle_galaxy_sweep(bridge: BridgeApiFacade, params: GalaxySweepParams) -> 
         delay_range = (lo_ms / 1000.0, hi_ms / 1000.0)
     return sanitize_json_dict(
         bridge.run_galaxy_sweep(
+            mode=eff_mode,
+            reset_cursor=bool(params.reset_cursor),
             pages=params.pages,
             galaxy=eff_gal,
             start_system=eff_sys,

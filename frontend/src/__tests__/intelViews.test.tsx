@@ -1076,70 +1076,93 @@ describe("Combat, Intel & Ranking React Feature Modules", () => {
       ).toBe(true);
     });
 
-    // Edit Refresh % + toggle All 14 Galaxies -> syncs Discovery %, immediately previews queue, and saves via Apply Split
-    const refInput = container.querySelector("#sec-refresh-pct") as HTMLInputElement;
-    const discInput = container.querySelector("#sec-discovery-pct") as HTMLInputElement;
-    const pagesInput = container.querySelector("#sec-sweep-pages") as HTMLInputElement;
-    const allGalsCb = container.querySelector("#sec-all-galaxies") as HTMLInputElement;
-    fireEvent.change(refInput, { target: { value: "35" } });
-    fireEvent.click(allGalsCb);
-    expect(discInput.value).toBe("65");
-    expect(allGalsCb.checked).toBe(true);
-    expect(container.querySelector("#sec-split-readout")?.textContent).toContain(
-      "35 Refresh · 65 Discovery"
-    );
-    expect(container.querySelector("#btn-sec-save-split")?.textContent).toBe("Apply Split*");
+    // Edit 3-mode scanner controls -> schedules live strategic queue preview & saves via Apply Scanner
+    const runsInput = container.querySelector("#sec-home-runs-per-day") as HTMLInputElement;
+    const budgetInput = container.querySelector("#sec-strategic-budget") as HTMLInputElement;
+    const intervalInput = container.querySelector("#sec-strategic-interval") as HTMLInputElement;
+    const minSpaciaInput = container.querySelector("#sec-strategic-min-spacia") as HTMLInputElement;
+    expect(runsInput).not.toBeNull();
+    expect(budgetInput).not.toBeNull();
+    expect(intervalInput).not.toBeNull();
+    expect(minSpaciaInput).not.toBeNull();
+    expect(container.querySelectorAll("svg").length).toBe(0);
+
+    fireEvent.change(runsInput, { target: { value: "4" } });
+    fireEvent.change(budgetInput, { target: { value: "80" } });
+    fireEvent.change(intervalInput, { target: { value: "90" } });
+    fireEvent.change(minSpaciaInput, { target: { value: "3" } });
+    expect(container.querySelector("#btn-sec-save-scanner")?.textContent).toBe("Apply Scanner*");
     await waitFor(() => {
       expect(
         commandCalls.some(
           (c) =>
             c.command === "scanned_sectors" &&
-            c.preview_refresh_pct === 35 &&
-            c.preview_sweep_pages === 100 &&
-            c.preview_all_galaxies === true
+            c.queue_mode === "strategic" &&
+            c.preview_home_sweeps_per_day === 4 &&
+            c.preview_strategic_budget === 80 &&
+            c.preview_min_interval_minutes === 90 &&
+            c.preview_min_spacia === 3
         )
       ).toBe(true);
     });
 
-    // Editing Discovery % and Req/Sweep also schedules a live queue preview
-    fireEvent.change(discInput, { target: { value: "80" } });
-    expect(refInput.value).toBe("20");
-    fireEvent.change(pagesInput, { target: { value: "50" } });
-    await waitFor(() => {
-      expect(
-        commandCalls.some(
-          (c) =>
-            c.command === "scanned_sectors" &&
-            c.preview_refresh_pct === 20 &&
-            c.preview_sweep_pages === 50 &&
-            c.preview_all_galaxies === true
-        )
-      ).toBe(true);
-    });
-
-    fireEvent.click(container.querySelector("#btn-sec-save-split")!);
+    fireEvent.click(container.querySelector("#btn-sec-save-scanner")!);
     await waitFor(() => {
       expect(
         commandCalls.some(
           (c) =>
             c.command === "update_config" &&
-            c.config?.galaxy_scan_refresh_pct === 20 &&
-            c.config?.galaxy_sweep_pages === 50 &&
-            c.config?.galaxy_scan_explore_first === true &&
-            c.config?.galaxy_scan_all_galaxies === true
+            c.config?.home_galaxy_sweeps_per_day === 4 &&
+            c.config?.strategic_sweep_budget === 80 &&
+            c.config?.strategic_sweep_min_interval_minutes === 90 &&
+            c.config?.strategic_sweep_min_spacia === 3
         )
       ).toBe(true);
     });
-    // After Apply Split, subsequent scanned_sectors clears preview overrides
+    // After Apply Scanner, subsequent scanned_sectors clears preview overrides
     await waitFor(() => {
       const saveIdx = commandCalls.findIndex((c) => c.command === "update_config");
       const postSave = commandCalls
         .slice(saveIdx + 1)
         .find((c) => c.command === "scanned_sectors");
       expect(postSave).toBeTruthy();
-      expect(postSave?.preview_refresh_pct).toBeUndefined();
-      expect(postSave?.preview_sweep_pages).toBeUndefined();
-      expect(postSave?.preview_all_galaxies).toBeUndefined();
+      expect(postSave?.preview_strategic_budget).toBeUndefined();
+      expect(postSave?.preview_min_interval_minutes).toBeUndefined();
+      expect(postSave?.preview_min_spacia).toBeUndefined();
+    });
+
+    // Trigger manual Type 1, Type 2, Type 3, and Universe Reset commands
+    fireEvent.click(container.querySelector("#btn-sec-run-home-sweep")!);
+    await waitFor(() => {
+      expect(
+        commandCalls.some(
+          (c) => c.command === "galaxy_sweep" && c.action === "start" && c.mode === "home"
+        )
+      ).toBe(true);
+    });
+    fireEvent.click(container.querySelector("#btn-sec-run-strategic-sweep")!);
+    await waitFor(() => {
+      expect(
+        commandCalls.some(
+          (c) => c.command === "galaxy_sweep" && c.action === "start" && c.mode === "strategic"
+        )
+      ).toBe(true);
+    });
+    fireEvent.click(container.querySelector("#btn-sec-run-universe-sweep")!);
+    await waitFor(() => {
+      expect(
+        commandCalls.some(
+          (c) => c.command === "galaxy_sweep" && c.action === "start" && c.mode === "universe"
+        )
+      ).toBe(true);
+    });
+    fireEvent.click(container.querySelector("#btn-sec-reset-universe-cursor")!);
+    await waitFor(() => {
+      expect(
+        commandCalls.some(
+          (c) => c.command === "galaxy_sweep" && c.action === "reset" && c.mode === "universe"
+        )
+      ).toBe(true);
     });
   });
 

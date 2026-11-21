@@ -15,6 +15,10 @@ from backend.runtime.bridge._intel_sectors import (
     owned_sweep_galaxies_for_ctx,
     sweep_target_galaxies_for_ctx,
 )
+from backend.runtime.bridge._sweep_modes import (
+    build_mode_sweep_targets_locked,
+    normalize_sweep_mode,
+)
 from backend.runtime.bridge._sweep_smart import (
     contiguous_sweep_targets,
     plan_smart_galaxy_sweep_for_ctx,
@@ -43,6 +47,8 @@ class SweepBatchPlan:
     cfg_jitter_s: float
     cur_gal: int
     cur_sys: int
+    sweep_mode: str = ""
+    pure_arrows: bool = False
 
 
 @dataclass
@@ -55,6 +61,8 @@ class SweepRunCounters:
     debris_found: int = 0
     arrow_steps_used: int = 0
     prev_browser_coords: tuple[int, int] | None = None
+    universe_pages_done: int | None = None
+    universe_next_coords: tuple[int, int] | None = None
 
 
 def resolve_initial_cursor(
@@ -170,28 +178,103 @@ def _build_contiguous_fallback(
     return targets, tail, smart_plan, summary
 
 
+def _prepare_explicit_mode_batch(
+    ctx: BridgeContext,
+    sw_state: Mapping[str, object],
+    *,
+    eff_mode: str,
+    pages: int | None,
+    galaxy: int | None,
+    start_system: int | None,
+    reset_cursor: bool,
+    sweep_started_ts: float,
+    allocated_normal: int,
+    max_planets_cap: int,
+    collect_colonies: bool,
+    cfg_delay_s: float,
+    cfg_jitter_s: float,
+    owned_gals: Sequence[int],
+) -> SweepBatchPlan:
+    targets, sel_mode, phase_lbl, pure_arrows, plan_d, summary = build_mode_sweep_targets_locked(
+        ctx,
+        sw_state,
+        mode=eff_mode,
+        pages=pages,
+        galaxy=galaxy,
+        start_system=start_system,
+        reset_cursor=reset_cursor,
+        sweep_started_ts=sweep_started_ts,
+    )
+    cur_gal, cur_sys = targets[0] if targets else (owned_gals[0], 1)
+    known_keys = {str(k) for k, ts_v in get_scanned_systems_for_ctx(ctx).items() if safe_api_float(ts_v, 0.0) > 0.0}
+    raw_sg = summary.get("scan_galaxies")
+    sg_seq = raw_sg if isinstance(raw_sg, Sequence) and not isinstance(raw_sg, (str, bytes)) else owned_gals
+    scan_gal_set = {safe_api_int(g, 0) for g in sg_seq if safe_api_int(g, 0) > 0}
+    return SweepBatchPlan(
+        sweep_targets=targets,
+        contiguous_tail=None,
+        selection_mode=sel_mode,
+        scan_phase=phase_lbl,
+        smart_plan=plan_d,
+        smart_summary=summary,
+        known_scanned_keys=known_keys,
+        scan_gal_set=scan_gal_set,
+        collect_colonies=collect_colonies,
+        allocated_normal=allocated_normal,
+        max_planets_cap=max_planets_cap,
+        cfg_delay_s=cfg_delay_s,
+        cfg_jitter_s=cfg_jitter_s,
+        cur_gal=cur_gal,
+        cur_sys=cur_sys,
+        sweep_mode=eff_mode,
+        pure_arrows=pure_arrows,
+    )
+
+
 def prepare_sweep_batch_locked(
     ctx: BridgeContext,
     sw_state: Mapping[str, object],
     *,
+    mode: str | None = None,
+    reset_cursor: bool = False,
     pages: int | None,
     galaxy: int | None,
     start_system: int | None,
     sweep_started_ts: float,
     allocated_normal: int,
 ) -> SweepBatchPlan:
-    """Compute smart or contiguous sweep target coordinates and initial telemetry."""
+    """Compute 3-mode (`home`/`strategic`/`universe`) or legacy sweep target coordinates."""
     cfg = ctx.strategy_config
-    total_pages = max(1, min(400, int(pages if pages is not None else safe_api_int(cfg.galaxy_sweep_pages, 100))))
     max_g = max_galaxies_for_ctx(ctx)
     owned_gals = owned_sweep_galaxies_for_ctx(ctx)
-    cur_gal, cur_sys = resolve_initial_cursor(
-        ctx, sw_state, owned_gals, galaxy=galaxy, start_system=start_system, total_pages=total_pages, max_g=max_g
-    )
     max_planets_cap = max(1, safe_api_int(cfg.max_planets, 11))
     collect_colonies = bool(allocated_normal < max_planets_cap)
     cfg_delay_s = round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3)
     cfg_jitter_s = round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3)
+    eff_mode = normalize_sweep_mode(mode)
+    if eff_mode is None and pages is None and galaxy is None and start_system is None:
+        eff_mode = "home"
+    if eff_mode is not None:
+        return _prepare_explicit_mode_batch(
+            ctx,
+            sw_state,
+            eff_mode=eff_mode,
+            pages=pages,
+            galaxy=galaxy,
+            start_system=start_system,
+            reset_cursor=reset_cursor,
+            sweep_started_ts=sweep_started_ts,
+            allocated_normal=allocated_normal,
+            max_planets_cap=max_planets_cap,
+            collect_colonies=collect_colonies,
+            cfg_delay_s=cfg_delay_s,
+            cfg_jitter_s=cfg_jitter_s,
+            owned_gals=owned_gals,
+        )
+    total_pages = max(1, min(400, int(pages if pages is not None else safe_api_int(cfg.galaxy_sweep_pages, 100))))
+    cur_gal, cur_sys = resolve_initial_cursor(
+        ctx, sw_state, owned_gals, galaxy=galaxy, start_system=start_system, total_pages=total_pages, max_g=max_g
+    )
 
     smart_plan: dict[str, object] | None = None
     sweep_targets: list[tuple[int, int]] = []
@@ -252,43 +335,47 @@ def prepare_sweep_batch_locked(
 
 def build_dry_run_sweep_payload(batch: SweepBatchPlan, dry_state: dict[str, object]) -> dict[str, object]:
     """Build exact dry-run response dictionary for `galaxy_sweep`."""
-    end_gal, end_sys = batch.contiguous_tail if batch.contiguous_tail is not None else batch.sweep_targets[-1]
+    if batch.sweep_targets:
+        end_gal, end_sys = batch.contiguous_tail if batch.contiguous_tail is not None else batch.sweep_targets[-1]
+    else:
+        end_gal, end_sys = batch.cur_gal, batch.cur_sys
     planned_pages = len(batch.sweep_targets)
     plan_map = batch.smart_plan or {}
-    return sanitize_json_dict(
-        {
-            "ok": True,
-            "command": "galaxy_sweep",
-            "executed": False,
-            "dry_run": True,
-            "pages_planned": planned_pages,
-            "start_galaxy": batch.cur_gal,
-            "start_system": batch.cur_sys,
-            "end_galaxy": end_gal,
-            "end_system": end_sys,
-            "selection_mode": batch.selection_mode,
-            "scan_phase": batch.scan_phase,
-            "explored_systems": batch.smart_summary.get("explored_systems", 0),
-            "unscanned_systems": batch.smart_summary.get("unscanned_systems", 0),
-            "total_systems": batch.smart_summary.get("total_systems", 0),
-            "coverage_pct": batch.smart_summary.get("coverage_pct", 0.0),
-            "exploratory_count": safe_api_int(plan_map.get("exploratory_count"), 0)
-            if batch.selection_mode == "smart"
-            else 0,
-            "refresh_count": safe_api_int(plan_map.get("refresh_count"), 0) if batch.selection_mode == "smart" else 0,
-            "sample_targets": batch.smart_summary.get("sample_targets", []),
-            "planned_targets": [f"{g:02d}:{s:03d}" for g, s in batch.sweep_targets[:400]],
-            "collect_colonies": batch.collect_colonies,
-            "allocated_normal_planets": batch.allocated_normal,
-            "max_planets": batch.max_planets_cap,
-            "click_delay_seconds": batch.cfg_delay_s,
-            "click_jitter_seconds": batch.cfg_jitter_s,
-            "galaxy_sweep": dry_state,
-            "message": (
-                f"[DRY-RUN] Would sweep {planned_pages} galaxy pages "
-                f"({batch.selection_mode} {batch.scan_phase}, coverage {batch.smart_summary.get('coverage_pct', 0.0)}%) "
-                f"starting at [{batch.cur_gal:02d}:{batch.cur_sys:03d}] "
-                f"(colonies={'ON' if batch.collect_colonies else 'FULL'})."
-            ),
-        }
-    )
+    payload: dict[str, object] = {
+        "ok": True,
+        "command": "galaxy_sweep",
+        "executed": False,
+        "dry_run": True,
+        "pages_planned": planned_pages,
+        "start_galaxy": batch.cur_gal,
+        "start_system": batch.cur_sys,
+        "end_galaxy": end_gal,
+        "end_system": end_sys,
+        "selection_mode": batch.selection_mode,
+        "scan_phase": batch.scan_phase,
+        "explored_systems": batch.smart_summary.get("explored_systems", 0),
+        "unscanned_systems": batch.smart_summary.get("unscanned_systems", 0),
+        "total_systems": batch.smart_summary.get("total_systems", 0),
+        "coverage_pct": batch.smart_summary.get("coverage_pct", 0.0),
+        "exploratory_count": safe_api_int(plan_map.get("exploratory_count"), 0)
+        if batch.selection_mode != "contiguous"
+        else 0,
+        "refresh_count": safe_api_int(plan_map.get("refresh_count"), 0) if batch.selection_mode != "contiguous" else 0,
+        "sample_targets": batch.smart_summary.get("sample_targets", []),
+        "planned_targets": [f"{g:02d}:{s:03d}" for g, s in batch.sweep_targets[:400]],
+        "collect_colonies": batch.collect_colonies,
+        "allocated_normal_planets": batch.allocated_normal,
+        "max_planets": batch.max_planets_cap,
+        "click_delay_seconds": batch.cfg_delay_s,
+        "click_jitter_seconds": batch.cfg_jitter_s,
+        "galaxy_sweep": dry_state,
+        "message": (
+            f"[DRY-RUN] Would sweep {planned_pages} galaxy pages "
+            f"({batch.selection_mode} {batch.scan_phase}, coverage {batch.smart_summary.get('coverage_pct', 0.0)}%) "
+            f"starting at [{batch.cur_gal:02d}:{batch.cur_sys:03d}] "
+            f"(colonies={'ON' if batch.collect_colonies else 'FULL'})."
+        ),
+    }
+    if batch.sweep_mode:
+        payload["mode"] = batch.sweep_mode
+    return sanitize_json_dict(payload)

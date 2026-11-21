@@ -90,17 +90,26 @@ class BridgeCommandFacade(_CommandFacadeIntelMixin):
         self,
         *,
         manual: bool = False,
+        mode: str | None = None,
+        reset_cursor: bool = False,
         pages: int | None = None,
         start_galaxy: int | None = None,
         start_system: int | None = None,
     ) -> dict[str, object]:
         return self._sweep.start_galaxy_sweep_background(
-            manual=manual, pages=pages, start_galaxy=start_galaxy, start_system=start_system
+            manual=manual,
+            mode=mode,
+            reset_cursor=reset_cursor,
+            pages=pages,
+            start_galaxy=start_galaxy,
+            start_system=start_system,
         )
 
     def run_galaxy_sweep(
         self,
         *,
+        mode: str | None = None,
+        reset_cursor: bool = False,
         pages: int | None = None,
         galaxy: int | None = None,
         start_system: int | None = None,
@@ -111,6 +120,8 @@ class BridgeCommandFacade(_CommandFacadeIntelMixin):
         manual: bool | None = None,
     ) -> dict[str, object]:
         return self._sweep.run_galaxy_sweep(
+            mode=mode,
+            reset_cursor=reset_cursor,
             pages=pages,
             galaxy=galaxy,
             start_system=start_system,
@@ -127,8 +138,14 @@ class BridgeCommandFacade(_CommandFacadeIntelMixin):
     def get_galaxy_sweep_state_locked(self) -> dict[str, object]:
         return self._sweep.get_galaxy_sweep_state_locked()
 
-    def reset_galaxy_sweep_cursor_locked(self, *, galaxy: int = 1, system: int = 1) -> dict[str, object]:
-        return self._sweep.reset_galaxy_sweep_cursor_locked(galaxy=galaxy, system=system)
+    def reset_galaxy_sweep_cursor_locked(
+        self,
+        *,
+        galaxy: int = 1,
+        system: int = 1,
+        mode: str | None = None,
+    ) -> dict[str, object]:
+        return self._sweep.reset_galaxy_sweep_cursor_locked(galaxy=galaxy, system=system, mode=mode)
 
     def is_galaxy_scan_blocking_locked(self) -> bool:
         return self._sweep.is_galaxy_scan_blocking_locked()

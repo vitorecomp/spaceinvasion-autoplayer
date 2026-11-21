@@ -21,8 +21,8 @@ from backend.runtime.bridge._exec_postprocess import (
     record_action_and_manual_queue,
 )
 from backend.runtime.bridge._exec_preflight import (
+    check_hostile_live_galaxy_preflight,
     check_recycle_live_galaxy_preflight,
-    check_spacia_live_galaxy_preflight,
     check_spy_reserved_slots_preflight,
 )
 from backend.runtime.bridge._helpers import sanitize_json_dict
@@ -107,11 +107,11 @@ class ActionExecutionService:
         )
         if spy_abort is not None:
             return planned, spy_abort
-        spacia_abort = check_spacia_live_galaxy_preflight(
+        hostile_abort = check_hostile_live_galaxy_preflight(
             self._ctx, self._intel_sync, client, cmd, state, planned, serialize_action_fn=self._serialize_action
         )
-        if spacia_abort is not None:
-            return planned, spacia_abort
+        if hostile_abort is not None:
+            return planned, hostile_abort
         return check_recycle_live_galaxy_preflight(
             self._ctx,
             self._state_cache,

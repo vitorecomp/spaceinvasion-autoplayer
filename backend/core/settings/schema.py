@@ -132,9 +132,9 @@ SETTING_GROUPS: tuple[SettingGroupSpec, ...] = (
         heading_id="cfg-grp-galaxy",
         title="Galaxy Scanner & Sweep Pacing",
         subtitle=(
-            "Spiral solar-system recon, the smart 2-phase scanner (exploratory 1-400 coverage, "
-            "then a weighted refresh by proximity and attack history), multi-page 2D Galaxy "
-            "si.navigate sweeps, delay and jitter between clicks, and free-slot colonization."
+            "3-mode galaxy scanner: scheduled Homeworld galaxy full-arrow sweeps (1-400), "
+            "out-of-galaxy Strategic Spacia sector refreshes, manual Full Universe serpentine "
+            "arrow scans, click pacing, and free-slot colonization."
         ),
     ),
     SettingGroupSpec(

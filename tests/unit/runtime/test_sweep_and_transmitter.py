@@ -1815,8 +1815,23 @@ class TestSweepAndTransmitter(unittest.TestCase):
         fresh_all = {f"02:{s:03d}": now - 60.0 for s in range(1, 401)}
         self.assertIsNone(select_planner_scan_system("02:380:12", scanned_systems=fresh_all, cfg=cfg, now_ts=now))
 
-        # plan_actions (priority planner) emits SCAN_GALAXY on the never-scanned neighbour, tagged as exploration.
-        st = GameState(31, 7, "cmdr", now, (_make_planet(101, "02:380:12", ships={"s4": 10}),), active_planet_id=101)
+        # plan_actions (priority planner) emits tutorial-bootstrap SCAN_GALAXY on the never-scanned neighbour.
+        from backend.core.model import TutorialStatus, TutorialTask
+
+        st = GameState(
+            31,
+            7,
+            "cmdr",
+            now,
+            (_make_planet(101, "02:380:12", ships={"s4": 10}),),
+            active_planet_id=101,
+            tutorial=TutorialStatus(
+                step=7,
+                total_steps=11,
+                can_complete=False,
+                tasks=(TutorialTask("Spy on another planet 0 / 1", "Spy on another planet", None, 0, 1, "milestone"),),
+            ),
+        )
         cfg_m = StrategyConfig(planner_mode="priority", allow_galaxy_scan=True, allow_raids=True)
         acts = plan_actions(st, config=cfg_m, scanned_systems=scanned, now_ts=now)
         scans = [a for a in acts if a.kind == "SCAN_GALAXY"]

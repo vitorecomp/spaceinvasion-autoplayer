@@ -143,6 +143,7 @@ export function createViewRefreshActions(
         command: "scanned_sectors",
         limit: 5600,
         include_unscanned: incUnscanned,
+        queue_mode: "strategic",
       };
       if (gal > 0) payload.galaxy = gal;
       if (planet?.planet_id) payload.planet_id = planet.planet_id;
@@ -155,6 +156,18 @@ export function createViewRefreshActions(
         }
         if (typeof sectorPreview.all_galaxies === "boolean") {
           payload.preview_all_galaxies = sectorPreview.all_galaxies;
+        }
+        if (typeof sectorPreview.strategic_budget === "number") {
+          payload.preview_strategic_budget = sectorPreview.strategic_budget;
+        }
+        if (typeof sectorPreview.min_interval_minutes === "number") {
+          payload.preview_min_interval_minutes = sectorPreview.min_interval_minutes;
+        }
+        if (typeof sectorPreview.min_spacia === "number") {
+          payload.preview_min_spacia = sectorPreview.min_spacia;
+        }
+        if (typeof sectorPreview.home_sweeps_per_day === "number") {
+          payload.preview_home_sweeps_per_day = sectorPreview.home_sweeps_per_day;
         }
       }
       const data = await rawApiCommand(payload);

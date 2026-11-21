@@ -168,19 +168,15 @@ export const ConfigView: React.FC = () => {
   };
 
   const onGalaxySweep = async () => {
-    const pagesInp =
-      typeof document !== "undefined"
-        ? (document.getElementById("cfg-galaxy_sweep_pages") as HTMLInputElement | null)
-        : null;
-    const pagesVal =
-      safeFiniteNumber(pagesInp ? pagesInp.value : formValues.galaxy_sweep_pages, 100) || 100;
     try {
-      showFeedback(`Starting ${pagesVal}-page randomized galaxy sweep...`, "info");
-      const res = await apiCommand(
-        { command: "galaxy_sweep", pages: pagesVal, dry_run: false },
-        { timeoutMs: 300000 }
-      );
-      showFeedback(res.message || "Galaxy sweep finished.", "ok");
+      showFeedback("Starting Current Galaxy Sweep (1–400 sequential arrows)...", "info");
+      const res = await apiCommand({
+        command: "galaxy_sweep",
+        action: "start",
+        mode: "home",
+        dry_run: false,
+      });
+      showFeedback(res.message || "Current Galaxy Sweep started.", "ok");
       await loadDashboard({ refresh: false, force: true });
     } catch (err: any) {
       showFeedback(`Galaxy sweep failed: ${err.message}`, feedbackKindForError(err));
@@ -269,7 +265,7 @@ export const ConfigView: React.FC = () => {
               id="btn-galaxy-sweep"
               onClick={onGalaxySweep}
             >
-              Sweep 100 Pages
+              Run Home Sweep
             </button>
             <button
               type="button"

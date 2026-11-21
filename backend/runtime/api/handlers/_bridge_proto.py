@@ -49,6 +49,8 @@ class BridgeApiFacade(Protocol):
         self,
         *,
         manual: bool = False,
+        mode: str | None = None,
+        reset_cursor: bool = False,
         pages: int | None = None,
         start_galaxy: int | None = None,
         start_system: int | None = None,
@@ -57,6 +59,8 @@ class BridgeApiFacade(Protocol):
     def run_galaxy_sweep(
         self,
         *,
+        mode: str | None = None,
+        reset_cursor: bool = False,
         pages: int | None = None,
         galaxy: int | None = None,
         start_system: int | None = None,
@@ -71,7 +75,13 @@ class BridgeApiFacade(Protocol):
 
     def get_galaxy_sweep_state_locked(self) -> dict[str, object]: ...
 
-    def reset_galaxy_sweep_cursor_locked(self, *, galaxy: int = 1, system: int = 1) -> dict[str, object]: ...
+    def reset_galaxy_sweep_cursor_locked(
+        self,
+        *,
+        galaxy: int = 1,
+        system: int = 1,
+        mode: str | None = None,
+    ) -> dict[str, object]: ...
 
     def is_galaxy_scan_blocking_locked(self) -> bool: ...
 

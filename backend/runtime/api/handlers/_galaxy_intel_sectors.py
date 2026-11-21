@@ -1,9 +1,8 @@
-"""Scanned-sectors summary and orchestrator for `galaxy_intel`."""
+"""Scanned-sectors orchestrator for `galaxy_intel`."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 
 from backend.combat.scanner import score_galaxy_scan_sectors
 from backend.core.coords import normalize_coords
@@ -23,21 +22,13 @@ from backend.runtime.api.handlers._galaxy_intel_sector_rows import (
     build_scan_queue,
     collect_sector_rows,
 )
+from backend.runtime.api.handlers._galaxy_intel_sectors_summary import (
+    SectorConfigSnapshot,
+    build_sectors_summary,
+    resolve_sector_config,
+)
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
-
-
-@dataclass(frozen=True)
-class _SectorConfigSnapshot:
-    sweep_pages: int
-    refresh_cfg: int
-    explore_cfg: bool
-    scan_all_cfg: bool
-    saved_pages: int
-    saved_refresh: int
-    saved_explore: bool
-    saved_all: bool
-    sweep_interval: int
-    allow_scan: bool
+from backend.runtime.bridge._sweep_modes import query_strategic_plan_for_ctx, resolve_ctx_home_galaxy
 
 
 def _resolve_origin_coords(state_snap: GameState | None, req_pid: int | None) -> str:
@@ -46,33 +37,6 @@ def _resolve_origin_coords(state_snap: GameState | None, req_pid: int | None) ->
     orig_p = next((p for p in state_snap.planets if p.planet_id == req_pid), None) if req_pid is not None else None
     orig_p = orig_p or state_snap.active_planet() or (state_snap.planets[0] if state_snap.planets else None)
     return normalize_coords(orig_p.coords) if orig_p is not None and orig_p.coords else ""
-
-
-def _resolve_sector_config(
-    bridge: BridgeApiFacade,
-    *,
-    preview_refresh_pct: int | None,
-    preview_sweep_pages: int | None,
-    preview_all_galaxies: bool | None,
-) -> _SectorConfigSnapshot:
-    cfg = bridge.ctx.strategy_config
-    saved_pages = max(1, min(400, safe_api_int(cfg.galaxy_sweep_pages, 100)))
-    saved_refresh = max(0, min(100, safe_api_int(cfg.galaxy_scan_refresh_pct, 0)))
-    saved_explore = bool(cfg.galaxy_scan_explore_first)
-    saved_all = bool(cfg.galaxy_scan_all_galaxies)
-    refresh_cfg = preview_refresh_pct if preview_refresh_pct is not None else saved_refresh
-    return _SectorConfigSnapshot(
-        sweep_pages=preview_sweep_pages if preview_sweep_pages is not None else saved_pages,
-        refresh_cfg=refresh_cfg,
-        explore_cfg=(refresh_cfg < 100) if preview_refresh_pct is not None else saved_explore,
-        scan_all_cfg=preview_all_galaxies if preview_all_galaxies is not None else saved_all,
-        saved_pages=saved_pages,
-        saved_refresh=saved_refresh,
-        saved_explore=saved_explore,
-        saved_all=saved_all,
-        sweep_interval=safe_api_int(cfg.galaxy_sweep_interval_seconds, 270),
-        allow_scan=bool(cfg.allow_galaxy_scan),
-    )
 
 
 def _score_sectors_map(
@@ -107,86 +71,10 @@ def _score_sectors_map(
     return {str(sc.get("sector") or ""): sc for sc in scored if sc.get("sector")}
 
 
-def _build_sectors_summary(
-    *,
-    rows_out: Sequence[Mapping[str, object]],
-    total_scanned_all: int,
-    intel: Mapping[str, object],
-    sweep_summary: Mapping[str, object],
-    smart_plan: Mapping[str, object] | None,
-    is_preview: bool,
-    scan_queue: Sequence[Mapping[str, object]],
-    queue_gals: Sequence[int],
-    max_g: int,
-    snap: _SectorConfigSnapshot,
-) -> dict[str, object]:
-    eff_refresh = snap.refresh_cfg if snap.refresh_cfg > 0 else (0 if snap.explore_cfg else 100)
-    saved_eff_refresh = snap.saved_refresh if snap.saved_refresh > 0 else (0 if snap.saved_explore else 100)
-    planned_refresh = int(round(snap.sweep_pages * (eff_refresh / 100.0)))
-    scanned_rows = [r for r in rows_out if r["scanned"]]
-    total_occ = sum(safe_api_int(r.get("occupied_count"), 0) for r in scanned_rows)
-    fallback_exp = safe_api_int(sweep_summary.get("universe_explored_systems"), 0)
-    uni_exp = max(total_scanned_all, safe_api_int(intel.get("universe_explored_systems"), fallback_exp))
-    uni_tot = max(1, safe_api_int(intel.get("universe_total_systems"), max_g * 400))
-    q_disc = sum(1 for q in scan_queue if q.get("phase") == "exploratory")
-    q_ref = len(scan_queue) - q_disc
-    scope_src: Mapping[str, object] = smart_plan if (is_preview and isinstance(smart_plan, Mapping)) else sweep_summary
-    stale_1h = sum(
-        1
-        for r in scanned_rows
-        if r.get("age_seconds") is not None and safe_api_float(r.get("age_seconds"), 0.0) >= 3600.0
-    )
-    return {
-        "scanned_sectors": len(scanned_rows),
-        "unscanned_sectors_in_view": len(rows_out) - len(scanned_rows),
-        "unscanned_total_all_galaxies": max(0, uni_tot - uni_exp),
-        "total_scanned_all_galaxies": total_scanned_all,
-        "explored_systems": safe_api_int(scope_src.get("explored_systems"), total_scanned_all),
-        "unscanned_systems": safe_api_int(scope_src.get("unscanned_systems"), 0),
-        "total_systems": safe_api_int(scope_src.get("total_systems"), len(queue_gals) * 400),
-        "coverage_pct": round(safe_api_float(scope_src.get("coverage_pct"), 0.0), 2),
-        "universe_explored_systems": uni_exp,
-        "universe_total_systems": uni_tot,
-        "universe_coverage_pct": round(min(100.0, (uni_exp / uni_tot) * 100.0), 2),
-        "total_occupied": total_occ,
-        "avg_occupied": round(total_occ / len(scanned_rows), 1) if scanned_rows else 0.0,
-        "total_free": sum(safe_api_int(r.get("free_count"), 0) for r in scanned_rows),
-        "total_prime_free": sum(safe_api_int(r.get("prime_colony_free_count"), 0) for r in scanned_rows),
-        "total_debris_fields": sum(safe_api_int(r.get("debris_count"), 0) for r in scanned_rows),
-        "sectors_with_debris": sum(1 for r in scanned_rows if safe_api_int(r.get("debris_count"), 0) > 0),
-        "total_targets": sum(safe_api_int(r.get("target_count"), 0) for r in scanned_rows),
-        "total_spacia": sum(safe_api_int(r.get("spacia_count"), 0) for r in scanned_rows),
-        "total_inactives": sum(safe_api_int(r.get("inactive_count"), 0) for r in scanned_rows),
-        "stale_over_1h_count": stale_1h,
-        "total_raids": sum(safe_api_int(r.get("direct_raid_count"), 0) for r in scanned_rows),
-        "sweep_pages": snap.sweep_pages,
-        "sweep_interval_seconds": snap.sweep_interval,
-        "allow_galaxy_scan": snap.allow_scan,
-        "explore_first": snap.explore_cfg,
-        "scan_all_galaxies": snap.scan_all_cfg,
-        "refresh_pct": snap.refresh_cfg,
-        "discovery_pct": 100 - snap.refresh_cfg,
-        "effective_refresh_pct": eff_refresh,
-        "effective_discovery_pct": 100 - eff_refresh,
-        "saved_refresh_pct": saved_eff_refresh,
-        "saved_sweep_pages": snap.saved_pages,
-        "saved_scan_all_galaxies": snap.saved_all,
-        "planned_refresh_pages": planned_refresh,
-        "planned_discovery_pages": max(0, snap.sweep_pages - planned_refresh),
-        "next_batch_refresh_count": q_ref,
-        "next_batch_discovery_count": q_disc,
-        "queue_count": len(scan_queue),
-        "queue_discovery_count": q_disc,
-        "queue_refresh_count": q_ref,
-        "queue_galaxies": list(queue_gals),
-        "scan_phase": str(scope_src.get("scan_phase") or scope_src.get("phase") or "exploratory"),
-    }
-
-
 def _load_sector_intel_locked(
     bridge: BridgeApiFacade,
     *,
-    snap: _SectorConfigSnapshot,
+    snap: SectorConfigSnapshot,
     is_preview: bool,
     now_ts: float,
 ) -> tuple[
@@ -240,6 +128,106 @@ def _load_sector_intel_locked(
     return max_g, intel, sectors_map, all_gals, owned_gals, queue_gals, collect_colonies, smart_plan, sweep_summary
 
 
+def _assemble_sectors_tables_locked(
+    bridge: BridgeApiFacade,
+    *,
+    gal_filter: int | None,
+    include_unscanned: bool,
+    limit: int,
+    origin_coords: str,
+    orig_gs: tuple[int, int] | None,
+    snap: SectorConfigSnapshot,
+    use_strat_q: bool,
+    is_preview: bool,
+    now_ts: float,
+) -> tuple[
+    list[int],
+    set[int],
+    list[dict[str, object]],
+    list[dict[str, object]],
+    list[dict[str, object]],
+    list[dict[str, object]],
+    dict[str, object],
+]:
+    ctx = bridge.ctx
+    state_snap = ctx.last_state
+    raid_snap = [r for r in ctx.raid_targets if isinstance(r, Mapping)]
+    scanned_snap = dict(ctx.scanned_systems)
+    max_g, intel, sectors_map, all_gals, owned_gals, queue_gals, collect_colonies, smart_plan, sweep_summary = (
+        _load_sector_intel_locked(bridge, snap=snap, is_preview=is_preview, now_ts=now_ts)
+    )
+    home_gal = resolve_ctx_home_galaxy(ctx, state_override=state_snap)
+    strat_plan = query_strategic_plan_for_ctx(
+        ctx,
+        now_ts=now_ts,
+        budget_override=snap.strategic_budget,
+        min_interval_minutes_override=snap.strategic_min_interval_minutes,
+        min_spacia_override=snap.strategic_min_spacia,
+        sector_intel_override=intel or None,
+        scanned_systems_override=scanned_snap,
+        state_override=state_snap,
+        raid_targets_override=raid_snap,
+    )
+    strat_queue, strat_q_by_sec, strat_q_by_gal = build_scan_queue(
+        strat_plan, sectors_map, all_gals, orig_gs, max_g=max_g, now_ts=now_ts
+    )
+    if use_strat_q:
+        scan_queue, queue_by_sec, queued_by_gal = strat_queue, strat_q_by_sec, strat_q_by_gal
+        eff_queue_gals = [g for g in all_gals if g != home_gal]
+        active_plan: Mapping[str, object] | None = strat_plan
+    else:
+        scan_queue, queue_by_sec, queued_by_gal = build_scan_queue(
+            smart_plan, sectors_map, all_gals, orig_gs, max_g=max_g, now_ts=now_ts
+        )
+        eff_queue_gals, active_plan = queue_gals, smart_plan
+    galaxy_stats, scanned_by_key, scanned_gals = aggregate_galaxy_stats(
+        sectors_map, all_gals, set(owned_gals), set(eff_queue_gals), queued_by_gal, max_g
+    )
+    score_gals = (
+        [gal_filter]
+        if (gal_filter and gal_filter > 0)
+        else (all_gals if include_unscanned else sorted(scanned_gals | set(eff_queue_gals)))
+    )
+    score_by_sec = _score_sectors_map(
+        bridge,
+        score_gals=score_gals,
+        state_snap=state_snap,
+        origin_coords=origin_coords,
+        intel=intel,
+        scanned_snap=scanned_snap,
+        raid_snap=raid_snap,
+        collect_colonies=collect_colonies,
+        now_ts=now_ts,
+    )
+    rows_out = collect_sector_rows(
+        gal_filter=gal_filter,
+        include_unscanned=include_unscanned,
+        limit=limit,
+        all_galaxies=all_gals,
+        max_g=max_g,
+        scanned_by_key=scanned_by_key,
+        score_by_sector=score_by_sec,
+        queue_by_sector=queue_by_sec,
+        orig_gs=orig_gs,
+        now_ts=now_ts,
+    )
+    summary_out = build_sectors_summary(
+        rows_out=rows_out,
+        total_scanned_all=len(scanned_by_key),
+        intel=intel,
+        sweep_summary=sweep_summary,
+        smart_plan=active_plan,
+        strategic_plan=strat_plan,
+        home_galaxy=home_gal,
+        is_preview=is_preview,
+        scan_queue=scan_queue,
+        queue_gals=eff_queue_gals,
+        max_g=max_g,
+        snap=snap,
+    )
+    return all_gals, scanned_gals, galaxy_stats, scan_queue, strat_queue, rows_out, summary_out
+
+
 def build_scanned_sectors_response(
     bridge: BridgeApiFacade,
     *,
@@ -250,72 +238,57 @@ def build_scanned_sectors_response(
     preview_refresh_pct: int | None,
     preview_sweep_pages: int | None,
     preview_all_galaxies: bool | None,
+    queue_mode: str | None = None,
+    preview_strategic_budget: int | None = None,
+    preview_min_interval_minutes: int | None = None,
+    preview_min_spacia: int | None = None,
+    preview_home_sweeps_per_day: int | None = None,
     now_ts: float,
 ) -> dict[str, object]:
-    """Assemble the complete `scanned_sectors` telemetry and smart-queue payload."""
-    is_preview = preview_refresh_pct is not None or preview_sweep_pages is not None or preview_all_galaxies is not None
+    """Assemble the complete `scanned_sectors` telemetry and smart/strategic queue payload."""
+    has_strat_preview = any(
+        x is not None
+        for x in (
+            preview_strategic_budget,
+            preview_min_interval_minutes,
+            preview_min_spacia,
+            preview_home_sweeps_per_day,
+        )
+    )
+    is_preview = (
+        has_strat_preview
+        or preview_refresh_pct is not None
+        or preview_sweep_pages is not None
+        or preview_all_galaxies is not None
+    )
+    use_strat_q = has_strat_preview or str(queue_mode or "").strip().lower() == "strategic"
     with bridge.ctx.intel_read_lock:
-        ctx = bridge.ctx
-        state_snap = ctx.last_state
-        raid_snap = [r for r in ctx.raid_targets if isinstance(r, Mapping)]
-        scanned_snap = dict(ctx.scanned_systems)
-        origin_coords = _resolve_origin_coords(state_snap, req_pid)
+        origin_coords = _resolve_origin_coords(bridge.ctx.last_state, req_pid)
         orig_gsp = parse_origin_gsp(origin_coords)
         orig_gs = (orig_gsp[0], orig_gsp[1]) if orig_gsp is not None else None
-        snap = _resolve_sector_config(
+        snap = resolve_sector_config(
             bridge,
             preview_refresh_pct=preview_refresh_pct,
             preview_sweep_pages=preview_sweep_pages,
             preview_all_galaxies=preview_all_galaxies,
+            preview_strategic_budget=preview_strategic_budget,
+            preview_min_interval_minutes=preview_min_interval_minutes,
+            preview_min_spacia=preview_min_spacia,
+            preview_home_sweeps_per_day=preview_home_sweeps_per_day,
         )
-        max_g, intel, sectors_map, all_gals, owned_gals, queue_gals, collect_colonies, smart_plan, sweep_summary = (
-            _load_sector_intel_locked(bridge, snap=snap, is_preview=is_preview, now_ts=now_ts)
-        )
-        scan_queue, queue_by_sec, queued_by_gal = build_scan_queue(
-            smart_plan, sectors_map, all_gals, orig_gs, max_g=max_g, now_ts=now_ts
-        )
-        galaxy_stats, scanned_by_key, scanned_gals = aggregate_galaxy_stats(
-            sectors_map, all_gals, set(owned_gals), set(queue_gals), queued_by_gal, max_g
-        )
-        score_gals = (
-            [gal_filter]
-            if (gal_filter and gal_filter > 0)
-            else (all_gals if include_unscanned else sorted(scanned_gals | set(queue_gals)))
-        )
-        score_by_sec = _score_sectors_map(
-            bridge,
-            score_gals=score_gals,
-            state_snap=state_snap,
-            origin_coords=origin_coords,
-            intel=intel,
-            scanned_snap=scanned_snap,
-            raid_snap=raid_snap,
-            collect_colonies=collect_colonies,
-            now_ts=now_ts,
-        )
-        rows_out = collect_sector_rows(
-            gal_filter=gal_filter,
-            include_unscanned=include_unscanned,
-            limit=limit,
-            all_galaxies=all_gals,
-            max_g=max_g,
-            scanned_by_key=scanned_by_key,
-            score_by_sector=score_by_sec,
-            queue_by_sector=queue_by_sec,
-            orig_gs=orig_gs,
-            now_ts=now_ts,
-        )
-        summary_out = _build_sectors_summary(
-            rows_out=rows_out,
-            total_scanned_all=len(scanned_by_key),
-            intel=intel,
-            sweep_summary=sweep_summary,
-            smart_plan=smart_plan,
-            is_preview=is_preview,
-            scan_queue=scan_queue,
-            queue_gals=queue_gals,
-            max_g=max_g,
-            snap=snap,
+        all_gals, scanned_gals, galaxy_stats, scan_queue, strat_queue, rows_out, summary_out = (
+            _assemble_sectors_tables_locked(
+                bridge,
+                gal_filter=gal_filter,
+                include_unscanned=include_unscanned,
+                limit=limit,
+                origin_coords=origin_coords,
+                orig_gs=orig_gs,
+                snap=snap,
+                use_strat_q=use_strat_q,
+                is_preview=is_preview,
+                now_ts=now_ts,
+            )
         )
     return sanitize_json_dict(
         {
@@ -329,6 +302,7 @@ def build_scanned_sectors_response(
             "galaxies_with_scans": sorted(scanned_gals),
             "galaxy_stats": galaxy_stats,
             "scan_queue": scan_queue,
+            "strategic_queue": strat_queue,
             "summary": summary_out,
             "sectors": rows_out[:limit],
         }

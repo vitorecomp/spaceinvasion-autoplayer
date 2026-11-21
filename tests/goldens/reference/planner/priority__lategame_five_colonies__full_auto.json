@@ -117,41 +117,6 @@
    "duration_text": "Instant",
    "eta_bottleneck": null,
    "executable_now": true,
-   "kind": "SCAN_GALAXY",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P1",
-   "reason": "Scan system 03:120 for yellow inactive / Spacia raid targets and 300+ field colony slots [explore: unscanned sector (dist 0)]",
-   "target_id": null,
-   "target_level": null,
-   "target_name": "Galaxy [03:120]",
-   "total_eta": "Ready",
-   "total_hours": 0.0,
-   "total_seconds": 0.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 0.0,
-   "duration_text": "Instant",
-   "eta_bottleneck": null,
-   "executable_now": true,
    "kind": "THROTTLE_BUILDING",
    "manual_queue_id": null,
    "manual_sort_rank": null,
@@ -1687,7 +1652,6 @@
    "BUILD": 17,
    "BUILD_SHIP": 14,
    "RESEARCH": 1,
-   "SCAN_GALAXY": 1,
    "SHIP": 1,
    "STATION": 2,
    "THROTTLE_BUILDING": 1,
@@ -1695,17 +1659,17 @@
    "WAIT_RESOURCES": 8
   },
   "by_planet_id": {
-   "20001": 19,
+   "20001": 18,
    "20002": 12,
    "20003": 8,
    "20004": 9
   },
   "by_priority": {
-   "P1": 5,
+   "P1": 4,
    "P2": 39,
    "P3": 4
   },
-  "executable_now": 27,
+  "executable_now": 26,
   "first_executable": {
    "kind": "TRANSPORT",
    "planet_id": 20002,
@@ -1713,6 +1677,6 @@
    "target_level": null,
    "target_name": "Transport -> 03:120:07 (Golden Prime)"
   },
-  "total": 48
+  "total": 47
  }
 }

@@ -263,6 +263,8 @@ class ModularGameApiBridge:
     def run_galaxy_sweep(
         self,
         *,
+        mode: str | None = None,
+        reset_cursor: bool = False,
         pages: int | None = None,
         galaxy: int | None = None,
         start_system: int | None = None,
@@ -273,6 +275,8 @@ class ModularGameApiBridge:
         manual: bool | None = None,
     ) -> dict[str, object]:
         return self.galaxy_sweep.run_galaxy_sweep(
+            mode=mode,
+            reset_cursor=reset_cursor,
             pages=pages,
             galaxy=galaxy,
             start_system=start_system,

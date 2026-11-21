@@ -526,7 +526,7 @@ class TestTier3Pairwise(unittest.TestCase):
             # 3) update_config syncs live + dry executors
             uc = h.api.send_command({"command": "update_config", "config": {"max_actions_per_hour": 10}})
             self.assertEqual(uc["config"]["max_actions_per_hour"], 10)
-            self.assertEqual(h.api.health()["remaining_hourly_actions"], 9)
+            self.assertEqual(h.api.health()["remaining_hourly_actions"], 8)
 
             # 4) Logs & SQLite action_history preserve ETA info & redact sid
             jsonl = (h.log_dir / "commander.jsonl").read_text(encoding="utf-8")

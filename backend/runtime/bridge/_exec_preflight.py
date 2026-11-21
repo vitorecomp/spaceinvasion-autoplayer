@@ -1,4 +1,4 @@
-"""Pre-dispatch safety checks for SPY, Spacia, and RECYCLE live actions."""
+"""Pre-dispatch live galaxy validation & 16-slot refresh for SPY, ATTACK, and RECYCLE."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from backend.core.model import (
     is_in_flight_fleet_job,
 )
 from backend.core.redaction import redact_text
-from backend.parsing import parse_galaxy_system_html
+from backend.parsing import GalaxySlot, parse_galaxy_system_html
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int, sanitize_json_dict
@@ -34,6 +34,8 @@ from backend.session.client import GameBrowserClient, RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
 _COORDS_3_RE = re.compile(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", re.ASCII)
+_PROTECTED_COLORS: frozenset[str] = frozenset({"blue", "green", "white", "purple", "dark_red"})
+_ATTACK_SHIP_KEYS: tuple[str, ...] = ("s1", "s2", "s3", "s4", "s5", "s6", "s7", "s12", "s13")
 
 SerializeActionFn = Callable[[PlannedAction, GameState | None], dict[str, object]]
 
@@ -134,30 +136,37 @@ def check_spy_reserved_slots_preflight(
     return build_abort_response(ctx, cmd, planned, state, abort_msg, serialize_action_fn=serialize_action_fn)
 
 
-def _is_expected_spacia_target(
+def _lookup_cached_target_expectation(
     ctx: BridgeContext,
     planned: PlannedAction,
-    sp_gal: int,
-    sp_sys: int,
-    norm_sp_target: str,
-) -> bool:
-    sp_tname = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
-    sp_reason = game_data.safe_key(planned.reason) if planned.reason is not None else ""
-    if "spacia" in sp_tname.lower() or "spacia" in sp_reason.lower():
-        return True
+    t_gal: int,
+    t_sys: int,
+    norm_target: str,
+) -> tuple[bool, str, bool]:
+    """Return `(expected_spacia, expected_owner, was_known_occupied)` from cached intel."""
+    tname = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
+    reason = game_data.safe_key(planned.reason) if planned.reason is not None else ""
+    text_spacia = "spacia" in tname.lower() or "spacia" in reason.lower()
+    rows_to_check: list[Mapping[str, object]] = []
     for rt_row in ctx.raid_targets or ():
-        if normalize_coords(str(rt_row.get("coords") or rt_row.get("target_coords") or "")) == norm_sp_target:
-            return bool(rt_row.get("is_spacia")) or str(rt_row.get("owner") or "").strip().lower() == "spacia"
+        if normalize_coords(str(rt_row.get("coords") or rt_row.get("target_coords") or "")) == norm_target:
+            rows_to_check.append(rt_row)
     if ctx.db is not None:
-        st_row = ctx.db.get_spy_target_by_coords(norm_sp_target)
-        if isinstance(st_row, Mapping) and (
-            bool(st_row.get("is_spacia")) or str(st_row.get("owner") or "").strip().lower() == "spacia"
-        ):
-            return True
-        for gs_row in ctx.db.get_galaxy_slots(galaxy=sp_gal, system=sp_sys, limit=20):
-            if normalize_coords(str(gs_row.get("coords") or "")) == norm_sp_target:
-                return bool(gs_row.get("is_spacia")) or str(gs_row.get("owner") or "").strip().lower() == "spacia"
-    return False
+        st_row = ctx.db.get_spy_target_by_coords(norm_target)
+        if isinstance(st_row, Mapping):
+            rows_to_check.append(st_row)
+        for gs_row in ctx.db.get_galaxy_slots(galaxy=t_gal, system=t_sys, limit=20):
+            if normalize_coords(str(gs_row.get("coords") or "")) == norm_target:
+                rows_to_check.append(gs_row)
+    for row in rows_to_check:
+        owner = str(row.get("owner") or "").strip()
+        col = str(row.get("status_color") or "").strip().lower()
+        is_sp = bool(row.get("is_spacia")) or owner.lower() == "spacia"
+        if is_sp or text_spacia:
+            return True, "Spacia", True
+        if owner or (col and col != "free"):
+            return False, owner, True
+    return text_spacia, ("Spacia" if text_spacia else ""), text_spacia
 
 
 def _open_galaxy_live_safe(client: GameBrowserClient, galaxy: int, system: int) -> str:
@@ -170,7 +179,82 @@ def _open_galaxy_live_safe(client: GameBrowserClient, galaxy: int, system: int) 
         return ""
 
 
-def check_spacia_live_galaxy_preflight(
+def _check_origin_ships_and_slots(
+    ctx: BridgeContext, state: GameState, planned: PlannedAction, *, ship_key: str | None = None
+) -> str | None:
+    origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
+    if origin is None:
+        return None
+    if ship_key == "s10" and safe_api_int(origin.ships.get("s10", 0), 0) <= 0:
+        return f"Aborted: no spy probes (s10) stationed on [{origin.coords}]."
+    if ship_key == "s11" and safe_api_int(origin.ships.get("s11", 0), 0) <= 0:
+        return f"Aborted: no recyclers (s11) stationed on [{origin.coords}]."
+    if ship_key == "attack" and sum(max(0, safe_api_int(origin.ships.get(k, 0), 0)) for k in _ATTACK_SHIP_KEYS) <= 0:
+        return f"Aborted: no stationed combat or transport ships on [{origin.coords}]."
+    max_sl = max_fleet_slots_for_planet(ctx, origin)
+    used_sl = count_in_flight_fleets_for_planet(state, origin)
+    cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
+    if used_sl >= max_sl or cd_rem > 0.0:
+        return f"Aborted: no free fleet slot on [{origin.coords}] ({used_sl}/{max_sl} in flight)."
+    return None
+
+
+def _validate_live_hostile_slot(
+    ctx: BridgeContext,
+    cmd: str,
+    planned: PlannedAction,
+    norm_target: str,
+    live_slot: GalaxySlot | None,
+    *,
+    has_live_slots: bool,
+    expected_spacia: bool,
+    expected_owner: str,
+    was_known_occupied: bool,
+) -> str | None:
+    kind_low = planned.kind.lower()
+    if live_slot is None:
+        if not expected_spacia and not has_live_slots:
+            return None
+        label = "Spacia" if expected_spacia else "target"
+        return f"Aborted: live galaxy view could not confirm {label} at [{norm_target}] before {kind_low} dispatch."
+    live_col = str(live_slot.status_color or "").strip().lower()
+    live_own = str(live_slot.owner or "").strip()
+    if expected_spacia and not live_slot.is_spacia:
+        if live_col == "free" and not live_own:
+            return (
+                f"Aborted: live galaxy check confirmed [{norm_target}] is now uninhabited "
+                "(Spacia despawned); cleared stale Spacia target."
+            )
+        return (
+            f"Aborted: live galaxy check confirmed [{norm_target}] is no longer Spacia "
+            f"(now {live_own or 'occupied'} [{live_col or 'unknown'}]); updated galaxy intel."
+        )
+    if live_col == "free" and not live_own and not live_slot.is_spacia:
+        if planned.kind == "ATTACK" or cmd != "spy" or was_known_occupied:
+            return f"Aborted: live galaxy check confirmed [{norm_target}] is now uninhabited; updated system intel."
+        return None
+    if planned.kind == "ATTACK" and expected_owner and live_own and live_own.lower() != expected_owner.lower():
+        return (
+            f"Aborted: live galaxy check detected owner change at [{norm_target}] "
+            f"({expected_owner} -> {live_own}); refreshed system intel."
+        )
+    if live_col in _PROTECTED_COLORS and (planned.kind == "ATTACK" or cmd != "spy"):
+        return f"Aborted: live galaxy check confirmed [{norm_target}] is protected ({live_col}); updated system intel."
+    if (
+        planned.kind == "ATTACK"
+        and cmd != "attack"
+        and not bool(ctx.strategy_config.allow_pvp_in_az)
+        and not live_slot.is_spacia
+        and live_col != "yellow"
+    ):
+        return (
+            f"Aborted: live galaxy check confirmed [{norm_target}] is now active ({live_col or 'occupied'}) "
+            "while allow_pvp_in_az is disabled."
+        )
+    return None
+
+
+def check_hostile_live_galaxy_preflight(
     ctx: BridgeContext,
     intel_sync: IntelSyncService,
     client: GameBrowserClient | None,
@@ -180,74 +264,55 @@ def check_spacia_live_galaxy_preflight(
     *,
     serialize_action_fn: SerializeActionFn,
 ) -> dict[str, object] | None:
-    """Confirm Spacia target still exists in live `internalGalaxy` before SPY/ATTACK dispatch."""
+    """Refresh all 16 system slots in live `internalGalaxy` and validate SPY/ATTACK target state."""
     if planned.kind not in ("SPY", "ATTACK") or client is None:
         return None
-    sp_tname = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
-    sp_reason = game_data.safe_key(planned.reason) if planned.reason is not None else ""
-    if "free slot" in sp_tname.lower() or "free slot" in sp_reason.lower():
+    tname = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
+    reason = game_data.safe_key(planned.reason) if planned.reason is not None else ""
+    if "free slot" in tname.lower() or "free slot" in reason.lower():
         return None
-    match = _COORDS_3_RE.search(sp_tname)
+    match = _COORDS_3_RE.search(tname)
     if not match:
         return None
-    sp_gal, sp_sys, sp_pos = int(match.group(1)), int(match.group(2)), int(match.group(3))
-    norm_target = f"{sp_gal:02d}:{sp_sys:03d}:{sp_pos:02d}"
-    if not _is_expected_spacia_target(ctx, planned, sp_gal, sp_sys, norm_target):
-        return None
+    t_gal, t_sys, t_pos = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    norm_target = f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}"
     if not is_real_client_method(client, "open_galaxy"):
         return None
-    origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
-    if origin is not None:
-        if planned.kind == "SPY" and safe_api_int(origin.ships.get("s10", 0), 0) <= 0:
-            return build_abort_response(
-                ctx,
-                cmd,
-                planned,
-                state,
-                f"Aborted: no spy probes (s10) stationed on [{origin.coords}].",
-                serialize_action_fn=serialize_action_fn,
-            )
-        max_sl = max_fleet_slots_for_planet(ctx, origin)
-        used_sl = count_in_flight_fleets_for_planet(state, origin)
-        cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
-        if used_sl >= max_sl or cd_rem > 0.0:
-            return build_abort_response(
-                ctx,
-                cmd,
-                planned,
-                state,
-                f"Aborted: no free fleet slot on [{origin.coords}] ({used_sl}/{max_sl} in flight).",
-                serialize_action_fn=serialize_action_fn,
-            )
+    exp_spacia, exp_owner, known_occ = _lookup_cached_target_expectation(ctx, planned, t_gal, t_sys, norm_target)
+    if cmd in ("attack", "spy") and not exp_spacia:
+        return None
+    origin_err = _check_origin_ships_and_slots(
+        ctx, state, planned, ship_key="s10" if planned.kind == "SPY" else "attack"
+    )
+    if origin_err is not None:
+        return build_abort_response(ctx, cmd, planned, state, origin_err, serialize_action_fn=serialize_action_fn)
 
-    gal_html = _open_galaxy_live_safe(client, sp_gal, sp_sys)
-    live_slots = parse_galaxy_system_html(gal_html, galaxy=sp_gal, system=sp_sys) if gal_html.strip() else ()
+    gal_html = _open_galaxy_live_safe(client, t_gal, t_sys)
+    live_slots = parse_galaxy_system_html(gal_html, galaxy=t_gal, system=t_sys) if gal_html.strip() else ()
     live_slot = None
     if live_slots:
-        intel_sync.persist_galaxy_scan(sp_gal, sp_sys, live_slots)
-        intel_sync.persist_galaxy_slots(live_slots)
+        intel_sync.persist_galaxy_scan(t_gal, t_sys, live_slots)
+        intel_sync.persist_galaxy_slots(live_slots, refresh_targets=True)
         live_slot = next((s for s in live_slots if normalize_coords(s.coords) == norm_target), None)
-    if live_slot is None:
-        abort_msg = f"Aborted: live galaxy view could not confirm Spacia at [{norm_target}] before {planned.kind.lower()} dispatch."
-        _LOGGER.info("%s", redact_text(f"[API] {abort_msg}"))
-        return build_abort_response(ctx, cmd, planned, state, abort_msg, serialize_action_fn=serialize_action_fn)
-    if not live_slot.is_spacia:
+    abort_msg = _validate_live_hostile_slot(
+        ctx,
+        cmd,
+        planned,
+        norm_target,
+        live_slot,
+        has_live_slots=bool(live_slots),
+        expected_spacia=exp_spacia,
+        expected_owner=exp_owner,
+        was_known_occupied=known_occ,
+    )
+    if abort_msg is not None:
         ctx.dash_ag_cache_json = None
-        live_col = str(live_slot.status_color or "").strip().lower()
-        live_own = str(live_slot.owner or "").strip()
-        if live_col == "free" and not live_own:
-            abort_msg = (
-                f"Aborted: live galaxy check confirmed [{norm_target}] is now uninhabited "
-                "(Spacia despawned); cleared stale Spacia target."
-            )
-        else:
-            abort_msg = (
-                f"Aborted: live galaxy check confirmed [{norm_target}] is no longer Spacia "
-                f"(now {live_own or 'occupied'} [{live_col or 'unknown'}]); updated galaxy intel."
-            )
         _LOGGER.info("%s", redact_text(f"[API] {abort_msg}"))
         return build_abort_response(ctx, cmd, planned, state, abort_msg, serialize_action_fn=serialize_action_fn)
     return None
+
+
+check_spacia_live_galaxy_preflight = check_hostile_live_galaxy_preflight
 
 
 def check_recycle_live_galaxy_preflight(
@@ -261,32 +326,12 @@ def check_recycle_live_galaxy_preflight(
     *,
     serialize_action_fn: SerializeActionFn,
 ) -> tuple[PlannedAction, dict[str, object] | None]:
-    """Verify recycler availability, no duplicate wave, live debris presence, and resize recycler count."""
+    """Verify recycler availability, no duplicate wave, live debris presence, and refresh all 16 slots."""
     if planned.kind != "RECYCLE" or client is None:
         return planned, None
-    origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
-    if origin is not None:
-        if safe_api_int(origin.ships.get("s11", 0), 0) <= 0:
-            return planned, build_abort_response(
-                ctx,
-                cmd,
-                planned,
-                state,
-                f"Aborted: no recyclers (s11) stationed on [{origin.coords}].",
-                serialize_action_fn=serialize_action_fn,
-            )
-        max_sl = max_fleet_slots_for_planet(ctx, origin)
-        used_sl = count_in_flight_fleets_for_planet(state, origin)
-        cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
-        if used_sl >= max_sl or cd_rem > 0.0:
-            return planned, build_abort_response(
-                ctx,
-                cmd,
-                planned,
-                state,
-                f"Aborted: no free fleet slot on [{origin.coords}] ({used_sl}/{max_sl} in flight).",
-                serialize_action_fn=serialize_action_fn,
-            )
+    rec_err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s11")
+    if rec_err is not None:
+        return planned, build_abort_response(ctx, cmd, planned, state, rec_err, serialize_action_fn=serialize_action_fn)
     tname_pre = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
     match = _COORDS_3_RE.search(tname_pre)
     if not match:
@@ -294,14 +339,8 @@ def check_recycle_live_galaxy_preflight(
     t_gal, t_sys, t_pos = int(match.group(1)), int(match.group(2)), int(match.group(3))
     norm_target = f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}"
     if cmd != "recycle" and norm_target in extract_in_flight_recycle_coords(state):
-        return planned, build_abort_response(
-            ctx,
-            cmd,
-            planned,
-            state,
-            f"Aborted: Recyclers are already in transit to [{norm_target}].",
-            serialize_action_fn=serialize_action_fn,
-        )
+        msg = f"Aborted: Recyclers are already in transit to [{norm_target}]."
+        return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
     if not is_real_client_method(client, "open_galaxy"):
         return planned, None
     gal_html = _open_galaxy_live_safe(client, t_gal, t_sys)
@@ -309,31 +348,19 @@ def check_recycle_live_galaxy_preflight(
     live_slot = None
     if live_slots:
         intel_sync.persist_galaxy_scan(t_gal, t_sys, live_slots)
-        intel_sync.persist_galaxy_slots(live_slots)
+        intel_sync.persist_galaxy_slots(live_slots, refresh_targets=True)
         live_slot = next((s for s in live_slots if normalize_coords(s.coords) == norm_target), None)
     if live_slot is None:
-        return planned, build_abort_response(
-            ctx,
-            cmd,
-            planned,
-            state,
-            f"Aborted: live galaxy view could not confirm debris at [{norm_target}] before dispatch.",
-            serialize_action_fn=serialize_action_fn,
-        )
+        msg = f"Aborted: live galaxy view could not confirm debris at [{norm_target}] before dispatch."
+        return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
     if not live_slot.has_debris:
         if ctx.db is not None:
             ctx.db.set_target_debris(norm_target, False)
         ctx.galaxy_debris_amounts.pop(norm_target, None)
         state_cache.refresh_raid_targets_locked(limit=100, state_override=state)
         ctx.dash_ag_cache_json = None
-        return planned, build_abort_response(
-            ctx,
-            cmd,
-            planned,
-            state,
-            f"Aborted: live galaxy check confirmed [{norm_target}] is clean (no debris field); cleared stale debris flag.",
-            serialize_action_fn=serialize_action_fn,
-        )
+        msg = f"Aborted: live galaxy check confirmed [{norm_target}] is clean (no debris field); cleared stale debris flag."
+        return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
     if cmd != "recycle":
         live_tot = (
             max(0, safe_api_int(live_slot.debris_pig_iron, 0))

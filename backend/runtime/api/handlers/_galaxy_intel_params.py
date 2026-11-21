@@ -26,6 +26,15 @@ class ScannedSectorsParams:
     preview_refresh_pct: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=0, max_val=100)})
     preview_sweep_pages: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=400)})
     preview_all_galaxies: object = None
+    queue_mode: str | None = field(default=None, metadata={"bounds": FieldBounds(strip=True)})
+    preview_strategic_budget: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=0, max_val=400)})
+    preview_min_interval_minutes: int | None = field(
+        default=None, metadata={"bounds": FieldBounds(min_val=5, max_val=1440)}
+    )
+    preview_min_spacia: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=16)})
+    preview_home_sweeps_per_day: int | None = field(
+        default=None, metadata={"bounds": FieldBounds(min_val=0, max_val=24)}
+    )
 
 
 @dataclass(frozen=True)
@@ -57,7 +66,9 @@ class GalaxySweepParams:
     """Parameters for starting, stopping, resetting, inspecting, or dry-running a galaxy sweep."""
 
     action: str | None = field(default=None, metadata={"bounds": FieldBounds(strip=True)})
-    pages: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=400)})
+    mode: str | None = field(default=None, metadata={"bounds": FieldBounds(strip=True)})
+    reset_cursor: bool = False
+    pages: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=5600)})
     galaxy: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=14)})
     start_galaxy: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=14)})
     start_system: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=400)})

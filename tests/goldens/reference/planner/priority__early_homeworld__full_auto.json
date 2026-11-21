@@ -1,41 +1,6 @@
 {
  "actions": [
   {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 0.0,
-   "duration_text": "Instant",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "SCAN_GALAXY",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P1",
-   "reason": "Scan system 03:120 for yellow inactive / Spacia raid targets and 300+ field colony slots [explore: unscanned sector (dist 0)]",
-   "target_id": null,
-   "target_level": null,
-   "target_name": "Galaxy [03:120]",
-   "total_eta": "Ready",
-   "total_hours": 0.0,
-   "total_seconds": 0.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=3&sid=goldensid0001#3",
    "cost": {
     "kryptonite": 84,
@@ -143,24 +108,22 @@
  ],
  "summary": {
   "by_kind": {
-   "BUILD": 3,
-   "SCAN_GALAXY": 1
+   "BUILD": 3
   },
   "by_planet_id": {
-   "20001": 4
+   "20001": 3
   },
   "by_priority": {
-   "P1": 1,
    "P2": 3
   },
-  "executable_now": 4,
+  "executable_now": 3,
   "first_executable": {
-   "kind": "SCAN_GALAXY",
+   "kind": "BUILD",
    "planet_id": 20001,
-   "priority": "P1",
-   "target_level": null,
-   "target_name": "Galaxy [03:120]"
+   "priority": "P2",
+   "target_level": 2,
+   "target_name": "Kryptonite mine"
   },
-  "total": 4
+  "total": 3
  }
 }

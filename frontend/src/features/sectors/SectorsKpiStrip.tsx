@@ -1,10 +1,6 @@
 import React from "react";
 import type { ScannedSectorsSummary } from "../../types/api";
 import { finiteNum, fmtInt } from "../../utils/formatters";
-import {
-  SectorsSplitPolicyCard,
-  type SectorsSplitPolicyCardProps,
-} from "./SectorsSplitPolicyCard";
 
 export interface SectorsKpiStripProps {
   summary: ScannedSectorsSummary;
@@ -15,7 +11,6 @@ export interface SectorsKpiStripProps {
   uniCovPct: number;
   uniExplored: number;
   uniTotal: number;
-  splitCardProps: SectorsSplitPolicyCardProps;
 }
 
 export const SectorsKpiStrip: React.FC<SectorsKpiStripProps> = ({
@@ -27,8 +22,8 @@ export const SectorsKpiStrip: React.FC<SectorsKpiStripProps> = ({
   uniCovPct,
   uniExplored,
   uniTotal,
-  splitCardProps,
 }) => {
+  const homeGal = Math.max(1, Math.round(finiteNum(summary.home_galaxy, 1)));
   return (
     <div className="combat-top-cards sectors-top-cards">
       <div className="kpi-card">
@@ -37,7 +32,7 @@ export const SectorsKpiStrip: React.FC<SectorsKpiStripProps> = ({
           {`${fmtInt(summary.scanned_sectors ?? totalScannedAll)} Sectors`}
         </strong>
         <span className="kpi-sub tabular" id="sec-kpi-coverage">
-          {`SCOPE ${galCovPct.toFixed(1)}% (${fmtInt(galExplored)}/${fmtInt(galTotal)}) · UNI ${uniCovPct.toFixed(1)}% (${fmtInt(uniExplored)}/${fmtInt(uniTotal)})`}
+          {`HOME G${homeGal} ${galCovPct.toFixed(1)}% (${fmtInt(galExplored)}/${fmtInt(galTotal)}) · UNI ${uniCovPct.toFixed(1)}% (${fmtInt(uniExplored)}/${fmtInt(uniTotal)})`}
         </span>
       </div>
 
@@ -60,8 +55,6 @@ export const SectorsKpiStrip: React.FC<SectorsKpiStripProps> = ({
           {`${fmtInt(summary.sectors_with_debris ?? 0)} sectors w/ debris · ${fmtInt(summary.total_spacia ?? 0)} SPC · ${fmtInt(summary.total_inactives ?? 0)} INA`}
         </span>
       </div>
-
-      <SectorsSplitPolicyCard {...splitCardProps} />
     </div>
   );
 };

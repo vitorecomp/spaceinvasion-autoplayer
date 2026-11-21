@@ -429,30 +429,17 @@ class TestTier1R2(unittest.TestCase):
         cfg = StrategyConfig(allow_galaxy_scan=True, allow_raids=True, auto_throttle_blast_furnace=False)
         with E2ETestHarness(server=srv, config=cfg) as h:
             h.api.get_state(include_buildings=True)
-            # Tick 1 scans 02:380 (finds no raid targets)
-            res1 = h.api.send_command({"command": "scan_galaxy", "galaxy": 2, "system": 380, "dry_run": False})
-            self.assertTrue(res1["executed"])
-
-            # Next planner decision must advance to neighboring system instead of looping [02:380]
-            plan = h.api.send_command({"command": "plan"})["actions"]
-            scans = [a for a in plan if a["kind"] == "SCAN_GALAXY" and a["executable_now"]]
-            self.assertGreater(len(scans), 0, f"Expected SCAN_GALAXY sweep candidate; got {plan}")
-            self.assertNotIn(
-                "02:380", scans[0]["target_name"], f"Scanner looped on already-scanned [02:380]: {scans[0]}"
+            # Home-mode sweep starting at 02:380 advances sequentially to 02:381 without looping [02:380]
+            dry = h.api.send_command(
+                {"command": "galaxy_sweep", "mode": "home", "galaxy": 2, "system": 380, "pages": 2, "dry_run": True}
             )
+            self.assertEqual(dry["planned_targets"], ["02:380", "02:381"])
 
-            # Execute planned scan via public commander tick & verify neighbor target discovered
-            _st, act, res2, _nxt, _out = commander.run_commander_tick(
-                h.api,
-                live=True,
-                max_actions=1,
-                config=cfg,
+            res_sw = h.api.send_command(
+                {"command": "galaxy_sweep", "mode": "home", "galaxy": 2, "system": 380, "pages": 2, "dry_run": False}
             )
-            self.assertIsNotNone(act)
-            self.assertEqual(act.kind, "SCAN_GALAXY")
-            self.assertIsNotNone(res2)
-            assert res2 is not None
-            self.assertTrue(res2["executed"])
+            self.assertTrue(res_sw["executed"])
+            self.assertEqual(res_sw["pages_scanned"], 2)
             coords = {t["coords"] for t in h.api.send_command({"command": "db_summary"})["db"]["spy_targets"]}
             self.assertTrue("02:381:06" in coords or "02:379:05" in coords, f"Neighbor target not discovered: {coords}")
 

@@ -62,35 +62,43 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 
 ## Galaxy Scanner & Sweep Pacing
 
-Spiral solar-system recon, the smart 2-phase scanner (exploratory 1-400 coverage, then a weighted refresh by proximity and attack history), multi-page 2D Galaxy si.navigate sweeps, delay and jitter between clicks, and free-slot colonization.
+3-mode galaxy scanner: scheduled Homeworld galaxy full-arrow sweeps (1-400), out-of-galaxy Strategic Spacia sector refreshes, manual Full Universe serpentine arrow scans, click pacing, and free-slot colonization.
 
 | Setting | Type | Default | Bounds / Choices | Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| `allow_galaxy_scan` | `bool` | `false` | `true` \| `false` | Enable spiral SCAN_GALAXY recon and background 2D Galaxy sweeps. |
+| `allow_galaxy_scan` | `bool` | `false` | `true` \| `false` | Enable scheduled Home Galaxy sweeps and Strategic Spacia sector refreshes. |
 | `galaxy_scan_block_other_actions` | `bool` | `true` | `true` \| `false` | Keep Chrome exclusively on internalGalaxy during multi-page sweeps (P0 SAVE exempt). |
-| `galaxy_sweep_pages` | `int` | `100` | `1` .. `400` pages | Number of solar-system pages visited per Galaxy sweep cycle. |
-| `galaxy_sweep_interval_seconds` | `int` | `270` | `30` .. `86400` s | Maximum seconds between automatic background Galaxy sweeps. |
+| `home_galaxy_sweeps_per_day` | `int` | `2` | `0` .. `24` runs/day | Scheduled full 1–400 sequential arrow sweeps of the Homeworld galaxy per 24 hours. |
+| `strategic_sweep_budget` | `int` | `50` | `0` .. `400` systems | Maximum out-of-galaxy Spacia-rich systems refreshed per Strategic Sweep batch. |
+| `strategic_sweep_min_interval_minutes` | `int` | `60` | `5` .. `1440` min | Minimum minutes between Strategic Sweep runs and minimum age per refreshed sector. |
+| `strategic_sweep_min_spacia` | `int` | `2` | `1` .. `16` Spacia | Minimum Spacia NPC planets in an out-of-galaxy system to qualify for Strategic Sweep. |
 | `galaxy_scan_click_delay_seconds` | `float` | `1.5` | `0.2` .. `60.0` s | Base delay in seconds between consecutive Galaxy page navigation clicks. |
 | `galaxy_scan_click_jitter_seconds` | `float` | `0.6` | `0.0` .. `30.0` s | Uniform +/- jitter offset around the base Galaxy click delay. |
-| `galaxy_scan_explore_first` | `bool` | `true` | `true` \| `false` | Discover all unscanned systems in owned galaxies before weighted refresh. |
-| `galaxy_scan_refresh_pct` | `int` | `0` | `0` .. `100` % | Percentage of each sweep batch devoted to refreshing already-scanned sectors. |
-| `galaxy_scan_all_galaxies` | `bool` | `false` | `true` \| `false` | Expand smart galaxy sweeps beyond owned galaxies across all 14 galaxies. |
-| `galaxy_scan_near_weight` | `float` | `2.0` | `0.0` .. `20.0` | Phase 2 targeted-refresh multiplier on circular proximity to your closest colony. |
-| `galaxy_scan_attack_weight` | `float` | `3.0` | `0.0` .. `20.0` | Phase 2 targeted-refresh multiplier on raid-history affinity per sector and owner. |
 | `allow_colonize` | `bool` | `false` | `true` \| `false` | Launch Colony ships (s8) on verified 300+-field candidates up to max_planets. |
+| `galaxy_sweep_pages` | `int` | `100` | `1` .. `400` pages | Legacy fallback page count for explicit custom galaxy_sweep calls. |
+| `galaxy_sweep_interval_seconds` | `int` | `270` | `30` .. `86400` s | Legacy interval retained for backward-compatible profile loading. |
+| `galaxy_scan_explore_first` | `bool` | `true` | `true` \| `false` | Legacy Phase-1 explore flag retained for tutorial/custom batch compatibility. |
+| `galaxy_scan_refresh_pct` | `int` | `0` | `0` .. `100` % | Legacy refresh/discovery split retained for backward compatibility. |
+| `galaxy_scan_all_galaxies` | `bool` | `false` | `true` \| `false` | Legacy all-galaxy flag retained for backward compatibility. |
+| `galaxy_scan_near_weight` | `float` | `2.0` | `0.0` .. `20.0` | Legacy sector-scoring proximity weight. |
+| `galaxy_scan_attack_weight` | `float` | `3.0` | `0.0` .. `20.0` | Legacy sector-scoring raid-affinity weight. |
 
-- **`allow_galaxy_scan` (Autonomous Galaxy Scanner & Background Sweep)**: Enables P2 outward spiral SCAN_GALAXY system recon (1800s per-system cooldown) and background randomized 2D Galaxy sweeps that index yellow inactive farms, Spacia NPC planets, orbital rubble fields, and free colony slots. Boolean toggle.
+- **`allow_galaxy_scan` (Autonomous Galaxy Scanner & Background Sweep)**: Enables the background 3-mode Galaxy Scanner worker: Type 1 full-arrow sweeps of your Homeworld galaxy (1–400) N times per day and Type 2 Strategic Sector refreshes of out-of-galaxy Spacia-dense systems within your configured budget and cooldown. Manual sweeps (including Type 3 Full Universe Scan) remain available on demand. Boolean toggle.
 - **`galaxy_scan_block_other_actions` (Block Other Browser Actions During Galaxy Scan)**: Keeps Chrome exclusively on internalGalaxy during multi-page Galaxy sweeps so step_galaxy_system arrow chains are never interrupted by Commander ticks, economy syncs, or manual live page jumps. Defers autonomous ticks until the sweep finishes, warns on manual live browser actions mid-scan, and still lets Pause, disabling Galaxy Scan, or P0 emergency Escape Flights (SAVE) interrupt immediately. Boolean toggle.
-- **`galaxy_sweep_pages` (Galaxy Sweep Pages per Cycle)**: Number of solar system pages (gal:sun) visited per randomized 2D Galaxy sweep cycle (and default page count for the Sweep 100 Pages action button) to keep sector intelligence fresh across neighboring systems. Accepts integers from 1 to 400 pages.
-- **`galaxy_sweep_interval_seconds` (Max Background Galaxy Sweep Interval (s))**: Maximum interval in seconds between automatic background multi-page Galaxy sweep runs when allow_galaxy_scan is enabled, jittered so sector recon refreshes regularly without starving build or fleet ticks. Accepts integers from 30 to 86400 seconds.
+- **`home_galaxy_sweeps_per_day` (Current Galaxy Sweep Frequency (Runs / Day))**: Type 1 (Current Galaxy Sweep): number of times per 24 hours the background scanner walks all 400 systems (1–400) of your Homeworld galaxy sequentially via single-click arrows (spaced evenly every 86400 / N seconds). Set to 0 to disable scheduled Home Galaxy sweeps while keeping manual triggers active. Accepts integers from 0 to 24.
+- **`strategic_sweep_budget` (Strategic Sector Sweep Budget (Systems / Run))**: Type 2 (Strategic Sector Sweep): maximum number of previously scanned solar systems outside your Homeworld galaxy with high Spacia concentration refreshed per batch, ranked by Spacia count × staleness and ordered along a smooth walk. Set to 0 to disable automatic Strategic Sweeps. Accepts integers from 0 to 400 systems.
+- **`strategic_sweep_min_interval_minutes` (Strategic Sweep Min Interval & Sector Cooldown (min))**: Type 2 cooldown in minutes enforced on both the minimum interval between consecutive Strategic Sector Sweep batches and the minimum staleness age required before any individual out-of-galaxy Spacia sector is eligible for refresh again. Accepts integers from 5 to 1440 minutes.
+- **`strategic_sweep_min_spacia` (Strategic Sweep Min Spacia Planets per System)**: Minimum number of Spacia NPC planets observed in a solar system outside your Homeworld galaxy for that sector to enter the Type 2 Strategic Sector Sweep pool. Accepts integers from 1 to 16.
 - **`galaxy_scan_click_delay_seconds` (Time Between Galaxy Scan Clicks (s))**: Base delay in seconds waited between consecutive step_galaxy_system / si.navigate page clicks during multi-page Galaxy sweeps to stay safely under SpaceInvasion's 30-page-view rate-limit cooldown. Accepts floats from 0.2 to 60.0 seconds.
 - **`galaxy_scan_click_jitter_seconds` (Random Jitter Between Galaxy Scan Pages (s))**: Uniform random +/-jitter offset in seconds added around galaxy_scan_click_delay_seconds on each Galaxy sweep page step (floored at 0.2s total wait) so page navigation cadence stays organic rather than fixed-interval. Accepts floats from 0.0 to 30.0 seconds.
-- **`galaxy_scan_explore_first` (Smart Scan Phase 1: Explore Unscanned Systems First)**: Phase 1 (exploratory): Galaxy sweeps and SCAN_GALAXY visit every never-scanned solar system (1–400) in each galaxy where you own a non-raid colony before they revisit any system. Systems are ordered outward from your nearest colony so si.navigate steps stay contiguous. Once coverage reaches 100%, or right away when this is off, sweeps switch to Phase 2: weighted refresh by proximity, attack history, and staleness. Boolean toggle.
-- **`galaxy_scan_refresh_pct` (Smart Scan Refresh vs Discovery Split (%))**: Percentage of each galaxy sweep batch allocated to refreshing already-scanned sectors (by proximity, raid affinity, debris/targets, and staleness), while the remaining (100 - refresh)% discovers never-scanned systems. Unused quota spills automatically to the other pool. Accepts integers from 0 to 100.
-- **`galaxy_scan_all_galaxies` (Smart Scan Scope: Discover Across All 14 Galaxies (G1–G14))**: When enabled, smart galaxy sweeps and the Sectors Scan Queue expand beyond galaxies where you already own a colony to discover and refresh all 14 galaxies (G1–G14) outward from your colonies (nearest neighbor galaxies first). When disabled, sweeps stay inside owned galaxies unless a mixed Refresh/Discovery split (1–99%) has already finished 100% of owned galaxies. Boolean toggle.
-- **`galaxy_scan_near_weight` (Smart Scan Phase 2: Near-Sector Proximity Weight)**: Phase 2 (targeted_refresh) multiplier on the proximity score of each (galaxy, system) sector. Proximity uses the circular system distance to your closest non-raid colony, min(|s - own_s|, 400 - |s - own_s|), with a penalty for other galaxies. Higher values refresh nearby sectors more often; 0.0 ignores distance. Accepts floats from 0.0 to 20.0.
-- **`galaxy_scan_attack_weight` (Smart Scan Phase 2: Frequent-Attack Player & Sector Weight)**: Phase 2 (targeted_refresh) multiplier on attack-history affinity from raid_history. Combines direct raids and loot in a GG:SSS sector with per-owner frequency, adding debris, yellow inactive, Spacia, and 300+ free-slot value multiplied by scan staleness. Higher values keep frequent farm targets fresh; 0.0 ignores attack history. Accepts floats from 0.0 to 20.0.
 - **`allow_colonize` (Autonomous Free-Slot Colonization)**: Probes non-discarded free slots (Prime Mid-Orbit 7–12 first) until qualified 300+-field candidates cover max_planets minus allocated colonies, then launches stationed Colony ships (s8) on verified 300+-field candidates when 1 + b10 fleet slots permit. Boolean toggle.
+- **`galaxy_sweep_pages` (Legacy Galaxy Sweep Pages per Cycle)**: Retained for backward compatibility when custom explicit-page sweeps omit `mode`.
+- **`galaxy_sweep_interval_seconds` (Legacy Max Background Galaxy Sweep Interval (s))**: Superseded by `home_galaxy_sweeps_per_day` and `strategic_sweep_min_interval_minutes`.
+- **`galaxy_scan_explore_first` (Legacy Smart Scan Explore First)**: Superseded by the 3-mode Galaxy Scanner (`home`, `strategic`, `universe`).
+- **`galaxy_scan_refresh_pct` (Legacy Smart Scan Refresh Split (%))**: Superseded by the 3-mode Galaxy Scanner (`home`, `strategic`, `universe`).
+- **`galaxy_scan_all_galaxies` (Legacy Smart Scan All Galaxies Scope)**: Superseded by Type 2 Strategic Sector Sweep and Type 3 Manual Full Universe Scan.
+- **`galaxy_scan_near_weight` (Legacy Smart Scan Proximity Weight)**: Retained for sector table distance/affinity scoring and backward compatibility.
+- **`galaxy_scan_attack_weight` (Legacy Smart Scan Attack Affinity Weight)**: Retained for sector table raid-affinity scoring and backward compatibility.
 
 ## Espionage, Raiding & Fleet Safety
 
