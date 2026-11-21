@@ -529,6 +529,65 @@ class TestSweepAndTransmitter(unittest.TestCase):
             self.assertEqual(res["action"]["planet_id"], 101)
             self.assertEqual(res["action"]["planet_coords"], "02:380:12")
 
+    def test_execution_records_a_transmitter_attempt_through_the_bridge_wiring(self) -> None:
+        """The execution layer reports an attempt with `free_spins_remaining`; the wired ledger method must take it.
+
+        From the refactor of 2026-11-20 until 2026-11-21 the hook was wired to a method with other argument
+        names. Every `activate_transmitter` command ended in a TypeError (HTTP 500), nothing was recorded, the
+        planner kept the action ready, and the commander repeated it on every idle tick.
+        """
+        from types import SimpleNamespace
+
+        from backend.runtime.bridge._exec_postprocess import apply_transmitter_and_throttle_effects
+        from backend.session.executor import ExecutionResult
+
+        p1 = _make_planet(101, "02:380:12")
+        gs = GameState(31, 7, "cmdr", 1_700_000_000.0, (p1,), active_planet_id=101)
+        action = PlannedAction(
+            priority="P2",
+            kind="ACTIVATE_TRANSMITTER",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_name="Interdimensional Transmitter",
+            reason="Activate free Interdimensional Transmitter spin",
+            executable_now=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = GameApiBridge(
+                db_path=Path(tmp) / "api.db",
+                config_path=Path(tmp) / "cfg.json",
+            )
+            self.addCleanup(bridge.close)
+            hooks = bridge.execution._hooks
+
+            spun = SimpleNamespace(
+                last_transmitter_info={
+                    "free_spins": 1,
+                    "latest_reward": "25.000 Kryptonite",
+                    "daily_bonus_checked": True,
+                    "daily_bonus_collected": True,
+                }
+            )
+            done = ExecutionResult(executed=True, dry_run=False, action=action, message="Activated free spin")
+            apply_transmitter_and_throttle_effects(bridge.ctx, bridge.lifecycle, hooks, spun, gs, done)  # type: ignore[arg-type]
+            status = bridge.ledgers.get_transmitter_status_locked()
+            self.assertEqual(status["free_spins_remaining"], 1)
+            self.assertEqual(status["last_reward"], "25.000 Kryptonite")
+            self.assertEqual(status["total_activations"], 1)
+            self.assertFalse(status["due"])
+
+            # No free charge left: the skipped attempt is recorded as well.
+            empty = SimpleNamespace(
+                last_transmitter_info={"free_spins": 0, "daily_bonus_checked": True, "daily_bonus_collected": False}
+            )
+            skipped = ExecutionResult(
+                executed=False, dry_run=False, action=action, message="Skipped: 0 free charges", validated=True
+            )
+            apply_transmitter_and_throttle_effects(bridge.ctx, bridge.lifecycle, hooks, empty, gs, skipped)  # type: ignore[arg-type]
+            status = bridge.ledgers.get_transmitter_status_locked()
+            self.assertEqual(status["free_spins_remaining"], 0)
+            self.assertEqual(status["total_activations"], 1)
+
     def test_wait_frame_ready_accepts_post_internal_transmitter_without_query_action(self) -> None:
         from backend.session.client import GameBrowserClient
 

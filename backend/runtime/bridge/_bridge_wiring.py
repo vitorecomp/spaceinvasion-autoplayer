@@ -137,7 +137,7 @@ def _wire_execution_and_views(
     execution.bind_hooks(
         on_plan_with_context=plan_assembly.plan_with_context,
         on_serialize_action=plan_assembly.serialize_action,
-        on_note_transmitter_activation=ledgers.note_transmitter_activation_locked,
+        on_note_transmitter_activation=ledgers.record_transmitter_state_locked,
         on_record_transport_dispatch=ledgers.record_transport_dispatch_locked,
         on_record_infra_transport_spend=_on_record_infra_spend,
         on_record_spare_ship_spend=_on_record_spare_spend,
