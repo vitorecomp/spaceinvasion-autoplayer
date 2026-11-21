@@ -18,6 +18,7 @@ from backend.combat.flight import (
 )
 from backend.core import catalog
 from backend.core.model import GameState, PlanetState, Resources
+from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, TRANSPORT_HULL_ORDER, spare_fill_hulls
 from backend.planner.eta import estimate_planet_hourly_economy
 from backend.planner.heuristics._common import (
     _safe_strategy_float,
@@ -293,11 +294,7 @@ def _top_up_trip_cargo(
     if sum(d_rem_surp) <= 0:
         return cargo, chosen_ships, orig_cargo_tot, 0
 
-    avail_ships = {
-        k: chosen_ships.get(k, 0) + d_rem_ships.get(k, 0)
-        for k in ("s3", "s2", "s1")
-        if chosen_ships.get(k, 0) + d_rem_ships.get(k, 0) > 0
-    }
+    avail_ships = spare_fill_hulls(chosen_ships, d_rem_ships)
     raw_fleet_cap = fleet_cargo_capacity(avail_ships, miner_spec_level=miner_spec)
     hold_fuel_buf = min(raw_fleet_cap // 10, max(fuel_reserve, int(raw_fleet_cap * 0.03))) if raw_fleet_cap > 0 else 0
     max_usable_cap = max(orig_cargo_tot, raw_fleet_cap - hold_fuel_buf)
@@ -333,7 +330,9 @@ def _top_up_trip_cargo(
     d_rem_surp[2] = max(0, d_rem_surp[2] - max(0, topped.kryptonite - cargo.kryptonite))
     d_rem_surp[3] = max(0, d_rem_surp[3] - max(0, topped.spice - cargo.spice))
     pools.ships_rem[d_pid] = {
-        sk: left_q for sk, tot_q in avail_ships.items() if (left_q := max(0, tot_q - new_ships.get(sk, 0))) > 0
+        sk: left_q
+        for sk in TRANSPORT_HULL_ORDER
+        if (left_q := d_rem_ships.get(sk, 0) + chosen_ships.get(sk, 0) - new_ships.get(sk, 0)) > 0
     }
     return topped, new_ships, topped_tot, topped_tot - orig_cargo_tot
 
@@ -356,7 +355,7 @@ def _format_transport_action(
     )
     rph = estimate_resource_per_hour(cargo_tot, flight_s)
     norm_dest = normalize_coords(trip.dest.coords)
-    ship_desc = ", ".join(f"{q}x {k}" for k, q in chosen_ships.items())
+    ship_desc = ", ".join(f"{chosen_ships[k]}x {k}" for k in TRANSPORT_HULL_NAMING_ORDER if chosen_ships.get(k, 0) > 0)
     ow_txt = format_flight_duration(flight_s / 2.0)
     dur_txt = format_flight_duration(flight_s)
     rph_txt = catalog.fmt_compact_int(round(rph), grouped=True)

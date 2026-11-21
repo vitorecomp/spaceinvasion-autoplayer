@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import math
 
 from backend.core.catalog import SHIP_SLUG_BY_KEY, resolve_unit, safe_int, safe_key
+from backend.core.transport_hulls import load_transport_hulls
 
 
 def _safe_cargo_int(value: object, default: int = 0) -> int:
@@ -50,20 +51,16 @@ def select_transport_ships(
     *,
     miner_spec_level: int = 0,
 ) -> dict[str, int]:
-    """Select the minimal stationed cargo ship mix (`s3` -> `s2` -> `s1`) able to carry `cargo_units`."""
+    """Select the smallest hull mix able to carry `cargo_units` (`load_transport_hulls`).
+
+    `stationed_ships` holds the hulls the colony may load (`transport_hulls_available`): Small
+    transports first, then the Recyclers above its recycling reserve, and the raid haulers (Large
+    transports, then Transmitters) only when the others cannot carry the load.
+    """
     if not isinstance(stationed_ships, Mapping) or cargo_units <= 0:
         return {}
-    rem = int(cargo_units)
-    chosen: dict[str, int] = {}
-    for skey in ("s3", "s2", "s1"):
-        avail = max(0, _safe_cargo_int(stationed_ships.get(skey, 0), 0))
-        if avail <= 0 or rem <= 0:
-            continue
-        cap_one = fleet_cargo_capacity({skey: 1}, miner_spec_level=miner_spec_level)
-        if cap_one <= 0:
-            continue
-        need_n = min(avail, (rem + cap_one - 1) // cap_one)
-        if need_n > 0:
-            chosen[skey] = need_n
-            rem = max(0, rem - need_n * cap_one)
-    return chosen
+    return load_transport_hulls(
+        stationed_ships,
+        int(cargo_units),
+        lambda key: fleet_cargo_capacity({key: 1}, miner_spec_level=miner_spec_level),
+    )

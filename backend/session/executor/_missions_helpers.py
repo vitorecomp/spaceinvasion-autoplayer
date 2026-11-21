@@ -8,6 +8,7 @@ from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
+from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_hulls_available
 from backend.parsing.fleet_page import parse_station_ships_spec
 from backend.parsing.models import GameState, PlanetState, Resources
 from backend.session.executor._cargo_spec import fleet_cargo_capacity, select_transport_ships
@@ -169,7 +170,9 @@ def compute_transport_cargo_and_ships(
             ),
         )
     miner_spec = catalog.safe_int((state.specs or {}).get("miner", 0), 0)
-    ships_to_send = select_transport_ships(origin.ships, total_units + fuel_reserve, miner_spec_level=miner_spec)
+    ships_to_send = select_transport_ships(
+        transport_hulls_available(origin.ships), total_units + fuel_reserve, miner_spec_level=miner_spec
+    )
     if not ships_to_send:
         return (
             None,
@@ -178,7 +181,10 @@ def compute_transport_cargo_and_ships(
                 executed=False,
                 dry_run=False,
                 action=action,
-                message=f"Aborted: no cargo ships (s1/s2/s3) stationed on [{origin.coords}].",
+                message=(
+                    f"Aborted: no cargo hulls stationed on [{origin.coords}] (Small or Large transports, "
+                    f"Transmitters, or Recyclers above the reserve of {RECYCLER_TRANSPORT_RESERVE})."
+                ),
             ),
         )
     cap = fleet_cargo_capacity(ships_to_send, miner_spec_level=miner_spec)

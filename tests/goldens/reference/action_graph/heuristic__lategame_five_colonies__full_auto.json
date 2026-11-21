@@ -818,8 +818,8 @@
   {
    "category": "recon",
    "cost": {
-    "kryptonite": 484773,
-    "metal": 1173927,
+    "kryptonite": 48782,
+    "metal": 1021650,
     "pig_iron": 0,
     "spice": 0
    },
@@ -845,7 +845,7 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "priority": "P1",
-   "reason": "Supply Golden Outpost [03:121:04] (1,173,927M/484,773K \u00b7 1,658,700 res (+588,268 spare fill) / 1-way 17m \u00b7 RT 33m, 3,008,949 res/h via 45x s2, 60x s1) for Spice mine",
+   "reason": "Supply Golden Outpost [03:121:04] (1,021,650M/48,782K \u00b7 1,070,432 res / 1-way 17m \u00b7 RT 33m, 1,941,807 res/h via 24x s2, 60x s1) for Spice mine",
    "status": "ready",
    "target_id": 20003,
    "target_level": null,

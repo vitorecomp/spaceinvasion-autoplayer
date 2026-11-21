@@ -4656,7 +4656,9 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertIn("build queue full", mq_col.reason.lower())
 
     def test_plan_interplanet_transports_max_cargo_top_up_and_pass1_fairness(self) -> None:
-        """Pass 1 satisfies every colony's requested shortfall first; Pass 2 tops up each trip to max usable fleet cargo."""
+        """Pass 1 satisfies every colony's requested shortfall first; Pass 2 tops up each trip with spare fill."""
+        from dataclasses import replace
+
         from backend.planner.heuristics import plan_interplanet_transports
 
         # Donor has 2 Large Transports (2 * 25,000 = 50,000 raw cap) and huge spare resources
@@ -4717,11 +4719,20 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertEqual(len(tr_single), 1)
         act1 = tr_single[0]
         tot1 = act1.cost.pig_iron + act1.cost.metal + act1.cost.kryptonite + act1.cost.spice
-        # Requested only 5,000 Pig Iron, but donor has spare Pig Iron & 57,500 usable cargo -> fills full usable fleet cap!
-        self.assertEqual(act1.cost.pig_iron, 57_500)
-        self.assertEqual(tot1, 57_500)
-        self.assertIn("2x s2", act1.reason)
-        self.assertIn("+52,500 spare fill", act1.reason)
+        # Requested only 5,000 Pig Iron: one Large transport has to fly, and spare Pig Iron fills its room
+        # (30,000 - 2,500 fuel room). The second Large transport stays home: spare fill never takes a raid hauler.
+        self.assertEqual(act1.cost.pig_iron, 27_500)
+        self.assertEqual(tot1, 27_500)
+        self.assertIn("1x s2", act1.reason)
+        self.assertIn("+22,500 spare fill", act1.reason)
+
+        # The same request from a donor with Recyclers above its reserve of 20 is topped up to all of them:
+        # 6 spare Recyclers carry 150,000 - 4,500 fuel room.
+        donor_rec = replace(donor, ships={"s11": 26})
+        tr_rec = plan_interplanet_transports(replace(st_single, planets=(donor_rec, dest_b)), cfg, [small_req])
+        self.assertEqual(len(tr_rec), 1)
+        self.assertEqual(tr_rec[0].cost.pig_iron, 145_500)
+        self.assertIn("6x s11", tr_rec[0].reason)
 
         # Multi-colony Pass-1 fairness: Donor has 30k Metal (27k spare after 3k cushion), 4x s2.
         # Colony B (P1) asks for 10k Metal, Colony C (P2) asks for 10k Metal.
