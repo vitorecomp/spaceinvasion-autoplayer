@@ -101,6 +101,17 @@ def max_fleet_slots_for_planet(ctx: BridgeContext, planet: PlanetState | None) -
     return 1 + b10_lvl
 
 
+def observed_fleet_slot_limits(ctx: BridgeContext, state: GameState) -> dict[str, int]:
+    """Return the fleet slots per planet id as the game reported them, for the planner.
+
+    Empty until a fleet page has been read, so that the planner keeps the same fallback as
+    `max_fleet_slots_for_planet`. Keys are strings because the state travels as JSON.
+    """
+    if ctx.observed_fleet_slot_base_offset is None and not ctx.observed_fleet_slots_by_pid:
+        return {}
+    return {str(int(p.planet_id)): max_fleet_slots_for_planet(ctx, p) for p in state.planets}
+
+
 def record_observed_fleet_slots(
     ctx: BridgeContext,
     planet: PlanetState | None,
@@ -258,6 +269,18 @@ def _hold_single_action(act: PlannedAction, *, marker: str, suffix: str) -> tupl
     return act, False
 
 
+def _spy_flight_allowed(act: PlannedAction, cfg: StrategyConfig) -> bool:
+    """Whether the config lets this probe flight fly; a slot is reserved only for one that may.
+
+    Scouting a raid target needs `allow_galaxy_scan`. A free-slot probe for colonizing also flies
+    with `allow_colonize` alone.
+    """
+    if act.executable_now or cfg.allow_galaxy_scan:
+        return True
+    is_colony_probe = "free slot" in f"{act.target_name or ''} {act.reason or ''}".lower()
+    return bool(is_colony_probe and cfg.allow_colonize)
+
+
 def apply_fleet_slot_holds(
     ctx: BridgeContext,
     state: GameState,
@@ -276,11 +299,7 @@ def apply_fleet_slot_holds(
     default_p = state.active_planet() or state.planets[0]
     used_by_pid = {p.planet_id: count_in_flight_fleets_for_planet(state, p) for p in state.planets}
     spy_used_by_pid = {p.planet_id: count_in_flight_spy_fleets_for_planet(state, p) for p in state.planets}
-    spy_pids = {
-        a.planet_id
-        for a in actions
-        if a.kind == "SPY" and (a.executable_now or eff_cfg.allow_galaxy_scan or eff_cfg.allow_colonize)
-    }
+    spy_pids = {a.planet_id for a in actions if a.kind == "SPY" and _spy_flight_allowed(a, eff_cfg)}
 
     spy_res_by_pid: dict[int, int] = {}
     for p_o in state.planets:

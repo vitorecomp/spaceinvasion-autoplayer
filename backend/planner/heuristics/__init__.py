@@ -45,6 +45,9 @@ from backend.planner.heuristics._common import (
 from backend.planner.heuristics._common import (
     _ship_offer_map as ship_offer_map,
 )
+from backend.planner.heuristics._fleet_slot_limits import (
+    FLEET_SLOT_LIMITS_KEY as FLEET_SLOT_LIMITS_KEY,
+)
 from backend.planner.heuristics._queues import (
     _count_planet_building_queues as _count_planet_building_queues,
 )
@@ -214,6 +217,7 @@ __all__ = [
     "EMPIRE_SMELT_HOLD_RATIO",
     "EMPIRE_SMELT_MIN_SPARE_PIG",
     "FLEET_BASE",
+    "FLEET_SLOT_LIMITS_KEY",
     "FUSION_PLANT",
     "INFRA_TRANSPORT_FLEET_CAP_RATIO",
     "INFRA_TRANSPORT_INCOME_SHARE",

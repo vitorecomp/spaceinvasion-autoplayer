@@ -207,6 +207,43 @@ def _evaluate_attack_work_items(
     return items
 
 
+def _pair_raids_by_yield(items: Sequence[_HarvestWorkItem]) -> list[_HarvestWorkItem]:
+    """Choose the origin of every raid by yield, never by which colony happens to have a free slot.
+
+    A raid takes every raid hull docked at its origin, so the pairs are taken best resources per hour
+    first and each origin gets one target of its own before any origin gets a second. A target left
+    over goes to the origin that yields most for it. Until this rule a target went to whichever
+    origin seemed to have a free slot, which sent the raid on a rich target from a colony with
+    almost no cargo.
+    """
+    pairs: list[tuple[float, int, float, int, str, _AttackWorkPayload, _AttackCandidate]] = []
+    for item in items:
+        payload = item.attack
+        if payload is None:
+            continue
+        pairs.extend(
+            (-cand.rph, -cand.total_res, cand.flight_s, cand.planet.planet_id, payload.norm_coords, payload, cand)
+            for cand in payload.candidates
+        )
+    pairs.sort(key=lambda pair: pair[:5])
+    chosen: dict[str, tuple[_AttackWorkPayload, _AttackCandidate]] = {}
+    origins_with_a_target: set[int] = set()
+    for _neg_rph, _neg_res, _flight_s, origin_id, target_coords, payload, cand in pairs:
+        if origin_id not in origins_with_a_target and target_coords not in chosen:
+            origins_with_a_target.add(origin_id)
+            chosen[target_coords] = (payload, cand)
+    for _neg_rph, _neg_res, _flight_s, _origin_id, target_coords, payload, cand in pairs:
+        chosen.setdefault(target_coords, (payload, cand))  # left over: the best-yield origin
+    return [
+        _HarvestWorkItem(
+            -cand.rph,
+            "ATTACK",
+            attack=_AttackWorkPayload(payload.norm_coords, payload.tag, payload.target_label, [cand]),
+        )
+        for payload, cand in chosen.values()
+    ]
+
+
 def _assign_recycle_item(
     cfg: StrategyConfig,
     ctx: _FleetContext,
@@ -345,7 +382,7 @@ def _plan_unified_harvest(
         p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets
     }
     work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries)
-    work_items.extend(_evaluate_attack_work_items(state, cfg, ctx, attack_entries))
+    work_items.extend(_pair_raids_by_yield(_evaluate_attack_work_items(state, cfg, ctx, attack_entries)))
     work_items.sort(key=lambda item: (item.neg_best_rph, item.kind))
 
     recycle_actions: list[tuple[_HarvestSortKey, PlannedAction]] = []

@@ -25,6 +25,7 @@ from backend.planner.heuristics._fleet_slots import (
     _gate_station_tier,
     _gate_transport_tier,
     _SlotReservations,
+    _spy_demand_planet_ids,
 )
 from backend.planner.heuristics._fleet_targets import (
     _collect_target_candidates,
@@ -33,6 +34,26 @@ from backend.planner.heuristics._fleet_targets import (
 from backend.planner.heuristics._types import PlannedAction
 
 __all__ = ["_plan_combat_and_raid_actions"]
+
+_KEPT_RAIDS_BEYOND_CAP: int = 3
+
+
+def _keep_harvest_actions(
+    harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]], harvest_cap: int
+) -> list[PlannedAction]:
+    """Keep the first `harvest_cap` harvest actions, plus the best raids the cap would cut.
+
+    The list is sorted ready-first. With many recycling runs ahead of it, a raid that waits for a
+    slot used to vanish from the plan, so neither the operator nor the plan evaluation samples could
+    see what the cargo fleet was waiting to do.
+    """
+    kept = [act for _, act in harvest_actions[:harvest_cap]]
+    cut_raids = sorted(
+        (item for item in harvest_actions[harvest_cap:] if item[1].kind == "ATTACK"),
+        key=lambda item: item[0][1:],
+    )
+    kept.extend(act for _, act in cut_raids[:_KEPT_RAIDS_BEYOND_CAP])
+    return kept
 
 
 def _maybe_tutorial_bootstrap_scan(
@@ -102,7 +123,7 @@ def _assemble_fleet_output(
         if harvest_actions:
             harvest_actions.sort(key=lambda item: item[0])
             harvest_cap = min(12, max(5, 3 * max(len(ctx.pools.attack_planets), len(ctx.pools.recycler_planets), 1)))
-            out_actions.extend(act for _, act in harvest_actions[:harvest_cap])
+            out_actions.extend(_keep_harvest_actions(harvest_actions, harvest_cap))
         if tut_boot_scan is not None:
             out_actions.append(tut_boot_scan)
         return out_actions
@@ -166,11 +187,7 @@ def _plan_combat_and_raid_actions(
     colony_spy_actions, spy_actions = _apply_strict_spy_slot_gating(
         ctx, res_spy_cfg, spy_only_res, scanned.colony_spy_actions, scanned.spy_actions
     )
-    all_spy_planet_ids = {
-        sa.planet_id
-        for _, sa in [*spy_actions, *colony_spy_actions]
-        if sa.executable_now or (cfg.allow_galaxy_scan or cfg.allow_colonize)
-    }
+    all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
     base_slots = _SlotReservations(res_spy_cfg, spy_only_res, all_spy_planet_ids, {}, {}, {})
 
     transport_actions, tr_res_by_planet = _gate_transport_tier(

@@ -22,6 +22,7 @@ from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
 )
+from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._transport_dispatch import (
     _format_transport_action,
     _plan_pass1_trips,
@@ -234,7 +235,7 @@ def _format_station_action(
         round_trip=False,
     )
     dur_txt = format_flight_duration(flight_s)
-    dest_slots = 1 + max(0, dest.building_level(FLEET_BASE))
+    dest_slots = fleet_slot_limit(state, dest)
     return PlannedAction(
         priority="P2",
         kind="STATION",
