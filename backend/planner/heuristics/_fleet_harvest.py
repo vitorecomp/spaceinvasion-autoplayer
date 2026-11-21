@@ -228,6 +228,10 @@ def _assign_attack_item(
         gates.append(rec.combat.reason)
     if best_ac.hold_ships:
         gates.append("its hulls fly a better raid this cycle")
+    if best_ac.hold_cargo_floor > 0:
+        room_txt = catalog.fmt_compact_int(fleet_cargo_capacity(best_ac.ships), grouped=True)
+        floor_txt = catalog.fmt_compact_int(best_ac.hold_cargo_floor, grouped=True)
+        gates.append(f"fleet too small for a target attacked in the last day ({room_txt} of {floor_txt} cargo room)")
     gate_suffix = f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
     fleet_note = f" {format_raid_fleet_note(best_ac.ships)}" if ctx.pools.has_attack_fleet else ""
     tut_prefix = "Tutorial fight: " if ctx.tutorial_fight_pending else ""

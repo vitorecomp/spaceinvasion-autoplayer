@@ -1,9 +1,9 @@
-"""Which docked hulls fly a raid.
+"""Which docked hulls fly a raid, and when a raid is too small for its target.
 
 Until 2026-11-21 a raid took every raid hull docked at its origin. A fleet flies at the speed of its
 slowest hull, so twelve Small transports added 72,000 of cargo room to a 757,000 raid and made the
-trip two thirds longer, and one raid on a small target emptied the colony of the cargo ships the next
-raid needed.
+trip 29% longer, and one raid on a small target emptied the colony of the cargo ships the next raid
+needed.
 """
 
 from __future__ import annotations
@@ -17,6 +17,9 @@ from backend.core.catalog import safe_int
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS, raid_hulls_docked
 
 PLUNDER_DIVISOR: int = 2
+# A raid on a target with an attack cap needs one part in this many of the empire's raid cargo room
+# (see `too_small_for_capped_target`). A whole number, so that no stock or hull count overflows a float.
+CAPPED_TARGET_CARGO_DIVISOR: int = 20
 # Beyond this the loot per second of two fleets is not told apart; it only keeps the division in float range.
 _RATE_CEILING: int = 10**18
 
@@ -75,4 +78,31 @@ def select_raid_fleet(
     return {key: best[key] for key in RAID_CARGO_HULL_KEYS if key in best}
 
 
-__all__ = ["PLUNDER_DIVISOR", "lootable_resources", "select_raid_fleet"]
+def capped_target_cargo_floor(empire_cargo_room: int) -> int:
+    """Return the cargo room that makes a raid large: a twentieth of the empire's raid cargo room."""
+    return max(0, empire_cargo_room) // CAPPED_TARGET_CARGO_DIVISOR
+
+
+def too_small_for_capped_target(fleet: Mapping[str, int], report: SpyReportLike, floor: int) -> bool:
+    """Tell whether `fleet` would spend one attack of a capped target on a small load.
+
+    The server takes three attacks in 24 hours on a Spacia and on an active player, and an attack
+    frees up 24 hours after it was flown, so the hulls that happen to be docked at that moment take
+    it. On 2026-11-21 eleven of the 21 attacks that seven rich Spacia allowed were flown by two to
+    four Large transports or a few Small ones, 798,000 of cargo room on planets that held 3 to 32
+    million, and the fleets that fill an attack came home to targets with no attack left. A raid is
+    large when it carries `floor` or everything there is to take. An unknown stock passes: nothing
+    says the raid is small. The planner lets a small raid fly only as the first attack on a target in
+    24 hours, which leaves two attacks for a large fleet.
+    """
+    return fleet_cargo_capacity(fleet) < min(lootable_resources(report), max(0, floor))
+
+
+__all__ = [
+    "CAPPED_TARGET_CARGO_DIVISOR",
+    "PLUNDER_DIVISOR",
+    "capped_target_cargo_floor",
+    "lootable_resources",
+    "select_raid_fleet",
+    "too_small_for_capped_target",
+]
