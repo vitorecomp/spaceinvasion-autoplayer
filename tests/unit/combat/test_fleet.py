@@ -1398,12 +1398,12 @@ class TestFleetAndCombat(unittest.TestCase):
             places=2,
         )
 
-        # Debris extraction + transport ship selection (s3 -> s2 -> s1) + cargo packing
+        # Debris extraction + transport ship selection (s1 -> s11 -> s2 -> s3) + cargo packing
         d_tot = extract_target_debris_resources({"debris_pig_iron": 15_000, "debris_metal": 25_000})
         self.assertEqual(d_tot, 40_000)
 
         chosen_ships = select_transport_ships({"s1": 10, "s2": 3, "s3": 1}, 70_000)
-        self.assertIn("s3", chosen_ships)
+        self.assertEqual(chosen_ships, {"s1": 10, "s2": 1})  # Small first; the Transmitter stays for raids
         self.assertGreaterEqual(fleet_cargo_capacity(chosen_ships), 70_000)
         packed = pack_transport_cargo(
             need=Resources(pig_iron=30_000, metal=20_000, kryptonite=10_000, spice=5_000),

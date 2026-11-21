@@ -712,7 +712,7 @@
    "cost": {
     "kryptonite": 0,
     "metal": 0,
-    "pig_iron": 108552,
+    "pig_iron": 69840,
     "spice": 0
    },
    "duration_seconds": 0.0,
@@ -737,7 +737,7 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "priority": "P1",
-   "reason": "Supply Golden Outpost [03:121:04] (108,552P \u00b7 108,552 res (+103,352 spare fill) / 1-way 14m \u00b7 RT 27m, 241,274 res/h via 4x s2) for colony bootstrap",
+   "reason": "Supply Golden Outpost [03:121:04] (69,840P \u00b7 69,840 res (+64,640 spare fill) / 1-way 22m \u00b7 RT 45m, 93,601 res/h via 12x s1) for colony bootstrap",
    "status": "ready",
    "target_id": 20003,
    "target_level": null,

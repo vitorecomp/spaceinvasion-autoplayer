@@ -10,6 +10,7 @@ from backend.combat.flight import normalize_coords
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, Resources, is_in_flight_fleet_job
+from backend.core.transport_hulls import transport_hulls_available
 from backend.planner.heuristics._cargo_helpers import _adaptive_execution_enabled
 from backend.planner.heuristics._common import (
     _resources_from_dict,
@@ -315,9 +316,7 @@ def _build_donor_pools(
     surplus_rem: dict[int, list[int]] = {}
     lend_rem: dict[int, list[int]] = {}
     for p in normal_planets:
-        c_ships = {
-            k: cnt for k in ("s3", "s2", "s1") if (cnt := max(0, _safe_strategy_int((p.ships or {}).get(k, 0), 0))) > 0
-        }
+        c_ships = transport_hulls_available(p.ships)
         if not c_ships:
             continue
         resv = p01_reserved_by_pid.get(p.planet_id, [0, 0, 0, 0])

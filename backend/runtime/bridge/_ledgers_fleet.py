@@ -17,6 +17,7 @@ from backend.core.model import (
     count_in_flight_spy_fleets_for_planet,
     is_in_flight_fleet_job,
 )
+from backend.core.transport_hulls import transport_hulls_available
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import safe_api_int
@@ -175,7 +176,7 @@ def _compute_tier_reservations(
             continue
         p_o = planets_by_id.get(act.planet_id, default_p)
         if act.kind == "TRANSPORT" and eff_cfg.allow_transport:
-            if any(safe_api_int(p_o.ships.get(k, 0), 0) > 0 for k in ("s1", "s2", "s3")):
+            if transport_hulls_available(p_o.ships):
                 tr_cnt[p_o.planet_id] = tr_cnt.get(p_o.planet_id, 0) + 1
         elif act.kind == "COLONIZE" and eff_cfg.allow_colonize:
             if safe_api_int(p_o.ships.get("s8", 0), 0) > 0:

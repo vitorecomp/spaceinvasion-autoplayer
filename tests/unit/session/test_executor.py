@@ -3883,7 +3883,7 @@ class TestActionExecutor(unittest.TestCase):
             storage=Resources(500_000, 500_000, 500_000, 500_000),
             energy=EnergyBalance(500, 300),
             buildings={"b1": 10, "b10": 5},
-            ships={"s1": 10, "s2": 5},
+            ships={"s2": 5},
         )
         colony = PlanetState(
             planet_id=102,
