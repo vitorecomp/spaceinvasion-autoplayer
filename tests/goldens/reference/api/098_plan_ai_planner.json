@@ -195,8 +195,8 @@
     "action_href": null,
     "cost": {
      "kryptonite": 0,
-     "metal": 74515,
-     "pig_iron": 111725,
+     "metal": 30105,
+     "pig_iron": 39735,
      "spice": 0
     },
     "duration_seconds": 0.0,
@@ -216,7 +216,7 @@
     "planet_id": 20001,
     "planet_name": "Golden Prime",
     "priority": "P1",
-    "reason": "Supply Outpost Two [03:121:04] (111,725P/74,515M \u00b7 186,240 res (+172,240 spare fill) / 1-way 22m \u00b7 RT 45m, 249,602 res/h via 4x s2, 12x s1) for colony bootstrap",
+    "reason": "Supply Outpost Two [03:121:04] (39,735P/30,105M \u00b7 69,840 res (+55,840 spare fill) / 1-way 22m \u00b7 RT 45m, 93,601 res/h via 12x s1) for colony bootstrap",
     "target_id": 20003,
     "target_level": null,
     "target_name": "Transport -> 03:121:04 (Outpost Two)",
@@ -396,7 +396,7 @@
     "planet_id": 20001,
     "planet_name": "Golden Prime",
     "priority": "P2",
-    "reason": "Inactive raid ~63,000 res (39m RT \u00b7 97,154 res/h) (ratio 71.97551020408163x) [Safe >=1.4x]",
+    "reason": "Inactive raid ~63,000 res (39m RT \u00b7 97,154 res/h) (ratio 71.97551020408163x) [Safe >=1.4x] [Fleet: 30x s4, 6x s5, 12x s1, 4x s2]",
     "target_id": null,
     "target_level": null,
     "target_name": "03:120:03 (DormantOne)",

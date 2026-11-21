@@ -14,16 +14,17 @@ from backend.combat.flight import (
     estimate_resource_per_hour,
     format_flight_duration,
 )
-from backend.combat.simulator import RaidRecommendation, score_raid_target
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
+from backend.core.raid_ships import format_raid_fleet_note
 from backend.planner.heuristics._common import (
     _safe_strategy_float,
     _safe_strategy_int,
     _safe_strategy_str,
 )
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
+from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_slots import _SlotReservations
 from backend.planner.heuristics._types import PlannedAction
 
@@ -42,28 +43,9 @@ class _RecycleCandidate:
 
 
 @dataclass(frozen=True)
-class _AttackCandidate:
-    planet: PlanetState
-    rec: RaidRecommendation
-    total_res: int
-    flight_s: float
-    rph: float
-    can_exec: bool
-    hold_tut: bool
-
-
-@dataclass(frozen=True)
 class _DebrisWorkPayload:
     entry: _DebrisEntry
     candidates: list[_RecycleCandidate]
-
-
-@dataclass(frozen=True)
-class _AttackWorkPayload:
-    norm_coords: str
-    tag: str
-    target_label: str
-    candidates: list[_AttackCandidate]
 
 
 @dataclass(frozen=True)
@@ -134,76 +116,6 @@ def _evaluate_debris_work_items(
                 best_rph_d = rec_rph_rp
         if rec_cands:
             items.append(_HarvestWorkItem(-best_rph_d, "RECYCLE", debris=_DebrisWorkPayload(entry, rec_cands)))
-    return items
-
-
-def _evaluate_attack_work_items(
-    state: GameState,
-    cfg: StrategyConfig,
-    ctx: _FleetContext,
-    attack_entries: Sequence[_AttackEntry],
-) -> list[_HarvestWorkItem]:
-    min_loot_cfg = max(0.0, _safe_strategy_float(getattr(cfg, "raid_min_loot_spice_eq", 1500.0), 1500.0))
-    min_attack_rph_cfg = max(0.0, _safe_strategy_float(getattr(cfg, "attack_min_res_per_hour", 0.0), 0.0))
-    safety_margin_val = _safe_strategy_float(getattr(cfg, "combat_safety_margin", 1.4), 1.4)
-    if safety_margin_val <= 0.0:
-        safety_margin_val = 1.4
-    atk_origin_pool: list[tuple[PlanetState, dict[str, int]]] = (
-        ctx.pools.attack_planets if ctx.pools.has_attack_fleet else [(ctx.pools.origin, {"s1": 1})]
-    )
-
-    items: list[_HarvestWorkItem] = []
-    for entry in attack_entries:
-        min_loot = 0.0 if (entry.res.is_zero() or ctx.tutorial_fight_pending) else min_loot_cfg
-        atk_cands: list[_AttackCandidate] = []
-        best_rph_a = -1.0
-        for ap, ap_ships in atk_origin_pool:
-            rec = score_raid_target(
-                ap.coords,
-                entry.slot,
-                entry.report,
-                ap_ships,
-                attacker_researches=state.researches,
-                bash_tracker=ctx.bash_tracker,
-                safety_margin=safety_margin_val,
-                min_loot_spice_eq=min_loot,
-                allow_pvp_in_az=cfg.allow_pvp_in_az,
-                timestamp=ctx.ref_now,
-            )
-            if rec is None:
-                continue
-            hold_tut_ap = bool(ctx.tutorial_fight_pending and has_in_flight_fleet_from_planet(state, ap))
-            hold_esc_ap = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
-            can_exec_ap = bool(
-                cfg.allow_raids
-                and ctx.pools.has_attack_fleet
-                and rec.combat.safe_to_attack
-                and not hold_tut_ap
-                and not hold_esc_ap
-            )
-            atk_total_res = max(0, int(rec.total_plunder_resources))
-            if atk_total_res <= 0:
-                el = rec.combat.expected_loot
-                atk_total_res = max(0, el.pig_iron) + max(0, el.metal) + max(0, el.kryptonite) + max(0, el.spice)
-            atk_flight_s = float(rec.flight_seconds or 0.0)
-            if atk_flight_s <= 0.0:
-                atk_flight_s = estimate_fleet_flight_seconds(
-                    ap.coords, entry.norm_coords, ap_ships, researches=state.researches, round_trip=True
-                )
-            atk_rph = estimate_resource_per_hour(atk_total_res, atk_flight_s)
-            if not ctx.tutorial_fight_pending and min_attack_rph_cfg > 0.0 and atk_rph < min_attack_rph_cfg - 1e-6:
-                continue
-            atk_cands.append(_AttackCandidate(ap, rec, atk_total_res, atk_flight_s, atk_rph, can_exec_ap, hold_tut_ap))
-            if atk_rph > best_rph_a:
-                best_rph_a = atk_rph
-        if atk_cands:
-            items.append(
-                _HarvestWorkItem(
-                    -best_rph_a,
-                    "ATTACK",
-                    attack=_AttackWorkPayload(entry.norm_coords, entry.tag, entry.target_label, atk_cands),
-                )
-            )
     return items
 
 
@@ -314,7 +226,10 @@ def _assign_attack_item(
         gates.append("allow_raids=false in Config")
     if not rec.combat.safe_to_attack:
         gates.append(rec.combat.reason)
+    if best_ac.hold_ships:
+        gates.append("its hulls fly a better raid this cycle")
     gate_suffix = f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
+    fleet_note = f" {format_raid_fleet_note(best_ac.ships)}" if ctx.pools.has_attack_fleet else ""
     tut_prefix = "Tutorial fight: " if ctx.tutorial_fight_pending else ""
     ratio_disp: float | str = rec.combat.power_ratio if rec.combat.power_ratio != float("inf") else "INF"
     return (
@@ -325,7 +240,7 @@ def _assign_attack_item(
             planet_id=ap.planet_id,
             planet_coords=_safe_strategy_str(ap.coords),
             target_name=payload.target_label,
-            reason=f"{tut_prefix}{payload.tag} raid {loot_note} (ratio {ratio_disp}x){gate_suffix}",
+            reason=f"{tut_prefix}{payload.tag} raid {loot_note} (ratio {ratio_disp}x){gate_suffix}{fleet_note}",
             executable_now=best_ac.can_exec,
         ),
     )
@@ -345,7 +260,10 @@ def _plan_unified_harvest(
         p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets
     }
     work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries)
-    work_items.extend(_evaluate_attack_work_items(state, cfg, ctx, attack_entries))
+    work_items.extend(
+        _HarvestWorkItem(-payload.candidates[0].rph, "ATTACK", attack=payload)
+        for payload in plan_raid_pairs(state, cfg, ctx, attack_entries)
+    )
     work_items.sort(key=lambda item: (item.neg_best_rph, item.kind))
 
     recycle_actions: list[tuple[_HarvestSortKey, PlannedAction]] = []

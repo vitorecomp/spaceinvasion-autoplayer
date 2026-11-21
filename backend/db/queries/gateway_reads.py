@@ -220,13 +220,18 @@ def query_recent_raids_for_bash(
     *,
     cutoff_ts: float,
 ) -> tuple[tuple[str, float, bool], ...]:
-    """Return chronological `(target_coords, attacked_ts, is_exempt)` rows since `cutoff_ts`."""
+    """Return chronological `(target_coords, attacked_ts, is_exempt)` rows since `cutoff_ts`.
+
+    A raid on a Spacia is never exempt: it counts toward the three attacks in 24 hours the server
+    allows, also when its row was written as exempt before 2026-11-21.
+    """
     rows = session.execute(
-        select(RaidHistory.target_coords, RaidHistory.attacked_ts, RaidHistory.is_exempt)
+        select(RaidHistory.target_coords, RaidHistory.attacked_ts, RaidHistory.is_exempt, SpyTarget.is_spacia)
+        .outerjoin(SpyTarget, SpyTarget.coords == RaidHistory.target_coords)
         .where(RaidHistory.attacked_ts >= to_float(cutoff_ts, 0.0))
         .order_by(RaidHistory.attacked_ts.asc(), RaidHistory.id.asc())
     ).all()
-    return tuple((normalize_coords(str(r[0] or "")), to_float(r[1], 0.0), bool(r[2])) for r in rows)
+    return tuple((normalize_coords(str(r[0] or "")), to_float(r[1], 0.0), bool(r[2]) and not bool(r[3])) for r in rows)
 
 
 def query_needs_loot_recycle_backfill(session: Session) -> bool:

@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from backend.combat.flight import format_station_ships_spec, parse_station_ships_spec
 from backend.core import catalog
 from backend.core.model import Resources
+from backend.core.transport_hulls import transport_hulls_available
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _normalize_manual_coords,
@@ -24,7 +25,7 @@ def _build_manual_transport_fields(
     ships_d: Mapping[str, int],
 ) -> tuple[int | None, str, int | None, Resources, str, bool]:
     dest_own = ctx.planets_by_coords.get(tc)
-    has_trans = sum(max(0, _safe_strategy_int(ships_d.get(k, 0), 0)) for k in ("s1", "s2", "s3")) >= 1
+    has_trans = bool(transport_hulls_available(ships_d))
     raw_res = item.get("resources")
     raw_res_q: Mapping[object, object] = raw_res if isinstance(raw_res, Mapping) else {}
     cargo_bundle = Resources(
@@ -41,7 +42,7 @@ def _build_manual_transport_fields(
     if not own_ok:
         rsn += " (destination must be another owned planet)"
     elif not has_trans:
-        rsn += " (needs transport ship s1/s2/s3)"
+        rsn += " (needs a transport ship s1/s2/s3 or Recyclers above the recycling reserve)"
     elif cargo_bundle.is_zero():
         rsn += " (specify cargo resources)"
     return tgt_id_out, t_lbl, None, cargo_bundle, rsn, ready

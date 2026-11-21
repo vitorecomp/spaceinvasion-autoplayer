@@ -19,7 +19,6 @@ from backend.planner.heuristics._common import (
 )
 from backend.planner.heuristics._fleet_context import _FleetContext
 from backend.planner.heuristics._types import (
-    FLEET_BASE,
     WEAPONS_FACTORY,
     PlannedAction,
 )
@@ -90,7 +89,7 @@ def _build_colony_ship_action(
         return None
 
     ref_s8_p = ctx.pools.colony_planet or wf_col_candidates[0]
-    max_slots_s8 = 1 + max(0, ref_s8_p.building_level(FLEET_BASE))
+    max_slots_s8 = ctx.max_slots_for(ref_s8_p)
     spy_res_s8 = (
         min(ctx.res_spy_cfg_pre, max(0, max_slots_s8 - 1))
         if _safe_strategy_int(ref_s8_p.ships.get("s10", 0), 0) > 0

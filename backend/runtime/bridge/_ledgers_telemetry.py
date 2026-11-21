@@ -9,10 +9,11 @@ import time
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, count_allocated_normal_planets
-from backend.planner.heuristics import _tutorial_colonize_task
+from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
+from backend.runtime.bridge._ledgers_fleet import observed_fleet_slot_limits
 from backend.runtime.bridge._ledgers_queue_enrich import enrich_active_queues
 from backend.runtime.bridge._ledgers_transmitter import get_transmitter_status
 
@@ -189,9 +190,18 @@ def attach_raid_stats(
     *,
     on_persist_runtime_state: Callable[[], None] | None = None,
 ) -> GameState:
-    """Attach cached raid stats, transmitter status, colony candidates, and enriched active queues onto `state`."""
+    """Attach cached raid stats, transmitter status, colony candidates, and enriched active queues onto `state`.
+
+    The fleet slots the game reported travel with the raid stats, so the planner counts slots as the
+    bridge does.
+    """
     existing_rs = state.raid_stats
     base_rs: dict[str, object] = dict(existing_rs) if isinstance(existing_rs, Mapping) else {}
+    slot_limits = observed_fleet_slot_limits(ctx, state)
+    if slot_limits:
+        base_rs[FLEET_SLOT_LIMITS_KEY] = slot_limits
+    else:
+        base_rs.pop(FLEET_SLOT_LIMITS_KEY, None)
     if ctx.db is not None:
         base_rs.update(get_raid_stats_cached(ctx, include_telemetry_summary=True))
         base_rs["transmitter_status"] = get_transmitter_status(ctx)

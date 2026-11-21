@@ -69,7 +69,7 @@ class TestFleetAndCombat(unittest.TestCase):
         self.assertGreater(strong.stealth_first_strike_power, 0)
         self.assertEqual(strong.expected_loot, Resources(5000, 5000, 5000, 2000))
 
-    def test_bash_tracker_caps_active_planets_but_exempts_spacia_and_inactives(self) -> None:
+    def test_bash_tracker_caps_active_planets_and_spacia_but_exempts_inactives(self) -> None:
         bt = BashTracker()
         now = 1_000_000.0
         for i in range(3):
@@ -77,7 +77,10 @@ class TestFleetAndCombat(unittest.TestCase):
             bt.record_attack("02:100:05", timestamp=now + i)
         self.assertFalse(bt.can_attack("02:100:05", is_inactive=False, timestamp=now + 100))
         self.assertTrue(bt.can_attack("02:100:05", is_inactive=True, timestamp=now + 100))
-        self.assertTrue(bt.can_attack("02:100:05", is_spacia=True, timestamp=now + 100))
+        # A Spacia shows yellow like an inactive player, but the server refuses the fourth attack in 24 hours.
+        self.assertFalse(bt.can_attack("02:100:05", is_spacia=True, timestamp=now + 100))
+        self.assertFalse(bt.can_attack("02:100:05", is_inactive=True, is_spacia=True, timestamp=now + 100))
+        self.assertTrue(bt.can_attack("02:100:05", is_spacia=True, timestamp=now + 86_400 + 1))
         self.assertTrue(bt.can_attack("02:100:05", in_declared_war=True, timestamp=now + 100))
 
     def test_galaxy_spy_and_colony_helpers(self) -> None:
@@ -1398,12 +1401,12 @@ class TestFleetAndCombat(unittest.TestCase):
             places=2,
         )
 
-        # Debris extraction + transport ship selection (s3 -> s2 -> s1) + cargo packing
+        # Debris extraction + transport ship selection (s1 -> s11 -> s2 -> s3) + cargo packing
         d_tot = extract_target_debris_resources({"debris_pig_iron": 15_000, "debris_metal": 25_000})
         self.assertEqual(d_tot, 40_000)
 
         chosen_ships = select_transport_ships({"s1": 10, "s2": 3, "s3": 1}, 70_000)
-        self.assertIn("s3", chosen_ships)
+        self.assertEqual(chosen_ships, {"s1": 10, "s2": 1})  # Small first; the Transmitter stays for raids
         self.assertGreaterEqual(fleet_cargo_capacity(chosen_ships), 70_000)
         packed = pack_transport_cargo(
             need=Resources(pig_iron=30_000, metal=20_000, kryptonite=10_000, spice=5_000),

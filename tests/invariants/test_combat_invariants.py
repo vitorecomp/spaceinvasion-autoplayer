@@ -194,14 +194,23 @@ class TestCombatInvariants(unittest.TestCase):
         self.assertFalse(tracker.can_attack(active_target, timestamp=t0 + 300.0))
         self.assertTrue(tracker.can_attack(active_target, timestamp=t0 + 86401.0))
 
-        # Yellow inactives and Spacia are exempt from the 3/24h active cap.
+        # Yellow inactive players are exempt from the 3/24h cap.
         for idx in range(5):
             tracker.record_attack(inactive_target, timestamp=t0 + idx * 60.0)
-            tracker.record_attack(spacia_target, timestamp=t0 + idx * 60.0)
         self.assertTrue(tracker.can_attack(inactive_target, is_inactive=True, timestamp=t0 + 600.0))
-        self.assertTrue(tracker.can_attack(spacia_target, is_spacia=True, timestamp=t0 + 600.0))
 
-        # Server bash-block banner overrides even yellow-inactive / Spacia exemptions until reset.
+        # Spacia planets are not: the server refuses the fourth attack within 24 hours ("Player was attacked
+        # too often by you (bash protection)", seen on the live universe 2026-11-18 to 21). A Spacia shows
+        # yellow like an inactive player, so the Spacia flag decides.
+        for idx in range(2):
+            tracker.record_attack(spacia_target, timestamp=t0 + idx * 60.0)
+        self.assertTrue(tracker.can_attack(spacia_target, is_inactive=True, is_spacia=True, timestamp=t0 + 600.0))
+        tracker.record_attack(spacia_target, timestamp=t0 + 600.0)
+        self.assertFalse(tracker.can_attack(spacia_target, is_inactive=True, is_spacia=True, timestamp=t0 + 700.0))
+        self.assertTrue(tracker.can_attack(spacia_target, is_spacia=True, timestamp=t0 + 86401.0))  # oldest aged out
+        self.assertTrue(tracker.can_attack(spacia_target, is_spacia=True, timestamp=t0 + 2 * 86400.0 + 601.0))
+
+        # Server bash-block banner overrides the inactive exemption and the Spacia count until reset.
         bash_html = (
             "<div>Attack (forbidden): You have attacked this planet too often! "
             "Attack-Bash-Regulations active. Reset in 04:30:00</div>"
@@ -214,10 +223,11 @@ class TestCombatInvariants(unittest.TestCase):
         self.assertGreaterEqual(cooldown_s, 4 * 3600.0 + 30 * 60.0)
         self.assertIn("04:30:00", reason)
 
+        other_spacia = "02:380:06"
         tracker.record_block(inactive_target, t0 + 600.0 + cooldown_s, reason=reason)
-        tracker.record_block(spacia_target, t0 + 600.0 + cooldown_s, reason=reason)
+        tracker.record_block(other_spacia, t0 + 600.0 + cooldown_s, reason=reason)
         self.assertFalse(tracker.can_attack(inactive_target, is_inactive=True, timestamp=t0 + 700.0))
-        self.assertFalse(tracker.can_attack(spacia_target, is_spacia=True, timestamp=t0 + 700.0))
-        # Once the server bash cooldown expires, exemptions resume.
+        self.assertFalse(tracker.can_attack(other_spacia, is_spacia=True, timestamp=t0 + 700.0))
+        # Once the server bash cooldown expires, the exemption and the count apply again.
         self.assertTrue(tracker.can_attack(inactive_target, is_inactive=True, timestamp=t0 + 600.0 + cooldown_s + 1.0))
-        self.assertTrue(tracker.can_attack(spacia_target, is_spacia=True, timestamp=t0 + 600.0 + cooldown_s + 1.0))
+        self.assertTrue(tracker.can_attack(other_spacia, is_spacia=True, timestamp=t0 + 600.0 + cooldown_s + 1.0))

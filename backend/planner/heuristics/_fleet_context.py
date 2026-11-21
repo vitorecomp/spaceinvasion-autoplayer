@@ -32,6 +32,8 @@ from backend.planner.heuristics._fleet_bash import (
     _hydrate_bash_tracker,
     _parse_scanned_systems,
 )
+from backend.planner.heuristics._fleet_slot_limits import default_fleet_slot_limit, fleet_slot_limits
+from backend.planner.heuristics._fleet_target_stock import _OwnRaid, own_raids_by_target
 from backend.planner.heuristics._tutorial_tasks import (
     _tutorial_colonize_task,
     _tutorial_escape_task,
@@ -39,10 +41,7 @@ from backend.planner.heuristics._tutorial_tasks import (
     _tutorial_recycle_task,
     _tutorial_spy_task,
 )
-from backend.planner.heuristics._types import (
-    _COMBAT_AND_RAID_SHIP_KEYS,
-    FLEET_BASE,
-)
+from backend.planner.heuristics._types import _COMBAT_AND_RAID_SHIP_KEYS
 
 
 @dataclass(frozen=True)
@@ -132,6 +131,8 @@ class _FleetContext:
     used_slots_by_pid: dict[int, int]
     used_spy_slots_by_pid: dict[int, int]
     own_fleet_in_flight: bool
+    slot_limit_by_pid: dict[int, int]
+    own_raids: dict[str, list[_OwnRaid]]
 
     @property
     def tutorial_fight_pending(self) -> bool:
@@ -154,7 +155,8 @@ class _FleetContext:
         return self.tut_colonize is not None
 
     def max_slots_for(self, p_obj: PlanetState) -> int:
-        return 1 + max(0, p_obj.building_level(FLEET_BASE))
+        """Fleet slots of the colony: what the game reported, else Fleet base level + 1."""
+        return self.slot_limit_by_pid.get(p_obj.planet_id, default_fleet_slot_limit(p_obj))
 
     def used_slots_for(self, p_obj: PlanetState) -> int:
         return self.used_slots_by_pid.get(p_obj.planet_id, count_in_flight_fleets_for_planet(self.state, p_obj))
@@ -374,4 +376,6 @@ def _build_fleet_context(
         used_slots_by_pid={p.planet_id: count_in_flight_fleets_for_planet(state, p) for p in state.planets},
         used_spy_slots_by_pid={p.planet_id: count_in_flight_spy_fleets_for_planet(state, p) for p in state.planets},
         own_fleet_in_flight=used_fleet_slots > 0,
+        slot_limit_by_pid=fleet_slot_limits(state, raid_stats),
+        own_raids=own_raids_by_target(stats_sources),
     )

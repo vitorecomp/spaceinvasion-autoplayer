@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import re
 
 from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
+from backend.core.raid_ships import raid_hulls_to_send
+from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_hulls_available
 from backend.parsing.fleet_page import parse_station_ships_spec
 from backend.parsing.models import GameState, PlanetState, Resources
 from backend.session.executor._cargo_spec import fleet_cargo_capacity, select_transport_ships
@@ -31,7 +34,6 @@ _ESCAPE_PREFERRED_ORDER: tuple[str, ...] = (
     "s15",
     "s16",
 )
-_ATTACK_SHIP_KEYS: tuple[str, ...] = ("s4", "s5", "s6", "s7", "s13", "s14", "s15", "s16", "s1", "s2", "s3")
 _OWN_DEST_COORDS_RE = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
 
 
@@ -63,15 +65,15 @@ def select_escape_ships(planet: PlanetState | None, action: PlannedAction) -> di
     return dict(stationed)
 
 
-def select_attack_ships(planet: PlanetState | None) -> dict[str, int]:
-    """Select all stationed combat and cargo ships eligible for an `ATTACK` dispatch."""
+def select_attack_ships(planet: PlanetState | None, wanted: Mapping[str, int] | None = None) -> dict[str, int]:
+    """Select the docked raid hulls for an `ATTACK` dispatch: every one, or the `wanted` ones still docked.
+
+    `wanted` is the fleet named in the action's `[Fleet: ...]` note. Recyclers are not raid hulls and
+    are never selected, whatever the note says.
+    """
     if planet is None:
         return {}
-    return {
-        k: qty
-        for k in _ATTACK_SHIP_KEYS
-        if (qty := catalog.cap_json_int(catalog.safe_int(planet.ships.get(k, 0), 0))) > 0
-    }
+    return {k: catalog.cap_json_int(qty) for k, qty in raid_hulls_to_send(planet.ships, wanted).items()}
 
 
 def resolve_own_origin_and_dest(
@@ -169,7 +171,9 @@ def compute_transport_cargo_and_ships(
             ),
         )
     miner_spec = catalog.safe_int((state.specs or {}).get("miner", 0), 0)
-    ships_to_send = select_transport_ships(origin.ships, total_units + fuel_reserve, miner_spec_level=miner_spec)
+    ships_to_send = select_transport_ships(
+        transport_hulls_available(origin.ships), total_units + fuel_reserve, miner_spec_level=miner_spec
+    )
     if not ships_to_send:
         return (
             None,
@@ -178,7 +182,10 @@ def compute_transport_cargo_and_ships(
                 executed=False,
                 dry_run=False,
                 action=action,
-                message=f"Aborted: no cargo ships (s1/s2/s3) stationed on [{origin.coords}].",
+                message=(
+                    f"Aborted: no cargo hulls stationed on [{origin.coords}] (Small or Large transports, "
+                    f"Transmitters, or Recyclers above the reserve of {RECYCLER_TRANSPORT_RESERVE})."
+                ),
             ),
         )
     cap = fleet_cargo_capacity(ships_to_send, miner_spec_level=miner_spec)
