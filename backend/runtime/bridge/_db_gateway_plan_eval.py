@@ -1,0 +1,119 @@
+"""Plan evaluation samples and runtime lifecycle events mixin for `RuntimeDatabaseGateway`."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+from backend.core import catalog as game_data
+from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _loads_dict, _loads_list
+
+
+class _PlanEvalGatewayMixin(_GatewayCore):
+    """Append-only telemetry a plan is judged on afterwards: periodic samples and lifecycle events."""
+
+    def record_plan_eval_sample(
+        self,
+        sample: Mapping[str, object],
+        *,
+        planner_mode: str = "",
+        adaptive_execution: bool = False,
+        plan_run_id: int | None = None,
+        ts: float | None = None,
+    ) -> bool:
+        """Store one plan evaluation sample (at most one per 5-minute bucket); never raises on a database fault."""
+        totals = sample.get("totals")
+        empire = sample.get("empire")
+        colonies = sample.get("colonies")
+        rows: list[Mapping[str, object]] = (
+            [c for c in colonies if isinstance(c, Mapping)]
+            if isinstance(colonies, Sequence) and not isinstance(colonies, (str, bytes))
+            else []
+        )
+        inserted = self._store.try_record_plan_eval_sample(
+            planner_mode=planner_mode,
+            adaptive_execution=adaptive_execution,
+            plan_run_id=plan_run_id,
+            totals=totals if isinstance(totals, Mapping) else {},
+            empire=empire if isinstance(empire, Mapping) else {},
+            colonies=rows,
+            ts=ts,
+        )
+        if inserted:
+            self._bump_change()
+        return inserted
+
+    def record_runtime_event(
+        self,
+        kind: str,
+        *,
+        source: str = "bridge",
+        message: str = "",
+        details: Mapping[str, object] | None = None,
+        plan_run_id: int | None = None,
+        ts: float | None = None,
+    ) -> bool:
+        """Append one lifecycle event (boot, pause, resume, anti-bot gate); never raises on a database fault."""
+        stored = self._store.try_record_runtime_event(
+            kind, source=source, message=message, details=details, plan_run_id=plan_run_id, ts=ts
+        )
+        if stored:
+            self._bump_change()
+        return stored
+
+    def get_plan_eval_samples(
+        self,
+        *,
+        since_ts: float | None = None,
+        until_ts: float | None = None,
+        limit: int = 2000,
+    ) -> list[dict[str, object]]:
+        """Return plan evaluation samples in `[since_ts, until_ts)`, oldest first."""
+        with self._store.repositories() as repos:
+            rows = repos.plan_eval.list_samples(since_ts=since_ts, until_ts=until_ts, limit=limit)
+        return [
+            {
+                "sample_bucket": game_data.cap_json_int(rec.sample_bucket),
+                "ts": rec.ts,
+                "planner_mode": _clean_str(rec.planner_mode),
+                "adaptive_execution": rec.adaptive_execution,
+                "plan_run_id": game_data.cap_json_int(rec.plan_run_id) if rec.plan_run_id is not None else None,
+                "total_colonies": game_data.cap_json_int(rec.total_colonies),
+                "active_builders": game_data.cap_json_int(rec.active_builders),
+                "idle_with_affordable": game_data.cap_json_int(rec.idle_with_affordable),
+                "furnaces_on": game_data.cap_json_int(rec.furnaces_on),
+                "furnace_capacity_per_hour": rec.furnace_capacity_per_hour,
+                "metal_per_hour": rec.metal_per_hour,
+                "stock_total": rec.stock_total,
+                "lost_per_hour": rec.lost_per_hour,
+                "empire": _loads_dict(rec.empire_json),
+                "colonies": _loads_list(rec.colonies_json),
+            }
+            for rec in rows
+        ]
+
+    def get_runtime_events(
+        self,
+        *,
+        since_ts: float | None = None,
+        until_ts: float | None = None,
+        kinds: Sequence[str] = (),
+        limit: int = 500,
+    ) -> list[dict[str, object]]:
+        """Return lifecycle events in `[since_ts, until_ts)`, oldest first."""
+        with self._store.repositories() as repos:
+            rows = repos.plan_eval.list_events(since_ts=since_ts, until_ts=until_ts, kinds=kinds, limit=limit)
+        return [
+            {
+                "id": game_data.cap_json_int(rec.id),
+                "ts": rec.ts,
+                "kind": _clean_str(rec.kind),
+                "source": _clean_str(rec.source),
+                "plan_run_id": game_data.cap_json_int(rec.plan_run_id) if rec.plan_run_id is not None else None,
+                "message": _clean_str(rec.message),
+                "details": _loads_dict(rec.details_json),
+            }
+            for rec in rows
+        ]
+
+
+__all__ = ["_PlanEvalGatewayMixin"]

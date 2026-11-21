@@ -216,6 +216,8 @@ def plan_hybrid_ai_actions(
             if ctx.metal_overflow_paused_planets.pop(cpid, None) is not None:
                 runtime_dirty = True
     if record_conflicts:
+        ctx.plan_eval.field_conflicts = tuple(c for c in field_conflicts if isinstance(c, Mapping))
+        ctx.plan_eval.inbound_cargo = inbound_cargo
         if ledgers.record_adaptive_idle_bucket_locked(
             enriched_state,
             active_plan_result,

@@ -16,6 +16,9 @@ from backend.runtime.bridge import (
     _ledgers_fleet as _fleet,
 )
 from backend.runtime.bridge import (
+    _ledgers_plan_eval as _plan_eval,
+)
+from backend.runtime.bridge import (
     _ledgers_production as _prod,
 )
 from backend.runtime.bridge import (
@@ -262,6 +265,29 @@ class LedgerTelemetryService:
             field_conflicts=field_conflicts,
             inbound_cargo_by_planet=inbound_cargo_by_planet,
             now_ts=now_ts,
+        )
+
+    def note_live_plan_locked(
+        self,
+        state: GameState,
+        actions: Sequence[PlannedAction],
+        *,
+        gate: Mapping[str, object],
+        cfg: StrategyConfig,
+    ) -> None:
+        """Remember the live plan for action provenance and store a plan evaluation sample when one is due."""
+        mode = str(gate.get("effective_planner_mode") or "")
+        active_result = gate.get("active_result")
+        active_rec = gate.get("active_rec")
+        _plan_eval.note_live_plan(self._ctx, actions)
+        _plan_eval.record_plan_eval_sample(
+            self._ctx,
+            state,
+            actions,
+            active_plan_result=active_result if (mode == "ai_planner" and isinstance(active_result, Mapping)) else None,
+            active_rec=active_rec if isinstance(active_rec, Mapping) else None,
+            cfg=cfg,
+            planner_mode=mode,
         )
 
     def summarize_adaptive_idle_window_24h_locked(self, now_ts: float | None = None) -> dict[str, object]:

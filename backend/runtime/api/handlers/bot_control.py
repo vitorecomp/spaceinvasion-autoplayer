@@ -14,6 +14,12 @@ from backend.runtime.bridge._helpers import (
     parse_command_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._ledgers_plan_eval import (
+    EVENT_BOT_PAUSED,
+    EVENT_BOT_RESUMED,
+    EVENT_GATE_CLEARED,
+    record_runtime_event,
+)
 
 
 class _UnsetType:
@@ -94,6 +100,8 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
         raise ApiRequestError("mode_override must be null, 'live', or 'dry-run'.", field="mode_override")
 
     with bridge.ctx.state_lock:
+        was_paused = bool(bridge.ctx.bot_control.get("paused"))
+        was_gated = bool(bridge.ctx.bot_control.get("captcha_blocked"))
         if paused_in is not None:
             bridge.ctx.bot_control["paused"] = paused_in
             if paused_in:
@@ -108,6 +116,10 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
         bridge.lifecycle.persist_runtime_state()
         ctrl_copy = dict(bridge.ctx.bot_control)
 
+    if paused_in is not None and paused_in != was_paused:
+        record_runtime_event(bridge.ctx, EVENT_BOT_PAUSED if paused_in else EVENT_BOT_RESUMED, source="api")
+    if paused_in is False and was_gated:
+        record_runtime_event(bridge.ctx, EVENT_GATE_CLEARED, source="api")
     bridge.publish_snapshot()
     return sanitize_json_dict({"ok": True, "command": "bot_control", "bot_control": ctrl_copy})
 

@@ -11,7 +11,7 @@ A local, safety-first automation engine, universe observatory, and web operator 
 - **Dual Strategy & Planning Engines**:
   - **Deterministic Heuristic Planner (`priority`)**: `P0`–`P3` rule-based priority queue covering `SAVE` escape flights, energy recovery, manual queue reservations, `2:1` Blast furnace auto-throttling, tutorial progression, mine ROI, smart galaxy scanning, espionage, `1:1` combat-simulated raids (`>= 1.4×` margin, `3/24h` bash tracking), debris recycling, and colony grading (`300+` fields).
   - **Full-Horizon AI-Planner & Config Optimizer (`ai_planner` / `config_optimizer`)**: Multi-colony genetic-algorithm empire target optimizer and discounted-reward build-order planner with live adaptive execution and an interactive Kahn topological **Action Graph (`DAG`)**.
-- **Append-Only PostgreSQL 16 Observatory**: 40 typed tables (19 Hot + 21 History) managed via **SQLAlchemy 2.0 ORM** and **Alembic** (`0001`–`0004`, with native `JSONB`, foreign keys, `CHECK` constraints, and partial/composite/BRIN indexes) storing universe scans, spy intel, battle/recycle logs, hourly production, loot history, and strategy settings.
+- **Append-Only PostgreSQL 16 Observatory**: 42 typed tables (19 Hot + 23 History) managed via **SQLAlchemy 2.0 ORM** and **Alembic** (`0001`–`0005`, with native `JSONB`, foreign keys, `CHECK` constraints, and partial/composite/BRIN indexes) storing universe scans, spy intel, battle/recycle logs, hourly production, loot history, plan evaluation samples, runtime events, and strategy settings.
 - **Lock-Free HTTP Bridge & Declarative API**: 60 `@command` endpoints served from a serialized Chrome controller with lock-free published snapshots (`< 10 ms` `/health`, `~2.5 KB` versioned `/dashboard` deltas) and strict anti-bot/CAPTCHA auto-pause guardrails (never bypasses CAPTCHAs or 2FA).
 - **Modular React + TypeScript Operator Console**: 14 live views (Dashboard, Buildings & ETAs, Research & ETAs, Fleet Build, Fleet Control, Scanned Sectors, Espionage Intel, Possible Colonies, Attack Results, Recyclers & Inbox, Operations Queue, Action Graph, Ranking Evolution, and Strategy Config) backed by generated TypeScript types from the Python schema.
 
@@ -19,7 +19,7 @@ A local, safety-first automation engine, universe observatory, and web operator 
 [Tier 3] bin/commander.py (--reload) / React Operator Console (:8787 or Vite :5173) / curl
              │  HTTP JSON (GET /health, /bot_status, /state, /dashboard; POST /command)
              ▼
-[Tier 2] bin/game_api.py @ 127.0.0.1:8787 (--reload) ──► PostgreSQL 16 (40 tables, Alembic)
+[Tier 2] bin/game_api.py @ 127.0.0.1:8787 (--reload) ──► PostgreSQL 16 (42 tables, Alembic)
              │  Serialized browser lock (GameBrowserClient + ActionExecutor)
              ▼
 [Tier 1] Persistent Chromium @ browser:9222 (noVNC @ 127.0.0.1:7900)
@@ -119,7 +119,7 @@ spaceinvasion-autoplayer/
 │   ├── src/components/        #   Shared layout shell, HUD sparklines, sortable tables, pagination & modals
 │   └── scripts/prerender.mjs  #   Zero-flicker SSR shell prerenderer
 ├── scripts/                   # Quality gates & generators (check.py, check_test_hygiene.py, generate_docs.py,
-│                              #   generate_ts_types.py, db_migrate.py, enable_pg_stats.py, sync_wiki_data.py)
+│                              #   generate_ts_types.py, db_migrate.py, enable_pg_stats.py, plan_outcomes_report.py, sync_wiki_data.py)
 ├── docs/                      # Complete technical documentation hub (see Documentation section below)
 ├── notebooks/                 # Offline strategy & optimizer notebooks (full_planner.ipynb, config_optimizer.ipynb)
 └── tests/                     # Layered hermetic test suite (disposable --network=none Unix-socket PostgreSQL 16):
@@ -140,7 +140,7 @@ Start at the unified documentation portal in **[docs/README.md](docs/README.md)*
 |---|---|
 | **[docs/README.md](docs/README.md)** | Full documentation portal and reading order |
 | **[docs/architecture.md](docs/architecture.md)** | 3-tier Podman runtime, strict package DAG, lock-free snapshots, Kahn Action Graph, and safety boundaries |
-| **[docs/database-mer.md](docs/database-mer.md)** | 40-table PostgreSQL 16 MER diagram, SQLAlchemy 2.0 ORM architecture, and Alembic revisions (`0001`–`0004`) |
+| **[docs/database-mer.md](docs/database-mer.md)** | 42-table PostgreSQL 16 MER diagram, SQLAlchemy 2.0 ORM architecture, and Alembic revisions (`0001`–`0005`) |
 | **[docs/manual.md](docs/manual.md)** | Operator setup, daily workflows, `pg_dump` backups, Alembic migrations, and troubleshooting |
 | **[docs/api-commands.md](docs/api-commands.md)** | *(Generated)* All 60 `POST /command` endpoints, parameter schemas, and lock requirements |
 | **[docs/settings-reference.md](docs/settings-reference.md)** | *(Generated)* All 50 `StrategyConfig` fields, defaults, bounds, and descriptions |

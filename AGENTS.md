@@ -13,7 +13,7 @@ Guide for coding agents working in `spaceinvasion-autoplayer`. Read [docs/README
   - `backend/combat/` — Zero-rapidfire `1:1` combat simulator (`>=1.4x`), Escape flight packer, Bash tracker (`3/24h`), colony grader (`300+` fields), scan selector, and points calculator.
   - `backend/planner/` — Deterministic `P0`–`P3` rule-based heuristics (`heuristics/`), full-horizon AI-Planner (`ai/`), Config Optimizer (`config_opt/`), Kahn dependency Action Graph DAG (`graph/`), and building ETA calculator (`eta.py`).
   - `backend/session/` — BitMeUp auth (`auth.py`), Chrome `:9222` launcher (`browser.py`), token-bucket page-view limiter (`limiter.py`), modular Selenium client (`browser_client/`), and action execution collaborators (`exec_ops/`).
-  - `backend/db/` — PostgreSQL-only persistence built on SQLAlchemy 2.0 ORM (`models/`, `repos/`, `queries/`, `dto/`, `session.py`, `store.py`) and Alembic migrations (`migrations/`, covering all **40 PostgreSQL tables**: 19 Hot + 21 History).
+  - `backend/db/` — PostgreSQL-only persistence built on SQLAlchemy 2.0 ORM (`models/`, `repos/`, `queries/`, `dto/`, `session.py`, `store.py`) and Alembic migrations (`migrations/`, covering all **42 PostgreSQL tables**: 19 Hot + 23 History).
   - `backend/runtime/` — Local HTTP JSON bridge (`api/` command registry, validation, handlers, TypeScript payload codegen; `bridge/` lock-free published snapshot + browser-serialized actions), pure-HTTP commander loop (`commander/`), and subprocess hot-reloader (`reloader.py`).
 - **`frontend/` — Modular React + TypeScript + Vite Operator Console**:
   - `frontend/src/` (`store/`, `api/`, `hooks/`, `components/`, `features/`, `styles/`) + `frontend/scripts/prerender.mjs`, built via `npm --prefix frontend run build` into `backend/ui/` (or `/opt/spaceinvasion-ui` in Podman).
@@ -21,6 +21,7 @@ Guide for coding agents working in `spaceinvasion-autoplayer`. Read [docs/README
   - `scripts/check.py` — Unified `ruff`, `mypy`, and AST engineering-standards check command.
   - `scripts/generate_docs.py` — Deterministic `--write` / `--check` generator for `docs/api-commands.md` and `docs/settings-reference.md`.
   - `scripts/enable_pg_stats.py` — Enable/report `pg_stat_statements` on PostgreSQL.
+  - `scripts/plan_outcomes_report.py` — Read-only comparison of plan periods on outcomes stored in PostgreSQL (see `docs/ai-strategy-plan/06-measurement-for-the-next-plan.md`).
   - `scripts/sync_wiki_data.py` — Offline SpaceInvasion Classic Wiki catalog scraper.
 - **`docs/` — Unified Documentation Hub**: `architecture.md`, `database-mer.md`, `manual.md`, `api-commands.md` (generated), `settings-reference.md` (generated), `heuristic-strategy.md`, `specification.md`, `specifications/`, `ai-strategy-plan/`, `notes/`, `images/`.
 - **`notebooks/` — Offline Analytics Notebooks**: `full_planner.ipynb` and `config_optimizer.ipynb` (kept untouched; tests tagged `@pytest.mark.notebooks`).

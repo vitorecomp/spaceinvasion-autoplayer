@@ -266,17 +266,17 @@ def _seed_roundtrip_rows(session: Session) -> int:
 
 
 def test_orm_metadata_covers_exact_required_tables() -> None:
-    """`Base.metadata` declares exactly the 40 `GAME_REQUIRED_TABLES`."""
+    """`Base.metadata` declares exactly the 42 `GAME_REQUIRED_TABLES`."""
     orm_tables = set(Base.metadata.tables.keys())
     assert orm_tables == set(GAME_REQUIRED_TABLES)
     assert orm_tables == set(HOT_TABLES) | set(HISTORY_TABLES)
-    assert len(orm_tables) == 40
+    assert len(orm_tables) == 42
 
 
 def test_orm_schema_matches_migrated_postgres_catalog_exactly(
     pg_harness: DisposablePostgresServer,
 ) -> None:
-    """`Base.metadata.create_all` matches Alembic `head` (`0004`) catalog 1:1 and `0001` matches `si_template`."""
+    """`Base.metadata.create_all` matches Alembic `head` catalog 1:1 and `0001` matches `si_template`."""
     migrated_schema = _introspect_pg_schema(
         pg_harness.template_dsn,
         exclude_tables=_INTERNAL_EMULATION_TABLES,
@@ -320,14 +320,14 @@ def test_orm_schema_matches_migrated_postgres_catalog_exactly(
     all_indexes = [idx for spec in orm_schema.values() for idx in spec.indexes]
     non_pk = [idx for idx in all_indexes if not idx.is_primary]
     explicit_non_unique = [idx for idx in non_pk if not idx.is_unique]
-    assert len(non_pk) == 70
-    assert len(explicit_non_unique) == 66
+    assert len(non_pk) == 75
+    assert len(explicit_non_unique) == 70
 
 
 def test_models_package_standards_layering_and_lazy_policy() -> None:
     """Model modules obey Section 4 layering, LOC limits, typing, and lazy policy."""
     model_files = sorted(_MODELS_DIR.glob("*.py"))
-    assert len(model_files) == 13
+    assert len(model_files) == 14
 
     for path in model_files:
         source = path.read_text(encoding="utf-8")

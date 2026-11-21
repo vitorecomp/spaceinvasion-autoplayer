@@ -229,7 +229,7 @@ class TestPostgresDialectAndBackendControl(unittest.TestCase):
             self.assertEqual(pg_db.backend_name, "postgres")
             ver = pg_db.verify_schema(full_integrity=True)
             self.assertTrue(ver["ok"])
-            self.assertEqual(ver["alembic_revision"], "0004")
+            self.assertEqual(ver["alembic_revision"], "0005")
 
             planet = PlanetState(
                 planet_id=12476,

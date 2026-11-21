@@ -38,6 +38,7 @@ from backend.db.dto.ops import (
     SchemaMigrationRecord,
     StrategyConfigRecord,
 )
+from backend.db.dto.plan_eval import PlanEvalSampleRecord, RuntimeEventRecord
 from backend.db.dto.telemetry import (
     ActionHistoryRecord,
     ColonyAttemptRecord,
@@ -105,6 +106,7 @@ __all__ = [
     "ManualQueueRecord",
     "MetaRecord",
     "NotificationRecord",
+    "PlanEvalSampleRecord",
     "PlanetBuildingGoalsRecord",
     "PlanetSnapshotRecord",
     "RaidHistoryRecord",
@@ -112,6 +114,7 @@ __all__ = [
     "RankSnapshotRecord",
     "RecycleHarvestSummary",
     "RecycleReportRecord",
+    "RuntimeEventRecord",
     "SchemaMigrationEventRecord",
     "SchemaMigrationRecord",
     "SpyReportDTO",
