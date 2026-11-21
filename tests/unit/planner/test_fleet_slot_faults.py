@@ -169,7 +169,7 @@ def test_raid_goes_from_the_colony_with_the_cargo_even_when_its_slots_are_full()
     assert raids[0].executable_now is False and "Fleet slots full (2/2 in flight)" in raids[0].reason
 
 
-def test_each_colony_raids_its_own_best_target_before_any_colony_gets_a_second() -> None:
+def test_each_colony_raids_the_target_it_serves_best_and_a_leftover_target_waits() -> None:
     hub = _planet(HUB, "02:380:12", fleet_base=2, ships={"s2": 20})
     colony = _planet(COLONY, "02:390:08", fleet_base=2, ships={"s2": 2})
     targets = (
@@ -184,8 +184,11 @@ def test_each_colony_raids_its_own_best_target_before_any_colony_gets_a_second()
     assert len(raids) == 3 and len(origin_of) == 3  # every target is listed once
     assert origin_of["02:380:15"] == HUB
     assert origin_of["02:390:11"] == COLONY  # the colony keeps the target it reaches best
-    assert origin_of["02:385:06"] == HUB  # left over: the colony that can carry more of it
-    assert all(a.executable_now for a in raids)
+    assert origin_of["02:385:06"] == HUB  # left over: shown with the colony that could carry more of it
+    ready = {a.target_name.split(" ")[0] for a in raids if a.executable_now}
+    assert ready == {"02:380:15", "02:390:11"}  # the hub's twenty Large transports all fly its rich target
+    held = next(a for a in raids if not a.executable_now)
+    assert "[Hold: its hulls fly a better raid this cycle]" in held.reason
 
 
 # --- 3. slot reserved for Spy probes ----------------------------------------------------------

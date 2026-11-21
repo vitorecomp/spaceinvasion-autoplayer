@@ -281,6 +281,22 @@ def _verify_combat_intel_and_colonies(gw: RuntimeDatabaseGateway) -> None:
     assert isinstance(rstats["overall"], dict) and rstats["overall"]["attempts"] == 1
     assert isinstance(rstats["telemetry_summary"], dict) and "rank_snapshots" in rstats["telemetry_summary"]
 
+    # A raid on a Spacia counts toward its three attacks in 24 hours even when its row says exempt
+    # (rows written before 2026-11-21 did); an exempt raid on an inactive player does not count.
+    gw.record_spy_report(
+        SpyReport(target_coords="02:380:05", owner="Spacia", resources=Resources(metal=9000), is_spacia=True),
+        is_inactive=True,
+        status_color="yellow",
+        ts=T0 + 46.0,
+    )
+    for offset in (47.0, 48.0, 49.0):
+        gw.record_raid("02:380:05", attacked_ts=T0 + offset, is_exempt=True, outcome="win")
+    gw.record_raid("02:380:04", attacked_ts=T0 + 50.0, is_exempt=True, outcome="win")
+    tracker = gw.load_bash_tracker(now=T0 + 60.0)
+    assert tracker.attacks_last_24h("02:380:05", timestamp=T0 + 60.0) == 3
+    assert not tracker.can_attack("02:380:05", is_inactive=True, is_spacia=True, timestamp=T0 + 60.0)
+    assert tracker.attacks_last_24h("02:380:04", timestamp=T0 + 60.0) == 1
+
     intel = gw.get_galaxy_sector_intel(galaxies=[2], now_ts=T0 + 60.0)
     assert isinstance(intel["sectors"], dict) and "02:380" in intel["sectors"]
 

@@ -34,7 +34,7 @@
   - **Green / Turquoise**: Alliance / allied partners.
   - **Purple / Pink**: Game Operators (`GO`).
 - **REQ-FLT-011 (Newbie & IP Protection)**: Players below **`10,000` points** cannot be attacked and cannot launch PvP attacks. IP match entries, active sitting sessions, and recent planet relocations also block attacks.
-- **REQ-FLT-012 (Bash Rule — `3 / 24h`)**: Standard rules cap attacks at **3 attacks per 24 hours** per active player planet/asteroid (**5 / 24h** during official alliance war/invasion). **Yellow inactive players and Spacia planets are EXEMPT from the Bash limit** (`BashTracker`).
+- **REQ-FLT-012 (Bash Rule — `3 / 24h`)**: Standard rules cap attacks at **3 attacks per 24 hours** per active player planet/asteroid (**5 / 24h** during official alliance war/invasion). **Yellow inactive players are EXEMPT from the Bash limit. Spacia planets are not** (`BashTracker`): the live server refuses a fourth attack on a Spacia within 24 hours (`Attack (forbidden): Player was attacked too often by you (bash protection)`, observed 2026-11-18 to 2026-11-21), so three attacks per Spacia per 24 hours are counted in advance. Until 2026-11-21 this requirement listed Spacia as exempt.
 - **REQ-FLT-013 (Harassment / Virulent Attacks)**: Attacking vastly weaker players triggers a *virulent/harassment* warning costing 1 temporary point (`synth-points`) until decay.
 
 ---

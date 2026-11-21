@@ -157,7 +157,7 @@ def build_combat_overview_payload(
         "attack_zone": dict(attack_zone),
         "newbie_protected": baseline_pts < newbie_protection_points,
         "safety_margin": eff_margin,
-        "bash_rule": "Max 3 attacks / 24h on active planets (exempt: yellow inactives & Spacia)",
+        "bash_rule": "Max 3 attacks / 24h on active planets and on Spacia (exempt: yellow inactive players)",
         "az_rule": "Eligible targets within AZ ±2 (Top 50 bypass AZ outside Newbie Shield)",
         "combat_model": "1:1 zero-rapidfire combat; attacker retreats unless ratio >= safety margin",
         "stationed_fleet_power": round(total_fleet_power, 1),

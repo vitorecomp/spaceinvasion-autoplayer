@@ -155,7 +155,14 @@ def _hydrate_bash_tracker(
                     hist_entries.append((min(hts, ref_now), idx_h, norm_hc, bool(hrow.get("is_exempt", False))))
         _record_bash_blocks_from_source(rs_src, bash_tracker, ref_now, skew_max, max_until_ts)
     hist_entries.sort(key=lambda item: (item[0], item[1]))
+    # A raid on a Spacia counts toward its three attacks in 24 hours even when its row says exempt:
+    # rows written before 2026-11-21 marked every Spacia raid exempt.
+    spacia = {
+        normalize_coords(catalog.safe_key(row.get("coords") or row.get("target_coords") or ""))
+        for row in (getattr(state, "raid_targets", None) or ())
+        if isinstance(row, Mapping) and row.get("is_spacia")
+    }
     for hts, _, norm_hc, is_ex in hist_entries:
-        if not is_ex:
+        if not is_ex or norm_hc in spacia:
             bash_tracker.record_attack(norm_hc, timestamp=hts)
     return bash_tracker, latest_battle_by_sys, stats_sources

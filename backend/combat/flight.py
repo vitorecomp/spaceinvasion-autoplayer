@@ -169,11 +169,18 @@ def format_station_ships_spec(ships: Mapping[str, int]) -> str:
 
 
 class BashTracker:
-    """Enforce SpaceInvasion's 3-attacks-per-24h bash cap and server-enforced target blocks."""
+    """Enforce SpaceInvasion's 3-attacks-per-24h bash cap and server-enforced target blocks.
 
-    def __init__(self, *, max_active_attacks_24h: int = 3, war_max_24h: int = 5) -> None:
+    The cap covers active players and Spacia planets. Until 2026-11-21 Spacia counted as exempt; the
+    server refuses a fourth attack on a Spacia within 24 hours ("Attack (forbidden): Player was
+    attacked too often by you (bash protection)", 11 refusals in three days, each after a third
+    attack). Yellow inactive players stay exempt.
+    """
+
+    def __init__(self, *, max_active_attacks_24h: int = 3, war_max_24h: int = 5, spacia_max_24h: int = 3) -> None:
         self.max_active_attacks_24h = max_active_attacks_24h
         self.war_max_24h = war_max_24h
+        self.spacia_max_24h = spacia_max_24h
         self._history: dict[str, deque[float]] = defaultdict(deque)
         self._blocked_until: dict[str, float] = {}
         self._block_reasons: dict[str, str] = {}
@@ -246,7 +253,9 @@ class BashTracker:
     ) -> bool:
         if self.blocked_until(target_coords, timestamp=timestamp) > 0.0:
             return False
-        if is_inactive or is_spacia:
+        if is_spacia:
+            return self.attacks_last_24h(target_coords, timestamp=timestamp) < self.spacia_max_24h
+        if is_inactive:
             return True
         cap = self.war_max_24h if in_declared_war else self.max_active_attacks_24h
         return self.attacks_last_24h(target_coords, timestamp=timestamp) < cap
