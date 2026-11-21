@@ -24,31 +24,41 @@
    ]
   },
   {
-   "id": "edge_fleet_2_fleet_8",
-   "label": "Dispatch sequence #2 -> #7",
+   "id": "edge_fleet_2_fleet_7",
+   "label": "Dispatch sequence #2 -> #6",
    "primary_type": "execution_order",
    "source": "fleet_2",
-   "target": "fleet_8",
+   "target": "fleet_7",
    "types": [
     "execution_order"
    ]
   },
   {
-   "id": "edge_fleet_3_fleet_6",
-   "label": "Dispatch sequence #3 -> #5",
+   "id": "edge_fleet_3_fleet_5",
+   "label": "Dispatch sequence #3 -> #4",
    "primary_type": "execution_order",
    "source": "fleet_3",
-   "target": "fleet_6",
+   "target": "fleet_5",
    "types": [
     "execution_order"
    ]
   },
   {
-   "id": "edge_fleet_3_fleet_10",
+   "id": "edge_fleet_3_fleet_9",
    "label": "Colony fleet dispatch order (03:120:07)",
    "primary_type": "queue_order",
    "source": "fleet_3",
-   "target": "fleet_10",
+   "target": "fleet_9",
+   "types": [
+    "queue_order"
+   ]
+  },
+  {
+   "id": "edge_fleet_4_fleet_5",
+   "label": "Weapons factory queue (03:120:07)",
+   "primary_type": "queue_order",
+   "source": "fleet_4",
+   "target": "fleet_5",
    "types": [
     "queue_order"
    ]
@@ -60,67 +70,57 @@
    "source": "fleet_5",
    "target": "fleet_6",
    "types": [
-    "queue_order"
-   ]
-  },
-  {
-   "id": "edge_fleet_6_fleet_7",
-   "label": "Weapons factory queue (03:120:07)",
-   "primary_type": "queue_order",
-   "source": "fleet_6",
-   "target": "fleet_7",
-   "types": [
     "queue_order",
     "execution_order"
    ]
   },
   {
-   "id": "edge_fleet_7_fleet_10",
-   "label": "Dispatch sequence #6 -> #9",
+   "id": "edge_fleet_6_fleet_9",
+   "label": "Dispatch sequence #5 -> #8",
    "primary_type": "execution_order",
-   "source": "fleet_7",
-   "target": "fleet_10",
+   "source": "fleet_6",
+   "target": "fleet_9",
    "types": [
     "execution_order"
    ]
   },
   {
-   "id": "edge_fleet_7_fleet_11",
+   "id": "edge_fleet_6_fleet_10",
    "label": "Builds Recycler (s11) for debris harvesting",
    "primary_type": "prerequisite",
-   "source": "fleet_7",
-   "target": "fleet_11",
+   "source": "fleet_6",
+   "target": "fleet_10",
    "types": [
     "prerequisite"
    ]
   },
   {
-   "id": "edge_fleet_8_fleet_9",
+   "id": "edge_fleet_7_fleet_8",
    "label": "Weapons factory queue (03:120:11)",
    "primary_type": "queue_order",
-   "source": "fleet_8",
-   "target": "fleet_9",
+   "source": "fleet_7",
+   "target": "fleet_8",
    "types": [
     "queue_order",
     "execution_order"
    ]
   },
   {
-   "id": "edge_fleet_9_fleet_12",
+   "id": "edge_fleet_8_fleet_11",
    "label": "Weapons factory queue (03:120:11)",
    "primary_type": "queue_order",
-   "source": "fleet_9",
-   "target": "fleet_12",
+   "source": "fleet_8",
+   "target": "fleet_11",
    "types": [
     "queue_order"
    ]
   },
   {
-   "id": "edge_fleet_10_fleet_11",
+   "id": "edge_fleet_9_fleet_10",
    "label": "Colony fleet dispatch order (03:120:07)",
    "primary_type": "queue_order",
-   "source": "fleet_10",
-   "target": "fleet_11",
+   "source": "fleet_9",
+   "target": "fleet_10",
    "types": [
     "queue_order",
     "execution_order"
@@ -183,7 +183,7 @@
    "fleet_slots_used": 0,
    "id": "lane:planet:20003",
    "label": "Golden Outpost [03:121:04]",
-   "node_count": 1,
+   "node_count": 0,
    "planet_id": 20003,
    "planet_type": "normal",
    "scope": "planet"
@@ -359,48 +359,6 @@
    "wait_seconds": 0.0
   },
   {
-   "category": "recon",
-   "cost": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 0.0,
-   "duration_text": "Instant",
-   "eta_bottleneck": null,
-   "exec_rank": 3,
-   "executable_now": true,
-   "id": "fleet_4",
-   "in_degree": 0,
-   "in_flight": false,
-   "kind": "SCAN_GALAXY",
-   "lane_id": "lane:planet:20003",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "mission_kind": "SCAN_GALAXY",
-   "order_index": 4,
-   "out_degree": 0,
-   "planet_coords": "03:121:04",
-   "planet_id": 20003,
-   "planet_name": "Golden Outpost",
-   "priority": "P1",
-   "reason": "Scan system 03:121 for yellow inactive / Spacia raid targets and 300+ field colony slots [explore: unscanned sector (dist 0)]",
-   "status": "ready",
-   "target_id": null,
-   "target_level": null,
-   "target_name": "Galaxy [03:121]",
-   "topological_layer": 0,
-   "total_eta": "Ready",
-   "total_seconds": 0.0,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
    "category": "shipyard",
    "cost": {
     "kryptonite": 15000,
@@ -413,7 +371,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_5",
+   "id": "fleet_4",
    "in_degree": 0,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -425,7 +383,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 5,
+   "order_index": 4,
    "out_degree": 1,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -453,9 +411,9 @@
    "duration_seconds": 8.0,
    "duration_text": "8s",
    "eta_bottleneck": null,
-   "exec_rank": 4,
+   "exec_rank": 3,
    "executable_now": true,
-   "id": "fleet_6",
+   "id": "fleet_5",
    "in_degree": 2,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -467,7 +425,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 6,
+   "order_index": 5,
    "out_degree": 1,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -495,9 +453,9 @@
    "duration_seconds": 253.33,
    "duration_text": "4m 13s",
    "eta_bottleneck": null,
-   "exec_rank": 5,
+   "exec_rank": 4,
    "executable_now": true,
-   "id": "fleet_7",
+   "id": "fleet_6",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -509,7 +467,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 7,
+   "order_index": 6,
    "out_degree": 2,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -537,9 +495,9 @@
    "duration_seconds": 170.0,
    "duration_text": "2m 50s",
    "eta_bottleneck": null,
-   "exec_rank": 6,
+   "exec_rank": 5,
    "executable_now": true,
-   "id": "fleet_8",
+   "id": "fleet_7",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -551,7 +509,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 8,
+   "order_index": 7,
    "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -579,9 +537,9 @@
    "duration_seconds": 20.0,
    "duration_text": "20s",
    "eta_bottleneck": null,
-   "exec_rank": 7,
+   "exec_rank": 6,
    "executable_now": true,
-   "id": "fleet_9",
+   "id": "fleet_8",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -593,7 +551,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 9,
+   "order_index": 8,
    "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -621,9 +579,9 @@
    "duration_seconds": 0.0,
    "duration_text": "Instant",
    "eta_bottleneck": null,
-   "exec_rank": 8,
+   "exec_rank": 7,
    "executable_now": true,
-   "id": "fleet_10",
+   "id": "fleet_9",
    "in_degree": 2,
    "in_flight": false,
    "kind": "ATTACK",
@@ -635,7 +593,7 @@
     "spice": 0
    },
    "mission_kind": "ATTACK",
-   "order_index": 10,
+   "order_index": 9,
    "out_degree": 1,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -663,9 +621,9 @@
    "duration_seconds": 0.0,
    "duration_text": "Instant",
    "eta_bottleneck": null,
-   "exec_rank": 9,
+   "exec_rank": 8,
    "executable_now": true,
-   "id": "fleet_11",
+   "id": "fleet_10",
    "in_degree": 2,
    "in_flight": false,
    "kind": "RECYCLE",
@@ -677,7 +635,7 @@
     "spice": 0
    },
    "mission_kind": "RECYCLE",
-   "order_index": 11,
+   "order_index": 10,
    "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -707,7 +665,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_12",
+   "id": "fleet_11",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -719,7 +677,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 12,
+   "order_index": 11,
    "out_degree": 0,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -749,7 +707,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_13",
+   "id": "fleet_12",
    "in_degree": 0,
    "in_flight": false,
    "kind": "RESEARCH",
@@ -761,7 +719,7 @@
     "spice": 0
    },
    "mission_kind": "RESEARCH",
-   "order_index": 13,
+   "order_index": 12,
    "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -851,7 +809,7 @@
  ],
  "spare_budget": {},
  "summary": {
-  "active_lane_count": 4,
+  "active_lane_count": 3,
   "blocked_count": 2,
   "by_edge_type": {
    "execution_order": 3,
@@ -866,12 +824,11 @@
    "ESCAPE_FLIGHT": 1,
    "RECYCLE": 1,
    "RESEARCH": 1,
-   "SCAN_GALAXY": 1,
    "TRANSPORT": 2
   },
   "by_priority": {
    "P0": 2,
-   "P1": 4,
+   "P1": 3,
    "P2": 7,
    "P3": 1
   },
@@ -880,13 +837,13 @@
   "in_flight_count": 0,
   "lane_count": 4,
   "max_layer": 6,
-  "planned_fleet_actions": 7,
+  "planned_fleet_actions": 6,
   "planned_research_actions": 1,
   "planned_shipyard_actions": 6,
   "queued_count": 2,
-  "ready_count": 10,
+  "ready_count": 9,
   "total_edges": 12,
-  "total_nodes": 14,
+  "total_nodes": 13,
   "total_slots_available": 9,
   "total_slots_max": 9,
   "total_slots_used": 0,

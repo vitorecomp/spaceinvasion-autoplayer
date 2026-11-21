@@ -40,14 +40,13 @@ const COMBAT_NUM_KEYS = [
 const LOGISTICS_NUM_KEYS = ["min_colony_fields", "max_planets"] as const;
 
 const SCANNER_NUM_KEYS = [
-  "galaxy_sweep_interval_seconds",
-  "galaxy_sweep_pages",
+  "home_galaxy_sweeps_per_day",
+  "strategic_sweep_budget",
+  "strategic_sweep_min_interval_minutes",
+  "strategic_sweep_min_spacia",
   "galaxy_scan_click_delay_seconds",
   "galaxy_scan_click_jitter_seconds",
-  "galaxy_scan_refresh_pct",
   "reserved_spy_slots",
-  "galaxy_scan_near_weight",
-  "galaxy_scan_attack_weight",
   "spy_dispatch_planet_id",
 ] as const;
 
@@ -186,8 +185,6 @@ export const FleetPlannerParamPanel: React.FC<FleetPlannerParamPanelProps> = ({
                 [
                   "allow_galaxy_scan",
                   "galaxy_scan_block_other_actions",
-                  "galaxy_scan_explore_first",
-                  "galaxy_scan_all_galaxies",
                   "spy_reserved_slots_only",
                 ] as const
               ).map(renderToggleRow)}

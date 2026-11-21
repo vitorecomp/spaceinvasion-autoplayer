@@ -120,6 +120,10 @@ export interface SectorQueuePreviewOverrides {
   refresh_pct?: number;
   sweep_pages?: number;
   all_galaxies?: boolean;
+  strategic_budget?: number;
+  min_interval_minutes?: number;
+  min_spacia?: number;
+  home_sweeps_per_day?: number;
 }
 
 export interface CreateConsoleStoreOptions {

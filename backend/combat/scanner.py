@@ -9,6 +9,27 @@ import time
 from typing import Any, Optional
 
 from backend.combat._scanner_batch import select_smart_galaxy_scan_batch as select_smart_galaxy_scan_batch
+from backend.combat._scanner_modes import (
+    VALID_SWEEP_MODES as VALID_SWEEP_MODES,
+)
+from backend.combat._scanner_modes import (
+    build_home_galaxy_sweep_targets as build_home_galaxy_sweep_targets,
+)
+from backend.combat._scanner_modes import (
+    build_universe_serpentine_targets as build_universe_serpentine_targets,
+)
+from backend.combat._scanner_modes import (
+    resolve_home_galaxy as resolve_home_galaxy,
+)
+from backend.combat._scanner_modes import (
+    select_strategic_spacia_sectors as select_strategic_spacia_sectors,
+)
+from backend.combat._scanner_modes import (
+    serpentine_coord_at as serpentine_coord_at,
+)
+from backend.combat._scanner_modes import (
+    serpentine_index_of as serpentine_index_of,
+)
 from backend.combat._scanner_sectors import score_galaxy_scan_sectors as score_galaxy_scan_sectors
 from backend.combat._scanner_walk import order_sectors_for_smooth_walk as order_sectors_for_smooth_walk
 from backend.core.config import StrategyConfig

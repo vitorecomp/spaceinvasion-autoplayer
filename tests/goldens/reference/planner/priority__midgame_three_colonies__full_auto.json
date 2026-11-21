@@ -143,41 +143,6 @@
   {
    "action_href": null,
    "cost": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 0.0,
-   "duration_text": "Instant",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "SCAN_GALAXY",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:121:04",
-   "planet_id": 20003,
-   "priority": "P1",
-   "reason": "Scan system 03:121 for yellow inactive / Spacia raid targets and 300+ field colony slots [explore: unscanned sector (dist 0)]",
-   "target_id": null,
-   "target_level": null,
-   "target_name": "Galaxy [03:121]",
-   "total_eta": "Ready",
-   "total_hours": 0.0,
-   "total_seconds": 0.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
     "kryptonite": 15000,
     "metal": 20000,
     "pig_iron": 10000,
@@ -1130,7 +1095,6 @@
    "ESCAPE_FLIGHT": 1,
    "RECYCLE": 1,
    "RESEARCH": 2,
-   "SCAN_GALAXY": 1,
    "THROTTLE_BUILDING": 1,
    "TRANSPORT": 2,
    "WAIT_RESOURCES": 2
@@ -1138,15 +1102,15 @@
   "by_planet_id": {
    "20001": 16,
    "20002": 11,
-   "20003": 5
+   "20003": 4
   },
   "by_priority": {
    "P0": 2,
-   "P1": 4,
+   "P1": 3,
    "P2": 22,
    "P3": 4
   },
-  "executable_now": 25,
+  "executable_now": 24,
   "first_executable": {
    "kind": "ESCAPE_FLIGHT",
    "planet_id": 20001,
@@ -1154,6 +1118,6 @@
    "target_level": null,
    "target_name": "Save -> 03:120:11"
   },
-  "total": 32
+  "total": 31
  }
 }

@@ -13,11 +13,12 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         default=False,
         control="checkbox",
         bounds_label="default: false · boolean",
-        summary="Enable spiral SCAN_GALAXY recon and background 2D Galaxy sweeps.",
+        summary="Enable scheduled Home Galaxy sweeps and Strategic Spacia sector refreshes.",
         mechanics_help=(
-            "Enables P2 outward spiral SCAN_GALAXY system recon (1800s per-system cooldown) and "
-            "background randomized 2D Galaxy sweeps that index yellow inactive farms, Spacia NPC "
-            "planets, orbital rubble fields, and free colony slots. Boolean toggle."
+            "Enables the background 3-mode Galaxy Scanner worker: Type 1 full-arrow sweeps of "
+            "your Homeworld galaxy (1–400) N times per day and Type 2 Strategic Sector refreshes "
+            "of out-of-galaxy Spacia-dense systems within your configured budget and cooldown. "
+            "Manual sweeps (including Type 3 Full Universe Scan) remain available on demand. Boolean toggle."
         ),
     ),
     SettingSpec(
@@ -38,41 +39,82 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
-        key="galaxy_sweep_pages",
-        title="Galaxy Sweep Pages per Cycle",
+        key="home_galaxy_sweeps_per_day",
+        title="Current Galaxy Sweep Frequency (Runs / Day)",
         group="galaxy",
         kind="int",
-        default=100,
-        min_value=1,
-        max_value=400,
-        step=10,
-        unit="pages",
+        default=2,
+        min_value=0,
+        max_value=24,
+        step=1,
+        unit="runs/day",
         control="number",
-        bounds_label="default: 100 · 1–400 pages",
-        summary="Number of solar-system pages visited per Galaxy sweep cycle.",
+        bounds_label="default: 2 · 0–24 runs/day",
+        summary="Scheduled full 1–400 sequential arrow sweeps of the Homeworld galaxy per 24 hours.",
         mechanics_help=(
-            "Number of solar system pages (gal:sun) visited per randomized 2D Galaxy sweep cycle "
-            "(and default page count for the Sweep 100 Pages action button) to keep sector "
-            "intelligence fresh across neighboring systems. Accepts integers from 1 to 400 pages."
+            "Type 1 (Current Galaxy Sweep): number of times per 24 hours the background scanner "
+            "walks all 400 systems (1–400) of your Homeworld galaxy sequentially via single-click "
+            "arrows (spaced evenly every 86400 / N seconds). Set to 0 to disable scheduled Home "
+            "Galaxy sweeps while keeping manual triggers active. Accepts integers from 0 to 24."
         ),
     ),
     SettingSpec(
-        key="galaxy_sweep_interval_seconds",
-        title="Max Background Galaxy Sweep Interval (s)",
+        key="strategic_sweep_budget",
+        title="Strategic Sector Sweep Budget (Systems / Run)",
         group="galaxy",
         kind="int",
-        default=270,
-        min_value=30,
-        max_value=86400,
-        step=15,
-        unit="s",
+        default=50,
+        min_value=0,
+        max_value=400,
+        step=10,
+        unit="systems",
         control="number",
-        bounds_label="default: 270 · 30–86400 s",
-        summary="Maximum seconds between automatic background Galaxy sweeps.",
+        bounds_label="default: 50 · 0–400 systems",
+        summary="Maximum out-of-galaxy Spacia-rich systems refreshed per Strategic Sweep batch.",
         mechanics_help=(
-            "Maximum interval in seconds between automatic background multi-page Galaxy sweep runs "
-            "when allow_galaxy_scan is enabled, jittered so sector recon refreshes regularly without "
-            "starving build or fleet ticks. Accepts integers from 30 to 86400 seconds."
+            "Type 2 (Strategic Sector Sweep): maximum number of previously scanned solar systems "
+            "outside your Homeworld galaxy with high Spacia concentration refreshed per batch, "
+            "ranked by Spacia count × staleness and ordered along a smooth walk. Set to 0 to "
+            "disable automatic Strategic Sweeps. Accepts integers from 0 to 400 systems."
+        ),
+    ),
+    SettingSpec(
+        key="strategic_sweep_min_interval_minutes",
+        title="Strategic Sweep Min Interval & Sector Cooldown (min)",
+        group="galaxy",
+        kind="int",
+        default=60,
+        min_value=5,
+        max_value=1440,
+        step=5,
+        unit="min",
+        control="number",
+        bounds_label="default: 60 · 5–1440 min",
+        summary="Minimum minutes between Strategic Sweep runs and minimum age per refreshed sector.",
+        mechanics_help=(
+            "Type 2 cooldown in minutes enforced on both the minimum interval between consecutive "
+            "Strategic Sector Sweep batches and the minimum staleness age required before any "
+            "individual out-of-galaxy Spacia sector is eligible for refresh again. Accepts "
+            "integers from 5 to 1440 minutes."
+        ),
+    ),
+    SettingSpec(
+        key="strategic_sweep_min_spacia",
+        title="Strategic Sweep Min Spacia Planets per System",
+        group="galaxy",
+        kind="int",
+        default=2,
+        min_value=1,
+        max_value=16,
+        step=1,
+        unit="Spacia",
+        control="number",
+        bounds_label="default: 2 · 1–16 Spacia",
+        summary="Minimum Spacia NPC planets in an out-of-galaxy system to qualify for Strategic Sweep.",
+        mechanics_help=(
+            "Minimum number of Spacia NPC planets observed in a solar system outside your "
+            "Homeworld galaxy for that sector to enter the Type 2 Strategic Sector Sweep pool. "
+            "Accepts integers from 1 to 16."
         ),
     ),
     SettingSpec(
@@ -114,99 +156,6 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
-        key="galaxy_scan_explore_first",
-        title="Smart Scan Phase 1: Explore Unscanned Systems First",
-        group="galaxy",
-        kind="bool",
-        default=True,
-        control="checkbox",
-        bounds_label="default: true · boolean",
-        summary="Discover all unscanned systems in owned galaxies before weighted refresh.",
-        mechanics_help=(
-            "Phase 1 (exploratory): Galaxy sweeps and SCAN_GALAXY visit every never-scanned solar "
-            "system (1–400) in each galaxy where you own a non-raid colony before they revisit any "
-            "system. Systems are ordered outward from your nearest colony so si.navigate steps stay "
-            "contiguous. Once coverage reaches 100%, or right away when this is off, sweeps switch "
-            "to Phase 2: weighted refresh by proximity, attack history, and staleness. Boolean toggle."
-        ),
-    ),
-    SettingSpec(
-        key="galaxy_scan_refresh_pct",
-        title="Smart Scan Refresh vs Discovery Split (%)",
-        group="galaxy",
-        kind="int",
-        default=0,
-        min_value=0,
-        max_value=100,
-        step=5,
-        unit="%",
-        control="number",
-        bounds_label="default: 0% · 0–100%",
-        summary="Percentage of each sweep batch devoted to refreshing already-scanned sectors.",
-        mechanics_help=(
-            "Percentage of each galaxy sweep batch allocated to refreshing already-scanned sectors "
-            "(by proximity, raid affinity, debris/targets, and staleness), while the remaining "
-            "(100 - refresh)% discovers never-scanned systems. Unused quota spills automatically to "
-            "the other pool. Accepts integers from 0 to 100."
-        ),
-    ),
-    SettingSpec(
-        key="galaxy_scan_all_galaxies",
-        title="Smart Scan Scope: Discover Across All 14 Galaxies (G1–G14)",
-        group="galaxy",
-        kind="bool",
-        default=False,
-        control="checkbox",
-        bounds_label="default: false · boolean",
-        summary="Expand smart galaxy sweeps beyond owned galaxies across all 14 galaxies.",
-        mechanics_help=(
-            "When enabled, smart galaxy sweeps and the Sectors Scan Queue expand beyond galaxies "
-            "where you already own a colony to discover and refresh all 14 galaxies (G1–G14) outward "
-            "from your colonies (nearest neighbor galaxies first). When disabled, sweeps stay inside "
-            "owned galaxies unless a mixed Refresh/Discovery split (1–99%) has already finished 100% "
-            "of owned galaxies. Boolean toggle."
-        ),
-    ),
-    SettingSpec(
-        key="galaxy_scan_near_weight",
-        title="Smart Scan Phase 2: Near-Sector Proximity Weight",
-        group="galaxy",
-        kind="float",
-        default=2.0,
-        min_value=0.0,
-        max_value=20.0,
-        step=0.5,
-        control="number",
-        bounds_label="default: 2.0 · 0.0–20.0",
-        summary="Phase 2 targeted-refresh multiplier on circular proximity to your closest colony.",
-        mechanics_help=(
-            "Phase 2 (targeted_refresh) multiplier on the proximity score of each (galaxy, system) "
-            "sector. Proximity uses the circular system distance to your closest non-raid colony, "
-            "min(|s - own_s|, 400 - |s - own_s|), with a penalty for other galaxies. Higher values "
-            "refresh nearby sectors more often; 0.0 ignores distance. Accepts floats from 0.0 to 20.0."
-        ),
-    ),
-    SettingSpec(
-        key="galaxy_scan_attack_weight",
-        title="Smart Scan Phase 2: Frequent-Attack Player & Sector Weight",
-        group="galaxy",
-        kind="float",
-        default=3.0,
-        min_value=0.0,
-        max_value=20.0,
-        step=0.5,
-        control="number",
-        bounds_label="default: 3.0 · 0.0–20.0",
-        summary="Phase 2 targeted-refresh multiplier on raid-history affinity per sector and owner.",
-        mechanics_help=(
-            "Phase 2 (targeted_refresh) multiplier on attack-history affinity from raid_history. "
-            "Combines direct raids and loot in a GG:SSS sector with per-owner frequency, adding "
-            "debris, yellow inactive, Spacia, and 300+ free-slot value multiplied by scan staleness. "
-            "Higher values keep frequent farm targets fresh; 0.0 ignores attack history. Accepts "
-            "floats from 0.0 to 20.0."
-        ),
-    ),
-    SettingSpec(
         key="allow_colonize",
         title="Autonomous Free-Slot Colonization",
         group="galaxy",
@@ -220,5 +169,107 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
             "candidates cover max_planets minus allocated colonies, then launches stationed Colony "
             "ships (s8) on verified 300+-field candidates when 1 + b10 fleet slots permit. Boolean toggle."
         ),
+    ),
+    SettingSpec(
+        key="galaxy_sweep_pages",
+        title="Legacy Galaxy Sweep Pages per Cycle",
+        group="galaxy",
+        kind="int",
+        default=100,
+        min_value=1,
+        max_value=400,
+        step=10,
+        unit="pages",
+        control="number",
+        bounds_label="default: 100 · 1–400 pages",
+        summary="Legacy fallback page count for explicit custom galaxy_sweep calls.",
+        mechanics_help="Retained for backward compatibility when custom explicit-page sweeps omit `mode`.",
+        show_in_config_page=False,
+    ),
+    SettingSpec(
+        key="galaxy_sweep_interval_seconds",
+        title="Legacy Max Background Galaxy Sweep Interval (s)",
+        group="galaxy",
+        kind="int",
+        default=270,
+        min_value=30,
+        max_value=86400,
+        step=15,
+        unit="s",
+        control="number",
+        bounds_label="default: 270 · 30–86400 s",
+        summary="Legacy interval retained for backward-compatible profile loading.",
+        mechanics_help="Superseded by `home_galaxy_sweeps_per_day` and `strategic_sweep_min_interval_minutes`.",
+        show_in_config_page=False,
+    ),
+    SettingSpec(
+        key="galaxy_scan_explore_first",
+        title="Legacy Smart Scan Explore First",
+        group="galaxy",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Legacy Phase-1 explore flag retained for tutorial/custom batch compatibility.",
+        mechanics_help="Superseded by the 3-mode Galaxy Scanner (`home`, `strategic`, `universe`).",
+        show_in_config_page=False,
+    ),
+    SettingSpec(
+        key="galaxy_scan_refresh_pct",
+        title="Legacy Smart Scan Refresh Split (%)",
+        group="galaxy",
+        kind="int",
+        default=0,
+        min_value=0,
+        max_value=100,
+        step=5,
+        unit="%",
+        control="number",
+        bounds_label="default: 0% · 0–100%",
+        summary="Legacy refresh/discovery split retained for backward compatibility.",
+        mechanics_help="Superseded by the 3-mode Galaxy Scanner (`home`, `strategic`, `universe`).",
+        show_in_config_page=False,
+    ),
+    SettingSpec(
+        key="galaxy_scan_all_galaxies",
+        title="Legacy Smart Scan All Galaxies Scope",
+        group="galaxy",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · boolean",
+        summary="Legacy all-galaxy flag retained for backward compatibility.",
+        mechanics_help="Superseded by Type 2 Strategic Sector Sweep and Type 3 Manual Full Universe Scan.",
+        show_in_config_page=False,
+    ),
+    SettingSpec(
+        key="galaxy_scan_near_weight",
+        title="Legacy Smart Scan Proximity Weight",
+        group="galaxy",
+        kind="float",
+        default=2.0,
+        min_value=0.0,
+        max_value=20.0,
+        step=0.5,
+        control="number",
+        bounds_label="default: 2.0 · 0.0–20.0",
+        summary="Legacy sector-scoring proximity weight.",
+        mechanics_help="Retained for sector table distance/affinity scoring and backward compatibility.",
+        show_in_config_page=False,
+    ),
+    SettingSpec(
+        key="galaxy_scan_attack_weight",
+        title="Legacy Smart Scan Attack Affinity Weight",
+        group="galaxy",
+        kind="float",
+        default=3.0,
+        min_value=0.0,
+        max_value=20.0,
+        step=0.5,
+        control="number",
+        bounds_label="default: 3.0 · 0.0–20.0",
+        summary="Legacy sector-scoring raid-affinity weight.",
+        mechanics_help="Retained for sector table raid-affinity scoring and backward compatibility.",
+        show_in_config_page=False,
     ),
 )

@@ -19,6 +19,7 @@ class JsonSlotMeta:
     uf_exact: int | None
     temperature: int | None
     is_free: bool
+    status_color: str
     planet_name: str
     owner: str
     has_debris: bool
@@ -27,6 +28,25 @@ class JsonSlotMeta:
     debris_metal: int
     debris_kryptonite: int
     debris_spice: int
+
+
+def _infer_json_status_color(pdata: Mapping[object, object], *, is_free_j: bool, is_sp_j: bool) -> str:
+    if is_free_j:
+        return "free"
+    if is_sp_j:
+        return "yellow"
+    raw_sc = str(pdata.get("status_color") or "").strip().lower()
+    if raw_sc in {"yellow", "light_red", "dark_red", "blue", "green", "white", "purple", "free"}:
+        return raw_sc
+    if bool(pdata.get("banned")):
+        return "purple"
+    if bool(pdata.get("vacation")) or bool(pdata.get("noob")) or bool(pdata.get("newbie")):
+        return "blue"
+    if bool(pdata.get("ally")) or bool(pdata.get("friend")):
+        return "green"
+    if bool(pdata.get("inactive")) or bool(pdata.get("i")):
+        return "yellow"
+    return "light_red"
 
 
 def _parse_json_rubble(pdata: Mapping[object, object]) -> tuple[bool, bool, int, int, int, int]:
@@ -126,6 +146,7 @@ def parse_json_element_pos_meta(soup: BeautifulSoup) -> dict[int, JsonSlotMeta]:
             uf_exact=uf_exact,
             temperature=temp_j,
             is_free=is_free_j,
+            status_color=_infer_json_status_color(pdata, is_free_j=is_free_j, is_sp_j=is_sp_j),
             planet_name=pname_j,
             owner=owner_j,
             has_debris=has_deb,
@@ -195,7 +216,7 @@ def merge_json_pos_meta(
                 position=p_pos,
                 name=meta.planet_name,
                 owner="Spacia" if (is_sp_j and not meta.owner) else meta.owner,
-                status_color="free" if meta.is_free else ("yellow" if is_sp_j else "light_red"),
+                status_color=meta.status_color,
                 has_debris=meta.has_debris,
                 is_spacia=is_sp_j,
                 debris_pig_iron=meta.debris_pig_iron if meta.has_debris else 0,

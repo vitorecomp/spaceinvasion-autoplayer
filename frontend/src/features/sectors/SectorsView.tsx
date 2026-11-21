@@ -13,11 +13,12 @@ import type {
   ScannedSectorItem,
   ScannedSectorsSummary,
 } from "../../types/api";
-import { finiteNum } from "../../utils/formatters";
+import { finiteNum, fmtInt } from "../../utils/formatters";
 import { SectorsAllTable } from "./SectorsAllTable";
 import { buildGalaxyStats } from "./sectorsHelpers";
 import { SectorsKpiStrip } from "./SectorsKpiStrip";
 import { SectorsQueueTable } from "./SectorsQueueTable";
+import { SectorsSplitPolicyCard } from "./SectorsSplitPolicyCard";
 
 export { formatSectorDistance, formatShortAge } from "./sectorsHelpers";
 
@@ -48,61 +49,82 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
       ? (sectorsData.summary as ScannedSectorsSummary)
       : {};
 
-  const [refreshPctInput, setRefreshPctInput] = useState<string>("0");
-  const [discoveryPctInput, setDiscoveryPctInput] = useState<string>("100");
-  const [sweepPagesInput, setSweepPagesInput] = useState<string>("100");
-  const [allGalaxiesInput, setAllGalaxiesInput] = useState<boolean>(false);
-  const [splitDirty, setSplitDirty] = useState<boolean>(false);
+  const [homeRunsInput, setHomeRunsInput] = useState<string>("2");
+  const [strategicBudgetInput, setStrategicBudgetInput] = useState<string>("50");
+  const [strategicIntervalInput, setStrategicIntervalInput] = useState<string>("60");
+  const [strategicMinSpaciaInput, setStrategicMinSpaciaInput] = useState<string>("2");
+  const [scannerDirty, setScannerDirty] = useState<boolean>(false);
   const [previewPending, setPreviewPending] = useState<boolean>(false);
-  const [savingSplit, setSavingSplit] = useState<boolean>(false);
-  const [sweeping, setSweeping] = useState<boolean>(false);
+  const [savingScanner, setSavingScanner] = useState<boolean>(false);
+  const [busyMode, setBusyMode] = useState<string | null>(null);
   const [refreshingSector, setRefreshingSector] = useState<string | null>(null);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isPreviewPayload = Boolean(sectorsData?.preview);
-  const savedRefreshPct = Math.max(
+  const savedHomeRuns = Math.max(
     0,
     Math.min(
-      100,
+      24,
       Math.round(
         finiteNum(
-          summary.saved_refresh_pct ??
-            (!isPreviewPayload ? summary.effective_refresh_pct : undefined) ??
-            dashboard?.config?.galaxy_scan_refresh_pct ??
-            (dashboard?.config?.galaxy_scan_explore_first === false ? 100 : 0),
-          0
+          summary.saved_home_galaxy_sweeps_per_day ??
+            (!isPreviewPayload ? summary.home_galaxy_sweeps_per_day : undefined) ??
+            dashboard?.config?.home_galaxy_sweeps_per_day,
+          2
         )
       )
     )
   );
-  const savedSweepPages = Math.max(
-    1,
+  const savedBudget = Math.max(
+    0,
     Math.min(
       400,
       Math.round(
         finiteNum(
-          summary.saved_sweep_pages ??
-            (!isPreviewPayload ? summary.sweep_pages : undefined) ??
-            dashboard?.config?.galaxy_sweep_pages,
-          100
+          summary.saved_strategic_sweep_budget ??
+            (!isPreviewPayload ? summary.strategic_sweep_budget : undefined) ??
+            dashboard?.config?.strategic_sweep_budget,
+          50
         )
       )
     )
   );
-  const savedAllGalaxies = Boolean(
-    summary.saved_scan_all_galaxies ??
-      (!isPreviewPayload ? summary.scan_all_galaxies : undefined) ??
-      dashboard?.config?.galaxy_scan_all_galaxies ??
-      false
+  const savedInterval = Math.max(
+    5,
+    Math.min(
+      1440,
+      Math.round(
+        finiteNum(
+          summary.saved_strategic_sweep_min_interval_minutes ??
+            (!isPreviewPayload ? summary.strategic_sweep_min_interval_minutes : undefined) ??
+            dashboard?.config?.strategic_sweep_min_interval_minutes,
+          60
+        )
+      )
+    )
+  );
+  const savedMinSpacia = Math.max(
+    1,
+    Math.min(
+      16,
+      Math.round(
+        finiteNum(
+          summary.saved_strategic_sweep_min_spacia ??
+            (!isPreviewPayload ? summary.strategic_sweep_min_spacia : undefined) ??
+            dashboard?.config?.strategic_sweep_min_spacia,
+          2
+        )
+      )
+    )
   );
 
   useEffect(() => {
-    if (splitDirty || savingSplit) return;
-    setRefreshPctInput(String(savedRefreshPct));
-    setDiscoveryPctInput(String(100 - savedRefreshPct));
-    setSweepPagesInput(String(savedSweepPages));
-    setAllGalaxiesInput(savedAllGalaxies);
-  }, [savedRefreshPct, savedSweepPages, savedAllGalaxies, splitDirty, savingSplit]);
+    if (scannerDirty || savingScanner) return;
+    setHomeRunsInput(String(savedHomeRuns));
+    setStrategicBudgetInput(String(savedBudget));
+    setStrategicIntervalInput(String(savedInterval));
+    setStrategicMinSpaciaInput(String(savedMinSpacia));
+  }, [savedHomeRuns, savedBudget, savedInterval, savedMinSpacia, scannerDirty, savingScanner]);
 
   useEffect(() => {
     return () => {
@@ -110,29 +132,23 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     };
   }, []);
 
-  const parsedRefreshPct = Math.max(
-    0,
-    Math.min(100, Math.round(finiteNum(refreshPctInput, savedRefreshPct)))
+  const parsedHomeRuns = Math.max(0, Math.min(24, Math.round(finiteNum(homeRunsInput, savedHomeRuns))));
+  const parsedBudget = Math.max(0, Math.min(400, Math.round(finiteNum(strategicBudgetInput, savedBudget))));
+  const parsedInterval = Math.max(
+    5,
+    Math.min(1440, Math.round(finiteNum(strategicIntervalInput, savedInterval)))
   );
-  const parsedDiscoveryPct = 100 - parsedRefreshPct;
-  const parsedSweepPages = Math.max(
+  const parsedMinSpacia = Math.max(
     1,
-    Math.min(400, Math.round(finiteNum(sweepPagesInput, savedSweepPages)))
+    Math.min(16, Math.round(finiteNum(strategicMinSpaciaInput, savedMinSpacia)))
   );
-  const previewRefreshReq = Math.round((parsedSweepPages * parsedRefreshPct) / 100);
-  const previewDiscoveryReq = Math.max(0, parsedSweepPages - previewRefreshReq);
-  const previewModeLabel =
-    parsedRefreshPct <= 0
-      ? "EXPLORATORY (100% DISCOVERY)"
-      : parsedRefreshPct >= 100
-        ? "REFRESH ONLY (100% REFRESH)"
-        : `MIXED (${parsedRefreshPct}% REFRESH / ${parsedDiscoveryPct}% DISCOVERY)`;
 
   const scheduleQueuePreview = useCallback(
     (
-      nextRefreshPct: number,
-      nextSweepPages: number,
-      nextAllGalaxies: boolean,
+      nextRuns: number,
+      nextBudget: number,
+      nextInterval: number,
+      nextMinSpacia: number,
       immediate = false
     ) => {
       if (previewTimerRef.current) {
@@ -140,16 +156,18 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
         previewTimerRef.current = null;
       }
       const matchesSaved =
-        nextRefreshPct === savedRefreshPct &&
-        nextSweepPages === savedSweepPages &&
-        nextAllGalaxies === savedAllGalaxies;
-      setSplitDirty(!matchesSaved);
+        nextRuns === savedHomeRuns &&
+        nextBudget === savedBudget &&
+        nextInterval === savedInterval &&
+        nextMinSpacia === savedMinSpacia;
+      setScannerDirty(!matchesSaved);
       const previewArg = matchesSaved
         ? null
         : {
-            refresh_pct: nextRefreshPct,
-            sweep_pages: nextSweepPages,
-            all_galaxies: nextAllGalaxies,
+            home_sweeps_per_day: nextRuns,
+            strategic_budget: nextBudget,
+            min_interval_minutes: nextInterval,
+            min_spacia: nextMinSpacia,
           };
       const incUnscanned = galaxyFilter > 0 || statusFilter === "unscanned";
       const runPreview = () => {
@@ -171,49 +189,68 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     [
       galaxyFilter,
       refreshSectorsView,
-      savedAllGalaxies,
-      savedRefreshPct,
-      savedSweepPages,
+      savedBudget,
+      savedHomeRuns,
+      savedInterval,
+      savedMinSpacia,
       statusFilter,
     ]
   );
 
-  const handleRefreshPctChange = (raw: string) => {
-    setRefreshPctInput(raw);
-    setSplitDirty(true);
+  const handleHomeRunsChange = (raw: string) => {
+    setHomeRunsInput(raw);
+    setScannerDirty(true);
     const v = raw.trim() === "" ? null : finiteNum(raw, null);
     if (v !== null) {
-      const clamped = Math.max(0, Math.min(100, Math.round(v)));
-      setDiscoveryPctInput(String(100 - clamped));
-      scheduleQueuePreview(clamped, parsedSweepPages, allGalaxiesInput, false);
+      scheduleQueuePreview(
+        Math.max(0, Math.min(24, Math.round(v))),
+        parsedBudget,
+        parsedInterval,
+        parsedMinSpacia
+      );
     }
   };
 
-  const handleDiscoveryPctChange = (raw: string) => {
-    setDiscoveryPctInput(raw);
-    setSplitDirty(true);
+  const handleStrategicBudgetChange = (raw: string) => {
+    setStrategicBudgetInput(raw);
+    setScannerDirty(true);
     const v = raw.trim() === "" ? null : finiteNum(raw, null);
     if (v !== null) {
-      const clampedDisc = Math.max(0, Math.min(100, Math.round(v)));
-      const nextRef = 100 - clampedDisc;
-      setRefreshPctInput(String(nextRef));
-      scheduleQueuePreview(nextRef, parsedSweepPages, allGalaxiesInput, false);
+      scheduleQueuePreview(
+        parsedHomeRuns,
+        Math.max(0, Math.min(400, Math.round(v))),
+        parsedInterval,
+        parsedMinSpacia
+      );
     }
   };
 
-  const handleSweepPagesChange = (raw: string) => {
-    setSweepPagesInput(raw);
-    setSplitDirty(true);
+  const handleStrategicIntervalChange = (raw: string) => {
+    setStrategicIntervalInput(raw);
+    setScannerDirty(true);
     const v = raw.trim() === "" ? null : finiteNum(raw, null);
-    if (v !== null && v >= 1) {
-      const clampedPages = Math.max(1, Math.min(400, Math.round(v)));
-      scheduleQueuePreview(parsedRefreshPct, clampedPages, allGalaxiesInput, false);
+    if (v !== null) {
+      scheduleQueuePreview(
+        parsedHomeRuns,
+        parsedBudget,
+        Math.max(5, Math.min(1440, Math.round(v))),
+        parsedMinSpacia
+      );
     }
   };
 
-  const handleAllGalaxiesToggle = (checked: boolean) => {
-    setAllGalaxiesInput(checked);
-    scheduleQueuePreview(parsedRefreshPct, parsedSweepPages, checked, true);
+  const handleStrategicMinSpaciaChange = (raw: string) => {
+    setStrategicMinSpaciaInput(raw);
+    setScannerDirty(true);
+    const v = raw.trim() === "" ? null : finiteNum(raw, null);
+    if (v !== null) {
+      scheduleQueuePreview(
+        parsedHomeRuns,
+        parsedBudget,
+        parsedInterval,
+        Math.max(1, Math.min(16, Math.round(v)))
+      );
+    }
   };
 
   const allSectors: ScannedSectorItem[] = useMemo(
@@ -224,13 +261,12 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     [sectorsData]
   );
 
-  const scanQueue: ScanQueueItem[] = useMemo(
-    () =>
-      Array.isArray(sectorsData?.scan_queue)
-        ? (sectorsData!.scan_queue as ScanQueueItem[]).filter((q) => q && typeof q === "object")
-        : [],
-    [sectorsData]
-  );
+  const scanQueue: ScanQueueItem[] = useMemo(() => {
+    const raw = Array.isArray(sectorsData?.strategic_queue)
+      ? sectorsData!.strategic_queue
+      : sectorsData?.scan_queue;
+    return Array.isArray(raw) ? (raw as ScanQueueItem[]).filter((q) => q && typeof q === "object") : [];
+  }, [sectorsData]);
 
   const galaxyStats = useMemo(
     () => buildGalaxyStats(sectorsData, allSectors, scanQueue),
@@ -249,83 +285,103 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     }
   };
 
-  const handleSaveSplit = async () => {
+  const buildScannerConfigPatch = () => ({
+    home_galaxy_sweeps_per_day: parsedHomeRuns,
+    strategic_sweep_budget: parsedBudget,
+    strategic_sweep_min_interval_minutes: parsedInterval,
+    strategic_sweep_min_spacia: parsedMinSpacia,
+  });
+
+  const handleSaveScanner = async () => {
     if (previewTimerRef.current) {
       clearTimeout(previewTimerRef.current);
       previewTimerRef.current = null;
     }
-    const rVal = Math.max(0, Math.min(100, Math.round(finiteNum(refreshPctInput, savedRefreshPct))));
-    const pVal = Math.max(1, Math.min(400, Math.round(finiteNum(sweepPagesInput, savedSweepPages))));
-    setSavingSplit(true);
+    const patch = buildScannerConfigPatch();
+    setSavingScanner(true);
     try {
-      await apiCommand({
-        command: "update_config",
-        config: {
-          galaxy_scan_refresh_pct: rVal,
-          galaxy_sweep_pages: pVal,
-          galaxy_scan_explore_first: rVal < 100,
-          galaxy_scan_all_galaxies: allGalaxiesInput,
-        },
-      });
-      setRefreshPctInput(String(rVal));
-      setDiscoveryPctInput(String(100 - rVal));
-      setSweepPagesInput(String(pVal));
-      setSplitDirty(false);
+      await apiCommand({ command: "update_config", config: patch });
+      setHomeRunsInput(String(patch.home_galaxy_sweeps_per_day));
+      setStrategicBudgetInput(String(patch.strategic_sweep_budget));
+      setStrategicIntervalInput(String(patch.strategic_sweep_min_interval_minutes));
+      setStrategicMinSpaciaInput(String(patch.strategic_sweep_min_spacia));
+      setScannerDirty(false);
       setPreviewPending(false);
-      const refReq = Math.round((pVal * rVal) / 100);
-      const discReq = Math.max(0, pVal - refReq);
-      const scopeLabel = allGalaxiesInput ? "All 14 Galaxies (G1-G14)" : "Owned Galaxies (+spillover)";
       showFeedback(
-        `Sweep split saved: ${rVal}% Refresh (${refReq} req) / ${100 - rVal}% Discovery (${discReq} req) across ${pVal} req/sweep · Scope: ${scopeLabel}.`,
+        `Scanner settings saved: Home ${patch.home_galaxy_sweeps_per_day}x/day · Strategic budget ${patch.strategic_sweep_budget} sys (>=${patch.strategic_sweep_min_spacia} Spacia, ${patch.strategic_sweep_min_interval_minutes}m cooldown).`,
         "ok"
       );
       await refreshSectorsView(galaxyFilter, galaxyFilter > 0 || statusFilter === "unscanned", null);
       await loadDashboard({ refresh: false, preserveConfig: false, force: true });
     } catch (err: any) {
-      showFeedback(`Failed saving sweep split: ${err.message}`, feedbackKindForError(err));
+      showFeedback(`Failed saving scanner settings: ${err.message}`, feedbackKindForError(err));
     } finally {
-      setSavingSplit(false);
+      setSavingScanner(false);
     }
   };
 
-  const handleRunSweep = async () => {
+  const runModeSweep = async (mode: "home" | "strategic" | "universe") => {
     if (previewTimerRef.current) {
       clearTimeout(previewTimerRef.current);
       previewTimerRef.current = null;
     }
-    const rVal = Math.max(0, Math.min(100, Math.round(finiteNum(refreshPctInput, savedRefreshPct))));
-    const pVal = Math.max(1, Math.min(400, Math.round(finiteNum(sweepPagesInput, savedSweepPages))));
-    setSweeping(true);
+    setBusyMode(mode);
     try {
-      if (splitDirty) {
-        await apiCommand({
-          command: "update_config",
-          config: {
-            galaxy_scan_refresh_pct: rVal,
-            galaxy_sweep_pages: pVal,
-            galaxy_scan_explore_first: rVal < 100,
-            galaxy_scan_all_galaxies: allGalaxiesInput,
-          },
-        });
-        setSplitDirty(false);
+      if (scannerDirty && mode !== "universe") {
+        await apiCommand({ command: "update_config", config: buildScannerConfigPatch() });
+        setScannerDirty(false);
         setPreviewPending(false);
       }
-      showFeedback(
-        `Starting smart galaxy sweep (${pVal} pages · ${rVal}% Refresh / ${100 - rVal}% Discovery)...`,
-        "ok"
-      );
       const res = await apiCommand({
         command: "galaxy_sweep",
-        pages: pVal,
+        action: "start",
+        mode,
         dry_run: false,
       });
-      showFeedback(res.message || "Galaxy sweep completed.", res.ok === false ? "warn" : "ok");
-      await refreshSectorsView(galaxyFilter, galaxyFilter > 0 || statusFilter === "unscanned", null);
+      showFeedback(
+        res.message || `Started ${mode} galaxy scan.`,
+        res.started === false ? "warn" : "ok"
+      );
       await loadDashboard({ refresh: false, force: true });
+      await refreshSectorsView(galaxyFilter, galaxyFilter > 0 || statusFilter === "unscanned", null);
     } catch (err: any) {
-      showFeedback(`Galaxy sweep failed: ${err.message}`, feedbackKindForError(err));
+      showFeedback(`Galaxy scan failed: ${err.message}`, feedbackKindForError(err));
     } finally {
-      setSweeping(false);
+      setBusyMode(null);
+    }
+  };
+
+  const handleStopSweep = async () => {
+    setBusyMode("stop");
+    try {
+      const res = await apiCommand({ command: "galaxy_sweep", action: "stop" });
+      showFeedback(res.message || "Stopped active galaxy scan.", "ok");
+      await loadDashboard({ refresh: false, force: true });
+      await refreshSectorsView(galaxyFilter, galaxyFilter > 0 || statusFilter === "unscanned", null);
+    } catch (err: any) {
+      showFeedback(`Failed stopping scan: ${err.message}`, feedbackKindForError(err));
+    } finally {
+      setBusyMode(null);
+    }
+  };
+
+  const handleResetUniverseCursor = async () => {
+    setBusyMode("reset");
+    try {
+      await apiCommand({
+        command: "galaxy_sweep",
+        action: "reset",
+        mode: "universe",
+        galaxy: 1,
+        system: 1,
+      });
+      showFeedback("Reset Full Universe Scan cursor to [01:001] (0 / 5,600).", "ok");
+      await loadDashboard({ refresh: false, force: true });
+      await refreshSectorsView(galaxyFilter, galaxyFilter > 0 || statusFilter === "unscanned", null);
+    } catch (err: any) {
+      showFeedback(`Failed resetting cursor: ${err.message}`, feedbackKindForError(err));
+    } finally {
+      setBusyMode(null);
     }
   };
 
@@ -354,6 +410,10 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
   };
 
   const sweepMeta = dashboard?.galaxy_sweep;
+  const homeGalaxy = Math.max(
+    1,
+    Math.min(14, Math.round(finiteNum(summary.home_galaxy ?? sweepMeta?.home_galaxy, 1)))
+  );
   const galCovPct = Math.max(
     0,
     Math.min(100, finiteNum(summary.coverage_pct ?? sweepMeta?.coverage_pct, 0))
@@ -388,52 +448,55 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
   const totalScannedAll = Math.round(
     finiteNum(summary.total_scanned_all_galaxies ?? summary.scanned_sectors, allSectors.length)
   );
-  const queueDiscCount = Math.round(
-    finiteNum(
-      summary.queue_discovery_count,
-      scanQueue.filter((q) => q.phase === "exploratory").length
-    )
-  );
-  const queueRefCount = Math.round(
-    finiteNum(
-      summary.queue_refresh_count,
-      scanQueue.filter((q) => q.phase !== "exploratory").length
-    )
-  );
+  const queueDiscCount = scanQueue.filter((q) => q.phase === "exploratory").length;
+  const queueRefCount = scanQueue.length - queueDiscCount;
   const originLabel = sectorsData?.origin_coords || activePlanet?.coords || "--";
-  const queueScopeLabel =
-    Array.isArray(summary.queue_galaxies) && summary.queue_galaxies.length >= 14
-      ? "G1–G14"
-      : Array.isArray(summary.queue_galaxies) && summary.queue_galaxies.length > 0
-        ? summary.queue_galaxies.map((g) => `G${g}`).join(", ")
-        : allGalaxiesInput
-          ? "G1–G14"
-          : "Owned";
-  const summaryMatchesInputs =
-    sectorsData?.summary != null &&
-    Math.round(finiteNum(summary.effective_refresh_pct ?? summary.refresh_pct, -1)) ===
-      parsedRefreshPct &&
-    Math.round(finiteNum(summary.sweep_pages, -1)) === parsedSweepPages &&
-    Boolean(summary.scan_all_galaxies) === allGalaxiesInput;
-  const isShowingPreview = splitDirty || isPreviewPayload;
-  const ownedFullNoAllGals =
-    summaryMatchesInputs &&
-    parsedDiscoveryPct > 0 &&
-    queueDiscCount === 0 &&
-    !allGalaxiesInput &&
-    galCovPct >= 100;
-  const splitReadoutText =
-    !summaryMatchesInputs || previewPending
-      ? `Updating queue: ${previewRefreshReq} Refresh · ${previewDiscoveryReq} Discovery (${previewModeLabel}) · Scope: ${allGalaxiesInput ? "G1–G14" : queueScopeLabel}`
-      : ownedFullNoAllGals
-        ? `${isShowingPreview ? "Preview (unsaved)" : "Actual queue"}: ${queueRefCount} Refresh · 0 Discovery (Scope ${queueScopeLabel} is 100% scanned — enable "All 14 Galaxies" to discover G1–G14)`
-        : `${isShowingPreview ? "Preview (unsaved)" : "Actual queue"}: ${queueRefCount} Refresh · ${queueDiscCount} Discovery (${previewModeLabel}) · Scope: ${queueScopeLabel}`;
+  const queueScopeLabel = `G≠${homeGalaxy} SPACIA`;
+  const isShowingPreview = scannerDirty || isPreviewPayload;
+  const sweepInProgress = Boolean(sweepMeta?.in_progress);
+  const activeSweepMode = String(sweepMeta?.active_sweep_mode || "");
+  const strategicEligibleCount = Math.max(
+    0,
+    Math.round(finiteNum(summary.strategic_eligible_count, scanQueue.length))
+  );
+  const strategicDueCount = Math.max(
+    0,
+    Math.round(finiteNum(summary.strategic_due_count, scanQueue.length))
+  );
+  const universeCursorGalaxy = Math.max(
+    1,
+    Math.min(
+      14,
+      Math.round(finiteNum(summary.universe_cursor_galaxy ?? sweepMeta?.universe_cursor_galaxy, 1))
+    )
+  );
+  const universeCursorSystem = Math.max(
+    1,
+    Math.min(
+      400,
+      Math.round(finiteNum(summary.universe_cursor_system ?? sweepMeta?.universe_cursor_system, 1))
+    )
+  );
+  const universePagesDone = Math.max(
+    0,
+    Math.round(finiteNum(summary.universe_pages_done ?? sweepMeta?.universe_pages_done, 0))
+  );
+  const universeTotalPages = Math.max(
+    400,
+    Math.round(finiteNum(summary.universe_total_pages ?? sweepMeta?.universe_total_pages, uniTotal))
+  );
+  const autoEnabled = Boolean(dashboard?.config?.allow_galaxy_scan ?? summary.allow_galaxy_scan);
+  const statusReadoutText = sweepInProgress
+    ? `RUNNING ${(activeSweepMode || "SWEEP").toUpperCase()} · BLOCK=${dashboard?.config?.galaxy_scan_block_other_actions !== false ? "ON" : "OFF"}`
+    : previewPending
+      ? `UPDATING PREVIEW · BUDGET ${fmtInt(parsedBudget)} SYS · >=${parsedMinSpacia} SPACIA · ${parsedInterval}M`
+      : `${autoEnabled ? "AUTO ON" : "AUTO SUSPENDED"} · HOME G${homeGalaxy} ${parsedHomeRuns}x/DAY · STRATEGIC ${fmtInt(scanQueue.length)} QUEUED (${fmtInt(strategicDueCount)} DUE)${isShowingPreview ? " · PREVIEW*" : ""}`;
 
   return (
     <section
       id="view-sectors"
       className="page-view"
-      aria-label="All-galaxy sectors, upcoming scan queue, and refresh vs discovery split"
+      aria-label="All-galaxy sectors, 3-mode galaxy scanner, and strategic Spacia queue"
       hidden={isHidden}
     >
       <SectorsKpiStrip
@@ -445,42 +508,51 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
         uniCovPct={uniCovPct}
         uniExplored={uniExplored}
         uniTotal={uniTotal}
-        splitCardProps={{
-          refreshPctInput,
-          discoveryPctInput,
-          sweepPagesInput,
-          allGalaxiesInput,
-          parsedRefreshPct,
-          parsedDiscoveryPct,
-          parsedSweepPages,
-          splitDirty,
-          savingSplit,
-          sweeping,
-          splitReadoutText,
-          onRefreshPctChange: handleRefreshPctChange,
-          onDiscoveryPctChange: handleDiscoveryPctChange,
-          onSweepPagesChange: handleSweepPagesChange,
-          onAllGalaxiesToggle: handleAllGalaxiesToggle,
-          onRefreshPctBlur: () => {
-            if (refreshPctInput.trim() === "") {
-              setRefreshPctInput(String(parsedRefreshPct));
-              setDiscoveryPctInput(String(100 - parsedRefreshPct));
-            }
-          },
-          onDiscoveryPctBlur: () => {
-            if (discoveryPctInput.trim() === "") {
-              setDiscoveryPctInput(String(parsedDiscoveryPct));
-              setRefreshPctInput(String(parsedRefreshPct));
-            }
-          },
-          onSweepPagesBlur: () => {
-            if (sweepPagesInput.trim() === "") {
-              setSweepPagesInput(String(parsedSweepPages));
-            }
-          },
-          onSaveSplit: handleSaveSplit,
-          onRunSweep: handleRunSweep,
+      />
+
+      <SectorsSplitPolicyCard
+        homeGalaxy={homeGalaxy}
+        homeRunsInput={homeRunsInput}
+        strategicBudgetInput={strategicBudgetInput}
+        strategicIntervalInput={strategicIntervalInput}
+        strategicMinSpaciaInput={strategicMinSpaciaInput}
+        parsedHomeRuns={parsedHomeRuns}
+        strategicEligibleCount={strategicEligibleCount}
+        strategicDueCount={strategicDueCount}
+        universeCursorGalaxy={universeCursorGalaxy}
+        universeCursorSystem={universeCursorSystem}
+        universePagesDone={universePagesDone}
+        universeTotalPages={universeTotalPages}
+        activeSweepMode={activeSweepMode}
+        sweepInProgress={sweepInProgress}
+        scannerDirty={scannerDirty}
+        savingScanner={savingScanner}
+        busyMode={busyMode}
+        statusReadoutText={statusReadoutText}
+        onHomeRunsChange={handleHomeRunsChange}
+        onStrategicBudgetChange={handleStrategicBudgetChange}
+        onStrategicIntervalChange={handleStrategicIntervalChange}
+        onStrategicMinSpaciaChange={handleStrategicMinSpaciaChange}
+        onHomeRunsBlur={() => {
+          if (homeRunsInput.trim() === "") setHomeRunsInput(String(parsedHomeRuns));
         }}
+        onStrategicBudgetBlur={() => {
+          if (strategicBudgetInput.trim() === "") setStrategicBudgetInput(String(parsedBudget));
+        }}
+        onStrategicIntervalBlur={() => {
+          if (strategicIntervalInput.trim() === "")
+            setStrategicIntervalInput(String(parsedInterval));
+        }}
+        onStrategicMinSpaciaBlur={() => {
+          if (strategicMinSpaciaInput.trim() === "")
+            setStrategicMinSpaciaInput(String(parsedMinSpacia));
+        }}
+        onSaveScanner={handleSaveScanner}
+        onRunHomeSweep={() => void runModeSweep("home")}
+        onRunStrategicSweep={() => void runModeSweep("strategic")}
+        onRunUniverseSweep={() => void runModeSweep("universe")}
+        onStopSweep={handleStopSweep}
+        onResetUniverseCursor={handleResetUniverseCursor}
       />
 
       <SectorsQueueTable

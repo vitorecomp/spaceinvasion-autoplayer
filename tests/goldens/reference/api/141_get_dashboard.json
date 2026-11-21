@@ -41,6 +41,7 @@
     "galaxy_scan_refresh_pct": 0,
     "galaxy_sweep_interval_seconds": 270,
     "galaxy_sweep_pages": 100,
+    "home_galaxy_sweeps_per_day": 2,
     "hot_planet_solar_temp_threshold": 40,
     "max_actions_per_hour": 60,
     "max_planets": 3,
@@ -68,7 +69,10 @@
     },
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
-    "storage_warn_ratio": 0.85
+    "storage_warn_ratio": 0.85,
+    "strategic_sweep_budget": 50,
+    "strategic_sweep_min_interval_minutes": 60,
+    "strategic_sweep_min_spacia": 2
    },
    "changed_keys": [],
    "edges": [
@@ -438,6 +442,7 @@
     "galaxy_scan_refresh_pct": 0,
     "galaxy_sweep_interval_seconds": 270,
     "galaxy_sweep_pages": 100,
+    "home_galaxy_sweeps_per_day": 2,
     "hot_planet_solar_temp_threshold": 40,
     "max_actions_per_hour": 60,
     "max_planets": 3,
@@ -465,7 +470,10 @@
     },
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
-    "storage_warn_ratio": 0.85
+    "storage_warn_ratio": 0.85,
+    "strategic_sweep_budget": 50,
+    "strategic_sweep_min_interval_minutes": 60,
+    "strategic_sweep_min_spacia": 2
    },
    "ga_summary": null,
    "is_dirty": false,
@@ -6315,6 +6323,7 @@
    "galaxy_scan_refresh_pct": 0,
    "galaxy_sweep_interval_seconds": 270,
    "galaxy_sweep_pages": 100,
+   "home_galaxy_sweeps_per_day": 2,
    "hot_planet_solar_temp_threshold": 40,
    "max_actions_per_hour": 60,
    "max_planets": 3,
@@ -6342,7 +6351,10 @@
    },
    "spy_dispatch_planet_id": 0,
    "spy_reserved_slots_only": false,
-   "storage_warn_ratio": 0.85
+   "storage_warn_ratio": 0.85,
+   "strategic_sweep_budget": 50,
+   "strategic_sweep_min_interval_minutes": 60,
+   "strategic_sweep_min_spacia": 2
   },
   "config_optimizer_goals": {
    "by_coords": {
@@ -7067,6 +7079,7 @@
   "effective_planner_mode": "priority",
   "fallback_reason": "",
   "galaxy_sweep": {
+   "active_sweep_mode": "",
    "blocking_other_actions": false,
    "click_delay_seconds": 1.5,
    "click_jitter_seconds": 0.6,
@@ -7077,14 +7090,20 @@
    "due": true,
    "exploratory_count": 100,
    "explored_systems": 3,
+   "home_galaxy": 1,
    "in_progress": false,
    "last_arrow_steps": 0,
    "last_colonies_found": 0,
    "last_debris_found": 0,
+   "last_home_sweep_ts": 0.0,
    "last_pages_scanned": 0,
    "last_players_found": 0,
+   "last_strategic_sweep_ts": 0.0,
    "last_sweep_completed_ts": 0.0,
+   "last_sweep_mode": "",
    "last_sweep_started_ts": 1700000000.0,
+   "next_home_sweep_due_ts": 0.0,
+   "next_strategic_sweep_due_ts": 0.0,
    "next_sweep_due_ts": 0.0,
    "refresh_count": 0,
    "refresh_pct": 0.0,
@@ -7154,7 +7173,11 @@
    "total_sweeps": 0,
    "total_systems": 400,
    "universe_coverage_pct": 0.05,
+   "universe_cursor_galaxy": 1,
+   "universe_cursor_system": 1,
    "universe_explored_systems": 3,
+   "universe_pages_done": 0,
+   "universe_total_pages": 5600,
    "universe_total_systems": 5600,
    "unscanned_systems": 397
   },

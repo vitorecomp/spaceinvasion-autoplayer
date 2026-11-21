@@ -465,8 +465,19 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
                 bridge._db.close()
 
     def test_multi_system_exploration_sweep_and_spy_planning(self) -> None:
+        from dataclasses import replace as dc_replace
+        from backend.core.model import TutorialStatus, TutorialTask
+
         now = 100_000.0
-        state_no_probes = _sample_state(ships={"s1": 2, "s4": 4})
+        state_no_probes = dc_replace(
+            _sample_state(ships={"s1": 2, "s4": 4}),
+            tutorial=TutorialStatus(
+                step=7,
+                total_steps=11,
+                can_complete=False,
+                tasks=(TutorialTask("Spy on another planet 0 / 1", "Spy on another planet", None, 0, 1, "milestone"),),
+            ),
+        )
         cfg = StrategyConfig(allow_galaxy_scan=True, allow_raids=True)
 
         # Home 02:380 recently scanned -> sweep picks adjacent 02:381, then 02:379

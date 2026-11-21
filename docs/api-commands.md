@@ -376,7 +376,9 @@ Start, stop, reset, inspect, or dry-run the background galaxy sweep.
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 | `action` | `str | None` | No | `None` | — |
-| `pages` | `int | None` | No | `None` | min=1, max=400 |
+| `mode` | `str | None` | No | `None` | — |
+| `reset_cursor` | `bool` | No | `False` | — |
+| `pages` | `int | None` | No | `None` | min=1, max=5600 |
 | `galaxy` | `int | None` | No | `None` | min=1, max=14 |
 | `start_galaxy` | `int | None` | No | `None` | min=1, max=14 |
 | `start_system` | `int | None` | No | `None` | min=1, max=400 |
@@ -580,6 +582,11 @@ List scanned sectors, galaxy stats, and smart sweep queue.
 | `preview_refresh_pct` | `int | None` | No | `None` | min=0, max=100 |
 | `preview_sweep_pages` | `int | None` | No | `None` | min=1, max=400 |
 | `preview_all_galaxies` | `object` | No | `None` | — |
+| `queue_mode` | `str | None` | No | `None` | — |
+| `preview_strategic_budget` | `int | None` | No | `None` | min=0, max=400 |
+| `preview_min_interval_minutes` | `int | None` | No | `None` | min=5, max=1440 |
+| `preview_min_spacia` | `int | None` | No | `None` | min=1, max=16 |
+| `preview_home_sweeps_per_day` | `int | None` | No | `None` | min=0, max=24 |
 
 ## `simulate_combat`
 

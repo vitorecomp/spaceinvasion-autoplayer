@@ -253,6 +253,10 @@ export interface StrategyConfigData {
   min_free_fields_warning?: number;
   min_colony_fields?: number;
   max_planets?: number;
+  home_galaxy_sweeps_per_day?: number;
+  strategic_sweep_budget?: number;
+  strategic_sweep_min_interval_minutes?: number;
+  strategic_sweep_min_spacia?: number;
   galaxy_sweep_interval_seconds?: number;
   galaxy_sweep_pages?: number;
   galaxy_scan_click_delay_seconds?: number;
@@ -848,6 +852,25 @@ export interface ScannedSectorsSummary {
   queue_refresh_count?: number;
   queue_galaxies?: number[];
   scan_phase?: string;
+  home_galaxy?: number;
+  home_galaxy_sweeps_per_day?: number;
+  saved_home_galaxy_sweeps_per_day?: number;
+  last_home_sweep_ts?: number;
+  next_home_sweep_due_ts?: number;
+  strategic_sweep_budget?: number;
+  saved_strategic_sweep_budget?: number;
+  strategic_sweep_min_interval_minutes?: number;
+  saved_strategic_sweep_min_interval_minutes?: number;
+  strategic_sweep_min_spacia?: number;
+  saved_strategic_sweep_min_spacia?: number;
+  strategic_eligible_count?: number;
+  strategic_due_count?: number;
+  last_strategic_sweep_ts?: number;
+  next_strategic_sweep_due_ts?: number;
+  universe_cursor_galaxy?: number;
+  universe_cursor_system?: number;
+  universe_pages_done?: number;
+  universe_total_pages?: number;
   [key: string]: any;
 }
 
@@ -862,6 +885,7 @@ export interface ScannedSectorsPayload {
   galaxies_with_scans?: number[];
   galaxy_stats?: GalaxyStatsItem[];
   scan_queue?: ScanQueueItem[];
+  strategic_queue?: ScanQueueItem[];
   summary?: ScannedSectorsSummary;
   sectors?: ScannedSectorItem[];
   [key: string]: any;
@@ -963,6 +987,17 @@ export interface DbBackendPayload {
 export interface GalaxySweepPayload {
   cursor_galaxy?: number;
   cursor_system?: number;
+  active_sweep_mode?: string;
+  last_sweep_mode?: string;
+  home_galaxy?: number;
+  last_home_sweep_ts?: number;
+  next_home_sweep_due_ts?: number;
+  last_strategic_sweep_ts?: number;
+  next_strategic_sweep_due_ts?: number;
+  universe_cursor_galaxy?: number;
+  universe_cursor_system?: number;
+  universe_pages_done?: number;
+  universe_total_pages?: number;
   scan_phase?: string;
   selection_mode?: string;
   explored_systems?: number;
@@ -1310,14 +1345,14 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
       "id": "galaxy",
       "headingId": "cfg-grp-galaxy",
       "title": "Galaxy Scanner & Sweep Pacing",
-      "subtitle": "Spiral solar-system recon, the smart 2-phase scanner (exploratory 1-400 coverage, then a weighted refresh by proximity and attack history), multi-page 2D Galaxy si.navigate sweeps, delay and jitter between clicks, and free-slot colonization.",
+      "subtitle": "3-mode galaxy scanner: scheduled Homeworld galaxy full-arrow sweeps (1-400), out-of-galaxy Strategic Spacia sector refreshes, manual Full Universe serpentine arrow scans, click pacing, and free-slot colonization.",
       "items": [
         {
           "key": "allow_galaxy_scan",
           "id": "cfg-allow_galaxy_scan",
           "title": "Autonomous Galaxy Scanner & Background Sweep",
           "boundsLabel": "default: false · boolean",
-          "description": "Enables P2 outward spiral SCAN_GALAXY system recon (1800s per-system cooldown) and background randomized 2D Galaxy sweeps that index yellow inactive farms, Spacia NPC planets, orbital rubble fields, and free colony slots. Boolean toggle.",
+          "description": "Enables the background 3-mode Galaxy Scanner worker: Type 1 full-arrow sweeps of your Homeworld galaxy (1–400) N times per day and Type 2 Strategic Sector refreshes of out-of-galaxy Spacia-dense systems within your configured budget and cooldown. Manual sweeps (including Type 3 Full Universe Scan) remain available on demand. Boolean toggle.",
           "control": "checkbox",
           "defaultValue": false
         },
@@ -1331,30 +1366,56 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
-          "key": "galaxy_sweep_pages",
-          "id": "cfg-galaxy_sweep_pages",
-          "title": "Galaxy Sweep Pages per Cycle",
-          "boundsLabel": "default: 100 · 1–400 pages",
-          "description": "Number of solar system pages (gal:sun) visited per randomized 2D Galaxy sweep cycle (and default page count for the Sweep 100 Pages action button) to keep sector intelligence fresh across neighboring systems. Accepts integers from 1 to 400 pages.",
+          "key": "home_galaxy_sweeps_per_day",
+          "id": "cfg-home_galaxy_sweeps_per_day",
+          "title": "Current Galaxy Sweep Frequency (Runs / Day)",
+          "boundsLabel": "default: 2 · 0–24 runs/day",
+          "description": "Type 1 (Current Galaxy Sweep): number of times per 24 hours the background scanner walks all 400 systems (1–400) of your Homeworld galaxy sequentially via single-click arrows (spaced evenly every 86400 / N seconds). Set to 0 to disable scheduled Home Galaxy sweeps while keeping manual triggers active. Accepts integers from 0 to 24.",
           "control": "number",
-          "defaultValue": 100,
-          "min": 1,
-          "max": 400,
-          "step": 10,
-          "unit": "pages"
+          "defaultValue": 2,
+          "min": 0,
+          "max": 24,
+          "step": 1,
+          "unit": "runs/day"
         },
         {
-          "key": "galaxy_sweep_interval_seconds",
-          "id": "cfg-galaxy_sweep_interval_seconds",
-          "title": "Max Background Galaxy Sweep Interval (s)",
-          "boundsLabel": "default: 270 · 30–86400 s",
-          "description": "Maximum interval in seconds between automatic background multi-page Galaxy sweep runs when allow_galaxy_scan is enabled, jittered so sector recon refreshes regularly without starving build or fleet ticks. Accepts integers from 30 to 86400 seconds.",
+          "key": "strategic_sweep_budget",
+          "id": "cfg-strategic_sweep_budget",
+          "title": "Strategic Sector Sweep Budget (Systems / Run)",
+          "boundsLabel": "default: 50 · 0–400 systems",
+          "description": "Type 2 (Strategic Sector Sweep): maximum number of previously scanned solar systems outside your Homeworld galaxy with high Spacia concentration refreshed per batch, ranked by Spacia count × staleness and ordered along a smooth walk. Set to 0 to disable automatic Strategic Sweeps. Accepts integers from 0 to 400 systems.",
           "control": "number",
-          "defaultValue": 270,
-          "min": 30,
-          "max": 86400,
-          "step": 15,
-          "unit": "s"
+          "defaultValue": 50,
+          "min": 0,
+          "max": 400,
+          "step": 10,
+          "unit": "systems"
+        },
+        {
+          "key": "strategic_sweep_min_interval_minutes",
+          "id": "cfg-strategic_sweep_min_interval_minutes",
+          "title": "Strategic Sweep Min Interval & Sector Cooldown (min)",
+          "boundsLabel": "default: 60 · 5–1440 min",
+          "description": "Type 2 cooldown in minutes enforced on both the minimum interval between consecutive Strategic Sector Sweep batches and the minimum staleness age required before any individual out-of-galaxy Spacia sector is eligible for refresh again. Accepts integers from 5 to 1440 minutes.",
+          "control": "number",
+          "defaultValue": 60,
+          "min": 5,
+          "max": 1440,
+          "step": 5,
+          "unit": "min"
+        },
+        {
+          "key": "strategic_sweep_min_spacia",
+          "id": "cfg-strategic_sweep_min_spacia",
+          "title": "Strategic Sweep Min Spacia Planets per System",
+          "boundsLabel": "default: 2 · 1–16 Spacia",
+          "description": "Minimum number of Spacia NPC planets observed in a solar system outside your Homeworld galaxy for that sector to enter the Type 2 Strategic Sector Sweep pool. Accepts integers from 1 to 16.",
+          "control": "number",
+          "defaultValue": 2,
+          "min": 1,
+          "max": 16,
+          "step": 1,
+          "unit": "Spacia"
         },
         {
           "key": "galaxy_scan_click_delay_seconds",
@@ -1381,61 +1442,6 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 30.0,
           "step": 0.1,
           "unit": "s"
-        },
-        {
-          "key": "galaxy_scan_explore_first",
-          "id": "cfg-galaxy_scan_explore_first",
-          "title": "Smart Scan Phase 1: Explore Unscanned Systems First",
-          "boundsLabel": "default: true · boolean",
-          "description": "Phase 1 (exploratory): Galaxy sweeps and SCAN_GALAXY visit every never-scanned solar system (1–400) in each galaxy where you own a non-raid colony before they revisit any system. Systems are ordered outward from your nearest colony so si.navigate steps stay contiguous. Once coverage reaches 100%, or right away when this is off, sweeps switch to Phase 2: weighted refresh by proximity, attack history, and staleness. Boolean toggle.",
-          "control": "checkbox",
-          "defaultValue": true
-        },
-        {
-          "key": "galaxy_scan_refresh_pct",
-          "id": "cfg-galaxy_scan_refresh_pct",
-          "title": "Smart Scan Refresh vs Discovery Split (%)",
-          "boundsLabel": "default: 0% · 0–100%",
-          "description": "Percentage of each galaxy sweep batch allocated to refreshing already-scanned sectors (by proximity, raid affinity, debris/targets, and staleness), while the remaining (100 - refresh)% discovers never-scanned systems. Unused quota spills automatically to the other pool. Accepts integers from 0 to 100.",
-          "control": "number",
-          "defaultValue": 0,
-          "min": 0,
-          "max": 100,
-          "step": 5,
-          "unit": "%"
-        },
-        {
-          "key": "galaxy_scan_all_galaxies",
-          "id": "cfg-galaxy_scan_all_galaxies",
-          "title": "Smart Scan Scope: Discover Across All 14 Galaxies (G1–G14)",
-          "boundsLabel": "default: false · boolean",
-          "description": "When enabled, smart galaxy sweeps and the Sectors Scan Queue expand beyond galaxies where you already own a colony to discover and refresh all 14 galaxies (G1–G14) outward from your colonies (nearest neighbor galaxies first). When disabled, sweeps stay inside owned galaxies unless a mixed Refresh/Discovery split (1–99%) has already finished 100% of owned galaxies. Boolean toggle.",
-          "control": "checkbox",
-          "defaultValue": false
-        },
-        {
-          "key": "galaxy_scan_near_weight",
-          "id": "cfg-galaxy_scan_near_weight",
-          "title": "Smart Scan Phase 2: Near-Sector Proximity Weight",
-          "boundsLabel": "default: 2.0 · 0.0–20.0",
-          "description": "Phase 2 (targeted_refresh) multiplier on the proximity score of each (galaxy, system) sector. Proximity uses the circular system distance to your closest non-raid colony, min(|s - own_s|, 400 - |s - own_s|), with a penalty for other galaxies. Higher values refresh nearby sectors more often; 0.0 ignores distance. Accepts floats from 0.0 to 20.0.",
-          "control": "number",
-          "defaultValue": 2.0,
-          "min": 0.0,
-          "max": 20.0,
-          "step": 0.5
-        },
-        {
-          "key": "galaxy_scan_attack_weight",
-          "id": "cfg-galaxy_scan_attack_weight",
-          "title": "Smart Scan Phase 2: Frequent-Attack Player & Sector Weight",
-          "boundsLabel": "default: 3.0 · 0.0–20.0",
-          "description": "Phase 2 (targeted_refresh) multiplier on attack-history affinity from raid_history. Combines direct raids and loot in a GG:SSS sector with per-owner frequency, adding debris, yellow inactive, Spacia, and 300+ free-slot value multiplied by scan staleness. Higher values keep frequent farm targets fresh; 0.0 ignores attack history. Accepts floats from 0.0 to 20.0.",
-          "control": "number",
-          "defaultValue": 3.0,
-          "min": 0.0,
-          "max": 20.0,
-          "step": 0.5
         },
         {
           "key": "allow_colonize",
@@ -1700,16 +1706,20 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "fleet_research_targets",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
-    "galaxy_sweep_pages",
-    "galaxy_sweep_interval_seconds",
+    "home_galaxy_sweeps_per_day",
+    "strategic_sweep_budget",
+    "strategic_sweep_min_interval_minutes",
+    "strategic_sweep_min_spacia",
     "galaxy_scan_click_delay_seconds",
     "galaxy_scan_click_jitter_seconds",
+    "allow_colonize",
+    "galaxy_sweep_pages",
+    "galaxy_sweep_interval_seconds",
     "galaxy_scan_explore_first",
     "galaxy_scan_refresh_pct",
     "galaxy_scan_all_galaxies",
     "galaxy_scan_near_weight",
     "galaxy_scan_attack_weight",
-    "allow_colonize",
     "allow_raids",
     "allow_transport",
     "reserved_spy_slots",
@@ -1741,8 +1751,6 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_transmitter",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
-    "galaxy_scan_explore_first",
-    "galaxy_scan_all_galaxies",
     "allow_colonize",
     "allow_raids",
     "allow_transport",
@@ -1757,13 +1765,12 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "blast_pig_iron_max_share": 0.7,
     "hot_planet_solar_temp_threshold": 40,
     "storage_warn_ratio": 0.85,
-    "galaxy_sweep_pages": 100,
-    "galaxy_sweep_interval_seconds": 270,
+    "home_galaxy_sweeps_per_day": 2,
+    "strategic_sweep_budget": 50,
+    "strategic_sweep_min_interval_minutes": 60,
+    "strategic_sweep_min_spacia": 2,
     "galaxy_scan_click_delay_seconds": 1.5,
     "galaxy_scan_click_jitter_seconds": 0.6,
-    "galaxy_scan_refresh_pct": 0,
-    "galaxy_scan_near_weight": 2.0,
-    "galaxy_scan_attack_weight": 3.0,
     "reserved_spy_slots": 1,
     "combat_safety_margin": 1.4,
     "raid_min_loot_spice_eq": 1500.0,

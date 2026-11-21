@@ -10,6 +10,7 @@ import time
 
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
+from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, pick_due_worker_sweep_mode_locked
 from backend.runtime.logs import append_crash_debug_log
 
 _LOGGER = logging.getLogger(__name__)
@@ -19,6 +20,8 @@ def launch_background_galaxy_sweep(
     ctx: BridgeContext,
     *,
     manual: bool,
+    mode: str | None = None,
+    reset_cursor: bool = False,
     pages: int | None,
     start_galaxy: int | None,
     start_system: int | None,
@@ -26,6 +29,7 @@ def launch_background_galaxy_sweep(
     run_sweep_fn: Callable[..., dict[str, object]],
 ) -> dict[str, object]:
     """Start an asynchronous galaxy sweep thread when neither CAPTCHA nor another sweep blocks it."""
+    eff_mode = normalize_sweep_mode(mode)
     if ctx.bot_control.get("captcha_blocked"):
         return sanitize_json_dict(
             {
@@ -54,6 +58,8 @@ def launch_background_galaxy_sweep(
     def _bg_runner() -> None:
         try:
             run_sweep_fn(
+                mode=eff_mode,
+                reset_cursor=reset_cursor,
                 pages=pages,
                 galaxy=start_galaxy,
                 start_system=start_system,
@@ -71,15 +77,22 @@ def launch_background_galaxy_sweep(
         target=_bg_runner, name="galaxy-sweep-manual" if manual else "galaxy-sweep-bg", daemon=True
     )
     worker.start()
+    mode_labels = {
+        "home": "Current Galaxy Sweep (1-400 arrows)",
+        "strategic": "Strategic Sector Sweep (Spacia refresh)",
+        "universe": "Full Universe Scan (serpentine arrows)",
+    }
+    label = mode_labels.get(eff_mode or "", "galaxy sweep")
     return sanitize_json_dict(
         {
             "ok": True,
             "command": "galaxy_sweep",
             "started": True,
+            "mode": eff_mode or "",
             "manual": bool(manual),
             "in_progress": True,
             "galaxy_sweep": get_state_fn(include_smart=False),
-            "message": "Started manual galaxy sweep in background." if manual else "Started automatic galaxy sweep.",
+            "message": f"Started {label} in background." if manual else f"Started automatic {label}.",
         }
     )
 
@@ -91,32 +104,38 @@ def run_galaxy_sweep_worker_loop(
     has_p0_escape_fn: Callable[[], tuple[bool, str]],
     run_sweep_fn: Callable[..., dict[str, object]],
 ) -> None:
-    """Periodic daemon loop triggering automatic galaxy sweeps when due and safe."""
+    """Periodic daemon loop triggering Type 1 (`home`) and Type 2 (`strategic`) sweeps when due."""
     if ctx.sweep_stop_event.wait(random.uniform(4.0, 12.0)):
         return
+    next_idle_probe_mono = 0.0
     while not ctx.sweep_stop_event.is_set():
-        should_run = False
-        with ctx.lock:
-            sw = get_state_fn()
-            p0_urg, _ = has_p0_escape_fn()
-            cmd_idle_ok = (time.monotonic() - ctx.last_live_command_mono) >= 3.0
-            if (
-                bool(ctx.strategy_config.allow_galaxy_scan)
-                and not bool(ctx.bot_control.get("paused"))
-                and not bool(ctx.bot_control.get("captcha_blocked"))
-                and ctx.bot_control.get("mode_override") != "dry-run"
-                and not p0_urg
-                and cmd_idle_ok
-                and bool(sw.get("due", True))
-                and ctx.rate_limit_remaining() <= 0.0
-                and ctx.is_browser_port_open()
-            ):
-                should_run = True
-        if should_run:
+        chosen_mode: str | None = None
+        mono_now = time.monotonic()
+        if mono_now >= next_idle_probe_mono:
+            with ctx.lock:
+                now_ts = time.time()
+                sw = get_state_fn(now_ts=now_ts, include_smart=False)
+                p0_urg, _ = has_p0_escape_fn()
+                cmd_idle_ok = (mono_now - ctx.last_live_command_mono) >= 3.0
+                if (
+                    bool(ctx.strategy_config.allow_galaxy_scan)
+                    and not bool(ctx.bot_control.get("paused"))
+                    and not bool(ctx.bot_control.get("captcha_blocked"))
+                    and ctx.bot_control.get("mode_override") != "dry-run"
+                    and not p0_urg
+                    and cmd_idle_ok
+                    and ctx.rate_limit_remaining() <= 0.0
+                    and ctx.is_browser_port_open()
+                ):
+                    chosen_mode = pick_due_worker_sweep_mode_locked(ctx, sw, now_ts=now_ts)
+                    if chosen_mode is None:
+                        next_idle_probe_mono = mono_now + 20.0
+        if chosen_mode is not None:
+            next_idle_probe_mono = 0.0
             try:
-                run_sweep_fn(priority="normal", automatic=True, manual=False)
+                run_sweep_fn(mode=chosen_mode, priority="normal", automatic=True, manual=False)
             except BRIDGE_RUNTIME_ERRORS as exc:
-                _LOGGER.warning("Automatic galaxy sweep iteration failed", exc_info=True)
+                _LOGGER.warning("Automatic galaxy sweep (%s) failed", chosen_mode, exc_info=True)
                 if ctx.log_dir is not None:
                     append_crash_debug_log(component="api_server.galaxy_sweep_worker", event="sweep_error", error=exc)
         if ctx.sweep_stop_event.wait(random.uniform(2.0, 5.0)):

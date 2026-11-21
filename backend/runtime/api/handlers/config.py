@@ -50,6 +50,10 @@ def _galaxy_scan_config_key(cfg: StrategyConfig) -> tuple[object, ...]:
     return (
         cfg.allow_galaxy_scan,
         cfg.galaxy_scan_block_other_actions,
+        cfg.home_galaxy_sweeps_per_day,
+        cfg.strategic_sweep_budget,
+        cfg.strategic_sweep_min_interval_minutes,
+        cfg.strategic_sweep_min_spacia,
         cfg.galaxy_sweep_pages,
         cfg.galaxy_scan_explore_first,
         cfg.galaxy_scan_refresh_pct,
@@ -131,6 +135,7 @@ def _handle_update_config(bridge: BridgeApiFacade, params: UpdateConfigParams) -
         bridge.ctx.invalidate_dashboard_cache()
         if _galaxy_scan_config_key(new_cfg) != _galaxy_scan_config_key(prev_cfg):
             bridge.ctx.smart_sweep_summary_ts = 0.0
+            bridge.ctx.sweep_wake_event.set()
         bridge.lifecycle.persist_runtime_state()
         bridge.sync_executors_from_config()
         if "max_actions_per_hour" in raw_cfg:

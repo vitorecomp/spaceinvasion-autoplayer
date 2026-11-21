@@ -732,19 +732,49 @@ tbody tr:hover {
   border-color: var(--cyan);
 }
 
-/* Scanned Sectors: KPI cards, Refresh vs Discovery split bar, occupancy meter */
+/* Scanned Sectors: KPI cards, 3-mode scanner panel, occupancy meter */
 .combat-top-cards.sectors-top-cards {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(320px, 1.8fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sector-scanner-window {
+  margin-bottom: 12px;
+}
+
+.sector-modes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.sector-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line-dim);
+}
+
+.sector-mode-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 @media (max-width: 1180px) {
-  .combat-top-cards.sectors-top-cards {
+  .combat-top-cards.sectors-top-cards,
+  .sector-modes-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 720px) {
-  .combat-top-cards.sectors-top-cards {
+  .combat-top-cards.sectors-top-cards,
+  .sector-modes-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

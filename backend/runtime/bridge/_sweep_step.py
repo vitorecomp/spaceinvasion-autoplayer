@@ -6,6 +6,7 @@ from collections.abc import Callable
 import random
 import time
 
+from backend.combat.scanner import serpentine_coord_at, serpentine_index_of
 from backend.core.coords import ARROW_NAV_MAX_DISTANCE
 from backend.core.model import count_allocated_normal_planets
 from backend.parsing import extract_galaxy_system_coords, parse_galaxy_system_html
@@ -44,15 +45,21 @@ def record_sweep_page_locked(
     debris_on_page = sum(1 for s in slots if s.has_debris)
     free_on_page = sum(1 for s in slots if s.status_color == "free")
 
-    slots_for_scan = (
-        slots
-        if collect_col_flag
-        else tuple(s for s in slots if s.status_color != "free" or s.has_debris or s.is_spacia)
-    )
-    intel_sync.persist_galaxy_scan(page_gal, page_sys, slots_for_scan)
-    intel_sync.persist_galaxy_slots(slots_for_scan, refresh_targets=False)
+    intel_sync.persist_galaxy_scan(page_gal, page_sys, slots)
+    intel_sync.persist_galaxy_slots(slots, refresh_targets=False)
     if count_as_planned:
         counters.pages_scanned += 1
+    if batch.sweep_mode == "universe":
+        max_g = max_galaxies_for_ctx(ctx)
+        tot_uni = max_g * 400
+        done_idx = min(tot_uni, serpentine_index_of(page_gal, page_sys, max_galaxies=max_g) + 1)
+        counters.universe_pages_done = done_idx
+        counters.universe_next_coords = (
+            (1, 1) if done_idx >= tot_uni else serpentine_coord_at(done_idx, max_galaxies=max_g)
+        )
+        ctx.galaxy_sweep_mem["universe_pages_done"] = done_idx
+        ctx.galaxy_sweep_mem["universe_cursor_galaxy"] = counters.universe_next_coords[0]
+        ctx.galaxy_sweep_mem["universe_cursor_system"] = counters.universe_next_coords[1]
     counters.players_found += players_on_page
     counters.debris_found += debris_on_page
     if collect_col_flag:
@@ -70,6 +77,7 @@ def fetch_sweep_page_with_client(
     cur_gal: int,
     cur_sys: int,
     priority: str,
+    pure_arrows: bool = False,
     on_intermediate: Callable[[str, int, int], None],
 ) -> tuple[str, int, int, bool]:
     """Navigate `client` to `(cur_gal, cur_sys)` and return `(html, actual_gal, actual_sys, used_arrow)`."""
@@ -81,14 +89,12 @@ def fetch_sweep_page_with_client(
         if url_now:
             ctx.last_url = url_now
     if is_real_client_method(client, "step_galaxy_system"):
+        step_kwargs: dict[str, object] = {"galaxy": cur_gal, "system": cur_sys, "pace": False, "priority": priority}
         if supports_kwarg(client.step_galaxy_system, "on_intermediate_page"):
-            html, actual_gal, actual_sys = client.step_galaxy_system(
-                galaxy=cur_gal, system=cur_sys, pace=False, priority=priority, on_intermediate_page=on_intermediate
-            )
-        else:
-            html, actual_gal, actual_sys = client.step_galaxy_system(
-                galaxy=cur_gal, system=cur_sys, pace=False, priority=priority
-            )
+            step_kwargs["on_intermediate_page"] = on_intermediate
+        if pure_arrows and step_idx > 0 and supports_kwarg(client.step_galaxy_system, "max_arrow_distance"):
+            step_kwargs["max_arrow_distance"] = 400
+        html, actual_gal, actual_sys = client.step_galaxy_system(**step_kwargs)  # type: ignore[arg-type]
         try:
             nav_method = str(client.last_galaxy_nav_method or "")
         except AttributeError:
@@ -173,6 +179,11 @@ def compute_next_sweep_cursor(
 ) -> tuple[int, int]:
     """Compute the persisted cursor position after a live sweep finishes or aborts."""
     max_g = max_galaxies_for_ctx(ctx)
+    if not batch.sweep_targets:
+        return max(1, min(max_g, int(batch.cur_gal))), max(1, min(400, int(batch.cur_sys)))
+    if batch.sweep_mode == "universe" and counters.universe_next_coords is not None:
+        ug, us = counters.universe_next_coords
+        return max(1, min(max_g, int(ug))), max(1, min(400, int(us)))
     if batch.selection_mode == "contiguous":
         if counters.pages_scanned < len(batch.sweep_targets):
             cur_gal, cur_sys = batch.sweep_targets[counters.pages_scanned]
@@ -248,6 +259,7 @@ def execute_single_sweep_step(
                     cur_gal=cur_gal,
                     cur_sys=cur_sys,
                     priority=priority,
+                    pure_arrows=batch.pure_arrows,
                     on_intermediate=_on_inter,
                 )
                 if used_arrow:

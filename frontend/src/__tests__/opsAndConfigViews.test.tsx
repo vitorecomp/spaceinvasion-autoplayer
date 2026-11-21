@@ -295,7 +295,7 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     });
   });
 
-  it("renders and saves Smart 2-Phase Galaxy Scanner config fields (explore-first, near weight, attack weight)", async () => {
+  it("renders and saves 3-Mode Galaxy Scanner config fields (home sweeps/day, strategic budget, interval, min Spacia)", async () => {
     const { container } = render(
       <SeedProvider page="config">
         <ConfigView />
@@ -303,15 +303,16 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     );
 
     await waitFor(() => {
-      expect(container.querySelector("#cfg-galaxy_scan_explore_first")).not.toBeNull();
+      expect(container.querySelector("#cfg-home_galaxy_sweeps_per_day")).not.toBeNull();
     });
 
     const galaxyGroup = container.querySelector('[aria-labelledby="cfg-grp-galaxy"]')!;
     expect(galaxyGroup).not.toBeNull();
     for (const key of [
-      "galaxy_scan_explore_first",
-      "galaxy_scan_near_weight",
-      "galaxy_scan_attack_weight",
+      "home_galaxy_sweeps_per_day",
+      "strategic_sweep_budget",
+      "strategic_sweep_min_interval_minutes",
+      "strategic_sweep_min_spacia",
     ]) {
       const ctrl = galaxyGroup.querySelector(`#cfg-${key}`);
       expect(ctrl).not.toBeNull();
@@ -320,35 +321,34 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       const desc = item.querySelector(".config-item-desc")?.textContent || "";
       expect(desc.length).toBeGreaterThan(120);
     }
+    // Retired split keys are omitted from ConfigView
+    expect(galaxyGroup.querySelector("#cfg-galaxy_scan_refresh_pct")).toBeNull();
+    expect(galaxyGroup.querySelector("#cfg-galaxy_sweep_pages")).toBeNull();
 
-    const exploreBox = container.querySelector("#cfg-galaxy_scan_explore_first") as HTMLInputElement;
-    const nearInp = container.querySelector("#cfg-galaxy_scan_near_weight") as HTMLInputElement;
-    const attackInp = container.querySelector("#cfg-galaxy_scan_attack_weight") as HTMLInputElement;
-    expect(exploreBox.type).toBe("checkbox");
-    expect(exploreBox.checked).toBe(true);
-    expect(Number(nearInp.value)).toBe(2);
-    expect(Number(attackInp.value)).toBe(3);
-    expect(nearInp.min).toBe("0");
-    expect(nearInp.max).toBe("20");
-    expect(attackInp.min).toBe("0");
-    expect(attackInp.max).toBe("20");
+    const homeRunsInp = container.querySelector("#cfg-home_galaxy_sweeps_per_day") as HTMLInputElement;
+    const budgetInp = container.querySelector("#cfg-strategic_sweep_budget") as HTMLInputElement;
+    const intervalInp = container.querySelector(
+      "#cfg-strategic_sweep_min_interval_minutes"
+    ) as HTMLInputElement;
+    const minSpaciaInp = container.querySelector("#cfg-strategic_sweep_min_spacia") as HTMLInputElement;
+    expect(Number(homeRunsInp.value)).toBe(2);
+    expect(Number(budgetInp.value)).toBe(50);
+    expect(Number(intervalInp.value)).toBe(60);
+    expect(Number(minSpaciaInp.value)).toBe(2);
 
-    const exploreDesc =
-      exploreBox.closest(".config-item")!.querySelector(".config-item-desc")?.textContent || "";
-    expect(exploreDesc).toContain("1–400");
-    expect(exploreDesc.toLowerCase()).toContain("phase 2");
-
-    fireEvent.click(exploreBox);
-    fireEvent.change(nearInp, { target: { value: "4.5" } });
-    fireEvent.change(attackInp, { target: { value: "7" } });
+    fireEvent.change(homeRunsInp, { target: { value: "4" } });
+    fireEvent.change(budgetInp, { target: { value: "80" } });
+    fireEvent.change(intervalInp, { target: { value: "45" } });
+    fireEvent.change(minSpaciaInp, { target: { value: "3" } });
     fireEvent.click(container.querySelector("#btn-save-config")!);
 
     await waitFor(() => {
       const saved = postedCommands.find((c) => c.command === "update_config");
       expect(saved).toBeDefined();
-      expect(saved!.config.galaxy_scan_explore_first).toBe(false);
-      expect(Number(saved!.config.galaxy_scan_near_weight)).toBe(4.5);
-      expect(Number(saved!.config.galaxy_scan_attack_weight)).toBe(7);
+      expect(Number(saved!.config.home_galaxy_sweeps_per_day)).toBe(4);
+      expect(Number(saved!.config.strategic_sweep_budget)).toBe(80);
+      expect(Number(saved!.config.strategic_sweep_min_interval_minutes)).toBe(45);
+      expect(Number(saved!.config.strategic_sweep_min_spacia)).toBe(3);
     });
   });
 

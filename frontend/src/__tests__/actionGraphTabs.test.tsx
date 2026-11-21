@@ -1058,13 +1058,15 @@ describe("ActionGraph 4-Tab Workspace", () => {
       expect(runCmd?.refresh).toBe(true);
     });
 
-    // Tab 4: Fleet / Attack Planner (53+ parameters across Combat, Logistics, Scanner, Shipyard & Tech)
+    // Tab 4: Fleet / Attack Planner (50+ parameters across Combat, Logistics, Scanner, Shipyard & Tech)
     fireEvent.click(document.getElementById("ag-tab-btn-fleet-planner")!);
     await waitFor(() => {
       expect(document.getElementById("ag-flt-control-panel")).not.toBeNull();
     });
-    assertPanelHasDetailedDocs("ag-flt-control-panel", 53, "btn-flt-help-toggle");
+    assertPanelHasDetailedDocs("ag-flt-control-panel", 50, "btn-flt-help-toggle");
     expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("combat_safety_margin");
+    expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("home_galaxy_sweeps_per_day");
+    expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("strategic_sweep_budget");
     expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("attack_min_res_per_hour");
     expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("recycle_min_res_per_hour");
     expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("ai_resource_spare_pct");
