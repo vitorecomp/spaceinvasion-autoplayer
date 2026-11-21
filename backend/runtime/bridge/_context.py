@@ -33,6 +33,7 @@ from backend.runtime.bridge._helpers import (
     safe_hourly_budget,
     safe_limiter_wait,
 )
+from backend.runtime.bridge._plan_eval_state import PlanEvalRuntime
 from backend.runtime.bridge.snapshot import SnapshotPublisher
 from backend.runtime.postgres_ctl import is_container_runtime
 from backend.session import browser as browser_mod
@@ -220,6 +221,7 @@ class BridgeContext:
         self.field_conflicts_mem: dict[str, dict[str, object]] = {}
         self.notified_field_conflict_keys: set[str] = set()
         self.adaptive_idle_buckets: dict[int, dict[str, object]] = {}
+        self.plan_eval = PlanEvalRuntime()
         self.transport_realized_utilization: float = BridgeConstants.TRANSPORT_UTIL_DEFAULT
         self.delivered_transport_events: list[dict[str, object]] = []
         self.infra_transport_spend_ledger: list[dict[str, object]] = []

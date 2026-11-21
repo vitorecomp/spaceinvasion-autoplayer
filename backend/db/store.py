@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+import logging
 from types import TracebackType
 
 from sqlalchemy import Engine, inspect, text
@@ -22,7 +23,8 @@ from backend.db.migrations import (
     upgrade_database,
     verify_models_match_migrations,
 )
-from backend.db.queries.dashboard import GAME_REQUIRED_TABLES, query_db_summary, query_db_verify
+from backend.db.migrations.baseline import BASELINE_TABLE_NAMES
+from backend.db.queries.dashboard import query_db_summary, query_db_verify
 from backend.db.repos import (
     ColoniesRepository,
     GalaxyRepository,
@@ -30,6 +32,7 @@ from backend.db.repos import (
     ManualQueueRepository,
     MessagesRepository,
     NotificationsRepository,
+    PlanEvalRepository,
     PlannerRunsRepository,
     RaidsRepository,
     SettingsRepository,
@@ -47,10 +50,12 @@ from backend.db.session import (
     db_uow,
 )
 
+_LOGGER = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class StoreRepositories:
-    """All 11 typed ORM repositories bound to a single active unit-of-work `Session`."""
+    """All 12 typed ORM repositories bound to a single active unit-of-work `Session`."""
 
     session: Session
     notifications: NotificationsRepository
@@ -64,10 +69,11 @@ class StoreRepositories:
     snapshots: SnapshotsRepository
     intel: IntelRepository
     galaxy: GalaxyRepository
+    plan_eval: PlanEvalRepository
 
     @classmethod
     def from_session(cls, session: Session) -> StoreRepositories:
-        """Bind all 11 ORM repositories to an open transactional `Session`."""
+        """Bind all 12 ORM repositories to an open transactional `Session`."""
         return cls(
             session=session,
             notifications=NotificationsRepository(session),
@@ -81,6 +87,7 @@ class StoreRepositories:
             snapshots=SnapshotsRepository(session),
             intel=IntelRepository(session),
             galaxy=GalaxyRepository(session),
+            plan_eval=PlanEvalRepository(session),
         )
 
 
@@ -151,12 +158,12 @@ class DatabaseStore:
             yield active_session
 
     def bind(self, session: Session) -> StoreRepositories:
-        """Bind all 11 typed ORM repositories to an existing active `Session`."""
+        """Bind all 12 typed ORM repositories to an existing active `Session`."""
         return StoreRepositories.from_session(session)
 
     @contextmanager
     def repositories(self) -> Iterator[StoreRepositories]:
-        """Run one atomic transaction yielding all 11 repositories bound to the same `Session`."""
+        """Run one atomic transaction yielding all 12 repositories bound to the same `Session`."""
         with db_uow(self._db_engine) as active_session:
             yield StoreRepositories.from_session(active_session)
 
@@ -204,6 +211,58 @@ class DatabaseStore:
         """Bind `GalaxyRepository` to `session`."""
         return GalaxyRepository(session)
 
+    def try_record_plan_eval_sample(
+        self,
+        *,
+        planner_mode: str,
+        adaptive_execution: bool,
+        plan_run_id: int | None,
+        totals: Mapping[str, object],
+        empire: Mapping[str, object],
+        colonies: Sequence[Mapping[str, object]],
+        ts: float | None = None,
+    ) -> bool:
+        """Insert one plan evaluation sample; a database fault is logged and returns False.
+
+        Evaluation telemetry is written from the planning cycle, so it must never stop the cycle.
+        """
+        try:
+            with db_uow(self._db_engine) as active_session:
+                _rec, inserted = PlanEvalRepository(active_session).record_sample(
+                    planner_mode=planner_mode,
+                    adaptive_execution=adaptive_execution,
+                    plan_run_id=plan_run_id,
+                    totals=totals,
+                    empire=empire,
+                    colonies=colonies,
+                    ts=ts,
+                )
+            return inserted
+        except SQLAlchemyError:
+            _LOGGER.warning("Plan evaluation sample was not stored", exc_info=True)
+            return False
+
+    def try_record_runtime_event(
+        self,
+        kind: str,
+        *,
+        source: str = "",
+        message: str = "",
+        details: Mapping[str, object] | None = None,
+        plan_run_id: int | None = None,
+        ts: float | None = None,
+    ) -> bool:
+        """Append one lifecycle event; a database fault is logged and returns False."""
+        try:
+            with db_uow(self._db_engine) as active_session:
+                PlanEvalRepository(active_session).record_event(
+                    kind, source=source, message=message, details=details, plan_run_id=plan_run_id, ts=ts
+                )
+            return True
+        except (SQLAlchemyError, ValueError):
+            _LOGGER.warning("Runtime event %r was not stored", kind, exc_info=True)
+            return False
+
     def ensure_ready(
         self,
         *,
@@ -221,7 +280,7 @@ class DatabaseStore:
         current_rev = get_current_revision(self._db_engine)
         if current_rev is None and allow_stamp_existing:
             existing = set(inspect(self._db_engine.engine).get_table_names(schema="public"))
-            if all(tbl in existing for tbl in GAME_REQUIRED_TABLES):
+            if all(tbl in existing for tbl in BASELINE_TABLE_NAMES):
                 stamp_res = stamp_baseline_database(self._db_engine, verify_schema=False)
                 upgrade_res = upgrade_database(self._db_engine, "head", backup_fn=backup_fn)
                 if verify_schema:

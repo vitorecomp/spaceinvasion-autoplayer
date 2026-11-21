@@ -65,14 +65,15 @@ _REQUIRED_GATEWAY_ATTRS: tuple[str, ...] = tuple(
         "get_config_optimizer_specializations update_config_optimizer_specializations "
         "get_reserved_building_floors update_reserved_building_floor "
         "get_active_ai_planner list_ai_planner_runs record_ai_planner_run "
-        "list_field_conflict_prompts upsert_field_conflict_prompt resolve_field_conflict_prompt"
+        "list_field_conflict_prompts upsert_field_conflict_prompt resolve_field_conflict_prompt "
+        "record_plan_eval_sample get_plan_eval_samples record_runtime_event get_runtime_events"
     ).split()
 )
 
 
 def test_dsn_helpers_notebook_shim_and_postgres_ctl_pure_contracts() -> None:
     """Pure DSN parsing, redaction, notebook shim, and container helpers obey contracts."""
-    assert len(_REQUIRED_GATEWAY_ATTRS) == 92
+    assert len(_REQUIRED_GATEWAY_ATTRS) == 96
     gateway_members = frozenset(dir(RuntimeDatabaseGateway))
     for attr_name in _REQUIRED_GATEWAY_ATTRS:
         assert attr_name in gateway_members, f"Missing gateway attr: {attr_name}"
@@ -320,13 +321,13 @@ def test_runtime_db_gateway_config_store_and_migrations_cli_end_to_end(
         _verify_combat_intel_and_colonies(gw)
         summ = gw.summary()
         ver = gw.verify_schema(full_integrity=True)
-        assert ver["ok"] is True and ver["alembic_revision"] == "0004"
+        assert ver["ok"] is True and ver["alembic_revision"] == "0005"
         assert isinstance(summ["schema"], dict)
-        assert summ["schema"]["alembic_revision"] == "0004"
-        assert summ["schema"]["target_version_tag"] == "0004"
+        assert summ["schema"]["alembic_revision"] == "0005"
+        assert summ["schema"]["target_version_tag"] == "0005"
         assert summ["schema"]["up_to_date"] is True
         assert summ["schema"]["pending_count"] == 0
-        assert isinstance(summ["counts"], dict) and len(summ["counts"]) == 39 and "meta" not in summ["counts"]
+        assert isinstance(summ["counts"], dict) and len(summ["counts"]) == 41 and "meta" not in summ["counts"]
         recent = summ["recent_actions"]
         assert isinstance(recent, list) and len(recent) >= 2
         assert set(recent[0]) == {

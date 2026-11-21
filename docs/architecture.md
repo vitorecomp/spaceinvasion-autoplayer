@@ -32,7 +32,7 @@ flowchart TB
   end
 
   subgraph Tier1["Tier 1 — Stateful Infrastructure"]
-    PG["PostgreSQL 16 (40 Tables: 19 Hot + 21 History)"]
+    PG["PostgreSQL 16 (42 Tables: 19 Hot + 23 History)"]
     CHROME["Chrome DevTools (:9222 / noVNC :7900)"]
   end
 

@@ -53,8 +53,10 @@ _HISTORY_TABLES: tuple[str, ...] = (
     "field_conflict_events",
     "hourly_production_history",
     "schema_migration_events",
+    "plan_eval_samples",
+    "runtime_events",
 )
-_ALL_40_TABLES: tuple[str, ...] = (*_HOT_TABLES, *_HISTORY_TABLES)
+_ALL_42_TABLES: tuple[str, ...] = (*_HOT_TABLES, *_HISTORY_TABLES)
 
 _STALE_DOC_TOKENS: tuple[str, ...] = (
     "ga_nn",
@@ -89,8 +91,8 @@ def test_generate_docs_check_passes_with_zero_drift() -> None:
     assert len(cmd_headings) == 60
 
 
-def test_core_docs_have_zero_stale_tokens_and_cover_all_40_tables() -> None:
-    """Rewritten core docs omit removed legacy artifacts, remove stale docs, and list all 40 PG tables."""
+def test_core_docs_have_zero_stale_tokens_and_cover_all_42_tables() -> None:
+    """Rewritten core docs omit removed legacy artifacts, remove stale docs, and list all 42 PG tables."""
     assert not (REPO_ROOT / "docs" / "project.md").exists()
     assert not (REPO_ROOT / "docs" / "testing").exists()
 
@@ -108,8 +110,8 @@ def test_core_docs_have_zero_stale_tokens_and_cover_all_40_tables() -> None:
             assert token not in text, f"Stale token {token!r} found in {path.relative_to(REPO_ROOT)}"
 
     mer_text = (REPO_ROOT / "docs" / "database-mer.md").read_text(encoding="utf-8")
-    assert len(_ALL_40_TABLES) == 40
-    for table_name in _ALL_40_TABLES:
+    assert len(_ALL_42_TABLES) == 42
+    for table_name in _ALL_42_TABLES:
         assert f"`{table_name}`" in mer_text, f"Table {table_name!r} missing from docs/database-mer.md"
 
 

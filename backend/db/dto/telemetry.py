@@ -24,6 +24,7 @@ class ActionHistoryRecord:
     dry_run: bool
     reason: str | None
     message: str | None
+    details_json: str | None = None
 
 
 @dataclass(frozen=True)

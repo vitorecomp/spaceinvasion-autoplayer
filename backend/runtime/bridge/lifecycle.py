@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     redact_api_payload,
     safe_api_int,
 )
+from backend.runtime.bridge._ledgers_plan_eval import EVENT_GATE_DETECTED, record_runtime_event
 from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_adaptive_idle_buckets,
     hydrate_bot_control_and_scalars,
@@ -238,6 +239,7 @@ class BridgeLifecycleService:
             except BRIDGE_RUNTIME_ERRORS:
                 _LOGGER.warning("Failed to persist CAPTCHA gate notification", exc_info=True)
         if not already_blocked:
+            record_runtime_event(ctx, EVENT_GATE_DETECTED, message=msg)
             self.persist_runtime_state()
 
     def ack_captcha_notifications_locked(self) -> None:

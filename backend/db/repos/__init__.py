@@ -1,4 +1,4 @@
-"""Typed SQLAlchemy 2.0 ORM repositories for all 11 SpaceInvasion database table families."""
+"""Typed SQLAlchemy 2.0 ORM repositories for all 12 SpaceInvasion database table families."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from backend.db.repos.notifications import (
     format_notification_code,
     parse_notification_id,
 )
+from backend.db.repos.plan_eval import PLAN_EVAL_SAMPLE_SECONDS, PlanEvalRepository, plan_eval_bucket
 from backend.db.repos.planner_runs import PlannerRunsRepository
 from backend.db.repos.queue import ManualQueueRepository
 from backend.db.repos.raids import BattleReportInput, RaidsRepository
@@ -27,6 +28,7 @@ from backend.db.repos.snapshots import (
 from backend.db.repos.telemetry import TelemetryRepository, UniverseResearchMaxInput
 
 __all__ = [
+    "PLAN_EVAL_SAMPLE_SECONDS",
     "BattleReportInput",
     "ColoniesRepository",
     "ColonyCandidateHotInput",
@@ -37,6 +39,7 @@ __all__ = [
     "ManualQueueRepository",
     "MessagesRepository",
     "NotificationsRepository",
+    "PlanEvalRepository",
     "PlanetSnapshotInput",
     "PlannerRunsRepository",
     "RaidsRepository",
@@ -53,6 +56,7 @@ __all__ = [
     "format_notification_code",
     "normalize_floors",
     "parse_notification_id",
+    "plan_eval_bucket",
     "refresh_colony_candidates_hot",
     "refresh_galaxy_sectors_hot",
 ]

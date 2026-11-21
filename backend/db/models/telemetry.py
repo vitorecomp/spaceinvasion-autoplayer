@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import CheckConstraint, Index, desc, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from backend.db.models.base import Base, identity_pk
+from backend.db.models.base import Base, JsonbText, identity_pk
 
 
 class ActionHistory(Base):
@@ -41,6 +41,7 @@ class ActionHistory(Base):
     dry_run: Mapped[int] = mapped_column()
     reason: Mapped[str | None] = mapped_column()
     message: Mapped[str | None] = mapped_column()
+    details_json: Mapped[str | None] = mapped_column(JsonbText())
 
 
 class HourlyProductionHistory(Base):

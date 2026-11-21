@@ -20,6 +20,7 @@ from backend.runtime.bridge._db_gateway_common import server_day_key
 from backend.runtime.bridge._db_gateway_intel import _IntelGatewayMixin
 from backend.runtime.bridge._db_gateway_meta import _MetaGatewayMixin, _sanitize_custom_planet_name
 from backend.runtime.bridge._db_gateway_ops import _OpsGatewayMixin
+from backend.runtime.bridge._db_gateway_plan_eval import _PlanEvalGatewayMixin
 from backend.runtime.bridge._db_gateway_startup import run_gateway_startup_maintenance
 from backend.runtime.bridge._db_gateway_state import _StateGatewayMixin
 from backend.runtime.bridge._db_gateway_telemetry import _normalize_cargo_dict, _TelemetryGatewayMixin
@@ -30,10 +31,11 @@ class RuntimeDatabaseGateway(
     _OpsGatewayMixin,
     _StateGatewayMixin,
     _TelemetryGatewayMixin,
+    _PlanEvalGatewayMixin,
     _CombatGatewayMixin,
     _IntelGatewayMixin,
 ):
-    """ORM-backed runtime gateway exposing the 92-method persistence surface over `DatabaseStore`."""
+    """ORM-backed runtime gateway exposing the 96-method persistence surface over `DatabaseStore`."""
 
     def __init__(
         self,

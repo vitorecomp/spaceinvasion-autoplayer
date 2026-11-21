@@ -159,6 +159,8 @@ class PlanAssemblyService:
                     persist_auto_satisfied=persist_auto,
                     reconcile_metal_production=False,
                 )
+            if persist_auto:
+                self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
             return actions, None
 
         actions = plan_actions(
@@ -178,6 +180,8 @@ class PlanAssemblyService:
                 persist_auto_satisfied=persist_auto,
                 reconcile_metal_production=True,
             )
+        if persist_auto:
+            self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
         return actions, None
 
     def plan_with_context(

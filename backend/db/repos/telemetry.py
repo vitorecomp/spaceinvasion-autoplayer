@@ -76,6 +76,7 @@ def _action_to_dto(row: ActionHistory) -> ActionHistoryRecord:
         dry_run=bool(row.dry_run),
         reason=row.reason,
         message=row.message,
+        details_json=row.details_json,
     )
 
 
@@ -101,6 +102,7 @@ class TelemetryRepository:
         target_name: str | None = None,
         target_level: int | None = None,
         reason: str = "",
+        details: Mapping[str, object] | None = None,
         ts: float | None = None,
     ) -> ActionHistoryRecord:
         """Append one commander action audit record to `action_history`."""
@@ -119,6 +121,7 @@ class TelemetryRepository:
             dry_run=1 if dry_run else 0,
             reason=sanitize_text(reason),
             message=sanitize_text(message),
+            details_json=dumps_json(dict(details)) if details else None,
         )
         self._session.add(row)
         self._session.flush()

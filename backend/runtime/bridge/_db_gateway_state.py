@@ -335,6 +335,7 @@ class _StateGatewayMixin(_GatewayCore):
         executed: bool = False,
         dry_run: bool = False,
         message: str = "",
+        details: Mapping[str, object] | None = None,
         ts: float | None = None,
     ) -> None:
         """Append one commander action audit record to `action_history`."""
@@ -362,6 +363,7 @@ class _StateGatewayMixin(_GatewayCore):
                 dry_run=dry_run,
                 reason=_clean_str(act_map.get("reason")),
                 message=message,
+                details=details,
                 ts=ts,
             )
         self._bump_change()
