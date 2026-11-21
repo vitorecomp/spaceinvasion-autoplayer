@@ -87,6 +87,25 @@ class _SlotReservations:
         return act
 
 
+def _spy_demand_planet_ids(
+    cfg: StrategyConfig,
+    spy_actions: Sequence[tuple[_SpySortKey, PlannedAction]],
+    colony_spy_actions: Sequence[tuple[_ColonySpySortKey, PlannedAction]],
+) -> set[int]:
+    """Colonies that need the reserved Spy slot: those with a probe flight the config lets fly.
+
+    Scouting a raid target needs `allow_galaxy_scan`; a free-slot probe for colonizing flies with
+    `allow_galaxy_scan` or `allow_colonize`. A probe flight the config forbids must not keep a slot
+    empty: until this rule, `allow_colonize` alone kept the slot reserved for raid scouting that
+    `allow_galaxy_scan=false` had grounded.
+    """
+    raid_scout_ok = bool(cfg.allow_galaxy_scan)
+    colony_probe_ok = bool(cfg.allow_galaxy_scan or cfg.allow_colonize)
+    return {sa.planet_id for _, sa in spy_actions if sa.executable_now or raid_scout_ok} | {
+        sa.planet_id for _, sa in colony_spy_actions if sa.executable_now or colony_probe_ok
+    }
+
+
 def _gate_strict_spy_list(
     entries: list[tuple[_KT, PlannedAction]],
     ctx: _FleetContext,
