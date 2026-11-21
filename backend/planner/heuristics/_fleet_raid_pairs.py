@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
+from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
-from backend.combat.raid_fleet import select_raid_fleet
+from backend.combat.raid_fleet import capped_target_cargo_floor, select_raid_fleet, too_small_for_capped_target
 from backend.combat.simulator import RaidRecommendation, score_raid_target
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
-from backend.planner.heuristics._common import _safe_strategy_float
+from backend.core.raid_ships import RAID_CARGO_HULL_KEYS
+from backend.planner.heuristics._cargo_helpers import _in_flight_ship_counts
+from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
 
 
@@ -25,6 +28,8 @@ class _AttackCandidate:
     hold_tut: bool
     ships: dict[str, int]
     hold_ships: bool = False
+    # Cargo room that would make the raid large enough for its target; 0 when the raid may fly as it is.
+    hold_cargo_floor: int = 0
 
 
 @dataclass(frozen=True)
@@ -40,14 +45,29 @@ class _RaidRules:
     min_loot: float
     min_rph: float
     safety_margin: float
+    capped_floor: int
 
 
-def _raid_rules(cfg: StrategyConfig) -> _RaidRules:
+def _raid_cargo_room(state: GameState, ctx: _FleetContext) -> int:
+    """Return the cargo room of every raid cargo hull the empire owns: docked at a raid origin or in flight."""
+    hulls = dict.fromkeys(RAID_CARGO_HULL_KEYS, 0)
+    for _planet, ships in ctx.pools.attack_planets:
+        for key in RAID_CARGO_HULL_KEYS:
+            hulls[key] += max(0, ships.get(key, 0))
+    in_flight = _in_flight_ship_counts(state).get("empire_in_flight")
+    if isinstance(in_flight, Mapping):
+        for key in RAID_CARGO_HULL_KEYS:
+            hulls[key] += max(0, _safe_strategy_int(in_flight.get(key, 0), 0))
+    return fleet_cargo_capacity({key: count for key, count in hulls.items() if count > 0})
+
+
+def _raid_rules(cfg: StrategyConfig, state: GameState, ctx: _FleetContext) -> _RaidRules:
     margin = _safe_strategy_float(getattr(cfg, "combat_safety_margin", 1.4), 1.4)
     return _RaidRules(
         min_loot=max(0.0, _safe_strategy_float(getattr(cfg, "raid_min_loot_spice_eq", 1500.0), 1500.0)),
         min_rph=max(0.0, _safe_strategy_float(getattr(cfg, "attack_min_res_per_hour", 0.0), 0.0)),
         safety_margin=margin if margin > 0.0 else 1.4,
+        capped_floor=capped_target_cargo_floor(_raid_cargo_room(state, ctx)),
     )
 
 
@@ -95,6 +115,19 @@ def _score_pair(
     rph = estimate_resource_per_hour(total_res, flight_s)
     if not ctx.tutorial_fight_pending and rules.min_rph > 0.0 and rph < rules.min_rph - 1e-6:
         return None
+    # A Spacia and an active player take three attacks in 24 hours; an inactive player has no cap.
+    # A small raid may be the first of them, never the second or third: those stay for a large fleet.
+    capped = rec.is_spacia or not rec.is_inactive
+    if (
+        capped
+        and ctx.pools.has_attack_fleet
+        and not ctx.tutorial_fight_pending
+        and too_small_for_capped_target(ships, entry.report, rules.capped_floor)
+        and ctx.bash_tracker.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now) > 0
+    ):
+        return _AttackCandidate(
+            origin, rec, total_res, flight_s, rph, False, hold_tut, ships, hold_cargo_floor=rules.capped_floor
+        )
     return _AttackCandidate(origin, rec, total_res, flight_s, rph, can_exec, hold_tut, ships)
 
 
@@ -116,13 +149,18 @@ def plan_raid_pairs(
     on hulls another raid already took. A target no hull is left for stays in the plan on hold, shown
     with the fleet of its best origin. Until 2026-11-21 a target went to whichever origin seemed to
     have a free slot, and every raid took every hull docked.
+
+    A raid that is too small for a target with an attack cap (`too_small_for_capped_target`) flies
+    only when the target had no attack in 24 hours. Otherwise it is never chosen and takes no hull: the
+    target stays in the plan on hold until an origin has docked enough cargo room, and the attacks it
+    has left are kept for a fleet that fills them.
     """
     has_fleet = ctx.pools.has_attack_fleet
     origins = ctx.pools.attack_planets if has_fleet else [(ctx.pools.origin, {"s1": 1})]
     planet_of = {planet.planet_id: planet for planet, _ships in origins}
     docked = {planet.planet_id: dict(ships) for planet, ships in origins}
     entry_of = {entry.norm_coords: entry for entry in attack_entries}
-    rules = _raid_rules(cfg)
+    rules = _raid_rules(cfg, state, ctx)
 
     def score(origin_id: int, targets: Iterable[str]) -> dict[str, _AttackCandidate]:
         scored: dict[str, _AttackCandidate] = {}
@@ -132,8 +170,11 @@ def plan_raid_pairs(
                 scored[target] = cand
         return scored
 
+    def large_enough(scored: Mapping[str, _AttackCandidate]) -> dict[str, _AttackCandidate]:
+        return {target: cand for target, cand in scored.items() if cand.hold_cargo_floor <= 0}
+
     with_all_hulls = {origin_id: score(origin_id, entry_of) for origin_id in docked}
-    open_pairs = {origin_id: dict(scored) for origin_id, scored in with_all_hulls.items()}
+    open_pairs = {origin_id: large_enough(scored) for origin_id, scored in with_all_hulls.items()}
     chosen: dict[str, _AttackCandidate] = {}
     while has_fleet:
         ranked = [
@@ -150,7 +191,7 @@ def plan_raid_pairs(
         for other_id, scored in open_pairs.items():
             scored.pop(target, None)
             if other_id == origin_id:
-                open_pairs[other_id] = score(other_id, list(scored)) if docked[other_id] else {}
+                open_pairs[other_id] = large_enough(score(other_id, list(scored))) if docked[other_id] else {}
 
     payloads: list[_AttackWorkPayload] = []
     for target, entry in entry_of.items():
@@ -159,7 +200,9 @@ def plan_raid_pairs(
             options = [scored[target] for scored in with_all_hulls.values() if target in scored]
             if not options:
                 continue
-            best = min(options, key=lambda option: _rank(option, target))
-            picked = replace(best, can_exec=False, hold_ships=True) if has_fleet else best
+            # A fleet that is large enough once its hulls are back is shown before one that is too small.
+            best = min(options, key=lambda option: (option.hold_cargo_floor > 0, _rank(option, target)))
+            waits_for_hulls = has_fleet and best.hold_cargo_floor <= 0
+            picked = replace(best, can_exec=False, hold_ships=True) if waits_for_hulls else best
         payloads.append(_AttackWorkPayload(target, entry.tag, entry.target_label, [picked]))
     return payloads
