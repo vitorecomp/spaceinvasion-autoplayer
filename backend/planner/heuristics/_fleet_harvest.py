@@ -18,6 +18,7 @@ from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
 from backend.core.raid_ships import format_raid_fleet_note
+from backend.core.raid_slots import LARGE_RAID_NOTE
 from backend.planner.heuristics._common import (
     _safe_strategy_float,
     _safe_strategy_int,
@@ -234,6 +235,8 @@ def _assign_attack_item(
         gates.append(f"fleet too small for a target attacked in the last day ({room_txt} of {floor_txt} cargo room)")
     gate_suffix = f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
     fleet_note = f" {format_raid_fleet_note(best_ac.ships)}" if ctx.pools.has_attack_fleet else ""
+    if best_ac.large and best_ac.can_exec:
+        fleet_note += f" {LARGE_RAID_NOTE}"
     tut_prefix = "Tutorial fight: " if ctx.tutorial_fight_pending else ""
     ratio_disp: float | str = rec.combat.power_ratio if rec.combat.power_ratio != float("inf") else "INF"
     return (

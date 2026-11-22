@@ -224,7 +224,9 @@ def test_a_grounded_probe_flight_does_not_claim_the_reserved_slot() -> None:
 
 
 def test_planner_gives_the_last_slot_to_a_raid_while_scouting_is_switched_off() -> None:
-    hub = _planet(HUB, "02:380:12", fleet_base=3, ships={"s2": 20, "s10": 5})
+    # Three Large transports: a small raid. A large one is first in line for a slot since 2026-11-22
+    # and does not wait for the probe at all (tests/unit/planner/test_large_raid_slots.py).
+    hub = _planet(HUB, "02:380:12", fleet_base=3, ships={"s2": 3, "s10": 5})
     targets = (_inactive("02:380:15", 4_000_000), _inactive("02:380:05", 0, spied=False))
     state = _state(
         (hub,),

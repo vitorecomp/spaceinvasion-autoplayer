@@ -17,6 +17,7 @@ from backend.core.model import (
     count_in_flight_spy_fleets_for_planet,
     is_in_flight_fleet_job,
 )
+from backend.core.raid_slots import is_large_raid, keep_slots_for_large_raids
 from backend.core.transport_hulls import transport_hulls_available
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
@@ -221,6 +222,8 @@ def _maybe_hold_reason(
 ) -> tuple[str, str] | None:
     if used_slots >= max_slots:
         return "full", f"[Hold: Fleet slots full ({used_slots}/{max_slots} in flight)]"
+    if is_large_raid(act):
+        eff_res = tr_res = st_res = 0  # first in line: only a colony ship keeps a slot from it
     if eff_res > 0 and used_slots >= max_slots - eff_res:
         return (
             "reserved for spy",
@@ -290,7 +293,7 @@ def apply_fleet_slot_holds(
     cfg: StrategyConfig | None = None,
     re_sort_priority: bool = False,
 ) -> list[PlannedAction]:
-    """Enforce hierarchical per-planet fleet slot reservations (Spy -> Transport -> Colonize -> Station -> Raid)."""
+    """Enforce per-planet fleet slot reservations (Colonize and large raid, Spy, Transport, Station, Raid)."""
     if not actions or not state.planets:
         return actions
     eff_cfg = cfg or ctx.strategy_config
@@ -369,6 +372,9 @@ def apply_fleet_slot_holds(
             out.append(upd)
             continue
         out.append(act)
+    max_by_pid = {p.planet_id: max_fleet_slots_for_planet(ctx, p) for p in state.planets}
+    kept = keep_slots_for_large_raids(out, used_by_pid, max_by_pid)
+    changed, out = changed or kept != out, kept
     if changed and re_sort_priority:
         _sort_actions_by_priority(out)
     return out

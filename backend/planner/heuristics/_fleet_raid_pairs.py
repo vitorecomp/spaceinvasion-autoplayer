@@ -7,7 +7,12 @@ from dataclasses import dataclass, replace
 
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
-from backend.combat.raid_fleet import capped_target_cargo_floor, select_raid_fleet, too_small_for_capped_target
+from backend.combat.raid_fleet import (
+    capped_target_cargo_floor,
+    is_large_raid_loot,
+    select_raid_fleet,
+    too_small_for_capped_target,
+)
 from backend.combat.simulator import RaidRecommendation, score_raid_target
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
@@ -30,6 +35,8 @@ class _AttackCandidate:
     hold_ships: bool = False
     # Cargo room that would make the raid large enough for its target; 0 when the raid may fly as it is.
     hold_cargo_floor: int = 0
+    # A large raid that is ready is first in line for a fleet slot of its colony (`backend/core/raid_slots.py`).
+    large: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,7 +135,8 @@ def _score_pair(
         return _AttackCandidate(
             origin, rec, total_res, flight_s, rph, False, hold_tut, ships, hold_cargo_floor=rules.capped_floor
         )
-    return _AttackCandidate(origin, rec, total_res, flight_s, rph, can_exec, hold_tut, ships)
+    large = can_exec and not ctx.tutorial_fight_pending and is_large_raid_loot(total_res, rules.capped_floor)
+    return _AttackCandidate(origin, rec, total_res, flight_s, rph, can_exec, hold_tut, ships, large=large)
 
 
 def _rank(cand: _AttackCandidate, target: str) -> tuple[float, int, float, int, str]:
@@ -203,6 +211,6 @@ def plan_raid_pairs(
             # A fleet that is large enough once its hulls are back is shown before one that is too small.
             best = min(options, key=lambda option: (option.hold_cargo_floor > 0, _rank(option, target)))
             waits_for_hulls = has_fleet and best.hold_cargo_floor <= 0
-            picked = replace(best, can_exec=False, hold_ships=True) if waits_for_hulls else best
+            picked = replace(best, can_exec=False, hold_ships=True, large=False) if waits_for_hulls else best
         payloads.append(_AttackWorkPayload(target, entry.tag, entry.target_label, [picked]))
     return payloads

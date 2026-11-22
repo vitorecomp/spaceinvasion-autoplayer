@@ -1,4 +1,4 @@
-"""Strict per-planet fleet slot reservation and gating (SPY -> TRANSPORT -> COLONIZE -> STATION -> HARVEST)."""
+"""Per-planet fleet slot reservation and gating: SPY, TRANSPORT, COLONIZE, STATION, HARVEST; a large raid first."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import TypeVar
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.core.raid_slots import is_large_raid
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _FleetContext, _S8PoolEntry
 from backend.planner.heuristics._fleet_helper_builds import _ColonizeSortKey, _ColonySpySortKey
@@ -67,6 +68,8 @@ class _SlotReservations:
         tr_res = self.tr_res_by_planet.get(p_obj.planet_id, 0)
         col_res = self.col_res_by_planet.get(p_obj.planet_id, 0)
         st_res = self.st_res_by_planet.get(p_obj.planet_id, 0)
+        if is_large_raid(act):
+            eff_res = tr_res = st_res = 0  # first in line: only a colony ship keeps a slot from it
         checks = (
             (eff_res, max_p_slots - eff_res, "reserved for spy", "Spy probes"),
             (tr_res, max_p_slots - eff_res - tr_res, "reserved for transport", "Transport"),

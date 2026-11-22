@@ -20,6 +20,10 @@ PLUNDER_DIVISOR: int = 2
 # A raid on a target with an attack cap needs one part in this many of the empire's raid cargo room
 # (see `too_small_for_capped_target`). A whole number, so that no stock or hull count overflows a float.
 CAPPED_TARGET_CARGO_DIVISOR: int = 20
+# A raid that brings less than this is never first in line for a fleet slot, however small the
+# empire's fleet (see `is_large_raid_loot`). The rule was measured on an empire with 3.8 million of raid
+# cargo room, where recycling brought about 7,000 an hour per fleet slot.
+LARGE_RAID_MIN_LOOT: int = 100_000
 # Beyond this the loot per second of two fleets is not told apart; it only keeps the division in float range.
 _RATE_CEILING: int = 10**18
 
@@ -98,10 +102,22 @@ def too_small_for_capped_target(fleet: Mapping[str, int], report: SpyReportLike,
     return fleet_cargo_capacity(fleet) < min(lootable_resources(report), max(0, floor))
 
 
+def is_large_raid_loot(expected_loot: int, floor: int) -> bool:
+    """Tell whether a raid expected to bring `expected_loot` is first in line for a fleet slot of its colony.
+
+    It has to bring `floor`, the twentieth of the empire's raid cargo room that
+    `capped_target_cargo_floor` returns, and at least `LARGE_RAID_MIN_LOOT`. A raid on a target whose
+    stock is unknown expects nothing and is never large.
+    """
+    return expected_loot >= max(floor, LARGE_RAID_MIN_LOOT)
+
+
 __all__ = [
     "CAPPED_TARGET_CARGO_DIVISOR",
+    "LARGE_RAID_MIN_LOOT",
     "PLUNDER_DIVISOR",
     "capped_target_cargo_floor",
+    "is_large_raid_loot",
     "lootable_resources",
     "select_raid_fleet",
     "too_small_for_capped_target",
