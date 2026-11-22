@@ -1,6 +1,6 @@
 # Fleet plan: cargo space to the raids
 
-**Status: built on 2026-11-21 and live since 08:06 UTC that day. Not judged yet: see [How it will be judged](#how-it-will-be-judged).** A fourth rule, for small raids on targets with an attack cap, went live at 23:55 UTC the same day: see [After the first day](#after-the-first-day-small-raids-on-capped-targets). It is not an AI-Planner plan. It changes how the rule-based fleet planner uses fleet slots and cargo ships, whichever planner runs the buildings.
+**Status: built on 2026-11-21 and live since 08:06 UTC that day. Read after 24 hours on 2026-11-22: raids and recycling brought a third more, and so did the fleet slots; see [Reading after 24 hours](#reading-after-24-hours).** A fourth rule, for small raids on targets with an attack cap, went live at 23:55 UTC the same day: see [After the first day](#after-the-first-day-small-raids-on-capped-targets). It is not an AI-Planner plan. It changes how the rule-based fleet planner uses fleet slots and cargo ships, whichever planner runs the buildings.
 
 The operator asked for a review of the fleet strategy with two observations: "a lot of attacks on nearby players are being missed" and "we are missing Transmitters so large amounts of cargo can be moved". The review was delivered on 2026-11-21 at 05:10 UTC. The operator answered "yes recycler can be used to transport" and then "go, dont use recycler on attack".
 
@@ -184,6 +184,33 @@ select to_char(to_timestamp(r.attacked_ts), 'DD HH24:MI') as launch,
 ```
 
 A Small transport (`s1`) carries 6,000, a Large one (`s2`) 30,000 and a Transmitter (`s3`) 250,000. A raid is small when its cargo room is under the floor and under half the stock. The stock is the one of the last spy report, which may be older or newer than the raid.
+
+## Reading after 24 hours
+
+Window: 2026-11-21 08:06 to 2026-11-22 08:06 UTC. The bot ran 21 hours 3 minutes of it; anti-bot gates stopped it from 19:13:43 to 22:08:31 and from 22:27:27 to 22:29:37. Compared with the 24 hours to 2026-11-21 05:00. Measures 1, 2 and 6 use `loot_recycle_hourly` by the hour, so the reading covers 08:00 to 08:00.
+
+| # | Measure | Before | Reading | Mark |
+|---|---|---|---|---|
+| 1 | Brought in by raids and recycling together | 14.59 million | 19.61 million, a third more | Met: more, and above the 18 million the assistant expected. But see the fleet slots below |
+| 2 | Brought in by raids | 7.14 million from 32 attacks, 223,000 each | 10.71 million from 52 attacks, 206,000 each | Half met: half as much again in total, 8% less per attack |
+| 3 | Cargo space of Small and Large transports and Transmitters by where it is | 55% on raids, 34% on own transports, 10% docked | 59% on raids, 17% on own transports, 24% docked | Met by a little: transports gave up half their share, and most of it went to the dock, not to raids |
+| 4 | Server refusals of a fourth attack on a Spacia | 11 in three days, each right after a third attack | 1, on `02:358:15` at 01:55, eleven minutes before the server's reset | Met. It is the early question described in [Known problems](#known-problems) |
+| 5 | Attacks on a rich Spacia that bring home less than 100,000 | Three of seven | 10 of the 21 with a battle report so far, on Spacia holding 3 million or more | Not met in what it was meant to stop. No colony held cargo back: the rule that picks the fleet sends every Large transport and Transmitter docked at the origin to a rich target, and there were two to four of them, or only Small transports. Commit 4 answers the second and third attack of a day |
+| 6 | Brought in by recycling | 7.45 million from 101 runs | 8.91 million from 116 runs | It rose instead of falling |
+
+Measure 3 was worded "Large transports and Transmitters" when it was set; the figure before came from all three cargo hulls, so the reading uses the same. For Large transports and Transmitters alone it reads 57% on raids, 33% on transports and 10% docked before, and 62%, 13% and 25% now.
+
+**The fleet slots rose by as much as the income.** The operator raised the Fleet bases during the day: 58 slots before, 77.8 on average over the window, 91 by its end. Per fleet slot and day the empire brought in 251,000 before and 252,000 now. Raids hold twice the slots they held (11.3 fleets in flight on average, against 5.8) and bring 0.95 million per slot and day against 1.23 million; recycling holds 50.9 against 34.9 and brings 175,000 against 213,000. So the reading cannot say that the fleet change raised the income. It says what the change did to the mechanics: raids fly with cargo hulls alone and fill them, transports ride on Recyclers, the three attacks on a Spacia are counted in advance, and Metal and Kryptonite from raids rose from 3.52 to 5.69 million.
+
+**What the reading found: raid cargo waits for a fleet slot.** A quarter of the raid cargo space was docked on average (907,000 of 3.8 million), and 73% of that sat on a colony with no free fleet slot, another 18% on a colony with one free slot, which the plan keeps for probes or a transport. Transmitters, the best raid hull, were docked 28% of the time. One night shows why. At about 04:28 on 2026-11-22 four Transmitters came home to the homeworld. The plan had their next raid ready, one million from `02:358:15` at 354,000 per hour, and held it: first because the one free slot was kept for Spy probes, then because the slots were full. Slots that recycling runs freed went to transports, which the slot ladder puts first. The raid left at 07:36, three hours later, with all seven Transmitters.
+
+The slots are full of recycling. It held 50.9 of the 77.8 slots on average. Since the flight times were corrected ([page 08](08-idle-stock-flight-times-and-smelting.md), 22:49 UTC) the plan shows what these runs take: of 74 runs sent between then and the end of the window, 55 have a round trip of more than 12 hours and 26 of more than a day, and 54 are planned to bring under 4,000 per hour. A typical one is three Recyclers to `02:169:07` for 65,000 in 28 hours: 2,300 per hour for a fleet slot held a day. Nothing stops them: `recycle_min_res_per_hour` is 0, and when a run is chosen the raid fleet is away, so no better use of the slot is in sight.
+
+**What else changed in the window.** Fleet slots, as above. New target configurations and manual re-plans by the operator. Sweeps: the commander launches nothing while one runs, and since 23:17 the home galaxy is swept in blocks of 50 systems, about three and a half minutes in every fourteen. The hourly action cap refused 24 commands between 15:00 and 17:00. Probes and sweeps were switched off from 22:45 to 23:19 (`allow_galaxy_scan`). The flight-time correction at 22:49, smelting ahead at 23:00 and commit 4 at 23:55 are inside the window. Three Spacia in the next galaxy disappeared from the map during the night.
+
+**What follows from it.** The next change is to stop a large raid from waiting for a slot. It is not built yet. Until then, `recycle_min_res_per_hour` is the operator's lever: a value of 4,000 would have refused 54 of the last 74 runs, which held 71% of the slot time those runs will take and were planned to bring 44% of their load.
+
+How the numbers were read: `loot_recycle_hourly`; `raid_history` matched to `battle_reports` by target in launch order (54 raids were launched in the window, 46 had a report at 08:15); `state_snapshots` for where the cargo hulls were (taken only while the bot runs, 111 in the window); `plan_eval_samples` for slots by mission and for docked cargo against free slots (243 samples); `bash_blocks`; and the plan line stored with each recycling order (`action_history.details_json`).
 
 ## Known problems
 
