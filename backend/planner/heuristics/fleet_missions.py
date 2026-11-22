@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.core.raid_slots import keep_slots_for_large_raids
 from backend.planner.heuristics._common import _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _build_fleet_context, _FleetContext
 from backend.planner.heuristics._fleet_harvest import _HarvestSortKey, _plan_unified_harvest
@@ -218,7 +219,7 @@ def _plan_combat_and_raid_actions(
         g = slots.gate_non_spy_slot(ctx, act)
         harvest_actions.append(((0 if g.executable_now else 1, sk[1], sk[2], sk[3]), g))
 
-    return _assemble_fleet_output(
+    planned = _assemble_fleet_output(
         state,
         cfg,
         ctx,
@@ -230,4 +231,9 @@ def _plan_combat_and_raid_actions(
         colony_ship_build_act=colony_ship_build_act,
         designated_probe_build_act=designated_probe_build_act,
         harvest_actions=harvest_actions,
+    )
+    return keep_slots_for_large_raids(
+        planned,
+        {p.planet_id: ctx.used_slots_for(p) for p in state.planets},
+        {p.planet_id: ctx.max_slots_for(p) for p in state.planets},
     )
