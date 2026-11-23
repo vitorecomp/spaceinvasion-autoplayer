@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 import math
 
@@ -23,7 +23,8 @@ from backend.core.catalog import (
 )
 from backend.core.model import GameState, PlanetState, Resources
 
-POINTS_PER_RESOURCE_DIVISOR = 1_000.0
+# Server awards ~1 point per 2,000 resources spent (verified against game statistics).
+POINTS_PER_RESOURCE_DIVISOR = 2_000.0
 MAX_ETA_FLOAT: float = 1e200
 MAX_ETA_INT: int = 10**5000
 MAX_JSON_SAFE: int = MAX_JSON_SAFE_INT
@@ -84,6 +85,25 @@ def safe_optional_finite_float(raw: object) -> float | None:
 def safe_optional_finite_int(raw: object) -> int | None:
     """Parse an optional finite int, returning `None` on invalid/non-finite input."""
     return safe_optional_int(raw, None)
+
+
+def resolve_server_points(
+    state: GameState,
+    history: Sequence[Mapping[str, object]] | None = None,
+) -> int | None:
+    """Return known server points from `state.account_points` or the latest rank snapshot."""
+    if state.account_points is not None:
+        parsed = safe_optional_finite_int(state.account_points)
+        if parsed is not None and parsed >= 0:
+            return min(MAX_JSON_SAFE, parsed)
+    if history:
+        for sample in reversed(history):
+            if not isinstance(sample, Mapping):
+                continue
+            parsed = safe_optional_finite_int(sample.get("server_points"))
+            if parsed is not None and parsed >= 0:
+                return min(MAX_JSON_SAFE, parsed)
+    return None
 
 
 def safe_speedup_factor(raw_speedup: object) -> float:

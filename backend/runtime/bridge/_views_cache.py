@@ -181,7 +181,11 @@ def resolve_cached_static_for_dashboard(
             else {}
         )
         combat = (
-            build_combat_overview(display_state, safety_margin=ctx.strategy_config.combat_safety_margin)
+            build_combat_overview(
+                display_state,
+                safety_margin=ctx.strategy_config.combat_safety_margin,
+                history=ctx.rank_samples,
+            )
             if display_state is not None
             else None
         )

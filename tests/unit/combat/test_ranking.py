@@ -86,7 +86,7 @@ class TestRankingEvolution(unittest.TestCase):
 
         econ_ok = estimate_hourly_economy(healthy)
         econ_low = estimate_hourly_economy(throttled)
-        self.assertGreater(econ_ok["pts_per_hr_steady"], 20.0)
+        self.assertGreater(econ_ok["pts_per_hr_steady"], 10.0)
         self.assertAlmostEqual(econ_low["pts_per_hr_steady"], econ_ok["pts_per_hr_steady"] * 0.5, delta=0.5)
 
     def test_evolution_horizons_milestones_and_history_tracking(self) -> None:
@@ -899,7 +899,6 @@ class TestActionEtaEngine(unittest.TestCase):
 
     def test_huge_ints_unicode_digits_and_corrupt_safety_margin_and_snapshot(self) -> None:
         import json
-        from tests.pg_harness import open_test_db as GameDatabase
 
         base_st = _sample_ranking_state()
         p0 = base_st.planets[0]
