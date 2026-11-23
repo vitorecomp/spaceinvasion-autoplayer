@@ -318,4 +318,52 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
             "and research steps. Never requests inter-planet transports."
         ),
     ),
+    SettingSpec(
+        key="starbase_colony_shipyards_enabled",
+        title="Colony Starbase Shipyards",
+        group="economy",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Allow non-hub colonies with Weapons factory >= threshold to build P2 Imperial starbases locally.",
+        mechanics_help=(
+            "Enables P2 BUILD_SHIP s16 x1 orders on non-hub colonies whose Weapons factory reaches "
+            "starbase_min_weapons_factory_level, and unlocks colony b9 1->13 capacity expansion under Starbase payback "
+            "when empire demand (income + 3-day stock backlog) exceeds hub shipyard capacity."
+        ),
+    ),
+    SettingSpec(
+        key="starbase_station_to_hub_enabled",
+        title="Gather Colony Starbases to Hub",
+        group="economy",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Automatically STATION newly built Imperial starbases from colonies to the hub.",
+        mechanics_help=(
+            "Emits P2 STATION flights carrying only Imperial starbases (s16) from colonies back to the hub once "
+            "a colony has no starbase queued, at most once every 2 hours per colony. Leaves starbases_fly_missions "
+            "false for raids and generic ship stationing."
+        ),
+    ),
+    SettingSpec(
+        key="starbase_shipyard_max_planets",
+        title="Max Starbase Shipyard Planets",
+        group="economy",
+        kind="int",
+        default=0,
+        min_value=0,
+        max_value=50,
+        step=1,
+        unit="planets",
+        control="number",
+        bounds_label="default: 0 · 0 = automatic (0–50)",
+        summary="Maximum number of planets allowed to expand Weapons factory to build Imperial starbases (0 = auto).",
+        mechanics_help=(
+            "When 0, additional colony shipyards are unlocked automatically whenever capacity payback justifies them "
+            "against hub Microsystem accelerator (b17). Values > 0 cap total active/expanded b9 >= threshold planets."
+        ),
+    ),
 )

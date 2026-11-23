@@ -164,12 +164,42 @@ def program_is_complete(researches: Mapping[str, int] | None) -> bool:
     return all(max(0, coerce_int(res_map.get(rkey, 0), 0)) >= target for rkey, target in RESEARCH_PROGRAM_TARGETS)
 
 
+def _b17_r2_target(state: _StateProto, config: object | None) -> int:
+    if not RESEARCH_PROGRAM_ENABLED or config is None:
+        return 0
+    from backend.planner._starbase_capacity import b17_energy_tech_target
+
+    return b17_energy_tech_target(state, config)
+
+
+def _resolve_r2_step(state: _StateProto, lab_planet: _PlanetProto) -> ProgramResearchStep | None:
+    researches = state.researches or {}
+    r_info = catalog.RESEARCH_BY_ID.get("r2") or {}
+    root_name = str(r_info.get("name") or "Energy technology")
+    return _resolve_entry_step(
+        state,
+        lab_planet,
+        "r2",
+        10,
+        researches,
+        root_goal_name=root_name,
+        is_prereq=False,
+        visited=frozenset(),
+    )
+
+
 def program_blocks_other_research(state: _StateProto, config: object | None = None) -> bool:
     """Return True when the Research Program is active and has an actionable step to enforce."""
-    if not program_phase_active(state, config) or program_is_complete(state.researches):
+    if not program_phase_active(state, config):
         return False
     lab = select_lab_planet(state)
-    return lab is not None and select_next_program_step(state, lab) is not None
+    if lab is None:
+        return False
+    if not program_is_complete(state.researches) and select_next_program_step(state, lab) is not None:
+        return True
+    if _b17_r2_target(state, config) >= 10:
+        return _resolve_r2_step(state, lab) is not None
+    return False
 
 
 def is_research_running(state: _StateProto) -> bool:
@@ -308,12 +338,13 @@ def _resolve_entry_step(
     return None
 
 
-def select_next_program_step(state: _StateProto, lab_planet: _PlanetProto) -> ProgramResearchStep | None:
-    """Return the next program step (including deepest missing research prereq) startable on `lab_planet`."""
-    if not RESEARCH_PROGRAM_ENABLED:
-        return None
+def _resolve_targets_step(
+    state: _StateProto,
+    lab_planet: _PlanetProto,
+    targets: Sequence[tuple[str, int]],
+) -> ProgramResearchStep | None:
     researches = state.researches or {}
-    for rkey, target_lvl in RESEARCH_PROGRAM_TARGETS:
+    for rkey, target_lvl in targets:
         cur_lvl = max(0, coerce_int(researches.get(rkey, 0), 0))
         if cur_lvl >= target_lvl:
             continue
@@ -334,26 +365,19 @@ def select_next_program_step(state: _StateProto, lab_planet: _PlanetProto) -> Pr
     return None
 
 
-def plan_program_research_action(
+def select_next_program_step(state: _StateProto, lab_planet: _PlanetProto) -> ProgramResearchStep | None:
+    """Return the next program step (including deepest missing research prereq) startable on `lab_planet`."""
+    if not RESEARCH_PROGRAM_ENABLED:
+        return None
+    return _resolve_targets_step(state, lab_planet, RESEARCH_PROGRAM_TARGETS)
+
+
+def _build_program_action_for_step(
     state: _StateProto,
     config: object,
-    *,
-    research_queue_busy: bool | None = None,
-    lab_planet: _PlanetProto | None = None,
-) -> PlannedAction | None:
-    """Build a P1 `RESEARCH` action for the next eligible program entry when no research is running."""
-    if not program_phase_active(state, config) or program_is_complete(state.researches):
-        return None
-    busy = is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
-    if busy:
-        return None
-    lab = select_lab_planet(state) if lab_planet is None else lab_planet
-    if lab is None:
-        return None
-    prog = select_next_program_step(state, lab)
-    if prog is None:
-        return None
-
+    lab: _PlanetProto,
+    prog: ProgramResearchStep,
+) -> PlannedAction:
     cost, offer = resolve_program_step_cost(state, lab, prog.key, prog.next_level)
     lab_res = _as_resources(lab.resources)
     missing = lab_res.missing(cost)
@@ -391,3 +415,45 @@ def plan_program_research_action(
         executable_now=can_exec,
         action_href=href,
     )
+
+
+def plan_program_research_action(
+    state: _StateProto,
+    config: object,
+    *,
+    research_queue_busy: bool | None = None,
+    lab_planet: _PlanetProto | None = None,
+) -> PlannedAction | None:
+    """Build a P1 `RESEARCH` action for the next eligible program entry when no research is running."""
+    if not program_phase_active(state, config):
+        return None
+    need_r2_for_b17 = _b17_r2_target(state, config) >= 10
+    if program_is_complete(state.researches) and not need_r2_for_b17:
+        return None
+    busy = is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
+    if busy:
+        return None
+    lab = select_lab_planet(state) if lab_planet is None else lab_planet
+    if lab is None:
+        return None
+
+    if not need_r2_for_b17:
+        prog = select_next_program_step(state, lab)
+        return _build_program_action_for_step(state, config, lab, prog) if prog is not None else None
+
+    # With hub b17 selected: keep unlock milestones (r6/r13/r15) first, run r2->10 after r15>=2 (or while lab is idle).
+    pre_step = _resolve_targets_step(state, lab, RESEARCH_PROGRAM_TARGETS[:3])
+    r2_step = _resolve_r2_step(state, lab)
+    if pre_step is not None:
+        pre_act = _build_program_action_for_step(state, config, lab, pre_step)
+        if pre_act.executable_now:
+            return pre_act
+        if r2_step is not None:
+            r2_act = _build_program_action_for_step(state, config, lab, r2_step)
+            if r2_act.executable_now:
+                return r2_act
+        return pre_act
+    if r2_step is not None:
+        return _build_program_action_for_step(state, config, lab, r2_step)
+    post_step = _resolve_targets_step(state, lab, RESEARCH_PROGRAM_TARGETS[3:])
+    return _build_program_action_for_step(state, config, lab, post_step) if post_step is not None else None

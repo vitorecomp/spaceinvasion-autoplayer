@@ -4586,6 +4586,21 @@
    "pig_iron": 10.0,
    "spice": 10.0
   },
+  "starbase_shipyards": {
+   "bottleneck": "shipyard",
+   "colony_docked": 0,
+   "demand_per_day": 0.68,
+   "eligible_planets": 0,
+   "hub_docked": 0,
+   "in_transit_s16": 0,
+   "normal_planets": 4,
+   "planned_planets": 1,
+   "potential_s16_per_day": 0.46,
+   "recommended_upgrade": null,
+   "stock_starbases": 0.69,
+   "total_s16_per_day": 0.0,
+   "utilization_pct": 100.0
+  },
   "start_fleet_slots": 27,
   "started_from_live_state": true,
   "status": "horizon",

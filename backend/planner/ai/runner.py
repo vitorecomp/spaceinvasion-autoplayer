@@ -8,6 +8,7 @@ import time
 
 from backend.core.catalog import MERCHANT_RATES_IN_SPICE, resolve_solar_params
 from backend.core.coercion import coerce_finite_float, coerce_int, sanitize_json_tree
+from backend.planner._starbase_capacity import summarize_starbase_shipyards
 from backend.planner.ai._payback import compute_problem_starbase_prices
 from backend.planner.ai._runner_params import _normalize_ai_params, resolve_attack_income_basis
 from backend.planner.ai._runner_report import (
@@ -297,6 +298,7 @@ def run_ai_planner(
     attack_telemetry: Mapping[str, object] | None = None,
     params: Mapping[str, object] | None = None,
     progress_cb: Callable[[str, float], None] | None = None,
+    starbase_config: object | None = None,
 ) -> dict[str, object]:
     """Plan the W-week discounted-reward build/research sequence from live ``state`` to ``target_config``."""
     t0 = time.perf_counter()
@@ -326,6 +328,7 @@ def run_ai_planner(
         planet_names=param_names or None,
         solar_settings=solar_settings,
         expand_economy_beyond_targets=(val_mode == "starbase"),
+        starbase_config=starbase_config,
     )
     telemetry = (
         {str(k): v for k, v in attack_telemetry.items()}
@@ -369,6 +372,7 @@ def run_ai_planner(
     best_strategy, best_run, search_summary = _run_strategies_and_ga(simulator, cfg, warm_genes, progress_cb)
     if progress_cb is not None:
         progress_cb("finalizing", 0.94)
+    sb_meta_full = {**sb_meta, "shipyards": summarize_starbase_shipyards(state, starbase_config)}
     result = _assemble_final_payload(
         simulator,
         problem,
@@ -380,7 +384,7 @@ def run_ai_planner(
         search_summary,
         income_meta,
         t0,
-        starbase_meta=sb_meta,
+        starbase_meta=sb_meta_full,
     )
     if progress_cb is not None:
         progress_cb("completed", 1.0)

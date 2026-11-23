@@ -7,7 +7,11 @@ from collections.abc import Callable, Mapping, Sequence
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import normalize_planet_type
-from backend.planner.ai._payback_expand import expand_payback_candidates, tag_payback_extra_steps
+from backend.planner.ai._payback_expand import (
+    expand_payback_candidates,
+    expand_starbase_capacity_target,
+    tag_payback_extra_steps,
+)
 from backend.planner.ai._problem_in_progress import _extract_live_in_progress_state
 from backend.planner.ai._problem_planets import (
     _extract_explicit_demolition_targets,
@@ -219,6 +223,7 @@ def build_path_problem(
     planet_names: Mapping[str, str] | None = None,
     solar_settings: game_data.SolarSettings | None = None,
     expand_economy_beyond_targets: bool = False,
+    starbase_config: object | None = None,
 ) -> dict[str, object]:
     """Build the causal step problem from live ``state`` to ``target_config``."""
     raw_planets, merged_names, allow_demo, speedup, owned_normal, research_now, research_target = (
@@ -257,6 +262,14 @@ def build_path_problem(
         if expand_economy_beyond_targets
         else dict(research_target)
     )
+    if expand_economy_beyond_targets:
+        expand_starbase_capacity_target(
+            state,
+            problem_planets,
+            research_now=research_now,
+            research_target=research_target,
+            starbase_config=starbase_config,
+        )
     apply_solar_cells_plan_transforms(
         state,
         problem_planets,

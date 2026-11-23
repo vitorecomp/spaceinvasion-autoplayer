@@ -151,7 +151,7 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
             return (1, 5)
         if act.kind == "RESEARCH" and rsn_s.startswith("Research program:"):
             return (2, 0)
-        if rsn_s.startswith("Starbase program:"):
+        if rsn_s.startswith(("Starbase program:", "Starbase capacity:")):
             return (2, 1)
         return (2, 2)
     if act.priority != "P2":
