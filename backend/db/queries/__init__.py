@@ -33,6 +33,7 @@ from backend.db.queries.gateway_reads import (
     query_spy_research_observations,
 )
 from backend.db.queries.intel import query_active_debris_targets, query_spy_targets
+from backend.db.queries.raid_risk import TargetRaidRisk, query_target_raid_risks
 from backend.db.queries.raids import query_bash_window, query_raid_stats
 from backend.db.queries.ship_ledger import build_empty_ship_ledger, query_ship_ledger
 from backend.db.queries.startup_repair import (
@@ -60,6 +61,7 @@ __all__ = [
     "HOT_TABLES",
     "SpyBackfillUpdate",
     "TABLE_TIER_BY_NAME",
+    "TargetRaidRisk",
     "apply_game_message_backfill",
     "build_empty_ship_ledger",
     "format_backfill_json",
@@ -90,6 +92,7 @@ __all__ = [
     "query_ship_ledger",
     "query_spy_research_observations",
     "query_spy_targets",
+    "query_target_raid_risks",
     "rebuild_hot_tables_sql",
     "repair_spy_targets_sql",
 ]

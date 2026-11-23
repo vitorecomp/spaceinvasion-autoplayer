@@ -16,12 +16,14 @@ from backend.db.dto.serializers import (
     recycle_report_to_dict,
 )
 from backend.db.queries import (
+    TargetRaidRisk,
     query_active_blocked_targets,
     query_colony_attempts_summary,
     query_colony_candidates,
     query_raid_stats_detailed,
     query_recent_raids_for_bash,
     query_ship_ledger,
+    query_target_raid_risks,
 )
 from backend.db.repos import GameMessageInput
 from backend.parsing.inbox import is_non_recycle_fleet_notice_text
@@ -65,6 +67,11 @@ class _CombatGatewayMixin(_GatewayCore):
             if until_val > ref:
                 tracker.record_block(coords, until_val, reason=reason)
         return tracker
+
+    def get_target_raid_risks(self) -> dict[str, TargetRaidRisk]:
+        """Map each target whose last battle was lost, or whose last spy report hides its defence, to those facts."""
+        with self._store.session() as session:
+            return {risk.target_coords: risk for risk in query_target_raid_risks(session)}
 
     def record_raid(
         self,

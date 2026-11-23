@@ -72,7 +72,8 @@ def lookup_target_slot_and_row(
     if target_row is None and ctx.db is not None:
         found = ctx.db.get_spy_target_by_coords(norm_target)
         if isinstance(found, Mapping):
-            target_row = found
+            # A row read straight from the database carries no block for a lost battle or a hidden defence.
+            target_row = next(iter(bridge.state_cache.enrich_raid_targets([found])), found)
     gs_slot: Mapping[str, object] | None = None
     if ctx.db is not None:
         m_gsp = re.match(r"^(\d+):(\d+):(\d+)$", norm_target)
