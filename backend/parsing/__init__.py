@@ -12,6 +12,10 @@ from backend.parsing.account_pages import (
     parse_universe_planet_limit,
     parse_universe_research_records,
 )
+from backend.parsing.alien import (
+    extract_visible_main_text,
+    parse_alien_page,
+)
 from backend.parsing.fleet_page import (
     extract_internal_fleet_planet_coords,
     format_station_ships_spec,
@@ -34,6 +38,8 @@ from backend.parsing.inbox import (
 from backend.parsing.models import (
     DEFENSE_SLUG_BY_KEY,
     SHIP_SLUG_BY_KEY,
+    AlienShipOption,
+    AlienWavePage,
     BuildingOffer,
     EnergyBalance,
     FleetAlert,
@@ -87,6 +93,8 @@ from backend.parsing.tutorial import parse_tutorial_from_home
 __all__ = [
     "ABORT_HREF_PREFIX",
     "ARROW_NAV_MAX_DISTANCE",
+    "AlienShipOption",
+    "AlienWavePage",
     "BUY_UPGRADE_CALL_RE",
     "BuildingOffer",
     "DEFENSE_SLUG_BY_KEY",
@@ -116,9 +124,11 @@ __all__ = [
     "extract_galaxy_universe_bounds",
     "extract_internal_fleet_planet_coords",
     "extract_message_folder_links",
+    "extract_visible_main_text",
     "format_station_ships_spec",
     "is_non_recycle_fleet_notice_text",
     "is_non_spy_notice_text",
+    "parse_alien_page",
     "parse_building_queue",
     "parse_building_upgrades",
     "parse_buildings_page",

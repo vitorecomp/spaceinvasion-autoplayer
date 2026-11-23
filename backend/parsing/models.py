@@ -139,7 +139,35 @@ class RunningResearchRow:
     other_anchor_hrefs: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class AlienShipOption:
+    """One ship row available to assign in the Alien Wave fleet builder."""
+
+    ship_id: int
+    name: str
+    available: int
+    power_per_ship: int
+    selected: int = 0
+    min_count: int = 0
+
+
+@dataclass(frozen=True)
+class AlienWavePage:
+    """Parsed state of the SpaceInvasion Classic Alien Wave page (`internalAlien`)."""
+
+    fleet_assembled: bool
+    wave_window: str = ""
+    time_left: str = ""
+    time_left_seconds: int | None = None
+    mypower: int = 0
+    current_fleet_strength: int = 0
+    ships: tuple[AlienShipOption, ...] = ()
+    page_text: str = ""
+
+
 __all__ = [
+    "AlienShipOption",
+    "AlienWavePage",
     "BuildingOffer",
     "DEFENSE_SLUG_BY_KEY",
     "EnergyBalance",
