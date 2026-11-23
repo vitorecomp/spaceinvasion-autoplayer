@@ -476,6 +476,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("146_alien_scan_dry", "alien_scan"),
     _cmd("147_alien_attack_dry", "alien_attack", galaxy=2, system=380, dry_run=True),
     _cmd("148_space_pass_claim_dry", "space_pass_claim", task="Spacia"),
+    _cmd("149_menu_refresh", "menu_refresh"),
 )
 
 

@@ -41,6 +41,7 @@ Generated automatically from `CommandRegistry`.
 | `fleet_planner_get` | No | No | `FleetPlannerGetParams` | Evaluate Fleet & Attack Planner graph and spare ship budget. |
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
+| `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
 | `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowlisted or live Navi menu page and harvest intel side effects. |
 | `notification_ack` | No | Yes | `NotificationAckParams` | Acknowledge, dismiss, or re-mark a single operator notification. |
 | `notification_get` | No | No | `NotificationGetParams` | Fetch a single operator notification by numeric ID or NTF-XXXX code. |
@@ -456,6 +457,13 @@ Start, stop, reset, inspect, or dry-run the background galaxy sweep.
 | `delay_min_ms` | `int | None` | No | `None` | min=0, max=60000 |
 | `delay_max_ms` | `int | None` | No | `None` | min=0, max=60000 |
 | `dry_run` | `bool` | No | `False` | — |
+
+## `menu_refresh`
+
+Reload only the Navi menu frame once and return its current and diffed links.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 
 ## `navigate`
 

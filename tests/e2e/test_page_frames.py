@@ -6,6 +6,7 @@ import json
 
 import requests
 
+from backend.core.page_purpose import PAGE_LEDGER
 from tests.e2e.harness import E2ETestHarness, FakeSpaceInvasionServer
 
 
@@ -231,3 +232,71 @@ def test_e2e_navigate_dynamic_navi_menu_denylist_and_allowed_by() -> None:
         assert resp_absent.status_code == 400
         assert resp_absent.json()["ok"] is False
         assert len(srv_plain.page_view_log) == views_plain
+
+
+def test_e2e_menu_refresh_reloads_navi_once_tracks_diff_ledger_and_antibot() -> None:
+    secret_sid = "tok_menu_refresh_9922"
+    srv = FakeSpaceInvasionServer(
+        sid=secret_sid,
+        sid_mode="prefixed",
+        extra_menu_items=[("internalEventOld", "Old Event")],
+    )
+    with E2ETestHarness(server=srv) as h:
+        # Before reload, internalMerchant is absent from cached F_Navi HTML.
+        pre_absent = requests.post(
+            f"{h.base_url}/command",
+            json={"command": "navigate", "action": "internalMerchant"},
+            timeout=5.0,
+        )
+        assert pre_absent.status_code == 400
+
+        # Server activates Merchant and removes Old Event while browser still holds old F_Navi.
+        srv.extra_menu_items = (("internalMerchant", "Merchant"),)
+        views_before = list(srv.page_view_log)
+        ledger_before = int(PAGE_LEDGER.snapshot()["by_purpose"].get("menu", 0))
+        haupt_html_before = h.driver.frame_html("F_Hauptframe")
+        planets_html_before = h.driver.frame_html("F_planets")
+        h.driver.switch_to.frame("F_Hauptframe")
+
+        refreshed = h.api.send_command({"command": "menu_refresh"})
+        assert refreshed["ok"] is True
+        assert refreshed["command"] == "menu_refresh"
+        assert refreshed["html_bytes"] == len(h.driver.frame_html("F_Navi"))
+        assert {"action": "internalMerchant", "text": "Merchant"} in refreshed["links"]
+        assert {"action": "internalEventOld", "text": "Old Event"} not in refreshed["links"]
+        assert refreshed["added"] == [{"action": "internalMerchant", "text": "Merchant"}]
+        assert refreshed["removed"] == [{"action": "internalEventOld", "text": "Old Event"}]
+        assert secret_sid not in json.dumps(refreshed)
+
+        # Reload happened ONCE inside F_Navi only; F_Hauptframe, F_planets, and focus stayed intact.
+        new_views = srv.page_view_log[len(views_before) :]
+        assert len(new_views) == 1
+        assert new_views[0]["frame"] == "F_Navi"
+        assert new_views[0]["action"] == "internalMenu"
+        assert h.driver.frame_html("F_Hauptframe") == haupt_html_before
+        assert h.driver.frame_html("F_planets") == planets_html_before
+        assert h.driver._current_frame == "F_Hauptframe"
+        assert int(PAGE_LEDGER.snapshot()["by_purpose"].get("menu", 0)) == ledger_before + 1
+
+        # navigate now finds internalMerchant in the refreshed Navi frame.
+        nav_merchant = h.api.send_command({"command": "navigate", "action": "internalMerchant", "include_html": True})
+        assert nav_merchant["ok"] is True
+        assert nav_merchant["allowed_by"] == "menu"
+        assert "Screen: internalMerchant" in nav_merchant["html"]
+
+        # Turnstile / CAPTCHA returned on Navi reload triggers the anti-bot gate and pauses automation.
+        srv.inject_antibot = "turnstile"
+        srv.inject_antibot_on_action = "internalMenu"
+        ab_resp = requests.post(f"{h.base_url}/command", json={"command": "menu_refresh"}, timeout=5.0)
+        assert ab_resp.status_code == 503
+        ab_body = ab_resp.json()
+        assert ab_body["ok"] is False
+        assert ab_body["captcha_detected"] is True
+        assert ab_body["paused"] is True
+        bot_status = requests.get(f"{h.base_url}/bot_status", timeout=5.0).json()
+        assert bot_status["captcha_blocked"] is True
+        assert bot_status["paused"] is True
+        assert int(PAGE_LEDGER.snapshot()["by_purpose"].get("menu", 0)) == ledger_before + 2
+        srv.inject_antibot = None
+        srv.inject_antibot_on_action = None
+        h.api.send_command({"command": "bot_control", "action": "resume"})

@@ -20,7 +20,7 @@ from backend.session.client import GameBrowserClient, RateLimitError, is_server_
 
 _LOGGER = logging.getLogger(__name__)
 _READONLY_LIVE_CMDS = frozenset(
-    {"plan", "action_graph", "buildings_eta", "combat_overview", "fleetsave_plan", "page_frames"}
+    {"plan", "action_graph", "buildings_eta", "combat_overview", "fleetsave_plan", "page_frames", "menu_refresh"}
 )
 _CMD_CRASH_ERRORS: tuple[type[Exception], ...] = (SpaceInvasionAuthError, *BRIDGE_RUNTIME_ERRORS)
 

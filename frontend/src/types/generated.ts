@@ -1737,6 +1737,21 @@ export interface NavigatePayload {
   [key: string]: any;
 }
 
+export interface MenuLinkItem {
+  action: string;
+  text: string;
+}
+
+export interface MenuRefreshPayload {
+  ok?: boolean;
+  command?: string;
+  links?: MenuLinkItem[];
+  added?: MenuLinkItem[];
+  removed?: MenuLinkItem[];
+  html_bytes?: number;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [
