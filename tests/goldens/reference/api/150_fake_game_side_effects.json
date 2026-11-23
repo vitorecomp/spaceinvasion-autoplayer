@@ -28,11 +28,11 @@
   "F_Hauptframe:internalGalaxy": 3,
   "F_Hauptframe:internalHome": 9,
   "F_Hauptframe:internalMessages": 3,
-  "F_Hauptframe:internalResearch": 3,
+  "F_Hauptframe:internalResearch": 4,
   "F_Hauptframe:internalSendFleet": 2,
   "F_Hauptframe:internalWeaponFactory": 2,
   "F_Navi:internalMenu": 1,
   "F_planets:internalPlanetsOverview": 13
  },
- "page_views_total": 49
+ "page_views_total": 50
 }

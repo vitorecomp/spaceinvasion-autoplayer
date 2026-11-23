@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 from backend.core import catalog as game_data
@@ -11,8 +11,9 @@ from backend.core.model import GameState, PlannedAction, normalize_planet_type
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.registry import CommandRegistry
-from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._helpers import parse_command_int, safe_api_int
+from backend.session.executor import resolve_research_planet_id_from_state
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,19 @@ class ResearchParams:
     planet_id: object = None
     dry_run: bool = False
     refresh: bool = False
+
+
+@dataclass(frozen=True)
+class CancelResearchParams:
+    """Parameters for `cancel_research`."""
+
+    research_id: int = field(
+        metadata={"bounds": FieldBounds(min_val=1, max_val=2**31 - 1, description="Expected running research ID.")}
+    )
+    level: int = field(
+        metadata={"bounds": FieldBounds(min_val=1, max_val=2**31 - 1, description="Expected target research level.")}
+    )
+    dry_run: bool = True
 
 
 @dataclass(frozen=True)
@@ -204,8 +218,58 @@ def _cmd_build_ship(bridge: BrowserBridgeFacade, params: BuildShipParams) -> dic
     return run_browser_command(bridge, "build_ship", {"dry_run": params.dry_run, "refresh": params.refresh}, _run)
 
 
+def _build_cancel_research_action(state: GameState, research_id: int, level: int) -> PlannedAction:
+    rkey = f"r{research_id}"
+    cat_info = game_data.RESEARCH_BY_ID.get(rkey)
+    cat_name = str(cat_info.get("name") or "").strip() if isinstance(cat_info, Mapping) else ""
+    state_name = str(state.research_names.get(rkey) or "").strip()
+    rname = state_name or cat_name
+    if not rname:
+        raise ApiRequestError(f"Unknown research_id {research_id}.", field="research_id")
+    queue_pid = resolve_research_planet_id_from_state(state)
+    active_p = state.active_planet()
+    target_pid = queue_pid if queue_pid is not None else (active_p.planet_id if active_p is not None else 0)
+    matched_p = next((p for p in state.planets if p.planet_id == target_pid), active_p)
+    target_coords = matched_p.coords if matched_p is not None else ""
+    return PlannedAction(
+        priority="P1",
+        kind="CANCEL_RESEARCH",
+        planet_id=target_pid,
+        planet_coords=target_coords,
+        target_id=research_id,
+        target_name=rname,
+        target_level=level,
+        reason=f"Operator cancel_research {rname} L{level}",
+        executable_now=True,
+    )
+
+
+def _cmd_cancel_research(bridge: BrowserBridgeFacade, params: CancelResearchParams) -> dict[str, object]:
+    rkey = f"r{params.research_id}"
+    cached = bridge.ctx.last_state
+    known_in_state = cached is not None and rkey in (cached.research_names or {})
+    if rkey not in game_data.RESEARCH_BY_ID and not known_in_state:
+        raise ApiRequestError(f"Unknown research_id {params.research_id}.", field="research_id")
+
+    def _run(session: BrowserCommandSession) -> dict[str, object]:
+        state = session.cached_or_fetch(
+            include_buildings=False,
+            include_research=False,
+            include_shipyard=False,
+            include_home=False,
+        )
+        planned = _build_cancel_research_action(state, params.research_id, params.level)
+        # Dry run still opens internalResearch read-only to report the real row and anchors.
+        live_client = session.get_client()
+        return bridge.execute_and_summarize_browser(
+            "cancel_research", live_client, state, planned, dry_run=params.dry_run
+        )
+
+    return run_browser_command(bridge, "cancel_research", {"dry_run": params.dry_run, "refresh": False}, _run)
+
+
 def register_build_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register `build`, `demolish_building`, `research`, and `build_ship`."""
+    """Register `build`, `demolish_building`, `research`, `cancel_research`, and `build_ship`."""
     registry.command(
         "build",
         needs_browser=True,
@@ -227,6 +291,13 @@ def register_build_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> N
         summary="Start a research upgrade on the specified planet.",
         params=ResearchParams,
     )(_cmd_research)
+    registry.command(
+        "cancel_research",
+        needs_browser=True,
+        mutates=True,
+        summary="Inspect or safely cancel the currently running research (dry_run defaults to true).",
+        params=CancelResearchParams,
+    )(_cmd_cancel_research)
     registry.command(
         "build_ship",
         needs_browser=True,

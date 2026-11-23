@@ -72,8 +72,22 @@ class WebElementLike(Protocol):
     def find_elements(self, by: str, value: str, /) -> Sequence[WebElementLike]: ...
 
 
+class AlertLike(Protocol):
+    """Structural protocol for Selenium JavaScript `Alert` dialogs."""
+
+    @property
+    def text(self) -> str: ...
+
+    def accept(self) -> None: ...
+
+    def dismiss(self) -> None: ...
+
+
 class SwitchToLike(Protocol):
     """Structural protocol for `driver.switch_to`."""
+
+    @property
+    def alert(self) -> AlertLike: ...
 
     def default_content(self) -> None: ...
 

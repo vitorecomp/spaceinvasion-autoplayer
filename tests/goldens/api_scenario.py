@@ -433,6 +433,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("131_db_verify", "db_verify"),
     ApiStep(case="140_get_health", get="/health"),
     ApiStep(case="141_get_dashboard", get="/dashboard?refresh=0"),
+    _cmd("142_cancel_research_dry", "cancel_research", research_id=1, level=5),
 )
 
 

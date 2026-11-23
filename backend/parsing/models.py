@@ -119,6 +119,24 @@ class InboxMessage:
     body_complete: bool = True
 
 
+@dataclass(frozen=True)
+class RunningResearchRow:
+    """Running research queue row and cancel control details parsed from ``internalResearch``."""
+
+    row_text: str
+    name: str
+    level: int | None = None
+    research_id: int | None = None
+    planet_id: int | None = None
+    planet_coords: str = ""
+    remaining_text: str = ""
+    progress_text: str = ""
+    has_cancel_anchor: bool = False
+    cancel_text: str | None = None
+    cancel_href: str | None = None
+    other_anchor_hrefs: tuple[str, ...] = ()
+
+
 __all__ = [
     "BuildingOffer",
     "DEFENSE_SLUG_BY_KEY",
@@ -134,6 +152,7 @@ __all__ = [
     "QueueJob",
     "ResearchOffer",
     "Resources",
+    "RunningResearchRow",
     "SHIP_SLUG_BY_KEY",
     "SpyReport",
     "TutorialStatus",

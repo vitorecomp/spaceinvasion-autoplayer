@@ -21,8 +21,10 @@ from urllib.parse import parse_qs, urlparse
 from bs4 import BeautifulSoup
 from selenium.common.exceptions import (
     ElementClickInterceptedException,
+    NoAlertPresentException,
     NoSuchElementException,
     StaleElementReferenceException,
+    UnexpectedAlertPresentException,
 )
 from selenium.webdriver.common.by import By
 
@@ -281,6 +283,10 @@ class FakeSpaceInvasionServer:
         active_planet_id: Optional[int] = None,
         researches: Optional[dict[str, int]] = None,
         research_offers: Optional[list[dict[str, Any]]] = None,
+        running_research: Optional[dict[str, Any]] = None,
+        abort_confirm_mode: str = "confirm",
+        cancel_research_fails: bool = False,
+        include_planet_switcher: bool = True,
         tutorial: Optional[dict[str, Any]] = None,
         hostile_alerts: Optional[list[str]] = None,
         unread_messages: Optional[dict[str, int]] = None,
@@ -316,6 +322,12 @@ class FakeSpaceInvasionServer:
         )
         self.researches: dict[str, int] = dict(researches or {"r1": 1, "r2": 2, "r3": 2, "r4": 4, "r7": 2})
         self.research_offers: Optional[list[dict[str, Any]]] = research_offers
+        self.running_research: Optional[dict[str, Any]] = (
+            dict(running_research) if running_research is not None else None
+        )
+        self.abort_confirm_mode: str = str(abort_confirm_mode)
+        self.cancel_research_fails: bool = bool(cancel_research_fails)
+        self.include_planet_switcher: bool = bool(include_planet_switcher)
         self.tutorial: Optional[dict[str, Any]] = tutorial
         self.hostile_alerts: list[str] = list(hostile_alerts or [])
         self.unread_messages: dict[str, int] = dict(unread_messages or {"total": 0, "spio": 0})
@@ -515,6 +527,8 @@ class FakeSpaceInvasionServer:
         return None
 
     def _planet_switcher_html(self, action: str) -> str:
+        if not self.include_planet_switcher:
+            return ""
         sq = self.sid_query()
         opts = []
         for pid, p in self.planets.items():
@@ -635,7 +649,12 @@ class FakeSpaceInvasionServer:
             q_html = ""
             if ap.get("building_queue"):
                 q_txt = ", ".join(f"{q['name']} (Level {q['target_level']})" for q in ap["building_queue"])
-                q_html = f'<div id="sp-own-building">{q_txt}</div>'
+                q_html += f'<div id="sp-own-building">{q_txt}</div>'
+            if self.running_research is not None:
+                rr = self.running_research
+                rr_name = str(rr.get("name") or f"Research {rr.get('research_id', 1)}")
+                rr_lvl = int(rr.get("level", 1))
+                q_html += f'<div id="sp-own-research">{rr_name} (Level {rr_lvl})</div>'
             html = (
                 f"<html><body>"
                 f"<script>window.SI_TPL = window.SI_TPL || {{}}; SI_TPL.headerLoad={{planetID:{ap['planet_id']}}};</script>"
@@ -680,6 +699,16 @@ class FakeSpaceInvasionServer:
                 # Note: intentionally do NOT update _planets_snapshot_json (stale F_planets fidelity)
                 _, b_html = self._render_buildings_html(ap, sq_amp, built_msg="Construction queue: Cancel")
                 return f"indexInternal.es?action=internalBuildings{sq_amp}", b_html
+
+            if "researchListID" in qs:
+                list_id = str(qs["researchListID"][0])
+                self.action_log.append(
+                    {"action": "cancel_research", "planet_id": ap["planet_id"], "research_list_id": list_id}
+                )
+                if not self.cancel_research_fails:
+                    self.running_research = None
+                _, r_html = self._render_research_html(ap, sq_amp)
+                return f"indexInternal.es?action=internalResearch{sq_amp}", r_html
 
             if "researchID" in qs:
                 rid = int(qs["researchID"][0])
@@ -925,8 +954,46 @@ class FakeSpaceInvasionServer:
                     f'<table><tr><td><a href="indexInternal.es?action=internalDetail&type=research&id={rid}{sq_amp}">{info["name"]}</a> '
                     f"Required: {cost_str} {act_html}</td></tr></table>"
                 )
+        running_html = ""
+        if self.running_research is not None:
+            rr = self.running_research
+            rid = int(rr.get("research_id", 1))
+            rkey = f"r{rid}"
+            default_name = str((game_data.RESEARCH_BY_ID.get(rkey) or {}).get("name") or f"Research {rid}")
+            rname = str(rr.get("name") or default_name)
+            rlvl = int(rr.get("level", 1))
+            rpid = int(rr.get("planet_id", ap["planet_id"]))
+            rplanet = self.planets.get(rpid) or ap
+            pname = str(rr.get("planet_name") or rplanet.get("name") or f"Planet {rpid}")
+            pcoords = str(rr.get("planet_coords") or rplanet.get("coords") or "01:001:01")
+            rem = str(rr.get("remaining") or "18:01:22:29")
+            prog = str(rr.get("progress") or "9%")
+            list_id = int(rr.get("list_id", 18399581))
+            abort_kind = str(rr.get("abort_kind") or "research")
+            cancel_txt = str(rr.get("cancel_text") or "Cancel")
+            show_cancel = bool(rr.get("show_cancel_anchor", True)) and int(ap["planet_id"]) == rpid
+            cancel_cell = ""
+            if show_cancel:
+                abort_url = f"indexInternal.es?action=internalBuildItem&researchListID={list_id}{sq_amp}"
+                cancel_cell = (
+                    f'<a href=\'javascript:handleAbortRequest("{abort_kind}", "{abort_url}");\' '
+                    f'class="bau">{cancel_txt}</a>'
+                )
+            planet_link = f'<a href="?action=internalResearch&newPlanet={rpid}{sq_amp}" class="bau">{pcoords}</a>'
+            detail_link = f'<a href="indexInternal.es?action=internalDetail&type=research&id={rid}{sq_amp}"><img src="img.gif"/></a>'
+            running_html = (
+                '<table class="ecoshadow"><tr>'
+                f'<td class="rahmen">{detail_link}</td>'
+                f'<td class="rahmen"> {rname} (Level {rlvl}) on {pname} [{planet_link}] </td>'
+                '<td class="rahmen"><div id="counter1"><table>'
+                f'<tr><td><span id="sicntbar-1-1">{rem}</span></td>'
+                f'<td rowspan="2"><span id="sicntbar-1-2">{prog}</span></td></tr>'
+                f"<tr><td>{cancel_cell}</td></tr>"
+                "</table></div></td>"
+                "</tr></table>"
+            )
         extra = f"<div>{active_msg}</div>" if active_msg else ""
-        return "", f"<html><body>{switcher}{extra}{''.join(cards)}</body></html>"
+        return "", f"<html><body>{switcher}{running_html}{extra}{''.join(cards)}</body></html>"
 
     def _render_weapon_factory_html(self, ap: dict[str, Any], sq_amp: str) -> str:
         switcher = self._planet_switcher_html("internalWeaponFactory")
@@ -1461,6 +1528,55 @@ class FakeWebElement:
                     self._driver._navigate_frame("F_Hauptframe", f"indexInternal.es?action=internalGalaxy{sq_amp}")
                 return
             href = str(self._tag.get("href") or "")
+            if href.startswith("javascript:handleAbortRequest("):
+                m_abort = re.search(r"handleAbortRequest\(\s*['\"][^'\"]+['\"]\s*,\s*['\"]([^'\"]+)['\"]", href)
+                abort_url = m_abort.group(1) if m_abort else ""
+                mode = self._driver.server.abort_confirm_mode
+                if mode == "confirm" and abort_url:
+
+                    def _on_accept() -> None:
+                        self._driver._navigate_frame("F_Hauptframe", abort_url)
+
+                    self._driver._pending_alert = FakeAlert(
+                        self._driver,
+                        "Do you really want to cancel this research?",
+                        _on_accept,
+                    )
+                elif mode == "direct" and abort_url:
+                    self._driver._navigate_frame("F_Hauptframe", abort_url)
+                elif mode == "layer" and frame is not None and abort_url:
+                    layer = BeautifulSoup(
+                        f'<div id="abort-confirm-layer" role="dialog">'
+                        f'<button type="button" data-action="confirm" data-abort-url="{abort_url}">Confirm cancel</button>'
+                        f'<button type="button" data-action="close">Close</button></div>',
+                        "html.parser",
+                    )
+                    if frame.soup.body is not None:
+                        frame.soup.body.append(layer)
+                    else:
+                        frame.soup.append(layer)
+                elif mode == "ambiguous_layer" and frame is not None and abort_url:
+                    layer = BeautifulSoup(
+                        f'<div id="abort-confirm-layer" role="dialog">'
+                        f'<button type="button" data-action="confirm" data-abort-url="{abort_url}">Confirm 1</button>'
+                        f'<button type="button" data-action="confirm" data-abort-url="{abort_url}">Confirm 2</button></div>',
+                        "html.parser",
+                    )
+                    if frame.soup.body is not None:
+                        frame.soup.body.append(layer)
+                    else:
+                        frame.soup.append(layer)
+                elif mode == "unknown_layer" and frame is not None:
+                    layer = BeautifulSoup(
+                        '<div id="custom-popup"><span class="prompt">Really stop?</span>'
+                        '<button type="button" class="mystery-ok">Yes</button></div>',
+                        "html.parser",
+                    )
+                    if frame.soup.body is not None:
+                        frame.soup.body.append(layer)
+                    else:
+                        frame.soup.append(layer)
+                return
             if href and href != "#" and not href.startswith("javascript:"):
                 target_frame = (
                     "F_Hauptframe"
@@ -1471,6 +1587,10 @@ class FakeWebElement:
             return
 
         if (tag_name == "input" and str(self._tag.get("type") or "").lower() == "submit") or (tag_name == "button"):
+            abort_btn_url = str(self._tag.get("data-abort-url") or "")
+            if abort_btn_url:
+                self._driver._navigate_frame("F_Hauptframe", abort_btn_url)
+                return
             form = self._tag.find_parent("form")
             if form is not None:
                 form_action = str(
@@ -1498,9 +1618,36 @@ class FakeWebElement:
             return
 
 
+class FakeAlert:
+    """Minimal Selenium Alert implementation for simulated `window.confirm()` dialogs."""
+
+    def __init__(self, driver: FakeDriver, text: str, on_accept: Any = None) -> None:
+        self._driver = driver
+        self._text = text
+        self._on_accept = on_accept
+
+    @property
+    def text(self) -> str:
+        return self._text
+
+    def accept(self) -> None:
+        self._driver._pending_alert = None
+        if callable(self._on_accept):
+            self._on_accept()
+
+    def dismiss(self) -> None:
+        self._driver._pending_alert = None
+
+
 class FakeSwitchTo:
     def __init__(self, driver: FakeDriver) -> None:
         self._driver = driver
+
+    @property
+    def alert(self) -> FakeAlert:
+        if self._driver._pending_alert is None:
+            raise NoAlertPresentException("No alert is present")
+        return self._driver._pending_alert
 
     def default_content(self) -> None:
         self._driver._current_frame = None
@@ -1533,6 +1680,7 @@ class FakeDriver:
     def __init__(self, server: FakeSpaceInvasionServer) -> None:
         self.server = server
         self.switch_to = FakeSwitchTo(self)
+        self._pending_alert: Optional[FakeAlert] = None
         self.window_handles = ["game_tab"]
         self.current_window_handle = "game_tab"
         self._current_frame: Optional[str] = None
@@ -1593,12 +1741,16 @@ class FakeDriver:
         return self._frames[self._current_frame].gen_id
 
     def find_element(self, by: str, value: str) -> FakeWebElement:
+        if self._pending_alert is not None:
+            raise UnexpectedAlertPresentException(alert_text=self._pending_alert.text)
         hits = _find_tags(self._active_soup(), by, value)
         if not hits:
             raise NoSuchElementException(f"No element {by}={value!r} in frame={self._current_frame}")
         return FakeWebElement(self, self._current_frame, self._active_gen_id(), hits[0])
 
     def find_elements(self, by: str, value: str) -> list[FakeWebElement]:
+        if self._pending_alert is not None:
+            raise UnexpectedAlertPresentException(alert_text=self._pending_alert.text)
         return [
             FakeWebElement(self, self._current_frame, self._active_gen_id(), t)
             for t in _find_tags(self._active_soup(), by, value)
@@ -1620,6 +1772,8 @@ class FakeDriver:
             frame.commit_now(norm_url, new_html)
 
     def execute_script(self, script: str, *args: Any) -> Any:
+        if self._pending_alert is not None:
+            raise UnexpectedAlertPresentException(alert_text=self._pending_alert.text)
         text = " ".join(script.split())
         frame = self._frames[self._current_frame] if self._current_frame else None
 

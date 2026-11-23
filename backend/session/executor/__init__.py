@@ -8,6 +8,10 @@ from selenium.webdriver.support.ui import Select
 
 from backend.parsing.fleet_page import extract_internal_fleet_planet_coords
 from backend.session.client.reader import extract_selected_planet_id
+from backend.session.executor._build_cancel_research import (
+    ABORT_CONFIRM_BUTTON_SELECTOR,
+    resolve_research_planet_id_from_state,
+)
 from backend.session.executor._dom import find_newplanet_switch_target
 from backend.session.executor._fleet_errors import pick_send_fleet_form_css
 from backend.session.executor._fleet_radio import match_mission_radio
@@ -31,6 +35,7 @@ _extract_mission_forbidden_reason = extract_mission_forbidden_reason
 _safe_str = safe_str
 
 __all__ = [
+    "ABORT_CONFIRM_BUTTON_SELECTOR",
     "ActionExecutor",
     "BuildOps",
     "ColonyOps",
@@ -52,6 +57,7 @@ __all__ = [
     "is_unattackable_target_html",
     "match_mission_radio",
     "pick_send_fleet_form_css",
+    "resolve_research_planet_id_from_state",
     "safe_str",
     "time",
 ]

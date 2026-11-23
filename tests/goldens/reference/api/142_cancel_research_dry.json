@@ -1,0 +1,123 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "cancel_research",
+   "level": 5,
+   "research_id": 1
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "CANCEL_RESEARCH",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P1",
+   "reason": "Operator cancel_research Mining technology L5",
+   "target_id": 1,
+   "target_level": 5,
+   "target_name": "Mining technology",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "cancel_href": null,
+  "cancel_text": null,
+  "command": "cancel_research",
+  "dry_run": true,
+  "executed": false,
+  "has_cancel_anchor": false,
+  "inspection": {
+   "cancel_href": null,
+   "cancel_text": null,
+   "confirmation_detail": null,
+   "confirmation_kind": null,
+   "has_cancel_anchor": false,
+   "matches_expected": false,
+   "observed_after_click": [],
+   "other_anchor_hrefs": [],
+   "page_planet_id": 20001,
+   "progress_text": "",
+   "remaining_text": "",
+   "row_level": null,
+   "row_name": "",
+   "row_planet_coords": "",
+   "row_planet_id": null,
+   "row_research_id": null,
+   "row_text": null,
+   "running": false
+  },
+  "manual_queue": [],
+  "message": "No research is currently running on internalResearch.",
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 70487,
+    "metal": 96000,
+    "pig_iron": 71961,
+    "spice": 30500
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "ESCAPE_FLIGHT",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P0",
+   "reason": "Packed PigIron=71,961, Metal=96,000, Krypt=70,487, Spice=30,500 into 63 ships",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "Save -> 03:120:11",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "other_anchor_hrefs": [],
+  "row_text": null,
+  "validated": true,
+  "validation_error": null
+ }
+}

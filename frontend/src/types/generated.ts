@@ -222,6 +222,47 @@ export interface PlannedActionData {
   [key: string]: any;
 }
 
+export interface CancelResearchInspection {
+  running: boolean;
+  matches_expected: boolean;
+  page_planet_id?: number | null;
+  row_planet_id?: number | null;
+  row_planet_coords?: string;
+  row_research_id?: number | null;
+  row_name?: string;
+  row_level?: number | null;
+  row_text?: string | null;
+  remaining_text?: string;
+  progress_text?: string;
+  has_cancel_anchor?: boolean;
+  cancel_text?: string | null;
+  cancel_href?: string | null;
+  other_anchor_hrefs?: string[];
+  confirmation_kind?: string | null;
+  confirmation_detail?: string | null;
+  observed_after_click?: string[];
+  [key: string]: any;
+}
+
+export interface CancelResearchResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  validated: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  action?: PlannedActionData | null;
+  next_action?: PlannedActionData | null;
+  row_text?: string | null;
+  has_cancel_anchor?: boolean;
+  cancel_text?: string | null;
+  cancel_href?: string | null;
+  other_anchor_hrefs?: string[];
+  inspection?: CancelResearchInspection | null;
+  [key: string]: any;
+}
+
 export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;

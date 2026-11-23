@@ -1,0 +1,438 @@
+"""Unit tests for `cancel_research` execution in `ActionExecutor` using the E2E fake browser."""
+
+from __future__ import annotations
+
+import pytest
+
+from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, QueueJob, Resources
+from backend.session.auth import AntiBotChallengeError
+from backend.session.client import GameBrowserClient
+from backend.session.executor import ABORT_CONFIRM_BUTTON_SELECTOR, ActionExecutor
+from backend.session.limiter import PageViewLimiter
+from tests.e2e.harness import FakeClock, FakeDriver, FakeSpaceInvasionServer
+
+
+def _make_server(
+    *,
+    active_planet_id: int = 100,
+    running_research: dict[str, object] | None = None,
+    abort_confirm_mode: str = "confirm",
+    cancel_research_fails: bool = False,
+    include_planet_switcher: bool = True,
+) -> tuple[FakeClock, FakeSpaceInvasionServer, FakeDriver, GameBrowserClient]:
+    clock = FakeClock(1_700_000_000.0)
+    planets = {
+        100: {
+            "planet_id": 100,
+            "name": "Home Prime",
+            "coords": "02:380:04",
+            "planet_type": "normal",
+            "temperature": 25,
+            "fields_max": 230,
+            "resources": [10_000, 10_000, 10_000, 10_000],
+            "storage": [100_000, 100_000, 100_000, 100_000],
+            "energy": {"produced": 500, "used": 200},
+            "buildings": {"b1": 10, "b8": 5},
+            "ships": {},
+            "defense": {},
+            "building_queue": [],
+        },
+        200: {
+            "planet_id": 200,
+            "name": "#PP Planet",
+            "coords": "02:380:12",
+            "planet_type": "normal",
+            "temperature": 15,
+            "fields_max": 280,
+            "resources": [10_000, 10_000, 10_000, 10_000],
+            "storage": [100_000, 100_000, 100_000, 100_000],
+            "energy": {"produced": 500, "used": 200},
+            "buildings": {"b1": 12, "b8": 10},
+            "ships": {},
+            "defense": {},
+            "building_queue": [],
+        },
+    }
+    server = FakeSpaceInvasionServer(
+        clock=clock,
+        sid="raw_secret_sid_value",
+        planets=planets,
+        active_planet_id=active_planet_id,
+        researches={"r1": 13, "r2": 10},
+        running_research=running_research,
+        abort_confirm_mode=abort_confirm_mode,
+        cancel_research_fails=cancel_research_fails,
+        include_planet_switcher=include_planet_switcher,
+    )
+    driver = FakeDriver(server)
+    limiter = PageViewLimiter(
+        max_views_per_minute=200,
+        min_delay_range=(0.0, 0.0),
+        clock=clock.monotonic,
+        sleeper=clock.sleep,
+    )
+    client = GameBrowserClient(
+        driver=driver,
+        timeout=5.0,
+        min_nav_delay=(0.0, 0.0),
+        page_limiter=limiter,
+    )
+    return clock, server, driver, client
+
+
+def _make_planet(planet_id: int, name: str, coords: str) -> PlanetState:
+    return PlanetState(
+        planet_id=planet_id,
+        name=name,
+        coords=coords,
+        planet_type="normal",
+        temperature=20,
+        fields_used=50,
+        fields_max=230,
+        resources=Resources(10_000, 10_000, 10_000, 10_000),
+        storage=Resources(100_000, 100_000, 100_000, 100_000),
+        energy=EnergyBalance(produced=500, used=200),
+    )
+
+
+def _make_state(*, active_planet_id: int = 100, queue_coords: str = "") -> GameState:
+    queues: tuple[QueueJob, ...] = ()
+    if queue_coords is not None:
+        queues = (
+            QueueJob(
+                category="research",
+                name="Mining technology (Level 14)",
+                origin_coords=queue_coords,
+                remaining_text="18:01:22:29",
+            ),
+        )
+    return GameState(
+        timestamp=1_700_000_000.0,
+        universe_id=31,
+        user_id=103603,
+        nickname="ventkx86",
+        active_planet_id=active_planet_id,
+        planets=(
+            _make_planet(100, "Home Prime", "02:380:04"),
+            _make_planet(200, "#PP Planet", "02:380:12"),
+        ),
+        researches={"r1": 13, "r2": 10},
+        research_names={"r1": "Mining technology", "r2": "Energy technology"},
+        active_queues=queues,
+    )
+
+
+def _make_action(research_id: int = 1, level: int = 14, name: str = "Mining technology") -> PlannedAction:
+    return PlannedAction(
+        priority="P1",
+        kind="CANCEL_RESEARCH",
+        planet_id=100,
+        planet_coords="02:380:04",
+        target_id=research_id,
+        target_name=name,
+        target_level=level,
+        reason=f"Operator cancel_research {name} L{level}",
+        executable_now=True,
+    )
+
+
+def _make_executor(clock: FakeClock, *, dry_run: bool) -> ActionExecutor:
+    return ActionExecutor(
+        dry_run=dry_run,
+        action_delay_range=(0.0, 0.0),
+        clock=clock.monotonic,
+        sleeper=clock.sleep,
+    )
+
+
+def _default_running_research(*, show_cancel_anchor: bool = True) -> dict[str, object]:
+    return {
+        "research_id": 1,
+        "name": "Mining technology",
+        "level": 14,
+        "planet_id": 200,
+        "planet_name": "#PP Planet",
+        "planet_coords": "02:380:12",
+        "remaining": "18:01:22:29",
+        "progress": "9%",
+        "list_id": 18399581,
+        "show_cancel_anchor": show_cancel_anchor,
+    }
+
+
+def test_dry_run_switches_via_newplanet_link_and_reports_redacted_cancel_anchor() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=100,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        include_planet_switcher=False,
+    )
+    state = _make_state(active_planet_id=100, queue_coords="")
+    ex = _make_executor(clock, dry_run=True)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.dry_run is True
+    assert res.validated is True
+    assert server.action_log == []
+    assert server.running_research is not None
+    assert server.active_planet_id == 200
+    assert res.details is not None
+    assert res.details["running"] is True
+    assert res.details["matches_expected"] is True
+    assert res.details["has_cancel_anchor"] is True
+    assert res.details["cancel_text"] == "Cancel"
+    cancel_href = str(res.details["cancel_href"] or "")
+    assert cancel_href.startswith("javascript:handleAbortRequest(")
+    assert "sid=REDACTED" in cancel_href
+    assert "raw_secret_sid_value" not in cancel_href
+    assert "Mining technology (Level 14)" in str(res.details["row_text"] or "")
+    other_hrefs = res.details["other_anchor_hrefs"]
+    assert isinstance(other_hrefs, list) and len(other_hrefs) == 2
+    assert all("raw_secret_sid_value" not in str(h) for h in other_hrefs)
+    assert client.page_limiter.views_last_60s() >= 2
+
+
+def test_dry_run_uses_state_queue_planet_directly() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=100,
+        running_research=_default_running_research(show_cancel_anchor=True),
+    )
+    state = _make_state(active_planet_id=100, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=True)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.dry_run is True
+    assert res.validated is True
+    assert server.active_planet_id == 200
+    assert res.details is not None
+    assert res.details["has_cancel_anchor"] is True
+
+
+def test_dry_run_reports_missing_cancel_anchor_without_clicking() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=False),
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=True)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.dry_run is True
+    assert res.validated is True
+    assert server.action_log == []
+    assert res.details is not None
+    assert res.details["has_cancel_anchor"] is False
+    assert res.details["cancel_text"] is None
+    assert res.details["cancel_href"] is None
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_wrong_research_stops_and_clicks_nothing(dry_run: bool) -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=dry_run)
+
+    res = ex.execute_action(client, state, _make_action(2, 14, "Energy technology"))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert "Mining technology" in res.message
+    assert "Energy technology" in res.message
+    assert server.action_log == []
+    assert server.running_research is not None
+    assert res.details is not None and res.details["matches_expected"] is False
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_wrong_level_stops_and_clicks_nothing(dry_run: bool) -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=dry_run)
+
+    res = ex.execute_action(client, state, _make_action(1, 13))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert "Level 14" in res.message
+    assert "Level 13" in res.message
+    assert server.action_log == []
+    assert server.running_research is not None
+    assert res.details is not None and res.details["matches_expected"] is False
+
+
+def test_live_cancel_accepts_js_confirm_and_clears_research_queue() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=100,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="confirm",
+    )
+    state = _make_state(active_planet_id=100, queue_coords="")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is True
+    assert res.dry_run is False
+    assert res.validated is True
+    assert server.running_research is None
+    assert len(server.action_log) == 1
+    assert server.action_log[0]["action"] == "cancel_research"
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "js_confirm"
+    assert res.updated_state is not None
+    assert all(q.category != "research" for q in res.updated_state.active_queues)
+
+
+def test_live_cancel_clicks_in_page_confirmation_layer() -> None:
+    assert "data-action" in ABORT_CONFIRM_BUTTON_SELECTOR
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="layer",
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is True
+    assert res.validated is True
+    assert server.running_research is None
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "in_page_layer"
+
+
+def test_live_cancel_direct_navigation_without_prompt() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="direct",
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is True
+    assert res.validated is True
+    assert server.running_research is None
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "direct"
+
+
+def test_live_cancel_unmatched_layer_stops_and_reports_observed_controls() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="unknown_layer",
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert server.running_research is not None
+    assert server.action_log == []
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "unmatched_after_click"
+    observed = res.details["observed_after_click"]
+    assert isinstance(observed, list) and observed
+    assert any("mystery-ok" in str(item) for item in observed)
+
+
+def test_live_cancel_ambiguous_layer_refuses_to_guess() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="ambiguous_layer",
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert server.action_log == []
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "ambiguous_layer"
+
+
+def test_live_cancel_does_not_retry_when_research_stays_running() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="confirm",
+        cancel_research_fails=True,
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert len(server.action_log) == 1
+    assert "did not clear running research" in res.message
+    assert res.details is not None
+    assert any("still_running" in str(x) for x in res.details["observed_after_click"])
+
+
+def test_live_cancel_without_anchor_stops_cleanly() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=False),
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert "no cancel anchor" in res.message.lower()
+    assert server.action_log == []
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_no_running_research_stops_cleanly(dry_run: bool) -> None:
+    clock, server, _driver, client = _make_server(active_planet_id=200, running_research=None)
+    state = _make_state(active_planet_id=200, queue_coords="")
+    ex = _make_executor(clock, dry_run=dry_run)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.dry_run is dry_run
+    assert res.validated is dry_run
+    assert server.action_log == []
+    assert res.details is not None
+    assert res.details["running"] is False
+    assert res.details["has_cancel_anchor"] is False
+
+
+def test_cancel_research_propagates_antibot_gate() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+    )
+    server.inject_antibot = "turnstile"
+    server.inject_antibot_on_action = "internalResearch"
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=True)
+
+    with pytest.raises(AntiBotChallengeError):
+        ex.execute_action(client, state, _make_action(1, 14))

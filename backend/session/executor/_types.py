@@ -153,6 +153,7 @@ class ExecutionResult:
     validation_error: str | None = None
     observed_fleet_slots_available: int | None = None
     observed_fleet_slots_filled: int | None = None
+    details: dict[str, object] | None = None
 
 
 def format_dry_run_suffix(action: PlannedAction) -> str:

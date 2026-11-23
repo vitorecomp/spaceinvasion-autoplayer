@@ -152,6 +152,16 @@ class ExecutorCompatMixin:
     def _execute_research(self, client: BrowserClientLike, state: GameState, action: ActionInput) -> ExecutionResult:
         return self._build_ops.execute_research(client, state, action)
 
+    def _execute_cancel_research(
+        self,
+        client: BrowserClientLike,
+        state: GameState,
+        action: ActionInput,
+        *,
+        dry_run: bool = False,
+    ) -> ExecutionResult:
+        return self._build_ops.execute_cancel_research(client, state, action, dry_run=dry_run)
+
     def _execute_build_ship(self, client: BrowserClientLike, state: GameState, action: ActionInput) -> ExecutionResult:
         return self._build_ops.execute_build_ship(client, state, action)
 

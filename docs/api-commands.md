@@ -15,6 +15,7 @@ Generated automatically from `CommandRegistry`.
 | `build` | Yes | Yes | `BuildParams` | Queue or start a building upgrade on the specified planet. |
 | `build_ship` | Yes | Yes | `BuildShipParams` | Commission ships in the planet's Weapons Factory. |
 | `buildings_eta` | No | No | `PlanetViewParams` | Compute building upgrade ETAs and Config Optimizer goals for a planet. |
+| `cancel_research` | Yes | Yes | `CancelResearchParams` | Inspect or safely cancel the currently running research (dry_run defaults to true). |
 | `claim_tutorial` | Yes | Yes | `ClaimTutorialParams` | Claim a completed SpaceInvasion tutorial step reward. |
 | `colonize` | Yes | Yes | `ColonizeParams` | Send a colony ship to settle target coordinates. |
 | `colony_candidates` | No | No | `ColonyCandidatesParams` | List graded uninhabited colony candidates and colonization attempt stats. |
@@ -187,6 +188,16 @@ Compute building upgrade ETAs and Config Optimizer goals for a planet.
 | --- | --- | :---: | --- | --- |
 | `planet_id` | `object` | No | `None` | — |
 | `refresh` | `bool` | No | `False` | — |
+
+## `cancel_research`
+
+Inspect or safely cancel the currently running research (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `research_id` | `int` | Yes | — | min=1, max=2147483647 |
+| `level` | `int` | Yes | — | min=1, max=2147483647 |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `claim_tutorial`
 

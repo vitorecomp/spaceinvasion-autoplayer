@@ -66,6 +66,10 @@ from backend.runtime.api.payloads.planners import (
     YearlyShipsSummaryRow,
     YearlyShipsWeekPoint,
 )
+from backend.runtime.api.payloads.research import (
+    CancelResearchInspection,
+    CancelResearchResponse,
+)
 from backend.runtime.api.payloads.state import (
     PAGE_TITLES,
     ActionGraphTabKey,
@@ -101,6 +105,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     LootRecycleBucket,
     LootRecycleSummary,
     PlannedActionData,
+    CancelResearchInspection,
+    CancelResearchResponse,
     StrategyConfigData,
     PlannerJobState,
     FieldConflictCandidate,
@@ -181,6 +187,8 @@ __all__ = [
     "AiPlannerTransportFleetStatus",
     "BotControlPayload",
     "BuildingResourceRequestItem",
+    "CancelResearchInspection",
+    "CancelResearchResponse",
     "ColonyAttemptCoordStats",
     "ColonyAttemptItem",
     "ColonyAttemptsSummary",

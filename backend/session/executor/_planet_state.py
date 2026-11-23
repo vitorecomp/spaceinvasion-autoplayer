@@ -19,6 +19,7 @@ from backend.parsing.pages import (
     parse_building_queue,
     parse_buildings_page,
     parse_research_page,
+    parse_running_research_row,
     parse_unit_factory_page,
 )
 from backend.parsing.tutorial import parse_tutorial_from_home
@@ -322,7 +323,7 @@ def build_updated_state_impl(
         if active_res:
             res_jobs = [QueueJob(category="research", name=o.name, target_level=o.target_level) for o in active_res]
             merged_queues = [q for q in merged_queues if q.category != "research"] + res_jobs
-        elif parsed_offers:
+        elif parsed_offers or (action.kind == "CANCEL_RESEARCH" and parse_running_research_row(page_html) is None):
             merged_queues = [q for q in merged_queues if q.category != "research"]
 
     if include_shipyard and page_html and active_idx is not None:
