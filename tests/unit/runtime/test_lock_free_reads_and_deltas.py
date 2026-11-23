@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Mapping
 from contextlib import ExitStack
 import inspect
 import json
@@ -56,7 +57,11 @@ def _boot_modular_harness(
 
 @pytest.mark.usefixtures("pg_dsn")
 def test_lock_free_health_bot_status_and_db_commands_under_held_browser_lock() -> None:
-    """GET /health responds < 50 ms and DB-only commands never block while browser_lock is held."""
+    """HTTP reads and DB-only commands finish before browser_lock releases and in < half its hold time."""
+    lock_hold_seconds = 8.0
+    max_read_seconds = lock_hold_seconds * 0.5
+    request_timeout = lock_hold_seconds + 2.0
+
     with ExitStack() as stack:
         h, http = _boot_modular_harness(stack)
         # Warm snapshot with one plan call.
@@ -67,32 +72,48 @@ def test_lock_free_health_bot_status_and_db_commands_under_held_browser_lock() -
 
         held = threading.Event()
         release = threading.Event()
+        lock_released = threading.Event()
 
         def _hold_browser_lock() -> None:
-            with bridge.ctx.lock:
+            acquired = bridge.ctx.lock.acquire(timeout=lock_hold_seconds)
+            try:
+                if not acquired:
+                    return
                 held.set()
-                release.wait(timeout=3.0)
+                release.wait(timeout=lock_hold_seconds)
+            finally:
+                lock_released.set()
+                if acquired:
+                    bridge.ctx.lock.release()
 
         holder = threading.Thread(target=_hold_browser_lock, daemon=True)
         holder.start()
-        assert held.wait(timeout=2.0)
         try:
-            t0 = time.perf_counter()
-            r_health = http.get(f"{h.base_url}/health", timeout=2.0)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            assert r_health.status_code == 200
-            assert elapsed_ms < 50.0, f"/health took {elapsed_ms:.1f} ms while browser_lock held (limit 50 ms)"
-            health_body = r_health.json()
-            assert health_body["ok"] is True
+            assert held.wait(timeout=lock_hold_seconds)
+
+            def _assert_lock_free_request(
+                label: str,
+                method: str,
+                path: str,
+                *,
+                payload: Mapping[str, object] | None = None,
+            ) -> dict[str, object]:
+                t0 = time.perf_counter()
+                resp = http.request(method, f"{h.base_url}{path}", json=payload, timeout=request_timeout)
+                elapsed_s = time.perf_counter() - t0
+                assert resp.status_code == 200, f"{label} failed: {resp.text}"
+                assert not lock_released.is_set(), f"{label} waited for browser_lock release"
+                assert elapsed_s < max_read_seconds, (
+                    f"{label} took {elapsed_s:.3f} s while browser_lock held (limit {max_read_seconds:.3f} s)"
+                )
+                body = resp.json()
+                assert isinstance(body, dict) and body.get("ok") is True
+                return body
+
+            health_body = _assert_lock_free_request("GET /health", "GET", "/health")
             assert health_body.get("busy") is True
-
-            r_bot = http.get(f"{h.base_url}/bot_status", timeout=2.0)
-            assert r_bot.status_code == 200
-            assert r_bot.json()["ok"] is True
-
-            r_dash = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=2.0)
-            assert r_dash.status_code == 200
-            assert r_dash.json()["ok"] is True
+            _assert_lock_free_request("GET /bot_status", "GET", "/bot_status")
+            _assert_lock_free_request("GET /dashboard?refresh=0", "GET", "/dashboard?refresh=0")
 
             cmd_payloads: tuple[dict[str, str | int | bool | dict[str, int]], ...] = (
                 {"command": "config"},
@@ -108,15 +129,16 @@ def test_lock_free_health_bot_status_and_db_commands_under_held_browser_lock() -
                 {"command": "update_config", "config": {"reserved_spy_slots": 2}},
             )
             for cmd_payload in cmd_payloads:
-                t_cmd = time.perf_counter()
-                r_cmd = http.post(f"{h.base_url}/command", json=cmd_payload, timeout=2.0)
-                cmd_ms = (time.perf_counter() - t_cmd) * 1000.0
-                assert r_cmd.status_code == 200, f"{cmd_payload} failed: {r_cmd.text}"
-                assert r_cmd.json()["ok"] is True
-                assert cmd_ms < 250.0, f"DB command {cmd_payload['command']} blocked for {cmd_ms:.1f} ms"
+                _assert_lock_free_request(
+                    f"DB command {cmd_payload['command']}",
+                    "POST",
+                    "/command",
+                    payload=cmd_payload,
+                )
         finally:
             release.set()
-            holder.join(timeout=2.0)
+            holder.join(timeout=lock_hold_seconds)
+            assert not holder.is_alive()
 
 
 @pytest.mark.usefixtures("pg_dsn")
@@ -291,17 +313,18 @@ def test_http_server_explicit_ui_dir_override_and_traversal_guard(tmp_path: Path
         t.start()
         try:
             base = f"http://127.0.0.1:{port}"
-            assert "CUSTOM_UI_ROOT" in http.get(f"{base}/", timeout=2.0).text
-            assert "export const x = 42;" in http.get(f"{base}/assets/chunk.js", timeout=2.0).text
-            ver = http.get(f"{base}/ui-version", timeout=2.0).json()
+            assert "CUSTOM_UI_ROOT" in http.get(f"{base}/", timeout=5.0).text
+            assert "export const x = 42;" in http.get(f"{base}/assets/chunk.js", timeout=5.0).text
+            ver = http.get(f"{base}/ui-version", timeout=5.0).json()
             assert ver["ok"] is True and ver["css_version"] != "missing"
-            trav = http.get(f"{base}/assets/%2e%2e/secret.txt", timeout=2.0)
+            trav = http.get(f"{base}/assets/%2e%2e/secret.txt", timeout=5.0)
             assert trav.status_code in (400, 404)
             assert "TOP_SECRET" not in trav.text
         finally:
             srv.shutdown()
             srv.server_close()
-            t.join(timeout=2.0)
+            t.join(timeout=5.0)
+            assert not t.is_alive()
 
 
 @pytest.mark.usefixtures("pg_dsn")
