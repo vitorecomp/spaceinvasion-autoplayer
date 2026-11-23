@@ -31,6 +31,7 @@ INSTANT_ACTION_KINDS: frozenset[str] = frozenset(
         "ALERT_HOSTILE",
         "ESCAPE_FLIGHT",
         "CLAIM_TUTORIAL",
+        "ACTIVATE_BUILDING_UPGRADE",
         "THROTTLE_BUILDING",
         "SCAN_GALAXY",
         "ATTACK",

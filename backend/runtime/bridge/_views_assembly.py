@@ -46,6 +46,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "manual_queue",
     "notifications",
     "transmitter_status",
+    "building_upgrades",
     "galaxy_sweep",
     "universe_research_max",
     "current_hourly_production",
@@ -82,6 +83,11 @@ def _assemble_dashboard_envelope(
         if hooks.on_get_transmitter_status is not None
         else dict(ctx.transmitter_state_mem)
     )
+    bu_status = (
+        hooks.on_get_building_upgrade_status()
+        if hooks.on_get_building_upgrade_status is not None
+        else dict(ctx.building_upgrade_state_mem)
+    )
     sw_state = (
         hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state is not None else dict(ctx.galaxy_sweep_mem)
     )
@@ -103,6 +109,7 @@ def _assemble_dashboard_envelope(
             "manual_queue": manual_queue_pending,
             "notifications": lifecycle.get_notifications_summary_locked(),
             "transmitter_status": tm_status,
+            "building_upgrades": bu_status,
             "galaxy_sweep": sw_state,
             "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
             "novnc_url": ctx.novnc_url,
@@ -144,6 +151,7 @@ def _assemble_dashboard_result(
         "manual_queue": envelope["manual_queue"],
         "notifications": envelope["notifications"],
         "transmitter_status": envelope["transmitter_status"],
+        "building_upgrades": envelope["building_upgrades"],
         "galaxy_sweep": envelope["galaxy_sweep"],
         "universe_research_max": envelope["universe_research_max"],
         "hourly_production_history": hourly_prod_hist,

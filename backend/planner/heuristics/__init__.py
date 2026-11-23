@@ -12,6 +12,15 @@ from backend.planner.heuristics._actions import (
     _pick_best_power_building as pick_best_power_building,
 )
 from backend.planner.heuristics._assembly_rank import summarize_plan as summarize_plan
+from backend.planner.heuristics._building_upgrades import (
+    BUILDING_UPGRADE_NAMES as BUILDING_UPGRADE_NAMES,
+)
+from backend.planner.heuristics._building_upgrades import (
+    BUILDING_UPGRADE_ORDER as BUILDING_UPGRADE_ORDER,
+)
+from backend.planner.heuristics._building_upgrades import (
+    select_next_building_upgrade as select_next_building_upgrade,
+)
 from backend.planner.heuristics._cargo_helpers import (
     _in_flight_ship_counts as in_flight_ship_counts,
 )
@@ -222,6 +231,8 @@ __all__ = [
     "AI_PLAN_ORDER_LOAN_TAG",
     "AI_THROTTLE_COOLDOWN_SECONDS",
     "BLAST_FURNACE",
+    "BUILDING_UPGRADE_NAMES",
+    "BUILDING_UPGRADE_ORDER",
     "DEVELOPMENT_CENTER",
     "EMPIRE_SMELT_HOLD_RATIO",
     "EMPIRE_SMELT_MIN_SPARE_PIG",
@@ -284,6 +295,7 @@ __all__ = [
     "research_offer_map",
     "safe_strategy_float",
     "safe_strategy_int",
+    "select_next_building_upgrade",
     "ship_offer_map",
     "summarize_plan",
 ]

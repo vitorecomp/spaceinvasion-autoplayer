@@ -120,6 +120,8 @@ def parse_bot_control_snapshot(
     manual_queue = [x for x in raw_mq if isinstance(x, Mapping)] if isinstance(raw_mq, list) else None
     raw_tm = bot_ctrl.get("transmitter_status")
     transmitter_status = {str(k): v for k, v in raw_tm.items()} if isinstance(raw_tm, Mapping) else None
+    raw_bu = bot_ctrl.get("building_upgrades")
+    building_upgrades = {str(k): v for k, v in raw_bu.items()} if isinstance(raw_bu, Mapping) else None
     raw_scfg = bot_ctrl.get("strategy_config")
     strategy_config_raw = raw_scfg if isinstance(raw_scfg, Mapping) else None
 
@@ -135,6 +137,7 @@ def parse_bot_control_snapshot(
         fleet_slot_cooldowns=_parse_int_float_map(bot_ctrl.get("fleet_slot_cooldowns"), positive_only=True),
         manual_queue=manual_queue,
         transmitter_status=transmitter_status,
+        building_upgrades=building_upgrades,
         strategy_config_raw=strategy_config_raw,
     )
 

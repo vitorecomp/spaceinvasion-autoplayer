@@ -34,6 +34,7 @@ FLEET_PLANNER_KINDS: frozenset[str] = frozenset(
         "ABANDON_COLONY",
         "BUILD_SHIP",
         "ACTIVATE_TRANSMITTER",
+        "ACTIVATE_BUILDING_UPGRADE",
     }
 )
 

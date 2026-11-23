@@ -16,6 +16,7 @@
    "allow_colonize": false,
    "allow_fleet_research": true,
    "allow_fleetsave": true,
+   "allow_free_building_upgrades": false,
    "allow_galaxy_scan": true,
    "allow_multi_planet": true,
    "allow_pvp_in_az": false,

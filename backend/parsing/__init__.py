@@ -64,7 +64,10 @@ from backend.parsing.overview import (
 )
 from backend.parsing.pages import (
     ABORT_HREF_PREFIX,
+    BUY_UPGRADE_CALL_RE,
+    extract_economy_page_text,
     parse_building_queue,
+    parse_building_upgrades,
     parse_buildings_page,
     parse_economy_rates,
     parse_research_page,
@@ -83,6 +86,7 @@ from backend.parsing.tutorial import parse_tutorial_from_home
 __all__ = [
     "ABORT_HREF_PREFIX",
     "ARROW_NAV_MAX_DISTANCE",
+    "BUY_UPGRADE_CALL_RE",
     "BuildingOffer",
     "DEFENSE_SLUG_BY_KEY",
     "EnergyBalance",
@@ -105,6 +109,7 @@ __all__ = [
     "TutorialStatus",
     "TutorialTask",
     "UnitOffer",
+    "extract_economy_page_text",
     "extract_galaxy_coords_from_html",
     "extract_galaxy_system_coords",
     "extract_galaxy_universe_bounds",
@@ -114,6 +119,7 @@ __all__ = [
     "is_non_recycle_fleet_notice_text",
     "is_non_spy_notice_text",
     "parse_building_queue",
+    "parse_building_upgrades",
     "parse_buildings_page",
     "parse_daily_login_bonus",
     "parse_economy_rates",

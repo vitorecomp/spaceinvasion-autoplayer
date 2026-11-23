@@ -92,7 +92,10 @@
   },
   "ok": true,
   "transmitter_status": {
+   "activations_today": 0,
+   "activations_today_day": "",
    "daily_bonus_available": false,
+   "daily_bonus_available_day": "",
    "daily_bonus_checked_day": "",
    "daily_bonus_collected_day": "",
    "due": true,

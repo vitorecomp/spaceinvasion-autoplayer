@@ -7,6 +7,7 @@ import random
 
 from backend.core.model import PlannedAction
 from backend.parsing.models import GalaxySlot, GameState, Resources
+from backend.session.executor._building_upgrade import BuildingUpgradeOps
 from backend.session.executor._compat import ExecutorCompatMixin
 from backend.session.executor._protocols import (
     BrowserClientLike,
@@ -15,6 +16,12 @@ from backend.session.executor._protocols import (
     _exec_monotonic,
     _exec_sleep,
     coerce_planned_action,
+)
+from backend.session.executor._types import (
+    SUPPORTED_EXECUTOR_KINDS as _SUPPORTED_KINDS,
+)
+from backend.session.executor._types import (
+    TARGET_ID_REQUIRED_KINDS as _TARGET_ID_REQUIRED_KINDS,
 )
 from backend.session.executor._types import (
     ExecutionResult,
@@ -32,31 +39,6 @@ from backend.session.executor.settings_sync import SettingsSyncOps
 from backend.session.executor.transmitter import TransmitterOps
 from backend.session.limiter import PageViewLimiter
 
-_SUPPORTED_KINDS: frozenset[str] = frozenset(
-    {
-        "BUILD",
-        "DEMOLISH_BUILDING",
-        "ABANDON_COLONY",
-        "CLAIM_TUTORIAL",
-        "ACTIVATE_TRANSMITTER",
-        "RESEARCH",
-        "CANCEL_RESEARCH",
-        "BUILD_SHIP",
-        "THROTTLE_BUILDING",
-        "ESCAPE_FLIGHT",
-        "SCAN_GALAXY",
-        "SPY",
-        "TRANSPORT",
-        "STATION",
-        "RECYCLE",
-        "COLONIZE",
-        "ATTACK",
-    }
-)
-_TARGET_ID_REQUIRED_KINDS: frozenset[str] = frozenset(
-    {"BUILD", "DEMOLISH_BUILDING", "RESEARCH", "CANCEL_RESEARCH", "BUILD_SHIP", "THROTTLE_BUILDING"}
-)
-
 
 class ActionExecutor(ExecutorCompatMixin):
     """Executes approved `PlannedAction` items via explicit `executor` collaborators."""
@@ -73,6 +55,7 @@ class ActionExecutor(ExecutorCompatMixin):
         allow_colonize: bool = False,
         allow_transport: bool = False,
         allow_transmitter: bool = True,
+        allow_free_building_upgrades: bool = False,
         page_limiter: PageViewLimiter | None = None,
         max_limiter_wait: float | None = None,
         clock: Callable[[], float] = _exec_monotonic,
@@ -95,9 +78,11 @@ class ActionExecutor(ExecutorCompatMixin):
         self.allow_colonize = allow_colonize
         self.allow_transport = allow_transport
         self.allow_transmitter = allow_transmitter
+        self.allow_free_building_upgrades = allow_free_building_upgrades
 
         self._selector = PlanetSelector(self._ctx, nav_hook=self._nav_hook)
         self._build_ops = BuildOps(self._ctx, self._selector)
+        self._building_upgrade_ops = BuildingUpgradeOps(self._ctx, self._selector)
         self._fleet_dispatcher = FleetMissionDispatcher(
             self._ctx,
             navigate_and_select_fn=self._nav_hook,
@@ -218,6 +203,14 @@ class ActionExecutor(ExecutorCompatMixin):
         return self._selector.last_economy_rates
 
     @property
+    def last_building_upgrades(self) -> dict[int, dict[str, object]] | None:
+        return self._building_upgrade_ops.last_building_upgrades or self._selector.last_building_upgrades
+
+    @property
+    def last_building_upgrade_info(self) -> dict[str, object] | None:
+        return self._building_upgrade_ops.last_building_upgrade_info
+
+    @property
     def last_galaxy_slots(self) -> list[GalaxySlot]:
         return self._missions.last_galaxy_slots
 
@@ -281,6 +274,10 @@ class ActionExecutor(ExecutorCompatMixin):
             "ABANDON_COLONY": (self.allow_colonize, "allow_colonize=true"),
             "ATTACK": (self.allow_raids, "allow_raids=true"),
             "ACTIVATE_TRANSMITTER": (self.allow_transmitter, "allow_transmitter=true"),
+            "ACTIVATE_BUILDING_UPGRADE": (
+                self.allow_free_building_upgrades,
+                "allow_free_building_upgrades=true",
+            ),
         }
         if action.kind in perm_guards:
             allowed, flag_txt = perm_guards[action.kind]
@@ -327,6 +324,8 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._build_ops.execute_claim_tutorial(client, act, state=state)
         elif kind == "ACTIVATE_TRANSMITTER":
             res = self._transmitter_ops.execute_activate_transmitter(client, state, act)
+        elif kind == "ACTIVATE_BUILDING_UPGRADE":
+            res = self._building_upgrade_ops.execute_activate_building_upgrade(client, state, act)
         elif kind == "BUILD":
             res = self._build_ops.execute_build(client, state, act)
         elif kind == "DEMOLISH_BUILDING":

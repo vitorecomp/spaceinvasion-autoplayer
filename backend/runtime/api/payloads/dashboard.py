@@ -259,6 +259,7 @@ class DashboardPayload:
     db_summary: JsonDict | None = field(default=None, metadata=OPT)
     db_backend: DbBackendPayload | None = field(default=None, metadata=OPT)
     galaxy_sweep: GalaxySweepPayload | None = field(default=None, metadata=OPT)
+    building_upgrades: JsonDict | None = field(default=None, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(
         default_factory=lambda: NotificationsState(unread_count=0, items=[]),

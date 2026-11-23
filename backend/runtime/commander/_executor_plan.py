@@ -209,6 +209,7 @@ def compute_tick_actions(
     scanned_systems: Mapping[str, float] | None,
     throttle_cooldowns: Mapping[int, float] | None,
     transmitter_status: Mapping[str, object] | None,
+    building_upgrades: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via remote AI plan or local heuristic strategy + manual queue."""
     if is_ai_planner and _count_normal_planets(cur_st) >= max_planets_gate:
@@ -235,6 +236,7 @@ def compute_tick_actions(
         scanned_systems=dict(scanned_systems) if scanned_systems is not None else None,
         throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
         transmitter_status=dict(transmitter_status) if transmitter_status is not None else None,
+        building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
     )
     base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
     if mq_items:

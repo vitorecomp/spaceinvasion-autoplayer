@@ -12,6 +12,7 @@ from backend.parsing import (
     SpyReport,
     extract_galaxy_system_coords,
     extract_message_folder_links,
+    parse_building_upgrades,
     parse_daily_login_bonus,
     parse_economy_rates,
     parse_galaxy_system_html,
@@ -146,6 +147,9 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
     obs_nav_pid = _detect_nav_observed_planet(bridge, action, html)
     handled_econ = False
     if action == "internalEconomy":
+        upgrades = parse_building_upgrades(html)
+        if upgrades is not None:
+            bridge.record_building_upgrades_observed_locked(upgrades)
         rates = parse_economy_rates(html)
         if rates and ctx.last_state is not None:
             valid_pid = (

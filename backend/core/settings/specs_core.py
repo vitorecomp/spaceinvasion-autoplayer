@@ -330,11 +330,28 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
         default=False,
         control="checkbox",
         bounds_label="default: false · boolean",
-        summary="Claim the free daily IDT spin once per Europe/Berlin day (never spends Urplasma).",
+        summary="Claim the daily login bonus and free IDT spins (up to 10 per Europe/Berlin day; never spends Urplasma).",
         mechanics_help=(
-            "Schedules P2 ACTIVATE_TRANSMITTER once per Europe/Berlin server day to claim the free "
-            "daily Interdimensional Transmitter spin, strictly guarded by _freeSpins >= 1 and "
-            "idtSrc == 1 so zero paid Urplasma is ever spent. Boolean toggle."
+            "Schedules P2 ACTIVATE_TRANSMITTER to collect the daily login bonus and spin every "
+            "available free Interdimensional Transmitter charge (up to 10 spins per Europe/Berlin "
+            "server day), strictly guarded by _freeSpins >= 1 and idtSrc == 1 so zero paid "
+            "Urplasma is ever spent. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="allow_free_building_upgrades",
+        title="Daily Free Building Upgrades (+3% Output)",
+        group="economy",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · boolean",
+        summary="Activate at most one free +3% building upgrade slot per Europe/Berlin day (never spends Urplasma).",
+        mechanics_help=(
+            "Schedules P2 ACTIVATE_BUILDING_UPGRADE at most once per Europe/Berlin server day across "
+            "both planner modes, following the fixed priority order (Kryptonite mine, Spice mine, "
+            "Blast furnace, Fusion plant, Pig iron mine up to 5 slots each). Only clicks free (o=0) "
+            "links and only accepts confirm dialogs ending in ': 0'; stops for the day on any failure."
         ),
     ),
     SettingSpec(

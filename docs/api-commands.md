@@ -14,6 +14,7 @@ Generated automatically from `CommandRegistry`.
 | `bot_control` | No | Yes | `BotControlParams` | Pause/resume automation, clear CAPTCHA gates on resume, or update mode_override. |
 | `build` | Yes | Yes | `BuildParams` | Queue or start a building upgrade on the specified planet. |
 | `build_ship` | Yes | Yes | `BuildShipParams` | Commission ships in the planet's Weapons Factory. |
+| `building_upgrade` | Yes | Yes | `BuildingUpgradeParams` | Activate a free (+0 Urplasma) Building Upgrade slot on internalEconomy. |
 | `buildings_eta` | No | No | `PlanetViewParams` | Compute building upgrade ETAs and Config Optimizer goals for a planet. |
 | `cancel_research` | Yes | Yes | `CancelResearchParams` | Inspect or safely cancel the currently running research (dry_run defaults to true). |
 | `claim_tutorial` | Yes | Yes | `ClaimTutorialParams` | Claim a completed SpaceInvasion tutorial step reward. |
@@ -179,6 +180,16 @@ Commission ships in the planet's Weapons Factory.
 | `quantity` | `object` | No | `1` | — |
 | `planet_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
+| `refresh` | `bool` | No | `False` | — |
+
+## `building_upgrade`
+
+Activate a free (+0 Urplasma) Building Upgrade slot on internalEconomy.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `building_id` | `object` | No | `None` | — |
+| `dry_run` | `bool` | No | `True` | — |
 | `refresh` | `bool` | No | `False` | — |
 
 ## `buildings_eta`

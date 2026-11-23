@@ -13,6 +13,7 @@ from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
+from backend.runtime.bridge._ledgers_building_upgrades import get_building_upgrade_status
 from backend.runtime.bridge._ledgers_fleet import observed_fleet_slot_limits
 from backend.runtime.bridge._ledgers_queue_enrich import enrich_active_queues
 from backend.runtime.bridge._ledgers_transmitter import get_transmitter_status
@@ -205,8 +206,12 @@ def attach_raid_stats(
     if ctx.db is not None:
         base_rs.update(get_raid_stats_cached(ctx, include_telemetry_summary=True))
         base_rs["transmitter_status"] = get_transmitter_status(ctx)
-    elif ctx.strategy_config.allow_transmitter:
-        base_rs["transmitter_status"] = get_transmitter_status(ctx)
+        base_rs["building_upgrades"] = get_building_upgrade_status(ctx)
+    else:
+        if ctx.strategy_config.allow_transmitter:
+            base_rs["transmitter_status"] = get_transmitter_status(ctx)
+        if ctx.strategy_config.allow_free_building_upgrades:
+            base_rs["building_upgrades"] = get_building_upgrade_status(ctx)
     enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
     enriched = merge_colony_candidates_if_needed(ctx, enriched, ctx.strategy_config)
     return enrich_active_queues(ctx, enriched, on_persist_runtime_state=on_persist_runtime_state)

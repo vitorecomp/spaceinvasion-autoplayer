@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from backend.core.config import StrategyConfig
@@ -47,6 +47,10 @@ class BrowserBridgeFacade(BridgeApiFacade, Protocol):
     def record_observed_fleet_slots_locked(self, planet: PlanetState | None, available: int) -> None: ...
 
     def note_daily_login_bonus_seen_locked(self, *, present: bool) -> None: ...
+
+    def record_building_upgrades_observed_locked(
+        self, upgrades: Mapping[str, object] | Mapping[int, dict[str, object]]
+    ) -> dict[str, object]: ...
 
     def observe_galaxy_universe_bounds_locked(
         self,

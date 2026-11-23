@@ -10,7 +10,7 @@ from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.common.by import By
 
 from backend.parsing.account_pages import parse_daily_login_bonus
-from backend.parsing.models import FleetAlert, GameState, QueueJob, SpeedBonusStatus, TutorialStatus
+from backend.parsing.models import FleetAlert, GameState, PlanetState, QueueJob, SpeedBonusStatus, TutorialStatus
 from backend.parsing.overview import (
     parse_home_metadata,
     parse_menu_status,
@@ -247,6 +247,13 @@ class StateSnapshotReader:
         self._state.last_home_daily_bonus_present = None
         return None, extract_selected_planet_id(raw_main_html, main_url), None, None, False, (), ()
 
+    def _enrich_economy_step(
+        self, planets: list[PlanetState], active_pid: int | None, active_idx: int | None, priority: str
+    ) -> tuple[int | None, int | None]:
+        return enrich_economy(
+            self._frames, planets, active_pid, active_idx, priority=priority, session_state=self._state
+        )
+
     def read_full_snapshot(
         self,
         *,
@@ -300,7 +307,7 @@ class StateSnapshotReader:
 
         apply_passive_metal_ticker(planets, active_idx, b_html, home_html, raw_main_html, main_url)
         if include_economy:
-            active_pid, active_idx = enrich_economy(self._frames, planets, active_pid, active_idx, priority=priority)
+            active_pid, active_idx = self._enrich_economy_step(planets, active_pid, active_idx, priority)
 
         research_offers = state.research_offers
         if include_research:

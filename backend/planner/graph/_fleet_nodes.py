@@ -127,10 +127,19 @@ def append_planned_fleet_nodes(
             else (None, None)
         )
         rkey = resolve_research_key(raw_tid, t_name) if kind == "RESEARCH" else None
-        lane_id = "lane:global" if (kind in ("ACTIVATE_TRANSMITTER", "RESEARCH") or pid <= 0) else f"lane:planet:{pid}"
+        lane_id = (
+            "lane:global"
+            if (kind in ("ACTIVATE_TRANSMITTER", "ACTIVATE_BUILDING_UPGRADE", "RESEARCH") or pid <= 0)
+            else f"lane:planet:{pid}"
+        )
         lane_counts[lane_id] = lane_counts.get(lane_id, 0) + 1
 
-        category = "recon" if kind == "ACTIVATE_TRANSMITTER" else classify_node_category(kind, None, sid)
+        if kind == "ACTIVATE_TRANSMITTER":
+            category = "recon"
+        elif kind == "ACTIVATE_BUILDING_UPGRADE":
+            category = "economy"
+        else:
+            category = classify_node_category(kind, None, sid)
         bottleneck_raw = getattr(act, "eta_bottleneck", None)
         nodes_meta.append(
             {

@@ -327,6 +327,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("037_abandon_colony_dry", "abandon_colony", dry_run=True, planet_id=OUTPOST_ID),
     _cmd("038_escape_flight_dry", "escape_flight", dry_run=True),
     _cmd("039_activate_transmitter_dry", "activate_transmitter", dry_run=True),
+    _cmd("039b_building_upgrade_dry", "building_upgrade", building_id=3, dry_run=True),
     _cmd("040_sync_messages_dry", "sync_messages", dry_run=True),
     _cmd("041_sync_planet_names_dry", "sync_planet_names", dry_run=True),
     _cmd("042_galaxy_sweep_dry", "galaxy_sweep", dry_run=True, pages=6),

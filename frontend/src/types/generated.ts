@@ -281,6 +281,7 @@ export interface StrategyConfigData {
   allow_colonize?: boolean;
   allow_transport?: boolean;
   allow_transmitter?: boolean;
+  allow_free_building_upgrades?: boolean;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -1206,6 +1207,7 @@ export interface DashboardPayload {
   db_summary?: Record<string, any> | null;
   db_backend?: DbBackendPayload | null;
   galaxy_sweep?: GalaxySweepPayload | null;
+  building_upgrades?: Record<string, any> | null;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
   delta?: boolean;
@@ -1504,7 +1506,16 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-allow_transmitter",
           "title": "Daily Free Interdimensional Transmitter Spin",
           "boundsLabel": "default: false · boolean",
-          "description": "Schedules P2 ACTIVATE_TRANSMITTER once per Europe/Berlin server day to claim the free daily Interdimensional Transmitter spin, strictly guarded by _freeSpins >= 1 and idtSrc == 1 so zero paid Urplasma is ever spent. Boolean toggle.",
+          "description": "Schedules P2 ACTIVATE_TRANSMITTER to collect the daily login bonus and spin every available free Interdimensional Transmitter charge (up to 10 spins per Europe/Berlin server day), strictly guarded by _freeSpins >= 1 and idtSrc == 1 so zero paid Urplasma is ever spent. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
+          "key": "allow_free_building_upgrades",
+          "id": "cfg-allow_free_building_upgrades",
+          "title": "Daily Free Building Upgrades (+3% Output)",
+          "boundsLabel": "default: false · boolean",
+          "description": "Schedules P2 ACTIVATE_BUILDING_UPGRADE at most once per Europe/Berlin server day across both planner modes, following the fixed priority order (Kryptonite mine, Spice mine, Blast furnace, Fusion plant, Pig iron mine up to 5 slots each). Only clicks free (o=0) links and only accepts confirm dialogs ending in ': 0'; stops for the day on any failure.",
           "control": "checkbox",
           "defaultValue": false
         }
@@ -1910,6 +1921,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_fleet_research",
     "allow_shipyard",
     "allow_transmitter",
+    "allow_free_building_upgrades",
     "shipyard_targets",
     "fleet_research_targets",
     "allow_galaxy_scan",
@@ -1960,6 +1972,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_fleet_research",
     "allow_shipyard",
     "allow_transmitter",
+    "allow_free_building_upgrades",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "allow_colonize",

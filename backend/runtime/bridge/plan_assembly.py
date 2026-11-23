@@ -168,6 +168,8 @@ class PlanAssemblyService:
             config=cfg,
             scanned_systems=self._ledgers.get_scanned_systems(),
             throttle_cooldowns=self._ledgers.get_throttle_cooldowns(),
+            transmitter_status=self._ledgers.get_transmitter_status_locked(),
+            building_upgrades=self._ledgers.get_building_upgrade_status_locked(),
         )
         actions = self._ledgers.apply_fleet_slot_cooldowns(actions, re_sort_priority=True)
         actions = self._ledgers.apply_fleet_slot_holds(enriched_state, actions, cfg=cfg, re_sort_priority=True)

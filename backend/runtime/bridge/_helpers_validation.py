@@ -63,6 +63,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "allow_colonize",
     "allow_transport",
     "allow_transmitter",
+    "allow_free_building_upgrades",
     "forbid_planetary_solar",
     "galaxy_scan_explore_first",
     "galaxy_scan_all_galaxies",

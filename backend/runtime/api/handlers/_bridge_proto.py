@@ -229,6 +229,12 @@ class BridgeApiFacade(Protocol):
 
     def get_transmitter_status_locked(self) -> dict[str, object]: ...
 
+    def get_building_upgrade_status_locked(self) -> dict[str, object]: ...
+
+    def record_building_upgrades_observed_locked(
+        self, upgrades: Mapping[str, object] | Mapping[int, dict[str, object]]
+    ) -> dict[str, object]: ...
+
     def note_transmitter_activation_locked(
         self,
         *,

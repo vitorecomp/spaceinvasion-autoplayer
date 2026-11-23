@@ -179,6 +179,14 @@ class GameBrowserClient(ClientCompatMixin):
         self._state.last_home_daily_bonus_present = value
 
     @property
+    def last_building_upgrades(self) -> dict[int, dict[str, object]] | None:
+        return self._state.last_building_upgrades
+
+    @last_building_upgrades.setter
+    def last_building_upgrades(self, value: dict[int, dict[str, object]] | None) -> None:
+        self._state.last_building_upgrades = value
+
+    @property
     def _driver_lock(self) -> threading.RLock:
         return self._state.driver_lock
 

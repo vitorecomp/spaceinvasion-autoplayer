@@ -58,6 +58,8 @@ class ActionExecutionService:
         on_plan_with_context: Callable[[GameState], list[PlannedAction]] | None = None,
         on_serialize_action: Callable[[PlannedAction, GameState | None], dict[str, object]] | None = None,
         on_note_transmitter_activation: Callable[..., dict[str, object]] | None = None,
+        on_record_building_upgrades_observed: Callable[..., dict[str, object]] | None = None,
+        on_record_building_upgrade_attempt: Callable[..., dict[str, object]] | None = None,
         on_record_transport_dispatch: Callable[..., None] | None = None,
         on_record_infra_transport_spend: Callable[[PlannedAction, int], None] | None = None,
         on_record_spare_ship_spend: Callable[[PlannedAction, int], None] | None = None,
@@ -74,6 +76,10 @@ class ActionExecutionService:
             self._hooks.on_serialize_action = on_serialize_action
         if on_note_transmitter_activation is not None:
             self._hooks.on_note_transmitter_activation = on_note_transmitter_activation
+        if on_record_building_upgrades_observed is not None:
+            self._hooks.on_record_building_upgrades_observed = on_record_building_upgrades_observed
+        if on_record_building_upgrade_attempt is not None:
+            self._hooks.on_record_building_upgrade_attempt = on_record_building_upgrade_attempt
         if on_record_transport_dispatch is not None:
             self._hooks.on_record_transport_dispatch = on_record_transport_dispatch
         if on_record_infra_transport_spend is not None:

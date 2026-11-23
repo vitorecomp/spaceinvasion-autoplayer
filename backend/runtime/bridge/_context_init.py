@@ -119,6 +119,25 @@ def default_transmitter_state() -> dict[str, object]:
         "free_spins_remaining": None,
         "last_reward": "",
         "total_activations": 0,
+        "activations_today": 0,
+        "activations_today_day": "",
+    }
+
+
+def default_building_upgrade_state() -> dict[str, object]:
+    """Return initial in-memory free building upgrade state."""
+    return {
+        "last_attempt_day": "",
+        "last_attempt_ts": 0.0,
+        "last_attempt_ok": None,
+        "last_attempt_building_id": None,
+        "last_success_day": "",
+        "last_success_ts": 0.0,
+        "last_failure_day": "",
+        "last_failure_ts": 0.0,
+        "last_failure_reason": "",
+        "total_activations": 0,
+        "buildings": {},
     }
 
 
@@ -252,6 +271,7 @@ def build_action_executors(
         allow_colonize=cfg.allow_colonize,
         allow_transport=cfg.allow_transport,
         allow_transmitter=cfg.allow_transmitter,
+        allow_free_building_upgrades=cfg.allow_free_building_upgrades,
         page_limiter=page_limiter,
         max_limiter_wait=executor_max_limiter_wait,
     )
@@ -264,6 +284,7 @@ def build_action_executors(
         allow_colonize=cfg.allow_colonize,
         allow_transport=cfg.allow_transport,
         allow_transmitter=cfg.allow_transmitter,
+        allow_free_building_upgrades=cfg.allow_free_building_upgrades,
         page_limiter=page_limiter,
         max_limiter_wait=executor_max_limiter_wait,
     )

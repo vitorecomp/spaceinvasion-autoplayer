@@ -60,6 +60,14 @@ class _CommandFacadeIntelMixin:
     def get_transmitter_status_locked(self) -> dict[str, object]:
         return self._ledgers.get_transmitter_status_locked()
 
+    def get_building_upgrade_status_locked(self) -> dict[str, object]:
+        return self._ledgers.get_building_upgrade_status_locked()
+
+    def record_building_upgrades_observed_locked(
+        self, upgrades: Mapping[str, object] | Mapping[int, dict[str, object]]
+    ) -> dict[str, object]:
+        return self._ledgers.record_building_upgrades_observed_locked(upgrades)
+
     def note_transmitter_activation_locked(
         self, *, reward: str = "", free_spins: int | None = None, daily_bonus_collected: bool = False
     ) -> dict[str, object]:

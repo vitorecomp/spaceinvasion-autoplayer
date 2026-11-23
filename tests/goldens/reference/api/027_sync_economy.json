@@ -744,6 +744,24 @@
    "raid_stats": {
     "bash_blocks": [],
     "blocked_targets": {},
+    "building_upgrades": {
+     "attempted_today": false,
+     "buildings": {},
+     "due": true,
+     "failed_today": false,
+     "last_attempt_building_id": null,
+     "last_attempt_day": "",
+     "last_attempt_ok": null,
+     "last_attempt_ts": 0.0,
+     "last_failure_day": "",
+     "last_failure_reason": "",
+     "last_failure_ts": 0.0,
+     "last_success_day": "",
+     "last_success_ts": 0.0,
+     "next_building_id": null,
+     "today_day_key": "2023-11-14",
+     "total_activations": 0
+    },
     "history": [],
     "overall": {
      "attempts": 0,
@@ -973,7 +991,10 @@
      "spy_targets_count": 0
     },
     "transmitter_status": {
+     "activations_today": 0,
+     "activations_today_day": "",
      "daily_bonus_available": false,
+     "daily_bonus_available_day": "",
      "daily_bonus_checked_day": "",
      "daily_bonus_collected_day": "",
      "due": true,

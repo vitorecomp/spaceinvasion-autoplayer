@@ -206,15 +206,93 @@ class TestSweepAndTransmitter(unittest.TestCase):
                 reward="10.000 Spice",
                 ts=day1_ts + 10.0,
             )
-            self.assertFalse(status_after["due"])
+            self.assertTrue(status_after["due"])
+            self.assertEqual(status_after["activations_today"], 1)
             self.assertEqual(status_after["total_activations"], 1)
 
             acts_same_day = plan_actions(st, config=cfg, transmitter_status=status_after, now_ts=day1_ts + 3600.0)
-            self.assertFalse(any(a.kind == "ACTIVATE_TRANSMITTER" for a in acts_same_day))
+            self.assertTrue(any(a.kind == "ACTIVATE_TRANSMITTER" for a in acts_same_day))
+
+            status_empty = db.record_transmitter_state(
+                activated=True,
+                free_spins_remaining=0,
+                reward="10.000 Spice",
+                daily_bonus_checked=True,
+                daily_bonus_available=False,
+                ts=day1_ts + 3610.0,
+            )
+            self.assertFalse(status_empty["due"])
+            self.assertEqual(status_empty["activations_today"], 2)
+            acts_done = plan_actions(st, config=cfg, transmitter_status=status_empty, now_ts=day1_ts + 3620.0)
+            self.assertFalse(any(a.kind == "ACTIVATE_TRANSMITTER" for a in acts_done))
 
             # Next day (+25 hours) -> due again!
             status_next_day = db.get_transmitter_status(now_ts=day1_ts + 25 * 3600.0)
             self.assertTrue(status_next_day["due"])
+            self.assertEqual(status_next_day["activations_today"], 0)
+
+    def test_three_free_spins_execute_three_times_and_daily_cap_ten_stops(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = GameDatabase(Path(tmp) / "multi_spin.db")
+            self.addCleanup(db.close)
+            day1_ts = 1_794_890_000.0
+            p1 = _make_planet(101, "02:380:12")
+            st = GameState(31, 7, "cmdr", day1_ts, (p1,), active_planet_id=101)
+            cfg = StrategyConfig(allow_transmitter=True)
+
+            # 3 free spins available -> 3 spins in the same day, then due=False when 0 remain.
+            for idx, rem in enumerate((2, 1, 0), start=1):
+                cur_status = db.get_transmitter_status(now_ts=day1_ts + idx * 60.0)
+                self.assertTrue(cur_status["due"])
+                acts = plan_actions(st, config=cfg, transmitter_status=cur_status, now_ts=day1_ts + idx * 60.0)
+                self.assertTrue(any(a.kind == "ACTIVATE_TRANSMITTER" and a.executable_now for a in acts))
+                nxt = db.record_transmitter_state(
+                    activated=True,
+                    free_spins_remaining=rem,
+                    reward="5.000 Metal",
+                    daily_bonus_checked=True,
+                    daily_bonus_available=False,
+                    ts=day1_ts + idx * 60.0 + 5.0,
+                )
+                self.assertEqual(nxt["activations_today"], idx)
+                self.assertEqual(bool(nxt["due"]), rem > 0)
+
+            done_acts = plan_actions(
+                st,
+                config=cfg,
+                transmitter_status=db.get_transmitter_status(now_ts=day1_ts + 300.0),
+                now_ts=day1_ts + 300.0,
+            )
+            self.assertFalse(any(a.kind == "ACTIVATE_TRANSMITTER" for a in done_acts))
+
+            # Daily cap of 10 spins/day stops further spins even when free spins remain.
+            db2 = GameDatabase(Path(tmp) / "cap10.db")
+            self.addCleanup(db2.close)
+            for idx in range(1, 10):
+                st_i = db2.record_transmitter_state(
+                    activated=True,
+                    free_spins_remaining=20 - idx,
+                    daily_bonus_checked=True,
+                    daily_bonus_available=False,
+                    ts=day1_ts + idx * 10.0,
+                )
+                self.assertTrue(st_i["due"])
+            st_10 = db2.record_transmitter_state(
+                activated=True,
+                free_spins_remaining=10,
+                daily_bonus_checked=True,
+                daily_bonus_available=False,
+                ts=day1_ts + 110.0,
+            )
+            self.assertEqual(st_10["activations_today"], 10)
+            self.assertFalse(st_10["due"])
+            cap_acts = plan_actions(st, config=cfg, transmitter_status=st_10, now_ts=day1_ts + 120.0)
+            self.assertFalse(any(a.kind == "ACTIVATE_TRANSMITTER" for a in cap_acts))
+
+            # Next Berlin day resets daily cap while keeping remaining free spins actionable.
+            next_day_status = db2.get_transmitter_status(now_ts=day1_ts + 25 * 3600.0)
+            self.assertEqual(next_day_status["activations_today"], 0)
+            self.assertTrue(next_day_status["due"])
 
     def test_parse_daily_login_bonus_live_popup_vs_clean_home(self) -> None:
         popup_html = """
@@ -574,7 +652,8 @@ class TestSweepAndTransmitter(unittest.TestCase):
             self.assertEqual(status["free_spins_remaining"], 1)
             self.assertEqual(status["last_reward"], "25.000 Kryptonite")
             self.assertEqual(status["total_activations"], 1)
-            self.assertFalse(status["due"])
+            self.assertEqual(status["activations_today"], 1)
+            self.assertTrue(status["due"])
 
             # No free charge left: the skipped attempt is recorded as well.
             empty = SimpleNamespace(

@@ -37,6 +37,8 @@ class ExecutionHooks:
     on_plan_with_context: Callable[[GameState], list[PlannedAction]] | None = None
     on_serialize_action: Callable[[PlannedAction, GameState | None], dict[str, object]] | None = None
     on_note_transmitter_activation: Callable[..., dict[str, object]] | None = None
+    on_record_building_upgrades_observed: Callable[..., dict[str, object]] | None = None
+    on_record_building_upgrade_attempt: Callable[..., dict[str, object]] | None = None
     on_record_transport_dispatch: Callable[..., None] | None = None
     on_record_infra_transport_spend: Callable[[PlannedAction, int], None] | None = None
     on_record_spare_ship_spend: Callable[[PlannedAction, int], None] | None = None
@@ -120,6 +122,32 @@ def apply_transmitter_and_throttle_effects(
                 daily_bonus_checked=db_checked,
                 daily_bonus_collected=db_collected,
                 daily_bonus_available=False,
+            )
+
+    try:
+        raw_bu_map: object = executor.last_building_upgrades
+    except AttributeError:
+        raw_bu_map = None
+    if isinstance(raw_bu_map, Mapping) and raw_bu_map and hooks.on_record_building_upgrades_observed is not None:
+        hooks.on_record_building_upgrades_observed(raw_bu_map)
+
+    if res.action.kind == "ACTIVATE_BUILDING_UPGRADE" and hooks.on_record_building_upgrade_attempt is not None:
+        try:
+            bu_info: object = executor.last_building_upgrade_info
+        except AttributeError:
+            bu_info = None
+        bu_map: Mapping[str, object] | None = bu_info if isinstance(bu_info, Mapping) else None
+        if bu_map is not None and bool(bu_map.get("attempted", False)):
+            raw_bid = bu_map.get("building_id") if bu_map.get("building_id") is not None else res.action.target_id
+            bid_val = safe_api_int(raw_bid, 0) or None
+            raw_upgrades = bu_map.get("upgrades")
+            upgrades_arg = raw_upgrades if isinstance(raw_upgrades, Mapping) else None
+            reason_val = str(bu_map.get("reason") or res.validation_error or res.message or "")
+            hooks.on_record_building_upgrade_attempt(
+                succeeded=bool(res.executed and bu_map.get("activated", False)),
+                building_id=bid_val,
+                reason="" if res.executed else reason_val,
+                upgrades=upgrades_arg,
             )
 
     if res.executed and res.action.kind == "THROTTLE_BUILDING":

@@ -282,6 +282,7 @@ def _build_fleet_graph_for_state(
         config=effective_fp_cfg,
         scanned_systems=ledgers.get_scanned_systems(),
         transmitter_status=ledgers.get_transmitter_status_locked(),
+        building_upgrades=ledgers.get_building_upgrade_status_locked(),
         existing_plan=ai_acts,
         priority_resource_need=priority_resource_need,
         spare_budget=spare_budget,
