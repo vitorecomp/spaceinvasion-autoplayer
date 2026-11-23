@@ -1,6 +1,6 @@
 # Idle stock: flight times and smelting ahead
 
-**Status: two changes, both live since 2026-11-21. The flight-time correction went live at 22:49 UTC, smelting ahead at 23:00 UTC. Not judged yet: see [How it will be judged](#how-it-will-be-judged).** Neither is an AI-Planner plan. The first corrects the fleet planner's flight times; the second adds one rule to the furnace control of [plan v4](04-plan-v4-pooled-empire.md).
+**Status: two changes, both live since 2026-11-21. The flight-time correction went live at 22:49 UTC, smelting ahead at 23:00 UTC. Read after 24 hours on 2026-11-23: the flight times hold, furnaces are switched a quarter as often, and Metal no longer holds the builders back; Kryptonite does. See [Reading after 24 hours](#reading-after-24-hours).** Neither is an AI-Planner plan. The first corrects the fleet planner's flight times; the second adds one rule to the furnace control of [plan v4](04-plan-v4-pooled-empire.md).
 
 ## The question
 
@@ -121,6 +121,50 @@ Read 24 hours of running time after 23:00 UTC on 2026-11-21. Leave out the hours
 
 The marks are the assistant's; the operator has not confirmed them. Measures 1 to 3 say whether smelting ahead does what it is meant to. Whether more Metal turns into more building is read with the outcomes report of [page 06](06-measurement-for-the-next-plan.md), and the operator's changes of the same day cannot be separated from it.
 
+## Reading after 24 hours
+
+Window: 2026-11-21 23:00 to 2026-11-22 23:38 UTC, 24.1 hours with the bot running; an anti-bot gate stopped it from 13:02:47 to 13:36:07. Read on 2026-11-23.
+
+| # | Measure | Before | Reading | Mark |
+|---|---|---|---|---|
+| 1 | Share of furnaces running | 38% to 76%; 36% at 22:08 | 78% of the colony hours. By hour between 55% and 94%, and 85% or more in 9 of the 24 hours | Not met |
+| 2 | Furnace switches | 10 an hour | 55 in the window, 2.3 an hour: 25 switched on by smelting ahead, 24 off and 4 on by the plan's furnace control, one on by empire smelting, one without a tag | Met |
+| 3 | Longest wait named in a furnace reason | 508 and 571 minutes | 948 minutes: `02:381:05` at 21:40, a Development center short of 606,616 Metal. The others named 329, 211 and 29 minutes | Not met |
+| 4 | Orders tagged `surplus_smelt` | None | 25 | Met |
+| 5 | Planned against real duration of raids, recycling runs and transports | 1.5 to 5.6 times too short | Between systems: 253 of 273 flights within 5% of the plan, the median exactly on it, the longest 4% over. Inside one system: 49 flights at 0.70 to 1.35 times the plan, median 1.04 | Met between systems |
+| 6 | Pig iron stock | 34.1 million, 37.6 million | 34.7 million in the two hours before midnight, 25.5 million in the two hours after, 48.1 million in the last two hours of the window | Not a mark |
+
+**Measure 1: the furnaces that stop are saving Pig iron for their own colony.** 21 of the 25 switch-offs give one reason: the step that waits on that colony already has its Metal and still needs Pig iron. The step is the colony's next Pig iron mine level (27 or 28), which costs 3.5 to 5.3 million of Pig iron, and it waits for Kryptonite, not for Pig iron. Smelting ahead leaves a waiting step's Pig iron alone by design, so the furnace stops while the colony saves. The mark was worded for an empire with spare Pig iron; most of the Pig iron of this window was spoken for by those mine levels. The same explains measure 6: the stock rose by 22 million from its low after midnight, and it is savings, not surplus.
+
+**Measure 3: one colony cannot smelt its way to a large step.** `02:381:05` has a small furnace and little Pig iron of its own; 606,616 of Metal at its rate is 16 hours. Smelting ahead does not change that. The Metal has to come by transport, and the reason line counts only the furnace.
+
+**Measure 5: the 20 flights outside 5% are not errors of the rule that were found.** At least 12 were matched to a fleet row that showed a placeholder of 30 minutes each way at launch. The others were matched to the row of another fleet flying to the same target, or left with other hulls than planned. Flights inside one system are as uncertain as [Known problems](#known-problems) says: the plan uses one value for every planet pair.
+
+**What the builders did.** The outcomes report of [page 06](06-measurement-for-the-next-plan.md), by period:
+
+| | Fleet plan, 2026-11-21 08:06 to 23:00 | Smelting ahead, 23:00 to 2026-11-22 09:08 | Large raid first, 09:08 to 23:38 |
+|---|---|---|---|
+| Hours with the bot running | 10.4 | 9.0 | 11.7 |
+| Resources put into buildings, per hour | 4.09 million | 6.24 million | 4.14 million |
+| Builders busy, of 11 | 5.23 | 6.65 | 4.97 |
+| Server points per hour | 1,979 | 3,659 | 1,912 |
+| Metal made per hour | 660,088 | 809,853 | 728,852 |
+| Furnace capacity switched on | 69% | 84% | 74% |
+| Colony time waiting for Metal | 20% | 10% | 10% |
+| Colony time waiting for Kryptonite | 5% | 12% | 26% |
+| Next steps short of | Metal 78% | Kryptonite 49%, Metal 15% | Kryptonite 69% |
+| Loot per hour, and per raid | 484,712 and 221,674 | 372,338 and 163,006 | 668,667 and 305,206 |
+
+In the first ten hours the empire built half as much again, made a fifth more Metal, and the colonies waited for Metal half as long. That is what smelting ahead was meant to do, but the plan, the operator's 22 furnace levels of the afternoon and the stock that had piled up during the gate of 19:13 to 22:08 are in the same hours, and the reading cannot separate them. In the fourteen hours after, building fell back to where it had been, while Metal stayed off the list of what the next steps lack.
+
+**Kryptonite is now what the builders wait for.** At the end of the window the next 45 steps of the plan cost 65.7 million of Kryptonite, 41.8 million of it for 17 Pig iron mine levels. The mines make about 0.89 million an hour and the fleet brings about 0.33 million. So the answer to the operator's question changes with the day. On 2026-11-21 Pig iron piled up because nothing could turn it into Metal fast enough. On 2026-11-22 Metal is made, and Pig iron piles up as each colony's savings for a mine level that waits for Kryptonite. Which levels the plan builds is the plan's choice; this page changes none of it.
+
+One consequence for the fleet. Recycling is the empire's richest source of Kryptonite per load: 56% of what it brings is Kryptonite, against 28% of raid loot. [Page 07](07-fleet-plan-cargo-to-the-raids.md) notes that a `recycle_min_res_per_hour` of 4,000 would free most of the fleet slots that recycling holds. It would also cut Kryptonite income, so that setting should be weighed against the slots, not raised for the slots alone.
+
+**What else changed in the window.** The large-raid rule of page 07 (09:08 UTC on 2026-11-22). Fleet slots rose to 91. Warehouse levels were a fifth of what was built, against 3% the day before. Sweeps of the home galaxy run in blocks of 50 systems and stop every launch for about three and a half minutes in every fourteen. Eight cargo fleets were lost at `02:266:08` ([page 07](07-fleet-plan-cargo-to-the-raids.md#the-fleets-lost-at-0226608)).
+
+How the numbers were read: `planet_snapshots.economy_rates_json` by hour for measure 1; `action_history` (`THROTTLE_BUILDING`, its reason and the rule in `details_json`) for 2 to 4; the round trip in each fleet order's plan line against the fleet row in `state_snapshots` for 5; `plan_eval_samples` for the stock, the colony time by state and the steps short of a resource; `scripts/plan_outcomes_report.py` for the table; the plan's steps in `ai_planner_active` for the Kryptonite the next steps cost.
+
 ## Known problems
 
 - **Flights inside one system are estimated within about 35%.** The real time depends on the planet pair.
@@ -128,6 +172,7 @@ The marks are the assistant's; the operator has not confirmed them. Measures 1 t
 - **Raid yields in the plan fell by half or more.** They were overstated before; nothing was lost. A minimum yield the operator set against the old numbers (`attack_min_res_per_hour`, `recycle_min_res_per_hour`, both 0 on 2026-11-21) would now cut more.
 - **Smelting ahead protects only the steps that are waiting now.** A colony may smelt Pig iron that a later step of its own will ask for. Its mine then refills the stock while that step waits for its other resources.
 - **Metal piles up where it is made.** It still has to be shipped to the colony that needs it.
+- **A furnace stops while its colony saves Pig iron for a step that waits for another resource.** On 2026-11-22 that was the next Pig iron mine level on most colonies, waiting for Kryptonite (see [Reading after 24 hours](#reading-after-24-hours)). The furnace could run until the other resource is in sight; it does not, because the rule cannot tell when that will be.
 
 ## Tests
 

@@ -1,6 +1,6 @@
 # Fleet plan: cargo space to the raids
 
-**Status: built on 2026-11-21 and live since 08:06 UTC that day. Read after 24 hours on 2026-11-22: raids and recycling brought a third more, and so did the fleet slots; see [Reading after 24 hours](#reading-after-24-hours).** A fourth rule, for small raids on targets with an attack cap, went live at 23:55 UTC the same day: see [After the first day](#after-the-first-day-small-raids-on-capped-targets). A fifth, which puts a large raid first in line for a fleet slot, went live at 09:08 UTC on 2026-11-22. **On 2026-11-22 the third commit sent transports alone to a planet whose defence the spy reports hide, and eight fleets were destroyed: see [The fleets lost at 02:266:08](#the-fleets-lost-at-0226608).** The fix, a sixth commit, went live at 01:06 UTC on 2026-11-23. It is not an AI-Planner plan. It changes how the rule-based fleet planner uses fleet slots and cargo ships, whichever planner runs the buildings.
+**Status: built on 2026-11-21 and live since 08:06 UTC that day. Read after 24 hours on 2026-11-22: raids and recycling brought a third more, and so did the fleet slots; see [Reading after 24 hours](#reading-after-24-hours).** A fourth rule, for small raids on targets with an attack cap, went live at 23:55 UTC the same day and met both its marks when read on 2026-11-23: see [After the first day](#after-the-first-day-small-raids-on-capped-targets). A fifth, which puts a large raid first in line for a fleet slot, went live at 09:08 UTC on 2026-11-22. **On 2026-11-22 the third commit sent transports alone to a planet whose defence the spy reports hide, and eight fleets were destroyed: see [The fleets lost at 02:266:08](#the-fleets-lost-at-0226608).** The fix, a sixth commit, went live at 01:06 UTC on 2026-11-23. It is not an AI-Planner plan. It changes how the rule-based fleet planner uses fleet slots and cargo ships, whichever planner runs the buildings.
 
 The operator asked for a review of the fleet strategy with two observations: "a lot of attacks on nearby players are being missed" and "we are missing Transmitters so large amounts of cargo can be moved". The review was delivered on 2026-11-21 at 05:10 UTC. The operator answered "yes recycler can be used to transport" and then "go, dont use recycler on attack".
 
@@ -197,6 +197,19 @@ select to_char(to_timestamp(r.attacked_ts), 'DD HH24:MI') as launch,
 
 A Small transport (`s1`) carries 6,000, a Large one (`s2`) 30,000 and a Transmitter (`s3`) 250,000. A raid is small when its cargo room is under the floor and under half the stock. The stock is the one of the last spy report, which may be older or newer than the raid.
 
+**Reading of measures 7 and 8 (2026-11-23).** Window: the 24 hours the bot ran after commit 4, 2026-11-21 23:55 to 2026-11-23 00:36 UTC; anti-bot gates stopped it from 13:02 to 13:36 and from 23:38 to 23:45 on 2026-11-22.
+
+| # | Measure | Before | Reading | Mark |
+|---|---|---|---|---|
+| 7 | Second and third attacks in 24 hours on a Spacia flown by a small fleet | 7 of 22 raids on Spacia | None by the bot's own books. 21 raids were a second or third attack: 15 carried 240,000 to 1,750,000, and 6 carried 60,000 to 180,000 to three Spacia that held no more than that in the bot's books (`02:382:07`, `02:390:15`, `03:379:13`). Three of those six came home full (119,997 of 120,000; 120,000; 60,000), so the planet held more than the books said | Met, but for stock figures that were too low |
+| 8 | Cargo room per attack on the seven rich Spacia of the first day | 349,000 (7.32 million on 21 attacks) | 590,000 (8.25 million on 14 attacks). Three of the 14 were small first attacks: 102,000, 24,000 and 102,000 | Met |
+
+Raid income did not fall. Counted the same way for both days (raids launched in the window, each matched to its battle report), the window brought 11.72 million from the 49 raids with a report, 239,000 each, against 10.55 million from 54 raids, 195,000 each, in the first 24 hours. Spacia brought 11.42 million against 6.60 million. Inactive players brought 0.30 million against 3.95 million (a Spacia that has vanished since is counted with them): `02:400:05` was nearly empty by then, and eight fleets were destroyed at `02:266:08` ([The fleets lost at 02:266:08](#the-fleets-lost-at-0226608)).
+
+Two things inside the window weaken the comparison. Commit 5 went live at 09:08 UTC on 2026-11-22, nine hours into it, and the large fleets of the afternoon left sooner because of it. And one large raid brought nothing: the seven Transmitters that left for `02:358:15` at 07:36 UTC found the Spacia gone when they arrived at 09:00 ("Your embattled fleet found no more enemy when arriving!"). It had been spied at 06:52 with 7.6 million.
+
+The books are too low where a Spacia was not spied again between raids: the bot subtracts its own raids from the last report and adds nothing for what the planet makes. `03:379:13` had no report in the window.
+
 ## Reading after 24 hours
 
 Window: 2026-11-21 08:06 to 2026-11-22 08:06 UTC. The bot ran 21 hours 3 minutes of it; anti-bot gates stopped it from 19:13:43 to 22:08:31 and from 22:27:27 to 22:29:37. Compared with the 24 hours to 2026-11-21 05:00. Measures 1, 2 and 6 use `loot_recycle_hourly` by the hour, so the reading covers 08:00 to 08:00.
@@ -328,6 +341,7 @@ select distinct on (target_coords) target_coords, to_timestamp(ts) as stored, pi
 - **The bot counts a Spacia's three attacks from the launch; the server counts from the battle.** Six refusals on record give the same rule: the fourth attack may start 24 hours after the oldest of the last three battles (`02:382:07`: battles on 2026-11-21 at 03:28:49, 04:39:23 and 04:43:12, reset at 03:29 the next day). The bot frees the target 24 hours after the oldest launch, one flight time earlier, so it can ask once too early. The server then refuses, the refusal is stored with the server's reset time, and the target stays closed until then; no ship leaves. To close the gap, count battle reports and attack fleets still on their way out instead of launches.
 - **The AI-Planner's simulator and the action graph still count Fleet base level + 1 slots.**
 - **Stock figures of targets are still as old as their last spy report**, minus own raids. Other players raid the same targets.
+- **A Spacia can vanish while a fleet is on its way.** On 2026-11-22 seven Transmitters flew 84 minutes to `02:358:15` and found nothing; the planet had been spied 44 minutes before the launch. Four Spacia vanished that night and morning. No rule for when a Spacia leaves is known.
 - **Five Spacia answer "This user can't be attacked!"** (`01:388:10`, `02:248:15`, `02:086:12`, `02:191:06`, `02:111:14`). The rule is not known; the bot blocks them for six hours and tries again.
 
 ## Tests
