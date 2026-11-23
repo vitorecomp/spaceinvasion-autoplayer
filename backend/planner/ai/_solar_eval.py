@@ -6,7 +6,22 @@ from collections.abc import Mapping
 import math
 
 from backend.core import catalog as game_data
+from backend.core.coercion import coerce_int
 from backend.planner.ai._sim_types import SimulatorView
+
+
+def is_backfill_b5_blocked_by_solar(sim: SimulatorView, planet: int, key: str, level: int) -> bool:
+    """Defer post-crossover Fusion backfill until all cheaper ``s9`` cells are scheduled."""
+    if key != "b5":
+        return False
+    crossover_b5 = coerce_int(sim.planets[planet].get("solar_crossover_b5"), -1)
+    if crossover_b5 < 0 or level <= crossover_b5:
+        return False
+    return any(
+        sim.kind[s] == "ships" and sim.key[s] == game_data.SOLAR_CELL_KEY
+        for sc in sim.ship_chains[planet]
+        for s in sim.chain_steps[sc][sim.next_step[sc] :]
+    )
 
 
 def append_solar_energy_steps(
@@ -47,6 +62,60 @@ def fill_payback_solar_cells(
     if need_s9 <= 0:
         return trial_solar, 0.0
     return trial_solar + need_s9, float(need_s9) * s9_price
+
+
+def select_energy_cover_steps(
+    sim: SimulatorView,
+    planet: int,
+    *,
+    energy_produced: float,
+    energy_used: float,
+    can_b5_field: bool,
+) -> list[int]:
+    """Select ``b5`` (up to solar crossover), then ``s9`` cells, then any post-cap ``b5`` backfill."""
+    temperature, mining, energy = sim.temperature[planet], sim.research["r1"], sim.research["r2"]
+    covered = energy_produced
+    needed: list[int] = []
+    chain = sim.build_chains[planet].get("b5")
+    crossover_b5 = coerce_int(sim.planets[planet].get("solar_crossover_b5"), -1)
+    has_s9 = any(
+        sim.kind[s] == "ships" and sim.key[s] == game_data.SOLAR_CELL_KEY
+        for sc in sim.ship_chains[planet]
+        for s in sim.chain_steps[sc][sim.next_step[sc] :]
+    )
+    split_for_solar = crossover_b5 >= 0 and has_s9
+    backfill_b5: list[int] = []
+    standing_energy = 0.0
+    if can_b5_field and chain is not None and sim.next_step[chain] < len(sim.chain_steps[chain]):
+        standing = sim.levels[planet].get("b5", 0)
+        standing_energy = sim.level_flows("b5", standing, temperature, mining, energy)[6] if standing > 0 else 0.0
+        for step in sim.chain_steps[chain][sim.next_step[chain] :]:
+            if split_for_solar and sim.level_to[step] > crossover_b5:
+                backfill_b5.append(step)
+                continue
+            needed.append(step)
+            covered = (
+                energy_produced
+                - standing_energy
+                + sim.level_flows("b5", sim.level_to[step], temperature, mining, energy)[6]
+            )
+            if energy_used <= covered + 1e-9:
+                return needed
+    cell_e = game_data.solar_cell_energy_per_unit(temperature, energy)
+    prev_len = len(needed)
+    needed = append_solar_energy_steps(
+        sim, planet, energy_used=energy_used, covered=covered, cell_e=cell_e, needed=needed
+    )
+    if cell_e > 0.0 and len(needed) > prev_len:
+        covered += sum(float(sim.level_to[s]) * cell_e for s in needed[prev_len:])
+    if energy_used > covered + 1e-9 and backfill_b5:
+        b5_base = energy_produced - standing_energy + max(0.0, covered - energy_produced)
+        for step in backfill_b5:
+            needed.append(step)
+            fusion_e = sim.level_flows("b5", sim.level_to[step], temperature, mining, energy)[6]
+            if b5_base + fusion_e >= energy_used - 1e-9:
+                return needed
+    return needed
 
 
 def collect_bundle_changes(

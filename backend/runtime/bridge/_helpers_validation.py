@@ -6,7 +6,7 @@ from collections.abc import Mapping
 import math
 
 from backend.core.config import normalize_planner_mode
-from backend.core.settings.schema import VALID_SOLAR_CELLS_MODES
+from backend.core.settings.schema import VALID_PLANNER_VALUATIONS, VALID_SOLAR_CELLS_MODES
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import parse_command_int, redact_api_payload, validate_strict_int
 
@@ -42,6 +42,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
 _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "solar_vs_fusion_cost_ratio": (0.05, 5.0),
     "ai_resource_spare_pct": (0.0, 100.0),
+    "payback_window_days": (0.0, 365.0),
     "ga_mutation_rate": (0.0, 1.0),
     "storage_warn_ratio": (0.1, 0.99),
     "blast_pig_iron_max_share": (0.1, 1.0),
@@ -160,6 +161,15 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
         if norm_sm not in VALID_SOLAR_CELLS_MODES:
             raise ApiRequestError(
                 f"Unsupported solar_cells_mode {norm_sm!r}; expected one of {VALID_SOLAR_CELLS_MODES}."
+            )
+    if "planner_valuation" in raw_cfg:
+        raw_pv = raw_cfg["planner_valuation"]
+        if not isinstance(raw_pv, str) or not raw_pv.strip():
+            raise ApiRequestError("'planner_valuation' must be a non-empty string ('merchant' or 'starbase').")
+        norm_pv = raw_pv.strip().lower()
+        if norm_pv not in VALID_PLANNER_VALUATIONS:
+            raise ApiRequestError(
+                f"Unsupported planner_valuation {norm_pv!r}; expected one of {VALID_PLANNER_VALUATIONS}."
             )
     for key, (lo, hi, allow_none) in _CONFIG_INT_SPECS.items():
         if key in raw_cfg:

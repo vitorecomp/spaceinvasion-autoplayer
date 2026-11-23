@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from backend.core import catalog as game_data
+from backend.planner.ai._payback_sim import colony_passes_payback, flow_building_gain_and_energy
 from backend.planner.ai._sim_types import Blocker, PriorityKey, Proposal, SimulatorView, Vec4
+from backend.planner.ai._solar_eval import is_backfill_b5_blocked_by_solar
 from backend.planner.ai._strategy_eval import (
     ColonyCacheKey,
     StrategyView,
@@ -21,10 +22,8 @@ from backend.planner.ai._strategy_eval import (
 from backend.planner.ai._types import (
     PATH_ACCELERATOR_KEYS,
     PATH_FLOW_BUILDING_KEYS,
-    PATH_MINE_KEYS,
     PATH_NEVER,
 )
-from backend.planner.ai.problem import planet_hourly_output
 
 
 class PathStrategy:
@@ -99,12 +98,7 @@ class PathStrategy:
         self.research_gains = {}
         self.critical = [False] * sim.queue_count
         self.needs_speed = [False] * sim.queue_count
-        self.merchant_values = (
-            1.0 / float(game_data.MERCHANT_RATES_IN_SPICE["pig_iron"]),
-            1.0 / float(game_data.MERCHANT_RATES_IN_SPICE["metal"]),
-            1.0 / float(game_data.MERCHANT_RATES_IN_SPICE["kryptonite"]),
-            1.0 / float(game_data.MERCHANT_RATES_IN_SPICE["spice"]),
-        )
+        self.merchant_values = sim.price_weights
         self.values = self.merchant_values
         self.income_value = 0.0
         self.horizon = PATH_NEVER
@@ -147,7 +141,10 @@ class PathStrategy:
                     share = 0.01 if starved else 1.0
                 else:
                     share = max(0.01, supply_hours[pos] / longest)
-                vals_list.append(self.bias[pos] * (share**self.focus) / max(sim.supply[pos], 1e-9))
+                if sim.valuation_mode == "starbase":
+                    vals_list.append(self.merchant_values[pos] * self.bias[pos] * (share**self.focus))
+                else:
+                    vals_list.append(self.bias[pos] * (share**self.focus) / max(sim.supply[pos], 1e-9))
         else:
             vals_list = [self.bias[pos] * self.merchant_values[pos] for pos in range(4)]
         new_values: Vec4 = (vals_list[0], vals_list[1], vals_list[2], vals_list[3])
@@ -205,16 +202,23 @@ class PathStrategy:
         if step < 0 or sim.started[step]:
             return
         blockers = sim.blockers(step)
+        colony_hours = sim.duration(step)
         if self.rule == "cheapest":
+            if not colony_passes_payback(
+                sim, colony_hours, compute_colony_payback(sim, planet, self.values, self.colony_cache)
+            ):
+                return
             if not blockers:
                 entries.append(((-sim.cost_spice_eq[step], 0.0, -step), step))
             return
         price = value_of(self.values, sim.cost[step])
-        colony_hours = sim.duration(step)
         if sim.run_limit_hours < PATH_NEVER and sim.clock + colony_hours >= sim.run_limit_hours and not self.forced:
             return
+        pb_rate = compute_colony_payback(sim, planet, self.values, self.colony_cache)
+        if not colony_passes_payback(sim, colony_hours, pb_rate):
+            return
         forced_rank = rank_candidate(sim, 0.0, price, 1.0 if self.forced else 0.0, colony_hours, self.income_value)
-        rank = max(compute_colony_payback(sim, planet, self.values, self.colony_cache), forced_rank)
+        rank = max(pb_rate, forced_rank)
         if rank <= 0.0:
             return
         if not blockers:
@@ -233,6 +237,8 @@ class PathStrategy:
             if position < len(sim.chain_steps[chain]):
                 builds_left_cheap += 1
                 step = sim.chain_steps[chain][position]
+                if sim.payback_window_hours > 0.0 and sim.is_economy_step[step]:
+                    continue
                 if not sim.blockers(step):
                     entries.append(((-sim.cost_spice_eq[step], 0.0, -step), step))
         if builds_left_cheap > 0 and sim.fields_used[planet] >= sim.fields_max[planet]:
@@ -254,7 +260,6 @@ class PathStrategy:
         urgent = 1.0 if (self.critical[planet] or self.forced) else 0.0
         needs_speed = self.needs_speed[planet]
         research_needs_speed = planet == sim.lab_planet and self.needs_speed[sim.research_queue]
-        before = sim.output[planet]
         accelerators = planet_accelerators(sim, planet, self.values)
         for key, chain in sim.build_chains[planet].items():
             position = sim.next_step[chain]
@@ -263,15 +268,9 @@ class PathStrategy:
             step = sim.chain_steps[chain][position]
             level = sim.level_to[step]
             if key in PATH_FLOW_BUILDING_KEYS:
-                totals = sim.changed_totals(planet, {key: level})
-                after = planet_hourly_output(totals)
-                gain: Vec4 = (
-                    sim.keep[0] * (after[1] - before[1]),
-                    sim.keep[1] * (after[2] - before[2]),
-                    sim.keep[2] * (after[3] - before[3]),
-                    sim.keep[3] * (after[4] - before[4]),
-                )
-                extra = energy_steps(sim, planet, totals) if key in PATH_MINE_KEYS else None
+                if is_backfill_b5_blocked_by_solar(sim, planet, key, level):
+                    continue
+                gain, extra = flow_building_gain_and_energy(sim, planet, key, level, energy_steps)
                 offer_step(
                     sim,
                     step,
@@ -351,6 +350,8 @@ class PathStrategy:
                 continue
             step = sim.chain_steps[chain][position]
             if self.rule == "cheapest":
+                if sim.payback_window_hours > 0.0 and sim.is_economy_step[step]:
+                    continue
                 if not sim.blockers(step):
                     entries.append(((-sim.cost_spice_eq[step], 0.0, -step), step))
                 continue

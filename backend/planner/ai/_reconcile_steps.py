@@ -29,6 +29,14 @@ from backend.planner.ai._types import (
 from backend.planner.config_optimizer import full_cost
 
 
+def _with_payback_reason(reason: str, step: Mapping[str, object]) -> str:
+    """Append ``(payback X.Xd)`` when the AI-Planner step carries payback telemetry."""
+    raw_pb = step.get("payback_days")
+    if isinstance(raw_pb, (int, float)) and not isinstance(raw_pb, bool):
+        return f"{reason} (payback {float(raw_pb):.1f}d)"
+    return reason
+
+
 def _resolve_build_execution(
     planet: PlanetLike,
     *,
@@ -147,7 +155,7 @@ def reconcile_build_step(
     queue_full = planet_queue_counts.get(pid, 0) >= max_build_slots
     is_remote = state.active_planet_id is not None and pid != int(state.active_planet_id)
     allow_planet = (not is_remote) or allow_multi_planet
-    reason = f"AI-Planner #{seq}: build {b_name} L{target_level}"
+    reason = _with_payback_reason(f"AI-Planner #{seq}: build {b_name} L{target_level}", step)
     cost, missing, can_exec, href, out_reason = _resolve_build_execution(
         planet,
         offers_by_id=offers_by_id,
@@ -289,7 +297,7 @@ def reconcile_research_step(
         offer=research_offers_by_key.get(entity_key),
         research_queue_busy=research_queue_busy,
         allow_multi_planet=allow_multi_planet,
-        reason=f"AI-Planner #{seq}: research {r_name} L{target_level}",
+        reason=_with_payback_reason(f"AI-Planner #{seq}: research {r_name} L{target_level}", step),
     )
     return PlannedAction(
         priority="P1",

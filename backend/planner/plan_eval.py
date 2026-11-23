@@ -184,6 +184,20 @@ def _diag_rows_by_pid(diagnosis: Mapping[str, object] | None) -> dict[int, Mappi
     return out
 
 
+def _summarize_payback_for_plan_eval(plan_result: Mapping[str, object] | None) -> dict[str, object]:
+    summary = plan_result.get("summary") if isinstance(plan_result, Mapping) else None
+    if not isinstance(summary, Mapping):
+        return {"prices": None, "potential_starbases_per_day": None, "payback": None}
+    prices = summary.get("prices")
+    pb = summary.get("payback")
+    pot = summary.get("potential_starbases_per_day")
+    return {
+        "prices": dict(prices) if isinstance(prices, Mapping) else None,
+        "potential_starbases_per_day": coerce_finite_float(pot, 0.0) if pot is not None else None,
+        "payback": dict(pb) if isinstance(pb, Mapping) else None,
+    }
+
+
 def build_plan_eval_sample(
     state: GameState,
     actions: Sequence[PlannedAction],
@@ -195,6 +209,7 @@ def build_plan_eval_sample(
     config: StrategyConfig | None = None,
     now_ts: float | None = None,
     alien_status: Mapping[str, object] | None = None,
+    plan_result: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Build one plan evaluation sample: `totals` (typed columns), `empire` and `colonies` (JSON).
 
@@ -269,6 +284,7 @@ def build_plan_eval_sample(
         "hub_convoy": summarize_hub_convoy(state, config, actions=actions, now_ts=now_ts),
         "starbases": summarize_starbases(state, config),
         "alien": summarize_alien_for_plan_eval(alien_status, now_ts=now_ts),
+        **_summarize_payback_for_plan_eval(plan_result),
     }
     totals: dict[str, object] = {
         "total_colonies": len(planets),

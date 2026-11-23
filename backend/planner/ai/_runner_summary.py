@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.planner.ai._payback import build_payback_telemetry, prices_dict
 from backend.planner.ai._runner_report import seq_float, seq_int
 from backend.planner.ai._types import PATH_HOURS_PER_WEEK, REALIZED_INCOME_BASIS
 from backend.planner.ai.telemetry import fmt_path_time
@@ -209,8 +210,11 @@ def _summary_tail(
     cost_val: float,
     in_prog_counts: tuple[int, int, int],
     elapsed_ms: float,
+    started: Sequence[int],
+    starbase_meta: Mapping[str, object] | None,
 ) -> dict[str, object]:
     in_b_cnt, in_r_cnt, in_f_cnt = in_prog_counts
+    raw_rej = best_run.get("payback_rejected")
     return {
         "metal_smelted": int(round(coerce_finite_float(best_run.get("metal_smelted"), 0.0))),
         "initial_smelting_live_mode": smelting_out["initial_live_mode"],
@@ -234,6 +238,15 @@ def _summary_tail(
         "in_flight_arrivals_count": in_f_cnt,
         "started_from_live_state": True,
         "live_snapshot_ts": coerce_finite_float(problem.get("live_snapshot_ts"), 0.0),
+        "prices": prices_dict(simulator.price_weights),
+        "potential_starbases_per_day": coerce_finite_float(
+            (starbase_meta or {}).get("potential_starbases_per_day"), 0.0
+        ),
+        "payback": build_payback_telemetry(
+            simulator,
+            rejected_hours=(raw_rej if isinstance(raw_rej, Mapping) else {}),
+            started_steps=started,
+        ),
         "elapsed_ms": elapsed_ms,
     }
 
@@ -254,6 +267,7 @@ def build_summary_payload(
     use_realized_income: bool,
     in_prog_counts: tuple[int, int, int],
     elapsed_ms: float,
+    starbase_meta: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Assemble the top-level ``summary`` dictionary returned by ``run_ai_planner``."""
     lower_bounds = sorted(simulator.lower_bounds(), key=lambda item: item[1], reverse=True)
@@ -277,6 +291,8 @@ def build_summary_payload(
         cost_val,
         in_prog_counts,
         elapsed_ms,
+        started,
+        starbase_meta,
     )
     return {
         "strategy": best_strategy_name,

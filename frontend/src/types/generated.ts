@@ -2626,6 +2626,38 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "min": 0.0,
           "max": 1.0,
           "step": 0.05
+        },
+        {
+          "key": "planner_valuation",
+          "id": "cfg-planner_valuation",
+          "title": "AI-Planner Resource Valuation",
+          "boundsLabel": "default: starbase · starbase / merchant",
+          "description": "Controls how the AI-Planner values resources. 'starbase' prices Metal, Kryptonite, and Spice against the 3M / 2M / 500k Imperial Starbase bottleneck (with Pig iron headroom) and blends 50% with the previous run; 'merchant' keeps static Merchant trade ratios (6:4:3:1).",
+          "control": "select",
+          "defaultValue": "starbase",
+          "options": [
+            {
+              "value": "starbase",
+              "label": "Starbase scarcity (default)"
+            },
+            {
+              "value": "merchant",
+              "label": "Merchant ratios"
+            }
+          ]
+        },
+        {
+          "key": "payback_window_days",
+          "id": "cfg-payback_window_days",
+          "title": "AI-Planner Economy Payback Window (days)",
+          "boundsLabel": "default: 14.0 · 0–365 d (0 = off)",
+          "description": "Rejects mines, Blast furnaces, power plants, solar cells, warehouses, and Mining/Energy research whose payback (step duration + cost / marginal hourly value) exceeds this window in days. Set to 0 to disable the payback cutoff.",
+          "control": "number",
+          "defaultValue": 14.0,
+          "min": 0.0,
+          "max": 365.0,
+          "step": 0.5,
+          "unit": "d"
         }
       ]
     }
@@ -2710,7 +2742,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "space_pass_status_enabled",
     "ga_population_size",
     "ga_generations",
-    "ga_mutation_rate"
+    "ga_mutation_rate",
+    "planner_valuation",
+    "payback_window_days"
   ],
   "bool_keys": [
     "ai_adaptive_execution",
@@ -2779,6 +2813,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "page_view_limit_per_minute": 60,
     "ga_population_size": 24,
     "ga_generations": 12,
-    "ga_mutation_rate": 0.25
+    "ga_mutation_rate": 0.25,
+    "payback_window_days": 14.0
   }
 };
