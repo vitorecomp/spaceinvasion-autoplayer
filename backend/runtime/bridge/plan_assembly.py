@@ -27,6 +27,7 @@ from backend.runtime.bridge._plan_hybrid import (
 )
 from backend.runtime.bridge._planner_jobs_telemetry import evaluate_ai_planner_gate
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
+from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
 
@@ -173,6 +174,7 @@ class PlanAssemblyService:
             building_upgrades=self._ledgers.get_building_upgrade_status_locked(),
             synth_status=self._ledgers.get_synth_status_locked(),
             alien_status=get_alien_status(self._ctx),
+            merchant_status=get_merchant_status(self._ctx),
         )
         actions = self._ledgers.apply_fleet_slot_cooldowns(actions, re_sort_priority=True)
         actions = self._ledgers.apply_fleet_slot_holds(enriched_state, actions, cfg=cfg, re_sort_priority=True)

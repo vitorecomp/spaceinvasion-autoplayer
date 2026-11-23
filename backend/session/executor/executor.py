@@ -11,6 +11,7 @@ from backend.session.executor._alien_attack import execute_alien_attack_impl
 from backend.session.executor._alien_setup import execute_alien_wave_setup_impl
 from backend.session.executor._building_upgrade import BuildingUpgradeOps
 from backend.session.executor._compat import ExecutorCompatMixin
+from backend.session.executor._merchant import execute_merchant_trade_impl
 from backend.session.executor._protocols import (
     BrowserClientLike,
     ExecutorContext,
@@ -38,7 +39,14 @@ from backend.session.executor.transmitter import TransmitterOps
 from backend.session.limiter import PageViewLimiter
 
 _DRY_INSPECT_KINDS = frozenset(
-    {"CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES", "ALIEN_ATTACK", "SPACE_PASS_CLAIM"}
+    {
+        "CANCEL_RESEARCH",
+        "ALIEN_WAVE_SETUP",
+        "SYNTH_PLACE_NODES",
+        "ALIEN_ATTACK",
+        "SPACE_PASS_CLAIM",
+        "MERCHANT_TRADE",
+    }
 )
 
 
@@ -322,6 +330,8 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._synth_ops.execute_place_nodes(client, state, act, dry_run=self.dry_run)
         elif kind == "SPACE_PASS_CLAIM":
             res = self._space_pass_ops.execute_space_pass_claim(client, state, act, dry_run=self.dry_run)
+        elif kind == "MERCHANT_TRADE":
+            res = execute_merchant_trade_impl(self._ctx, self._selector, client, state, act, dry_run=self.dry_run)
         elif kind == "BUILD":
             res = self._build_ops.execute_build(client, state, act)
         elif kind == "DEMOLISH_BUILDING":

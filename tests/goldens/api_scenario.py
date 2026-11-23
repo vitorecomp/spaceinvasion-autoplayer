@@ -208,6 +208,15 @@ def build_space_pass() -> dict[str, Any]:
     }
 
 
+def build_merchant() -> dict[str, Any]:
+    return {
+        "rates": {"pig_iron": 6.0, "metal": 2.5, "kryptonite": 3.0, "spice": 1.0},
+        "key": "golden-trade-key",
+        "submit_text": "trade",
+        "production_per_sec": [12.0, 8.0, 6.0, 2.0],
+    }
+
+
 def build_server(clock: FakeClock) -> FakeSpaceInvasionServer:
     return FakeSpaceInvasionServer(
         clock=clock,
@@ -227,6 +236,10 @@ def build_server(clock: FakeClock) -> FakeSpaceInvasionServer:
         spy_reports=build_spy_reports(),
         space_pass=build_space_pass(),
     )
+
+
+def _enable_merchant(server: FakeSpaceInvasionServer, _clock: FakeClock) -> None:
+    server.merchant = build_merchant()
 
 
 def build_config() -> StrategyConfig:
@@ -476,7 +489,10 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("146_alien_scan_dry", "alien_scan"),
     _cmd("147_alien_attack_dry", "alien_attack", galaxy=2, system=380, dry_run=True),
     _cmd("148_space_pass_claim_dry", "space_pass_claim", task="Spacia"),
-    _cmd("149_menu_refresh", "menu_refresh"),
+    ApiStep(case="149_menu_refresh", command={"command": "menu_refresh"}, before=_enable_merchant),
+    _cmd(
+        "149b_merchant_trade_dry", "merchant_trade", planet_id=HOME_ID, **{"from": 1}, to=2, amount=60_000, dry_run=True
+    ),
 )
 
 

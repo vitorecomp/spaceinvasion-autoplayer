@@ -30,6 +30,7 @@ from backend.runtime.bridge._helpers_sig import (
 )
 from backend.runtime.bridge._views_health import ViewHooks, build_dashboard_embedded_health
 from backend.runtime.bridge._views_telemetry import compute_current_hourly_production, count_active_builders
+from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 
 
@@ -60,6 +61,13 @@ def _build_plan_cache_key(
     )
     ai_mem_sig = None if db_tok is not None else freeze_sig_tree(ctx.active_ai_plan_mem)
     bu_mem_sig = None if db_tok is not None else freeze_sig_tree(ctx.building_upgrade_state_mem)
+    merch_pub = get_merchant_public_status(ctx, now_ts=now_wall)
+    merch_sig = (
+        bool(merch_pub.get("active")),
+        merch_pub.get("cooldown_until_ts"),
+        merch_pub.get("first_seen_ts"),
+        freeze_sig_tree(merch_pub.get("rates")),
+    )
     return (
         dash_sig,
         custom_names_sig,
@@ -70,6 +78,7 @@ def _build_plan_cache_key(
         ai_job_sig,
         ai_mem_sig,
         bu_mem_sig,
+        merch_sig,
         scanned_sig,
         throttle_sig,
         overflow_sig,

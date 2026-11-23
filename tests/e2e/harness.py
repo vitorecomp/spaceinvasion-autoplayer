@@ -313,6 +313,7 @@ class FakeSpaceInvasionServer:
         render_yield_s: float = 0.0,
         extra_menu_items: Optional[Sequence[tuple[str, str]]] = None,
         space_pass: Optional[dict[str, Any]] = None,
+        merchant: Optional[dict[str, Any]] = None,
     ) -> None:
         self.clock = clock or FakeClock()
         self.universe_id = universe_id
@@ -410,6 +411,7 @@ class FakeSpaceInvasionServer:
             if space_pass is not None
             else None
         )
+        self.merchant: Optional[dict[str, Any]] = dict(merchant) if merchant is not None else None
         self._render_counter_lock = threading.Lock()
         self._active_renders = 0
         self.concurrent_render_collisions = 0
@@ -651,6 +653,8 @@ class FakeSpaceInvasionServer:
             ]
             if self.space_pass is not None and not any(act == "internalSpacePass" for act, _ in nav_items):
                 nav_items.append(("internalSpacePass", "Space-Pass"))
+            if self.merchant is not None and not any(act == "internalTrade" for act, _ in nav_items):
+                nav_items.append(("internalTrade", "Merchant"))
             nav_links = " ".join(f'<a href="indexInternal.es?action={act}{sq_amp}">{lbl}</a>' for act, lbl in nav_items)
             gal_link = '<a href="#" onclick="p_galaxy()">Galaxy</a>'
             html = (
@@ -900,6 +904,10 @@ class FakeSpaceInvasionServer:
             ap = self._active_planet()
             return self._handle_space_pass_page(ap, url, qs, sq_amp)
 
+        if action == "internalTrade":
+            ap = self._active_planet()
+            return self._handle_merchant_page(ap, url, form_data, sq_amp)
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
 
     def _render_synth_html(self) -> str:
@@ -959,6 +967,124 @@ class FakeSpaceInvasionServer:
                         task["free_claimed"] = True
                     break
         return url, self._render_space_pass_html(switcher, sq_amp)
+
+    def _merchant_rates(self) -> dict[int, float]:
+        cfg = self.merchant or {}
+        raw_obj = cfg.get("rates")
+        raw: dict[Any, Any] = raw_obj if isinstance(raw_obj, dict) else {}
+        return {
+            1: float(raw.get("pig_iron", raw.get(1, 6.0))),
+            2: float(raw.get("metal", raw.get(2, 2.5))),
+            3: float(raw.get("kryptonite", raw.get(3, 3.0))),
+            4: float(raw.get("spice", raw.get(4, 1.0))),
+        }
+
+    def _handle_merchant_page(
+        self,
+        ap: dict[str, Any],
+        url: str,
+        form_data: Optional[dict[str, Any]],
+        sq_amp: str,
+    ) -> tuple[str, str]:
+        switcher = f'<form name="fselect">{self._planet_switcher_html("internalTrade")}</form>'
+        if self.merchant is None:
+            return url, f"<html><body>{switcher}<div>Screen: internalTrade</div></body></html>"
+        rates = self._merchant_rates()
+        if form_data and form_data.get("from") and form_data.get("to") and form_data.get("amount"):
+            try:
+                from_id = int(str(form_data.get("from", "0")))
+                to_id = int(str(form_data.get("to", "0")))
+                amount = int(str(form_data.get("amount", "0")))
+                ttype = str(form_data.get("ttype", "1")).strip()
+                key = str(form_data.get("key", "")).strip()
+            except ValueError:
+                from_id, to_id, amount, ttype, key = 0, 0, 0, "", ""
+            if ttype == "1" and key and from_id in rates and to_id in rates and from_id != to_id and amount > 0:
+                recv = math.floor(float(amount) * (rates[to_id] / rates[from_id]))
+                override = self.merchant.get("post_trade_delta_override")
+                if isinstance(override, dict):
+                    from_delta = int(override.get("from_delta", -amount))
+                    to_delta = int(override.get("to_delta", recv))
+                else:
+                    from_delta = -amount
+                    to_delta = recv
+                ap["resources"][from_id - 1] = max(0, int(ap["resources"][from_id - 1]) + from_delta)
+                ap["resources"][to_id - 1] = max(0, int(ap["resources"][to_id - 1]) + to_delta)
+                self.action_log.append(
+                    {
+                        "action": "merchant_trade",
+                        "planet_id": ap["planet_id"],
+                        "from": from_id,
+                        "to": to_id,
+                        "amount": amount,
+                        "received": recv,
+                    }
+                )
+        return url, self._render_merchant_html(ap, switcher, sq_amp, rates)
+
+    def _render_merchant_html(
+        self,
+        ap: dict[str, Any],
+        switcher: str,
+        sq_amp: str,
+        rates: dict[int, float],
+    ) -> str:
+        cfg = self.merchant or {}
+        res = [int(x) for x in ap.get("resources", [0, 0, 0, 0])[:4]]
+        cap = [int(x) for x in ap.get("storage", [0, 0, 0, 0])[:4]]
+        prod = list(cfg.get("production_per_sec", [0.0, 0.0, 0.0, 0.0]))[:4]
+        pid = int(ap["planet_id"])
+        key_val = str(cfg.get("key", "fake-trade-key-123"))
+        submit_text = str(cfg.get("submit_text", "trade"))
+        urplasma_html = ""
+        if cfg.get("urplasma_class"):
+            urplasma_html += '<span class="urplasma-fee">5</span>'
+        if cfg.get("urplasma_word"):
+            urplasma_html += "<span>Cost: 5 Urplasma</span>"
+        labels = {1: "Pig iron", 2: "Metal", 3: "Kryptonite", 4: "Spice"}
+        step1_tiles = "".join(
+            f'<label class="res-tile" data-res="{rid}">'
+            f'<input type="radio" name="step1"><div class="res-name">{labels[rid]}</div>'
+            f'<div id="step1Amt-{rid}">{res[rid - 1]:,}</div></label>'
+            for rid in (1, 2, 3, 4)
+        )
+        step2_tiles = "".join(
+            f'<label class="res-tile to" data-res="{rid}">'
+            f'<input type="radio" name="step2"><div class="res-name">{labels[rid]}</div>'
+            f'<div id="toReceive-{rid}">—</div></label>'
+            for rid in (1, 2, 3, 4)
+        )
+        return (
+            "<html><body>"
+            f"<script>var ress={json.dumps(res)},max={json.dumps(cap)},production={json.dumps(prod)},"
+            f"_myActivePlanet={pid};</script>"
+            f"{switcher}"
+            f'<input class="form" type="button" '
+            f"onclick=\"location.href='indexInternal.es?action=internalTrade&amp;completeAchievement=6_3{sq_amp}'\" "
+            f'value="Complete">'
+            "<script>window.SI_TPL = window.SI_TPL || {};"
+            f"SI_TPL.trade={{m1:{rates[1]},m2:{rates[2]},m3:{rates[3]},m4:{rates[4]},"
+            "n1:'Pig iron',n2:'Metal',n3:'Kryptonite',n4:'Spice'};</script>"
+            f'<form id="tradeForm" method="post" action="indexInternal.es?action=internalTrade{sq_amp}">'
+            f'<input type="hidden" name="sid" value="{self.sid}">'
+            f'<input type="hidden" name="key" value="{key_val}">'
+            '<input type="hidden" id="ttype" name="ttype" value="1">'
+            '<input type="hidden" id="fromRes" name="from" value="">'
+            '<input type="hidden" id="toRes" name="to" value="">'
+            '<input type="hidden" id="amountInputHidden" name="amount" value="">'
+            '<input type="radio" name="mode" value="1" checked="checked">'
+            '<input type="radio" name="mode" value="2">'
+            f'<div id="step1Tiles">{step1_tiles}</div>'
+            f'<div id="step2Tiles">{step2_tiles}</div>'
+            '<div id="amountSection"><input id="amountInput" type="number" min="0" step="1" value="0"></div>'
+            '<div id="finalSection"><span id="fromAmount">—</span><span id="toAmount">—</span>'
+            f"{urplasma_html}"
+            f'<button type="submit" id="tradeSubmit" class="cta-btn" disabled=""> {submit_text} </button>'
+            "</div></form>"
+            f'<form id="tradeAllForm" method="post" action="indexInternal.es?action=internalTrade{sq_amp}">'
+            '<button type="submit" id="tradeAllSubmit">Trade All</button></form>'
+            "</body></html>"
+        )
 
     def _render_space_pass_controls(
         self,
@@ -1764,6 +1890,8 @@ class FakeWebElement:
         self._assert_fresh()
         if name == "textContent":
             return str(self._tag.get_text())
+        if name == "outerHTML":
+            return str(self._tag)
         val = self._tag.get(name)
         if name in ("selected", "checked", "disabled", "multiple"):
             return "true" if self._tag.has_attr(name) else None
@@ -1806,13 +1934,71 @@ class FakeWebElement:
         self._assert_fresh()
         self._tag["value"] = ""
         self._sync_plan_ship_input("")
+        self._sync_merchant_trade_form()
 
     def send_keys(self, keys: str) -> None:
         self._assert_fresh()
+        s_keys = str(keys)
+        if "\ue003" in s_keys or "\ue009" in s_keys:
+            self._tag["value"] = ""
+            self._sync_merchant_trade_form()
+            return
         cur = str(self._tag.get("value") or "")
-        new_val = cur + str(keys)
+        new_val = cur + s_keys
         self._tag["value"] = new_val
         self._sync_plan_ship_input(new_val)
+        self._sync_merchant_trade_form()
+
+    def _sync_merchant_trade_form(self) -> None:
+        form = self._tag.find_parent("form")
+        if form is None or str(form.get("id") or "") != "tradeForm":
+            return
+        from_inp = form.find(id="fromRes")
+        to_inp = form.find(id="toRes")
+        amt_inp = form.find(id="amountInput")
+        hid_amt = form.find(id="amountInputHidden")
+        from_disp = form.find(id="fromAmount")
+        to_disp = form.find(id="toAmount")
+        submit = form.find(id="tradeSubmit")
+        ttype_inp = form.find(id="ttype")
+        rates = self._driver.server._merchant_rates()
+        raw_from = str(from_inp.get("value") or "").strip() if from_inp else ""
+        raw_to = str(to_inp.get("value") or "").strip() if to_inp else ""
+        raw_amt = str(amt_inp.get("value") or "").strip() if amt_inp else ""
+        from_id = int(raw_from) if raw_from.isdigit() else 0
+        to_id = int(raw_to) if raw_to.isdigit() else 0
+        amt = int(raw_amt) if raw_amt.isdigit() else 0
+        if hid_amt is not None:
+            hid_amt["value"] = str(amt) if amt > 0 else ""
+        recv = (
+            math.floor(float(amt) * (rates[to_id] / rates[from_id]))
+            if (from_id in rates and to_id in rates and from_id != to_id and amt > 0)
+            else 0
+        )
+        if from_disp is not None:
+            from_disp.string = f"{amt:,}" if amt > 0 else "—"
+        if to_disp is not None:
+            to_disp.string = f"{recv:,}" if recv > 0 else "—"
+        if submit is not None:
+            if from_id in rates and to_id in rates and from_id != to_id and amt > 0 and recv > 0:
+                if "disabled" in submit.attrs:
+                    del submit.attrs["disabled"]
+            else:
+                submit["disabled"] = ""
+        tamper = (self._driver.server.merchant or {}).get("readback_tamper")
+        if isinstance(tamper, dict):
+            if "fromAmount" in tamper and from_disp is not None:
+                from_disp.string = str(tamper["fromAmount"])
+            if "toAmount" in tamper and to_disp is not None:
+                to_disp.string = str(tamper["toAmount"])
+            if "ttype" in tamper and ttype_inp is not None:
+                ttype_inp["value"] = str(tamper["ttype"])
+            if "fromRes" in tamper and from_inp is not None:
+                from_inp["value"] = str(tamper["fromRes"])
+            if "toRes" in tamper and to_inp is not None:
+                to_inp["value"] = str(tamper["toRes"])
+            if "amountInputHidden" in tamper and hid_amt is not None:
+                hid_amt["value"] = str(tamper["amountInputHidden"])
 
     def _sync_plan_ship_input(self, raw_val: str) -> None:
         el_id = str(self._tag.get("id") or "")
@@ -1879,6 +2065,21 @@ class FakeWebElement:
                                 inp["value"] = str(int(fval))
             return
 
+        if tag_name == "label" and self._tag.has_attr("data-res"):
+            form = self._tag.find_parent("form")
+            if form is not None and str(form.get("id") or "") == "tradeForm":
+                res_val = str(self._tag.get("data-res") or "").strip()
+                if self._tag.find_parent(id="step1Tiles") is not None:
+                    inp = form.find(id="fromRes")
+                    if inp is not None:
+                        inp["value"] = res_val
+                elif self._tag.find_parent(id="step2Tiles") is not None:
+                    inp = form.find(id="toRes")
+                    if inp is not None:
+                        inp["value"] = res_val
+                self._sync_merchant_trade_form()
+                return
+
         if tag_name == "input" and str(self._tag.get("type") or "").lower() == "radio":
             rname = self._tag.get("name")
             form = self._tag.find_parent("form")
@@ -1888,6 +2089,11 @@ class FakeWebElement:
                     if "checked" in r.attrs:
                         del r.attrs["checked"]
             self._tag["checked"] = "checked"
+            if form is not None and str(form.get("id") or "") == "tradeForm" and rname == "mode":
+                ttype_inp = form.find(id="ttype")
+                if ttype_inp is not None:
+                    ttype_inp["value"] = str(self._tag.get("value") or "1")
+                self._sync_merchant_trade_form()
             return
 
         if tag_name == "input" and str(self._tag.get("type") or "").lower() == "checkbox":
@@ -1929,6 +2135,11 @@ class FakeWebElement:
         el_sp_url = str(self._tag.get("data-spacepass-url") or "")
         if "boosttask(" in el_onclick.lower():
             self._driver.server.action_log.append({"action": "space_pass_boost_FORBIDDEN", "onclick": el_onclick})
+            return
+        if "completeachievement=" in el_onclick.lower() or str(self._tag.get("id") or "") == "tradeAllSubmit":
+            self._driver.server.action_log.append(
+                {"action": "merchant_FORBIDDEN", "id": str(self._tag.get("id") or "")}
+            )
             return
         m_bp = re.search(r"collectBattlePassReward\(\s*(\d+)\s*,\s*(\d+)\s*\)", el_onclick)
         bp_target = ""

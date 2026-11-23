@@ -81,6 +81,60 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="merchant_auto",
+        title="Auto Merchant Trades",
+        group="runtime",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: Off",
+        summary="Enable autonomous Merchant Assistant trades when active and fee-free.",
+        mechanics_help=(
+            "When enabled and the Merchant Assistant is active in the navigation menu without fee "
+            "or urplasma markers, emits P1 unblock trades and P2 bulk Pig iron splits into Metal "
+            "and Kryptonite. Disabled by default so operators opt in explicitly. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="merchant_pig_floor",
+        title="Merchant Pig Iron Reserve Floor",
+        group="runtime",
+        kind="int",
+        default=500_000,
+        min_value=0,
+        max_value=1_000_000_000_000,
+        step=100_000,
+        unit="Pig iron",
+        control="number",
+        bounds_label="default: 500,000 · 0–1,000,000,000,000 Pig iron",
+        summary="Minimum Pig iron kept per planet above P0/P1 needs during bulk Merchant trades.",
+        mechanics_help=(
+            "Minimum Pig iron stock reserved on each planet above its P0/P1 plan needs before bulk "
+            "Merchant conversions to Metal and Kryptonite are scheduled. Accepts integers from 0 "
+            "to 1,000,000,000,000."
+        ),
+    ),
+    SettingSpec(
+        key="merchant_min_trade",
+        title="Merchant Minimum Bulk Trade",
+        group="runtime",
+        kind="int",
+        default=3_000_000,
+        min_value=1,
+        max_value=1_000_000_000_000,
+        step=100_000,
+        unit="Pig iron",
+        control="number",
+        bounds_label="default: 3,000,000 · 1–1,000,000,000,000 Pig iron",
+        summary="Minimum spare Pig iron on a planet before emitting a P2 bulk Merchant trade.",
+        mechanics_help=(
+            "Minimum spare Pig iron above P0/P1 needs and the Pig iron floor required before "
+            "emitting a P2 bulk Merchant conversion. Drops to 100,000 during the final-sweep "
+            "window starting 23 hours after first_seen_ts. Accepts integers from 1 to "
+            "1,000,000,000,000."
+        ),
+    ),
+    SettingSpec(
         key="ga_population_size",
         title="Evolutionary Population Size",
         group="runtime",

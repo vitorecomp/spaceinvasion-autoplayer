@@ -556,6 +556,9 @@ export interface StrategyConfigData {
   allow_free_building_upgrades?: boolean;
   allow_synth_nodes?: boolean;
   space_pass_status_enabled?: boolean;
+  merchant_auto?: boolean;
+  merchant_pig_floor?: number;
+  merchant_min_trade?: number;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -1318,6 +1321,7 @@ export interface BotControlPayload {
   captcha_message?: string | null;
   space_pass_status?: SpacePassStatusPayload | null;
   alien_status?: AlienStatusData | null;
+  merchant_status?: MerchantStatusData | null;
   [key: string]: any;
 }
 
@@ -1603,6 +1607,41 @@ export interface AlienStatusData {
   [key: string]: any;
 }
 
+export interface MerchantStatusData {
+  active?: boolean;
+  first_seen_ts?: number | null;
+  last_seen_ts?: number | null;
+  last_error?: string;
+  cooldown_until_ts?: number | null;
+  last_read_ts?: number | null;
+  rates?: Record<string, number>;
+  trades_24h?: number;
+  given?: Record<string, number>;
+  received?: Record<string, number>;
+  [key: string]: any;
+}
+
+export interface MerchantTradeResponse {
+  ok?: boolean;
+  command?: string;
+  executed?: boolean;
+  validated?: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  planet_id?: number | null;
+  expected_receive?: number;
+  rates?: Record<string, number>;
+  stocks?: Record<string, number>;
+  key_present?: boolean;
+  fee_detected?: boolean;
+  merchant_status?: MerchantStatusData | null;
+  inspection?: Record<string, any> | null;
+  action?: Record<string, any> | null;
+  next_action?: Record<string, any> | null;
+  [key: string]: any;
+}
+
 export interface UniverseStatusData {
   day?: string;
   planet_limit?: number | null;
@@ -1653,6 +1692,7 @@ export interface DashboardPayload {
   synth_status?: Record<string, any> | null;
   universe_status?: UniverseStatusData;
   alien_status?: AlienStatusData;
+  merchant_status?: MerchantStatusData;
   starbases?: StarbaseStatusData;
   space_pass_status?: SpacePassStatusPayload | null;
   universe_research_max?: UniverseResearchMaxRow[];
@@ -2590,6 +2630,41 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "merchant_auto",
+          "id": "cfg-merchant_auto",
+          "title": "Auto Merchant Trades",
+          "boundsLabel": "default: Off",
+          "description": "When enabled and the Merchant Assistant is active in the navigation menu without fee or urplasma markers, emits P1 unblock trades and P2 bulk Pig iron splits into Metal and Kryptonite. Disabled by default so operators opt in explicitly. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
+          "key": "merchant_pig_floor",
+          "id": "cfg-merchant_pig_floor",
+          "title": "Merchant Pig Iron Reserve Floor",
+          "boundsLabel": "default: 500,000 · 0–1,000,000,000,000 Pig iron",
+          "description": "Minimum Pig iron stock reserved on each planet above its P0/P1 plan needs before bulk Merchant conversions to Metal and Kryptonite are scheduled. Accepts integers from 0 to 1,000,000,000,000.",
+          "control": "number",
+          "defaultValue": 500000,
+          "min": 0,
+          "max": 1000000000000,
+          "step": 100000,
+          "unit": "Pig iron"
+        },
+        {
+          "key": "merchant_min_trade",
+          "id": "cfg-merchant_min_trade",
+          "title": "Merchant Minimum Bulk Trade",
+          "boundsLabel": "default: 3,000,000 · 1–1,000,000,000,000 Pig iron",
+          "description": "Minimum spare Pig iron above P0/P1 needs and the Pig iron floor required before emitting a P2 bulk Merchant conversion. Drops to 100,000 during the final-sweep window starting 23 hours after first_seen_ts. Accepts integers from 1 to 1,000,000,000,000.",
+          "control": "number",
+          "defaultValue": 3000000,
+          "min": 1,
+          "max": 1000000000000,
+          "step": 100000,
+          "unit": "Pig iron"
+        },
+        {
           "key": "ga_population_size",
           "id": "cfg-ga_population_size",
           "title": "Evolutionary Population Size",
@@ -2740,6 +2815,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "max_actions_per_hour",
     "page_view_limit_per_minute",
     "space_pass_status_enabled",
+    "merchant_auto",
+    "merchant_pig_floor",
+    "merchant_min_trade",
     "ga_population_size",
     "ga_generations",
     "ga_mutation_rate",
@@ -2774,7 +2852,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "alien_warship_auto",
     "hub_convoy_enabled",
     "allow_fleetsave",
-    "space_pass_status_enabled"
+    "space_pass_status_enabled",
+    "merchant_auto"
   ],
   "number_defaults": {
     "max_planets": 11,
@@ -2811,6 +2890,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,
     "page_view_limit_per_minute": 60,
+    "merchant_pig_floor": 500000,
+    "merchant_min_trade": 3000000,
     "ga_population_size": 24,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,

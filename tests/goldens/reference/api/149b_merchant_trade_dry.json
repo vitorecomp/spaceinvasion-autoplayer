@@ -1,0 +1,217 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "amount": 60000,
+   "command": "merchant_trade",
+   "dry_run": true,
+   "from": 1,
+   "planet_id": 20001,
+   "to": 2
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 60000,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "MERCHANT_TRADE",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P1",
+   "reason": "Operator merchant_trade 60,000 Pig iron -> Metal at [03:120:07]",
+   "target_id": 12,
+   "target_level": 60000,
+   "target_name": "Pig iron -> Metal",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "command": "merchant_trade",
+  "dry_run": true,
+  "executed": false,
+  "expected_receive": 25000,
+  "fee_detected": false,
+  "inspection": {
+   "amount": 60000,
+   "before": {
+    "fee_detected": false,
+    "key_present": true,
+    "mode": 1,
+    "planet_id": 20001,
+    "production_per_sec": {
+     "kryptonite": 6.0,
+     "metal": 8.0,
+     "pig_iron": 12.0,
+     "spice": 2.0
+    },
+    "rates": {
+     "kryptonite": 3.0,
+     "metal": 2.5,
+     "pig_iron": 6.0,
+     "spice": 1.0
+    },
+    "resource_names": {
+     "kryptonite": "Kryptonite",
+     "metal": "Metal",
+     "pig_iron": "Pig iron",
+     "spice": "Spice"
+    },
+    "stocks": {
+     "kryptonite": 70487,
+     "metal": 96000,
+     "pig_iron": 171039,
+     "spice": 31000
+    },
+    "storage_max": {
+     "kryptonite": 400000,
+     "metal": 400000,
+     "pig_iron": 400000,
+     "spice": 400000
+    },
+    "submit_text": "trade"
+   },
+   "expected_receive": 25000,
+   "fee_detected": false,
+   "from": 1,
+   "from_key": "pig_iron",
+   "key_present": true,
+   "planet_id": 20001,
+   "production_per_sec": {
+    "kryptonite": 6.0,
+    "metal": 8.0,
+    "pig_iron": 12.0,
+    "spice": 2.0
+   },
+   "rates": {
+    "kryptonite": 3.0,
+    "metal": 2.5,
+    "pig_iron": 6.0,
+    "spice": 1.0
+   },
+   "stocks": {
+    "kryptonite": 70487,
+    "metal": 96000,
+    "pig_iron": 171039,
+    "spice": 31000
+   },
+   "storage_max": {
+    "kryptonite": 400000,
+    "metal": 400000,
+    "pig_iron": 400000,
+    "spice": 400000
+   },
+   "submit_text": "trade",
+   "to": 2,
+   "to_key": "metal"
+  },
+  "key_present": true,
+  "manual_queue": [],
+  "merchant_status": {
+   "active": true,
+   "cooldown_until_ts": null,
+   "first_seen_ts": 1700000120.0,
+   "given": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "last_error": "",
+   "last_read_ts": 1700000120.0,
+   "last_seen_ts": 1700000120.0,
+   "rates": {
+    "kryptonite": 3.0,
+    "metal": 2.5,
+    "pig_iron": 6.0,
+    "spice": 1.0
+   },
+   "received": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "trades_24h": 0
+  },
+  "message": "[DRY-RUN] Merchant: 60,000 Pig iron -> 25,000 Metal on planet 20001.",
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 70487,
+    "metal": 96000,
+    "pig_iron": 71961,
+    "spice": 30500
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "ESCAPE_FLIGHT",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P0",
+   "reason": "Packed PigIron=71,961, Metal=96,000, Krypt=70,487, Spice=30,500 into 63 ships",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "Save -> 03:120:11",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "planet_id": 20001,
+  "rates": {
+   "kryptonite": 3.0,
+   "metal": 2.5,
+   "pig_iron": 6.0,
+   "spice": 1.0
+  },
+  "stocks": {
+   "kryptonite": 70487,
+   "metal": 96000,
+   "pig_iron": 171039,
+   "spice": 31000
+  },
+  "validated": true,
+  "validation_error": null
+ }
+}

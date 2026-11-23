@@ -8,6 +8,7 @@ import re
 from typing import TypeVar
 
 from backend.core.model import PlannedAction, Resources
+from backend.parsing.trade import decode_merchant_target_id
 from backend.runtime.commander._types import FLEET_ACTION_KINDS, PlannedActionCmdLike
 from backend.runtime.commander.errors import (
     safe_cmd_int,
@@ -149,6 +150,19 @@ def _core_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: boo
         return {"command": "building_upgrade", "building_id": bid, "dry_run": dry_run}
     if action.kind == "SYNTH_PLACE_NODES":
         return {"command": "synth_place", "dry_run": dry_run}
+    if action.kind == "MERCHANT_TRADE":
+        pair = decode_merchant_target_id(safe_cmd_opt_int(action.target_id))
+        amt = safe_cmd_int(action.target_level, 0)
+        if pair is None or amt <= 0:
+            return None
+        return {
+            "command": "merchant_trade",
+            "planet_id": pid,
+            "from": pair[0],
+            "to": pair[1],
+            "amount": amt,
+            "dry_run": dry_run,
+        }
     return None
 
 

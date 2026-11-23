@@ -8,9 +8,14 @@
   "path": "/command"
  },
  "response": {
-  "added": [],
+  "added": [
+   {
+    "action": "internalTrade",
+    "text": "Merchant"
+   }
+  ],
   "command": "menu_refresh",
-  "html_bytes": 1238,
+  "html_bytes": 1317,
   "links": [
    {
     "action": "internalMessages",
@@ -59,6 +64,10 @@
    {
     "action": "internalSpacePass",
     "text": "Space-Pass"
+   },
+   {
+    "action": "internalTrade",
+    "text": "Merchant"
    }
   ],
   "ok": true,

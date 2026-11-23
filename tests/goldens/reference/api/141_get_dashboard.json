@@ -56,7 +56,10 @@
     "hub_convoy_spice_floor": 100000,
     "max_actions_per_hour": 60,
     "max_planets": 3,
+    "merchant_auto": false,
+    "merchant_min_trade": 3000000,
     "merchant_mode": false,
+    "merchant_pig_floor": 500000,
     "min_colony_fields": 300,
     "min_free_fields_warning": 20,
     "page_view_limit_per_minute": 60,
@@ -505,7 +508,10 @@
     "hub_convoy_spice_floor": 100000,
     "max_actions_per_hour": 60,
     "max_planets": 3,
+    "merchant_auto": false,
+    "merchant_min_trade": 3000000,
     "merchant_mode": false,
+    "merchant_pig_floor": 500000,
     "min_colony_fields": 300,
     "min_free_fields_warning": 20,
     "page_view_limit_per_minute": 60,
@@ -6477,7 +6483,10 @@
    "hub_convoy_spice_floor": 100000,
    "max_actions_per_hour": 60,
    "max_planets": 3,
+   "merchant_auto": false,
+   "merchant_min_trade": 3000000,
    "merchant_mode": false,
+   "merchant_pig_floor": 500000,
    "min_colony_fields": 300,
    "min_free_fields_warning": 20,
    "page_view_limit_per_minute": 60,
@@ -6770,6 +6779,7 @@
     "discarded_colony_coords",
     "galaxy_sweep_state",
     "latest_game_state",
+    "merchant_status",
     "strategy_config",
     "universe_status"
    ],
@@ -7220,7 +7230,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 8,
+     "meta": 9,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7228,7 +7238,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 137
+    "hot_total_rows": 138
    },
    "tutorial_history": [
     {
@@ -7844,6 +7854,28 @@
    "window_hours": 24
   },
   "manual_queue": [],
+  "merchant_status": {
+   "active": false,
+   "cooldown_until_ts": null,
+   "first_seen_ts": null,
+   "given": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "last_error": "",
+   "last_read_ts": null,
+   "last_seen_ts": null,
+   "rates": {},
+   "received": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "trades_24h": 0
+  },
   "notifications": {
    "items": [],
    "unread_count": 0

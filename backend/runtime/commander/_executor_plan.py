@@ -122,10 +122,12 @@ def _ai_tick_rank(act: PlannedActionCmdLike, built_pids: set[int]) -> tuple[int,
             return (1, is_manual, 1, 1 if pid_v in built_pids else 0)
         if act.kind == "RESEARCH":
             return (1, is_manual, 1, 1)
-        if act.kind == "TRANSPORT":
+        if act.kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0)
-        if act.kind == "SPY":
+        if act.kind == "TRANSPORT":
             return (1, is_manual, 3, 0)
+        if act.kind == "SPY":
+            return (1, is_manual, 4, 0)
         return (1, is_manual, 5, 0)
     return (pr, is_manual, 0, 0)
 
@@ -209,6 +211,7 @@ def compute_tick_actions(
     building_upgrades: Mapping[str, object] | None = None,
     synth_status: Mapping[str, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
+    merchant_status: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via remote AI plan or local heuristic strategy + manual queue."""
     if is_ai_planner:
@@ -238,6 +241,7 @@ def compute_tick_actions(
         building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
         synth_status=dict(synth_status) if synth_status is not None else None,
         alien_status=dict(alien_status) if alien_status is not None else None,
+        merchant_status=dict(merchant_status) if merchant_status is not None else None,
     )
     base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
     if mq_items:

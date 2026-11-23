@@ -301,6 +301,8 @@ def run_post_snapshot_syncs(
             ctx.last_url = cur_u
     from backend.runtime.bridge._alien_status import sync_alien_status_if_due
     from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
+    from backend.runtime.bridge.merchant_status import sync_merchant_status_if_due
 
     sync_universe_status_if_due(ctx, client, raw_snap, priority=priority)
     sync_alien_status_if_due(ctx, client, raw_snap, priority=priority)
+    sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority)

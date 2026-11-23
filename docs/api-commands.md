@@ -42,6 +42,7 @@ Generated automatically from `CommandRegistry`.
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
 | `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
+| `merchant_trade` | Yes | Yes | `MerchantTradeParams` | Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade on internalTrade. |
 | `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowlisted or live Navi menu page and harvest intel side effects. |
 | `notification_ack` | No | Yes | `NotificationAckParams` | Acknowledge, dismiss, or re-mark a single operator notification. |
 | `notification_get` | No | No | `NotificationGetParams` | Fetch a single operator notification by numeric ID or NTF-XXXX code. |
@@ -464,6 +465,18 @@ Reload only the Navi menu frame once and return its current and diffed links.
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
+
+## `merchant_trade`
+
+Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade on internalTrade.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `planet_id` | `int` | Yes | — | min=1, max=9223372036854775807 |
+| `from` | `int | str` | Yes | — | — |
+| `to` | `int | str` | Yes | — | — |
+| `amount` | `int` | Yes | — | min=1, max=1000000000000 |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `navigate`
 
