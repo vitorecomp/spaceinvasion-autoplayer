@@ -27,6 +27,8 @@ from backend.runtime.api.payloads.dashboard import (
     GalaxySweepPayload,
     GameStatePayload,
     HealthPayload,
+    PageFrameInfo,
+    PageFramesPayload,
     PlanetGoalEntry,
     PodmanStatusPayload,
     SettingGroupSchemaPayload,
@@ -171,6 +173,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     SettingItemSchemaPayload,
     SettingGroupSchemaPayload,
     SettingsSchemaPayload,
+    PageFrameInfo,
+    PageFramesPayload,
 )
 
 __all__ = [
@@ -221,6 +225,8 @@ __all__ = [
     "NotificationsState",
     "PAGE_TITLES",
     "PAYLOAD_MODELS",
+    "PageFrameInfo",
+    "PageFramesPayload",
     "PageKey",
     "PlanetData",
     "PlanetEnergy",

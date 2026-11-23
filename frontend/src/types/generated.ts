@@ -1266,6 +1266,23 @@ export interface SettingsSchemaPayload {
   number_defaults: Record<string, number>;
 }
 
+export interface PageFrameInfo {
+  name: string;
+  url: string;
+  html_bytes: number;
+  [key: string]: any;
+}
+
+export interface PageFramesPayload {
+  ok?: boolean;
+  command?: string;
+  frames?: PageFrameInfo[];
+  frame?: string | null;
+  html_bytes?: number | null;
+  html?: string | null;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [

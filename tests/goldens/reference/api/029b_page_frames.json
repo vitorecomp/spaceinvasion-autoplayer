@@ -1,0 +1,31 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "page_frames"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "command": "page_frames",
+  "frames": [
+   {
+    "html_bytes": 1077,
+    "name": "F_Navi",
+    "url": "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalMenu&sid=REDACTED"
+   },
+   {
+    "html_bytes": 2942,
+    "name": "F_planets",
+    "url": "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalPlanetsOverview&sid=REDACTED"
+   },
+   {
+    "html_bytes": 6729,
+    "name": "F_Hauptframe",
+    "url": "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalBuildings&sid=REDACTED"
+   }
+  ],
+  "ok": true
+ }
+}
