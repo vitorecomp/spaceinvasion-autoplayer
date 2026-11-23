@@ -97,6 +97,14 @@ from backend.parsing.statistics import (
     normalize_game_statistics_record,
     parse_game_statistics,
 )
+from backend.parsing.synth import (
+    SynthItem,
+    SynthNode,
+    SynthPoints,
+    SynthSkill,
+    SynthState,
+    parse_synth_page,
+)
 from backend.parsing.tutorial import parse_tutorial_from_home
 
 __all__ = [
@@ -126,6 +134,11 @@ __all__ = [
     "SpeedBonusStatus",
     "SpeedBonusTier",
     "SpyReport",
+    "SynthItem",
+    "SynthNode",
+    "SynthPoints",
+    "SynthSkill",
+    "SynthState",
     "TutorialStatus",
     "TutorialTask",
     "UnitOffer",
@@ -165,6 +178,7 @@ __all__ = [
     "parse_spy_messages_html",
     "parse_spy_report_html",
     "parse_station_ships_spec",
+    "parse_synth_page",
     "parse_ticker_rates",
     "parse_transmitter_page",
     "parse_tutorial_from_home",

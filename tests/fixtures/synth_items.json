@@ -1,0 +1,2449 @@
+{
+ "temp_inc": {
+  "type": 5,
+  "set": 2,
+  "kind": "temp",
+  "descr": "Increase planet temperature by %2",
+  "category": "colony",
+  "upgrade": {
+   "1": 5,
+   "2": 10,
+   "3": 20,
+   "4": 40,
+   "5": 80,
+   "6": 150
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "temp_dec": {
+  "type": 5,
+  "set": 2,
+  "kind": "temp",
+  "descr": "Decrease planet temperature by %2",
+  "category": "colony",
+  "upgrade": {
+   "1": 5,
+   "2": 10,
+   "3": 20,
+   "4": 40,
+   "5": 80,
+   "6": 150
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "res1_up": {
+  "type": 9,
+  "set": 0,
+  "kind": "res",
+  "descr": "Increase Pigiron production by %1.",
+  "category": "mine",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "res2_up": {
+  "type": 9,
+  "set": 0,
+  "kind": "res",
+  "descr": "Increase Metal production by %1.",
+  "category": "mine",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "res3_up": {
+  "type": 9,
+  "set": 0,
+  "kind": "res",
+  "descr": "Increase Kryptonite production by %1.",
+  "category": "mine",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "res4_up": {
+  "type": 9,
+  "set": 0,
+  "kind": "res",
+  "descr": "Increase Spice production by %1.",
+  "category": "mine",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "prod_up": {
+  "type": 9,
+  "set": 0,
+  "kind": "res",
+  "descr": "Increase total resource production by %1.",
+  "category": "mine",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "storage_1_up": {
+  "type": 5,
+  "set": 0,
+  "kind": "storage",
+  "descr": "Increase Pigiron storage capacity by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 10,
+   "2": 20,
+   "3": 30,
+   "4": 50,
+   "5": 75,
+   "6": 100
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "storage_2_up": {
+  "type": 5,
+  "set": 0,
+  "kind": "storage",
+  "descr": "Increase Metal storage capacity by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 10,
+   "2": 20,
+   "3": 30,
+   "4": 50,
+   "5": 75,
+   "6": 100
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "storage_3_up": {
+  "type": 5,
+  "set": 0,
+  "kind": "storage",
+  "descr": "Increase Kryptonite storage capacity by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 10,
+   "2": 20,
+   "3": 30,
+   "4": 50,
+   "5": 75,
+   "6": 100
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "storage_4_up": {
+  "type": 5,
+  "set": 0,
+  "kind": "storage",
+  "descr": "Increase Spice storage capacity by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 10,
+   "2": 20,
+   "3": 30,
+   "4": 50,
+   "5": 75,
+   "6": 100
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "storage_up": {
+  "type": 5,
+  "set": 0,
+  "kind": "storage",
+  "descr": "Increase total storage capacity by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 10,
+   "2": 20,
+   "3": 30,
+   "4": 50,
+   "5": 75,
+   "6": 100
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fusion_up": {
+  "type": 5,
+  "set": 0,
+  "kind": "res",
+  "descr": "Increase fusion plant energy output by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "termo_up": {
+  "type": 5,
+  "set": 0,
+  "kind": "res",
+  "descr": "Increase Thermosolar plant energy output by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "solarcells_up": {
+  "type": 5,
+  "set": 0,
+  "kind": "res",
+  "descr": "Increase Solar cells energy output by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "termo_spice_usage": {
+  "type": 5,
+  "set": 1,
+  "kind": "termo",
+  "descr": "Reduce Spice consumption of thermo facilities by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 3,
+   "2": 5,
+   "3": 12,
+   "4": 20,
+   "5": 30,
+   "6": 50
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "multi"
+  }
+ },
+ "ship_prod": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce ship build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_123": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Transporters build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_4": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Small Fighter build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_5": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Warship build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_6": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Starcruiser build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_7": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Phoenix build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_11": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Recycler build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_13": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Battleship build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_14": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Stealth Bomber build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_15": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Destroyer build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "ship_prod_16": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce Imperial Starbase build time by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce defense build time by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod_1": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce build time: Mortar by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod_2": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce build time: Turboflak by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod_3": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce build time: Small graviton cannon by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod_4": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce build time: Heavy graviton cannon by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod_5": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce build time: Ion cannon by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod_6": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce build time: Positron Lighter by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod_7": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce build time: Interval cannon by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod_8": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce build time: Laser cannon battery by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "def_prod_9": {
+  "type": 7,
+  "set": 0,
+  "kind": "shipprod",
+  "descr": "Reduce build time: Solar cannon by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 10,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "research_time": {
+  "type": 5,
+  "set": 1,
+  "kind": "researchtime",
+  "descr": "Reduce research time by %2 hours per day",
+  "category": "colony",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 15,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "super_computer_costs": {
+  "type": 5,
+  "set": 1,
+  "kind": "supercomputercosts",
+  "descr": "Reduce Supercomputer costs by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": 90,
+   "sum": "add"
+  }
+ },
+ "super_computer_time": {
+  "type": 5,
+  "set": 1,
+  "kind": "supercomputertime",
+  "descr": "Increase Supercomputer reduction by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 7,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "build_time": {
+  "type": 5,
+  "set": 1,
+  "kind": "buildtime",
+  "descr": "Reduce building construction time by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_123_cargo": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipcargo",
+  "descr": "Increase Transporters cargo capacity by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 5,
+   "2": 10,
+   "3": 20,
+   "4": 35,
+   "5": 50,
+   "6": 75
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_11_cargo": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipcargo",
+  "descr": "Increase Recycler cargo capacity by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 5,
+   "2": 10,
+   "3": 20,
+   "4": 35,
+   "5": 50,
+   "6": 75
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_cargo": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipcargo",
+  "descr": "Increase total fleet cargo capacity by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 5,
+   "2": 10,
+   "3": 20,
+   "4": 35,
+   "5": 50,
+   "6": 75
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_123_fuel": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of all 3 Transporters by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_4_fuel": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of Small Fighters by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_5_fuel": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of Warships by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_6_fuel": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of Starcruisers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_7_fuel": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of Phoenix by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_11_fuel": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of Recyclers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_13_fuel": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of Battleship by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_14_fuel": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of Stealth Bombers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_15_fuel": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of Destroyers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_16_fuel": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of Imperial Starbases by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_fuel": {
+  "type": 6,
+  "set": 2,
+  "kind": "shipfuel",
+  "descr": "Reduce fuel usage of all ships by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "fleet_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of all ships by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_123_speed": {
+  "type": 6,
+  "set": 0,
+  "kind": "shipspeed",
+  "descr": "Increase speed of all 3 Transporters by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_4_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of Small Fighters by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_5_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of Warships by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_6_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of Starcruisers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_7_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of Phoenix by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_11_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of Recyclers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_13_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of Battleship by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_14_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of Stealth Bombers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_15_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of Destroyers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_16_speed": {
+  "type": 6,
+  "set": 1,
+  "kind": "shipspeed",
+  "descr": "Increase speed of Imperial Starbases by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 16,
+   "6": 25
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_atk": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase fleet attack by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_4_atk": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase attack: Small Fighters by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_5_atk": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase attack: Warships by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_6_atk": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase attack: Starcruisers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_7_atk": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase attack: Phoenix by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_13_atk": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase attack: Battleship by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_14_atk": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase attack: Stealth Bombers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_15_atk": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase attack: Destroyers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_16_atk": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase attack: Imperial Starbases by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_def": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase fleet defense by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_4_def": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase defense: Small Fighters by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_5_def": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase defense: Warships by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_6_def": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase defense: Starcruisers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_7_def": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase defense: Phoenix by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_13_def": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase defense: Battleship by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_14_def": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase defense: Stealth Bombers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_15_def": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase defense: Destroyers by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "fleet_16_def": {
+  "type": 6,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase defense: Imperial Starbases by %1.",
+  "category": "fleet",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase defense units attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_1_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase Mortar attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_2_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase Turboflak attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_3_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase Small graviton cannon attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_4_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase Heavy graviton cannon attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_5_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase Ion cannon attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_6_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase Positron Lighter attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_7_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase Interval cannon attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_8_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase Laser cannon battery attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_9_atk": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "descr": "Increase Solar cannon attack by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "def_dome": {
+  "type": 7,
+  "set": 0,
+  "kind": "stats",
+  "binary": 1,
+  "descr": "Increase shield dome defense by %1.",
+  "category": "defense",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "battle_steal_inc": {
+  "type": 2,
+  "set": 1,
+  "kind": "battlesteal",
+  "descr": "Increase stolen resources by %1 during attacks.",
+  "category": "battle",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 6,
+   "4": 8,
+   "5": 10,
+   "6": 15
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "battle_steal_dec": {
+  "type": 2,
+  "set": 1,
+  "kind": "battlesteal",
+  "descr": "Reduce resources enemies can steal by %1.",
+  "category": "battle",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 6,
+   "4": 8,
+   "5": 10,
+   "6": 15
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "battle_luck_range_inc": {
+  "type": 2,
+  "set": 1,
+  "kind": "battleluck",
+  "descr": "Skews combat luck in your favor by %1.",
+  "category": "battle",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "battle_luck_opp_dec": {
+  "type": 2,
+  "set": 1,
+  "kind": "battleluck",
+  "descr": "Reduce opponent's combat luck by %1.",
+  "category": "battle",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "battle_add_round": {
+  "type": 2,
+  "set": 3,
+  "binary": 1,
+  "tier_on_unlock": 6,
+  "descr": "Add one extra combat round.",
+  "category": "battle"
+ },
+ "battle_resurrect_ship": {
+  "type": 2,
+  "set": 2,
+  "kind": "stats",
+  "descr": "Resurrect destroyed ships after battle with a chance of %1.",
+  "category": "battle",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "battle_resurrect_def": {
+  "type": 2,
+  "set": 2,
+  "kind": "stats",
+  "descr": "Repair destroyed defense units after battle with a chance of %1.",
+  "category": "battle",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "battle_resources_laid": {
+  "type": 2,
+  "set": 2,
+  "kind": "stats",
+  "descr": "Hide %1 of your resources from attacks.",
+  "category": "battle",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "spy_inc_chance": {
+  "type": 4,
+  "set": 2,
+  "kind": "spychance",
+  "descr": "Increase successful spy chance by %1.",
+  "category": "spy",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 6,
+   "4": 10,
+   "5": 14,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "spy_dec_chance": {
+  "type": 4,
+  "set": 2,
+  "kind": "spychance",
+  "descr": "Reduce enemy spy success chance by %1.",
+  "category": "spy",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 6,
+   "4": 10,
+   "5": 14,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "spy_hidden_chance_inc": {
+  "type": 4,
+  "set": 2,
+  "kind": "spyhide",
+  "descr": "Increase chance to hide your spy by %1.",
+  "category": "spy",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 6,
+   "4": 10,
+   "5": 14,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "spy_hidden_chance_dec": {
+  "type": 4,
+  "set": 2,
+  "kind": "spyhide",
+  "descr": "Reduce opponent stealth spy chance by %1.",
+  "category": "spy",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 6,
+   "4": 10,
+   "5": 14,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "spy_hide_ressources": {
+  "type": 4,
+  "set": 1,
+  "kind": "spyhideresources",
+  "descr": "Hide your resources from enemy spies by %1.",
+  "category": "spy",
+  "upgrade": {
+   "1": 5,
+   "2": 10,
+   "3": 15,
+   "4": 25,
+   "5": 35,
+   "6": 50
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "recycle_wait": {
+  "type": 3,
+  "set": 2,
+  "kind": "recwait",
+  "descr": "Recycler wait longer on destination by %2 seconds",
+  "category": "recycle",
+  "upgrade": {
+   "1": 5,
+   "2": 10,
+   "3": 15,
+   "4": 20,
+   "5": 25,
+   "6": 30
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "recycle_back_boost": {
+  "type": 3,
+  "set": 1,
+  "kind": "recback",
+  "descr": "Increase recycler return speed by %1 when not full.",
+  "category": "recycle",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 6,
+   "4": 10,
+   "5": 14,
+   "6": 20
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "recycle_range": {
+  "type": 3,
+  "set": 3,
+  "binary": 1,
+  "tier_on_unlock": 6,
+  "descr": "Recyclers can sweep neighboring planets for debris.",
+  "category": "recycle"
+ },
+ "recycle_ship_123": {
+  "type": 3,
+  "set": 3,
+  "kind": "transrecycle",
+  "descr": "Transporters can also collect debris (%1 capacity).",
+  "category": "recycle",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 3,
+   "4": 6,
+   "5": 10,
+   "6": 15
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "save_percentage_more": {
+  "type": 1,
+  "set": 3,
+  "kind": "savemoreoptions",
+  "descr": "Unlock additional save-flight percentages (e.g., 15%, 25%, 35%...).",
+  "category": "escape",
+  "upgrade": {
+   "1": 1
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "save_percentage_minimal": {
+  "type": 1,
+  "set": 3,
+  "kind": "saveslower",
+  "descr": "Unlock small save-flight percentages (e.g., 1%, 2%, 5%).",
+  "category": "escape",
+  "upgrade": {
+   "1": 1
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "save_percentage_maximal": {
+  "type": 1,
+  "set": 3,
+  "kind": "savefaster",
+  "descr": "Unlock high save-flight percentages (e.g., 125%, 150%, 200%, 300%).",
+  "category": "escape",
+  "upgrade": {
+   "1": 1
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "save_boost_back": {
+  "type": 1,
+  "set": 2,
+  "kind": "saveboostback",
+  "descr": "Save-flight fleets return faster by %1 when called back.",
+  "category": "escape",
+  "upgrade": {
+   "1": 5,
+   "2": 8,
+   "3": 12,
+   "4": 18,
+   "5": 25,
+   "6": 35
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "save_fuel_costs": {
+  "type": 1,
+  "set": 1,
+  "kind": "savefuel",
+  "descr": "Reduce save-flight fuel costs by %1.",
+  "category": "escape",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 6,
+   "4": 10,
+   "5": 14,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "save_expand": {
+  "type": 1,
+  "set": 3,
+  "kind": "saveexpand",
+  "descr": "Extend save-flight maximum duration by %2 minutes",
+  "category": "escape",
+  "upgrade": {
+   "1": 15,
+   "2": 30,
+   "3": 60,
+   "4": 120,
+   "5": 300,
+   "6": 900
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "scanner_range": {
+  "type": 5,
+  "set": 2,
+  "kind": "scannerrange",
+  "descr": "Increase Galaxy Scanner range by %2 system.",
+  "category": "colony",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 14,
+   "6": 24
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "scanner_slots": {
+  "type": 5,
+  "set": 3,
+  "binary": 1,
+  "tier_on_unlock": 6,
+  "descr": "Gain one additional scanner slot.",
+  "category": "colony"
+ },
+ "scan_ships_missing": {
+  "type": 4,
+  "set": 2,
+  "kind": "scanshipshide",
+  "descr": "Your fleets may appear incomplete on enemy scans with a %1 chance.",
+  "category": "spy",
+  "upgrade": {
+   "1": 0.5,
+   "2": 1,
+   "3": 2,
+   "4": 4,
+   "5": 8,
+   "6": 15
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "scan_ships_stealth": {
+  "type": 4,
+  "set": 2,
+  "kind": "scanstealth",
+  "descr": "Your stealth bombers have a %1 chance to not appear on scans.",
+  "category": "spy",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 7,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "raid_colony_slots": {
+  "type": 5,
+  "set": 2,
+  "kind": "raidslots",
+  "descr": "Add raid-colony flight slots by %2.",
+  "category": "colony",
+  "upgrade": {
+   "1": 2,
+   "2": 5,
+   "3": 10,
+   "4": 15,
+   "5": 25,
+   "6": 40
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "raid_build_time": {
+  "type": 5,
+  "set": 2,
+  "kind": "raidbuildtime",
+  "descr": "Reduce build time on raid colonies by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 2,
+   "2": 4,
+   "3": 8,
+   "4": 12,
+   "5": 18,
+   "6": 25
+  },
+  "rule": {
+   "max": 90,
+   "sum": "multi"
+  }
+ },
+ "raid_attack_boost": {
+  "type": 2,
+  "set": 2,
+  "kind": "raidatk",
+  "descr": "Increase attack power from raid colonies by %1.",
+  "category": "battle",
+  "upgrade": {
+   "1": 2,
+   "2": 5,
+   "3": 8,
+   "4": 12,
+   "5": 20,
+   "6": 30
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "raid_colony_warp": {
+  "type": 5,
+  "set": 3,
+  "binary": 1,
+  "tier_on_unlock": 6,
+  "descr": "Warp a raid colony once per week to a nearby planet",
+  "category": "colony"
+ },
+ "alien_spice_gain": {
+  "type": 2,
+  "set": 0,
+  "kind": "aliengain",
+  "descr": "Increase Spice reward from alien waves by %1",
+  "category": "battle",
+  "upgrade": {
+   "1": 2,
+   "2": 5,
+   "3": 10,
+   "4": 18,
+   "5": 30,
+   "6": 50
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "alien_spice_limit": {
+  "type": 2,
+  "set": 0,
+  "kind": "alienlimit",
+  "descr": "Increase weekly Spice cap from alien waves by %1",
+  "category": "battle",
+  "upgrade": {
+   "1": 2,
+   "2": 5,
+   "3": 10,
+   "4": 18,
+   "5": 30,
+   "6": 50
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "alien_emblems": {
+  "type": 2,
+  "set": 1,
+  "kind": "alienemblems",
+  "descr": "Increase emblem cap from alien waves by %2 emblems",
+  "category": "battle",
+  "upgrade": {
+   "1": 100,
+   "2": 250,
+   "3": 500,
+   "4": 1000,
+   "5": 1750,
+   "6": 3000
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "alien_atk": {
+  "type": 2,
+  "set": 0,
+  "kind": "alienatk",
+  "descr": "Increase attack power against aliens by %1",
+  "category": "battle",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 4,
+   "4": 8,
+   "5": 12,
+   "6": 20
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "asteroid_chance": {
+  "type": 5,
+  "set": 2,
+  "kind": "astrochance",
+  "descr": "Increase asteroid form chance by %1.",
+  "category": "colony",
+  "upgrade": {
+   "1": 1,
+   "2": 2,
+   "3": 3,
+   "4": 5,
+   "5": 7,
+   "6": 10
+  },
+  "rule": {
+   "max": "endless",
+   "sum": "add"
+  }
+ },
+ "asteroid_resource_warp": {
+  "type": 5,
+  "set": 3,
+  "binary": 1,
+  "tier_on_unlock": 6,
+  "descr": "Warp resources to an asteroid without teleporters.",
+  "category": "colony"
+ },
+ "asteroid_research_lab": {
+  "type": 5,
+  "set": 3,
+  "binary": 1,
+  "tier_on_unlock": 6,
+  "descr": "Allow building a research lab on asteroids.",
+  "category": "colony"
+ }
+}
