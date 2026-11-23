@@ -100,9 +100,12 @@ def test_alien_attack_dry_and_eligibility_refusals() -> None:
     assert dry.validated is True
     assert dry.details is not None
     assert dry.details["invisible_attack"] is True
+    assert dry.details["hole_level"] == 0
+    assert dry.details["issue"] is True
+    assert "hole_level=0" in dry.message and "issue=True" in dry.message
     assert server.launched_fleets == []
 
-    # Level 1 black hole refused when player has < 25M points.
+    # Level 1 black hole refused when si.getBlackHoleIssue() reports Attack zone mismatch (< 25M points).
     server.alien_holes[(2, 381)] = {
         "id": 9002,
         "g": 2,
@@ -115,7 +118,23 @@ def test_alien_attack_dry_and_eligibility_refusals() -> None:
     }
     lvl1_low = execute_alien_attack_impl(ctx, client, state, _attack_action(galaxy=2, system=381), dry_run=False)
     assert lvl1_low.executed is False and lvl1_low.validated is False
-    assert "25000000" in lvl1_low.message
+    assert "Attack zone mismatch" in lvl1_low.message
+    assert "hole.l=1" in lvl1_low.message and "25000000" in lvl1_low.message
+
+    # When si.getBlackHoleIssue() returns True, hole is accepted regardless of hole.l/points heuristic.
+    orig_exec_fn = client.driver.execute_script
+    client.driver.execute_script = lambda s, *a: (  # type: ignore[method-assign]
+        {**dict(orig_exec_fn(s, *a)), "issue": True}
+        if ("getBlackHoleIssue" in str(s) and "shipdata" in str(s) and isinstance(orig_exec_fn(s, *a), dict))
+        else orig_exec_fn(s, *a)
+    )
+    try:
+        lvl1_true = execute_alien_attack_impl(ctx, client, state, _attack_action(galaxy=2, system=381), dry_run=True)
+    finally:
+        client.driver.execute_script = orig_exec_fn  # type: ignore[method-assign]
+    assert lvl1_true.validated is True
+    assert lvl1_true.details is not None and lvl1_true.details["hole_level"] == 1
+    assert "hole_level=1" in lvl1_true.message and "issue=True" in lvl1_true.message
 
     # Already attacked or zero attacks left refused cleanly.
     server.alien_holes[(2, 380)]["att"] = True
@@ -286,7 +305,7 @@ def test_alien_attack_polls_up_to_8s_for_async_si_result_and_reports_raw_facts_o
 
     mp.setattr("backend.session.executor._alien_attack._exec_sleep", _fake_sleep)  # type: ignore[union-attr]
 
-    # Case 1: polls 1 & 2 see undefined si.result / wrong system; si.hole arrives on poll 3 (NO extra page load).
+    # Case 1: poll 1 has stub si.result object WITHOUT .position; poll 2 has wrong system; poll 3 ready (NO extra page load).
     orig_exec_script = client.driver.execute_script
     hole_calls = [0]
 
@@ -295,12 +314,20 @@ def test_alien_attack_polls_up_to_8s_for_async_si_result_and_reports_raw_facts_o
             hole_calls[0] += 1
             if hole_calls[0] == 1:
                 return {
-                    "ready": False,
-                    "hasResult": False,
-                    "resultType": "undefined",
+                    "ready": True,
+                    "hasResult": True,
+                    "hasPosition": False,
+                    "hasStartTime": False,
+                    "resultType": "object",
+                    "resultKeys": [],
+                    "holeType": "undefined",
+                    "siHoleJson": "undefined",
+                    "resultHoleJson": "undefined",
                     "siGalaxy": 2,
                     "siSun": 385,
-                    "holeContainerDisplayed": False,
+                    "resultGalaxy": None,
+                    "resultSun": None,
+                    "holeContainerDisplayed": True,
                     "hasHole": False,
                     "hole": None,
                     "my": None,
@@ -311,7 +338,13 @@ def test_alien_attack_polls_up_to_8s_for_async_si_result_and_reports_raw_facts_o
                 return {
                     "ready": True,
                     "hasResult": True,
+                    "hasPosition": True,
+                    "hasStartTime": True,
                     "resultType": "object",
+                    "resultKeys": ["position", "planets", "my", "sun"],
+                    "holeType": "boolean",
+                    "siHoleJson": "false",
+                    "resultHoleJson": "false",
                     "siGalaxy": 2,
                     "siSun": 380,
                     "resultGalaxy": 2,
@@ -335,7 +368,7 @@ def test_alien_attack_polls_up_to_8s_for_async_si_result_and_reports_raw_facts_o
     assert r_ok.validated is True
     assert r_ok.details is not None and r_ok.details["expected_rewards"] == {"spice": 6588, "emblems": 3, "other": {}}
 
-    # Case 2: if si.hole stays false/missing after 8s, returns raw si diagnostics in response & message.
+    # Case 2: if si.hole stays missing after 8s, returns raw si diagnostics in response & message.
     fake_clock[0] = 200.0
     sleeps.clear()
     timeout_calls = [0]
@@ -345,11 +378,19 @@ def test_alien_attack_polls_up_to_8s_for_async_si_result_and_reports_raw_facts_o
             timeout_calls[0] += 1
             return {
                 "ready": False,
-                "hasResult": False,
-                "resultType": "undefined",
+                "hasResult": True,
+                "hasPosition": False,
+                "hasStartTime": False,
+                "resultType": "object",
+                "resultKeys": ["b", "sun"],
+                "holeType": "boolean",
+                "siHoleJson": "false",
+                "resultHoleJson": '{"id": 9003}',
                 "siGalaxy": 2,
                 "siSun": 385,
-                "holeContainerDisplayed": False,
+                "resultGalaxy": None,
+                "resultSun": None,
+                "holeContainerDisplayed": True,
                 "hasHole": False,
                 "hole": None,
                 "my": None,
@@ -364,7 +405,17 @@ def test_alien_attack_polls_up_to_8s_for_async_si_result_and_reports_raw_facts_o
     assert r_miss.executed is False
     assert r_miss.details is not None
     assert r_miss.details["si_galaxy"] == 2 and r_miss.details["si_sun"] == 385
-    assert r_miss.details["result_type"] == "undefined"
-    assert r_miss.details["hole_container_displayed"] is False
+    assert r_miss.details["result_type"] == "object"
+    assert r_miss.details["has_position"] is False
+    assert r_miss.details["has_start_time"] is False
+    assert r_miss.details["result_keys"] == ["b", "sun"]
+    assert r_miss.details["hole_type"] == "boolean"
+    assert r_miss.details["si_hole_json"] == "false"
+    assert r_miss.details["result_hole_json"] == '{"id": 9003}'
+    assert r_miss.details["hole_container_displayed"] is True
     assert int(r_miss.details["polls"]) == timeout_calls[0] > 1
-    assert "si.galaxy=2" in r_miss.message and "typeof si.result='undefined'" in r_miss.message
+    assert (
+        "si.galaxy=2" in r_miss.message
+        and "hole_type='boolean'" in r_miss.message
+        and "result_keys=['b', 'sun']" in r_miss.message
+    )

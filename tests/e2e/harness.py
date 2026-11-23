@@ -2655,7 +2655,19 @@ class FakeDriver:
             snap = dict(self.server._galaxy_blackhole_snapshot(bh_g, bh_s))
             snap.setdefault("ready", True)
             snap.setdefault("hasResult", True)
+            snap.setdefault("hasPosition", True)
+            snap.setdefault("hasStartTime", True)
             snap.setdefault("resultType", "object")
+            snap.setdefault(
+                "resultKeys",
+                ["position", "planets", "my", "hole", "sun"]
+                if snap.get("hasHole")
+                else ["position", "planets", "my", "sun"],
+            )
+            hole_obj = snap.get("hole")
+            snap.setdefault("holeType", "object" if isinstance(hole_obj, dict) else "boolean")
+            snap.setdefault("siHoleJson", json.dumps(hole_obj if hole_obj is not None else False)[:1500])
+            snap.setdefault("resultHoleJson", json.dumps(hole_obj if hole_obj is not None else False)[:1500])
             snap.setdefault("siGalaxy", bh_g)
             snap.setdefault("siSun", bh_s)
             snap.setdefault("resultGalaxy", bh_g)

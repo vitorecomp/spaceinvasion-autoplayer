@@ -53,6 +53,7 @@
    "assembled_ships": [],
    "attacks_max": null,
    "attacks_used": null,
+   "blocked_classes": {},
    "emblems_looted": null,
    "emblems_max": null,
    "fleet_assembled": false,

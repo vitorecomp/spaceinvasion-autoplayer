@@ -12,6 +12,12 @@ from backend.core.catalog import SHIP_SLUG_BY_KEY, SHIPS
 ALIEN_STATUS_META_KEY: str = "alien_status"
 ALIEN_SCAN_INTERVAL_SECONDS: int = 6 * 3600
 ALIEN_HOLE_BLOCK_SECONDS: int = 6 * 3600
+_AZ_ISSUE_TOKENS: tuple[str, ...] = (
+    "incorrect attack zone",
+    "attack zone",
+    "zone mismatch",
+    "angriffszone",
+)
 
 
 def _coerce_opt_int(raw: object) -> int | None:
@@ -113,6 +119,7 @@ def default_alien_status() -> dict[str, object]:
         "assembled_ships": [],
         "holes": [],
         "hole_blocks": {},
+        "blocked_classes": {},
         "last_scan_ts": 0.0,
         "last_navi_check_ts": 0.0,
         "navi_has_alien": None,
@@ -219,6 +226,57 @@ def _norm_hole_blocks(raw: object, *, now_ts: float | None = None) -> dict[str, 
     return dict(sorted(out.items()))
 
 
+def _norm_blocked_classes(raw: object, *, now_ts: float | None = None) -> dict[str, float]:
+    out: dict[str, float] = {}
+    if not isinstance(raw, Mapping):
+        return out
+    for raw_k, raw_v in raw.items():
+        cls_int = _coerce_opt_int(raw_k)
+        if cls_int is None or cls_int < 0:
+            continue
+        until_ts = _coerce_float(raw_v, 0.0)
+        if until_ts <= 0.0:
+            continue
+        if now_ts is not None and until_ts <= float(now_ts):
+            continue
+        out[str(cls_int)] = round(until_ts, 3)
+    return dict(sorted(out.items(), key=lambda kv: int(kv[0])))
+
+
+def is_attack_zone_issue_text(raw_issue: object) -> bool:
+    """Return True when `si.getBlackHoleIssue()` text indicates an attack-zone mismatch."""
+    if not isinstance(raw_issue, str):
+        return False
+    low = raw_issue.strip().lower()
+    return bool(low) and any(tok in low for tok in _AZ_ISSUE_TOKENS)
+
+
+def blocked_class_is_active(
+    blocked_classes: Mapping[str, object] | None,
+    level_class: int | None,
+    *,
+    now_ts: float | None = None,
+) -> bool:
+    """Return True when scanner `level_class` is currently AZ-blocked."""
+    if level_class is None or not isinstance(blocked_classes, Mapping):
+        return False
+    until = _coerce_float(blocked_classes.get(str(int(level_class))), 0.0)
+    return until > 0.0 and (now_ts is None or until > float(now_ts))
+
+
+def compute_wave_end_ts(status: Mapping[str, object] | None, *, now_ts: float | None = None) -> float:
+    """Estimate wave end epoch seconds from persisted `last_scan_ts` + `time_left_seconds`."""
+    now = time.time() if now_ts is None else float(now_ts)
+    if not isinstance(status, Mapping):
+        return now + float(7 * 86400)
+    tl_sec = _coerce_opt_int(status.get("time_left_seconds"))
+    if tl_sec is None or tl_sec <= 0:
+        return now + float(7 * 86400)
+    last_scan_ts = max(0.0, _coerce_float(status.get("last_scan_ts"), 0.0))
+    base = last_scan_ts if last_scan_ts > 0.0 else now
+    return max(now + 60.0, base + float(tl_sec))
+
+
 def normalize_alien_status(raw: object, *, now_ts: float | None = None) -> dict[str, object]:
     """Validate and coerce an arbitrary mapping into the canonical `alien_status` shape."""
     base = default_alien_status()
@@ -248,6 +306,7 @@ def normalize_alien_status(raw: object, *, now_ts: float | None = None) -> dict[
             "assembled_ships": _norm_assembled_ships(raw.get("assembled_ships")),
             "holes": _norm_holes(raw.get("holes")),
             "hole_blocks": _norm_hole_blocks(raw.get("hole_blocks"), now_ts=now_ts),
+            "blocked_classes": _norm_blocked_classes(raw.get("blocked_classes"), now_ts=now_ts),
             "last_scan_ts": max(0.0, _coerce_float(raw.get("last_scan_ts"), 0.0)),
             "last_navi_check_ts": max(0.0, _coerce_float(raw.get("last_navi_check_ts"), 0.0)),
             "navi_has_alien": _coerce_opt_bool(raw.get("navi_has_alien")),
@@ -313,12 +372,16 @@ def alien_status_from_scan_result(
     cur_strength = _coerce_opt_int(alien.get("current_fleet_strength"))
     start_strength = _coerce_opt_int(alien.get("start_fleet_strength"))
     holes = _norm_holes(scan_result.get("holes"))
+    prev_window = str(prev.get("window") or "").strip()
+    next_window = str(alien.get("wave_window") or "").strip()
+    next_active = _wave_active_from_alien_dict(alien)
+    same_wave = next_active and (not prev_window or not next_window or prev_window == next_window)
     return normalize_alien_status(
         {
-            "window": str(alien.get("wave_window") or "").strip(),
+            "window": next_window,
             "time_left": str(alien.get("time_left") or "").strip(),
             "time_left_seconds": _coerce_opt_int(alien.get("time_left_seconds")),
-            "wave_active": _wave_active_from_alien_dict(alien),
+            "wave_active": next_active,
             "fleet_assembled": assembled,
             "strength_start": start_strength,
             "strength_current": cur_strength if assembled or cur_strength else prev.get("strength_current"),
@@ -331,7 +394,8 @@ def alien_status_from_scan_result(
             "remaining_ships": remaining,
             "assembled_ships": assm_rows,
             "holes": holes,
-            "hole_blocks": prev.get("hole_blocks", {}),
+            "hole_blocks": prev.get("hole_blocks", {}) if same_wave else {},
+            "blocked_classes": prev.get("blocked_classes", {}) if same_wave else {},
             "last_scan_ts": round(now, 3),
             "last_navi_check_ts": round(now, 3) if navi_has_alien is not None else prev.get("last_navi_check_ts", 0.0),
             "navi_has_alien": navi_has_alien if navi_has_alien is not None else prev.get("navi_has_alien"),
@@ -354,13 +418,17 @@ def apply_alien_setup_to_status(
     start_strength = _coerce_opt_int(parsed_alien.get("start_fleet_strength"))
     remaining = _remaining_ships_from_alien_dict(parsed_alien) if assembled else {}
     assm_rows = _norm_assembled_ships(parsed_alien.get("assembled_ships")) if assembled else []
+    prev_window = str(prev.get("window") or "").strip()
+    next_window = str(parsed_alien.get("wave_window") or prev.get("window") or "").strip()
+    next_active = _wave_active_from_alien_dict(parsed_alien)
+    same_wave = next_active and (not prev_window or not next_window or prev_window == next_window)
     return normalize_alien_status(
         {
             **prev,
-            "window": str(parsed_alien.get("wave_window") or prev.get("window") or "").strip(),
+            "window": next_window,
             "time_left": str(parsed_alien.get("time_left") or prev.get("time_left") or "").strip(),
             "time_left_seconds": _coerce_opt_int(parsed_alien.get("time_left_seconds")),
-            "wave_active": _wave_active_from_alien_dict(parsed_alien),
+            "wave_active": next_active,
             "fleet_assembled": assembled,
             "strength_start": start_strength if start_strength is not None else prev.get("strength_start"),
             "strength_current": cur_strength if cur_strength is not None else prev.get("strength_current"),
@@ -372,6 +440,8 @@ def apply_alien_setup_to_status(
             "spice_limit": _coerce_opt_int(parsed_alien.get("spice_limit")),
             "remaining_ships": remaining,
             "assembled_ships": assm_rows,
+            "hole_blocks": prev.get("hole_blocks", {}) if same_wave else {},
+            "blocked_classes": prev.get("blocked_classes", {}) if same_wave else {},
         },
         now_ts=now,
     )
@@ -447,6 +517,24 @@ def apply_alien_attack_failure_to_status(
     return normalize_alien_status(cur, now_ts=now)
 
 
+def apply_alien_class_block_to_status(
+    prev_status: Mapping[str, object] | None,
+    *,
+    level_class: int,
+    until_ts: float | None = None,
+    now_ts: float | None = None,
+) -> dict[str, object]:
+    """Block all scanner holes of `level_class` until the wave ends (or `until_ts`)."""
+    now = time.time() if now_ts is None else float(now_ts)
+    cur = clone_alien_status(prev_status, now_ts=now)
+    cls_raw = cur.get("blocked_classes")
+    blocked: dict[str, float] = dict(cls_raw) if isinstance(cls_raw, Mapping) else {}
+    target_until = compute_wave_end_ts(cur, now_ts=now) if until_ts is None else float(until_ts)
+    blocked[str(int(level_class))] = max(now + 60.0, target_until)
+    cur["blocked_classes"] = blocked
+    return normalize_alien_status(cur, now_ts=now)
+
+
 def summarize_alien_for_plan_eval(
     status: Mapping[str, object] | None,
     *,
@@ -458,11 +546,15 @@ def summarize_alien_for_plan_eval(
     holes = [h for h in holes_raw if isinstance(h, Mapping)] if isinstance(holes_raw, list) else []
     blocks_raw = cur.get("hole_blocks")
     blocks: Mapping[str, object] = blocks_raw if isinstance(blocks_raw, Mapping) else {}
+    blocked_cls_raw = cur.get("blocked_classes")
+    blocked_cls: Mapping[str, object] = blocked_cls_raw if isinstance(blocked_cls_raw, Mapping) else {}
 
     best_hole_row: Mapping[str, object] | None = None
     best_score: tuple[int, int] | None = None
     for h in holes:
         if bool(h.get("attacked", False)):
+            continue
+        if blocked_class_is_active(blocked_cls, _coerce_opt_int(h.get("level_class")), now_ts=now_ts):
             continue
         g = _coerce_int(h.get("galaxy"), 0)
         s = _coerce_int(h.get("system"), 0)
@@ -514,9 +606,13 @@ __all__ = [
     "alien_status_from_scan_result",
     "apply_alien_attack_failure_to_status",
     "apply_alien_attack_launch_to_status",
+    "apply_alien_class_block_to_status",
     "apply_alien_setup_to_status",
+    "blocked_class_is_active",
     "clone_alien_status",
+    "compute_wave_end_ts",
     "default_alien_status",
+    "is_attack_zone_issue_text",
     "is_wave_window_active",
     "normalize_alien_status",
     "normalize_hole_block_key",
