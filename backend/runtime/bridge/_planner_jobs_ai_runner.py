@@ -26,6 +26,11 @@ from backend.runtime.bridge._planner_jobs_co_runner import (
     finish_job_record,
     update_job_progress,
 )
+from backend.runtime.bridge._planner_jobs_handoff import (
+    handoff_trigger_base,
+    record_auto_handoff_failure,
+    reset_auto_handoff_failures,
+)
 from backend.runtime.bridge._planner_jobs_persist import (
     persist_ai_planner_result,
     persist_config_optimizer_result,
@@ -155,6 +160,9 @@ def _run_ai_planner_worker(
 
     eff_target = target_config
     eff_co_run_id = config_run_id
+    handoff_base = (
+        handoff_trigger_base(trigger_source) if str(trigger_source or "").startswith("auto_replan:") else None
+    )
     t0 = time.monotonic()
     try:
         if eff_target is None:
@@ -198,6 +206,8 @@ def _run_ai_planner_worker(
             elapsed_ms=elapsed_ms,
             on_publish_snapshot=None,
         )
+        if handoff_base is not None:
+            reset_auto_handoff_failures(ctx)
         final_job, _ = finish_job_record(ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, run_id=run_id)
         outcome["result"] = res
         outcome["run_id"] = run_id
@@ -206,9 +216,10 @@ def _run_ai_planner_worker(
             on_publish_snapshot()
     except WORKER_ERRORS as exc:
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
-        final_job, _ = finish_job_record(
-            ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, error=str(redact_api_payload(exc))
-        )
+        err_msg = str(redact_api_payload(exc))
+        if handoff_base is not None:
+            record_auto_handoff_failure(ctx, trigger_source=handoff_base, error=err_msg)
+        final_job, _ = finish_job_record(ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, error=err_msg)
         outcome["job"] = final_job
         outcome["exc"] = exc
         if on_publish_snapshot is not None:

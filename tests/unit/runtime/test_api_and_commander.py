@@ -10457,7 +10457,13 @@ class TestApiAndCommander(unittest.TestCase):
                 bridge.ctx.active_config_opt_mem = {
                     "run_id": 10,
                     "updated_ts": now_ts - 18_000.0,
-                    "result": {"generated_at": "2026-11-19T00:00:00+00:00"},
+                    "result": {
+                        "generated_at": "2026-11-19T00:00:00+00:00",
+                        "planets": [
+                            {"planet_id": p1.planet_id, "coords": p1.coords, "is_placeholder": False},
+                            {"planet_id": p2.planet_id, "coords": p2.coords, "is_placeholder": False},
+                        ],
+                    },
                 }
                 bridge._db.close()
                 bridge._db = None
@@ -10547,14 +10553,43 @@ class TestApiAndCommander(unittest.TestCase):
                     self.assertEqual(len(calls), 2)
                     self.assertEqual(calls[-1]["trigger_source"], "auto_drift:config_optimizer_changed")
 
-                    # Trigger (b): colony_count_changed (reset co_run_id match, add 3rd normal planet)
+                    # Trigger (b): stale CO planet set does NOT start AI-only colony_count_changed; CO auto_planet_set takes over
                     bridge.ctx.active_config_opt_mem["run_id"] = 10
                     bridge.ctx.last_auto_ai_replan_ts = now_ts - 2000.0
                     p3 = replace(p2, planet_id=803, name="Tertius", coords="02:380:03")
                     bridge.ctx.last_state = replace(st, planets=(p1, p2, p3))
+                    co_calls: list[dict[str, object]] = []
+                    with patch.object(
+                        bridge.planner_jobs,
+                        "_start_co_job",
+                        side_effect=lambda **kw: (co_calls.append(dict(kw)), {"ok": True, "job": {"job_id": "co1"}})[1],
+                    ):
+                        res_stale = bridge.planner_jobs.maybe_trigger_ai_drift_replan(now_ts=now_ts)
+                    self.assertEqual(res_stale, "auto_planet_set")
+                    self.assertEqual(len(co_calls), 1)
+                    self.assertEqual(len(calls), 2)
+
+                    # Once CO result already reflects the 3rd settled planet while AI plan is still on 2,
+                    # drift reason colony_count_changed fires as expected.
+                    bridge.ctx.active_config_opt_mem["result"] = {
+                        "generated_at": "2026-11-19T00:00:00+00:00",
+                        "planets": [
+                            {"planet_id": p1.planet_id, "coords": p1.coords, "is_placeholder": False},
+                            {"planet_id": p2.planet_id, "coords": p2.coords, "is_placeholder": False},
+                            {"planet_id": p3.planet_id, "coords": p3.coords, "is_placeholder": False},
+                        ],
+                    }
+                    bridge.ctx.auto_handoff_last_ts = 0.0
                     bridge.planner_jobs.maybe_trigger_ai_drift_replan(now_ts=now_ts)
                     self.assertEqual(len(calls), 3)
                     self.assertEqual(calls[-1]["trigger_source"], "auto_drift:colony_count_changed")
+                    bridge.ctx.active_config_opt_mem["result"] = {
+                        "generated_at": "2026-11-19T00:00:00+00:00",
+                        "planets": [
+                            {"planet_id": p1.planet_id, "coords": p1.coords, "is_placeholder": False},
+                            {"planet_id": p2.planet_id, "coords": p2.coords, "is_placeholder": False},
+                        ],
+                    }
 
                 # Trigger (c): loot_shift_25pct (back to 2 colonies, live median spice_eq shifted 10k -> 13k = +30%)
                 bridge.ctx.last_state = st

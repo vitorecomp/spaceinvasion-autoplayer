@@ -164,6 +164,10 @@ def hydrate_transport_and_spend_ledgers(ctx: BridgeContext, rt: Mapping[str, obj
     raw_latched = rt.get("ai_planner_latched")
     if isinstance(raw_latched, bool):
         ctx.ai_planner_latched = raw_latched
+    raw_hoff_ts = safe_api_float(rt.get("auto_handoff_last_ts", 0.0), 0.0)
+    if math.isfinite(raw_hoff_ts) and raw_hoff_ts > 0.0:
+        ctx.auto_handoff_last_ts = raw_hoff_ts
+    ctx.auto_handoff_consecutive_failures = max(0, safe_api_int(rt.get("auto_handoff_consecutive_failures", 0), 0))
 
 
 def hydrate_adaptive_idle_buckets(ctx: BridgeContext, rt: Mapping[str, object]) -> None:

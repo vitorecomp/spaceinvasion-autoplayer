@@ -8,12 +8,13 @@ import time
 
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import GameState, count_allocated_normal_planets
+from backend.core.planet_limit import settled_normal_planet_ids
 from backend.planner import ai as ai_mod
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
-from backend.runtime.bridge._planner_jobs_handoff import resolve_ai_planner_latch
+from backend.runtime.bridge._planner_jobs_handoff import co_non_placeholder_planet_ids, resolve_ai_planner_latch
 from backend.runtime.bridge._planner_jobs_state import (
     extract_plan_colony_count,
     extract_record_timestamp,
@@ -200,14 +201,16 @@ def _detect_drift_reason(
     active_plan_ts: float,
     eff_now: float,
     *,
+    cfg: StrategyConfig | None = None,
     compute_telemetry_fn: Callable[[GameState | None], dict[str, object]] | None = None,
 ) -> str | None:
     active_co = get_active_config_optimizer(ctx)
+    raw_co_res_for_pids: object = None
     if isinstance(active_co, Mapping):
         co_run_id = safe_api_int(active_co.get("run_id"), 0)
         ai_co_run_id = safe_api_int(active_rec.get("config_run_id"), 0)
-        raw_co_res = active_co.get("result")
-        co_res: Mapping[str, object] = raw_co_res if isinstance(raw_co_res, Mapping) else {}
+        raw_co_res_for_pids = active_co.get("result")
+        co_res: Mapping[str, object] = raw_co_res_for_pids if isinstance(raw_co_res_for_pids, Mapping) else {}
         co_gen_at = str(co_res.get("generated_at") or "").strip()
         ai_co_gen_at = str(
             active_result.get("config_generated_at") or active_result.get("target_config_generated_at") or ""
@@ -217,9 +220,17 @@ def _detect_drift_reason(
         ):
             return "config_optimizer_changed"
 
-    live_colonies = count_allocated_normal_planets(state)
+    eff_cfg = cfg or ctx.strategy_config
+    settled_pids = settled_normal_planet_ids(state, eff_cfg)
+    co_res_for_pids = raw_co_res_for_pids if isinstance(raw_co_res_for_pids, Mapping) else None
+    co_pids = co_non_placeholder_planet_ids(co_res_for_pids)
     plan_colonies = extract_plan_colony_count(active_result)
-    if plan_colonies > 0 and live_colonies != plan_colonies:
+    if (
+        co_res_for_pids is not None
+        and co_pids == settled_pids
+        and plan_colonies > 0
+        and len(settled_pids) != plan_colonies
+    ):
         return "colony_count_changed"
 
     plan_tel = active_result.get("attack_telemetry")
@@ -352,6 +363,7 @@ def evaluate_ai_drift_replan(
         active_result,
         active_plan_ts,
         eff_now,
+        cfg=eff_cfg,
         compute_telemetry_fn=compute_telemetry_fn,
     )
     warm_genes: dict[str, object] | None = None

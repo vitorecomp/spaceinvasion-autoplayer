@@ -14,12 +14,18 @@ from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, redact_api_payload, safe_api_int
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
+from backend.runtime.bridge._planner_jobs_handoff import (
+    handoff_trigger_base,
+    record_auto_handoff_failure,
+    reset_auto_handoff_failures,
+)
 from backend.runtime.bridge._planner_jobs_persist import persist_config_optimizer_result
 from backend.runtime.bridge._planner_jobs_state import (
     get_active_config_optimizer,
     get_planet_specializations,
     get_planner_state,
     get_reserved_floors,
+    list_config_optimizer_runs,
     normalize_progress_pct,
 )
 from backend.runtime.bridge._planner_jobs_telemetry import snapshot_universe_research_max_map
@@ -138,14 +144,22 @@ def _prepare_config_opt_params(
     params: Mapping[str, object] | None,
     *,
     max_planets_cap: int | None = None,
+    active_co_trigger_source: str = "",
 ) -> tuple[dict[str, object], dict[str, dict[str, int]], dict[str, object] | None]:
     raw_prev = active_co.get("result") if isinstance(active_co, Mapping) else None
     previous_result: dict[str, object] | None = dict(raw_prev) if isinstance(raw_prev, Mapping) else None
     base_params: dict[str, object] = dict(co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS)
+    eff_co_trigger = str(active_co_trigger_source or "").strip()
+    if not eff_co_trigger and isinstance(active_co, Mapping):
+        eff_co_trigger = str(active_co.get("trigger_source") or "").strip()
     if isinstance(active_co, Mapping) and isinstance(active_co.get("params"), Mapping):
         raw_ap = active_co["params"]
         if isinstance(raw_ap, Mapping):
-            base_params.update(dict(raw_ap))
+            inherited = dict(raw_ap)
+            if eff_co_trigger == "auto_for_ai_planner":
+                for boot_key in ("catalogue_grid_size", "ga_population_size", "ga_generations"):
+                    inherited.pop(boot_key, None)
+            base_params.update(inherited)
     base_params["planet_specializations"] = dict(persisted_specs)
     base_params["planet_names"] = dict(custom_names)
     base_params["custom_planet_names"] = dict(custom_names)
@@ -196,6 +210,7 @@ def _run_config_opt_worker(
     def _progress(phase: str, pct: float) -> None:
         update_job_progress(ctx, kind="config_optimizer", job_id=job_id, started_ts=started_ts, phase=phase, pct=pct)
 
+    handoff_base = handoff_trigger_base(trigger_source)
     t0 = time.monotonic()
     try:
         res = co_mod.run_config_optimizer(
@@ -216,6 +231,8 @@ def _run_config_opt_worker(
             elapsed_ms=elapsed_ms,
             on_publish_snapshot=None,
         )
+        if not (auto_replan_ai and start_ai_fn is not None) and handoff_base is not None and not ctx.planner_closed:
+            reset_auto_handoff_failures(ctx)
         final_job, closed_now = finish_job_record(
             ctx, kind="config_optimizer", job_id=job_id, elapsed_ms=elapsed_ms, run_id=run_id
         )
@@ -237,13 +254,23 @@ def _run_config_opt_worker(
                 outcome["ai_planner_job"] = ai_resp.get("job")
                 if sync and "result" in ai_resp:
                     outcome["ai_planner_result"] = ai_resp["result"]
+                if isinstance(ai_resp, Mapping) and not bool(ai_resp.get("ok", True)) and handoff_base is not None:
+                    record_auto_handoff_failure(
+                        ctx, trigger_source=handoff_base, error=str(redact_api_payload(ai_resp.get("error") or ""))
+                    )
             except WORKER_ERRORS as ai_exc:
                 _LOGGER.warning("Auto AI-Planner replan after Config Optimizer failed", exc_info=True)
-                outcome["ai_planner_error"] = str(redact_api_payload(ai_exc))
+                ai_err_msg = str(redact_api_payload(ai_exc))
+                outcome["ai_planner_error"] = ai_err_msg
+                if handoff_base is not None:
+                    record_auto_handoff_failure(ctx, trigger_source=handoff_base, error=ai_err_msg)
     except WORKER_ERRORS as exc:
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
+        err_msg = str(redact_api_payload(exc))
+        if handoff_base is not None:
+            record_auto_handoff_failure(ctx, trigger_source=handoff_base, error=err_msg)
         final_job, _ = finish_job_record(
-            ctx, kind="config_optimizer", job_id=job_id, elapsed_ms=elapsed_ms, error=str(redact_api_payload(exc))
+            ctx, kind="config_optimizer", job_id=job_id, elapsed_ms=elapsed_ms, error=err_msg
         )
         outcome["job"] = final_job
         outcome["exc"] = exc
@@ -273,11 +300,28 @@ def start_config_optimizer_job(
         persisted_specs = get_planet_specializations(ctx)
         custom_names = names.get_custom_planet_names_locked()
         active_co = get_active_config_optimizer(ctx)
+        active_co_trigger = ""
+        if isinstance(active_co, Mapping):
+            active_co_trigger = str(active_co.get("trigger_source") or "").strip()
+            if not active_co_trigger:
+                active_run_id = safe_api_int(active_co.get("run_id"), 0)
+                for hist_row in list_config_optimizer_runs(ctx, limit=10):
+                    row_run_id = safe_api_int(hist_row.get("run_id") or hist_row.get("id"), 0)
+                    if active_run_id <= 0 or row_run_id == active_run_id:
+                        active_co_trigger = str(hist_row.get("trigger_source") or "").strip()
+                        break
         cfg = ctx.strategy_config
         eff_max_p = effective_max_planets(ctx, cfg=cfg)
 
     base_params, merged_floors, previous_result = _prepare_config_opt_params(
-        active_co, persisted_specs, custom_names, reserved_floors, cfg, params, max_planets_cap=eff_max_p
+        active_co,
+        persisted_specs,
+        custom_names,
+        reserved_floors,
+        cfg,
+        params,
+        max_planets_cap=eff_max_p,
+        active_co_trigger_source=active_co_trigger,
     )
     job_id, seq, started_ts, initial_or_busy = claim_planner_job(
         ctx,
