@@ -8,6 +8,7 @@ import logging
 import math
 import time
 
+from backend.core.alien_status import is_attack_zone_issue_text
 from backend.core.config import strategy_config_from_dict
 from backend.core.model import GameState
 from backend.core.redaction import redact_text
@@ -301,12 +302,16 @@ class BridgeLifecycleService:
             return None
         if res.executed and res.validated:
             return None
-        if (
-            res.action.kind == "ALIEN_ATTACK"
-            and isinstance(res.details, Mapping)
-            and bounded_api_str(res.details.get("last_alien_flight_error"), default="").strip()
-        ):
-            return None
+        if res.action.kind == "ALIEN_ATTACK" and isinstance(res.details, Mapping):
+            raw_flight_err = res.details.get("last_alien_flight_error")
+            if isinstance(raw_flight_err, str) and raw_flight_err.strip():
+                return None
+            if (
+                is_attack_zone_issue_text(res.details.get("issue"))
+                or is_attack_zone_issue_text(res.validation_error)
+                or is_attack_zone_issue_text(res.message)
+            ):
+                return None
         msg_s = bounded_api_str(res.message, default="")
         msg_l = msg_s.lower()
         if (

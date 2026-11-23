@@ -427,6 +427,7 @@ export interface AlienAttackResponse {
   origin_coords?: string;
   galaxy?: number;
   system?: number;
+  hole_level?: number | null;
   hole?: Record<string, any> | null;
   my?: Record<string, any> | null;
   issue?: boolean | string | null;
@@ -442,8 +443,14 @@ export interface AlienAttackResponse {
   si_sun?: number | null;
   result_type?: string | null;
   has_result?: boolean | null;
+  has_position?: boolean | null;
+  has_start_time?: boolean | null;
   result_galaxy?: number | null;
   result_sun?: number | null;
+  result_keys?: string[];
+  hole_type?: string | null;
+  si_hole_json?: string | null;
+  result_hole_json?: string | null;
   hole_container_displayed?: boolean | null;
   polls?: number | null;
   [key: string]: any;
@@ -1597,6 +1604,7 @@ export interface AlienStatusData {
   assembled_ships?: AlienAssembledShipData[];
   holes?: AlienStatusHoleData[];
   hole_blocks?: Record<string, number>;
+  blocked_classes?: Record<string, number>;
   last_scan_ts?: number;
   last_navi_check_ts?: number;
   navi_has_alien?: boolean | null;

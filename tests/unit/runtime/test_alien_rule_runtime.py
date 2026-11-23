@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 import pytest
 import requests
 
+from backend.core.alien_status import alien_status_from_scan_result
 from backend.core.config import StrategyConfig
 from backend.core.page_purpose import PAGE_LEDGER
 from backend.runtime.bridge._views_health import build_bot_control_busy_fallback
@@ -209,3 +210,125 @@ def test_alien_flight_error_blocks_hole_6h_and_dedupes_notification_and_commande
             row for row in dash_post["alien_status"]["holes"] if row.get("galaxy") == 3 and row.get("system") == 125
         ][0]
         assert hole_3_125["attacked"] is True
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_alien_attack_zone_issue_blocks_entire_scanner_class_with_single_notification() -> None:
+    clock = FrozenClock(1_700_000_000.0)
+    server = build_server(clock)
+    server.alien_holes[(3, 125)] = {
+        "id": 9002,
+        "g": 3,
+        "s": 125,
+        "l": 1,
+        "att": False,
+        "al": 2,
+        "t": {"p": 400, "s": {}},
+        "r": {"s": 2_500_000, "e": 20, "o": {}},
+    }
+    server.alien_holes[(3, 126)] = {
+        "id": 9003,
+        "g": 3,
+        "s": 126,
+        "l": 1,
+        "att": False,
+        "al": 2,
+        "t": {"p": 400, "s": {}},
+        "r": {"s": 1_800_000, "e": 15, "o": {}},
+    }
+    orig_alien_html = server._render_alien_html
+    orig_snapshot = server._galaxy_blackhole_snapshot
+
+    def _patched_alien_html(action: str, sq_amp: str, *, qs: dict[str, list[str]], form_data: object) -> str:
+        html = orig_alien_html(action, sq_amp, qs=qs, form_data=form_data)
+        if action == "internalAlienScan":
+            second_card = (
+                '<div class="bg-box-grey mt10"><div class="head">03:126</div><div class="bh-container">'
+                '<div class="bh-container-small-box"><div class="bh-container-image">'
+                '<img src="/images/galaxy/blackholes/l1/bh.png"/></div></div>'
+                '<div class="bh-container-normal"><div class="header">Attack:</div> 400</div>'
+                '<div class="bh-container-normal"><div class="header">Reward:</div> '
+                "<span>1.800.000 Spice</span> <span>15 Emblems</span></div></div></div>"
+            )
+            html = html.replace(
+                '<div class="bh-container-normal"><div class="header">Attack:</div> 25.000</div>',
+                '<div class="bh-container-normal"><div class="header">Attack:</div> 400</div>',
+            ).replace("</body>", f"{second_card}</body>")
+        return html
+
+    def _patched_snapshot(gal: int, sys_num: int) -> dict[str, object]:
+        snap = orig_snapshot(gal, sys_num)
+        if (gal, sys_num) in ((3, 125), (3, 126)) and snap.get("issue") == "Attack zone mismatch":
+            snap["issue"] = "incorrect attack zone!"
+        return snap
+
+    server._render_alien_html = _patched_alien_html  # type: ignore[method-assign]
+    server._galaxy_blackhole_snapshot = _patched_snapshot  # type: ignore[method-assign]
+    for ap in server.planets.values():
+        ap["resources"] = [0, 0, 0, 0]
+        ap["buildings"]["b8"] = 0
+
+    cfg = replace(
+        build_config(),
+        allow_alien_attacks=True,
+        allow_raids=False,
+        allow_galaxy_scan=False,
+        action_batch_interval_seconds=0.0,
+    )
+    with ExitStack() as stack:
+        h, srv, http, _ = _boot_rule_harness(
+            stack,
+            extra_menu_items=[("internalAlien", "Alien")],
+            config=cfg,
+            server=server,
+            clock=clock,
+        )
+        assert (
+            http.post(f"{h.base_url}/command", json={"command": "plan", "refresh": True}, timeout=15.0).status_code
+            == 200
+        )
+
+        # Tick 1: tries highest-emblem l1 hole (3, 125) -> hits "incorrect attack zone!", blocks entire class 1, 1 notif.
+        with GameApiClient(base_url=h.base_url, timeout=15.0) as api:
+            bc1 = parse_bot_control_snapshot(api.get_bot_control(), cfg, run_loop=True, effective_live=True)
+            assert bc1.alien_status is not None
+            _, act1, res1, _, _ = run_commander_tick(
+                api, live=True, max_actions=1, config=cfg, alien_status=bc1.alien_status
+            )
+        assert act1 is not None and act1.target_name == "g=3,s=125"
+        assert res1 is not None and res1["executed"] is False
+
+        dash1 = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
+        assert "1" in dash1["alien_status"]["blocked_classes"]
+        unread = http.post(
+            f"{h.base_url}/command", json={"command": "notifications_list", "status": "unread"}, timeout=10.0
+        ).json()["items"]
+        alien_notifs = [n for n in unread if n.get("category") == "alien_attack"]
+        assert len(alien_notifs) == 1
+        assert "alien_attack_az_class:" in str(alien_notifs[0]["dedupe_key"])
+        assert "incorrect attack zone!" in str(alien_notifs[0]["message"])
+
+        # Tick 2: skips BOTH l1 holes ((3, 126) gets ZERO page loads!) and launches straight on eligible l0 (2, 380).
+        views_before_t2 = len(srv.page_view_log)
+        h.bridge.ctx.fleet_slot_cooldown_until.clear()
+        with GameApiClient(base_url=h.base_url, timeout=15.0) as api:
+            bc2 = parse_bot_control_snapshot(api.get_bot_control(), cfg, run_loop=True, effective_live=True)
+            assert bc2.alien_status is not None
+            _, act2, res2, _, _ = run_commander_tick(
+                api, live=True, max_actions=1, config=cfg, alien_status=bc2.alien_status
+            )
+        assert act2 is not None and act2.target_name == "g=2,s=380"
+        assert res2 is not None and res2["executed"] is True
+        t2_galaxy_views = [v for v in srv.page_view_log[views_before_t2:] if v.get("action") == "internalGalaxy"]
+        assert not any(
+            int(v.get("galaxy", 0) or 0) == 3 and int(v.get("system", 0) or 0) == 126 for v in t2_galaxy_views
+        )
+        assert (
+            len(
+                alien_status_from_scan_result(
+                    {"alien": {"wave_window": "2026-11-27 => 2026-12-03", "time_left_seconds": 3600}, "holes": []},
+                    prev_status=dash1["alien_status"],
+                )["blocked_classes"]
+            )
+            == 0
+        )

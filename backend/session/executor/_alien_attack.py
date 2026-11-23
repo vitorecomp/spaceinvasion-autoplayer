@@ -328,6 +328,8 @@ def execute_alien_attack_impl(
                 details=details,
             )
         if dry_run:
+            hole_lvl = details.get("hole_level")
+            issue = details.get("issue")
             return ExecutionResult(
                 executed=False,
                 dry_run=True,
@@ -335,6 +337,7 @@ def execute_alien_attack_impl(
                 validated=True,
                 message=(
                     f"[DRY-RUN] Alien Black Hole #{hole_id} at {want_g}:{want_s} valid: "
+                    f"hole_level={hole_lvl}, issue={issue!r}, "
                     f"power {plan.total_power}, cargo {plan.total_capacity}, hidden={want_hidden}."
                 ),
                 details=details,
