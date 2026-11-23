@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
+
 from backend.core.model import PlannedAction
 from backend.core.page_purpose import PAGE_LEDGER
 from backend.parsing.models import EnergyBalance, GameState, PlanetState, Resources
@@ -14,6 +18,7 @@ from backend.session.executor import (
     navi_has_alien_entry,
     read_live_origin_fleet_slot_status,
 )
+from backend.session.executor._alien_attack_helpers import READ_HOLE_STATE_JS, READ_PLAN_STATE_JS
 from backend.session.executor._protocols import ExecutorContext
 from backend.session.limiter import PageViewLimiter
 from tests.e2e.harness import FakeDriver, FakeSpaceInvasionServer
@@ -419,3 +424,171 @@ def test_alien_attack_polls_up_to_8s_for_async_si_result_and_reports_raw_facts_o
         and "hole_type='boolean'" in r_miss.message
         and "result_keys=['b', 'sun']" in r_miss.message
     )
+
+
+def test_alien_attack_js_plain_converts_php_array_with_named_keys() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    js_harness = f"""
+const runHole = new Function({json.dumps(READ_HOLE_STATE_JS)});
+const runPlan = new Function({json.dumps(READ_PLAN_STATE_JS)});
+function makePhpArr(props) {{
+  const a = [];
+  for (const [k, v] of Object.entries(props)) a[k] = v;
+  return a;
+}}
+const shipReq = makePhpArr({{ '5': makePhpArr({{ a: 126 }}) }});
+const holeTarget = makePhpArr({{ p: 72, s: shipReq }});
+const holeReward = makePhpArr({{ s: 100000, e: 5, a: 13 }});
+const holeArr = makePhpArr({{ l: 0, t: holeTarget, al: 3, att: false, distance: 2, up: 1200, r: holeReward }});
+const planMap = makePhpArr({{ '5': 150, '13': 10 }});
+const myArr = makePhpArr({{ points: 18450, ships: makePhpArr({{ plan: planMap }}) }});
+const shipdataArr = makePhpArr({{ '5': makePhpArr({{ damage: 90, capacity: 500 }}) }});
+const planShipsArr = makePhpArr({{ '5': 126 }});
+globalThis.document = {{ getElementById: () => null }};
+globalThis.window = {{}};
+globalThis.si = {{
+  galaxy: 2,
+  sun: 380,
+  startTime: 1700000000000,
+  _getStatus: false,
+  hole: holeArr,
+  shipdata: shipdataArr,
+  planShips: planShipsArr,
+  planHiddenFlight: true,
+  result: {{ position: {{ galaxy: 2, system: 380 }}, my: myArr, hole: holeArr }},
+  getBlackHoleIssue: () => true,
+}};
+const rawJson = JSON.stringify(holeArr);
+const holeRes = runHole(2, 380);
+const planRes = runPlan();
+globalThis.si.hole = [];
+globalThis.si.result.hole = [];
+const emptyRes = runHole(2, 380);
+console.log(JSON.stringify({{ rawJson, holeRes, planRes, emptyRes }}));
+"""
+    proc = subprocess.run([node_bin, "-e", js_harness], capture_output=True, text=True, check=True)
+    out = json.loads(proc.stdout)
+    assert out["rawJson"] == "[]"
+    hr = out["holeRes"]
+    assert hr["ready"] is True
+    assert hr["hasHole"] is True
+    assert hr["holeKeys"] == ["al", "att", "distance", "l", "r", "t", "up"]
+    assert hr["hole"]["t"]["s"]["5"]["a"] == 126
+    assert hr["my"]["ships"]["plan"]["5"] == 150
+    assert hr["shipdata"]["5"]["damage"] == 90
+    assert '"t":{"p":72' in hr["siHoleJson"]
+    assert out["planRes"] == {"planShips": {"5": 126}, "planHiddenFlight": True}
+    er = out["emptyRes"]
+    assert er["ready"] is True and er["hasHole"] is False and er["hole"] is None and er["holeKeys"] == []
+
+
+def test_alien_attack_accepts_plain_dict_snapshot_and_handles_empty_list_or_false_target() -> None:
+    state = _make_state()
+    server = FakeSpaceInvasionServer(account_points=5_000_000)
+    _, client, ctx = _make_session(server)
+    orig_exec = client.driver.execute_script
+
+    # Case 1: legacy/raw Selenium empty list [] -> reported as missing hole with hole_keys == [].
+    client.driver.execute_script = lambda s, *a: (  # type: ignore[method-assign]
+        {
+            "ready": True,
+            "hasResult": True,
+            "hasPosition": True,
+            "hasStartTime": True,
+            "resultType": "object",
+            "resultKeys": ["position", "my", "hole"],
+            "holeType": "object",
+            "holeKeys": [],
+            "siHoleJson": "[]",
+            "resultHoleJson": "[]",
+            "siGalaxy": 2,
+            "siSun": 380,
+            "resultGalaxy": 2,
+            "resultSun": 380,
+            "holeContainerDisplayed": True,
+            "hasHole": True,
+            "hole": [],
+            "my": None,
+            "shipdata": None,
+            "issue": "",
+        }
+        if ("getBlackHoleIssue" in str(s) and "shipdata" in str(s))
+        else orig_exec(s, *a)
+    )
+    r_empty = execute_alien_attack_impl(ctx, client, state, _attack_action(), dry_run=True)
+    assert r_empty.validated is False
+    assert r_empty.details is not None and r_empty.details["hole_keys"] == []
+    assert "hole_keys=[]" in r_empty.message
+
+    # Case 2: nested plain() dict with string ship keys ("5", "13") and live numeric-string shipdata.
+    client.driver.execute_script = lambda s, *a: (  # type: ignore[method-assign]
+        {
+            "ready": True,
+            "hasResult": True,
+            "hasPosition": True,
+            "hasStartTime": True,
+            "resultType": "object",
+            "resultKeys": ["position", "my", "hole"],
+            "holeType": "object",
+            "holeKeys": ["al", "att", "distance", "l", "r", "t", "up"],
+            "siHoleJson": '{"l":1}',
+            "resultHoleJson": '{"l":1}',
+            "siGalaxy": 2,
+            "siSun": 380,
+            "resultGalaxy": 2,
+            "resultSun": 380,
+            "holeContainerDisplayed": True,
+            "hasHole": True,
+            "hole": {
+                "l": 1,
+                "al": 3,
+                "att": False,
+                "distance": 2,
+                "up": 1000,
+                "t": {"p": 400, "s": {"5": {"a": 126}}},
+                "r": {"s": 100000, "e": 20},
+            },
+            "my": {"points": 18450, "ships": {"plan": {"5": 150, "13": 10}}, "alien": {"ha": {"l": 2, "m": 2}}},
+            "shipdata": {"5": {"damage": "90", "capacity": "500"}},
+            "issue": True,
+        }
+        if ("getBlackHoleIssue" in str(s) and "shipdata" in str(s))
+        else orig_exec(s, *a)
+    )
+    r_plain = execute_alien_attack_impl(ctx, client, state, _attack_action(), dry_run=True)
+    assert r_plain.validated is True
+    assert r_plain.details is not None
+    assert r_plain.details["hole_keys"] == ["al", "att", "distance", "l", "r", "t", "up"]
+    assert r_plain.details["planned_ships"] == {"5": 126}
+
+    # Case 3: hole.t === false (issue == "") refuses cleanly with explicit message & hole_level.
+    client.driver.execute_script = lambda s, *a: (  # type: ignore[method-assign]
+        {
+            "ready": True,
+            "hasResult": True,
+            "hasPosition": True,
+            "hasStartTime": True,
+            "resultType": "object",
+            "resultKeys": ["position", "my", "hole"],
+            "holeType": "object",
+            "holeKeys": ["al", "att", "l", "r", "t"],
+            "siGalaxy": 2,
+            "siSun": 380,
+            "resultGalaxy": 2,
+            "resultSun": 380,
+            "holeContainerDisplayed": True,
+            "hasHole": True,
+            "hole": {"l": 1, "al": 3, "att": False, "t": False, "r": {"s": 0, "e": 0}},
+            "my": {"points": 18450, "ships": {"plan": {"5": 150}}},
+            "shipdata": {"5": {"damage": 90, "capacity": 500}},
+            "issue": "",
+        }
+        if ("getBlackHoleIssue" in str(s) and "shipdata" in str(s))
+        else orig_exec(s, *a)
+    )
+    r_no_t = execute_alien_attack_impl(ctx, client, state, _attack_action(), dry_run=True)
+    client.driver.execute_script = orig_exec  # type: ignore[method-assign]
+    assert r_no_t.validated is False and r_no_t.executed is False
+    assert r_no_t.details is not None and r_no_t.details["hole_level"] == 1
+    assert "hole has no target data (t === false)" in r_no_t.message

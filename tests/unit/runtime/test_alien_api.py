@@ -314,6 +314,7 @@ def test_alien_scan_and_attack_api_end_to_end() -> None:
         assert dry["dry_run"] is True and dry["validated"] is True and dry["executed"] is False
         assert dry["origin_planet_id"] == 200
         assert dry["hole_level"] == 0
+        assert dry["hole_keys"] == ["al", "att", "g", "id", "l", "r", "s", "t"]
         assert dry["issue"] is True
         assert "hole_level=0" in dry["message"] and "issue=True" in dry["message"]
         assert dry["alien_status"]["blocked_classes"] == {}
@@ -414,6 +415,7 @@ def test_alien_attack_missing_hole_exposes_si_diagnostics_over_api() -> None:
         assert body["result_type"] == "object"
         assert body["has_position"] is True and body["has_start_time"] is True
         assert body["hole_type"] == "boolean"
+        assert body["hole_keys"] == []
         assert body["si_hole_json"] == "false" and body["result_hole_json"] == "false"
         assert body["result_keys"] == ["position", "planets", "my", "sun"]
         assert body["hole_container_displayed"] is False
