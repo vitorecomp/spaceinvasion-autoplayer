@@ -26,7 +26,7 @@ _GAL_SYS_RE = re.compile(r"(\d{1,2}):(\d{1,3})", re.ASCII)
 _COORDS_3_RE = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
 _COORDS_2_OR_3_RE = re.compile(r"(\d{1,2}:\d{1,3}(?::\d{1,2})?)", re.ASCII)
 _FLEET_KINDS: frozenset[str] = frozenset(
-    {"ATTACK", "SPY", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
+    {"ATTACK", "ALIEN_ATTACK", "SPY", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
 )
 
 

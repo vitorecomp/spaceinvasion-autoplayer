@@ -274,6 +274,13 @@ export interface CancelResearchResponse {
   [key: string]: any;
 }
 
+export interface AlienAssembledShipData {
+  ship_id: number;
+  name: string;
+  remaining: number;
+  start: number;
+}
+
 export interface AlienShipOptionData {
   ship_id: number;
   name: string;
@@ -294,6 +301,13 @@ export interface AlienWavePageData {
   available_fleet_strength_text: string | null;
   ships: AlienShipOptionData[];
   page_text: string;
+  attacks_used: number | null;
+  attacks_max: number | null;
+  emblems_looted: number | null;
+  emblems_max: number | null;
+  spice_looted: number | null;
+  spice_limit: number | null;
+  assembled_ships: AlienAssembledShipData[];
 }
 
 export interface AlienWaveSetupResponse {
@@ -367,6 +381,61 @@ export interface AlienExploreResponse {
   confirm_accepted?: boolean;
   confirm_dismissed?: boolean;
   confirm_text?: string | null;
+  [key: string]: any;
+}
+
+export interface AlienScannerHoleData {
+  hole_id: number;
+  galaxy: number;
+  system: number;
+  level_class: number | null;
+  required_power: number;
+  required_ships: Record<string, number>;
+  required_ship_ids: Record<string, number>;
+  reward_spice: number;
+  reward_emblems: number;
+  other_rewards: Record<string, number>;
+}
+
+export interface AlienScanResponse {
+  ok: boolean;
+  command: string;
+  alien?: AlienWavePageData | null;
+  holes?: AlienScannerHoleData[];
+  hole_count?: number;
+  [key: string]: any;
+}
+
+export interface AlienExpectedRewardsData {
+  spice: number;
+  emblems: number;
+  other: Record<string, number>;
+}
+
+export interface AlienAttackResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  validated: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  action?: PlannedActionData | null;
+  next_action?: PlannedActionData | null;
+  origin_planet_id?: number;
+  origin_coords?: string;
+  galaxy?: number;
+  system?: number;
+  hole?: Record<string, any> | null;
+  my?: Record<string, any> | null;
+  issue?: boolean | string | null;
+  planned_ships?: Record<string, number>;
+  planned_power?: number;
+  planned_capacity?: number;
+  expected_rewards?: AlienExpectedRewardsData | null;
+  invisible_attack?: boolean;
+  last_alien_flight_error?: string | null;
+  att?: boolean | number | string | null;
   [key: string]: any;
 }
 

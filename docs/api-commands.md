@@ -9,7 +9,9 @@ Generated automatically from `CommandRegistry`.
 | `activate_transmitter` | Yes | Yes | `ActivateTransmitterParams` | Collect daily login bonus and activate the free Interdimensional Transmitter spin. |
 | `ai_planner_get` | No | No | `AiPlannerGetParams` | Read active AI-Planner graph, steps, and adaptive status. |
 | `ai_planner_run` | No | Yes | `AiPlannerRunParams` | Start or synchronously execute an AI-Planner run. |
+| `alien_attack` | Yes | Yes | `AlienAttackParams` | Inspect, plan, or launch one guarded Alien Wave Black Hole attack (dry_run defaults to true). |
 | `alien_explore` | Yes | Yes | `AlienExploreParams` | Safely inspect or execute one guarded click/form step across Alien Wave pages (dry_run defaults to true). |
+| `alien_scan` | Yes | No | `AlienScanParams` | Open internalAlien + internalAlienScan and return assembled fleet stats and Black Holes. |
 | `alien_wave_setup` | Yes | Yes | `AlienWaveSetupParams` | Validate or compose the weekly Alien Wave fleet on internalAlien (dry_run defaults to true). |
 | `attack` | Yes | Yes | `AttackParams` | Dispatch an attack fleet after protection, bash, and 1:1 combat safety checks. |
 | `attack_results` | No | No | `AttackResultsParams` | Return battle reports, raid stats, and active target blocks. |
@@ -132,6 +134,18 @@ Start or synchronously execute an AI-Planner run.
 | `auto_run_config_if_missing` | `object` | No | `True` | — |
 | `trigger_source` | `object` | No | `'manual'` | — |
 
+## `alien_attack`
+
+Inspect, plan, or launch one guarded Alien Wave Black Hole attack (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `galaxy` | `int` | Yes | — | min=1 |
+| `system` | `int` | Yes | — | min=1 |
+| `planet_id` | `int | None` | No | `None` | min=1 |
+| `ships` | `dict[str, int] | None` | No | `None` | — |
+| `dry_run` | `bool` | No | `True` | — |
+
 ## `alien_explore`
 
 Safely inspect or execute one guarded click/form step across Alien Wave pages (dry_run defaults to true).
@@ -143,6 +157,13 @@ Safely inspect or execute one guarded click/form step across Alien Wave pages (d
 | `form_id` | `str | None` | No | `None` | non-empty |
 | `fields` | `dict[str, object] | None` | No | `None` | — |
 | `dry_run` | `bool` | No | `True` | — |
+
+## `alien_scan`
+
+Open internalAlien + internalAlienScan and return assembled fleet stats and Black Holes.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 
 ## `alien_wave_setup`
 

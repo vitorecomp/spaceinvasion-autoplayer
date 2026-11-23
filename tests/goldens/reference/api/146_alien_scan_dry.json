@@ -1,0 +1,91 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "alien_scan"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "alien": {
+   "assembled_ships": [],
+   "attacks_max": null,
+   "attacks_used": null,
+   "available_fleet_strength_text": "10.168",
+   "current_fleet_strength": 0,
+   "current_fleet_strength_text": "0",
+   "emblems_looted": null,
+   "emblems_max": null,
+   "fleet_assembled": false,
+   "mypower": 10168.0,
+   "page_text": "",
+   "ships": [
+    {
+     "available": 47,
+     "min_count": 0,
+     "name": "Small transport",
+     "power_per_ship": 2,
+     "selected": 0,
+     "ship_id": 1
+    },
+    {
+     "available": 104,
+     "min_count": 0,
+     "name": "Large transport",
+     "power_per_ship": 5,
+     "selected": 0,
+     "ship_id": 2
+    },
+    {
+     "available": 145,
+     "min_count": 0,
+     "name": "Small fighter",
+     "power_per_ship": 50,
+     "selected": 0,
+     "ship_id": 4
+    }
+   ],
+   "spice_limit": null,
+   "spice_looted": null,
+   "time_left": "03:17:53:07",
+   "time_left_seconds": 323587,
+   "wave_window": "2026-11-20 => 2026-11-26"
+  },
+  "command": "alien_scan",
+  "hole_count": 2,
+  "holes": [
+   {
+    "galaxy": 2,
+    "hole_id": 9001,
+    "level_class": 0,
+    "other_rewards": {},
+    "required_power": 400,
+    "required_ship_ids": {
+     "4": 2
+    },
+    "required_ships": {
+     "Small fighter": 2
+    },
+    "reward_emblems": 5,
+    "reward_spice": 100000,
+    "system": 380
+   },
+   {
+    "galaxy": 3,
+    "hole_id": 9002,
+    "level_class": 1,
+    "other_rewards": {
+     "mentor_star": 13
+    },
+    "required_power": 25000,
+    "required_ship_ids": {},
+    "required_ships": {},
+    "reward_emblems": 20,
+    "reward_spice": 2500000,
+    "system": 125
+   }
+  ],
+  "ok": true
+ }
+}

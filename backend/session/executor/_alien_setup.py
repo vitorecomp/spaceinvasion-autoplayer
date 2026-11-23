@@ -77,6 +77,21 @@ def alien_wave_page_to_dict(page: AlienWavePage) -> dict[str, object]:
             for opt in page.ships
         ],
         "page_text": page.page_text,
+        "attacks_used": page.attacks_used,
+        "attacks_max": page.attacks_max,
+        "emblems_looted": page.emblems_looted,
+        "emblems_max": page.emblems_max,
+        "spice_looted": page.spice_looted,
+        "spice_limit": page.spice_limit,
+        "assembled_ships": [
+            {
+                "ship_id": row.ship_id,
+                "name": row.name,
+                "remaining": row.remaining,
+                "start": row.start,
+            }
+            for row in page.assembled_ships
+        ],
     }
 
 

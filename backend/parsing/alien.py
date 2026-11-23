@@ -8,9 +8,10 @@ import re
 
 from bs4 import BeautifulSoup, Tag
 
-from backend.core.catalog import SHIP_SLUG_BY_KEY, SHIPS
 from backend.core.coercion import parse_game_int
 from backend.core.redaction import redact_text
+from backend.parsing.alien_scanner import catalog_ship_info as _catalog_ship_info
+from backend.parsing.alien_scanner import parse_alien_assembled_extras
 from backend.parsing.models import AlienShipOption, AlienWavePage
 
 _UNASSEMBLED_PHRASES: tuple[str, ...] = (
@@ -33,7 +34,7 @@ _AVAILABLE_POWER_RE = re.compile(
     re.IGNORECASE,
 )
 _CURRENT_STRENGTH_RE = re.compile(
-    r"(?:current\s+)?fleet\s+strength[^:]*:\s*([0-9][0-9.,]*)",
+    r"(?:current\s+)?fleet\s+strength(?:\s*\(current\))?[^:]*:\s*([0-9][0-9.,]*)",
     re.IGNORECASE,
 )
 _HIDDEN_STYLE_RE = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE)
@@ -43,19 +44,6 @@ _SI_TPL_SHIP_ENTRY_RE = re.compile(r"\[\s*(\d+)\s*,\s*\{([^}]*)\}\s*\]")
 _SHIP_INPUT_ID_RE = re.compile(r"^ship-?(\d+)$", re.IGNORECASE)
 _SETSHIP_CALL_RE = re.compile(r"app\.setShip\(\s*(\d+)\s*,\s*([0-9][0-9.,]*)\s*\)", re.IGNORECASE)
 _ROW_TEXT_ALPHA_RE = re.compile(r"[A-Za-z][A-Za-z0-9 _-]{1,50}")
-
-
-def _catalog_ship_info(ship_id: int) -> tuple[str, int]:
-    """Return `(name, attack_power)` from the catalog for `ship_id`, with safe fallback."""
-    slug = SHIP_SLUG_BY_KEY.get(f"s{ship_id}", "")
-    entry = SHIPS.get(slug)
-    if not isinstance(entry, dict):
-        return (f"Ship {ship_id}", 0)
-    raw_name = entry.get("name")
-    name = str(raw_name) if isinstance(raw_name, str) and raw_name else f"Ship {ship_id}"
-    stats = entry.get("stats")
-    power = parse_game_int(stats.get("attack", 0)) if isinstance(stats, dict) else 0
-    return (name, power)
 
 
 def _strip_non_main_nodes(soup: BeautifulSoup, *, keep_hidden: bool = False) -> Tag | BeautifulSoup:
@@ -336,7 +324,7 @@ def _extract_strength_metrics(
         matched_cur: str | None = None
         for sm in _CURRENT_STRENGTH_RE.finditer(main_text):
             prefix = main_text[max(0, sm.start() - 25) : sm.start()].lower()
-            if "available" not in prefix:
+            if "available" not in prefix and "(start)" not in sm.group(0).lower():
                 matched_cur = sm.group(1).strip()
                 break
         if matched_cur is not None:
@@ -379,6 +367,9 @@ def parse_alien_page(html: str) -> AlienWavePage:
 
     assembled = _detect_fleet_assembled(html, root, main_text)
     page_text = extract_visible_main_text(html, max_chars=6000) if assembled else ""
+    att_u, att_m, emb_u, emb_m, sp_u, sp_m, assm_ships = (
+        parse_alien_assembled_extras(html) if assembled else (None, None, None, None, None, None, ())
+    )
     return AlienWavePage(
         fleet_assembled=assembled,
         wave_window=wave_window,
@@ -390,6 +381,13 @@ def parse_alien_page(html: str) -> AlienWavePage:
         available_fleet_strength_text=avail_text,
         ships=ships,
         page_text=page_text,
+        attacks_used=att_u,
+        attacks_max=att_m,
+        emblems_looted=emb_u,
+        emblems_max=emb_m,
+        spice_looted=sp_u,
+        spice_limit=sp_m,
+        assembled_ships=assm_ships,
     )
 
 

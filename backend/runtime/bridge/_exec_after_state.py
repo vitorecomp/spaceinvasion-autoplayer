@@ -242,7 +242,7 @@ def refresh_after_state_and_plan(
     res_updated = res.updated_state
     valid_obs_pid, obs_conf_bool = _extract_valid_observed_planet(res)
 
-    if res.executed and res.action.kind in ("SCAN_GALAXY", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES"):
+    if res.executed and res.action.kind in ("SCAN_GALAXY", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES", "ALIEN_ATTACK"):
         after_state = state_cache.record_state(
             state,
             fetched_buildings=ctx.last_buildings_fetched,
@@ -350,6 +350,20 @@ def build_execution_summary(
                 "total_cargo_room",
                 "unused_power",
                 "html",
+                "origin_planet_id",
+                "origin_coords",
+                "galaxy",
+                "system",
+                "hole",
+                "my",
+                "issue",
+                "planned_ships",
+                "planned_power",
+                "planned_capacity",
+                "expected_rewards",
+                "invisible_attack",
+                "last_alien_flight_error",
+                "att",
             ):
                 if key in redacted_details:
                     summary[key] = redacted_details[key]
