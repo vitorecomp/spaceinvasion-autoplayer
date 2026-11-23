@@ -326,3 +326,43 @@ def _plan_transmitter_action(
         ),
         executable_now=True,
     )
+
+
+def _plan_synth_action(
+    state: GameState,
+    cfg: StrategyConfig,
+    synth_status: Mapping[str, object] | None = None,
+) -> PlannedAction | None:
+    """Emit P2 `SYNTH_PLACE_NODES` once per Europe/Berlin day or when stored state shows free points."""
+    if not bool(getattr(cfg, "allow_synth_nodes", False)):
+        return None
+    if state.tutorial is not None and state.tutorial.can_complete:
+        return None
+    eff_synth: Mapping[str, object] | None = synth_status if isinstance(synth_status, Mapping) else None
+    if eff_synth is None:
+        state_rs = getattr(state, "raid_stats", None)
+        if isinstance(state_rs, Mapping):
+            cand = state_rs.get("synth_status")
+            if isinstance(cand, Mapping):
+                eff_synth = cand
+    if eff_synth is None or not bool(eff_synth.get("due", False)):
+        return None
+    if bool(eff_synth.get("deleted", False)):
+        return None
+    target_planet = state.active_planet() or (state.planets[0] if state.planets else None)
+    if target_planet is None:
+        return None
+    raw_free = eff_synth.get("free")
+    if isinstance(raw_free, int) and not isinstance(raw_free, bool) and raw_free > 0:
+        reason = f"Place {raw_free} free Synth point(s) in Synth network"
+    else:
+        reason = "Daily Synth network check (refresh points and place any free nodes)"
+    return PlannedAction(
+        priority="P2",
+        kind="SYNTH_PLACE_NODES",
+        planet_id=target_planet.planet_id,
+        planet_coords=_safe_strategy_str(target_planet.coords),
+        target_name="Synth Network",
+        reason=reason,
+        executable_now=True,
+    )

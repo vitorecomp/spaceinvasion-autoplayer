@@ -12,11 +12,14 @@ from backend.parsing import (
     SpyReport,
     extract_galaxy_system_coords,
     extract_message_folder_links,
+    has_game_statistics,
     parse_building_upgrades,
     parse_daily_login_bonus,
     parse_economy_rates,
     parse_galaxy_system_html,
+    parse_game_statistics,
     parse_home_metadata,
+    parse_synth_page,
     parse_universe_planet_limit,
     parse_universe_research_records,
 )
@@ -138,6 +141,11 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
     if html and action == "internalUniverse":
         u_lim, u_ext = parse_universe_planet_limit(html)
         record_universe_status(ctx, planet_limit=u_lim, shop_extra=u_ext)
+    if html and action == "internalStatistics":
+        nav_stats = parse_game_statistics(html)
+        if has_game_statistics(nav_stats):
+            bridge.record_game_statistics_locked(nav_stats)
+            ctx.invalidate_dashboard_cache()
     if html and action in ("internalStatistics", "internalToplist", "internalUniverse") and ctx.db is not None:
         nav_srv_recs = parse_universe_research_records(html)
         if nav_srv_recs:
@@ -147,6 +155,18 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
                 own_nick=(st_nav.nickname if st_nav is not None else ""),
                 server_records=nav_srv_recs,
                 source=f"nav:{action}",
+            )
+            ctx.invalidate_dashboard_cache()
+    if html and action == "internalSynth":
+        synth_st = parse_synth_page(html)
+        if synth_st is not None:
+            bridge.record_synth_state_locked(
+                points=synth_st.points.points,
+                used=synth_st.points.used,
+                free=synth_st.points.free,
+                active_ids=synth_st.active_ids,
+                energy=synth_st.energy,
+                deleted=synth_st.points.deleted,
             )
             ctx.invalidate_dashboard_cache()
     obs_nav_pid = _detect_nav_observed_planet(bridge, action, html)

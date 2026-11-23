@@ -7,6 +7,7 @@ from collections.abc import Sequence
 import importlib
 import inspect
 import json
+import math
 from pathlib import Path
 import pkgutil
 import re
@@ -287,6 +288,11 @@ class FakeSpaceInvasionServer:
         running_research: Optional[dict[str, Any]] = None,
         abort_confirm_mode: str = "confirm",
         abort_handler_js: Optional[dict[str, Any]] = None,
+        top_show_confirm: bool = False,
+        top_abort_layer_html: Optional[str] = None,
+        abort_layer_question: str = "Do you really want to cancel this research?",
+        abort_layer_buttons_html: Optional[str] = None,
+        abort_layer_never_opens: bool = False,
         cancel_research_fails: bool = False,
         include_planet_switcher: bool = True,
         tutorial: Optional[dict[str, Any]] = None,
@@ -332,11 +338,17 @@ class FakeSpaceInvasionServer:
         self.abort_handler_js: Optional[dict[str, Any]] = (
             dict(abort_handler_js) if abort_handler_js is not None else None
         )
+        self.top_show_confirm: bool = bool(top_show_confirm)
+        self.top_abort_layer_html: Optional[str] = top_abort_layer_html
+        self.abort_layer_question: str = str(abort_layer_question)
+        self.abort_layer_buttons_html: Optional[str] = abort_layer_buttons_html
+        self.abort_layer_never_opens: bool = bool(abort_layer_never_opens)
         self.cancel_research_fails: bool = bool(cancel_research_fails)
         self.include_planet_switcher: bool = bool(include_planet_switcher)
         self.tutorial: Optional[dict[str, Any]] = tutorial
         self.hostile_alerts: list[str] = list(hostile_alerts or [])
         self.unread_messages: dict[str, int] = dict(unread_messages or {"total": 0, "spio": 0})
+        self.alien_fleet_assembled: bool = False
         self.galaxy_systems: dict[tuple[int, int], list[dict[str, Any]]] = (
             galaxy_systems if galaxy_systems is not None else _default_galaxy_systems()
         )
@@ -597,6 +609,7 @@ class FakeSpaceInvasionServer:
                 ("internalWeaponFactory", "Weapons factory"),
                 ("internalDefense", "Defence"),
                 ("internalFleet", "Fleet commands"),
+                ("internalSynth", "Synth"),
                 ("internalUniverse", "Overview"),
                 *self.extra_menu_items,
             ]
@@ -834,7 +847,47 @@ class FakeSpaceInvasionServer:
                 return url, self._render_spio_messages_html()
             return url, "<html><body><div>Messages inbox</div></body></html>"
 
+        if action in (
+            "internalAlien",
+            "internalAlienScan",
+            "internalAlienShop",
+            "internalAlienBossRanking",
+        ):
+            return url, self._render_alien_html(action, sq_amp, qs=qs, form_data=form_data)
+
+        if action == "internalSynth":
+            return url, self._render_synth_html()
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
+
+    def _render_synth_html(self) -> str:
+        sid_js = json.dumps(self.menu_sid_js_value())
+        nodes = [
+            {"id": 0, "name": "root", "parent": [], "children": [1], "grade": 0},
+            {"id": 1, "name": "fusion_up", "parent": [0], "children": [2], "grade": 0},
+            {"id": 2, "name": "prod_up", "parent": [1], "children": [], "grade": 0},
+        ]
+        items = {
+            "fusion_up": {
+                "descr": "Increase fusion plant energy output by %1.",
+                "category": "economy",
+                "upgrade": {"1": 1},
+                "rule": {},
+            },
+            "prod_up": {
+                "descr": "Increase total resource production by %1.",
+                "category": "economy",
+                "upgrade": {"1": 1},
+                "rule": {},
+            },
+        }
+        points = {"points": 2, "used": 0, "free": 2, "deleted": False, "deleteLeft": 0}
+        return (
+            "<html><body><script>window.SI_TPL = window.SI_TPL || {};"
+            f"SI_TPL.synth={{beta:false,sid:{sid_js},nodes:{json.dumps(nodes)},"
+            f"items:{json.dumps(items)},skills:[],points:{json.dumps(points)},res:[500,0,0,0,0,0]}};"
+            '</script><button id="save-path-center">Save</button></body></html>'
+        )
 
     def _render_buildings_html(
         self,
@@ -1313,6 +1366,65 @@ class FakeSpaceInvasionServer:
         body = "".join(self.spio_messages) if self.spio_messages else "<div>No espionage messages.</div>"
         return f"<html><body>{body}</body></html>"
 
+    def _render_alien_html(
+        self,
+        action: str,
+        sq_amp: str,
+        *,
+        qs: dict[str, list[str]],
+        form_data: Optional[dict[str, Any]],
+    ) -> str:
+        if action == "internalAlien":
+            if qs.get("create", [""])[0] == "1" or form_data is not None:
+                self.alien_fleet_assembled = True
+                self.action_log.append({"action": "alien_wave_setup", "ships": dict(form_data or {})})
+            if self.alien_fleet_assembled:
+                return (
+                    '<html><body><div class="page-content">'
+                    "<div>active attack wave</div>"
+                    '<div>left: <span id="counter-wave">03:17:53:07</span></div>'
+                    "<div>2026-11-20 => 2026-11-26</div>"
+                    "<div>Alien wave fleet assembled and ready.</div>"
+                    f'<a href="indexInternal.es?action=internalAlienScan{sq_amp}">Alien scanner</a>'
+                    "</div></body></html>"
+                )
+            rows = (
+                '<tr><td>Small transport</td><td><input type="text" value="0" id="ship-1" name="ship1">'
+                ' / <a href="javascript:app.setShip(1, 47);">47</a></td></tr>'
+                '<tr><td>Large transport</td><td><input type="text" value="0" id="ship-2" name="ship2">'
+                ' / <a href="javascript:app.setShip(2, 104);">104</a></td></tr>'
+                '<tr><td>Small fighter</td><td><input type="text" value="0" id="ship-4" name="ship4">'
+                ' / <a href="javascript:app.setShip(4, 145);">145</a></td></tr>'
+            )
+            tpl = 'SI_TPL.alien={beta:false,mypower:10168,ships:[[1,{"s":0,"a":47,"p":2,"min":0}],[2,{"s":0,"a":104,"p":5,"min":0}],[4,{"s":0,"a":145,"p":50,"min":0}],]};'
+            return (
+                '<html><body><div class="page-content">'
+                "<div>active attack wave</div>"
+                '<div>left: <span id="counter-wave">03:17:53:07</span></div>'
+                "<div>2026-11-20 => 2026-11-26</div>"
+                "<div>You haven't compose a fleet for this weeks attack wave!</div>"
+                '<div id="setup-confirm" style="display:none;">Are you sure? <span id="miss-dmg"></span>'
+                ' Damage is not used! <div onclick="app.send();">setup fleet now</div></div>'
+                f'<form action="indexInternal.es?action=internalAlien&amp;create=1{sq_amp}" method="POST" id="fleet-create">'
+                f'<input type="hidden" name="sid" value="{self.sid}">'
+                f"<table>{rows}</table>"
+                '<div>fleet power: <span id="fleet-dmg">0</span> available (tactical) fleet strength (25%): 10.168</div>'
+                '<input type="button" id="goButton" value="compose fleet" onclick="app.setup();">'
+                "</form>"
+                f'<div><a href="indexInternal.es?action=internalAlienScan{sq_amp}">Alien scanner</a> '
+                f'<a href="indexInternal.es?action=internalAlienShop{sq_amp}">Alien shop</a></div>'
+                f"<script>window.SI_TPL=window.SI_TPL||{{}};{tpl}</script>"
+                "</div></body></html>"
+            )
+        if action == "internalAlienScan":
+            return (
+                '<html><body><div class="page-content">'
+                f"<div>Screen: {action}</div><div>Alien Scanner</div>"
+                f'<a href="indexInternal.es?action=internalAlien{sq_amp}">Back to wave</a>'
+                "</div></body></html>"
+            )
+        return f'<html><body><div class="page-content"><div>Screen: {action}</div></div></body></html>'
+
 
 class _FrameState:
     def __init__(self, frame_id: str, url: str, html: str) -> None:
@@ -1487,6 +1599,15 @@ class FakeWebElement:
         frame = self._assert_fresh()
         tag_name = str(self._tag.name or "").lower()
 
+        if self._frame_id is None and self._driver._pending_abort_url:
+            act_str = f"{self._tag.get('onclick') or ''} {self._tag.get('href') or ''}"
+            if "abortCallback(true)" in act_str or "abortCallback(1)" in act_str:
+                pending = self._driver._pending_abort_url
+                self._driver._pending_abort_url = None
+                self._driver._top_abort_layer_html = '<div id="si.abortwarn" style="display: none;"></div>'
+                self._driver._navigate_frame("F_Hauptframe", pending)
+                return
+
         if tag_name == "option":
             parent_sel = self._tag.find_parent("select")
             if parent_sel is not None:
@@ -1608,6 +1729,19 @@ class FakeWebElement:
                         f'<button type="button" data-action="confirm" data-abort-url="{abort_url}">Yes 1</button>'
                         f'<button type="button" data-action="confirm" data-abort-url="{abort_url}">Yes 2</button></div>'
                     )
+                elif mode == "top_show_confirm" and abort_url:
+                    self._driver._pending_abort_url = abort_url
+                    if not self._driver.server.abort_layer_never_opens:
+                        q_txt = self._driver.server.abort_layer_question
+                        btns_html = self._driver.server.abort_layer_buttons_html or (
+                            '<button type="button" onclick="abortCallback(true)">Yes</button>'
+                            '<button type="button" onclick="abortCallback(false)">No</button>'
+                        )
+                        self._driver._top_abort_layer_html = (
+                            '<div id="si.abortwarn" style="display: block;">'
+                            f'<span id="si.abortwarn-span"><table><tr><td>{q_txt}</td></tr>'
+                            f"<tr><td>{btns_html}</td></tr></table></span></div>"
+                        )
                 elif mode == "other_frame_unknown_layer":
                     navi = self._driver._frames.get("F_Navi")
                     if navi is not None:
@@ -1732,6 +1866,8 @@ class FakeDriver:
         self.current_window_handle = "game_tab"
         self._current_frame: Optional[str] = None
         self._top_extra_html: list[str] = []
+        self._top_abort_layer_html: str = server.top_abort_layer_html or ""
+        self._pending_abort_url: Optional[str] = None
         self._cached_top_source: Optional[str] = None
         self._cached_top_soup: Optional[BeautifulSoup] = None
         sq = server.sid_query()
@@ -1765,7 +1901,7 @@ class FakeDriver:
         if self._current_frame is None:
             sq = self.server.sid_query()
             sq_amp = f"&{sq}" if sq else ""
-            extra_top = "".join(self._top_extra_html)
+            extra_top = "".join(self._top_extra_html) + self._top_abort_layer_html
             return (
                 "<html><body>"
                 f'<iframe id="F_Navi" src="indexInternal.es?action=internalMenu{sq_amp}"></iframe>'
@@ -1860,6 +1996,17 @@ class FakeDriver:
                 return dict(self.server.abort_handler_js)
             return {"where": "missing", "source": None, "callees": {}}
 
+        if "top.showConfirm" in text and "typeof" in text:
+            return bool(self.server.top_show_confirm)
+
+        if "si.abortwarn" in text and "outerHTML" in text:
+            hit_tag = self._active_soup().find(id="si.abortwarn")
+            if hit_tag is None:
+                return {"exists": False, "visible": False, "html": None}
+            st = str(hit_tag.get("style") or "").replace(" ", "").lower()
+            vis = "display:none" not in st and "visibility:hidden" not in st
+            return {"exists": True, "visible": vis, "html": str(hit_tag)[:4000]}
+
         # Handle compound ready/href/token probe from `_wait_frame_ready`
         if "return {" in text and "document.readyState" in text and "location.href" in text:
             if frame is None:
@@ -1932,12 +2079,59 @@ class FakeDriver:
                 return "complete" if self.server.async_href_lag else "loading"
             return "complete"
 
-        if "return location.href" in text or "window.location.href" in text:
+        if ("return location.href" in text or "window.location.href" in text) or (
+            "location.href" in text and text.startswith("return ")
+        ):
             if frame is None:
                 return self.current_url
             if frame.ready_polls_remaining > 0 and self.server.async_href_lag:
                 return frame.url
             return frame.url
+
+        m_set_ship = re.search(r"app\.setShip\(\s*(\d+)\s*,\s*(-?\d+)\s*\)", text)
+        if m_set_ship and frame is not None:
+            sid_num = int(m_set_ship.group(1))
+            req_cnt = max(0, int(m_set_ship.group(2)))
+            inp = frame.soup.find(id=f"ship-{sid_num}")
+            if inp is not None:
+                inp["value"] = str(req_cnt)
+            return None
+
+        if "app.setup()" in text and frame is not None:
+            m_pow = re.search(r"mypower\s*:\s*([0-9]+(?:\.[0-9]+)?)", frame.html)
+            mypower_val = float(m_pow.group(1)) if m_pow else 0.0
+            used_val = 0
+            for entry in re.finditer(r"\[(\d+)\s*,\s*\{([^}]*)\}\]", frame.html):
+                esid = int(entry.group(1))
+                pm = re.search(r'"p"\s*:\s*(\d+)', entry.group(2))
+                pwr = int(pm.group(1)) if pm else 0
+                einp = frame.soup.find(id=f"ship-{esid}")
+                ecnt = (
+                    int(str(einp.get("value") or "0"))
+                    if einp is not None and str(einp.get("value") or "").isdigit()
+                    else 0
+                )
+                used_val += ecnt * pwr
+            confirm_tag = frame.soup.find(id="setup-confirm")
+            miss_tag = frame.soup.find(id="miss-dmg")
+            if miss_tag is not None:
+                miss_tag.string = str(math.floor(max(0.0, mypower_val - used_val)))
+            if confirm_tag is not None and mypower_val >= used_val:
+                frame.hidden_ids.discard("setup-confirm")
+                confirm_tag["style"] = "display:block"
+            return None
+
+        if "app.send()" in text and frame is not None:
+            form_tag = frame.soup.find(id="fleet-create")
+            if form_tag is not None:
+                form_action = str(form_tag.get("action") or frame.url)
+                fdata: dict[str, Any] = {}
+                for inp in form_tag.find_all("input"):
+                    iname = str(inp.get("name") or "")
+                    if iname:
+                        fdata[iname] = str(inp.get("value") or "")
+                self._navigate_frame("F_Hauptframe", form_action, form_data=fdata)
+            return None
 
         if "SI_TPL.menu.sid" in text:
             return self.server.menu_sid_js_value()

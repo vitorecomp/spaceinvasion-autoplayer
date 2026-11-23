@@ -207,6 +207,7 @@ def compute_tick_actions(
     throttle_cooldowns: Mapping[int, float] | None,
     transmitter_status: Mapping[str, object] | None,
     building_upgrades: Mapping[str, object] | None = None,
+    synth_status: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via remote AI plan or local heuristic strategy + manual queue."""
     if is_ai_planner:
@@ -234,6 +235,7 @@ def compute_tick_actions(
         throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
         transmitter_status=dict(transmitter_status) if transmitter_status is not None else None,
         building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
+        synth_status=dict(synth_status) if synth_status is not None else None,
     )
     base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
     if mq_items:

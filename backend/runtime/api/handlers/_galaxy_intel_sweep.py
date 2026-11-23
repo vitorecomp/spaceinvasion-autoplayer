@@ -8,6 +8,7 @@ import random
 
 from backend.core.model import count_allocated_normal_planets
 from backend.parsing.account_pages import parse_universe_planet_limit, parse_universe_research_records
+from backend.parsing.statistics import has_game_statistics, parse_game_statistics
 from backend.runtime.api.handlers._bridge_proto import BridgeApiFacade
 from backend.runtime.api.handlers._galaxy_intel_helpers import (
     GS_SEARCH_RE,
@@ -57,6 +58,11 @@ def try_sync_live_research_records(bridge: BridgeApiFacade) -> tuple[bool, dict[
                     if act_name == "internalUniverse":
                         u_lim, u_ext = parse_universe_planet_limit(html_rec)
                         record_universe_status(ctx, planet_limit=u_lim, shop_extra=u_ext)
+                    if act_name == "internalStatistics":
+                        stats = parse_game_statistics(html_rec)
+                        if has_game_statistics(stats):
+                            bridge.record_game_statistics_locked(stats)
+                            ctx.invalidate_dashboard_cache()
                     found_recs = parse_universe_research_records(html_rec)
                     if found_recs:
                         for rk, rv in found_recs.items():

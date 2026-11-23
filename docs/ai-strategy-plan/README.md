@@ -26,6 +26,8 @@ The plans were made between 2026-11-18 and 2026-11-21 in one working session bet
 
 [Review: what the game offers and the bot does not use](10-wiki-review.md) records the review of 2026-11-23 that the operator asked for before any step of the mission was built: all 145 pages of the wiki and ten pages of the running game against the code. It found a research rule that has blocked the account until 11 December, three planets the bot never asked for, the rule of the speed bonus, a specialization the fleet rules ignore, and 22 things the game offers that the bot does not use. It proposes a new order of work.
 
+[Build day one: repairs, fourteen planets, free gains](11-repairs-planets-and-free-gains.md) records what was built on 2026-11-23 from the review's first steps by a swarm of workers under the assistant's validation: the research law and the research program, the cancel of Mining technology 14 (Warp engine 7 started 14 seconds later), loot share and attack limit from the specialization, the speed-bonus block, fourteen planets with the AI-Planner kept running, free upgrade slots and spins, and tools for the alien wave. It lists the decisions and how to reverse them, the marks with their first readings, the assistant's errors, and the packages in work: the starbase program, raid cargo, solar cells, the Space Pass.
+
 ## The thread through them
 
 The goal has not changed since plan v1: **colonies advance as fast as the planner intends, without hand fixes.** When asked which bottleneck to fix first, the operator answered that the point was not to fix one bottleneck but to have planners that solve such situations by themselves.

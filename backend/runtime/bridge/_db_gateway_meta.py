@@ -9,6 +9,7 @@ import time
 from backend.core.catalog import cap_json_int
 from backend.core.coords import normalize_coords
 from backend.db.dto import NotificationRecord
+from backend.parsing.statistics import normalize_game_statistics_record
 from backend.runtime.bridge._building_upgrade_common import (
     build_building_upgrade_attempt_payload,
     build_building_upgrade_observed_payload,
@@ -278,6 +279,24 @@ class _MetaGatewayMixin(_GatewayCore):
         )
         self.save_meta_json("building_upgrade_state", payload, ts=eff_now)
         return self.get_building_upgrade_status(now_ts=eff_now)
+
+    def get_game_statistics(self) -> dict[str, object] | None:
+        """Return latest persisted `internalStatistics` snapshot from `meta`, or `None` if unread."""
+        return normalize_game_statistics_record(self.load_meta_json("game_statistics"))
+
+    def record_game_statistics(
+        self,
+        stats: Mapping[str, object],
+        *,
+        ts: float | None = None,
+    ) -> dict[str, object] | None:
+        """Persist parsed `internalStatistics` counters and `read_ts` into `meta`."""
+        eff_now = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
+        payload = normalize_game_statistics_record(stats, read_ts=eff_now)
+        if payload is None:
+            return self.get_game_statistics()
+        self.save_meta_json("game_statistics", payload, ts=eff_now)
+        return dict(payload)
 
     def create_or_bump_notification(
         self,

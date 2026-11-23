@@ -1,0 +1,105 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "alien_explore",
+   "dry_run": true,
+   "href_contains": "internalAlienScan",
+   "page": "internalAlien"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "buttons": [
+   {
+    "form_id": "fleet-create",
+    "id": "goButton",
+    "index": 0,
+    "name": "",
+    "onclick": "app.setup();",
+    "refuse_reason": "does not target internalAlien*, internalSendFleet*, or internalFleet*",
+    "refused": true,
+    "text": "compose fleet",
+    "title": ""
+   }
+  ],
+  "command": "alien_explore",
+  "dry_run": true,
+  "executed": false,
+  "forms": [
+   {
+    "action": "indexInternal.es?action=internalAlien&create=1&sid=REDACTED",
+    "id": "fleet-create",
+    "index": 0,
+    "inputs": {
+     "ship1": "0",
+     "ship2": "0",
+     "ship4": "0",
+     "sid": "REDACTED"
+    },
+    "matched": false,
+    "method": "POST",
+    "refuse_reason": null,
+    "refused": false
+   }
+  ],
+  "links": [
+   {
+    "href": "javascript:app.setShip(1, 47);",
+    "index": 0,
+    "matched": false,
+    "onclick": "",
+    "refuse_reason": "does not target internalAlien*, internalSendFleet*, or internalFleet*",
+    "refused": true,
+    "text": "47",
+    "title": ""
+   },
+   {
+    "href": "javascript:app.setShip(2, 104);",
+    "index": 1,
+    "matched": false,
+    "onclick": "",
+    "refuse_reason": "does not target internalAlien*, internalSendFleet*, or internalFleet*",
+    "refused": true,
+    "text": "104",
+    "title": ""
+   },
+   {
+    "href": "javascript:app.setShip(4, 145);",
+    "index": 2,
+    "matched": false,
+    "onclick": "",
+    "refuse_reason": "does not target internalAlien*, internalSendFleet*, or internalFleet*",
+    "refused": true,
+    "text": "145",
+    "title": ""
+   },
+   {
+    "href": "indexInternal.es?action=internalAlienScan&sid=REDACTED",
+    "index": 3,
+    "matched": true,
+    "onclick": "",
+    "refuse_reason": null,
+    "refused": false,
+    "text": "Alien scanner",
+    "title": ""
+   },
+   {
+    "href": "indexInternal.es?action=internalAlienShop&sid=REDACTED",
+    "index": 4,
+    "matched": false,
+    "onclick": "",
+    "refuse_reason": "contains forbidden term 'shop'",
+    "refused": true,
+    "text": "Alien shop",
+    "title": ""
+   }
+  ],
+  "matched_count": 1,
+  "message": "[DRY-RUN] Inspected internalAlien: 5 links, 1 forms, 1 buttons (1 matched).",
+  "ok": true,
+  "page": "internalAlien",
+  "url": "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalAlien&sid=REDACTED"
+ }
+}

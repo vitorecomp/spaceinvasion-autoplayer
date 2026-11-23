@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-import math
 import time
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from backend.core.catalog import cap_json_int, safe_big_ratio
+from backend.core.catalog import cap_json_int
 from backend.db.models import BashBlock, GalaxyScan, RaidHistory, SpyReportRecord, SpyTarget
+from backend.db.queries._raid_stats_calc import (
+    BattleSample,
+    LaunchSample,
+    aggregate_raid_slice_dict,
+    load_norm_battle_samples,
+)
 from backend.db.queries._telemetry_summary_parts import (
     summarize_actions,
     summarize_planet_snapshots,
@@ -20,7 +25,6 @@ from backend.db.queries._telemetry_summary_parts import (
 )
 from backend.db.repos._helpers import (
     RESOURCE_KEYS,
-    is_win_outcome,
     normalize_coords,
     normalize_loot_dict,
     sanitize_text,
@@ -40,6 +44,13 @@ class _NormRaidRow:
     loot: dict[str, int]
     loot_spice_eq: float
     won: bool
+
+    def to_launch_sample(self) -> LaunchSample:
+        return LaunchSample(
+            target_coords=self.target_coords,
+            attacked_ts=self.attacked_ts,
+            outcome=self.outcome,
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -89,83 +100,55 @@ def _load_norm_raid_rows(
                 outcome=outcome,
                 loot=loot,
                 loot_spice_eq=sp,
-                won=is_win_outcome(outcome, sp),
+                won=False,
             )
         )
     return out
 
 
-def _aggregate_raid_rows(rows: Sequence[_NormRaidRow], *, ref_ts: float) -> dict[str, object]:
-    n = len(rows)
-    if n == 0:
+def _last_attack_dict(
+    norm_raids: Sequence[_NormRaidRow],
+    norm_battles: Sequence[BattleSample],
+) -> dict[str, object] | None:
+    if norm_raids:
+        lr = norm_raids[-1]
         return {
-            "attempts": 0,
-            "wins": 0,
-            "losses": 0,
-            "success_rate": 0.0,
-            "total_loot": {rk: 0 for rk in RESOURCE_KEYS},
-            "avg_loot": {rk: 0.0 for rk in RESOURCE_KEYS},
-            "total_loot_spice_eq": 0.0,
-            "avg_loot_spice_eq": 0.0,
-            "recency_weighted_loot_spice_eq": 0.0,
+            "target_coords": lr.target_coords,
+            "attacked_ts": lr.attacked_ts,
+            "outcome": lr.outcome,
+            "loot": dict(lr.loot),
+            "loot_spice_eq": lr.loot_spice_eq,
         }
-    wins = sum(1 for r in rows if r.won)
-    tot_loot: dict[str, int] = {rk: 0 for rk in RESOURCE_KEYS}
-    tot_sp = 0.0
-    order_w_list: list[float] = []
-    comb_w_list: list[float] = []
-    sp_list: list[float] = []
-    for idx, r in enumerate(rows):
-        for rk in RESOURCE_KEYS:
-            tot_loot[rk] += max(0, int(r.loot[rk]))
-        sp_list.append(r.loot_spice_eq)
-        tot_sp += r.loot_spice_eq
-        ow = 0.65 ** ((n - 1) - idx)
-        tw = (
-            math.exp(-max(0.0, ref_ts - r.attacked_ts) / (3.0 * 86400.0))
-            if (r.attacked_ts > 0.0 and ref_ts > 0.0)
-            else 0.75
-        )
-        order_w_list.append(ow)
-        comb_w_list.append(ow * tw)
-    w_tot = sum(comb_w_list)
-    weights = order_w_list if w_tot <= 1e-12 else comb_w_list
-    w_tot = sum(weights)
-    w_sum = sum(w * sp for w, sp in zip(weights, sp_list, strict=True))
-    return {
-        "attempts": n,
-        "wins": wins,
-        "losses": n - wins,
-        "success_rate": round(wins / n, 6),
-        "total_loot": tot_loot,
-        "avg_loot": {rk: round(safe_big_ratio(tot_loot[rk], n, cap=1e200), 3) for rk in RESOURCE_KEYS},
-        "total_loot_spice_eq": round(tot_sp, 3),
-        "avg_loot_spice_eq": round(tot_sp / n, 3),
-        "recency_weighted_loot_spice_eq": round(w_sum / max(1e-12, w_tot), 3),
-    }
+    if norm_battles:
+        lb = norm_battles[-1]
+        return {
+            "target_coords": lb.target_coords,
+            "attacked_ts": lb.ts,
+            "outcome": lb.outcome,
+            "loot": dict(lb.loot),
+            "loot_spice_eq": lb.loot_spice_eq,
+        }
+    return None
 
 
 def query_full_history_summary(session: Session) -> dict[str, object]:
     """Compute the full longitudinal telemetry summary embedded inside `get_raid_stats()`."""
     norm_raids = _load_norm_raid_rows(session)
-    max_raid_ts = max((r.attacked_ts for r in norm_raids), default=0.0)
-    raid_agg = _aggregate_raid_rows(norm_raids, ref_ts=max_raid_ts)
-    last_atk: dict[str, object] | None = (
-        {
-            "target_coords": norm_raids[-1].target_coords,
-            "attacked_ts": norm_raids[-1].attacked_ts,
-            "outcome": norm_raids[-1].outcome,
-            "loot": dict(norm_raids[-1].loot),
-            "loot_spice_eq": norm_raids[-1].loot_spice_eq,
-        }
-        if norm_raids
-        else None
+    norm_battles = load_norm_battle_samples(session)
+    launches = [r.to_launch_sample() for r in norm_raids]
+    max_ts = max(
+        [*(r.attacked_ts for r in norm_raids), *(b.ts for b in norm_battles)],
+        default=0.0,
     )
+    raid_agg = aggregate_raid_slice_dict(launches, norm_battles, ref_ts=max_ts)
+    all_coords = {r.target_coords for r in norm_raids if r.target_coords} | {
+        b.target_coords for b in norm_battles if b.target_coords
+    }
     raid_summary: dict[str, object] = {
         "count": len(norm_raids),
         **raid_agg,
-        "targets_count": len({r.target_coords for r in norm_raids if r.target_coords}),
-        "last_attack": last_atk,
+        "targets_count": len(all_coords),
+        "last_attack": _last_attack_dict(norm_raids, norm_battles),
     }
     spy_count, spy_summary = summarize_spy_targets(session)
     gal_scans_cnt = int(session.execute(select(func.count()).select_from(GalaxyScan)).scalar_one() or 0)
@@ -203,39 +186,41 @@ def query_raid_stats_detailed(
     now: float | None = None,
     include_telemetry_summary: bool = True,
 ) -> dict[str, object]:
-    """Compute the full `get_raid_stats` payload matching the API golden contract."""
+    """Compute the full `get_raid_stats` payload from launch history and battle reports."""
     now_f = to_float(now, -1.0) if now is not None else -1.0
     active_now = now_f if now_f >= 0.0 else time.time()
     norm_rows = _load_norm_raid_rows(session, window_seconds=window_seconds, now=now)
-    max_row_ts = max((r.attacked_ts for r in norm_rows), default=0.0)
+    norm_battles = load_norm_battle_samples(session, window_seconds=window_seconds, now=now)
+    launches = [r.to_launch_sample() for r in norm_rows]
+    max_row_ts = max(
+        [*(r.attacked_ts for r in norm_rows), *(b.ts for b in norm_battles)],
+        default=0.0,
+    )
     ref_ts = now_f if now_f > 0.0 else max_row_ts
 
-    overall = _aggregate_raid_rows(norm_rows, ref_ts=ref_ts)
-    if norm_rows:
-        lr = norm_rows[-1]
-        overall["last_attack"] = {
-            "target_coords": lr.target_coords,
-            "attacked_ts": lr.attacked_ts,
-            "outcome": lr.outcome,
-            "loot": dict(lr.loot),
-            "loot_spice_eq": lr.loot_spice_eq,
-        }
-    else:
-        overall["last_attack"] = None
+    overall = aggregate_raid_slice_dict(launches, norm_battles, ref_ts=ref_ts)
+    overall["last_attack"] = _last_attack_dict(norm_rows, norm_battles)
 
-    grouped: dict[str, list[_NormRaidRow]] = {}
-    for r in norm_rows:
-        if r.target_coords:
-            grouped.setdefault(r.target_coords, []).append(r)
+    launches_by_coord: dict[str, list[LaunchSample]] = {}
+    for l_item in launches:
+        if l_item.target_coords:
+            launches_by_coord.setdefault(l_item.target_coords, []).append(l_item)
+    battles_by_coord: dict[str, list[BattleSample]] = {}
+    for b_item in norm_battles:
+        if b_item.target_coords:
+            battles_by_coord.setdefault(b_item.target_coords, []).append(b_item)
 
     per_target: dict[str, dict[str, object]] = {}
-    for coords, t_rows in grouped.items():
-        t_agg = _aggregate_raid_rows(t_rows, ref_ts=ref_ts)
-        tl = t_rows[-1]
-        t_agg["last_outcome"] = tl.outcome
-        t_agg["last_attacked_ts"] = tl.attacked_ts
-        t_agg["last_loot"] = dict(tl.loot)
-        t_agg["last_loot_spice_eq"] = tl.loot_spice_eq
+    for coords in sorted(launches_by_coord.keys() | battles_by_coord.keys()):
+        t_launches = launches_by_coord.get(coords, [])
+        t_battles = battles_by_coord.get(coords, [])
+        t_agg = aggregate_raid_slice_dict(t_launches, t_battles, ref_ts=ref_ts)
+        t_agg["last_outcome"] = t_battles[-1].outcome if t_battles else (t_launches[-1].outcome if t_launches else "")
+        t_agg["last_attacked_ts"] = (
+            t_launches[-1].attacked_ts if t_launches else (t_battles[-1].ts if t_battles else 0.0)
+        )
+        t_agg["last_loot"] = dict(t_battles[-1].loot) if t_battles else {rk: 0 for rk in RESOURCE_KEYS}
+        t_agg["last_loot_spice_eq"] = t_battles[-1].loot_spice_eq if t_battles else 0.0
         per_target[coords] = t_agg
 
     bash_rows = (

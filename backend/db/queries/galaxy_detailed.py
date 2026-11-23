@@ -162,7 +162,7 @@ def query_galaxy_sector_intel_detailed(
     spacia_coords, coord_owner, owner_display, owner_sectors_all, active_sectors, explored_active = (
         parse_hot_sector_maps(hot_rows, own_coords, active_gal_set, eff_max_g)
     )
-    battle_loot, battle_extra_owners = merge_battle_reports(
+    battle_loot, battle_wins, battle_extra_owners = merge_battle_reports(
         session,
         own_coords=own_coords,
         spacia_coords=spacia_coords,
@@ -181,6 +181,7 @@ def query_galaxy_sector_intel_detailed(
         owner_display=owner_display,
         active_gal_set=active_gal_set,
         battle_loot_by_coord=battle_loot,
+        battle_wins_by_coord=battle_wins,
     )
 
     all_gsks = set(active_sectors) | set(sector_agg) | set(battle_extra_owners)

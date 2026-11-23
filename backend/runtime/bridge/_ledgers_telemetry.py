@@ -17,6 +17,7 @@ from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._ledgers_building_upgrades import get_building_upgrade_status
 from backend.runtime.bridge._ledgers_fleet import observed_fleet_slot_limits
 from backend.runtime.bridge._ledgers_queue_enrich import enrich_active_queues
+from backend.runtime.bridge._ledgers_synth import get_synth_status
 from backend.runtime.bridge._ledgers_transmitter import get_transmitter_status
 from backend.runtime.bridge._ledgers_universe import effective_max_planets, get_universe_status
 
@@ -209,11 +210,14 @@ def attach_raid_stats(
         base_rs.update(get_raid_stats_cached(ctx, include_telemetry_summary=True))
         base_rs["transmitter_status"] = get_transmitter_status(ctx)
         base_rs["building_upgrades"] = get_building_upgrade_status(ctx)
+        base_rs["synth_status"] = get_synth_status(ctx)
     else:
         if ctx.strategy_config.allow_transmitter:
             base_rs["transmitter_status"] = get_transmitter_status(ctx)
         if ctx.strategy_config.allow_free_building_upgrades:
             base_rs["building_upgrades"] = get_building_upgrade_status(ctx)
+        if ctx.strategy_config.allow_synth_nodes:
+            base_rs["synth_status"] = get_synth_status(ctx)
     base_rs["universe_status"] = get_universe_status(ctx)
     base_rs["refusal_cap"] = get_colony_refusal_state(ctx)
     enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state

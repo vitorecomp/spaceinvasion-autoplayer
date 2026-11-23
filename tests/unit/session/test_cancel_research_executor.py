@@ -18,6 +18,11 @@ def _make_server(
     running_research: dict[str, object] | None = None,
     abort_confirm_mode: str = "confirm",
     abort_handler_js: dict[str, object] | None = None,
+    top_show_confirm: bool = False,
+    top_abort_layer_html: str | None = None,
+    abort_layer_question: str = "Do you really want to cancel this research?",
+    abort_layer_buttons_html: str | None = None,
+    abort_layer_never_opens: bool = False,
     cancel_research_fails: bool = False,
     include_planet_switcher: bool = True,
 ) -> tuple[FakeClock, FakeSpaceInvasionServer, FakeDriver, GameBrowserClient]:
@@ -63,6 +68,11 @@ def _make_server(
         running_research=running_research,
         abort_confirm_mode=abort_confirm_mode,
         abort_handler_js=abort_handler_js,
+        top_show_confirm=top_show_confirm,
+        top_abort_layer_html=top_abort_layer_html,
+        abort_layer_question=abort_layer_question,
+        abort_layer_buttons_html=abort_layer_buttons_html,
+        abort_layer_never_opens=abort_layer_never_opens,
         cancel_research_fails=cancel_research_fails,
         include_planet_switcher=include_planet_switcher,
     )
@@ -526,8 +536,7 @@ def test_live_cancel_unmatched_top_document_layer_is_reported_and_left_open() ->
     assert server.action_log == []
     # Confirmation layer was left open without closing.
     assert len(driver._top_extra_html) == 1
-    assert "left it open" in res.message.lower()
-    assert "next page load" in res.message.lower()
+    assert "stays open in the top document" in res.message.lower()
     assert res.details is not None
     assert res.details["confirmation_kind"] == "unmatched_after_click"
     observed = res.details["observed_after_click"]
@@ -554,7 +563,7 @@ def test_live_cancel_ambiguous_top_layer_is_left_open() -> None:
     assert res.validated is False
     assert server.action_log == []
     assert len(driver._top_extra_html) == 1
-    assert "left open" in res.message.lower()
+    assert "stays open in the top document" in res.message.lower()
     assert res.details is not None
     assert res.details["confirmation_kind"] == "ambiguous_layer"
     assert all(str(x).startswith("[top]") for x in res.details["observed_after_click"])
@@ -582,3 +591,180 @@ def test_live_cancel_reports_layer_in_other_same_origin_frame() -> None:
         for item in observed
     )
     assert all("raw_secret_sid_value" not in str(item) for item in observed)
+
+
+def test_dry_run_reports_top_abort_layer_visibility_and_redacted_html() -> None:
+    pre_open = (
+        '<div id="si.abortwarn" style="display: block;">'
+        '<span id="si.abortwarn-span">Cancel research? '
+        '<a href="?sid=raw_secret_sid_value" onclick="abortCallback(true)">Yes</a></span></div>'
+    )
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        top_abort_layer_html=pre_open,
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=True)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.dry_run is True
+    assert server.action_log == []
+    assert res.details is not None
+    assert res.details["abort_layer_visible"] is True
+    layer_html = str(res.details["abort_layer_html"] or "")
+    assert 'id="si.abortwarn"' in layer_html
+    assert "sid=REDACTED" in layer_html
+    assert "raw_secret_sid_value" not in layer_html
+    assert len(layer_html) <= 4000
+
+
+def test_live_cancel_top_show_confirm_one_yes_one_no_clicks_and_verifies() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="top_show_confirm",
+        top_show_confirm=True,
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is True
+    assert res.validated is True
+    assert server.running_research is None
+    assert len(server.action_log) == 1
+    assert server.action_log[0]["action"] == "cancel_research"
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "top_abort_layer"
+    assert res.details["abort_layer_visible"] is True
+    assert res.updated_state is not None
+    assert all(q.category != "research" for q in res.updated_state.active_queues)
+
+
+def test_live_cancel_top_show_confirm_handles_return_false_anchor_idiom() -> None:
+    buttons = (
+        '<a href="#" onclick="abortCallback(true); return false;">Yes</a>'
+        '<a href="#" onclick="abortCallback(false); return false;">No</a>'
+    )
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="top_show_confirm",
+        top_show_confirm=True,
+        abort_layer_buttons_html=buttons,
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is True
+    assert res.validated is True
+    assert server.running_research is None
+
+
+def test_live_cancel_top_show_confirm_layer_already_displayed_before_click() -> None:
+    stale_open = (
+        '<div id="si.abortwarn" style="display: block;"><span id="si.abortwarn-span">Old building question</span></div>'
+    )
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="top_show_confirm",
+        top_show_confirm=True,
+        top_abort_layer_html=stale_open,
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is True
+    assert res.validated is True
+    assert server.running_research is None
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "top_abort_layer"
+
+
+def test_live_cancel_top_show_confirm_two_yes_like_buttons_clicks_nothing() -> None:
+    buttons = (
+        '<button type="button" onclick="abortCallback(true)">Yes</button>'
+        '<button type="button" onclick="abortCallback(1)">Confirm</button>'
+        '<button type="button" onclick="abortCallback(false)">No</button>'
+    )
+    clock, server, driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="top_show_confirm",
+        top_show_confirm=True,
+        abort_layer_buttons_html=buttons,
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert server.running_research is not None
+    assert server.action_log == []
+    assert "display: block" in driver._top_abort_layer_html
+    assert "stays open in the top document" in res.message.lower()
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "abort_layer_ambiguous_controls"
+    assert 'id="si.abortwarn"' in str(res.details["abort_layer_html"] or "")
+    cands = res.details["abort_layer_candidates"]
+    assert isinstance(cands, list) and len(cands) == 3
+
+
+def test_live_cancel_top_show_confirm_refuses_building_question_text() -> None:
+    clock, server, driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="top_show_confirm",
+        top_show_confirm=True,
+        abort_layer_question="Do you really want to cancel this building upgrade?",
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert server.running_research is not None
+    assert server.action_log == []
+    assert "display: block" in driver._top_abort_layer_html
+    assert "research" in res.message.lower()
+    assert "stays open in the top document" in res.message.lower()
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "abort_layer_question_mismatch"
+    assert 'id="si.abortwarn"' in str(res.details["abort_layer_html"] or "")
+    assert len(res.details["abort_layer_candidates"]) == 2
+
+
+def test_live_cancel_top_show_confirm_refuses_when_layer_never_opens() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="top_show_confirm",
+        top_show_confirm=True,
+        abort_layer_never_opens=True,
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+    t0 = clock.monotonic()
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert clock.monotonic() - t0 >= 5.0
+    assert res.executed is False
+    assert res.validated is False
+    assert server.action_log == []
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "abort_layer_not_displayed"
+    assert res.details["abort_layer_visible"] is False

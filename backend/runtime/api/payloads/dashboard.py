@@ -19,6 +19,11 @@ from backend.runtime.api.payloads.state import (
     QueueJobData,
     StrategyConfigData,
 )
+from backend.runtime.api.payloads.statistics import (
+    GameStatisticsPayload,
+    RaidStatsPayload,
+    RaidTargetPayload,
+)
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,8 @@ class GameStatePayload:
     active_queues: list[QueueJobData] = field(default_factory=list, metadata=OPT)
     fleet_alerts: list[FleetAlertItem] = field(default_factory=list, metadata=OPT)
     tutorial: TutorialState | None = field(default=None, metadata=OPT)
+    raid_stats: RaidStatsPayload | None = field(default=None, metadata=OPT)
+    raid_targets: list[RaidTargetPayload] = field(default_factory=list, metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -268,8 +275,10 @@ class DashboardPayload:
     novnc_url: str | None = field(default=None, metadata=OPT)
     db_summary: JsonDict | None = field(default=None, metadata=OPT)
     db_backend: DbBackendPayload | None = field(default=None, metadata=OPT)
+    game_statistics: GameStatisticsPayload | None = field(default=None, metadata=OPT)
     galaxy_sweep: GalaxySweepPayload | None = field(default=None, metadata=OPT)
     building_upgrades: JsonDict | None = field(default=None, metadata=OPT)
+    synth_status: JsonDict | None = field(default=None, metadata=OPT)
     universe_status: UniverseStatusData = field(default_factory=UniverseStatusData, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(

@@ -122,6 +122,8 @@ def parse_bot_control_snapshot(
     transmitter_status = {str(k): v for k, v in raw_tm.items()} if isinstance(raw_tm, Mapping) else None
     raw_bu = bot_ctrl.get("building_upgrades")
     building_upgrades = {str(k): v for k, v in raw_bu.items()} if isinstance(raw_bu, Mapping) else None
+    raw_synth = bot_ctrl.get("synth_status")
+    synth_status = {str(k): v for k, v in raw_synth.items()} if isinstance(raw_synth, Mapping) else None
     raw_scfg = bot_ctrl.get("strategy_config")
     strategy_config_raw = raw_scfg if isinstance(raw_scfg, Mapping) else None
 
@@ -138,6 +140,7 @@ def parse_bot_control_snapshot(
         manual_queue=manual_queue,
         transmitter_status=transmitter_status,
         building_upgrades=building_upgrades,
+        synth_status=synth_status,
         strategy_config_raw=strategy_config_raw,
     )
 

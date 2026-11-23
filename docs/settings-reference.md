@@ -47,6 +47,7 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 | `allow_shipyard` | `bool` | `true` | `true` \| `false` | Enable P2 Weapons factory (b9) ship builds toward shipyard_targets quotas. |
 | `allow_transmitter` | `bool` | `false` | `true` \| `false` | Claim the daily login bonus and free IDT spins (up to 10 per Europe/Berlin day; never spends Urplasma). |
 | `allow_free_building_upgrades` | `bool` | `false` | `true` \| `false` | Activate free +3% slots whenever Industry offers a free slot; stops for the day on failure. |
+| `allow_synth_nodes` | `bool` | `false` | `true` \| `false` | Check the Synth network daily and automatically spend free Synth points on best economy nodes. |
 | `shipyard_targets` | `int_map` | `11 entries` | `0` .. `1000000000` ships | Per-ship-slug target hull counts maintained by autonomous shipyard queues. |
 | `fleet_research_targets` | `int_map` | `{}` | `0` .. `100` level | Per-research-key target levels pursued using Fleet Planner spare resources. |
 
@@ -61,6 +62,7 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 - **`allow_shipyard` (Autonomous Shipyard Construction)**: Enables P2 BUILD_SHIP orders at Weapons factory (b9) to maintain configured shipyard_targets quotas (Spy probe s10, Transports, Recycler s11, Colony ship s8, and combat hulls), where per-unit build time divides by b9 * 2^b17 * speedup. Boolean toggle.
 - **`allow_transmitter` (Daily Free Interdimensional Transmitter Spin)**: Schedules P2 ACTIVATE_TRANSMITTER to collect the daily login bonus and spin every available free Interdimensional Transmitter charge (up to 10 spins per Europe/Berlin server day), strictly guarded by _freeSpins >= 1 and idtSrc == 1 so zero paid Urplasma is ever spent. Boolean toggle.
 - **`allow_free_building_upgrades` (Free Building Upgrades (+3% Output))**: Schedules P2 ACTIVATE_BUILDING_UPGRADE across both modes whenever Industry offers a free (o=0) slot (max 5/day Europe/Berlin), in priority order (Kryptonite, Spice, Blast furnace, Fusion, Pig iron up to 5 each); only clicks o=0 links with ': 0' confirm, stops on failure.
+- **`allow_synth_nodes` (Automatic Synth Network Node Placement)**: Refreshes the Synth network once per Europe/Berlin day and schedules P2 SYNTH_PLACE_NODES whenever free Synth points are available, picking the highest weighted daily Spice-equivalent connected extension. Never triggers resets, node upgrades, or core exchanges. Boolean toggle.
 - **`shipyard_targets` (Shipyard Hull Quotas)**: Mapping of canonical hyphenated ship slugs (for example 'spy-probe', 'recycler', 'colony-ship', 'battleship') to desired empire hull counts. Accepts integer values from 0 to 1,000,000,000 per ship slug.
 - **`fleet_research_targets` (Fleet Research Target Levels)**: Mapping of research keys (r3–r15) to desired minimum levels pursued when allow_fleet_research is enabled. Setting a key to 0 removes its target. Accepts integer levels from 0 to 100.
 

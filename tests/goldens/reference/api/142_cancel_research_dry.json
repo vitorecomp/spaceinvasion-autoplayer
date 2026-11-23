@@ -13,6 +13,8 @@
   "abort_handler_callees": {},
   "abort_handler_source": null,
   "abort_handler_where": "missing",
+  "abort_layer_html": null,
+  "abort_layer_visible": false,
   "action": {
    "action_href": null,
    "cost": {
@@ -59,6 +61,9 @@
    "abort_handler_callees": {},
    "abort_handler_source": null,
    "abort_handler_where": "missing",
+   "abort_layer_candidates": [],
+   "abort_layer_html": null,
+   "abort_layer_visible": false,
    "cancel_href": null,
    "cancel_text": null,
    "confirmation_detail": null,

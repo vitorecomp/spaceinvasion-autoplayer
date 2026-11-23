@@ -8,7 +8,7 @@ from dataclasses import replace
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
-from backend.planner.heuristics._actions import _plan_transmitter_action
+from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
 from backend.planner.heuristics._assembly_plan import _build_pre_throttle_plan
 from backend.planner.heuristics._assembly_rank import (
@@ -48,6 +48,7 @@ def plan_fleet_and_attack_actions(
     raid_stats: Mapping[str, object] | None = None,
     transmitter_status: Mapping[str, object] | None = None,
     building_upgrades: Mapping[str, object] | None = None,
+    synth_status: Mapping[str, object] | None = None,
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
     spare_budget: Mapping[str, object] | None = None,
@@ -104,6 +105,9 @@ def plan_fleet_and_attack_actions(
     bu_act = plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts)
     if bu_act is not None:
         actions.append(bu_act)
+    synth_act = _plan_synth_action(state_for_plan, cfg, synth_status=synth_status)
+    if synth_act is not None:
+        actions.append(synth_act)
     if spare_budget is not None:
         actions = filter_shipyard_actions_by_spare_budget(state_for_plan, actions, spare_budget)
 
@@ -128,6 +132,7 @@ def plan_actions(
     raid_stats: Mapping[str, object] | None = None,
     transmitter_status: Mapping[str, object] | None = None,
     building_upgrades: Mapping[str, object] | None = None,
+    synth_status: Mapping[str, object] | None = None,
     priority_resource_need: Mapping[int, object] | None = None,
 ) -> list[PlannedAction]:
     """Generate an ETA-annotated action plan via the configured planner (`priority` or `ai_planner`)."""
@@ -136,6 +141,7 @@ def plan_actions(
     state_for_plan = replace(state, raid_stats=dict(raid_stats)) if isinstance(raid_stats, Mapping) else state
     tm_act = _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status)
     bu_act = plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts)
+    synth_act = _plan_synth_action(state_for_plan, cfg, synth_status=synth_status)
 
     plan, planets_to_check = _build_pre_throttle_plan(
         state_for_plan,
@@ -150,6 +156,8 @@ def plan_actions(
         plan.append(tm_act)
     if bu_act is not None:
         plan.append(bu_act)
+    if synth_act is not None:
+        plan.append(synth_act)
     if not planets_to_check:
         return attach_action_etas(state, plan)
 

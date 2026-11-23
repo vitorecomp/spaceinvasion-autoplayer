@@ -17,6 +17,11 @@
    "blocked_targets": {},
    "history": [],
    "overall": {
+    "attack_losses": 0,
+    "attack_success_rate": 0.0,
+    "attack_wins": 0,
+    "attacks": 0,
+    "attacks_pending": 0,
     "attempts": 0,
     "avg_loot": {
      "kryptonite": 0.0,
@@ -25,6 +30,7 @@
      "spice": 0.0
     },
     "avg_loot_spice_eq": 0.0,
+    "battles": 0,
     "last_attack": null,
     "losses": 0,
     "recency_weighted_loot_spice_eq": 0.0,
@@ -230,6 +236,11 @@
     "points_trend": 7.3,
     "pts_per_hr": 7.1,
     "raid_history": {
+     "attack_losses": 0,
+     "attack_success_rate": 0.0,
+     "attack_wins": 0,
+     "attacks": 0,
+     "attacks_pending": 0,
      "attempts": 0,
      "avg_loot": {
       "kryptonite": 0.0,
@@ -238,6 +249,7 @@
       "spice": 0.0
      },
      "avg_loot_spice_eq": 0.0,
+     "battles": 0,
      "count": 0,
      "last_attack": null,
      "losses": 0,

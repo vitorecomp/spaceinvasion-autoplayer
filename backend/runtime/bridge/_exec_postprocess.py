@@ -39,6 +39,7 @@ class ExecutionHooks:
     on_note_transmitter_activation: Callable[..., dict[str, object]] | None = None
     on_record_building_upgrades_observed: Callable[..., dict[str, object]] | None = None
     on_record_building_upgrade_attempt: Callable[..., dict[str, object]] | None = None
+    on_record_synth_state: Callable[..., dict[str, object]] | None = None
     on_record_transport_dispatch: Callable[..., None] | None = None
     on_record_infra_transport_spend: Callable[[PlannedAction, int], None] | None = None
     on_record_spare_ship_spend: Callable[[PlannedAction, int], None] | None = None

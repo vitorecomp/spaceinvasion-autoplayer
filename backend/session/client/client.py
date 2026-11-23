@@ -17,6 +17,7 @@ from backend.session.browser import (
     close_or_detach_driver,
     is_debug_port_open,
 )
+from backend.session.client._alien_nav import open_alien_page_impl
 from backend.session.client._compat import ClientCompatMixin
 from backend.session.client._frames_inspect import PageFramesSnapshot
 from backend.session.client._protocols import (
@@ -315,6 +316,10 @@ class GameBrowserClient(ClientCompatMixin):
 
     def open_building_detail(self, building_id: int, *, priority: str = "interactive") -> str:
         return self._frames.open_building_detail(building_id, priority=priority)
+
+    def open_alien_page(self, action: str = "internalAlien", *, priority: str = "interactive") -> str:
+        with page_purpose("alien", rank=RANK_PAGE_KIND):
+            return open_alien_page_impl(self._state, self._frames, action, priority=priority)
 
     def expand_collapsed_messages_on_page(self, *, max_fetches: int = 12) -> str | None:
         with page_purpose("messages", rank=RANK_PAGE_KIND):

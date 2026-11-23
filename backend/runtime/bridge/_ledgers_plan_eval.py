@@ -30,6 +30,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
 )
 from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
+from backend.runtime.bridge._ledgers_game_stats import get_game_stats_for_plan_eval
 from backend.runtime.bridge._ledgers_production import count_active_builders
 
 _LOGGER = logging.getLogger(__name__)
@@ -171,6 +172,9 @@ def record_plan_eval_sample(
             empire["runtime"] = _runtime_block(ctx, active_rec, now)
             # Pages loaded since this process started, by purpose; `runtime.boot_id` says which process.
             empire["pages"] = PAGE_LEDGER.snapshot()
+            game_stats = get_game_stats_for_plan_eval(ctx)
+            if game_stats is not None:
+                empire["game_stats"] = game_stats
         return bool(
             ctx.db.record_plan_eval_sample(
                 sample,

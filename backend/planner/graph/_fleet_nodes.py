@@ -129,7 +129,10 @@ def append_planned_fleet_nodes(
         rkey = resolve_research_key(raw_tid, t_name) if kind == "RESEARCH" else None
         lane_id = (
             "lane:global"
-            if (kind in ("ACTIVATE_TRANSMITTER", "ACTIVATE_BUILDING_UPGRADE", "RESEARCH") or pid <= 0)
+            if (
+                kind in ("ACTIVATE_TRANSMITTER", "ACTIVATE_BUILDING_UPGRADE", "SYNTH_PLACE_NODES", "RESEARCH")
+                or pid <= 0
+            )
             else f"lane:planet:{pid}"
         )
         lane_counts[lane_id] = lane_counts.get(lane_id, 0) + 1

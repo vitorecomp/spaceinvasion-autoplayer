@@ -78,6 +78,8 @@ class BrowserCommandSession:
             return None
         if planned.kind in ("TRANSPORT", "STATION") and not live_exec.allow_transport:
             return None
+        if planned.kind == "SYNTH_PLACE_NODES" and not live_exec.allow_synth_nodes:
+            return None
         return self.get_client()
 
     def cached_or_fetch(

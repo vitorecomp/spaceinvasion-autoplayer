@@ -436,6 +436,11 @@ API_STEPS: tuple[ApiStep, ...] = (
     ApiStep(case="140_get_health", get="/health"),
     ApiStep(case="141_get_dashboard", get="/dashboard?refresh=0"),
     _cmd("142_cancel_research_dry", "cancel_research", research_id=1, level=5),
+    _cmd("143_alien_wave_setup_dry", "alien_wave_setup", ships={"1": 10, "4": 2}, dry_run=True),
+    _cmd(
+        "144_alien_explore_dry", "alien_explore", page="internalAlien", href_contains="internalAlienScan", dry_run=True
+    ),
+    _cmd("145_synth_place_dry", "synth_place", dry_run=True),
 )
 
 

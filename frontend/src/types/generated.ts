@@ -244,6 +244,9 @@ export interface CancelResearchInspection {
   abort_handler_where?: string | null;
   abort_handler_source?: string | null;
   abort_handler_callees?: Record<string, string>;
+  abort_layer_visible?: boolean;
+  abort_layer_html?: string | null;
+  abort_layer_candidates?: string[];
   [key: string]: any;
 }
 
@@ -265,7 +268,105 @@ export interface CancelResearchResponse {
   abort_handler_where?: string | null;
   abort_handler_source?: string | null;
   abort_handler_callees?: Record<string, string>;
+  abort_layer_visible?: boolean;
+  abort_layer_html?: string | null;
   inspection?: CancelResearchInspection | null;
+  [key: string]: any;
+}
+
+export interface AlienShipOptionData {
+  ship_id: number;
+  name: string;
+  available: number;
+  power_per_ship: number;
+  selected: number;
+  min_count: number;
+}
+
+export interface AlienWavePageData {
+  fleet_assembled: boolean;
+  wave_window: string;
+  time_left: string;
+  time_left_seconds: number | null;
+  mypower: number;
+  current_fleet_strength: number;
+  current_fleet_strength_text: string | null;
+  available_fleet_strength_text: string | null;
+  ships: AlienShipOptionData[];
+  page_text: string;
+}
+
+export interface AlienWaveSetupResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  validated: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  action?: PlannedActionData | null;
+  next_action?: PlannedActionData | null;
+  parsed?: AlienWavePageData | null;
+  planned_counts?: Record<string, number>;
+  total_power?: number;
+  total_cargo_room?: number;
+  unused_power?: number;
+  html?: string | null;
+  [key: string]: any;
+}
+
+export interface AlienExploreLinkCandidate {
+  index: number;
+  text: string;
+  href: string;
+  onclick: string;
+  title: string;
+  matched: boolean;
+  refused: boolean;
+  refuse_reason?: string | null;
+}
+
+export interface AlienExploreFormCandidate {
+  index: number;
+  id: string;
+  action: string;
+  method: string;
+  inputs: Record<string, string>;
+  matched: boolean;
+  refused: boolean;
+  refuse_reason?: string | null;
+}
+
+export interface AlienExploreButtonCandidate {
+  index: number;
+  id: string;
+  name: string;
+  text: string;
+  onclick: string;
+  title: string;
+  form_id: string;
+  refused: boolean;
+  refuse_reason?: string | null;
+}
+
+export interface AlienExploreResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  dry_run: boolean;
+  page: string;
+  url?: string;
+  message?: string;
+  matched_count?: number;
+  links?: AlienExploreLinkCandidate[];
+  forms?: AlienExploreFormCandidate[];
+  buttons?: AlienExploreButtonCandidate[];
+  html?: string | null;
+  page_text?: string | null;
+  is_fleet_dispatch?: boolean;
+  confirm_accepted?: boolean;
+  confirm_dismissed?: boolean;
+  confirm_text?: string | null;
   [key: string]: any;
 }
 
@@ -288,6 +389,7 @@ export interface StrategyConfigData {
   allow_transport?: boolean;
   allow_transmitter?: boolean;
   allow_free_building_upgrades?: boolean;
+  allow_synth_nodes?: boolean;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -1084,6 +1186,74 @@ export interface SpeedBonusState {
   tiers?: SpeedBonusTierItem[];
 }
 
+export interface RaidSliceStatsPayload {
+  attacks?: number;
+  attempts?: number;
+  battles?: number;
+  wins?: number;
+  attack_wins?: number;
+  losses?: number;
+  attack_losses?: number;
+  attacks_pending?: number;
+  success_rate?: number;
+  attack_success_rate?: number;
+  total_loot?: ResourceBundle;
+  avg_loot?: ResourceBundle;
+  total_loot_spice_eq?: number;
+  avg_loot_spice_eq?: number;
+  recency_weighted_loot_spice_eq?: number;
+  last_outcome?: string;
+  last_attacked_ts?: number;
+  last_loot?: ResourceBundle | null;
+  last_loot_spice_eq?: number;
+  last_attack?: Record<string, any> | null;
+  [key: string]: any;
+}
+
+export interface RaidStatsPayload {
+  overall?: RaidSliceStatsPayload;
+  per_target?: Record<string, RaidSliceStatsPayload>;
+  history?: Array<Record<string, any>>;
+  bash_blocks?: Array<Record<string, any>>;
+  blocked_targets?: Record<string, Record<string, any>>;
+  telemetry_summary?: Record<string, any>;
+  transmitter_status?: Record<string, any>;
+  total_24h?: number;
+  [key: string]: any;
+}
+
+export interface RaidTargetPayload {
+  coords?: string;
+  owner?: string;
+  planet_name?: string;
+  status_color?: string;
+  is_inactive?: boolean;
+  is_spacia?: boolean;
+  has_debris?: boolean;
+  has_spy_intel?: boolean;
+  blocked_until_ts?: number;
+  block_reason?: string;
+  bash_hits?: number;
+  last_blocked_ts?: number;
+  attacks?: number;
+  attack_attempts?: number;
+  battles?: number;
+  attack_wins?: number;
+  attack_losses?: number;
+  attacks_pending?: number;
+  attack_success_rate?: number | null;
+  avg_attack_loot?: ResourceBundle | null;
+  avg_attack_loot_spice_eq?: number | null;
+  total_attack_loot?: ResourceBundle | null;
+  total_attack_loot_spice_eq?: number | null;
+  recency_weighted_loot_spice_eq?: number | null;
+  last_attack_outcome?: string;
+  last_attack_loot?: ResourceBundle | null;
+  last_attack_loot_spice_eq?: number | null;
+  last_attack_ts?: number;
+  [key: string]: any;
+}
+
 export interface GameStatePayload {
   universe_id?: number;
   user_id?: number;
@@ -1098,6 +1268,8 @@ export interface GameStatePayload {
   active_queues?: QueueJobData[];
   fleet_alerts?: FleetAlertItem[];
   tutorial?: TutorialState | null;
+  raid_stats?: RaidStatsPayload | null;
+  raid_targets?: RaidTargetPayload[];
   [key: string]: any;
 }
 
@@ -1136,6 +1308,39 @@ export interface DbBackendPayload {
   postgres_server?: string;
   podman?: PodmanStatusPayload;
   [key: string]: any;
+}
+
+export interface GameStatisticsPayload {
+  read_ts?: number | null;
+  start_date?: string | null;
+  fleet_points?: number | null;
+  building_points?: number | null;
+  research_points?: number | null;
+  total_points?: number | null;
+  pig_iron_mined?: number | null;
+  metal_produced?: number | null;
+  kryptonite_mined?: number | null;
+  spice_mined?: number | null;
+  non_battle_ships_built?: number | null;
+  battleships_built?: number | null;
+  fuel_costs?: number | null;
+  colonization_flights?: number | null;
+  transported_resources_spice?: number | null;
+  transported_resources?: number | null;
+  spy_missions?: number | null;
+  recycled_resources_spice?: number | null;
+  recycled_resources?: number | null;
+  captured_resources_spice?: number | null;
+  captured_resources?: number | null;
+  involved_battles?: number | null;
+  initiated_battles?: number | null;
+  battles_won?: number | null;
+  battles_lost?: number | null;
+  units_destroyed_attack?: number | null;
+  units_lost_attack?: number | null;
+  alien_attacks?: number | null;
+  war_emblems_received?: number | null;
+  synth_energy?: number | null;
 }
 
 export interface GalaxySweepPayload {
@@ -1220,8 +1425,10 @@ export interface DashboardPayload {
   novnc_url?: string | null;
   db_summary?: Record<string, any> | null;
   db_backend?: DbBackendPayload | null;
+  game_statistics?: GameStatisticsPayload | null;
   galaxy_sweep?: GalaxySweepPayload | null;
   building_upgrades?: Record<string, any> | null;
+  synth_status?: Record<string, any> | null;
   universe_status?: UniverseStatusData;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
@@ -1540,6 +1747,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "title": "Free Building Upgrades (+3% Output)",
           "boundsLabel": "default: false · boolean",
           "description": "Schedules P2 ACTIVATE_BUILDING_UPGRADE across both modes whenever Industry offers a free (o=0) slot (max 5/day Europe/Berlin), in priority order (Kryptonite, Spice, Blast furnace, Fusion, Pig iron up to 5 each); only clicks o=0 links with ': 0' confirm, stops on failure.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
+          "key": "allow_synth_nodes",
+          "id": "cfg-allow_synth_nodes",
+          "title": "Automatic Synth Network Node Placement",
+          "boundsLabel": "default: false · boolean",
+          "description": "Refreshes the Synth network once per Europe/Berlin day and schedules P2 SYNTH_PLACE_NODES whenever free Synth points are available, picking the highest weighted daily Spice-equivalent connected extension. Never triggers resets, node upgrades, or core exchanges. Boolean toggle.",
           "control": "checkbox",
           "defaultValue": false
         }
@@ -1947,6 +2163,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_shipyard",
     "allow_transmitter",
     "allow_free_building_upgrades",
+    "allow_synth_nodes",
     "shipyard_targets",
     "fleet_research_targets",
     "allow_galaxy_scan",
@@ -1999,6 +2216,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_shipyard",
     "allow_transmitter",
     "allow_free_building_upgrades",
+    "allow_synth_nodes",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "allow_colonize",

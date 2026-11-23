@@ -162,7 +162,8 @@ def test_wave_b_raids_and_messages_statement_counts_and_bash_window(
         with count_statements(db, max_statements=3) as c_stats:
             with db_uow(db) as session:
                 stats = query_raid_stats(session, now_ts=ts + 500.0)
-                assert stats.overall.attempts == 7 and stats.overall.wins == 7
+                assert stats.overall.attempts == 7 and stats.overall.attacks == 7
+                assert stats.overall.battles == 16 and stats.overall.wins == 16 and stats.overall.attacks_pending == 0
                 _assert_no_orm_leak(stats)
         assert c_stats.count <= 3
 

@@ -121,3 +121,30 @@ return (function() {
   return out;
 })();
 """
+
+# Read-only probe: checks whether top.showConfirm is defined as a function.
+HAS_TOP_SHOW_CONFIRM_JS: str = """
+return (function() {
+  try {
+    return Boolean(window.top && typeof window.top.showConfirm === 'function');
+  } catch (e) {
+    return false;
+  }
+})();
+"""
+
+# Read-only probe evaluated in the top document: checks visibility and outerHTML of `#si.abortwarn`.
+INSPECT_ABORT_LAYER_JS: str = """
+return (function() {
+  try {
+    var el = document.getElementById('si.abortwarn');
+    if (!el) return {exists: false, visible: false, html: null};
+    var st = window.getComputedStyle(el);
+    var visible = Boolean(st && st.display !== 'none' && st.visibility !== 'hidden');
+    var html = String(el.outerHTML || '').slice(0, 4000);
+    return {exists: true, visible: visible, html: html};
+  } catch (e) {
+    return {exists: false, visible: false, html: null};
+  }
+})();
+"""

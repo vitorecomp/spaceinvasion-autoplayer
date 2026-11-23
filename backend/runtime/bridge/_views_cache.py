@@ -325,6 +325,7 @@ def build_fast_dashboard_cache_key(
         sum(1 for ts in ctx.fleet_slot_cooldown_until.values() if ts > now_mono),
         sum(1 for u, _ in ctx.target_blocks.values() if u > now_wall),
         len(ctx.metal_overflow_paused_planets),
+        freeze_sig_tree(ctx.game_statistics_mem),
     )
 
 

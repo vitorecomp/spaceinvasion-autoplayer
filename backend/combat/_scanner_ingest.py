@@ -346,12 +346,14 @@ def ingest_raid_history_fallback(
                 continue
             nc = normalize_coords(tc_raw)
             pair = parse_gal_sys_pair(nc)
-            attempts = max(0, coerce_int(pt.get("attempts"), 0))
-            if pair is None or not (1 <= pair[1] <= n_sys) or attempts <= 0:
+            attempts = max(0, coerce_int(pt.get("attacks", pt.get("attempts")), 0))
+            battles_cnt = max(0, coerce_int(pt.get("battles"), 0))
+            raids_cnt = max(attempts, battles_cnt)
+            if pair is None or not (1 <= pair[1] <= n_sys) or raids_cnt <= 0:
                 continue
             loot_sp = max(0.0, safe_finite_float(pt.get("total_loot_spice_eq"), 0.0))
             sec = ensure_sector_entry(sectors_data, pair[0], pair[1])
-            sec["direct_raid_count"] += attempts
-            sec["direct_recency_raid_score"] += float(attempts) * 0.75
+            sec["direct_raid_count"] += raids_cnt
+            sec["direct_recency_raid_score"] += float(raids_cnt) * 0.75
             sec["direct_loot_spice_eq"] += loot_sp
-            record_owner_raid(owner_stats, coord_owner, coord_spacia, nc, attempts, float(attempts) * 0.75, loot_sp)
+            record_owner_raid(owner_stats, coord_owner, coord_spacia, nc, raids_cnt, float(raids_cnt) * 0.75, loot_sp)

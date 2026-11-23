@@ -29,11 +29,12 @@ from backend.runtime.bridge._exec_preflight import (
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url
+from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.client import GameBrowserClient
-from backend.session.executor import ExecutionResult
+from backend.session.executor import ActionExecutor, ExecutionResult
 
 
 class ActionExecutionService:
@@ -60,6 +61,7 @@ class ActionExecutionService:
         on_note_transmitter_activation: Callable[..., dict[str, object]] | None = None,
         on_record_building_upgrades_observed: Callable[..., dict[str, object]] | None = None,
         on_record_building_upgrade_attempt: Callable[..., dict[str, object]] | None = None,
+        on_record_synth_state: Callable[..., dict[str, object]] | None = None,
         on_record_transport_dispatch: Callable[..., None] | None = None,
         on_record_infra_transport_spend: Callable[[PlannedAction, int], None] | None = None,
         on_record_spare_ship_spend: Callable[[PlannedAction, int], None] | None = None,
@@ -80,6 +82,8 @@ class ActionExecutionService:
             self._hooks.on_record_building_upgrades_observed = on_record_building_upgrades_observed
         if on_record_building_upgrade_attempt is not None:
             self._hooks.on_record_building_upgrade_attempt = on_record_building_upgrade_attempt
+        if on_record_synth_state is not None:
+            self._hooks.on_record_synth_state = on_record_synth_state
         if on_record_transport_dispatch is not None:
             self._hooks.on_record_transport_dispatch = on_record_transport_dispatch
         if on_record_infra_transport_spend is not None:
@@ -161,6 +165,22 @@ class ActionExecutionService:
                 source=source,
             )
 
+    def _apply_synth_outcome(self, executor: ActionExecutor, res: ExecutionResult, *, dry_run: bool) -> None:
+        if res.action.kind != "SYNTH_PLACE_NODES":
+            return
+        try:
+            synth_info: object = executor.last_synth_info
+        except AttributeError:
+            synth_info = None
+        record_synth_execution_outcome(
+            self._hooks.on_record_synth_state,
+            synth_info,
+            executed=res.executed,
+            validated=bool(res.validated),
+            dry_run=dry_run,
+            validation_error=res.validation_error,
+        )
+
     def _execute_and_summarize(
         self,
         cmd: str,
@@ -214,6 +234,8 @@ class ActionExecutionService:
             url_now = extract_client_current_url(client)
             if url_now:
                 ctx.last_url = url_now
+
+        self._apply_synth_outcome(executor, res, dry_run=dry_run)
 
         if not dry_run:
             apply_live_economy_and_galaxy_effects(ctx, self._intel_sync, executor, state, res)

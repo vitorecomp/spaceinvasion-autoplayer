@@ -68,6 +68,44 @@ class _CommandFacadeIntelMixin:
     ) -> dict[str, object]:
         return self._ledgers.record_building_upgrades_observed_locked(upgrades)
 
+    def get_game_statistics_locked(self) -> dict[str, object] | None:
+        return self._ledgers.get_game_statistics_locked()
+
+    def record_game_statistics_locked(
+        self, stats: Mapping[str, object], *, ts: float | None = None
+    ) -> dict[str, object] | None:
+        return self._ledgers.record_game_statistics_locked(stats, ts=ts)
+
+    def get_synth_status_locked(self) -> dict[str, object]:
+        return self._ledgers.get_synth_status_locked()
+
+    def record_synth_state_locked(
+        self,
+        *,
+        points: int | None = None,
+        used: int | None = None,
+        free: int | None = None,
+        active_ids: Sequence[int] | None = None,
+        energy: int | None = None,
+        deleted: bool | None = None,
+        placed: bool = False,
+        placed_ids: Sequence[int] | None = None,
+        failed: bool = False,
+        error: str = "",
+    ) -> dict[str, object]:
+        return self._ledgers.record_synth_state_locked(
+            points=points,
+            used=used,
+            free=free,
+            active_ids=active_ids,
+            energy=energy,
+            deleted=deleted,
+            placed=placed,
+            placed_ids=placed_ids,
+            failed=failed,
+            error=error,
+        )
+
     def note_transmitter_activation_locked(
         self, *, reward: str = "", free_spins: int | None = None, daily_bonus_collected: bool = False
     ) -> dict[str, object]:

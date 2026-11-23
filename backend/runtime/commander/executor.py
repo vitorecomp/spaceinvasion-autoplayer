@@ -203,6 +203,7 @@ class _TickPlanContext:
         throttle_cooldowns: Mapping[int, float] | None,
         transmitter_status: Mapping[str, object] | None,
         building_upgrades: Mapping[str, object] | None,
+        synth_status: Mapping[str, object] | None = None,
     ) -> None:
         self._api = api
         self._cfg = cfg
@@ -212,6 +213,7 @@ class _TickPlanContext:
         self._throttle_cooldowns = throttle_cooldowns
         self.tm_status: Mapping[str, object] | None = transmitter_status
         self.bu_status: Mapping[str, object] | None = building_upgrades
+        self.synth_status: Mapping[str, object] | None = synth_status
 
     def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
         return compute_tick_actions(
@@ -225,6 +227,7 @@ class _TickPlanContext:
             throttle_cooldowns=self._throttle_cooldowns,
             transmitter_status=self.tm_status,
             building_upgrades=self.bu_status,
+            synth_status=self.synth_status,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
@@ -234,6 +237,9 @@ class _TickPlanContext:
         raw_bu = res_dict.get("building_upgrades")
         if isinstance(raw_bu, Mapping):
             self.bu_status = {str(k): v for k, v in raw_bu.items()}
+        raw_synth = res_dict.get("synth_status")
+        if isinstance(raw_synth, Mapping):
+            self.synth_status = {str(k): v for k, v in raw_synth.items()}
 
 
 def run_commander_tick(
@@ -250,6 +256,7 @@ def run_commander_tick(
     manual_queue: Sequence[Mapping[str, object]] | None = None,
     transmitter_status: Mapping[str, object] | None = None,
     building_upgrades: Mapping[str, object] | None = None,
+    synth_status: Mapping[str, object] | None = None,
     logger: logging.Logger = LOGGER,
 ) -> tuple[
     GameStateCmdLike,
@@ -279,6 +286,7 @@ def run_commander_tick(
         throttle_cooldowns=throttle_cooldowns,
         transmitter_status=transmitter_status,
         building_upgrades=building_upgrades,
+        synth_status=synth_status,
     )
     actions = plan_ctx.recompute(state, manual_queue)
     if (

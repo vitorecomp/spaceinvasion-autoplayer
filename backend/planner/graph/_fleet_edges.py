@@ -35,6 +35,7 @@ FLEET_PLANNER_KINDS: frozenset[str] = frozenset(
         "BUILD_SHIP",
         "ACTIVATE_TRANSMITTER",
         "ACTIVATE_BUILDING_UPGRADE",
+        "SYNTH_PLACE_NODES",
     }
 )
 

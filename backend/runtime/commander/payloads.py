@@ -145,6 +145,8 @@ def _core_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: boo
     if action.kind == "ACTIVATE_BUILDING_UPGRADE":
         bid = safe_cmd_opt_int(action.target_id)
         return {"command": "building_upgrade", "building_id": bid, "dry_run": dry_run}
+    if action.kind == "SYNTH_PLACE_NODES":
+        return {"command": "synth_place", "dry_run": dry_run}
     return None
 
 

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from backend.parsing.models import (
     GalaxySlot,
+    InboxMessage,
     SpyReport,
 )
 from backend.core.model import (
@@ -181,44 +182,63 @@ class TestGameDatabase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = GameDatabase(Path(tmp) / "backend.db")
             try:
-                # Target A (02:380:04): growing loot over time -> recency_weighted > avg
-                db.record_raid(
-                    "02:380:04",
-                    attacked_ts=1000.0,
-                    is_exempt=True,
-                    outcome="Victory",
-                    loot={"pig_iron": 1000, "metal": 0, "kryptonite": 0, "spice": 0},
-                )  # 1000/6 = 166.667 spice-eq
-                db.record_raid(
-                    "02:380:04",
-                    attacked_ts=2000.0,
-                    is_exempt=True,
-                    outcome="Victory",
-                    loot={"pig_iron": 2000, "metal": 1000, "kryptonite": 500, "spice": 500},
-                )  # 2000/6 + 1000/2.5 + 500/3 + 500 = 1400.0 spice-eq
-                db.record_raid(
-                    "02:380:04",
-                    attacked_ts=3000.0,
-                    is_exempt=True,
-                    outcome="WIN",
-                    loot={"pig_iron": 10000, "metal": 4000, "kryptonite": 2000, "spice": 1000},
-                )  # 10000/6 + 4000/2.5 + 2000/3 + 1000 = 4933.333 spice-eq
+                # Target A (02:380:04): 3 launches + 3 won battles with growing loot -> recency_weighted > avg
+                for idx, (ts_v, loot_v) in enumerate(
+                    (
+                        (1000.0, {"pig_iron": 1000, "metal": 0, "kryptonite": 0, "spice": 0}),
+                        (2000.0, {"pig_iron": 2000, "metal": 1000, "kryptonite": 500, "spice": 500}),
+                        (3000.0, {"pig_iron": 10000, "metal": 4000, "kryptonite": 2000, "spice": 1000}),
+                    )
+                ):
+                    db.record_raid("02:380:04", attacked_ts=ts_v, is_exempt=True, outcome="Dispatched attack")
+                    db.record_game_messages(
+                        [
+                            InboxMessage(
+                                msg_uid=f"st-a-{idx}",
+                                category="battle_report",
+                                coords="02:380:04",
+                                subject="Battle report",
+                                body_text="Battle report",
+                                parsed_data={"outcome": "win", "loot": loot_v},
+                            )
+                        ],
+                        ts=ts_v + 100.0,
+                    )
 
-                # Target B (02:380:05): shrinking loot + losses -> recency_weighted < avg
-                db.record_raid(
-                    "02:380:05",
-                    attacked_ts=1000.0,
-                    is_exempt=False,
-                    outcome="Victory",
-                    loot={"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 10000},
-                )
-                db.record_raid("02:380:05", attacked_ts=2000.0, is_exempt=False, outcome="loss", loot={})
-                db.record_raid("02:380:05", attacked_ts=3000.0, is_exempt=False, outcome="Aborted", loot={})
-                db.record_raid("02:380:05", attacked_ts=4000.0, is_exempt=False, outcome="raid_sent", loot={})
+                # Target B (02:380:05): 4 launches + 4 battles (1 win, 3 losses) -> recency_weighted < avg
+                for idx, (ts_v, out_v, loot_v) in enumerate(
+                    (
+                        (1000.0, "win", {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 10000}),
+                        (2000.0, "loss", {}),
+                        (3000.0, "loss", {}),
+                        (3900.0, "loss", {}),
+                    )
+                ):
+                    db.record_raid(
+                        "02:380:05",
+                        attacked_ts=4000.0 if idx == 3 else ts_v,
+                        is_exempt=False,
+                        outcome="raid_sent",
+                    )
+                    db.record_game_messages(
+                        [
+                            InboxMessage(
+                                msg_uid=f"st-b-{idx}",
+                                category="battle_report",
+                                coords="02:380:05",
+                                subject="Battle report",
+                                body_text="Battle report Winner: 1" if out_v == "win" else "Battle report Winner: 2",
+                                parsed_data={"outcome": out_v, "loot": loot_v},
+                            )
+                        ],
+                        ts=ts_v + 50.0,
+                    )
 
                 stats = db.get_raid_stats()
                 ov = stats["overall"]
                 self.assertEqual(ov["attempts"], 7)
+                self.assertEqual(ov["attacks"], 7)
+                self.assertEqual(ov["battles"], 7)
                 self.assertEqual(ov["wins"], 4)
                 self.assertEqual(ov["losses"], 3)
                 self.assertAlmostEqual(ov["success_rate"], round(4 / 7, 6))
@@ -378,6 +398,21 @@ class TestGameDatabase(unittest.TestCase):
                     outcome="Victory sid=SID_TEST_ALPHA_999",
                     loot={"pig_iron": 6000, "metal": 2000, "kryptonite": 1000, "spice": 500},
                 )
+                db1.record_game_messages(
+                    [
+                        InboxMessage(
+                            msg_uid="reopen-b-1",
+                            category="battle_report",
+                            coords="02:380:04",
+                            body_text="Battle url?sid=SID_TEST_ALPHA_999",
+                            parsed_data={
+                                "outcome": "win",
+                                "loot": {"pig_iron": 6000, "metal": 2000, "kryptonite": 1000, "spice": 500},
+                            },
+                        )
+                    ],
+                    ts=5200.0,
+                )
             finally:
                 db1.close()
 
@@ -406,7 +441,6 @@ class TestGameDatabase(unittest.TestCase):
 
     def test_memory_uris_no_disk_ddl_close_on_error_and_corrupt_cells(self) -> None:
         import os
-        from sqlite3 import OperationalError as _SqliteOperationalError
 
         with tempfile.TemporaryDirectory(prefix="si_mem_") as tmp:
             tmp_root = Path(tmp)
@@ -425,6 +459,19 @@ class TestGameDatabase(unittest.TestCase):
                             is_exempt=False,
                             outcome="Victory",
                             loot={"pig_iron": 1e400, "metal": float("inf"), "kryptonite": float("nan"), "spice": 150},
+                        )
+                        db.record_game_messages(
+                            [
+                                InboxMessage(
+                                    msg_uid="mem-b-1",
+                                    category="battle_report",
+                                    coords="2:380:4",
+                                    subject="Battle report",
+                                    body_text="Battle report",
+                                    parsed_data={"outcome": "win", "loot": {"spice": 150}},
+                                )
+                            ],
+                            ts=100.0,
                         )
                         stats = db.get_raid_stats()
                         json.dumps(stats, allow_nan=False)

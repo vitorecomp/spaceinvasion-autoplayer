@@ -59,6 +59,8 @@ class DashboardViewService:
         on_get_planner_jobs_status: Callable[..., dict[str, object]] | None = None,
         on_get_transmitter_status: Callable[[], dict[str, object]] | None = None,
         on_get_building_upgrade_status: Callable[[], dict[str, object]] | None = None,
+        on_get_game_statistics: Callable[[], dict[str, object] | None] | None = None,
+        on_get_synth_status: Callable[[], dict[str, object]] | None = None,
         on_get_galaxy_sweep_state: Callable[[], dict[str, object]] | None = None,
         on_is_galaxy_scan_blocking: Callable[[], bool] | None = None,
         on_has_urgent_p0_escape: Callable[[], tuple[bool, str]] | None = None,
@@ -93,6 +95,10 @@ class DashboardViewService:
             self._hooks.on_get_transmitter_status = on_get_transmitter_status
         if on_get_building_upgrade_status is not None:
             self._hooks.on_get_building_upgrade_status = on_get_building_upgrade_status
+        if on_get_game_statistics is not None:
+            self._hooks.on_get_game_statistics = on_get_game_statistics
+        if on_get_synth_status is not None:
+            self._hooks.on_get_synth_status = on_get_synth_status
         if on_get_galaxy_sweep_state is not None:
             self._hooks.on_get_galaxy_sweep_state = on_get_galaxy_sweep_state
         if on_is_galaxy_scan_blocking is not None:
