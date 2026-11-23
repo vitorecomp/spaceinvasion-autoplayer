@@ -86,6 +86,7 @@
      "stealth-bomber": 4,
      "transmitter": 6
     },
+    "space_pass_status_enabled": true,
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
     "starbase_first_squadron": 3,
@@ -249,6 +250,7 @@
      "stealth-bomber": 4,
      "transmitter": 6
     },
+    "space_pass_status_enabled": true,
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
     "starbase_first_squadron": 3,

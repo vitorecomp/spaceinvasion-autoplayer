@@ -197,6 +197,7 @@ SUPPORTED_EXECUTOR_KINDS: frozenset[str] = frozenset(
         "ACTIVATE_TRANSMITTER",
         "ACTIVATE_BUILDING_UPGRADE",
         "SYNTH_PLACE_NODES",
+        "SPACE_PASS_CLAIM",
         "RESEARCH",
         "CANCEL_RESEARCH",
         "ALIEN_WAVE_SETUP",

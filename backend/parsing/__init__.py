@@ -85,6 +85,17 @@ from backend.parsing.pages import (
     parse_running_research_row,
     parse_unit_factory_page,
 )
+from backend.parsing.space_pass import (
+    SpacePassControl,
+    SpacePassData,
+    SpacePassRow,
+    SpacePassTask,
+    is_forbidden_space_pass_control,
+    parse_space_pass,
+    parse_space_pass_with_blocks,
+    space_pass_control_to_dict,
+    space_pass_task_to_dict,
+)
 from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.spy import (
     is_non_spy_notice_text,
@@ -136,6 +147,10 @@ __all__ = [
     "Resources",
     "RunningResearchRow",
     "SHIP_SLUG_BY_KEY",
+    "SpacePassControl",
+    "SpacePassData",
+    "SpacePassRow",
+    "SpacePassTask",
     "SpeedBonusStatus",
     "SpeedBonusTier",
     "SpyReport",
@@ -158,6 +173,7 @@ __all__ = [
     "extract_visible_main_text",
     "format_station_ships_spec",
     "has_game_statistics",
+    "is_forbidden_space_pass_control",
     "is_non_recycle_fleet_notice_text",
     "is_non_spy_notice_text",
     "normalize_game_statistics_record",
@@ -180,6 +196,8 @@ __all__ = [
     "parse_research_queue_timer",
     "parse_running_research_row",
     "parse_send_fleet_mission_block",
+    "parse_space_pass",
+    "parse_space_pass_with_blocks",
     "parse_speed_bonus",
     "parse_spy_messages_html",
     "parse_spy_report_html",
@@ -192,4 +210,6 @@ __all__ = [
     "parse_universe_planet_limit",
     "parse_universe_research_records",
     "parse_unread_banner_count",
+    "space_pass_control_to_dict",
+    "space_pass_task_to_dict",
 ]

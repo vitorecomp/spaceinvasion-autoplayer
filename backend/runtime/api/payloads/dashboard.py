@@ -8,6 +8,7 @@ from typing import ClassVar, Literal
 from backend.runtime.api.payloads._meta import OPT, JsonDict
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.planners import FieldConflictItem, PlannerJobsStatusPayload
+from backend.runtime.api.payloads.space_pass import SpacePassStatusPayload
 from backend.runtime.api.payloads.state import (
     BuildingResourceRequestItem,
     HourlyProductionPoint,
@@ -52,6 +53,7 @@ class BotControlPayload:
     mode_override: str | None = field(default=None, metadata=OPT)
     captcha_blocked: bool = field(default=False, metadata=OPT)
     captcha_message: str | None = field(default=None, metadata=OPT)
+    space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -295,6 +297,7 @@ class DashboardPayload:
     synth_status: JsonDict | None = field(default=None, metadata=OPT)
     universe_status: UniverseStatusData = field(default_factory=UniverseStatusData, metadata=OPT)
     starbases: StarbaseStatusData = field(default_factory=StarbaseStatusData, metadata=OPT)
+    space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(
         default_factory=lambda: NotificationsState(unread_count=0, items=[]),

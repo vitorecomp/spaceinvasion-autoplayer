@@ -21,6 +21,7 @@ from backend.runtime.bridge._helpers_sig import (
     freeze_sig_tree,
 )
 from backend.runtime.bridge._ledgers_universe import get_universe_status
+from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._views_cache import (
     resolve_cached_action_graph_for_dashboard,
     resolve_cached_plan_for_dashboard,
@@ -53,6 +54,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "universe_status",
     "game_statistics",
     "starbases",
+    "space_pass_status",
     "galaxy_sweep",
     "universe_research_max",
     "current_hourly_production",
@@ -126,6 +128,7 @@ def _assemble_dashboard_envelope(
             "universe_status": get_universe_status(ctx),
             "game_statistics": game_stats,
             "starbases": summarize_starbases(dash_state, ctx.strategy_config),
+            "space_pass_status": get_space_pass_status(ctx),
             "galaxy_sweep": sw_state,
             "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
             "novnc_url": ctx.novnc_url,
@@ -172,6 +175,7 @@ def _assemble_dashboard_result(
         "universe_status": envelope["universe_status"],
         "game_statistics": envelope["game_statistics"],
         "starbases": envelope["starbases"],
+        "space_pass_status": envelope["space_pass_status"],
         "galaxy_sweep": envelope["galaxy_sweep"],
         "universe_research_max": envelope["universe_research_max"],
         "hourly_production_history": hourly_prod_hist,

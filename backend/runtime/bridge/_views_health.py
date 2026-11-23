@@ -14,6 +14,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
+from backend.runtime.bridge._space_pass import get_space_pass_mem_status, get_space_pass_status
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -272,6 +273,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "transmitter_status": tm_status,
             "building_upgrades": bu_status,
             "synth_status": synth_status,
+            "space_pass_status": get_space_pass_status(ctx),
             "galaxy_sweep": sw_state,
             "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config),
             "novnc_url": ctx.novnc_url,
@@ -325,6 +327,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "transmitter_status": {},
             "building_upgrades": {},
             "synth_status": {},
+            "space_pass_status": get_space_pass_mem_status(ctx),
             "galaxy_sweep": {"in_progress": sw_active, "blocking_other_actions": sw_blocking},
         }
     )

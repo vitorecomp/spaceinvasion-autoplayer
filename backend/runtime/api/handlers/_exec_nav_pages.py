@@ -19,6 +19,7 @@ from backend.parsing import (
     parse_galaxy_system_html,
     parse_game_statistics,
     parse_home_metadata,
+    parse_space_pass,
     parse_synth_page,
     parse_universe_planet_limit,
     parse_universe_research_records,
@@ -35,6 +36,7 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._ledgers_universe import record_universe_status
+from backend.runtime.bridge._space_pass import record_space_pass_observed
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
 from backend.session.executor import ActionExecutor
@@ -125,12 +127,18 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
             bridge.record_observed_fleet_slots_locked(nav_fp, nav_slots[0])
             bridge.lifecycle.persist_runtime_state()
         return nav_fp.planet_id if (nav_fp is not None and nav_fc) else None
+    if action == "internalSpacePass" and html:
+        parsed_sp = parse_space_pass(html)
+        if parsed_sp is not None:
+            record_space_pass_observed(ctx, parsed_sp)
+            bridge.publish_snapshot()
     if action in (
         "internalBuildings",
         "internalEconomy",
         "internalResearch",
         "internalWeaponFactory",
         "internalTransmitter",
+        "internalSpacePass",
     ):
         return GameBrowserClient._extract_selected_planet_id(html, action)
     return None

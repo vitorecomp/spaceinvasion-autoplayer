@@ -9,12 +9,9 @@ from backend.core.model import GameState
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
-from backend.runtime.bridge._helpers import (
-    BRIDGE_RUNTIME_ERRORS,
-    GalaxyScanInProgressError,
-    sanitize_json_dict,
-)
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
+from backend.runtime.bridge._space_pass import sync_space_pass_if_due
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
@@ -377,6 +374,7 @@ class StateCacheService:
                         observed_active_planet=False,
                         update_snapshot_ts=False,
                     )
+                sync_space_pass_if_due(ctx, client, priority="normal")
                 return merged
         except RateLimitError as exc:
             ctx.record_server_rate_limit(exc)

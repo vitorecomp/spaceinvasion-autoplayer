@@ -71,6 +71,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "allow_transmitter",
     "allow_free_building_upgrades",
     "allow_synth_nodes",
+    "space_pass_status_enabled",
     "forbid_planetary_solar",
     "galaxy_scan_explore_first",
     "galaxy_scan_all_galaxies",

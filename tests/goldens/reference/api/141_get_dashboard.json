@@ -76,6 +76,7 @@
      "stealth-bomber": 4,
      "transmitter": 6
     },
+    "space_pass_status_enabled": true,
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
     "starbase_first_squadron": 3,
@@ -511,6 +512,7 @@
      "stealth-bomber": 4,
      "transmitter": 6
     },
+    "space_pass_status_enabled": true,
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
     "starbase_first_squadron": 3,
@@ -6435,6 +6437,7 @@
     "stealth-bomber": 4,
     "transmitter": 6
    },
+   "space_pass_status_enabled": true,
    "spy_dispatch_planet_id": 0,
    "spy_reserved_slots_only": false,
    "starbase_first_squadron": 3,
@@ -9214,6 +9217,16 @@
    }
   },
   "server_boot_id": "<volatile>",
+  "space_pass_status": {
+   "claimed_keys": [],
+   "due": true,
+   "enabled": true,
+   "read_day": "",
+   "read_ts": 0.0,
+   "runtime": null,
+   "tasks": [],
+   "today_day_key": "2023-11-14"
+  },
   "starbases": {
    "docked": 0,
    "hub_b9": 5,

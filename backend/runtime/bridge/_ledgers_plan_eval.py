@@ -32,6 +32,7 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_game_stats import get_game_stats_for_plan_eval
 from backend.runtime.bridge._ledgers_production import count_active_builders
+from backend.runtime.bridge._space_pass import build_space_pass_eval_tasks
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -177,6 +178,7 @@ def record_plan_eval_sample(
             game_stats = get_game_stats_for_plan_eval(ctx)
             if game_stats is not None:
                 empire["game_stats"] = game_stats
+            empire["space_pass"] = build_space_pass_eval_tasks(ctx)
         return bool(
             ctx.db.record_plan_eval_sample(
                 sample,

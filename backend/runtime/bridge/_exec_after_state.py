@@ -269,7 +269,7 @@ def refresh_after_state_and_plan(
     else:
         state_to_record = res_updated if (not dry_run and isinstance(res_updated, GameState)) else state
         obs_flag = False
-        track_obs = (not dry_run) or res.action.kind == "CANCEL_RESEARCH"
+        track_obs = (not dry_run) or res.action.kind in ("CANCEL_RESEARCH", "SPACE_PASS_CLAIM")
         if track_obs and obs_conf_bool is True:
             obs_flag = True
             if (

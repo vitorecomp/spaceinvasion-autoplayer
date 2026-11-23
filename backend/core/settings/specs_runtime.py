@@ -65,6 +65,22 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="space_pass_status_enabled",
+        title="Daily Space Pass Status Check",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Read internalSpacePass once per Europe/Berlin day (never more than once per 6h) for status and ready-reward alerts.",
+        mechanics_help=(
+            "Visits internalSpacePass read-only at normal priority once per Europe/Berlin calendar day "
+            "(and never more than once every 6 hours) under page purpose 'space_pass' to track weekly "
+            "Space Pass task progress and notify when a free reward is ready to claim. Never clicks "
+            "any booster, VIP, or reward control automatically. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
         key="ga_population_size",
         title="Evolutionary Population Size",
         group="runtime",

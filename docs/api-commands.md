@@ -62,6 +62,7 @@ Generated automatically from `CommandRegistry`.
 | `scanned_sectors` | No | No | `ScannedSectorsParams` | List scanned sectors, galaxy stats, and smart sweep queue. |
 | `ship_ledger` | No | No | `ShipLedgerParams` | List chronological Built, Combat-Lost, and Settled ships with per-hull totals. |
 | `simulate_combat` | No | No | `SimulateCombatParams` | Run the 1:1 zero-rapidfire combat simulator. |
+| `space_pass_claim` | Yes | Yes | `SpacePassClaimParams` | Inspect or safely claim one completed Space Pass free reward (dry_run defaults to true). |
 | `spy` | Yes | Yes | `SpyParams` | Dispatch spy probe(s) to target coordinates. |
 | `station` | Yes | Yes | `StationParams` | Rebase ships permanently to another owned non-raid planet. |
 | `sync_economy` | Yes | Yes | `SyncEconomyParams` | Read live internalEconomy production percentages for a planet. |
@@ -687,6 +688,16 @@ Run the 1:1 zero-rapidfire combat simulator.
 | `target_resources` | `object` | No | `None` | — |
 | `target_coords` | `object` | No | `None` | — |
 | `safety_margin` | `object` | No | `UNSET` | — |
+
+## `space_pass_claim`
+
+Inspect or safely claim one completed Space Pass free reward (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `task` | `int | str` | Yes | — | — |
+| `planet_id` | `int | None` | No | `None` | min=1, max=9223372036854775807 |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `spy`
 

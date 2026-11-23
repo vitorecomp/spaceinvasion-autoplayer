@@ -439,6 +439,89 @@ export interface AlienAttackResponse {
   [key: string]: any;
 }
 
+export interface SpacePassRuntimePayload {
+  text?: string | null;
+  seconds?: number | null;
+}
+
+export interface SpacePassControlPayload {
+  index?: number;
+  tag?: string;
+  text?: string;
+  href?: string | null;
+  onclick?: string | null;
+  row?: "free" | "vip" | "booster" | "unknown" | string;
+  forbidden?: boolean;
+  [key: string]: any;
+}
+
+export interface SpacePassTaskPayload {
+  index?: number;
+  period?: string;
+  name?: string;
+  description?: string;
+  done?: number | null;
+  goal?: number | null;
+  booster_urplasma_price?: number | null;
+  free_rewards?: string[];
+  vip_rewards?: string[];
+  controls?: SpacePassControlPayload[];
+  free_collected?: boolean;
+  [key: string]: any;
+}
+
+export interface SpacePassStatusPayload {
+  enabled?: boolean;
+  today_day_key?: string;
+  due?: boolean;
+  read_ts?: number;
+  read_day?: string;
+  runtime?: SpacePassRuntimePayload | null;
+  tasks?: SpacePassTaskPayload[];
+  claimed_keys?: string[];
+  [key: string]: any;
+}
+
+export interface SpacePassClaimInspection {
+  page_planet_id?: number | null;
+  runtime?: SpacePassRuntimePayload | null;
+  task?: SpacePassTaskPayload | null;
+  controls?: SpacePassControlPayload[];
+  eligible_free_control_count?: number;
+  task_html?: string | null;
+  after_task?: SpacePassTaskPayload | null;
+  control_disappeared?: boolean | null;
+  confirm_handled?: string | null;
+  confirm_text?: string | null;
+  clicked_control?: SpacePassControlPayload | null;
+  [key: string]: any;
+}
+
+export interface SpacePassClaimResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  validated: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  action?: PlannedActionData | null;
+  next_action?: PlannedActionData | null;
+  page_planet_id?: number | null;
+  runtime?: SpacePassRuntimePayload | null;
+  task?: SpacePassTaskPayload | null;
+  controls?: SpacePassControlPayload[];
+  eligible_free_control_count?: number;
+  task_html?: string | null;
+  after_task?: SpacePassTaskPayload | null;
+  control_disappeared?: boolean | null;
+  confirm_handled?: string | null;
+  confirm_text?: string | null;
+  clicked_control?: SpacePassControlPayload | null;
+  inspection?: SpacePassClaimInspection | null;
+  [key: string]: any;
+}
+
 export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
@@ -459,6 +542,7 @@ export interface StrategyConfigData {
   allow_transmitter?: boolean;
   allow_free_building_upgrades?: boolean;
   allow_synth_nodes?: boolean;
+  space_pass_status_enabled?: boolean;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -1219,6 +1303,7 @@ export interface BotControlPayload {
   mode_override?: string | null;
   captcha_blocked?: boolean;
   captcha_message?: string | null;
+  space_pass_status?: SpacePassStatusPayload | null;
   [key: string]: any;
 }
 
@@ -1514,6 +1599,7 @@ export interface DashboardPayload {
   synth_status?: Record<string, any> | null;
   universe_status?: UniverseStatusData;
   starbases?: StarbaseStatusData;
+  space_pass_status?: SpacePassStatusPayload | null;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
   delta?: boolean;
@@ -2273,6 +2359,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "views/min"
         },
         {
+          "key": "space_pass_status_enabled",
+          "id": "cfg-space_pass_status_enabled",
+          "title": "Daily Space Pass Status Check",
+          "boundsLabel": "default: true · boolean",
+          "description": "Visits internalSpacePass read-only at normal priority once per Europe/Berlin calendar day (and never more than once every 6 hours) under page purpose 'space_pass' to track weekly Space Pass task progress and notify when a free reward is ready to claim. Never clicks any booster, VIP, or reward control automatically. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "ga_population_size",
           "id": "cfg-ga_population_size",
           "title": "Evolutionary Population Size",
@@ -2379,6 +2474,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "action_batch_interval_seconds",
     "max_actions_per_hour",
     "page_view_limit_per_minute",
+    "space_pass_status_enabled",
     "ga_population_size",
     "ga_generations",
     "ga_mutation_rate"
@@ -2407,7 +2503,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbases_fly_missions",
     "allow_pvp_in_az",
     "raid_cargo_auto",
-    "allow_fleetsave"
+    "allow_fleetsave",
+    "space_pass_status_enabled"
   ],
   "number_defaults": {
     "max_planets": 11,

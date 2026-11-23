@@ -26,6 +26,7 @@ from backend.runtime.bridge._helpers import (
     parse_command_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._space_pass import sync_space_pass_if_due
 from backend.session.client import RateLimitError
 
 
@@ -193,6 +194,8 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
                 observed_active_planet=False,
                 update_snapshot_ts=False,
             )
+        if not params.dry_run and sync_space_pass_if_due(ctx, client, priority="normal"):
+            bridge.publish_snapshot()
         actions = bridge.plan_with_context(state)
         ready = next((a for a in actions if a.executable_now), None)
         if ready is None:

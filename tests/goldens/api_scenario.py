@@ -177,6 +177,37 @@ def build_spy_reports() -> dict[str, dict[str, Any]]:
     }
 
 
+def build_space_pass() -> dict[str, Any]:
+    return {
+        "runtime_text": "10:15:42:58",
+        "runtime_seconds": 920578,
+        "tasks": [
+            {
+                "stage": 4,
+                "period": "All Time",
+                "name": "Spacia-Raid",
+                "description": "Attack 100 times Spacia",
+                "done": 93,
+                "goal": 100,
+                "booster_urplasma_price": 35,
+                "free_rewards": ["200x Transmitter free-spins", "10x Spice-Bonus (24h)"],
+                "vip_rewards": ["25x Multi-Production (24h)"],
+            },
+            {
+                "stage": 6,
+                "period": "wave boss",
+                "name": "",
+                "description": "Attack 20 times an alien boss",
+                "done": 0,
+                "goal": 20,
+                "booster_urplasma_price": 500,
+                "free_rewards": ["5x Research Assistant (24h)"],
+                "vip_rewards": ["10x Merchant Assistant (24h)"],
+            },
+        ],
+    }
+
+
 def build_server(clock: FakeClock) -> FakeSpaceInvasionServer:
     return FakeSpaceInvasionServer(
         clock=clock,
@@ -194,6 +225,7 @@ def build_server(clock: FakeClock) -> FakeSpaceInvasionServer:
         unread_messages={"total": 0, "spio": 0},
         galaxy_systems=build_galaxy(),
         spy_reports=build_spy_reports(),
+        space_pass=build_space_pass(),
     )
 
 
@@ -443,6 +475,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("145_synth_place_dry", "synth_place", dry_run=True),
     _cmd("146_alien_scan_dry", "alien_scan"),
     _cmd("147_alien_attack_dry", "alien_attack", galaxy=2, system=380, dry_run=True),
+    _cmd("148_space_pass_claim_dry", "space_pass_claim", task="Spacia"),
 )
 
 

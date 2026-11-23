@@ -19,6 +19,7 @@ from backend.session.executor._protocols import (
     _exec_sleep,
     coerce_planned_action,
 )
+from backend.session.executor._space_pass import SpacePassOps
 from backend.session.executor._types import (
     SUPPORTED_EXECUTOR_KINDS,
     TARGET_ID_REQUIRED_KINDS,
@@ -36,7 +37,9 @@ from backend.session.executor.synth import SynthOps
 from backend.session.executor.transmitter import TransmitterOps
 from backend.session.limiter import PageViewLimiter
 
-_DRY_INSPECT_KINDS = frozenset({"CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES", "ALIEN_ATTACK"})
+_DRY_INSPECT_KINDS = frozenset(
+    {"CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES", "ALIEN_ATTACK", "SPACE_PASS_CLAIM"}
+)
 
 
 class ActionExecutor(ExecutorCompatMixin):
@@ -101,6 +104,7 @@ class ActionExecutor(ExecutorCompatMixin):
         )
         self._transmitter_ops = TransmitterOps(self._ctx, self._selector)
         self._synth_ops = SynthOps(self._ctx)
+        self._space_pass_ops = SpacePassOps(self._ctx, self._selector)
         self._colony_ops = ColonyOps(self._ctx, self._selector)
         self._settings_sync = SettingsSyncOps(self._ctx, self._selector)
 
@@ -316,6 +320,8 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._building_upgrade_ops.execute_activate_building_upgrade(client, state, act)
         elif kind == "SYNTH_PLACE_NODES":
             res = self._synth_ops.execute_place_nodes(client, state, act, dry_run=self.dry_run)
+        elif kind == "SPACE_PASS_CLAIM":
+            res = self._space_pass_ops.execute_space_pass_claim(client, state, act, dry_run=self.dry_run)
         elif kind == "BUILD":
             res = self._build_ops.execute_build(client, state, act)
         elif kind == "DEMOLISH_BUILDING":

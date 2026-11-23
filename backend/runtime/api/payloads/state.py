@@ -302,6 +302,7 @@ class StrategyConfigData:
     allow_transmitter: bool = field(default=False, metadata=OPT)
     allow_free_building_upgrades: bool = field(default=False, metadata=OPT)
     allow_synth_nodes: bool = field(default=False, metadata=OPT)
+    space_pass_status_enabled: bool = field(default=True, metadata=OPT)
     forbid_planetary_solar: bool = field(default=False, metadata=OPT)
     storage_warn_ratio: float = field(default=0.85, metadata=OPT)
     blast_pig_iron_max_share: float = field(default=0.70, metadata=OPT)

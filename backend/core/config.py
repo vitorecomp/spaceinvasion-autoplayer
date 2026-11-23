@@ -129,6 +129,7 @@ class StrategyConfig:
     allow_transmitter: bool = False
     allow_free_building_upgrades: bool = False
     allow_synth_nodes: bool = False
+    space_pass_status_enabled: bool = True
     forbid_planetary_solar: bool = False
     storage_warn_ratio: float = 0.85
     blast_pig_iron_max_share: float = 0.70

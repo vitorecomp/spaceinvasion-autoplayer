@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Sequence
 import copy
+from html import escape as _html_escape
 import importlib
 import inspect
 import json
@@ -311,6 +312,7 @@ class FakeSpaceInvasionServer:
         deduct_dispatched_ships: bool = False,
         render_yield_s: float = 0.0,
         extra_menu_items: Optional[Sequence[tuple[str, str]]] = None,
+        space_pass: Optional[dict[str, Any]] = None,
     ) -> None:
         self.clock = clock or FakeClock()
         self.universe_id = universe_id
@@ -399,6 +401,14 @@ class FakeSpaceInvasionServer:
         self.render_yield_s = float(render_yield_s)
         self.extra_menu_items: tuple[tuple[str, str], ...] = tuple(
             (str(a), str(lbl)) for a, lbl in (extra_menu_items or ())
+        )
+        self.space_pass: Optional[dict[str, Any]] = (
+            {
+                **space_pass,
+                "tasks": [dict(t) for t in space_pass.get("tasks", [])],
+            }
+            if space_pass is not None
+            else None
         )
         self._render_counter_lock = threading.Lock()
         self._active_renders = 0
@@ -639,6 +649,8 @@ class FakeSpaceInvasionServer:
                 ("internalUniverse", "Overview"),
                 *self.extra_menu_items,
             ]
+            if self.space_pass is not None and not any(act == "internalSpacePass" for act, _ in nav_items):
+                nav_items.append(("internalSpacePass", "Space-Pass"))
             nav_links = " ".join(f'<a href="indexInternal.es?action={act}{sq_amp}">{lbl}</a>' for act, lbl in nav_items)
             gal_link = '<a href="#" onclick="p_galaxy()">Galaxy</a>'
             html = (
@@ -884,6 +896,10 @@ class FakeSpaceInvasionServer:
         if action == "internalSynth":
             return url, self._render_synth_html()
 
+        if action == "internalSpacePass":
+            ap = self._active_planet()
+            return self._handle_space_pass_page(ap, url, qs, sq_amp)
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
 
     def _render_synth_html(self) -> str:
@@ -913,6 +929,121 @@ class FakeSpaceInvasionServer:
             f"SI_TPL.synth={{beta:false,sid:{sid_js},nodes:{json.dumps(nodes)},"
             f"items:{json.dumps(items)},skills:[],points:{json.dumps(points)},res:[500,0,0,0,0,0]}};"
             '</script><button id="save-path-center">Save</button></body></html>'
+        )
+
+    def _handle_space_pass_page(
+        self,
+        ap: dict[str, Any],
+        url: str,
+        qs: dict[str, list[str]],
+        sq_amp: str,
+    ) -> tuple[str, str]:
+        switcher = f'<form name="fselect">{self._planet_switcher_html("internalSpacePass")}</form>'
+        if self.space_pass is None:
+            return url, f"<html><body>{switcher}<div>Screen: internalSpacePass</div></body></html>"
+        if "getReward" in qs:
+            raw_stage = str(qs["getReward"][0])
+            raw_var = str(qs.get("v", ["0"])[0])
+            stage_num = int(raw_stage) if raw_stage.isdigit() else -1
+            self.action_log.append(
+                {
+                    "action": "space_pass_claim",
+                    "planet_id": ap["planet_id"],
+                    "stage": stage_num,
+                    "variant": raw_var,
+                }
+            )
+            for idx, task in enumerate(self.space_pass.get("tasks", [])):
+                if int(task.get("stage", idx + 1)) == stage_num:
+                    if not task.get("keep_control_after_claim", False):
+                        task["free_claimed"] = True
+                    break
+        return url, self._render_space_pass_html(switcher, sq_amp)
+
+    def _render_space_pass_controls(
+        self,
+        controls: Sequence[dict[str, Any]],
+        *,
+        stage: int,
+        sq_amp: str,
+    ) -> str:
+        parts: list[str] = []
+        for ctrl in controls:
+            tag = str(ctrl.get("tag") or "a").lower()
+            text = _html_escape(str(ctrl.get("text") or "Collect"))
+            attrs: list[str] = []
+            if "href" in ctrl and ctrl["href"] is not None:
+                raw_href = str(ctrl["href"]).replace("{sq_amp}", sq_amp)
+                attrs.append(f'href="{_html_escape(raw_href)}"')
+            elif tag == "a" and not ctrl.get("onclick"):
+                attrs.append(f'href="indexInternal.es?action=internalSpacePass&amp;getReward={stage}&amp;v=0{sq_amp}"')
+            if "onclick" in ctrl and ctrl["onclick"] is not None:
+                raw_oc = str(ctrl["onclick"]).replace("{sq_amp}", sq_amp)
+                attrs.append(f'onclick="{_html_escape(raw_oc)}"')
+            if ctrl.get("confirm_text"):
+                attrs.append(f'data-confirm-text="{_html_escape(str(ctrl["confirm_text"]))}"')
+            if ctrl.get("spacepass_url"):
+                raw_u = str(ctrl["spacepass_url"]).replace("{sq_amp}", sq_amp)
+                attrs.append(f'data-spacepass-url="{_html_escape(raw_u)}"')
+            attr_s = (" " + " ".join(attrs)) if attrs else ""
+            if tag == "input":
+                parts.append(f'<div><input type="button" value="{text}"{attr_s}/></div>')
+            else:
+                parts.append(f"<div><{tag}{attr_s}>{text}</{tag}></div>")
+        return "".join(parts)
+
+    def _render_space_pass_html(self, switcher: str, sq_amp: str) -> str:
+        sp = self.space_pass or {}
+        rt_text = _html_escape(str(sp.get("runtime_text") or "10:15:42:58"))
+        rt_secs = int(sp.get("runtime_seconds", 920578))
+        cards: list[str] = []
+        for idx, task in enumerate(sp.get("tasks", [])):
+            stage = int(task.get("stage", idx + 1))
+            period = _html_escape(str(task.get("period") or "Daily"))
+            raw_name = task.get("name")
+            name_html = "&nbsp;" if raw_name in (None, "", "&nbsp;") else _html_escape(str(raw_name))
+            desc = _html_escape(str(task.get("description") or ""))
+            done_s = _fmt_dot_int(int(task.get("done", 0)))
+            goal_s = _fmt_dot_int(int(task.get("goal", 1)))
+            b_price = task.get("booster_urplasma_price")
+            booster_html = ""
+            if b_price is not None:
+                p_str = _fmt_dot_int(int(b_price))
+                booster_html = (
+                    f'<div class="booster" id="booster-{stage}">'
+                    f'<div class="booster2">'
+                    f'<a href="indexInternal.es?action=internalSpacePass&amp;boost={stage}{sq_amp}" '
+                    f'onclick="boostTask({stage})">{p_str}</a>'
+                    f"</div></div>"
+                )
+            free_rew = "".join(f"<div>{_html_escape(str(r))}</div>" for r in task.get("free_rewards", []))
+            if task.get("free_claimed"):
+                free_ctrl_html = "<div>Collected</div>"
+            else:
+                free_ctrl_html = self._render_space_pass_controls(
+                    task.get("free_controls", ()), stage=stage, sq_amp=sq_amp
+                )
+            vip_rew = "".join(f"<div>{_html_escape(str(r))}</div>" for r in task.get("vip_rewards", []))
+            vip_ctrl_html = self._render_space_pass_controls(task.get("vip_controls", ()), stage=stage, sq_amp=sq_amp)
+            cards.append(
+                f'<div class="task-card" onmouseover="handleBoostOver({stage})">'
+                f"<div>{period}</div>"
+                f"<div>{name_html}<span>{desc}</span></div>"
+                f"<div>{done_s} / {goal_s}</div>"
+                f"{booster_html}"
+                f"<div><div>Free</div><div>{free_rew}{free_ctrl_html}</div></div>"
+                f"<div><div>VIP Pass</div><div>{vip_rew}{vip_ctrl_html}</div></div>"
+                f"</div>"
+            )
+        return (
+            f"<html><body>{switcher}"
+            f'<div class="bp-header">'
+            f'<div>runtime: <span id="counter-spacepass">{rt_text}</span></div>'
+            f"<script>window.SI_TPL = window.SI_TPL || {{}}; window.SI_TPL.spacePass = {{passLeft: {rt_secs}}};</script>"
+            f'<a href="indexInternal.es?action=internalSpacePass&amp;getPass=1{sq_amp}">buy for 500</a>'
+            f"</div>"
+            f"{''.join(cards)}"
+            f"</body></html>"
         )
 
     def _render_buildings_html(
@@ -1789,6 +1920,35 @@ class FakeWebElement:
 
         if frame is not None and "startPlanFlight" in onclick_str:
             self._driver._dispatch_bh_plan_flight(frame)
+            return
+
+        sq = self._driver.server.sid_query()
+        sq_amp = f"&{sq}" if sq else ""
+        el_onclick = str(self._tag.get("onclick") or "")
+        el_confirm = self._tag.get("data-confirm-text")
+        el_sp_url = str(self._tag.get("data-spacepass-url") or "")
+        if "boosttask(" in el_onclick.lower():
+            self._driver.server.action_log.append({"action": "space_pass_boost_FORBIDDEN", "onclick": el_onclick})
+            return
+        m_bp = re.search(r"collectBattlePassReward\(\s*(\d+)\s*,\s*(\d+)\s*\)", el_onclick)
+        bp_target = ""
+        if m_bp:
+            bp_target = f"indexInternal.es?action=internalSpacePass&getReward={m_bp.group(1)}&v={m_bp.group(2)}{sq_amp}"
+        elif el_sp_url:
+            bp_target = el_sp_url
+        elif tag_name == "a" and el_confirm:
+            raw_href = str(self._tag.get("href") or "")
+            if raw_href and raw_href != "#" and not raw_href.startswith("javascript:"):
+                bp_target = raw_href
+        if bp_target:
+            if el_confirm:
+
+                def _on_sp_accept(target: str = bp_target) -> None:
+                    self._driver._navigate_frame("F_Hauptframe", target)
+
+                self._driver._pending_alert = FakeAlert(self._driver, str(el_confirm), _on_sp_accept)
+            else:
+                self._driver._navigate_frame("F_Hauptframe", bp_target)
             return
 
         if tag_name == "a":
