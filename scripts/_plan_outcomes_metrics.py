@@ -27,6 +27,8 @@ SnapshotRow = tuple[float, int, Mapping[str, int], int | None]
 # (ts, {resource: stock}, {resource: warehouse capacity}) for one colony at one moment.
 StorageRow = tuple[float, Mapping[str, float], Mapping[str, float]]
 LevelUp = tuple[str, int, int]
+# (ts, id of the process that took the sample, {purpose: pages that process has loaded since it started}).
+PageSample = tuple[float, str, Mapping[str, float]]
 
 
 @dataclass(frozen=True)
@@ -223,12 +225,66 @@ def mean_in_period(rows: Sequence[tuple[float, float]], period: Period) -> float
     return sum(values) / len(values) if values else float("nan")
 
 
+def pages_by_purpose(samples: Sequence[PageSample], period: Period) -> dict[str, float]:
+    """Pages loaded inside the period by purpose, from the running counters in the evaluation samples.
+
+    A sample holds the pages its process has loaded since it started. The pages between two samples
+    of one process are the difference of the two. The first sample of a new process counts whole:
+    its counters started at zero after the sample before it. The very first sample read is only a
+    base, because nothing says when its process started.
+    """
+    pages: dict[str, float] = {}
+    prev: PageSample | None = None
+    for cur in samples:
+        if prev is not None and period.holds(cur[0]):
+            base = prev[2] if prev[1] == cur[1] else {}
+            for purpose, count in cur[2].items():
+                gained = count - base.get(purpose, 0.0)
+                if gained > 0.0:
+                    pages[purpose] = pages.get(purpose, 0.0) + gained
+        prev = cur
+    return dict(sorted(pages.items(), key=lambda item: (-item[1], item[0])))
+
+
+def page_report_lines(rec: Mapping[str, object]) -> list[str]:
+    """Render the page ledger of one period: pages by purpose, per executed action, and what a page brought in."""
+    raw = rec.get("pages")
+    pages = {str(k): float(v) for k, v in raw.items()} if isinstance(raw, Mapping) else {}
+    total = sum(pages.values())
+    if total <= 0.0:
+        return ["  pages loaded                   -"]
+
+    def number(key: str) -> float:
+        value = rec.get(key)
+        return float(value) if isinstance(value, (int, float)) and value == value else 0.0
+
+    hours, running = number("hours"), number("running_hours")
+    raw_kinds = rec.get("actions_by_kind")
+    kinds = {str(k).lower(): float(v) for k, v in raw_kinds.items()} if isinstance(raw_kinds, Mapping) else {}
+    per_action = [f"{k} {pages[k] / n:.1f}" for k, n in kinds.items() if n > 0 and pages.get(k, 0.0) > 0.0]
+    brought = (
+        ("attack", "loot", number("loot_per_hour") * hours),
+        ("recycle", "recycled", number("recycled_per_hour") * hours),
+        ("build", "into buildings", number("resources_into_buildings_per_hour") * hours),
+    )
+    per_page = [f"{k} {amount / pages[k]:,.0f} {what}" for k, what, amount in brought if pages.get(k, 0.0) > 0.0]
+    rate = f" ({total / running:,.0f} per running hour)" if running > 0.0 else ""
+    share = 100.0 * pages.get("untagged", 0.0) / total
+    return [
+        f"  pages loaded                   {total:,.0f}{rate}, {share:.1f}% without a purpose",
+        "    by purpose                   " + ", ".join(f"{k} {v:,.0f}" for k, v in list(pages.items())[:12]),
+        "    per executed action          " + (", ".join(per_action[:8]) or "-"),
+        "    brought in per page          " + (", ".join(per_page) or "-"),
+    ]
+
+
 __all__ = [
     "BUILDING_GROUPS",
     "RESOURCES",
     "STOP_GAP_SECONDS",
     "EmpireTimeline",
     "LevelUp",
+    "PageSample",
     "Period",
     "SeriesRow",
     "SnapshotRow",
@@ -238,6 +294,8 @@ __all__ = [
     "growth_pct_per_hour",
     "mean_in_period",
     "overlap_sum",
+    "page_report_lines",
+    "pages_by_purpose",
     "parse_utc",
     "running_stats",
     "spend_by_group",

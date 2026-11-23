@@ -15,6 +15,7 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
+from backend.core.page_purpose import PAGE_LEDGER
 from backend.db.repos import PLAN_EVAL_SAMPLE_SECONDS
 from backend.planner import ai as ai_mod
 from backend.planner.plan_eval import build_plan_eval_sample
@@ -167,6 +168,8 @@ def record_plan_eval_sample(
         empire = sample.get("empire")
         if isinstance(empire, dict):
             empire["runtime"] = _runtime_block(ctx, active_rec, now)
+            # Pages loaded since this process started, by purpose; `runtime.boot_id` says which process.
+            empire["pages"] = PAGE_LEDGER.snapshot()
         return bool(
             ctx.db.record_plan_eval_sample(
                 sample,
