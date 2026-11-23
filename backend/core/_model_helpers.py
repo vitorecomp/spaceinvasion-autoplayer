@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import copy
+from dataclasses import dataclass, field
 import math
 import os
 from typing import Protocol, runtime_checkable
@@ -12,6 +13,7 @@ from backend.core.coercion import (
     coerce_int,
     fmt_compact_int,
     safe_key,
+    safe_sequence,
 )
 
 BUILDING_ID_BY_NAME: dict[str, int] = {
@@ -334,3 +336,33 @@ def is_building_allowed_on_planet_type(
     if bid == 19:
         return False
     return not (ptype == "raid" and bid in RAID_COLONY_FORBIDDEN_BUILDINGS)
+
+
+@dataclass(frozen=True)
+class SpeedBonusTier:
+    """Single tier row from the universe Speed-Up table (e.g. ``<0.2%`` -> ``20x``)."""
+
+    max_spice_share_pct: float
+    factor: float
+
+
+@dataclass(frozen=True)
+class SpeedBonusStatus:
+    """Parsed header speed-bonus tooltip block carried on ``GameState``."""
+
+    active: bool | None = None
+    active_factor: float | None = None
+    active_until_text: str | None = None
+    active_until_ts: float | None = None
+    spice_first: int | None = None
+    spice_own: int | None = None
+    current_factor: float | None = None
+    points_goal: int | None = None
+    points_left: int | None = None
+    tiers: tuple[SpeedBonusTier, ...] = field(default_factory=tuple)
+
+    def __post_init__(self) -> None:
+        if type(self.tiers) is not tuple:
+            object.__setattr__(
+                self, "tiers", tuple(t for t in safe_sequence(self.tiers) if isinstance(t, SpeedBonusTier))
+            )

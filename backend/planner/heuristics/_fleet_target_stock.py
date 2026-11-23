@@ -8,6 +8,7 @@ import re
 
 from backend.combat.flight import normalize_coords
 from backend.combat.simulator import CombatReport, simulate_raid_outcome
+from backend.combat.specs import BASE_PLUNDER_PERCENT
 from backend.core.model import Resources
 from backend.planner.heuristics._common import _resources_from_dict, _safe_strategy_float, _safe_strategy_str
 
@@ -46,13 +47,20 @@ def own_raids_by_target(stats_sources: Sequence[Mapping[str, object]]) -> dict[s
     return {target: [raids[ts] for ts in sorted(raids)] for target, raids in grouped.items()}
 
 
-def stock_after_own_raids(stock: Resources, target: str, spied_ts: float, raids: Sequence[_OwnRaid]) -> Resources:
+def stock_after_own_raids(
+    stock: Resources,
+    target: str,
+    spied_ts: float,
+    raids: Sequence[_OwnRaid],
+    *,
+    plunder_percent: int = BASE_PLUNDER_PERCENT,
+) -> Resources:
     """Return what `target` is left with after the player's own raids since its last spy report.
 
-    A spy report can be a day old, and every raid takes up to half the stock. A raid whose battle
-    report gave the loot takes that loot. A raid still in flight, or one no report was matched to,
-    takes what its hulls can carry. Until 2026-11-21 the planner priced the second and third raid of
-    a day on stock the first had already carried off.
+    A spy report can be a day old, and every raid takes up to `plunder_percent`% of the stock.
+    A raid whose battle report gave the loot takes that loot. A raid still in flight, or one no
+    report was matched to, takes what its hulls can carry. Until 2026-11-21 the planner priced the
+    second and third raid of a day on stock the first had already carried off.
     """
     if spied_ts <= 0.0 or stock.is_zero():
         return stock
@@ -62,7 +70,11 @@ def stock_after_own_raids(stock: Resources, target: str, spied_ts: float, raids:
             continue
         loot = raid.loot
         if loot.is_zero() and raid.hulls:
-            loot = simulate_raid_outcome(raid.hulls, CombatReport(target_coords=target, resources=left)).expected_loot
+            loot = simulate_raid_outcome(
+                raid.hulls,
+                CombatReport(target_coords=target, resources=left),
+                plunder_percent=plunder_percent,
+            ).expected_loot
         left = Resources(
             pig_iron=max(0, left.pig_iron - loot.pig_iron),
             metal=max(0, left.metal - loot.metal),

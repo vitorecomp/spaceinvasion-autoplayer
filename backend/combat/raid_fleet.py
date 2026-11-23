@@ -13,10 +13,10 @@ from collections.abc import Mapping, Sequence
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import estimate_fleet_flight_seconds, ship_effective_speed
 from backend.combat.simulator import SpyReportLike, simulate_raid_outcome
+from backend.combat.specs import BASE_PLUNDER_PERCENT
 from backend.core.catalog import safe_int
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS, raid_hulls_docked
 
-PLUNDER_DIVISOR: int = 2
 # A raid on a target with an attack cap needs one part in this many of the empire's raid cargo room
 # (see `too_small_for_capped_target`). A whole number, so that no stock or hull count overflows a float.
 CAPPED_TARGET_CARGO_DIVISOR: int = 20
@@ -28,11 +28,12 @@ LARGE_RAID_MIN_LOOT: int = 100_000
 _RATE_CEILING: int = 10**18
 
 
-def lootable_resources(report: SpyReportLike) -> int:
-    """Return how much a raid with unlimited cargo room would take: half of each resource in stock."""
+def lootable_resources(report: SpyReportLike, *, plunder_percent: int = BASE_PLUNDER_PERCENT) -> int:
+    """Return how much a raid with unlimited cargo room would take at `plunder_percent`% of stock."""
+    pct = max(0, min(100, safe_int(plunder_percent, BASE_PLUNDER_PERCENT)))
     res = report.resources
     stock = (res.pig_iron, res.metal, res.kryptonite, res.spice)
-    return sum(max(0, safe_int(amount, 0)) // PLUNDER_DIVISOR for amount in stock)
+    return sum((max(0, safe_int(amount, 0)) * pct) // 100 for amount in stock)
 
 
 def _cargo_hulls_for(types: Sequence[str], docked: Mapping[str, int], loot: int) -> dict[str, int]:
@@ -55,6 +56,7 @@ def select_raid_fleet(
     target_coords: str,
     *,
     researches: Mapping[str, int] | None = None,
+    plunder_percent: int = BASE_PLUNDER_PERCENT,
 ) -> dict[str, int]:
     """Return the docked raid hulls that bring most loot per hour from the target of `report`.
 
@@ -66,8 +68,14 @@ def select_raid_fleet(
     hulls.
     """
     hulls = raid_hulls_docked(docked)
-    loot = lootable_resources(report)
-    if loot <= 0 or simulate_raid_outcome(hulls, report, attacker_researches=researches).defender_power > 0.0:
+    loot = lootable_resources(report, plunder_percent=plunder_percent)
+    if (
+        loot <= 0
+        or simulate_raid_outcome(
+            hulls, report, attacker_researches=researches, plunder_percent=plunder_percent
+        ).defender_power
+        > 0.0
+    ):
         return hulls
     cargo = {key: hulls[key] for key in RAID_CARGO_HULL_KEYS if key in hulls}
     fastest_first = sorted(cargo, key=lambda key: (-ship_effective_speed(key, researches), key))
@@ -87,19 +95,22 @@ def capped_target_cargo_floor(empire_cargo_room: int) -> int:
     return max(0, empire_cargo_room) // CAPPED_TARGET_CARGO_DIVISOR
 
 
-def too_small_for_capped_target(fleet: Mapping[str, int], report: SpyReportLike, floor: int) -> bool:
+def too_small_for_capped_target(
+    fleet: Mapping[str, int],
+    report: SpyReportLike,
+    floor: int,
+    *,
+    plunder_percent: int = BASE_PLUNDER_PERCENT,
+) -> bool:
     """Tell whether `fleet` would spend one attack of a capped target on a small load.
 
-    The server takes three attacks in 24 hours on a Spacia and on an active player, and an attack
-    frees up 24 hours after it was flown, so the hulls that happen to be docked at that moment take
-    it. On 2026-11-21 eleven of the 21 attacks that seven rich Spacia allowed were flown by two to
-    four Large transports or a few Small ones, 798,000 of cargo room on planets that held 3 to 32
-    million, and the fleets that fill an attack came home to targets with no attack left. A raid is
-    large when it carries `floor` or everything there is to take. An unknown stock passes: nothing
-    says the raid is small. The planner lets a small raid fly only as the first attack on a target in
-    24 hours, which leaves two attacks for a large fleet.
+    Active players allow three attacks in 24 hours and Spacia planets allow 3 plus specialization
+    extras; an attack frees up 24 hours after it was flown, so the hulls that happen to be docked
+    at that moment take it. A raid is large when it carries `floor` or everything there is to take.
+    An unknown stock passes: nothing says the raid is small. The planner lets a small raid fly only
+    as the first attack on a target in 24 hours, keeping remaining attacks for a large fleet.
     """
-    return fleet_cargo_capacity(fleet) < min(lootable_resources(report), max(0, floor))
+    return fleet_cargo_capacity(fleet) < min(lootable_resources(report, plunder_percent=plunder_percent), max(0, floor))
 
 
 def is_large_raid_loot(expected_loot: int, floor: int) -> bool:
@@ -115,7 +126,6 @@ def is_large_raid_loot(expected_loot: int, floor: int) -> bool:
 __all__ = [
     "CAPPED_TARGET_CARGO_DIVISOR",
     "LARGE_RAID_MIN_LOOT",
-    "PLUNDER_DIVISOR",
     "capped_target_cargo_floor",
     "is_large_raid_loot",
     "lootable_resources",

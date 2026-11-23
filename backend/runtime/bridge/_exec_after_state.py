@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, replace
 import time
 
 from backend.core.model import GameState, PlannedAction
-from backend.parsing import parse_home_metadata, parse_tutorial_from_home
+from backend.parsing import parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
@@ -35,6 +35,14 @@ def _extract_valid_observed_planet(res: ExecutionResult) -> tuple[int | None, bo
     return valid_pid, conf_bool
 
 
+def _clear_cached_research_queues(ctx: BridgeContext) -> None:
+    if ctx.last_state is not None and any(q.category == "research" for q in ctx.last_state.active_queues):
+        ctx.last_state = replace(
+            ctx.last_state,
+            active_queues=tuple(q for q in ctx.last_state.active_queues if q.category != "research"),
+        )
+
+
 def _record_with_updated_state(
     ctx: BridgeContext,
     state_cache: StateCacheService,
@@ -60,16 +68,18 @@ def _record_with_updated_state(
         and res_updated.active_planet_id != valid_obs_pid
     ):
         state_to_record = replace(res_updated, active_planet_id=valid_obs_pid)
-    if res.action.kind != "RESEARCH" and (
+    if res.action.kind not in ("RESEARCH", "CANCEL_RESEARCH") and (
         state_to_record.active_planet_id != state.active_planet_id
         or {p.planet_id: p.building_level(8) for p in state_to_record.planets}
         != {p.planet_id: p.building_level(8) for p in state.planets}
     ):
         state_to_record = replace(state_to_record, research_offers=())
+    if res.executed and res.action.kind == "CANCEL_RESEARCH":
+        _clear_cached_research_queues(ctx)
     after_state = state_cache.record_state(
         state_to_record,
         fetched_buildings=(res.action.kind in ("BUILD", "DEMOLISH_BUILDING")),
-        fetched_research=(res.action.kind == "RESEARCH"),
+        fetched_research=(res.action.kind in ("RESEARCH", "CANCEL_RESEARCH")),
         fetched_shipyard=(res.action.kind == "BUILD_SHIP"),
         fetched_home=(res.action.kind == "CLAIM_TUTORIAL"),
         observed_active_planet=(obs_conf_bool is True),
@@ -130,7 +140,7 @@ def _reread_snapshot_after_exec(
         ctx.last_research_sync_at = 0.0
         ctx.last_research_sync_sig = None
     inc_b = res.action.kind in ("BUILD", "DEMOLISH_BUILDING", "CLAIM_TUTORIAL")
-    inc_r = res.action.kind == "RESEARCH"
+    inc_r = res.action.kind in ("RESEARCH", "CANCEL_RESEARCH")
     inc_h = res.action.kind == "CLAIM_TUTORIAL"
     snap = state_cache.read_snapshot(
         client,
@@ -163,6 +173,8 @@ def _reread_snapshot_after_exec(
     ):
         snap = replace(snap, research_offers=())
         ctx.last_research_sync_sig = None
+    if res.executed and res.action.kind == "CANCEL_RESEARCH":
+        _clear_cached_research_queues(ctx)
     after_state = state_cache.record_state(
         snap,
         fetched_buildings=inc_b,
@@ -190,6 +202,7 @@ def _handle_return_home(
         and "sip-tab-universe" not in ret_html.lower()
     ):
         home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(ret_html)
+        h_sb = parse_speed_bonus(ret_html)
         tut_home = parse_tutorial_from_home(ret_html)
         p_ids = {p.planet_id for p in after_state.planets}
         updated = replace(
@@ -199,6 +212,7 @@ def _handle_return_home(
             fleet_alerts=h_al,
             newbie_protection=bool(h_newbie),
             speedup_factor=h_spd if h_spd is not None else after_state.speedup_factor,
+            speed_bonus=h_sb if h_sb is not None else after_state.speed_bonus,
             active_planet_id=(
                 home_pid if (home_pid is not None and home_pid in p_ids) else after_state.active_planet_id
             ),
@@ -255,7 +269,8 @@ def refresh_after_state_and_plan(
     else:
         state_to_record = res_updated if (not dry_run and isinstance(res_updated, GameState)) else state
         obs_flag = False
-        if not dry_run and obs_conf_bool is True:
+        track_obs = (not dry_run) or res.action.kind == "CANCEL_RESEARCH"
+        if track_obs and obs_conf_bool is True:
             obs_flag = True
             if (
                 valid_obs_pid is not None
@@ -314,6 +329,13 @@ def build_execution_summary(
         "action": serialize_action_fn(res.action, None),
         "next_action": next_action,
     }
+    if res.details is not None:
+        redacted_details = redact_api_payload(res.details)
+        summary["inspection"] = redacted_details
+        if isinstance(redacted_details, Mapping):
+            for key in ("row_text", "has_cancel_anchor", "cancel_text", "cancel_href", "other_anchor_hrefs"):
+                if key in redacted_details:
+                    summary[key] = redacted_details[key]
     if after_state is not None:
         enriched = hooks.on_attach_raid_stats(after_state) if hooks.on_attach_raid_stats is not None else after_state
         summary["state"] = sanitize_finite_json(asdict(enriched))

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from backend.combat.cargo import extract_target_debris_resources
 from backend.combat.flight import normalize_coords
 from backend.combat.simulator import CombatReport
+from backend.combat.specs import plunder_percent_for_specs
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.planner.heuristics._common import (
@@ -123,7 +124,10 @@ def _classify_occupied_target(
     res_map = raw.get("resources") if isinstance(raw.get("resources"), Mapping) else raw
     spied_ts = _safe_strategy_float(raw.get("last_spied_ts"), 0.0)
     spied_res = _resources_from_dict(res_map)
-    res = stock_after_own_raids(spied_res, norm_coords, spied_ts, ctx.own_raids.get(norm_coords, ()))
+    plunder_pct = plunder_percent_for_specs(getattr(ctx.state, "specs", None))
+    res = stock_after_own_raids(
+        spied_res, norm_coords, spied_ts, ctx.own_raids.get(norm_coords, ()), plunder_percent=plunder_pct
+    )
     raw_fleet_obj = raw.get("fleet")
     raw_fleet: Mapping[object, object] = raw_fleet_obj if isinstance(raw_fleet_obj, Mapping) else {}
     raw_defense_obj = raw.get("defense")

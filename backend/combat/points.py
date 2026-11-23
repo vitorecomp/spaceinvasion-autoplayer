@@ -15,8 +15,9 @@ from backend.combat._points_helpers import (
     MAX_ETA_FLOAT,
     MAX_JSON_SAFE,
     cap_eta_float,
+    points_for_resources,
+    resolve_server_points,
     safe_big_float,
-    safe_big_mul_div,
     safe_eta_str,
     safe_nonneg_int,
     safe_optional_finite_int,
@@ -129,7 +130,7 @@ def _sum_cost_resources(cost: Mapping[str, object], totals: dict[str, int]) -> N
 
 
 def estimate_account_points(state: GameState) -> dict[str, float]:
-    """Estimate empire points (1 pt / 1,000 resources) and Spice value across buildings, research, and fleet."""
+    """Estimate empire points ((Pig iron + Metal + Kryptonite) / 2,000; Spice excluded) and Spice value."""
     bld_res = {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0}
     flt_res = {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0}
     res_res = {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0}
@@ -174,9 +175,9 @@ def estimate_account_points(state: GameState) -> dict[str, float]:
             if isinstance(cost, Mapping):
                 _sum_cost_resources(cost, res_res)
 
-    bld_pts = cap_eta_float(safe_big_mul_div(sum(bld_res.values()), 1.0, POINTS_PER_RESOURCE_DIVISOR))
-    res_pts = cap_eta_float(safe_big_mul_div(sum(res_res.values()), 1.0, POINTS_PER_RESOURCE_DIVISOR))
-    flt_pts = cap_eta_float(safe_big_mul_div(sum(flt_res.values()), 1.0, POINTS_PER_RESOURCE_DIVISOR))
+    bld_pts = points_for_resources(bld_res)
+    res_pts = points_for_resources(res_res)
+    flt_pts = points_for_resources(flt_res)
     total_pts = cap_eta_float(bld_pts + res_pts + flt_pts)
 
     combined = {k: bld_res[k] + res_res[k] + flt_res[k] for k in bld_res}
@@ -306,13 +307,12 @@ def build_ranking_evolution(
     est = estimate_account_points(state)
     econ = estimate_hourly_economy(state)
     est_pts = safe_big_float(est["estimated_points"])
-    server_pts = (
-        min(MAX_JSON_SAFE, safe_nonneg_int(state.account_points, 0)) if state.account_points is not None else None
-    )
+    server_pts = resolve_server_points(state, history)
     server_rank = safe_optional_finite_int(state.account_rank)
     if server_rank is not None:
         server_rank = max(0, min(MAX_JSON_SAFE, server_rank))
-    baseline_pts = cap_eta_float(max(safe_big_float(server_pts or 0), est_pts))
+    # Use server points whenever known so AZ matches the game rather than an overestimate.
+    baseline_pts = cap_eta_float(safe_big_float(server_pts)) if server_pts is not None else cap_eta_float(est_pts)
 
     az = attack_zone_for_points(baseline_pts)
     rate_hr = cap_eta_float(safe_finite_float(econ["pts_per_hr_steady"], 0.0))
@@ -361,11 +361,16 @@ def build_combat_overview(
     planet: PlanetState | None = None,
     *,
     safety_margin: float = 1.4,
+    history: Sequence[Mapping[str, object]] | None = None,
 ) -> dict[str, object]:
     """Build combat readiness, AZ bounds, stationed ships/defense, and Escape flight data."""
     est = estimate_account_points(state)
-    srv_pts = safe_nonneg_int(state.account_points, 0) if state.account_points is not None else 0
-    baseline_pts = max(safe_big_float(srv_pts), safe_big_float(est["estimated_points"]))
+    server_pts = resolve_server_points(state, history)
+    baseline_pts = (
+        cap_eta_float(safe_big_float(server_pts))
+        if server_pts is not None
+        else cap_eta_float(safe_big_float(est["estimated_points"]))
+    )
     az = attack_zone_for_points(baseline_pts)
     return build_combat_overview_payload(
         state,

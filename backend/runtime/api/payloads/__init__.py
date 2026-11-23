@@ -27,12 +27,16 @@ from backend.runtime.api.payloads.dashboard import (
     GalaxySweepPayload,
     GameStatePayload,
     HealthPayload,
+    PageFrameInfo,
+    PageFramesPayload,
     PlanetGoalEntry,
     PodmanStatusPayload,
     SettingGroupSchemaPayload,
     SettingItemSchemaPayload,
     SettingOptionPayload,
     SettingsSchemaPayload,
+    SpeedBonusState,
+    SpeedBonusTierItem,
     TutorialState,
     TutorialTaskItem,
 )
@@ -65,6 +69,10 @@ from backend.runtime.api.payloads.planners import (
     PlannerJobState,
     YearlyShipsSummaryRow,
     YearlyShipsWeekPoint,
+)
+from backend.runtime.api.payloads.research import (
+    CancelResearchInspection,
+    CancelResearchResponse,
 )
 from backend.runtime.api.payloads.state import (
     PAGE_TITLES,
@@ -101,6 +109,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     LootRecycleBucket,
     LootRecycleSummary,
     PlannedActionData,
+    CancelResearchInspection,
+    CancelResearchResponse,
     StrategyConfigData,
     PlannerJobState,
     FieldConflictCandidate,
@@ -149,6 +159,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     FleetAlertItem,
     TutorialTaskItem,
     TutorialState,
+    SpeedBonusTierItem,
+    SpeedBonusState,
     GameStatePayload,
     PlanetGoalEntry,
     ConfigOptimizerGoalsPayload,
@@ -161,6 +173,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     SettingItemSchemaPayload,
     SettingGroupSchemaPayload,
     SettingsSchemaPayload,
+    PageFrameInfo,
+    PageFramesPayload,
 )
 
 __all__ = [
@@ -181,6 +195,8 @@ __all__ = [
     "AiPlannerTransportFleetStatus",
     "BotControlPayload",
     "BuildingResourceRequestItem",
+    "CancelResearchInspection",
+    "CancelResearchResponse",
     "ColonyAttemptCoordStats",
     "ColonyAttemptItem",
     "ColonyAttemptsSummary",
@@ -209,6 +225,8 @@ __all__ = [
     "NotificationsState",
     "PAGE_TITLES",
     "PAYLOAD_MODELS",
+    "PageFrameInfo",
+    "PageFramesPayload",
     "PageKey",
     "PlanetData",
     "PlanetEnergy",
@@ -234,6 +252,8 @@ __all__ = [
     "ShipLedgerPayload",
     "ShipLedgerShipCount",
     "ShipLedgerSummary",
+    "SpeedBonusState",
+    "SpeedBonusTierItem",
     "StrategyConfigData",
     "TutorialState",
     "TutorialTaskItem",

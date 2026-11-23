@@ -29,6 +29,7 @@ class ClientSessionState:
     last_home_daily_bonus_present: bool | None = None
     driver_lock: threading.RLock = field(default_factory=threading.RLock)
     dom_healthy_epoch: int = 0
+    reset_frame_on_close: bool = True
     hooks: ClientFacadeHooks | None = None
 
     def pace(self, *, priority: str = "normal", cost: int = 1) -> float:

@@ -40,6 +40,7 @@ _SUPPORTED_KINDS: frozenset[str] = frozenset(
         "CLAIM_TUTORIAL",
         "ACTIVATE_TRANSMITTER",
         "RESEARCH",
+        "CANCEL_RESEARCH",
         "BUILD_SHIP",
         "THROTTLE_BUILDING",
         "ESCAPE_FLIGHT",
@@ -53,7 +54,7 @@ _SUPPORTED_KINDS: frozenset[str] = frozenset(
     }
 )
 _TARGET_ID_REQUIRED_KINDS: frozenset[str] = frozenset(
-    {"BUILD", "DEMOLISH_BUILDING", "RESEARCH", "BUILD_SHIP", "THROTTLE_BUILDING"}
+    {"BUILD", "DEMOLISH_BUILDING", "RESEARCH", "CANCEL_RESEARCH", "BUILD_SHIP", "THROTTLE_BUILDING"}
 )
 
 
@@ -239,7 +240,7 @@ class ActionExecutor(ExecutorCompatMixin):
     def remaining_hourly_budget(self) -> int:
         return self._ctx.remaining_hourly_budget()
 
-    def _check_pre_dispatch_guards(self, action: PlannedAction) -> ExecutionResult | None:
+    def _check_pre_dispatch_guards(self, action: PlannedAction, *, has_client: bool = False) -> ExecutionResult | None:
         if not action.executable_now:
             return ExecutionResult(
                 executed=False,
@@ -261,7 +262,7 @@ class ActionExecutor(ExecutorCompatMixin):
                 action=action,
                 message=f"Skipped: {action.kind} action missing target_id.",
             )
-        if self.dry_run:
+        if self.dry_run and not (action.kind == "CANCEL_RESEARCH" and has_client):
             suffix = _format_dry_run_suffix(action)
             return ExecutionResult(
                 executed=False,
@@ -290,7 +291,12 @@ class ActionExecutor(ExecutorCompatMixin):
                     action=action,
                     message=f"Guarded: live {action.kind} requires {flag_txt} in config.",
                 )
-        if self.enforce_hourly_cap and action.kind != "SCAN_GALAXY" and self.remaining_hourly_budget() <= 0:
+        if (
+            self.enforce_hourly_cap
+            and action.kind != "SCAN_GALAXY"
+            and not (self.dry_run and action.kind == "CANCEL_RESEARCH")
+            and self.remaining_hourly_budget() <= 0
+        ):
             return ExecutionResult(
                 executed=False,
                 dry_run=False,
@@ -310,7 +316,7 @@ class ActionExecutor(ExecutorCompatMixin):
         """Execute one approved action with rate, permission, and active-planet guards."""
         self._ctx.reset_observed_planet()
         act = coerce_planned_action(action)
-        guarded = self._check_pre_dispatch_guards(act)
+        guarded = self._check_pre_dispatch_guards(act, has_client=client is not None)
         if guarded is not None:
             return guarded
         if client is None:
@@ -329,6 +335,8 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._colony_ops.execute_abandon_colony(client, state, act)
         elif kind == "RESEARCH":
             res = self._build_ops.execute_research(client, state, act)
+        elif kind == "CANCEL_RESEARCH":
+            res = self._build_ops.execute_cancel_research(client, state, act, dry_run=self.dry_run)
         elif kind == "BUILD_SHIP":
             res = self._build_ops.execute_build_ship(client, state, act)
         elif kind == "THROTTLE_BUILDING":

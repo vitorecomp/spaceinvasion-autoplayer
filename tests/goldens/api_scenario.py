@@ -310,6 +310,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("027_sync_economy", "sync_economy", dry_run=True),
     _cmd("028_claim_tutorial_dry", "claim_tutorial", dry_run=True),
     _cmd("029_navigate_buildings", "navigate", dry_run=True, action="internalBuildings"),
+    _cmd("029b_page_frames", "page_frames"),
     _cmd("030_scan_galaxy_dry", "scan_galaxy", dry_run=True, galaxy=3, system=120),
     _cmd("031_spy_dry", "spy", dry_run=True, target_coords="03:120:03"),
     _cmd("032_attack_dry", "attack", dry_run=True, target_coords="03:120:03"),
@@ -433,6 +434,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("131_db_verify", "db_verify"),
     ApiStep(case="140_get_health", get="/health"),
     ApiStep(case="141_get_dashboard", get="/dashboard?refresh=0"),
+    _cmd("142_cancel_research_dry", "cancel_research", research_id=1, level=5),
 )
 
 

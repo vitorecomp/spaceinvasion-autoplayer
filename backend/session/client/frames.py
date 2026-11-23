@@ -13,6 +13,7 @@ from selenium.webdriver.common.by import By
 
 from backend.core.coercion import cap_json_int, coerce_int
 from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client._frames_inspect import PageFramesSnapshot, read_page_frames_impl
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -383,3 +384,12 @@ class FrameNavigator:
             html = str(self._state.driver.page_source or "")
         self._guards.check_page_guards(html)
         return html
+
+    def read_page_frames(
+        self,
+        *,
+        frame: str | None = None,
+        include_html: bool = False,
+    ) -> PageFramesSnapshot:
+        """Inspect all frames in the game window without loading any page."""
+        return read_page_frames_impl(self._state, frame=frame, include_html=include_html)

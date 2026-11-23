@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 
 from backend.core.model import GameState, PlanetState, PlannedAction
+from backend.core.page_purpose import RANK_ACTION, page_purpose
 from backend.planner.heuristics import attach_action_etas
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_after_state import (
@@ -136,7 +137,37 @@ class ActionExecutionService:
         manual_queue_id: int | None = None,
         source: str = "api",
     ) -> dict[str, object]:
-        """Run preflight checks, execute `action`, persist side-effects, refresh state, and summarize."""
+        """Run preflight checks, execute `action`, persist side-effects, refresh state, and summarize.
+
+        Every page loaded on the way, the checks before and the state read after included, is counted
+        under the kind of the action: that is what the action costs in pages.
+        """
+        with page_purpose(action.kind, rank=RANK_ACTION):
+            return self._execute_and_summarize(
+                cmd,
+                client,
+                state,
+                action,
+                dry_run=dry_run,
+                return_home=return_home,
+                active_planet_confirmed=active_planet_confirmed,
+                manual_queue_id=manual_queue_id,
+                source=source,
+            )
+
+    def _execute_and_summarize(
+        self,
+        cmd: str,
+        client: GameBrowserClient | None,
+        state: GameState,
+        action: PlannedAction,
+        *,
+        dry_run: bool,
+        return_home: bool,
+        active_planet_confirmed: bool,
+        manual_queue_id: int | None,
+        source: str,
+    ) -> dict[str, object]:
         ctx = self._ctx
         planned_list = attach_action_etas(state, [action])
         planned: PlannedAction = planned_list[0] if planned_list else action

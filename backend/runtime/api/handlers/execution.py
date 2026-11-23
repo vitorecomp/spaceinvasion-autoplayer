@@ -1,4 +1,4 @@
-"""Registration entrypoint for all 20 browser execution API commands."""
+"""Registration entrypoint for all 21 browser execution API commands."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from backend.runtime.api.registry import CommandRegistry
 
 
 def register_execution_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register all 20 browser execution commands onto `registry`."""
+    """Register all 21 browser execution commands onto `registry`."""
     register_nav_handlers(registry)
     register_build_handlers(registry)
     register_economy_handlers(registry)

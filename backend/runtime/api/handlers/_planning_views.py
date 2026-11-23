@@ -204,7 +204,10 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
             disp_st = bridge.names.apply_custom_planet_names_to_state(bridge.ctx.last_state) or bridge.ctx.last_state
             planet = bridge.ctx.resolve_planet(disp_st, pid) if pid is not None else disp_st.active_planet()
             combat = build_combat_overview(
-                disp_st, planet, safety_margin=bridge.ctx.strategy_config.combat_safety_margin
+                disp_st,
+                planet,
+                safety_margin=bridge.ctx.strategy_config.combat_safety_margin,
+                history=bridge.ctx.rank_samples,
             )
             return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
@@ -214,7 +217,12 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
         )
         disp_st = bridge.names.apply_custom_planet_names_to_state(state) or state
         planet = bridge.ctx.resolve_planet(disp_st, pid) if pid is not None else disp_st.active_planet()
-        combat = build_combat_overview(disp_st, planet, safety_margin=bridge.ctx.strategy_config.combat_safety_margin)
+        combat = build_combat_overview(
+            disp_st,
+            planet,
+            safety_margin=bridge.ctx.strategy_config.combat_safety_margin,
+            history=bridge.ctx.rank_samples,
+        )
         return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
     with bridge.ctx.lock:

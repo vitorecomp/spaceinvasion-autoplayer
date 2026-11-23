@@ -1,4 +1,4 @@
-"""Scanned-system normalization and 3/24h Bash tracker hydration for fleet mission planning."""
+"""Scanned-system normalization and Bash tracker hydration for fleet mission planning."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 import re
 
 from backend.combat.flight import BashTracker, normalize_coords
+from backend.combat.specs import spacia_attack_limit_for_specs
 from backend.core import catalog
 from backend.core.model import GameState
 from backend.planner.heuristics._common import (
@@ -114,7 +115,7 @@ def _hydrate_bash_tracker(
     ref_now: float,
 ) -> tuple[BashTracker, dict[str, float], list[Mapping[str, object]]]:
     """Hydrate `BashTracker` and `latest_battle_by_sys` from state and external `raid_stats`."""
-    bash_tracker = BashTracker()
+    bash_tracker = BashTracker(spacia_max_24h=spacia_attack_limit_for_specs(getattr(state, "specs", None)))
     latest_battle_by_sys: dict[str, float] = {}
     stats_sources: list[Mapping[str, object]] = []
     state_rs = getattr(state, "raid_stats", None)
@@ -155,7 +156,7 @@ def _hydrate_bash_tracker(
                     hist_entries.append((min(hts, ref_now), idx_h, norm_hc, bool(hrow.get("is_exempt", False))))
         _record_bash_blocks_from_source(rs_src, bash_tracker, ref_now, skew_max, max_until_ts)
     hist_entries.sort(key=lambda item: (item[0], item[1]))
-    # A raid on a Spacia counts toward its three attacks in 24 hours even when its row says exempt:
+    # A raid on a Spacia counts toward its 24-hour attack limit even when its row says exempt:
     # rows written before 2026-11-21 marked every Spacia raid exempt.
     spacia = {
         normalize_coords(catalog.safe_key(row.get("coords") or row.get("target_coords") or ""))

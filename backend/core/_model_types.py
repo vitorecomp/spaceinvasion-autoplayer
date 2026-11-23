@@ -6,6 +6,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from backend.core._model_helpers import (
+    SpeedBonusStatus as SpeedBonusStatus,
+)
+from backend.core._model_helpers import (
+    SpeedBonusTier as SpeedBonusTier,
+)
+from backend.core._model_helpers import (
     contains_non_dict_mapping,
     deep_plain_value,
     normalize_int_mapping,
@@ -325,6 +331,7 @@ class GameState:
     account_rank: int | None = None
     raid_targets: tuple[dict[str, object], ...] = field(default_factory=tuple)
     raid_stats: dict[str, object] = field(default_factory=dict)
+    speed_bonus: SpeedBonusStatus | None = None
 
     def __post_init__(self) -> None:
         for attr, mapping in (

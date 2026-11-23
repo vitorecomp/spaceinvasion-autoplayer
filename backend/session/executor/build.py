@@ -8,6 +8,7 @@ from backend.core import catalog
 from backend.parsing.models import GameState
 from backend.parsing.overview import parse_home_metadata
 from backend.parsing.pages import parse_buildings_page, parse_research_page, parse_unit_factory_page
+from backend.session.executor._build_cancel_research import execute_cancel_research_impl
 from backend.session.executor._build_helpers import (
     resolve_tutorial_form_locators,
     submit_shipyard_order_dom,
@@ -315,3 +316,15 @@ class BuildOps:
         """Adjust a resource building's production percentage on `internalEconomy`."""
         act = as_planned_action(action)
         return execute_throttle_building_impl(self._ctx, self._selector, client, state, act)
+
+    def execute_cancel_research(
+        self,
+        client: BrowserClientLike,
+        state: GameState,
+        action: ActionInput,
+        *,
+        dry_run: bool = False,
+    ) -> ExecutionResult:
+        """Inspect or safely cancel the currently running research on `internalResearch`."""
+        act = as_planned_action(action)
+        return execute_cancel_research_impl(self._ctx, self._selector, client, state, act, dry_run=dry_run)

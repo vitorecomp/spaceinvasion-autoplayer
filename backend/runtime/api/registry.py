@@ -9,6 +9,7 @@ from types import UnionType
 from typing import Any, Generic, TypeVar, Union, get_args, get_origin, get_type_hints
 
 from backend.core.catalog.json_sanitize import sanitize_json_tree
+from backend.core.page_purpose import RANK_COMMAND, page_purpose
 from backend.runtime.api.validation import (
     ApiRequestError,
     FieldBounds,
@@ -119,7 +120,7 @@ class CommandRegistry(Generic[B]):
         lock_ctx: AbstractContextManager[object] = (
             browser_lock if (spec.needs_browser and browser_lock is not None) else nullcontext()
         )
-        with lock_ctx:
+        with lock_ctx, page_purpose(cmd, rank=RANK_COMMAND):
             result = spec.handler(bridge, parsed_params)
 
         shaped: dict[str, object] = dict(result)

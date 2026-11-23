@@ -14,7 +14,7 @@ from backend.planner.heuristics import AI_INFRA_CARGO_TAG
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_cooldown_s
-from backend.runtime.bridge._helpers import bounded_api_str, safe_api_float, safe_api_int
+from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
 from backend.runtime.bridge._ledgers_plan_eval import safe_action_details
 from backend.runtime.bridge.intel_sync import IntelSyncService
@@ -277,7 +277,7 @@ def apply_raid_transport_ship_colony_effects(
             or "inactive" in reason_l
             or "yellow" in reason_l
         )
-        # A raid on a Spacia counts toward its three attacks in 24 hours; one on an inactive player does not.
+        # A raid on a Spacia counts toward its 24-hour attack limit; one on an inactive player does not.
         ctx.db.record_raid(t_coords, is_exempt=is_inactive and not is_spacia, outcome=res.message)
         state_cache.refresh_raid_targets_locked(limit=100, state_override=state)
 
@@ -327,6 +327,11 @@ def record_action_and_manual_queue(
     """Append action telemetry to DB, complete matching manual queue entries, and raise alerts."""
     if ctx.db is None:
         return
+    details = safe_action_details(ctx, res.action)
+    if res.details is not None:
+        merged_details: dict[str, object] = dict(details) if isinstance(details, Mapping) else {}
+        merged_details["inspection"] = redact_api_payload(res.details)
+        details = merged_details
     ctx.db.record_action(
         source=source,
         command=cmd,
@@ -334,7 +339,7 @@ def record_action_and_manual_queue(
         executed=res.executed,
         dry_run=res.dry_run,
         message=res.message,
-        details=safe_action_details(ctx, res.action),
+        details=details,
     )
     if res.executed and not dry_run:
         if manual_queue_id is not None and hooks.on_record_manual_queue_completion is not None:

@@ -33,6 +33,18 @@ from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
 from backend.session.executor import ActionExecutor
 
+_DIRECT_URL_FALLBACK_ACTIONS: frozenset[str] = frozenset(
+    {
+        "internalStatistics",
+        "internalToplist",
+        "internalUniverse",
+        "internalSettings",
+        "internalAlienScan",
+        "internalAlienShop",
+        "internalAlienBossRanking",
+    }
+)
+
 
 @dataclass(frozen=True)
 class NavigateParams:
@@ -74,10 +86,7 @@ def _navigate_open_html(client: GameBrowserClient, action: str, params: Navigate
     except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
         raise
     except BRIDGE_RUNTIME_ERRORS:
-        if (
-            action not in ("internalStatistics", "internalToplist", "internalUniverse", "internalSettings")
-            or client.driver is None
-        ):
+        if action not in _DIRECT_URL_FALLBACK_ACTIONS or client.driver is None:
             raise
         sid_q = str(client._resolve_sid_query() or "")
         q_str = f"action={action}" + (f"&{sid_q}" if sid_q else "")

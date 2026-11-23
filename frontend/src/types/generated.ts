@@ -222,6 +222,47 @@ export interface PlannedActionData {
   [key: string]: any;
 }
 
+export interface CancelResearchInspection {
+  running: boolean;
+  matches_expected: boolean;
+  page_planet_id?: number | null;
+  row_planet_id?: number | null;
+  row_planet_coords?: string;
+  row_research_id?: number | null;
+  row_name?: string;
+  row_level?: number | null;
+  row_text?: string | null;
+  remaining_text?: string;
+  progress_text?: string;
+  has_cancel_anchor?: boolean;
+  cancel_text?: string | null;
+  cancel_href?: string | null;
+  other_anchor_hrefs?: string[];
+  confirmation_kind?: string | null;
+  confirmation_detail?: string | null;
+  observed_after_click?: string[];
+  [key: string]: any;
+}
+
+export interface CancelResearchResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  validated: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  action?: PlannedActionData | null;
+  next_action?: PlannedActionData | null;
+  row_text?: string | null;
+  has_cancel_anchor?: boolean;
+  cancel_text?: string | null;
+  cancel_href?: string | null;
+  other_anchor_hrefs?: string[];
+  inspection?: CancelResearchInspection | null;
+  [key: string]: any;
+}
+
 export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
@@ -1017,12 +1058,31 @@ export interface TutorialState {
   tasks?: TutorialTaskItem[];
 }
 
+export interface SpeedBonusTierItem {
+  max_spice_share_pct?: number;
+  factor?: number;
+}
+
+export interface SpeedBonusState {
+  active?: boolean | null;
+  active_factor?: number | null;
+  active_until_text?: string | null;
+  active_until_ts?: number | null;
+  spice_first?: number | null;
+  spice_own?: number | null;
+  current_factor?: number | null;
+  points_goal?: number | null;
+  points_left?: number | null;
+  tiers?: SpeedBonusTierItem[];
+}
+
 export interface GameStatePayload {
   universe_id?: number;
   user_id?: number;
   nickname?: string;
   timestamp?: number;
   speedup_factor?: number;
+  speed_bonus?: SpeedBonusState | null;
   active_planet_id?: number;
   planets?: PlanetData[];
   researches?: Record<string, number>;
@@ -1204,6 +1264,23 @@ export interface SettingsSchemaPayload {
   all_keys: string[];
   bool_keys: string[];
   number_defaults: Record<string, number>;
+}
+
+export interface PageFrameInfo {
+  name: string;
+  url: string;
+  html_bytes: number;
+  [key: string]: any;
+}
+
+export interface PageFramesPayload {
+  ok?: boolean;
+  command?: string;
+  frames?: PageFrameInfo[];
+  frame?: string | null;
+  html_bytes?: number | null;
+  html?: string | null;
+  [key: string]: any;
 }
 
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
@@ -1670,7 +1747,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-raid_min_loot_spice_eq",
           "title": "Minimum Raid Plunder Threshold (Spice Eq)",
           "boundsLabel": "default: 1500 · >= 0 SpEq",
-          "description": "Minimum expected 50% raid plunder converted into Spice-equivalent units (4 : 2 : 2 : 1 standard value) required before committing cargo hulls, Spice flight fuel, and a 1 + b10 fleet slot to an ATTACK mission. Accepts floats of 0 or higher.",
+          "description": "Minimum expected raid plunder (50% base, or 53%/57%/65%/70% with Fleeter tier 1–4) converted into Spice-equivalent units (4 : 2 : 2 : 1 standard value) required before committing cargo hulls, Spice flight fuel, and a 1 + b10 fleet slot to an ATTACK mission. Accepts floats of 0 or higher.",
           "control": "number",
           "defaultValue": 1500.0,
           "min": 0.0,

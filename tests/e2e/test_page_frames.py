@@ -1,0 +1,104 @@
+"""E2E fake-browser tests for `page_frames` and new `navigate` alien subpages."""
+
+from __future__ import annotations
+
+import json
+
+import requests
+
+from tests.e2e.harness import E2ETestHarness, FakeSpaceInvasionServer
+
+
+def test_e2e_page_frames_lists_redacts_and_preserves_focus() -> None:
+    secret_sid = "tok_secret_menu_7742"
+    srv = FakeSpaceInvasionServer(sid=secret_sid, sid_mode="prefixed")
+    with E2ETestHarness(server=srv) as h:
+        views_before = len(srv.page_view_log)
+
+        # 1. List all frames without loading any page; focus starts at default_content.
+        listed = h.api.send_command({"command": "page_frames"})
+        assert listed["ok"] is True
+        assert listed["command"] == "page_frames"
+        assert len(srv.page_view_log) == views_before
+        assert "html" not in listed
+
+        frames = listed["frames"]
+        assert [f["name"] for f in frames] == ["F_Navi", "F_planets", "F_Hauptframe"]
+        for frame_info in frames:
+            assert "sid=REDACTED" in frame_info["url"]
+            assert secret_sid not in frame_info["url"]
+            assert frame_info["html_bytes"] == len(h.driver.frame_html(frame_info["name"]))
+        assert h.driver._current_frame is None
+
+        # 2. Fetch F_Navi HTML with focus starting inside F_Hauptframe; focus must stay F_Hauptframe.
+        h.driver.switch_to.frame("F_Hauptframe")
+        dumped = h.api.send_command({"command": "page_frames", "frame": "F_Navi", "include_html": True})
+        assert len(srv.page_view_log) == views_before
+        assert dumped["ok"] is True
+        assert dumped["frame"] == "F_Navi"
+        assert dumped["html_bytes"] == len(h.driver.frame_html("F_Navi"))
+        assert "internalBuildings" in dumped["html"]
+        assert "SI_TPL.menu" in dumped["html"]
+        assert "REDACTED" in dumped["html"]
+        assert secret_sid not in json.dumps(dumped)
+        assert h.driver._current_frame == "F_Hauptframe"
+        assert h.driver.page_source == h.driver.frame_html("F_Hauptframe")
+
+        # 3. Fetch frame metadata without include_html.
+        meta_only = h.api.send_command({"command": "page_frames", "frame": "F_Navi", "include_html": False})
+        assert meta_only["frame"] == "F_Navi"
+        assert "html" not in meta_only
+        assert h.driver._current_frame == "F_Hauptframe"
+
+        # 4. Unknown frame returns a clear HTTP 400 error and still leaves focus intact.
+        bad_resp = requests.post(
+            f"{h.base_url}/command",
+            json={"command": "page_frames", "frame": "F_DoesNotExist", "include_html": True},
+            timeout=5.0,
+        )
+        assert bad_resp.status_code == 400
+        bad_body = bad_resp.json()
+        assert bad_body["ok"] is False
+        assert "F_DoesNotExist" in bad_body["error"]
+        assert "F_Navi" in bad_body["error"]
+        assert len(srv.page_view_log) == views_before
+        assert h.driver._current_frame == "F_Hauptframe"
+
+
+def test_e2e_navigate_accepts_alien_subpages_and_refuses_unknown() -> None:
+    secret_sid = "tok_alien_nav_9911"
+    srv = FakeSpaceInvasionServer(sid=secret_sid, sid_mode="prefixed")
+    with E2ETestHarness(server=srv) as h:
+        srv.page_view_log.clear()
+        for action in ("internalAlienScan", "internalAlienShop", "internalAlienBossRanking"):
+            res = h.api.send_command({"command": "navigate", "action": action, "include_html": True})
+            assert res["ok"] is True
+            assert res["action"] == action
+            assert res["html_bytes"] > 0
+            assert f"Screen: {action}" in res["html"]
+            assert secret_sid not in json.dumps(res)
+
+            frames_now = h.api.send_command({"command": "page_frames"})
+            haupt = next(f for f in frames_now["frames"] if f["name"] == "F_Hauptframe")
+            assert f"action={action}" in haupt["url"]
+            assert "sid=REDACTED" in haupt["url"]
+            assert secret_sid not in haupt["url"]
+
+        # Plain page loads only: no forms submitted, no fleets launched.
+        assert srv.action_log == []
+        assert srv.launched_fleets == []
+        assert [v["action"] for v in srv.page_view_log] == [
+            "internalAlienScan",
+            "internalAlienShop",
+            "internalAlienBossRanking",
+        ]
+
+        views_before = len(srv.page_view_log)
+        bad_resp = requests.post(
+            f"{h.base_url}/command",
+            json={"command": "navigate", "action": "internalAlienUnknown"},
+            timeout=5.0,
+        )
+        assert bad_resp.status_code == 400
+        assert bad_resp.json()["ok"] is False
+        assert len(srv.page_view_log) == views_before

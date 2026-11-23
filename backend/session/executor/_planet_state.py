@@ -19,8 +19,10 @@ from backend.parsing.pages import (
     parse_building_queue,
     parse_buildings_page,
     parse_research_page,
+    parse_running_research_row,
     parse_unit_factory_page,
 )
+from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.tutorial import parse_tutorial_from_home
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
@@ -282,6 +284,7 @@ def build_updated_state_impl(
 
     tutorial = prev_state.tutorial if prev_state is not None else None
     speedup = prev_state.speedup_factor if prev_state is not None else None
+    speed_bonus = prev_state.speed_bonus if prev_state is not None else None
     newbie = prev_state.newbie_protection if prev_state is not None else False
     merged_queues = list(prev_state.active_queues) if prev_state is not None else []
     alerts = prev_state.fleet_alerts if prev_state is not None else ()
@@ -293,6 +296,9 @@ def build_updated_state_impl(
         parsed_pid = home_pid
         if h_speedup is not None:
             speedup = h_speedup
+        h_speed_bonus = parse_speed_bonus(page_html)
+        if h_speed_bonus is not None:
+            speed_bonus = h_speed_bonus
         newbie = bool(h_newbie)
         merged_queues = list(h_queues)
         alerts = h_alerts
@@ -322,7 +328,7 @@ def build_updated_state_impl(
         if active_res:
             res_jobs = [QueueJob(category="research", name=o.name, target_level=o.target_level) for o in active_res]
             merged_queues = [q for q in merged_queues if q.category != "research"] + res_jobs
-        elif parsed_offers:
+        elif parsed_offers or (action.kind == "CANCEL_RESEARCH" and parse_running_research_row(page_html) is None):
             merged_queues = [q for q in merged_queues if q.category != "research"]
 
     if include_shipyard and page_html and active_idx is not None:
@@ -341,6 +347,7 @@ def build_updated_state_impl(
         fleet_alerts=alerts,
         research_offers=research_offers,
         speedup_factor=speedup,
+        speed_bonus=speed_bonus,
         newbie_protection=newbie,
         account_points=account_points,
         account_rank=account_rank,

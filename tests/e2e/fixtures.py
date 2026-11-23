@@ -13,6 +13,7 @@ from backend.combat.points import (
     estimate_planet_hourly_economy,
 )
 from backend.combat.simulator import simulate_raid_outcome
+from backend.combat.specs import plunder_percent_for_specs
 from backend.core import catalog as game_data
 from backend.core.catalog import SHIP_SLUG_BY_KEY
 from backend.parsing.models import SpyReport
@@ -424,7 +425,7 @@ def evaluate_sequence_score(
         for t in (state.raid_targets or ())
         if (t.get("coords") or t.get("target_coords"))
     }
-    bash = BashTracker()
+    bash = BashTracker(specs=state.specs)
 
     def _current_state_obj() -> GameState:
         plist = []
@@ -555,6 +556,7 @@ def evaluate_sequence_score(
                 rep,
                 attacker_researches=sim_researches,
                 safety_margin=cfg.combat_safety_margin,
+                plunder_percent=plunder_percent_for_specs(state.specs),
             )
             if not combat.safe_to_attack:
                 violations.append(f"Unsafe combat ratio {combat.power_ratio:.2f} at {t_coords}")

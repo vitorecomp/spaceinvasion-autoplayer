@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from backend.core.model import GameState, PlanetState, PlannedAction, homeworld_planet_id
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
+from backend.runtime.api.handlers._exec_nav_frames import register_page_frames_handler
 from backend.runtime.api.handlers._exec_nav_pages import (
     NavigateParams,
     SyncMessagesParams,
@@ -281,7 +282,8 @@ def _cmd_activate_transmitter(bridge: BrowserBridgeFacade, params: ActivateTrans
 
 
 def register_nav_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register `sync_planet_names`, `navigate`, `scan_galaxy`, `activate_transmitter`, `sync_messages`."""
+    """Register `sync_planet_names`, `navigate`, `page_frames`, `scan_galaxy`, `activate_transmitter`, `sync_messages`."""
+    register_page_frames_handler(registry)
     registry.command(
         "sync_planet_names",
         needs_browser=True,

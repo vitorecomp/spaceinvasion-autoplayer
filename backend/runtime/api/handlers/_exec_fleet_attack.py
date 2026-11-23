@@ -9,6 +9,7 @@ import time
 
 from backend.combat.raid_fleet import select_raid_fleet
 from backend.combat.simulator import simulate_raid_outcome
+from backend.combat.specs import BASE_ACTIVE_ATTACKS_24H, plunder_percent_for_specs, spacia_attack_limit_for_specs
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlannedAction, Resources
@@ -129,8 +130,10 @@ def _check_attack_bash_and_cooldown(
 ) -> dict[str, object] | None:
     ctx = bridge.ctx
     now_s = time.time()
+    spacia_limit = spacia_attack_limit_for_specs(state.specs)
+    limit_24h = spacia_limit if is_spacia else BASE_ACTIVE_ATTACKS_24H
     if ctx.db is not None:
-        bash = ctx.db.load_bash_tracker()
+        bash = ctx.db.load_bash_tracker(spacia_max_24h=spacia_limit)
         if not bash.can_attack(norm_target, is_inactive=is_inactive, is_spacia=is_spacia):
             until_cd = bash.blocked_until(norm_target)
             rem_cd = max(0.0, until_cd - now_s) if until_cd > 0.0 else 0.0
@@ -139,7 +142,7 @@ def _check_attack_bash_and_cooldown(
                 bridge,
                 cmd="attack",
                 dry_run=dry_run,
-                message=f"Aborted: BashTracker 3/24h limit reached for {norm_target}{cd_note}.",
+                message=f"Aborted: BashTracker {limit_24h}/24h limit reached for {norm_target}{cd_note}.",
                 planned=planned,
                 state=state,
             )
@@ -151,7 +154,7 @@ def _check_attack_bash_and_cooldown(
                 bridge,
                 cmd="attack",
                 dry_run=dry_run,
-                message=f"Aborted: BashTracker 3/24h limit reached for {norm_target} ({rem_cd:.0f}s cooldown remaining).",
+                message=f"Aborted: BashTracker {limit_24h}/24h limit reached for {norm_target} ({rem_cd:.0f}s cooldown remaining).",
                 planned=planned,
                 state=state,
             )
@@ -225,6 +228,7 @@ def _check_attack_combat_safety(
         report,
         attacker_researches=state.researches,
         safety_margin=bridge.ctx.strategy_config.combat_safety_margin,
+        plunder_percent=plunder_percent_for_specs(state.specs),
     )
     if not sim.safe_to_attack:
         return aborted_action_response(
@@ -296,11 +300,14 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
         if bash_abort is not None:
             return bash_abort
         # The fleet is chosen again from the hulls docked now, so a raid never waits for hulls that left.
+        plunder_pct = plunder_percent_for_specs(state.specs)
         report = _target_report(target_row, norm_target, is_spacia)
         docked = raid_hulls_docked(planet.ships)
         fleet = docked
         if report is not None:
-            fleet = select_raid_fleet(docked, report, planet.coords, norm_target, researches=state.researches)
+            fleet = select_raid_fleet(
+                docked, report, planet.coords, norm_target, researches=state.researches, plunder_percent=plunder_pct
+            )
         if docked and not fleet:
             return aborted_action_response(
                 bridge,

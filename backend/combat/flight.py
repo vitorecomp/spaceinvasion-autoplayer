@@ -1,4 +1,4 @@
-"""Pure SpaceInvasion Classic flight timing, coordinate distance, station specs, and 3/24h Bash tracker."""
+"""Pure SpaceInvasion Classic flight timing, coordinate distance, station specs, and Bash tracker."""
 
 from __future__ import annotations
 
@@ -8,6 +8,11 @@ import math
 import re
 import time
 
+from backend.combat.specs import (
+    BASE_ACTIVE_ATTACKS_24H,
+    BASE_SPACIA_ATTACKS_24H,
+    spacia_attack_limit_for_specs,
+)
 from backend.core.catalog import (
     SHIP_SLUG_BY_KEY,
     fmt_compact_int,
@@ -184,18 +189,28 @@ def format_station_ships_spec(ships: Mapping[str, int]) -> str:
 
 
 class BashTracker:
-    """Enforce SpaceInvasion's 3-attacks-per-24h bash cap and server-enforced target blocks.
+    """Enforce SpaceInvasion's per-24h bash cap and server-enforced target blocks.
 
-    The cap covers active players and Spacia planets. Until 2026-11-21 Spacia counted as exempt; the
-    server refuses a fourth attack on a Spacia within 24 hours ("Attack (forbidden): Player was
-    attacked too often by you (bash protection)", 11 refusals in three days, each after a third
-    attack). Yellow inactive players stay exempt.
+    Active players are capped at 3 attacks in 24 hours; Spacia planets allow 3 plus the
+    account specialization's extra attacks (Fleeter 2/3 +1, Fleeter 4 +2, Researcher 4 +1).
+    Yellow inactive players stay exempt unless blocked by a server banner.
     """
 
-    def __init__(self, *, max_active_attacks_24h: int = 3, war_max_24h: int = 5, spacia_max_24h: int = 3) -> None:
+    def __init__(
+        self,
+        *,
+        max_active_attacks_24h: int = BASE_ACTIVE_ATTACKS_24H,
+        war_max_24h: int = 5,
+        spacia_max_24h: int | None = None,
+        specs: Mapping[str, object] | None = None,
+    ) -> None:
         self.max_active_attacks_24h = max_active_attacks_24h
         self.war_max_24h = war_max_24h
-        self.spacia_max_24h = spacia_max_24h
+        self.spacia_max_24h = (
+            spacia_attack_limit_for_specs(specs)
+            if spacia_max_24h is None
+            else max(0, safe_int(spacia_max_24h, BASE_SPACIA_ATTACKS_24H))
+        )
         self._history: dict[str, deque[float]] = defaultdict(deque)
         self._blocked_until: dict[str, float] = {}
         self._block_reasons: dict[str, str] = {}

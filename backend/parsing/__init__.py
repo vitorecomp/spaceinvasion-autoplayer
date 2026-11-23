@@ -46,6 +46,9 @@ from backend.parsing.models import (
     QueueJob,
     ResearchOffer,
     Resources,
+    RunningResearchRow,
+    SpeedBonusStatus,
+    SpeedBonusTier,
     SpyReport,
     TutorialStatus,
     TutorialTask,
@@ -60,13 +63,16 @@ from backend.parsing.overview import (
     parse_unread_banner_count,
 )
 from backend.parsing.pages import (
+    ABORT_HREF_PREFIX,
     parse_building_queue,
     parse_buildings_page,
     parse_economy_rates,
     parse_research_page,
     parse_research_queue_timer,
+    parse_running_research_row,
     parse_unit_factory_page,
 )
+from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.spy import (
     is_non_spy_notice_text,
     parse_spy_messages_html,
@@ -75,6 +81,7 @@ from backend.parsing.spy import (
 from backend.parsing.tutorial import parse_tutorial_from_home
 
 __all__ = [
+    "ABORT_HREF_PREFIX",
     "ARROW_NAV_MAX_DISTANCE",
     "BuildingOffer",
     "DEFENSE_SLUG_BY_KEY",
@@ -90,7 +97,10 @@ __all__ = [
     "QueueJob",
     "ResearchOffer",
     "Resources",
+    "RunningResearchRow",
     "SHIP_SLUG_BY_KEY",
+    "SpeedBonusStatus",
+    "SpeedBonusTier",
     "SpyReport",
     "TutorialStatus",
     "TutorialTask",
@@ -116,7 +126,9 @@ __all__ = [
     "parse_planets_overview_json",
     "parse_research_page",
     "parse_research_queue_timer",
+    "parse_running_research_row",
     "parse_send_fleet_mission_block",
+    "parse_speed_bonus",
     "parse_spy_messages_html",
     "parse_spy_report_html",
     "parse_station_ships_spec",

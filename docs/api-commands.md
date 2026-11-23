@@ -15,6 +15,7 @@ Generated automatically from `CommandRegistry`.
 | `build` | Yes | Yes | `BuildParams` | Queue or start a building upgrade on the specified planet. |
 | `build_ship` | Yes | Yes | `BuildShipParams` | Commission ships in the planet's Weapons Factory. |
 | `buildings_eta` | No | No | `PlanetViewParams` | Compute building upgrade ETAs and Config Optimizer goals for a planet. |
+| `cancel_research` | Yes | Yes | `CancelResearchParams` | Inspect or safely cancel the currently running research (dry_run defaults to true). |
 | `claim_tutorial` | Yes | Yes | `ClaimTutorialParams` | Claim a completed SpaceInvasion tutorial step reward. |
 | `colonize` | Yes | Yes | `ColonizeParams` | Send a colony ship to settle target coordinates. |
 | `colony_candidates` | No | No | `ColonyCandidatesParams` | List graded uninhabited colony candidates and colonization attempt stats. |
@@ -40,6 +41,7 @@ Generated automatically from `CommandRegistry`.
 | `notification_get` | No | No | `NotificationGetParams` | Fetch a single operator notification by numeric ID or NTF-XXXX code. |
 | `notifications_ack_all` | No | Yes | `NotificationsAckAllParams` | Mark all active operator notifications as read or dismissed. |
 | `notifications_list` | No | No | `NotificationsListParams` | List persisted operator notifications and current unread count. |
+| `page_frames` | Yes | No | `PageFramesParams` | Inspect open game-window frames without loading any page. |
 | `plan` | Yes | No | `PlanParams` | Compute prioritized next actions for the active planner mode. |
 | `planner_jobs_status` | No | No | `PlannerJobsStatusParams` | Inspect planner background jobs and field conflicts. |
 | `queue_add` | No | Yes | `QueueAddParams` | Enqueue a manual command into the persistent priority queue. |
@@ -187,6 +189,16 @@ Compute building upgrade ETAs and Config Optimizer goals for a planet.
 | --- | --- | :---: | --- | --- |
 | `planet_id` | `object` | No | `None` | — |
 | `refresh` | `bool` | No | `False` | — |
+
+## `cancel_research`
+
+Inspect or safely cancel the currently running research (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `research_id` | `int` | Yes | — | min=1, max=2147483647 |
+| `level` | `int` | Yes | — | min=1, max=2147483647 |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `claim_tutorial`
 
@@ -438,6 +450,15 @@ List persisted operator notifications and current unread count.
 | --- | --- | :---: | --- | --- |
 | `limit` | `int` | No | `50` | min=1, max=200 |
 | `status` | `str | None` | No | `'all'` | — |
+
+## `page_frames`
+
+Inspect open game-window frames without loading any page.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `frame` | `str | None` | No | `None` | max_len=128, non-empty |
+| `include_html` | `bool` | No | `False` | — |
 
 ## `plan`
 

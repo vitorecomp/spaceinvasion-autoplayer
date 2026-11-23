@@ -12,12 +12,15 @@ from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from scripts._plan_outcomes_metrics import (
     EmpireTimeline,
+    PageSample,
     Period,
     build_periods,
     count_by_key,
     growth_pct_per_hour,
     mean_in_period,
     overlap_sum,
+    page_report_lines,
+    pages_by_purpose,
     parse_utc,
     running_stats,
     spend_by_group,
@@ -208,6 +211,69 @@ def test_report_reads_a_real_database_and_prints_every_period(pg_dsn: str, capsy
     assert main(["--dsn", pg_dsn, "--mark", "first=2026-11-20T08:00", "--until", "2026-11-20T09:00", "--json"]) == 0
     printed = json.loads(capsys.readouterr().out)  # strict JSON: a figure that could not be measured is null
     assert printed[0]["label"] == "first" and printed[0]["server_points_per_hour"] is None
+
+
+def test_pages_are_the_difference_of_the_running_counters_of_one_process() -> None:
+    period = Period("p", T0, T0 + HOUR)
+    samples: list[PageSample] = [
+        (T0 - 300.0, "boot-a", {"attack": 40.0, "state": 10.0}),  # before the period: only the base
+        (T0 + 300.0, "boot-a", {"attack": 47.0, "state": 10.0, "recycle": 5.0}),
+        (T0 + 600.0, "boot-a", {"attack": 47.0, "state": 16.0, "recycle": 5.0}),
+        (T0 + 900.0, "boot-b", {"state": 4.0, "untagged": 1.0}),  # a restart: its counters began at zero
+        (T0 + 1200.0, "boot-b", {"state": 9.0, "untagged": 1.0}),
+        (T0 + HOUR + 60.0, "boot-b", {"state": 99.0}),  # after the period
+    ]
+    assert pages_by_purpose(samples, period) == {"state": 15.0, "attack": 7.0, "recycle": 5.0, "untagged": 1.0}
+    # Without a sample before it the first one is only a base: nothing says when its process started.
+    assert pages_by_purpose(samples[1:3], period) == {"state": 6.0}
+    assert pages_by_purpose([], period) == {} and pages_by_purpose(samples[:1], period) == {}
+
+
+def test_the_page_lines_show_pages_by_purpose_per_action_and_what_a_page_brought_in() -> None:
+    rec: dict[str, object] = {
+        "hours": 10.0,
+        "running_hours": 8.0,
+        "pages": {"recycle": 400.0, "attack": 200.0, "build": 100.0, "state": 96.0, "untagged": 4.0},
+        "actions_by_kind": {"RECYCLE": 50, "BUILD": 40, "ATTACK": 25, "SPY": 3},
+        "loot_per_hour": 600_000.0,
+        "recycled_per_hour": 300_000.0,
+        "resources_into_buildings_per_hour": 4_000_000.0,
+    }
+    assert page_report_lines(rec) == [
+        "  pages loaded                   800 (100 per running hour), 0.5% without a purpose",
+        "    by purpose                   recycle 400, attack 200, build 100, state 96, untagged 4",
+        "    per executed action          recycle 8.0, build 2.5, attack 8.0",
+        "    brought in per page          attack 30,000 loot, recycle 7,500 recycled, build 400,000 into buildings",
+    ]
+    # A period from before the ledger, or one that could not be measured, prints a dash.
+    assert page_report_lines({"pages": {}, "hours": 1.0}) == ["  pages loaded                   -"]
+    assert page_report_lines({"hours": float("nan")}) == ["  pages loaded                   -"]
+    lone = page_report_lines({"pages": {"state": 3.0}, "hours": float("nan"), "running_hours": 0.0})
+    assert lone[0] == "  pages loaded                   3, 0.0% without a purpose"
+    assert lone[2:] == ["    per executed action          -", "    brought in per page          -"]
+
+
+def test_the_report_reads_the_page_ledger_from_the_samples(pg_dsn: str) -> None:
+    gw = RuntimeDatabaseGateway.from_dsn(pg_dsn, pool_size=2, max_overflow=0, ensure_ready=True)
+    try:
+        for offset, attack in ((-600.0, 10), (300.0, 16), (900.0, 30)):
+            sample = {
+                "totals": {"total_colonies": 1},
+                "empire": {
+                    "runtime": {"boot_id": "boot-a"},
+                    "pages": {"total": attack, "by_purpose": {"attack": attack}},
+                },
+                "colonies": [],
+            }
+            gw.record_plan_eval_sample(sample, planner_mode="ai_planner", ts=T0 + offset)
+        gw.record_plan_eval_sample({"totals": {}, "empire": {}, "colonies": []}, ts=T0 + 1500.0)  # no ledger yet
+    finally:
+        gw.close()
+    with psycopg.connect(pg_dsn, autocommit=True) as conn:
+        conn.execute("SET default_transaction_read_only = on")
+        report = build_report(conn, build_periods([("first", T0)], until=T0 + HOUR))
+    assert report[0]["pages"] == {"attack": 20.0}  # 30 at the last sample, 10 at the one before the period
+    assert "  pages loaded                   20" in format_report(report)
 
 
 def test_bad_arguments_exit_with_the_usage_code() -> None:

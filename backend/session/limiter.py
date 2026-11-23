@@ -1,4 +1,4 @@
-"""Thread-safe sliding-window page-view rate limiter and server cooldown gate (stdlib only)."""
+"""Thread-safe sliding-window page-view rate limiter, server cooldown gate and page counter by purpose."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import random
 import re
 import threading
 import time
+
+from backend.core.page_purpose import note_page_views
 
 DEFAULT_MIN_NAV_DELAY: tuple[float, float] = (0.9, 1.8)
 DEFAULT_MAX_VIEWS_PER_MINUTE: int = 24
@@ -191,10 +193,10 @@ class PageViewLimiter:
         with self._lock:
             now = self._clock()
             self._prune_locked(now)
-            for _ in range(n):
-                self._views.append(now)
+            self._views.extend([now] * n)
             if self._last_view_at is None or now > self._last_view_at:
                 self._last_view_at = now
+        note_page_views(n)
 
     def record_rate_limit(self, retry_after: float | None = None) -> float:
         dur = _safe_clamp_cooldown(retry_after, self.default_cooldown_seconds)
@@ -338,9 +340,9 @@ class PageViewLimiter:
                 wait_s = max(budget_wait, gap_wait)
                 if wait_s <= 0.0:
                     if record:
-                        for _ in range(n):
-                            self._views.append(now)
+                        self._views.extend([now] * n)
                         self._last_view_at = now
+                        note_page_views(n)
                     return waited_total
                 if safe_max_wait is not None and (waited_total + wait_s) > safe_max_wait:
                     win_s = max(1, int(round(self.window_seconds)))

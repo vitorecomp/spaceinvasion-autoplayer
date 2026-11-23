@@ -14,6 +14,7 @@ from backend.combat.flight import (
     estimate_resource_per_hour,
     parse_coords_distance,
 )
+from backend.combat.specs import BASE_PLUNDER_PERCENT, plunder_percent_for_specs
 from backend.core.catalog import (
     DEFENSE_SLUG_BY_KEY,
     SHIP_SLUG_BY_KEY,
@@ -156,21 +157,29 @@ def unit_combat_score(
     return total_power, stealth_power
 
 
-def _plunder_cap(raw_amt: object, ratio: float) -> int:
+def _plunder_cap(raw_amt: object, ratio: float, plunder_percent: int | None = None) -> int:
     amt = _nonneg_int(raw_amt)
-    if amt <= 0 or ratio <= 0.0:
+    if amt <= 0:
         return 0
+    if plunder_percent is not None:
+        return (amt * max(0, min(100, _nonneg_int(plunder_percent)))) // 100
+    if ratio <= 0.0:
+        return 0
+    if ratio == 0.5:
+        return (amt * BASE_PLUNDER_PERCENT) // 100
     try:
         return max(0, int(amt * ratio))
     except OverflowError:
         return max(0, (amt * int(round(ratio * 10_000))) // 10_000)
 
 
-def _compute_expected_loot(resources: Resources, cap: int, plunder_ratio: float) -> Resources:
-    max_pig = _plunder_cap(resources.pig_iron, plunder_ratio)
-    max_met = _plunder_cap(resources.metal, plunder_ratio)
-    max_kry = _plunder_cap(resources.kryptonite, plunder_ratio)
-    max_spi = _plunder_cap(resources.spice, plunder_ratio)
+def _compute_expected_loot(
+    resources: Resources, cap: int, plunder_ratio: float, plunder_percent: int | None = None
+) -> Resources:
+    max_pig = _plunder_cap(resources.pig_iron, plunder_ratio, plunder_percent)
+    max_met = _plunder_cap(resources.metal, plunder_ratio, plunder_percent)
+    max_kry = _plunder_cap(resources.kryptonite, plunder_ratio, plunder_percent)
+    max_spi = _plunder_cap(resources.spice, plunder_ratio, plunder_percent)
 
     rem = cap
     loot_spi = min(max_spi, rem)
@@ -191,6 +200,7 @@ def simulate_raid_outcome(
     defender_researches: Mapping[str, int] | None = None,
     safety_margin: float = 1.4,
     plunder_ratio: float = 0.5,
+    plunder_percent: int | None = None,
 ) -> CombatEstimate:
     """Evaluate expected 1:1 zero-rapidfire combat margin and cargo-capped loot."""
     a_res = attacker_researches if isinstance(attacker_researches, Mapping) else {}
@@ -229,7 +239,7 @@ def simulate_raid_outcome(
 
     ratio = (atk_power / def_power) if def_power > 0 else (999.0 if atk_power > 0 else 0.0)
     cap = fleet_cargo_capacity(attacker_ships)
-    loot = _compute_expected_loot(report.resources, cap, p_ratio)
+    loot = _compute_expected_loot(report.resources, cap, p_ratio, plunder_percent)
     loot_sp_eq = spice_equivalent(loot)
     safe = atk_power > 0 and cap > 0 and ratio >= s_margin
 
@@ -265,6 +275,7 @@ def score_raid_target(
     min_loot_spice_eq: float = 1500.0,
     allow_pvp_in_az: bool = False,
     timestamp: float | None = None,
+    plunder_percent: int | None = None,
 ) -> RaidRecommendation | None:
     """Score a scanned target for safe raiding (Yellow/Spacia default; PvP opt-in)."""
     is_inactive = slot.status_color == "yellow"
@@ -285,6 +296,7 @@ def score_raid_target(
         report,
         attacker_researches=attacker_researches,
         safety_margin=safety_margin,
+        plunder_percent=plunder_percent,
     )
     if not combat.safe_to_attack or combat.loot_spice_equivalent < min_loot_spice_eq:
         return None
@@ -292,18 +304,17 @@ def score_raid_target(
     dist = parse_coords_distance(origin_coords, slot.coords)
     bonus = 1.15 if (is_spacia and dist > 1020) else 1.0
     score = (combat.loot_spice_equivalent * bonus) / max(1.0, dist / 1000.0)
-    total_plunder = (
-        max(0, int(combat.expected_loot.pig_iron))
-        + max(0, int(combat.expected_loot.metal))
-        + max(0, int(combat.expected_loot.kryptonite))
-        + max(0, int(combat.expected_loot.spice))
+    total_plunder = sum(
+        max(0, int(v))
+        for v in (
+            combat.expected_loot.pig_iron,
+            combat.expected_loot.metal,
+            combat.expected_loot.kryptonite,
+            combat.expected_loot.spice,
+        )
     )
     flight_s = estimate_fleet_flight_seconds(
-        origin_coords,
-        slot.coords,
-        attacker_ships,
-        researches=attacker_researches,
-        round_trip=True,
+        origin_coords, slot.coords, attacker_ships, researches=attacker_researches, round_trip=True
     )
     return RaidRecommendation(
         target_coords=slot.coords,
@@ -320,6 +331,10 @@ def score_raid_target(
     )
 
 
+def _clean_count_map(raw: Mapping[str, int] | None) -> dict[str, int]:
+    return {safe_key(k): cnt for k, v in raw.items() if (cnt := _nonneg_int(v)) > 0} if isinstance(raw, Mapping) else {}
+
+
 def simulate_combat_matchup(
     state: GameState,
     *,
@@ -332,32 +347,21 @@ def simulate_combat_matchup(
     safety_margin: float = 1.4,
 ) -> dict[str, object]:
     """Run 1:1 zero-rapidfire combat simulator with attacker's current techs and safety threshold."""
-    clean_atk = {safe_key(k): cnt for k, v in attacker_ships.items() if (cnt := _nonneg_int(v)) > 0}
-    clean_def_ships = (
-        {safe_key(k): cnt for k, v in defender_ships.items() if (cnt := _nonneg_int(v)) > 0}
-        if isinstance(defender_ships, Mapping)
-        else {}
-    )
-    clean_def_defs = (
-        {safe_key(k): cnt for k, v in defender_defense.items() if (cnt := _nonneg_int(v)) > 0}
-        if isinstance(defender_defense, Mapping)
-        else {}
-    )
-    clean_def_res = (
-        {safe_key(k): cnt for k, v in defender_researches.items() if (cnt := _nonneg_int(v)) > 0}
-        if isinstance(defender_researches, Mapping)
-        else {}
-    )
+    clean_atk = _clean_count_map(attacker_ships)
+    clean_def_ships = _clean_count_map(defender_ships)
+    clean_def_defs = _clean_count_map(defender_defense)
+    clean_def_res = _clean_count_map(defender_researches)
     res_map = target_resources if isinstance(target_resources, Mapping) else {}
+    res = Resources(
+        pig_iron=_nonneg_int(res_map.get("pig_iron", 0)),
+        metal=_nonneg_int(res_map.get("metal", 0)),
+        kryptonite=_nonneg_int(res_map.get("kryptonite", 0)),
+        spice=_nonneg_int(res_map.get("spice", 0)),
+    )
     report = CombatReport(
         target_coords=target_coords,
         owner="Simulated Target",
-        resources=Resources(
-            pig_iron=_nonneg_int(res_map.get("pig_iron", 0)),
-            metal=_nonneg_int(res_map.get("metal", 0)),
-            kryptonite=_nonneg_int(res_map.get("kryptonite", 0)),
-            spice=_nonneg_int(res_map.get("spice", 0)),
-        ),
+        resources=res,
         fleet=clean_def_ships,
         defense=clean_def_defs,
     )
@@ -369,6 +373,7 @@ def simulate_combat_matchup(
         attacker_researches=state.researches,
         defender_researches=clean_def_res,
         safety_margin=eff_margin,
+        plunder_percent=plunder_percent_for_specs(state.specs),
     )
     plunder_map = {
         "pig_iron": cap_json_int(max(0, int(est.expected_loot.pig_iron))),

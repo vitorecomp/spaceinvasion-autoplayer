@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 import math
 
@@ -23,7 +23,9 @@ from backend.core.catalog import (
 )
 from backend.core.model import GameState, PlanetState, Resources
 
-POINTS_PER_RESOURCE_DIVISOR = 1_000.0
+# Points equal (Pig iron + Metal + Kryptonite) / 2,000; Spice does not award points.
+POINTS_PER_RESOURCE_DIVISOR = 2_000.0
+POINT_RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite")
 MAX_ETA_FLOAT: float = 1e200
 MAX_ETA_INT: int = 10**5000
 MAX_JSON_SAFE: int = MAX_JSON_SAFE_INT
@@ -84,6 +86,25 @@ def safe_optional_finite_float(raw: object) -> float | None:
 def safe_optional_finite_int(raw: object) -> int | None:
     """Parse an optional finite int, returning `None` on invalid/non-finite input."""
     return safe_optional_int(raw, None)
+
+
+def resolve_server_points(
+    state: GameState,
+    history: Sequence[Mapping[str, object]] | None = None,
+) -> int | None:
+    """Return known server points from `state.account_points` or the latest rank snapshot."""
+    if state.account_points is not None:
+        parsed = safe_optional_finite_int(state.account_points)
+        if parsed is not None and parsed >= 0:
+            return min(MAX_JSON_SAFE, parsed)
+    if history:
+        for sample in reversed(history):
+            if not isinstance(sample, Mapping):
+                continue
+            parsed = safe_optional_finite_int(sample.get("server_points"))
+            if parsed is not None and parsed >= 0:
+                return min(MAX_JSON_SAFE, parsed)
+    return None
 
 
 def safe_speedup_factor(raw_speedup: object) -> float:
@@ -149,6 +170,12 @@ def safe_big_mul_div(qty: int | float, scale: float, divisor: float) -> float:
         return 0.0
     val = (qty_f * scale) / divisor
     return min(MAX_ETA_FLOAT, val) if math.isfinite(val) else MAX_ETA_FLOAT
+
+
+def points_for_resources(resources: Mapping[str, object]) -> float:
+    """Compute SpaceInvasion points for a resource mapping: (Pig iron + Metal + Kryptonite) / 2,000."""
+    total = sum(safe_nonneg_int(resources.get(k, 0), 0) for k in POINT_RESOURCE_KEYS)
+    return cap_eta_float(safe_big_mul_div(total, 1.0, POINTS_PER_RESOURCE_DIVISOR))
 
 
 def format_eta(hours: float | None, *, zero_label: str = "Reached") -> str:
@@ -277,7 +304,8 @@ def estimate_hourly_economy(state: GameState) -> dict[str, float]:
     net_kryp = cap_eta_float(net_kryp)
     net_spice = cap_eta_float(net_spice)
     net_total_res = cap_eta_float(max(0.0, net_pig) + max(0.0, net_met) + max(0.0, net_kryp) + max(0.0, net_spice))
-    pts_per_hr = cap_eta_float(net_total_res / POINTS_PER_RESOURCE_DIVISOR)
+    net_point_res = cap_eta_float(max(0.0, net_pig) + max(0.0, net_met) + max(0.0, net_kryp))
+    pts_per_hr = cap_eta_float(net_point_res / POINTS_PER_RESOURCE_DIVISOR)
     spice_hr = cap_eta_float(
         spice_equivalent(
             {

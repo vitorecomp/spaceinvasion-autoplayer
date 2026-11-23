@@ -8992,14 +8992,14 @@
      "zone": 3
     },
     "baseline_points": 18450.0,
-    "buildings_points": 715.1,
-    "estimated_points": 1545.9,
-    "fleet_defense_points": 671.8,
+    "buildings_points": 296.4,
+    "estimated_points": 695.4,
+    "fleet_defense_points": 331.5,
     "newbie_eta_compound": "Reached",
     "newbie_eta_steady": "Reached",
     "newbie_protected": false,
     "newbie_remaining_pts": 0.0,
-    "research_points": 159.0,
+    "research_points": 67.4,
     "server_points": 18450,
     "server_rank": 412,
     "spice_value": 803683.6
@@ -9007,110 +9007,110 @@
    "horizons": [
     {
      "compound_az": "AZ 3",
-     "compound_delta": 15.1,
-     "compound_points": 18465.1,
+     "compound_delta": 7.1,
+     "compound_points": 18457.1,
      "hours": 1,
      "key": "1h",
      "label": "+1 Hour",
      "steady_az": "AZ 3",
-     "steady_delta": 15.1,
-     "steady_points": 18465.1
+     "steady_delta": 7.1,
+     "steady_points": 18457.1
     },
     {
      "compound_az": "AZ 3",
-     "compound_delta": 91.1,
-     "compound_points": 18541.1,
+     "compound_delta": 42.8,
+     "compound_points": 18492.8,
      "hours": 6,
      "key": "6h",
      "label": "+6 Hours",
      "steady_az": "AZ 3",
-     "steady_delta": 90.7,
-     "steady_points": 18540.7
+     "steady_delta": 42.6,
+     "steady_points": 18492.6
     },
     {
      "compound_az": "AZ 3",
-     "compound_delta": 369.7,
-     "compound_points": 18819.7,
+     "compound_delta": 173.6,
+     "compound_points": 18623.6,
      "hours": 24,
      "key": "24h",
      "label": "+24 Hours",
      "steady_az": "AZ 3",
-     "steady_delta": 362.9,
-     "steady_points": 18812.9
+     "steady_delta": 170.4,
+     "steady_points": 18620.4
     },
     {
      "compound_az": "AZ 3",
-     "compound_delta": 1152.6,
-     "compound_points": 19602.6,
+     "compound_delta": 541.6,
+     "compound_points": 18991.6,
      "hours": 72,
      "key": "72h",
      "label": "+3 Days",
      "steady_az": "AZ 3",
-     "steady_delta": 1088.6,
-     "steady_points": 19538.6
+     "steady_delta": 511.2,
+     "steady_points": 18961.2
     },
     {
      "compound_az": "AZ 3",
-     "compound_delta": 2899.0,
-     "compound_points": 21349.0,
+     "compound_delta": 1365.9,
+     "compound_points": 19815.9,
      "hours": 168,
      "key": "168h",
      "label": "+7 Days",
      "steady_az": "AZ 3",
-     "steady_delta": 2540.2,
-     "steady_points": 20990.2
+     "steady_delta": 1192.8,
+     "steady_points": 19642.8
     }
    ],
    "milestones": [
     {
-     "compound_eta": "14.0d",
+     "compound_eta": "24.2d",
      "label": "AZ 4 Entry",
      "missing_points": 6550.0,
-     "steady_eta": "18.1d",
+     "steady_eta": "38.4d",
      "target_points": 25000
     },
     {
      "compound_eta": "\u2014",
      "label": "AZ 5 Entry",
      "missing_points": 31550.0,
-     "steady_eta": "86.9d",
+     "steady_eta": "185.2d",
      "target_points": 50000
     },
     {
      "compound_eta": "\u2014",
      "label": "AZ 6 Entry",
      "missing_points": 81550.0,
-     "steady_eta": "224.7d",
+     "steady_eta": "478.6d",
      "target_points": 100000
     },
     {
      "compound_eta": "\u2014",
      "label": "AZ 7 Entry",
      "missing_points": 231550.0,
-     "steady_eta": "638.1d",
+     "steady_eta": "1358.9d",
      "target_points": 250000
     }
    ],
    "observed_trend": {
-    "delta_points": 14.5,
+    "delta_points": 7.3,
     "elapsed_hours": 0.0,
     "observed_pts_per_hr": null,
     "rank_climbed": 0,
     "sample_count": 2,
     "samples": [
      {
-      "estimated_points": 1531.4,
+      "estimated_points": 688.1,
       "planets": 3,
-      "pts_per_hr": 13.48,
+      "pts_per_hr": 6.28,
       "server_points": 18450,
       "server_rank": 412,
       "spice_value": 803683.6,
       "ts": 1700000000.0
      },
      {
-      "estimated_points": 1545.9,
+      "estimated_points": 695.4,
       "planets": 3,
-      "pts_per_hr": 15.12,
+      "pts_per_hr": 7.1,
       "server_points": 18450,
       "server_rank": 412,
       "spice_value": 803683.6,
@@ -9123,7 +9123,7 @@
     "metal_per_hr": 1908.0,
     "net_resources_per_hr": 15119.4,
     "pig_iron_per_hr": 8794.1,
-    "pts_per_hr_steady": 15.12,
+    "pts_per_hr_steady": 7.1,
     "speedup_factor": 4.0,
     "spice_eq_per_hr": 4319.1,
     "spice_per_hr": 926.7
@@ -9993,7 +9993,7 @@
      "action_history_count": 26,
      "action_success_rate": 1.0,
      "action_successes": 5,
-     "economy_trend": 1.64,
+     "economy_trend": 0.82,
      "galaxy_scans_count": 3,
      "planet_snapshots": {
       "count": 8,
@@ -10076,9 +10076,9 @@
       }
      },
      "planet_snapshots_count": 8,
-     "points_delta": 14.5,
-     "points_trend": 14.5,
-     "pts_per_hr": 15.12,
+     "points_delta": 7.3,
+     "points_trend": 7.3,
+     "pts_per_hr": 7.1,
      "raid_history": {
       "attempts": 0,
       "avg_loot": {
@@ -10104,45 +10104,45 @@
       "wins": 0
      },
      "rank_snapshots": {
-      "avg_pts_per_hr": 14.3,
+      "avg_pts_per_hr": 6.69,
       "best_server_rank": 412,
       "count": 2,
-      "estimated_points_delta": 14.5,
-      "first_estimated_points": 1531.4,
-      "first_pts_per_hr": 13.48,
+      "estimated_points_delta": 7.3,
+      "first_estimated_points": 688.1,
+      "first_pts_per_hr": 6.28,
       "first_server_points": 18450,
       "first_server_rank": 412,
       "first_ts": 1700000000.0,
-      "latest_estimated_points": 1545.9,
-      "latest_pts_per_hr": 15.12,
+      "latest_estimated_points": 695.4,
+      "latest_pts_per_hr": 7.1,
       "latest_server_points": 18450,
       "latest_server_rank": 412,
       "latest_spice_value": 803683.6,
       "latest_ts": 1700000000.0,
-      "max_estimated_points": 1545.9,
-      "max_pts_per_hr": 15.12,
+      "max_estimated_points": 695.4,
+      "max_pts_per_hr": 7.1,
       "max_server_points": 18450,
-      "min_estimated_points": 1531.4,
-      "min_pts_per_hr": 13.48,
+      "min_estimated_points": 688.1,
+      "min_pts_per_hr": 6.28,
       "min_server_points": 18450,
-      "pts_per_hr_delta": 1.64,
+      "pts_per_hr_delta": 0.82,
       "rank_climbed": 0,
       "server_points_delta": 0,
       "spice_value_delta": 0.0,
       "trajectory": [
        {
-        "estimated_points": 1531.4,
+        "estimated_points": 688.1,
         "planets": 3,
-        "pts_per_hr": 13.48,
+        "pts_per_hr": 6.28,
         "server_points": 18450,
         "server_rank": 412,
         "spice_value": 803683.6,
         "ts": 1700000000.0
        },
        {
-        "estimated_points": 1545.9,
+        "estimated_points": 695.4,
         "planets": 3,
-        "pts_per_hr": 15.12,
+        "pts_per_hr": 7.1,
         "server_points": 18450,
         "server_rank": 412,
         "spice_value": 803683.6,
@@ -10724,6 +10724,7 @@
     "fleeter": 0,
     "miner": 0
    },
+   "speed_bonus": null,
    "speedup_factor": 4.0,
    "timestamp": 1700000120.0,
    "tutorial": null,

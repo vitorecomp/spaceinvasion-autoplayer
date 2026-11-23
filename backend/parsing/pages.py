@@ -10,7 +10,12 @@ from bs4 import BeautifulSoup, Tag
 from backend.core.coercion import coerce_bounded_int, parse_game_int
 from backend.core.model import BuildingOffer, ResearchOffer, Resources, UnitOffer
 from backend.parsing._common import attr_opt_str, attr_str, attr_tokens, safe_text, tag_text
-from backend.parsing.queues import parse_building_queue, parse_research_queue_timer
+from backend.parsing.queues import (
+    ABORT_HREF_PREFIX,
+    parse_building_queue,
+    parse_research_queue_timer,
+    parse_running_research_row,
+)
 
 
 def _parse_cost_from_text(text: object) -> Resources:
@@ -314,10 +319,12 @@ def parse_economy_rates(html: str) -> dict[str, int]:
 
 
 __all__ = [
+    "ABORT_HREF_PREFIX",
     "parse_building_queue",
     "parse_buildings_page",
     "parse_economy_rates",
     "parse_research_page",
     "parse_research_queue_timer",
+    "parse_running_research_row",
     "parse_unit_factory_page",
 ]

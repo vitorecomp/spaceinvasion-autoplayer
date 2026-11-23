@@ -12,6 +12,7 @@ from backend.combat._points_helpers import (
     safe_nonneg_int,
 )
 from backend.combat.cargo import plan_escape_flight
+from backend.combat.specs import spacia_attack_limit_for_specs
 from backend.core.catalog import (
     DEFENSE_SLUG_BY_KEY,
     DEFENSES,
@@ -147,6 +148,13 @@ def build_combat_overview_payload(
     raw_margin = safe_finite_float(safety_margin, 1.4)
     eff_margin = raw_margin if raw_margin >= 0.0 else 1.4
 
+    spacia_limit = spacia_attack_limit_for_specs(state.specs)
+    bash_rule = (
+        "Max 3 attacks / 24h on active planets and on Spacia (exempt: yellow inactive players)"
+        if spacia_limit == 3
+        else f"Max 3 attacks / 24h on active planets and {spacia_limit} on Spacia (exempt: yellow inactive players)"
+    )
+
     return {
         "planet_id": cap_json_int_eta(safe_int(target.planet_id, 0)) if target else None,
         "planet_coords": safe_eta_str(target.coords) if target else None,
@@ -157,7 +165,7 @@ def build_combat_overview_payload(
         "attack_zone": dict(attack_zone),
         "newbie_protected": baseline_pts < newbie_protection_points,
         "safety_margin": eff_margin,
-        "bash_rule": "Max 3 attacks / 24h on active planets and on Spacia (exempt: yellow inactive players)",
+        "bash_rule": bash_rule,
         "az_rule": "Eligible targets within AZ ±2 (Top 50 bypass AZ outside Newbie Shield)",
         "combat_model": "1:1 zero-rapidfire combat; attacker retreats unless ratio >= safety margin",
         "stationed_fleet_power": round(total_fleet_power, 1),
