@@ -544,6 +544,7 @@ export interface SpacePassClaimResponse {
 export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
+  autonomy_profile?: "safe" | "autonomous" | "custom" | string;
   playstyle?: "fleeter" | "hybrid" | "miner" | string;
   merchant_mode?: boolean;
   auto_throttle_blast_furnace?: boolean;
@@ -1334,6 +1335,8 @@ export interface BotControlPayload {
   captcha_blocked?: boolean;
   captcha_message?: string | null;
   universe_mismatch_blocked?: boolean;
+  login_blocked?: boolean;
+  login_message?: string | null;
   space_pass_status?: SpacePassStatusPayload | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
@@ -1773,6 +1776,8 @@ export interface SettingsSchemaPayload {
   all_keys: string[];
   bool_keys: string[];
   number_defaults: Record<string, number>;
+  autonomy_profiles?: string[];
+  appliable_profiles?: string[];
 }
 
 export interface PageFrameInfo {
@@ -1825,6 +1830,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "planner_modes": [
     "priority",
     "ai_planner"
+  ],
+  "autonomy_profiles": [
+    "safe",
+    "autonomous",
+    "custom"
+  ],
+  "appliable_profiles": [
+    "safe",
+    "autonomous"
   ],
   "removed_keys": [
     "ga_horizon_steps",
@@ -2846,6 +2860,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     }
   ],
   "all_keys": [
+    "autonomy_profile",
     "planner_mode",
     "ai_adaptive_execution",
     "ai_resource_spare_pct",

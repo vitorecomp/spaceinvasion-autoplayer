@@ -122,7 +122,9 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
             was_gated = True
         else:
             was_paused = bool(bridge.ctx.bot_control.get("paused"))
-            was_gated = bool(bridge.ctx.bot_control.get("captcha_blocked"))
+            was_gated = bool(bridge.ctx.bot_control.get("captcha_blocked")) or bool(
+                bridge.ctx.bot_control.get("login_blocked")
+            )
             if paused_in is not None:
                 bridge.ctx.bot_control["paused"] = paused_in
                 if paused_in:
@@ -130,7 +132,10 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
                 else:
                     bridge.ctx.bot_control["captcha_blocked"] = False
                     bridge.ctx.bot_control["captcha_message"] = None
+                    bridge.ctx.bot_control.pop("login_blocked", None)
+                    bridge.ctx.bot_control.pop("login_message", None)
                     bridge.lifecycle.ack_captcha_notifications_locked()
+                    bridge.lifecycle.ack_login_notifications_locked()
                     bridge.ctx.invalidate_dashboard_cache()
             if mode_ov is not _UNSET:
                 bridge.ctx.bot_control["mode_override"] = mode_ov

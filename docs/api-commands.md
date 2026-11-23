@@ -13,6 +13,7 @@ Generated automatically from `CommandRegistry`.
 | `alien_explore` | Yes | Yes | `AlienExploreParams` | Safely inspect or execute one guarded click/form step across Alien Wave pages (dry_run defaults to true). |
 | `alien_scan` | Yes | No | `AlienScanParams` | Open internalAlien + internalAlienScan and return assembled fleet stats and Black Holes. |
 | `alien_wave_setup` | Yes | Yes | `AlienWaveSetupParams` | Validate or compose the weekly Alien Wave fleet on internalAlien (dry_run defaults to true). |
+| `apply_profile` | No | Yes | `ApplyProfileParams` | Apply a named autonomy profile ('safe' or 'autonomous') to StrategyConfig. |
 | `attack` | Yes | Yes | `AttackParams` | Dispatch an attack fleet after protection, bash, and 1:1 combat safety checks. |
 | `attack_results` | No | No | `AttackResultsParams` | Return battle reports, raid stats, and active target blocks. |
 | `bot_control` | No | Yes | `BotControlParams` | Pause/resume automation, clear CAPTCHA gates on resume, or update mode_override. |
@@ -176,6 +177,16 @@ Validate or compose the weekly Alien Wave fleet on internalAlien (dry_run defaul
 | --- | --- | :---: | --- | --- |
 | `ships` | `dict[str, int]` | Yes | — | — |
 | `dry_run` | `bool` | No | `True` | — |
+
+## `apply_profile`
+
+Apply a named autonomy profile ('safe' or 'autonomous') to StrategyConfig.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `profile` | `object` | No | `None` | — |
+| `include_action_graph` | `object` | No | `None` | — |
+| `planet_id` | `int | None` | No | `None` | min=1, max=9223372036854775807 |
 
 ## `attack`
 

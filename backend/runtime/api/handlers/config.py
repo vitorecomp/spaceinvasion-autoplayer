@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
-from backend.core.config import StrategyConfig, save_strategy_config, strategy_config_from_dict
+from backend.core.config import StrategyConfig, apply_autonomy_profile, save_strategy_config, strategy_config_from_dict
 from backend.core.model import GameState
+from backend.core.settings import VALID_APPLIABLE_PROFILES, resolve_post_patch_autonomy_profile
 from backend.planner.graph.heuristics import build_action_graph
 from backend.runtime.api.handlers._bridge_proto import BridgeApiFacade
 from backend.runtime.api.registry import CommandRegistry
@@ -30,6 +31,18 @@ class UpdateConfigParams:
     """Parameters for patching and persisting `StrategyConfig`."""
 
     config: object = None
+    include_action_graph: object = None
+    planet_id: int | None = field(
+        default=None,
+        metadata={"bounds": FieldBounds(min_val=1, max_val=2**63 - 1)},
+    )
+
+
+@dataclass(frozen=True)
+class ApplyProfileParams:
+    """Parameters for applying a named autonomy profile (`safe` or `autonomous`)."""
+
+    profile: object = None
     include_action_graph: object = None
     planet_id: int | None = field(
         default=None,
@@ -109,56 +122,121 @@ def _handle_config(bridge: BridgeApiFacade, _params: ConfigParams) -> dict[str, 
     return sanitize_json_dict({"ok": True, "command": "config", "config": cfg_dict})
 
 
+def _parse_include_action_graph(raw_val: object, *, command_name: str) -> bool:
+    if raw_val is None:
+        return False
+    if not isinstance(raw_val, bool):
+        raise ApiRequestError(
+            f"'{command_name}' field 'include_action_graph' must be a boolean.",
+            field="include_action_graph",
+        )
+    return raw_val
+
+
+def _commit_config_update_locked(
+    bridge: BridgeApiFacade,
+    prev_cfg: StrategyConfig,
+    new_cfg: StrategyConfig,
+    *,
+    command_name: str,
+    inc_ag: bool,
+    planet_id: int | None,
+    enforce_hourly_on_max_patch: bool = False,
+) -> dict[str, object]:
+    if bridge.ctx.config_path is not None:
+        save_strategy_config(new_cfg, bridge.ctx.config_path)
+    bridge.ctx.strategy_config = new_cfg
+    if not new_cfg.allow_galaxy_scan:
+        bridge.ctx.sweep_wake_event.set()
+    if bridge.ctx.db is not None:
+        bridge.ctx.db.save_strategy_config_snapshot(asdict(new_cfg))
+    bridge.ctx.invalidate_dashboard_cache()
+    if _galaxy_scan_config_key(new_cfg) != _galaxy_scan_config_key(prev_cfg):
+        bridge.ctx.smart_sweep_summary_ts = 0.0
+        bridge.ctx.sweep_wake_event.set()
+    bridge.lifecycle.persist_runtime_state()
+    bridge.sync_executors_from_config()
+    if enforce_hourly_on_max_patch:
+        budget = safe_hourly_budget(new_cfg.max_actions_per_hour, 60)
+        for executor in (bridge.ctx.live_executor, bridge.ctx.dry_executor):
+            executor.max_actions_per_hour = budget
+            executor.enforce_hourly_cap = True
+    bridge.ctx.sync_page_limiter_from_config(new_cfg)
+    resp: dict[str, object] = {
+        "ok": True,
+        "command": command_name,
+        "config": asdict(new_cfg),
+    }
+    if inc_ag:
+        resp["action_graph"] = _build_optional_action_graph(bridge, new_cfg, planet_id)
+    return resp
+
+
 def _handle_update_config(bridge: BridgeApiFacade, params: UpdateConfigParams) -> dict[str, object]:
     """Validate, merge, persist, and propagate a `StrategyConfig` patch."""
     raw_cfg = params.config
     if not isinstance(raw_cfg, Mapping):
         raise ApiRequestError("'update_config' requires a 'config' dictionary.", field="config")
     validate_config_patch(raw_cfg, strict_bools=False)
-
-    inc_ag = False
-    if params.include_action_graph is not None:
-        if not isinstance(params.include_action_graph, bool):
-            raise ApiRequestError(
-                "'update_config' field 'include_action_graph' must be a boolean.",
-                field="include_action_graph",
-            )
-        inc_ag = params.include_action_graph
+    inc_ag = _parse_include_action_graph(params.include_action_graph, command_name="update_config")
 
     with bridge.ctx.state_lock:
         prev_cfg = bridge.ctx.strategy_config
-        new_cfg = _merge_config_patch(prev_cfg, raw_cfg)
-        if bridge.ctx.config_path is not None:
-            save_strategy_config(new_cfg, bridge.ctx.config_path)
-        bridge.ctx.strategy_config = new_cfg
-        if not new_cfg.allow_galaxy_scan:
-            bridge.ctx.sweep_wake_event.set()
-        if bridge.ctx.db is not None:
-            bridge.ctx.db.save_strategy_config_snapshot(asdict(new_cfg))
-        bridge.ctx.invalidate_dashboard_cache()
-        if _galaxy_scan_config_key(new_cfg) != _galaxy_scan_config_key(prev_cfg):
-            bridge.ctx.smart_sweep_summary_ts = 0.0
-            bridge.ctx.sweep_wake_event.set()
-        bridge.lifecycle.persist_runtime_state()
-        bridge.sync_executors_from_config()
-        if "max_actions_per_hour" in raw_cfg:
-            budget = safe_hourly_budget(new_cfg.max_actions_per_hour, 60)
-            for executor in (bridge.ctx.live_executor, bridge.ctx.dry_executor):
-                executor.max_actions_per_hour = budget
-                executor.enforce_hourly_cap = True
-        bridge.ctx.sync_page_limiter_from_config(new_cfg)
-        upd_resp: dict[str, object] = {
-            "ok": True,
-            "command": "update_config",
-            "config": asdict(new_cfg),
-        }
-        if inc_ag:
-            upd_resp["action_graph"] = _build_optional_action_graph(bridge, new_cfg, params.planet_id)
+        merged_cfg = _merge_config_patch(prev_cfg, raw_cfg)
+        next_profile = resolve_post_patch_autonomy_profile(prev_cfg.autonomy_profile, raw_cfg, asdict(merged_cfg))
+        new_cfg = (
+            replace(merged_cfg, autonomy_profile=next_profile)
+            if merged_cfg.autonomy_profile != next_profile
+            else merged_cfg
+        )
+        upd_resp = _commit_config_update_locked(
+            bridge,
+            prev_cfg,
+            new_cfg,
+            command_name="update_config",
+            inc_ag=inc_ag,
+            planet_id=params.planet_id,
+            enforce_hourly_on_max_patch=("max_actions_per_hour" in raw_cfg),
+        )
 
     if not new_cfg.allow_galaxy_scan:
         bridge.abort_auto_galaxy_sweep_if_disabled()
     bridge.publish_snapshot()
     return sanitize_json_dict(upd_resp)
+
+
+def _handle_apply_profile(bridge: BridgeApiFacade, params: ApplyProfileParams) -> dict[str, object]:
+    """Apply a named autonomy profile (`safe` or `autonomous`) and propagate updated settings."""
+    if not isinstance(params.profile, str) or not params.profile.strip():
+        raise ApiRequestError(
+            f"'apply_profile' field 'profile' must be one of {VALID_APPLIABLE_PROFILES}.",
+            field="profile",
+        )
+    norm_profile = params.profile.strip().lower()
+    if norm_profile not in VALID_APPLIABLE_PROFILES:
+        raise ApiRequestError(
+            f"Unsupported autonomy profile {norm_profile!r}; expected one of {VALID_APPLIABLE_PROFILES}.",
+            field="profile",
+        )
+    inc_ag = _parse_include_action_graph(params.include_action_graph, command_name="apply_profile")
+
+    with bridge.ctx.state_lock:
+        prev_cfg = bridge.ctx.strategy_config
+        new_cfg = apply_autonomy_profile(prev_cfg, norm_profile)
+        resp = _commit_config_update_locked(
+            bridge,
+            prev_cfg,
+            new_cfg,
+            command_name="apply_profile",
+            inc_ag=inc_ag,
+            planet_id=params.planet_id,
+        )
+        resp["profile"] = norm_profile
+
+    if not new_cfg.allow_galaxy_scan:
+        bridge.abort_auto_galaxy_sweep_if_disabled()
+    bridge.publish_snapshot()
+    return sanitize_json_dict(resp)
 
 
 def _resolve_state_locked(bridge: BridgeApiFacade) -> GameState | None:
@@ -269,7 +347,7 @@ def _handle_rename_planet(bridge: BridgeApiFacade, params: RenamePlanetParams) -
 
 
 def register_config_handlers(registry: CommandRegistry[BridgeApiFacade]) -> None:
-    """Register all 3 non-browser config and planet-rename commands."""
+    """Register all 4 non-browser config, profile, and planet-rename commands."""
     registry.command(
         "config",
         needs_browser=False,
@@ -284,6 +362,13 @@ def register_config_handlers(registry: CommandRegistry[BridgeApiFacade]) -> None
         summary="Validate, persist, and propagate a StrategyConfig patch.",
         params=UpdateConfigParams,
     )(_handle_update_config)
+    registry.command(
+        "apply_profile",
+        needs_browser=False,
+        mutates=True,
+        summary="Apply a named autonomy profile ('safe' or 'autonomous') to StrategyConfig.",
+        params=ApplyProfileParams,
+    )(_handle_apply_profile)
     registry.command(
         "rename_planet",
         needs_browser=False,

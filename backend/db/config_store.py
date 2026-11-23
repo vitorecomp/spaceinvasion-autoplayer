@@ -48,6 +48,8 @@ def load_strategy_config_from_postgres(dsn: str) -> StrategyConfig | None:
         return None
     if not isinstance(parsed, Mapping):
         return None
+    if not str(parsed.get("autonomy_profile") or "").strip():
+        parsed = {**parsed, "autonomy_profile": "custom"}
     return strategy_config_from_dict(parsed)
 
 

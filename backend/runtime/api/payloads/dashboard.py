@@ -56,6 +56,8 @@ class BotControlPayload:
     captcha_blocked: bool = field(default=False, metadata=OPT)
     captcha_message: str | None = field(default=None, metadata=OPT)
     universe_mismatch_blocked: bool = field(default=False, metadata=OPT)
+    login_blocked: bool = field(default=False, metadata=OPT)
+    login_message: str | None = field(default=None, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     alien_status: AlienStatusData | None = field(default=None, metadata=OPT)
     merchant_status: MerchantStatusData | None = field(default=None, metadata=OPT)
@@ -371,3 +373,5 @@ class SettingsSchemaPayload:
     all_keys: list[str]
     bool_keys: list[str]
     number_defaults: dict[str, float]
+    autonomy_profiles: list[str] = field(default_factory=list, metadata=OPT)
+    appliable_profiles: list[str] = field(default_factory=list, metadata=OPT)

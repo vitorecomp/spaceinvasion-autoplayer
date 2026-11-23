@@ -15,6 +15,7 @@ from typing import Protocol, TypeVar, runtime_checkable
 from backend.core import catalog
 from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction, Resources, normalize_planet_type
+from backend.core.planet_limit import should_latch_program_phase
 
 RESEARCH_PROGRAM_ENABLED: bool = True
 RESEARCH_PROGRAM_REASON_PREFIX: str = "Research program:"
@@ -24,7 +25,6 @@ RESEARCH_PROGRAM_TARGETS: tuple[tuple[str, int], ...] = (
     ("r15", 2),
     ("r14", 6),
 )
-_DEFAULT_MAX_PLANETS: int = 11
 
 
 class _ResourcesProto(Protocol):
@@ -70,10 +70,9 @@ class _AllowMultiPlanetProto(Protocol):
     def allow_multi_planet(self) -> bool: ...
 
 
-@runtime_checkable
-class _MaxPlanetsProto(Protocol):
-    @property
-    def max_planets(self) -> int: ...
+def program_phase_active(state: _StateProto, config: object | None = None) -> bool:
+    """Return True when the program switch is on and latched or normal planets meet `min(max_planets, effective)`."""
+    return bool(RESEARCH_PROGRAM_ENABLED) and should_latch_program_phase(state, config)
 
 
 class _PlanetProto(Protocol):
@@ -143,17 +142,6 @@ def _resources_from_mapping(cost_map: Mapping[str, object]) -> Resources:
 
 def _normal_planet_count(state: _StateProto) -> int:
     return sum(1 for p in (state.planets or ()) if normalize_planet_type(p.planet_type) == "normal")
-
-
-def _config_max_planets(config: object | None) -> int:
-    if config is None or not isinstance(config, _MaxPlanetsProto):
-        return _DEFAULT_MAX_PLANETS
-    return max(1, coerce_int(config.max_planets, _DEFAULT_MAX_PLANETS))
-
-
-def program_phase_active(state: _StateProto, config: object | None = None) -> bool:
-    """Return True when the program switch is on and normal planets meet `config.max_planets`."""
-    return bool(RESEARCH_PROGRAM_ENABLED) and _normal_planet_count(state) >= _config_max_planets(config)
 
 
 def program_is_complete(researches: Mapping[str, int] | None) -> bool:

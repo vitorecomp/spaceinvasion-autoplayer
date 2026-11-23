@@ -875,6 +875,7 @@
      "wins": 0
     },
     "per_target": {},
+    "program_phase_latched": true,
     "refusal_cap": {
      "cap_expires_ts": 0.0,
      "cap_planets": null,

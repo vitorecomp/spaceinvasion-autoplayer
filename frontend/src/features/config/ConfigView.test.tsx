@@ -293,4 +293,80 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
       expect(container.querySelectorAll("#view-config .config-item").length).toBe(allItemsBefore);
     });
   });
+
+  it("applies autonomy profile presets and renders login gate alert in AppHeader", async () => {
+    let serverDash = createBaseDashboard({
+      bot_control: {
+        paused: true,
+        captcha_blocked: false,
+        login_blocked: true,
+        login_message: "Log in / join universe RETRO in the browser, then Resume.",
+      },
+      novnc_url: "http://127.0.0.1:7900/vnc.html",
+    });
+
+    const { postedCommands } = installMockFetch({
+      getDashboard: () => serverDash,
+      onCommand: (body) => {
+        if (body.command === "apply_profile") {
+          const prof = String(body.profile || "safe");
+          const nextCfg = {
+            ...serverDash.config,
+            autonomy_profile: prof,
+            planner_mode: prof === "autonomous" ? "ai_planner" : "priority",
+            allow_raids: prof === "autonomous",
+          };
+          serverDash = createBaseDashboard({
+            planner_mode: String(nextCfg.planner_mode),
+            config: nextCfg,
+          });
+          return { ok: true, command: "apply_profile", profile: prof, config: nextCfg };
+        }
+        if (body.command === "bot_control" && body.paused === false) {
+          serverDash = createBaseDashboard({
+            ...serverDash,
+            bot_control: { paused: false, captcha_blocked: false },
+          });
+          return { ok: true, command: "bot_control", bot_control: serverDash.bot_control };
+        }
+        return undefined;
+      },
+    });
+
+    const { container } = render(
+      <ConsoleProvider>
+        <AppHeader />
+        <FeedbackBanner />
+        <ConfigView />
+      </ConsoleProvider>
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector("#btn-profile-autonomous")).not.toBeNull();
+    });
+
+    // Login gate banner & beacon visible until Resume is clicked
+    const banner = container.querySelector("#captcha-gate-banner") as HTMLElement;
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toContain("Log in / join universe RETRO in the browser, then Resume.");
+    expect(container.querySelector("#val-alerts")?.textContent).toContain("LOGIN REQUIRED");
+
+    fireEvent.click(container.querySelector("#btn-captcha-resume")!);
+    await waitFor(() => {
+      expect(
+        postedCommands.some(
+          (c) => c.command === "bot_control" && c.paused === false && c.captcha_solved === undefined
+        )
+      ).toBe(true);
+    });
+
+    // Apply Autonomous profile via button
+    fireEvent.click(container.querySelector("#btn-profile-autonomous")!);
+    await waitFor(() => {
+      expect(
+        postedCommands.some((c) => c.command === "apply_profile" && c.profile === "autonomous")
+      ).toBe(true);
+      expect(container.querySelector("#badge-autonomy-profile")?.textContent?.trim()).toBe("AUTONOMOUS");
+    });
+  });
 });

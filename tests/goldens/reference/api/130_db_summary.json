@@ -66,6 +66,7 @@
     "galaxy_sweep_state",
     "latest_game_state",
     "merchant_status",
+    "program_phase_latched",
     "strategy_config",
     "universe_status"
    ],
@@ -516,7 +517,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 10,
+     "meta": 11,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -524,7 +525,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 139
+    "hot_total_rows": 140
    },
    "tutorial_history": [
     {

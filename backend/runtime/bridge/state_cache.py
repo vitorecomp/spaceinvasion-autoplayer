@@ -286,6 +286,10 @@ class StateCacheService:
         ctx = self._ctx
         with ctx.lock:
             raise_if_automation_blocked(ctx)
+            if ctx.bot_control.get("login_blocked"):
+                raise SpaceInvasionAuthError(
+                    str(ctx.bot_control.get("login_message") or "Log in / join universe in the browser, then Resume.")
+                )
             ctx.raise_if_rate_limited()
             if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
                 if ctx.last_state is not None:

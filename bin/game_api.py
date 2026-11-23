@@ -89,8 +89,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-per-hour",
         type=int,
-        default=60,
-        help="Hourly live action cap enforced by API executor (default: 60).",
+        default=None,
+        help="Optional hourly live action cap override (defaults to config max_actions_per_hour).",
     )
     parser.add_argument(
         "--log-dir",
@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(startup_auth_exc, AntiBotChallengeError):
             bridge.record_antibot_pause(startup_auth_exc)
         else:
-            bridge.handle_command({"command": "bot_control", "paused": True})
+            bridge.record_login_pause(startup_auth_exc)
 
     server = None
     is_main = threading.current_thread() is threading.main_thread()

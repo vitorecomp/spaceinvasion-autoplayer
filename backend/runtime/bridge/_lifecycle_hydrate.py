@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 import logging
 import math
 
+from backend.core.config import apply_autonomy_profile, strategy_config_from_dict
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import (
@@ -29,6 +31,15 @@ def hydrate_bot_control_and_scalars(ctx: BridgeContext, rt: Mapping[str, object]
         ctx.bot_control["captcha_blocked"] = bool(bc.get("captcha_blocked", False))
         raw_cm = bc.get("captcha_message")
         ctx.bot_control["captcha_message"] = bounded_api_str(raw_cm, default="") if raw_cm else None
+        if bool(bc.get("login_blocked", False)):
+            ctx.bot_control["login_blocked"] = True
+            raw_lm = bc.get("login_message")
+            ctx.bot_control["login_message"] = (
+                bounded_api_str(raw_lm, default="") if raw_lm else "Log in / join universe in the browser, then Resume."
+            )
+        else:
+            ctx.bot_control.pop("login_blocked", None)
+            ctx.bot_control.pop("login_message", None)
 
     econ_ts = rt.get("economy_sync_timestamps")
     if isinstance(econ_ts, Mapping):
@@ -284,3 +295,23 @@ def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) 
         _LOGGER.debug("Failed to load persisted universe_max_galaxies", exc_info=True)
 
     load_or_adopt_universe_stamp(ctx, db)
+
+
+def hydrate_strategy_config_from_db(ctx: BridgeContext, db: RuntimeDatabaseGateway) -> None:
+    """Load persisted config (tagging legacy configs as custom) or boot fresh DBs in autonomous profile."""
+    has_explicit_file = bool(ctx.config_file_explicit and ctx.config_path is not None and ctx.config_path.exists())
+    if not has_explicit_file:
+        saved_cfg = db.load_strategy_config_snapshot()
+        if isinstance(saved_cfg, Mapping) and saved_cfg:
+            try:
+                loaded_map = dict(saved_cfg)
+                if not loaded_map.get("autonomy_profile"):
+                    loaded_map["autonomy_profile"] = "custom"
+                ctx.strategy_config = strategy_config_from_dict(loaded_map)
+            except BRIDGE_RUNTIME_ERRORS:
+                _LOGGER.warning("Ignoring invalid persisted strategy config snapshot", exc_info=True)
+        elif saved_cfg is None and not ctx.config_file_explicit:
+            ctx.strategy_config = apply_autonomy_profile(ctx.strategy_config, "autonomous")
+    db.save_strategy_config_snapshot(asdict(ctx.strategy_config))
+    if not ctx.custom_page_limiter_injected:
+        ctx.sync_page_limiter_from_config(ctx.strategy_config)

@@ -137,7 +137,10 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         if (
             act.kind == "BUILD_SHIP"
             and catalog.safe_optional_int(act.target_id, None) == 10
-            and "designated spy" in _safe_strategy_str(act.reason).lower()
+            and (
+                "designated spy" in _safe_strategy_str(act.reason).lower()
+                or "first spy probe" in _safe_strategy_str(act.reason).lower()
+            )
         ):
             return (0, 8)
         if act.kind == "SCAN_GALAXY":

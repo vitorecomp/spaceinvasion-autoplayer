@@ -75,6 +75,15 @@ def evaluate_control_gates(
                 )
             rt_state.captcha_alert_logged = True
         return True, min(5.0, eff_min_interval_s)
+    if snapshot.login_blocked:
+        if not rt_state.captcha_alert_logged:
+            logger.warning(
+                "[CMD][ALERT] Browser login / universe selection required (%s) — "
+                "automation paused; waiting for operator to log in via browser and click Resume...",
+                redact_sensitive(snapshot.login_message),
+            )
+            rt_state.captcha_alert_logged = True
+        return True, min(5.0, eff_min_interval_s)
     if run_loop and snapshot.paused:
         logger.info("[CMD tick %s] Paused via control UI; waiting.", fmt_compact_int(rt_state.tick))
         return True, max(3.0, min(8.0, eff_min_interval_s))

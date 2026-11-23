@@ -10,6 +10,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 
 | Setting | Type | Default | Bounds / Choices | Summary |
 | :--- | :--- | :--- | :--- | :--- |
+| `autonomy_profile` | `enum` | `safe` | `safe` \| `autonomous` \| `custom` | Named automation capability preset ('safe', 'autonomous', or 'custom'). |
 | `planner_mode` | `enum` | `priority` | `priority` \| `ai_planner` | Active autonomous planner engine (rule-based P0-P3 vs full-horizon AI-Planner). |
 | `ai_adaptive_execution` | `bool` | `false` | `true` \| `false` | Enable Plan v2 adaptive smelting, remote lab starts, and drift re-tuning. |
 | `ai_resource_spare_pct` | `float` | `10.0` | `0.0` .. `100.0` % | Soft spare resource share allocated to Fleet Planner hulls and tech unlocks. |
@@ -20,6 +21,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 | `min_colony_fields` | `int` | `300` | `50` .. `600` fields | Minimum buildable field count required by the colony grader and COLONIZE selector. |
 | `min_free_fields_warning` | `int` | `20` | `1` .. `1000` fields | Free-field buffer below which a non-executable colony space advisory fires. |
 
+- **`autonomy_profile` (Autonomy Profile)**: Tracks whether strategy toggles follow a built-in profile ('autonomous' for full unattended play or 'safe' for conservative code defaults) or manual edits ('custom'). A fresh PostgreSQL database boots as 'autonomous'; existing stored databases without this field load as 'custom'. Switch via 'apply_profile'; manual 'update_config' changes on profiled keys flip this label to 'custom' while keeping values.
 - **`planner_mode` (Planner Mode)**: Selects between the deterministic rule-based P0–P3 heuristic pipeline (priority) and the full-horizon sequential rollout optimizer (ai_planner, auto-unlocks for live bot execution at 11/11 colonies). Legacy 'ga_nn' profiles normalize to 'priority' on load.
 - **`ai_adaptive_execution` (Adaptive AI-Planner Execution)**: Enables Plan v2 adaptive execution: per-colony Blast furnace (b2) 2:1 smelting control, immediate remote Research lab starts across colonies, in-flight ship hull ownership accounting, plan-sized transport fleet scaling up to 25% of hourly Metal and Kryptonite income, and drift-triggered background path re-tuning. Boolean toggle.
 - **`ai_resource_spare_pct` (AI-Planner Spare Resource Budget (%))**: Percentage of surplus planetary resources (after reserving the next waiting P1 AI-Planner build or research step) that Fleet Planner may spend on shipyard hulls and fleet unlock research. Accepts floats from 0.0 to 100.0.
@@ -229,3 +231,32 @@ Autonomous Commander tick cadence, rolling hourly DOM mutation budget, page-view
 - **`ga_mutation_rate` (Evolutionary Genome Mutation Rate)**: Per-gene mutation probability applied during evolutionary offspring reproduction to diversify build-order search and escape local optima such as warehouse or power bottlenecks. Accepts floats from 0.00 to 1.00.
 - **`planner_valuation` (AI-Planner Resource Valuation)**: Controls how the AI-Planner values resources. 'starbase' prices Metal, Kryptonite, and Spice against the 3M / 2M / 500k Imperial Starbase bottleneck (with Pig iron headroom) and blends 50% with the previous run; 'merchant' keeps static Merchant trade ratios (6:4:3:1).
 - **`payback_window_days` (AI-Planner Economy Payback Window (days))**: Rejects mines, Blast furnaces, power plants, solar cells, warehouses, and Mining/Energy research whose payback (step duration + cost / marginal hourly value) exceeds this window in days. Set to 0 to disable the payback cutoff.
+
+## Autonomy Profiles
+
+Named presets (`safe` | `autonomous`) applied via `apply_profile` (a fresh PostgreSQL database boots as `autonomous`; existing databases without `autonomy_profile` load as `custom`). Manual `update_config` edits to any profiled key switch `autonomy_profile` to `custom` while preserving values. Safety delays (`galaxy_scan_click_delay_seconds`, `home_galaxy_min_page_delay_seconds`) keep code defaults; `allow_alien_attacks`, `allow_pvp_in_az`, and `solar_cells_mode` stay off in every profile.
+
+| Setting | `safe` | `autonomous` |
+| :--- | :--- | :--- |
+| `planner_mode` | `priority` | `ai_planner` |
+| `ai_adaptive_execution` | `false` | `true` |
+| `allow_colonize` | `false` | `true` |
+| `allow_galaxy_scan` | `false` | `true` |
+| `allow_raids` | `false` | `true` |
+| `allow_transport` | `false` | `true` |
+| `allow_fleetsave` | `false` | `true` |
+| `allow_transmitter` | `false` | `true` |
+| `allow_free_building_upgrades` | `false` | `true` |
+| `allow_synth_nodes` | `false` | `true` |
+| `merchant_auto` | `false` | `true` |
+| `spy_reserved_slots_only` | `false` | `true` |
+| `forbid_planetary_solar` | `false` | `true` |
+| `max_actions_per_hour` | `60` | `2000` |
+| `action_batch_interval_seconds` | `120` | `60` |
+| `shipyard_targets` | `{'small-fighter': 12, 'small-transport': 6, 'spy-probe': 10, 'colony-ship': 1, 'recycler': 4, 'starcruiser': 6, 'phoenix': 10, 'transmitter': 6, 'battleship': 8, 'stealth-bomber': 4, 'destroyer': 4}` | `{'small-fighter': 12, 'small-transport': 6, 'spy-probe': 10, 'colony-ship': 1, 'recycler': 4, 'starcruiser': 6, 'phoenix': 10, 'transmitter': 6, 'battleship': 8, 'stealth-bomber': 0, 'destroyer': 0}` |
+| `galaxy_sweep_pages` | `100` | `20` |
+| `home_galaxy_block_interval_minutes` | `5.0` | `10.0` |
+| `strategic_sweep_min_interval_minutes` | `60` | `230` |
+| `allow_alien_attacks` | `false` | `false` |
+| `allow_pvp_in_az` | `false` | `false` |
+| `solar_cells_mode` | `off` | `off` |

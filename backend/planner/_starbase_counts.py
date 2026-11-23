@@ -11,6 +11,7 @@ from backend.core._inflight import count_in_flight_ships_by_planet, parse_ship_c
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.model import Resources, normalize_planet_type
+from backend.core.planet_limit import should_latch_program_phase
 from backend.planner import research_program
 
 STARBASE_PROGRAM_PREFIX: str = "Starbase program:"
@@ -353,10 +354,10 @@ def select_hub_planet(state: _StateProto) -> _PlanetProto | None:
 
 
 def program_unlock_active(state: _StateProto, config: object | None = None) -> bool:
-    """Return True when the Imperial starbase program is unlocked (`max_planets` + research active/done)."""
+    """Return True when starbase program is unlocked (latched or `min(max_planets, effective)` + research)."""
     if not cfg_bool(config, "starbase_program_enabled", True):
         return False
-    if normal_planet_count(state) < config_max_planets(config):
+    if not should_latch_program_phase(state, config):
         return False
     researches = state.researches or {}
     if max(0, coerce_int(researches.get(BLACK_HOLE_KEY, 0), 0)) >= BLACK_HOLE_REQUIRED_LEVEL:

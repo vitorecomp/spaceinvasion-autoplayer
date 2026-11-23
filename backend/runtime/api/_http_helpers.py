@@ -82,6 +82,8 @@ class HttpApiBridge(Protocol):
 
     def record_antibot_pause(self, exc: BaseException) -> None: ...
 
+    def record_login_pause(self, exc: BaseException | str, *, account: str | None = None) -> None: ...
+
 
 class RequestTooLargeError(Exception):
     """Raised when an HTTP POST request exceeds `MAX_REQUEST_BYTES`."""

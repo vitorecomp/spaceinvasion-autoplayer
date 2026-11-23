@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.core.settings.schema import (
+    VALID_AUTONOMY_PROFILES,
     VALID_PLANNER_MODES,
     VALID_PLAYSTYLES,
     SettingOption,
@@ -11,6 +12,30 @@ from backend.core.settings.schema import (
 from backend.core.settings.specs_economy import ECONOMY_SPECS
 
 DOCTRINE_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        key="autonomy_profile",
+        title="Autonomy Profile",
+        group="doctrine",
+        kind="enum",
+        default="safe",
+        enum_values=VALID_AUTONOMY_PROFILES,
+        enum_options=(
+            SettingOption("autonomous", "autonomous — Full Unattended Play"),
+            SettingOption("safe", "safe — Conservative Defaults"),
+            SettingOption("custom", "custom — Manual Overrides"),
+        ),
+        control="select",
+        show_in_config_page=False,
+        bounds_label="default: safe (fresh DB boots autonomous) · safe | autonomous | custom",
+        summary="Named automation capability preset ('safe', 'autonomous', or 'custom').",
+        mechanics_help=(
+            "Tracks whether strategy toggles follow a built-in profile ('autonomous' for full "
+            "unattended play or 'safe' for conservative code defaults) or manual edits ('custom'). "
+            "A fresh PostgreSQL database boots as 'autonomous'; existing stored databases without "
+            "this field load as 'custom'. Switch via 'apply_profile'; manual 'update_config' "
+            "changes on profiled keys flip this label to 'custom' while keeping values."
+        ),
+    ),
     SettingSpec(
         key="planner_mode",
         title="Planner Mode",

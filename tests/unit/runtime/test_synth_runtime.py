@@ -178,7 +178,9 @@ def test_synth_api_command_dashboard_and_action_history(pg_dsn: str, tmp_path: P
         )
         assert snap.synth_status is not None and snap.synth_status["free"] == 2
 
-        # Live call is guarded while allow_synth_nodes=False.
+        # Fresh DB without --config boots autonomous; apply 'safe' to test the allow_synth_nodes=False guard.
+        safe_res = bridge.handle_command({"command": "apply_profile", "profile": "safe"})
+        assert safe_res["ok"] is True
         guarded = bridge.handle_command({"command": "synth_place", "dry_run": False})
         assert guarded["executed"] is False
         assert "allow_synth_nodes=true" in str(guarded["message"])

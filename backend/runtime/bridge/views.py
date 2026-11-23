@@ -141,7 +141,7 @@ class DashboardViewService:
         with ctx.state_lock:
             port_open = ctx.is_browser_port_open()
             rate_rem = ctx.page_limiter.rate_limit_remaining()
-            cap_blocked = bool(ctx.bot_control.get("captcha_blocked"))
+            cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
             in_game = (
                 port_open
                 and not cap_blocked
@@ -208,7 +208,7 @@ class DashboardViewService:
         ctx = self._ctx
         port_open = ctx.is_browser_port_open()
         rate_rem = ctx.page_limiter.rate_limit_remaining()
-        cap_blocked = bool(ctx.bot_control.get("captcha_blocked"))
+        cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
         sweep_blocking = self._is_sweep_blocking()
         in_game = (
             port_open
@@ -263,7 +263,7 @@ class DashboardViewService:
         with ctx.state_lock:
             port_open = ctx.is_browser_port_open()
             rate_rem = ctx.page_limiter.rate_limit_remaining()
-            cap_blocked = bool(ctx.bot_control.get("captcha_blocked"))
+            cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
             in_game = (
                 port_open
                 and not cap_blocked
@@ -300,7 +300,7 @@ class DashboardViewService:
             with ctx.state_lock:
                 port_open = ctx.is_browser_port_open()
                 rate_rem = ctx.page_limiter.rate_limit_remaining()
-                cap_blocked = bool(ctx.bot_control.get("captcha_blocked"))
+                cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
                 in_game = (
                     port_open
                     and not cap_blocked

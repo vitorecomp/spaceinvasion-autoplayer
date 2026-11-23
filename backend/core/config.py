@@ -59,6 +59,11 @@ from backend.core._config_coerce import (
     sanitize_cfg_json_tree as _sanitize_cfg_json_tree,
 )
 from backend.core.redaction import redact_text as _redact_cfg_text
+from backend.core.settings import (
+    ALL_SETTING_SPECS,
+    VALID_AUTONOMY_PROFILES,
+    apply_profile_to_dict,
+)
 from backend.core.settings.schema import (
     DEFAULT_FLEET_RESEARCH_TARGETS as _SCHEMA_FLEET_RESEARCH_TARGETS,
 )
@@ -69,7 +74,6 @@ from backend.core.settings.schema import (
     VALID_PLANNER_MODES,
     SettingSpec,
 )
-from backend.core.settings.validator import ALL_SETTING_SPECS
 
 DEFAULT_SHIPYARD_TARGETS: dict[str, int] = dict(_SCHEMA_SHIPYARD_TARGETS)
 DEFAULT_FLEET_RESEARCH_TARGETS: dict[str, int] = dict(_SCHEMA_FLEET_RESEARCH_TARGETS)
@@ -113,6 +117,7 @@ def normalize_planner_mode(value: object, *, strict: bool = False) -> str:
 class StrategyConfig:
     """Empire strategy toggles and safety thresholds loaded from PostgreSQL or JSON profile."""
 
+    autonomy_profile: str = "safe"
     playstyle: str = "fleeter"
     merchant_mode: bool = False
     auto_throttle_blast_furnace: bool = True
@@ -283,6 +288,12 @@ def _coerce_setting_from_spec(spec: SettingSpec, raw_val: object) -> object:
     return val_f
 
 
+def apply_autonomy_profile(cfg: StrategyConfig, profile: str) -> StrategyConfig:
+    """Return a copy of `cfg` with all settings from named `profile` (`safe` | `autonomous`) applied."""
+    patched = apply_profile_to_dict(asdict(cfg), profile)
+    return strategy_config_from_dict(patched)
+
+
 def strategy_config_from_dict(data: object) -> StrategyConfig:
     """Build a schema-validated `StrategyConfig` from parsed mapping data using `ALL_SETTING_SPECS`."""
     if not isinstance(data, Mapping):
@@ -340,6 +351,7 @@ __all__ = [
     "DEFAULT_FLEET_RESEARCH_TARGETS",
     "DEFAULT_SHIPYARD_TARGETS",
     "StrategyConfig",
+    "VALID_AUTONOMY_PROFILES",
     "VALID_PLANNER_MODES",
     "_canonicalize_fleet_research_key",
     "_canonicalize_shipyard_target_key",
@@ -355,6 +367,7 @@ __all__ = [
     "_safe_fspath",
     "_sanitize_cfg_json_tree",
     "_serialize_strategy_config_json",
+    "apply_autonomy_profile",
     "load_strategy_config",
     "normalize_planner_mode",
     "safe_cfg_bool",

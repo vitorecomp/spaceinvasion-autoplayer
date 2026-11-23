@@ -5,12 +5,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 import logging
 import time
+import weakref
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
 from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
-from backend.core.planet_limit import resolve_effective_max_planets
+from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY, resolve_effective_max_planets
 from backend.parsing import parse_universe_planet_limit, parse_universe_research_records
+from backend.planner import research_program, starbase_program
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway_common import server_day_key
@@ -22,6 +24,7 @@ from backend.session.client import GameBrowserClient, RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
 _META_UNIVERSE_STATUS = "universe_status"
+_PROGRAM_PHASE_LATCH_CACHE: weakref.WeakKeyDictionary[object, bool] = weakref.WeakKeyDictionary()
 
 
 def default_universe_status() -> dict[str, object]:
@@ -177,3 +180,55 @@ def effective_max_planets(
     uni = get_universe_status(ctx)
     cap = get_colony_refusal_state(ctx, now_ts=now_ts)
     return resolve_effective_max_planets(eff_cfg, universe_status=uni, refusal_cap=cap, now_ts=now_ts)
+
+
+def _decode_latch_flag(raw: object) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, Mapping):
+        return bool(raw.get("latched"))
+    return False
+
+
+def get_program_phase_latched(ctx: BridgeContext) -> bool:
+    """Return True if research/starbase programs were previously activated in this database."""
+    cached = _PROGRAM_PHASE_LATCH_CACHE.get(ctx)
+    if isinstance(cached, bool):
+        return cached
+    if ctx.db is not None:
+        try:
+            loaded = ctx.db.load_meta_json(PROGRAM_PHASE_LATCH_META_KEY)
+            val = _decode_latch_flag(loaded)
+            if val:
+                _PROGRAM_PHASE_LATCH_CACHE[ctx] = True
+                return True
+        except BRIDGE_RUNTIME_ERRORS:
+            _LOGGER.debug("Failed to load %s from meta", PROGRAM_PHASE_LATCH_META_KEY, exc_info=True)
+    return False
+
+
+def sync_program_phase_latch(
+    ctx: BridgeContext,
+    state: GameState | None,
+    cfg: StrategyConfig | None = None,
+    *,
+    ts: float | None = None,
+) -> bool:
+    """Return latched state, latching in DB `meta` on the first evaluation where either program is active."""
+    if get_program_phase_latched(ctx):
+        return True
+    if state is None:
+        return False
+    eff_cfg = cfg or ctx.strategy_config
+    if not (
+        research_program.program_phase_active(state, eff_cfg) or starbase_program.program_unlock_active(state, eff_cfg)
+    ):
+        return False
+    _PROGRAM_PHASE_LATCH_CACHE[ctx] = True
+    if ctx.db is not None:
+        eff_now = float(ts) if ts is not None else time.time()
+        try:
+            ctx.db.save_meta_json(PROGRAM_PHASE_LATCH_META_KEY, True, ts=eff_now)
+        except BRIDGE_RUNTIME_ERRORS:
+            _LOGGER.warning("Failed to persist %s to meta", PROGRAM_PHASE_LATCH_META_KEY, exc_info=True)
+    return True
