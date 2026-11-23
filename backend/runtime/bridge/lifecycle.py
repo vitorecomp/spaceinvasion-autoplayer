@@ -29,24 +29,17 @@ from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_transport_and_spend_ledgers,
 )
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
+from backend.runtime.bridge.universe_guard import (
+    UniverseMismatchError,
+    is_universe_mismatch_blocked,
+    merge_universe_mismatch_notifications,
+)
 from backend.session.executor import ExecutionResult
 
 _LOGGER = logging.getLogger(__name__)
-
-_PROTECTION_KEYWORDS: tuple[str, ...] = (
-    "can't be attacked",
-    "cannot be attacked",
-    "nicht angegriffen",
-    "vacation",
-    "urlaubsmodus",
-    "protection",
-    "attack zone",
-    "attackzone",
-    "angriffszone",
-    "forbidden",
-    "newbie",
-    "noob",
-    "bash",
+_PROTECTION_KEYWORDS: tuple[str, ...] = tuple(
+    "can't be attacked|cannot be attacked|nicht angegriffen|vacation|urlaubsmodus|"
+    "protection|attack zone|attackzone|angriffszone|forbidden|newbie|noob|bash".split("|")
 )
 
 
@@ -140,7 +133,7 @@ class BridgeLifecycleService:
         """Persist in-memory runtime control flags, cooldowns, and adaptive ledgers to PostgreSQL."""
         ctx = self._ctx
         db = ctx.db
-        if db is None:
+        if db is None or is_universe_mismatch_blocked(ctx):
             return
         now_wall = time.time()
         now_mono = time.monotonic()
@@ -223,6 +216,8 @@ class BridgeLifecycleService:
     def record_antibot_pause(self, exc: BaseException) -> None:
         """Auto-pause automation on CAPTCHA/anti-bot detection and raise a persistent UI alert."""
         ctx = self._ctx
+        if isinstance(exc, UniverseMismatchError) or is_universe_mismatch_blocked(ctx):
+            return
         already_blocked = bool(ctx.bot_control.get("captcha_blocked"))
         msg = bounded_api_str(exc, default="CAPTCHA / anti-bot challenge detected.")
         if not any(tok in msg.lower() for tok in ("captcha", "anti-bot", "antibot", "turnstile", "sicherheitspr")):
@@ -282,14 +277,12 @@ class BridgeLifecycleService:
     def get_notifications_summary_locked(self, *, limit: int = 30) -> dict[str, object]:
         """Return active notifications and unread count."""
         db = self._ctx.db
-        if db is None:
-            return {"unread_count": 0, "items": []}
-        items = db.get_notifications(status="active", limit=limit)
-        unread_cnt = db.unread_notification_count()
-        return {
-            "unread_count": int(unread_cnt),
-            "items": redact_api_payload(items),
-        }
+        items = db.get_notifications(status="active", limit=limit) if db is not None else []
+        unread_cnt = db.unread_notification_count() if db is not None else 0
+        merged_items, merged_unread = merge_universe_mismatch_notifications(
+            self._ctx, items, int(unread_cnt), status="active", limit=limit
+        )
+        return {"unread_count": merged_unread, "items": redact_api_payload(merged_items)}
 
     def record_action_validation_notification_locked(
         self,

@@ -35,6 +35,7 @@ from backend.runtime.bridge._ledgers_game_stats import get_game_stats_for_plan_e
 from backend.runtime.bridge._ledgers_production import count_active_builders
 from backend.runtime.bridge._space_pass import build_space_pass_eval_tasks
 from backend.runtime.bridge.merchant_status import build_merchant_eval_summary
+from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -141,7 +142,7 @@ def record_plan_eval_sample(
     now_ts: float | None = None,
 ) -> bool:
     """Store at most one plan evaluation sample per 5-minute bucket; returns whether one was stored."""
-    if ctx.db is None or state is None or not state.planets:
+    if ctx.db is None or state is None or not state.planets or is_universe_mismatch_blocked(ctx):
         return False
     now = _now(now_ts)
     bucket = int(now // PLAN_EVAL_SAMPLE_SECONDS)
@@ -207,7 +208,7 @@ def record_runtime_event(
     details: Mapping[str, object] | None = None,
 ) -> bool:
     """Append one lifecycle event to the database; returns whether it was stored."""
-    if ctx.db is None:
+    if ctx.db is None or is_universe_mismatch_blocked(ctx):
         return False
     try:
         return bool(

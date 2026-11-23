@@ -64,11 +64,15 @@ def evaluate_control_gates(
     """Check CAPTCHA, UI pause, and galaxy-scan gates without triggering browser calls."""
     if snapshot.captcha_blocked:
         if not rt_state.captcha_alert_logged:
-            logger.warning(
-                "[CMD][ALERT] CAPTCHA / anti-bot gate active (%s) — "
-                "automation paused; waiting for operator to solve in Chrome (:9222) and click Resume...",
-                redact_sensitive(snapshot.captcha_message),
-            )
+            clean_msg = redact_sensitive(snapshot.captcha_message)
+            if "this database belongs to universe" in str(clean_msg).lower():
+                logger.warning("[CMD][ALERT] Universe mismatch gate active (%s) — automation paused.", clean_msg)
+            else:
+                logger.warning(
+                    "[CMD][ALERT] CAPTCHA / anti-bot gate active (%s) — "
+                    "automation paused; waiting for operator to solve in Chrome (:9222) and click Resume...",
+                    clean_msg,
+                )
             rt_state.captcha_alert_logged = True
         return True, min(5.0, eff_min_interval_s)
     if run_loop and snapshot.paused:

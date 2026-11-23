@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 import datetime as dt
+import json
+from pathlib import Path
 import re
 import statistics
 import sys
@@ -337,3 +339,44 @@ def report_plan_and_adherence(
     )
     emit(f"    plan adherence after {elapsed / 3600.0:.1f} h: {adherence_txt}")
     return adherence_txt
+
+
+def read_capacity_log(path: Path, *, universe_id: int = 0) -> list[tuple[float, float]]:
+    """Furnace capacity readings earlier runs left in `path` for `universe_id`; none if unreadable."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out: list[tuple[float, float]] = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        row_uid = int(coerce_num(row.get("universe_id")))
+        if universe_id > 0 and row_uid > 0 and row_uid != universe_id:
+            continue
+        ts, cap = coerce_num(row.get("ts")), coerce_num(row.get("capacity"))
+        if ts > 0 and cap > 0:
+            out.append((ts, cap))
+    return out
+
+
+def append_capacity_log(path: Path, ts: float, capacity: float, furnace_levels: int, *, universe_id: int = 0) -> bool:
+    """Add this run's reading to `path`; `False` when the file cannot be written."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            row: dict[str, object] = {
+                "ts": round(ts, 1),
+                "capacity": round(capacity, 1),
+                "furnace_levels": furnace_levels,
+            }
+            if universe_id > 0:
+                row["universe_id"] = universe_id
+            fh.write(json.dumps(row, allow_nan=False) + "\n")
+        return True
+    except OSError:
+        return False

@@ -98,10 +98,14 @@ def is_captcha_error(
     *,
     bot_ctrl: Mapping[str, object] | None = None,
 ) -> bool:
-    """Return True when an error message or ``/bot_status`` payload indicates a CAPTCHA / anti-bot challenge."""
-    if isinstance(bot_ctrl, Mapping) and bool(bot_ctrl.get("captcha_blocked")):
+    """Return True when an error message or ``/bot_status`` payload indicates a CAPTCHA / anti-bot or universe gate."""
+    if isinstance(bot_ctrl, Mapping) and (
+        bool(bot_ctrl.get("captcha_blocked")) or bool(bot_ctrl.get("universe_mismatch_blocked"))
+    ):
         return True
     low = safe_cmd_str(error_text).lower()
+    if "this database belongs to universe" in low:
+        return True
     return any(marker in low for marker in CAPTCHA_STOP_MARKERS)
 
 

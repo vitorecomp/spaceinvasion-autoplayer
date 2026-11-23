@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
 from sqlalchemy.engine import make_url
 
+from backend.db.dsn import DEFAULT_PG_DB
 from backend.db.session import normalize_sqlalchemy_dsn
 
 BackupCallback = Callable[[], str | Path | None]
@@ -54,7 +56,9 @@ def make_pg_dump_backup_fn(
             raise FileNotFoundError("pg_dump executable not found on PATH")
         backup_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        out_path = backup_dir / f"{label}_{stamp}.dump"
+        safe_db = re.sub(r"[^A-Za-z0-9_.-]+", "_", db_name.strip())[:40]
+        prefix = f"{safe_db}_{label}" if (safe_db and safe_db != DEFAULT_PG_DB) else label
+        out_path = backup_dir / f"{prefix}_{stamp}.dump"
 
         if parsed.password:
             cmd = [pg_dump_bin, "-Fc", "-f", str(out_path), f"--dbname={libpq_dsn}"]

@@ -14,6 +14,7 @@ from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
@@ -49,10 +50,7 @@ class BrowserCommandSession:
     def get_client(self) -> GameBrowserClient:
         """Lazily open and return the Selenium `GameBrowserClient`, enforcing CAPTCHA & sweep guards."""
         ctx = self._bridge.ctx
-        if ctx.bot_control.get("captcha_blocked"):
-            raise AntiBotChallengeError(
-                str(ctx.bot_control.get("captcha_message") or "Paused for CAPTCHA — confirm solved in UI to resume.")
-            )
+        raise_if_automation_blocked(ctx)
         if self._bridge.is_galaxy_scan_blocking_locked() and not (self.cmd == "escape_flight" and not self.dry_run):
             raise GalaxyScanInProgressError(self._bridge.galaxy_scan_busy_error_message())
         if self._client is None:
@@ -94,6 +92,8 @@ class BrowserCommandSession:
         """Return a fresh cached `GameState` or read a live browser snapshot."""
         ctx = self._bridge.ctx
         sc = self._bridge.state_cache
+        if is_universe_mismatch_blocked(ctx):
+            raise_if_automation_blocked(ctx)
         if ctx.bot_control.get("captcha_blocked") and ctx.last_state is not None:
             return sc.refresh_cached_economy(ctx.last_state)
         if self._bridge.is_galaxy_scan_blocking_locked() and not self.force_refresh and ctx.last_state is not None:
@@ -133,6 +133,8 @@ class BrowserCommandSession:
         """Resolve state cheaply for fleet commands, falling back to lightweight overview read on cold start."""
         ctx = self._bridge.ctx
         sc = self._bridge.state_cache
+        if is_universe_mismatch_blocked(ctx):
+            raise_if_automation_blocked(ctx)
         if self._bridge.is_galaxy_scan_blocking_locked() and not self.force_refresh and ctx.last_state is not None:
             return sc.refresh_cached_economy(ctx.last_state)
         if self.dry_run or self.force_refresh:

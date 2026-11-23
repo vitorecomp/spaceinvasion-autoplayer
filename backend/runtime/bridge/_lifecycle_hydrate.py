@@ -14,6 +14,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_float,
     safe_api_int,
 )
+from backend.runtime.bridge.universe_guard import load_or_adopt_universe_stamp
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -281,3 +282,5 @@ def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) 
             ctx.universe_max_galaxies = mg_val
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.debug("Failed to load persisted universe_max_galaxies", exc_info=True)
+
+    load_or_adopt_universe_stamp(ctx, db)

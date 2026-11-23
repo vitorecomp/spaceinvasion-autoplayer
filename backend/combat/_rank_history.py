@@ -20,8 +20,17 @@ from backend.core.catalog import safe_finite_float, sanitize_json_tree
 from backend.core.model import GameState
 
 
-def load_rank_history(history_path: Path | None) -> list[dict[str, object]]:
-    """Load persisted rank evolution samples safely from JSON."""
+def _entry_universe_id(item: Mapping[str, object]) -> int:
+    uid = safe_optional_finite_int(item.get("universe_id"))
+    return uid if (uid is not None and uid > 0) else 0
+
+
+def load_rank_history(
+    history_path: Path | None,
+    *,
+    universe_id: int | None = None,
+) -> list[dict[str, object]]:
+    """Load persisted rank evolution samples safely from JSON, optionally filtering by `universe_id`."""
     if history_path is None or not history_path.exists():
         return []
     try:
@@ -30,11 +39,20 @@ def load_rank_history(history_path: Path | None) -> list[dict[str, object]]:
         return []
     if not isinstance(raw, list):
         return []
-    return [
-        sanitize_json_tree(item, max_int=MAX_JSON_SAFE, nonfinite_float=None)
-        for item in raw
-        if isinstance(item, Mapping)
-    ]
+    filter_uid = (
+        universe_id if (isinstance(universe_id, int) and not isinstance(universe_id, bool) and universe_id > 0) else 0
+    )
+    out: list[dict[str, object]] = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        clean = sanitize_json_tree(item, max_int=MAX_JSON_SAFE, nonfinite_float=None)
+        if filter_uid > 0:
+            item_uid = _entry_universe_id(clean)
+            if item_uid > 0 and item_uid != filter_uid:
+                continue
+        out.append(clean)
+    return out
 
 
 def _should_append_rank_sample(
@@ -66,7 +84,11 @@ def record_rank_snapshot(
     min_interval_seconds: float = 300.0,
 ) -> list[dict[str, object]]:
     """Append a deduplicated rank/points observation to ``history_path`` (JSON) and return samples."""
-    samples = load_rank_history(history_path)
+    raw_samples = load_rank_history(history_path)
+    state_uid = safe_nonneg_int(state.universe_id, 0)
+    existing_uids = {uid for item in raw_samples if (uid := _entry_universe_id(item)) > 0}
+    universe_conflict = state_uid > 0 and bool(existing_uids) and state_uid not in existing_uids
+    samples = [] if universe_conflict else list(raw_samples)
     assert callable(estimate_account_points_fn)
     est = estimate_account_points_fn(state)
     econ = estimate_hourly_economy(state)
@@ -84,11 +106,13 @@ def record_rank_snapshot(
         "spice_value": est["spice_value"],
         "planets": len(state.planets),
     }
+    if state_uid > 0:
+        entry["universe_id"] = min(MAX_JSON_SAFE, state_uid)
     if _should_append_rank_sample(samples, entry, min_interval_seconds):
         samples.append(entry)
         if len(samples) > max_entries:
             samples = samples[-max_entries:]
-        if history_path is not None:
+        if history_path is not None and not universe_conflict:
             history_path.parent.mkdir(parents=True, exist_ok=True)
             safe_samples = sanitize_json_tree(samples, max_int=MAX_JSON_SAFE, nonfinite_float=None)
             history_path.write_text(json.dumps(safe_samples, indent=2, allow_nan=False), encoding="utf-8")

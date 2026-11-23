@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     reject_nonfinite_json,
     safe_limiter_wait,
 )
+from backend.runtime.bridge.universe_guard import UniverseMismatchError
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import RateLimitError
 
@@ -122,6 +123,15 @@ def build_rate_limit_response(
 
 def build_antibot_response(bridge: HttpApiBridge, exc: AntiBotChallengeError) -> dict[str, object]:
     """Record CAPTCHA pause on `bridge` and return a 503 anti-bot JSON error body."""
+    if isinstance(exc, UniverseMismatchError):
+        err_txt = str(redact_api_payload(exc)).strip()
+        return {
+            "ok": False,
+            "universe_mismatch": True,
+            "captcha_detected": True,
+            "paused": True,
+            "error": redact_api_payload(err_txt),
+        }
     try:
         bridge.record_antibot_pause(exc)
     except BRIDGE_RUNTIME_ERRORS:

@@ -6862,6 +6862,7 @@
     "alien_status",
     "bridge_runtime_state",
     "custom_planet_names",
+    "db_universe_stamp",
     "discarded_colony_coords",
     "galaxy_sweep_state",
     "latest_game_state",
@@ -7316,7 +7317,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 9,
+     "meta": 10,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7324,7 +7325,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 138
+    "hot_total_rows": 139
    },
    "tutorial_history": [
     {
