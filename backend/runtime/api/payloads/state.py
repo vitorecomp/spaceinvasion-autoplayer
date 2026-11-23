@@ -319,6 +319,7 @@ class StrategyConfigData:
     fleet_save_fuel_reserve_spice: int = field(default=500, metadata=OPT)
     action_batch_interval_seconds: int = field(default=120, metadata=OPT)
     max_actions_per_hour: int = field(default=60, metadata=OPT)
+    tick_build_streak_max: int = field(default=2, metadata=OPT)
     page_view_limit_per_minute: int = field(default=60, metadata=OPT)
     hot_planet_solar_temp_threshold: int = field(default=40, metadata=OPT)
     min_free_fields_warning: int = field(default=20, metadata=OPT)

@@ -576,6 +576,7 @@ export interface StrategyConfigData {
   fleet_save_fuel_reserve_spice?: number;
   action_batch_interval_seconds?: number;
   max_actions_per_hour?: number;
+  tick_build_streak_max?: number;
   page_view_limit_per_minute?: number;
   hot_planet_solar_temp_threshold?: number;
   min_free_fields_warning?: number;
@@ -2616,6 +2617,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "ops/hr"
         },
         {
+          "key": "tick_build_streak_max",
+          "id": "cfg-tick_build_streak_max",
+          "title": "Max Consecutive Builds Before Other Actions",
+          "boundsLabel": "default: 2 · 0–10 builds (0 = off)",
+          "description": "Caps consecutive PARALLEL_BUILD_KINDS picks (BUILD, DEMOLISH_BUILDING) inside one Commander general tick batch when a ready non-build action (Merchant trade, transport, espionage, raid, recycle, or research) is waiting, preventing fast mine upgrades from starving fleet and trade actions. P0 actions keep precedence and are not counted. Set to 0 to disable rotation. Accepts integers from 0 to 10.",
+          "control": "number",
+          "defaultValue": 2,
+          "min": 0,
+          "max": 10,
+          "step": 1,
+          "unit": "builds"
+        },
+        {
           "key": "page_view_limit_per_minute",
           "id": "cfg-page_view_limit_per_minute",
           "title": "Max Page Views per Rolling Minute",
@@ -2821,6 +2835,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
     "max_actions_per_hour",
+    "tick_build_streak_max",
     "page_view_limit_per_minute",
     "space_pass_status_enabled",
     "merchant_auto",
@@ -2897,6 +2912,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "fleet_save_fuel_reserve_spice": 500,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,
+    "tick_build_streak_max": 2,
     "page_view_limit_per_minute": 60,
     "merchant_pig_floor": 500000,
     "merchant_min_trade": 3000000,

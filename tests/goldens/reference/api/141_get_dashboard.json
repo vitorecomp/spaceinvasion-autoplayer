@@ -103,7 +103,8 @@
     "storage_warn_ratio": 0.85,
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
-    "strategic_sweep_min_spacia": 2
+    "strategic_sweep_min_spacia": 2,
+    "tick_build_streak_max": 2
    },
    "changed_keys": [],
    "edges": [
@@ -555,7 +556,8 @@
     "storage_warn_ratio": 0.85,
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
-    "strategic_sweep_min_spacia": 2
+    "strategic_sweep_min_spacia": 2,
+    "tick_build_streak_max": 2
    },
    "ga_summary": null,
    "is_dirty": false,
@@ -6531,7 +6533,8 @@
    "storage_warn_ratio": 0.85,
    "strategic_sweep_budget": 50,
    "strategic_sweep_min_interval_minutes": 60,
-   "strategic_sweep_min_spacia": 2
+   "strategic_sweep_min_spacia": 2,
+   "tick_build_streak_max": 2
   },
   "config_optimizer_goals": {
    "by_coords": {

@@ -15,6 +15,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "ga_generations": (1, 200, False),
     "action_batch_interval_seconds": (5, 86400, False),
     "max_actions_per_hour": (1, 100_000, False),
+    "tick_build_streak_max": (0, 10, False),
     "page_view_limit_per_minute": (6, 600, False),
     "min_free_fields_warning": (1, 1000, False),
     "min_colony_fields": (50, 600, False),

@@ -44,6 +44,27 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="tick_build_streak_max",
+        title="Max Consecutive Builds Before Other Actions",
+        group="runtime",
+        kind="int",
+        default=2,
+        min_value=0,
+        max_value=10,
+        step=1,
+        unit="builds",
+        control="number",
+        bounds_label="default: 2 · 0–10 builds (0 = off)",
+        summary="Consecutive parallel builds per tick before prioritizing the best ready non-build action.",
+        mechanics_help=(
+            "Caps consecutive PARALLEL_BUILD_KINDS picks (BUILD, DEMOLISH_BUILDING) inside one Commander "
+            "general tick batch when a ready non-build action (Merchant trade, transport, espionage, "
+            "raid, recycle, or research) is waiting, preventing fast mine upgrades from starving fleet "
+            "and trade actions. P0 actions keep precedence and are not counted. Set to 0 to disable "
+            "rotation. Accepts integers from 0 to 10."
+        ),
+    ),
+    SettingSpec(
         key="page_view_limit_per_minute",
         title="Max Page Views per Rolling Minute",
         group="runtime",

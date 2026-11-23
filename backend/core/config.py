@@ -157,6 +157,7 @@ class StrategyConfig:
     fleet_save_fuel_reserve_spice: int = 500
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60
+    tick_build_streak_max: int = 2
     page_view_limit_per_minute: int = 60
     hot_planet_solar_temp_threshold: int = 40
     min_free_fields_warning: int = 20
