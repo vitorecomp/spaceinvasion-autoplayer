@@ -905,6 +905,7 @@ class TestStateParsers(unittest.TestCase):
         self.assertIsNotNone(safe_optional_state_str(_RaiseFspath()))
 
     def test_r14_deep_plain_value_and_non_dict_mapping_resist_cycles_and_dag20(self) -> None:
+        import gc
         import time
         from types import MappingProxyType
         from backend.core._model_helpers import (
@@ -925,16 +926,58 @@ class TestStateParsers(unittest.TestCase):
         self.assertEqual(plain_list, ["[Cycle]"])
         self.assertEqual(plain_dict, {"self": "[Cycle]"})
 
-        dag: object = [1, MappingProxyType({"k": 2})]
+        visits = [0]
+
+        class _CountingDict(dict[str, object]):
+            def values(self):  # type: ignore[override]
+                visits[0] += 1
+                return super().values()
+
+            def items(self):  # type: ignore[override]
+                visits[0] += 1
+                return super().items()
+
+        def _build_dict_dag(levels: int) -> _CountingDict:
+            node = _CountingDict({"k": 2})
+            for _ in range(levels):
+                node = _CountingDict({"a": node, "b": node, "c": node})
+            return node
+
+        dag_proxy: object = [1, MappingProxyType({"k": 2})]
         for _ in range(20):
-            dag = [dag, dag, dag]
-        t0 = time.perf_counter()
-        has_nd = _contains_non_dict_mapping(dag)
-        plain_dag = _deep_plain_value(dag)
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            dag_proxy = [dag_proxy, dag_proxy, dag_proxy]
+
+        dag20 = _build_dict_dag(20)
+        dag40 = _build_dict_dag(40)
+
+        gc_was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            t0 = time.perf_counter()
+            has_nd = _contains_non_dict_mapping(dag_proxy)
+            plain_dag = _deep_plain_value(dag_proxy)
+
+            visits[0] = 0
+            self.assertFalse(_contains_non_dict_mapping(dag20))
+            self.assertIsInstance(_deep_plain_value(dag20), dict)
+            visits_20 = visits[0]
+
+            visits[0] = 0
+            self.assertFalse(_contains_non_dict_mapping(dag40))
+            self.assertIsInstance(_deep_plain_value(dag40), dict)
+            visits_40 = visits[0]
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        finally:
+            if gc_was_enabled:
+                gc.enable()
+
         self.assertTrue(has_nd)
         self.assertIsNotNone(plain_dag)
-        self.assertLess(elapsed_ms, 100.0)
+        self.assertGreater(visits_20, 0)
+        self.assertLessEqual(visits_20, 65_536)
+        self.assertLessEqual(visits_40, 65_536)
+        self.assertLessEqual(visits_40, visits_20 * 2)
+        self.assertLess(elapsed_ms, 2000.0)
 
     def test_parse_tutorial_steps_7_to_11_variants(self) -> None:
         html_step7 = """
