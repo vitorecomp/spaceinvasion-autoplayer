@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 
+from backend.db.bootstrap import ensure_database_exists
 from backend.db.dsn import redact_db_url
 from backend.db.dto.serializers import (
     recent_action_to_dict,
@@ -12,7 +13,12 @@ from backend.db.dto.serializers import (
     tutorial_progress_to_dict,
 )
 from backend.db.migrations import BASELINE_REVISION, NO_BACKUP, BackupOption, get_revision_status
-from backend.db.queries import query_db_summary, query_db_verify, query_latest_assistant_pack_claim_ts
+from backend.db.queries import (
+    query_db_summary,
+    query_db_verify,
+    query_latest_assistant_pack_claim_ts,
+    query_newest_snapshot_universe,
+)
 from backend.db.repos.notifications import format_notification_code, parse_notification_id
 from backend.db.session import DEFAULT_MAX_OVERFLOW, DEFAULT_POOL_SIZE, DEFAULT_STATEMENT_TIMEOUT_MS
 from backend.db.store import DatabaseStore
@@ -70,7 +76,9 @@ class RuntimeDatabaseGateway(
         allow_stamp_existing: bool = True,
         run_startup_maintenance: bool = True,
     ) -> RuntimeDatabaseGateway:
-        """Construct a `RuntimeDatabaseGateway` from a PostgreSQL DSN, optionally migrating/stamping."""
+        """Construct a `RuntimeDatabaseGateway` from a PostgreSQL DSN, optionally creating & migrating."""
+        if ensure_ready:
+            ensure_database_exists(dsn)
         store = DatabaseStore.from_dsn(
             dsn,
             pool_size=pool_size,
@@ -204,6 +212,11 @@ class RuntimeDatabaseGateway(
         since_ts = max(0.0, eff_now - max(0.0, float(window_seconds)))
         with self._store.session() as session:
             return query_latest_assistant_pack_claim_ts(session, since_ts=since_ts, now_ts=eff_now)
+
+    def get_newest_snapshot_universe(self) -> tuple[int, float] | None:
+        """Return `(universe_id, ts)` from the newest snapshot row in this database, or `None`."""
+        with self._store.session() as session:
+            return query_newest_snapshot_universe(session)
 
     def verify_schema(self, *, full_integrity: bool = False) -> dict[str, object]:
         """Verify PostgreSQL catalog tables, ORM zero-drift equivalence, Alembic revision, and ledger."""

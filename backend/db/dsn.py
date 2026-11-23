@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from urllib.parse import parse_qs, quote, urlparse, urlunparse
+from urllib.parse import parse_qs, quote, unquote, urlparse, urlunparse
 
 from backend.core.redaction import redact_sensitive
 
@@ -15,6 +15,7 @@ DEFAULT_DB_BACKEND: str = "postgres"
 DEFAULT_PG_HOST: str = "127.0.0.1"
 DEFAULT_PG_PORT: int = 5433
 DEFAULT_PG_DB: str = "spaceinvasion"
+DEFAULT_MAINTENANCE_DB: str = "postgres"
 DEFAULT_PG_USER: str = "spaceinvasion"
 DEFAULT_PG_PASSWORD: str = "spaceinvasion"
 
@@ -22,6 +23,7 @@ _TRUTHY: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 _FALSY: frozenset[str] = frozenset({"0", "false", "no", "off"})
 _PG_SCHEMES: tuple[str, ...] = ("postgresql://", "postgres://", "postgresql+psycopg://")
 _PW_MASK_RE = re.compile(r"(postgres(?:ql)?(?:\+psycopg)?://[^:/@\s]+:)[^@\s]+(@)")
+_BAD_DB_NAME_RE = re.compile(r"[\x00-\x1f\x7f/\s]")
 
 
 def is_postgres_dsn(value: object) -> bool:
@@ -74,19 +76,76 @@ def is_container_env(env: Mapping[str, str] | None = None) -> bool:
     return flag in _TRUTHY
 
 
+def validate_postgres_db_name(raw: object) -> str:
+    """Validate and return a safe PostgreSQL database name (1..63 printable chars, no whitespace/slashes)."""
+    name = str(raw or "").strip()
+    if not name:
+        raise ValueError("PostgreSQL database name must be non-empty.")
+    if len(name.encode("utf-8")) > 63:
+        raise ValueError(f"PostgreSQL database name exceeds 63 bytes: {name!r}")
+    if _BAD_DB_NAME_RE.search(name):
+        raise ValueError(f"PostgreSQL database name contains invalid characters: {name!r}")
+    return name
+
+
+def resolve_postgres_db_name(env: Mapping[str, str] | None = None) -> str:
+    """Resolve the target PostgreSQL database name (`SPACEINVASION_DB_NAME` > `SPACEINVASION_PG_DB` > default)."""
+    src: Mapping[str, str] = env if env is not None else {}
+    raw = str(src.get("SPACEINVASION_DB_NAME") or src.get("SPACEINVASION_PG_DB") or DEFAULT_PG_DB).strip()
+    return validate_postgres_db_name(raw or DEFAULT_PG_DB)
+
+
+def extract_db_name(dsn: object) -> str:
+    """Extract the unquoted database name from a PostgreSQL DSN, or empty string when absent."""
+    if not isinstance(dsn, str) or not is_postgres_dsn(dsn):
+        return ""
+    try:
+        parsed = urlparse(dsn.strip())
+    except ValueError:
+        return ""
+    return unquote(parsed.path.lstrip("/")).strip()
+
+
+def replace_db_name(dsn: str, new_dbname: str) -> str:
+    """Return `dsn` with only its database path replaced, preserving host, credentials, and Unix-socket query."""
+    cleaned = str(dsn or "").strip()
+    if not is_postgres_dsn(cleaned):
+        raise ValueError(f"Expected a PostgreSQL DSN, got {redact_db_url(cleaned)!r}")
+    valid_name = validate_postgres_db_name(new_dbname)
+    parsed = urlparse(cleaned)
+    new_path = f"/{quote(valid_name, safe='')}"
+    if not parsed.netloc:
+        out = f"{parsed.scheme}://{new_path}"
+        if parsed.params:
+            out += f";{parsed.params}"
+        if parsed.query:
+            out += f"?{parsed.query}"
+        if parsed.fragment:
+            out += f"#{parsed.fragment}"
+        return out
+    return urlunparse((parsed.scheme, parsed.netloc, new_path, parsed.params, parsed.query, parsed.fragment))
+
+
+def _apply_env_db_name_override(dsn: str, env: Mapping[str, str]) -> str:
+    override = str(env.get("SPACEINVASION_DB_NAME") or "").strip()
+    if not override:
+        return dsn
+    return replace_db_name(dsn, override)
+
+
 def build_default_postgres_url(env: Mapping[str, str] | None = None) -> str:
     """Build the default PostgreSQL DSN from an explicit `env` mapping and defaults."""
     src: Mapping[str, str] = env if env is not None else {}
     explicit = str(src.get("SPACEINVASION_DB_URL") or "").strip()
     if is_postgres_dsn(explicit):
-        return explicit
+        return _apply_env_db_name_override(explicit, src)
     host = str(src.get("SPACEINVASION_PG_HOST") or DEFAULT_PG_HOST).strip() or DEFAULT_PG_HOST
     raw_port = str(src.get("SPACEINVASION_PG_PORT") or DEFAULT_PG_PORT).strip()
     try:
         port = max(1, min(65535, int(raw_port)))
     except ValueError:
         port = DEFAULT_PG_PORT
-    dbname = str(src.get("SPACEINVASION_PG_DB") or DEFAULT_PG_DB).strip() or DEFAULT_PG_DB
+    dbname = resolve_postgres_db_name(src)
     user = str(src.get("SPACEINVASION_PG_USER") or DEFAULT_PG_USER).strip() or DEFAULT_PG_USER
     pw = str(src.get("SPACEINVASION_PG_PASSWORD") or DEFAULT_PG_PASSWORD)
     return f"postgresql://{quote(user, safe='')}:{quote(pw, safe='')}@{host}:{port}/{quote(dbname, safe='')}"
@@ -149,7 +208,7 @@ def resolve_database_config(
     if explicit_db_url and is_postgres_dsn(explicit_db_url):
         pg_url = explicit_db_url.strip()
     elif is_postgres_dsn(env_url):
-        pg_url = env_url
+        pg_url = _apply_env_db_name_override(env_url, src_env)
     else:
         pg_url = build_default_postgres_url(src_env)
 
@@ -211,6 +270,7 @@ def resolve_database_config(
 
 __all__ = [
     "DEFAULT_DB_BACKEND",
+    "DEFAULT_MAINTENANCE_DB",
     "DEFAULT_PG_DB",
     "DEFAULT_PG_HOST",
     "DEFAULT_PG_PASSWORD",
@@ -219,11 +279,15 @@ __all__ = [
     "VALID_DB_BACKENDS",
     "ResolvedDatabaseConfig",
     "build_default_postgres_url",
+    "extract_db_name",
     "get_unix_socket_host",
     "is_container_env",
     "is_postgres_dsn",
     "is_unix_socket_dsn",
     "normalize_backend_name",
     "redact_db_url",
+    "replace_db_name",
     "resolve_database_config",
+    "resolve_postgres_db_name",
+    "validate_postgres_db_name",
 ]

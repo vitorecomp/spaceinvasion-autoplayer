@@ -1330,6 +1330,7 @@ export interface BotControlPayload {
   mode_override?: string | null;
   captcha_blocked?: boolean;
   captcha_message?: string | null;
+  universe_mismatch_blocked?: boolean;
   space_pass_status?: SpacePassStatusPayload | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;

@@ -42,6 +42,7 @@ from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
 _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "state",
@@ -310,7 +311,12 @@ def build_dashboard_payload_from_state(
         if (ctx.last_state is not None and hooks.on_attach_raid_stats is not None)
         else ctx.last_state
     )
-    if refresh and dash_state is not None and hooks.on_record_hourly_production is not None:
+    if (
+        refresh
+        and dash_state is not None
+        and hooks.on_record_hourly_production is not None
+        and not is_universe_mismatch_blocked(ctx)
+    ):
         hooks.on_record_hourly_production(dash_state)
     custom_names = names.get_custom_planet_names_locked()
     display_state = (

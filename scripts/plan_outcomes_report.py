@@ -9,8 +9,9 @@ last one to `--until` (default: now). Times are ISO 8601, read as UTC unless the
         --mark "plan v4=2026-11-20T07:51:42"
     .venv/bin/python3 scripts/plan_outcomes_report.py --mark "v5=2026-11-22T10:00" --json
 
-The connection comes from `--dsn`, else from `SPACEINVASION_DB_URL` or the `SPACEINVASION_PG_*`
-variables (default `127.0.0.1:5433`, the compose port). The session is read-only.
+The connection comes from `--dsn`, else from `SPACEINVASION_DB_URL`, `SPACEINVASION_DB_NAME`, or
+the `SPACEINVASION_PG_*` variables (default `127.0.0.1:5433`, the compose port). Pass `--db-name`
+to target a specific universe database. The session is read-only.
 
 What each line means is in docs/ai-strategy-plan/06-measurement-for-the-next-plan.md. Lines under
 "plan evaluation samples" exist from database revision 0005 on; earlier periods show `-` there.
@@ -392,7 +393,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mark", action="append", default=[], metavar="LABEL=TIME", help="start of a period")
     parser.add_argument("--until", default=None, help="end of the last period (default: now)")
     parser.add_argument(
-        "--dsn", default=None, help="PostgreSQL DSN (default: SPACEINVASION_DB_URL / SPACEINVASION_PG_*)"
+        "--dsn",
+        default=None,
+        help="PostgreSQL DSN (default: SPACEINVASION_DB_URL / SPACEINVASION_DB_NAME / SPACEINVASION_PG_*)",
+    )
+    parser.add_argument(
+        "--db-name",
+        default=None,
+        help="Override target PostgreSQL database name (default: SPACEINVASION_DB_NAME / SPACEINVASION_PG_DB)",
     )
     parser.add_argument("--connect-timeout", type=int, default=10)
     parser.add_argument("--json", action="store_true", help="print the figures as JSON")
@@ -416,10 +424,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ImportError:
         LOG.error("psycopg is not installed for this interpreter; run the script with .venv/bin/python3")
         return EXIT_ERROR
-    from backend.db.dsn import build_default_postgres_url, redact_db_url
+    from backend.db.dsn import build_default_postgres_url, redact_db_url, replace_db_name
     from backend.runtime.postgres_ctl import get_process_env
 
     dsn = str(args.dsn) if args.dsn else build_default_postgres_url(get_process_env())
+    if args.db_name:
+        dsn = replace_db_name(dsn, str(args.db_name))
     LOG.info("PostgreSQL: %s", redact_db_url(dsn))
     try:
         with psycopg.connect(dsn, connect_timeout=int(args.connect_timeout), autocommit=True) as conn:

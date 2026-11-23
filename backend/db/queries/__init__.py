@@ -51,6 +51,7 @@ from backend.db.queries.telemetry_summary import (
     query_full_history_summary,
     query_raid_stats_detailed,
 )
+from backend.db.queries.universe_stamp import query_newest_snapshot_universe
 
 __all__ = [
     "ColonyAttemptCoordSummary",
@@ -87,6 +88,7 @@ __all__ = [
     "query_latest_assistant_pack_claim_ts",
     "query_latest_own_researches_and_nick",
     "query_needs_loot_recycle_backfill",
+    "query_newest_snapshot_universe",
     "query_raid_stats",
     "query_raid_stats_detailed",
     "query_recent_raids_for_bash",

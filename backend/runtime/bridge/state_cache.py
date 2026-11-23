@@ -28,6 +28,7 @@ from backend.runtime.bridge._state_offers import (
 )
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.planet_names import PlanetNameService
+from backend.runtime.bridge.universe_guard import raise_if_automation_blocked, verify_or_stamp_live_universe
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -127,6 +128,7 @@ class StateCacheService:
         )
         if not isinstance(raw_snap, GameState):
             raise TypeError(f"Expected GameState from read_full_snapshot, got {type(raw_snap).__name__}")
+        verify_or_stamp_live_universe(self._ctx, raw_snap)
         try:
             bonus_seen: object = client.last_home_daily_bonus_present
         except AttributeError:
@@ -220,6 +222,7 @@ class StateCacheService:
     ) -> GameState:
         """Merge, stamp, persist, and publish a newly read `GameState`."""
         ctx = self._ctx
+        verify_or_stamp_live_universe(ctx, state)
         prev = ctx.last_state
         if prev is None:
             ctx.last_home_fetched = False
@@ -282,12 +285,7 @@ class StateCacheService:
         """Return fresh or cached game state (acquiring browser lock only when a live refresh is needed)."""
         ctx = self._ctx
         with ctx.lock:
-            if ctx.bot_control.get("captcha_blocked"):
-                raise AntiBotChallengeError(
-                    str(
-                        ctx.bot_control.get("captcha_message") or "Paused for CAPTCHA — confirm solved in UI to resume."
-                    )
-                )
+            raise_if_automation_blocked(ctx)
             ctx.raise_if_rate_limited()
             if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
                 if ctx.last_state is not None:

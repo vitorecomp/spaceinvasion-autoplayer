@@ -55,6 +55,7 @@ class BotControlPayload:
     mode_override: str | None = field(default=None, metadata=OPT)
     captcha_blocked: bool = field(default=False, metadata=OPT)
     captcha_message: str | None = field(default=None, metadata=OPT)
+    universe_mismatch_blocked: bool = field(default=False, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     alien_status: AlienStatusData | None = field(default=None, metadata=OPT)
     merchant_status: MerchantStatusData | None = field(default=None, metadata=OPT)

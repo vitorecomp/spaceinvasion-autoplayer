@@ -13,13 +13,15 @@ import subprocess
 import tempfile
 import threading
 import time
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 from backend.core.env import get_process_env as get_process_env
 from backend.core.redaction import redact_sensitive
+from backend.db.bootstrap import try_ensure_database_exists
 from backend.db.dsn import (
     DEFAULT_PG_DB,
     DEFAULT_PG_USER,
+    extract_db_name,
     get_unix_socket_host,
     is_container_env,
     is_unix_socket_dsn,
@@ -133,6 +135,54 @@ def _select_container_start_cmd(repo_root: Path) -> list[str] | None:
     return None
 
 
+def _ping_or_create_database(dsn: str) -> tuple[bool, bool, float, str]:
+    """Ping `dsn`; if the catalog does not exist yet, create it and re-ping."""
+    ok, ms, msg = ping_postgres(dsn, timeout=2.0)
+    if ok:
+        return (True, False, ms, msg)
+    if "does not exist" not in str(msg or "").lower():
+        return (False, False, ms, msg)
+    boot_ok, created, boot_err = try_ensure_database_exists(dsn, connect_timeout=2.0)
+    if not boot_ok:
+        return (False, False, ms, str(redact_sensitive(boot_err)))
+    ok2, ms2, msg2 = ping_postgres(dsn, timeout=2.0)
+    return (ok2, created, ms2, msg2)
+
+
+def _start_local_postgres_container(
+    repo_root: Path,
+    cmd: list[str],
+    parsed: ParseResult,
+    env: Mapping[str, str] | None,
+) -> str:
+    """Start the local PostgreSQL container and return any stderr/stdout error message."""
+    env_copy = dict(env) if env is not None else get_process_env()
+    if parsed.port:
+        env_copy.setdefault("SPACEINVASION_PG_PORT", str(parsed.port))
+    if parsed.username:
+        env_copy.setdefault("SPACEINVASION_PG_USER", str(parsed.username))
+    if parsed.password:
+        env_copy.setdefault("SPACEINVASION_PG_PASSWORD", str(parsed.password))
+    raw_path = parsed.path.strip("/")
+    if raw_path:
+        env_copy.setdefault("SPACEINVASION_PG_DB", raw_path)
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(repo_root),
+            env=env_copy,
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        return ""
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc)
+
+
 def ensure_postgres_container_ready(
     dsn: str,
     *,
@@ -141,12 +191,13 @@ def ensure_postgres_container_ready(
     timeout: float = 25.0,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
-    """Ensure PostgreSQL at `dsn` is reachable, starting `spaceinvasion_postgres` if local and stopped."""
-    ok, ms, msg = ping_postgres(dsn, timeout=2.0)
+    """Ensure PostgreSQL at `dsn` is reachable, creating the DB if missing or starting Podman if stopped."""
+    ok, created_db, ms, msg = _ping_or_create_database(dsn)
     if ok:
         return {
             "ok": True,
             "started_container": False,
+            "created_database": created_db,
             "latency_ms": ms,
             "server": msg,
             "target": redact_db_url(dsn),
@@ -166,43 +217,20 @@ def ensure_postgres_container_ready(
 
     repo_root = Path(root_dir).resolve()
     cmd = _select_container_start_cmd(repo_root)
-    start_err = ""
-    if cmd is not None:
-        env_copy = dict(env) if env is not None else get_process_env()
-        if parsed.port:
-            env_copy.setdefault("SPACEINVASION_PG_PORT", str(parsed.port))
-        if parsed.username:
-            env_copy.setdefault("SPACEINVASION_PG_USER", str(parsed.username))
-        if parsed.password:
-            env_copy.setdefault("SPACEINVASION_PG_PASSWORD", str(parsed.password))
-        if parsed.path and parsed.path.strip("/"):
-            env_copy.setdefault("SPACEINVASION_PG_DB", parsed.path.strip("/"))
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=str(repo_root),
-                env=env_copy,
-                capture_output=True,
-                text=True,
-                timeout=30.0,
-                check=False,
-            )
-            if proc.returncode != 0:
-                start_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-        except (OSError, subprocess.SubprocessError) as exc:
-            start_err = str(exc)
+    start_err = _start_local_postgres_container(repo_root, cmd, parsed, env) if cmd is not None else ""
 
     deadline = time.monotonic() + max(2.0, float(timeout))
     last_err = start_err or msg
     port = int(parsed.port or 5432)
     while time.monotonic() < deadline:
         if check_postgres_tcp_open("127.0.0.1", port, timeout=0.5):
-            ok2, ms2, msg2 = ping_postgres(dsn, timeout=2.0)
+            ok2, created2, ms2, msg2 = _ping_or_create_database(dsn)
             if ok2:
                 get_postgres_container_status(force=True)
                 return {
                     "ok": True,
                     "started_container": True,
+                    "created_database": created2,
                     "latency_ms": ms2,
                     "server": msg2,
                     "target": redact_db_url(dsn),
@@ -253,9 +281,12 @@ def create_postgres_backup(
     out_dir = backup_dir if backup_dir is not None else default_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_label = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(label or "backup").strip())[:40] or "backup"
+    raw_db = extract_db_name(cleaned_dsn) or DEFAULT_PG_DB
+    safe_db = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_db)[:40] or DEFAULT_PG_DB
+    file_prefix = f"{safe_db}_pg" if safe_db != DEFAULT_PG_DB else "spaceinvasion_pg"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     ns_tail = time.time_ns() % 1_000_000
-    dest = out_dir / f"spaceinvasion_pg.{safe_label}.{stamp}_{ns_tail:06d}.dump"
+    dest = out_dir / f"{file_prefix}.{safe_label}.{stamp}_{ns_tail:06d}.dump"
 
     parsed = urlparse(cleaned_dsn)
     is_local_tcp = (sock_host is None) and (

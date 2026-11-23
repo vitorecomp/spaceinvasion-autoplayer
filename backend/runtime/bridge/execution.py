@@ -36,6 +36,11 @@ from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import record_merchant_trade_outcome
 from backend.runtime.bridge.space_pass_auto import record_space_pass_claim_outcome
 from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.universe_guard import (
+    is_universe_mismatch_blocked,
+    raise_if_automation_blocked,
+    verify_or_stamp_live_universe,
+)
 from backend.session.client import GameBrowserClient
 from backend.session.executor import ActionExecutor, ExecutionResult
 
@@ -168,6 +173,11 @@ class ActionExecutionService:
                 source=source,
             )
 
+    def _assert_universe_allowed(self, state: GameState) -> None:
+        if is_universe_mismatch_blocked(self._ctx):
+            raise_if_automation_blocked(self._ctx)
+        verify_or_stamp_live_universe(self._ctx, state)
+
     def _apply_synth_outcome(self, executor: ActionExecutor, res: ExecutionResult, *, dry_run: bool) -> None:
         if res.action.kind != "SYNTH_PLACE_NODES":
             return
@@ -198,6 +208,7 @@ class ActionExecutionService:
         source: str,
     ) -> dict[str, object]:
         ctx = self._ctx
+        self._assert_universe_allowed(state)
         planned_list = attach_action_etas(state, [action])
         planned: PlannedAction = planned_list[0] if planned_list else action
 
@@ -211,18 +222,9 @@ class ActionExecutionService:
         res: ExecutionResult | None = None
         try:
             if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
-                res = executor.execute_action(
-                    client,
-                    state,
-                    planned,
-                    active_planet_confirmed=eff_confirmed,
-                )
+                res = executor.execute_action(client, state, planned, active_planet_confirmed=eff_confirmed)
             else:
-                res = executor.execute_action(
-                    client,
-                    state,
-                    planned,
-                )
+                res = executor.execute_action(client, state, planned)
         finally:
             if res is None and not dry_run:
                 raw_pid = executor.last_observed_active_planet_id

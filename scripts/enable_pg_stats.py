@@ -13,8 +13,9 @@ directory, so a database that already exists needs this script once after the re
     .venv/bin/python3 scripts/enable_pg_stats.py --report   # statements ranked by total time
     .venv/bin/python3 scripts/enable_pg_stats.py --report --order-by mean --limit 40 --json
 
-The connection comes from `--dsn`, else from `SPACEINVASION_DB_URL` or the
-`SPACEINVASION_PG_*` variables (default `127.0.0.1:5433`, the compose port).
+The connection comes from `--dsn`, else from `SPACEINVASION_DB_URL`, `SPACEINVASION_DB_NAME`, or
+the `SPACEINVASION_PG_*` variables (default `127.0.0.1:5433`, the compose port). Pass `--db-name`
+to override the target database name without writing a full DSN.
 `--check` and `--report` use a read-only session. `--reset` clears the counters and
 is the only destructive option; it never touches application tables.
 
@@ -320,7 +321,11 @@ def run(args: argparse.Namespace) -> int:
         LOG.error("psycopg is not installed for this interpreter; run the script with .venv/bin/python3")
         return EXIT_ERROR
 
+    from backend.db.dsn import replace_db_name
+
     dsn = str(args.dsn) if args.dsn else default_dsn()
+    if args.db_name:
+        dsn = replace_db_name(dsn, str(args.db_name))
     LOG.info("PostgreSQL: %s", redact(dsn))
     try:
         with psycopg.connect(dsn, connect_timeout=int(args.connect_timeout), autocommit=True) as conn:
@@ -337,7 +342,14 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="Without options: verify the settings and run CREATE EXTENSION IF NOT EXISTS pg_stat_statements.",
     )
     parser.add_argument(
-        "--dsn", default=None, help="PostgreSQL DSN (default: SPACEINVASION_DB_URL / SPACEINVASION_PG_*)"
+        "--dsn",
+        default=None,
+        help="PostgreSQL DSN (default: SPACEINVASION_DB_URL / SPACEINVASION_DB_NAME / SPACEINVASION_PG_*)",
+    )
+    parser.add_argument(
+        "--db-name",
+        default=None,
+        help="Override target PostgreSQL database name (default: SPACEINVASION_DB_NAME / SPACEINVASION_PG_DB)",
     )
     parser.add_argument("--check", action="store_true", help="report settings and extension state, change nothing")
     parser.add_argument("--report", action="store_true", help="print the ranked statement report")
