@@ -189,6 +189,58 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="raid_cargo_auto",
+        title="Auto-Grow Raid Transmitter Fleet",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Automatically build Transmitters (s3) in blocks from local surplus when raid loot exceeds cargo room.",
+        mechanics_help=(
+            "When enabled, measures total lootable stock across eligible undefended raid targets and compares "
+            "total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. When below target, "
+            "orders Transmitters (s3) in blocks of 40 (<40 owned) or 20 (>=40 owned) at the qualifying colony "
+            "with the highest Weapons factory, paid strictly from local stock above its next build-step reserve."
+        ),
+    ),
+    SettingSpec(
+        key="raid_cargo_fill_share",
+        title="Raid Cargo Target Share of Lootable Stock",
+        group="combat",
+        kind="float",
+        default=0.5,
+        min_value=0.05,
+        max_value=1.0,
+        step=0.05,
+        control="number",
+        bounds_label="default: 0.50 · 0.05–1.00",
+        summary="Target fraction of current lootable raid stock covered by empire s1+s2+s3 capacity.",
+        mechanics_help=(
+            "Fraction of current lootable stock across undefended raid targets to match with empire cargo "
+            "capacity (s1 + s2 + s3, docked and in flight), capped at the capacity of "
+            "raid_cargo_max_transmitters Transmitters plus existing s1/s2 hulls. Accepts 0.05 to 1.00."
+        ),
+    ),
+    SettingSpec(
+        key="raid_cargo_max_transmitters",
+        title="Max Auto-Built Raid Transmitters",
+        group="combat",
+        kind="int",
+        default=600,
+        min_value=0,
+        max_value=1_000_000,
+        step=20,
+        unit="ships",
+        control="number",
+        bounds_label="default: 600 · 0–1000000 ships",
+        summary="Maximum empire Transmitter (s3) fleet size for automatic raid cargo expansion.",
+        mechanics_help=(
+            "Upper bound on empire-wide Transmitters (s3, 250k cargo each) targeted by the automatic raid cargo "
+            "rule. Stops ordering once owned plus queued Transmitters reach this cap. Accepts integers >= 0."
+        ),
+    ),
+    SettingSpec(
         key="allow_fleetsave",
         title="P0 Automatic Hostile Escape Flight (SAVE)",
         group="combat",

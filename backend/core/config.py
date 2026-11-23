@@ -136,6 +136,9 @@ class StrategyConfig:
     raid_min_loot_spice_eq: float = 1500.0
     attack_min_res_per_hour: float = 0.0
     recycle_min_res_per_hour: float = 0.0
+    raid_cargo_auto: bool = True
+    raid_cargo_fill_share: float = 0.5
+    raid_cargo_max_transmitters: int = 600
     fleet_save_fuel_reserve_spice: int = 500
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60

@@ -11,7 +11,7 @@ from backend.combat.cargo import plan_escape_flight
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
-from backend.planner.heuristics import AI_INFRA_CARGO_TAG, attach_action_etas
+from backend.planner.heuristics import AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG, attach_action_etas
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
@@ -154,7 +154,9 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 0)
         if act.kind == "THROTTLE_BUILDING":
             return (0, 5)
-        if act.kind == "BUILD_SHIP" and AI_INFRA_CARGO_TAG in str(act.reason or ""):
+        if act.kind == "BUILD_SHIP" and (
+            AI_INFRA_CARGO_TAG in str(act.reason or "") or AI_RAID_CARGO_TAG in str(act.reason or "")
+        ):
             return (0, 6)
         if act.kind == "SPY":
             return (1, 0)

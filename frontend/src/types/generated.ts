@@ -2033,6 +2033,40 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "res/h"
         },
         {
+          "key": "raid_cargo_auto",
+          "id": "cfg-raid_cargo_auto",
+          "title": "Auto-Grow Raid Transmitter Fleet",
+          "boundsLabel": "default: true · boolean",
+          "description": "When enabled, measures total lootable stock across eligible undefended raid targets and compares total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. When below target, orders Transmitters (s3) in blocks of 40 (<40 owned) or 20 (>=40 owned) at the qualifying colony with the highest Weapons factory, paid strictly from local stock above its next build-step reserve.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "raid_cargo_fill_share",
+          "id": "cfg-raid_cargo_fill_share",
+          "title": "Raid Cargo Target Share of Lootable Stock",
+          "boundsLabel": "default: 0.50 · 0.05–1.00",
+          "description": "Fraction of current lootable stock across undefended raid targets to match with empire cargo capacity (s1 + s2 + s3, docked and in flight), capped at the capacity of raid_cargo_max_transmitters Transmitters plus existing s1/s2 hulls. Accepts 0.05 to 1.00.",
+          "control": "number",
+          "defaultValue": 0.5,
+          "min": 0.05,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "raid_cargo_max_transmitters",
+          "id": "cfg-raid_cargo_max_transmitters",
+          "title": "Max Auto-Built Raid Transmitters",
+          "boundsLabel": "default: 600 · 0–1000000 ships",
+          "description": "Upper bound on empire-wide Transmitters (s3, 250k cargo each) targeted by the automatic raid cargo rule. Stops ordering once owned plus queued Transmitters reach this cap. Accepts integers >= 0.",
+          "control": "number",
+          "defaultValue": 600,
+          "min": 0,
+          "max": 1000000,
+          "step": 20,
+          "unit": "ships"
+        },
+        {
           "key": "allow_fleetsave",
           "id": "cfg-allow_fleetsave",
           "title": "P0 Automatic Hostile Escape Flight (SAVE)",
@@ -2195,6 +2229,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_min_loot_spice_eq",
     "attack_min_res_per_hour",
     "recycle_min_res_per_hour",
+    "raid_cargo_auto",
+    "raid_cargo_fill_share",
+    "raid_cargo_max_transmitters",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
@@ -2224,6 +2261,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_transport",
     "spy_reserved_slots_only",
     "allow_pvp_in_az",
+    "raid_cargo_auto",
     "allow_fleetsave"
   ],
   "number_defaults": {
@@ -2247,6 +2285,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_min_loot_spice_eq": 1500.0,
     "attack_min_res_per_hour": 0.0,
     "recycle_min_res_per_hour": 0.0,
+    "raid_cargo_fill_share": 0.5,
+    "raid_cargo_max_transmitters": 600,
     "fleet_save_fuel_reserve_spice": 500,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,

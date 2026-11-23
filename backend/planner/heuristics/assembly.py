@@ -22,6 +22,7 @@ from backend.planner.heuristics._cargo_helpers import (
     _adaptive_execution_enabled,
     _in_flight_ship_counts,
     compute_infra_transport_targets,
+    plan_raid_cargo_action,
 )
 from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _ship_offer_map
 from backend.planner.heuristics._types import PlannedAction
@@ -98,6 +99,15 @@ def plan_fleet_and_attack_actions(
                 infra_transport_targets=infra_targets,
             )
         )
+    raid_cargo_act = plan_raid_cargo_action(
+        state_for_plan,
+        cfg,
+        existing_plan=combined_context,
+        priority_resource_need=priority_resource_need,
+        now_ts=now_ts,
+    )
+    if raid_cargo_act is not None:
+        actions.append(raid_cargo_act)
 
     tm_act = _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status)
     if tm_act is not None:

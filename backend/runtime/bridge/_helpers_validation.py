@@ -27,6 +27,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "galaxy_sweep_pages": (1, 400, False),
     "galaxy_scan_refresh_pct": (0, 100, False),
     "reserved_spy_slots": (0, 10, False),
+    "raid_cargo_max_transmitters": (0, 1_000_000, False),
     "hot_planet_solar_temp_threshold": (-273, 1000, False),
     "fleet_save_fuel_reserve_spice": (0, 1_000_000_000_000, False),
 }
@@ -40,6 +41,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "raid_min_loot_spice_eq": (0.0, 1e12),
     "attack_min_res_per_hour": (0.0, 1e12),
     "recycle_min_res_per_hour": (0.0, 1e12),
+    "raid_cargo_fill_share": (0.05, 1.0),
     "home_galaxy_min_page_delay_seconds": (0.0, 60.0),
     "home_galaxy_block_interval_minutes": (0.0, 1440.0),
     "galaxy_scan_click_delay_seconds": (0.2, 60.0),
@@ -59,6 +61,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "allow_raids",
+    "raid_cargo_auto",
     "allow_pvp_in_az",
     "allow_colonize",
     "planet_limit_from_universe",

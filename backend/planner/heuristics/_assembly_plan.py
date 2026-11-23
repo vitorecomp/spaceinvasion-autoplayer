@@ -18,6 +18,7 @@ from backend.planner.heuristics._assembly_pre import (
     append_warehouse_guards_and_cap_expansions,
 )
 from backend.planner.heuristics._assembly_rank import plan_tutorial_or_economy
+from backend.planner.heuristics._cargo_helpers import plan_raid_cargo_action
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _offer_map,
@@ -100,6 +101,23 @@ def _append_post_economy_phases(
                 priority_resource_need=priority_resource_need,
             )
         )
+    if include_combat:
+        raid_cargo_act = plan_raid_cargo_action(
+            state,
+            cfg,
+            existing_plan=plan,
+            priority_resource_need=priority_resource_need,
+            now_ts=now_ts,
+        )
+        if raid_cargo_act is not None:
+            plan[:] = [
+                a
+                for a in plan
+                if not (
+                    a.kind == "BUILD_SHIP" and a.planet_id == raid_cargo_act.planet_id and a.target_id == 3
+                )
+            ]
+            plan.append(raid_cargo_act)
 
 
 def _append_planet_guards(

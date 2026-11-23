@@ -166,6 +166,8 @@ def record_plan_eval_sample(
             inbound_cargo_by_planet=inbound,
             active_builders=count_active_builders(state, now_ts=now),
             fleet_slot_limits={int(p.planet_id): max_fleet_slots_for_planet(ctx, p) for p in state.planets},
+            config=cfg,
+            now_ts=now,
         )
         empire = sample.get("empire")
         if isinstance(empire, dict):

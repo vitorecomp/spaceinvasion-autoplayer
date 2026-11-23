@@ -10,7 +10,7 @@ import time
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction
-from backend.planner.heuristics import AI_INFRA_CARGO_TAG
+from backend.planner.heuristics import AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_cooldown_s
@@ -329,7 +329,10 @@ def apply_raid_transport_ship_colony_effects(
         ship_sid = game_data.safe_optional_int(res.action.target_id, None)
         ship_qty = max(1, safe_api_int(res.action.target_level, 1))
         adaptive_exec = bool(ctx.strategy_config.ai_adaptive_execution)
-        if AI_INFRA_CARGO_TAG in str(res.action.reason or "") or (adaptive_exec and ship_sid in (1, 2)):
+        ship_reason = str(res.action.reason or "")
+        if AI_RAID_CARGO_TAG in ship_reason:
+            pass
+        elif AI_INFRA_CARGO_TAG in ship_reason or (adaptive_exec and ship_sid in (1, 2)):
             if hooks.on_record_infra_transport_spend is not None:
                 hooks.on_record_infra_transport_spend(res.action, ship_qty)
             lifecycle.persist_runtime_state()

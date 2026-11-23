@@ -28,10 +28,22 @@ from backend.planner.heuristics._building_upgrades import (
     select_next_building_upgrade as select_next_building_upgrade,
 )
 from backend.planner.heuristics._cargo_helpers import (
+    RaidCargoPlan as RaidCargoPlan,
+)
+from backend.planner.heuristics._cargo_helpers import (
     _in_flight_ship_counts as in_flight_ship_counts,
 )
 from backend.planner.heuristics._cargo_helpers import (
     compute_infra_transport_targets as compute_infra_transport_targets,
+)
+from backend.planner.heuristics._cargo_helpers import (
+    compute_raid_cargo_target as compute_raid_cargo_target,
+)
+from backend.planner.heuristics._cargo_helpers import (
+    plan_raid_cargo_action as plan_raid_cargo_action,
+)
+from backend.planner.heuristics._cargo_helpers import (
+    summarize_raid_cargo as summarize_raid_cargo,
 )
 from backend.planner.heuristics._common import (
     _is_building_allowed_on_planet as is_building_allowed_on_planet,
@@ -98,6 +110,9 @@ from backend.planner.heuristics._types import (
 )
 from backend.planner.heuristics._types import (
     AI_PLAN_ORDER_LOAN_TAG as AI_PLAN_ORDER_LOAN_TAG,
+)
+from backend.planner.heuristics._types import (
+    AI_RAID_CARGO_TAG as AI_RAID_CARGO_TAG,
 )
 from backend.planner.heuristics._types import (
     AI_THROTTLE_COOLDOWN_SECONDS as AI_THROTTLE_COOLDOWN_SECONDS,
@@ -235,6 +250,7 @@ from backend.planner.heuristics.tutorial import (
 __all__ = [
     "AI_INFRA_CARGO_TAG",
     "AI_PLAN_ORDER_LOAN_TAG",
+    "AI_RAID_CARGO_TAG",
     "AI_THROTTLE_COOLDOWN_SECONDS",
     "BLAST_FURNACE",
     "BUILDING_UPGRADE_NAMES",
@@ -260,6 +276,7 @@ __all__ = [
     "PLAN_ORDER_LOAN_MIN_CARGO",
     "PLAN_ORDER_LOAN_MIN_SHARE",
     "RESEARCH_LAB",
+    "RaidCargoPlan",
     "SHIP_SLUG_BY_KEY",
     "SOLAR_CELLS_ID",
     "SPICE_MINE",
@@ -272,6 +289,7 @@ __all__ = [
     "PlannedAction",
     "attach_action_etas",
     "compute_infra_transport_targets",
+    "compute_raid_cargo_target",
     "compute_spare_ship_budget",
     "count_planet_building_queues",
     "effective_building_levels_and_energy",
@@ -295,6 +313,7 @@ __all__ = [
     "plan_interplanet_transports",
     "plan_p1_metal_resume_throttle",
     "plan_planet_shipyard_targets",
+    "plan_raid_cargo_action",
     "plan_tutorial_actions",
     "plan_tutorial_fleet_milestones",
     "plan_unlock_and_advisory_actions",
@@ -306,4 +325,5 @@ __all__ = [
     "select_planets_and_abandon_actions",
     "ship_offer_map",
     "summarize_plan",
+    "summarize_raid_cargo",
 ]
