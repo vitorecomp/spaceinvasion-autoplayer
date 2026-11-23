@@ -13,6 +13,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
+from backend.runtime.bridge._planner_jobs_handoff import resolve_ai_planner_latch
 from backend.runtime.bridge._planner_jobs_state import (
     extract_plan_colony_count,
     extract_record_timestamp,
@@ -113,16 +114,26 @@ def evaluate_ai_planner_gate(
     state: GameState | None,
     *,
     cfg: StrategyConfig | None = None,
+    allow_latch_write: bool = True,
 ) -> dict[str, object]:
     """Evaluate whether live AI-Planner execution is unlocked and backed by an active plan."""
     eff_cfg = cfg or ctx.strategy_config
     colonies_owned = count_allocated_normal_planets(state) if state is not None else 0
     max_planets = effective_max_planets(ctx, cfg=eff_cfg)
-    live_ai_unlocked = colonies_owned >= max_planets
     active_rec = get_active_ai_planner(ctx)
     raw_res = active_rec.get("result") if isinstance(active_rec, Mapping) else None
     active_result: dict[str, object] | None = dict(raw_res) if isinstance(raw_res, Mapping) else None
     has_plan = active_result is not None
+    latched = resolve_ai_planner_latch(
+        ctx,
+        state,
+        cfg=eff_cfg,
+        colonies_owned=colonies_owned,
+        effective_limit=max_planets,
+        has_plan=has_plan,
+        allow_write=allow_latch_write,
+    )
+    live_ai_unlocked = bool(latched) or (colonies_owned >= max_planets)
     active_mode = normalize_planner_mode(eff_cfg.planner_mode)
     effective_mode = active_mode
     fallback_reason = ""
@@ -139,6 +150,7 @@ def evaluate_ai_planner_gate(
         "colonies_owned": colonies_owned,
         "max_planets": max_planets,
         "live_ai_unlocked": live_ai_unlocked,
+        "ai_planner_latched": latched,
         "has_plan": has_plan,
         "active_planner_mode": active_mode,
         "effective_planner_mode": effective_mode,

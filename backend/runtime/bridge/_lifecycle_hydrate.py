@@ -161,6 +161,9 @@ def hydrate_transport_and_spend_ledgers(ctx: BridgeContext, rt: Mapping[str, obj
     raw_replan_reason = rt.get("last_auto_ai_replan_reason")
     if isinstance(raw_replan_reason, str) and raw_replan_reason.strip():
         ctx.last_auto_ai_replan_reason = bounded_api_str(raw_replan_reason, default="")[:128]
+    raw_latched = rt.get("ai_planner_latched")
+    if isinstance(raw_latched, bool):
+        ctx.ai_planner_latched = raw_latched
 
 
 def hydrate_adaptive_idle_buckets(ctx: BridgeContext, rt: Mapping[str, object]) -> None:

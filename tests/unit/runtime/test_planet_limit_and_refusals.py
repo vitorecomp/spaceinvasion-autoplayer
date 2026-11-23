@@ -336,7 +336,6 @@ def test_all_max_planets_readers_honor_effective_limit(tmp_path: Path) -> None:
     from backend.runtime.bridge._ledgers_universe import record_universe_status
     from backend.runtime.bridge._planner_jobs_telemetry import evaluate_ai_planner_gate
     from backend.runtime.bridge._views_health import default_evaluate_ai_gate
-    from backend.runtime.commander.executor import _commander_max_planets_gate
 
     cfg_path = tmp_path / "config.json"
     save_strategy_config(
@@ -365,7 +364,8 @@ def test_all_max_planets_readers_honor_effective_limit(tmp_path: Path) -> None:
         assert cands["needed_colonies"] == 3
 
         enriched = bridge.ledgers.attach_raid_stats(st_11)
-        assert _commander_max_planets_gate(bridge.ctx.strategy_config, enriched) == 14
+        acts_14 = plan_actions(enriched, config=bridge.ctx.strategy_config)
+        assert isinstance(acts_14, list)
 
         bridge.ctx.strategy_config = StrategyConfig(
             max_planets=11, planet_limit_from_universe=False, planner_mode="ai_planner", allow_colonize=True

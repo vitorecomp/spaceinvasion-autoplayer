@@ -11,6 +11,9 @@ from backend.planner.heuristics._actions import (
 from backend.planner.heuristics._actions import (
     _pick_best_power_building as pick_best_power_building,
 )
+from backend.planner.heuristics._assembly_guards import (
+    select_planets_and_abandon_actions as select_planets_and_abandon_actions,
+)
 from backend.planner.heuristics._assembly_rank import summarize_plan as summarize_plan
 from backend.planner.heuristics._building_upgrades import (
     BUILDING_UPGRADE_NAMES as BUILDING_UPGRADE_NAMES,
@@ -300,6 +303,7 @@ __all__ = [
     "safe_strategy_float",
     "safe_strategy_int",
     "select_next_building_upgrade",
+    "select_planets_and_abandon_actions",
     "ship_offer_map",
     "summarize_plan",
 ]

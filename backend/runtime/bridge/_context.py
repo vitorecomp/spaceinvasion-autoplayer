@@ -234,6 +234,9 @@ class BridgeContext:
         self.last_auto_ai_replan_ts: float = 0.0
         self.last_auto_ai_replan_reason: str = ""
         self.last_drift_check_mono: float = 0.0
+        self.ai_planner_latched: bool | None = None
+        self.auto_handoff_last_ts: float = 0.0
+        self.auto_handoff_consecutive_failures: int = 0
 
     def _init_browser_factories(
         self,

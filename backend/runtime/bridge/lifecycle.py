@@ -209,6 +209,8 @@ class BridgeLifecycleService:
             ),
             "last_auto_ai_replan_reason": str(ctx.last_auto_ai_replan_reason or "")[:128],
         }
+        if isinstance(ctx.ai_planner_latched, bool):
+            payload["ai_planner_latched"] = bool(ctx.ai_planner_latched)
         db.save_runtime_state(payload, ts=now_wall)
 
     def record_antibot_pause(self, exc: BaseException) -> None:

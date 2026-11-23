@@ -321,26 +321,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
 
 
 def default_evaluate_ai_gate(ctx: BridgeContext, state: GameState | None, cfg: StrategyConfig) -> dict[str, object]:
-    """Fallback AI planner gate evaluation when `on_evaluate_ai_gate` hook is unbound."""
-    from backend.core.config import normalize_planner_mode
-    from backend.core.model import count_allocated_normal_planets
-    from backend.runtime.bridge._ledgers_universe import effective_max_planets
+    """Fallback AI planner gate evaluation matching `evaluate_ai_planner_gate`."""
+    from backend.runtime.bridge._planner_jobs_telemetry import evaluate_ai_planner_gate
 
-    colonies_owned = count_allocated_normal_planets(state)
-    max_planets = effective_max_planets(ctx, cfg=cfg)
-    mode = normalize_planner_mode(cfg.planner_mode)
-    live_unlocked = colonies_owned >= max_planets
-    eff_mode = mode if (mode != "ai_planner" or live_unlocked) else "priority"
-    fallback_reason = (
-        f"Need {max_planets} allocated planets for live AI planner ({colonies_owned}/{max_planets})."
-        if mode == "ai_planner" and not live_unlocked
-        else None
-    )
-    return {
-        "colonies_owned": colonies_owned,
-        "max_planets": max_planets,
-        "live_ai_unlocked": live_unlocked,
-        "active_planner_mode": mode,
-        "effective_planner_mode": eff_mode,
-        "fallback_reason": fallback_reason,
-    }
+    return evaluate_ai_planner_gate(ctx, state, cfg=cfg)
