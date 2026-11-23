@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-import math
 
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.points import estimate_planet_hourly_economy
@@ -68,7 +67,13 @@ class RaidCargoPlan:
 
 
 def _fmt_compact_amount(value: int | float) -> str:
-    val = max(0.0, float(value))
+    if isinstance(value, int):
+        v_i = max(0, value)
+        if v_i >= 10**18:
+            return f"{v_i // 1_000_000_000}B"
+        val = float(v_i)
+    else:
+        val = max(0.0, float(value))
     if val >= 1_000_000_000.0:
         return f"{val / 1_000_000_000.0:.1f}B"
     if val >= 1_000_000.0:
@@ -231,12 +236,14 @@ def compute_raid_cargo_target(
     cargo_have = fleet_cargo_capacity(hull_counts, miner_spec_level=miner_spec)
 
     fill_share = max(0.05, min(1.0, _safe_strategy_float(getattr(cfg, "raid_cargo_fill_share", 0.5), 0.5)))
+    share_bps = max(500, min(10_000, int(round(fill_share * 10_000.0))))
     max_tx = max(0, _safe_strategy_int(getattr(cfg, "raid_cargo_max_transmitters", 600), 600))
     cap_ceiling = fleet_cargo_capacity(
         {"s1": hull_counts["s1"], "s2": hull_counts["s2"], "s3": max_tx},
         miner_spec_level=miner_spec,
     )
-    want = min(int(round(fill_share * lootable_now)), cap_ceiling)
+    scaled_loot = (lootable_now * share_bps + 5_000) // 10_000
+    want = min(scaled_loot, cap_ceiling)
     per_s3_cargo = max(1, fleet_cargo_capacity({_S3_KEY: 1}, miner_spec_level=miner_spec))
 
     chosen = _pick_raid_cargo_planet(state, cfg)
@@ -247,7 +254,7 @@ def compute_raid_cargo_target(
         block = 0
     else:
         raw_block = _BLOCK_SMALL if s3_owned < _BLOCK_SMALL_THRESHOLD else _BLOCK_LARGE
-        needed = int(math.ceil((want - cargo_have) / float(per_s3_cargo)))
+        needed = ((want - cargo_have) + per_s3_cargo - 1) // per_s3_cargo
         headroom = max(0, max_tx - s3_owned)
         queued_cnt = s3_queued if isinstance(s3_queued, int) else 0
         block = max(0, min(raw_block, headroom, needed) - queued_cnt)
