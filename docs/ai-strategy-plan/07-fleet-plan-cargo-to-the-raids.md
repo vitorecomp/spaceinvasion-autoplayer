@@ -261,12 +261,14 @@ Found by the assistant on 2026-11-23 at 00:17 UTC, while reading the battle repo
 | 17:27:18 | `02:379:05` | 4 Large | 23:07:10 | Destroyed |
 | 18:42:49 | `02:379:05` | 1 Large | 00:22:42 on 2026-11-23 | Destroyed |
 | 18:49:03 | `02:380:08` | 2 Large | 00:31:33 on 2026-11-23 | Destroyed |
-| 20:03:08 | `02:379:05` | 9 Small transports, 1 Large | due 03:21:59 | In flight when the fix went live |
-| 20:31:07 | `02:381:08` | 4 Small | due 03:56:45 | In flight |
-| 21:48:43 | `02:381:08` | 4 Large | due 03:33:54 | In flight |
-| 21:49:26 | `02:380:06` | 18 Small | due 05:11:40 | In flight |
+| 20:03:08 | `02:379:05` | 9 Small transports, 1 Large | 03:21:57 on 2026-11-23 | In flight when the fix went live. Destroyed |
+| 20:31:07 | `02:381:08` | 4 Small | 03:56:43 on 2026-11-23 | In flight at the fix. Destroyed |
+| 21:48:43 | `02:381:08` | 4 Large | 03:33:52 on 2026-11-23 | In flight at the fix. Destroyed |
+| 21:49:26 | `02:380:06` | 18 Small | 05:11:38 on 2026-11-23 | In flight at the fix. Destroyed |
 
-Eight fleets, 17 Large transports, were destroyed and brought nothing. The defender lost nothing in any battle. A Large transport costs 14,000 resources (8,000 Metal and 6,000 Kryptonite), which is the loss each battle report gives: 238,000 together. The four fleets still in flight hold 31 Small and 5 Large transports, 256,000 to build. If they are lost too, the raids on this planet will have cost 22 of the empire's 58 Large transports and 31 of its 54 Small ones: 846,000 of the 3.81 million of raid cargo room.
+Eight fleets, 17 Large transports, were destroyed and brought nothing. The defender lost nothing in any battle. A Large transport costs 14,000 resources (8,000 Metal and 6,000 Kryptonite), which is the loss each battle report gives: 238,000 together. The four fleets still in flight when the rule went live held 31 Small and 5 Large transports, 256,000 to build.
+
+**The end of it (read at 05:20 UTC on 2026-11-23).** The four fleets were not recalled, and all four were destroyed between 03:21 and 05:11 UTC. The raids on this planet cost twelve fleets: 22 of the empire's 58 Large transports and 31 of its 54 Small ones, 494,000 resources to build and 846,000 of the 3.81 million of raid cargo room. The game's statistics page agrees: 12 battles lost of 175. Since the rule went live the bot launched ten attacks, none on a blocked planet; the three planets are still blocked; no other battle was lost.
 
 **Why.** Two faults, and the first is the assistant's.
 
@@ -279,7 +281,7 @@ The assistant's tests of commit 3 used targets with an empty fleet and defence a
 
 | Planet | Owner | In stock at the last report | Battles | After the fix |
 |---|---|---|---|---|
-| `02:266:08` | hunter_z | 9.6 million (62.4 million before another player raided it) | 8 lost | Blocked |
+| `02:266:08` | hunter_z | 9.6 million (62.4 million before another player raided it) | 8 lost when the rule went live, 12 in the end | Blocked |
 | `02:156:07` | Sigilo_respec | 72.9 million | Never attacked | Blocked |
 | `02:120:09` | Ada-Wong | 0.7 million | Never attacked; one Large transport was in the plan, waiting for a fleet slot | Blocked |
 | `02:400:05` | ~RockStar~ | 0.7 million | 30 won, nothing lost on either side, 3.8 million of loot | Open |
@@ -299,7 +301,7 @@ Nothing is stored and nothing in the database was changed. The facts are read fr
 
 **Not fixed.**
 
-- *The four fleets in flight.* The bot cannot recall a fleet. The operator can, in the game.
+- *The four fleets in flight.* The bot cannot recall a fleet. The operator can, in the game. They flew on and were lost.
 - *The parser* still stores a section that was not read as an empty one, and the target row has no field for "not read". The rule reads the stored report text instead. A proper fix adds that field from the parser to the row.
 - *The raid statistics* still count a launch as a win (`attack_wins`, `attack_success_rate` on the target rows).
 - *A scout raid.* One Small transport, 6,000 resources, sent to a planet that hides its defence would show whether it is harmless: won with nothing lost, the planet opens; lost, it stays blocked. That would have opened `02:400:05` and cost one Small transport at `02:266:08`. It is a deliberate blind attack, so it waits for the operator.

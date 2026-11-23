@@ -60,7 +60,7 @@ All integer tables (`L1`–`L100` buildings, `L1`–`L40` research) are indexed 
 ## 4. Complete Research Catalog (`r1`–`r15` + Special) `[WIKI-SPEC]`
 
 - **REQ-RES-001 (Account-Wide Scope)**: All researches apply globally across every planet, asteroid, and ship immediately upon completion.
-- **REQ-RES-002 (Cost Doubling & Time Scaling)**: `r1`–`r15` scale costs and research times by **exact `2.0x` per level** (`base * 2^(L - 1)`), accelerated by the local planet's *Research lab* (`b8`) level (or summed labs in *Sirius* research-network universe).
+- **REQ-RES-002 (Cost Doubling & Time Scaling)**: `r1`–`r15` scale costs and research times by **exact `2.0x` per level** (`base * 2^(L - 1)`), accelerated by the local planet's *Research lab* (`b8`) level (or summed labs in *Sirius* research-network universe). `[VERIFIED-LIVE 2026-11-23]` The lab divides the basic time by its level (`internalResearch`: lab 2 halves the "original research time"; *Mining technology* 13 at lab 9 took 13.0 hours = `8,533,333 s / (9 * 20)`), and the speed-up applies only below 100 days of basic time (REQ-ECO-012).
 
 | Key | Research | L1 Cost (`Pig / Met / Kryp / Spi`) | L1 Time (`1x`) | Max Table | Prerequisites | Strategic Effect & Priority |
 |---|---|---|---|---|---|---|

@@ -2,6 +2,8 @@
 
 **Status: agreed on 2026-11-23 in two interviews of 28 questions together. Nothing on this page is built yet.** The second interview, an hour after the first, replaced "starbases are the war fleet": see [The fleet, reviewed](#the-fleet-reviewed). The page records the mission, what the code and the database showed, what the operator decided, the design that follows from it and the order of work. Each step gets its own page when it is built, with its decisions, how to reverse them and the marks it is judged by.
 
+**Reviewed the same day against the wiki and the running game: see [page 10](10-wiki-review.md).** The mission and the decisions stand. The review found that the universe allows 14 planets where this page says 11, that the speed steps this page calls unknown are printed on every page of the game, that all research is blocked until 11 December, and it proposes a new order of work. The text below is left as it was agreed.
+
 ## The mission
 
 The operator set it on 2026-11-23:
