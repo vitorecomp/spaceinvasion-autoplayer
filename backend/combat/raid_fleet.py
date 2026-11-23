@@ -57,6 +57,7 @@ def select_raid_fleet(
     *,
     researches: Mapping[str, int] | None = None,
     plunder_percent: int = BASE_PLUNDER_PERCENT,
+    allow_starbases: bool = False,
 ) -> dict[str, int]:
     """Return the docked raid hulls that bring most loot per hour from the target of `report`.
 
@@ -65,9 +66,9 @@ def select_raid_fleet(
     fighter 60, a Battleship 1,000) and are worth more at home. Cargo hull types join fastest first
     while the loot per hour rises, and each type sends only as many hulls as the loot still needs
     room for. Without a cargo hull docked there is no raid. Recyclers never raid: they are not raid
-    hulls.
+    hulls; Imperial starbases stay docked unless ``allow_starbases=True``.
     """
-    hulls = raid_hulls_docked(docked)
+    hulls = raid_hulls_docked(docked, allow_starbases=allow_starbases)
     loot = lootable_resources(report, plunder_percent=plunder_percent)
     if (
         loot <= 0

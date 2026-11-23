@@ -55,7 +55,14 @@ __all__ = [
     "plan_interplanet_transports",
 ]
 
-_STATION_COMBAT_KEYS: tuple[str, ...] = ("s4", "s1", "s2", "s5", "s6", "s7", "s13", "s14", "s15", "s16")
+_STATION_COMBAT_KEYS_NO_STARBASE: tuple[str, ...] = ("s4", "s1", "s2", "s5", "s6", "s7", "s13", "s14", "s15")
+_STATION_COMBAT_KEYS: tuple[str, ...] = (*_STATION_COMBAT_KEYS_NO_STARBASE, "s16")
+
+
+def _station_combat_keys(cfg: StrategyConfig | None = None) -> tuple[str, ...]:
+    if cfg is not None and bool(getattr(cfg, "starbases_fly_missions", False)):
+        return _STATION_COMBAT_KEYS
+    return _STATION_COMBAT_KEYS_NO_STARBASE
 
 
 def plan_interplanet_transports(
@@ -133,17 +140,16 @@ def _planet_rec_count(p: PlanetState) -> int:
     return max(0, _safe_strategy_int((p.ships or {}).get("s11", 0), 0))
 
 
-def _planet_combat_total(p: PlanetState) -> int:
-    return sum(max(0, _safe_strategy_int((p.ships or {}).get(k, 0), 0)) for k in _STATION_COMBAT_KEYS)
+def _planet_combat_total(p: PlanetState, combat_keys: Sequence[str] = _STATION_COMBAT_KEYS_NO_STARBASE) -> int:
+    return sum(max(0, _safe_strategy_int((p.ships or {}).get(k, 0), 0)) for k in combat_keys)
 
 
 def _build_station_pools(
     donors: Sequence[PlanetState],
+    combat_keys: Sequence[str] = _STATION_COMBAT_KEYS_NO_STARBASE,
 ) -> tuple[dict[int, dict[str, int]], dict[int, dict[str, int]]]:
     donor_pool: dict[int, dict[str, int]] = {
-        d.planet_id: {
-            k: max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) for k in ("s11", *_STATION_COMBAT_KEYS)
-        }
+        d.planet_id: {k: max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) for k in ("s11", *combat_keys)}
         for d in donors
     }
     donor_keep_min: dict[int, dict[str, int]] = {
@@ -154,7 +160,7 @@ def _build_station_pools(
                     (2 if k in ("s1", "s2") else 3),
                     (max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) + 1) // 2,
                 )
-                for k in _STATION_COMBAT_KEYS
+                for k in combat_keys
             },
         }
         for d in donors
@@ -174,6 +180,7 @@ def _pick_station_donor(
     want_atk: bool,
     needy_rec_count: int,
     needy_atk_count: int,
+    combat_keys: Sequence[str] = _STATION_COMBAT_KEYS_NO_STARBASE,
 ) -> tuple[PlanetState, dict[str, int]] | None:
     """Pick the best donor hub with highest surplus ships (preferring shipyard hub & closest distance)."""
     best_donor: PlanetState | None = None
@@ -195,7 +202,7 @@ def _pick_station_donor(
                 if rec_share >= 2:
                     bundle["s11"] = rec_share
         if want_atk:
-            for k in _STATION_COMBAT_KEYS:
+            for k in combat_keys:
                 cur_k = pool.get(k, 0)
                 min_k = keep.get(k, cur_k)
                 surplus_k = max(0, cur_k - min_k)
@@ -269,18 +276,23 @@ def _select_station_recipients_and_donors(
     if len(eligible_planets) < 2:
         return [], []
     in_flight_station_dests = extract_in_flight_station_dest_coords(state)
+    combat_keys = _station_combat_keys(cfg)
     recipients = [
         p
         for p in eligible_planets
         if (norm_p := normalize_coords(p.coords))
         and norm_p not in in_flight_station_dests
         and p.building_level(FLEET_BASE) >= 1
-        and (_planet_rec_count(p) < 2 or _planet_combat_total(p) == 0)
+        and (_planet_rec_count(p) < 2 or _planet_combat_total(p, combat_keys) == 0)
     ]
     if not recipients:
         return [], []
     recipients.sort(
-        key=lambda p: (-p.building_level(FLEET_BASE), _planet_rec_count(p) + _planet_combat_total(p), p.planet_id)
+        key=lambda p: (
+            -p.building_level(FLEET_BASE),
+            _planet_rec_count(p) + _planet_combat_total(p, combat_keys),
+            p.planet_id,
+        )
     )
     donors = [
         p
@@ -290,7 +302,7 @@ def _select_station_recipients_and_donors(
             _planet_rec_count(p) >= 4
             or any(
                 max(0, _safe_strategy_int((p.ships or {}).get(k, 0), 0)) >= (4 if k in ("s1", "s2") else 6)
-                for k in _STATION_COMBAT_KEYS
+                for k in combat_keys
             )
         )
     ]
@@ -321,13 +333,14 @@ def plan_interplanet_stationing(
     if any(bool(getattr(fa, "is_hostile", False)) for fa in (state.fleet_alerts or ())):
         return []
 
+    combat_keys = _station_combat_keys(cfg)
     recipients, donors = _select_station_recipients_and_donors(state, cfg)
     if not recipients or not donors:
         return []
 
-    donor_pool, donor_keep_min = _build_station_pools(donors)
+    donor_pool, donor_keep_min = _build_station_pools(donors, combat_keys)
     needy_rec_count = sum(1 for r in recipients if _planet_rec_count(r) < 2)
-    needy_atk_count = sum(1 for r in recipients if _planet_combat_total(r) == 0)
+    needy_atk_count = sum(1 for r in recipients if _planet_combat_total(r, combat_keys) == 0)
     out_stations: list[PlannedAction] = []
     for dest in recipients:
         if len(out_stations) >= 3:
@@ -341,9 +354,10 @@ def plan_interplanet_stationing(
             donor_pool,
             donor_keep_min,
             want_rec=_planet_rec_count(dest) < 2,
-            want_atk=_planet_combat_total(dest) == 0,
+            want_atk=_planet_combat_total(dest, combat_keys) == 0,
             needy_rec_count=needy_rec_count,
             needy_atk_count=needy_atk_count,
+            combat_keys=combat_keys,
         )
         if picked is None:
             continue
@@ -352,7 +366,7 @@ def plan_interplanet_stationing(
             donor_pool[best_donor.planet_id][skey] = max(0, donor_pool[best_donor.planet_id].get(skey, 0) - qty)
         if "s11" in best_bundle:
             needy_rec_count = max(0, needy_rec_count - 1)
-        if any(k in best_bundle for k in _STATION_COMBAT_KEYS):
+        if any(k in best_bundle for k in combat_keys):
             needy_atk_count = max(0, needy_atk_count - 1)
         out_stations.append(_format_station_action(state, best_donor, dest, norm_dest, best_bundle))
     return out_stations

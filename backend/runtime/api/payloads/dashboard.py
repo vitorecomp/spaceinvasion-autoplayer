@@ -234,6 +234,20 @@ class UniverseStatusData:
 
 
 @dataclass(frozen=True)
+class StarbaseStatusData:
+    """Imperial starbase construction program snapshot for `/dashboard` and `/bot_status`."""
+
+    docked: int = field(default=0, metadata=OPT)
+    in_flight: int = field(default=0, metadata=OPT)
+    queued: int = field(default=0, metadata=OPT)
+    hub_planet_id: int | None = field(default=None, metadata=OPT)
+    hub_b9: int = field(default=0, metadata=OPT)
+    phase: Literal["factory", "squadron", "sink", "waiting_research"] | str = field(
+        default="waiting_research", metadata=OPT
+    )
+
+
+@dataclass(frozen=True)
 class DashboardPayload:
     """Primary `/dashboard` aggregate envelope served to the Operator Console."""
 
@@ -280,6 +294,7 @@ class DashboardPayload:
     building_upgrades: JsonDict | None = field(default=None, metadata=OPT)
     synth_status: JsonDict | None = field(default=None, metadata=OPT)
     universe_status: UniverseStatusData = field(default_factory=UniverseStatusData, metadata=OPT)
+    starbases: StarbaseStatusData = field(default_factory=StarbaseStatusData, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(
         default_factory=lambda: NotificationsState(unread_count=0, items=[]),

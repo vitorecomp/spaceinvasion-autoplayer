@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
+from backend.planner import starbase_program
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
@@ -170,6 +171,17 @@ def plan_actions(
         plan.append(synth_act)
     if not planets_to_check:
         return attach_action_etas(state, plan)
+
+    plan.extend(
+        starbase_program.plan_starbase_program_actions(
+            state_for_plan,
+            cfg,
+            existing_plan=plan,
+            include_factory=False,
+            include_squadron=False,
+            include_sink=True,
+        )
+    )
 
     if cfg.auto_throttle_blast_furnace and not cfg.merchant_mode:
         cooldown_map = throttle_cooldowns or {}

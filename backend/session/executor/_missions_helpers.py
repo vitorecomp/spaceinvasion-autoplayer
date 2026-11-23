@@ -65,15 +65,23 @@ def select_escape_ships(planet: PlanetState | None, action: PlannedAction) -> di
     return dict(stationed)
 
 
-def select_attack_ships(planet: PlanetState | None, wanted: Mapping[str, int] | None = None) -> dict[str, int]:
+def select_attack_ships(
+    planet: PlanetState | None,
+    wanted: Mapping[str, int] | None = None,
+    *,
+    allow_starbases: bool = False,
+) -> dict[str, int]:
     """Select the docked raid hulls for an `ATTACK` dispatch: every one, or the `wanted` ones still docked.
 
     `wanted` is the fleet named in the action's `[Fleet: ...]` note. Recyclers are not raid hulls and
-    are never selected, whatever the note says.
+    are never selected, whatever the note says; starbases stay docked unless ``allow_starbases=True``.
     """
     if planet is None:
         return {}
-    return {k: catalog.cap_json_int(qty) for k, qty in raid_hulls_to_send(planet.ships, wanted).items()}
+    return {
+        k: catalog.cap_json_int(qty)
+        for k, qty in raid_hulls_to_send(planet.ships, wanted, allow_starbases=allow_starbases).items()
+    }
 
 
 def resolve_own_origin_and_dest(

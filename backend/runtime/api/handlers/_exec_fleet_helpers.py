@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 import re
 
+from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlannedAction, is_undersized_fresh_colony
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
@@ -97,6 +98,74 @@ def lookup_target_slot_and_row(
         else target_row
     )
     return target_row, eff_slot
+
+
+def check_attack_slot_status(
+    bridge: BrowserBridgeFacade,
+    *,
+    state: GameState,
+    planned: PlannedAction,
+    norm_target: str,
+    dry_run: bool,
+    target_row: Mapping[str, object] | None,
+    eff_slot: Mapping[str, object] | None,
+) -> tuple[dict[str, object] | None, bool, bool]:
+    """Validate galaxy-slot/row ownership and protection state for `attack`; returns `(abort_resp, is_inactive, is_spacia)`."""
+    meta = eff_slot or target_row or {}
+    is_inactive = bool(meta.get("is_inactive", False))
+    is_spacia = bool(meta.get("is_spacia", False))
+    status_color = game_data.safe_key(meta.get("status_color") or "").strip().lower()
+    atk_owner = game_data.safe_key(meta.get("owner") or "").strip()
+    atk_pname = game_data.safe_key(meta.get("planet_name") or meta.get("name") or "").strip()
+    if status_color == "yellow":
+        is_inactive = True
+    if eff_slot is not None and (
+        (status_color == "free" and not is_spacia) or (not is_spacia and not atk_owner and not atk_pname)
+    ):
+        return (
+            aborted_action_response(
+                bridge,
+                cmd="attack",
+                dry_run=dry_run,
+                message=f"Aborted: target {norm_target} is uninhabited/ownerless and cannot be attacked.",
+                planned=replace(planned, executable_now=False),
+                state=state,
+            ),
+            is_inactive,
+            is_spacia,
+        )
+    if status_color in ("blue", "green", "white", "purple", "dark_red") and not is_spacia:
+        return (
+            aborted_action_response(
+                bridge,
+                cmd="attack",
+                dry_run=dry_run,
+                message=f"Aborted: target {norm_target} is protected ({status_color}).",
+                planned=planned,
+                state=state,
+            ),
+            is_inactive,
+            is_spacia,
+        )
+    if (
+        status_color == "light_red"
+        and not is_inactive
+        and not is_spacia
+        and not bridge.ctx.strategy_config.allow_pvp_in_az
+    ):
+        return (
+            aborted_action_response(
+                bridge,
+                cmd="attack",
+                dry_run=dry_run,
+                message=f"Aborted: target {norm_target} is an active player and allow_pvp_in_az=false.",
+                planned=planned,
+                state=state,
+            ),
+            is_inactive,
+            is_spacia,
+        )
+    return None, is_inactive, is_spacia
 
 
 def cmd_abandon_colony(bridge: BrowserBridgeFacade, params: AbandonColonyParams) -> dict[str, object]:

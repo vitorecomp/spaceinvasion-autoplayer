@@ -30,6 +30,8 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "raid_cargo_max_transmitters": (0, 1_000_000, False),
     "hot_planet_solar_temp_threshold": (-273, 1000, False),
     "fleet_save_fuel_reserve_spice": (0, 1_000_000_000_000, False),
+    "starbase_min_weapons_factory_level": (1, 50, False),
+    "starbase_first_squadron": (0, 1000, False),
 }
 
 _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
@@ -74,6 +76,9 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "galaxy_scan_all_galaxies",
     "spy_reserved_slots_only",
     "ai_adaptive_execution",
+    "starbase_program_enabled",
+    "starbase_sink_enabled",
+    "starbases_fly_missions",
 )
 
 

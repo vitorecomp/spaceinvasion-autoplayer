@@ -174,6 +174,11 @@ class StrategyConfig:
     ga_population_size: int = 24
     ga_generations: int = 12
     ga_mutation_rate: float = 0.25
+    starbase_program_enabled: bool = True
+    starbase_min_weapons_factory_level: int = 13
+    starbase_first_squadron: int = 3
+    starbase_sink_enabled: bool = True
+    starbases_fly_missions: bool = False
     shipyard_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_SHIPYARD_TARGETS))
     fleet_research_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_FLEET_RESEARCH_TARGETS))
 

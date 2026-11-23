@@ -279,7 +279,7 @@ class PlannedActionData:
 
 @dataclass(frozen=True)
 class StrategyConfigData:
-    """Serialized `StrategyConfig` contract (50 surviving fields; excludes removed `ga_nn` keys)."""
+    """Serialized `StrategyConfig` contract (55 surviving fields; excludes removed `ga_nn` keys)."""
 
     _ts_open_record: ClassVar[bool] = True
 
@@ -341,6 +341,11 @@ class StrategyConfigData:
     ga_population_size: int = field(default=24, metadata=OPT)
     ga_generations: int = field(default=12, metadata=OPT)
     ga_mutation_rate: float = field(default=0.25, metadata=OPT)
+    starbase_program_enabled: bool = field(default=True, metadata=OPT)
+    starbase_min_weapons_factory_level: int = field(default=13, metadata=OPT)
+    starbase_first_squadron: int = field(default=3, metadata=OPT)
+    starbase_sink_enabled: bool = field(default=True, metadata=OPT)
+    starbases_fly_missions: bool = field(default=False, metadata=OPT)
     shipyard_targets: dict[str, int] = field(default_factory=dict, metadata=OPT)
     fleet_research_targets: dict[str, int] = field(default_factory=dict, metadata=OPT)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 
 from backend.core import catalog
+from backend.core.ship_timing import clamp_ship_build_quantity
 from backend.parsing.models import GameState
 from backend.parsing.overview import parse_home_metadata
 from backend.parsing.pages import parse_buildings_page, parse_research_page, parse_unit_factory_page
@@ -283,7 +284,13 @@ class BuildOps:
                 message=f"Aborted: ship {tname_s} input unavailable in Weapons factory.",
             )
 
-        qty = max(1, catalog.cap_json_int(catalog.safe_int(act.target_level, 1)))
+        qty = clamp_ship_build_quantity(
+            max(1, catalog.cap_json_int(catalog.safe_int(act.target_level, 1))),
+            act.target_id if act.target_id is not None else tname_s,
+            wf_level=planet.building_level(9) if planet is not None else 0,
+            micro_level=planet.building_level(17) if planet is not None else 0,
+            speedup=float(state.speedup_factor or 1.0),
+        )
         nav_token, dom_err = submit_shipyard_order_dom(self._ctx, client, act, matching.input_name, qty, tname_s)
         if dom_err is not None:
             return dom_err

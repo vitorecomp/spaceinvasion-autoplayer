@@ -2947,8 +2947,8 @@ class TestActionExecutor(unittest.TestCase):
         )
         ship_res = ex_live._execute_build_ship(client, state, huge_ship)
         self.assertTrue(ship_res.executed)
-        qty_inp.send_keys.assert_called_once_with(str(game_data.MAX_JSON_SAFE_INT))
-        self.assertIn(str(game_data.MAX_JSON_SAFE_INT), ship_res.message)
+        qty_inp.send_keys.assert_called_once_with("101")
+        self.assertIn("101", ship_res.message)
 
         # Dry-run and direct _execute_build / _execute_research with 10**5000 fields
         for kind in ("BUILD", "RESEARCH", "BUILD_SHIP", "THROTTLE_BUILDING", "SPY"):

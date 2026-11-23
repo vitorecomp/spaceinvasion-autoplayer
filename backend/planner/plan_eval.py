@@ -25,6 +25,7 @@ from backend.planner.plan_eval_fleet import (
     summarize_fleet_actions,
 )
 from backend.planner.provenance import classify_plan_reason
+from backend.planner.starbase_program import summarize_starbases
 
 RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
 
@@ -262,6 +263,7 @@ def build_plan_eval_sample(
         "fleet": summarize_fleet(state, planets),
         "fleet_actions": summarize_fleet_actions(actions),
         "raid_cargo": summarize_raid_cargo(state, config, now_ts=now_ts),
+        "starbases": summarize_starbases(state, config),
     }
     totals: dict[str, object] = {
         "total_colonies": len(planets),

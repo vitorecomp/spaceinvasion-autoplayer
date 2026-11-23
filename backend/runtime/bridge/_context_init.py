@@ -295,6 +295,7 @@ def build_action_executors(
         allow_transmitter=cfg.allow_transmitter,
         allow_free_building_upgrades=cfg.allow_free_building_upgrades,
         allow_synth_nodes=cfg.allow_synth_nodes,
+        starbases_fly_missions=cfg.starbases_fly_missions,
         page_limiter=page_limiter,
         max_limiter_wait=executor_max_limiter_wait,
     )
@@ -309,6 +310,7 @@ def build_action_executors(
         allow_transmitter=cfg.allow_transmitter,
         allow_free_building_upgrades=cfg.allow_free_building_upgrades,
         allow_synth_nodes=cfg.allow_synth_nodes,
+        starbases_fly_missions=cfg.starbases_fly_missions,
         page_limiter=page_limiter,
         max_limiter_wait=executor_max_limiter_wait,
     )

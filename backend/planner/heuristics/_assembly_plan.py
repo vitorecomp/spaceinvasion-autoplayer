@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
-from backend.planner import research_program
+from backend.planner import research_program, starbase_program
 from backend.planner.heuristics._assembly_guards import (
     append_hostile_escape_actions,
     append_negative_energy_guard,
@@ -216,6 +216,16 @@ def _build_pre_throttle_plan(
         prog_act := research_program.plan_program_research_action(state, cfg, research_queue_busy=research_queue_busy)
     ) is not None:
         plan.append(prog_act)
+    plan.extend(
+        starbase_program.plan_starbase_program_actions(
+            state,
+            cfg,
+            existing_plan=plan,
+            include_factory=True,
+            include_squadron=True,
+            include_sink=False,
+        )
+    )
     _append_post_economy_phases(
         state,
         active,

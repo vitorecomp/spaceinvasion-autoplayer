@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.core.settings.schema import SettingSpec
+from backend.core.settings.specs_runtime import RUNTIME_SPECS
 
 COMBAT_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -71,6 +72,21 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
             "Fleet Slots count (reserved_spy_slots) and will never spill into extra unreserved fleet "
             "slots—keeping remaining Fleet base (1 + b10) slots free for TRANSPORT, COLONIZE, ATTACK, "
             "and RECYCLE flights. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="starbases_fly_missions",
+        title="Allow Starbases on Raids & Stationing",
+        group="combat",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · boolean",
+        summary="Allow Imperial starbases (s16) to fly in automatic raid fleets and inter-planet stationing.",
+        mechanics_help=(
+            "By default, Imperial starbases stay docked as the hub garrison and are excluded from automatic "
+            "ATTACK raids and inter-planet STATION transfers (escape flights still include them). Enable to "
+            "allow starbases to join raids and stationing flights. Boolean toggle."
         ),
     ),
     SettingSpec(
@@ -277,120 +293,4 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
     ),
 )
 
-RUNTIME_SPECS: tuple[SettingSpec, ...] = (
-    SettingSpec(
-        key="action_batch_interval_seconds",
-        title="Minimum Batch & Snapshot Refresh Interval (s)",
-        group="runtime",
-        kind="int",
-        default=120,
-        min_value=5,
-        max_value=86400,
-        step=5,
-        unit="s",
-        control="number",
-        bounds_label="default: 120 · 5–86400 s",
-        summary="Minimum pause in seconds between autonomous Commander tick batches.",
-        mechanics_help=(
-            "Minimum pause in seconds between autonomous Commander execution batches and full Chrome "
-            "DOM snapshot refreshes when no active building or fleet timer completes sooner, pacing "
-            "navigation under SpaceInvasion page-view limits. Accepts integers from 5 to 86400 seconds."
-        ),
-    ),
-    SettingSpec(
-        key="max_actions_per_hour",
-        title="Max Live Actions per Rolling Hour",
-        group="runtime",
-        kind="int",
-        default=60,
-        min_value=1,
-        max_value=100_000,
-        step=1,
-        unit="ops/hr",
-        control="number",
-        bounds_label="default: 60 · 1–100000 ops/hr",
-        summary="Rolling 60-minute cap on live browser mutations executed by GameApiBridge.",
-        mechanics_help=(
-            "Rolling 60-minute action cap limiting total live browser mutations (BUILD, RESEARCH, "
-            "BUILD_SHIP, THROTTLE_BUILDING, and fleet dispatches) executed by GameApiBridge to "
-            "prevent runaway click loops. Accepts integers from 1 to 100000 actions/hour."
-        ),
-    ),
-    SettingSpec(
-        key="page_view_limit_per_minute",
-        title="Max Page Views per Rolling Minute",
-        group="runtime",
-        kind="int",
-        default=60,
-        min_value=6,
-        max_value=600,
-        step=2,
-        unit="views/min",
-        control="number",
-        bounds_label="default: 60 · 6–600 views/min",
-        summary="Rolling 60-second local browser page-view budget enforced by PageViewLimiter.",
-        mechanics_help=(
-            "Rolling 60-second local browser page-view budget enforced by PageViewLimiter across "
-            "Commander ticks and interactive commands (reserving up to 6 slots for interactive bursts "
-            "and scaling inter-page pacing delay proportionally). BitMeUp's game server enforces its "
-            "own server-side throttle around 30–35 views/min with a 45s cooldown if exceeded. "
-            "Accepts integers from 6 to 600 views/minute."
-        ),
-    ),
-    SettingSpec(
-        key="ga_population_size",
-        title="Evolutionary Population Size",
-        group="runtime",
-        kind="int",
-        default=24,
-        min_value=4,
-        max_value=200,
-        step=1,
-        unit="genomes",
-        control="number",
-        bounds_label="default: 24 · 4–200 genomes",
-        summary="Candidate chromosomes maintained per evolutionary search generation.",
-        mechanics_help=(
-            "Number of candidate chromosomes maintained per evolutionary generation in offline/batch "
-            "planner search; larger populations explore broader mine, Fusion power, and tech orders "
-            "at higher CPU cost. Accepts integers from 4 to 200."
-        ),
-    ),
-    SettingSpec(
-        key="ga_generations",
-        title="Evolutionary Generations",
-        group="runtime",
-        kind="int",
-        default=12,
-        min_value=1,
-        max_value=200,
-        step=1,
-        unit="cycles",
-        control="number",
-        bounds_label="default: 12 · 1–200 cycles",
-        summary="Number of selection, crossover, and mutation cycles per evolutionary search pass.",
-        mechanics_help=(
-            "Number of tournament-selection, crossover, and mutation cycles executed per evolutionary "
-            "search pass to converge on lower-wait, higher-throughput build plans. Accepts integers "
-            "from 1 to 200."
-        ),
-    ),
-    SettingSpec(
-        key="ga_mutation_rate",
-        title="Evolutionary Genome Mutation Rate",
-        group="runtime",
-        kind="float",
-        default=0.25,
-        min_value=0.0,
-        max_value=1.0,
-        step=0.05,
-        control="number",
-        bounds_label="default: 0.25 · 0.00–1.00",
-        summary="Per-gene mutation probability during evolutionary offspring reproduction.",
-        mechanics_help=(
-            "Per-gene mutation probability applied during evolutionary offspring reproduction to "
-            "diversify build-order search and escape local optima such as warehouse or power "
-            "bottlenecks. Accepts floats from 0.00 to 1.00."
-        ),
-    ),
-)
+__all__ = ["COMBAT_SPECS", "RUNTIME_SPECS"]

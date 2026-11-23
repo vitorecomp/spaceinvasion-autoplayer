@@ -106,7 +106,11 @@ class MissionRunner:
         """Dispatch an `ATTACK` fleet: the hulls its `[Fleet: ...]` note names, or every docked raid hull."""
         act = coerce_action(action)
         planet = find_origin_planet(state, act.planet_id)
-        ships_to_send = select_attack_ships(planet, parse_raid_fleet_note(act.reason))
+        ships_to_send = select_attack_ships(
+            planet,
+            parse_raid_fleet_note(act.reason),
+            allow_starbases=bool(self._ctx.starbases_fly_missions),
+        )
         if not ships_to_send:
             return ExecutionResult(
                 executed=False,

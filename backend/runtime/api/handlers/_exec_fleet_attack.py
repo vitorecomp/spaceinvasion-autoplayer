@@ -17,7 +17,11 @@ from backend.core.raid_ships import format_raid_fleet_note, raid_hulls_docked
 from backend.parsing import SpyReport
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
-from backend.runtime.api.handlers._exec_fleet_helpers import aborted_action_response, lookup_target_slot_and_row
+from backend.runtime.api.handlers._exec_fleet_helpers import (
+    aborted_action_response,
+    check_attack_slot_status,
+    lookup_target_slot_and_row,
+)
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import (
@@ -48,73 +52,6 @@ class EscapeFlightParams:
     reason: object = None
     dry_run: bool = False
     refresh: bool = False
-
-
-def _check_attack_slot_status(
-    bridge: BrowserBridgeFacade,
-    *,
-    state: GameState,
-    planned: PlannedAction,
-    norm_target: str,
-    dry_run: bool,
-    target_row: Mapping[str, object] | None,
-    eff_slot: Mapping[str, object] | None,
-) -> tuple[dict[str, object] | None, bool, bool]:
-    meta = eff_slot or target_row or {}
-    is_inactive = bool(meta.get("is_inactive", False))
-    is_spacia = bool(meta.get("is_spacia", False))
-    status_color = game_data.safe_key(meta.get("status_color") or "").strip().lower()
-    atk_owner = game_data.safe_key(meta.get("owner") or "").strip()
-    atk_pname = game_data.safe_key(meta.get("planet_name") or meta.get("name") or "").strip()
-    if status_color == "yellow":
-        is_inactive = True
-    if eff_slot is not None and (
-        (status_color == "free" and not is_spacia) or (not is_spacia and not atk_owner and not atk_pname)
-    ):
-        return (
-            aborted_action_response(
-                bridge,
-                cmd="attack",
-                dry_run=dry_run,
-                message=f"Aborted: target {norm_target} is uninhabited/ownerless and cannot be attacked.",
-                planned=replace(planned, executable_now=False),
-                state=state,
-            ),
-            is_inactive,
-            is_spacia,
-        )
-    if status_color in ("blue", "green", "white", "purple", "dark_red") and not is_spacia:
-        return (
-            aborted_action_response(
-                bridge,
-                cmd="attack",
-                dry_run=dry_run,
-                message=f"Aborted: target {norm_target} is protected ({status_color}).",
-                planned=planned,
-                state=state,
-            ),
-            is_inactive,
-            is_spacia,
-        )
-    if (
-        status_color == "light_red"
-        and not is_inactive
-        and not is_spacia
-        and not bridge.ctx.strategy_config.allow_pvp_in_az
-    ):
-        return (
-            aborted_action_response(
-                bridge,
-                cmd="attack",
-                dry_run=dry_run,
-                message=f"Aborted: target {norm_target} is an active player and allow_pvp_in_az=false.",
-                planned=planned,
-                state=state,
-            ),
-            is_inactive,
-            is_spacia,
-        )
-    return None, is_inactive, is_spacia
 
 
 def _check_attack_bash_and_cooldown(
@@ -276,7 +213,7 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
                 state=state,
             )
         target_row, eff_slot = lookup_target_slot_and_row(bridge, norm_target)
-        status_abort, is_inactive, is_spacia = _check_attack_slot_status(
+        status_abort, is_inactive, is_spacia = check_attack_slot_status(
             bridge,
             state=state,
             planned=planned,
@@ -302,20 +239,27 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
         # The fleet is chosen again from the hulls docked now, so a raid never waits for hulls that left.
         plunder_pct = plunder_percent_for_specs(state.specs)
         report = _target_report(target_row, norm_target, is_spacia)
-        docked = raid_hulls_docked(planet.ships)
-        fleet = docked
-        if report is not None:
-            fleet = select_raid_fleet(
-                docked, report, planet.coords, norm_target, researches=state.researches, plunder_percent=plunder_pct
+        allow_starbases = bool(bridge.ctx.strategy_config.starbases_fly_missions)
+        docked = raid_hulls_docked(planet.ships, allow_starbases=allow_starbases)
+        fleet = (
+            select_raid_fleet(
+                docked,
+                report,
+                planet.coords,
+                norm_target,
+                researches=state.researches,
+                plunder_percent=plunder_pct,
+                allow_starbases=allow_starbases,
             )
+            if report is not None
+            else docked
+        )
         if docked and not fleet:
+            msg = (
+                f"Aborted: no cargo ship docked on [{planet.coords}]; combat ships stay home from an undefended target."
+            )
             return aborted_action_response(
-                bridge,
-                cmd="attack",
-                dry_run=params.dry_run,
-                message=f"Aborted: no cargo ship docked on [{planet.coords}]; combat ships stay home from an undefended target.",
-                planned=planned,
-                state=state,
+                bridge, cmd="attack", dry_run=params.dry_run, message=msg, planned=planned, state=state
             )
         planned = replace(planned, reason=f"{planned.reason} {format_raid_fleet_note(fleet)}".rstrip())
         sim_abort = _check_attack_combat_safety(
@@ -333,12 +277,13 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
 def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) -> dict[str, object]:
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
-        if params.target_coords is not None and not isinstance(params.target_coords, str):
-            raise ApiRequestError("'escape_flight' field 'target_coords' must be a string.")
-        if params.target_name is not None and not isinstance(params.target_name, str):
-            raise ApiRequestError("'escape_flight' field 'target_name' must be a string.")
-        if params.reason is not None and not isinstance(params.reason, str):
-            raise ApiRequestError("'escape_flight' field 'reason' must be a string.")
+        for field_n, val_f in (
+            ("target_coords", params.target_coords),
+            ("target_name", params.target_name),
+            ("reason", params.reason),
+        ):
+            if val_f is not None and not isinstance(val_f, str):
+                raise ApiRequestError(f"'escape_flight' field '{field_n}' must be a string.")
         state = session.resolve_fleet_command_state(pid, is_spy=False)
         planet = bridge.ctx.resolve_planet(state, pid)
         t_coords = ""

@@ -126,7 +126,12 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 7)
         if "negative energy" in _safe_strategy_str(act.reason).lower():
             return (1, 0)
-        return (2, 0)
+        rsn_s = _safe_strategy_str(act.reason)
+        if act.kind == "RESEARCH" and rsn_s.startswith("Research program:"):
+            return (2, 0)
+        if rsn_s.startswith("Starbase program:"):
+            return (2, 1)
+        return (2, 2)
     if act.priority != "P2":
         return (0, 0)
     if act.kind == "CLAIM_TUTORIAL":
@@ -139,6 +144,8 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (4, 0)
     if act.kind == "STATION":
         return (4, 5)
+    if act.kind == "BUILD_SHIP" and _safe_strategy_str(act.reason).startswith("Starbase program:"):
+        return (5, 1)
     return (5, 0)
 
 
