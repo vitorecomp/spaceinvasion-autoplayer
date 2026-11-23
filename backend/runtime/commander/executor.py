@@ -9,7 +9,8 @@ import logging
 import requests
 
 from backend.core.config import StrategyConfig, normalize_planner_mode
-from backend.core.model import PlannedAction
+from backend.core.model import GameState, PlannedAction
+from backend.core.planet_limit import resolve_effective_max_planets
 from backend.core.redaction import format_clean_error, redact_sensitive
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
@@ -239,6 +240,21 @@ class _TickPlanContext:
             self.bu_status = {str(k): v for k, v in raw_bu.items()}
 
 
+def _commander_max_planets_gate(cfg: StrategyConfig, state: GameStateCmdLike) -> int:
+    rs_cmd = state.raid_stats if isinstance(state, GameState) and isinstance(state.raid_stats, Mapping) else {}
+    raw_uni = rs_cmd.get("universe_status")
+    raw_cap = rs_cmd.get("refusal_cap")
+    return resolve_effective_max_planets(
+        cfg,
+        universe_status=raw_uni if isinstance(raw_uni, Mapping) else None,
+        refusal_cap=(
+            raw_cap
+            if (isinstance(raw_cap, Mapping) or (isinstance(raw_cap, int) and not isinstance(raw_cap, bool)))
+            else None
+        ),
+    )
+
+
 def run_commander_tick(
     api: CommanderApiLike,
     *,
@@ -272,12 +288,13 @@ def run_commander_tick(
         cfg=cfg,
         economy_sync_timestamps=economy_sync_timestamps,
     )
+    max_planets_gate = _commander_max_planets_gate(cfg, state)
     active_fsc: dict[int, float] = dict(fleet_slot_cooldowns) if fleet_slot_cooldowns else {}
     plan_ctx = _TickPlanContext(
         api,
         cfg=cfg,
         is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
-        max_planets_gate=max(1, safe_cmd_int(cfg.max_planets, 11)),
+        max_planets_gate=max_planets_gate,
         active_fsc=active_fsc,
         scanned_systems=scanned_systems,
         throttle_cooldowns=throttle_cooldowns,

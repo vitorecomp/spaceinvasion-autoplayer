@@ -12,10 +12,11 @@ from backend.core.coords import ARROW_NAV_MAX_DISTANCE
 from backend.core.model import count_allocated_normal_planets
 from backend.parsing import extract_galaxy_system_coords, parse_galaxy_system_html
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+from backend.runtime.bridge._helpers import safe_api_float
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url, is_real_client_method
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._sweep_plan import SweepBatchPlan, SweepRunCounters
 from backend.runtime.bridge._sweep_smart import update_live_smart_summary_for_sector
 from backend.runtime.bridge.intel_sync import IntelSyncService
@@ -250,7 +251,7 @@ def execute_single_sweep_step(
             return "Galaxy scans suspended via operator UI."
         ctx.raise_if_rate_limited()
         allocated_now = count_allocated_normal_planets(ctx.last_state)
-        max_cap = max(1, safe_api_int(ctx.strategy_config.max_planets, 11))
+        max_cap = effective_max_planets(ctx)
         collect_colonies = bool(allocated_now < max_cap)
 
         def _on_inter(inter_html: str, ig: int, isys: int) -> None:

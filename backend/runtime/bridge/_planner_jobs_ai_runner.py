@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_float,
     safe_api_int,
 )
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._planner_jobs_co_runner import (
     WORKER_ERRORS,
     claim_planner_job,
@@ -106,7 +107,7 @@ def _bootstrap_config_optimizer_for_ai(
     base_params: Mapping[str, object],
 ) -> tuple[int, dict[str, object]]:
     co_params: dict[str, object] = dict(co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS)
-    co_params["max_planets"] = max(1, safe_api_int(cfg.max_planets, 11))
+    co_params["max_planets"] = effective_max_planets(ctx, cfg=cfg)
     co_params["pad_generic_colonies"] = bool(base_params.get("pad_generic_colonies", False))
     co_params["reserved_floors_by_planet"] = reserved_floors
     co_params["planet_names"] = dict(custom_names)

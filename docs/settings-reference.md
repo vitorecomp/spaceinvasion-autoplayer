@@ -16,6 +16,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 | `playstyle` | `enum` | `fleeter` | `fleeter` \| `hybrid` \| `miner` | Doctrine weighting for research ordering and shipyard hull quotas. |
 | `allow_multi_planet` | `bool` | `true` | `true` \| `false` | Schedule buildings, power, warehouses, and fleets across all owned colonies. |
 | `max_planets` | `int` | `11` | `1` .. `50` planets | Upper cap on normal colonies before halting autonomous colonization. |
+| `planet_limit_from_universe` | `bool` | `true` | `true` \| `false` | Read max normal planets daily from internalUniverse; fallback to max_planets, capped on refusals. |
 | `min_colony_fields` | `int` | `300` | `50` .. `600` fields | Minimum buildable field count required by the colony grader and COLONIZE selector. |
 | `min_free_fields_warning` | `int` | `20` | `1` .. `1000` fields | Free-field buffer below which a non-executable colony space advisory fires. |
 
@@ -25,6 +26,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 - **`playstyle` (Playstyle Doctrine)**: Weights P2 research ordering and shipyard hull quotas toward offensive warships and combat/drive technologies (fleeter), compound mine ROI payback (miner), or a balanced empire progression (hybrid). Applies whenever research or shipyard automation is enabled.
 - **`allow_multi_planet` (Multi-Planet Empire Planning)**: Evaluates construction queues, energy balance, warehouse caps, and fleet dispatch across every owned colony and Asteroid instead of restricting planning to the currently active planet. Respects SpaceInvasion Classic slot rules for normal planets, solar-only Asteroids (1 build slot), and isolated [RK] raid colonies.
 - **`max_planets` (Max Empire Planets Cap)**: Caps total normal planets (owned colonies plus outbound COLONIZE flights) before halting autonomous Colony ship (s8) dispatches; SpaceInvasion Classic permits 1 homeworld plus up to 10 normal colonies (11 total, excluding Asteroids and [RK] raid colonies). Accepts integers from 1 to 50.
+- **`planet_limit_from_universe` (Read Planet Limit from Universe Page)**: Reads the universe base planet limit once per Europe/Berlin day from internalUniverse and falls back to max_planets when unknown, capped for 7 days after two consecutive refused colonization arrivals. Disable to use max_planets directly.
 - **`min_colony_fields` (Minimum Colony Fields Target)**: Minimum buildable planet size required by the colony grader and P2 COLONIZE selector, favoring Prime Mid-Orbit positions 7–12 capable of rolling 300+ fields so late-game mines and Fusion plants never stall on slot exhaustion. Accepts integers from 50 to 600 fields.
 - **`min_free_fields_warning` (Low Free Fields Advisory Threshold)**: Raises a P3 non-executable colony space advisory (executable_now=False) and steers power upgrades toward compact Fusion plant levels once remaining buildable slots (fields_max - fields_used) drop at or below this buffer. Accepts integers from 1 to 1000 fields.
 

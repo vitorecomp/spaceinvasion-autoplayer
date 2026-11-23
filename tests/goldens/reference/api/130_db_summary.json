@@ -63,7 +63,8 @@
     "discarded_colony_coords",
     "galaxy_sweep_state",
     "latest_game_state",
-    "strategy_config"
+    "strategy_config",
+    "universe_status"
    ],
    "recent_actions": [
     {
@@ -512,7 +513,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 6,
+     "meta": 7,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -520,7 +521,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 135
+    "hot_total_rows": 136
    },
    "tutorial_history": [
     {

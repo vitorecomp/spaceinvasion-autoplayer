@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers_sig import (
     dashboard_state_sig,
     freeze_sig_tree,
 )
+from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._views_cache import (
     resolve_cached_action_graph_for_dashboard,
     resolve_cached_plan_for_dashboard,
@@ -47,6 +48,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "notifications",
     "transmitter_status",
     "building_upgrades",
+    "universe_status",
     "galaxy_sweep",
     "universe_research_max",
     "current_hourly_production",
@@ -110,6 +112,7 @@ def _assemble_dashboard_envelope(
             "notifications": lifecycle.get_notifications_summary_locked(),
             "transmitter_status": tm_status,
             "building_upgrades": bu_status,
+            "universe_status": get_universe_status(ctx),
             "galaxy_sweep": sw_state,
             "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
             "novnc_url": ctx.novnc_url,
@@ -152,6 +155,7 @@ def _assemble_dashboard_result(
         "notifications": envelope["notifications"],
         "transmitter_status": envelope["transmitter_status"],
         "building_upgrades": envelope["building_upgrades"],
+        "universe_status": envelope["universe_status"],
         "galaxy_sweep": envelope["galaxy_sweep"],
         "universe_research_max": envelope["universe_research_max"],
         "hourly_production_history": hourly_prod_hist,

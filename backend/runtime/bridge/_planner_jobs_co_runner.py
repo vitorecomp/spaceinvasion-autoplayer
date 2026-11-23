@@ -13,6 +13,7 @@ from backend.planner import config_optimizer as co_mod
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, redact_api_payload, safe_api_int
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._planner_jobs_persist import persist_config_optimizer_result
 from backend.runtime.bridge._planner_jobs_state import (
     get_active_config_optimizer,
@@ -135,6 +136,8 @@ def _prepare_config_opt_params(
     reserved_floors: Mapping[str, Mapping[str, int]],
     cfg: StrategyConfig,
     params: Mapping[str, object] | None,
+    *,
+    max_planets_cap: int | None = None,
 ) -> tuple[dict[str, object], dict[str, dict[str, int]], dict[str, object] | None]:
     raw_prev = active_co.get("result") if isinstance(active_co, Mapping) else None
     previous_result: dict[str, object] | None = dict(raw_prev) if isinstance(raw_prev, Mapping) else None
@@ -146,7 +149,9 @@ def _prepare_config_opt_params(
     base_params["planet_specializations"] = dict(persisted_specs)
     base_params["planet_names"] = dict(custom_names)
     base_params["custom_planet_names"] = dict(custom_names)
-    base_params["max_planets"] = max(1, safe_api_int(cfg.max_planets, 11))
+    base_params["max_planets"] = (
+        max(1, int(max_planets_cap)) if max_planets_cap is not None else max(1, safe_api_int(cfg.max_planets, 11))
+    )
     if isinstance(params, Mapping):
         base_params.update(dict(params))
         if "planet_specializations" in params:
@@ -269,9 +274,10 @@ def start_config_optimizer_job(
         custom_names = names.get_custom_planet_names_locked()
         active_co = get_active_config_optimizer(ctx)
         cfg = ctx.strategy_config
+        eff_max_p = effective_max_planets(ctx, cfg=cfg)
 
     base_params, merged_floors, previous_result = _prepare_config_opt_params(
-        active_co, persisted_specs, custom_names, reserved_floors, cfg, params
+        active_co, persisted_specs, custom_names, reserved_floors, cfg, params, max_planets_cap=eff_max_p
     )
     job_id, seq, started_ts, initial_or_busy = claim_planner_job(
         ctx,

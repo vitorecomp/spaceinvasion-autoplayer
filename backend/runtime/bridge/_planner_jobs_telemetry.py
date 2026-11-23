@@ -12,6 +12,7 @@ from backend.planner import ai as ai_mod
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._planner_jobs_state import (
     extract_plan_colony_count,
     extract_record_timestamp,
@@ -116,7 +117,7 @@ def evaluate_ai_planner_gate(
     """Evaluate whether live AI-Planner execution is unlocked and backed by an active plan."""
     eff_cfg = cfg or ctx.strategy_config
     colonies_owned = count_allocated_normal_planets(state) if state is not None else 0
-    max_planets = max(1, safe_api_int(eff_cfg.max_planets, 11))
+    max_planets = effective_max_planets(ctx, cfg=eff_cfg)
     live_ai_unlocked = colonies_owned >= max_planets
     active_rec = get_active_ai_planner(ctx)
     raw_res = active_rec.get("result") if isinstance(active_rec, Mapping) else None

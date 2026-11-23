@@ -303,6 +303,7 @@ export interface StrategyConfigData {
   min_free_fields_warning?: number;
   min_colony_fields?: number;
   max_planets?: number;
+  planet_limit_from_universe?: boolean;
   home_galaxy_sweeps_per_day?: number;
   home_galaxy_min_page_delay_seconds?: number;
   home_galaxy_block_size?: number;
@@ -1175,6 +1176,13 @@ export interface GalaxySweepPayload {
   [key: string]: any;
 }
 
+export interface UniverseStatusData {
+  day?: string;
+  planet_limit?: number | null;
+  shop_extra?: number | null;
+  read_ts?: number;
+}
+
 export interface DashboardPayload {
   ok?: boolean;
   code_version?: string | null;
@@ -1214,6 +1222,7 @@ export interface DashboardPayload {
   db_backend?: DbBackendPayload | null;
   galaxy_sweep?: GalaxySweepPayload | null;
   building_upgrades?: Record<string, any> | null;
+  universe_status?: UniverseStatusData;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
   delta?: boolean;
@@ -1381,6 +1390,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 50,
           "step": 1,
           "unit": "planets"
+        },
+        {
+          "key": "planet_limit_from_universe",
+          "id": "cfg-planet_limit_from_universe",
+          "title": "Read Planet Limit from Universe Page",
+          "boundsLabel": "default: true · boolean",
+          "description": "Reads the universe base planet limit once per Europe/Berlin day from internalUniverse and falls back to max_planets when unknown, capped for 7 days after two consecutive refused colonization arrivals. Disable to use max_planets directly.",
+          "control": "checkbox",
+          "defaultValue": true
         },
         {
           "key": "min_colony_fields",
@@ -1915,6 +1933,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "playstyle",
     "allow_multi_planet",
     "max_planets",
+    "planet_limit_from_universe",
     "min_colony_fields",
     "min_free_fields_warning",
     "auto_throttle_blast_furnace",
@@ -1971,6 +1990,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "bool_keys": [
     "ai_adaptive_execution",
     "allow_multi_planet",
+    "planet_limit_from_universe",
     "auto_throttle_blast_furnace",
     "merchant_mode",
     "forbid_planetary_solar",

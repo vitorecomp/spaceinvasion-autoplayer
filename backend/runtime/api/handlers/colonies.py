@@ -17,6 +17,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 
 _LOGGER = logging.getLogger(__name__)
 _COORDS_RE: re.Pattern[str] = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
@@ -123,7 +124,7 @@ def _handle_colony_candidates(bridge: BridgeApiFacade, params: ColonyCandidatesP
         spy_probes = 0
         planet_count = 0
         allocated_normal_planets = 0
-        max_planets = max(1, safe_api_int(cfg_snap.max_planets, 11))
+        max_planets = effective_max_planets(bridge.ctx, cfg=cfg_snap)
         if state_snap is not None:
             planet_count = len(state_snap.planets)
             allocated_normal_planets = count_allocated_normal_planets(state_snap)

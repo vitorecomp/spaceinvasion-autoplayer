@@ -53,6 +53,7 @@
     "min_colony_fields": 300,
     "min_free_fields_warning": 20,
     "page_view_limit_per_minute": 60,
+    "planet_limit_from_universe": true,
     "planner_mode": "priority",
     "playstyle": "hybrid",
     "raid_min_loot_spice_eq": 2500.0,
@@ -457,6 +458,7 @@
     "min_colony_fields": 300,
     "min_free_fields_warning": 20,
     "page_view_limit_per_minute": 60,
+    "planet_limit_from_universe": true,
     "planner_mode": "priority",
     "playstyle": "hybrid",
     "raid_min_loot_spice_eq": 2500.0,
@@ -6321,6 +6323,7 @@
    "min_colony_fields": 300,
    "min_free_fields_warning": 20,
    "page_view_limit_per_minute": 60,
+   "planet_limit_from_universe": true,
    "planner_mode": "priority",
    "playstyle": "hybrid",
    "raid_min_loot_spice_eq": 2500.0,
@@ -6592,7 +6595,8 @@
     "discarded_colony_coords",
     "galaxy_sweep_state",
     "latest_game_state",
-    "strategy_config"
+    "strategy_config",
+    "universe_status"
    ],
    "recent_actions": [
     {
@@ -7041,7 +7045,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 6,
+     "meta": 7,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7049,7 +7053,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 135
+    "hot_total_rows": 136
    },
    "tutorial_history": [
     {
@@ -9854,6 +9858,13 @@
      "wins": 0
     },
     "per_target": {},
+    "refusal_cap": {
+     "cap_expires_ts": 0.0,
+     "cap_planets": null,
+     "cap_set_ts": 0.0,
+     "consecutive_refusals": 0,
+     "pending_flights": []
+    },
     "telemetry_summary": {
      "action_count": 27,
      "action_history": {
@@ -10149,6 +10160,12 @@
      "last_reward": "",
      "today_day_key": "2023-11-14",
      "total_activations": 0
+    },
+    "universe_status": {
+     "day": "2023-11-14",
+     "planet_limit": null,
+     "read_ts": 1700000000.0,
+     "shop_extra": null
     }
    },
    "raid_targets": [
@@ -10968,6 +10985,12 @@
     "universe_max_level": 0,
     "updated_ts": 1700000000.0
    }
-  ]
+  ],
+  "universe_status": {
+   "day": "2023-11-14",
+   "planet_limit": null,
+   "read_ts": 1700000000.0,
+   "shop_extra": null
+  }
  }
 }

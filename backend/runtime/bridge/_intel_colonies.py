@@ -13,6 +13,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_colony_ledger import build_colony_attempts_payload
 from backend.runtime.bridge._intel_messages import own_planet_coords_for_ctx
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 
 
 def _merge_single_colony_candidate(
@@ -79,7 +80,7 @@ def merge_colony_candidates_for_ctx(
     """Merge uninhabited colony candidates from DB into `state.raid_targets` when expansion is open."""
     if ctx.db is None:
         return state
-    max_p = max(1, safe_api_int(cfg.max_planets, 11))
+    max_p = effective_max_planets(ctx, cfg=cfg)
     if count_allocated_normal_planets(state) >= max_p:
         return state
     if not (cfg.allow_colonize or cfg.allow_galaxy_scan or _tutorial_colonize_task(state) is not None):
@@ -160,7 +161,7 @@ def build_colony_candidates_payload(
         spy_probes = 0
         planet_count = 0
         allocated_normal_planets = 0
-        max_planets = max(1, safe_api_int(cfg_snap.max_planets, 11))
+        max_planets = effective_max_planets(ctx, cfg=cfg_snap)
         if state_snap is not None:
             planet_count = len(state_snap.planets)
             allocated_normal_planets = count_allocated_normal_planets(state_snap)

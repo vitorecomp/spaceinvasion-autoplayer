@@ -183,6 +183,8 @@ class BridgeContext:
         self.bot_control: dict[str, object] = default_bot_control_state()
         self.transmitter_state_mem: dict[str, object] = default_transmitter_state()
         self.building_upgrade_state_mem: dict[str, object] = default_building_upgrade_state()
+        self.universe_status: dict[str, object] = {}
+        self.colony_refusal_state: dict[str, object] = {}
         self.galaxy_sweep_mem: dict[str, object] = default_galaxy_sweep_state()
         self.sweep_xhr_timestamps: deque[float] = deque()
         self.last_galaxy_browser_coords: tuple[int, int] | None = None

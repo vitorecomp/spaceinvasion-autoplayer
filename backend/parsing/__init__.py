@@ -9,6 +9,7 @@ from __future__ import annotations
 from backend.parsing.account_pages import (
     parse_daily_login_bonus,
     parse_transmitter_page,
+    parse_universe_planet_limit,
     parse_universe_research_records,
 )
 from backend.parsing.fleet_page import (
@@ -142,6 +143,7 @@ __all__ = [
     "parse_transmitter_page",
     "parse_tutorial_from_home",
     "parse_unit_factory_page",
+    "parse_universe_planet_limit",
     "parse_universe_research_records",
     "parse_unread_banner_count",
 ]

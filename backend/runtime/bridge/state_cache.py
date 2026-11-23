@@ -149,6 +149,9 @@ class StateCacheService:
             bu_seen = None
         if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
             self._on_note_building_upgrades(bu_seen)
+        from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
+
+        sync_universe_status_if_due(self._ctx, client, raw_snap, priority=priority)
         return raw_snap
 
     @staticmethod

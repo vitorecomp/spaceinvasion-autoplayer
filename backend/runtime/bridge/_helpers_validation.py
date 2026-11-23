@@ -61,6 +61,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "allow_raids",
     "allow_pvp_in_az",
     "allow_colonize",
+    "planet_limit_from_universe",
     "allow_transport",
     "allow_transmitter",
     "allow_free_building_upgrades",

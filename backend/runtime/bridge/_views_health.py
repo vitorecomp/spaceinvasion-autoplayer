@@ -324,9 +324,10 @@ def default_evaluate_ai_gate(ctx: BridgeContext, state: GameState | None, cfg: S
     """Fallback AI planner gate evaluation when `on_evaluate_ai_gate` hook is unbound."""
     from backend.core.config import normalize_planner_mode
     from backend.core.model import count_allocated_normal_planets
+    from backend.runtime.bridge._ledgers_universe import effective_max_planets
 
     colonies_owned = count_allocated_normal_planets(state)
-    max_planets = max(1, safe_api_int(cfg.max_planets, 11))
+    max_planets = effective_max_planets(ctx, cfg=cfg)
     mode = normalize_planner_mode(cfg.planner_mode)
     live_unlocked = colonies_owned >= max_planets
     eff_mode = mode if (mode != "ai_planner" or live_unlocked) else "priority"

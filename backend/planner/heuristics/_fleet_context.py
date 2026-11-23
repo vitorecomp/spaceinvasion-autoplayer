@@ -21,6 +21,7 @@ from backend.core.model import (
     is_in_flight_fleet_job,
     is_undersized_fresh_colony,
 )
+from backend.core.planet_limit import resolve_effective_max_planets
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _safe_strategy_float,
@@ -306,7 +307,16 @@ def _build_fleet_context(
     tut_recycle = _tutorial_recycle_task(state)
     tut_colonize = _tutorial_colonize_task(state)
 
-    max_planets_cap = max(1, _safe_strategy_int(getattr(cfg, "max_planets", 11), 11))
+    rs_map = state.raid_stats if isinstance(state.raid_stats, Mapping) else {}
+    raw_uni = rs_map.get("universe_status")
+    raw_cap = rs_map.get("refusal_cap")
+    max_planets_cap = resolve_effective_max_planets(
+        cfg,
+        universe_status=raw_uni if isinstance(raw_uni, Mapping) else None,
+        refusal_cap=raw_cap
+        if (isinstance(raw_cap, Mapping) or (isinstance(raw_cap, int) and not isinstance(raw_cap, bool)))
+        else None,
+    )
     min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
     undersized_colonies = [p for p in state.planets if is_undersized_fresh_colony(p, state, min_colony_fields)]
     undersized_pids = {p.planet_id for p in undersized_colonies}

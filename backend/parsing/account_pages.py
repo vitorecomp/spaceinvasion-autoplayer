@@ -357,3 +357,34 @@ def parse_universe_research_records(html: object) -> dict[str, JsonObject]:
         if lvl_found > 0:
             _record_research_max(out, matched_key, lvl_found, holder_found, coords_found)
     return out
+
+
+_UNI_PLANETS_BASE_RE = re.compile(r"^\s*(\d+)\b", re.ASCII)
+_UNI_PLANETS_SHOP_RE = re.compile(r"\(\s*\+\s*(\d+)\b[^)]*\)", re.ASCII)
+
+
+def parse_universe_planet_limit(html: object) -> tuple[int | None, int | None]:
+    """Parse base planet limit and optional shop extra from `internalUniverse` HTML."""
+    if not isinstance(html, str) or not html.strip():
+        return None, None
+    soup = BeautifulSoup(html, "html.parser")
+    for tr in soup.find_all("tr"):
+        cells = tr.find_all(["td", "th"])
+        if len(cells) < 2:
+            continue
+        key_cell = tr.find("td", class_="uni-k") or cells[0]
+        val_cell = tr.find("td", class_="uni-v") or cells[1]
+        key_txt = " ".join(key_cell.get_text(" ", strip=True).split()).strip().rstrip(":").lower()
+        if key_txt not in ("planets", "planeten"):
+            continue
+        val_txt = " ".join(val_cell.get_text(" ", strip=True).split())
+        m_base = _UNI_PLANETS_BASE_RE.match(val_txt)
+        if not m_base:
+            return None, None
+        base_limit = int(m_base.group(1))
+        if base_limit < 1:
+            return None, None
+        m_extra = _UNI_PLANETS_SHOP_RE.search(val_txt)
+        shop_extra = int(m_extra.group(1)) if m_extra else None
+        return base_limit, shop_extra
+    return None, None

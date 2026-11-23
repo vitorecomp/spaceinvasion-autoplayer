@@ -859,6 +859,13 @@
      "wins": 0
     },
     "per_target": {},
+    "refusal_cap": {
+     "cap_expires_ts": 0.0,
+     "cap_planets": null,
+     "cap_set_ts": 0.0,
+     "consecutive_refusals": 0,
+     "pending_flights": []
+    },
     "telemetry_summary": {
      "action_count": 20,
      "action_history": {
@@ -1139,6 +1146,12 @@
      "last_reward": "",
      "today_day_key": "2023-11-14",
      "total_activations": 0
+    },
+    "universe_status": {
+     "day": "2023-11-14",
+     "planet_limit": null,
+     "read_ts": 1700000000.0,
+     "shop_extra": null
     }
    },
    "raid_targets": [

@@ -14,7 +14,7 @@ from backend.db.repos._helpers import clamp_limit, normalize_coords, parse_coord
 
 _DELETED_EVENTS: frozenset[str] = frozenset({"deleted_undersized", "deleted", "abandoned", "undersized"})
 _KEPT_EVENTS: frozenset[str] = frozenset({"kept", "settled_kept"})
-_FAILED_EVENTS: frozenset[str] = frozenset({"failed", "aborted", "blocked", "error"})
+_FAILED_EVENTS: frozenset[str] = frozenset({"failed", "aborted", "blocked", "error", "refused"})
 
 
 @dataclass(frozen=True)
