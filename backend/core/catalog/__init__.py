@@ -23,6 +23,7 @@ from backend.core.catalog.data_defenses import DEFENSES
 from backend.core.catalog.data_research import RESEARCHES
 from backend.core.catalog.data_ships import SHIPS
 from backend.core.catalog.formulas import (
+    RESEARCH_SPEEDUP_MAX_BASE_SECONDS,
     blast_furnace_pig_iron_used,
     building_cost,
     building_energy_delta,
@@ -30,6 +31,7 @@ from backend.core.catalog.formulas import (
     interpolate_temp_value,
     mine_energy_needed,
     mine_production_per_hour,
+    research_seconds,
     spice_equivalent,
 )
 from backend.core.catalog.json_sanitize import safe_key, sanitize_json_tree
@@ -58,6 +60,7 @@ __all__ = [
     "RESEARCHES",
     "RESEARCH_BY_ID",
     "RESEARCH_LEVELS",
+    "RESEARCH_SPEEDUP_MAX_BASE_SECONDS",
     "SHIPS",
     "SHIP_SLUG_BY_KEY",
     "WIKI_SOURCE_URL",
@@ -73,6 +76,7 @@ __all__ = [
     "mine_production_per_hour",
     "missing_prerequisites",
     "normalize_unit_key",
+    "research_seconds",
     "resolve_ship_slug",
     "resolve_unit",
     "safe_big_ratio",

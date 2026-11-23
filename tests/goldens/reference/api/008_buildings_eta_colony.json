@@ -3617,7 +3617,7 @@
       },
       {
        "bottleneck": "kryptonite",
-       "build_time_text": "26d 12h",
+       "build_time_text": "106d 2h",
        "cost": {
         "kryptonite": 4000000,
         "metal": 2000000,
@@ -3625,7 +3625,7 @@
         "spice": 1000000
        },
        "level": 3,
-       "reach_eta": "341.6d",
+       "reach_eta": "421.2d",
        "wait_eta": "295.2d"
       }
      ],

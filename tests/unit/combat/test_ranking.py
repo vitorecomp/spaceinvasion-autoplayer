@@ -301,7 +301,7 @@ class TestActionEtaEngine(unittest.TestCase):
         )
         eta = compute_action_eta(state, act_42)
         l40_s = float(game_data.RESEARCH_BY_ID["r1"]["levels"][40]["base_time_s"])
-        expected_s = (l40_s * 4.0) / ((4 + 1) * 1.0)
+        expected_s = game_data.research_seconds(l40_s * 4.0, 4, 1.0)
         self.assertAlmostEqual(eta["duration_seconds"], expected_s, delta=0.1)
 
     def test_shipyard_defense_and_advisory_durations(self) -> None:

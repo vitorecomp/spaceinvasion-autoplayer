@@ -1814,8 +1814,8 @@
       "pig_iron": 16000,
       "spice": 0
      },
-     "duration_seconds": 1041.66,
-     "duration_text": "17m 22s",
+     "duration_seconds": 1190.46,
+     "duration_text": "19m 50s",
      "eta_bottleneck": null,
      "exec_rank": 24,
      "executable_now": true,
@@ -1842,8 +1842,8 @@
      "target_level": 5,
      "target_name": "Mining technology",
      "topological_layer": 0,
-     "total_eta": "17m",
-     "total_seconds": 1041.66,
+     "total_eta": "20m",
+     "total_seconds": 1190.46,
      "wait_eta": "Ready",
      "wait_seconds": 0.0
     },
@@ -1855,8 +1855,8 @@
       "pig_iron": 0,
       "spice": 1600
      },
-     "duration_seconds": 541.66,
-     "duration_text": "9m 02s",
+     "duration_seconds": 619.04,
+     "duration_text": "10m 19s",
      "eta_bottleneck": null,
      "exec_rank": 25,
      "executable_now": true,
@@ -1883,8 +1883,8 @@
      "target_level": 5,
      "target_name": "Rocket engine",
      "topological_layer": 1,
-     "total_eta": "9m",
-     "total_seconds": 541.66,
+     "total_eta": "10m",
+     "total_seconds": 619.04,
      "wait_eta": "Ready",
      "wait_seconds": 0.0
     }
@@ -1906,8 +1906,8 @@
      "P2": 25,
      "P3": 3
     },
-    "critical_path_eta": "17m 22s",
-    "critical_path_seconds": 1041.66,
+    "critical_path_eta": "19m 50s",
+    "critical_path_seconds": 1190.46,
     "lane_count": 4,
     "max_layer": 13,
     "primary_bottleneck": null,
@@ -4416,7 +4416,7 @@
     "planet_id": 20001,
     "planet_type": "normal",
     "research_lab_level": 7,
-    "research_time_divisor": 32.0,
+    "research_time_divisor": 28.0,
     "resources": {
      "kryptonite": 70487,
      "metal": 96000,
@@ -4448,8 +4448,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 1041.7,
-     "build_time_text": "17m 22s",
+     "build_time_seconds": 1190.5,
+     "build_time_text": "19m 50s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4462,7 +4462,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "17m 22s",
+       "build_time_text": "19m 50s",
        "cost": {
         "kryptonite": 8000,
         "metal": 0,
@@ -4470,12 +4470,12 @@
         "spice": 0
        },
        "level": 5,
-       "reach_eta": "17m",
+       "reach_eta": "20m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "34m 43s",
+       "build_time_text": "39m 41s",
        "cost": {
         "kryptonite": 16000,
         "metal": 0,
@@ -4483,12 +4483,12 @@
         "spice": 0
        },
        "level": 6,
-       "reach_eta": "52m",
+       "reach_eta": "60m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "1h 09m",
+       "build_time_text": "1h 19m",
        "cost": {
         "kryptonite": 32000,
         "metal": 0,
@@ -4496,7 +4496,7 @@
         "spice": 0
        },
        "level": 7,
-       "reach_eta": "2.0h",
+       "reach_eta": "2.3h",
        "wait_eta": "Reached"
       }
      ],
@@ -4511,8 +4511,8 @@
      "name": "Mining technology",
      "next_level": 5,
      "offer_visible": true,
-     "reach_eta": "17m",
-     "reach_hours": 0.289,
+     "reach_eta": "20m",
+     "reach_hours": 0.331,
      "research_id": 1,
      "slug": "mining-technology",
      "unmet_prerequisites": [],
@@ -4522,8 +4522,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 1833.3,
-     "build_time_text": "30m 33s",
+     "build_time_seconds": 2095.2,
+     "build_time_text": "34m 55s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4536,7 +4536,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "30m 33s",
+       "build_time_text": "34m 55s",
        "cost": {
         "kryptonite": 25600,
         "metal": 12800,
@@ -4544,12 +4544,12 @@
         "spice": 12800
        },
        "level": 6,
-       "reach_eta": "31m",
+       "reach_eta": "35m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": "spice",
-       "build_time_text": "1h 01m",
+       "build_time_text": "1h 09m",
        "cost": {
         "kryptonite": 51200,
         "metal": 25600,
@@ -4557,12 +4557,12 @@
         "spice": 25600
        },
        "level": 7,
-       "reach_eta": "13.9h",
+       "reach_eta": "14.1h",
        "wait_eta": "12.3h"
       },
       {
        "bottleneck": "spice",
-       "build_time_text": "2h 02m",
+       "build_time_text": "2h 19m",
        "cost": {
         "kryptonite": 102400,
         "metal": 51200,
@@ -4585,8 +4585,8 @@
      "name": "Energy technology",
      "next_level": 6,
      "offer_visible": true,
-     "reach_eta": "31m",
-     "reach_hours": 0.509,
+     "reach_eta": "35m",
+     "reach_hours": 0.582,
      "research_id": 2,
      "slug": "energy-technology",
      "unmet_prerequisites": [],
@@ -4596,8 +4596,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 250.0,
-     "build_time_text": "4m 10s",
+     "build_time_seconds": 285.7,
+     "build_time_text": "4m 46s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4610,7 +4610,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "4m 10s",
+       "build_time_text": "4m 46s",
        "cost": {
         "kryptonite": 0,
         "metal": 6400,
@@ -4618,12 +4618,12 @@
         "spice": 2000
        },
        "level": 4,
-       "reach_eta": "4m",
+       "reach_eta": "5m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "8m 20s",
+       "build_time_text": "9m 31s",
        "cost": {
         "kryptonite": 0,
         "metal": 12800,
@@ -4631,12 +4631,12 @@
         "spice": 4000
        },
        "level": 5,
-       "reach_eta": "12m",
+       "reach_eta": "14m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "16m 40s",
+       "build_time_text": "19m 03s",
        "cost": {
         "kryptonite": 0,
         "metal": 25600,
@@ -4644,7 +4644,7 @@
         "spice": 8000
        },
        "level": 6,
-       "reach_eta": "29m",
+       "reach_eta": "33m",
        "wait_eta": "Reached"
       }
      ],
@@ -4659,8 +4659,8 @@
      "name": "Engine research",
      "next_level": 4,
      "offer_visible": true,
-     "reach_eta": "4m",
-     "reach_hours": 0.069,
+     "reach_eta": "5m",
+     "reach_hours": 0.079,
      "research_id": 3,
      "slug": "engine-research",
      "unmet_prerequisites": [],
@@ -4670,8 +4670,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 541.7,
-     "build_time_text": "9m 02s",
+     "build_time_seconds": 619.0,
+     "build_time_text": "10m 19s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4684,7 +4684,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "9m 02s",
+       "build_time_text": "10m 19s",
        "cost": {
         "kryptonite": 5600,
         "metal": 6400,
@@ -4692,12 +4692,12 @@
         "spice": 1600
        },
        "level": 5,
-       "reach_eta": "9m",
+       "reach_eta": "10m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "18m 03s",
+       "build_time_text": "20m 38s",
        "cost": {
         "kryptonite": 11200,
         "metal": 12800,
@@ -4705,12 +4705,12 @@
         "spice": 3200
        },
        "level": 6,
-       "reach_eta": "27m",
+       "reach_eta": "31m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "36m 07s",
+       "build_time_text": "41m 16s",
        "cost": {
         "kryptonite": 22400,
         "metal": 25600,
@@ -4718,7 +4718,7 @@
         "spice": 6400
        },
        "level": 7,
-       "reach_eta": "1.1h",
+       "reach_eta": "1.2h",
        "wait_eta": "Reached"
       }
      ],
@@ -4733,8 +4733,8 @@
      "name": "Rocket engine",
      "next_level": 5,
      "offer_visible": true,
-     "reach_eta": "9m",
-     "reach_hours": 0.15,
+     "reach_eta": "10m",
+     "reach_hours": 0.172,
      "research_id": 4,
      "slug": "rocket-engine",
      "unmet_prerequisites": [],
@@ -4744,8 +4744,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 109.4,
-     "build_time_text": "1m 49s",
+     "build_time_seconds": 125.0,
+     "build_time_text": "2m 05s",
      "can_afford": true,
      "can_research_live": false,
      "cost": {
@@ -4758,7 +4758,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 49s",
+       "build_time_text": "2m 05s",
        "cost": {
         "kryptonite": 1200,
         "metal": 1200,
@@ -4771,7 +4771,7 @@
       },
       {
        "bottleneck": null,
-       "build_time_text": "3m 39s",
+       "build_time_text": "4m 10s",
        "cost": {
         "kryptonite": 2400,
         "metal": 2400,
@@ -4779,12 +4779,12 @@
         "spice": 1600
        },
        "level": 4,
-       "reach_eta": "5m",
+       "reach_eta": "6m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "7m 18s",
+       "build_time_text": "8m 20s",
        "cost": {
         "kryptonite": 4800,
         "metal": 4800,
@@ -4792,7 +4792,7 @@
         "spice": 3200
        },
        "level": 5,
-       "reach_eta": "13m",
+       "reach_eta": "15m",
        "wait_eta": "Reached"
       }
      ],
@@ -4808,7 +4808,7 @@
      "next_level": 3,
      "offer_visible": true,
      "reach_eta": "2m",
-     "reach_hours": 0.03,
+     "reach_hours": 0.035,
      "research_id": 5,
      "slug": "diffusion-engine",
      "unmet_prerequisites": [
@@ -4820,8 +4820,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 2395.8,
-     "build_time_text": "39m 56s",
+     "build_time_seconds": 2738.1,
+     "build_time_text": "45m 38s",
      "can_afford": true,
      "can_research_live": false,
      "cost": {
@@ -4834,7 +4834,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "39m 56s",
+       "build_time_text": "45m 38s",
        "cost": {
         "kryptonite": 16000,
         "metal": 40000,
@@ -4842,12 +4842,12 @@
         "spice": 8000
        },
        "level": 4,
-       "reach_eta": "40m",
+       "reach_eta": "46m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": "metal",
-       "build_time_text": "1h 19m",
+       "build_time_text": "1h 31m",
        "cost": {
         "kryptonite": 32000,
         "metal": 80000,
@@ -4855,12 +4855,12 @@
         "spice": 16000
        },
        "level": 5,
-       "reach_eta": "20.1h",
+       "reach_eta": "20.4h",
        "wait_eta": "18.1h"
       },
       {
        "bottleneck": "metal",
-       "build_time_text": "2h 39m",
+       "build_time_text": "3h 02m",
        "cost": {
         "kryptonite": 64000,
         "metal": 160000,
@@ -4883,8 +4883,8 @@
      "name": "Warp engine",
      "next_level": 4,
      "offer_visible": true,
-     "reach_eta": "40m",
-     "reach_hours": 0.666,
+     "reach_eta": "46m",
+     "reach_hours": 0.761,
      "research_id": 6,
      "slug": "warp-engine",
      "unmet_prerequisites": [
@@ -4897,8 +4897,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 494.8,
-     "build_time_text": "8m 15s",
+     "build_time_seconds": 565.5,
+     "build_time_text": "9m 25s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4911,7 +4911,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "8m 15s",
+       "build_time_text": "9m 25s",
        "cost": {
         "kryptonite": 8000,
         "metal": 2000,
@@ -4919,12 +4919,12 @@
         "spice": 1200
        },
        "level": 3,
-       "reach_eta": "8m",
+       "reach_eta": "9m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "16m 30s",
+       "build_time_text": "18m 51s",
        "cost": {
         "kryptonite": 16000,
         "metal": 4000,
@@ -4932,12 +4932,12 @@
         "spice": 2400
        },
        "level": 4,
-       "reach_eta": "25m",
+       "reach_eta": "28m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "32m 59s",
+       "build_time_text": "37m 42s",
        "cost": {
         "kryptonite": 32000,
         "metal": 8000,
@@ -4945,7 +4945,7 @@
         "spice": 4800
        },
        "level": 5,
-       "reach_eta": "58m",
+       "reach_eta": "1.1h",
        "wait_eta": "Reached"
       }
      ],
@@ -4960,8 +4960,8 @@
      "name": "Spy technology",
      "next_level": 3,
      "offer_visible": true,
-     "reach_eta": "8m",
-     "reach_hours": 0.137,
+     "reach_eta": "9m",
+     "reach_hours": 0.157,
      "research_id": 7,
      "slug": "spy-technology",
      "unmet_prerequisites": [],
@@ -4971,8 +4971,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 83.3,
-     "build_time_text": "1m 23s",
+     "build_time_seconds": 95.2,
+     "build_time_text": "1m 35s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4985,7 +4985,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 23s",
+       "build_time_text": "1m 35s",
        "cost": {
         "kryptonite": 100,
         "metal": 2000,
@@ -4993,12 +4993,12 @@
         "spice": 0
        },
        "level": 1,
-       "reach_eta": "1m",
+       "reach_eta": "2m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "2m 47s",
+       "build_time_text": "3m 10s",
        "cost": {
         "kryptonite": 200,
         "metal": 4000,
@@ -5006,12 +5006,12 @@
         "spice": 0
        },
        "level": 2,
-       "reach_eta": "4m",
+       "reach_eta": "5m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "5m 33s",
+       "build_time_text": "6m 21s",
        "cost": {
         "kryptonite": 400,
         "metal": 8000,
@@ -5019,7 +5019,7 @@
         "spice": 0
        },
        "level": 3,
-       "reach_eta": "10m",
+       "reach_eta": "11m",
        "wait_eta": "Reached"
       }
      ],
@@ -5034,8 +5034,8 @@
      "name": "Weapons technology",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "1m",
-     "reach_hours": 0.023,
+     "reach_eta": "2m",
+     "reach_hours": 0.026,
      "research_id": 8,
      "slug": "weapons-technology",
      "unmet_prerequisites": [],
@@ -5045,8 +5045,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 113.9,
-     "build_time_text": "1m 54s",
+     "build_time_seconds": 130.2,
+     "build_time_text": "2m 10s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -5059,7 +5059,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 54s",
+       "build_time_text": "2m 10s",
        "cost": {
         "kryptonite": 2000,
         "metal": 250,
@@ -5072,7 +5072,7 @@
       },
       {
        "bottleneck": null,
-       "build_time_text": "3m 48s",
+       "build_time_text": "4m 20s",
        "cost": {
         "kryptonite": 4000,
         "metal": 500,
@@ -5080,12 +5080,12 @@
         "spice": 0
        },
        "level": 2,
-       "reach_eta": "6m",
+       "reach_eta": "7m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "7m 36s",
+       "build_time_text": "8m 41s",
        "cost": {
         "kryptonite": 8000,
         "metal": 1000,
@@ -5093,7 +5093,7 @@
         "spice": 0
        },
        "level": 3,
-       "reach_eta": "13m",
+       "reach_eta": "15m",
        "wait_eta": "Reached"
       }
      ],
@@ -5109,7 +5109,7 @@
      "next_level": 1,
      "offer_visible": true,
      "reach_eta": "2m",
-     "reach_hours": 0.032,
+     "reach_hours": 0.036,
      "research_id": 9,
      "slug": "shield-technology",
      "unmet_prerequisites": [],
@@ -5119,8 +5119,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 97.7,
-     "build_time_text": "1m 38s",
+     "build_time_seconds": 111.6,
+     "build_time_text": "1m 52s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -5133,7 +5133,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 38s",
+       "build_time_text": "1m 52s",
        "cost": {
         "kryptonite": 0,
         "metal": 2500,
@@ -5146,7 +5146,7 @@
       },
       {
        "bottleneck": null,
-       "build_time_text": "3m 15s",
+       "build_time_text": "3m 43s",
        "cost": {
         "kryptonite": 0,
         "metal": 5000,
@@ -5154,12 +5154,12 @@
         "spice": 0
        },
        "level": 2,
-       "reach_eta": "5m",
+       "reach_eta": "6m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "6m 31s",
+       "build_time_text": "7m 26s",
        "cost": {
         "kryptonite": 0,
         "metal": 10000,
@@ -5167,7 +5167,7 @@
         "spice": 0
        },
        "level": 3,
-       "reach_eta": "11m",
+       "reach_eta": "13m",
        "wait_eta": "Reached"
       }
      ],
@@ -5183,7 +5183,7 @@
      "next_level": 1,
      "offer_visible": true,
      "reach_eta": "2m",
-     "reach_hours": 0.027,
+     "reach_hours": 0.031,
      "research_id": 10,
      "slug": "defense-systems",
      "unmet_prerequisites": [],
@@ -5193,8 +5193,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 143.2,
-     "build_time_text": "2m 23s",
+     "build_time_seconds": 163.7,
+     "build_time_text": "2m 44s",
      "can_afford": true,
      "can_research_live": false,
      "cost": {
@@ -5207,7 +5207,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "2m 23s",
+       "build_time_text": "2m 44s",
        "cost": {
         "kryptonite": 2000,
         "metal": 1000,
@@ -5215,12 +5215,12 @@
         "spice": 500
        },
        "level": 1,
-       "reach_eta": "2m",
+       "reach_eta": "3m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "4m 46s",
+       "build_time_text": "5m 27s",
        "cost": {
         "kryptonite": 4000,
         "metal": 2000,
@@ -5228,12 +5228,12 @@
         "spice": 1000
        },
        "level": 2,
-       "reach_eta": "7m",
+       "reach_eta": "8m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "9m 33s",
+       "build_time_text": "10m 55s",
        "cost": {
         "kryptonite": 8000,
         "metal": 4000,
@@ -5241,7 +5241,7 @@
         "spice": 2000
        },
        "level": 3,
-       "reach_eta": "17m",
+       "reach_eta": "19m",
        "wait_eta": "Reached"
       }
      ],
@@ -5256,8 +5256,8 @@
      "name": "Targeting systems",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "2m",
-     "reach_hours": 0.04,
+     "reach_eta": "3m",
+     "reach_hours": 0.045,
      "research_id": 11,
      "slug": "targeting-systems",
      "unmet_prerequisites": [
@@ -5269,8 +5269,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 612.0,
-     "build_time_text": "10m 12s",
+     "build_time_seconds": 699.4,
+     "build_time_text": "11m 39s",
      "can_afford": true,
      "can_research_live": false,
      "cost": {
@@ -5283,7 +5283,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "10m 12s",
+       "build_time_text": "11m 39s",
        "cost": {
         "kryptonite": 8000,
         "metal": 5000,
@@ -5291,12 +5291,12 @@
         "spice": 10000
        },
        "level": 1,
-       "reach_eta": "10m",
+       "reach_eta": "12m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "20m 24s",
+       "build_time_text": "23m 19s",
        "cost": {
         "kryptonite": 16000,
         "metal": 10000,
@@ -5304,12 +5304,12 @@
         "spice": 20000
        },
        "level": 2,
-       "reach_eta": "31m",
+       "reach_eta": "35m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": "spice",
-       "build_time_text": "40m 48s",
+       "build_time_text": "46m 38s",
        "cost": {
         "kryptonite": 32000,
         "metal": 20000,
@@ -5332,8 +5332,8 @@
      "name": "Particle analyzer",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "10m",
-     "reach_hours": 0.17,
+     "reach_eta": "12m",
+     "reach_hours": 0.194,
      "research_id": 12,
      "slug": "particle-analyzer",
      "unmet_prerequisites": [
@@ -5345,8 +5345,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 115.9,
-     "build_time_text": "1m 56s",
+     "build_time_seconds": 132.4,
+     "build_time_text": "2m 12s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -5359,7 +5359,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 56s",
+       "build_time_text": "2m 12s",
        "cost": {
         "kryptonite": 2000,
         "metal": 300,
@@ -5372,7 +5372,7 @@
       },
       {
        "bottleneck": null,
-       "build_time_text": "3m 52s",
+       "build_time_text": "4m 25s",
        "cost": {
         "kryptonite": 4000,
         "metal": 600,
@@ -5380,12 +5380,12 @@
         "spice": 600
        },
        "level": 2,
-       "reach_eta": "6m",
+       "reach_eta": "7m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "7m 44s",
+       "build_time_text": "8m 50s",
        "cost": {
         "kryptonite": 8000,
         "metal": 1200,
@@ -5393,7 +5393,7 @@
         "spice": 1200
        },
        "level": 3,
-       "reach_eta": "14m",
+       "reach_eta": "15m",
        "wait_eta": "Reached"
       }
      ],
@@ -5409,7 +5409,7 @@
      "next_level": 1,
      "offer_visible": true,
      "reach_eta": "2m",
-     "reach_hours": 0.032,
+     "reach_hours": 0.037,
      "research_id": 13,
      "slug": "graviton-technology",
      "unmet_prerequisites": [],
@@ -5419,8 +5419,8 @@
     {
      "active": false,
      "bottleneck": "kryptonite",
-     "build_time_seconds": 8072.9,
-     "build_time_text": "2h 14m",
+     "build_time_seconds": 9226.2,
+     "build_time_text": "2h 33m",
      "can_afford": false,
      "can_research_live": false,
      "cost": {
@@ -5433,7 +5433,7 @@
      "horizons": [
       {
        "bottleneck": "kryptonite",
-       "build_time_text": "2h 14m",
+       "build_time_text": "2h 33m",
        "cost": {
         "kryptonite": 80000,
         "metal": 100000,
@@ -5441,12 +5441,12 @@
         "spice": 20000
        },
        "level": 1,
-       "reach_eta": "6.7h",
+       "reach_eta": "7.0h",
        "wait_eta": "4.4h"
       },
       {
        "bottleneck": "metal",
-       "build_time_text": "4h 29m",
+       "build_time_text": "5h 07m",
        "cost": {
         "kryptonite": 160000,
         "metal": 200000,
@@ -5459,7 +5459,7 @@
       },
       {
        "bottleneck": "metal",
-       "build_time_text": "8h 58m",
+       "build_time_text": "10h 15m",
        "cost": {
         "kryptonite": 320000,
         "metal": 400000,
@@ -5467,7 +5467,7 @@
         "spice": 80000
        },
        "level": 3,
-       "reach_eta": "19.6d",
+       "reach_eta": "19.7d",
        "wait_eta": "19.0d"
       }
      ],
@@ -5482,8 +5482,8 @@
      "name": "Teleportation",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "6.7h",
-     "reach_hours": 6.691,
+     "reach_eta": "7.0h",
+     "reach_hours": 7.011,
      "research_id": 14,
      "slug": "teleportation",
      "unmet_prerequisites": [
@@ -5495,8 +5495,8 @@
     {
      "active": false,
      "bottleneck": "kryptonite",
-     "build_time_seconds": 71614.6,
-     "build_time_text": "19h 53m",
+     "build_time_seconds": 81845.2,
+     "build_time_text": "22h 44m",
      "can_afford": false,
      "can_research_live": false,
      "cost": {
@@ -5509,7 +5509,7 @@
      "horizons": [
       {
        "bottleneck": "kryptonite",
-       "build_time_text": "19h 53m",
+       "build_time_text": "22h 44m",
        "cost": {
         "kryptonite": 1000000,
         "metal": 500000,
@@ -5517,12 +5517,12 @@
         "spice": 250000
        },
        "level": 1,
-       "reach_eta": "18.9d",
+       "reach_eta": "19.1d",
        "wait_eta": "18.1d"
       },
       {
        "bottleneck": "kryptonite",
-       "build_time_text": "1d 15h",
+       "build_time_text": "1d 21h",
        "cost": {
         "kryptonite": 2000000,
         "metal": 1000000,
@@ -5530,12 +5530,12 @@
         "spice": 500000
        },
        "level": 2,
-       "reach_eta": "59.6d",
+       "reach_eta": "59.9d",
        "wait_eta": "57.1d"
       },
       {
        "bottleneck": "kryptonite",
-       "build_time_text": "3d 7h",
+       "build_time_text": "15d 3h",
        "cost": {
         "kryptonite": 4000000,
         "metal": 2000000,
@@ -5543,7 +5543,7 @@
         "spice": 1000000
        },
        "level": 3,
-       "reach_eta": "140.8d",
+       "reach_eta": "153.0d",
        "wait_eta": "135.0d"
       }
      ],
@@ -5558,8 +5558,8 @@
      "name": "Black hole research",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "18.9d",
-     "reach_hours": 454.57,
+     "reach_eta": "19.1d",
+     "reach_hours": 457.412,
      "research_id": 15,
      "slug": "black-hole-research",
      "unmet_prerequisites": [
@@ -8815,8 +8815,8 @@
      "pig_iron": 16000,
      "spice": 0
     },
-    "duration_seconds": 1041.66,
-    "duration_text": "17m 22s",
+    "duration_seconds": 1190.46,
+    "duration_text": "19m 50s",
     "eta_bottleneck": null,
     "executable_now": true,
     "kind": "RESEARCH",
@@ -8836,9 +8836,9 @@
     "target_id": 1,
     "target_level": 5,
     "target_name": "Mining technology",
-    "total_eta": "17m",
-    "total_hours": 0.289349,
-    "total_seconds": 1041.66,
+    "total_eta": "20m",
+    "total_hours": 0.330685,
+    "total_seconds": 1190.46,
     "wait_eta": "Ready",
     "wait_hours": 0.0,
     "wait_seconds": 0.0
@@ -8851,8 +8851,8 @@
      "pig_iron": 0,
      "spice": 1600
     },
-    "duration_seconds": 541.66,
-    "duration_text": "9m 02s",
+    "duration_seconds": 619.04,
+    "duration_text": "10m 19s",
     "eta_bottleneck": null,
     "executable_now": true,
     "kind": "RESEARCH",
@@ -8872,9 +8872,9 @@
     "target_id": 4,
     "target_level": 5,
     "target_name": "Rocket engine",
-    "total_eta": "9m",
-    "total_hours": 0.15046,
-    "total_seconds": 541.66,
+    "total_eta": "10m",
+    "total_hours": 0.171954,
+    "total_seconds": 619.04,
     "wait_eta": "Ready",
     "wait_hours": 0.0,
     "wait_seconds": 0.0

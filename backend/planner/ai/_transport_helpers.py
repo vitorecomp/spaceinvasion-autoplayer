@@ -25,7 +25,6 @@ from backend.planner.config_optimizer import (
     build_monotonic_base_times,
     building_level_flows,
     building_time_divisor,
-    research_time_divisor,
     solar_cell_energy_per_unit,
     technology_multiplier,
 )
@@ -281,8 +280,9 @@ def process_rule_a_actions(
             elif act.kind == "RESEARCH" and act.target_id is not None and act.target_level:
                 rkey = f"r{int(act.target_id)}"
                 eff_researches[rkey] = max(eff_researches.get(rkey, 0), int(act.target_level))
-                div = research_time_divisor(planet.building_level(8), speedup)
-                dur_s = (base_hours_fn(rkey, int(act.target_level)) / max(1e-9, div)) * 3600.0
+                dur_s = game_data.research_seconds(
+                    base_hours_fn(rkey, int(act.target_level)) * 3600.0, planet.building_level(8), speedup
+                )
                 exec_res_dur = max(exec_res_dur, dur_s)
             continue
 

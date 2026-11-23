@@ -263,7 +263,7 @@ class TestTier2R3(unittest.TestCase):
         )
         e42 = compute_action_eta(state, res_42)
         l40_s = float(game_data.RESEARCH_BY_ID["r1"]["levels"][40]["base_time_s"])
-        self.assertAlmostEqual(e42["duration_seconds"], (l40_s * 4.0) / 5.0, delta=2.0)
+        self.assertAlmostEqual(e42["duration_seconds"], (l40_s * 4.0) / 4.0, delta=2.0)
 
         bad_b = PlannedAction("P2", "BUILD", p.planet_id, p.coords, "Unknown", "bad", target_id=999, target_level=1)
         e_bad = compute_action_eta(state, bad_b)

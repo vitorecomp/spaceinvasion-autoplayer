@@ -129,11 +129,6 @@ def building_time_divisor(
     )
 
 
-def research_time_divisor(research_lab_level: int, speedup_factor: float) -> float:
-    """Divisor of a research's base time: ``(b8 + 1) * speed``, never below 1."""
-    return max(1.0, float(max(0, int(research_lab_level)) + 1) * float(speedup_factor))
-
-
 def shipyard_time_divisor(
     weapons_factory_level: int,
     microsystem_level: int,

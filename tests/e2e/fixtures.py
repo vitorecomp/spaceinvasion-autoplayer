@@ -15,7 +15,7 @@ from backend.combat.points import (
 from backend.combat.simulator import simulate_raid_outcome
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core import catalog as game_data
-from backend.core.catalog import SHIP_SLUG_BY_KEY
+from backend.core.catalog import SHIP_SLUG_BY_KEY, research_seconds
 from backend.parsing.models import SpyReport
 from backend.core.config import (
     StrategyConfig,
@@ -355,8 +355,7 @@ def _research_time_hours(rkey: str, level: int, b8_level: int, speedup: float) -
         l1_stats = levels.get(1) or levels.get("1") or {}
         base1 = float(l1_stats.get("base_time_s") or rinfo.get("base_time_s") or 0.0)
         base_s = base1 * (2.0 ** max(0, level - 1))
-    div = max(1.0, (int(b8_level) + 1) * float(speedup))
-    return (base_s / div) / 3600.0
+    return research_seconds(base_s, int(b8_level), float(speedup)) / 3600.0
 
 
 def evaluate_sequence_score(

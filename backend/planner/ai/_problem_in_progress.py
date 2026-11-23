@@ -30,7 +30,6 @@ from backend.planner.config_optimizer import (
     build_monotonic_base_times,
     building_time_divisor,
     research_catalog,
-    research_time_divisor,
 )
 
 
@@ -167,7 +166,7 @@ def _extract_in_progress_research(
         (lvls := problem_planets[lab_planet_index].get("levels")), Mapping
     ):
         lab_b8 = coerce_int(lvls.get("b8", 0), 0)
-    res_div = float(research_time_divisor(lab_b8, speedup))
+    lab_b8 = max(0, lab_b8)
     res_map: dict[tuple[str, int], dict[str, object]] = {}
 
     for job in state.active_queues:
@@ -187,7 +186,7 @@ def _extract_in_progress_research(
             tgt = max(cur + 1, int(m_lvl.group(1))) if m_lvl else (cur + 1)
         if tgt <= cur:
             continue
-        fallback_sec = max(1.0, (base_hours_fn(rkey, tgt) / max(1e-9, res_div)) * 3600.0)
+        fallback_sec = max(1.0, game_data.research_seconds(base_hours_fn(rkey, tgt) * 3600.0, lab_b8, speedup))
         rem_sec = max(1.0, parse_queue_remaining_seconds(job, state_ts=state_ts, fallback_seconds=fallback_sec))
         dedup_k = (rkey, int(tgt))
         prev = res_map.get(dedup_k)
@@ -204,7 +203,7 @@ def _extract_in_progress_research(
         tgt = max(cur + 1, coerce_int(roff.target_level, cur + 1))
         if (rkey, int(tgt)) in res_map:
             continue
-        fallback_sec = max(1.0, (base_hours_fn(rkey, tgt) / max(1e-9, res_div)) * 3600.0)
+        fallback_sec = max(1.0, game_data.research_seconds(base_hours_fn(rkey, tgt) * 3600.0, lab_b8, speedup))
         res_map[(rkey, int(tgt))] = _research_job_row(rkey, tgt, len(problem_planets), fallback_sec)
 
     return sorted(
@@ -356,7 +355,7 @@ def compute_in_progress_research_rem_seconds(state: GameStateLike | None) -> flo
         return 0.0
     state_ts, speedup = max(0.0, coerce_finite_float(state.timestamp, 0.0)), safe_speedup(state, {})
     non_raid = [p for p in state.planets if normalize_planet_type(p) != "raid"]
-    res_div = float(research_time_divisor(max((p.building_level(8) for p in non_raid), default=0), speedup))
+    lab_b8 = max((p.building_level(8) for p in non_raid), default=0)
     name_to_rkey = {game_data.normalize_unit_key(str(info["name"])): str(rkey) for rkey, info in research_catalog()}
     base_cache: dict[str, dict[int, float]] = {}
     max_rem, seen_res = 0.0, set[tuple[str, int]]()
@@ -375,7 +374,9 @@ def compute_in_progress_research_rem_seconds(state: GameStateLike | None) -> flo
             if tgt is None or tgt <= cur:
                 m_lvl = LEVEL_RE.search(raw_name)
                 tgt = max(cur + 1, int(m_lvl.group(1))) if m_lvl else (cur + 1)
-            fallback_sec = max(1.0, (_cached_base_hours(base_cache, rkey, tgt) / max(1e-9, res_div)) * 3600.0)
+            fallback_sec = max(
+                1.0, game_data.research_seconds(_cached_base_hours(base_cache, rkey, tgt) * 3600.0, lab_b8, speedup)
+            )
             seen_res.add((rkey, int(tgt)))
         max_rem = max(
             max_rem, max(1.0, parse_queue_remaining_seconds(job, state_ts=state_ts, fallback_seconds=fallback_sec))
@@ -389,7 +390,11 @@ def compute_in_progress_research_rem_seconds(state: GameStateLike | None) -> flo
             tgt = max(cur + 1, coerce_int(roff.target_level, cur + 1))
             if (rkey, int(tgt)) not in seen_res:
                 max_rem = max(
-                    max_rem, max(1.0, (_cached_base_hours(base_cache, rkey, tgt) / max(1e-9, res_div)) * 3600.0)
+                    max_rem,
+                    max(
+                        1.0,
+                        game_data.research_seconds(_cached_base_hours(base_cache, rkey, tgt) * 3600.0, lab_b8, speedup),
+                    ),
                 )
         elif max_rem <= 0.0:
             max_rem = 60.0

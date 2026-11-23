@@ -285,7 +285,9 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
         mechanics_help=(
             "Queues P2 account-wide RESEARCH upgrades (r1–r15) from the colony with the highest "
             "Research lab (b8) level whenever the global research slot is idle; research duration "
-            "scales with (b8 + 1) * speedup and is unaffected by Microsystem (b17). Boolean toggle."
+            "scales with max(1, b8) * speedup when base duration <= 100 days (8,640,000 s), or "
+            "max(1, b8) without speedup above 100 days, and is unaffected by Microsystem (b17). "
+            "Boolean toggle."
         ),
     ),
     SettingSpec(

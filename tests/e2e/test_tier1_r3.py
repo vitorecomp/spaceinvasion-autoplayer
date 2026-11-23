@@ -160,7 +160,7 @@ class TestTier1R3(unittest.TestCase):
         )
         eta = compute_action_eta(state, act)
         base_s = float(game_data.RESEARCH_BY_ID["r2"]["levels"][3]["base_time_s"])
-        expected_no_micro = base_s / ((3 + 1) * 2.0)
+        expected_no_micro = base_s / (3 * 2.0)
         wrong_with_micro = expected_no_micro / (2**4)
         self.assertAlmostEqual(eta["duration_seconds"], expected_no_micro, delta=0.5)
         self.assertGreater(eta["duration_seconds"], wrong_with_micro * 4.0)

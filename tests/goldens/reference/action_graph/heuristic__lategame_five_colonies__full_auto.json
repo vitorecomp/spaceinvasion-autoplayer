@@ -2549,8 +2549,8 @@
     "pig_iron": 2048000,
     "spice": 0
    },
-   "duration_seconds": 56888.89,
-   "duration_text": "15h 48m",
+   "duration_seconds": 60952.39,
+   "duration_text": "16h 55m",
    "eta_bottleneck": null,
    "exec_rank": 21,
    "executable_now": true,
@@ -2577,8 +2577,8 @@
    "target_level": 12,
    "target_name": "Mining technology",
    "topological_layer": 0,
-   "total_eta": "15.8h",
-   "total_seconds": 56888.89,
+   "total_eta": "16.9h",
+   "total_seconds": 60952.39,
    "wait_eta": "Ready",
    "wait_seconds": 0.0
   },

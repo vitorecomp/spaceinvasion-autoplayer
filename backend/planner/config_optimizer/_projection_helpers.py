@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from backend.core import catalog as game_data
-from backend.core.catalog import SHIP_SLUG_BY_KEY
+from backend.core.catalog import SHIP_SLUG_BY_KEY, research_seconds
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner.config_optimizer._overrides_helpers import StateInput
 from backend.planner.config_optimizer._protocols import as_mapping
@@ -21,7 +21,6 @@ from backend.planner.config_optimizer.catalog_math import (
     full_cost,
     research_catalog,
     research_info,
-    research_time_divisor,
     ship_info,
     solar_cell_energy_per_unit,
     spice_eq,
@@ -192,8 +191,8 @@ class _SimCaches:
 
     def research_dur_s(self, sim_planets: Sequence[_SimPlanet], rk: str, lvl: int) -> float:
         best_b8 = max((int(sp.cur.get("b8", 0)) for sp in sim_planets), default=0)
-        div = research_time_divisor(best_b8, self.speedup)
-        return max(1.0, float(self.r_base_times[rk].get(lvl, 1.0)) / div)
+        base_s = float(self.r_base_times[rk].get(lvl, 1.0))
+        return max(1.0, research_seconds(base_s, best_b8, self.speedup))
 
 
 def _build_base_time_tables() -> tuple[dict[str, dict[int, float]], dict[str, dict[int, float]]]:

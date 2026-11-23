@@ -176,3 +176,22 @@ def building_energy_delta(building_id_or_slug: int | str, target_level: int) -> 
     cur_energy = int(building_level_stats(building_id_or_slug, tgt - 1).get("energy", 0))
     nxt_energy = int(building_level_stats(building_id_or_slug, tgt).get("energy", 0))
     return nxt_energy - cur_energy
+
+
+RESEARCH_SPEEDUP_MAX_BASE_SECONDS: float = 8_640_000.0  # 100 days in seconds
+
+
+def research_seconds(base_time_s: float, lab_level: int, speedup: float = 1.0) -> float:
+    """Return research duration in seconds under the 100-day speedup threshold.
+
+    Speedup applies only when ``base_time_s <= RESEARCH_SPEEDUP_MAX_BASE_SECONDS`` (8,640,000 s).
+    ``lab_level`` 0 is treated as 1.
+    """
+    base = float(base_time_s)
+    if not (0.0 < base < float("inf")):
+        return 0.0
+    lab = max(1, safe_int(lab_level, 0))
+    spd = float(speedup)
+    eff_speedup = spd if (0.0 < spd < float("inf")) else 1.0
+    divisor = max(1.0, float(lab) * eff_speedup) if base <= RESEARCH_SPEEDUP_MAX_BASE_SECONDS else float(lab)
+    return base / divisor

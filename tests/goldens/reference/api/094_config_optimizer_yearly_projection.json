@@ -33,7 +33,7 @@
     },
     {
      "bottleneck": "shipyards",
-     "completion_pct": 28.2,
+     "completion_pct": 28.0,
      "resource_cap_per_week": 1.57,
      "ships_per_week": 0.0,
      "shipyard_cap_per_week": 0.0,
@@ -53,8 +53,8 @@
     },
     {
      "bottleneck": "shipyards",
-     "completion_pct": 43.6,
-     "resource_cap_per_week": 3.49,
+     "completion_pct": 44.5,
+     "resource_cap_per_week": 3.76,
      "ships_per_week": 0.0,
      "shipyard_cap_per_week": 0.0,
      "week": 3,
@@ -63,9 +63,9 @@
     },
     {
      "bottleneck": "metal",
-     "completion_pct": 51.7,
-     "resource_cap_per_week": 4.39,
-     "ships_per_week": 4.39,
+     "completion_pct": 52.0,
+     "resource_cap_per_week": 4.36,
+     "ships_per_week": 4.36,
      "shipyard_cap_per_week": 19.25,
      "week": 4,
      "week_in_year": 4,
@@ -73,7 +73,7 @@
     },
     {
      "bottleneck": "metal",
-     "completion_pct": 57.6,
+     "completion_pct": 57.8,
      "resource_cap_per_week": 6.05,
      "ships_per_week": 6.05,
      "shipyard_cap_per_week": 19.25,
@@ -83,7 +83,7 @@
     },
     {
      "bottleneck": "metal",
-     "completion_pct": 63.9,
+     "completion_pct": 64.6,
      "resource_cap_per_week": 6.59,
      "ships_per_week": 6.59,
      "shipyard_cap_per_week": 77.02,
@@ -113,9 +113,9 @@
     },
     {
      "bottleneck": "metal",
-     "completion_pct": 70.1,
-     "resource_cap_per_week": 7.92,
-     "ships_per_week": 7.92,
+     "completion_pct": 70.2,
+     "resource_cap_per_week": 7.96,
+     "ships_per_week": 7.96,
      "shipyard_cap_per_week": 154.04,
      "week": 9,
      "week_in_year": 9,
@@ -163,7 +163,7 @@
     },
     {
      "bottleneck": "metal",
-     "completion_pct": 73.7,
+     "completion_pct": 73.8,
      "resource_cap_per_week": 9.69,
      "ships_per_week": 9.69,
      "shipyard_cap_per_week": 154.04,
@@ -273,7 +273,7 @@
     },
     {
      "bottleneck": "metal",
-     "completion_pct": 77.7,
+     "completion_pct": 77.9,
      "resource_cap_per_week": 12.24,
      "ships_per_week": 12.24,
      "shipyard_cap_per_week": 154.04,
@@ -373,7 +373,7 @@
     },
     {
      "bottleneck": "metal",
-     "completion_pct": 79.6,
+     "completion_pct": 79.8,
      "resource_cap_per_week": 14.25,
      "ships_per_week": 14.25,
      "shipyard_cap_per_week": 154.04,
