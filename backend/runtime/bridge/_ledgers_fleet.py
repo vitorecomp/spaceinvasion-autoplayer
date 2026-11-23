@@ -21,6 +21,7 @@ from backend.core.raid_slots import is_large_raid, keep_slots_for_large_raids
 from backend.core.transport_hulls import transport_hulls_available
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._fleet_launch_telemetry import apply_yardstick_low_cap_hold
 from backend.runtime.bridge._helpers import safe_api_int
 from backend.runtime.bridge._helpers_sig import fleet_subrank
 
@@ -375,8 +376,11 @@ def apply_fleet_slot_holds(
             continue
         out.append(act)
     max_by_pid = {p.planet_id: max_fleet_slots_for_planet(ctx, p) for p in state.planets}
+    out, yard_changed = apply_yardstick_low_cap_hold(
+        state, eff_cfg, out, fleet_slot_limits=max_by_pid, reserved_spy_by_pid=spy_res_by_pid
+    )
     kept = keep_slots_for_large_raids(out, used_by_pid, max_by_pid)
-    changed, out = changed or kept != out, kept
+    changed, out = changed or yard_changed or kept != out, kept
     if changed and re_sort_priority:
         _sort_actions_by_priority(out)
     return out

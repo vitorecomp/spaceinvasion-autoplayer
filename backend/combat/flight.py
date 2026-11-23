@@ -41,6 +41,7 @@ __all__ = [
     "estimate_resource_per_hour",
     "fleet_effective_speed",
     "flight_distance_units",
+    "flight_slot_value_per_hour",
     "flight_time_factor",
     "format_flight_duration",
     "format_station_ships_spec",
@@ -144,6 +145,11 @@ def estimate_resource_per_hour(total_resources: object, flight_seconds: object) 
     hours = max(sec_f / 3600.0, 1.0 / 3600.0)
     val = res_f / hours
     return round(val, 2) if math.isfinite(val) else 0.0
+
+
+def flight_slot_value_per_hour(useful_value: object, flight_seconds: object) -> float:
+    """Unified fleet-slot yardstick: useful resource value per round-trip slot-hour."""
+    return estimate_resource_per_hour(useful_value, flight_seconds)
 
 
 def format_flight_duration(seconds: object) -> str:

@@ -6,7 +6,13 @@ from collections.abc import Mapping, Sequence
 import re
 
 from backend.combat.cargo import _pack_resource_budget, fleet_cargo_capacity
-from backend.combat.flight import normalize_coords
+from backend.combat.flight import (
+    estimate_fleet_flight_seconds,
+    flight_slot_value_per_hour,
+    format_flight_duration,
+    normalize_coords,
+)
+from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import (
     GameState,
@@ -172,6 +178,9 @@ def _build_convoy_reason(
     build_label: str,
     spice_floor: int,
     chosen_ships: Mapping[str, int],
+    *,
+    flight_s: float = 0.0,
+    rph: float = 0.0,
 ) -> str:
     parts: list[str] = []
     if load_res.metal > 0:
@@ -186,9 +195,77 @@ def _build_convoy_reason(
         else f", keeps {_fmt_convoy_amt(spice_floor)} Spice floor"
     )
     ship_desc = ", ".join(f"{chosen_ships[k]}x {k}" for k in TRANSPORT_HULL_NAMING_ORDER if chosen_ships.get(k, 0) > 0)
+    rph_note = ""
+    if flight_s > 0.0 and rph > 0.0:
+        dur_txt = format_flight_duration(flight_s)
+        rph_txt = catalog.fmt_compact_int(round(rph), grouped=True)
+        rph_note = f" ({dur_txt} RT · {rph_txt} res/h)"
     return (
         f"{HUB_CONVOY_PREFIX} {_fmt_convoy_amt(load_tot)} ({', '.join(parts)}) "
-        f"from [{norm_orig}]{keep_note} [{ship_desc}]"
+        f"from [{norm_orig}]{keep_note} [{ship_desc}]{rph_note}"
+    )
+
+
+def _build_colony_convoy(
+    state: GameState,
+    planet: PlanetState,
+    hub_id: int,
+    hub_name: str,
+    norm_hub: str,
+    existing_plan: Sequence[PlannedAction],
+    priority_resource_need: Mapping[int, object] | None,
+    p1_res_used: Sequence[int],
+    p1_ships: Mapping[str, int],
+    raid_ships: Mapping[str, int],
+    limits: tuple[int, int, int, int],
+) -> PlannedAction | None:
+    spice_floor, min_load, fuel_resv, miner_spec = limits
+    norm_orig = normalize_coords(_safe_strategy_str(planet.coords))
+    if not norm_orig:
+        return None
+    surp_m, surp_k, surp_s, kept_total, build_label = _colony_surplus_and_reserve(
+        planet, existing_plan, priority_resource_need, p1_res_used, spice_floor
+    )
+    if surp_m + surp_k + surp_s < max(1, min_load):
+        return None
+    rem_ships = _uncommitted_colony_ships(planet, p1_ships, raid_ships)
+    avail_hulls = hub_convoy_hulls_available(rem_ships, planet.ships)
+    if not avail_hulls:
+        return None
+    max_cap = fleet_cargo_capacity(avail_hulls, miner_spec_level=miner_spec)
+    hold_fuel_buf = min(max_cap // 10, max(fuel_resv, int(max_cap * 0.03))) if max_cap > 0 else 0
+    usable_cap = max(0, max_cap - hold_fuel_buf)
+    if usable_cap <= 0:
+        return None
+    packed = _pack_resource_budget({"pig_iron": 0, "metal": surp_m, "kryptonite": surp_k, "spice": surp_s}, usable_cap)
+    load_res = Resources(0, packed["metal"], packed["kryptonite"], packed["spice"])
+    load_tot = load_res.metal + load_res.kryptonite + load_res.spice
+    if load_tot <= 0:
+        return None
+    chosen_ships = load_hub_convoy_hulls(
+        avail_hulls, load_tot, lambda key: fleet_cargo_capacity({key: 1}, miner_spec_level=miner_spec)
+    )
+    if not chosen_ships:
+        return None
+    flight_s = estimate_fleet_flight_seconds(
+        norm_orig, norm_hub, chosen_ships, researches=state.researches, round_trip=True
+    )
+    rph = flight_slot_value_per_hour(load_tot, flight_s)
+    reason = _build_convoy_reason(
+        load_res, load_tot, norm_orig, kept_total, build_label, spice_floor, chosen_ships, flight_s=flight_s, rph=rph
+    )
+    return PlannedAction(
+        priority="P2",
+        kind="TRANSPORT",
+        planet_id=planet.planet_id,
+        planet_coords=norm_orig,
+        target_id=hub_id,
+        target_level=None,
+        target_name=f"Transport -> {norm_hub} ({hub_name})",
+        cost=load_res,
+        missing=Resources(),
+        reason=reason,
+        executable_now=True,
     )
 
 
@@ -202,88 +279,45 @@ def plan_hub_convoys(
     raid_ships_by_pid: Mapping[int, Mapping[str, int]] | None = None,
 ) -> list[PlannedAction]:
     """Plan `P2 TRANSPORT` convoys carrying excess Metal, Kryptonite, and Spice to the hub."""
-    if not bool(getattr(cfg, "hub_convoy_enabled", True)):
+    if not bool(getattr(cfg, "hub_convoy_enabled", True)) or not bool(getattr(cfg, "allow_transport", False)):
         return []
-    if not bool(getattr(cfg, "allow_transport", False)) or not bool(getattr(cfg, "allow_multi_planet", True)):
-        return []
-    if not program_unlock_active(state, cfg):
+    if not bool(getattr(cfg, "allow_multi_planet", True)) or not program_unlock_active(state, cfg):
         return []
     hub = select_hub_planet(state)
-    if hub is None:
+    norm_hub = normalize_coords(_safe_strategy_str(hub.coords)) if hub is not None else ""
+    if hub is None or not norm_hub:
         return []
-    norm_hub = normalize_coords(_safe_strategy_str(hub.coords))
-    if not norm_hub:
-        return []
-
-    spice_floor = max(0, _safe_strategy_int(getattr(cfg, "hub_convoy_spice_floor", 100_000), 100_000))
-    min_load = max(0, _safe_strategy_int(getattr(cfg, "hub_convoy_min_load", 400_000), 400_000))
-    fuel_resv = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
-    miner_spec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
+    limits = (
+        max(0, _safe_strategy_int(getattr(cfg, "hub_convoy_spice_floor", 100_000), 100_000)),
+        max(0, _safe_strategy_int(getattr(cfg, "hub_convoy_min_load", 400_000), 400_000)),
+        max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500)),
+        _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0),
+    )
+    hub_name = _safe_strategy_str(getattr(hub, "name", "Hub")) or "Hub"
     inflight_origins = _in_flight_convoy_origins(state, norm_hub)
     p1_ships_map, p1_res_map = _collect_p1_transport_commitments(p1_transports)
     raid_map = raid_ships_by_pid or {}
-
-    def _cap_of(key: str) -> int:
-        return fleet_cargo_capacity({key: 1}, miner_spec_level=miner_spec)
-
     out: list[PlannedAction] = []
     for planet in state.planets or ():
         if planet.planet_id == hub.planet_id or _norm_planet_type(planet) in ("raid", "asteroid"):
             continue
-        norm_orig = normalize_coords(_safe_strategy_str(planet.coords))
-        if not norm_orig or norm_orig in inflight_origins:
+        if normalize_coords(_safe_strategy_str(planet.coords)) in inflight_origins:
             continue
-        surp_m, surp_k, surp_s, kept_total, build_label = _colony_surplus_and_reserve(
+        act = _build_colony_convoy(
+            state,
             planet,
+            hub.planet_id,
+            hub_name,
+            norm_hub,
             existing_plan,
             priority_resource_need,
             p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
-            spice_floor,
-        )
-        surp_tot = surp_m + surp_k + surp_s
-        if surp_tot <= 0 or surp_tot < min_load:
-            continue
-        rem_ships = _uncommitted_colony_ships(
-            planet,
             p1_ships_map.get(planet.planet_id, {}),
             raid_map.get(planet.planet_id, {}),
+            limits,
         )
-        avail_hulls = hub_convoy_hulls_available(rem_ships, planet.ships)
-        if not avail_hulls:
-            continue
-        max_cap = fleet_cargo_capacity(avail_hulls, miner_spec_level=miner_spec)
-        hold_fuel_buf = min(max_cap // 10, max(fuel_resv, int(max_cap * 0.03))) if max_cap > 0 else 0
-        usable_cap = max(0, max_cap - hold_fuel_buf)
-        if usable_cap <= 0:
-            continue
-        packed = _pack_resource_budget(
-            {"pig_iron": 0, "metal": surp_m, "kryptonite": surp_k, "spice": surp_s},
-            usable_cap,
-        )
-        load_res = Resources(0, packed["metal"], packed["kryptonite"], packed["spice"])
-        load_tot = load_res.metal + load_res.kryptonite + load_res.spice
-        if load_tot <= 0:
-            continue
-        chosen_ships = load_hub_convoy_hulls(avail_hulls, load_tot, _cap_of)
-        if not chosen_ships:
-            continue
-        reason = _build_convoy_reason(load_res, load_tot, norm_orig, kept_total, build_label, spice_floor, chosen_ships)
-        hub_name = _safe_strategy_str(getattr(hub, "name", "Hub")) or "Hub"
-        out.append(
-            PlannedAction(
-                priority="P2",
-                kind="TRANSPORT",
-                planet_id=planet.planet_id,
-                planet_coords=norm_orig,
-                target_id=hub.planet_id,
-                target_level=None,
-                target_name=f"Transport -> {norm_hub} ({hub_name})",
-                cost=load_res,
-                missing=Resources(),
-                reason=reason,
-                executable_now=True,
-            )
-        )
+        if act is not None:
+            out.append(act)
     return out
 
 

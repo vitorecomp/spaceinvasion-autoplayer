@@ -355,11 +355,16 @@ def record_action_and_manual_queue(
     dry_run: bool,
     manual_queue_id: int | None,
     source: str,
+    extra_details: Mapping[str, object] | None = None,
 ) -> None:
     """Append action telemetry to DB, complete matching manual queue entries, and raise alerts."""
     if ctx.db is None:
         return
     details = safe_action_details(ctx, res.action)
+    if extra_details:
+        merged_extra: dict[str, object] = dict(details) if isinstance(details, Mapping) else {}
+        merged_extra.update(extra_details)
+        details = merged_extra
     if res.details is not None:
         merged_details: dict[str, object] = dict(details) if isinstance(details, Mapping) else {}
         merged_details["inspection"] = redact_api_payload(res.details)

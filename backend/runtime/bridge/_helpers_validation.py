@@ -53,6 +53,8 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "raid_min_loot_spice_eq": (0.0, 1e12),
     "attack_min_res_per_hour": (0.0, 1e12),
     "recycle_min_res_per_hour": (0.0, 1e12),
+    "slot_reserve_sigma": (0.0, 5.0),
+    "harvest_floor_raid_share": (0.0, 5.0),
     "raid_cargo_fill_share": (0.05, 1.0),
     "raid_cargo_fast_payback_hours": (0.0, 336.0),
     "home_galaxy_min_page_delay_seconds": (0.0, 60.0),
@@ -96,6 +98,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "starbase_sink_enabled",
     "starbases_fly_missions",
     "hub_convoy_enabled",
+    "slot_yardstick_enabled",
 )
 
 
