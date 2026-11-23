@@ -23,8 +23,9 @@ from backend.core.catalog import (
 )
 from backend.core.model import GameState, PlanetState, Resources
 
-# Server awards ~1 point per 2,000 resources spent (verified against game statistics).
+# Points equal (Pig iron + Metal + Kryptonite) / 2,000; Spice does not award points.
 POINTS_PER_RESOURCE_DIVISOR = 2_000.0
+POINT_RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite")
 MAX_ETA_FLOAT: float = 1e200
 MAX_ETA_INT: int = 10**5000
 MAX_JSON_SAFE: int = MAX_JSON_SAFE_INT
@@ -171,6 +172,12 @@ def safe_big_mul_div(qty: int | float, scale: float, divisor: float) -> float:
     return min(MAX_ETA_FLOAT, val) if math.isfinite(val) else MAX_ETA_FLOAT
 
 
+def points_for_resources(resources: Mapping[str, object]) -> float:
+    """Compute SpaceInvasion points for a resource mapping: (Pig iron + Metal + Kryptonite) / 2,000."""
+    total = sum(safe_nonneg_int(resources.get(k, 0), 0) for k in POINT_RESOURCE_KEYS)
+    return cap_eta_float(safe_big_mul_div(total, 1.0, POINTS_PER_RESOURCE_DIVISOR))
+
+
 def format_eta(hours: float | None, *, zero_label: str = "Reached") -> str:
     """Format an ETA in hours as `Reached`, `12m`, `4.2h`, or `3.5d`."""
     if hours is None or not math.isfinite(hours):
@@ -297,7 +304,8 @@ def estimate_hourly_economy(state: GameState) -> dict[str, float]:
     net_kryp = cap_eta_float(net_kryp)
     net_spice = cap_eta_float(net_spice)
     net_total_res = cap_eta_float(max(0.0, net_pig) + max(0.0, net_met) + max(0.0, net_kryp) + max(0.0, net_spice))
-    pts_per_hr = cap_eta_float(net_total_res / POINTS_PER_RESOURCE_DIVISOR)
+    net_point_res = cap_eta_float(max(0.0, net_pig) + max(0.0, net_met) + max(0.0, net_kryp))
+    pts_per_hr = cap_eta_float(net_point_res / POINTS_PER_RESOURCE_DIVISOR)
     spice_hr = cap_eta_float(
         spice_equivalent(
             {

@@ -15,9 +15,9 @@ from backend.combat._points_helpers import (
     MAX_ETA_FLOAT,
     MAX_JSON_SAFE,
     cap_eta_float,
+    points_for_resources,
     resolve_server_points,
     safe_big_float,
-    safe_big_mul_div,
     safe_eta_str,
     safe_nonneg_int,
     safe_optional_finite_int,
@@ -130,7 +130,7 @@ def _sum_cost_resources(cost: Mapping[str, object], totals: dict[str, int]) -> N
 
 
 def estimate_account_points(state: GameState) -> dict[str, float]:
-    """Estimate empire points (1 pt / 2,000 resources) and Spice value across buildings, research, and fleet."""
+    """Estimate empire points ((Pig iron + Metal + Kryptonite) / 2,000; Spice excluded) and Spice value."""
     bld_res = {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0}
     flt_res = {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0}
     res_res = {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0}
@@ -175,9 +175,9 @@ def estimate_account_points(state: GameState) -> dict[str, float]:
             if isinstance(cost, Mapping):
                 _sum_cost_resources(cost, res_res)
 
-    bld_pts = cap_eta_float(safe_big_mul_div(sum(bld_res.values()), 1.0, POINTS_PER_RESOURCE_DIVISOR))
-    res_pts = cap_eta_float(safe_big_mul_div(sum(res_res.values()), 1.0, POINTS_PER_RESOURCE_DIVISOR))
-    flt_pts = cap_eta_float(safe_big_mul_div(sum(flt_res.values()), 1.0, POINTS_PER_RESOURCE_DIVISOR))
+    bld_pts = points_for_resources(bld_res)
+    res_pts = points_for_resources(res_res)
+    flt_pts = points_for_resources(flt_res)
     total_pts = cap_eta_float(bld_pts + res_pts + flt_pts)
 
     combined = {k: bld_res[k] + res_res[k] + flt_res[k] for k in bld_res}
