@@ -35,7 +35,8 @@ _BLOCK_SMALL_THRESHOLD: int = 40
 _BLOCK_LARGE: int = 20
 _MIN_ORDER_QTY: int = 5
 _PACKAGE_LIMIT_SECONDS: float = 48.0 * 3600.0
-_PRIO_ORDER: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+_RESERVE_PRIORITIES: frozenset[str] = frozenset({"P0", "P1"})
+_RESERVE_KINDS: frozenset[str] = frozenset({"BUILD", "WAIT_RESOURCES", "RESEARCH", "BUILD_SHIP"})
 
 
 @dataclass(frozen=True)
@@ -139,17 +140,21 @@ def _planet_next_build_reserve(
     existing_plan: Sequence[PlannedAction],
     priority_resource_need: Mapping[int, object] | None,
 ) -> Resources:
-    best_key: tuple[int, int] | None = None
-    best_cost: Resources | None = None
-    for idx, act in enumerate(existing_plan):
-        if act.planet_id != planet.planet_id or act.kind not in ("BUILD", "WAIT_RESOURCES") or act.cost.is_zero():
+    total = [0, 0, 0, 0]
+    found_step = False
+    for act in existing_plan:
+        if act.planet_id != planet.planet_id or act.priority not in _RESERVE_PRIORITIES:
             continue
-        rank_key = (_PRIO_ORDER.get(act.priority, 9), idx)
-        if best_key is None or rank_key < best_key:
-            best_key = rank_key
-            best_cost = act.cost
-    if best_cost is not None:
-        return best_cost
+        if act.kind not in _RESERVE_KINDS or act.cost.is_zero():
+            continue
+        mult = max(1, _safe_strategy_int(act.target_level, 1)) if act.kind == "BUILD_SHIP" else 1
+        total[0] += max(0, _safe_strategy_int(act.cost.pig_iron, 0)) * mult
+        total[1] += max(0, _safe_strategy_int(act.cost.metal, 0)) * mult
+        total[2] += max(0, _safe_strategy_int(act.cost.kryptonite, 0)) * mult
+        total[3] += max(0, _safe_strategy_int(act.cost.spice, 0)) * mult
+        found_step = True
+    if found_step:
+        return Resources(pig_iron=total[0], metal=total[1], kryptonite=total[2], spice=total[3])
     if isinstance(priority_resource_need, Mapping) and planet.planet_id in priority_resource_need:
         raw_need = priority_resource_need[planet.planet_id]
         need_res = (

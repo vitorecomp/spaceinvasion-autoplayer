@@ -308,3 +308,94 @@ def test_both_modes_budget_exemption_no_transport_and_plan_eval_key() -> None:
     assert set(rc.keys()) == {"lootable_now", "cargo_have", "want", "s3_owned", "s3_queued", "block", "factory_busy"}
     assert rc["block"] == 40
     assert rc["s3_owned"] == 7
+
+
+def test_p01_research_build_ship_sum_reserved_and_p2_not_reserved() -> None:
+    tgt = _spacia_target("02:382:07", metal=200_000_000, kryp=100_000_000)
+
+    # P1 RESEARCH costing more Metal than stock prevents Transmitter order even with huge Kryptonite spare.
+    p_res = _planet(101, "02:380:12", wf=10, resources=Resources(0, 600_000, 10_000_000, 0))
+    p1_research = PlannedAction(
+        priority="P1",
+        kind="RESEARCH",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_id=6,
+        target_name="Warp engine",
+        target_level=8,
+        cost=Resources(metal=1_200_000, kryptonite=200_000),
+        reason="Research program: Warp engine L8/10",
+        executable_now=False,
+    )
+    res_blocked = compute_raid_cargo_target(
+        _state(p_res, targets=(tgt,)), StrategyConfig(), existing_plan=(p1_research,), now_ts=1_700_001_000.0
+    )
+    assert res_blocked.action is None
+
+    # RESEARCH + BUILD + P1 BUILD_SHIP sums are reserved, while P2 actions are NOT reserved.
+    p_mix = _planet(101, "02:380:12", wf=10, resources=Resources(0, 1_500_000, 1_500_000, 0))
+    p1_build = PlannedAction(
+        priority="P1",
+        kind="BUILD",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_name="Development center",
+        target_level=12,
+        cost=Resources(metal=300_000, kryptonite=300_000),
+        reason="AI-Planner #2: Development center",
+        executable_now=True,
+    )
+    p1_ship = PlannedAction(
+        priority="P1",
+        kind="BUILD_SHIP",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_id=8,
+        target_name="Colony ship",
+        target_level=2,
+        cost=Resources(metal=50_000, kryptonite=50_000),
+        reason="Starbase/Colony P1 ship",
+        executable_now=True,
+    )
+    p2_ignored = PlannedAction(
+        priority="P2",
+        kind="BUILD",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_name="Pig iron mine",
+        target_level=20,
+        cost=Resources(metal=10_000_000, kryptonite=10_000_000),
+        reason="Best mine ROI",
+        executable_now=False,
+    )
+    # P1 reserve sum: 800k + 300k + 2*50k = 1.2M Metal -> 300k surplus = 12 ships (P2 10M ignored).
+    p1_research_fit = PlannedAction(
+        priority="P1",
+        kind="RESEARCH",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_id=6,
+        target_name="Warp engine",
+        target_level=8,
+        cost=Resources(metal=800_000, kryptonite=200_000),
+        reason="Research program: Warp engine L8/10",
+        executable_now=True,
+    )
+    res_mix = compute_raid_cargo_target(
+        _state(p_mix, targets=(tgt,)),
+        StrategyConfig(),
+        existing_plan=(p1_research_fit, p1_build, p1_ship, p2_ignored),
+        now_ts=1_700_001_000.0,
+    )
+    assert res_mix.action is not None
+    assert res_mix.action.target_level == 12
+
+    # priority_resource_need fallback still holds when no P0/P1 action in existing_plan matches.
+    res_fallback = compute_raid_cargo_target(
+        _state(p_mix, targets=(tgt,)),
+        StrategyConfig(),
+        existing_plan=(p2_ignored,),
+        priority_resource_need={101: Resources(metal=500_000)},
+        now_ts=1_700_001_000.0,
+    )
+    assert res_fallback.action is None
