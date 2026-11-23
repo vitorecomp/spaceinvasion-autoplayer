@@ -62,6 +62,8 @@ def _boot_cancel_harness(
     running_research: dict[str, object] | None,
     abort_confirm_mode: str = "confirm",
     abort_handler_js: dict[str, object] | None = None,
+    top_show_confirm: bool = False,
+    top_abort_layer_html: str | None = None,
     active_planet_id: int = 100,
 ) -> tuple[E2ETestHarness, FakeSpaceInvasionServer, requests.Session]:
     clock: FakeClock = FrozenClock(GOLDEN_EPOCH)
@@ -106,6 +108,8 @@ def _boot_cancel_harness(
         running_research=running_research,
         abort_confirm_mode=abort_confirm_mode,
         abort_handler_js=abort_handler_js,
+        top_show_confirm=top_show_confirm,
+        top_abort_layer_html=top_abort_layer_html,
     )
     http = requests.Session()
     http.trust_env = False
@@ -134,11 +138,17 @@ def test_cancel_research_api_dry_run_default_then_live_cancel_records_history() 
             "top.framework.confirm": "function confirm(u) { return '?sid=super_secret_api_sid'; }",
         },
     }
+    pre_open_layer = (
+        '<div id="si.abortwarn" style="display: block;">'
+        '<span id="si.abortwarn-span">Cancel research? '
+        '<a href="?sid=super_secret_api_sid" onclick="abortCallback(true)">Yes</a></span></div>'
+    )
     with ExitStack() as stack:
         h, server, http = _boot_cancel_harness(
             stack,
             running_research=running,
             abort_handler_js=handler_js,
+            top_abort_layer_html=pre_open_layer,
             active_planet_id=100,
         )
 
@@ -177,6 +187,9 @@ def test_cancel_research_api_dry_run_default_then_live_cancel_records_history() 
         assert "sid=REDACTED" in str(dry_body["abort_handler_source"])
         assert "top.framework.confirm" in (dry_body["abort_handler_callees"] or {})
         assert "sid=REDACTED" in str(dry_body["abort_handler_callees"]["top.framework.confirm"])
+        assert dry_body["abort_layer_visible"] is True
+        assert 'id="si.abortwarn"' in str(dry_body["abort_layer_html"])
+        assert "sid=REDACTED" in str(dry_body["abort_layer_html"])
         assert "super_secret_api_sid" not in json.dumps(dry_body)
         assert server.running_research is not None
         assert server.action_log == []

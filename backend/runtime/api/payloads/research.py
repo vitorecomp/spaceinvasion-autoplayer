@@ -36,6 +36,9 @@ class CancelResearchInspection:
     abort_handler_where: str | None = field(default=None, metadata=OPT)
     abort_handler_source: str | None = field(default=None, metadata=OPT)
     abort_handler_callees: dict[str, str] = field(default_factory=dict, metadata=OPT)
+    abort_layer_visible: bool = field(default=False, metadata=OPT)
+    abort_layer_html: str | None = field(default=None, metadata=OPT)
+    abort_layer_candidates: list[str] = field(default_factory=list, metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -61,4 +64,6 @@ class CancelResearchResponse:
     abort_handler_where: str | None = field(default=None, metadata=OPT)
     abort_handler_source: str | None = field(default=None, metadata=OPT)
     abort_handler_callees: dict[str, str] = field(default_factory=dict, metadata=OPT)
+    abort_layer_visible: bool = field(default=False, metadata=OPT)
+    abort_layer_html: str | None = field(default=None, metadata=OPT)
     inspection: CancelResearchInspection | None = field(default=None, metadata=OPT)

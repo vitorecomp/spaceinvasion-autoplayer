@@ -244,6 +244,9 @@ export interface CancelResearchInspection {
   abort_handler_where?: string | null;
   abort_handler_source?: string | null;
   abort_handler_callees?: Record<string, string>;
+  abort_layer_visible?: boolean;
+  abort_layer_html?: string | null;
+  abort_layer_candidates?: string[];
   [key: string]: any;
 }
 
@@ -265,6 +268,8 @@ export interface CancelResearchResponse {
   abort_handler_where?: string | null;
   abort_handler_source?: string | null;
   abort_handler_callees?: Record<string, string>;
+  abort_layer_visible?: boolean;
+  abort_layer_html?: string | null;
   inspection?: CancelResearchInspection | null;
   [key: string]: any;
 }

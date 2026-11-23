@@ -5,13 +5,15 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import re
 from typing import Protocol, runtime_checkable
 
 from selenium.common.exceptions import UnexpectedAlertPresentException
 from selenium.webdriver.common.by import By
 
+from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.redaction import redact_text
-from backend.parsing.models import RunningResearchRow
+from backend.parsing.models import GameState, RunningResearchRow
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
 from backend.session.executor._cancel_research_js import (
@@ -59,6 +61,14 @@ class AbortHandlerInfo:
 
     def callees_dict(self) -> dict[str, str]:
         return dict(self.callees)
+
+
+@dataclass(frozen=True)
+class AbortLayerInfo:
+    """Read-only visibility and redacted `outerHTML` snapshot of top `#si.abortwarn`."""
+
+    visible: bool = False
+    html: str | None = None
 
 
 @dataclass(frozen=True)
@@ -313,6 +323,32 @@ def diff_visible_documents(
     return tuple((interactive + other)[:max_entries])
 
 
+_NEWPLANET_RE: re.Pattern[str] = re.compile(r"newplanet=(\d+)", re.IGNORECASE | re.ASCII)
+
+
+def resolve_research_planet_id_from_state(state: GameState) -> int | None:
+    """Return the planet_id named by `state.active_queues` for an active research job, if any."""
+    planets_by_coords = {normalize_coords(p.coords): p.planet_id for p in state.planets if normalize_coords(p.coords)}
+    planet_ids = {p.planet_id for p in state.planets}
+    for job in state.active_queues:
+        if job.category != "research":
+            continue
+        for candidate in (
+            normalize_coords(job.origin_coords),
+            extract_coords_from_text(job.name),
+            extract_coords_from_text(job.detail),
+        ):
+            if candidate and candidate in planets_by_coords:
+                return planets_by_coords[candidate]
+        for text in (job.name, job.detail):
+            match = _NEWPLANET_RE.search(text or "")
+            if match:
+                pid = int(match.group(1))
+                if pid in planet_ids:
+                    return pid
+    return None
+
+
 def build_cancel_inspection(
     row: RunningResearchRow | None,
     *,
@@ -322,6 +358,8 @@ def build_cancel_inspection(
     confirmation_detail: str | None = None,
     observed_after_click: Sequence[str] = (),
     abort_handler: AbortHandlerInfo | None = None,
+    abort_layer: AbortLayerInfo | None = None,
+    abort_layer_candidates: Sequence[str] = (),
 ) -> dict[str, object]:
     """Assemble the redacted inspection dictionary returned by `cancel_research`."""
     return {
@@ -346,4 +384,7 @@ def build_cancel_inspection(
         "abort_handler_where": abort_handler.where if abort_handler is not None else None,
         "abort_handler_source": abort_handler.source if abort_handler is not None else None,
         "abort_handler_callees": abort_handler.callees_dict() if abort_handler is not None else {},
+        "abort_layer_visible": abort_layer.visible if abort_layer is not None else False,
+        "abort_layer_html": abort_layer.html if abort_layer is not None else None,
+        "abort_layer_candidates": list(abort_layer_candidates),
     }

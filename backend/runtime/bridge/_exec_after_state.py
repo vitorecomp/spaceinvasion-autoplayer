@@ -342,6 +342,8 @@ def build_execution_summary(
                 "abort_handler_where",
                 "abort_handler_source",
                 "abort_handler_callees",
+                "abort_layer_visible",
+                "abort_layer_html",
                 "parsed",
                 "planned_counts",
                 "total_power",

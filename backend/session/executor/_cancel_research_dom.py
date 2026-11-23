@@ -23,6 +23,7 @@ from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLik
 from backend.session.executor._cancel_research_inspect import (
     ALERT_OR_SECURITY_ERRORS,
     SECURITY_ERRORS,
+    AbortLayerInfo,
     DocTarget,
     ElementSig,
     build_cancel_inspection,
@@ -32,6 +33,11 @@ from backend.session.executor._cancel_research_inspect import (
     el_is_displayed,
     snapshot_visible_documents,
     switch_to_document,
+)
+from backend.session.executor._cancel_research_layer import (
+    handle_top_abort_layer,
+    has_top_show_confirm,
+    inspect_abort_layer,
 )
 from backend.session.executor._dom import mark_frame_nav, safe_click
 from backend.session.executor._planet_state import (
@@ -93,6 +99,8 @@ class CancelClickOutcome:
     confirmation_kind: str | None = None
     confirmation_detail: str | None = None
     observed_after_click: tuple[str, ...] = ()
+    abort_layer: AbortLayerInfo | None = None
+    abort_layer_candidates: tuple[str, ...] = ()
     error: str | None = None
 
 
@@ -250,12 +258,17 @@ def _scan_documents_for_confirm_button(
         if len(btns) == 1:
             return _click_layer_confirm_button(ctx, client, doc.label, btns[0], nav_token=nav_token)
         if len(btns) > 1:
+            stay_note = (
+                "confirmation layer stays open in the top document."
+                if doc.label == "top"
+                else "confirmation layer left open without clicking or closing."
+            )
             return CancelClickOutcome(
                 confirmation_kind="ambiguous_layer",
                 observed_after_click=tuple(describe_element_in_doc(doc.label, el) for el in btns[:10]),
                 error=(
                     f"Aborted: {len(btns)} visible controls matched ABORT_CONFIRM_BUTTON_SELECTOR in {doc.label}; "
-                    "confirmation layer left open without clicking or closing (the next page load removes it)."
+                    f"{stay_note}"
                 ),
             )
     return None
@@ -296,10 +309,13 @@ def _handle_post_click_confirmation(
     _check_frame_guards_safe(client)
     after_snapshots = snapshot_visible_documents(client)
     appeared = diff_visible_documents(before_snapshots, after_snapshots)
+    layer_info = inspect_abort_layer(client)
     if appeared:
+        in_top = any(item.startswith("[top]") for item in appeared)
+        where_note = "in the top document" if in_top else "without closing"
         err = (
             "Aborted: clicked cancel anchor and a confirmation layer appeared, but no button matched "
-            "ABORT_CONFIRM_BUTTON_SELECTOR; left it open without clicking or closing (the next page load removes it)."
+            f"ABORT_CONFIRM_BUTTON_SELECTOR; nothing clicked, layer stays open {where_note}."
         )
     else:
         err = (
@@ -309,13 +325,15 @@ def _handle_post_click_confirmation(
     return CancelClickOutcome(
         confirmation_kind="unmatched_after_click",
         observed_after_click=appeared,
+        abort_layer=layer_info,
         error=err,
     )
 
 
 def click_and_confirm_cancel_anchor(ctx: ExecutorContext, client: BrowserClientLike) -> CancelClickOutcome:
     """Click the unique `handleAbortRequest(` anchor and accept any confirm dialog or layer."""
-    before_snapshots = snapshot_visible_documents(client)
+    use_top_layer = has_top_show_confirm(client)
+    before_snapshots = {} if use_top_layer else snapshot_visible_documents(client)
     cancel_el, anchor_err = _find_live_cancel_anchor(client)
     if anchor_err is not None or cancel_el is None:
         return CancelClickOutcome(error=anchor_err or "Aborted: cancel anchor missing.")
@@ -330,4 +348,21 @@ def click_and_confirm_cancel_anchor(ctx: ExecutorContext, client: BrowserClientL
         raise
     except (ElementNotInteractableException, StaleElementReferenceException, WebDriverException) as exc:
         return CancelClickOutcome(error=f"Aborted: failed to click cancel anchor ({type(exc).__name__}).")
+    if use_top_layer:
+        res = handle_top_abort_layer(
+            ctx,
+            client,
+            nav_token,
+            try_accept_js_confirm=_try_accept_js_confirm,
+            frame_token_changed=_frame_token_changed,
+        )
+        return CancelClickOutcome(
+            nav_token=res.nav_token,
+            confirmation_kind=res.confirmation_kind,
+            confirmation_detail=res.confirmation_detail,
+            observed_after_click=res.abort_layer_candidates,
+            abort_layer=res.abort_layer,
+            abort_layer_candidates=res.abort_layer_candidates,
+            error=res.error,
+        )
     return _handle_post_click_confirmation(ctx, client, nav_token, before_snapshots)

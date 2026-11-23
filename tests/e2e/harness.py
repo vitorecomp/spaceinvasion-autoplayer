@@ -287,6 +287,11 @@ class FakeSpaceInvasionServer:
         running_research: Optional[dict[str, Any]] = None,
         abort_confirm_mode: str = "confirm",
         abort_handler_js: Optional[dict[str, Any]] = None,
+        top_show_confirm: bool = False,
+        top_abort_layer_html: Optional[str] = None,
+        abort_layer_question: str = "Do you really want to cancel this research?",
+        abort_layer_buttons_html: Optional[str] = None,
+        abort_layer_never_opens: bool = False,
         cancel_research_fails: bool = False,
         include_planet_switcher: bool = True,
         tutorial: Optional[dict[str, Any]] = None,
@@ -332,6 +337,11 @@ class FakeSpaceInvasionServer:
         self.abort_handler_js: Optional[dict[str, Any]] = (
             dict(abort_handler_js) if abort_handler_js is not None else None
         )
+        self.top_show_confirm: bool = bool(top_show_confirm)
+        self.top_abort_layer_html: Optional[str] = top_abort_layer_html
+        self.abort_layer_question: str = str(abort_layer_question)
+        self.abort_layer_buttons_html: Optional[str] = abort_layer_buttons_html
+        self.abort_layer_never_opens: bool = bool(abort_layer_never_opens)
         self.cancel_research_fails: bool = bool(cancel_research_fails)
         self.include_planet_switcher: bool = bool(include_planet_switcher)
         self.tutorial: Optional[dict[str, Any]] = tutorial
@@ -1555,6 +1565,15 @@ class FakeWebElement:
         frame = self._assert_fresh()
         tag_name = str(self._tag.name or "").lower()
 
+        if self._frame_id is None and self._driver._pending_abort_url:
+            act_str = f"{self._tag.get('onclick') or ''} {self._tag.get('href') or ''}"
+            if "abortCallback(true)" in act_str or "abortCallback(1)" in act_str:
+                pending = self._driver._pending_abort_url
+                self._driver._pending_abort_url = None
+                self._driver._top_abort_layer_html = '<div id="si.abortwarn" style="display: none;"></div>'
+                self._driver._navigate_frame("F_Hauptframe", pending)
+                return
+
         if tag_name == "option":
             parent_sel = self._tag.find_parent("select")
             if parent_sel is not None:
@@ -1676,6 +1695,19 @@ class FakeWebElement:
                         f'<button type="button" data-action="confirm" data-abort-url="{abort_url}">Yes 1</button>'
                         f'<button type="button" data-action="confirm" data-abort-url="{abort_url}">Yes 2</button></div>'
                     )
+                elif mode == "top_show_confirm" and abort_url:
+                    self._driver._pending_abort_url = abort_url
+                    if not self._driver.server.abort_layer_never_opens:
+                        q_txt = self._driver.server.abort_layer_question
+                        btns_html = self._driver.server.abort_layer_buttons_html or (
+                            '<button type="button" onclick="abortCallback(true)">Yes</button>'
+                            '<button type="button" onclick="abortCallback(false)">No</button>'
+                        )
+                        self._driver._top_abort_layer_html = (
+                            '<div id="si.abortwarn" style="display: block;">'
+                            f'<span id="si.abortwarn-span"><table><tr><td>{q_txt}</td></tr>'
+                            f"<tr><td>{btns_html}</td></tr></table></span></div>"
+                        )
                 elif mode == "other_frame_unknown_layer":
                     navi = self._driver._frames.get("F_Navi")
                     if navi is not None:
@@ -1800,6 +1832,8 @@ class FakeDriver:
         self.current_window_handle = "game_tab"
         self._current_frame: Optional[str] = None
         self._top_extra_html: list[str] = []
+        self._top_abort_layer_html: str = server.top_abort_layer_html or ""
+        self._pending_abort_url: Optional[str] = None
         self._cached_top_source: Optional[str] = None
         self._cached_top_soup: Optional[BeautifulSoup] = None
         sq = server.sid_query()
@@ -1833,7 +1867,7 @@ class FakeDriver:
         if self._current_frame is None:
             sq = self.server.sid_query()
             sq_amp = f"&{sq}" if sq else ""
-            extra_top = "".join(self._top_extra_html)
+            extra_top = "".join(self._top_extra_html) + self._top_abort_layer_html
             return (
                 "<html><body>"
                 f'<iframe id="F_Navi" src="indexInternal.es?action=internalMenu{sq_amp}"></iframe>'
@@ -1927,6 +1961,17 @@ class FakeDriver:
             if self.server.abort_handler_js is not None:
                 return dict(self.server.abort_handler_js)
             return {"where": "missing", "source": None, "callees": {}}
+
+        if "top.showConfirm" in text and "typeof" in text:
+            return bool(self.server.top_show_confirm)
+
+        if "si.abortwarn" in text and "outerHTML" in text:
+            hit_tag = self._active_soup().find(id="si.abortwarn")
+            if hit_tag is None:
+                return {"exists": False, "visible": False, "html": None}
+            st = str(hit_tag.get("style") or "").replace(" ", "").lower()
+            vis = "display:none" not in st and "visibility:hidden" not in st
+            return {"exists": True, "visible": vis, "html": str(hit_tag)[:4000]}
 
         # Handle compound ready/href/token probe from `_wait_frame_ready`
         if "return {" in text and "document.readyState" in text and "location.href" in text:

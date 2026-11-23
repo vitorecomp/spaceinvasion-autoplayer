@@ -7,7 +7,6 @@ from dataclasses import replace
 import re
 
 from backend.core import catalog
-from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.model import PlannedAction
 from backend.parsing.models import GameState, RunningResearchRow
 from backend.parsing.pages import ABORT_HREF_PREFIX, parse_running_research_row
@@ -18,7 +17,13 @@ from backend.session.executor._cancel_research_dom import (
     click_and_confirm_cancel_anchor,
     switch_to_research_planet,
 )
-from backend.session.executor._cancel_research_inspect import AbortHandlerInfo, inspect_abort_handler
+from backend.session.executor._cancel_research_inspect import (
+    AbortHandlerInfo,
+    AbortLayerInfo,
+    inspect_abort_handler,
+    resolve_research_planet_id_from_state,
+)
+from backend.session.executor._cancel_research_layer import inspect_abort_layer
 from backend.session.executor._planet_state import (
     confirmed_planet_mismatch_id,
     extract_selected_planet_id,
@@ -29,7 +34,6 @@ from backend.session.executor._protocols import BrowserClientLike, ExecutorConte
 from backend.session.executor._types import ExecutionResult, call_with_interactive_priority, safe_str
 from backend.session.executor.planet_select import PlanetSelector
 
-_NEWPLANET_RE: re.Pattern[str] = re.compile(r"newplanet=(\d+)", re.IGNORECASE | re.ASCII)
 _GENERIC_RESEARCH_NAME_RE: re.Pattern[str] = re.compile(r"research\s+\d+", re.IGNORECASE | re.ASCII)
 
 __all__ = [
@@ -37,29 +41,6 @@ __all__ = [
     "execute_cancel_research_impl",
     "resolve_research_planet_id_from_state",
 ]
-
-
-def resolve_research_planet_id_from_state(state: GameState) -> int | None:
-    """Return the planet_id named by `state.active_queues` for an active research job, if any."""
-    planets_by_coords = {normalize_coords(p.coords): p.planet_id for p in state.planets if normalize_coords(p.coords)}
-    planet_ids = {p.planet_id for p in state.planets}
-    for job in state.active_queues:
-        if job.category != "research":
-            continue
-        for candidate in (
-            normalize_coords(job.origin_coords),
-            extract_coords_from_text(job.name),
-            extract_coords_from_text(job.detail),
-        ):
-            if candidate and candidate in planets_by_coords:
-                return planets_by_coords[candidate]
-        for text in (job.name, job.detail):
-            match = _NEWPLANET_RE.search(text or "")
-            if match:
-                pid = int(match.group(1))
-                if pid in planet_ids:
-                    return pid
-    return None
 
 
 def _expected_research_identity(
@@ -196,8 +177,10 @@ def _abort_result(
     outcome: CancelClickOutcome | None = None,
     observed_after_click: Sequence[str] = (),
     abort_handler: AbortHandlerInfo | None = None,
+    abort_layer: AbortLayerInfo | None = None,
 ) -> ExecutionResult:
     obs = observed_after_click or (outcome.observed_after_click if outcome is not None else ())
+    eff_layer = abort_layer if abort_layer is not None else (outcome.abort_layer if outcome is not None else None)
     return ExecutionResult(
         executed=False,
         dry_run=dry_run,
@@ -213,6 +196,8 @@ def _abort_result(
             confirmation_detail=outcome.confirmation_detail if outcome is not None else None,
             observed_after_click=obs,
             abort_handler=abort_handler,
+            abort_layer=eff_layer,
+            abort_layer_candidates=outcome.abort_layer_candidates if outcome is not None else (),
         ),
     )
 
@@ -305,6 +290,8 @@ def _execute_live_cancel(
             matches_expected=True,
             confirmation_kind=outcome.confirmation_kind,
             confirmation_detail=outcome.confirmation_detail,
+            abort_layer=outcome.abort_layer,
+            abort_layer_candidates=outcome.abort_layer_candidates,
         ),
     )
 
@@ -344,6 +331,7 @@ def execute_cancel_research_impl(
             resolved_act, nav_err, dry_run=dry_run, row=row, page_pid=page_pid, validation_error=nav_err
         )
     abort_handler = inspect_abort_handler(client) if dry_run else None
+    abort_layer = inspect_abort_layer(client) if dry_run else None
     if row is None:
         msg = "No research is currently running on internalResearch."
         return _abort_result(
@@ -354,6 +342,7 @@ def execute_cancel_research_impl(
             validated=dry_run,
             validation_error=None if dry_run else msg,
             abort_handler=abort_handler,
+            abort_layer=abort_layer,
         )
 
     mismatch_msg = _check_row_matches(
@@ -372,6 +361,7 @@ def execute_cancel_research_impl(
             page_pid=page_pid,
             validation_error=mismatch_msg,
             abort_handler=abort_handler,
+            abort_layer=abort_layer,
         )
 
     if dry_run:
@@ -392,6 +382,7 @@ def execute_cancel_research_impl(
             matches_expected=True,
             validated=True,
             abort_handler=abort_handler,
+            abort_layer=abort_layer,
         )
 
     return _execute_live_cancel(ctx, selector, client, state, resolved_act, row, page_pid)
