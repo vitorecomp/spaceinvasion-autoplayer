@@ -1,15 +1,15 @@
 {
  "actions": [
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=3&sid=goldensid0001#3",
+   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=2&sid=goldensid0001#2",
    "cost": {
-    "kryptonite": 26609,
+    "kryptonite": 3513,
     "metal": 0,
-    "pig_iron": 43541,
+    "pig_iron": 10539,
     "spice": 0
    },
-   "duration_seconds": 1197.27,
-   "duration_text": "19m 57s",
+   "duration_seconds": 230.65,
+   "duration_text": "3m 51s",
    "eta_bottleneck": null,
    "executable_now": true,
    "kind": "BUILD",
@@ -24,62 +24,27 @@
    "planet_coords": "03:124:09",
    "planet_id": 20004,
    "priority": "P1",
-   "reason": "AI-Planner #1: build Kryptonite mine L16",
-   "target_id": 3,
-   "target_level": 16,
-   "target_name": "Kryptonite mine",
-   "total_eta": "20m",
-   "total_hours": 0.332576,
-   "total_seconds": 1197.27,
+   "reason": "AI-Planner #1: build Blast furnace L13 (payback 0.0d)",
+   "target_id": 2,
+   "target_level": 13,
+   "target_name": "Blast furnace",
+   "total_eta": "4m",
+   "total_hours": 0.064071,
+   "total_seconds": 230.65,
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=3&sid=goldensid0001#3",
+   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=2&sid=goldensid0001#2",
    "cost": {
-    "kryptonite": 208883,
+    "kryptonite": 143370,
     "metal": 0,
-    "pig_iron": 341808,
+    "pig_iron": 430108,
     "spice": 0
    },
-   "duration_seconds": 6892.43,
-   "duration_text": "1h 54m",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P1",
-   "reason": "AI-Planner #3: build Kryptonite mine L21",
-   "target_id": 3,
-   "target_level": 21,
-   "target_name": "Kryptonite mine",
-   "total_eta": "1.9h",
-   "total_hours": 1.914563,
-   "total_seconds": 6892.43,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=3&sid=goldensid0001#3",
-   "cost": {
-    "kryptonite": 719172,
-    "metal": 0,
-    "pig_iron": 1176827,
-    "spice": 0
-   },
-   "duration_seconds": 2617.31,
-   "duration_text": "43m 37s",
+   "duration_seconds": 761.36,
+   "duration_text": "12m 41s",
    "eta_bottleneck": null,
    "executable_now": true,
    "kind": "BUILD",
@@ -94,13 +59,48 @@
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "priority": "P1",
-   "reason": "AI-Planner #4: build Kryptonite mine L24",
-   "target_id": 3,
-   "target_level": 24,
-   "target_name": "Kryptonite mine",
-   "total_eta": "44m",
-   "total_hours": 0.72703,
-   "total_seconds": 2617.31,
+   "reason": "AI-Planner #3: build Blast furnace L22 (payback 0.1d)",
+   "target_id": 2,
+   "target_level": 22,
+   "target_name": "Blast furnace",
+   "total_eta": "13m",
+   "total_hours": 0.211488,
+   "total_seconds": 761.36,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
+   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=2&sid=goldensid0001#2",
+   "cost": {
+    "kryptonite": 216488,
+    "metal": 0,
+    "pig_iron": 649463,
+    "spice": 0
+   },
+   "duration_seconds": 10423.48,
+   "duration_text": "2h 53m",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "BUILD",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:11",
+   "planet_id": 20002,
+   "priority": "P1",
+   "reason": "AI-Planner #4: build Blast furnace L23 (payback 0.3d)",
+   "target_id": 2,
+   "target_level": 23,
+   "target_name": "Blast furnace",
+   "total_eta": "2.9h",
+   "total_hours": 2.895411,
+   "total_seconds": 10423.48,
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
@@ -129,7 +129,7 @@
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "priority": "P1",
-   "reason": "AI-Planner #22: research Mining technology L12",
+   "reason": "AI-Planner #63: research Mining technology L12 (payback 2.1d)",
    "target_id": 1,
    "target_level": 12,
    "target_name": "Mining technology",
@@ -143,9 +143,9 @@
  ],
  "field_conflicts": [
   {
-   "blocked_building_key": "b3",
-   "blocked_building_name": "Kryptonite mine",
-   "blocked_target_level": 20,
+   "blocked_building_key": "b2",
+   "blocked_building_name": "Blast furnace",
+   "blocked_target_level": 17,
    "candidate_building_key": "b7",
    "candidate_building_name": "Development center",
    "candidate_level": 12,
@@ -223,18 +223,18 @@
      "planned_for_demolition": false
     },
     {
-     "building_id": 2,
-     "building_key": "b2",
-     "building_name": "Blast furnace",
-     "current_level": 16,
-     "is_power_plant": false,
-     "planned_for_demolition": false
-    },
-    {
      "building_id": 3,
      "building_key": "b3",
      "building_name": "Kryptonite mine",
      "current_level": 19,
+     "is_power_plant": false,
+     "planned_for_demolition": false
+    },
+    {
+     "building_id": 2,
+     "building_key": "b2",
+     "building_name": "Blast furnace",
+     "current_level": 16,
      "is_power_plant": false,
      "planned_for_demolition": false
     },
@@ -247,7 +247,7 @@
      "planned_for_demolition": false
     }
    ],
-   "conflict_key": "p20003:b3:L20",
+   "conflict_key": "p20003:b2:L17",
    "fields_max": 188,
    "fields_used": 188,
    "planet_coords": "03:121:04",
@@ -274,8 +274,8 @@
    "kind": "BUILD",
    "planet_id": 20004,
    "priority": "P1",
-   "target_level": 16,
-   "target_name": "Kryptonite mine"
+   "target_level": 13,
+   "target_name": "Blast furnace"
   },
   "total": 4
  }
