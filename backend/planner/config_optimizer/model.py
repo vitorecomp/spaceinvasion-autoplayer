@@ -8,12 +8,9 @@ import copy
 import numpy as np
 
 from backend.core.coercion import coerce_finite_float, coerce_int
-from backend.planner.config_optimizer._model_plans import (
-    build_planet_plan,
-    build_planet_plans,
-    plan_research_levels,
-)
+from backend.planner.config_optimizer._model_plans import build_planet_plan, build_planet_plans, plan_research_levels
 from backend.planner.config_optimizer._protocols import as_float_dict, as_int_dict, map_int
+from backend.planner.config_optimizer._solar_co import apply_virtual_solar_energy, compute_model_solar_arrays
 from backend.planner.config_optimizer.catalog_math import (
     building_cost_map,
     building_level_flows,
@@ -63,12 +60,12 @@ def upgrade_cost_tables(
 
 
 def _format_model_planet_label(plan: Mapping[str, object]) -> str:
-    name = str(plan.get("name") or "").strip()
-    coords = str(plan.get("coords") or "").strip()
-    slot_idx = plan["slot_index"]
-    if name and name != coords:
-        return f"{name} [{coords}] (slot {slot_idx})"
-    return f"{coords} (slot {slot_idx})"
+    name, coords, slot_idx = (
+        str(plan.get("name") or "").strip(),
+        str(plan.get("coords") or "").strip(),
+        plan["slot_index"],
+    )
+    return f"{name} [{coords}] (slot {slot_idx})" if (name and name != coords) else f"{coords} (slot {slot_idx})"
 
 
 class EmpireProductionModel:
@@ -116,6 +113,9 @@ class EmpireProductionModel:
             key: np.array([as_int_dict(plan["fixed_levels"])[key] for plan in planet_plans], dtype=np.int64)
             for key in first_fixed
         }
+        self.has_virtual_solar, self.solar_b5_floor, self.solar_cap_energy, self.solar_cell_energy = (
+            compute_model_solar_arrays(planet_plans)
+        )
         return int(self.max_levels.max()) if self.max_levels.size else 0
 
     def _init_flow_tables(
@@ -218,6 +218,8 @@ class EmpireProductionModel:
                 self.cost_tables[planet].tobytes(),
                 self.warehouse_cost_tables[planet].tobytes(),
                 planet == self.central_planet,
+                int(self.solar_b5_floor[planet]),
+                float(self.solar_cap_energy[planet]),
             )
             for planet in range(planet_count)
         ]
@@ -275,6 +277,11 @@ class EmpireProductionModel:
             :, planet_axis, building_axis, levels
         ].sum(axis=3)
         flows: dict[str, FloatArray] = dict(zip(PRODUCTION_FLOW_KEYS, totals, strict=True))
+        virtual_solar: FloatArray | None = None
+        if self.has_virtual_solar:
+            flows["energy_produced"], virtual_solar = apply_virtual_solar_energy(
+                self, levels, planets_idx, flows["energy_produced"], flows["energy_used"]
+            )
 
         power_ratio: FloatArray = np.ones_like(flows["energy_used"])
         np.divide(flows["energy_produced"], flows["energy_used"], out=power_ratio, where=flows["energy_used"] > 0.0)
@@ -350,6 +357,7 @@ class EmpireProductionModel:
             "planet_warehouse_levels": warehouses,
             "planet_fields_needed": fields_needed,
             "planet_fits": planet_fits,
+            **({"planet_virtual_solar_energy": virtual_solar} if virtual_solar is not None else {}),
         }
 
     def ships_per_month(self, levels: IntArray) -> FloatArray:

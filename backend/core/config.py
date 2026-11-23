@@ -131,6 +131,10 @@ class StrategyConfig:
     allow_synth_nodes: bool = False
     space_pass_status_enabled: bool = True
     forbid_planetary_solar: bool = False
+    solar_cells_mode: str = "off"
+    solar_cells_trial_planet_id: int = 0
+    solar_vs_fusion_cost_ratio: float = 0.5
+    solar_cells_max_per_planet: int = 1000
     storage_warn_ratio: float = 0.85
     blast_pig_iron_max_share: float = 0.70
     combat_safety_margin: float = 1.4
@@ -237,12 +241,15 @@ def _coerce_setting_from_spec(spec: SettingSpec, raw_val: object) -> object:
             return _coerce_playstyle(raw_val)
         if isinstance(raw_val, os.PathLike):
             ok, fsp = _safe_fspath(raw_val)
-            raw_val = fsp if ok else "priority"
-        if isinstance(raw_val, (Mapping, list, tuple, set, frozenset, int, float, bool)):
-            raw_val = "priority"
+            raw_val = fsp if ok else str(spec.default)
+        if isinstance(raw_val, (Mapping, list, tuple, set, frozenset, int, float, bool)) or raw_val is None:
+            raw_val = str(spec.default)
         elif isinstance(raw_val, (bytes, bytearray)):
             raw_val = _decode_cfg_bytes(raw_val)
-        return normalize_planner_mode(raw_val)
+        if spec.key == "planner_mode":
+            return normalize_planner_mode(raw_val)
+        norm = str(raw_val).strip().lower()
+        return norm if (not spec.enum_values or norm in spec.enum_values) else str(spec.default)
     if spec.kind in ("int", "planet_id"):
         default_i = int(spec.default) if isinstance(spec.default, int) else 0
         val_i = _safe_cfg_int(raw_val, default_i)

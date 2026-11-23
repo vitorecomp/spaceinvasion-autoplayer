@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import copy
 
+from backend.core.catalog import resolve_solar_params
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner.ai._types import (
     DEFAULT_AI_PLANNER_PARAMS,
@@ -69,6 +70,23 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
             }
         else:
             merged.pop("warm_start_genes", None)
+    solar_keys = (
+        "solar_cells_mode",
+        "solar_cells_trial_planet_id",
+        "solar_vs_fusion_cost_ratio",
+        "solar_cells_max_per_planet",
+    )
+    explicit_solar = isinstance(raw_params, Mapping) and any(k in raw_params for k in solar_keys)
+    if explicit_solar or any(k in merged for k in solar_keys):
+        solar_cfg = resolve_solar_params(merged)
+        if solar_cfg.mode == "off" and not (isinstance(raw_params, Mapping) and "solar_cells_mode" in raw_params):
+            for s_key in solar_keys:
+                merged.pop(s_key, None)
+        else:
+            merged["solar_cells_mode"] = solar_cfg.mode
+            merged["solar_cells_trial_planet_id"] = solar_cfg.trial_planet_id
+            merged["solar_vs_fusion_cost_ratio"] = solar_cfg.vs_fusion_cost_ratio
+            merged["solar_cells_max_per_planet"] = solar_cfg.max_per_planet
     return merged
 
 

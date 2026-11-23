@@ -14,6 +14,7 @@ from backend.planner.ai._reconcile_helpers import (
     match_step_planet,
     resource_value,
 )
+from backend.planner.ai._reconcile_solar import apply_early_ship_steps
 from backend.planner.ai._transport_helpers import (
     apply_program_research_need,
     best_donor_travel_sec,
@@ -194,25 +195,29 @@ def _apply_early_preship_steps(
     steps: Sequence[object],
     *,
     prog_active: bool,
-    planets_by_id: Mapping[int, PlanetLike],
-    planets_by_coords: Mapping[str, PlanetLike],
-    normal_planets: Sequence[PlanetLike],
+    planet_index: tuple[Mapping[int, PlanetLike], Mapping[str, PlanetLike], Sequence[PlanetLike]],
     lab_planet: PlanetLike | None,
     empire_ships: Mapping[str, int],
     researches: Mapping[str, int],
     research_now: Mapping[str, int],
     eff_buildings_by_pid: Mapping[int, Mapping[str, int]],
     eff_researches: Mapping[str, int],
-    queue_rem_by_pid: Mapping[int, float],
-    exec_dur_by_pid: Mapping[int, float],
-    research_rem_sec: float,
-    exec_res_dur: float,
-    exec_cost_by_pid: Mapping[int, Sequence[float]],
-    inbound_cargo_by_pid: Mapping[int, Sequence[float]],
+    queue_timing: tuple[
+        Mapping[int, float],
+        Mapping[int, float],
+        float,
+        float,
+        Mapping[int, Sequence[float]],
+        Mapping[int, Sequence[float]],
+    ],
     needs: dict[int, dict[str, object]],
     dispatch_delay_sec: float,
     speedup: float,
 ) -> None:
+    planets_by_id, planets_by_coords, normal_planets = planet_index
+    queue_rem_by_pid, exec_dur_by_pid, research_rem_sec, exec_res_dur, exec_cost_by_pid, inbound_cargo_by_pid = (
+        queue_timing
+    )
     early_checked_planets: set[int] = set(needs.keys())
     early_checked_research = False
     for step in steps:
@@ -272,6 +277,26 @@ def _apply_early_preship_steps(
             )
 
 
+def _collect_early_transport_setup(
+    state: GameStateLike,
+    plan_result: Mapping[str, object],
+    normal_planets: Sequence[PlanetLike],
+) -> tuple[float, dict[str, int], float, dict[str, int]]:
+    raw_meta = plan_result.get("meta_parameters")
+    meta: Mapping[str, object] = raw_meta if isinstance(raw_meta, Mapping) else {}
+    dispatch_delay_sec = (
+        min(1440.0, max(0.0, coerce_finite_float(meta.get("transport_dispatch_delay_minutes"), 120.0))) * 60.0
+    )
+    empire_ships = {
+        sk: sum(max(0, int((p.ships or {}).get(sk, 0) or 0)) for p in normal_planets) for sk in ("s1", "s2", "s3")
+    }
+    speedup = safe_speedup(state, {})
+    research_now = {
+        str(key): max(0, int((state.researches or {}).get(str(key), 0) or 0)) for key, _ in research_catalog()
+    }
+    return dispatch_delay_sec, empire_ships, speedup, research_now
+
+
 def compute_early_transport_needs(
     state: GameStateLike,
     plan_result: Mapping[str, object],
@@ -290,20 +315,9 @@ def compute_early_transport_needs(
     if len(normal_planets) < 2:
         return {}
 
-    raw_meta = plan_result.get("meta_parameters")
-    meta: Mapping[str, object] = raw_meta if isinstance(raw_meta, Mapping) else {}
-    dispatch_delay_sec = (
-        min(1440.0, max(0.0, coerce_finite_float(meta.get("transport_dispatch_delay_minutes"), 120.0))) * 60.0
+    dispatch_delay_sec, empire_ships, speedup, research_now = _collect_early_transport_setup(
+        state, plan_result, normal_planets
     )
-    empire_ships: dict[str, int] = {"s1": 0, "s2": 0, "s3": 0}
-    for planet in normal_planets:
-        for sk in ("s1", "s2", "s3"):
-            empire_ships[sk] += max(0, int((planet.ships or {}).get(sk, 0) or 0))
-
-    speedup = safe_speedup(state, {})
-    research_now = {
-        str(key): max(0, int((state.researches or {}).get(str(key), 0) or 0)) for key, _ in research_catalog()
-    }
     lab_idx = select_lab_planet_index(state, normal_planets)
     base_hours_fn = make_base_hours_fn()
 
@@ -343,24 +357,36 @@ def compute_early_transport_needs(
         needs=needs,
         dispatch_delay_sec=dispatch_delay_sec,
     )
+    initial_need_pids = set(needs.keys())
     _apply_early_preship_steps(
         steps,
         prog_active=prog_active,
-        planets_by_id=planets_by_id,
-        planets_by_coords=planets_by_coords,
-        normal_planets=normal_planets,
+        planet_index=(planets_by_id, planets_by_coords, normal_planets),
         lab_planet=lab_planet,
         empire_ships=empire_ships,
         researches=state.researches or {},
         research_now=research_now,
         eff_buildings_by_pid=eff_buildings_by_pid,
         eff_researches=eff_researches,
-        queue_rem_by_pid=queue_rem_by_pid,
-        exec_dur_by_pid=exec_dur_by_pid,
-        research_rem_sec=research_rem_sec,
-        exec_res_dur=exec_res_dur,
-        exec_cost_by_pid=exec_cost_by_pid,
-        inbound_cargo_by_pid=inbound_by_pid,
+        queue_timing=(
+            queue_rem_by_pid,
+            exec_dur_by_pid,
+            research_rem_sec,
+            exec_res_dur,
+            exec_cost_by_pid,
+            inbound_by_pid,
+        ),
+        needs=needs,
+        dispatch_delay_sec=dispatch_delay_sec,
+        speedup=speedup,
+    )
+    apply_early_ship_steps(
+        state,
+        steps,
+        planet_index=(planets_by_id, planets_by_coords, normal_planets),
+        ship_and_research=(empire_ships, research_now),
+        in_progress_maps=(eff_buildings_by_pid, queue_rem_by_pid, exec_dur_by_pid, exec_cost_by_pid, inbound_by_pid),
+        initial_need_pids=initial_need_pids,
         needs=needs,
         dispatch_delay_sec=dispatch_delay_sec,
         speedup=speedup,

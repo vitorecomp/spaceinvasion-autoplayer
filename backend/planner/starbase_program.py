@@ -163,7 +163,7 @@ def compute_hub_reserved_cost(
     *,
     extra_reserved: object | None = None,
 ) -> Resources:
-    """Return cost reserved for the hub's next planned `BUILD`/`WAIT_RESOURCES` and `RESEARCH` steps."""
+    """Return cost reserved for the hub's next planned `BUILD`/`WAIT_RESOURCES`, `RESEARCH`, and P1 `BUILD_SHIP` steps."""
     hub_pid = int(hub.planet_id)
     totals = [0, 0, 0, 0]
     saw_build = False
@@ -180,23 +180,26 @@ def compute_hub_reserved_cost(
             totals[2] += rc_cost.kryptonite * mult
             totals[3] += rc_cost.spice * mult
             continue
-        if rsn.startswith(STARBASE_PROGRAM_PREFIX) or act.kind == "BUILD_SHIP" or "[Raid cargo target]" in rsn:
+        if rsn.startswith(STARBASE_PROGRAM_PREFIX) or "[Raid cargo target]" in rsn:
             continue
         cost = as_resources(act.cost)
         if cost.is_zero():
             continue
+        mult = 1
         if act.kind in ("BUILD", "WAIT_RESOURCES") and not saw_build:
             saw_build = True
         elif act.kind == "RESEARCH" and not saw_research:
-            if "running" in str(act.reason or "").lower():
+            if "running" in rsn.lower():
                 continue
             saw_research = True
+        elif act.kind == "BUILD_SHIP" and str(act.priority or "").strip().upper() == "P1":
+            mult = max(1, coerce_int(act.target_level, 1))
         else:
             continue
-        totals[0] += cost.pig_iron
-        totals[1] += cost.metal
-        totals[2] += cost.kryptonite
-        totals[3] += cost.spice
+        totals[0] += cost.pig_iron * mult
+        totals[1] += cost.metal * mult
+        totals[2] += cost.kryptonite * mult
+        totals[3] += cost.spice * mult
     if extra_reserved is not None:
         ex = as_resources(extra_reserved)
         totals[0] += ex.pig_iron

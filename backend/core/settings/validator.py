@@ -14,10 +14,12 @@ from backend.core.settings.schema import (
 from backend.core.settings.specs_combat import COMBAT_SPECS, RUNTIME_SPECS
 from backend.core.settings.specs_core import DOCTRINE_SPECS, ECONOMY_SPECS
 from backend.core.settings.specs_galaxy import GALAXY_SPECS
+from backend.core.settings.specs_solar import SOLAR_SPECS
 
 ALL_SETTING_SPECS: tuple[SettingSpec, ...] = (
     *DOCTRINE_SPECS,
     *ECONOMY_SPECS,
+    *SOLAR_SPECS,
     *GALAXY_SPECS,
     *COMBAT_SPECS,
     *RUNTIME_SPECS,

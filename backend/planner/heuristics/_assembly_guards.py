@@ -23,7 +23,12 @@ from backend.planner.heuristics._common import (
     _safe_strategy_str,
     _ship_offer_map,
 )
-from backend.planner.heuristics._queues import _eff_level
+from backend.planner.heuristics._queues import (
+    _eff_level,
+    _effective_building_levels_and_energy,
+    queued_solar_cells_for_planet,
+)
+from backend.planner.heuristics._solar_power import plan_solar_cells_power_actions
 from backend.planner.heuristics._tutorial_tasks import _tutorial_colonize_task
 from backend.planner.heuristics._types import SOLAR_CELLS_ID, WEAPONS_FACTORY, PlannedAction
 
@@ -151,6 +156,50 @@ def _append_asteroid_solar_guard(
     )
 
 
+def _try_append_planetary_hot_solar_guard(
+    planet: PlanetState,
+    *,
+    solar_enabled: bool,
+    forbid_solar: bool,
+    solar_base_raw: Mapping[str, object],
+    cfg: StrategyConfig,
+    plan: list[PlannedAction],
+) -> bool:
+    if solar_enabled or forbid_solar or not cfg.allow_shipyard or planet.building_level(WEAPONS_FACTORY) < 1:
+        return False
+    solar_offer = _ship_offer_map(planet).get(SOLAR_CELLS_ID)
+    if solar_offer is None or not solar_offer.can_build:
+        return False
+    f_rem = _safe_strategy_int(planet.fields_remaining, 0)
+    hot_tight = (
+        _safe_strategy_int(planet.fields_max, 0) > 0
+        and 0 < f_rem <= _safe_strategy_int(cfg.min_free_fields_warning, 20)
+        and _safe_strategy_int(planet.temperature, 0) >= _safe_strategy_int(cfg.hot_planet_solar_temp_threshold, 40)
+    )
+    if _planet_has_free_building_fields(planet) and not hot_tight:
+        return False
+    solar_cost = solar_offer.cost if not solar_offer.cost.is_zero() else _resources_from_dict(solar_base_raw)
+    plan.append(
+        PlannedAction(
+            priority="P1",
+            kind="BUILD_SHIP",
+            planet_id=planet.planet_id,
+            planet_coords=_safe_strategy_str(planet.coords),
+            target_id=SOLAR_CELLS_ID,
+            target_name=_safe_strategy_str(solar_offer.name) or "Solar cells",
+            target_level=1,
+            cost=solar_cost,
+            missing=planet.resources.missing(solar_cost),
+            reason=(
+                f"Negative energy ({catalog.fmt_compact_int(planet.energy.produced)}/"
+                f"{catalog.fmt_compact_int(planet.energy.used)}) with 0 free building fields; build Solar cells (0 fields)"
+            ),
+            executable_now=bool(planet.resources.can_afford(solar_cost)),
+        )
+    )
+    return True
+
+
 def append_negative_energy_guard(
     state: GameState,
     planet: PlanetState,
@@ -162,10 +211,46 @@ def append_negative_energy_guard(
     allow_remote: bool,
     cfg: StrategyConfig,
     plan: list[PlannedAction],
+    projected_net: int | None = None,
 ) -> None:
-    """Emit P1 negative-energy recovery (Solar cells on asteroids / full hot planets; power building otherwise)."""
-    if _safe_strategy_int(planet.energy.net, 0) >= 0:
+    """Emit P1 negative-energy recovery (Solar cells on solar-enabled/asteroids/full hot planets; power building otherwise)."""
+    live_net = _safe_strategy_int(planet.energy.net, 0)
+    if live_net >= 0:
         return
+    is_active = planet.planet_id == state.active_planet_id
+    proj_net = (
+        projected_net
+        if projected_net is not None
+        else _effective_building_levels_and_energy(state, planet, is_active_planet=is_active)[1]
+    )
+    queued_s9 = queued_solar_cells_for_planet(state, planet, is_active_planet=is_active)
+    if queued_s9 > 0 and proj_net >= 0:
+        return
+
+    solar_enabled = catalog.solar_cells_planet_enabled(cfg, planet.planet_id)
+    if solar_enabled and ptype_now != "raid":
+        if proj_net >= 0:
+            return
+        solar_acts = plan_solar_cells_power_actions(
+            priority="P1",
+            state=state,
+            planet=planet,
+            offers=offers,
+            ship_offers=_ship_offer_map(planet),
+            eff_buildings=eff_buildings,
+            energy_needed=float(max(-live_net, -proj_net)),
+            queue_full=queue_full,
+            allow_remote_build=allow_remote,
+            config=cfg,
+            context_label=(
+                f"Negative energy {catalog.fmt_compact_int(planet.energy.produced)}/"
+                f"{catalog.fmt_compact_int(planet.energy.used)}"
+            ),
+        )
+        if solar_acts:
+            plan.extend(solar_acts)
+            return
+
     solar_base_raw = (catalog.SHIPS.get("solar-cells") or {}).get("base_cost", {})
     if ptype_now == "asteroid":
         _append_asteroid_solar_guard(planet, solar_base_raw, cfg, plan)
@@ -174,45 +259,18 @@ def append_negative_energy_guard(
         return
 
     forbid_solar = bool(getattr(cfg, "forbid_planetary_solar", False))
-    solar_offer = _ship_offer_map(planet).get(SOLAR_CELLS_ID)
-    f_rem = _safe_strategy_int(planet.fields_remaining, 0)
-    hot_tight = (
-        not forbid_solar
-        and _safe_strategy_int(planet.fields_max, 0) > 0
-        and 0 < f_rem <= _safe_strategy_int(cfg.min_free_fields_warning, 20)
-        and _safe_strategy_int(planet.temperature, 0) >= _safe_strategy_int(cfg.hot_planet_solar_temp_threshold, 40)
-    )
-    if (
-        not forbid_solar
-        and (not _planet_has_free_building_fields(planet) or hot_tight)
-        and planet.building_level(WEAPONS_FACTORY) >= 1
-        and solar_offer is not None
-        and solar_offer.can_build
-        and cfg.allow_shipyard
+    if _try_append_planetary_hot_solar_guard(
+        planet,
+        solar_enabled=solar_enabled,
+        forbid_solar=forbid_solar,
+        solar_base_raw=solar_base_raw,
+        cfg=cfg,
+        plan=plan,
     ):
-        solar_cost = solar_offer.cost if not solar_offer.cost.is_zero() else _resources_from_dict(solar_base_raw)
-        plan.append(
-            PlannedAction(
-                priority="P1",
-                kind="BUILD_SHIP",
-                planet_id=planet.planet_id,
-                planet_coords=_safe_strategy_str(planet.coords),
-                target_id=SOLAR_CELLS_ID,
-                target_name=_safe_strategy_str(solar_offer.name) or "Solar cells",
-                target_level=1,
-                cost=solar_cost,
-                missing=planet.resources.missing(solar_cost),
-                reason=(
-                    f"Negative energy ({catalog.fmt_compact_int(planet.energy.produced)}/"
-                    f"{catalog.fmt_compact_int(planet.energy.used)}) with 0 free building fields; build Solar cells (0 fields)"
-                ),
-                executable_now=bool(planet.resources.can_afford(solar_cost)),
-            )
-        )
         return
 
     power_bid, power_name, _ = _pick_best_power_building(
-        planet, eff_buildings, state.researches, forbid_planetary_solar=forbid_solar
+        planet, eff_buildings, state.researches, forbid_planetary_solar=forbid_solar, config=cfg
     )
     if _is_building_allowed_on_planet(planet, power_bid, offers):
         plan.append(

@@ -6,6 +6,8 @@ from collections.abc import Mapping
 import re
 
 from backend.core import catalog
+from backend.core._inflight import _resolve_inflight_ship_key
+from backend.core.coercion import parse_game_int
 from backend.core.model import GameState, PlanetState
 from backend.planner.heuristics._common import (
     _norm_planet_type,
@@ -14,15 +16,40 @@ from backend.planner.heuristics._common import (
     _safe_strategy_str,
 )
 
+_LEAD_SHIP_QTY_RE = re.compile(r"^\s*([0-9][0-9.,']*)\s*(?:[xX×]\s*|\s+)(.+)$")
+_TRAIL_SHIP_QTY_RE = re.compile(r"^(.+?)\s*(?:[xX×]\s*([0-9][0-9.,']*)|\(\s*([0-9][0-9.,']*)\s*\))\s*$")
+_DETAIL_QUEUED_QTY_RE = re.compile(r"shipyard\s*:\s*([0-9][0-9.,']*)\s*queued", re.IGNORECASE)
 
-def _is_building_queue_job_active(job: object, state: GameState) -> bool:
-    if getattr(job, "category", "") != "building":
-        return False
+
+def _queue_job_not_expired(job: object, state: object) -> bool:
     raw_fin = getattr(job, "finish_ts", None)
     raw_st = getattr(state, "timestamp", None)
     fin_ts = catalog.safe_finite_float(raw_fin, 0.0) if raw_fin is not None else 0.0
     st_ts = catalog.safe_finite_float(raw_st, 0.0) if raw_st is not None else 0.0
     return not (fin_ts > 0.0 and st_ts > 0.0 and fin_ts <= st_ts)
+
+
+def _is_building_queue_job_active(job: object, state: object) -> bool:
+    if getattr(job, "category", "") != "building":
+        return False
+    return _queue_job_not_expired(job, state)
+
+
+def _queue_job_matches_planet_coords(
+    job: object,
+    planet: object | None,
+    *,
+    is_active_planet: bool,
+) -> bool:
+    if planet is None:
+        return bool(is_active_planet)
+    origin = _safe_strategy_str(getattr(job, "origin_coords", "")).strip()
+    if origin:
+        p_coords = _safe_strategy_str(getattr(planet, "coords", "")).strip()
+        if not p_coords:
+            return False
+        return _normalize_manual_coords(origin) == _normalize_manual_coords(p_coords)
+    return bool(is_active_planet)
 
 
 def _building_job_matches_planet(
@@ -34,15 +61,60 @@ def _building_job_matches_planet(
 ) -> bool:
     if not _is_building_queue_job_active(job, state):
         return False
-    if planet is None:
-        return bool(is_active_planet)
-    origin = _safe_strategy_str(getattr(job, "origin_coords", "")).strip()
-    if origin:
-        p_coords = _safe_strategy_str(getattr(planet, "coords", "")).strip()
-        if not p_coords:
-            return False
-        return _normalize_manual_coords(origin) == _normalize_manual_coords(p_coords)
-    return bool(is_active_planet)
+    return _queue_job_matches_planet_coords(job, planet, is_active_planet=is_active_planet)
+
+
+def _extract_queued_solar_count(job: object) -> int:
+    cat = _safe_strategy_str(getattr(job, "category", "")).strip().lower()
+    detail = _safe_strategy_str(getattr(job, "detail", "")).strip()
+    detail_l = detail.lower()
+    if cat in ("ship", "shipyard"):
+        pass
+    elif cat == "fleet" and detail_l.startswith(("shipyard", "weapons factory")):
+        pass
+    else:
+        return 0
+
+    raw_name = _safe_strategy_str(getattr(job, "name", "")).strip()
+    name_body = raw_name
+    lead_qty = 0
+    trail_qty = 0
+    if m_lead := _LEAD_SHIP_QTY_RE.match(name_body):
+        lead_qty = max(0, parse_game_int(m_lead.group(1)))
+        name_body = m_lead.group(2).strip()
+    if m_trail := _TRAIL_SHIP_QTY_RE.match(name_body):
+        trail_qty = max(0, parse_game_int(m_trail.group(2) or m_trail.group(3) or ""))
+        name_body = m_trail.group(1).strip()
+
+    clean_name = re.sub(r"\(.*?\)", "", name_body)
+    clean_name = re.sub(r"\b\d{1,2}:\d{2}(?::\d{2})?\b", "", clean_name).strip()
+    if _resolve_inflight_ship_key(clean_name) != catalog.SOLAR_CELL_KEY:
+        return 0
+
+    tlvl = catalog.safe_optional_int(getattr(job, "target_level", None), None)
+    tlvl_qty = tlvl if (tlvl is not None and tlvl > 0) else 0
+    m_det = _DETAIL_QUEUED_QTY_RE.search(detail)
+    det_qty = max(0, parse_game_int(m_det.group(1))) if m_det else 0
+    qty = max(lead_qty, trail_qty, tlvl_qty, det_qty)
+    return qty if qty > 0 else 1
+
+
+def queued_solar_cells_for_planet(
+    state: object,
+    planet: object,
+    *,
+    is_active_planet: bool,
+) -> int:
+    """Count active queued orbital Solar cells (``s9``) in shipyard queues on ``planet``."""
+    total = 0
+    raw_queues = getattr(state, "active_queues", ()) or ()
+    for job in raw_queues:
+        if not _queue_job_not_expired(job, state):
+            continue
+        if not _queue_job_matches_planet_coords(job, planet, is_active_planet=is_active_planet):
+            continue
+        total += _extract_queued_solar_count(job)
+    return total
 
 
 def _count_planet_building_queues(
@@ -128,6 +200,12 @@ def _effective_building_levels_and_energy(
                 projected_net += catalog.building_energy_delta(bid, step_lvl)
         sim_levels[bid] = tgt
         eff_map[f"b{bid}"] = tgt
+
+    queued_s9 = queued_solar_cells_for_planet(state, planet, is_active_planet=is_active_planet)
+    if queued_s9 > 0:
+        r2 = max(0, _safe_strategy_int((state.researches or {}).get("r2", 0), 0))
+        temp_i = _safe_strategy_int(getattr(planet, "temperature", 0), 0)
+        projected_net += round(float(queued_s9) * catalog.solar_cell_energy_per_unit(temp_i, r2))
     return eff_map, projected_net
 
 

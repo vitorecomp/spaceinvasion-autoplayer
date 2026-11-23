@@ -37,22 +37,38 @@ def _is_target_resource_action(act: PlannedAction) -> bool:
     return act.kind == "BUILD_SHIP" and act.priority == "P1"
 
 
+def _scaled_action_cost(act: PlannedAction) -> Resources:
+    if act.kind == "BUILD_SHIP":
+        qty = max(1, safe_api_int(act.target_level, 1))
+        return Resources(
+            act.cost.pig_iron * qty,
+            act.cost.metal * qty,
+            act.cost.kryptonite * qty,
+            act.cost.spice * qty,
+        )
+    return act.cost
+
+
 def extract_ai_resource_targets(
     ai_actions: Sequence[PlannedAction],
 ) -> tuple[Resources, dict[int, Resources]]:
     """Derive `(reserved_cost, priority_resource_need_by_planet)` from live AI-Planner steps."""
     reserved = Resources()
     first_waiting = next(
-        (a for a in ai_actions if _is_target_resource_action(a) and not a.executable_now and not a.cost.is_zero()),
+        (
+            a
+            for a in ai_actions
+            if _is_target_resource_action(a) and not a.executable_now and not _scaled_action_cost(a).is_zero()
+        ),
         None,
     )
     if first_waiting is None:
         first_waiting = next(
-            (a for a in ai_actions if _is_target_resource_action(a) and not a.cost.is_zero()),
+            (a for a in ai_actions if _is_target_resource_action(a) and not _scaled_action_cost(a).is_zero()),
             None,
         )
     if first_waiting is not None:
-        reserved = first_waiting.cost
+        reserved = _scaled_action_cost(first_waiting)
 
     needs_by_pid: dict[int, list[int]] = {}
     for act in ai_actions:
@@ -256,7 +272,7 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 3)
         if rsn_str.startswith("Starbase program:"):
             return (0, 4) if act.executable_now else (1, 2)
-        if act.kind in ("BUILD", "DEMOLISH_BUILDING", "RESEARCH"):
+        if act.kind in ("BUILD", "DEMOLISH_BUILDING", "RESEARCH", "BUILD_SHIP"):
             return (0, 5)
         if act.kind == "ALIEN_ATTACK":
             return (0, 6)

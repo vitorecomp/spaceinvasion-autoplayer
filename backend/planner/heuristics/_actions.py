@@ -152,10 +152,26 @@ def _pick_best_power_building(
     researches: Mapping[str, int],
     *,
     forbid_planetary_solar: bool = False,
+    config: StrategyConfig | None = None,
 ) -> tuple[int, str, str]:
     """Select Fusion plant (`b5`) by default, allowing Thermosolar (`b6`) on deep-cold colonies when allowed."""
     if forbid_planetary_solar and _norm_planet_type(planet) != "asteroid":
         return FUSION_PLANT, "Fusion plant", "No-fuel planetary energy generation"
+    if config is not None and catalog.solar_cells_planet_enabled(config, planet.planet_id):
+        solar_settings = catalog.resolve_solar_params(config)
+        b5_lvl = _eff_level(planet, eff_buildings, FUSION_PLANT)
+        b9_lvl = _eff_level(planet, eff_buildings, 9)
+        r2_lvl = max(0, _safe_strategy_int((researches or {}).get("r2", 0), 0))
+        temp_i = _safe_strategy_int(planet.temperature, 0)
+        cmp = catalog.compare_solar_vs_fusion(
+            temp_i,
+            b5_lvl,
+            r2_lvl,
+            vs_fusion_cost_ratio=solar_settings.vs_fusion_cost_ratio,
+            include_weapons_factory_unlock=(b9_lvl < 1),
+        )
+        if cmp.solar_wins:
+            return FUSION_PLANT, "Fusion plant", catalog.solar_advantage_reason(cmp)
     temp_c = _safe_strategy_int(planet.temperature, 0)
     spice_lvl = _eff_level(planet, eff_buildings, SPICE_MINE)
     thermo_lvl = _eff_level(planet, eff_buildings, THERMOSOLAR_PLANT)

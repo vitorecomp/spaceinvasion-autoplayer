@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 import datetime
 import time
 
+from backend.core.catalog import resolve_solar_params
 from backend.core.coercion import coerce_finite_float, coerce_int, sanitize_json_tree
 from backend.planner.ai._runner_params import _normalize_ai_params, resolve_attack_income_basis
 from backend.planner.ai._runner_report import (
@@ -299,12 +300,20 @@ def run_ai_planner(
     if isinstance(params, Mapping):
         param_names.update(normalize_planet_names_map(params.get("custom_planet_names")))
         param_names.update(normalize_planet_names_map(params.get("planet_names")))
+    solar_settings = None
+    if "solar_cells_mode" in cfg:
+        solar_settings = resolve_solar_params(cfg)
+    else:
+        raw_tc_meta = target_config.get("meta_parameters") if isinstance(target_config, Mapping) else None
+        if isinstance(raw_tc_meta, Mapping) and "solar_cells_mode" in raw_tc_meta:
+            solar_settings = resolve_solar_params(raw_tc_meta)
     problem = build_path_problem(
         state,
         target_config,
         pad_generic_colonies=bool(cfg["pad_generic_colonies"]),
         colony_founding_hours=coerce_finite_float(cfg.get("colony_founding_hours"), 0.0),
         planet_names=param_names or None,
+        solar_settings=solar_settings,
     )
     telemetry = (
         {str(k): v for k, v in attack_telemetry.items()}

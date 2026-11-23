@@ -174,6 +174,7 @@ def _append_planet_guards(
             allow_remote=allow_remote,
             cfg=cfg,
             plan=plan,
+            projected_net=projected_net,
         )
         append_thermosolar_teardown_guard(
             state,

@@ -70,6 +70,36 @@ class ReadConfigLike(Protocol):
 
 
 @runtime_checkable
+class ConfigAllowShipyardLike(Protocol):
+    """Structural protocol for configuration objects carrying ``allow_shipyard``."""
+
+    @property
+    def allow_shipyard(self) -> bool: ...
+
+
+@runtime_checkable
+class UnitOfferLike(Protocol):
+    """Read-only structural protocol for a parsed shipyard unit card."""
+
+    @property
+    def unit_id(self) -> int: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def cost(self) -> ReadResourcesLike: ...
+    @property
+    def can_build(self) -> bool: ...
+
+
+@runtime_checkable
+class ShipOffersPlanetLike(Protocol):
+    """Optional structural protocol for planets exposing parsed ``ship_offers``."""
+
+    @property
+    def ship_offers(self) -> Sequence[UnitOfferLike]: ...
+
+
+@runtime_checkable
 class PlannedActionLike(Protocol):
     """Structural protocol satisfied by both ``core.model.PlannedAction`` and legacy ``strategy.PlannedAction``."""
 
@@ -198,6 +228,13 @@ def config_allow_research(config: ReadConfigLike) -> bool:
     """Return ``config.allow_research`` when present, otherwise ``True``."""
     if isinstance(config, ConfigAllowResearchLike):
         return bool(config.allow_research)
+    return True
+
+
+def config_allow_shipyard(config: ReadConfigLike) -> bool:
+    """Return ``config.allow_shipyard`` when present, otherwise ``True``."""
+    if isinstance(config, ConfigAllowShipyardLike):
+        return bool(config.allow_shipyard)
     return True
 
 

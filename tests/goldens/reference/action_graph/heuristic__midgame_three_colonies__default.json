@@ -73,6 +73,10 @@
    "stealth-bomber": 4,
    "transmitter": 6
   },
+  "solar_cells_max_per_planet": 1000,
+  "solar_cells_mode": "off",
+  "solar_cells_trial_planet_id": 0,
+  "solar_vs_fusion_cost_ratio": 0.5,
   "space_pass_status_enabled": true,
   "spy_dispatch_planet_id": 0,
   "spy_reserved_slots_only": false,
@@ -527,6 +531,10 @@
    "stealth-bomber": 4,
    "transmitter": 6
   },
+  "solar_cells_max_per_planet": 1000,
+  "solar_cells_mode": "off",
+  "solar_cells_trial_planet_id": 0,
+  "solar_vs_fusion_cost_ratio": 0.5,
   "space_pass_status_enabled": true,
   "spy_dispatch_planet_id": 0,
   "spy_reserved_slots_only": false,

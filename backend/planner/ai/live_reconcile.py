@@ -23,6 +23,7 @@ from backend.planner.ai._reconcile_helpers import (
     config_max_build_slots,
     index_planets,
 )
+from backend.planner.ai._reconcile_solar import reconcile_ships_step
 from backend.planner.ai._reconcile_steps import reconcile_build_step, reconcile_research_step
 from backend.planner.ai._types import GameStateLike, PlanetLike, ResearchOfferLike
 from backend.planner.ai.live_fill import plan_live_fill_actions
@@ -58,6 +59,7 @@ def _append_step_action(
     planets_by_id: Mapping[int, PlanetLike],
     planets_by_coords: Mapping[str, PlanetLike],
     handled_planets: set[int],
+    handled_shipyard_planets: set[int],
     in_flight_buildings: Mapping[int, Mapping[str, int]],
     planet_queue_counts: Mapping[int, int],
     max_build_slots: int,
@@ -102,6 +104,22 @@ def _append_step_action(
             actions.append(action)
         if conflict is not None:
             field_conflicts.append(conflict)
+    elif kind == "SHIPS":
+        ship_action = reconcile_ships_step(
+            state,
+            step,
+            config,
+            entity_key=entity_key,
+            target_level=target_level,
+            seq=seq,
+            planets_by_id=planets_by_id,
+            planets_by_coords=planets_by_coords,
+            handled_shipyard_planets=handled_shipyard_planets,
+            in_flight_buildings=in_flight_buildings,
+            allow_multi_planet=allow_multi_planet,
+        )
+        if ship_action is not None:
+            actions.append(ship_action)
     elif kind == "RESEARCH" and not handled_research and not prog_active:
         res_action = reconcile_research_step(
             state,
@@ -154,6 +172,7 @@ def reconcile_live_ai_actions(
     actions: list[PlannedAction] = []
     field_conflicts: list[dict[str, object]] = []
     handled_planets: set[int] = set()
+    handled_shipyard_planets: set[int] = set()
     handled_research = False
     if prog_active:
         handled_research = True
@@ -176,6 +195,7 @@ def reconcile_live_ai_actions(
                 planets_by_id=planets_by_id,
                 planets_by_coords=planets_by_coords,
                 handled_planets=handled_planets,
+                handled_shipyard_planets=handled_shipyard_planets,
                 in_flight_buildings=in_flight_buildings,
                 planet_queue_counts=planet_queue_counts,
                 max_build_slots=max_build_slots,

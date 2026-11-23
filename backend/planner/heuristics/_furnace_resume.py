@@ -27,6 +27,7 @@ from backend.planner.heuristics._queues import (
     _energy_starvation_delta,
     _max_build_slots,
 )
+from backend.planner.heuristics._solar_power import plan_solar_cells_power_actions
 from backend.planner.heuristics._types import (
     BLAST_FURNACE,
     FUSION_PLANT,
@@ -131,6 +132,7 @@ def _resume_blocked_by_power_need(
     is_active: bool,
     has_p1_power: bool,
     metal_starved_with_positive_pig: bool,
+    energy_needed: float = 1.0,
 ) -> bool:
     queue_full = _count_planet_building_queues(state, planet, is_active_planet=is_active) >= _max_build_slots(
         planet, state
@@ -138,56 +140,73 @@ def _resume_blocked_by_power_need(
     allow_remote = cfg.allow_multi_planet and not is_active
     forbid_solar_bf = bool(getattr(cfg, "forbid_planetary_solar", False))
     solar_offer = _ship_offer_map(planet).get(SOLAR_CELLS_ID)
-    f_rem_bf = _safe_strategy_int(planet.fields_remaining, 0)
-    hot_tight_bf = (
-        not forbid_solar_bf
-        and _norm_planet_type(planet) == "normal"
-        and _safe_strategy_int(planet.fields_max, 0) > 0
-        and 0 < f_rem_bf <= _safe_strategy_int(cfg.min_free_fields_warning, 20)
-        and _safe_strategy_int(planet.temperature, 0) >= _safe_strategy_int(cfg.hot_planet_solar_temp_threshold, 40)
+    solar_acts = plan_solar_cells_power_actions(
+        priority="P1",
+        state=state,
+        planet=planet,
+        offers=_offer_map(planet),
+        ship_offers=_ship_offer_map(planet),
+        eff_buildings=eff_buildings,
+        energy_needed=max(1.0, float(energy_needed)),
+        queue_full=queue_full,
+        allow_remote_build=allow_remote,
+        config=cfg,
     )
-    use_solar_cells = (
-        (
-            _norm_planet_type(planet) == "asteroid"
-            or (not forbid_solar_bf and (not _planet_has_free_building_fields(planet) or hot_tight_bf))
-        )
-        and solar_offer is not None
-        and solar_offer.can_build
-        and cfg.allow_shipyard
-    )
-    if use_solar_cells and solar_offer is not None:
-        miss_pw = planet.resources.missing(solar_offer.cost)
-        can_exec_power = planet.resources.can_afford(solar_offer.cost)
+    if solar_acts:
+        miss_pw = solar_acts[0].missing
+        can_exec_power = solar_acts[0].executable_now
     else:
-        power_bid, _, _ = _pick_best_power_building(
-            planet,
-            eff_buildings,
-            state.researches,
-            forbid_planetary_solar=forbid_solar_bf,
+        f_rem_bf = _safe_strategy_int(planet.fields_remaining, 0)
+        hot_tight_bf = (
+            not forbid_solar_bf
+            and _norm_planet_type(planet) == "normal"
+            and _safe_strategy_int(planet.fields_max, 0) > 0
+            and 0 < f_rem_bf <= _safe_strategy_int(cfg.min_free_fields_warning, 20)
+            and _safe_strategy_int(planet.temperature, 0) >= _safe_strategy_int(cfg.hot_planet_solar_temp_threshold, 40)
         )
-        power_lvl = _eff_level(planet, eff_buildings, power_bid) + 1
-        power_cost = _resources_from_dict(catalog.building_cost(power_bid, power_lvl))
-        power_offer = _offer_map(planet).get(power_bid)
-        if power_offer is not None:
-            miss_pw = planet.resources.missing(power_offer.cost)
-            can_exec_power = (
-                (not queue_full) and power_offer.can_build and planet.resources.can_afford(power_offer.cost)
+        use_solar_cells = (
+            (
+                _norm_planet_type(planet) == "asteroid"
+                or (not forbid_solar_bf and (not _planet_has_free_building_fields(planet) or hot_tight_bf))
             )
+            and solar_offer is not None
+            and solar_offer.can_build
+            and cfg.allow_shipyard
+        )
+        if use_solar_cells and solar_offer is not None:
+            miss_pw = planet.resources.missing(solar_offer.cost)
+            can_exec_power = planet.resources.can_afford(solar_offer.cost)
         else:
-            miss_pw = planet.resources.missing(power_cost)
-            prereq_ok = not catalog.missing_prerequisites(
-                "buildings",
-                power_bid,
-                buildings=planet.buildings,
-                researches=state.researches,
+            power_bid, _, _ = _pick_best_power_building(
+                planet,
+                eff_buildings,
+                state.researches,
+                forbid_planetary_solar=forbid_solar_bf,
+                config=cfg,
             )
-            can_exec_power = (
-                (not queue_full)
-                and allow_remote
-                and (not power_cost.is_zero())
-                and planet.resources.can_afford(power_cost)
-                and prereq_ok
-            )
+            power_lvl = _eff_level(planet, eff_buildings, power_bid) + 1
+            power_cost = _resources_from_dict(catalog.building_cost(power_bid, power_lvl))
+            power_offer = _offer_map(planet).get(power_bid)
+            if power_offer is not None:
+                miss_pw = planet.resources.missing(power_offer.cost)
+                can_exec_power = (
+                    (not queue_full) and power_offer.can_build and planet.resources.can_afford(power_offer.cost)
+                )
+            else:
+                miss_pw = planet.resources.missing(power_cost)
+                prereq_ok = not catalog.missing_prerequisites(
+                    "buildings",
+                    power_bid,
+                    buildings=planet.buildings,
+                    researches=state.researches,
+                )
+                can_exec_power = (
+                    (not queue_full)
+                    and allow_remote
+                    and (not power_cost.is_zero())
+                    and planet.resources.can_afford(power_cost)
+                    and prereq_ok
+                )
     return not metal_starved_with_positive_pig and (
         has_p1_power
         or miss_pw.pig_iron > 0
@@ -240,6 +259,7 @@ def _plan_non_p1_furnace_resume(
         is_active=is_active,
         has_p1_power=has_p1_power,
         metal_starved_with_positive_pig=metal_starved_with_positive_pig,
+        energy_needed=float(max(1, -projected_net_if_resumed, resume_energy_cost)),
     ):
         return None
 

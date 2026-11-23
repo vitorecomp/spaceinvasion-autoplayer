@@ -11,6 +11,7 @@ from backend.core.catalog import SHIP_SLUG_BY_KEY
 from backend.core.coercion import coerce_int
 from backend.core.coords import flight_distance as _flight_distance_units
 from backend.planner.ai._problem_queues import estimate_interplanet_transport_seconds
+from backend.planner.ai._solar_ai import add_solar_ship_steps
 from backend.planner.ai._types import GameStateLike, PlanetLike, is_valid_coords, resources_tuple
 from backend.planner.config_optimizer import (
     RESOURCE_KEYS,
@@ -178,6 +179,7 @@ def generate_and_validate_steps(
     lab_planet: int,
     central_planet: int,
     base_hours: Callable[[str, int], float],
+    speedup: float = 1.0,
 ) -> list[dict[str, object]]:
     """Generate causal build/demolish/research/colonize steps and validate reachability."""
     steps: list[dict[str, object]] = []
@@ -200,6 +202,7 @@ def generate_and_validate_steps(
         central_planet=central_planet,
         base_hours=base_hours,
     )
+    add_solar_ship_steps(steps, problem_planets, append_step_fn=_append_step, speedup=speedup)
     _validate_step_reachability(steps, problem_planets, research_target)
     return steps
 

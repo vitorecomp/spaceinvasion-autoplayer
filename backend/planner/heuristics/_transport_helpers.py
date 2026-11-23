@@ -177,7 +177,11 @@ def _build_plan_order_context(
     if not plan_order_on:
         return _PlanOrderContext(False, step_rank_by_pid, waiting_step_by_pid, lendable_cost_by_pid)
     for act in existing_plan:
-        if act.priority != "P1" or act.kind not in ("BUILD", "WAIT_RESOURCES") or act.planet_id in step_rank_by_pid:
+        if (
+            act.priority != "P1"
+            or act.kind not in ("BUILD", "WAIT_RESOURCES", "BUILD_SHIP")
+            or act.planet_id in step_rank_by_pid
+        ):
             continue
         m_rank = _AI_PLAN_STEP_RANK_RE.match(_safe_strategy_str(act.reason))
         if m_rank is None:

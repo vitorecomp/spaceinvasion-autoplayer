@@ -344,9 +344,13 @@ def _build_sticky_candidate(
             eff_role = str(prev_roles[idx])
         allowed = SPECIALIZATION_ALLOWED_BUILDINGS.get(eff_role)
         if allowed is not None:
+            b9_ok = best_model.has_virtual_solar and float(best_model.solar_cap_energy[idx]) > 0.0
             for b_idx, key in enumerate(best_model.optimized_keys):
                 if key not in allowed:
-                    sticky_max[idx, b_idx] = best_model.min_levels[idx, b_idx]
+                    if key == "b9" and b9_ok and int(best_model.max_levels[idx, b_idx]) >= 1:
+                        sticky_max[idx, b_idx] = max(int(best_model.min_levels[idx, b_idx]), 1)
+                    else:
+                        sticky_max[idx, b_idx] = best_model.min_levels[idx, b_idx]
     sticky_model.max_levels = sticky_max
 
     seed: IntArray = np.zeros_like(fresh_levels)

@@ -129,6 +129,8 @@ def _filter_ship_actions(
         if act.kind != "BUILD_SHIP" or act.manual_queue_id is not None or not act.executable_now:
             continue
         sid = catalog.safe_optional_int(act.target_id, None)
+        if sid == catalog.SOLAR_CELL_ID and _safe_strategy_str(act.priority).upper() == "P1":
+            continue
         if sid == 10 and urg_s10:
             continue
         if sid in (1, 2) and urg_tr:

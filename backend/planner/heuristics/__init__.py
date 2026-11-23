@@ -93,6 +93,9 @@ from backend.planner.heuristics._queues import (
 from backend.planner.heuristics._queues import (
     _queued_building_counts as queued_building_counts,
 )
+from backend.planner.heuristics._raid_cargo import (
+    _planet_next_build_reserve as planet_next_build_reserve,
+)
 from backend.planner.heuristics._shipyard_research import (
     _plan_fleet_research_actions as plan_fleet_research_actions,
 )
@@ -321,6 +324,7 @@ __all__ = [
     "plan_interplanet_transports",
     "plan_p1_metal_resume_throttle",
     "plan_planet_shipyard_targets",
+    "planet_next_build_reserve",
     "plan_raid_cargo_action",
     "plan_tutorial_actions",
     "plan_tutorial_fleet_milestones",
