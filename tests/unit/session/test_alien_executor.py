@@ -156,7 +156,8 @@ def test_alien_wave_setup_validation_and_dry_run() -> None:
     assert res_ok.details["planned_counts"] == {"1": 10, "4": 5}
     assert res_ok.details["total_power"] == 10 * 2 + 5 * 50  # 270
     assert res_ok.details["total_cargo_room"] == 10 * 6000 + 5 * 60  # 60300
-    assert res_ok.details["unused_power"] == 10168 - 270
+    assert res_ok.details["unused_power"] == 10168.0 - 270
+    assert res_ok.details["parsed"]["mypower"] == 10168.0
     assert server.alien_fleet_assembled is False
 
     # Too much power (145 * 50 = 7250 + ... or set lower mypower on custom page; wait: 47*2 + 104*5 + 145*50 = 7864 < 10168,
@@ -180,20 +181,35 @@ def test_alien_wave_setup_validation_and_dry_run() -> None:
     assert res_neg.validated is False
     assert driver.setup_calls == 0
 
-    # Too much power (> mypower).
+    # Too much power (> float mypower) and fractional dry/live comparison.
     orig_render = server._render_alien_html
     server._render_alien_html = lambda action, sq_amp, **kw: (
-        orig_render(action, sq_amp, **kw).replace("mypower:10168", "mypower:100")
+        orig_render(action, sq_amp, **kw).replace("mypower:10168", "mypower:101.5")
         if action == "internalAlien"
         else orig_render(action, sq_amp, **kw)
     )
-    res_pow = execute_alien_wave_setup_impl(ctx, client, state, _setup_action({4: 5}), {4: 5}, dry_run=False)
+    res_pow = execute_alien_wave_setup_impl(
+        ctx, client, state, _setup_action({1: 1, 4: 2}), {1: 1, 4: 2}, dry_run=False
+    )
     assert res_pow.executed is False
     assert res_pow.validated is False
-    assert "exceeds mypower" in res_pow.message
+    assert "planned power 102 exceeds mypower 101.5" in res_pow.message
     assert driver.setup_calls == 0
 
-    # Already assembled fleet rejected.
+    server._render_alien_html = lambda action, sq_amp, **kw: (
+        orig_render(action, sq_amp, **kw).replace("mypower:10168", "mypower:10167.5").replace("10.168", "10.167")
+        if action == "internalAlien"
+        else orig_render(action, sq_amp, **kw)
+    )
+    res_frac_dry = execute_alien_wave_setup_impl(ctx, client, state, _setup_action({4: 96}), {4: 96}, dry_run=True)
+    assert res_frac_dry.validated is True
+    assert res_frac_dry.details is not None
+    assert res_frac_dry.details["parsed"]["mypower"] == 10167.5
+    assert res_frac_dry.details["parsed"]["available_fleet_strength_text"] == "10.167"
+    assert res_frac_dry.details["total_power"] == 4800
+    assert res_frac_dry.details["unused_power"] == 5367.5
+
+    # Already assembled fleet rejected (must not call app.setup).
     server._render_alien_html = orig_render
     server.alien_fleet_assembled = True
     res_asm = execute_alien_wave_setup_impl(ctx, client, state, _setup_action({1: 5}), {1: 5}, dry_run=False)
@@ -201,6 +217,17 @@ def test_alien_wave_setup_validation_and_dry_run() -> None:
     assert res_asm.validated is False
     assert "already assembled" in res_asm.message
     assert driver.setup_calls == 0
+
+    # Fractional mypower live setup checks #miss-dmg == Math.floor(unused_power).
+    server.alien_fleet_assembled = False
+    server._render_alien_html = lambda action, sq_amp, **kw: (
+        orig_render(action, sq_amp, **kw).replace("mypower:10168", "mypower:10167.5").replace("10.168", "10.167")
+        if action == "internalAlien"
+        else orig_render(action, sq_amp, **kw)
+    )
+    res_frac_live = execute_alien_wave_setup_impl(ctx, client, state, _setup_action({4: 96}), {4: 96}, dry_run=False)
+    assert res_frac_live.executed is True
+    assert res_frac_live.validated is True
 
 
 def test_alien_wave_setup_real_run_and_stub_app_failure_guards() -> None:

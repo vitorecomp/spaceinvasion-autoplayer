@@ -54,9 +54,11 @@
   "executed": false,
   "inspection": {
    "parsed": {
+    "available_fleet_strength_text": "10.168",
     "current_fleet_strength": 0,
+    "current_fleet_strength_text": "0",
     "fleet_assembled": false,
-    "mypower": 10168,
+    "mypower": 10168.0,
     "page_text": "",
     "ships": [
      {
@@ -94,10 +96,10 @@
    },
    "total_cargo_room": 60120,
    "total_power": 120,
-   "unused_power": 10048
+   "unused_power": 10048.0
   },
   "manual_queue": [],
-  "message": "[DRY-RUN] Alien wave setup valid: power 120/10168, cargo 60120, unused 10048.",
+  "message": "[DRY-RUN] Alien wave setup valid: power 120/10168.0, cargo 60120, unused 10048.0.",
   "next_action": {
    "action_href": null,
    "cost": {
@@ -140,9 +142,11 @@
   },
   "ok": true,
   "parsed": {
+   "available_fleet_strength_text": "10.168",
    "current_fleet_strength": 0,
+   "current_fleet_strength_text": "0",
    "fleet_assembled": false,
-   "mypower": 10168,
+   "mypower": 10168.0,
    "page_text": "",
    "ships": [
     {
@@ -180,7 +184,7 @@
   },
   "total_cargo_room": 60120,
   "total_power": 120,
-  "unused_power": 10048,
+  "unused_power": 10048.0,
   "validated": true,
   "validation_error": null
  }

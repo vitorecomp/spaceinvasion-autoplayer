@@ -119,7 +119,12 @@ def test_alien_api_validation_and_dry_run_defaults_and_live_execution() -> None:
         assert dry_body["planned_counts"] == {"1": 10, "4": 2}
         assert dry_body["total_power"] == 120
         assert dry_body["total_cargo_room"] == 60120
-        assert dry_body["unused_power"] == 10048
+        assert dry_body["unused_power"] == 10048.0
+        assert isinstance(dry_body["unused_power"], float)
+        assert dry_body["parsed"]["mypower"] == 10168.0
+        assert isinstance(dry_body["parsed"]["mypower"], float)
+        assert dry_body["parsed"]["current_fleet_strength_text"] == "0"
+        assert dry_body["parsed"]["available_fleet_strength_text"] == "10.168"
         assert server.alien_fleet_assembled is False
         assert float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0)) == ledger_before + 1.0
 

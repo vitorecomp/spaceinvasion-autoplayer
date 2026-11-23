@@ -159,8 +159,10 @@ class AlienWavePage:
     wave_window: str = ""
     time_left: str = ""
     time_left_seconds: int | None = None
-    mypower: int = 0
+    mypower: float = 0.0
     current_fleet_strength: int = 0
+    current_fleet_strength_text: str | None = None
+    available_fleet_strength_text: str | None = None
     ships: tuple[AlienShipOption, ...] = ()
     page_text: str = ""
 

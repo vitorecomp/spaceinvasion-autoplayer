@@ -29,8 +29,10 @@ class AlienWavePageData:
     wave_window: str = ""
     time_left: str = ""
     time_left_seconds: int | None = None
-    mypower: int = 0
+    mypower: float = 0.0
     current_fleet_strength: int = 0
+    current_fleet_strength_text: str | None = None
+    available_fleet_strength_text: str | None = None
     ships: list[AlienShipOptionData] = field(default_factory=list)
     page_text: str = ""
 
@@ -54,7 +56,7 @@ class AlienWaveSetupResponse:
     planned_counts: dict[str, int] = field(default_factory=dict, metadata=OPT)
     total_power: int = field(default=0, metadata=OPT)
     total_cargo_room: int = field(default=0, metadata=OPT)
-    unused_power: int = field(default=0, metadata=OPT)
+    unused_power: float = field(default=0.0, metadata=OPT)
     html: str | None = field(default=None, metadata=OPT)
 
 

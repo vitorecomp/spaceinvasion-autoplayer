@@ -48,8 +48,11 @@ def test_parse_alien_page_not_assembled_hand_made_fixture() -> None:
     assert parsed.wave_window == "2026-11-20 => 2026-11-26"
     assert parsed.time_left == "03:17:53:07"
     assert parsed.time_left_seconds == (3 * 86400 + 17 * 3600 + 53 * 60 + 7)
-    assert parsed.mypower == 10168
+    assert parsed.mypower == 10168.0
+    assert isinstance(parsed.mypower, float)
     assert parsed.current_fleet_strength == 0
+    assert parsed.current_fleet_strength_text == "0"
+    assert parsed.available_fleet_strength_text == "10.168"
     assert parsed.page_text == ""
     assert [s.ship_id for s in parsed.ships] == [1, 2, 4]
     assert parsed.ships[0].name == "Small transport"
@@ -131,3 +134,41 @@ def test_parse_alien_page_never_raises_on_odd_html() -> None:
         parsed = parse_alien_page(odd)
         assert parsed.fleet_assembled is False
         assert parsed.ships == ()
+        assert parsed.current_fleet_strength_text is None
+        assert parsed.available_fleet_strength_text is None
+
+
+def test_parse_alien_page_float_mypower_and_plain_js_ship_ints() -> None:
+    html = """
+    <html><body>
+      <div class="page-content">
+        <div>active attack wave 2026-11-20 => 2026-11-26 left: <span id="counter-wave">03:14:44:00</span></div>
+        <div>You haven't compose a fleet for this weeks attack wave!</div>
+        <form action="indexInternal.es?action=internalAlien&create=1" method="POST" id="fleet-create">
+          <tr><td>Small transport</td><td><input id="ship-1" value="0"> / <a href="javascript:app.setShip(1, 35);">35</a></td></tr>
+          <tr><td>Small fighter</td><td><input id="ship-4" value="0"> / <a href="javascript:app.setShip(4, 145);">145</a></td></tr>
+          <tr><td> current fleet strength: </td><td><span id="fleet-dmg">0</span></td></tr>
+          <tr><td> available (tactical) fleet strength (25%): </td><td> 10.167 </td></tr>
+        </form>
+      </div>
+      <script>
+        SI_TPL.alien={beta:false,mypower:10167.5,ships:[ [1,{"s":0,"a":35,"p":2,"min":0}],[4,{"s":0,"a":145,"p":50,"min":0}],]};
+      </script>
+    </body></html>
+    """
+    parsed = parse_alien_page(html)
+
+    assert parsed.fleet_assembled is False
+    assert parsed.mypower == 10167.5
+    assert isinstance(parsed.mypower, float)
+    assert parsed.current_fleet_strength == 0
+    assert parsed.current_fleet_strength_text == "0"
+    assert parsed.available_fleet_strength_text == "10.167"
+    assert [s.available for s in parsed.ships] == [35, 145]
+    assert [s.power_per_ship for s in parsed.ships] == [2, 50]
+
+    int_html = html.replace("mypower:10167.5", "mypower:10168").replace("10.167", "10.168")
+    parsed_int = parse_alien_page(int_html)
+    assert parsed_int.mypower == 10168.0
+    assert isinstance(parsed_int.mypower, float)
+    assert parsed_int.available_fleet_strength_text == "10.168"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 
 from bs4 import BeautifulSoup, Tag
@@ -36,7 +37,8 @@ _CURRENT_STRENGTH_RE = re.compile(
     re.IGNORECASE,
 )
 _HIDDEN_STYLE_RE = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE)
-_SI_TPL_MYPOWER_RE = re.compile(r"\bmypower\s*:\s*([0-9][0-9.,]*)")
+_JS_FLOAT_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
+_SI_TPL_MYPOWER_RE = re.compile(r"\bmypower\s*:\s*([0-9]+(?:\.[0-9]+)?)")
 _SI_TPL_SHIP_ENTRY_RE = re.compile(r"\[\s*(\d+)\s*,\s*\{([^}]*)\}\s*\]")
 _SHIP_INPUT_ID_RE = re.compile(r"^ship-?(\d+)$", re.IGNORECASE)
 _SETSHIP_CALL_RE = re.compile(r"app\.setShip\(\s*(\d+)\s*,\s*([0-9][0-9.,]*)\s*\)", re.IGNORECASE)
@@ -139,13 +141,35 @@ def _extract_si_tpl_alien_block(html: str) -> str:
     return html[start:]
 
 
-def _parse_si_tpl_alien(html: str) -> tuple[int, dict[int, dict[str, int]]]:
+def _parse_js_float(raw: str) -> float:
+    cleaned = raw.strip()
+    if not _JS_FLOAT_RE.fullmatch(cleaned):
+        return 0.0
+    val = float(cleaned)
+    return val if math.isfinite(val) and val >= 0.0 else 0.0
+
+
+def _parse_plain_js_int(raw: object) -> int:
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return max(0, raw)
+    if isinstance(raw, float):
+        return max(0, int(raw)) if math.isfinite(raw) else 0
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned.isascii() and cleaned.isdigit():
+            return int(cleaned)
+    return 0
+
+
+def _parse_si_tpl_alien(html: str) -> tuple[float, dict[int, dict[str, int]]]:
     """Parse `(mypower, {ship_id: {'s', 'a', 'p', 'min'}})` from `SI_TPL.alien`."""
     block = _extract_si_tpl_alien_block(html)
     if not block:
-        return (0, {})
+        return (0.0, {})
     power_match = _SI_TPL_MYPOWER_RE.search(block)
-    mypower = parse_game_int(power_match.group(1)) if power_match else 0
+    mypower = _parse_js_float(power_match.group(1)) if power_match else 0.0
     ship_map: dict[int, dict[str, int]] = {}
     ships_section = re.search(r"\bships\s*:\s*\[(.*)", block, re.DOTALL)
     scan_text = ships_section.group(1) if ships_section else block
@@ -157,7 +181,7 @@ def _parse_si_tpl_alien(html: str) -> tuple[int, dict[int, dict[str, int]]]:
             loaded = json.loads("{" + body + "}")
             if isinstance(loaded, dict):
                 for key in ("s", "a", "p", "min"):
-                    parsed_obj[key] = parse_game_int(loaded.get(key, 0))
+                    parsed_obj[key] = _parse_plain_js_int(loaded.get(key, 0))
         except json.JSONDecodeError:
             for key in ("s", "a", "p", "min"):
                 key_m = re.search(rf"""["']?{key}["']?\s*:\s*([0-9]+)""", body)
@@ -267,28 +291,60 @@ def _merge_ships(
 def _detect_fleet_assembled(html: str, root: Tag | BeautifulSoup, main_text: str) -> bool:
     """Infer whether an alien wave fleet is already assembled from HTML & text signals."""
     lowered_text = main_text.lower()
-    if isinstance(root, Tag) and root.select_one("form#fleet-create") is not None:
+    if (isinstance(root, Tag) and root.select_one("form#fleet-create") is not None) or any(
+        phrase in lowered_text for phrase in _UNASSEMBLED_PHRASES
+    ):
         return False
-    if any(phrase in lowered_text for phrase in _UNASSEMBLED_PHRASES):
-        return False
-    lowered_html = html.lower()
-    has_window = bool(_WAVE_WINDOW_RE.search(main_text))
     labeled_m = _TIME_LEFT_LABELED_RE.search(main_text)
-    has_labeled_time = labeled_m is not None and _parse_time_left_seconds(labeled_m.group(1)) is not None
     counter_el = root.select_one("#counter-wave")
-    has_counter = isinstance(counter_el, Tag) and _parse_time_left_seconds(counter_el.get_text(strip=True)) is not None
     has_alien_signal = (
-        has_window
-        or has_labeled_time
-        or has_counter
+        bool(_WAVE_WINDOW_RE.search(main_text))
+        or (labeled_m is not None and _parse_time_left_seconds(labeled_m.group(1)) is not None)
+        or (isinstance(counter_el, Tag) and _parse_time_left_seconds(counter_el.get_text(strip=True)) is not None)
         or "attack wave" in lowered_text
-        or "internalalien" in lowered_html
+        or "internalalien" in html.lower()
         or "black hole" in lowered_text
         or bool(re.search(r"\balien\b", lowered_text))
     )
-    if has_alien_signal:
-        return True
-    return "fleet" in lowered_text and any(w in lowered_text for w in ("assembled", "composed", "ready", "active"))
+    return has_alien_signal or (
+        "fleet" in lowered_text and any(w in lowered_text for w in ("assembled", "composed", "ready", "active"))
+    )
+
+
+def _extract_strength_metrics(
+    root: Tag | BeautifulSoup,
+    main_text: str,
+    tpl_power: float,
+    ships: tuple[AlienShipOption, ...],
+) -> tuple[float, int, str | None, str | None]:
+    """Extract `(mypower, current_strength, current_strength_text, available_strength_text)`."""
+    avail_m = _AVAILABLE_POWER_RE.search(main_text)
+    available_strength_text = avail_m.group(1).strip() if avail_m else None
+
+    mypower = float(tpl_power)
+    if mypower <= 0.0 and available_strength_text is not None:
+        mypower = float(parse_game_int(available_strength_text))
+
+    current_strength_text: str | None = None
+    fleet_dmg_el = root.select_one("#fleet-dmg")
+    if isinstance(fleet_dmg_el, Tag):
+        raw_dmg = " ".join(fleet_dmg_el.get_text(" ", strip=True).split())
+        if raw_dmg:
+            current_strength_text = raw_dmg
+        current_strength = parse_game_int(raw_dmg)
+    else:
+        matched_cur: str | None = None
+        for sm in _CURRENT_STRENGTH_RE.finditer(main_text):
+            prefix = main_text[max(0, sm.start() - 25) : sm.start()].lower()
+            if "available" not in prefix:
+                matched_cur = sm.group(1).strip()
+                break
+        if matched_cur is not None:
+            current_strength_text = matched_cur
+            current_strength = parse_game_int(matched_cur)
+        else:
+            current_strength = sum(opt.selected * opt.power_per_ship for opt in ships)
+    return (max(0.0, mypower), max(0, current_strength), current_strength_text, available_strength_text)
 
 
 def parse_alien_page(html: str) -> AlienWavePage:
@@ -319,22 +375,7 @@ def parse_alien_page(html: str) -> AlienWavePage:
 
     dom_order, dom_map = _extract_dom_ships(root)
     ships = _merge_ships(tpl_ships, dom_order, dom_map)
-
-    mypower = tpl_power
-    if mypower <= 0:
-        avail_m = _AVAILABLE_POWER_RE.search(main_text)
-        if avail_m:
-            mypower = parse_game_int(avail_m.group(1))
-
-    fleet_dmg_el = root.select_one("#fleet-dmg")
-    if isinstance(fleet_dmg_el, Tag):
-        current_strength = parse_game_int(fleet_dmg_el.get_text(strip=True))
-    else:
-        strength_m = _CURRENT_STRENGTH_RE.search(main_text)
-        if strength_m and "available" not in main_text[max(0, strength_m.start() - 25) : strength_m.start()].lower():
-            current_strength = parse_game_int(strength_m.group(1))
-        else:
-            current_strength = sum(opt.selected * opt.power_per_ship for opt in ships)
+    mypower, current_strength, cur_text, avail_text = _extract_strength_metrics(root, main_text, tpl_power, ships)
 
     assembled = _detect_fleet_assembled(html, root, main_text)
     page_text = extract_visible_main_text(html, max_chars=6000) if assembled else ""
@@ -343,16 +384,13 @@ def parse_alien_page(html: str) -> AlienWavePage:
         wave_window=wave_window,
         time_left=time_left,
         time_left_seconds=time_left_seconds,
-        mypower=max(0, mypower),
-        current_fleet_strength=max(0, current_strength),
+        mypower=mypower,
+        current_fleet_strength=current_strength,
+        current_fleet_strength_text=cur_text,
+        available_fleet_strength_text=avail_text,
         ships=ships,
         page_text=page_text,
     )
 
 
-__all__ = [
-    "AlienShipOption",
-    "AlienWavePage",
-    "extract_visible_main_text",
-    "parse_alien_page",
-]
+__all__ = ["AlienShipOption", "AlienWavePage", "extract_visible_main_text", "parse_alien_page"]

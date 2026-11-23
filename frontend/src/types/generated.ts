@@ -290,6 +290,8 @@ export interface AlienWavePageData {
   time_left_seconds: number | null;
   mypower: number;
   current_fleet_strength: number;
+  current_fleet_strength_text: string | null;
+  available_fleet_strength_text: string | null;
   ships: AlienShipOptionData[];
   page_text: string;
 }

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 import importlib
 import inspect
 import json
+import math
 from pathlib import Path
 import pkgutil
 import re
@@ -2064,8 +2065,8 @@ class FakeDriver:
             return None
 
         if "app.setup()" in text and frame is not None:
-            m_pow = re.search(r"mypower\s*:\s*(\d+)", frame.html)
-            mypower_val = int(m_pow.group(1)) if m_pow else 0
+            m_pow = re.search(r"mypower\s*:\s*([0-9]+(?:\.[0-9]+)?)", frame.html)
+            mypower_val = float(m_pow.group(1)) if m_pow else 0.0
             used_val = 0
             for entry in re.finditer(r"\[(\d+)\s*,\s*\{([^}]*)\}\]", frame.html):
                 esid = int(entry.group(1))
@@ -2081,7 +2082,7 @@ class FakeDriver:
             confirm_tag = frame.soup.find(id="setup-confirm")
             miss_tag = frame.soup.find(id="miss-dmg")
             if miss_tag is not None:
-                miss_tag.string = str(max(0, mypower_val - used_val))
+                miss_tag.string = str(math.floor(max(0.0, mypower_val - used_val)))
             if confirm_tag is not None and mypower_val >= used_val:
                 frame.hidden_ids.discard("setup-confirm")
                 confirm_tag["style"] = "display:block"

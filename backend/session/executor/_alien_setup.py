@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import math
 import re
 
 from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, WebDriverException
@@ -60,8 +61,10 @@ def alien_wave_page_to_dict(page: AlienWavePage) -> dict[str, object]:
         "wave_window": page.wave_window,
         "time_left": page.time_left,
         "time_left_seconds": page.time_left_seconds,
-        "mypower": page.mypower,
+        "mypower": float(page.mypower),
         "current_fleet_strength": page.current_fleet_strength,
+        "current_fleet_strength_text": page.current_fleet_strength_text,
+        "available_fleet_strength_text": page.available_fleet_strength_text,
         "ships": [
             {
                 "ship_id": opt.ship_id,
@@ -80,41 +83,42 @@ def alien_wave_page_to_dict(page: AlienWavePage) -> dict[str, object]:
 def _validate_setup_plan(
     parsed: AlienWavePage,
     ships: Mapping[int, int],
-) -> tuple[str | None, int, int, int]:
+) -> tuple[str | None, int, int, float]:
     """Validate requested ship map against parsed page, returning `(err, power, cargo, unused)`."""
     if parsed.fleet_assembled:
-        return ("Aborted: alien wave fleet is already assembled for this wave.", 0, 0, 0)
+        return ("Aborted: alien wave fleet is already assembled for this wave.", 0, 0, 0.0)
     by_id = {opt.ship_id: opt for opt in parsed.ships}
     total_power = 0
     total_cargo = 0
     for sid, cnt in sorted(ships.items()):
         if sid not in by_id:
-            return (f"Aborted: unknown alien ship id {sid}.", 0, 0, 0)
+            return (f"Aborted: unknown alien ship id {sid}.", 0, 0, 0.0)
         opt = by_id[sid]
         if cnt < 0 or cnt < opt.min_count:
             return (
                 f"Aborted: count {cnt} for ship {sid} ({opt.name}) is below minimum {opt.min_count}.",
                 0,
                 0,
-                0,
+                0.0,
             )
         if cnt > opt.available:
             return (
                 f"Aborted: requested {cnt} of ship {sid} ({opt.name}) exceeds available {opt.available}.",
                 0,
                 0,
-                0,
+                0.0,
             )
         total_power += cnt * opt.power_per_ship
         total_cargo += cnt * _catalog_ship_cargo(sid)
-    if total_power > parsed.mypower:
+    mypower_f = float(parsed.mypower)
+    unused_power = round(mypower_f - float(total_power), 6)
+    if float(total_power) > mypower_f:
         return (
-            f"Aborted: planned power {total_power} exceeds mypower {parsed.mypower}.",
+            f"Aborted: planned power {total_power} exceeds mypower {mypower_f}.",
             total_power,
             total_cargo,
-            parsed.mypower - total_power,
+            unused_power,
         )
-    unused_power = parsed.mypower - total_power
     return (None, total_power, total_cargo, unused_power)
 
 
@@ -140,7 +144,7 @@ def _execute_live_setup(
     client: BrowserClientLike,
     parsed_before: AlienWavePage,
     planned_full: dict[int, int],
-    unused_power: int,
+    unused_power: float,
 ) -> tuple[bool, str, str | None, AlienWavePage | None]:
     """Run live `app.setShip` -> read-back -> `app.setup` -> confirm check -> `app.send`."""
     client._switch_frame("F_Hauptframe")
@@ -178,10 +182,11 @@ def _execute_live_setup(
         return (False, f"Aborted: #miss-dmg element missing inside #setup-confirm: {exc}", None, None)
     miss_raw = (miss_el.text or str(miss_el.get_attribute("textContent") or "")).strip()
     miss_val = _parse_strict_display_int(miss_raw)
-    if miss_val is None or miss_val != unused_power:
+    expected_confirm_unused = math.floor(max(0.0, unused_power))
+    if miss_val is None or miss_val != expected_confirm_unused:
         return (
             False,
-            f"Aborted: #miss-dmg {miss_raw!r} does not match expected unused power {unused_power}.",
+            f"Aborted: #miss-dmg {miss_raw!r} does not match expected unused power {expected_confirm_unused}.",
             None,
             None,
         )
