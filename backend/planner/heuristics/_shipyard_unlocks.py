@@ -131,7 +131,7 @@ def _plan_weapons_factory_unlock(
                     )
                     build_unlocks.append(_apply_queue_cap_if_full(act, ctx.queue_full))
             elif req["category"] == "research" and not research_program.program_blocks_other_research(
-                ctx.state.researches
+                ctx.state, ctx.config
             ):
                 res_info = catalog.resolve_unit("research", req["slug"])
                 rkey = str((res_info or {}).get("id") or "r2")

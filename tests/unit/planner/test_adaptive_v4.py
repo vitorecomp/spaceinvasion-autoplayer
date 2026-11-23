@@ -420,10 +420,7 @@ class TestLiveFillRule(unittest.TestCase):
         fill_step = _step(4, 101, "02:380:12", "b3", 10)
         build_only = {"steps": [hog_step, build_step, fill_step]}
         with_research = {"steps": [hog_step, build_step, _step(3, 0, "account", "r1", 9, kind="RESEARCH"), fill_step]}
-        # Program complete here so the test isolates AI-Planner's live-fill interaction with step r1 L9.
-        state = _game(
-            [_x(res, buildings=lab), hog], researches={"r1": 8, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6}
-        )
+        state = _game([_x(res, buildings=lab), hog])
         self.assertEqual(
             self._kinds(self._reconcile(state, build_only)),
             [("WAIT_RESOURCES", 102, 7, 12), ("WAIT_RESOURCES", 101, 7, 10), ("BUILD", 101, 3, 10)],

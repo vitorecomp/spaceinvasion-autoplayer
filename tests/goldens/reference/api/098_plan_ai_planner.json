@@ -12,15 +12,15 @@
  "response": {
   "actions": [
    {
-    "action_href": "indexInternal.es?action=internalBuildItem&researchID=13&sid=REDACTED",
+    "action_href": "indexInternal.es?action=internalBuildItem&researchID=3&sid=REDACTED",
     "cost": {
-     "kryptonite": 2000,
-     "metal": 300,
+     "kryptonite": 0,
+     "metal": 6400,
      "pig_iron": 0,
-     "spice": 300
+     "spice": 2000
     },
-    "duration_seconds": 132.43,
-    "duration_text": "2m 12s",
+    "duration_seconds": 285.71,
+    "duration_text": "4m 46s",
     "eta_bottleneck": null,
     "executable_now": true,
     "kind": "RESEARCH",
@@ -36,13 +36,13 @@
     "planet_id": 20001,
     "planet_name": "Golden Prime",
     "priority": "P1",
-    "reason": "Research program: Graviton technology L1/10",
-    "target_id": 13,
-    "target_level": 1,
-    "target_name": "Graviton technology",
-    "total_eta": "2m",
-    "total_hours": 0.036786,
-    "total_seconds": 132.43,
+    "reason": "Research program: Engine research L4/8 (needed for Warp engine)",
+    "target_id": 3,
+    "target_level": 4,
+    "target_name": "Engine research",
+    "total_eta": "5m",
+    "total_hours": 0.079365,
+    "total_seconds": 285.71,
     "wait_eta": "Ready",
     "wait_hours": 0.0,
     "wait_seconds": 0.0
@@ -158,10 +158,10 @@
    {
     "action_href": null,
     "cost": {
-     "kryptonite": 12831,
-     "metal": 24672,
-     "pig_iron": 27002,
-     "spice": 5335
+     "kryptonite": 13477,
+     "metal": 23797,
+     "pig_iron": 27459,
+     "spice": 5107
     },
     "duration_seconds": 0.0,
     "duration_text": "Instant",
@@ -180,7 +180,7 @@
     "planet_id": 20001,
     "planet_name": "Golden Prime",
     "priority": "P1",
-    "reason": "Supply Outpost Two [03:121:04] (27,002P/24,672M/12,831K/5,335S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
+    "reason": "Supply Outpost Two [03:121:04] (27,459P/23,797M/13,477K/5,107S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
     "target_id": 20003,
     "target_level": null,
     "target_name": "Transport -> 03:121:04 (Outpost Two)",

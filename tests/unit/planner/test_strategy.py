@@ -329,7 +329,7 @@ class TestStrategyPlanner(unittest.TestCase):
                     offers=(wf_offer,),
                 ),
             ),
-            researches={"r1": 0, "r2": 1, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
+            researches={"r1": 0, "r2": 1},
         )
         actions = plan_actions(state)
         self.assertIn(WEAPONS_FACTORY, [a.target_id for a in actions if a.executable_now])
@@ -405,7 +405,6 @@ class TestStrategyPlanner(unittest.TestCase):
                 ),
             ),
             tutorial=tut,
-            researches={"r6": 10, "r13": 10, "r15": 2, "r14": 6},
             research_offers=(r_offer,),
         )
         tut_actions = plan_actions(tut_state, config=StrategyConfig(allow_research=True))
@@ -1440,15 +1439,7 @@ class TestStrategyPlanner(unittest.TestCase):
             4, 11, (TutorialTask("Upgrade Energy technology 0/1", "Energy technology", None, 0, 1, "research", "r2"),)
         )
         st_r2 = GameState(
-            31,
-            1,
-            "u",
-            1000.0,
-            (p_no_b8_b9,),
-            active_planet_id=701,
-            researches={"r6": 10, "r13": 10, "r15": 2, "r14": 6},
-            tutorial=tut_r2,
-            research_offers=(r2_offer,),
+            31, 1, "u", 1000.0, (p_no_b8_b9,), active_planet_id=701, tutorial=tut_r2, research_offers=(r2_offer,)
         )
         acts_r2 = plan_actions(st_r2, config=StrategyConfig(allow_research=True))
         res_acts = [a for a in acts_r2 if a.kind == "RESEARCH"]
@@ -1480,7 +1471,7 @@ class TestStrategyPlanner(unittest.TestCase):
             1000.0,
             (p_b8_1,),
             active_planet_id=702,
-            researches={"r2": 0, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
+            researches={"r2": 0},
             tutorial=tut_r1,
             research_offers=(r1_offer,),
         )
@@ -2024,7 +2015,7 @@ class TestStrategyPlanner(unittest.TestCase):
             1200.0,
             (p7_b8_3,),
             active_planet_id=12476,
-            researches={"r2": 4, "r3": 2, "r4": 4, "r7": 0, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
+            researches={"r2": 4, "r3": 2, "r4": 4, "r7": 0},
             research_offers=(r7_offer,),
             tutorial=tut7,
         )
@@ -2111,7 +2102,7 @@ class TestStrategyPlanner(unittest.TestCase):
             1400.0,
             (p_late,),
             active_planet_id=12476,
-            researches={"r2": 4, "r3": 2, "r4": 4, "r7": 2, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
+            researches={"r2": 4, "r3": 2, "r4": 4, "r7": 2},
             research_offers=(
                 ResearchOffer(3, "r3", "Engine research", 2, 3, Resources(0, 1_000, 500, 0), True, "Research", "?r=3"),
                 ResearchOffer(4, "r4", "Rocket engine", 4, 5, Resources(2_000, 0, 0, 1_000), True, "Research", "?r=4"),
@@ -4332,7 +4323,6 @@ class TestStrategyPlanner(unittest.TestCase):
             [],
         )
 
-    @mock.patch("backend.planner.research_program.RESEARCH_PROGRAM_ENABLED", False)
     def test_fleet_research_auto_unlock_explicit_targets_spare_budget_and_slot_guards(self) -> None:
         from backend.core.model import PlannedAction
         from backend.planner.heuristics import (
@@ -4375,18 +4365,7 @@ class TestStrategyPlanner(unittest.TestCase):
             timestamp=6000.0,
             planets=(p_home,),
             active_planet_id=501,
-            researches={
-                "r1": 8,
-                "r2": 7,
-                "r3": 6,
-                "r4": 6,
-                "r5": 5,
-                "r6": 0,
-                "r7": 4,
-                "r8": 0,
-                "r9": 0,
-                "r10": 0,
-            },
+            researches={"r1": 8, "r2": 7, "r3": 6, "r4": 6, "r5": 5, "r6": 0, "r7": 4, "r8": 0, "r9": 0, "r10": 0},
             research_offers=base_offers,
         )
         cfg = StrategyConfig(

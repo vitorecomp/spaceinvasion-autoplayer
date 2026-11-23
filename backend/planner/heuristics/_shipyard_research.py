@@ -260,7 +260,7 @@ def _plan_fleet_research_actions(
     existing_plan: Sequence[PlannedAction] = (),
 ) -> list[PlannedAction]:
     """Plan P2 fleet/ship prerequisite and target `RESEARCH` actions funded by the Fleet Planner spare budget."""
-    if research_program.program_blocks_other_research(state.researches):
+    if research_program.program_blocks_other_research(state, config):
         return []
     if not config.allow_research or not bool(getattr(config, "allow_fleet_research", True)):
         return []

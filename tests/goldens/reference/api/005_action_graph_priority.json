@@ -385,10 +385,10 @@
     {
      "category": "recon",
      "cost": {
-      "kryptonite": 13508,
-      "metal": 24422,
-      "pig_iron": 26659,
-      "spice": 5251
+      "kryptonite": 14157,
+      "metal": 23556,
+      "pig_iron": 27100,
+      "spice": 5027
      },
      "duration_seconds": 0.0,
      "duration_text": "Instant",
@@ -412,7 +412,7 @@
      "planet_id": 20001,
      "planet_name": "Golden Prime",
      "priority": "P1",
-     "reason": "Supply Golden Outpost [03:121:04] (26,659P/24,422M/13,508K/5,251S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
+     "reason": "Supply Golden Outpost [03:121:04] (27,100P/23,556M/14,157K/5,027S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
      "status": "ready",
      "target_id": 20003,
      "target_level": null,
@@ -426,13 +426,13 @@
     {
      "category": "research",
      "cost": {
-      "kryptonite": 2000,
-      "metal": 300,
+      "kryptonite": 0,
+      "metal": 6400,
       "pig_iron": 0,
-      "spice": 300
+      "spice": 2000
      },
-     "duration_seconds": 132.43,
-     "duration_text": "2m 12s",
+     "duration_seconds": 285.71,
+     "duration_text": "4m 46s",
      "eta_bottleneck": null,
      "exec_rank": 1,
      "executable_now": true,
@@ -453,14 +453,14 @@
      "planet_id": 20001,
      "planet_name": "Golden Prime",
      "priority": "P1",
-     "reason": "Research program: Graviton technology L1/10",
+     "reason": "Research program: Engine research L4/8 (needed for Warp engine)",
      "status": "ready",
-     "target_id": 13,
-     "target_level": 1,
-     "target_name": "Graviton technology",
+     "target_id": 3,
+     "target_level": 4,
+     "target_name": "Engine research",
      "topological_layer": 0,
-     "total_eta": "2m",
-     "total_seconds": 132.43,
+     "total_eta": "5m",
+     "total_seconds": 285.71,
      "wait_eta": "Ready",
      "wait_seconds": 0.0
     },

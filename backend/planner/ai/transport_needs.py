@@ -193,6 +193,7 @@ def _apply_early_research_step(
 def _apply_early_preship_steps(
     steps: Sequence[object],
     *,
+    prog_active: bool,
     planets_by_id: Mapping[int, PlanetLike],
     planets_by_coords: Mapping[str, PlanetLike],
     normal_planets: Sequence[PlanetLike],
@@ -247,7 +248,7 @@ def _apply_early_preship_steps(
                 speedup=speedup,
             )
         elif kind == "RESEARCH" and not early_checked_research and lab_planet is not None:
-            if research_program.program_blocks_other_research(researches):
+            if prog_active:
                 continue
             early_checked_research = _apply_early_research_step(
                 step,
@@ -279,10 +280,9 @@ def compute_early_transport_needs(
     config: ReadConfigLike | None = None,
 ) -> dict[int, dict[str, object]]:
     """Compute distance- & dispatch-delay-aware live transport needs for AI-Planner steps."""
-    del config
     if not isinstance(plan_result, Mapping):
         return {}
-    prog_active = research_program.program_blocks_other_research(state.researches)
+    prog_active = research_program.program_blocks_other_research(state, config)
     steps = plan_result.get("steps")
     if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or (not steps and not prog_active):
         return {}
@@ -331,6 +331,7 @@ def compute_early_transport_needs(
     lab_planet = normal_planets[lab_idx] if 0 <= lab_idx < len(normal_planets) else None
     apply_program_research_need(
         state,
+        prog_active=prog_active,
         lab_planet=lab_planet,
         normal_planets=normal_planets,
         empire_ships=empire_ships,
@@ -344,6 +345,7 @@ def compute_early_transport_needs(
     )
     _apply_early_preship_steps(
         steps,
+        prog_active=prog_active,
         planets_by_id=planets_by_id,
         planets_by_coords=planets_by_coords,
         normal_planets=normal_planets,

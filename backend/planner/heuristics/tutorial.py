@@ -268,7 +268,7 @@ def _emit_tutorial_research_actions(
             eff_researches=ctx.eff_researches,
         )
         actions.extend(prereq_acts)
-        if rid in ctx.emitted_res_keys or research_program.program_blocks_other_research(ctx.state.researches):
+        if rid in ctx.emitted_res_keys or research_program.program_blocks_other_research(ctx.state, ctx.config):
             continue
         ctx.emitted_res_keys.add(rid)
         desc_s = _safe_strategy_str(rtask.description)

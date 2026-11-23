@@ -329,6 +329,7 @@ def projected_gap(
 def apply_program_research_need(
     state: GameStateLike,
     *,
+    prog_active: bool,
     lab_planet: PlanetLike | None,
     normal_planets: Sequence[PlanetLike],
     empire_ships: Mapping[str, int],
@@ -341,7 +342,7 @@ def apply_program_research_need(
     dispatch_delay_sec: float,
 ) -> None:
     """Register the next Research Program entry as a live transport need when the lab planet is short."""
-    if not research_program.program_blocks_other_research(researches):
+    if not prog_active:
         return
     if lab_planet is None or research_rem_sec > 0.0 or exec_res_dur > 0.0:
         return

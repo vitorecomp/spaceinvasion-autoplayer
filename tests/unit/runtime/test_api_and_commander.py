@@ -4042,7 +4042,7 @@ class TestApiAndCommander(unittest.TestCase):
         st_no_rec = dc_replace(
             base,
             planets=(p_no_rec,),
-            researches={"r2": 4, "r3": 4, "r6": 10, "r13": 10, "r14": 6, "r15": 2},
+            researches={"r2": 4, "r3": 4, "r6": 2},
             tutorial=tut9,
         )
         cfg_live = StrategyConfig(allow_raids=True, allow_galaxy_scan=True, allow_shipyard=True)

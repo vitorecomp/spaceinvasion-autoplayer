@@ -24,6 +24,7 @@ RESEARCH_PROGRAM_TARGETS: tuple[tuple[str, int], ...] = (
     ("r15", 2),
     ("r14", 6),
 )
+_DEFAULT_MAX_PLANETS: int = 11
 
 
 class _ResourcesProto(Protocol):
@@ -67,6 +68,12 @@ class _AllowResearchProto(Protocol):
 class _AllowMultiPlanetProto(Protocol):
     @property
     def allow_multi_planet(self) -> bool: ...
+
+
+@runtime_checkable
+class _MaxPlanetsProto(Protocol):
+    @property
+    def max_planets(self) -> int: ...
 
 
 class _PlanetProto(Protocol):
@@ -134,6 +141,21 @@ def _resources_from_mapping(cost_map: Mapping[str, object]) -> Resources:
     )
 
 
+def _normal_planet_count(state: _StateProto) -> int:
+    return sum(1 for p in (state.planets or ()) if normalize_planet_type(p.planet_type) == "normal")
+
+
+def _config_max_planets(config: object | None) -> int:
+    if config is None or not isinstance(config, _MaxPlanetsProto):
+        return _DEFAULT_MAX_PLANETS
+    return max(1, coerce_int(config.max_planets, _DEFAULT_MAX_PLANETS))
+
+
+def program_phase_active(state: _StateProto, config: object | None = None) -> bool:
+    """Return True when the program switch is on and normal planets meet `config.max_planets`."""
+    return bool(RESEARCH_PROGRAM_ENABLED) and _normal_planet_count(state) >= _config_max_planets(config)
+
+
 def program_is_complete(researches: Mapping[str, int] | None) -> bool:
     """Return True when the rule is off or every target level in the program is already met."""
     if not RESEARCH_PROGRAM_ENABLED:
@@ -142,9 +164,12 @@ def program_is_complete(researches: Mapping[str, int] | None) -> bool:
     return all(max(0, coerce_int(res_map.get(rkey, 0), 0)) >= target for rkey, target in RESEARCH_PROGRAM_TARGETS)
 
 
-def program_blocks_other_research(researches: Mapping[str, int] | None) -> bool:
-    """Return True when non-program research starts must be suppressed."""
-    return bool(RESEARCH_PROGRAM_ENABLED and not program_is_complete(researches))
+def program_blocks_other_research(state: _StateProto, config: object | None = None) -> bool:
+    """Return True when the Research Program is active and has an actionable step to enforce."""
+    if not program_phase_active(state, config) or program_is_complete(state.researches):
+        return False
+    lab = select_lab_planet(state)
+    return lab is not None and select_next_program_step(state, lab) is not None
 
 
 def is_research_running(state: _StateProto) -> bool:
@@ -203,8 +228,88 @@ def resolve_program_step_cost(
     return research_wiki_cost(rkey, next_level), matching_offer
 
 
+def _step_for_research(
+    state: _StateProto,
+    lab_planet: _PlanetProto,
+    rkey: str,
+    target_lvl: int,
+    cur_lvl: int,
+    *,
+    goal_name: str | None,
+) -> ProgramResearchStep:
+    next_lvl = cur_lvl + 1
+    r_info = catalog.RESEARCH_BY_ID.get(rkey) or {}
+    r_name = str(r_info.get("name") or rkey)
+    rid_num = int(rkey[1:])
+    cost, _ = resolve_program_step_cost(state, lab_planet, rkey, next_lvl)
+    if goal_name is None:
+        reason = f"{RESEARCH_PROGRAM_REASON_PREFIX} {r_name} L{next_lvl}/{target_lvl}"
+    else:
+        reason = f"{RESEARCH_PROGRAM_REASON_PREFIX} {r_name} L{next_lvl}/{target_lvl} (needed for {goal_name})"
+    return ProgramResearchStep(
+        key=rkey,
+        research_id=rid_num,
+        name=r_name,
+        current_level=cur_lvl,
+        next_level=next_lvl,
+        target_level=target_lvl,
+        reason=reason,
+        cost=cost,
+    )
+
+
+def _resolve_entry_step(
+    state: _StateProto,
+    lab_planet: _PlanetProto,
+    rkey: str,
+    target_lvl: int,
+    researches: Mapping[str, int],
+    *,
+    root_goal_name: str,
+    is_prereq: bool,
+    visited: frozenset[str],
+) -> ProgramResearchStep | None:
+    if rkey in visited:
+        return None
+    cur_lvl = max(0, coerce_int(researches.get(rkey, 0), 0))
+    if cur_lvl >= target_lvl:
+        return None
+    path = visited | {rkey}
+    unmet = catalog.missing_prerequisites("research", rkey, buildings=lab_planet.buildings, researches=researches)
+    if not unmet:
+        return _step_for_research(
+            state,
+            lab_planet,
+            rkey,
+            target_lvl,
+            cur_lvl,
+            goal_name=root_goal_name if is_prereq else None,
+        )
+    for req in unmet:
+        if req.get("category") != "research":
+            continue
+        req_info = catalog.resolve_unit("research", req.get("slug"))
+        req_key = str((req_info or {}).get("id") or "")
+        req_lvl = max(1, coerce_int(req.get("required"), 1))
+        if not req_key:
+            continue
+        step = _resolve_entry_step(
+            state,
+            lab_planet,
+            req_key,
+            req_lvl,
+            researches,
+            root_goal_name=root_goal_name,
+            is_prereq=True,
+            visited=path,
+        )
+        if step is not None:
+            return step
+    return None
+
+
 def select_next_program_step(state: _StateProto, lab_planet: _PlanetProto) -> ProgramResearchStep | None:
-    """Return the first unfinished program entry whose catalog requirements are met on `lab_planet`."""
+    """Return the next program step (including deepest missing research prereq) startable on `lab_planet`."""
     if not RESEARCH_PROGRAM_ENABLED:
         return None
     researches = state.researches or {}
@@ -212,23 +317,20 @@ def select_next_program_step(state: _StateProto, lab_planet: _PlanetProto) -> Pr
         cur_lvl = max(0, coerce_int(researches.get(rkey, 0), 0))
         if cur_lvl >= target_lvl:
             continue
-        if catalog.missing_prerequisites("research", rkey, buildings=lab_planet.buildings, researches=researches):
-            continue
-        next_lvl = cur_lvl + 1
         r_info = catalog.RESEARCH_BY_ID.get(rkey) or {}
-        r_name = str(r_info.get("name") or rkey)
-        rid_num = int(rkey[1:])
-        cost, _ = resolve_program_step_cost(state, lab_planet, rkey, next_lvl)
-        return ProgramResearchStep(
-            key=rkey,
-            research_id=rid_num,
-            name=r_name,
-            current_level=cur_lvl,
-            next_level=next_lvl,
-            target_level=target_lvl,
-            reason=f"{RESEARCH_PROGRAM_REASON_PREFIX} {r_name} L{next_lvl}/{target_lvl}",
-            cost=cost,
+        root_name = str(r_info.get("name") or rkey)
+        step = _resolve_entry_step(
+            state,
+            lab_planet,
+            rkey,
+            target_lvl,
+            researches,
+            root_goal_name=root_name,
+            is_prereq=False,
+            visited=frozenset(),
         )
+        if step is not None:
+            return step
     return None
 
 
@@ -240,7 +342,7 @@ def plan_program_research_action(
     lab_planet: _PlanetProto | None = None,
 ) -> PlannedAction | None:
     """Build a P1 `RESEARCH` action for the next eligible program entry when no research is running."""
-    if not program_blocks_other_research(state.researches):
+    if not program_phase_active(state, config) or program_is_complete(state.researches):
         return None
     busy = is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
     if busy:

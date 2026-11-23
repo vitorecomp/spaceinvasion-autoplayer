@@ -45,7 +45,7 @@ def _plan_mining_tech_advisory(
     config: StrategyConfig,
     advisories: list[PlannedAction],
 ) -> None:
-    if research_program.program_blocks_other_research(state.researches):
+    if research_program.program_blocks_other_research(state, config):
         return
     mining_lvl = max(0, _safe_strategy_int((state.researches or {}).get("r1", 0), 0))
     r1_info = catalog.RESEARCH_BY_ID.get("r1")
@@ -144,7 +144,7 @@ def _plan_goal_ship_advisories(
             continue
         first_res = next((s for s in steps if s["category"] == "research"), None)
         if first_res:
-            if not research_program.program_blocks_other_research(state.researches):
+            if not research_program.program_blocks_other_research(state, config):
                 res_info = catalog.resolve_unit("research", first_res["slug"])
                 rkey = str((res_info or {}).get("id") or "")
                 if rkey and int(rkey[1:]) not in {a.target_id for a in advisories if a.kind == "RESEARCH"}:

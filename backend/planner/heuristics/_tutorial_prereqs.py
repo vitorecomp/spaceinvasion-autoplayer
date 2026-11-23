@@ -96,7 +96,7 @@ def _emit_tutorial_prereq_actions(
             )
             out.append(_apply_queue_cap_if_full(act, queue_full))
         elif req_cat == "research" and research_planet is not None:
-            if research_program.program_blocks_other_research(state.researches):
+            if research_program.program_blocks_other_research(state, config):
                 continue
             res_info = catalog.resolve_unit("research", req["slug"])
             rkey = str((res_info or {}).get("id") or "")

@@ -981,6 +981,76 @@
    "wait_seconds": 0.0
   },
   {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 8000,
+    "metal": 0,
+    "pig_iron": 16000,
+    "spice": 0
+   },
+   "duration_seconds": 952.37,
+   "duration_text": "15m 52s",
+   "eta_bottleneck": null,
+   "executable_now": false,
+   "kind": "RESEARCH",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P3",
+   "reason": "+2% Pig/Kryp/Spice across 3 planet(s): +27.4 Spice-eq/h (194.8h payback) (research slot busy)",
+   "target_id": 1,
+   "target_level": 5,
+   "target_name": "Mining technology",
+   "total_eta": "16m",
+   "total_hours": 0.264548,
+   "total_seconds": 952.37,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 5600,
+    "metal": 6400,
+    "pig_iron": 0,
+    "spice": 1600
+   },
+   "duration_seconds": 495.23,
+   "duration_text": "8m 15s",
+   "eta_bottleneck": null,
+   "executable_now": false,
+   "kind": "RESEARCH",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P3",
+   "reason": "Tech step (4/8) toward Colony ship (research slot busy)",
+   "target_id": 4,
+   "target_level": 5,
+   "target_name": "Rocket engine",
+   "total_eta": "8m",
+   "total_hours": 0.137563,
+   "total_seconds": 495.23,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=2&sid=goldensid0001#2",
    "cost": {
     "kryptonite": 448,
@@ -1024,12 +1094,13 @@
    "BUILD_SHIP": 6,
    "ESCAPE_FLIGHT": 1,
    "RECYCLE": 1,
+   "RESEARCH": 2,
    "THROTTLE_BUILDING": 1,
    "TRANSPORT": 2,
    "WAIT_RESOURCES": 2
   },
   "by_planet_id": {
-   "20001": 14,
+   "20001": 16,
    "20002": 11,
    "20003": 4
   },
@@ -1037,7 +1108,7 @@
    "P0": 2,
    "P1": 3,
    "P2": 22,
-   "P3": 2
+   "P3": 4
   },
   "executable_now": 24,
   "first_executable": {
@@ -1047,6 +1118,6 @@
    "target_level": null,
    "target_name": "Save -> 03:120:11"
   },
-  "total": 29
+  "total": 31
  }
 }

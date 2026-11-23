@@ -128,7 +128,7 @@ def reconcile_live_ai_actions(
     config: ReadConfigLike,
 ) -> tuple[list[PlannedAction], list[dict[str, object]]]:
     """Map a saved AI-Planner sequential plan onto live causally ready ``PlannedAction``s."""
-    prog_active = research_program.program_blocks_other_research(state.researches)
+    prog_active = research_program.program_blocks_other_research(state, config)
     steps = plan_result.get("steps") if isinstance(plan_result, Mapping) else None
     if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or (not steps and not prog_active):
         return [], []
