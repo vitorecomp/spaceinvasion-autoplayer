@@ -321,21 +321,24 @@ class PaybackConfigLike(Protocol):
 
 
 def payback_settings_effective_key(source: object) -> tuple[str, float]:
-    """Return canonical ``(planner_valuation, payback_window_days)`` for drift checks and param sync."""
+    """Return canonical ``(planner_valuation, payback_window_days)`` for drift checks and param sync.
+
+    A result/meta mapping without payback keys (or ``None``) represents a legacy Merchant plan
+    created before payback gating (``("merchant", 0.0)``).
+    """
     if isinstance(source, PaybackConfigLike):
         val = normalize_planner_valuation(source.planner_valuation, default=DEFAULT_PLANNER_VALUATION)
         win = round(max(0.0, coerce_finite_float(source.payback_window_days, DEFAULT_PAYBACK_WINDOW_DAYS)), 4)
         return val, win
     if isinstance(source, Mapping):
+        if "planner_valuation" not in source and "payback_window_days" not in source:
+            return "merchant", 0.0
         val = normalize_planner_valuation(source.get("planner_valuation"), default=DEFAULT_PLANNER_VALUATION)
+        fallback_win = 0.0 if val == "merchant" else DEFAULT_PAYBACK_WINDOW_DAYS
         raw_win = source.get("payback_window_days")
-        win = (
-            round(max(0.0, coerce_finite_float(raw_win, DEFAULT_PAYBACK_WINDOW_DAYS)), 4)
-            if raw_win is not None
-            else DEFAULT_PAYBACK_WINDOW_DAYS
-        )
+        win = round(max(0.0, coerce_finite_float(raw_win, fallback_win)), 4) if raw_win is not None else fallback_win
         return val, win
-    return DEFAULT_PLANNER_VALUATION, DEFAULT_PAYBACK_WINDOW_DAYS
+    return "merchant", 0.0
 
 
 def extract_prev_starbase_prices(active_ai: object) -> dict[str, float] | None:
