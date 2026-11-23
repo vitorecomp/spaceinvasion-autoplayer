@@ -50,6 +50,7 @@
     "galaxy_scan_refresh_pct": 0,
     "galaxy_sweep_interval_seconds": 270,
     "galaxy_sweep_pages": 100,
+    "harvest_floor_raid_share": 0.0,
     "home_galaxy_block_interval_minutes": 5.0,
     "home_galaxy_block_size": 50,
     "home_galaxy_min_page_delay_seconds": 0.15,
@@ -92,6 +93,8 @@
      "stealth-bomber": 4,
      "transmitter": 6
     },
+    "slot_reserve_sigma": 2.0,
+    "slot_yardstick_enabled": true,
     "solar_cells_max_per_planet": 1000,
     "solar_cells_mode": "off",
     "solar_cells_trial_planet_id": 0,
@@ -348,6 +351,7 @@
     "galaxy_scan_refresh_pct": 0,
     "galaxy_sweep_interval_seconds": 270,
     "galaxy_sweep_pages": 100,
+    "harvest_floor_raid_share": 0.0,
     "home_galaxy_block_interval_minutes": 5.0,
     "home_galaxy_block_size": 50,
     "home_galaxy_min_page_delay_seconds": 0.15,
@@ -390,6 +394,8 @@
      "stealth-bomber": 4,
      "transmitter": 6
     },
+    "slot_reserve_sigma": 2.0,
+    "slot_yardstick_enabled": true,
     "solar_cells_max_per_planet": 1000,
     "solar_cells_mode": "off",
     "solar_cells_trial_planet_id": 0,

@@ -747,6 +747,76 @@
      "unit_id": 16
     }
    ],
+   "slot_yardstick": {
+    "colonies": [
+     {
+      "H_hi": 0.0,
+      "L_hi": 0.0,
+      "R_hi": null,
+      "cap_active": false,
+      "coords": "03:120:07",
+      "hi_launches_24h": 0,
+      "in_flight_high": 0,
+      "in_flight_low": 0,
+      "low_cap": 5,
+      "max_slots": 5,
+      "name": "Golden Prime",
+      "peak_hi": 0,
+      "planet_id": 20001,
+      "raid_R_hi": null,
+      "reserved_spy_slots": 1
+     },
+     {
+      "H_hi": 0.0,
+      "L_hi": 0.0,
+      "R_hi": null,
+      "cap_active": false,
+      "coords": "03:120:11",
+      "hi_launches_24h": 0,
+      "in_flight_high": 0,
+      "in_flight_low": 0,
+      "low_cap": 3,
+      "max_slots": 3,
+      "name": "Golden Forge",
+      "peak_hi": 0,
+      "planet_id": 20002,
+      "raid_R_hi": null,
+      "reserved_spy_slots": 1
+     },
+     {
+      "H_hi": 0.0,
+      "L_hi": 0.0,
+      "R_hi": null,
+      "cap_active": false,
+      "coords": "03:121:04",
+      "hi_launches_24h": 0,
+      "in_flight_high": 0,
+      "in_flight_low": 0,
+      "low_cap": 1,
+      "max_slots": 1,
+      "name": "Outpost Two",
+      "peak_hi": 0,
+      "planet_id": 20003,
+      "raid_R_hi": null,
+      "reserved_spy_slots": 0
+     }
+    ],
+    "empire": {
+     "H_hi": 0.0,
+     "L_hi": 0.0,
+     "R_hi": null,
+     "hi_launches_24h": 0,
+     "in_flight_high": 0,
+     "in_flight_low": 0,
+     "low_cap": 9,
+     "max_slots": 9,
+     "peak_hi": 0,
+     "raid_R_hi": null
+    },
+    "enabled": true,
+    "harvest_floor_raid_share": 0.0,
+    "sigma": 2.0
+   },
    "stationed_defense_power": 52200.0,
    "stationed_fleet_power": 116696.0,
    "total_cargo_capacity": 269448,

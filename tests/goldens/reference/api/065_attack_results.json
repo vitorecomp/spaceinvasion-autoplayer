@@ -55,6 +55,19 @@
     "wins": 0
    },
    "per_target": {},
+   "slot_yardstick_history": {
+    "by_planet": {},
+    "empire": {
+     "hi_count_24h": 0,
+     "hi_mean_rt_h": 0.0,
+     "hi_rt_count": 0,
+     "r_hi": null,
+     "r_hi_count": 0,
+     "raid_r_hi": null,
+     "raid_r_hi_count": 0
+    },
+    "recent_classes": []
+   },
    "telemetry_summary": {
     "action_count": 22,
     "action_history": {
