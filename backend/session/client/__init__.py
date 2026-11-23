@@ -6,6 +6,7 @@ import time
 
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.browser import find_and_switch_game_tab
+from backend.session.client._frames_inspect import CapturedFrame, PageFramesSnapshot
 from backend.session.client.client import GameBrowserClient
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.galaxy import GalaxyNavigator
@@ -47,6 +48,7 @@ def append_crash_debug_log(*_args: object, **_kwargs: object) -> list[object]:
 
 __all__ = [
     "AntiBotChallengeError",
+    "CapturedFrame",
     "DEFAULT_MAX_VIEWS_PER_MINUTE",
     "DEFAULT_MIN_NAV_DELAY",
     "DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS",
@@ -56,6 +58,7 @@ __all__ = [
     "GameBrowserClient",
     "MessageInboxOps",
     "PAGE_VIEW_WINDOW_SECONDS",
+    "PageFramesSnapshot",
     "PageGuardChecker",
     "PageViewLimiter",
     "RateLimitError",

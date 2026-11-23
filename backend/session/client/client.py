@@ -18,6 +18,7 @@ from backend.session.browser import (
     is_debug_port_open,
 )
 from backend.session.client._compat import ClientCompatMixin
+from backend.session.client._frames_inspect import PageFramesSnapshot
 from backend.session.client._protocols import (
     ARROW_NAV_MAX_DISTANCE,
     SELENIUM_NAV_ERRORS,
@@ -226,10 +227,11 @@ class GameBrowserClient(ClientCompatMixin):
         self.close()
 
     def close(self) -> None:
-        try:
-            self._state.driver.switch_to.default_content()
-        except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("switch_to.default_content failed during close: %s", exc)
+        if self._state.reset_frame_on_close:
+            try:
+                self._state.driver.switch_to.default_content()
+            except SELENIUM_NAV_ERRORS as exc:
+                _LOGGER.debug("switch_to.default_content failed during close: %s", exc)
         close_or_detach_driver(self._state.driver, keep_running=self._state.detach_on_close)
 
     def ensure_in_game(self, *, priority: str = "normal") -> None:
@@ -356,3 +358,12 @@ class GameBrowserClient(ClientCompatMixin):
 
     def page_source_safe(self) -> str:
         return self._frames.page_source_safe()
+
+    def read_page_frames(
+        self,
+        *,
+        frame: str | None = None,
+        include_html: bool = False,
+    ) -> PageFramesSnapshot:
+        """Return frame summaries (and optional HTML) while leaving frame focus unchanged."""
+        return self._frames.read_page_frames(frame=frame, include_html=include_html)
