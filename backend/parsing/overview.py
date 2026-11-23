@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 import json
 import re
 import time
+from urllib.parse import parse_qs, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
@@ -308,3 +310,45 @@ def parse_ticker_rates(html: str) -> dict[str, float]:
         if val is not None and val >= 0.0:
             rates[key] = val
     return rates
+
+
+_MENU_ACTION_NAME_RE: re.Pattern[str] = re.compile(r"^[A-Za-z0-9_-]{1,64}$", re.ASCII)
+
+
+@dataclass(frozen=True)
+class MenuActionLink:
+    """Single ``indexInternal.es?action=...`` link parsed from ``F_Navi``."""
+
+    action: str
+    href: str
+    text: str
+
+
+def extract_menu_action_links(html: str) -> tuple[MenuActionLink, ...]:
+    """Extract all ``indexInternal.es?action=...`` links and visible anchor texts from ``F_Navi``."""
+    if not html:
+        return ()
+    soup = BeautifulSoup(html, "html.parser")
+    links: list[MenuActionLink] = []
+    for anchor in soup.find_all("a", href=True):
+        if not isinstance(anchor, Tag):
+            continue
+        raw_href = (attr_opt_str(anchor, "href") or "").strip()
+        if not raw_href or raw_href.startswith(("#", "javascript:")):
+            continue
+        try:
+            parsed = urlparse(raw_href)
+        except ValueError:
+            continue
+        if parsed.scheme.lower() not in ("", "http", "https"):
+            continue
+        if parsed.path.rsplit("/", 1)[-1].lower() != "indexinternal.es":
+            continue
+        act_vals = parse_qs(parsed.query, keep_blank_values=False).get("action") or []
+        if not act_vals:
+            continue
+        act = str(act_vals[0]).strip()
+        if not _MENU_ACTION_NAME_RE.fullmatch(act):
+            continue
+        links.append(MenuActionLink(action=act, href=raw_href, text=tag_text(anchor)))
+    return tuple(links)

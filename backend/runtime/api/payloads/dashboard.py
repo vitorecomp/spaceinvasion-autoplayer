@@ -361,28 +361,3 @@ class SettingsSchemaPayload:
     all_keys: list[str]
     bool_keys: list[str]
     number_defaults: dict[str, float]
-
-
-@dataclass(frozen=True)
-class PageFrameInfo:
-    """Metadata for a single frame in the active browser game window."""
-
-    _ts_open_record: ClassVar[bool] = True
-
-    name: str
-    url: str
-    html_bytes: int
-
-
-@dataclass(frozen=True)
-class PageFramesPayload:
-    """Response envelope for `page_frames` command."""
-
-    _ts_open_record: ClassVar[bool] = True
-
-    ok: bool = field(default=True, metadata=OPT)
-    command: str = field(default="page_frames", metadata=OPT)
-    frames: list[PageFrameInfo] = field(default_factory=list, metadata=OPT)
-    frame: str | None = field(default=None, metadata=OPT)
-    html_bytes: int | None = field(default=None, metadata=OPT)
-    html: str | None = field(default=None, metadata=OPT)

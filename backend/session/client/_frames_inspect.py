@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+import re
 
 from selenium.webdriver.common.by import By
 
@@ -212,3 +213,25 @@ def read_page_frames_impl(
         selected_html_bytes=selected_bytes,
         selected_html=selected_html,
     )
+
+
+def find_menu_action_link_impl(driver: WebDriverLike, action: str) -> WebElementLike:
+    """Find the `F_Navi` anchor matching exact `action=<action>` query parameter."""
+    selector = f'a[href*="action={action}"]'
+    try:
+        candidates = list(driver.find_elements(By.CSS_SELECTOR, selector) or ())
+    except _NAV_OR_ATTR_ERRORS:
+        candidates = []
+    if len(candidates) > 1:
+        exact_re = re.compile(rf"(?:[?&])action={re.escape(action)}(?:[&#]|$)")
+        for cand in candidates:
+            try:
+                href = str(cand.get_attribute("href") or "")
+            except _NAV_OR_ATTR_ERRORS:
+                continue
+            if exact_re.search(href):
+                return cand
+        return candidates[0]
+    if len(candidates) == 1:
+        return candidates[0]
+    return driver.find_element(By.CSS_SELECTOR, selector)

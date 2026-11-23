@@ -1591,6 +1591,19 @@ export interface PageFramesPayload {
   [key: string]: any;
 }
 
+export interface NavigatePayload {
+  ok?: boolean;
+  command?: string;
+  action?: string;
+  allowed_by?: "allowlist" | "menu";
+  html_bytes?: number;
+  scanned_targets?: number | null;
+  galaxy?: number | null;
+  system?: number | null;
+  html?: string | null;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [

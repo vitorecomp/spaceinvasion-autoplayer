@@ -6,6 +6,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     ALLOWED_MENU_ACTIONS,
     MAX_REQUEST_BYTES,
+    MENU_ACTION_DENYLIST,
     UI_DIR,
     GalaxyScanInProgressError,
     ensure_debug_browser_ready,
@@ -42,6 +43,7 @@ __all__ = [
     "IntelSyncService",
     "LedgerTelemetryService",
     "MAX_REQUEST_BYTES",
+    "MENU_ACTION_DENYLIST",
     "ModularGameApiBridge",
     "PlanAssemblyService",
     "PlanetNameService",

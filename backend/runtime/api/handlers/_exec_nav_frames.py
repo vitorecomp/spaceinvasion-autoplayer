@@ -3,13 +3,25 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
+from typing import Literal
 
+from backend.parsing import extract_menu_action_links
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
-from backend.runtime.bridge._helpers import redact_api_payload, sanitize_json_dict
+from backend.runtime.bridge._helpers import (
+    ALLOWED_MENU_ACTIONS,
+    find_denylisted_menu_term,
+    redact_api_payload,
+    sanitize_json_dict,
+)
 from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client import GameBrowserClient
+
+_MENU_ACTION_TOKEN_RE: re.Pattern[str] = re.compile(r"^[A-Za-z0-9_-]{1,64}$", re.ASCII)
+_NAVI_FRAME_ALIASES: tuple[str, ...] = ("Navi", "F_Navi")
 
 
 @dataclass(frozen=True)
@@ -69,6 +81,61 @@ def cmd_page_frames(bridge: BrowserBridgeFacade, params: PageFramesParams) -> di
         {"frame": params.frame, "include_html": params.include_html},
         _run,
     )
+
+
+def _read_navi_frame_html(client: GameBrowserClient) -> str:
+    if client.driver is None:
+        raise SpaceInvasionAuthError("Browser driver is not attached.")
+    snap = client.read_page_frames(frame=_NAVI_FRAME_ALIASES[0], include_html=True)
+    if snap.selected_frame is not None:
+        return snap.selected_html or ""
+    available_names = {item.name for item in snap.frames}
+    for fallback_name in _NAVI_FRAME_ALIASES[1:]:
+        if fallback_name in available_names:
+            fb_snap = client.read_page_frames(frame=fallback_name, include_html=True)
+            if fb_snap.selected_frame is not None:
+                return fb_snap.selected_html or ""
+    return ""
+
+
+def resolve_navigate_action_source(
+    client: GameBrowserClient,
+    raw_action: object,
+) -> tuple[str, Literal["allowlist", "menu"]]:
+    """Validate and authorize a `navigate` action via fixed allowlist or live `Navi` frame links."""
+    if not isinstance(raw_action, str):
+        raise ApiRequestError(f"Unsupported menu action; allowed: {sorted(ALLOWED_MENU_ACTIONS)}", field="action")
+    action = raw_action.strip()
+    if not action or not _MENU_ACTION_TOKEN_RE.fullmatch(action):
+        raise ApiRequestError(
+            f"Unsupported menu action {action!r}; allowed: {sorted(ALLOWED_MENU_ACTIONS)}",
+            field="action",
+        )
+    if action in ALLOWED_MENU_ACTIONS:
+        return action, "allowlist"
+    denied_action_term = find_denylisted_menu_term(action)
+    if denied_action_term is not None:
+        raise ApiRequestError(
+            f"Refused menu action {action!r}: matched denylist term {denied_action_term!r}.",
+            error_code="denylisted_menu_action",
+            field="action",
+        )
+    navi_html = _read_navi_frame_html(client)
+    matching_links = [link for link in extract_menu_action_links(navi_html) if link.action == action]
+    if not matching_links:
+        raise ApiRequestError(
+            f"Unsupported menu action {action!r}; allowed: {sorted(ALLOWED_MENU_ACTIONS)} (not present in Navi menu).",
+            field="action",
+        )
+    for link in matching_links:
+        denied_term = find_denylisted_menu_term(link.action, link.text)
+        if denied_term is not None:
+            raise ApiRequestError(
+                f"Refused menu action {action!r} ({link.text!r}): matched denylist term {denied_term!r}.",
+                error_code="denylisted_menu_action",
+                field="action",
+            )
+    return action, "menu"
 
 
 def register_page_frames_handler(registry: CommandRegistry[BrowserBridgeFacade]) -> None:

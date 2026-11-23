@@ -65,6 +65,8 @@ from backend.parsing.models import (
     UnitOffer,
 )
 from backend.parsing.overview import (
+    MenuActionLink,
+    extract_menu_action_links,
     parse_home_metadata,
     parse_menu_messages,
     parse_menu_status,
@@ -130,6 +132,7 @@ __all__ = [
     "JsonObject",
     "JsonScalar",
     "JsonValue",
+    "MenuActionLink",
     "PlanetState",
     "QueueJob",
     "ResearchOffer",
@@ -154,6 +157,7 @@ __all__ = [
     "extract_galaxy_universe_bounds",
     "extract_game_statistics_counters",
     "extract_internal_fleet_planet_coords",
+    "extract_menu_action_links",
     "extract_message_folder_links",
     "extract_visible_main_text",
     "format_station_ships_spec",

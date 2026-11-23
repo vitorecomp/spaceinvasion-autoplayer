@@ -11,6 +11,7 @@
  },
  "response": {
   "action": "internalBuildings",
+  "allowed_by": "allowlist",
   "command": "navigate",
   "html_bytes": 6729,
   "ok": true

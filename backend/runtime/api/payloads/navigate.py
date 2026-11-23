@@ -1,0 +1,50 @@
+"""Typed API payload dataclasses for navigation and frame-inspection commands (`navigate`, `page_frames`)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import ClassVar, Literal
+
+from backend.runtime.api.payloads._meta import OPT
+
+
+@dataclass(frozen=True)
+class PageFrameInfo:
+    """Metadata for a single frame in the active browser game window."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    name: str
+    url: str
+    html_bytes: int
+
+
+@dataclass(frozen=True)
+class PageFramesPayload:
+    """Response envelope for `page_frames` command."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool = field(default=True, metadata=OPT)
+    command: str = field(default="page_frames", metadata=OPT)
+    frames: list[PageFrameInfo] = field(default_factory=list, metadata=OPT)
+    frame: str | None = field(default=None, metadata=OPT)
+    html_bytes: int | None = field(default=None, metadata=OPT)
+    html: str | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class NavigatePayload:
+    """Response envelope for `navigate` command."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool = field(default=True, metadata=OPT)
+    command: str = field(default="navigate", metadata=OPT)
+    action: str = field(default="", metadata=OPT)
+    allowed_by: Literal["allowlist", "menu"] = field(default="allowlist", metadata=OPT)
+    html_bytes: int = field(default=0, metadata=OPT)
+    scanned_targets: int | None = field(default=None, metadata=OPT)
+    galaxy: int | None = field(default=None, metadata=OPT)
+    system: int | None = field(default=None, metadata=OPT)
+    html: str | None = field(default=None, metadata=OPT)
