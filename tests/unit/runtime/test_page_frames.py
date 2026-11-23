@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from types import SimpleNamespace
@@ -11,11 +12,12 @@ import pytest
 from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.common.by import By
 
+from backend.core.page_purpose import PAGE_LEDGER
 from backend.parsing import extract_menu_action_links
 from backend.runtime.api import ApiRequestError
 from backend.runtime.api.handlers import build_command_registry
 from backend.runtime.bridge import ALLOWED_MENU_ACTIONS, MENU_ACTION_DENYLIST
-from backend.session.client import GameBrowserClient, PageViewLimiter
+from backend.session.client import AntiBotChallengeError, GameBrowserClient, PageViewLimiter, SpaceInvasionAuthError
 from tests.e2e.harness import FakeDriver, FakeSpaceInvasionServer
 
 
@@ -540,3 +542,219 @@ def test_navigate_dynamic_navi_menu_and_denylist_unit() -> None:
             )
         assert err.value.status_code == 400
     assert limiter.views_last_60s() == views_after_allow
+
+
+def test_menu_refresh_validation_reloads_navi_only_and_guards_antibot_unit() -> None:
+    registry = build_command_registry()
+    spec = registry.get("menu_refresh")
+    assert spec is not None
+    assert spec.needs_browser is True
+    assert spec.mutates is False
+    assert spec.params_type is not None and dataclasses.fields(spec.params_type) == ()
+
+    lock_entries = 0
+
+    class _CountingLock:
+        def __enter__(self) -> None:
+            nonlocal lock_entries
+            lock_entries += 1
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    class _EmptyDriver:
+        __module__ = "selenium.webdriver.chrome.webdriver"
+        window_handles = ("tab-1",)
+        current_url = "https://spaceinvasion.bitmeup.com/indexGame.es"
+
+        class _Switch:
+            def default_content(self) -> None:
+                return None
+
+        switch_to = _Switch()
+
+        def find_element(self, by: str, value: str) -> object:
+            raise NoSuchElementException(f"{by}={value}")
+
+        def execute_script(self, *_args: object) -> object:
+            return []
+
+    no_drv_limiter = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    no_drv_bridge = SimpleNamespace(
+        ctx=SimpleNamespace(
+            raise_if_rate_limited=lambda: None,
+            last_state=None,
+            active_planet_confirmed=False,
+            last_home_fetched=False,
+            last_home_at=None,
+            bot_control={"captcha_blocked": False},
+            client_factory=lambda _p: GameBrowserClient(
+                _EmptyDriver(),  # type: ignore[arg-type]
+                detach_on_close=True,
+                min_nav_delay=(0.0, 0.0),
+                page_limiter=no_drv_limiter,
+            ),
+            debug_port=9222,
+            last_url="",
+            last_live_command_mono=0.0,
+            log_dir=None,
+        ),
+        is_galaxy_scan_blocking_locked=lambda: False,
+    )
+    with pytest.raises(SpaceInvasionAuthError):
+        registry.dispatch(no_drv_bridge, {"command": "menu_refresh"}, browser_lock=_CountingLock())
+    assert lock_entries == 1
+    assert no_drv_limiter.views_last_60s() == 0
+    lock_entries = 0
+
+    secret_sid = "tok_refresh_unit_55"
+    state: dict[str, object] = {
+        "active_frame": "F_Hauptframe",
+        "reloads": [],
+        "navi_polls": 1,
+        "frames": {
+            "Navi": {
+                "id": "",
+                "name": "Navi",
+                "url": f"https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalMenu&sid={secret_sid}",
+                "html": (
+                    "<html><body>"
+                    f'<a href="indexInternal.es?action=internalBuildings&amp;sid={secret_sid}">Buildings</a>'
+                    f'<a href="indexInternal.es?action=internalOldTab&amp;sid={secret_sid}">Old Tab</a>'
+                    "</body></html>"
+                ),
+                "token": None,
+            },
+            "F_Hauptframe": {
+                "id": "F_Hauptframe",
+                "name": "main",
+                "url": f"https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalHome&sid={secret_sid}",
+                "html": "<html><body><div>Home</div></body></html>",
+                "token": None,
+            },
+        },
+        "next_navi_html": (
+            "<html><body>"
+            f'<a href="indexInternal.es?action=internalBuildings&amp;sid={secret_sid}">Buildings</a>'
+            f'<a href="indexInternal.es?action=internalMerchant&amp;sid={secret_sid}">Merchant</a>'
+            "</body></html>"
+        ),
+    }
+
+    class _FrameEl:
+        def __init__(self, key: str, fid: str, name: str) -> None:
+            self.key = key
+            self._attrs = {"id": fid, "name": name}
+
+        def get_attribute(self, attr: str) -> str | None:
+            return self._attrs.get(attr)
+
+    class _SwitchTo:
+        def default_content(self) -> None:
+            state["active_frame"] = None
+
+        def frame(self, ref: object) -> None:
+            if isinstance(ref, _FrameEl):
+                state["active_frame"] = ref.key
+                return
+            raise NoSuchElementException(str(ref))
+
+    class _UnitDriver:
+        __module__ = "selenium.webdriver.chrome.webdriver"
+        window_handles = ("tab-1",)
+        current_url = f"https://spaceinvasion.bitmeup.com/indexGame.es?sid={secret_sid}"
+
+        def __init__(self) -> None:
+            self.switch_to = _SwitchTo()
+
+        @property
+        def page_source(self) -> str:
+            cur = state["active_frame"]
+            frames_map: dict[str, dict[str, object]] = state["frames"]  # type: ignore[assignment]
+            if isinstance(cur, str) and cur in frames_map:
+                return str(frames_map[cur]["html"])
+            return "<html><body><iframe name='Navi'></iframe><iframe id='F_Hauptframe'></iframe></body></html>"
+
+        def find_element(self, by: str, value: str) -> _FrameEl:
+            if state["active_frame"] is None:
+                frames_map: dict[str, dict[str, object]] = state["frames"]  # type: ignore[assignment]
+                for key, info in frames_map.items():
+                    if (by == By.ID and info["id"] == value) or (by == By.NAME and info["name"] == value):
+                        return _FrameEl(key, str(info["id"]), str(info["name"]))
+            raise NoSuchElementException(f"{by}={value}")
+
+        def execute_script(self, script: str, *args: object) -> object:
+            cur = state["active_frame"]
+            frames_map: dict[str, dict[str, object]] = state["frames"]  # type: ignore[assignment]
+            if "location.reload()" in script and isinstance(cur, str):
+                reloads: list[str] = state["reloads"]  # type: ignore[assignment]
+                reloads.append(cur)
+                if args:
+                    frames_map[cur]["token"] = str(args[0])
+                return None
+            if "return {" in script and "document.readyState" in script and isinstance(cur, str):
+                if cur == "Navi" and int(state["navi_polls"]) > 0:  # type: ignore[arg-type]
+                    state["navi_polls"] = int(state["navi_polls"]) - 1  # type: ignore[arg-type]
+                    frames_map[cur]["html"] = state["next_navi_html"]
+                    frames_map[cur]["token"] = None
+                    return {"ready": "loading", "token": None}
+                return {"ready": "complete", "token": frames_map[cur]["token"]}
+            if "frameElement" in script:
+                if not isinstance(cur, str):
+                    return []
+                info = frames_map[cur]
+                return [{"id": info["id"], "name": info["name"], "index": list(frames_map.keys()).index(cur)}]
+            return None
+
+    limiter = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    ab_recorded: list[str] = []
+    driver = _UnitDriver()
+    fake_bridge = SimpleNamespace(
+        ctx=SimpleNamespace(
+            raise_if_rate_limited=lambda: None,
+            last_state=None,
+            active_planet_confirmed=False,
+            last_home_fetched=False,
+            last_home_at=None,
+            bot_control={"captcha_blocked": False},
+            client_factory=lambda _p: GameBrowserClient(
+                driver,  # type: ignore[arg-type]
+                detach_on_close=True,
+                min_nav_delay=(0.0, 0.0),
+                page_limiter=limiter,
+            ),
+            debug_port=9222,
+            last_url="",
+            last_live_command_mono=0.0,
+            log_dir=None,
+        ),
+        is_galaxy_scan_blocking_locked=lambda: False,
+        lifecycle=SimpleNamespace(record_antibot_pause=lambda exc: ab_recorded.append(str(exc))),
+        publish_snapshot=lambda: None,
+    )
+
+    ledger_before = int(PAGE_LEDGER.snapshot()["by_purpose"].get("menu", 0))
+    resp = registry.dispatch(fake_bridge, {"command": "menu_refresh"}, browser_lock=_CountingLock())
+    assert lock_entries == 1
+    assert resp["ok"] is True
+    assert resp["command"] == "menu_refresh"
+    assert state["reloads"] == ["Navi"]
+    assert state["active_frame"] == "F_Hauptframe"
+    assert resp["links"] == [
+        {"action": "internalBuildings", "text": "Buildings"},
+        {"action": "internalMerchant", "text": "Merchant"},
+    ]
+    assert resp["added"] == [{"action": "internalMerchant", "text": "Merchant"}]
+    assert resp["removed"] == [{"action": "internalOldTab", "text": "Old Tab"}]
+    assert resp["html_bytes"] == len(str(state["next_navi_html"]))
+    assert limiter.views_last_60s() == 1
+    assert int(PAGE_LEDGER.snapshot()["by_purpose"].get("menu", 0)) == ledger_before + 1
+
+    # Next reload delivers an anti-bot challenge -> AntiBotChallengeError & pause callback.
+    state["navi_polls"] = 1
+    state["next_navi_html"] = '<html><body><div class="cf-turnstile">Verify</div></body></html>'
+    with pytest.raises(AntiBotChallengeError):
+        registry.dispatch(fake_bridge, {"command": "menu_refresh"}, browser_lock=_CountingLock())
+    assert len(ab_recorded) == 1
+    assert state["reloads"] == ["Navi", "Navi"]
+    assert state["active_frame"] == "F_Hauptframe"

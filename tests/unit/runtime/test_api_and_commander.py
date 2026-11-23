@@ -8888,7 +8888,7 @@ class TestApiAndCommander(unittest.TestCase):
             td_path = Path(td)
             cfg_path = td_path / "early.json"
             cfg_path.write_text(
-                '{"planner_mode": "ai_planner", "max_planets": 2, "allow_transport": true, "allow_shipyard": false, "allow_raids": false, "allow_galaxy_scan": false}',
+                '{"planner_mode": "ai_planner", "max_planets": 2, "allow_transport": true, "allow_shipyard": false, "allow_raids": false, "allow_galaxy_scan": false, "planner_valuation": "merchant", "payback_window_days": 0.0}',
                 encoding="utf-8",
             )
             bridge = GameApiBridge(

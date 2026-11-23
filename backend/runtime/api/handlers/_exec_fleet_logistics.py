@@ -25,6 +25,7 @@ class TransportParams:
     target_coords: object = None
     dest_planet_id: object = None
     resources: object = None
+    ships: object = None
     planet_id: object = None
     dry_run: bool = False
     refresh: bool = False
@@ -77,6 +78,29 @@ def _resolve_donor_planet(
         None,
     )
     return donor_p or bridge.ctx.resolve_planet(state, None)
+
+
+def _parse_optional_transport_ships(raw_ships: object) -> dict[str, int]:
+    if raw_ships is None:
+        return {}
+    clean_ships: dict[str, int] = {}
+    if isinstance(raw_ships, Mapping):
+        for raw_sk, raw_cnt in raw_ships.items():
+            sk_norm = game_data.safe_key(raw_sk).strip().lower()
+            if not re.fullmatch(r"s\d{1,3}", sk_norm, re.ASCII) or sk_norm == "s9":
+                continue
+            cnt_val = (
+                parse_command_int(f"ships.{sk_norm}", raw_cnt, min_val=0, max_val=game_data.MAX_JSON_SAFE_INT) or 0
+            )
+            if cnt_val > 0:
+                clean_ships[sk_norm] = cnt_val
+    elif isinstance(raw_ships, str) and raw_ships.strip():
+        clean_ships = parse_station_ships_spec(raw_ships)
+    else:
+        raise ApiRequestError("'transport' field 'ships' must be a ship-count dictionary or string spec.")
+    if not clean_ships:
+        raise ApiRequestError("'transport' field 'ships' must contain at least one positive ship count.")
+    return clean_ships
 
 
 def _cmd_transport(bridge: BrowserBridgeFacade, params: TransportParams) -> dict[str, object]:
@@ -144,8 +168,15 @@ def _cmd_transport(bridge: BrowserBridgeFacade, params: TransportParams) -> dict
                 state=state,
             )
         norm_dest = normalize_coords(dest_planet.coords)
-        planet = _resolve_donor_planet(bridge, state, pid, dest_planet.planet_id, ("s1", "s2", "s3"))
+        req_ships = _parse_optional_transport_ships(params.ships)
+        donor_keys = tuple(req_ships.keys()) if req_ships else ("s1", "s2", "s3")
+        planet = _resolve_donor_planet(bridge, state, pid, dest_planet.planet_id, donor_keys)
         dest_label = f"Transport -> {norm_dest}" + (f" ({dest_planet.name})" if dest_planet.name else "")
+        tr_reason = (
+            f"API inter-planet transport command [Explicit hulls: {format_station_ships_spec(req_ships)}]"
+            if req_ships
+            else "API inter-planet transport command"
+        )
         planned = PlannedAction(
             priority="P1",
             kind="TRANSPORT",
@@ -154,7 +185,7 @@ def _cmd_transport(bridge: BrowserBridgeFacade, params: TransportParams) -> dict
             target_id=dest_planet.planet_id,
             target_name=dest_label,
             cost=cargo_res,
-            reason="API inter-planet transport command",
+            reason=tr_reason,
             executable_now=True,
         )
         if planet.planet_id == dest_planet.planet_id:

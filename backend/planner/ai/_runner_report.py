@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.planner.ai._payback import prices_dict
+from backend.planner.ai._payback_sim import build_steps_payback_days
 from backend.planner.ai._types import PATH_HOURS_PER_WEEK
 from backend.planner.ai.telemetry import fmt_path_time
 from backend.planner.config_optimizer import RESOURCE_KEYS
@@ -222,6 +224,8 @@ def build_steps_output(
     step_tr_map: Mapping[object, object] = raw_tr if isinstance(raw_tr, Mapping) else {}
     order = seq_int(best_run.get("order"))
     starts, ends = seq_opt_float(best_run.get("start")), seq_opt_float(best_run.get("end"))
+    prices_obj = prices_dict(simulator.price_weights)
+    pb_days_map = build_steps_payback_days(simulator, order, starts, ends)
     kind_map = {
         "build": "BUILD",
         "demolish": "DEMOLISH",
@@ -287,6 +291,8 @@ def build_steps_output(
                 "transport_dispatch_delay_sec": dispatch_delay_sec if needs_tr else 0.0,
                 "transport_lead_sec": tr_lead_sec,
                 "transport_sources": tr_sources,
+                "payback_days": pb_days_map.get(step_id),
+                "prices": prices_obj,
                 **(
                     {
                         "solar_cumulative_from": coerce_int(details.get("solar_cumulative_from"), 0),

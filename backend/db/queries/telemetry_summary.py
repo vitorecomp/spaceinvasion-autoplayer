@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import json
 import time
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
-from backend.db.models import BashBlock, GalaxyScan, RaidHistory, SpyReportRecord, SpyTarget
+from backend.db.models import ActionHistory, BashBlock, GalaxyScan, RaidHistory, SpyReportRecord, SpyTarget
 from backend.db.queries._raid_stats_calc import (
     BattleSample,
     LaunchSample,
@@ -179,6 +180,48 @@ def query_full_history_summary(session: Session) -> dict[str, object]:
     }
 
 
+def _query_hub_convoy_stats_24h(session: Session, *, now: float) -> dict[str, object]:
+    """Summarize executed 24h hub convoy `TRANSPORT` flights and resources from `action_history`."""
+    since_ts = max(0.0, float(now) - 86400.0)
+    rows = session.execute(
+        select(ActionHistory.reason, ActionHistory.details_json).where(
+            ActionHistory.kind == "TRANSPORT",
+            ActionHistory.executed == 1,
+            ActionHistory.dry_run == 0,
+            ActionHistory.ts >= since_ts,
+        )
+    ).all()
+    flights = 0
+    sent: dict[str, int] = dict.fromkeys(RESOURCE_KEYS, 0)
+    for raw_reason, raw_details in rows:
+        reason_s = str(raw_reason or "")
+        details_obj: Mapping[str, object] = {}
+        if isinstance(raw_details, Mapping):
+            details_obj = raw_details
+        elif isinstance(raw_details, str) and raw_details.strip():
+            try:
+                parsed = json.loads(raw_details)
+                if isinstance(parsed, Mapping):
+                    details_obj = parsed
+            except (ValueError, TypeError):
+                details_obj = {}
+        plan_obj = details_obj.get("plan")
+        plan_tag = str(plan_obj.get("tag") or "") if isinstance(plan_obj, Mapping) else ""
+        plan_reason = str(plan_obj.get("reason") or "") if isinstance(plan_obj, Mapping) else ""
+        if not (
+            reason_s.startswith("Hub convoy:") or plan_tag == "hub_convoy" or plan_reason.startswith("Hub convoy:")
+        ):
+            continue
+        flights += 1
+        cost_obj = details_obj.get("cost")
+        if not isinstance(cost_obj, Mapping) and isinstance(plan_obj, Mapping):
+            cost_obj = plan_obj.get("cost")
+        if isinstance(cost_obj, Mapping):
+            for rk in RESOURCE_KEYS:
+                sent[rk] += max(0, to_int(cost_obj.get(rk, 0), 0))
+    return {"flights_24h": flights, "sent_24h": {k: cap_json_int(v) for k, v in sent.items()}}
+
+
 def _serialize_battle_reports_slice(battles: Sequence[BattleSample]) -> list[dict[str, object]]:
     return [
         {
@@ -284,6 +327,7 @@ def query_raid_stats_detailed(
         "per_target": per_target,
         "history": [r.to_dict() for r in norm_rows],
         "battle_reports": _serialize_battle_reports_slice(norm_battles),
+        "hub_convoy": _query_hub_convoy_stats_24h(session, now=active_now),
         "bash_blocks": bash_blocks,
         "telemetry_summary": query_full_history_summary(session) if include_telemetry_summary else {},
         "blocked_targets": blocked_targets,

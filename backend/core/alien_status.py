@@ -7,6 +7,8 @@ import copy
 import math
 import time
 
+from backend.core.catalog import SHIP_SLUG_BY_KEY, SHIPS
+
 ALIEN_STATUS_META_KEY: str = "alien_status"
 ALIEN_SCAN_INTERVAL_SECONDS: int = 6 * 3600
 ALIEN_HOLE_BLOCK_SECONDS: int = 6 * 3600
@@ -60,6 +62,21 @@ def _coerce_opt_bool(raw: object) -> bool | None:
         if s in ("false", "0", "no", "off"):
             return False
     return None
+
+
+def _resolve_ship_id_by_name(raw_name: object) -> int:
+    name_low = str(raw_name or "").strip().lower()
+    if not name_low:
+        return 0
+    for key, slug in SHIP_SLUG_BY_KEY.items():
+        if not (key.startswith("s") and key[1:].isdigit()):
+            continue
+        entry = SHIPS.get(slug)
+        if isinstance(entry, Mapping):
+            cname = str(entry.get("name") or "").strip().lower()
+            if cname == name_low or slug.lower() == name_low:
+                return int(key[1:])
+    return 0
 
 
 def _norm_ship_id_str(raw: object) -> str | None:
@@ -123,6 +140,8 @@ def _norm_assembled_ships(raw: object) -> list[dict[str, object]]:
             continue
         sid = max(0, _coerce_int(item.get("ship_id"), 0))
         name = str(item.get("name") or "").strip()
+        if sid <= 0 and name:
+            sid = _resolve_ship_id_by_name(name)
         remaining = max(0, _coerce_int(item.get("remaining"), 0))
         start = max(0, _coerce_int(item.get("start"), 0))
         out.append({"ship_id": sid, "name": name, "remaining": remaining, "start": start})

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 import math
 
@@ -94,7 +95,18 @@ def _resolve_colony_smelt_intent(
     cur_b2_pct: int,
     metal_is_full: bool,
     bf_pig_used_full: float,
+    idle_complete: bool = False,
+    prod_ratio: float = 1.0,
 ) -> tuple[bool, PlannedAction | None, int, int, str | None, str]:
+    if idle_complete and not metal_is_full:
+        extra_energy = int(math.ceil(catalog.mine_energy_needed(BLAST_FURNACE, b2_lvl) * (100 - cur_b2_pct) / 100.0))
+        energy_ok = (e_prod <= 0 and e_used <= 0) or (e_prod - e_used) >= extra_energy
+        avail_pig = max(
+            0, res_pig - _sum_action_cost([a for a in ready_ai if a.planet_id == planet.planet_id], "pig_iron")
+        )
+        if energy_ok and (avail_pig > 0 or (planet.building_level(1) > 0 and prod_ratio > 0.0)):
+            return True, None, 0, 0, "AI-Planner idle_complete: smelting for the hub", ""
+
     if adaptive and adaptive_ctx is not None:
         extra_energy = int(math.ceil(catalog.mine_energy_needed(BLAST_FURNACE, b2_lvl) * (100 - cur_b2_pct) / 100.0))
         empire_energy_ok = (e_prod <= 0 and e_used <= 0) or (e_prod - e_used) >= extra_energy
@@ -155,6 +167,7 @@ def _resolve_overflow_throttle(
     metal_gap: int,
     scope_lbl: str,
     cleared_overflow_pids: set[int] | None,
+    on_reason: str | None = None,
 ) -> tuple[bool, PlannedAction | None]:
     """Handle Metal >= 100% overflow pause & `< 95%` resume hysteresis; returns `(handled, action)`."""
     coords = _safe_strategy_str(planet.coords)
@@ -186,6 +199,9 @@ def _resolve_overflow_throttle(
     if not metal_has_resume_space:
         return True, None
     if want_smelt:
+        detail = (
+            on_reason if (on_reason and metal_gap <= 0) else f"{step_lbl} needs {metal_gap:,} more {scope_lbl}Metal"
+        )
         return True, PlannedAction(
             priority="P1",
             kind="THROTTLE_BUILDING",
@@ -196,8 +212,7 @@ def _resolve_overflow_throttle(
             target_level=100,
             reason=(
                 f"Metal overflow cleared ({metal_cap_pct * 100:.0f}% < {METAL_OVERFLOW_RESUME_PCT}%) — "
-                f"auto-resume Blast furnace (0% -> 100%) for AI-Planner "
-                f"({step_lbl} needs {metal_gap:,} more {scope_lbl}Metal)"
+                f"auto-resume Blast furnace (0% -> 100%) for AI-Planner ({detail})"
             ),
             executable_now=True,
         )
@@ -295,6 +310,7 @@ def _plan_single_colony_ai_throttle(
     adaptive_ctx: _AdaptiveEmpireContext | None,
     waiting_ai: Sequence[PlannedAction],
     ready_ai: Sequence[PlannedAction],
+    idle_complete_pids: AbstractSet[int] = frozenset(),
 ) -> PlannedAction | None:
     b2_lvl = planet.building_level(BLAST_FURNACE)
     was_overflow_paused = planet.planet_id in overflow_paused_set
@@ -335,6 +351,8 @@ def _plan_single_colony_ai_throttle(
         cur_b2_pct=cur_b2_pct,
         metal_is_full=metal_is_full,
         bf_pig_used_full=bf_pig_used_full,
+        idle_complete=planet.planet_id in idle_complete_pids,
+        prod_ratio=prod_ratio,
     )
     step_lbl = active_step.target_name if active_step is not None else "next step"
 
@@ -351,6 +369,7 @@ def _plan_single_colony_ai_throttle(
         metal_gap=metal_gap,
         scope_lbl=scope_lbl,
         cleared_overflow_pids=cleared_overflow_pids,
+        on_reason=on_reason,
     )
     if handled:
         return overflow_act

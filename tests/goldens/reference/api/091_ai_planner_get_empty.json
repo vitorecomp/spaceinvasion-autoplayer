@@ -145,7 +145,13 @@
    "sample_count": 0,
    "source": "cold_start",
    "success_rate": 0.0,
-   "wins": 0
+   "wins": 0,
+   "won_loot_24h_per_hour": {
+    "kryptonite": 0.0,
+    "metal": 0.0,
+    "pig_iron": 0.0,
+    "spice": 0.0
+   }
   },
   "colonies_owned": 3,
   "command": "ai_planner_get",
@@ -165,6 +171,8 @@
    "ga_tournament_size": 3,
    "pad_generic_colonies": false,
    "patience": 0.25,
+   "payback_window_days": 14.0,
+   "planner_valuation": "starbase",
    "resource_spare_percent": {
     "kryptonite": 10.0,
     "metal": 10.0,
@@ -321,7 +329,13 @@
    "sample_count": 0,
    "source": "cold_start",
    "success_rate": 0.0,
-   "wins": 0
+   "wins": 0,
+   "won_loot_24h_per_hour": {
+    "kryptonite": 0.0,
+    "metal": 0.0,
+    "pig_iron": 0.0,
+    "spice": 0.0
+   }
   },
   "live_blast_furnace": {
    "all_enabled": true,
@@ -377,6 +391,8 @@
    "ga_tournament_size": 3,
    "pad_generic_colonies": false,
    "patience": 0.25,
+   "payback_window_days": 14.0,
+   "planner_valuation": "starbase",
    "resource_spare_percent": {
     "kryptonite": 10.0,
     "metal": 10.0,

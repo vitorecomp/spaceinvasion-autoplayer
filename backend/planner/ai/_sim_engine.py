@@ -236,8 +236,12 @@ class RolloutEngine:
             sim.queue_end[queue] = sim.clock + hours
         if data.kind[step] != "demolish":
             sim.unstarted_targets -= 1
+            if not data.is_payback_extra[step]:
+                sim.unstarted_required_targets -= 1
         if data.kind[step] == "build":
             sim.fields_used[planet] += 1
+            if not data.payback_econ_building[step] and sim.non_econ_reserved_remaining[planet] > 0:
+                sim.non_econ_reserved_remaining[planet] -= 1
             sim.remaining_builds[planet] = max(0, sim.remaining_builds[planet] - 1)
             self.sync_demolish_work(sim, planet)
         elif data.kind[step] == "demolish":

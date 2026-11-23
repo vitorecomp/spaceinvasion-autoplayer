@@ -6,8 +6,9 @@ from collections.abc import Callable, Mapping, Sequence
 import datetime
 import time
 
-from backend.core.catalog import resolve_solar_params
+from backend.core.catalog import MERCHANT_RATES_IN_SPICE, resolve_solar_params
 from backend.core.coercion import coerce_finite_float, coerce_int, sanitize_json_tree
+from backend.planner.ai._payback import compute_problem_starbase_prices
 from backend.planner.ai._runner_params import _normalize_ai_params, resolve_attack_income_basis
 from backend.planner.ai._runner_report import (
     _build_factor_levels,
@@ -111,28 +112,33 @@ def _run_strategies_and_ga(
     )
     speed_w, scarcity_f = coerce_finite_float(cfg["speed_weight"], 1.5), coerce_finite_float(cfg["scarcity_focus"], 1.0)
     reval = coerce_int(cfg["revalue_every_steps"], 25)
-    strategies: list[PathStrategy] = [
-        PathStrategy("cheapest step first", rule="cheapest", patience=patience),
-        PathStrategy(
-            "discounted payback at Merchant values",
-            rule="payback",
-            values="merchant",
-            critical_share=crit_share,
-            patience=patience,
-            speed_weight=speed_w,
-            revalue_every_steps=reval,
-        ),
-        PathStrategy(
-            "discounted payback at scarcity values",
-            rule="payback",
-            values="scarcity",
-            focus=scarcity_f,
-            critical_share=crit_share,
-            patience=patience,
-            speed_weight=speed_w,
-            revalue_every_steps=reval,
-        ),
-    ]
+    val_label = "Starbase" if simulator.valuation_mode == "starbase" else "Merchant"
+    strategies: list[PathStrategy] = []
+    if simulator.payback_window_hours <= 0.0:
+        strategies.append(PathStrategy("cheapest step first", rule="cheapest", patience=patience))
+    strategies.extend(
+        [
+            PathStrategy(
+                f"discounted payback at {val_label} values",
+                rule="payback",
+                values="merchant",
+                critical_share=crit_share,
+                patience=patience,
+                speed_weight=speed_w,
+                revalue_every_steps=reval,
+            ),
+            PathStrategy(
+                "discounted payback at scarcity values",
+                rule="payback",
+                values="scarcity",
+                focus=scarcity_f,
+                critical_share=crit_share,
+                patience=patience,
+                speed_weight=speed_w,
+                revalue_every_steps=reval,
+            ),
+        ]
+    )
     if warm_genes is not None:
         strategies.append(strategy_from_genes("warm-start tuned strategy", warm_genes, reval))
 
@@ -217,6 +223,7 @@ def _assemble_final_payload(
     search_summary: Mapping[str, object],
     income_meta: tuple[dict[str, float], dict[str, float], dict[str, float], float, int, bool, float, bool, str],
     t0: float,
+    starbase_meta: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     fixed_inc, slot_inc, med_loot, med_rt, scnt, has_loot, per_slot, use_realized, pace_by = income_meta
     busiest_q, busiest_h, weekly_bd = build_queue_and_weekly_breakdown(simulator, best_run)
@@ -256,6 +263,7 @@ def _assemble_final_payload(
         use_realized_income=use_realized,
         in_prog_counts=(len(in_b), len(in_r), len(in_f)),
         elapsed_ms=elapsed_ms,
+        starbase_meta=starbase_meta,
     )
     raw_demo = problem.get("demolish_targets")
     payload = sanitize_json_tree(
@@ -307,6 +315,9 @@ def run_ai_planner(
         raw_tc_meta = target_config.get("meta_parameters") if isinstance(target_config, Mapping) else None
         if isinstance(raw_tc_meta, Mapping) and "solar_cells_mode" in raw_tc_meta:
             solar_settings = resolve_solar_params(raw_tc_meta)
+    val_mode = str(cfg["planner_valuation"])
+    pb_days = coerce_finite_float(cfg["payback_window_days"], 14.0)
+    pb_hours = pb_days * 24.0 if (val_mode == "starbase" and pb_days > 0.0) else 0.0
     problem = build_path_problem(
         state,
         target_config,
@@ -314,12 +325,22 @@ def run_ai_planner(
         colony_founding_hours=coerce_finite_float(cfg.get("colony_founding_hours"), 0.0),
         planet_names=param_names or None,
         solar_settings=solar_settings,
+        expand_economy_beyond_targets=(val_mode == "starbase"),
     )
     telemetry = (
         {str(k): v for k, v in attack_telemetry.items()}
         if isinstance(attack_telemetry, Mapping)
         else compute_attack_telemetry([], None, state=state)
     )
+    prev_prices = params.get("prev_starbase_prices") if isinstance(params, Mapping) else None
+    sb_weights, sb_meta = compute_problem_starbase_prices(problem, attack_telemetry=telemetry, prev_prices=prev_prices)
+    merchant_rates = (
+        1.0 / float(MERCHANT_RATES_IN_SPICE["pig_iron"]),
+        1.0 / float(MERCHANT_RATES_IN_SPICE["metal"]),
+        1.0 / float(MERCHANT_RATES_IN_SPICE["kryptonite"]),
+        1.0 / float(MERCHANT_RATES_IN_SPICE["spice"]),
+    )
+    price_w = sb_weights if val_mode == "starbase" else merchant_rates
     income_meta = resolve_attack_income_basis(telemetry, cfg)
     raw_spare = cfg["resource_spare_percent"]
     spare_map = (
@@ -338,6 +359,9 @@ def run_ai_planner(
         weekly_discount=coerce_finite_float(cfg["weekly_discount"], 0.90),
         transport_dispatch_delay_minutes=coerce_finite_float(cfg["transport_dispatch_delay_minutes"], 120.0),
         model_transport_travel=True,
+        valuation_mode=val_mode,
+        payback_window_hours=pb_hours,
+        starbase_prices=price_w,
     )
     if progress_cb is not None:
         progress_cb("simulating_baselines", 0.12)
@@ -346,7 +370,17 @@ def run_ai_planner(
     if progress_cb is not None:
         progress_cb("finalizing", 0.94)
     result = _assemble_final_payload(
-        simulator, problem, target_config, cfg, telemetry, best_strategy, best_run, search_summary, income_meta, t0
+        simulator,
+        problem,
+        target_config,
+        cfg,
+        telemetry,
+        best_strategy,
+        best_run,
+        search_summary,
+        income_meta,
+        t0,
+        starbase_meta=sb_meta,
     )
     if progress_cb is not None:
         progress_cb("completed", 1.0)

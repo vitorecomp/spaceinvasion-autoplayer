@@ -260,6 +260,8 @@ def _plan_unified_harvest(
     slots: _SlotReservations,
     debris_entries: Sequence[_DebrisEntry],
     attack_entries: Sequence[_AttackEntry],
+    *,
+    raid_payloads: Sequence[_AttackWorkPayload] | None = None,
 ) -> tuple[list[tuple[_HarvestSortKey, PlannedAction]], list[tuple[_HarvestSortKey, PlannedAction]]]:
     """Evaluate and greedily assign multi-planet RECYCLE and ATTACK actions by top res/h."""
     soft_free_slots: dict[int, int] = {p.planet_id: slots.free_harvest_slots(ctx, p) for p in state.planets}
@@ -267,9 +269,11 @@ def _plan_unified_harvest(
         p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets
     }
     work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries)
+    resolved_raids = (
+        list(raid_payloads) if raid_payloads is not None else plan_raid_pairs(state, cfg, ctx, attack_entries)
+    )
     work_items.extend(
-        _HarvestWorkItem(-payload.candidates[0].rph, "ATTACK", attack=payload)
-        for payload in plan_raid_pairs(state, cfg, ctx, attack_entries)
+        _HarvestWorkItem(-payload.candidates[0].rph, "ATTACK", attack=payload) for payload in resolved_raids
     )
     work_items.sort(key=lambda item: (item.neg_best_rph, item.kind))
 

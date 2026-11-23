@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import datetime
 import math
+import time
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 
@@ -220,6 +222,47 @@ def _collect_raid_samples(
     return loot_samples, spice_eq_samples, rt_samples, wins, losses
 
 
+@runtime_checkable
+class _RaidStatsStateLike(Protocol):
+    @property
+    def raid_stats(self) -> Mapping[str, object] | None: ...
+
+
+def _compute_won_loot_24h_per_hour(
+    battle_rows: Sequence[Mapping[str, object]],
+    *,
+    state: GameStateLike | None,
+    now_ts: float | None = None,
+) -> dict[str, float]:
+    """Sum won battle-report loot over the trailing 24 hours divided by 24h (`0.0` when empty)."""
+    rows: Sequence[Mapping[str, object]] = battle_rows
+    if not rows and isinstance(state, _RaidStatsStateLike):
+        rs = state.raid_stats
+        raw_reports = rs.get("battle_reports") if isinstance(rs, Mapping) else None
+        if isinstance(raw_reports, Sequence) and not isinstance(raw_reports, (str, bytes)):
+            rows = [r for r in raw_reports if isinstance(r, Mapping)]
+    if not rows:
+        return {r: 0.0 for r in RESOURCE_KEYS}
+    st_ts = coerce_finite_float(state.timestamp, 0.0) if state is not None else 0.0
+    ref_now = coerce_finite_float(now_ts, 0.0) if now_ts is not None else (st_ts if st_ts > 0.0 else time.time())
+    cutoff = ref_now - 86_400.0
+    skew_max = ref_now + 60.0
+    totals = {r: 0.0 for r in RESOURCE_KEYS}
+    for row in rows:
+        ts = coerce_finite_float(row.get("ts", row.get("ingested_ts")), 0.0)
+        if ts <= 0.0 or ts < cutoff or ts > skew_max:
+            continue
+        won_val = row.get("won")
+        is_win = bool(won_val) if won_val is not None else str(row.get("outcome") or "").strip().lower() == "win"
+        if not is_win:
+            continue
+        raw_loot = row.get("loot")
+        loot_map: Mapping[str, object] = raw_loot if isinstance(raw_loot, Mapping) else row
+        for r in RESOURCE_KEYS:
+            totals[r] += max(0.0, coerce_finite_float(loot_map.get(r), 0.0))
+    return {r: round(totals[r] / 24.0, 4) for r in RESOURCE_KEYS}
+
+
 def compute_attack_telemetry(
     raid_rows: Sequence[Mapping[str, object]],
     message_rows: Sequence[Mapping[str, object]] | None = None,
@@ -227,6 +270,7 @@ def compute_attack_telemetry(
     state: GameStateLike | None = None,
     realized_hourly_loot: Mapping[str, object] | None = None,
     realized_missions_per_hour: float | None = None,
+    now_ts: float | None = None,
 ) -> dict[str, object]:
     """Compute live median attack loot, round-trip flight time, fleet slots, and hourly loot."""
     normal_planets = [p for p in (state.planets if state is not None else ()) if normalize_planet_type(p) == "normal"]
@@ -313,5 +357,6 @@ def compute_attack_telemetry(
         "estimated_attacks_per_hour": round(estimated_attacks_per_hour, 4),
         "income_per_slot_per_hour": {r: round(income_per_slot_per_hour[r], 2) for r in RESOURCE_KEYS},
         "hourly_loot": {k: round(v, 2) for k, v in hourly_loot.items()},
+        "won_loot_24h_per_hour": _compute_won_loot_24h_per_hour(battle_rows, state=state, now_ts=now_ts),
         **realized_extra,
     }

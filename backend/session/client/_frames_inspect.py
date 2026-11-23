@@ -5,17 +5,25 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 import re
+import secrets
 
 from selenium.webdriver.common.by import By
 
+from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
     WebElementLike,
     client_find_and_switch_game_tab,
+    client_monotonic,
+    client_sleep,
     is_real_selenium_driver,
+    safe_positive_timeout,
 )
 from backend.session.client._state import ClientSessionState
+from backend.session.client.guards import PageGuardChecker
+from backend.session.limiter import RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
 _NAV_OR_ATTR_ERRORS: tuple[type[BaseException], ...] = (AttributeError, *SELENIUM_NAV_ERRORS)
@@ -235,3 +243,128 @@ def find_menu_action_link_impl(driver: WebDriverLike, action: str) -> WebElement
     if len(candidates) == 1:
         return candidates[0]
     return driver.find_element(By.CSS_SELECTOR, selector)
+
+
+_MENU_FRAME_SELECTORS: tuple[tuple[str, str], ...] = (
+    (By.ID, "F_Navi"),
+    (By.NAME, "Navi"),
+    (By.ID, "Navi"),
+    (By.NAME, "F_Navi"),
+)
+_NAVI_PROBE_JS: str = (
+    "return {"
+    "ready: String(document.readyState || ''), "
+    "token: (typeof window.__siNavToken === 'string') ? window.__siNavToken : null"
+    "};"
+)
+
+
+@dataclass(frozen=True)
+class MenuRefreshSnapshot:
+    """Raw `Navi` frame HTML captured immediately before and after reloading only that frame."""
+
+    before_html: str
+    after_html: str
+
+
+def _switch_to_navi_frame(driver: WebDriverLike) -> bool:
+    driver.switch_to.default_content()
+    for by, value in _MENU_FRAME_SELECTORS:
+        try:
+            el = driver.find_element(by, value)
+            driver.switch_to.frame(el)
+            return True
+        except SELENIUM_NAV_ERRORS:
+            continue
+    try:
+        handles = list(driver.window_handles or ())
+    except _NAV_OR_ATTR_ERRORS:
+        handles = []
+    if len(handles) > 1 and client_find_and_switch_game_tab(driver):
+        driver.switch_to.default_content()
+        for by, value in _MENU_FRAME_SELECTORS:
+            try:
+                el = driver.find_element(by, value)
+                driver.switch_to.frame(el)
+                return True
+            except SELENIUM_NAV_ERRORS:
+                continue
+    return False
+
+
+def _probe_navi_reload_state(driver: WebDriverLike) -> tuple[object, object]:
+    probe = driver.execute_script(_NAVI_PROBE_JS)
+    if isinstance(probe, dict):
+        return probe.get("ready"), probe.get("token")
+    ready = driver.execute_script("return document.readyState;")
+    return ready, None
+
+
+def _wait_navi_reload_ready(
+    state: ClientSessionState,
+    guards: PageGuardChecker,
+    *,
+    nav_token: str,
+) -> str:
+    driver = state.driver
+    wait_budget = safe_positive_timeout(state.timeout, 20.0, min_val=0.05, max_val=300.0)
+    deadline = client_monotonic() + wait_budget
+    recovered_timeout = False
+    while True:
+        try:
+            with state.driver_lock:
+                if _switch_to_navi_frame(driver):
+                    ready, cur_token = _probe_navi_reload_state(driver)
+                    is_ready = ready == "complete" or (recovered_timeout and ready == "interactive")
+                    if is_ready and cur_token != nav_token:
+                        after_html = str(driver.page_source or "")
+                        guards.check_page_guards(after_html)
+                        guards.check_portal_redirect(
+                            after_html,
+                            context_msg="Browser redirected to BitMeUp portal/login while reloading menu frame.",
+                        )
+                        return after_html
+        except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
+            raise
+        except SELENIUM_NAV_ERRORS as exc:
+            if is_renderer_timeout(exc):
+                if recovered_timeout:
+                    raise SpaceInvasionAuthError("Renderer timed out while reloading menu frame 'Navi'.") from exc
+                recovered_timeout = True
+                recover_renderer_timeout(state)
+                if client_monotonic() >= deadline:
+                    deadline = client_monotonic() + min(5.0, wait_budget)
+                continue
+        if client_monotonic() >= deadline:
+            break
+        client_sleep(0.2)
+    raise SpaceInvasionAuthError("Timed out waiting for menu frame 'Navi' reload.")
+
+
+def refresh_menu_frame_impl(
+    state: ClientSessionState,
+    guards: PageGuardChecker,
+    *,
+    priority: str = "interactive",
+) -> MenuRefreshSnapshot:
+    """Reload only the `Navi` menu frame via `location.reload()` and return before/after HTML."""
+    driver = state.driver
+    with state.driver_lock:
+        saved_focus = _capture_frame_focus(driver)
+    try:
+        with state.driver_lock:
+            if not _switch_to_navi_frame(driver):
+                raise SpaceInvasionAuthError("Menu frame 'Navi' is not present in the current browser window.")
+            before_html = str(driver.page_source or "")
+        state.pace(priority=priority)
+        nav_token = secrets.token_hex(6)
+        with state.driver_lock:
+            if not _switch_to_navi_frame(driver):
+                raise SpaceInvasionAuthError("Menu frame 'Navi' disappeared before reload.")
+            driver.execute_script("window.__siNavToken = arguments[0]; location.reload();", nav_token)
+        after_html = _wait_navi_reload_ready(state, guards, nav_token=nav_token)
+        return MenuRefreshSnapshot(before_html=before_html, after_html=after_html)
+    finally:
+        with state.driver_lock:
+            _restore_frame_focus(driver, saved_focus)
+            state.reset_frame_on_close = False

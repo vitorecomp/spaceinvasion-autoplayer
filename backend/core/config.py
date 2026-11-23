@@ -148,6 +148,9 @@ class StrategyConfig:
     allow_alien_attacks: bool = False
     alien_warship_auto: bool = True
     alien_warship_max: int = 150
+    hub_convoy_enabled: bool = True
+    hub_convoy_spice_floor: int = 100_000
+    hub_convoy_min_load: int = 400_000
     fleet_save_fuel_reserve_spice: int = 500
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60
@@ -178,6 +181,8 @@ class StrategyConfig:
     spy_reserved_slots_only: bool = False
     spy_dispatch_planet_id: int = 0
     planner_mode: str = "priority"
+    planner_valuation: str = "starbase"
+    payback_window_days: float = 14.0
     ai_resource_spare_pct: float = 10.0
     ai_adaptive_execution: bool = False
     ga_population_size: int = 24

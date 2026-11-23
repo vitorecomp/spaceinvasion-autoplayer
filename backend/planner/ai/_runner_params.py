@@ -7,6 +7,10 @@ import copy
 
 from backend.core.catalog import resolve_solar_params
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.planner.ai._payback import (
+    DEFAULT_PAYBACK_WINDOW_DAYS,
+    normalize_planner_valuation,
+)
 from backend.planner.ai._types import (
     DEFAULT_AI_PLANNER_PARAMS,
     DEFAULT_MEDIAN_ROUND_TRIP_SECONDS,
@@ -61,6 +65,10 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
     merged["pad_generic_colonies"] = bool(merged["pad_generic_colonies"])
     merged["transport_dispatch_delay_minutes"] = min(
         1440.0, max(0.0, coerce_finite_float(merged.get("transport_dispatch_delay_minutes"), 120.0))
+    )
+    merged["planner_valuation"] = normalize_planner_valuation(merged.get("planner_valuation"))
+    merged["payback_window_days"] = min(
+        365.0, max(0.0, coerce_finite_float(merged.get("payback_window_days"), DEFAULT_PAYBACK_WINDOW_DAYS))
     )
     if "warm_start_genes" in merged:
         parsed_warm = _parse_warm_start_genes(merged.get("warm_start_genes"))

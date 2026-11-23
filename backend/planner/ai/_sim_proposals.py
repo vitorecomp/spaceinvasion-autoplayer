@@ -256,7 +256,7 @@ class ProposalDispatcher:
             self._smelt.record_transition(sim.clock, sim.smelting, sim.b2_founded_count, sim.reserved)
         if sim.clock < data.horizon_hours:
             self._engine.accrue_weekly(sim, sim.clock, data.horizon_hours - sim.clock)
-        rates = data.merchant_rates
+        rates = data.price_weights
         weekly_resources = [tuple(row) for row in sim.weekly_resources]
         weekly_spice_eq = tuple(
             row[0] * rates[0] + row[1] * rates[1] + row[2] * rates[2] + row[3] * rates[3] for row in weekly_resources
@@ -266,9 +266,11 @@ class ProposalDispatcher:
         )
         completed = sum(1 for end in sim.end if end is not None and end <= sim.clock)
         started_count = len(data.steps) - sim.unstarted
+        done_hours = max((end for end in sim.end if end is not None), default=sim.clock)
+        hours_out = done_hours if status == "reached" and sim.unstarted_targets > 0 else sim.clock
         return {
             "status": status,
-            "hours": sim.clock if status == "reached" else PATH_NEVER,
+            "hours": hours_out if status == "reached" else PATH_NEVER,
             "stopped_at_hours": sim.clock,
             "order": list(sim.order),
             "start": list(sim.start),
@@ -304,4 +306,5 @@ class ProposalDispatcher:
             "early_transports_dispatched": int(self._transport.early_transports_dispatched),
             "resources_transported": tuple(self._transport.resources_transported),
             "step_transport_info": self._transport.export_step_transport_info(),
+            "payback_rejected": dict(sim.payback_rejected),
         }

@@ -19,7 +19,11 @@ from backend.session.browser import (
 )
 from backend.session.client._alien_nav import open_alien_page_impl
 from backend.session.client._compat import ClientCompatMixin
-from backend.session.client._frames_inspect import PageFramesSnapshot
+from backend.session.client._frames_inspect import (
+    MenuRefreshSnapshot,
+    PageFramesSnapshot,
+    refresh_menu_frame_impl,
+)
 from backend.session.client._protocols import (
     ARROW_NAV_MAX_DISTANCE,
     SELENIUM_NAV_ERRORS,
@@ -380,3 +384,8 @@ class GameBrowserClient(ClientCompatMixin):
     ) -> PageFramesSnapshot:
         """Return frame summaries (and optional HTML) while leaving frame focus unchanged."""
         return self._frames.read_page_frames(frame=frame, include_html=include_html)
+
+    def refresh_menu_frame(self, *, priority: str = "interactive") -> MenuRefreshSnapshot:
+        """Reload only the `Navi` menu frame once under page purpose `menu`."""
+        with page_purpose("menu", rank=RANK_PAGE_KIND):
+            return refresh_menu_frame_impl(self._state, self._guards, priority=priority)

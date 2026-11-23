@@ -154,7 +154,7 @@ class ProductionModel:
         res_tgt = int_mapping(data.problem.get("research_target"))
         mining = max(res_now.get("r1", 0), res_tgt.get("r1", 0))
         energy = max(res_now.get("r2", 0), res_tgt.get("r2", 0))
-        rates, keep = data.merchant_rates, data.keep
+        rates, keep = data.price_weights, data.keep
         total = 0.0
         for planet in range(data.planet_count):
             cur_lvls = int_mapping(data.planets[planet].get("levels"))

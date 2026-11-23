@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backend.core.settings.schema import SettingSpec
+from backend.core.settings.schema import VALID_PLANNER_VALUATIONS, SettingOption, SettingSpec
 
 RUNTIME_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -134,6 +134,45 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
             "Per-gene mutation probability applied during evolutionary offspring reproduction to "
             "diversify build-order search and escape local optima such as warehouse or power "
             "bottlenecks. Accepts floats from 0.00 to 1.00."
+        ),
+    ),
+    SettingSpec(
+        key="planner_valuation",
+        title="AI-Planner Resource Valuation",
+        group="runtime",
+        kind="enum",
+        default="starbase",
+        enum_values=VALID_PLANNER_VALUATIONS,
+        enum_options=(
+            SettingOption(value="starbase", label="Starbase scarcity (default)"),
+            SettingOption(value="merchant", label="Merchant ratios"),
+        ),
+        control="select",
+        bounds_label="default: starbase · starbase / merchant",
+        summary="How the AI-Planner prices resources when ranking builds and payback.",
+        mechanics_help=(
+            "Controls how the AI-Planner values resources. 'starbase' prices Metal, Kryptonite, and Spice "
+            "against the 3M / 2M / 500k Imperial Starbase bottleneck (with Pig iron headroom) and blends 50% "
+            "with the previous run; 'merchant' keeps static Merchant trade ratios (6:4:3:1)."
+        ),
+    ),
+    SettingSpec(
+        key="payback_window_days",
+        title="AI-Planner Economy Payback Window (days)",
+        group="runtime",
+        kind="float",
+        default=14.0,
+        min_value=0.0,
+        max_value=365.0,
+        step=0.5,
+        unit="d",
+        control="number",
+        bounds_label="default: 14.0 · 0–365 d (0 = off)",
+        summary="Maximum allowed payback from order time for AI-Planner economy upgrades (0 disables).",
+        mechanics_help=(
+            "Rejects mines, Blast furnaces, power plants, solar cells, warehouses, and Mining/Energy research "
+            "whose payback (step duration + cost / marginal hourly value) exceeds this window in days. "
+            "Set to 0 to disable the payback cutoff."
         ),
     ),
 )

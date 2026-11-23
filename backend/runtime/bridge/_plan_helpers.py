@@ -12,6 +12,7 @@ from backend.core import catalog as game_data
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.core.raid_slots import is_large_raid
 from backend.planner import ai as ai_mod
 from backend.planner.heuristics import (
     AI_ALIEN_FLEET_TAG,
@@ -296,6 +297,10 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 7)
         if act.kind == "SPY":
             return (1, 0)
+        if act.kind == "ATTACK" and is_large_raid(act):
+            return (1, 5)
+        if act.kind == "COLONIZE":
+            return (1, 8)
         if act.kind == "TRANSPORT":
             return (2, 0)
         if act.kind == "STATION":
