@@ -44,6 +44,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "attack_min_res_per_hour": (0.0, 1e12),
     "recycle_min_res_per_hour": (0.0, 1e12),
     "raid_cargo_fill_share": (0.05, 1.0),
+    "raid_cargo_fast_payback_hours": (0.0, 336.0),
     "home_galaxy_min_page_delay_seconds": (0.0, 60.0),
     "home_galaxy_block_interval_minutes": (0.0, 1440.0),
     "galaxy_scan_click_delay_seconds": (0.2, 60.0),

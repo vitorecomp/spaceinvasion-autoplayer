@@ -40,6 +40,9 @@ from backend.planner.heuristics._cargo_helpers import (
     compute_raid_cargo_target as compute_raid_cargo_target,
 )
 from backend.planner.heuristics._cargo_helpers import (
+    hold_program_steps_for_p1_raid_cargo as hold_program_steps_for_p1_raid_cargo,
+)
+from backend.planner.heuristics._cargo_helpers import (
     plan_raid_cargo_action as plan_raid_cargo_action,
 )
 from backend.planner.heuristics._cargo_helpers import (
@@ -294,6 +297,7 @@ __all__ = [
     "count_planet_building_queues",
     "effective_building_levels_and_energy",
     "filter_shipyard_actions_by_spare_budget",
+    "hold_program_steps_for_p1_raid_cargo",
     "in_flight_ship_counts",
     "is_building_allowed_on_planet",
     "make_build_action",

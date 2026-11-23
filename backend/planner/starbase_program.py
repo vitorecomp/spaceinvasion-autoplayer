@@ -172,6 +172,14 @@ def compute_hub_reserved_cost(
         if int(act.planet_id) != hub_pid:
             continue
         rsn = str(act.reason or "")
+        if act.priority in ("P0", "P1") and "[Raid cargo target]" in rsn:
+            rc_cost = as_resources(act.cost)
+            mult = max(1, coerce_int(act.target_level, 1)) if act.kind == "BUILD_SHIP" else 1
+            totals[0] += rc_cost.pig_iron * mult
+            totals[1] += rc_cost.metal * mult
+            totals[2] += rc_cost.kryptonite * mult
+            totals[3] += rc_cost.spice * mult
+            continue
         if rsn.startswith(STARBASE_PROGRAM_PREFIX) or act.kind == "BUILD_SHIP" or "[Raid cargo target]" in rsn:
             continue
         cost = as_resources(act.cost)

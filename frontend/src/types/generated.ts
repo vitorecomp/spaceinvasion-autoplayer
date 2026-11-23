@@ -1373,6 +1373,7 @@ export interface RaidStatsPayload {
   overall?: RaidSliceStatsPayload;
   per_target?: Record<string, RaidSliceStatsPayload>;
   history?: Array<Record<string, any>>;
+  battle_reports?: Array<Record<string, any>>;
   bash_blocks?: Array<Record<string, any>>;
   blocked_targets?: Record<string, Record<string, any>>;
   telemetry_summary?: Record<string, any>;
@@ -2273,7 +2274,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-raid_cargo_auto",
           "title": "Auto-Grow Raid Transmitter Fleet",
           "boundsLabel": "default: true · boolean",
-          "description": "When enabled, measures total lootable stock across eligible undefended raid targets and compares total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. When below target, orders Transmitters (s3) in blocks of 40 (<40 owned) or 20 (>=40 owned) at the qualifying colony with the highest Weapons factory, paid strictly from local stock above its next build-step reserve.",
+          "description": "When enabled, measures total lootable stock across eligible undefended raid targets and compares total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. Uses 24h won-raid loot rate (or fallback excess-loot rate) to compute block payback hours: <= raid_cargo_fast_payback_hours promotes a P1 order ahead of research/starbase with transportable missing resources; <= 336h keeps a P2 local-surplus order; > 336h places no order.",
           "control": "checkbox",
           "defaultValue": true
         },
@@ -2301,6 +2302,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 1000000,
           "step": 20,
           "unit": "ships"
+        },
+        {
+          "key": "raid_cargo_fast_payback_hours",
+          "id": "cfg-raid_cargo_fast_payback_hours",
+          "title": "Raid Cargo Fast-Payback Hours",
+          "boundsLabel": "default: 6.0 · 0–336 h",
+          "description": "When the candidate Transmitter (s3) block pays back its Metal + Kryptonite cost within this many hours (measured from 24h won battle_reports loot or fallback excess loot), the order becomes P1, ignores the hub build reserve, pulls missing resources via transports, and ranks before Research and Starbase program steps. Accepts 0 to 336 hours.",
+          "control": "number",
+          "defaultValue": 6.0,
+          "min": 0.0,
+          "max": 336.0,
+          "step": 0.5,
+          "unit": "h"
         },
         {
           "key": "allow_fleetsave",
@@ -2482,6 +2496,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_cargo_auto",
     "raid_cargo_fill_share",
     "raid_cargo_max_transmitters",
+    "raid_cargo_fast_payback_hours",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
@@ -2544,6 +2559,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "recycle_min_res_per_hour": 0.0,
     "raid_cargo_fill_share": 0.5,
     "raid_cargo_max_transmitters": 600,
+    "raid_cargo_fast_payback_hours": 6.0,
     "fleet_save_fuel_reserve_spice": 500,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,

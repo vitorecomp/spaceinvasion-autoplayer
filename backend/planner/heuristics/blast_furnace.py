@@ -88,7 +88,12 @@ def p1_metal_shortfall(
             or "(requires weapons factory" in rsn_low
         ):
             continue
-        if sto_met > 0 and _safe_strategy_int(getattr(act.cost, "metal", 0), 0) > sto_met:
+        cost_mult = (
+            max(1, _safe_strategy_int(act.target_level, 1))
+            if (act.kind == "BUILD_SHIP" and act.manual_queue_id is None)
+            else 1
+        )
+        if sto_met > 0 and _safe_strategy_int(getattr(act.cost, "metal", 0), 0) * cost_mult > sto_met:
             continue
         if miss_m > best_miss:
             best_miss = miss_m

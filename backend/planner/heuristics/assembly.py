@@ -65,6 +65,15 @@ def plan_fleet_and_attack_actions(
 
     actions: list[PlannedAction] = []
     append_hostile_escape_actions(state_for_plan, active, cfg, actions)
+    raid_cargo_act = plan_raid_cargo_action(
+        state_for_plan,
+        cfg,
+        existing_plan=[*existing_plan, *actions],
+        priority_resource_need=priority_resource_need,
+        now_ts=now_ts,
+    )
+    if raid_cargo_act is not None:
+        actions.append(raid_cargo_act)
     combined_context = [*existing_plan, *actions]
     actions.extend(
         _plan_combat_and_raid_actions(
@@ -89,26 +98,18 @@ def plan_fleet_and_attack_actions(
             state_for_plan, cfg, transport_demand, in_flight_counts=flights_now
         )
     for planet in planets_for_ships:
-        actions.extend(
-            _plan_planet_shipyard_targets(
-                state_for_plan,
-                planet,
-                _ship_offer_map(planet),
-                cfg,
-                transport_demand=transport_demand if _adaptive_execution_enabled(cfg) else None,
-                in_flight_counts=flights_now,
-                infra_transport_targets=infra_targets,
-            )
+        target_ships = _plan_planet_shipyard_targets(
+            state_for_plan,
+            planet,
+            _ship_offer_map(planet),
+            cfg,
+            transport_demand=transport_demand if _adaptive_execution_enabled(cfg) else None,
+            in_flight_counts=flights_now,
+            infra_transport_targets=infra_targets,
         )
-    raid_cargo_act = plan_raid_cargo_action(
-        state_for_plan,
-        cfg,
-        existing_plan=combined_context,
-        priority_resource_need=priority_resource_need,
-        now_ts=now_ts,
-    )
-    if raid_cargo_act is not None:
-        actions.append(raid_cargo_act)
+        if raid_cargo_act is not None and planet.planet_id == raid_cargo_act.planet_id:
+            target_ships = [a for a in target_ships if not (a.kind == "BUILD_SHIP" and a.target_id == 3)]
+        actions.extend(target_ships)
 
     tm_act = _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status)
     if tm_act is not None:

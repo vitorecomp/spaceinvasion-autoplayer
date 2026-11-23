@@ -9,12 +9,15 @@ import math
 
 from backend.combat.cargo import plan_escape_flight
 from backend.core import catalog as game_data
+from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.planner import ai as ai_mod
 from backend.planner.heuristics import AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG, attach_action_etas
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
+    safe_api_float,
     safe_api_int,
     sanitize_json_dict,
 )
@@ -77,6 +80,89 @@ def merge_priority_and_early_need(entry: Mapping[str, object], prev_need: object
             cur_v = max(0, safe_api_int(clean_entry.get(rk), 0))
             clean_entry[rk] = max(cur_v, max(0, safe_api_int(raw_v, 0)))
     return clean_entry
+
+
+def filter_demolish_actions(
+    enriched_state: GameState,
+    raw_ai_actions: Sequence[PlannedAction],
+    active_plan_result: Mapping[str, object],
+) -> list[PlannedAction]:
+    """Keep DEMOLISH_BUILDING actions only when permitted and energy-safe."""
+    summary_m = active_plan_result.get("summary")
+    meta_m = active_plan_result.get("meta_parameters")
+    plan_allows_demolition = bool(
+        active_plan_result.get("allow_demolition", False)
+        or (isinstance(summary_m, Mapping) and summary_m.get("allow_demolition", False))
+        or (isinstance(meta_m, Mapping) and meta_m.get("allow_demolition", False))
+    )
+    if not plan_allows_demolition:
+        return [a for a in raw_ai_actions if a.kind != "DEMOLISH_BUILDING"]
+    planets_by_pid = {int(p.planet_id): p for p in enriched_state.planets}
+    out: list[PlannedAction] = []
+    for act in raw_ai_actions:
+        if act.kind != "DEMOLISH_BUILDING":
+            out.append(act)
+            continue
+        p_obj = planets_by_pid.get(safe_api_int(act.planet_id, 0))
+        if (
+            p_obj is not None
+            and p_obj.fields_max > 0
+            and p_obj.fields_used >= p_obj.fields_max
+            and act.target_id is not None
+            and check_demolish_energy_safety(enriched_state, p_obj, int(act.target_id))[0]
+        ):
+            out.append(act)
+    return out
+
+
+def collect_early_transport_needs(
+    ctx: BridgeContext,
+    enriched_state: GameState,
+    active_plan_result: Mapping[str, object],
+    ai_actions: Sequence[PlannedAction],
+    cfg: StrategyConfig,
+    reserved_cost: Resources,
+    priority_resource_need: Mapping[int, Resources],
+) -> tuple[Resources, dict[int, object]]:
+    """Merge live AI priority needs with early transport targets and update cached bridge snapshot."""
+    merged_needs: dict[int, object] = dict(priority_resource_need)
+    raw_early = ai_mod.compute_early_transport_needs(enriched_state, active_plan_result, ai_actions, config=cfg)
+    early_needs_map: dict[int, dict[str, object]] = {}
+    if isinstance(raw_early, Mapping):
+        for pid_k, entry in raw_early.items():
+            if not isinstance(entry, Mapping):
+                continue
+            pid_int = safe_api_int(pid_k, 0)
+            if pid_int <= 0:
+                continue
+            clean_entry = merge_priority_and_early_need(entry, merged_needs.get(pid_int))
+            early_needs_map[pid_int] = clean_entry
+            merged_needs[pid_int] = clean_entry
+    ctx.last_early_transport_needs = {int(k): dict(v) for k, v in early_needs_map.items()}
+    ctx.last_early_transport_needs_sig = id(enriched_state)
+    if reserved_cost.is_zero() and early_needs_map:
+        first_early = min(
+            early_needs_map.values(),
+            key=lambda item: safe_api_float(item.get("need_by_sec"), 0.0),
+        )
+        reserved_cost = Resources(
+            pig_iron=max(0, safe_api_int(first_early.get("pig_iron"), 0)),
+            metal=max(0, safe_api_int(first_early.get("metal"), 0)),
+            kryptonite=max(0, safe_api_int(first_early.get("kryptonite"), 0)),
+            spice=max(0, safe_api_int(first_early.get("spice"), 0)),
+        )
+    return reserved_cost, merged_needs
+
+
+def extract_spare_pct(active_plan_result: Mapping[str, object], cfg: StrategyConfig) -> Mapping[str, float] | float:
+    """Resolve spare resource reserve percentage override from an active AI plan result."""
+    meta_p = active_plan_result.get("meta_parameters")
+    raw_val = meta_p.get("resource_spare_percent") if isinstance(meta_p, Mapping) else None
+    if isinstance(raw_val, Mapping):
+        return {str(k): safe_api_float(v, float(cfg.ai_resource_spare_pct)) for k, v in raw_val.items()}
+    if raw_val is not None:
+        return safe_api_float(raw_val, float(cfg.ai_resource_spare_pct))
+    return float(cfg.ai_resource_spare_pct)
 
 
 def check_demolish_energy_safety(
@@ -157,18 +243,20 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
                 return (0, 0)
             return (1, 0)
         if act.kind == "ABANDON_COLONY":
-            return (0, 0)
-        rsn_str = str(act.reason or "")
-        if act.kind == "RESEARCH" and rsn_str.startswith("Research program:"):
             return (0, 1)
-        if rsn_str.startswith("Starbase program:"):
-            return (0, 2) if act.executable_now else (1, 0)
-        if act.kind in ("BUILD", "DEMOLISH_BUILDING", "RESEARCH"):
+        rsn_str = str(act.reason or "")
+        if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in rsn_str:
+            return (0, 2)
+        if act.kind == "RESEARCH" and rsn_str.startswith("Research program:"):
             return (0, 3)
-        if act.kind == "TRANSPORT":
-            return (0, 4)
-        if act.kind == "SPY":
+        if rsn_str.startswith("Starbase program:"):
+            return (0, 4) if act.executable_now else (1, 2)
+        if act.kind in ("BUILD", "DEMOLISH_BUILDING", "RESEARCH"):
             return (0, 5)
+        if act.kind == "TRANSPORT":
+            return (0, 6)
+        if act.kind == "SPY":
+            return (0, 7)
         if act.kind == "WAIT_RESOURCES":
             return (1, 1)
         return (2, 0)

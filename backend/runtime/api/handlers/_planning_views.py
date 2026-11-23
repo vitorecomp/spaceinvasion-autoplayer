@@ -202,7 +202,8 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
     pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
     if not params.refresh and bridge.ctx.last_state is not None:
         with bridge.ctx.state_lock:
-            disp_st = bridge.names.apply_custom_planet_names_to_state(bridge.ctx.last_state) or bridge.ctx.last_state
+            raw_st = bridge.attach_raid_stats(bridge.ctx.last_state)
+            disp_st = bridge.names.apply_custom_planet_names_to_state(raw_st) or raw_st
             planet = bridge.ctx.resolve_planet(disp_st, pid) if pid is not None else disp_st.active_planet()
             combat = build_combat_overview(
                 disp_st,
@@ -215,8 +216,10 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
             return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
-        state = session.cached_or_fetch(
-            include_buildings=False, include_research=False, include_shipyard=True, priority="normal"
+        state = bridge.attach_raid_stats(
+            session.cached_or_fetch(
+                include_buildings=False, include_research=False, include_shipyard=True, priority="normal"
+            )
         )
         disp_st = bridge.names.apply_custom_planet_names_to_state(state) or state
         planet = bridge.ctx.resolve_planet(disp_st, pid) if pid is not None else disp_st.active_planet()

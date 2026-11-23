@@ -407,8 +407,16 @@ class StarbaseProgramTests(unittest.TestCase):
             "defense": {},
         }
         cfg = StrategyConfig(planner_mode="priority", max_planets=1, raid_cargo_auto=True, allow_shipyard=True)
+        cfg_band2 = StrategyConfig(
+            planner_mode="priority",
+            max_planets=1,
+            raid_cargo_auto=True,
+            allow_shipyard=True,
+            raid_cargo_fast_payback_hours=0.5,
+        )
 
-        # Squadron phase (P1 BUILD_SHIP s16): raid-cargo reserves s16 cost -> blocked when hub barely covers s16.
+        # Squadron phase (P1 BUILD_SHIP s16): Band 2 raid-cargo reserves s16 cost -> blocked when hub barely covers s16,
+        # while Band 1 fast-payback raid-cargo (0.8 h <= 6 h) promotes to P1, ignores hub reserve, and ranks before s16.
         hub_sq = replace(
             _hub(b9=13, res=Resources(0, 3_050_000, 2_050_000, 500_000)),
             buildings={"b1": 15, "b2": 15, "b3": 15, "b4": 10, "b7": 3, "b8": 10, "b9": 13, "b10": 8},
@@ -417,12 +425,17 @@ class StarbaseProgramTests(unittest.TestCase):
             _state((hub_sq,), {"r4": 8, "r5": 8, "r15": 2}),
             raid_targets=(tgt,),
         )
-        sq_acts = starbase_program.plan_starbase_program_actions(st_sq, cfg)
+        sq_acts = starbase_program.plan_starbase_program_actions(st_sq, cfg_band2)
         self.assertEqual(len(sq_acts), 1)
-        self.assertEqual(compute_raid_cargo_target(st_sq, cfg, existing_plan=sq_acts).action, None)
+        self.assertEqual(compute_raid_cargo_target(st_sq, cfg_band2, existing_plan=sq_acts).action, None)
+        rc_p1 = compute_raid_cargo_target(st_sq, cfg, existing_plan=sq_acts).action
+        self.assertIsNotNone(rc_p1)
+        assert rc_p1 is not None
+        self.assertEqual(rc_p1.priority, "P1")
+        self.assertEqual([a.target_id for a in dedupe_and_sort_hybrid_actions(st_sq, [sq_acts[0], rc_p1])], [3, 16])
 
         # Sink phase: hub holds s16 + next BUILD reserve (3.2M M / 2.2M K / 600k S), less than s3+s16+build.
-        # Sink ignores P2 "[Raid cargo target]" in its own reserve, and raid-cargo ranks BEFORE sink in both modes.
+        # In Band 2, sink ignores P2 "[Raid cargo target]" in its own reserve, and raid-cargo ranks BEFORE sink in both modes.
         hub_sink = replace(
             _hub(b9=13, res=Resources(200_000, 3_200_000, 2_200_000, 600_000), ships={"s16": 3}),
             buildings={"b1": 15, "b2": 15, "b3": 15, "b4": 10, "b7": 3, "b8": 10, "b9": 13, "b10": 8},
@@ -434,7 +447,7 @@ class StarbaseProgramTests(unittest.TestCase):
             _state((hub_sink,), {"r4": 8, "r5": 8, "r15": 2}),
             raid_targets=(tgt,),
         )
-        prio_plan = plan_actions(st_sink, config=cfg, now_ts=1_700_000_000.0)
+        prio_plan = plan_actions(st_sink, config=cfg_band2, now_ts=1_700_000_000.0)
         rc_idx = next(i for i, a in enumerate(prio_plan) if a.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in a.reason)
         sink_idx = next(
             i
@@ -446,7 +459,7 @@ class StarbaseProgramTests(unittest.TestCase):
         rc_act = prio_plan[rc_idx]
         sink_with_rc = starbase_program.plan_starbase_program_actions(
             st_sink,
-            cfg,
+            cfg_band2,
             existing_plan=(
                 rc_act,
                 PlannedAction(
@@ -469,3 +482,14 @@ class StarbaseProgramTests(unittest.TestCase):
         self.assertEqual(len(sink_with_rc), 1)
         hybrid_sorted = dedupe_and_sort_hybrid_actions(st_sink, [sink_with_rc[0], rc_act])
         self.assertEqual([a.target_id for a in hybrid_sorted], [3, 16])
+
+        # Conversely, a Band-1 P1 "[Raid cargo target]" DOES reserve its total cost from P2 Starbase sink.
+        sink_blocked_by_p1 = starbase_program.plan_starbase_program_actions(
+            st_sink,
+            cfg,
+            existing_plan=(rc_p1,),
+            include_factory=False,
+            include_squadron=False,
+            include_sink=True,
+        )
+        self.assertEqual(sink_blocked_by_p1, [])

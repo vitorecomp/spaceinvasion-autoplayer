@@ -83,6 +83,8 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 6)
         if act.kind == "SCAN_GALAXY":
             return (0, 7)
+        if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in _safe_strategy_str(act.reason):
+            return (0, 8)
         return (1, 0)
     if act.priority == "P2":
         rsn = _safe_strategy_str(act.reason)
@@ -126,7 +128,11 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 7)
         if "negative energy" in _safe_strategy_str(act.reason).lower():
             return (1, 0)
+        if "negative energy" in _safe_strategy_str(act.reason).lower():
+            return (1, 0)
         rsn_s = _safe_strategy_str(act.reason)
+        if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in rsn_s:
+            return (1, 5)
         if act.kind == "RESEARCH" and rsn_s.startswith("Research program:"):
             return (2, 0)
         if rsn_s.startswith("Starbase program:"):

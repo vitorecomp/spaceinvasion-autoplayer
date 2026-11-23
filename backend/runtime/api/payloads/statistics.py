@@ -46,6 +46,7 @@ class RaidStatsPayload:
     overall: RaidSliceStatsPayload = field(default_factory=RaidSliceStatsPayload, metadata=OPT)
     per_target: dict[str, RaidSliceStatsPayload] = field(default_factory=dict, metadata=OPT)
     history: list[JsonDict] = field(default_factory=list, metadata=OPT)
+    battle_reports: list[JsonDict] = field(default_factory=list, metadata=OPT)
     bash_blocks: list[JsonDict] = field(default_factory=list, metadata=OPT)
     blocked_targets: dict[str, JsonDict] = field(default_factory=dict, metadata=OPT)
     telemetry_summary: JsonDict = field(default_factory=dict, metadata=OPT)

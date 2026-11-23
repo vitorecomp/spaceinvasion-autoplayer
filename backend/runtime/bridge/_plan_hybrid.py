@@ -9,6 +9,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.planner import ai as ai_mod
 from backend.planner.heuristics import (
+    hold_program_steps_for_p1_raid_cargo,
     merge_manual_queue_actions,
     plan_ai_blast_furnace_throttles,
     plan_fleet_and_attack_actions,
@@ -17,92 +18,13 @@ from backend.planner.heuristics import (
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._plan_helpers import (
-    check_demolish_energy_safety,
+    collect_early_transport_needs,
     dedupe_and_sort_hybrid_actions,
     extract_ai_resource_targets,
-    merge_priority_and_early_need,
+    extract_spare_pct,
+    filter_demolish_actions,
 )
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
-
-
-def _filter_demolish_actions(
-    enriched_state: GameState,
-    raw_ai_actions: Sequence[PlannedAction],
-    active_plan_result: Mapping[str, object],
-) -> list[PlannedAction]:
-    summary_m = active_plan_result.get("summary")
-    meta_m = active_plan_result.get("meta_parameters")
-    plan_allows_demolition = bool(
-        active_plan_result.get("allow_demolition", False)
-        or (isinstance(summary_m, Mapping) and summary_m.get("allow_demolition", False))
-        or (isinstance(meta_m, Mapping) and meta_m.get("allow_demolition", False))
-    )
-    if not plan_allows_demolition:
-        return [a for a in raw_ai_actions if a.kind != "DEMOLISH_BUILDING"]
-    planets_by_pid = {int(p.planet_id): p for p in enriched_state.planets}
-    out: list[PlannedAction] = []
-    for act in raw_ai_actions:
-        if act.kind != "DEMOLISH_BUILDING":
-            out.append(act)
-            continue
-        p_obj = planets_by_pid.get(safe_api_int(act.planet_id, 0))
-        if (
-            p_obj is not None
-            and p_obj.fields_max > 0
-            and p_obj.fields_used >= p_obj.fields_max
-            and act.target_id is not None
-            and check_demolish_energy_safety(enriched_state, p_obj, int(act.target_id))[0]
-        ):
-            out.append(act)
-    return out
-
-
-def _collect_early_transport_needs(
-    ctx: BridgeContext,
-    enriched_state: GameState,
-    active_plan_result: Mapping[str, object],
-    ai_actions: Sequence[PlannedAction],
-    cfg: StrategyConfig,
-    reserved_cost: Resources,
-    priority_resource_need: Mapping[int, Resources],
-) -> tuple[Resources, dict[int, object]]:
-    merged_needs: dict[int, object] = dict(priority_resource_need)
-    raw_early = ai_mod.compute_early_transport_needs(enriched_state, active_plan_result, ai_actions, config=cfg)
-    early_needs_map: dict[int, dict[str, object]] = {}
-    if isinstance(raw_early, Mapping):
-        for pid_k, entry in raw_early.items():
-            if not isinstance(entry, Mapping):
-                continue
-            pid_int = safe_api_int(pid_k, 0)
-            if pid_int <= 0:
-                continue
-            clean_entry = merge_priority_and_early_need(entry, merged_needs.get(pid_int))
-            early_needs_map[pid_int] = clean_entry
-            merged_needs[pid_int] = clean_entry
-    ctx.last_early_transport_needs = {int(k): dict(v) for k, v in early_needs_map.items()}
-    ctx.last_early_transport_needs_sig = id(enriched_state)
-    if reserved_cost.is_zero() and early_needs_map:
-        first_early = min(
-            early_needs_map.values(),
-            key=lambda item: safe_api_float(item.get("need_by_sec"), 0.0),
-        )
-        reserved_cost = Resources(
-            pig_iron=max(0, safe_api_int(first_early.get("pig_iron"), 0)),
-            metal=max(0, safe_api_int(first_early.get("metal"), 0)),
-            kryptonite=max(0, safe_api_int(first_early.get("kryptonite"), 0)),
-            spice=max(0, safe_api_int(first_early.get("spice"), 0)),
-        )
-    return reserved_cost, merged_needs
-
-
-def _extract_spare_pct(active_plan_result: Mapping[str, object], cfg: StrategyConfig) -> Mapping[str, float] | float:
-    meta_p = active_plan_result.get("meta_parameters")
-    raw_val = meta_p.get("resource_spare_percent") if isinstance(meta_p, Mapping) else None
-    if isinstance(raw_val, Mapping):
-        return {str(k): safe_api_float(v, float(cfg.ai_resource_spare_pct)) for k, v in raw_val.items()}
-    if raw_val is not None:
-        return safe_api_float(raw_val, float(cfg.ai_resource_spare_pct))
-    return float(cfg.ai_resource_spare_pct)
 
 
 def _build_adaptive_inputs(
@@ -158,17 +80,17 @@ def plan_hybrid_ai_actions(
 ) -> list[PlannedAction]:
     """Synthesize hybrid AI-Planner steps, fleet/attack actions, and Blast furnace throttles."""
     raw_ai_actions, field_conflicts = ai_mod.reconcile_live_ai_actions(enriched_state, active_plan_result, cfg)
-    ai_actions = _filter_demolish_actions(enriched_state, raw_ai_actions, active_plan_result)
+    ai_actions = filter_demolish_actions(enriched_state, raw_ai_actions, active_plan_result)
     if record_conflicts and field_conflicts and on_upsert_field_conflict is not None:
         for conflict in field_conflicts:
             if isinstance(conflict, Mapping):
                 on_upsert_field_conflict(conflict)
 
     reserved_cost, prio_needs = extract_ai_resource_targets(ai_actions)
-    reserved_cost, merged_priority_needs = _collect_early_transport_needs(
+    reserved_cost, merged_priority_needs = collect_early_transport_needs(
         ctx, enriched_state, active_plan_result, ai_actions, cfg, reserved_cost, prio_needs
     )
-    spare_pct = _extract_spare_pct(active_plan_result, cfg)
+    spare_pct = extract_spare_pct(active_plan_result, cfg)
     raw_atk_tel = active_plan_result.get("attack_telemetry")
     atk_tel: Mapping[str, object]
     if isinstance(raw_atk_tel, Mapping):
@@ -207,6 +129,7 @@ def plan_hybrid_ai_actions(
         )
         if a.kind != "DEMOLISH_BUILDING"
     ]
+    hold_program_steps_for_p1_raid_cargo(enriched_state, ai_actions, fleet_actions)
     cleared_overflow_pids: set[int] = set()
     throttle_actions = plan_ai_blast_furnace_throttles(
         enriched_state,
@@ -299,7 +222,7 @@ def apply_manual_queue_to_plan(
         config=cfg,
         reconcile_metal_production=reconcile_metal_production,
     )
-    if auto_done_ids and persist_auto_satisfied:
+    if persist_auto_satisfied:
         for qid in auto_done_ids:
             ctx.db.complete_manual_queue_item(qid, message="Auto-satisfied by current empire state")
     return merged
@@ -361,11 +284,10 @@ def review_queue_metal_status(
             summary_txt = "Blast furnace held at 0% until earlier Pig iron item completes"
     elif deferred_metal is not None:
         summary_txt = "Metal production queued after earlier Pig iron item completes"
-    elif pinned_needs_metal:
-        if b2_lvl <= 0:
-            summary_txt = "Warning: pinned item needs Metal, and Colony has no Blast furnace (b2=0)"
-        elif cur_b2_pct > 0:
-            summary_txt = f"Metal production active (Blast furnace {cur_b2_pct}%)"
+    elif pinned_needs_metal and b2_lvl <= 0:
+        summary_txt = "Warning: pinned item needs Metal, and Colony has no Blast furnace (b2=0)"
+    elif pinned_needs_metal and cur_b2_pct > 0:
+        summary_txt = f"Metal production active (Blast furnace {cur_b2_pct}%)"
     return {
         "checked": True,
         "planet_id": planet.planet_id,
