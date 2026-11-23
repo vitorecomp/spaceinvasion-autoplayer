@@ -102,3 +102,58 @@ def test_e2e_navigate_accepts_alien_subpages_and_refuses_unknown() -> None:
         assert bad_resp.status_code == 400
         assert bad_resp.json()["ok"] is False
         assert len(srv.page_view_log) == views_before
+
+
+def test_e2e_navigate_accepts_new_menu_pages_via_menu_click() -> None:
+    secret_sid = "tok_menu_nav_4488"
+    menu_entries = (
+        ("internalSpacePass", "Space-Pass"),
+        ("internalSpacia", "Spacia Raid"),
+        ("internalAchievements", "Achievements"),
+    )
+    srv = FakeSpaceInvasionServer(sid=secret_sid, sid_mode="prefixed", extra_menu_items=menu_entries)
+    with E2ETestHarness(server=srv) as h:
+        srv.page_view_log.clear()
+        for action, _label in menu_entries:
+            res = h.api.send_command({"command": "navigate", "action": action, "include_html": True})
+            assert res["ok"] is True
+            assert res["action"] == action
+            assert res["html_bytes"] > 0
+            assert f"Screen: {action}" in res["html"]
+            assert secret_sid not in json.dumps(res)
+
+            frames_now = h.api.send_command({"command": "page_frames"})
+            haupt = next(f for f in frames_now["frames"] if f["name"] == "F_Hauptframe")
+            assert f"action={action}" in haupt["url"]
+            assert "sid=REDACTED" in haupt["url"]
+            assert secret_sid not in haupt["url"]
+
+        assert srv.action_log == []
+        assert srv.launched_fleets == []
+        assert [v["action"] for v in srv.page_view_log] == [
+            "internalSpacePass",
+            "internalSpacia",
+            "internalAchievements",
+        ]
+
+    # Without the menu link in F_Navi, these actions must NOT use direct-URL fallback.
+    srv_no_menu = FakeSpaceInvasionServer(sid=secret_sid, sid_mode="prefixed")
+    with E2ETestHarness(server=srv_no_menu) as h_no_menu:
+        views_before = len(srv_no_menu.page_view_log)
+        no_link_resp = requests.post(
+            f"{h_no_menu.base_url}/command",
+            json={"command": "navigate", "action": "internalSpacePass"},
+            timeout=5.0,
+        )
+        assert no_link_resp.status_code >= 400
+        assert no_link_resp.json()["ok"] is False
+        assert len(srv_no_menu.page_view_log) == views_before
+
+        unknown_resp = requests.post(
+            f"{h_no_menu.base_url}/command",
+            json={"command": "navigate", "action": "internalUnknownMenu"},
+            timeout=5.0,
+        )
+        assert unknown_resp.status_code == 400
+        assert unknown_resp.json()["ok"] is False
+        assert len(srv_no_menu.page_view_log) == views_before

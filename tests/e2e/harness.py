@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Sequence
 import importlib
 import inspect
 import json
@@ -301,6 +302,7 @@ class FakeSpaceInvasionServer:
         instant_builds: bool = True,
         deduct_dispatched_ships: bool = False,
         render_yield_s: float = 0.0,
+        extra_menu_items: Optional[Sequence[tuple[str, str]]] = None,
     ) -> None:
         self.clock = clock or FakeClock()
         self.universe_id = universe_id
@@ -353,6 +355,9 @@ class FakeSpaceInvasionServer:
         self.instant_builds = instant_builds
         self.deduct_dispatched_ships = deduct_dispatched_ships
         self.render_yield_s = float(render_yield_s)
+        self.extra_menu_items: tuple[tuple[str, str], ...] = tuple(
+            (str(a), str(lbl)) for a, lbl in (extra_menu_items or ())
+        )
         self._render_counter_lock = threading.Lock()
         self._active_renders = 0
         self.concurrent_render_collisions = 0
@@ -589,6 +594,7 @@ class FakeSpaceInvasionServer:
                 ("internalDefense", "Defence"),
                 ("internalFleet", "Fleet commands"),
                 ("internalUniverse", "Overview"),
+                *self.extra_menu_items,
             ]
             nav_links = " ".join(f'<a href="indexInternal.es?action={act}{sq_amp}">{lbl}</a>' for act, lbl in nav_items)
             gal_link = '<a href="#" onclick="p_galaxy()">Galaxy</a>'
