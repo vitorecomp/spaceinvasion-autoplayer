@@ -194,6 +194,11 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
         }
         if action.target_id is not None and safe_cmd_int(action.target_id, 0) > 0:
             payload_tr["dest_planet_id"] = safe_cmd_int(action.target_id, 0)
+        rsn_tr = safe_cmd_str(action.reason)
+        if rsn_tr.startswith("Hub convoy:"):
+            ships_tr = parse_station_ships_spec(rsn_tr)
+            if ships_tr:
+                payload_tr["ships"] = ships_tr
         return payload_tr
     if action.kind == "STATION":
         ships_map = parse_station_ships_spec(f"{t_name} {safe_cmd_str(action.reason)}")
@@ -270,13 +275,15 @@ def _cmd_fleet_subrank(act: PlannedActionCmdLike) -> int:
             return 0
         if act.kind == "SPY":
             return 1
-        if act.kind == "TRANSPORT":
+        if act.kind == "ATTACK" and "[Large raid]" in safe_cmd_str(act.reason):
             return 2
         if act.kind == "COLONIZE":
             return 3
-        if act.kind == "STATION":
+        if act.kind == "TRANSPORT":
             return 4
-        return 5
+        if act.kind == "STATION":
+            return 5
+        return 6
     return 0
 
 

@@ -148,6 +148,9 @@ class StrategyConfig:
     allow_alien_attacks: bool = False
     alien_warship_auto: bool = True
     alien_warship_max: int = 150
+    hub_convoy_enabled: bool = True
+    hub_convoy_spice_floor: int = 100_000
+    hub_convoy_min_load: int = 400_000
     fleet_save_fuel_reserve_spice: int = 500
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60

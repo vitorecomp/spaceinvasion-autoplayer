@@ -238,6 +238,16 @@
    },
    "fleet_base_level": 4,
    "galaxy_scanner_level": 0,
+   "hub_convoy": {
+    "flights_24h": 0,
+    "sent_24h": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "waiting_colonies": 0
+   },
    "newbie_protected": false,
    "planet_coords": "03:120:07",
    "planet_id": 20001,

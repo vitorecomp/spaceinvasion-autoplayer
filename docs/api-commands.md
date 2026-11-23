@@ -793,6 +793,7 @@ Transport resources between own planets.
 | `target_coords` | `object` | No | `None` | — |
 | `dest_planet_id` | `object` | No | `None` | — |
 | `resources` | `object` | No | `None` | — |
+| `ships` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |

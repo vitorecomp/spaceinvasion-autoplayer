@@ -18,6 +18,7 @@ from backend.core.catalog import mine_production_per_hour
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.planner.heuristics._hub_convoy import summarize_hub_convoy
 from backend.planner.heuristics._raid_cargo import summarize_raid_cargo
 from backend.planner.plan_eval_fleet import (
     colony_slot_use,
@@ -265,6 +266,7 @@ def build_plan_eval_sample(
         "fleet": summarize_fleet(state, planets),
         "fleet_actions": summarize_fleet_actions(actions),
         "raid_cargo": summarize_raid_cargo(state, config, now_ts=now_ts),
+        "hub_convoy": summarize_hub_convoy(state, config, actions=actions, now_ts=now_ts),
         "starbases": summarize_starbases(state, config),
         "alien": summarize_alien_for_plan_eval(alien_status, now_ts=now_ts),
     }

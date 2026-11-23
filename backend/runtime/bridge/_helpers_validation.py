@@ -32,6 +32,8 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "alien_warship_max": (0, 100_000, False),
     "hot_planet_solar_temp_threshold": (-273, 1000, False),
     "fleet_save_fuel_reserve_spice": (0, 1_000_000_000_000, False),
+    "hub_convoy_spice_floor": (0, 1_000_000_000_000, False),
+    "hub_convoy_min_load": (0, 1_000_000_000_000, False),
     "starbase_min_weapons_factory_level": (1, 50, False),
     "starbase_first_squadron": (0, 1000, False),
     "solar_cells_max_per_planet": (0, 100_000, False),
@@ -87,6 +89,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "starbase_program_enabled",
     "starbase_sink_enabled",
     "starbases_fly_missions",
+    "hub_convoy_enabled",
 )
 
 

@@ -11,7 +11,12 @@ from backend.combat.points import build_combat_overview, build_ranking_evolution
 from backend.core.model import GameState, PlannedAction
 from backend.planner.eta import build_buildings_eta
 from backend.planner.graph import build_action_graph
-from backend.planner.heuristics import plan_actions, plan_fleet_and_attack_actions, summarize_raid_cargo
+from backend.planner.heuristics import (
+    plan_actions,
+    plan_fleet_and_attack_actions,
+    summarize_hub_convoy,
+    summarize_raid_cargo,
+)
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import sanitize_finite_json, sanitize_json_dict
@@ -177,6 +182,7 @@ def resolve_cached_static_for_dashboard(
         build_buildings_eta,
         build_combat_overview,
         estimate_planet_hourly_economy,
+        summarize_hub_convoy,
         summarize_raid_cargo,
     )
     if ctx.dash_static_cache_json is None or not safe_sig_eq(ctx.dash_static_cache_key, static_key):
@@ -198,6 +204,7 @@ def resolve_cached_static_for_dashboard(
         )
         if isinstance(combat, dict) and display_state is not None:
             combat["raid_cargo"] = summarize_raid_cargo(display_state, ctx.strategy_config, now_ts=time.time())
+            combat["hub_convoy"] = summarize_hub_convoy(display_state, ctx.strategy_config, now_ts=time.time())
         static_clean = sanitize_finite_json(
             {
                 "config": cfg_raw,
