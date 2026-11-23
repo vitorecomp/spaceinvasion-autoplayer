@@ -18,6 +18,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_finite_json,
 )
 from backend.runtime.bridge._helpers_sig import supports_kwarg
+from backend.runtime.bridge._raid_risk import apply_raid_risk_blocks
 
 
 def _rebuild_suppressed_research_offers(
@@ -219,6 +220,7 @@ def enrich_raid_target_rows(
                 }
             )
         enriched.append(item)
+    apply_raid_risk_blocks(ctx, enriched)
     return tuple(enriched)
 
 
