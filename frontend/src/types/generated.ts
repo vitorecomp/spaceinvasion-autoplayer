@@ -496,6 +496,7 @@ export interface SpacePassStatusPayload {
   runtime?: SpacePassRuntimePayload | null;
   tasks?: SpacePassTaskPayload[];
   claimed_keys?: string[];
+  attempted_claims?: Record<string, string>;
   [key: string]: any;
 }
 
@@ -563,6 +564,7 @@ export interface StrategyConfigData {
   allow_free_building_upgrades?: boolean;
   allow_synth_nodes?: boolean;
   space_pass_status_enabled?: boolean;
+  space_pass_auto_claim?: boolean;
   merchant_auto?: boolean;
   merchant_pig_floor?: number;
   merchant_min_trade?: number;
@@ -1620,6 +1622,9 @@ export interface MerchantStatusData {
   active?: boolean;
   first_seen_ts?: number | null;
   last_seen_ts?: number | null;
+  started_ts?: number | null;
+  ends_ts_estimate?: number | null;
+  sweep_from_ts?: number | null;
   last_error?: string;
   cooldown_until_ts?: number | null;
   last_read_ts?: number | null;
@@ -2652,6 +2657,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "space_pass_auto_claim",
+          "id": "cfg-space_pass_auto_claim",
+          "title": "Auto-Claim Free Space Pass Rewards",
+          "boundsLabel": "default: On",
+          "description": "When enabled, emits a P2 SPACE_PASS_CLAIM action whenever a Space Pass task has done >= goal and exactly one free, non-forbidden control (at most one attempt per task per Europe/Berlin day), then refreshes the Navi menu frame once so newly unlocked entries such as the Merchant appear immediately. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "merchant_auto",
           "id": "cfg-merchant_auto",
           "title": "Auto Merchant Trades",
@@ -2838,6 +2852,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "tick_build_streak_max",
     "page_view_limit_per_minute",
     "space_pass_status_enabled",
+    "space_pass_auto_claim",
     "merchant_auto",
     "merchant_pig_floor",
     "merchant_min_trade",
@@ -2876,6 +2891,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hub_convoy_enabled",
     "allow_fleetsave",
     "space_pass_status_enabled",
+    "space_pass_auto_claim",
     "merchant_auto"
   ],
   "number_defaults": {

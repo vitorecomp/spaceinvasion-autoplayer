@@ -13,11 +13,24 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.client import GameBrowserClient, is_server_rate_limit_html
 from backend.session.executor import ExecutionResult
+
+_PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
+    (
+        "row_text has_cancel_anchor cancel_text cancel_href other_anchor_hrefs "
+        "abort_handler_where abort_handler_source abort_handler_callees abort_layer_visible "
+        "abort_layer_html parsed planned_counts total_power total_cargo_room unused_power html "
+        "origin_planet_id origin_coords galaxy system hole_level hole my issue planned_ships "
+        "planned_power planned_capacity expected_rewards invisible_attack last_alien_flight_error "
+        "att si_galaxy si_sun result_type has_result has_position has_start_time result_galaxy "
+        "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls"
+    ).split()
+)
 
 
 def _plan_after(hooks: ExecutionHooks, state: GameState) -> list[PlannedAction]:
@@ -335,59 +348,17 @@ def build_execution_summary(
         redacted_details = redact_api_payload(res.details)
         summary["inspection"] = redacted_details
         if isinstance(redacted_details, Mapping):
-            for key in (
-                "row_text",
-                "has_cancel_anchor",
-                "cancel_text",
-                "cancel_href",
-                "other_anchor_hrefs",
-                "abort_handler_where",
-                "abort_handler_source",
-                "abort_handler_callees",
-                "abort_layer_visible",
-                "abort_layer_html",
-                "parsed",
-                "planned_counts",
-                "total_power",
-                "total_cargo_room",
-                "unused_power",
-                "html",
-                "origin_planet_id",
-                "origin_coords",
-                "galaxy",
-                "system",
-                "hole_level",
-                "hole",
-                "my",
-                "issue",
-                "planned_ships",
-                "planned_power",
-                "planned_capacity",
-                "expected_rewards",
-                "invisible_attack",
-                "last_alien_flight_error",
-                "att",
-                "si_galaxy",
-                "si_sun",
-                "result_type",
-                "has_result",
-                "has_position",
-                "has_start_time",
-                "result_galaxy",
-                "result_sun",
-                "result_keys",
-                "hole_type",
-                "si_hole_json",
-                "result_hole_json",
-                "hole_container_displayed",
-                "polls",
-            ):
+            for key in _PROMOTED_DETAIL_KEYS:
                 if key in redacted_details:
                     summary[key] = redacted_details[key]
     if res.action.kind in ("ALIEN_ATTACK", "ALIEN_WAVE_SETUP"):
         summary["alien_status"] = get_alien_status(ctx)
     if res.action.kind == "MERCHANT_TRADE":
         summary["merchant_status"] = get_merchant_public_status(ctx)
+    if res.action.kind == "SPACE_PASS_CLAIM" and not res.dry_run:
+        summary["space_pass_status"] = get_space_pass_status(ctx)
+        if res.executed:
+            summary["merchant_status"] = get_merchant_public_status(ctx)
     if after_state is not None:
         enriched = hooks.on_attach_raid_stats(after_state) if hooks.on_attach_raid_stats is not None else after_state
         summary["state"] = sanitize_finite_json(asdict(enriched))

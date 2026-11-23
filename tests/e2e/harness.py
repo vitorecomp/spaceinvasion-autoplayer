@@ -965,6 +965,8 @@ class FakeSpaceInvasionServer:
                 if int(task.get("stage", idx + 1)) == stage_num:
                     if not task.get("keep_control_after_claim", False):
                         task["free_claimed"] = True
+                        if isinstance(task.get("unlock_merchant"), dict):
+                            self.merchant = dict(task["unlock_merchant"])
                     break
         return url, self._render_space_pass_html(switcher, sq_amp)
 

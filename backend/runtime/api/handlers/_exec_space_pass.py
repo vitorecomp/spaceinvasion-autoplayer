@@ -11,7 +11,8 @@ from backend.runtime.api.handlers._browser_session import BrowserCommandSession,
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._helpers import sanitize_finite_json, sanitize_json_dict
-from backend.runtime.bridge._space_pass import record_space_pass_observed
+from backend.runtime.bridge._space_pass import get_space_pass_status
+from backend.runtime.bridge.merchant_status import get_merchant_public_status
 
 _PROMOTED_INSPECTION_KEYS: tuple[str, ...] = (
     "page_planet_id",
@@ -107,22 +108,14 @@ def _finalize_space_pass_response(
     raw_insp = res_out.get("inspection")
     if not isinstance(raw_insp, Mapping):
         return sanitize_json_dict(res_out)
-    parsed_page = raw_insp.get("parsed_space_pass")
-    if isinstance(parsed_page, Mapping):
-        claimed_period = ""
-        claimed_name = ""
-        if not dry_run and bool(res_out.get("executed")) and raw_insp.get("control_disappeared") is True:
-            claimed_period = str(raw_insp.get("claimed_period") or "")
-            claimed_name = str(raw_insp.get("claimed_name") or "")
-        record_space_pass_observed(
-            bridge.ctx,
-            parsed_page,
-            claimed_period=claimed_period,
-            claimed_name=claimed_name,
-        )
+    if isinstance(raw_insp.get("parsed_space_pass"), Mapping) or not dry_run:
         bridge.publish_snapshot()
         if bridge.ctx.db is not None:
             res_out["notifications"] = sanitize_finite_json(bridge.lifecycle.get_notifications_summary_locked())
+    if not dry_run:
+        res_out["space_pass_status"] = get_space_pass_status(bridge.ctx)
+        if bool(res_out.get("executed")):
+            res_out["merchant_status"] = get_merchant_public_status(bridge.ctx)
 
     clean_insp = {k: v for k, v in raw_insp.items() if k not in _INTERNAL_INSPECTION_KEYS}
     res_out["inspection"] = clean_insp

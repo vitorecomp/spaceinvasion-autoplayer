@@ -132,6 +132,7 @@
   "merchant_status": {
    "active": true,
    "cooldown_until_ts": null,
+   "ends_ts_estimate": 1700086520.0,
    "first_seen_ts": 1700000120.0,
    "given": {
     "kryptonite": 0,
@@ -154,6 +155,8 @@
     "pig_iron": 0,
     "spice": 0
    },
+   "started_ts": 1700000120.0,
+   "sweep_from_ts": 1700081120.0,
    "trades_24h": 0
   },
   "message": "[DRY-RUN] Merchant: 60,000 Pig iron -> 25,000 Metal on planet 20001.",

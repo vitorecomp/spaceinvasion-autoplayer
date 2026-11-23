@@ -229,6 +229,7 @@ def _run_tick_cycle(
             synth_status=snapshot.synth_status,
             alien_status=snapshot.alien_status,
             merchant_status=snapshot.merchant_status,
+            space_pass_status=snapshot.space_pass_status,
             logger=logger,
         )
         if should_refresh_buildings_after_tick(need_buildings, effective_live, outcomes):

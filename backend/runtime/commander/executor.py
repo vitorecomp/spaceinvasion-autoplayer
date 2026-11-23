@@ -95,6 +95,7 @@ def _handle_failed_execution(
         or isinstance(res_dict.get("transmitter_status"), Mapping)
         or isinstance(res_dict.get("alien_status"), Mapping)
         or isinstance(res_dict.get("merchant_status"), Mapping)
+        or isinstance(res_dict.get("space_pass_status"), Mapping)
     ):
         return state, recompute(state, cur_mq)
     return state, actions
@@ -217,6 +218,7 @@ class _TickPlanContext:
         synth_status: Mapping[str, object] | None = None,
         alien_status: Mapping[str, object] | None = None,
         merchant_status: Mapping[str, object] | None = None,
+        space_pass_status: Mapping[str, object] | None = None,
     ) -> None:
         self._api = api
         self._cfg = cfg
@@ -229,6 +231,7 @@ class _TickPlanContext:
         self.synth_status: Mapping[str, object] | None = synth_status
         self.alien_status: Mapping[str, object] | None = alien_status
         self.merchant_status: Mapping[str, object] | None = merchant_status
+        self.space_pass_status: Mapping[str, object] | None = space_pass_status
 
     def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
         return compute_tick_actions(
@@ -245,6 +248,7 @@ class _TickPlanContext:
             synth_status=self.synth_status,
             alien_status=self.alien_status,
             merchant_status=self.merchant_status,
+            space_pass_status=self.space_pass_status,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
@@ -269,6 +273,9 @@ class _TickPlanContext:
         raw_merchant = res_dict.get("merchant_status")
         if isinstance(raw_merchant, Mapping):
             self.merchant_status = {str(k): v for k, v in raw_merchant.items()}
+        raw_sp = res_dict.get("space_pass_status")
+        if isinstance(raw_sp, Mapping):
+            self.space_pass_status = {str(k): v for k, v in raw_sp.items()}
 
 
 def run_commander_tick(
@@ -288,6 +295,7 @@ def run_commander_tick(
     synth_status: Mapping[str, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
     merchant_status: Mapping[str, object] | None = None,
+    space_pass_status: Mapping[str, object] | None = None,
     logger: logging.Logger = LOGGER,
 ) -> tuple[
     GameStateCmdLike,
@@ -320,6 +328,7 @@ def run_commander_tick(
         synth_status=synth_status,
         alien_status=alien_status,
         merchant_status=merchant_status,
+        space_pass_status=space_pass_status,
     )
     actions = plan_ctx.recompute(state, manual_queue)
     if (

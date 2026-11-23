@@ -7,10 +7,11 @@ from fractions import Fraction
 import math
 import time
 
-from backend.combat._points_helpers import estimate_hourly_economy
+from backend.combat._points_helpers import estimate_hourly_economy, estimate_planet_hourly_economy
 from backend.core.config import StrategyConfig
 from backend.core.merchant_status import (
     MERCHANT_FINAL_SWEEP_MIN_TRADE,
+    is_merchant_expired,
     is_merchant_final_sweep,
     is_merchant_in_cooldown,
 )
@@ -25,20 +26,20 @@ from backend.parsing.trade import (
 )
 
 MERCHANT_MAX_TRADES_PER_CYCLE: int = 6
+MERCHANT_UNBLOCK_MIN_GIVE: int = 20_000
+MERCHANT_UNBLOCK_LONG_WAIT_SECONDS: float = 600.0
 MERCHANT_STORAGE_CAP_RATIO: float = 0.95
 _UNBLOCK_TARGET_KEYS: tuple[str, ...] = ("metal", "kryptonite", "spice")
 
 
 def _res_amount(bundle: Resources, key: str) -> int:
-    if key == "pig_iron":
-        return max(0, int(bundle.pig_iron))
-    if key == "metal":
-        return max(0, int(bundle.metal))
-    if key == "kryptonite":
-        return max(0, int(bundle.kryptonite))
-    if key == "spice":
-        return max(0, int(bundle.spice))
-    return 0
+    mapping = {
+        "pig_iron": bundle.pig_iron,
+        "metal": bundle.metal,
+        "kryptonite": bundle.kryptonite,
+        "spice": bundle.spice,
+    }
+    return max(0, int(mapping.get(key, 0)))
 
 
 def _resources_for_key(key: str, amount: int) -> Resources:
@@ -49,9 +50,7 @@ def _resources_for_key(key: str, amount: int) -> Resources:
         return Resources(metal=amt)
     if key == "kryptonite":
         return Resources(kryptonite=amt)
-    if key == "spice":
-        return Resources(spice=amt)
-    return Resources()
+    return Resources(spice=amt) if key == "spice" else Resources()
 
 
 def _resolve_rates(merchant_status: Mapping[str, object] | None) -> dict[str, float]:
@@ -164,7 +163,39 @@ def _collect_p01_needs(
     return p01_pig_need, p01_actions_by_pid
 
 
+def _action_wait_exceeds_limit(
+    state: GameState,
+    planet: PlanetState,
+    act: PlannedAction,
+    econ_cache: dict[int, Mapping[str, object]],
+) -> bool:
+    if act.wait_seconds is not None and not isinstance(act.wait_seconds, bool) and math.isfinite(act.wait_seconds):
+        return float(act.wait_seconds) > MERCHANT_UNBLOCK_LONG_WAIT_SECONDS
+    pid = int(planet.planet_id)
+    econ = econ_cache.get(pid)
+    if econ is None:
+        econ = estimate_planet_hourly_economy(state, planet)
+        econ_cache[pid] = econ
+    max_wait_s = 0.0
+    for rkey, rate_key in (
+        ("pig_iron", "pig_iron_per_hr"),
+        ("metal", "metal_per_hr"),
+        ("kryptonite", "kryptonite_per_hr"),
+        ("spice", "spice_per_hr"),
+    ):
+        miss = _res_amount(act.missing, rkey)
+        if miss <= 0:
+            continue
+        raw_rate = econ.get(rate_key, 0.0)
+        rate_hr = float(raw_rate) if isinstance(raw_rate, (int, float)) and not isinstance(raw_rate, bool) else 0.0
+        if not math.isfinite(rate_hr) or rate_hr <= 0.0:
+            return True
+        max_wait_s = max(max_wait_s, (float(miss) / rate_hr) * 3600.0)
+    return max_wait_s > MERCHANT_UNBLOCK_LONG_WAIT_SECONDS
+
+
 def _emit_unblock_trades(
+    state: GameState,
     planets: Sequence[PlanetState],
     *,
     p01_pig_need: Mapping[int, int],
@@ -172,24 +203,25 @@ def _emit_unblock_trades(
     rates: Mapping[str, float],
     remaining_pig: dict[int, int],
     virtual_stocks: dict[int, dict[str, int]],
-    actions: list[PlannedAction],
-) -> None:
+) -> list[PlannedAction]:
+    actions: list[PlannedAction] = []
+    econ_cache: dict[int, Mapping[str, object]] = {}
     m_pig = float(rates["pig_iron"])
     for planet in planets:
         if len(actions) >= MERCHANT_MAX_TRADES_PER_CYCLE:
-            return
+            return actions
         pid = int(planet.planet_id)
         p01_acts = p01_actions_by_pid.get(pid)
         if not p01_acts:
             continue
-        need_pig = p01_pig_need.get(pid, 0)
-        spare_pig = max(0, remaining_pig.get(pid, 0) - need_pig)
+        spare_pig = max(0, remaining_pig.get(pid, 0) - p01_pig_need.get(pid, 0))
         if spare_pig <= 0:
             continue
         for act in p01_acts:
             if len(actions) >= MERCHANT_MAX_TRADES_PER_CYCLE or spare_pig <= 0:
                 break
             act_label = _format_action_label(act)
+            long_wait: bool | None = None
             for to_key in _UNBLOCK_TARGET_KEYS:
                 if len(actions) >= MERCHANT_MAX_TRADES_PER_CYCLE or spare_pig <= 0:
                     break
@@ -197,11 +229,9 @@ def _emit_unblock_trades(
                 if missing_amt <= 0:
                     continue
                 to_id = TRADE_RES_KEY_TO_ID[to_key]
-                to_label = TRADE_RES_LABELS[to_id]
                 want_pig = _pig_needed_for_receive(missing_amt, m_pig, float(rates[to_key]))
-                candidate_pig = min(want_pig, spare_pig)
                 give_pig, recv_amt = _cap_give_for_storage(
-                    candidate_pig,
+                    min(want_pig, spare_pig),
                     to_id=to_id,
                     current_stock=virtual_stocks[pid][to_key],
                     storage_cap=_res_amount(planet.storage, to_key),
@@ -209,6 +239,12 @@ def _emit_unblock_trades(
                 )
                 if give_pig <= 0 or recv_amt <= 0:
                     continue
+                if give_pig < MERCHANT_UNBLOCK_MIN_GIVE:
+                    if long_wait is None:
+                        long_wait = _action_wait_exceeds_limit(state, planet, act, econ_cache)
+                    if not long_wait:
+                        continue
+                to_label = TRADE_RES_LABELS[to_id]
                 spare_pig -= give_pig
                 remaining_pig[pid] = max(0, remaining_pig[pid] - give_pig)
                 virtual_stocks[pid][to_key] += recv_amt
@@ -222,13 +258,11 @@ def _emit_unblock_trades(
                         target_name=f"Pig iron -> {to_label} ({act_label})",
                         target_level=give_pig,
                         cost=_resources_for_key("pig_iron", give_pig),
-                        reason=(
-                            f"Merchant: {give_pig:,} Pig iron -> {recv_amt:,} {to_label} "
-                            f"at [{planet.coords}] for {act_label}"
-                        ),
+                        reason=f"Merchant: {give_pig:,} Pig iron -> {recv_amt:,} {to_label} at [{planet.coords}] for {act_label}",
                         executable_now=True,
                     )
                 )
+    return actions
 
 
 def _emit_bulk_trades(
@@ -241,26 +275,25 @@ def _emit_bulk_trades(
     remaining_pig: dict[int, int],
     virtual_stocks: dict[int, dict[str, int]],
     final_sweep: bool,
-    actions: list[PlannedAction],
-) -> None:
-    if len(actions) >= MERCHANT_MAX_TRADES_PER_CYCLE:
-        return
-    pig_floor = max(0, int(cfg.merchant_pig_floor))
-    cfg_min = max(1, int(cfg.merchant_min_trade))
+) -> list[PlannedAction]:
+    actions: list[PlannedAction] = []
+    pig_floor, cfg_min = max(0, int(cfg.merchant_pig_floor)), max(1, int(cfg.merchant_min_trade))
     eff_min_trade = min(cfg_min, MERCHANT_FINAL_SWEEP_MIN_TRADE) if final_sweep else cfg_min
 
-    eligible: list[tuple[PlanetState, int]] = []
-    for planet in planets:
-        pid = int(planet.planet_id)
-        spare = max(0, remaining_pig.get(pid, 0) - (p01_pig_need.get(pid, 0) + pig_floor))
-        if spare >= eff_min_trade:
-            eligible.append((planet, spare))
-    if not eligible:
-        return
-
+    eligible = [
+        (planet, spare)
+        for planet in planets
+        if (
+            spare := max(
+                0,
+                remaining_pig.get(int(planet.planet_id), 0) - (p01_pig_need.get(int(planet.planet_id), 0) + pig_floor),
+            )
+        )
+        >= eff_min_trade
+    ]
     total_p = sum(spare for _, spare in eligible)
     if total_p <= 0:
-        return
+        return actions
 
     hourly = estimate_hourly_economy(state)
     m_stock = sum(
@@ -272,25 +305,23 @@ def _emit_bulk_trades(
     )
     m0 = float(m_stock) + 24.0 * max(0.0, float(hourly.get("metal_per_hr", 0.0)))
     k0 = float(k_stock) + 24.0 * max(0.0, float(hourly.get("kryptonite_per_hr", 0.0)))
-    x_star = compute_merchant_bulk_metal_pig(m0, k0, float(total_p), rates)
-    metal_share = max(0.0, min(1.0, x_star / float(total_p)))
+    metal_share = max(0.0, min(1.0, compute_merchant_bulk_metal_pig(m0, k0, float(total_p), rates) / float(total_p)))
     krypt_share = 1.0 - metal_share
 
     eligible.sort(key=lambda item: (-item[1], int(item[0].planet_id)))
     sweep_tag = ", final sweep" if final_sweep else ""
     for planet, spare in eligible:
         if len(actions) >= MERCHANT_MAX_TRADES_PER_CYCLE:
-            return
+            return actions
         pid = int(planet.planet_id)
         pig_to_metal = round(spare * metal_share)
-        pig_to_krypt = max(0, spare - pig_to_metal)
-        legs: tuple[tuple[int, str, int, float], ...] = (
+        legs = (
             (2, "metal", pig_to_metal, metal_share * 100.0),
-            (3, "kryptonite", pig_to_krypt, krypt_share * 100.0),
+            (3, "kryptonite", max(0, spare - pig_to_metal), krypt_share * 100.0),
         )
         for to_id, to_key, raw_give, pct in legs:
             if len(actions) >= MERCHANT_MAX_TRADES_PER_CYCLE:
-                return
+                return actions
             if raw_give <= 0:
                 continue
             give_pig, recv_amt = _cap_give_for_storage(
@@ -315,13 +346,11 @@ def _emit_bulk_trades(
                     target_name=f"Pig iron -> {to_label} (bulk)",
                     target_level=give_pig,
                     cost=_resources_for_key("pig_iron", give_pig),
-                    reason=(
-                        f"Merchant: {give_pig:,} Pig iron -> {recv_amt:,} {to_label} "
-                        f"at [{planet.coords}] (bulk {pct:.1f}%{sweep_tag})"
-                    ),
+                    reason=f"Merchant: {give_pig:,} Pig iron -> {recv_amt:,} {to_label} at [{planet.coords}] (bulk {pct:.1f}%{sweep_tag})",
                     executable_now=True,
                 )
             )
+    return actions
 
 
 def plan_merchant_actions(
@@ -332,29 +361,28 @@ def plan_merchant_actions(
     merchant_status: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
-    """Emit P1 unblock and P2 bulk `MERCHANT_TRADE` actions when Merchant auto-trading is active."""
-    if not bool(cfg.merchant_auto):
-        return []
-    if not isinstance(merchant_status, Mapping) or not bool(merchant_status.get("active")):
+    """Emit P1 unblock (up to 6) and P2 bulk (up to 6) `MERCHANT_TRADE` actions when active."""
+    if (
+        not bool(cfg.merchant_auto)
+        or not isinstance(merchant_status, Mapping)
+        or not bool(merchant_status.get("active"))
+    ):
         return []
     eff_now = float(now_ts) if isinstance(now_ts, (int, float)) and math.isfinite(float(now_ts)) else time.time()
-    if is_merchant_in_cooldown(merchant_status, now_ts=eff_now):
+    if is_merchant_in_cooldown(merchant_status, now_ts=eff_now) or is_merchant_expired(merchant_status, now_ts=eff_now):
         return []
 
     active = state.active_planet()
-    if cfg.allow_multi_planet:
-        planets = list(state.planets)
-        if active is not None:
-            planets.sort(key=lambda p: (0 if p.planet_id == active.planet_id else 1, int(p.planet_id)))
-    else:
-        planets = [active] if active is not None else []
+    planets = list(state.planets) if cfg.allow_multi_planet else ([active] if active is not None else [])
+    if active is not None and cfg.allow_multi_planet:
+        planets.sort(key=lambda p: (0 if p.planet_id == active.planet_id else 1, int(p.planet_id)))
     if not planets:
         return []
 
     rates = _resolve_rates(merchant_status)
     p01_pig_need, p01_actions_by_pid = _collect_p01_needs(existing_plan)
-    remaining_pig: dict[int, int] = {int(p.planet_id): max(0, int(p.resources.pig_iron)) for p in state.planets}
-    virtual_stocks: dict[int, dict[str, int]] = {
+    remaining_pig = {int(p.planet_id): max(0, int(p.resources.pig_iron)) for p in state.planets}
+    virtual_stocks = {
         int(p.planet_id): {
             "pig_iron": max(0, int(p.resources.pig_iron)),
             "metal": max(0, int(p.resources.metal)),
@@ -364,17 +392,16 @@ def plan_merchant_actions(
         for p in state.planets
     }
 
-    actions: list[PlannedAction] = []
-    _emit_unblock_trades(
+    unblock_actions = _emit_unblock_trades(
+        state,
         planets,
         p01_pig_need=p01_pig_need,
         p01_actions_by_pid=p01_actions_by_pid,
         rates=rates,
         remaining_pig=remaining_pig,
         virtual_stocks=virtual_stocks,
-        actions=actions,
     )
-    _emit_bulk_trades(
+    bulk_actions = _emit_bulk_trades(
         state,
         planets,
         cfg,
@@ -383,14 +410,15 @@ def plan_merchant_actions(
         remaining_pig=remaining_pig,
         virtual_stocks=virtual_stocks,
         final_sweep=is_merchant_final_sweep(merchant_status, now_ts=eff_now),
-        actions=actions,
     )
-    return actions
+    return [*unblock_actions, *bulk_actions]
 
 
 __all__ = [
     "MERCHANT_MAX_TRADES_PER_CYCLE",
     "MERCHANT_STORAGE_CAP_RATIO",
+    "MERCHANT_UNBLOCK_LONG_WAIT_SECONDS",
+    "MERCHANT_UNBLOCK_MIN_GIVE",
     "compute_merchant_bulk_metal_pig",
     "plan_merchant_actions",
 ]
