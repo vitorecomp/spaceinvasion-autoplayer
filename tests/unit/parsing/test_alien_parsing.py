@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from backend.core.alien_status import alien_status_from_scan_result
+from backend.core.config import StrategyConfig
 from backend.parsing import extract_visible_main_text, parse_alien_page, parse_alien_scanner
 from backend.parsing.alien_scanner import parse_alien_start_strength
+from backend.parsing.models import EnergyBalance, GameState, PlanetState, Resources
+from backend.planner.alien_wave_rules import plan_alien_attack_action
 
 
 def test_parse_alien_page_not_assembled_hand_made_fixture() -> None:
@@ -255,3 +259,145 @@ def test_parse_alien_page_assembled_extracts_counters_strength_and_start_fleets(
     assert parse_alien_start_strength("<div><b>fleet strength (start):</b> 4.800 (100%)</div>") == 4800
     assert parse_alien_start_strength("<div>fleet strength (current): 4.800</div>") is None
     assert parse_alien_start_strength("") is None
+
+
+def test_parse_alien_page_live_nested_table_structure_maps_all_13_ships_and_counters() -> None:
+    ship_rows = [
+        (1, "Small transport", 0, 0),
+        (2, "Large transport", 0, 0),
+        (3, "Transmitter", 0, 0),
+        (4, "Small fighter", 0, 0),
+        (5, "Warship", 0, 0),
+        (6, "Starcruiser", 0, 0),
+        (7, "Phoenix", 0, 0),
+        (8, "Colony ship", 0, 0),
+        (11, "Recycler", 0, 0),
+        (13, "Battleship", 16, 16),
+        (14, "Stealth bomber", 0, 0),
+        (15, "Destroyer", 0, 0),
+        (16, "Imperial Starbase", 0, 0),
+    ]
+    tr_ships = "".join(
+        f'<tr class="nachricht hover-gray">'
+        f'<td><div><div><a href="indexInternal.es?action=internalDetail&amp;type=ship&amp;id={sid}&amp;sid=SEC">'
+        f'<img src="/img/ships/new/icons/ship_{sid}.webp" alt="{name}"></a></div></div>'
+        f"<span>{name}</span></td>"
+        f"<td></td><td> {rem} </td><td>/</td><td> {st} </td></tr>"
+        for sid, name, rem, st in ship_rows
+    )
+    html = (
+        '<html><body><div class="page-content"><table><tbody>'
+        '<tr><td>active attack wave</td><td>left: <span id="counter-wave">03:14:16:10</span></td></tr>'
+        '<tr><td colspan="4">2026-11-20 =&gt; 2026-11-26</td></tr>'
+        '<tr class="rahmen"><td colspan="4"><table style="width:100%"><tbody><tr><td align="center">'
+        '<table style="width:90%"><tbody>'
+        '<tr><td>fleet strength (start):</td><td align="right">4.800</td><td></td></tr>'
+        '<tr><td>fleet strength (current):</td><td align="right">4.800</td><td>(100%)</td></tr>'
+        "</tbody></table>"
+        '<table style="width:90%"><tbody>'
+        "<tr><td>white (&lt; 25 M points) attacked:</td><td></td><td>0</td></tr>"
+        "<tr><td><b>Attacks:</b></td><td></td><td>0 / 100</td></tr>"
+        "</tbody></table>"
+        '<table style="width:90%"><tbody>'
+        '<tr><td>spice looted:</td><td></td><td><div style="position:relative;">'
+        '<div id="alien-spice-limit-info"><table><tbody>'
+        "<tr><td>= Spice Limit (sum):</td><td>1.903.946.951</td></tr>"
+        "<tr><td>+ Extras: <span>0%</span></td><td>0</td></tr>"
+        "<tr><td>= Final Limit</td><td>1.903.946.951</td></tr>"
+        "</tbody></table></div>"
+        "<div>?</div></div> 0 <span>/ 1.903.946.951</span></td></tr>"
+        "<tr><td>emblems looted:</td><td></td><td><table><tbody><tr>"
+        "<td><span>0</span></td><td></td><td>/ 1.500</td>"
+        "</tr></tbody></table></td></tr>"
+        "</tbody></table>"
+        '</td><td></td><td valign="top">'
+        '<div class="ecoshadow"><table style="width:100%"><tbody>'
+        '<tr class="rahmen"><td></td><td></td><td>remaining fleets</td><td></td><td>Start-Fleets</td></tr>'
+        f"{tr_ships}"
+        "</tbody></table></div></td></tr></tbody></table></td></tr></tbody></table></div></body></html>"
+    )
+    parsed = parse_alien_page(html)
+    assert parsed.fleet_assembled is True
+    assert (parsed.attacks_used, parsed.attacks_max) == (0, 100)
+    assert (parsed.emblems_looted, parsed.emblems_max) == (0, 1500)
+    assert (parsed.spice_looted, parsed.spice_limit) == (0, 1_903_946_951)
+    assert (parsed.start_fleet_strength, parsed.current_fleet_strength) == (4800, 4800)
+    assert [(r.ship_id, r.name, r.remaining, r.start) for r in parsed.assembled_ships] == ship_rows
+
+    # Confirm plan_alien_attack_action checks hole required_ships against the parsed Battleship rows.
+    scan_dict = {
+        "alien": {
+            "wave_window": parsed.wave_window,
+            "time_left": parsed.time_left,
+            "time_left_seconds": parsed.time_left_seconds,
+            "fleet_assembled": True,
+            "start_fleet_strength": parsed.start_fleet_strength,
+            "current_fleet_strength": parsed.current_fleet_strength,
+            "attacks_used": parsed.attacks_used,
+            "attacks_max": parsed.attacks_max,
+            "emblems_looted": parsed.emblems_looted,
+            "emblems_max": parsed.emblems_max,
+            "spice_looted": parsed.spice_looted,
+            "spice_limit": parsed.spice_limit,
+            "assembled_ships": [
+                {"ship_id": r.ship_id, "name": r.name, "remaining": r.remaining, "start": r.start}
+                for r in parsed.assembled_ships
+            ],
+        },
+        "holes": [
+            {
+                "hole_id": 701,
+                "galaxy": 2,
+                "system": 390,
+                "level_class": 1,
+                "required_power": 3000,
+                "required_ships": {"Battleship": 10},
+                "required_ship_ids": {"13": 10},
+                "reward_spice": 50_000,
+                "reward_emblems": 25,
+                "other_rewards": {},
+            },
+            {
+                "hole_id": 702,
+                "galaxy": 2,
+                "system": 391,
+                "level_class": 1,
+                "required_power": 6000,
+                "required_ships": {"Battleship": 20},
+                "required_ship_ids": {"13": 20},
+                "reward_spice": 90_000,
+                "reward_emblems": 99,
+                "other_rewards": {},
+            },
+        ],
+    }
+    status = alien_status_from_scan_result(scan_dict, scanned_at_ts=1_700_000_000.0, navi_has_alien=True)
+    assert status["remaining_ships"] == {str(sid): rem for sid, _, rem, _ in ship_rows}
+    state = GameState(
+        timestamp=1_700_000_000.0,
+        universe_id=31,
+        user_id=103603,
+        nickname="tester",
+        active_planet_id=200,
+        planets=(
+            PlanetState(
+                planet_id=200,
+                name="Prime",
+                coords="02:380:12",
+                planet_type="normal",
+                temperature=15,
+                fields_used=60,
+                fields_max=280,
+                resources=Resources(),
+                storage=Resources(100_000, 100_000, 100_000, 100_000),
+                energy=EnergyBalance(500, 200),
+                buildings={"b10": 3},
+            ),
+        ),
+    )
+    act = plan_alien_attack_action(
+        state, StrategyConfig(allow_alien_attacks=True), alien_status=status, now_ts=1_700_000_000.0
+    )
+    assert act is not None and act.kind == "ALIEN_ATTACK"
+    assert act.target_id == 701 and act.target_name == "g=2,s=390"
+    assert "Battleship" in act.reason

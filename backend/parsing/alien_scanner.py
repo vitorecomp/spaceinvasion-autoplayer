@@ -268,31 +268,9 @@ def parse_alien_scanner(html: str) -> tuple[AlienScannerHole, ...]:
     return tuple(holes)
 
 
-def _extract_slash_pair_from_tr(tr: Tag) -> tuple[int, int] | None:
-    m = _SLASH_PAIR_RE.search(_clean_text(tr.get_text(" ", strip=True)))
-    if m is None:
-        return None
-    return (parse_game_int(m.group(1)), parse_game_int(m.group(2)))
-
-
-def parse_alien_assembled_extras(
-    html: str,
-) -> tuple[
-    int | None,
-    int | None,
-    int | None,
-    int | None,
-    int | None,
-    int | None,
-    tuple[AlienAssembledShipRow, ...],
-]:
-    """Extract assembled `internalAlien` attack/emblem/spice counters and `Start-Fleets` rows."""
-    if not isinstance(html, str) or not html.strip():
-        return (None, None, None, None, None, None, ())
-    soup = BeautifulSoup(html, "html.parser")
-    for tip in soup.select("#alien-spice-limit-info"):
-        tip.decompose()
-
+def _parse_labeled_counters(
+    soup: BeautifulSoup,
+) -> tuple[int | None, int | None, int | None, int | None, int | None, int | None]:
     attacks_used: int | None = None
     attacks_max: int | None = None
     emblems_looted: int | None = None
@@ -303,39 +281,60 @@ def parse_alien_assembled_extras(
     for tr in soup.find_all("tr"):
         if not isinstance(tr, Tag):
             continue
-        low = _clean_text(tr.get_text(" ", strip=True)).lower()
-        if "attacks:" in low and attacks_used is None:
-            pair = _extract_slash_pair_from_tr(tr)
-            if pair is not None:
-                attacks_used, attacks_max = pair
-        elif "emblems looted:" in low and emblems_looted is None:
-            pair = _extract_slash_pair_from_tr(tr)
-            if pair is not None:
-                emblems_looted, emblems_max = pair
-        elif "spice looted:" in low and spice_looted is None:
-            pair = _extract_slash_pair_from_tr(tr)
-            if pair is not None:
-                spice_looted, spice_limit = pair
+        cells = [td for td in tr.find_all("td", recursive=False) if isinstance(td, Tag)]
+        if len(cells) >= 2 and cells[0].find("table") is None:
+            label_low = _clean_text(cells[0].get_text(" ", strip=True)).lower()
+            val_text = _clean_text(" ".join(td.get_text(" ", strip=True) for td in cells[1:]))
+        elif len(cells) == 1 and tr.find("tr") is None:
+            label_low = _clean_text(cells[0].get_text(" ", strip=True)).lower()
+            val_text = label_low
+        else:
+            continue
 
-    assembled_rows: list[AlienAssembledShipRow] = []
+        pair_m = _SLASH_PAIR_RE.search(val_text)
+        if pair_m is None:
+            continue
+        pair = (parse_game_int(pair_m.group(1)), parse_game_int(pair_m.group(2)))
+        if "attacks:" in label_low and attacks_used is None:
+            attacks_used, attacks_max = pair
+        elif "emblems looted:" in label_low and emblems_looted is None:
+            emblems_looted, emblems_max = pair
+        elif "spice looted:" in label_low and spice_looted is None:
+            spice_looted, spice_limit = pair
+    return (attacks_used, attacks_max, emblems_looted, emblems_max, spice_looted, spice_limit)
+
+
+def _direct_table_rows(table: Tag) -> list[Tag]:
+    rows = [tr for tr in table.find_all("tr", recursive=False) if isinstance(tr, Tag)]
+    if rows:
+        return rows
+    tbody = table.find("tbody", recursive=False)
+    if isinstance(tbody, Tag):
+        return [tr for tr in tbody.find_all("tr", recursive=False) if isinstance(tr, Tag)]
+    return []
+
+
+def _parse_start_fleets_table(soup: BeautifulSoup) -> tuple[AlienAssembledShipRow, ...]:
     for table in soup.find_all("table"):
         if not isinstance(table, Tag):
             continue
-        rows = [tr for tr in table.find_all("tr", recursive=False) if isinstance(tr, Tag)]
-        if not rows:
-            tbody = table.find("tbody", recursive=False)
-            if isinstance(tbody, Tag):
-                rows = [tr for tr in tbody.find_all("tr", recursive=False) if isinstance(tr, Tag)]
-        if not rows:
+        rows = _direct_table_rows(table)
+        if len(rows) < 2 or rows[0].find("table") is not None:
             continue
         hdr_txt = _clean_text(rows[0].get_text(" ", strip=True)).lower()
         if "remaining fleets" not in hdr_txt or "start-fleets" not in hdr_txt:
             continue
+        assembled_rows: list[AlienAssembledShipRow] = []
         for tr in rows[1:]:
+            if tr.find("table") is not None:
+                continue
             cells = [td for td in tr.find_all("td", recursive=False) if isinstance(td, Tag)]
-            if not cells:
+            if len(cells) < 2:
                 continue
             name = _clean_text(cells[0].get_text(" ", strip=True))
+            if not name:
+                img = cells[0].find("img")
+                name = _clean_text(str(img.get("alt") or "")) if isinstance(img, Tag) else ""
             if not name:
                 continue
             sid = _NAME_TO_SHIP_ID.get(name.lower(), 0)
@@ -356,17 +355,22 @@ def parse_alien_assembled_extras(
                     start=parse_game_int(pair_m.group(2)),
                 )
             )
-        break
+        if assembled_rows:
+            return tuple(assembled_rows)
+    return ()
 
-    return (
-        attacks_used,
-        attacks_max,
-        emblems_looted,
-        emblems_max,
-        spice_looted,
-        spice_limit,
-        tuple(assembled_rows),
-    )
+
+def parse_alien_assembled_extras(
+    html: str,
+) -> tuple[int | None, int | None, int | None, int | None, int | None, int | None, tuple[AlienAssembledShipRow, ...]]:
+    """Extract assembled `internalAlien` attack/emblem/spice counters and `Start-Fleets` rows."""
+    if not isinstance(html, str) or not html.strip():
+        return (None, None, None, None, None, None, ())
+    soup = BeautifulSoup(html, "html.parser")
+    for tip in soup.select("#alien-spice-limit-info"):
+        tip.decompose()
+    att_u, att_m, emb_l, emb_m, sp_l, sp_m = _parse_labeled_counters(soup)
+    return (att_u, att_m, emb_l, emb_m, sp_l, sp_m, _parse_start_fleets_table(soup))
 
 
 def parse_alien_start_strength(html: str) -> int | None:

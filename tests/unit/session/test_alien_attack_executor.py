@@ -246,3 +246,125 @@ def test_navi_has_alien_entry_and_normal_priority_scan_and_live_fleet_slot_read(
         )
     )
     assert read_live_origin_fleet_slot_status(ctx, client, state, state.planets[0]) is None
+
+
+def test_alien_attack_polls_up_to_8s_for_async_si_result_and_reports_raw_facts_on_missing(monkeypatch: object) -> None:
+    import pytest
+
+    mp = pytest.MonkeyPatch() if not hasattr(monkeypatch, "setattr") else monkeypatch  # type: ignore[arg-type]
+    server = FakeSpaceInvasionServer()
+    server.alien_fleet_assembled = True
+    server.alien_holes[(2, 385)] = {
+        "id": 727534,
+        "g": 2,
+        "s": 385,
+        "l": 0,
+        "att": False,
+        "al": 3,
+        "t": {"p": 28, "s": {}},
+        "r": {"s": 6588, "e": 3, "o": {}},
+    }
+    _, client, ctx = _make_session(server)
+    state = _make_state()
+    action = PlannedAction(
+        priority="P1",
+        kind="ALIEN_ATTACK",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_name=format_alien_attack_spec(galaxy=2, system=385),
+        reason="Delayed si.result poll",
+        executable_now=True,
+    )
+
+    fake_clock = [100.0]
+    sleeps: list[float] = []
+    mp.setattr("backend.session.executor._alien_attack._exec_monotonic", lambda: fake_clock[0])  # type: ignore[union-attr]
+
+    def _fake_sleep(sec: float) -> None:
+        sleeps.append(sec)
+        fake_clock[0] += float(sec)
+
+    mp.setattr("backend.session.executor._alien_attack._exec_sleep", _fake_sleep)  # type: ignore[union-attr]
+
+    # Case 1: polls 1 & 2 see undefined si.result / wrong system; si.hole arrives on poll 3 (NO extra page load).
+    orig_exec_script = client.driver.execute_script
+    hole_calls = [0]
+
+    def _delayed_exec(script: str, *args: object) -> object:
+        if "getBlackHoleIssue" in script and "shipdata" in script:
+            hole_calls[0] += 1
+            if hole_calls[0] == 1:
+                return {
+                    "ready": False,
+                    "hasResult": False,
+                    "resultType": "undefined",
+                    "siGalaxy": 2,
+                    "siSun": 385,
+                    "holeContainerDisplayed": False,
+                    "hasHole": False,
+                    "hole": None,
+                    "my": None,
+                    "shipdata": None,
+                    "issue": None,
+                }
+            if hole_calls[0] == 2:
+                return {
+                    "ready": True,
+                    "hasResult": True,
+                    "resultType": "object",
+                    "siGalaxy": 2,
+                    "siSun": 380,
+                    "resultGalaxy": 2,
+                    "resultSun": 380,
+                    "holeContainerDisplayed": False,
+                    "hasHole": False,
+                    "hole": None,
+                    "my": None,
+                    "shipdata": None,
+                    "issue": None,
+                }
+        return orig_exec_script(script, *args)
+
+    views_before = len(server.page_view_log)
+    client.driver.execute_script = _delayed_exec  # type: ignore[method-assign]
+    r_ok = execute_alien_attack_impl(ctx, client, state, action, dry_run=True)
+    galaxy_views = [v for v in server.page_view_log[views_before:] if v.get("action") == "internalGalaxy"]
+    assert len(galaxy_views) == 1
+    assert hole_calls[0] == 3
+    assert sleeps == [0.25, 0.25]
+    assert r_ok.validated is True
+    assert r_ok.details is not None and r_ok.details["expected_rewards"] == {"spice": 6588, "emblems": 3, "other": {}}
+
+    # Case 2: if si.hole stays false/missing after 8s, returns raw si diagnostics in response & message.
+    fake_clock[0] = 200.0
+    sleeps.clear()
+    timeout_calls = [0]
+
+    def _missing_after_wait(script: str, *args: object) -> object:
+        if "getBlackHoleIssue" in script and "shipdata" in script:
+            timeout_calls[0] += 1
+            return {
+                "ready": False,
+                "hasResult": False,
+                "resultType": "undefined",
+                "siGalaxy": 2,
+                "siSun": 385,
+                "holeContainerDisplayed": False,
+                "hasHole": False,
+                "hole": None,
+                "my": None,
+                "shipdata": None,
+                "issue": None,
+            }
+        return orig_exec_script(script, *args)
+
+    client.driver.execute_script = _missing_after_wait  # type: ignore[method-assign]
+    r_miss = execute_alien_attack_impl(ctx, client, state, action, dry_run=True)
+    assert r_miss.validated is False
+    assert r_miss.executed is False
+    assert r_miss.details is not None
+    assert r_miss.details["si_galaxy"] == 2 and r_miss.details["si_sun"] == 385
+    assert r_miss.details["result_type"] == "undefined"
+    assert r_miss.details["hole_container_displayed"] is False
+    assert int(r_miss.details["polls"]) == timeout_calls[0] > 1
+    assert "si.galaxy=2" in r_miss.message and "typeof si.result='undefined'" in r_miss.message

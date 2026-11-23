@@ -2441,7 +2441,16 @@ class FakeDriver:
 
         if "getBlackHoleIssue" in text and "shipdata" in text and frame is not None:
             bh_g, bh_s = self._frame_bh_coords(frame)
-            return self.server._galaxy_blackhole_snapshot(bh_g, bh_s)
+            snap = dict(self.server._galaxy_blackhole_snapshot(bh_g, bh_s))
+            snap.setdefault("ready", True)
+            snap.setdefault("hasResult", True)
+            snap.setdefault("resultType", "object")
+            snap.setdefault("siGalaxy", bh_g)
+            snap.setdefault("siSun", bh_s)
+            snap.setdefault("resultGalaxy", bh_g)
+            snap.setdefault("resultSun", bh_s)
+            snap.setdefault("holeContainerDisplayed", bool(snap.get("hasHole")))
+            return snap
 
         if "planShips" in text and "planHiddenFlight" in text and frame is not None:
             plan_ships = dict(frame.window_vars.get("__siPlanShips") or {})

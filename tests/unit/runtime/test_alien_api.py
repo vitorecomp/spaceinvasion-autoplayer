@@ -389,3 +389,24 @@ def test_alien_scan_and_attack_api_end_to_end() -> None:
         r_anti = http.post(f"{h.base_url}/command", json={"command": "alien_scan"}, timeout=15.0)
         assert r_anti.status_code != 200
         assert http.get(f"{h.base_url}/bot_status", timeout=5.0).json()["captcha_blocked"] is True
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_alien_attack_missing_hole_exposes_si_diagnostics_over_api() -> None:
+    with ExitStack() as stack:
+        h, server, http = _boot_alien_harness(stack)
+        server.alien_fleet_assembled = True
+        assert (
+            http.post(f"{h.base_url}/command", json={"command": "plan", "refresh": True}, timeout=15.0).status_code
+            == 200
+        )
+        r_miss = http.post(
+            f"{h.base_url}/command", json={"command": "alien_attack", "galaxy": 1, "system": 1}, timeout=15.0
+        )
+        assert r_miss.status_code == 200
+        body = r_miss.json()
+        assert body["validated"] is False
+        assert body["si_galaxy"] == 1 and body["si_sun"] == 1
+        assert body["result_type"] == "object"
+        assert body["hole_container_displayed"] is False
+        assert "si.galaxy=1" in body["message"] and "typeof si.result='object'" in body["message"]

@@ -214,6 +214,14 @@ class AlienAttackResponse:
     last_alien_flight_error: str | None = field(default=None, metadata=OPT)
     att: bool | int | str | None = field(default=None, metadata=OPT)
     slot_free: bool | None = field(default=None, metadata=OPT)
+    si_galaxy: int | None = field(default=None, metadata=OPT)
+    si_sun: int | None = field(default=None, metadata=OPT)
+    result_type: str | None = field(default=None, metadata=OPT)
+    has_result: bool | None = field(default=None, metadata=OPT)
+    result_galaxy: int | None = field(default=None, metadata=OPT)
+    result_sun: int | None = field(default=None, metadata=OPT)
+    hole_container_displayed: bool | None = field(default=None, metadata=OPT)
+    polls: int | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)
