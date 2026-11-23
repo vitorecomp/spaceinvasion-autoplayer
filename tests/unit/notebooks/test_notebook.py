@@ -30,6 +30,7 @@ import pytest
 import numpy as np
 import pandas as pd
 
+from backend.combat.ranking import POINTS_PER_RESOURCE_DIVISOR
 from backend.core import catalog as game_data
 from backend.planner.eta import compute_action_eta
 from backend.core.model import (
@@ -2399,7 +2400,11 @@ class TestFullPlannerNotebook(unittest.TestCase):
         )
         self.assertEqual(ns["format_prerequisites"]([]), "None")
         self.assertEqual(ns["full_cost"]({"metal": 5}), {"metal": 5, "pig_iron": 0, "kryptonite": 0, "spice": 0})
-        self.assertEqual(ns["cost_points"]({"pig_iron": 600, "metal": 0, "kryptonite": 400, "spice": 0}), 1.0)
+        # Frozen notebook docstring still says 1,000 while the game's script says 2,000 (Spice not counted).
+        self.assertEqual(
+            ns["cost_points"]({"pig_iron": 600, "metal": 0, "kryptonite": 400, "spice": 0}),
+            1_000.0 / float(POINTS_PER_RESOURCE_DIVISOR),
+        )
         # Time divisors of Section 1.3: (b7 + 1) * 2^b17 * speed, (b8 + 1) * speed, max(1, b9) * 2^b17 * speed.
         self.assertEqual(ns["building_time_divisor"](3, 2, 5.0), 80.0)
         self.assertEqual(ns["research_time_divisor"](3, 5.0), 20.0)
