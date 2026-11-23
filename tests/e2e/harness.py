@@ -2667,6 +2667,7 @@ class FakeDriver:
                 else ["position", "planets", "my", "sun"],
             )
             hole_obj = snap.get("hole")
+            snap.setdefault("holeKeys", sorted(str(k) for k in hole_obj) if isinstance(hole_obj, dict) else [])
             snap.setdefault("holeType", "object" if isinstance(hole_obj, dict) else "boolean")
             snap.setdefault("siHoleJson", json.dumps(hole_obj if hole_obj is not None else False)[:1500])
             snap.setdefault("resultHoleJson", json.dumps(hole_obj if hole_obj is not None else False)[:1500])

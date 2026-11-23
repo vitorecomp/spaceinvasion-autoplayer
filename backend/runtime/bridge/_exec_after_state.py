@@ -25,7 +25,7 @@ _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
         "row_text has_cancel_anchor cancel_text cancel_href other_anchor_hrefs "
         "abort_handler_where abort_handler_source abort_handler_callees abort_layer_visible "
         "abort_layer_html parsed planned_counts total_power total_cargo_room unused_power html "
-        "origin_planet_id origin_coords galaxy system hole_level hole my issue planned_ships "
+        "origin_planet_id origin_coords galaxy system hole_level hole_keys hole my issue planned_ships "
         "planned_power planned_capacity expected_rewards invisible_attack last_alien_flight_error "
         "att si_galaxy si_sun result_type has_result has_position has_start_time result_galaxy "
         "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls"

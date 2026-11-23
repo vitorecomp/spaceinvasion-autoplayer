@@ -204,6 +204,7 @@ class AlienAttackResponse:
     galaxy: int = field(default=0, metadata=OPT)
     system: int = field(default=0, metadata=OPT)
     hole_level: int | None = field(default=None, metadata=OPT)
+    hole_keys: list[str] = field(default_factory=list, metadata=OPT)
     hole: dict[str, object] | None = field(default=None, metadata=OPT)
     my: dict[str, object] | None = field(default=None, metadata=OPT)
     issue: bool | str | None = field(default=None, metadata=OPT)
