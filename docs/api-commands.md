@@ -9,6 +9,8 @@ Generated automatically from `CommandRegistry`.
 | `activate_transmitter` | Yes | Yes | `ActivateTransmitterParams` | Collect daily login bonus and activate the free Interdimensional Transmitter spin. |
 | `ai_planner_get` | No | No | `AiPlannerGetParams` | Read active AI-Planner graph, steps, and adaptive status. |
 | `ai_planner_run` | No | Yes | `AiPlannerRunParams` | Start or synchronously execute an AI-Planner run. |
+| `alien_explore` | Yes | Yes | `AlienExploreParams` | Safely inspect or execute one guarded click/form step across Alien Wave pages (dry_run defaults to true). |
+| `alien_wave_setup` | Yes | Yes | `AlienWaveSetupParams` | Validate or compose the weekly Alien Wave fleet on internalAlien (dry_run defaults to true). |
 | `attack` | Yes | Yes | `AttackParams` | Dispatch an attack fleet after protection, bash, and 1:1 combat safety checks. |
 | `attack_results` | No | No | `AttackResultsParams` | Return battle reports, raid stats, and active target blocks. |
 | `bot_control` | No | Yes | `BotControlParams` | Pause/resume automation, clear CAPTCHA gates on resume, or update mode_override. |
@@ -128,6 +130,27 @@ Start or synchronously execute an AI-Planner run.
 | `refresh` | `object` | No | `False` | — |
 | `auto_run_config_if_missing` | `object` | No | `True` | — |
 | `trigger_source` | `object` | No | `'manual'` | — |
+
+## `alien_explore`
+
+Safely inspect or execute one guarded click/form step across Alien Wave pages (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `page` | `str` | Yes | — | choices=internalAlien/internalAlienScan/internalAlienShop/internalAlienBossRanking, non-empty |
+| `href_contains` | `str | None` | No | `None` | non-empty |
+| `form_id` | `str | None` | No | `None` | non-empty |
+| `fields` | `dict[str, object] | None` | No | `None` | — |
+| `dry_run` | `bool` | No | `True` | — |
+
+## `alien_wave_setup`
+
+Validate or compose the weekly Alien Wave fleet on internalAlien (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `ships` | `dict[str, int]` | Yes | — | — |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `attack`
 

@@ -337,6 +337,7 @@ class FakeSpaceInvasionServer:
         self.tutorial: Optional[dict[str, Any]] = tutorial
         self.hostile_alerts: list[str] = list(hostile_alerts or [])
         self.unread_messages: dict[str, int] = dict(unread_messages or {"total": 0, "spio": 0})
+        self.alien_fleet_assembled: bool = False
         self.galaxy_systems: dict[tuple[int, int], list[dict[str, Any]]] = (
             galaxy_systems if galaxy_systems is not None else _default_galaxy_systems()
         )
@@ -834,6 +835,14 @@ class FakeSpaceInvasionServer:
                 return url, self._render_spio_messages_html()
             return url, "<html><body><div>Messages inbox</div></body></html>"
 
+        if action in (
+            "internalAlien",
+            "internalAlienScan",
+            "internalAlienShop",
+            "internalAlienBossRanking",
+        ):
+            return url, self._render_alien_html(action, sq_amp, qs=qs, form_data=form_data)
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
 
     def _render_buildings_html(
@@ -1312,6 +1321,65 @@ class FakeSpaceInvasionServer:
         self.unread_messages["spio"] = 0
         body = "".join(self.spio_messages) if self.spio_messages else "<div>No espionage messages.</div>"
         return f"<html><body>{body}</body></html>"
+
+    def _render_alien_html(
+        self,
+        action: str,
+        sq_amp: str,
+        *,
+        qs: dict[str, list[str]],
+        form_data: Optional[dict[str, Any]],
+    ) -> str:
+        if action == "internalAlien":
+            if qs.get("create", [""])[0] == "1" or form_data is not None:
+                self.alien_fleet_assembled = True
+                self.action_log.append({"action": "alien_wave_setup", "ships": dict(form_data or {})})
+            if self.alien_fleet_assembled:
+                return (
+                    '<html><body><div class="page-content">'
+                    "<div>active attack wave</div>"
+                    '<div>left: <span id="counter-wave">03:17:53:07</span></div>'
+                    "<div>2026-11-20 => 2026-11-26</div>"
+                    "<div>Alien wave fleet assembled and ready.</div>"
+                    f'<a href="indexInternal.es?action=internalAlienScan{sq_amp}">Alien scanner</a>'
+                    "</div></body></html>"
+                )
+            rows = (
+                '<tr><td>Small transport</td><td><input type="text" value="0" id="ship-1" name="ship1">'
+                ' / <a href="javascript:app.setShip(1, 47);">47</a></td></tr>'
+                '<tr><td>Large transport</td><td><input type="text" value="0" id="ship-2" name="ship2">'
+                ' / <a href="javascript:app.setShip(2, 104);">104</a></td></tr>'
+                '<tr><td>Small fighter</td><td><input type="text" value="0" id="ship-4" name="ship4">'
+                ' / <a href="javascript:app.setShip(4, 145);">145</a></td></tr>'
+            )
+            tpl = 'SI_TPL.alien={beta:false,mypower:10168,ships:[[1,{"s":0,"a":47,"p":2,"min":0}],[2,{"s":0,"a":104,"p":5,"min":0}],[4,{"s":0,"a":145,"p":50,"min":0}],]};'
+            return (
+                '<html><body><div class="page-content">'
+                "<div>active attack wave</div>"
+                '<div>left: <span id="counter-wave">03:17:53:07</span></div>'
+                "<div>2026-11-20 => 2026-11-26</div>"
+                "<div>You haven't compose a fleet for this weeks attack wave!</div>"
+                '<div id="setup-confirm" style="display:none;">Are you sure? <span id="miss-dmg"></span>'
+                ' Damage is not used! <div onclick="app.send();">setup fleet now</div></div>'
+                f'<form action="indexInternal.es?action=internalAlien&amp;create=1{sq_amp}" method="POST" id="fleet-create">'
+                f'<input type="hidden" name="sid" value="{self.sid}">'
+                f"<table>{rows}</table>"
+                '<div>fleet power: <span id="fleet-dmg">0</span> available (tactical) fleet strength (25%): 10.168</div>'
+                '<input type="button" id="goButton" value="compose fleet" onclick="app.setup();">'
+                "</form>"
+                f'<div><a href="indexInternal.es?action=internalAlienScan{sq_amp}">Alien scanner</a> '
+                f'<a href="indexInternal.es?action=internalAlienShop{sq_amp}">Alien shop</a></div>'
+                f"<script>window.SI_TPL=window.SI_TPL||{{}};{tpl}</script>"
+                "</div></body></html>"
+            )
+        if action == "internalAlienScan":
+            return (
+                '<html><body><div class="page-content">'
+                f"<div>Screen: {action}</div><div>Alien Scanner</div>"
+                f'<a href="indexInternal.es?action=internalAlien{sq_amp}">Back to wave</a>'
+                "</div></body></html>"
+            )
+        return f'<html><body><div class="page-content"><div>Screen: {action}</div></div></body></html>'
 
 
 class _FrameState:
@@ -1932,12 +2000,59 @@ class FakeDriver:
                 return "complete" if self.server.async_href_lag else "loading"
             return "complete"
 
-        if "return location.href" in text or "window.location.href" in text:
+        if ("return location.href" in text or "window.location.href" in text) or (
+            "location.href" in text and text.startswith("return ")
+        ):
             if frame is None:
                 return self.current_url
             if frame.ready_polls_remaining > 0 and self.server.async_href_lag:
                 return frame.url
             return frame.url
+
+        m_set_ship = re.search(r"app\.setShip\(\s*(\d+)\s*,\s*(-?\d+)\s*\)", text)
+        if m_set_ship and frame is not None:
+            sid_num = int(m_set_ship.group(1))
+            req_cnt = max(0, int(m_set_ship.group(2)))
+            inp = frame.soup.find(id=f"ship-{sid_num}")
+            if inp is not None:
+                inp["value"] = str(req_cnt)
+            return None
+
+        if "app.setup()" in text and frame is not None:
+            m_pow = re.search(r"mypower\s*:\s*(\d+)", frame.html)
+            mypower_val = int(m_pow.group(1)) if m_pow else 0
+            used_val = 0
+            for entry in re.finditer(r"\[(\d+)\s*,\s*\{([^}]*)\}\]", frame.html):
+                esid = int(entry.group(1))
+                pm = re.search(r'"p"\s*:\s*(\d+)', entry.group(2))
+                pwr = int(pm.group(1)) if pm else 0
+                einp = frame.soup.find(id=f"ship-{esid}")
+                ecnt = (
+                    int(str(einp.get("value") or "0"))
+                    if einp is not None and str(einp.get("value") or "").isdigit()
+                    else 0
+                )
+                used_val += ecnt * pwr
+            confirm_tag = frame.soup.find(id="setup-confirm")
+            miss_tag = frame.soup.find(id="miss-dmg")
+            if miss_tag is not None:
+                miss_tag.string = str(max(0, mypower_val - used_val))
+            if confirm_tag is not None and mypower_val >= used_val:
+                frame.hidden_ids.discard("setup-confirm")
+                confirm_tag["style"] = "display:block"
+            return None
+
+        if "app.send()" in text and frame is not None:
+            form_tag = frame.soup.find(id="fleet-create")
+            if form_tag is not None:
+                form_action = str(form_tag.get("action") or frame.url)
+                fdata: dict[str, Any] = {}
+                for inp in form_tag.find_all("input"):
+                    iname = str(inp.get("name") or "")
+                    if iname:
+                        fdata[iname] = str(inp.get("value") or "")
+                self._navigate_frame("F_Hauptframe", form_action, form_data=fdata)
+            return None
 
         if "SI_TPL.menu.sid" in text:
             return self.server.menu_sid_js_value()

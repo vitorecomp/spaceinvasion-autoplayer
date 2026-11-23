@@ -1,0 +1,269 @@
+"""Runtime HTTP API, DB ledger, page-ledger, antibot, and planner-isolation tests for alien commands."""
+
+from __future__ import annotations
+
+from contextlib import ExitStack
+import json
+
+import pytest
+import requests
+
+from backend.core.config import StrategyConfig
+from backend.core.page_purpose import PAGE_LEDGER
+from backend.parsing.models import EnergyBalance, GameState, PlanetState, Resources
+from backend.planner.ai.runner import run_ai_planner
+from backend.planner.heuristics import plan_actions
+from backend.runtime.api.handlers._exec_alien import AlienExploreParams, AlienWaveSetupParams
+from backend.runtime.api.validation import ApiRequestError, coerce_params
+from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer
+from tests.goldens.api_scenario import FrozenClock, build_config
+from tests.goldens.scenarios import GOLDEN_EPOCH
+
+
+def _boot_alien_harness(
+    stack: ExitStack,
+    *,
+    sid: str = "super_secret_alien_sid",
+) -> tuple[E2ETestHarness, FakeSpaceInvasionServer, requests.Session]:
+    clock: FakeClock = FrozenClock(GOLDEN_EPOCH)
+    planets = {
+        200: {
+            "planet_id": 200,
+            "name": "Alien Prime",
+            "coords": "02:380:12",
+            "planet_type": "normal",
+            "temperature": 15,
+            "fields_max": 280,
+            "resources": [10_000, 10_000, 10_000, 10_000],
+            "storage": [100_000, 100_000, 100_000, 100_000],
+            "energy": {"produced": 500, "used": 200},
+            "buildings": {"b1": 12, "b8": 10},
+            "ships": {"s1": 47, "s2": 104, "s4": 145},
+            "defense": {},
+            "building_queue": [],
+        }
+    }
+    server = FakeSpaceInvasionServer(clock=clock, sid=sid, planets=planets, active_planet_id=200)
+    http = requests.Session()
+    http.trust_env = False
+    stack.callback(http.close)
+    h = stack.enter_context(E2ETestHarness(server=server, clock=clock, config=build_config()))
+    return (h, server, http)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"ships": "bad"},
+        {"ships": []},
+    ],
+)
+def test_alien_wave_setup_params_rejects_bad_shape(payload: dict[str, object]) -> None:
+    with pytest.raises(ApiRequestError):
+        coerce_params(AlienWaveSetupParams, payload)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"page": "internalBuildings"},
+        {"page": "internalAlien", "href_contains": ""},
+        {"page": "internalAlien", "form_id": ""},
+    ],
+)
+def test_alien_explore_params_rejects_bad_shape(payload: dict[str, object]) -> None:
+    with pytest.raises(ApiRequestError):
+        coerce_params(AlienExploreParams, payload)
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_alien_api_validation_and_dry_run_defaults_and_live_execution() -> None:
+    with ExitStack() as stack:
+        h, server, http = _boot_alien_harness(stack)
+        # Prime cached state once so alien commands don't need an initial overview fetch.
+        assert (
+            http.post(f"{h.base_url}/command", json={"command": "plan", "refresh": True}, timeout=15.0).status_code
+            == 200
+        )
+
+        # Handler validation rejects bad inputs with HTTP 400 before touching browser.
+        views_before_400 = len(server.page_view_log)
+        for bad_req in (
+            {"command": "alien_wave_setup", "ships": {"0": 1}},
+            {"command": "alien_wave_setup", "ships": {"1": -1}},
+            {"command": "alien_wave_setup", "ships": {"1": True}},
+            {"command": "alien_explore", "page": "internalAlien", "href_contains": "a", "form_id": "b"},
+            {"command": "alien_explore", "page": "internalAlien", "fields": {"x": "1"}},
+            {"command": "alien_explore", "page": "internalAlien", "form_id": "fleet-create", "fields": {"sid": "bad"}},
+            {"command": "alien_explore", "page": "internalAlien", "dry_run": False},
+        ):
+            r400 = http.post(f"{h.base_url}/command", json=bad_req, timeout=10.0)
+            assert r400.status_code == 400
+        assert len(server.page_view_log) == views_before_400
+
+        # 1) alien_wave_setup defaults to dry_run=True and tags PAGE_LEDGER purpose="alien".
+        ledger_before = float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0))
+        r_dry = http.post(
+            f"{h.base_url}/command",
+            json={"command": "alien_wave_setup", "ships": {"1": 10, "4": 2}},
+            timeout=15.0,
+        )
+        assert r_dry.status_code == 200
+        dry_body = r_dry.json()
+        assert dry_body["ok"] is True
+        assert dry_body["dry_run"] is True
+        assert dry_body["executed"] is False
+        assert dry_body["validated"] is True
+        assert dry_body["planned_counts"] == {"1": 10, "4": 2}
+        assert dry_body["total_power"] == 120
+        assert dry_body["total_cargo_room"] == 60120
+        assert dry_body["unused_power"] == 10048
+        assert server.alien_fleet_assembled is False
+        assert float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0)) == ledger_before + 1.0
+
+        # 2) alien_explore defaults to dry_run=True, tags "alien", redacts sid, marks shop refused.
+        r_exp_dry = http.post(
+            f"{h.base_url}/command",
+            json={"command": "alien_explore", "page": "internalAlien", "href_contains": "internalAlienScan"},
+            timeout=15.0,
+        )
+        assert r_exp_dry.status_code == 200
+        exp_dry = r_exp_dry.json()
+        assert exp_dry["ok"] is True
+        assert exp_dry["dry_run"] is True
+        assert exp_dry["matched_count"] == 1
+        assert "super_secret_alien_sid" not in json.dumps(exp_dry)
+        assert float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0)) == ledger_before + 2.0
+
+        # 3) alien_explore live click navigates cleanly and returns redacted HTML + text under "alien".
+        r_exp_live = http.post(
+            f"{h.base_url}/command",
+            json={
+                "command": "alien_explore",
+                "page": "internalAlien",
+                "href_contains": "internalAlienScan",
+                "dry_run": False,
+            },
+            timeout=15.0,
+        )
+        assert r_exp_live.status_code == 200
+        exp_live = r_exp_live.json()
+        assert exp_live["ok"] is True
+        assert exp_live["executed"] is True
+        assert "Alien Scanner" in exp_live["page_text"]
+        assert "super_secret_alien_sid" not in json.dumps(exp_live)
+        assert float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0)) == ledger_before + 4.0
+
+        # 4) alien_wave_setup live run composes fleet, skips redundant internalHome reload, records ALIEN_WAVE_SETUP.
+        views_before_setup = len(server.page_view_log)
+        r_live = http.post(
+            f"{h.base_url}/command",
+            json={"command": "alien_wave_setup", "ships": {"1": 10, "4": 2}, "dry_run": False},
+            timeout=15.0,
+        )
+        assert r_live.status_code == 200
+        live_body = r_live.json()
+        assert live_body["ok"] is True
+        assert live_body["executed"] is True
+        assert live_body["validated"] is True
+        assert live_body["action"]["kind"] == "ALIEN_WAVE_SETUP"
+        assert live_body["parsed"]["fleet_assembled"] is True
+        assert "html" in live_body
+        assert "super_secret_alien_sid" not in json.dumps(live_body)
+        assert server.alien_fleet_assembled is True
+        new_views = server.page_view_log[views_before_setup:]
+        assert all(v.get("action") != "internalHome" for v in new_views)
+        assert float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0)) == ledger_before + 6.0
+
+        db = h.bridge.ctx.db
+        assert db is not None
+        hist = db.get_recent_actions(limit=20)
+        alien_rows = [r for r in hist if r.get("kind") == "ALIEN_WAVE_SETUP" and r.get("executed")]
+        assert len(alien_rows) == 1
+        assert alien_rows[0]["command"] == "alien_wave_setup"
+        assert not alien_rows[0]["dry_run"]
+        assert "super_secret_alien_sid" not in json.dumps(alien_rows[0])
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_alien_commands_respect_antibot_captcha_pause() -> None:
+    with ExitStack() as stack:
+        h, server, http = _boot_alien_harness(stack)
+        http.post(f"{h.base_url}/command", json={"command": "plan", "dry_run": True}, timeout=15.0)
+        server.inject_antibot = "turnstile"
+        server.inject_antibot_on_action = "internalAlien"
+
+        resp = http.post(
+            f"{h.base_url}/command",
+            json={"command": "alien_explore", "page": "internalAlien", "dry_run": True},
+            timeout=15.0,
+        )
+        assert resp.status_code != 200
+        bot_status = http.get(f"{h.base_url}/bot_status", timeout=5.0).json()
+        assert bot_status["captcha_blocked"] is True
+        assert bot_status["paused"] is True
+
+
+def test_planners_never_emit_alien_actions() -> None:
+    state = GameState(
+        timestamp=1_700_000_000.0,
+        universe_id=31,
+        user_id=103603,
+        nickname="tester",
+        active_planet_id=200,
+        planets=(
+            PlanetState(
+                planet_id=200,
+                name="Prime",
+                coords="02:380:12",
+                planet_type="normal",
+                temperature=15,
+                fields_used=60,
+                fields_max=280,
+                resources=Resources(pig_iron=50_000, metal=50_000, kryptonite=50_000, spice=50_000),
+                storage=Resources(pig_iron=100_000, metal=100_000, kryptonite=100_000, spice=100_000),
+                energy=EnergyBalance(produced=500, used=200),
+                buildings={"b1": 10, "b2": 10, "b3": 10, "b4": 10, "b5": 10, "b8": 10},
+                ships={"s1": 47, "s4": 145},
+            ),
+        ),
+        researches={"r1": 5, "r2": 4},
+    )
+    heuristic_actions = plan_actions(state, config=StrategyConfig())
+    assert all("ALIEN" not in act.kind for act in heuristic_actions)
+
+    target_config: dict[str, object] = {
+        "schema_version": 1,
+        "inputs": {"universe_speedup_factor": 5.0},
+        "planned_research_levels": {"r1": 6, "r2": 4},
+        "planets": [
+            {
+                "slot": 1,
+                "slot_index": 1,
+                "planet_id": 200,
+                "coords": "02:380:12",
+                "name": "Prime",
+                "is_placeholder": False,
+                "planet_status": "colonized",
+                "is_central_planet": True,
+                "pays_for_research": True,
+                "temperature": 15,
+                "temperature_c": 15,
+                "fields_max": 280,
+                "buildings": [
+                    {"key": "b1", "target_level": 12},
+                    {"key": "b5", "target_level": 12},
+                    {"key": "b8", "target_level": 10},
+                ],
+            }
+        ],
+    }
+    ai_plan = run_ai_planner(state, target_config, params={"reward_weeks": 1, "ga_generations": 0})
+    steps = ai_plan.get("steps")
+    assert isinstance(steps, list)
+    assert len(steps) > 0
+    for step in steps:
+        if isinstance(step, dict):
+            assert "ALIEN" not in str(step.get("kind", "")).upper()

@@ -7,6 +7,7 @@ import random
 
 from backend.core.model import PlannedAction
 from backend.parsing.models import GalaxySlot, GameState, Resources
+from backend.session.executor._alien_setup import execute_alien_wave_setup_impl
 from backend.session.executor._building_upgrade import BuildingUpgradeOps
 from backend.session.executor._compat import ExecutorCompatMixin
 from backend.session.executor._protocols import (
@@ -255,7 +256,7 @@ class ActionExecutor(ExecutorCompatMixin):
                 action=action,
                 message=f"Skipped: {action.kind} action missing target_id.",
             )
-        if self.dry_run and not (action.kind == "CANCEL_RESEARCH" and has_client):
+        if self.dry_run and not (action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP") and has_client):
             suffix = _format_dry_run_suffix(action)
             return ExecutionResult(
                 executed=False,
@@ -291,7 +292,7 @@ class ActionExecutor(ExecutorCompatMixin):
         if (
             self.enforce_hourly_cap
             and action.kind != "SCAN_GALAXY"
-            and not (self.dry_run and action.kind == "CANCEL_RESEARCH")
+            and not (self.dry_run and action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP"))
             and self.remaining_hourly_budget() <= 0
         ):
             return ExecutionResult(
@@ -336,6 +337,8 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._build_ops.execute_research(client, state, act)
         elif kind == "CANCEL_RESEARCH":
             res = self._build_ops.execute_cancel_research(client, state, act, dry_run=self.dry_run)
+        elif kind == "ALIEN_WAVE_SETUP":
+            res = execute_alien_wave_setup_impl(self._ctx, client, state, act, dry_run=self.dry_run)
         elif kind == "BUILD_SHIP":
             res = self._build_ops.execute_build_ship(client, state, act)
         elif kind == "THROTTLE_BUILDING":

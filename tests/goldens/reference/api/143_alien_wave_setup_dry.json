@@ -1,0 +1,187 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "alien_wave_setup",
+   "dry_run": true,
+   "ships": {
+    "1": 10,
+    "4": 2
+   }
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "ALIEN_WAVE_SETUP",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P1",
+   "reason": "Operator alien_wave_setup",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "s1=10,s4=2",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "command": "alien_wave_setup",
+  "dry_run": true,
+  "executed": false,
+  "inspection": {
+   "parsed": {
+    "current_fleet_strength": 0,
+    "fleet_assembled": false,
+    "mypower": 10168,
+    "page_text": "",
+    "ships": [
+     {
+      "available": 47,
+      "min_count": 0,
+      "name": "Small transport",
+      "power_per_ship": 2,
+      "selected": 0,
+      "ship_id": 1
+     },
+     {
+      "available": 104,
+      "min_count": 0,
+      "name": "Large transport",
+      "power_per_ship": 5,
+      "selected": 0,
+      "ship_id": 2
+     },
+     {
+      "available": 145,
+      "min_count": 0,
+      "name": "Small fighter",
+      "power_per_ship": 50,
+      "selected": 0,
+      "ship_id": 4
+     }
+    ],
+    "time_left": "03:17:53:07",
+    "time_left_seconds": 323587,
+    "wave_window": "2026-11-20 => 2026-11-26"
+   },
+   "planned_counts": {
+    "1": 10,
+    "4": 2
+   },
+   "total_cargo_room": 60120,
+   "total_power": 120,
+   "unused_power": 10048
+  },
+  "manual_queue": [],
+  "message": "[DRY-RUN] Alien wave setup valid: power 120/10168, cargo 60120, unused 10048.",
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 70487,
+    "metal": 96000,
+    "pig_iron": 71961,
+    "spice": 30500
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "ESCAPE_FLIGHT",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P0",
+   "reason": "Packed PigIron=71,961, Metal=96,000, Krypt=70,487, Spice=30,500 into 63 ships",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "Save -> 03:120:11",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "parsed": {
+   "current_fleet_strength": 0,
+   "fleet_assembled": false,
+   "mypower": 10168,
+   "page_text": "",
+   "ships": [
+    {
+     "available": 47,
+     "min_count": 0,
+     "name": "Small transport",
+     "power_per_ship": 2,
+     "selected": 0,
+     "ship_id": 1
+    },
+    {
+     "available": 104,
+     "min_count": 0,
+     "name": "Large transport",
+     "power_per_ship": 5,
+     "selected": 0,
+     "ship_id": 2
+    },
+    {
+     "available": 145,
+     "min_count": 0,
+     "name": "Small fighter",
+     "power_per_ship": 50,
+     "selected": 0,
+     "ship_id": 4
+    }
+   ],
+   "time_left": "03:17:53:07",
+   "time_left_seconds": 323587,
+   "wave_window": "2026-11-20 => 2026-11-26"
+  },
+  "planned_counts": {
+   "1": 10,
+   "4": 2
+  },
+  "total_cargo_room": 60120,
+  "total_power": 120,
+  "unused_power": 10048,
+  "validated": true,
+  "validation_error": null
+ }
+}

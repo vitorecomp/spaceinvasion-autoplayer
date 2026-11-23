@@ -269,6 +269,100 @@ export interface CancelResearchResponse {
   [key: string]: any;
 }
 
+export interface AlienShipOptionData {
+  ship_id: number;
+  name: string;
+  available: number;
+  power_per_ship: number;
+  selected: number;
+  min_count: number;
+}
+
+export interface AlienWavePageData {
+  fleet_assembled: boolean;
+  wave_window: string;
+  time_left: string;
+  time_left_seconds: number | null;
+  mypower: number;
+  current_fleet_strength: number;
+  ships: AlienShipOptionData[];
+  page_text: string;
+}
+
+export interface AlienWaveSetupResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  validated: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  action?: PlannedActionData | null;
+  next_action?: PlannedActionData | null;
+  parsed?: AlienWavePageData | null;
+  planned_counts?: Record<string, number>;
+  total_power?: number;
+  total_cargo_room?: number;
+  unused_power?: number;
+  html?: string | null;
+  [key: string]: any;
+}
+
+export interface AlienExploreLinkCandidate {
+  index: number;
+  text: string;
+  href: string;
+  onclick: string;
+  title: string;
+  matched: boolean;
+  refused: boolean;
+  refuse_reason?: string | null;
+}
+
+export interface AlienExploreFormCandidate {
+  index: number;
+  id: string;
+  action: string;
+  method: string;
+  inputs: Record<string, string>;
+  matched: boolean;
+  refused: boolean;
+  refuse_reason?: string | null;
+}
+
+export interface AlienExploreButtonCandidate {
+  index: number;
+  id: string;
+  name: string;
+  text: string;
+  onclick: string;
+  title: string;
+  form_id: string;
+  refused: boolean;
+  refuse_reason?: string | null;
+}
+
+export interface AlienExploreResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  dry_run: boolean;
+  page: string;
+  url?: string;
+  message?: string;
+  matched_count?: number;
+  links?: AlienExploreLinkCandidate[];
+  forms?: AlienExploreFormCandidate[];
+  buttons?: AlienExploreButtonCandidate[];
+  html?: string | null;
+  page_text?: string | null;
+  is_fleet_dispatch?: boolean;
+  confirm_accepted?: boolean;
+  confirm_dismissed?: boolean;
+  confirm_text?: string | null;
+  [key: string]: any;
+}
+
 export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
