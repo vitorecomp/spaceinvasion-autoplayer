@@ -132,6 +132,13 @@ def _ai_tick_rank(act: PlannedActionCmdLike, built_pids: set[int]) -> tuple[int,
     return (pr, is_manual, 0, 0)
 
 
+def next_build_streak(act: PlannedActionCmdLike, current_streak: int) -> int:
+    """Update consecutive ``PARALLEL_BUILD_KINDS`` streak after an executed/attempted pick; P0 never counts."""
+    if _PRIO_RANK.get(str(act.priority or "").upper(), 9) == 0:
+        return current_streak
+    return current_streak + 1 if act.kind in PARALLEL_BUILD_KINDS else 0
+
+
 def pick_next_ready_action(
     cur_actions: Sequence[PlannedAction],
     attempted: set[ActionDedupKey],
@@ -139,6 +146,8 @@ def pick_next_ready_action(
     *,
     is_ai_planner: bool,
     only_parallel_builds: bool = False,
+    build_streak: int = 0,
+    build_streak_max: int = 0,
 ) -> PlannedAction | None:
     """Select the next executable, unattempted action for the current tick."""
     candidates = [a for a in cur_actions if a.executable_now and action_dedup_key(a) not in attempted]
@@ -152,9 +161,23 @@ def pick_next_ready_action(
         ]
     if not candidates:
         return None
-    if not is_ai_planner or only_parallel_builds:
+    if only_parallel_builds:
         return candidates[0]
-    return min(candidates, key=lambda act: _ai_tick_rank(act, built_pids))
+    p0_candidates = [a for a in candidates if _PRIO_RANK.get(str(a.priority or "").upper(), 9) == 0]
+    if p0_candidates:
+        return (
+            p0_candidates[0]
+            if not is_ai_planner
+            else min(p0_candidates, key=lambda act: _ai_tick_rank(act, built_pids))
+        )
+    pool = candidates
+    if build_streak_max > 0 and build_streak >= build_streak_max:
+        non_builds = [a for a in candidates if a.kind not in PARALLEL_BUILD_KINDS]
+        if non_builds:
+            pool = non_builds
+    if not is_ai_planner:
+        return pool[0]
+    return min(pool, key=lambda act: _ai_tick_rank(act, built_pids))
 
 
 def sync_active_planet_economy(

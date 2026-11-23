@@ -16,6 +16,7 @@ from backend.runtime.commander._executor_plan import (
     action_dedup_key,
     compute_tick_actions,
     decode_matching_state,
+    next_build_streak,
     pick_next_ready_action,
     should_refresh_buildings_for_wait,
     sync_active_planet_economy,
@@ -99,7 +100,7 @@ def _handle_failed_execution(
     return state, actions
 
 
-def _execute_tick_batch(
+def execute_tick_batch(
     api: CommanderApiLike,
     state: GameStateCmdLike,
     actions: list[PlannedAction],
@@ -124,9 +125,9 @@ def _execute_tick_batch(
     actual_action: PlannedAction | None = None
     actual_result: dict[str, object] | None = None
     after_live = False
-    acted = 0
-    failed_attempts = 0
+    acted = failed_attempts = build_streak = 0
     max_failures = max(6, max_actions * 2)
+    streak_max = max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2)))
     attempted_keys: set[ActionDedupKey] = set()
     built_planets: set[int] = set()
     allow_parallel = bool(live and max_actions > 1 and cfg.allow_multi_planet)
@@ -142,6 +143,8 @@ def _execute_tick_batch(
             built_planets,
             is_ai_planner=is_ai_planner,
             only_parallel_builds=only_parallel,
+            build_streak=build_streak,
+            build_streak_max=streak_max,
         )
         if ready is None:
             break
@@ -161,6 +164,8 @@ def _execute_tick_batch(
         actual_result = res_dict
         outcomes.append(res_dict)
         acted += 1
+        if not only_parallel:
+            build_streak = next_build_streak(ready, build_streak)
         if not live or res_dict.get("captcha_gate") or res_dict.get("paused") or res_dict.get("rate_limited"):
             break
         if not res_dict.get("executed"):
@@ -190,6 +195,9 @@ def _execute_tick_batch(
         actions = recompute(state, cur_mq)
 
     return state, actions, actual_action, actual_result, outcomes, after_live
+
+
+_execute_tick_batch = execute_tick_batch
 
 
 class _TickPlanContext:
@@ -366,6 +374,7 @@ def run_commander_tick(
 __all__ = [
     "ActionDedupKey",
     "action_dedup_key",
+    "execute_tick_batch",
     "pick_next_ready_action",
     "run_commander_tick",
 ]

@@ -251,6 +251,9 @@ class CommanderConfigLike(Protocol):
     def allow_multi_planet(self) -> bool: ...
 
     @property
+    def tick_build_streak_max(self) -> int: ...
+
+    @property
     def galaxy_scan_block_other_actions(self) -> bool: ...
 
 
