@@ -157,3 +157,77 @@ def test_e2e_navigate_accepts_new_menu_pages_via_menu_click() -> None:
         assert unknown_resp.status_code == 400
         assert unknown_resp.json()["ok"] is False
         assert len(srv_no_menu.page_view_log) == views_before
+
+
+def test_e2e_navigate_dynamic_navi_menu_denylist_and_allowed_by() -> None:
+    secret_sid = "tok_dyn_navi_7733"
+    denylisted_menu_entries: list[tuple[str, str]] = [
+        ("internalMerchantShop", "Merchant Shop"),
+        ("internalShop", "Safe Shopper"),
+        ("internalUrplasmaPack", "Bonus"),
+        ("internalPremiumPack", "Extra"),
+        ("internalVipLounge", "Lounge"),
+        ("internalBuyBundle", "Bundle"),
+        ("internalPayCenter", "Center"),
+        ("internalDeleteAccount", "Account"),
+        ("internalLogout", "Leave"),
+        ("internalResetRun", "Restart"),
+        ("internalOffer01", "Go Shop"),
+        ("internalOffer02", "Buy URPLASMA"),
+        ("internalOffer03", "Premium Account"),
+        ("internalOffer04", "VIP Club"),
+        ("internalOffer05", "Buy Now"),
+        ("internalOffer06", "Pay Here"),
+        ("internalOffer07", "Delete Colony"),
+        ("internalOffer08", "Logout"),
+        ("internalOffer09", "Reset Stats"),
+    ]
+    menu_entries = [*denylisted_menu_entries, ("internalMerchant", "Merchant")]
+    srv = FakeSpaceInvasionServer(sid=secret_sid, sid_mode="prefixed", extra_menu_items=menu_entries)
+    with E2ETestHarness(server=srv) as h:
+        srv.page_view_log.clear()
+
+        # 1. Existing allowlist works and reports allowed_by="allowlist" (including internalAlienShop).
+        for allow_action in ("internalBuildings", "internalAlienShop"):
+            res_allow = h.api.send_command({"command": "navigate", "action": allow_action})
+            assert res_allow["ok"] is True
+            assert res_allow["action"] == allow_action
+            assert res_allow["allowed_by"] == "allowlist"
+
+        # 2. Menu-present dynamic action is accepted with allowed_by="menu" (and skips prefix collision).
+        res_menu = h.api.send_command({"command": "navigate", "action": "internalMerchant", "include_html": True})
+        assert res_menu["ok"] is True
+        assert res_menu["action"] == "internalMerchant"
+        assert res_menu["allowed_by"] == "menu"
+        assert "Screen: internalMerchant" in res_menu["html"]
+        assert secret_sid not in json.dumps(res_menu)
+        frames_now = h.api.send_command({"command": "page_frames"})
+        haupt = next(f for f in frames_now["frames"] if f["name"] == "F_Hauptframe")
+        assert "action=internalMerchant" in haupt["url"]
+        assert srv.action_log == []
+        assert srv.launched_fleets == []
+
+        # 3. Every denylisted action (by action name or link text) and absent action fail with 0 page loads.
+        views_before = len(srv.page_view_log)
+        for bad_action, _lbl in [*denylisted_menu_entries, ("internalAbsentMenu", "Absent")]:
+            resp = requests.post(
+                f"{h.base_url}/command",
+                json={"command": "navigate", "action": bad_action},
+                timeout=5.0,
+            )
+            assert resp.status_code == 400, f"Expected 400 for {bad_action!r}: {resp.text}"
+            assert resp.json()["ok"] is False
+        assert len(srv.page_view_log) == views_before
+
+    # 4. When absent from F_Navi right now, internalMerchant is refused cleanly with 0 page loads.
+    srv_plain = FakeSpaceInvasionServer(sid=secret_sid, sid_mode="prefixed")
+    with E2ETestHarness(server=srv_plain) as h_plain:
+        views_plain = len(srv_plain.page_view_log)
+        resp_absent = requests.post(
+            f"{h_plain.base_url}/command",
+            json={"command": "navigate", "action": "internalMerchant"},
+            timeout=5.0,
+        )
+        assert resp_absent.status_code == 400
+        assert resp_absent.json()["ok"] is False
+        assert len(srv_plain.page_view_log) == views_plain

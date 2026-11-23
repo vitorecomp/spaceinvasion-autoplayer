@@ -16,6 +16,7 @@ from backend.parsing.alien import (
     extract_visible_main_text,
     parse_alien_page,
 )
+from backend.parsing.alien_scanner import parse_alien_scanner
 from backend.parsing.fleet_page import (
     extract_internal_fleet_planet_coords,
     format_station_ships_spec,
@@ -38,6 +39,8 @@ from backend.parsing.inbox import (
 from backend.parsing.models import (
     DEFENSE_SLUG_BY_KEY,
     SHIP_SLUG_BY_KEY,
+    AlienAssembledShipRow,
+    AlienScannerHole,
     AlienShipOption,
     AlienWavePage,
     BuildingOffer,
@@ -62,6 +65,8 @@ from backend.parsing.models import (
     UnitOffer,
 )
 from backend.parsing.overview import (
+    MenuActionLink,
+    extract_menu_action_links,
     parse_home_metadata,
     parse_menu_messages,
     parse_menu_status,
@@ -81,6 +86,17 @@ from backend.parsing.pages import (
     parse_research_queue_timer,
     parse_running_research_row,
     parse_unit_factory_page,
+)
+from backend.parsing.space_pass import (
+    SpacePassControl,
+    SpacePassData,
+    SpacePassRow,
+    SpacePassTask,
+    is_forbidden_space_pass_control,
+    parse_space_pass,
+    parse_space_pass_with_blocks,
+    space_pass_control_to_dict,
+    space_pass_task_to_dict,
 )
 from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.spy import (
@@ -110,6 +126,8 @@ from backend.parsing.tutorial import parse_tutorial_from_home
 __all__ = [
     "ABORT_HREF_PREFIX",
     "ARROW_NAV_MAX_DISTANCE",
+    "AlienAssembledShipRow",
+    "AlienScannerHole",
     "AlienShipOption",
     "AlienWavePage",
     "BUY_UPGRADE_CALL_RE",
@@ -125,12 +143,17 @@ __all__ = [
     "JsonObject",
     "JsonScalar",
     "JsonValue",
+    "MenuActionLink",
     "PlanetState",
     "QueueJob",
     "ResearchOffer",
     "Resources",
     "RunningResearchRow",
     "SHIP_SLUG_BY_KEY",
+    "SpacePassControl",
+    "SpacePassData",
+    "SpacePassRow",
+    "SpacePassTask",
     "SpeedBonusStatus",
     "SpeedBonusTier",
     "SpyReport",
@@ -149,14 +172,17 @@ __all__ = [
     "extract_galaxy_universe_bounds",
     "extract_game_statistics_counters",
     "extract_internal_fleet_planet_coords",
+    "extract_menu_action_links",
     "extract_message_folder_links",
     "extract_visible_main_text",
     "format_station_ships_spec",
     "has_game_statistics",
+    "is_forbidden_space_pass_control",
     "is_non_recycle_fleet_notice_text",
     "is_non_spy_notice_text",
     "normalize_game_statistics_record",
     "parse_alien_page",
+    "parse_alien_scanner",
     "parse_building_queue",
     "parse_building_upgrades",
     "parse_buildings_page",
@@ -174,6 +200,8 @@ __all__ = [
     "parse_research_queue_timer",
     "parse_running_research_row",
     "parse_send_fleet_mission_block",
+    "parse_space_pass",
+    "parse_space_pass_with_blocks",
     "parse_speed_bonus",
     "parse_spy_messages_html",
     "parse_spy_report_html",
@@ -186,4 +214,6 @@ __all__ = [
     "parse_universe_planet_limit",
     "parse_universe_research_records",
     "parse_unread_banner_count",
+    "space_pass_control_to_dict",
+    "space_pass_task_to_dict",
 ]

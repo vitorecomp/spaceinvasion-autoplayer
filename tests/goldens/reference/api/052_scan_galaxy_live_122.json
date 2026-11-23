@@ -814,6 +814,7 @@
    ],
    "raid_stats": {
     "bash_blocks": [],
+    "battle_reports": [],
     "blocked_targets": {},
     "building_upgrades": {
      "activations_today": 0,

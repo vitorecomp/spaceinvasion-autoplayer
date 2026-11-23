@@ -6,8 +6,10 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 from backend.runtime.api.payloads._meta import OPT, JsonDict
+from backend.runtime.api.payloads.alien import AlienStatusData
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.planners import FieldConflictItem, PlannerJobsStatusPayload
+from backend.runtime.api.payloads.space_pass import SpacePassStatusPayload
 from backend.runtime.api.payloads.state import (
     BuildingResourceRequestItem,
     HourlyProductionPoint,
@@ -52,6 +54,8 @@ class BotControlPayload:
     mode_override: str | None = field(default=None, metadata=OPT)
     captcha_blocked: bool = field(default=False, metadata=OPT)
     captcha_message: str | None = field(default=None, metadata=OPT)
+    space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
+    alien_status: AlienStatusData | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -294,7 +298,9 @@ class DashboardPayload:
     building_upgrades: JsonDict | None = field(default=None, metadata=OPT)
     synth_status: JsonDict | None = field(default=None, metadata=OPT)
     universe_status: UniverseStatusData = field(default_factory=UniverseStatusData, metadata=OPT)
+    alien_status: AlienStatusData = field(default_factory=AlienStatusData, metadata=OPT)
     starbases: StarbaseStatusData = field(default_factory=StarbaseStatusData, metadata=OPT)
+    space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(
         default_factory=lambda: NotificationsState(unread_count=0, items=[]),
@@ -361,28 +367,3 @@ class SettingsSchemaPayload:
     all_keys: list[str]
     bool_keys: list[str]
     number_defaults: dict[str, float]
-
-
-@dataclass(frozen=True)
-class PageFrameInfo:
-    """Metadata for a single frame in the active browser game window."""
-
-    _ts_open_record: ClassVar[bool] = True
-
-    name: str
-    url: str
-    html_bytes: int
-
-
-@dataclass(frozen=True)
-class PageFramesPayload:
-    """Response envelope for `page_frames` command."""
-
-    _ts_open_record: ClassVar[bool] = True
-
-    ok: bool = field(default=True, metadata=OPT)
-    command: str = field(default="page_frames", metadata=OPT)
-    frames: list[PageFrameInfo] = field(default_factory=list, metadata=OPT)
-    frame: str | None = field(default=None, metadata=OPT)
-    html_bytes: int | None = field(default=None, metadata=OPT)
-    html: str | None = field(default=None, metadata=OPT)

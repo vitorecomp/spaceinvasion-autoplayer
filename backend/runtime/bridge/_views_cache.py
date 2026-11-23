@@ -12,6 +12,7 @@ from backend.core.model import GameState, PlannedAction
 from backend.planner.eta import build_buildings_eta
 from backend.planner.graph import build_action_graph
 from backend.planner.heuristics import plan_actions, plan_fleet_and_attack_actions, summarize_raid_cargo
+from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import (
@@ -124,7 +125,10 @@ def resolve_cached_plan_for_dashboard(
         else:
             actions, opt_summary = fn(plan_state_in)
     else:
-        actions, opt_summary = plan_actions(plan_state_in, config=ctx.strategy_config), None
+        actions, opt_summary = (
+            plan_actions(plan_state_in, config=ctx.strategy_config, alien_status=get_alien_status(ctx)),
+            None,
+        )
 
     early_copy = (
         {int(k): dict(v) for k, v in ctx.last_early_transport_needs.items()}

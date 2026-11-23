@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.combat.points import estimate_planet_hourly_economy
+from backend.core.alien_status import summarize_alien_for_plan_eval
 from backend.core.catalog import mine_production_per_hour
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
@@ -192,6 +193,7 @@ def build_plan_eval_sample(
     fleet_slot_limits: Mapping[int, int] | None = None,
     config: StrategyConfig | None = None,
     now_ts: float | None = None,
+    alien_status: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Build one plan evaluation sample: `totals` (typed columns), `empire` and `colonies` (JSON).
 
@@ -264,6 +266,7 @@ def build_plan_eval_sample(
         "fleet_actions": summarize_fleet_actions(actions),
         "raid_cargo": summarize_raid_cargo(state, config, now_ts=now_ts),
         "starbases": summarize_starbases(state, config),
+        "alien": summarize_alien_for_plan_eval(alien_status, now_ts=now_ts),
     }
     totals: dict[str, object] = {
         "total_colonies": len(planets),

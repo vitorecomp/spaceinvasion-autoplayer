@@ -212,12 +212,13 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
         default=True,
         control="checkbox",
         bounds_label="default: true · boolean",
-        summary="Automatically build Transmitters (s3) in blocks from local surplus when raid loot exceeds cargo room.",
+        summary="Automatically build Transmitters (s3) in blocks when payback qualifies and raid loot exceeds cargo room.",
         mechanics_help=(
             "When enabled, measures total lootable stock across eligible undefended raid targets and compares "
-            "total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. When below target, "
-            "orders Transmitters (s3) in blocks of 40 (<40 owned) or 20 (>=40 owned) at the qualifying colony "
-            "with the highest Weapons factory, paid strictly from local stock above its next build-step reserve."
+            "total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. Uses 24h won-raid "
+            "loot rate (or fallback excess-loot rate) to compute block payback hours: <= raid_cargo_fast_payback_hours "
+            "promotes a P1 order ahead of research/starbase with transportable missing resources; <= 336h keeps a "
+            "P2 local-surplus order; > 336h places no order."
         ),
     ),
     SettingSpec(
@@ -254,6 +255,76 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
         mechanics_help=(
             "Upper bound on empire-wide Transmitters (s3, 250k cargo each) targeted by the automatic raid cargo "
             "rule. Stops ordering once owned plus queued Transmitters reach this cap. Accepts integers >= 0."
+        ),
+    ),
+    SettingSpec(
+        key="raid_cargo_fast_payback_hours",
+        title="Raid Cargo Fast-Payback Hours",
+        group="combat",
+        kind="float",
+        default=6.0,
+        min_value=0.0,
+        max_value=336.0,
+        step=0.5,
+        unit="h",
+        control="number",
+        bounds_label="default: 6.0 · 0–336 h",
+        summary="Maximum block payback hours to promote auto raid-cargo Transmitters to P1 with transports.",
+        mechanics_help=(
+            "When the candidate Transmitter (s3) block pays back its Metal + Kryptonite cost within this many "
+            "hours (measured from 24h won battle_reports loot or fallback excess loot), the order becomes P1, "
+            "ignores the hub build reserve, pulls missing resources via transports, and ranks before Research "
+            "and Starbase program steps. Accepts 0 to 336 hours."
+        ),
+    ),
+    SettingSpec(
+        key="allow_alien_attacks",
+        title="Autonomous Alien Black Hole Attacks",
+        group="combat",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · boolean",
+        summary="Dispatch P1 ALIEN_ATTACK missions against scanned Alien Black Holes using the assembled wave fleet.",
+        mechanics_help=(
+            "When enabled and the weekly Alien Wave fleet is assembled with remaining attacks, picks one P1 "
+            "ALIEN_ATTACK at a time for the highest-emblem affordable Black Hole whose required ship types and power "
+            "fit remaining wave capacity (white l1 below 25M points, l2+ at 25M+ points). Queued for fleet slots "
+            "identically to a ready Large raid. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="alien_warship_auto",
+        title="Auto-Build Warships for Alien Wave",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Automatically order Warships (s5) from local surplus to meet scanned Black Hole ship quotas.",
+        mechanics_help=(
+            "When enabled and a recent Alien scanner lists white l1 Black Holes requesting Warships (s5) whose "
+            "required power fits within the 25% tactical wave cap including the target Warships, orders missing "
+            "Warships at P2 (minimum 10, clamped to 48h queue) from surplus above the origin colony's next build "
+            "reserve, up to alien_warship_max. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="alien_warship_max",
+        title="Max Auto-Built Alien Warships",
+        group="combat",
+        kind="int",
+        default=150,
+        min_value=0,
+        max_value=100_000,
+        step=10,
+        unit="ships",
+        control="number",
+        bounds_label="default: 150 · 0–100000 ships",
+        summary="Maximum empire Warship (s5) fleet target for the automatic Alien Wave shipyard rule.",
+        mechanics_help=(
+            "Upper bound on total empire Warships (s5, docked + in-flight + queued) targeted by the automatic "
+            "Alien Wave Warship rule when sizing up to scanned Black Hole requirements. Accepts 0 to 100000."
         ),
     ),
     SettingSpec(

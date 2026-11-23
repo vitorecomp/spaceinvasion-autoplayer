@@ -13,7 +13,8 @@ from backend.core.coercion import coerce_finite_float, coerce_int, coerce_option
 from backend.core.coords import normalize_coords
 from backend.core.model import is_building_allowed_on_planet_type
 from backend.planner.config_optimizer._protocols import GameStateLike, as_int_dict, map_int, map_str
-from backend.planner.config_optimizer.catalog_math import catalog_top_level
+from backend.planner.config_optimizer._solar_co import SOLAR_OPT_PARAM_KEYS
+from backend.planner.config_optimizer.catalog_math import catalog_top_level, resolve_solar_params
 from backend.planner.config_optimizer.constants import (
     _SPECIALIZATION_ALIASES,
     _UPPER_PARAM_ALIASES,
@@ -299,4 +300,17 @@ def _normalize_params(raw_params: Mapping[str, object] | None) -> dict[str, obje
     merged["specialization_switch_threshold_pct"] = (
         max(0.0, min(100.0, raw_thresh)) if math.isfinite(raw_thresh) else 0.5
     )
+    explicit_solar = isinstance(raw_params, Mapping) and any(
+        _UPPER_PARAM_ALIASES.get(str(k), str(k)) in SOLAR_OPT_PARAM_KEYS for k in raw_params
+    )
+    if explicit_solar or any(k in merged for k in SOLAR_OPT_PARAM_KEYS):
+        solar_cfg = resolve_solar_params(merged)
+        if solar_cfg.mode == "off" and not (isinstance(raw_params, Mapping) and "solar_cells_mode" in raw_params):
+            for s_key in SOLAR_OPT_PARAM_KEYS:
+                merged.pop(s_key, None)
+        else:
+            merged["solar_cells_mode"] = solar_cfg.mode
+            merged["solar_cells_trial_planet_id"] = solar_cfg.trial_planet_id
+            merged["solar_vs_fusion_cost_ratio"] = solar_cfg.vs_fusion_cost_ratio
+            merged["solar_cells_max_per_planet"] = solar_cfg.max_per_planet
     return merged

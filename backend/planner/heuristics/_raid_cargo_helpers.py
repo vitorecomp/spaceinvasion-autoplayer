@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from fractions import Fraction
 import re
 import time
 
@@ -15,6 +17,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import (
     GameState,
     PlanetState,
+    PlannedAction,
     Resources,
     count_in_flight_ships_by_planet,
     is_in_flight_fleet_job,
@@ -27,7 +30,7 @@ from backend.planner.heuristics._common import (
 )
 from backend.planner.heuristics._fleet_bash import _hydrate_bash_tracker
 from backend.planner.heuristics._fleet_target_stock import own_raids_by_target, stock_after_own_raids
-from backend.planner.heuristics._types import _TRANSPORT_HULL_KEYS
+from backend.planner.heuristics._types import _TRANSPORT_HULL_KEYS, AI_RAID_CARGO_TAG
 
 _S3_ID: int = 3
 _QUEUED_DETAIL_RE: re.Pattern[str] = re.compile(r"(\d[\d.,']*)\s*queued\b", re.IGNORECASE | re.ASCII)
@@ -197,3 +200,170 @@ def _scan_shipyard_queues(state: GameState, target_planet: PlanetState | None) -
                 s3_total += cnt
 
     return (None if s3_unknown else s3_total), factory_busy
+
+
+def _report_field(row: object, key: str, default: object = None) -> object:
+    if isinstance(row, Mapping):
+        return row.get(key, default)
+    return getattr(row, key, default)
+
+
+def _safe_fraction_float(num: int, den: int) -> float:
+    if num <= 0 or den <= 0:
+        return 0.0
+    try:
+        val = float(Fraction(num, den))
+    except OverflowError:
+        return 1e300
+    return val if val >= 0.0 else 0.0
+
+
+def _won_raid_loot_24h(state: GameState, ref_now: float) -> tuple[bool, int]:
+    """Return `(has_24h_battle_history, total_won_loot_all_4_resources)` from `state.raid_stats['battle_reports']`."""
+    rs = getattr(state, "raid_stats", None)
+    if not isinstance(rs, Mapping):
+        return False, 0
+    raw_reports = rs.get("battle_reports")
+    if not isinstance(raw_reports, Sequence) or isinstance(raw_reports, (str, bytes)):
+        return False, 0
+
+    cutoff = ref_now - 86_400.0
+    skew_max = ref_now + 60.0
+    has_history = False
+    won_loot = 0
+    for row in raw_reports:
+        if not isinstance(row, Mapping) and not hasattr(row, "ts"):
+            continue
+        ts = _safe_strategy_float(_report_field(row, "ts", 0.0), 0.0)
+        if ts <= 0.0 or ts < cutoff or ts > skew_max:
+            continue
+        has_history = True
+        won_val = _report_field(row, "won", None)
+        if won_val is not None:
+            is_win = bool(won_val)
+        else:
+            is_win = _safe_strategy_str(_report_field(row, "outcome", "")).strip().lower() == "win"
+        if not is_win:
+            continue
+        loot_obj = _report_field(row, "loot", None)
+        if isinstance(loot_obj, Mapping):
+            won_loot += (
+                max(0, _safe_strategy_int(loot_obj.get("pig_iron"), 0))
+                + max(0, _safe_strategy_int(loot_obj.get("metal"), 0))
+                + max(0, _safe_strategy_int(loot_obj.get("kryptonite"), 0))
+                + max(0, _safe_strategy_int(loot_obj.get("spice"), 0))
+            )
+        else:
+            won_loot += (
+                max(0, _safe_strategy_int(_report_field(row, "pig_iron", 0), 0))
+                + max(0, _safe_strategy_int(_report_field(row, "metal", 0), 0))
+                + max(0, _safe_strategy_int(_report_field(row, "kryptonite", 0), 0))
+                + max(0, _safe_strategy_int(_report_field(row, "spice", 0), 0))
+            )
+    return has_history, won_loot
+
+
+def _compute_raid_cargo_payback(
+    state: GameState,
+    *,
+    ref_now: float,
+    lootable_now: int,
+    cargo_have: int,
+    block: int,
+    per_s3_cargo: int,
+    unit_cost_mk: int,
+) -> tuple[float, float | None]:
+    """Return `(loot_per_cargo_per_hour, payback_hours)` using 24h won battle reports or excess-loot fallback."""
+    has_history, won_loot_24h = _won_raid_loot_24h(state, ref_now)
+    block_cnt = max(0, block)
+    block_cargo = block_cnt * max(1, per_s3_cargo)
+    block_cost_mk = block_cnt * max(0, unit_cost_mk)
+
+    if has_history and cargo_have > 0:
+        rate_num = max(0, won_loot_24h)
+        rate_den = 24 * cargo_have
+    elif block_cnt > 0 and block_cargo > 0:
+        excess = max(0, lootable_now - max(0, cargo_have))
+        rate_num = min(excess, block_cargo)
+        rate_den = 4 * block_cargo
+    else:
+        rate_num = 0
+        rate_den = 1
+
+    rate = _safe_fraction_float(rate_num, rate_den)
+    if block_cnt <= 0 or block_cargo <= 0:
+        return rate, None
+    if rate_num <= 0:
+        return 0.0, None
+    if block_cost_mk == 0:
+        return rate, 0.0
+    payback = _safe_fraction_float(block_cost_mk * rate_den, rate_num * block_cargo)
+    return rate, payback
+
+
+def hold_program_steps_for_p1_raid_cargo(
+    state: GameState,
+    actions: list[PlannedAction],
+    raid_cargo_acts: Sequence[PlannedAction],
+) -> None:
+    """Hold lower-ranked P1 Research/Starbase steps on the same planet while P1 raid cargo awaits resources."""
+    planets_by_id = {p.planet_id: p for p in (getattr(state, "planets", ()) or ())}
+    for rc_act in raid_cargo_acts:
+        if rc_act.priority != "P1" or rc_act.kind != "BUILD_SHIP" or rc_act.executable_now:
+            continue
+        if AI_RAID_CARGO_TAG not in _safe_strategy_str(rc_act.reason):
+            continue
+        planet = planets_by_id.get(rc_act.planet_id)
+        qty = max(1, _safe_strategy_int(rc_act.target_level, 1))
+        rc_total = Resources(
+            pig_iron=max(0, rc_act.cost.pig_iron) * qty,
+            metal=max(0, rc_act.cost.metal) * qty,
+            kryptonite=max(0, rc_act.cost.kryptonite) * qty,
+            spice=max(0, rc_act.cost.spice) * qty,
+        )
+        for idx, act in enumerate(actions):
+            if act.priority != "P1" or act.manual_queue_id is not None or not act.executable_now:
+                continue
+            if act.planet_id != rc_act.planet_id:
+                continue
+            rsn_s = _safe_strategy_str(act.reason)
+            rsn_low = rsn_s.lower()
+            is_prog_step = (
+                act.kind == "RESEARCH"
+                or rsn_s.startswith("Starbase program:")
+                or (
+                    act.kind == "BUILD_SHIP"
+                    and AI_RAID_CARGO_TAG not in rsn_s
+                    and (catalog.safe_optional_int(act.target_id, None) == 16 or "starbase" in rsn_low)
+                )
+            )
+            if not is_prog_step:
+                continue
+            mult = max(1, _safe_strategy_int(act.target_level, 1)) if act.kind == "BUILD_SHIP" else 1
+            step_cost = Resources(
+                pig_iron=max(0, act.cost.pig_iron) * mult,
+                metal=max(0, act.cost.metal) * mult,
+                kryptonite=max(0, act.cost.kryptonite) * mult,
+                spice=max(0, act.cost.spice) * mult,
+            )
+            overlaps = (
+                (rc_total.pig_iron > 0 and step_cost.pig_iron > 0)
+                or (rc_total.metal > 0 and step_cost.metal > 0)
+                or (rc_total.kryptonite > 0 and step_cost.kryptonite > 0)
+                or (rc_total.spice > 0 and step_cost.spice > 0)
+            )
+            if not overlaps or planet is None:
+                continue
+            combined = Resources(
+                pig_iron=rc_total.pig_iron + step_cost.pig_iron,
+                metal=rc_total.metal + step_cost.metal,
+                kryptonite=rc_total.kryptonite + step_cost.kryptonite,
+                spice=rc_total.spice + step_cost.spice,
+            )
+            if not planet.resources.can_afford(combined):
+                actions[idx] = replace(
+                    act,
+                    executable_now=False,
+                    reason=f"{act.reason} [Hold: saving resources for P1 Raid cargo target]",
+                    action_href=None,
+                )

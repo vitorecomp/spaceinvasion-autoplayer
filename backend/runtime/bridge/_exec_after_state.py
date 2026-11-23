@@ -8,6 +8,7 @@ import time
 
 from backend.core.model import GameState, PlannedAction
 from backend.parsing import parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
+from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
@@ -242,7 +243,7 @@ def refresh_after_state_and_plan(
     res_updated = res.updated_state
     valid_obs_pid, obs_conf_bool = _extract_valid_observed_planet(res)
 
-    if res.executed and res.action.kind in ("SCAN_GALAXY", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES"):
+    if res.executed and res.action.kind in ("SCAN_GALAXY", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES", "ALIEN_ATTACK"):
         after_state = state_cache.record_state(
             state,
             fetched_buildings=ctx.last_buildings_fetched,
@@ -269,7 +270,7 @@ def refresh_after_state_and_plan(
     else:
         state_to_record = res_updated if (not dry_run and isinstance(res_updated, GameState)) else state
         obs_flag = False
-        track_obs = (not dry_run) or res.action.kind == "CANCEL_RESEARCH"
+        track_obs = (not dry_run) or res.action.kind in ("CANCEL_RESEARCH", "SPACE_PASS_CLAIM")
         if track_obs and obs_conf_bool is True:
             obs_flag = True
             if (
@@ -350,9 +351,25 @@ def build_execution_summary(
                 "total_cargo_room",
                 "unused_power",
                 "html",
+                "origin_planet_id",
+                "origin_coords",
+                "galaxy",
+                "system",
+                "hole",
+                "my",
+                "issue",
+                "planned_ships",
+                "planned_power",
+                "planned_capacity",
+                "expected_rewards",
+                "invisible_attack",
+                "last_alien_flight_error",
+                "att",
             ):
                 if key in redacted_details:
                     summary[key] = redacted_details[key]
+    if res.action.kind in ("ALIEN_ATTACK", "ALIEN_WAVE_SETUP"):
+        summary["alien_status"] = get_alien_status(ctx)
     if after_state is not None:
         enriched = hooks.on_attach_raid_stats(after_state) if hooks.on_attach_raid_stats is not None else after_state
         summary["state"] = sanitize_finite_json(asdict(enriched))

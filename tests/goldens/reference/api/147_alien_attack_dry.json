@@ -1,0 +1,269 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "alien_attack",
+   "dry_run": true,
+   "galaxy": 2,
+   "system": 380
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "ALIEN_ATTACK",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P1",
+   "reason": "Operator alien_attack",
+   "target_id": 9001,
+   "target_level": null,
+   "target_name": "g=2,s=380;s2=4,s4=8",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "alien_status": {
+   "assembled_ships": [],
+   "attacks_max": null,
+   "attacks_used": null,
+   "emblems_looted": null,
+   "emblems_max": null,
+   "fleet_assembled": false,
+   "hole_blocks": {},
+   "holes": [
+    {
+     "attacked": false,
+     "galaxy": 2,
+     "hole_id": 9001,
+     "level_class": 0,
+     "other_rewards": {},
+     "required_power": 400,
+     "required_ship_ids": {
+      "4": 2
+     },
+     "required_ships": {
+      "Small fighter": 2
+     },
+     "reward_emblems": 5,
+     "reward_spice": 100000,
+     "system": 380
+    },
+    {
+     "attacked": false,
+     "galaxy": 3,
+     "hole_id": 9002,
+     "level_class": 1,
+     "other_rewards": {
+      "mentor_star": 13
+     },
+     "required_power": 25000,
+     "required_ship_ids": {},
+     "required_ships": {},
+     "reward_emblems": 20,
+     "reward_spice": 2500000,
+     "system": 125
+    }
+   ],
+   "last_navi_check_ts": 1700000120.0,
+   "last_scan_ts": 1700000120.0,
+   "navi_has_alien": true,
+   "remaining_ships": {},
+   "spice_limit": null,
+   "spice_looted": null,
+   "strength_current": null,
+   "strength_start": null,
+   "time_left": "03:17:53:07",
+   "time_left_seconds": 323587,
+   "wave_active": true,
+   "window": "2026-11-20 => 2026-11-26"
+  },
+  "att": false,
+  "command": "alien_attack",
+  "dry_run": true,
+  "executed": false,
+  "expected_rewards": {
+   "emblems": 5,
+   "other": {},
+   "spice": 100000
+  },
+  "galaxy": 2,
+  "hole": {
+   "al": 3,
+   "att": false,
+   "g": 2,
+   "id": 9001,
+   "l": 0,
+   "r": {
+    "e": 5,
+    "o": {},
+    "s": 100000
+   },
+   "s": 380,
+   "t": {
+    "p": 400,
+    "s": {
+     "4": {
+      "a": 2
+     }
+    }
+   }
+  },
+  "inspection": {
+   "att": false,
+   "expected_rewards": {
+    "emblems": 5,
+    "other": {},
+    "spice": 100000
+   },
+   "galaxy": 2,
+   "hole": {
+    "al": 3,
+    "att": false,
+    "g": 2,
+    "id": 9001,
+    "l": 0,
+    "r": {
+     "e": 5,
+     "o": {},
+     "s": 100000
+    },
+    "s": 380,
+    "t": {
+     "p": 400,
+     "s": {
+      "4": {
+       "a": 2
+      }
+     }
+    }
+   },
+   "invisible_attack": true,
+   "issue": true,
+   "last_alien_flight_error": null,
+   "my": {
+    "alien": {
+     "ha": {
+      "l": 2,
+      "m": 2
+     }
+    },
+    "points": 18450,
+    "ships": {
+     "plan": {
+      "1": 10,
+      "2": 20,
+      "4": 10
+     }
+    }
+   },
+   "origin_coords": "03:120:07",
+   "origin_planet_id": 20001,
+   "planned_capacity": 100400,
+   "planned_power": 420.0,
+   "planned_ships": {
+    "2": 4,
+    "4": 8
+   },
+   "system": 380
+  },
+  "invisible_attack": true,
+  "issue": true,
+  "last_alien_flight_error": null,
+  "manual_queue": [],
+  "message": "[DRY-RUN] Alien Black Hole #9001 at 2:380 valid: power 420.0, cargo 100400, hidden=True.",
+  "my": {
+   "alien": {
+    "ha": {
+     "l": 2,
+     "m": 2
+    }
+   },
+   "points": 18450,
+   "ships": {
+    "plan": {
+     "1": 10,
+     "2": 20,
+     "4": 10
+    }
+   }
+  },
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 70487,
+    "metal": 96000,
+    "pig_iron": 71961,
+    "spice": 30500
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "ESCAPE_FLIGHT",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P0",
+   "reason": "Packed PigIron=71,961, Metal=96,000, Krypt=70,487, Spice=30,500 into 63 ships",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "Save -> 03:120:11",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "origin_coords": "03:120:07",
+  "origin_planet_id": 20001,
+  "planned_capacity": 100400,
+  "planned_power": 420.0,
+  "planned_ships": {
+   "2": 4,
+   "4": 8
+  },
+  "slot_free": true,
+  "system": 380,
+  "validated": true,
+  "validation_error": null
+ }
+}

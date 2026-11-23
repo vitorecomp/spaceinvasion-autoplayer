@@ -33,7 +33,9 @@ def fleet_subrank(action: PlannedAction) -> int:
             return 3
         if action.kind == "COLONIZE":
             return 4
-        return 5
+        if action.kind == "BUILD_SHIP" and "[Raid cargo target]" in str(action.reason or ""):
+            return 5
+        return 6
     if action.priority == "P2":
         if action.kind == "CLAIM_TUTORIAL":
             return 0

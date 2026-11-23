@@ -8,7 +8,14 @@ from selenium.webdriver.support.ui import Select
 
 from backend.parsing.fleet_page import extract_internal_fleet_planet_coords
 from backend.session.client.reader import extract_selected_planet_id
+from backend.session.executor._alien_attack import (
+    execute_alien_attack_impl,
+    format_alien_attack_spec,
+    parse_alien_attack_spec,
+    read_live_origin_fleet_slot_status,
+)
 from backend.session.executor._alien_explore import ALLOWED_ALIEN_EXPLORE_PAGES, execute_alien_explore_impl
+from backend.session.executor._alien_scan import execute_alien_scan_impl, navi_has_alien_entry
 from backend.session.executor._alien_setup import (
     execute_alien_wave_setup_impl,
     format_alien_ships_spec,
@@ -56,18 +63,24 @@ __all__ = [
     "_extract_mission_forbidden_reason",
     "_is_unattackable_target_html",
     "_safe_str",
+    "execute_alien_attack_impl",
     "execute_alien_explore_impl",
+    "execute_alien_scan_impl",
     "execute_alien_wave_setup_impl",
     "extract_fleet_server_error",
     "extract_internal_fleet_planet_coords",
     "extract_mission_forbidden_reason",
     "extract_selected_planet_id",
     "find_newplanet_switch_target",
+    "format_alien_attack_spec",
     "format_alien_ships_spec",
     "is_unattackable_target_html",
     "match_mission_radio",
+    "navi_has_alien_entry",
+    "parse_alien_attack_spec",
     "parse_alien_ships_spec",
     "pick_send_fleet_form_css",
+    "read_live_origin_fleet_slot_status",
     "resolve_research_planet_id_from_state",
     "safe_str",
     "time",

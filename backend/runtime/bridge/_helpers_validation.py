@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import math
 
 from backend.core.config import normalize_planner_mode
+from backend.core.settings.schema import VALID_SOLAR_CELLS_MODES
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import parse_command_int, redact_api_payload, validate_strict_int
 
@@ -28,13 +29,16 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "galaxy_scan_refresh_pct": (0, 100, False),
     "reserved_spy_slots": (0, 10, False),
     "raid_cargo_max_transmitters": (0, 1_000_000, False),
+    "alien_warship_max": (0, 100_000, False),
     "hot_planet_solar_temp_threshold": (-273, 1000, False),
     "fleet_save_fuel_reserve_spice": (0, 1_000_000_000_000, False),
     "starbase_min_weapons_factory_level": (1, 50, False),
     "starbase_first_squadron": (0, 1000, False),
+    "solar_cells_max_per_planet": (0, 100_000, False),
 }
 
 _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
+    "solar_vs_fusion_cost_ratio": (0.05, 5.0),
     "ai_resource_spare_pct": (0.0, 100.0),
     "ga_mutation_rate": (0.0, 1.0),
     "storage_warn_ratio": (0.1, 0.99),
@@ -44,6 +48,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "attack_min_res_per_hour": (0.0, 1e12),
     "recycle_min_res_per_hour": (0.0, 1e12),
     "raid_cargo_fill_share": (0.05, 1.0),
+    "raid_cargo_fast_payback_hours": (0.0, 336.0),
     "home_galaxy_min_page_delay_seconds": (0.0, 60.0),
     "home_galaxy_block_interval_minutes": (0.0, 1440.0),
     "galaxy_scan_click_delay_seconds": (0.2, 60.0),
@@ -64,6 +69,8 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "galaxy_scan_block_other_actions",
     "allow_raids",
     "raid_cargo_auto",
+    "allow_alien_attacks",
+    "alien_warship_auto",
     "allow_pvp_in_az",
     "allow_colonize",
     "planet_limit_from_universe",
@@ -71,6 +78,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "allow_transmitter",
     "allow_free_building_upgrades",
     "allow_synth_nodes",
+    "space_pass_status_enabled",
     "forbid_planetary_solar",
     "galaxy_scan_explore_first",
     "galaxy_scan_all_galaxies",
@@ -141,17 +149,27 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
         raw_playstyle = raw_cfg["playstyle"]
         if not isinstance(raw_playstyle, str) or not raw_playstyle.strip():
             raise ApiRequestError("'playstyle' must be a non-empty string.")
+    if "solar_cells_mode" in raw_cfg:
+        raw_sm = raw_cfg["solar_cells_mode"]
+        if not isinstance(raw_sm, str) or not raw_sm.strip():
+            raise ApiRequestError("'solar_cells_mode' must be a non-empty string ('off', 'trial', or 'all').")
+        norm_sm = raw_sm.strip().lower()
+        if norm_sm not in VALID_SOLAR_CELLS_MODES:
+            raise ApiRequestError(
+                f"Unsupported solar_cells_mode {norm_sm!r}; expected one of {VALID_SOLAR_CELLS_MODES}."
+            )
     for key, (lo, hi, allow_none) in _CONFIG_INT_SPECS.items():
         if key in raw_cfg:
             validate_strict_int(key, raw_cfg[key], min_val=lo, max_val=hi, allow_none=allow_none)
-    if "spy_dispatch_planet_id" in raw_cfg and raw_cfg["spy_dispatch_planet_id"] not in (None, ""):
-        validate_strict_int(
-            "spy_dispatch_planet_id",
-            raw_cfg["spy_dispatch_planet_id"],
-            min_val=0,
-            max_val=2**63 - 1,
-            allow_none=False,
-        )
+    for pid_key in ("spy_dispatch_planet_id", "solar_cells_trial_planet_id"):
+        if pid_key in raw_cfg and raw_cfg[pid_key] not in (None, ""):
+            validate_strict_int(
+                pid_key,
+                raw_cfg[pid_key],
+                min_val=0,
+                max_val=2**63 - 1,
+                allow_none=False,
+            )
     for key, (f_lo, f_hi) in _CONFIG_FLOAT_SPECS.items():
         if key in raw_cfg:
             validate_strict_float(key, raw_cfg[key], min_val=f_lo, max_val=f_hi)

@@ -179,6 +179,22 @@ def query_full_history_summary(session: Session) -> dict[str, object]:
     }
 
 
+def _serialize_battle_reports_slice(battles: Sequence[BattleSample]) -> list[dict[str, object]]:
+    return [
+        {
+            "ts": b.ts,
+            "won": b.won,
+            "outcome": b.outcome,
+            "pig_iron": b.loot["pig_iron"],
+            "metal": b.loot["metal"],
+            "kryptonite": b.loot["kryptonite"],
+            "spice": b.loot["spice"],
+            "loot": dict(b.loot),
+        }
+        for b in battles[-500:]
+    ]
+
+
 def query_raid_stats_detailed(
     session: Session,
     *,
@@ -267,6 +283,7 @@ def query_raid_stats_detailed(
         "overall": overall,
         "per_target": per_target,
         "history": [r.to_dict() for r in norm_rows],
+        "battle_reports": _serialize_battle_reports_slice(norm_battles),
         "bash_blocks": bash_blocks,
         "telemetry_summary": query_full_history_summary(session) if include_telemetry_summary else {},
         "blocked_targets": blocked_targets,

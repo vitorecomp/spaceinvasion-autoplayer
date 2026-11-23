@@ -40,6 +40,9 @@ from backend.planner.heuristics._cargo_helpers import (
     compute_raid_cargo_target as compute_raid_cargo_target,
 )
 from backend.planner.heuristics._cargo_helpers import (
+    hold_program_steps_for_p1_raid_cargo as hold_program_steps_for_p1_raid_cargo,
+)
+from backend.planner.heuristics._cargo_helpers import (
     plan_raid_cargo_action as plan_raid_cargo_action,
 )
 from backend.planner.heuristics._cargo_helpers import (
@@ -90,6 +93,9 @@ from backend.planner.heuristics._queues import (
 from backend.planner.heuristics._queues import (
     _queued_building_counts as queued_building_counts,
 )
+from backend.planner.heuristics._raid_cargo import (
+    _planet_next_build_reserve as planet_next_build_reserve,
+)
 from backend.planner.heuristics._shipyard_research import (
     _plan_fleet_research_actions as plan_fleet_research_actions,
 )
@@ -104,6 +110,9 @@ from backend.planner.heuristics._tutorial_fleet import (
 )
 from backend.planner.heuristics._tutorial_tasks import (
     _tutorial_colonize_task as _tutorial_colonize_task,
+)
+from backend.planner.heuristics._types import (
+    AI_ALIEN_FLEET_TAG as AI_ALIEN_FLEET_TAG,
 )
 from backend.planner.heuristics._types import (
     AI_INFRA_CARGO_TAG as AI_INFRA_CARGO_TAG,
@@ -248,6 +257,7 @@ from backend.planner.heuristics.tutorial import (
 )
 
 __all__ = [
+    "AI_ALIEN_FLEET_TAG",
     "AI_INFRA_CARGO_TAG",
     "AI_PLAN_ORDER_LOAN_TAG",
     "AI_RAID_CARGO_TAG",
@@ -294,6 +304,7 @@ __all__ = [
     "count_planet_building_queues",
     "effective_building_levels_and_energy",
     "filter_shipyard_actions_by_spare_budget",
+    "hold_program_steps_for_p1_raid_cargo",
     "in_flight_ship_counts",
     "is_building_allowed_on_planet",
     "make_build_action",
@@ -313,6 +324,7 @@ __all__ = [
     "plan_interplanet_transports",
     "plan_p1_metal_resume_throttle",
     "plan_planet_shipyard_targets",
+    "planet_next_build_reserve",
     "plan_raid_cargo_action",
     "plan_tutorial_actions",
     "plan_tutorial_fleet_milestones",

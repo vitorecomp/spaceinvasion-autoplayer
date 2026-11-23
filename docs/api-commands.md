@@ -9,7 +9,9 @@ Generated automatically from `CommandRegistry`.
 | `activate_transmitter` | Yes | Yes | `ActivateTransmitterParams` | Collect daily login bonus and activate the free Interdimensional Transmitter spin. |
 | `ai_planner_get` | No | No | `AiPlannerGetParams` | Read active AI-Planner graph, steps, and adaptive status. |
 | `ai_planner_run` | No | Yes | `AiPlannerRunParams` | Start or synchronously execute an AI-Planner run. |
+| `alien_attack` | Yes | Yes | `AlienAttackParams` | Inspect, plan, or launch one guarded Alien Wave Black Hole attack (dry_run defaults to true). |
 | `alien_explore` | Yes | Yes | `AlienExploreParams` | Safely inspect or execute one guarded click/form step across Alien Wave pages (dry_run defaults to true). |
+| `alien_scan` | Yes | No | `AlienScanParams` | Open internalAlien + internalAlienScan and return assembled fleet stats and Black Holes. |
 | `alien_wave_setup` | Yes | Yes | `AlienWaveSetupParams` | Validate or compose the weekly Alien Wave fleet on internalAlien (dry_run defaults to true). |
 | `attack` | Yes | Yes | `AttackParams` | Dispatch an attack fleet after protection, bash, and 1:1 combat safety checks. |
 | `attack_results` | No | No | `AttackResultsParams` | Return battle reports, raid stats, and active target blocks. |
@@ -39,7 +41,7 @@ Generated automatically from `CommandRegistry`.
 | `fleet_planner_get` | No | No | `FleetPlannerGetParams` | Evaluate Fleet & Attack Planner graph and spare ship budget. |
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
-| `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowed in-game menu page and harvest intel side effects. |
+| `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowlisted or live Navi menu page and harvest intel side effects. |
 | `notification_ack` | No | Yes | `NotificationAckParams` | Acknowledge, dismiss, or re-mark a single operator notification. |
 | `notification_get` | No | No | `NotificationGetParams` | Fetch a single operator notification by numeric ID or NTF-XXXX code. |
 | `notifications_ack_all` | No | Yes | `NotificationsAckAllParams` | Mark all active operator notifications as read or dismissed. |
@@ -60,6 +62,7 @@ Generated automatically from `CommandRegistry`.
 | `scanned_sectors` | No | No | `ScannedSectorsParams` | List scanned sectors, galaxy stats, and smart sweep queue. |
 | `ship_ledger` | No | No | `ShipLedgerParams` | List chronological Built, Combat-Lost, and Settled ships with per-hull totals. |
 | `simulate_combat` | No | No | `SimulateCombatParams` | Run the 1:1 zero-rapidfire combat simulator. |
+| `space_pass_claim` | Yes | Yes | `SpacePassClaimParams` | Inspect or safely claim one completed Space Pass free reward (dry_run defaults to true). |
 | `spy` | Yes | Yes | `SpyParams` | Dispatch spy probe(s) to target coordinates. |
 | `station` | Yes | Yes | `StationParams` | Rebase ships permanently to another owned non-raid planet. |
 | `sync_economy` | Yes | Yes | `SyncEconomyParams` | Read live internalEconomy production percentages for a planet. |
@@ -132,6 +135,18 @@ Start or synchronously execute an AI-Planner run.
 | `auto_run_config_if_missing` | `object` | No | `True` | — |
 | `trigger_source` | `object` | No | `'manual'` | — |
 
+## `alien_attack`
+
+Inspect, plan, or launch one guarded Alien Wave Black Hole attack (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `galaxy` | `int` | Yes | — | min=1 |
+| `system` | `int` | Yes | — | min=1 |
+| `planet_id` | `int | None` | No | `None` | min=1 |
+| `ships` | `dict[str, int] | None` | No | `None` | — |
+| `dry_run` | `bool` | No | `True` | — |
+
 ## `alien_explore`
 
 Safely inspect or execute one guarded click/form step across Alien Wave pages (dry_run defaults to true).
@@ -143,6 +158,13 @@ Safely inspect or execute one guarded click/form step across Alien Wave pages (d
 | `form_id` | `str | None` | No | `None` | non-empty |
 | `fields` | `dict[str, object] | None` | No | `None` | — |
 | `dry_run` | `bool` | No | `True` | — |
+
+## `alien_scan`
+
+Open internalAlien + internalAlienScan and return assembled fleet stats and Black Holes.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 
 ## `alien_wave_setup`
 
@@ -437,7 +459,7 @@ Start, stop, reset, inspect, or dry-run the background galaxy sweep.
 
 ## `navigate`
 
-Navigate to an allowed in-game menu page and harvest intel side effects.
+Navigate to an allowlisted or live Navi menu page and harvest intel side effects.
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
@@ -666,6 +688,16 @@ Run the 1:1 zero-rapidfire combat simulator.
 | `target_resources` | `object` | No | `None` | — |
 | `target_coords` | `object` | No | `None` | — |
 | `safety_margin` | `object` | No | `UNSET` | — |
+
+## `space_pass_claim`
+
+Inspect or safely claim one completed Space Pass free reward (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `task` | `int | str` | Yes | — | — |
+| `planet_id` | `int | None` | No | `None` | min=1, max=9223372036854775807 |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `spy`
 

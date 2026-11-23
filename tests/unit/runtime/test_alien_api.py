@@ -14,6 +14,7 @@ from backend.parsing.models import EnergyBalance, GameState, PlanetState, Resour
 from backend.planner.ai.runner import run_ai_planner
 from backend.planner.heuristics import plan_actions
 from backend.runtime.api.handlers._exec_alien import AlienExploreParams, AlienWaveSetupParams
+from backend.runtime.api.handlers._exec_alien_attack import AlienAttackParams, AlienScanParams
 from backend.runtime.api.validation import ApiRequestError, coerce_params
 from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer
 from tests.goldens.api_scenario import FrozenClock, build_config
@@ -272,3 +273,119 @@ def test_planners_never_emit_alien_actions() -> None:
     for step in steps:
         if isinstance(step, dict):
             assert "ALIEN" not in str(step.get("kind", "")).upper()
+
+
+@pytest.mark.parametrize("payload", [{"galaxy": 0, "system": 1}, {"galaxy": 1, "system": 0}, {"galaxy": 1}])
+def test_alien_attack_params_rejects_bad_coords(payload: dict[str, object]) -> None:
+    coerce_params(AlienScanParams, {})
+    with pytest.raises(ApiRequestError):
+        coerce_params(AlienAttackParams, payload)
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_alien_scan_and_attack_api_end_to_end() -> None:
+    with ExitStack() as stack:
+        h, server, http = _boot_alien_harness(stack)
+        server.alien_fleet_assembled = True
+        assert (
+            http.post(f"{h.base_url}/command", json={"command": "plan", "refresh": True}, timeout=15.0).status_code
+            == 200
+        )
+
+        for bad in (
+            {"command": "alien_attack", "galaxy": 2, "system": 380, "ships": {"0": 1}},
+            {"command": "alien_attack", "galaxy": 2, "system": 380, "ships": {"4": 0}},
+        ):
+            assert http.post(f"{h.base_url}/command", json=bad, timeout=10.0).status_code == 400
+
+        ledger_before = float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0))
+        r_scan = http.post(f"{h.base_url}/command", json={"command": "alien_scan"}, timeout=15.0)
+        assert r_scan.status_code == 200
+        scan = r_scan.json()
+        assert scan["ok"] is True and scan["hole_count"] == 2
+        assert scan["alien"]["attacks_used"] == 0 and scan["alien"]["spice_limit"] == 500_000
+        assert float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0)) == ledger_before + 2.0
+
+        r_dry = http.post(
+            f"{h.base_url}/command", json={"command": "alien_attack", "galaxy": 2, "system": 380}, timeout=15.0
+        )
+        assert r_dry.status_code == 200
+        dry = r_dry.json()
+        assert dry["dry_run"] is True and dry["validated"] is True and dry["executed"] is False
+        assert dry["origin_planet_id"] == 200
+        assert dry["expected_rewards"] == {"spice": 100_000, "emblems": 5, "other": {}}
+        assert server.launched_fleets == []
+
+        # Cached fleet slots busy: dry_run still inspects hole and sets slot_free=False.
+        h.bridge.ctx.fleet_slot_cooldown_until[200] = 1e18
+        r_busy_dry = http.post(
+            f"{h.base_url}/command", json={"command": "alien_attack", "galaxy": 2, "system": 380}, timeout=15.0
+        )
+        assert r_busy_dry.status_code == 200
+        busy_dry = r_busy_dry.json()
+        assert (
+            busy_dry["validated"] is True
+            and busy_dry["slot_free"] is False
+            and busy_dry["expected_rewards"]["spice"] > 0
+        )
+
+        # dry_run=False checks live internalFleet: unconfirmed slot banner refuses cleanly.
+        r_busy_live = http.post(
+            f"{h.base_url}/command",
+            json={"command": "alien_attack", "galaxy": 2, "system": 380, "dry_run": False},
+            timeout=15.0,
+        )
+        assert r_busy_live.status_code == 200
+        busy_live = r_busy_live.json()
+        assert (
+            busy_live["validated"] is False
+            and busy_live["slot_free"] is False
+            and "free fleet slot" in busy_live["message"]
+        )
+
+        # Live internalFleet with free slot clears cached cooldown and launches.
+        orig_render = server._render_fleet_step1_html
+        server._render_fleet_step1_html = (  # type: ignore[method-assign]
+            lambda ap, sq_amp: orig_render(ap, sq_amp).replace(
+                "</body>",
+                "<div>Fleet bases (available: 2, filled: 1) Only flights from here: [02:380:12]</div></body>",
+            )
+        )
+        try:
+            r_live = http.post(
+                f"{h.base_url}/command",
+                json={"command": "alien_attack", "galaxy": 2, "system": 380, "dry_run": False},
+                timeout=15.0,
+            )
+        finally:
+            server._render_fleet_step1_html = orig_render  # type: ignore[method-assign]
+        assert r_live.status_code == 200
+        live = r_live.json()
+        assert (
+            live["validated"] is True
+            and live["executed"] is True
+            and live["slot_free"] is True
+            and live["action"]["kind"] == "ALIEN_ATTACK"
+            and live["action"]["target_id"] == 9001
+            and 200 not in h.bridge.ctx.fleet_slot_cooldown_until
+        )
+        assert len(server.launched_fleets) == 1
+
+        db = h.bridge.ctx.db
+        assert db is not None
+        rows = [r for r in db.get_recent_actions(limit=20) if r.get("kind") == "ALIEN_ATTACK" and r.get("executed")]
+        assert len(rows) == 1
+        with db._store.repositories() as repos:
+            full_rows = [
+                r for r in repos.telemetry.list_recent_actions(limit=20) if r.kind == "ALIEN_ATTACK" and r.executed
+            ]
+        assert len(full_rows) == 1 and full_rows[0].target_id == 9001
+        insp = (json.loads(full_rows[0].details_json or "{}").get("inspection")) or {}
+        assert insp.get("planned_ships") == live["planned_ships"]
+        assert insp.get("expected_rewards") == {"spice": 100_000, "emblems": 5, "other": {}}
+
+        # Wait timer expiry before antibot test: confirm alien_scan + alien_attack also respect antibot pause.
+        server.inject_antibot = "turnstile"
+        r_anti = http.post(f"{h.base_url}/command", json={"command": "alien_scan"}, timeout=15.0)
+        assert r_anti.status_code != 200
+        assert http.get(f"{h.base_url}/bot_status", timeout=5.0).json()["captcha_blocked"] is True

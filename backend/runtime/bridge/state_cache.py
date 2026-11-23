@@ -9,18 +9,16 @@ from backend.core.model import GameState
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
-from backend.runtime.bridge._helpers import (
-    BRIDGE_RUNTIME_ERRORS,
-    GalaxyScanInProgressError,
-    sanitize_json_dict,
-)
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
+from backend.runtime.bridge._space_pass import sync_space_pass_if_due
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
     compute_snapshot_sync_flags,
     merge_economy_rates_for_ctx,
     refresh_raid_targets_for_ctx,
+    run_post_snapshot_syncs,
     sync_observed_active_planet_for_ctx,
 )
 from backend.runtime.bridge._state_offers import (
@@ -130,14 +128,6 @@ class StateCacheService:
         if not isinstance(raw_snap, GameState):
             raise TypeError(f"Expected GameState from read_full_snapshot, got {type(raw_snap).__name__}")
         try:
-            drv = client.driver
-        except AttributeError:
-            drv = None
-        if drv is not None:
-            cur_u = str(drv.current_url or "")
-            if cur_u:
-                self._ctx.last_url = cur_u
-        try:
             bonus_seen: object = client.last_home_daily_bonus_present
         except AttributeError:
             bonus_seen = None
@@ -149,9 +139,7 @@ class StateCacheService:
             bu_seen = None
         if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
             self._on_note_building_upgrades(bu_seen)
-        from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
-
-        sync_universe_status_if_due(self._ctx, client, raw_snap, priority=priority)
+        run_post_snapshot_syncs(self._ctx, client, raw_snap, priority=priority)
         return raw_snap
 
     @staticmethod
@@ -377,6 +365,7 @@ class StateCacheService:
                         observed_active_planet=False,
                         update_snapshot_ts=False,
                     )
+                sync_space_pass_if_due(ctx, client, priority="normal")
                 return merged
         except RateLimitError as exc:
             ctx.record_server_rate_limit(exc)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Sequence
+import copy
+from html import escape as _html_escape
 import importlib
 import inspect
 import json
@@ -310,6 +312,7 @@ class FakeSpaceInvasionServer:
         deduct_dispatched_ships: bool = False,
         render_yield_s: float = 0.0,
         extra_menu_items: Optional[Sequence[tuple[str, str]]] = None,
+        space_pass: Optional[dict[str, Any]] = None,
     ) -> None:
         self.clock = clock or FakeClock()
         self.universe_id = universe_id
@@ -349,6 +352,31 @@ class FakeSpaceInvasionServer:
         self.hostile_alerts: list[str] = list(hostile_alerts or [])
         self.unread_messages: dict[str, int] = dict(unread_messages or {"total": 0, "spio": 0})
         self.alien_fleet_assembled: bool = False
+        self.alien_holes: dict[tuple[int, int], dict[str, Any]] = {
+            (2, 380): {
+                "id": 9001,
+                "g": 2,
+                "s": 380,
+                "l": 0,
+                "att": False,
+                "al": 3,
+                "t": {"p": 400, "s": {"4": {"a": 2}}},
+                "r": {"s": 100_000, "e": 5, "o": {}},
+            }
+        }
+        self.alien_plan_ships: dict[str, int] = {"1": 10, "2": 20, "4": 10}
+        self.alien_shipdata: dict[str, dict[str, Any]] = {
+            "1": {"damage": 2, "capacity": 5000},
+            "2": {"damage": 5, "capacity": 25000},
+            "4": {"damage": 50, "capacity": 50},
+        }
+        self.alien_ha_left: int = 2
+        self.alien_ha_max: int = 2
+        self.alien_is_spectral: bool = False
+        self.alien_flight_error: Optional[str] = None
+        self.alien_force_plan_ships_mismatch: Optional[dict[str, int]] = None
+        self.alien_force_hidden_checkbox_stick: bool = False
+        self.alien_forbidden_start_marker: Optional[str] = None
         self.galaxy_systems: dict[tuple[int, int], list[dict[str, Any]]] = (
             galaxy_systems if galaxy_systems is not None else _default_galaxy_systems()
         )
@@ -373,6 +401,14 @@ class FakeSpaceInvasionServer:
         self.render_yield_s = float(render_yield_s)
         self.extra_menu_items: tuple[tuple[str, str], ...] = tuple(
             (str(a), str(lbl)) for a, lbl in (extra_menu_items or ())
+        )
+        self.space_pass: Optional[dict[str, Any]] = (
+            {
+                **space_pass,
+                "tasks": [dict(t) for t in space_pass.get("tasks", [])],
+            }
+            if space_pass is not None
+            else None
         )
         self._render_counter_lock = threading.Lock()
         self._active_renders = 0
@@ -613,6 +649,8 @@ class FakeSpaceInvasionServer:
                 ("internalUniverse", "Overview"),
                 *self.extra_menu_items,
             ]
+            if self.space_pass is not None and not any(act == "internalSpacePass" for act, _ in nav_items):
+                nav_items.append(("internalSpacePass", "Space-Pass"))
             nav_links = " ".join(f'<a href="indexInternal.es?action={act}{sq_amp}">{lbl}</a>' for act, lbl in nav_items)
             gal_link = '<a href="#" onclick="p_galaxy()">Galaxy</a>'
             html = (
@@ -858,6 +896,10 @@ class FakeSpaceInvasionServer:
         if action == "internalSynth":
             return url, self._render_synth_html()
 
+        if action == "internalSpacePass":
+            ap = self._active_planet()
+            return self._handle_space_pass_page(ap, url, qs, sq_amp)
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
 
     def _render_synth_html(self) -> str:
@@ -887,6 +929,121 @@ class FakeSpaceInvasionServer:
             f"SI_TPL.synth={{beta:false,sid:{sid_js},nodes:{json.dumps(nodes)},"
             f"items:{json.dumps(items)},skills:[],points:{json.dumps(points)},res:[500,0,0,0,0,0]}};"
             '</script><button id="save-path-center">Save</button></body></html>'
+        )
+
+    def _handle_space_pass_page(
+        self,
+        ap: dict[str, Any],
+        url: str,
+        qs: dict[str, list[str]],
+        sq_amp: str,
+    ) -> tuple[str, str]:
+        switcher = f'<form name="fselect">{self._planet_switcher_html("internalSpacePass")}</form>'
+        if self.space_pass is None:
+            return url, f"<html><body>{switcher}<div>Screen: internalSpacePass</div></body></html>"
+        if "getReward" in qs:
+            raw_stage = str(qs["getReward"][0])
+            raw_var = str(qs.get("v", ["0"])[0])
+            stage_num = int(raw_stage) if raw_stage.isdigit() else -1
+            self.action_log.append(
+                {
+                    "action": "space_pass_claim",
+                    "planet_id": ap["planet_id"],
+                    "stage": stage_num,
+                    "variant": raw_var,
+                }
+            )
+            for idx, task in enumerate(self.space_pass.get("tasks", [])):
+                if int(task.get("stage", idx + 1)) == stage_num:
+                    if not task.get("keep_control_after_claim", False):
+                        task["free_claimed"] = True
+                    break
+        return url, self._render_space_pass_html(switcher, sq_amp)
+
+    def _render_space_pass_controls(
+        self,
+        controls: Sequence[dict[str, Any]],
+        *,
+        stage: int,
+        sq_amp: str,
+    ) -> str:
+        parts: list[str] = []
+        for ctrl in controls:
+            tag = str(ctrl.get("tag") or "a").lower()
+            text = _html_escape(str(ctrl.get("text") or "Collect"))
+            attrs: list[str] = []
+            if "href" in ctrl and ctrl["href"] is not None:
+                raw_href = str(ctrl["href"]).replace("{sq_amp}", sq_amp)
+                attrs.append(f'href="{_html_escape(raw_href)}"')
+            elif tag == "a" and not ctrl.get("onclick"):
+                attrs.append(f'href="indexInternal.es?action=internalSpacePass&amp;getReward={stage}&amp;v=0{sq_amp}"')
+            if "onclick" in ctrl and ctrl["onclick"] is not None:
+                raw_oc = str(ctrl["onclick"]).replace("{sq_amp}", sq_amp)
+                attrs.append(f'onclick="{_html_escape(raw_oc)}"')
+            if ctrl.get("confirm_text"):
+                attrs.append(f'data-confirm-text="{_html_escape(str(ctrl["confirm_text"]))}"')
+            if ctrl.get("spacepass_url"):
+                raw_u = str(ctrl["spacepass_url"]).replace("{sq_amp}", sq_amp)
+                attrs.append(f'data-spacepass-url="{_html_escape(raw_u)}"')
+            attr_s = (" " + " ".join(attrs)) if attrs else ""
+            if tag == "input":
+                parts.append(f'<div><input type="button" value="{text}"{attr_s}/></div>')
+            else:
+                parts.append(f"<div><{tag}{attr_s}>{text}</{tag}></div>")
+        return "".join(parts)
+
+    def _render_space_pass_html(self, switcher: str, sq_amp: str) -> str:
+        sp = self.space_pass or {}
+        rt_text = _html_escape(str(sp.get("runtime_text") or "10:15:42:58"))
+        rt_secs = int(sp.get("runtime_seconds", 920578))
+        cards: list[str] = []
+        for idx, task in enumerate(sp.get("tasks", [])):
+            stage = int(task.get("stage", idx + 1))
+            period = _html_escape(str(task.get("period") or "Daily"))
+            raw_name = task.get("name")
+            name_html = "&nbsp;" if raw_name in (None, "", "&nbsp;") else _html_escape(str(raw_name))
+            desc = _html_escape(str(task.get("description") or ""))
+            done_s = _fmt_dot_int(int(task.get("done", 0)))
+            goal_s = _fmt_dot_int(int(task.get("goal", 1)))
+            b_price = task.get("booster_urplasma_price")
+            booster_html = ""
+            if b_price is not None:
+                p_str = _fmt_dot_int(int(b_price))
+                booster_html = (
+                    f'<div class="booster" id="booster-{stage}">'
+                    f'<div class="booster2">'
+                    f'<a href="indexInternal.es?action=internalSpacePass&amp;boost={stage}{sq_amp}" '
+                    f'onclick="boostTask({stage})">{p_str}</a>'
+                    f"</div></div>"
+                )
+            free_rew = "".join(f"<div>{_html_escape(str(r))}</div>" for r in task.get("free_rewards", []))
+            if task.get("free_claimed"):
+                free_ctrl_html = "<div>Collected</div>"
+            else:
+                free_ctrl_html = self._render_space_pass_controls(
+                    task.get("free_controls", ()), stage=stage, sq_amp=sq_amp
+                )
+            vip_rew = "".join(f"<div>{_html_escape(str(r))}</div>" for r in task.get("vip_rewards", []))
+            vip_ctrl_html = self._render_space_pass_controls(task.get("vip_controls", ()), stage=stage, sq_amp=sq_amp)
+            cards.append(
+                f'<div class="task-card" onmouseover="handleBoostOver({stage})">'
+                f"<div>{period}</div>"
+                f"<div>{name_html}<span>{desc}</span></div>"
+                f"<div>{done_s} / {goal_s}</div>"
+                f"{booster_html}"
+                f"<div><div>Free</div><div>{free_rew}{free_ctrl_html}</div></div>"
+                f"<div><div>VIP Pass</div><div>{vip_rew}{vip_ctrl_html}</div></div>"
+                f"</div>"
+            )
+        return (
+            f"<html><body>{switcher}"
+            f'<div class="bp-header">'
+            f'<div>runtime: <span id="counter-spacepass">{rt_text}</span></div>'
+            f"<script>window.SI_TPL = window.SI_TPL || {{}}; window.SI_TPL.spacePass = {{passLeft: {rt_secs}}};</script>"
+            f'<a href="indexInternal.es?action=internalSpacePass&amp;getPass=1{sq_amp}">buy for 500</a>'
+            f"</div>"
+            f"{''.join(cards)}"
+            f"</body></html>"
         )
 
     def _render_buildings_html(
@@ -1133,6 +1290,47 @@ class FakeSpaceInvasionServer:
             f'<input type="submit" value="Calculate"/></form></body></html>'
         )
 
+    def _galaxy_blackhole_snapshot(self, gal: int, sys_num: int) -> dict[str, Any]:
+        hole = self.alien_holes.get((gal, sys_num))
+        if hole is None:
+            return {"hasHole": False, "hole": None, "my": None, "shipdata": dict(self.alien_shipdata), "issue": None}
+        my_obj: dict[str, Any] = {
+            "points": int(self.account_points),
+            "ships": {"plan": dict(self.alien_plan_ships)},
+            "alien": {"ha": {"l": int(self.alien_ha_left), "m": int(self.alien_ha_max)}},
+        }
+        shipdata = {k: dict(v) for k, v in self.alien_shipdata.items()}
+        issue: Any = True
+        t_obj = hole.get("t")
+        if not isinstance(t_obj, dict):
+            issue = ""
+        elif self.alien_is_spectral:
+            issue = "Spectral black hole"
+        elif int(hole.get("al", 0)) <= 0:
+            issue = "No attacks left"
+        elif hole.get("att"):
+            issue = "Already attacked"
+        else:
+            lvl = int(hole.get("l", 0))
+            pts = int(self.account_points)
+            if not ((pts < 25_000_000 and lvl == 0) or (pts >= 25_000_000 and lvl > 0)):
+                issue = "Attack zone mismatch"
+            else:
+                tot_pow = sum(
+                    int(self.alien_plan_ships.get(sk, 0)) * float((shipdata.get(sk) or {}).get("damage", 0))
+                    for sk in self.alien_plan_ships
+                )
+                if tot_pow < float(t_obj.get("p", 0)):
+                    issue = "Not enough power"
+                else:
+                    req_s = t_obj.get("s") or {}
+                    for sk, sv in req_s.items():
+                        need = int(sv.get("a", 0)) if isinstance(sv, dict) else int(sv)
+                        if int(self.alien_plan_ships.get(str(sk), 0)) < need:
+                            issue = "Missing required ships"
+                            break
+        return {"hasHole": True, "hole": copy.deepcopy(hole), "my": my_obj, "shipdata": shipdata, "issue": issue}
+
     def _render_galaxy_html(self, gal: int, sys_num: int, sq_amp: str) -> str:
         by_pos = {int(s["position"]): s for s in self.galaxy_systems.get((gal, sys_num), [])}
         if self.galaxy_layout == "empty":
@@ -1145,6 +1343,15 @@ class FakeSpaceInvasionServer:
             f'<input type="submit" value="Show"/>'
             f"</form>"
         )
+        bh_html = ""
+        if (gal, sys_num) in self.alien_holes:
+            bh_html = (
+                f'<div id="hole-container" data-bh-gal="{gal}" data-bh-sys="{sys_num}">'
+                '<div class="bh-hit" onclick="si.clickBlackHole(event);">Black Hole</div>'
+                '<div id="blackhole-context"></div>'
+                '<div id="blackhole-attack" style="display:none;"></div>'
+                "</div>"
+            )
         if self.galaxy_layout == "modern_div":
             rows = []
             for pos in range(1, 17):
@@ -1160,7 +1367,7 @@ class FakeSpaceInvasionServer:
                     )
                 else:
                     rows.append(f'<div class="galaxy-row" data-pos="{pos}"><span class="pos">{pos}</span></div>')
-            return f"<html><body>{header}{nav_form}{''.join(rows)}</body></html>"
+            return f"<html><body>{header}{nav_form}{bh_html}{''.join(rows)}</body></html>"
 
         trs: list[str] = []
         for pos in range(1, 17):
@@ -1191,7 +1398,7 @@ class FakeSpaceInvasionServer:
                     trs.append(f"<tr><td></td><td>[{pos:02d}]</td><td></td><td></td><td></td></tr>")
                 else:
                     trs.append(f"<tr><td>{pos}</td><td></td><td></td><td></td></tr>")
-        return f"<html><body>{header}{nav_form}<table>{''.join(trs)}</table></body></html>"
+        return f"<html><body>{header}{nav_form}{bh_html}<table>{''.join(trs)}</table></body></html>"
 
     def _render_fleet_step1_html(self, ap: dict[str, Any], sq_amp: str) -> str:
         ships = ap.get("ships") or {}
@@ -1385,6 +1592,15 @@ class FakeSpaceInvasionServer:
                     '<div>left: <span id="counter-wave">03:17:53:07</span></div>'
                     "<div>2026-11-20 => 2026-11-26</div>"
                     "<div>Alien wave fleet assembled and ready.</div>"
+                    "<table><tr><td>Attacks:</td><td>0 / 100</td></tr>"
+                    "<tr><td>emblems looted:</td><td>0 / 1.500</td></tr>"
+                    "<tr><td>spice looted:</td><td>0 / 500.000</td></tr></table>"
+                    "<div>fleet strength (start): 4.800 (100%)</div>"
+                    "<div>fleet strength (current): 4.800 (100%)</div>"
+                    "<table><tr><td>Ship</td><td>remaining fleets / Start-Fleets</td></tr>"
+                    '<tr><td><a href="indexInternal.es?action=internalDetail&amp;type=ship&amp;id=1">Small transport</a></td><td>10 / 10</td></tr>'
+                    '<tr><td><a href="indexInternal.es?action=internalDetail&amp;type=ship&amp;id=2">Large transport</a></td><td>20 / 20</td></tr>'
+                    '<tr><td><a href="indexInternal.es?action=internalDetail&amp;type=ship&amp;id=4">Small fighter</a></td><td>10 / 10</td></tr></table>'
                     f'<a href="indexInternal.es?action=internalAlienScan{sq_amp}">Alien scanner</a>'
                     "</div></body></html>"
                 )
@@ -1420,6 +1636,22 @@ class FakeSpaceInvasionServer:
             return (
                 '<html><body><div class="page-content">'
                 f"<div>Screen: {action}</div><div>Alien Scanner</div>"
+                '<div class="bh-container bh-bg-l0" id="hole-9001" style="display: none;">'
+                '<a href="javascript:openGalaxyMapView(2, 380);"> [02:380] </a>'
+                '<div class="bh-container-normal"><div class="header">Attack:</div> 400</div>'
+                '<div class="bh-container-normal"><div class="header">Ships:</div>'
+                "<table><tr><td>2x</td><td>Small fighter</td></tr></table></div>"
+                '<div class="bh-container-normal"><div class="header">rewards:</div>'
+                '<table><tr><td>100.000</td><td>Spice</td></tr><tr><td>5</td><td><img src="/images/client/emblem.png"></td></tr></table></div>'
+                "</div>"
+                '<div class="bh-container bh-bg-l1" id="hole-9002" style="display: none;">'
+                '<a href="javascript:openGalaxyMapView(3, 125);"> [03:125] </a>'
+                '<div class="bh-container-normal"><div class="header">Attack:</div> 25.000</div>'
+                '<div class="bh-container-normal"><div class="header">Ships:</div> no ships</div>'
+                '<div class="bh-container-normal"><div class="header">rewards:</div>'
+                '<table><tr><td>2.500.000</td><td>Spice</td></tr><tr><td>20</td><td><img src="/images/client/emblem.png"></td></tr>'
+                '<tr><td>13</td><td><span class="mentor_star"></span></td></tr></table></div>'
+                "</div>"
                 f'<a href="indexInternal.es?action=internalAlien{sq_amp}">Back to wave</a>'
                 "</div></body></html>"
             )
@@ -1573,11 +1805,25 @@ class FakeWebElement:
     def clear(self) -> None:
         self._assert_fresh()
         self._tag["value"] = ""
+        self._sync_plan_ship_input("")
 
     def send_keys(self, keys: str) -> None:
         self._assert_fresh()
         cur = str(self._tag.get("value") or "")
-        self._tag["value"] = cur + str(keys)
+        new_val = cur + str(keys)
+        self._tag["value"] = new_val
+        self._sync_plan_ship_input(new_val)
+
+    def _sync_plan_ship_input(self, raw_val: str) -> None:
+        el_id = str(self._tag.get("id") or "")
+        if not el_id.startswith("plan-ship-") or self._frame_id is None:
+            return
+        frame = self._driver._frames[self._frame_id]
+        sid = el_id.removeprefix("plan-ship-")
+        plan_ships = frame.window_vars.setdefault("__siPlanShips", {})
+        if isinstance(plan_ships, dict):
+            s = raw_val.strip()
+            plan_ships[sid] = int(s) if s.isdigit() else 0
 
     def click(self) -> None:
         self._assert_fresh()
@@ -1589,10 +1835,14 @@ class FakeWebElement:
         if self._driver.server.inject_intercepted_clicks > 0 and self._frame_id == "F_Hauptframe":
             self._driver.server.inject_intercepted_clicks -= 1
             raise ElementClickInterceptedException("Simulated rahmen border click interception")
+        label = str(self._tag.get("id") or self._tag.get("onclick") or self._tag.name or "")
+        self._driver.native_click_log.append(label)
         self._perform_click()
 
     def _js_click(self) -> None:
         self._assert_fresh()
+        label = str(self._tag.get("id") or self._tag.get("onclick") or self._tag.name or "")
+        self._driver.js_click_log.append(label)
         self._perform_click()
 
     def _perform_click(self) -> None:
@@ -1641,10 +1891,64 @@ class FakeWebElement:
             return
 
         if tag_name == "input" and str(self._tag.get("type") or "").lower() == "checkbox":
+            if str(self._tag.get("id") or "") == "plan-hidden" and frame is not None:
+                if not self._driver.server.alien_force_hidden_checkbox_stick:
+                    frame.window_vars["__siPlanHidden"] = not bool(frame.window_vars.get("__siPlanHidden"))
+                self._driver._render_bh_plan_start(frame)
+                return
             if self._tag.has_attr("checked"):
                 del self._tag.attrs["checked"]
             else:
                 self._tag["checked"] = "checked"
+            return
+
+        onclick_str = str(self._tag.get("onclick") or "")
+        if frame is not None and "clickBlackHole" in onclick_str:
+            ctx_div = frame.soup.find(id="blackhole-context")
+            if ctx_div is not None:
+                ctx_div.clear()
+                ctx_div.append(
+                    BeautifulSoup(
+                        '<a href="#" onclick="si.planBlackHoleAttack(); return false;">Attack</a>', "html.parser"
+                    )
+                )
+            return
+
+        if frame is not None and "planBlackHoleAttack" in onclick_str:
+            self._driver._open_bh_plan_panel(frame)
+            return
+
+        if frame is not None and "startPlanFlight" in onclick_str:
+            self._driver._dispatch_bh_plan_flight(frame)
+            return
+
+        sq = self._driver.server.sid_query()
+        sq_amp = f"&{sq}" if sq else ""
+        el_onclick = str(self._tag.get("onclick") or "")
+        el_confirm = self._tag.get("data-confirm-text")
+        el_sp_url = str(self._tag.get("data-spacepass-url") or "")
+        if "boosttask(" in el_onclick.lower():
+            self._driver.server.action_log.append({"action": "space_pass_boost_FORBIDDEN", "onclick": el_onclick})
+            return
+        m_bp = re.search(r"collectBattlePassReward\(\s*(\d+)\s*,\s*(\d+)\s*\)", el_onclick)
+        bp_target = ""
+        if m_bp:
+            bp_target = f"indexInternal.es?action=internalSpacePass&getReward={m_bp.group(1)}&v={m_bp.group(2)}{sq_amp}"
+        elif el_sp_url:
+            bp_target = el_sp_url
+        elif tag_name == "a" and el_confirm:
+            raw_href = str(self._tag.get("href") or "")
+            if raw_href and raw_href != "#" and not raw_href.startswith("javascript:"):
+                bp_target = raw_href
+        if bp_target:
+            if el_confirm:
+
+                def _on_sp_accept(target: str = bp_target) -> None:
+                    self._driver._navigate_frame("F_Hauptframe", target)
+
+                self._driver._pending_alert = FakeAlert(self._driver, str(el_confirm), _on_sp_accept)
+            else:
+                self._driver._navigate_frame("F_Hauptframe", bp_target)
             return
 
         if tag_name == "a":
@@ -1868,6 +2172,8 @@ class FakeDriver:
         self._top_extra_html: list[str] = []
         self._top_abort_layer_html: str = server.top_abort_layer_html or ""
         self._pending_abort_url: Optional[str] = None
+        self.native_click_log: list[str] = []
+        self.js_click_log: list[str] = []
         self._cached_top_source: Optional[str] = None
         self._cached_top_soup: Optional[BeautifulSoup] = None
         sq = server.sid_query()
@@ -2133,6 +2439,33 @@ class FakeDriver:
                 self._navigate_frame("F_Hauptframe", form_action, form_data=fdata)
             return None
 
+        if "getBlackHoleIssue" in text and "shipdata" in text and frame is not None:
+            bh_g, bh_s = self._frame_bh_coords(frame)
+            return self.server._galaxy_blackhole_snapshot(bh_g, bh_s)
+
+        if "planShips" in text and "planHiddenFlight" in text and frame is not None:
+            plan_ships = dict(frame.window_vars.get("__siPlanShips") or {})
+            if self.server.alien_force_plan_ships_mismatch is not None:
+                plan_ships = dict(self.server.alien_force_plan_ships_mismatch)
+            return {
+                "planShips": plan_ships,
+                "planHiddenFlight": bool(frame.window_vars.get("__siPlanHidden")),
+            }
+
+        if "lastAlienFlightError" in text and "playerPlanAttack" in text and frame is not None:
+            bh_g, bh_s = self._frame_bh_coords(frame)
+            hole = self.server.alien_holes.get((bh_g, bh_s)) or {}
+            blk = frame.soup.find(id="blackhole-attack")
+            blk_style = str(blk.get("style") or "").replace(" ", "").lower() if blk is not None else ""
+            visible = bool(blk is not None and blk.decode_contents() != "" and "display:none" not in blk_style)
+            return {
+                "err": str(frame.window_vars.get("__siLastAlienFlightError") or ""),
+                "att": hole.get("att", False),
+                "playerPlanAttack": bool(frame.window_vars.get("__siPlayerPlanAttack")),
+                "planVisible": visible,
+                "loading": False,
+            }
+
         if "SI_TPL.menu.sid" in text:
             return self.server.menu_sid_js_value()
 
@@ -2157,6 +2490,115 @@ class FakeDriver:
             return frame.window_vars.get(m_ret_win.group(1), default_val)
 
         return None
+
+    def _frame_bh_coords(self, frame: _FrameState) -> tuple[int, int]:
+        holder = frame.soup.find(id="hole-container")
+        if holder is not None:
+            g_raw = str(holder.get("data-bh-gal") or "")
+            s_raw = str(holder.get("data-bh-sys") or "")
+            if g_raw.isdigit() and s_raw.isdigit():
+                return (int(g_raw), int(s_raw))
+        m_hdr = re.search(r"Galaxy\s*\[(\d+):(\d+)\]", frame.html)
+        if m_hdr:
+            return (int(m_hdr.group(1)), int(m_hdr.group(2)))
+        return (0, 0)
+
+    def _render_bh_plan_start(self, frame: _FrameState) -> None:
+        start_div = frame.soup.find(id="plan-start")
+        if start_div is None:
+            return
+        start_div.clear()
+        checked = ' checked="checked"' if frame.window_vars.get("__siPlanHidden") else ""
+        ha_lbl = (
+            f"Invisible attack ({self.server.alien_ha_left} / {self.server.alien_ha_max})"
+            if self.server.alien_ha_left > 0
+            else "Invisible attack (pay 5 Urplasma)"
+        )
+        bad_marker = self.server.alien_forbidden_start_marker
+        btn_attr = (
+            f' data-bad="{bad_marker}" onclick="si.startPlanFlight();"'
+            if bad_marker
+            else ' onclick="si.startPlanFlight();"'
+        )
+        btn_txt = f"Start ({bad_marker})" if bad_marker else "Start attack"
+        start_div.append(
+            BeautifulSoup(
+                f'<table><tr><td><input id="plan-hidden" type="checkbox" onclick="si.togglePlanAttackVisibility();"{checked}></td>'
+                f"<td>{ha_lbl}</td></tr></table>"
+                f"<div{btn_attr}>{btn_txt}</div>",
+                "html.parser",
+            )
+        )
+
+    def _open_bh_plan_panel(self, frame: _FrameState) -> None:
+        bh_g, bh_s = self._frame_bh_coords(frame)
+        snap = self.server._galaxy_blackhole_snapshot(bh_g, bh_s)
+        hole = snap.get("hole") or {}
+        req_s = ((hole.get("t") or {}).get("s") or {}) if isinstance(hole, dict) else {}
+        init_ships: dict[str, int] = {}
+        rows_html: list[str] = []
+        for sk in self.server.alien_plan_ships:
+            req_entry = req_s.get(sk)
+            prefill = int(req_entry.get("a", 0)) if isinstance(req_entry, dict) else int(req_entry or 0)
+            init_ships[sk] = prefill
+            rows_html.append(f'<input type="text" id="plan-ship-{sk}" value="{prefill}">')
+        frame.window_vars["__siPlanShips"] = init_ships
+        frame.window_vars["__siPlanHidden"] = self.server.alien_ha_left > 0
+        frame.window_vars["__siPlayerPlanAttack"] = True
+        frame.window_vars["__siLastAlienFlightError"] = ""
+        blk = frame.soup.find(id="blackhole-attack")
+        if blk is not None:
+            blk.clear()
+            blk.append(BeautifulSoup("".join(rows_html) + '<div id="plan-start"></div>', "html.parser"))
+            blk["style"] = "display:block;"
+            frame.hidden_ids.discard("blackhole-attack")
+            self._render_bh_plan_start(frame)
+
+    def _dispatch_bh_plan_flight(self, frame: _FrameState) -> None:
+        bh_g, bh_s = self._frame_bh_coords(frame)
+        hole = self.server.alien_holes.get((bh_g, bh_s))
+        if self.server.alien_flight_error:
+            frame.window_vars["__siLastAlienFlightError"] = self.server.alien_flight_error
+            return
+        plan_ships = dict(frame.window_vars.get("__siPlanShips") or {})
+        hidden = bool(frame.window_vars.get("__siPlanHidden"))
+        if hole is not None:
+            hole["att"] = True
+            hole["al"] = max(0, int(hole.get("al", 0)) - 1)
+        for sk, qty in plan_ships.items():
+            if int(qty) > 0:
+                self.server.alien_plan_ships[sk] = max(0, int(self.server.alien_plan_ships.get(sk, 0)) - int(qty))
+        if hidden and self.server.alien_ha_left > 0:
+            self.server.alien_ha_left -= 1
+        ap = self.server._active_planet()
+        self.server.launched_fleets.append(
+            {
+                "ts": self.server.clock.time(),
+                "origin_planet_id": ap["planet_id"],
+                "origin_coords": ap["coords"],
+                "target_coords": f"{bh_g:02d}:{bh_s:03d}:00",
+                "mission": "alien_attack",
+                "hidden": hidden,
+                "ships": {f"s{k}": int(v) for k, v in plan_ships.items() if int(v) > 0},
+            }
+        )
+        self.server.action_log.append(
+            {
+                "action": "alien_attack",
+                "hole_id": int((hole or {}).get("id", 0)),
+                "galaxy": bh_g,
+                "system": bh_s,
+                "hidden": hidden,
+                "ships": dict(plan_ships),
+            }
+        )
+        frame.window_vars["__siPlayerPlanAttack"] = False
+        frame.window_vars["__siLastAlienFlightError"] = ""
+        blk = frame.soup.find(id="blackhole-attack")
+        if blk is not None:
+            blk.clear()
+            blk["style"] = "display:none;"
+            frame.hidden_ids.add("blackhole-attack")
 
 
 class E2ETestHarness:

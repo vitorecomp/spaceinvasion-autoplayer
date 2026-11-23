@@ -28,28 +28,37 @@ def is_large_raid(action: PlannedAction) -> bool:
     return action.kind == "ATTACK" and LARGE_RAID_NOTE in (action.reason or "")
 
 
+def is_priority_raid_slot_action(action: PlannedAction) -> bool:
+    """Return True when `action` reserves a colony fleet slot above probes/transports/raids."""
+    return action.kind == "ALIEN_ATTACK" or is_large_raid(action)
+
+
 def keep_slots_for_large_raids(
     actions: Sequence[PlannedAction],
     used_by_pid: Mapping[int, int],
     max_by_pid: Mapping[int, int],
 ) -> list[PlannedAction]:
-    """Hold the other fleet actions of a colony while its large raids that are ready need its free slots.
+    """Hold the other fleet actions of a colony while its large raids or Alien attacks need its free slots.
 
     A stationing flight always waits, because it could take the hulls of the raid. Probes, transports,
-    recycling runs and other raids wait when the colony has no more free slots than large raids ready
-    to leave. A colony ship never waits for a raid. Nothing changes for a colony without a large raid
-    ready.
+    recycling runs and other raids wait when the colony has no more free slots than priority raids/Alien attacks
+    ready to leave. A colony ship never waits. Nothing changes for a colony without one ready.
     """
     ready: dict[int, int] = {}
     for act in actions:
-        if act.executable_now and is_large_raid(act):
+        if act.executable_now and is_priority_raid_slot_action(act):
             ready[act.planet_id] = ready.get(act.planet_id, 0) + 1
     if not ready:
         return list(actions)
     out: list[PlannedAction] = []
     for act in actions:
         waiting = ready.get(act.planet_id, 0)
-        if waiting <= 0 or not act.executable_now or act.kind not in _WAITING_KINDS or is_large_raid(act):
+        if (
+            waiting <= 0
+            or not act.executable_now
+            or act.kind not in _WAITING_KINDS
+            or is_priority_raid_slot_action(act)
+        ):
             out.append(act)
             continue
         used = max(0, used_by_pid.get(act.planet_id, 0))
@@ -62,4 +71,10 @@ def keep_slots_for_large_raids(
     return out
 
 
-__all__ = ["LARGE_RAID_HOLD_MARKER", "LARGE_RAID_NOTE", "is_large_raid", "keep_slots_for_large_raids"]
+__all__ = [
+    "LARGE_RAID_HOLD_MARKER",
+    "LARGE_RAID_NOTE",
+    "is_large_raid",
+    "is_priority_raid_slot_action",
+    "keep_slots_for_large_raids",
+]

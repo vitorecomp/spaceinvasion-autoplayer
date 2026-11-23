@@ -19,15 +19,15 @@ from backend.parsing import (
     parse_galaxy_system_html,
     parse_game_statistics,
     parse_home_metadata,
+    parse_space_pass,
     parse_synth_page,
     parse_universe_planet_limit,
     parse_universe_research_records,
 )
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
-from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.api.handlers._exec_nav_frames import resolve_navigate_action_source
 from backend.runtime.bridge._helpers import (
-    ALLOWED_MENU_ACTIONS,
     BRIDGE_RUNTIME_ERRORS,
     parse_command_int,
     redact_api_payload,
@@ -35,6 +35,7 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._ledgers_universe import record_universe_status
+from backend.runtime.bridge._space_pass import record_space_pass_observed
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
 from backend.session.executor import ActionExecutor
@@ -125,12 +126,18 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
             bridge.record_observed_fleet_slots_locked(nav_fp, nav_slots[0])
             bridge.lifecycle.persist_runtime_state()
         return nav_fp.planet_id if (nav_fp is not None and nav_fc) else None
+    if action == "internalSpacePass" and html:
+        parsed_sp = parse_space_pass(html)
+        if parsed_sp is not None:
+            record_space_pass_observed(ctx, parsed_sp)
+            bridge.publish_snapshot()
     if action in (
         "internalBuildings",
         "internalEconomy",
         "internalResearch",
         "internalWeaponFactory",
         "internalTransmitter",
+        "internalSpacePass",
     ):
         return GameBrowserClient._extract_selected_planet_id(html, action)
     return None
@@ -257,16 +264,18 @@ def cmd_navigate(bridge: BrowserBridgeFacade, params: NavigateParams) -> dict[st
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         client = session.get_client()
-        if not isinstance(params.action, str):
-            raise ApiRequestError(f"Unsupported menu action; allowed: {sorted(ALLOWED_MENU_ACTIONS)}")
-        action = params.action.strip()
-        if action not in ALLOWED_MENU_ACTIONS:
-            raise ApiRequestError(f"Unsupported menu action {action!r}; allowed: {sorted(ALLOWED_MENU_ACTIONS)}")
+        action, allowed_by = resolve_navigate_action_source(client, params.action)
         gal_int = parse_command_int("galaxy", params.galaxy, allow_none=True, min_val=1, max_val=1000)
         sys_int = parse_command_int("system", params.system, allow_none=True, min_val=1, max_val=1000)
         html = _navigate_open_html(client, action, params)
         _process_navigate_side_effects(bridge, action, html)
-        res_payload: dict[str, object] = {"ok": True, "command": "navigate", "action": action, "html_bytes": len(html)}
+        res_payload: dict[str, object] = {
+            "ok": True,
+            "command": "navigate",
+            "action": action,
+            "allowed_by": allowed_by,
+            "html_bytes": len(html),
+        }
         if action == "internalGalaxy":
             actual_gal, actual_sys, saved_slots = _process_navigate_galaxy(bridge, client, html, gal_int, sys_int)
             res_payload["scanned_targets"] = saved_slots

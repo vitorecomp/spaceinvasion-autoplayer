@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
-from backend.planner import research_program, starbase_program
+from backend.planner import alien_wave_rules, research_program, starbase_program
 from backend.planner.heuristics._assembly_guards import (
     append_hostile_escape_actions,
     append_negative_energy_guard,
@@ -18,7 +18,10 @@ from backend.planner.heuristics._assembly_pre import (
     append_warehouse_guards_and_cap_expansions,
 )
 from backend.planner.heuristics._assembly_rank import plan_tutorial_or_economy
-from backend.planner.heuristics._cargo_helpers import plan_raid_cargo_action
+from backend.planner.heuristics._cargo_helpers import (
+    hold_program_steps_for_p1_raid_cargo,
+    plan_raid_cargo_action,
+)
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _offer_map,
@@ -55,6 +58,7 @@ def _append_post_economy_phases(
     include_combat: bool,
     priority_resource_need: Mapping[int, object] | None,
     plan: list[PlannedAction],
+    alien_status: Mapping[str, object] | None = None,
 ) -> None:
     if state.tutorial and state.tutorial.can_complete:
         return
@@ -80,6 +84,22 @@ def _append_post_economy_phases(
     append_warehouse_guards_and_cap_expansions(
         state, active, planets_to_check, queued_counts, active_queue_full=active_queue_full, cfg=cfg, plan=plan
     )
+    if include_combat:
+        raid_cargo_act = plan_raid_cargo_action(
+            state,
+            cfg,
+            existing_plan=plan,
+            priority_resource_need=priority_resource_need,
+            now_ts=now_ts,
+        )
+        if raid_cargo_act is not None:
+            plan[:] = [
+                a
+                for a in plan
+                if not (a.kind == "BUILD_SHIP" and a.planet_id == raid_cargo_act.planet_id and a.target_id == 3)
+            ]
+            plan.append(raid_cargo_act)
+            hold_program_steps_for_p1_raid_cargo(state, plan, [raid_cargo_act])
     if include_combat and (
         not tutorial_actions
         or _tutorial_fight_task(state) is not None
@@ -102,20 +122,28 @@ def _append_post_economy_phases(
             )
         )
     if include_combat:
-        raid_cargo_act = plan_raid_cargo_action(
+        alien_atk_act = alien_wave_rules.plan_alien_attack_action(
             state,
             cfg,
-            existing_plan=plan,
-            priority_resource_need=priority_resource_need,
+            alien_status=alien_status,
             now_ts=now_ts,
         )
-        if raid_cargo_act is not None:
+        if alien_atk_act is not None:
+            plan.append(alien_atk_act)
+        alien_warship_act = alien_wave_rules.plan_alien_warship_action(
+            state,
+            cfg,
+            alien_status=alien_status,
+            existing_plan=plan,
+            priority_resource_need=priority_resource_need,
+        )
+        if alien_warship_act is not None:
             plan[:] = [
                 a
                 for a in plan
-                if not (a.kind == "BUILD_SHIP" and a.planet_id == raid_cargo_act.planet_id and a.target_id == 3)
+                if not (a.kind == "BUILD_SHIP" and a.planet_id == alien_warship_act.planet_id and a.target_id == 5)
             ]
-            plan.append(raid_cargo_act)
+            plan.append(alien_warship_act)
 
 
 def _append_planet_guards(
@@ -146,6 +174,7 @@ def _append_planet_guards(
             allow_remote=allow_remote,
             cfg=cfg,
             plan=plan,
+            projected_net=projected_net,
         )
         append_thermosolar_teardown_guard(
             state,
@@ -182,6 +211,7 @@ def _build_pre_throttle_plan(
     now_ts: float | None = None,
     include_combat: bool = True,
     priority_resource_need: Mapping[int, object] | None = None,
+    alien_status: Mapping[str, object] | None = None,
 ) -> tuple[list[PlannedAction], list[PlanetState]]:
     plan: list[PlannedAction] = []
     active = state.active_planet()
@@ -239,5 +269,6 @@ def _build_pre_throttle_plan(
         include_combat=include_combat,
         priority_resource_need=priority_resource_need,
         plan=plan,
+        alien_status=alien_status,
     )
     return plan, planets_to_check

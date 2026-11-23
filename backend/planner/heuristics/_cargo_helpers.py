@@ -360,6 +360,7 @@ def _fallback_inbound_cargo_by_planet(state: GameState) -> dict[int, dict[str, i
 from backend.planner.heuristics._raid_cargo import (  # noqa: E402
     RaidCargoPlan,
     compute_raid_cargo_target,
+    hold_program_steps_for_p1_raid_cargo,
     plan_raid_cargo_action,
     summarize_raid_cargo,
 )
@@ -368,6 +369,7 @@ __all__ = [
     "RaidCargoPlan",
     "compute_infra_transport_targets",
     "compute_raid_cargo_target",
+    "hold_program_steps_for_p1_raid_cargo",
     "plan_raid_cargo_action",
     "summarize_raid_cargo",
 ]

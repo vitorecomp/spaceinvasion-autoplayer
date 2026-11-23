@@ -1,0 +1,199 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "space_pass_claim",
+   "task": "Spacia"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "SPACE_PASS_CLAIM",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P2",
+   "reason": "Operator space_pass_claim Spacia",
+   "target_id": 0,
+   "target_level": null,
+   "target_name": "Spacia-Raid",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "after_task": null,
+  "clicked_control": null,
+  "command": "space_pass_claim",
+  "confirm_handled": null,
+  "confirm_text": null,
+  "control_disappeared": null,
+  "controls": [
+   {
+    "forbidden": true,
+    "href": "indexInternal.es?action=internalSpacePass&boost=4&sid=REDACTED",
+    "index": 0,
+    "onclick": "boostTask(4)",
+    "row": "booster",
+    "tag": "a",
+    "text": "35"
+   }
+  ],
+  "dry_run": true,
+  "eligible_free_control_count": 0,
+  "executed": false,
+  "inspection": {
+   "after_task": null,
+   "clicked_control": null,
+   "confirm_handled": null,
+   "confirm_text": null,
+   "control_disappeared": null,
+   "controls": [
+    {
+     "forbidden": true,
+     "href": "indexInternal.es?action=internalSpacePass&boost=4&sid=REDACTED",
+     "index": 0,
+     "onclick": "boostTask(4)",
+     "row": "booster",
+     "tag": "a",
+     "text": "35"
+    }
+   ],
+   "eligible_free_control_count": 0,
+   "page_planet_id": 20001,
+   "runtime": {
+    "seconds": 920578,
+    "text": "10:15:42:58"
+   },
+   "task": {
+    "booster_urplasma_price": 35,
+    "controls": [
+     {
+      "forbidden": true,
+      "href": "indexInternal.es?action=internalSpacePass&boost=4&sid=REDACTED",
+      "index": 0,
+      "onclick": "boostTask(4)",
+      "row": "booster",
+      "tag": "a",
+      "text": "35"
+     }
+    ],
+    "description": "Attack 100 times Spacia",
+    "done": 93,
+    "free_rewards": [
+     "200x Transmitter free-spins",
+     "10x Spice-Bonus (24h)"
+    ],
+    "goal": 100,
+    "index": 0,
+    "name": "Spacia-Raid",
+    "period": "All Time",
+    "vip_rewards": [
+     "25x Multi-Production (24h)"
+    ]
+   },
+   "task_html": "<div class=\"task-card\" onmouseover=\"handleBoostOver(4)\"><div>All Time</div><div>Spacia-Raid<span>Attack 100 times Spacia</span></div><div>93 / 100</div><div class=\"booster\" id=\"booster-4\"><div class=\"booster2\"><a href=\"indexInternal.es?action=internalSpacePass&amp;boost=4&amp;sid=REDACTED\" onclick=\"boostTask(4)\">35</a></div></div><div><div>Free</div><div><div>200x Transmitter free-spins</div><div>10x Spice-Bonus (24h)</div></div></div><div><div>VIP Pass</div><div><div>25x Multi-Production (24h)</div></div></div></div>"
+  },
+  "manual_queue": [],
+  "message": "[DRY-RUN] Space Pass task 'Spacia-Raid' (93/100): 0 eligible free control(s), 1 forbidden control(s).",
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 70487,
+    "metal": 96000,
+    "pig_iron": 71961,
+    "spice": 30500
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "ESCAPE_FLIGHT",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P0",
+   "reason": "Packed PigIron=71,961, Metal=96,000, Krypt=70,487, Spice=30,500 into 63 ships",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "Save -> 03:120:11",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "page_planet_id": 20001,
+  "runtime": {
+   "seconds": 920578,
+   "text": "10:15:42:58"
+  },
+  "task": {
+   "booster_urplasma_price": 35,
+   "controls": [
+    {
+     "forbidden": true,
+     "href": "indexInternal.es?action=internalSpacePass&boost=4&sid=REDACTED",
+     "index": 0,
+     "onclick": "boostTask(4)",
+     "row": "booster",
+     "tag": "a",
+     "text": "35"
+    }
+   ],
+   "description": "Attack 100 times Spacia",
+   "done": 93,
+   "free_rewards": [
+    "200x Transmitter free-spins",
+    "10x Spice-Bonus (24h)"
+   ],
+   "goal": 100,
+   "index": 0,
+   "name": "Spacia-Raid",
+   "period": "All Time",
+   "vip_rewards": [
+    "25x Multi-Production (24h)"
+   ]
+  },
+  "task_html": "<div class=\"task-card\" onmouseover=\"handleBoostOver(4)\"><div>All Time</div><div>Spacia-Raid<span>Attack 100 times Spacia</span></div><div>93 / 100</div><div class=\"booster\" id=\"booster-4\"><div class=\"booster2\"><a href=\"indexInternal.es?action=internalSpacePass&amp;boost=4&amp;sid=REDACTED\" onclick=\"boostTask(4)\">35</a></div></div><div><div>Free</div><div><div>200x Transmitter free-spins</div><div>10x Spice-Bonus (24h)</div></div></div><div><div>VIP Pass</div><div><div>25x Multi-Production (24h)</div></div></div></div>",
+  "validated": true,
+  "validation_error": null
+ }
+}

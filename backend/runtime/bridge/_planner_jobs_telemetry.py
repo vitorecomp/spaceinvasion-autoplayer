@@ -192,7 +192,7 @@ def get_planner_jobs_snapshot(
     }
 
 
-def _detect_drift_reason(
+def detect_drift_reason(
     ctx: BridgeContext,
     ledgers: LedgerTelemetryService,
     state: GameState,
@@ -221,6 +221,11 @@ def _detect_drift_reason(
             return "config_optimizer_changed"
 
     eff_cfg = cfg or ctx.strategy_config
+    from backend.core.catalog.solar_power import solar_settings_effective_key
+
+    if solar_settings_effective_key(eff_cfg) != solar_settings_effective_key(active_result.get("meta_parameters")):
+        return "solar_cells_config_changed"
+
     settled_pids = settled_normal_planet_ids(state, eff_cfg)
     co_res_for_pids = raw_co_res_for_pids if isinstance(raw_co_res_for_pids, Mapping) else None
     co_pids = co_non_placeholder_planet_ids(co_res_for_pids)
@@ -355,7 +360,7 @@ def evaluate_ai_drift_replan(
             now_ts=eff_now,
         )
 
-    reason = _detect_drift_reason(
+    reason = detect_drift_reason(
         ctx,
         ledgers,
         state,

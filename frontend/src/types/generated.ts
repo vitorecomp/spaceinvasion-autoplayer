@@ -274,6 +274,13 @@ export interface CancelResearchResponse {
   [key: string]: any;
 }
 
+export interface AlienAssembledShipData {
+  ship_id: number;
+  name: string;
+  remaining: number;
+  start: number;
+}
+
 export interface AlienShipOptionData {
   ship_id: number;
   name: string;
@@ -289,11 +296,19 @@ export interface AlienWavePageData {
   time_left: string;
   time_left_seconds: number | null;
   mypower: number;
+  start_fleet_strength: number | null;
   current_fleet_strength: number;
   current_fleet_strength_text: string | null;
   available_fleet_strength_text: string | null;
   ships: AlienShipOptionData[];
   page_text: string;
+  attacks_used: number | null;
+  attacks_max: number | null;
+  emblems_looted: number | null;
+  emblems_max: number | null;
+  spice_looted: number | null;
+  spice_limit: number | null;
+  assembled_ships: AlienAssembledShipData[];
 }
 
 export interface AlienWaveSetupResponse {
@@ -370,6 +385,145 @@ export interface AlienExploreResponse {
   [key: string]: any;
 }
 
+export interface AlienScannerHoleData {
+  hole_id: number;
+  galaxy: number;
+  system: number;
+  level_class: number | null;
+  required_power: number;
+  required_ships: Record<string, number>;
+  required_ship_ids: Record<string, number>;
+  reward_spice: number;
+  reward_emblems: number;
+  other_rewards: Record<string, number>;
+}
+
+export interface AlienScanResponse {
+  ok: boolean;
+  command: string;
+  alien?: AlienWavePageData | null;
+  holes?: AlienScannerHoleData[];
+  hole_count?: number;
+  [key: string]: any;
+}
+
+export interface AlienExpectedRewardsData {
+  spice: number;
+  emblems: number;
+  other: Record<string, number>;
+}
+
+export interface AlienAttackResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  validated: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  action?: PlannedActionData | null;
+  next_action?: PlannedActionData | null;
+  origin_planet_id?: number;
+  origin_coords?: string;
+  galaxy?: number;
+  system?: number;
+  hole?: Record<string, any> | null;
+  my?: Record<string, any> | null;
+  issue?: boolean | string | null;
+  planned_ships?: Record<string, number>;
+  planned_power?: number;
+  planned_capacity?: number;
+  expected_rewards?: AlienExpectedRewardsData | null;
+  invisible_attack?: boolean;
+  last_alien_flight_error?: string | null;
+  att?: boolean | number | string | null;
+  slot_free?: boolean | null;
+  [key: string]: any;
+}
+
+export interface SpacePassRuntimePayload {
+  text?: string | null;
+  seconds?: number | null;
+}
+
+export interface SpacePassControlPayload {
+  index?: number;
+  tag?: string;
+  text?: string;
+  href?: string | null;
+  onclick?: string | null;
+  row?: "free" | "vip" | "booster" | "unknown" | string;
+  forbidden?: boolean;
+  [key: string]: any;
+}
+
+export interface SpacePassTaskPayload {
+  index?: number;
+  period?: string;
+  name?: string;
+  description?: string;
+  done?: number | null;
+  goal?: number | null;
+  booster_urplasma_price?: number | null;
+  free_rewards?: string[];
+  vip_rewards?: string[];
+  controls?: SpacePassControlPayload[];
+  free_collected?: boolean;
+  [key: string]: any;
+}
+
+export interface SpacePassStatusPayload {
+  enabled?: boolean;
+  today_day_key?: string;
+  due?: boolean;
+  read_ts?: number;
+  read_day?: string;
+  runtime?: SpacePassRuntimePayload | null;
+  tasks?: SpacePassTaskPayload[];
+  claimed_keys?: string[];
+  [key: string]: any;
+}
+
+export interface SpacePassClaimInspection {
+  page_planet_id?: number | null;
+  runtime?: SpacePassRuntimePayload | null;
+  task?: SpacePassTaskPayload | null;
+  controls?: SpacePassControlPayload[];
+  eligible_free_control_count?: number;
+  task_html?: string | null;
+  after_task?: SpacePassTaskPayload | null;
+  control_disappeared?: boolean | null;
+  confirm_handled?: string | null;
+  confirm_text?: string | null;
+  clicked_control?: SpacePassControlPayload | null;
+  [key: string]: any;
+}
+
+export interface SpacePassClaimResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  validated: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  action?: PlannedActionData | null;
+  next_action?: PlannedActionData | null;
+  page_planet_id?: number | null;
+  runtime?: SpacePassRuntimePayload | null;
+  task?: SpacePassTaskPayload | null;
+  controls?: SpacePassControlPayload[];
+  eligible_free_control_count?: number;
+  task_html?: string | null;
+  after_task?: SpacePassTaskPayload | null;
+  control_disappeared?: boolean | null;
+  confirm_handled?: string | null;
+  confirm_text?: string | null;
+  clicked_control?: SpacePassControlPayload | null;
+  inspection?: SpacePassClaimInspection | null;
+  [key: string]: any;
+}
+
 export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
@@ -384,12 +538,16 @@ export interface StrategyConfigData {
   allow_galaxy_scan?: boolean;
   galaxy_scan_block_other_actions?: boolean;
   allow_raids?: boolean;
+  allow_alien_attacks?: boolean;
+  alien_warship_auto?: boolean;
+  alien_warship_max?: number;
   allow_pvp_in_az?: boolean;
   allow_colonize?: boolean;
   allow_transport?: boolean;
   allow_transmitter?: boolean;
   allow_free_building_upgrades?: boolean;
   allow_synth_nodes?: boolean;
+  space_pass_status_enabled?: boolean;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -1150,6 +1308,8 @@ export interface BotControlPayload {
   mode_override?: string | null;
   captcha_blocked?: boolean;
   captcha_message?: string | null;
+  space_pass_status?: SpacePassStatusPayload | null;
+  alien_status?: AlienStatusData | null;
   [key: string]: any;
 }
 
@@ -1219,6 +1379,7 @@ export interface RaidStatsPayload {
   overall?: RaidSliceStatsPayload;
   per_target?: Record<string, RaidSliceStatsPayload>;
   history?: Array<Record<string, any>>;
+  battle_reports?: Array<Record<string, any>>;
   bash_blocks?: Array<Record<string, any>>;
   blocked_targets?: Record<string, Record<string, any>>;
   telemetry_summary?: Record<string, any>;
@@ -1395,6 +1556,44 @@ export interface StarbaseStatusData {
   phase?: "factory" | "squadron" | "sink" | "waiting_research" | string;
 }
 
+export interface AlienStatusHoleData {
+  hole_id: number;
+  galaxy: number;
+  system: number;
+  level_class: number | null;
+  required_power: number;
+  required_ships: Record<string, number>;
+  required_ship_ids: Record<string, number>;
+  reward_spice: number;
+  reward_emblems: number;
+  other_rewards: Record<string, number>;
+  attacked: boolean;
+}
+
+export interface AlienStatusData {
+  window?: string;
+  time_left?: string;
+  time_left_seconds?: number | null;
+  wave_active?: boolean;
+  fleet_assembled?: boolean;
+  strength_start?: number | null;
+  strength_current?: number | null;
+  attacks_used?: number | null;
+  attacks_max?: number | null;
+  emblems_looted?: number | null;
+  emblems_max?: number | null;
+  spice_looted?: number | null;
+  spice_limit?: number | null;
+  remaining_ships?: Record<string, number>;
+  assembled_ships?: AlienAssembledShipData[];
+  holes?: AlienStatusHoleData[];
+  hole_blocks?: Record<string, number>;
+  last_scan_ts?: number;
+  last_navi_check_ts?: number;
+  navi_has_alien?: boolean | null;
+  [key: string]: any;
+}
+
 export interface UniverseStatusData {
   day?: string;
   planet_limit?: number | null;
@@ -1444,7 +1643,9 @@ export interface DashboardPayload {
   building_upgrades?: Record<string, any> | null;
   synth_status?: Record<string, any> | null;
   universe_status?: UniverseStatusData;
+  alien_status?: AlienStatusData;
   starbases?: StarbaseStatusData;
+  space_pass_status?: SpacePassStatusPayload | null;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
   delta?: boolean;
@@ -1518,6 +1719,19 @@ export interface PageFramesPayload {
   frames?: PageFrameInfo[];
   frame?: string | null;
   html_bytes?: number | null;
+  html?: string | null;
+  [key: string]: any;
+}
+
+export interface NavigatePayload {
+  ok?: boolean;
+  command?: string;
+  action?: string;
+  allowed_by?: "allowlist" | "menu";
+  html_bytes?: number;
+  scanned_targets?: number | null;
+  galaxy?: number | null;
+  system?: number | null;
   html?: string | null;
   [key: string]: any;
 }
@@ -1817,6 +2031,66 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "After starbase_first_squadron is met, emits a P2 BUILD_SHIP s16 x1 order at the hub whenever the hub's own stock covers one Imperial starbase above the cost reserved for the hub's next build and research steps. Never requests inter-planet transports.",
           "control": "checkbox",
           "defaultValue": true
+        },
+        {
+          "key": "solar_cells_mode",
+          "id": "cfg-solar_cells_mode",
+          "title": "Solar Cells Power Mode",
+          "boundsLabel": "default: off · off | trial | all",
+          "description": "Controls orbital Solar cells (s9) vs Fusion plant (b5) Merchant Spice-equivalent comparison (Pig iron 6 : Metal 2.5 : Kryptonite 3 : Spice 1). 'off' preserves legacy forbid_planetary_solar behavior; 'trial' enables Solar cells on solar_cells_trial_planet_id (overriding forbid_planetary_solar on that planet); 'all' enables cost-compared Solar cells across every colony. Updates take effect immediately in priority mode and trigger AI drift replanning when adaptive execution is active.",
+          "control": "select",
+          "defaultValue": "off",
+          "options": [
+            {
+              "value": "off",
+              "label": "off — Legacy Fusion / Asteroid Policy"
+            },
+            {
+              "value": "trial",
+              "label": "trial — Trial Colony Cost Comparison"
+            },
+            {
+              "value": "all",
+              "label": "all — All Colonies Cost Comparison"
+            }
+          ]
+        },
+        {
+          "key": "solar_cells_trial_planet_id",
+          "id": "cfg-solar_cells_trial_planet_id",
+          "title": "Solar Cells Trial Colony",
+          "boundsLabel": "default: 0 (None) · colony planet_id",
+          "description": "Selects the single owned colony planet_id allowed to use cost-compared orbital Solar cells (s9) when solar_cells_mode is 'trial' (0 leaves all colonies on legacy power policy). Takes precedence over forbid_planetary_solar on the selected colony while unselected colonies follow 'off'.",
+          "control": "planet-select",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 9223372036854775807,
+          "step": 1
+        },
+        {
+          "key": "solar_vs_fusion_cost_ratio",
+          "id": "cfg-solar_vs_fusion_cost_ratio",
+          "title": "Solar vs Fusion Cost Ratio Threshold",
+          "boundsLabel": "default: 0.5 · 0.05–5.0x",
+          "description": "Prefers orbital Solar cells (s9) over upgrading Fusion plant (b5) whenever the Spice-equivalent cost of cells supplying the Fusion energy delta (including Weapons factory level 1 once when b9 is 0) is at most this fraction of the Fusion upgrade cost. Accepts finite floats from 0.05 to 5.0.",
+          "control": "number",
+          "defaultValue": 0.5,
+          "min": 0.05,
+          "max": 5.0,
+          "step": 0.05
+        },
+        {
+          "key": "solar_cells_max_per_planet",
+          "id": "cfg-solar_cells_max_per_planet",
+          "title": "Max Solar Cells per Planet",
+          "boundsLabel": "default: 1000 · 0–100,000 cells",
+          "description": "Hard per-planet ceiling on stationed plus queued orbital Solar cells (s9). Once a solar-enabled planet reaches this cap, further energy demand falls back to Fusion plant (b5). Accepts integers from 0 to 100,000.",
+          "control": "number",
+          "defaultValue": 1000,
+          "min": 0,
+          "max": 100000,
+          "step": 50,
+          "unit": "cells"
         }
       ]
     },
@@ -2105,7 +2379,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-raid_cargo_auto",
           "title": "Auto-Grow Raid Transmitter Fleet",
           "boundsLabel": "default: true · boolean",
-          "description": "When enabled, measures total lootable stock across eligible undefended raid targets and compares total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. When below target, orders Transmitters (s3) in blocks of 40 (<40 owned) or 20 (>=40 owned) at the qualifying colony with the highest Weapons factory, paid strictly from local stock above its next build-step reserve.",
+          "description": "When enabled, measures total lootable stock across eligible undefended raid targets and compares total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. Uses 24h won-raid loot rate (or fallback excess-loot rate) to compute block payback hours: <= raid_cargo_fast_payback_hours promotes a P1 order ahead of research/starbase with transportable missing resources; <= 336h keeps a P2 local-surplus order; > 336h places no order.",
           "control": "checkbox",
           "defaultValue": true
         },
@@ -2132,6 +2406,50 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "min": 0,
           "max": 1000000,
           "step": 20,
+          "unit": "ships"
+        },
+        {
+          "key": "raid_cargo_fast_payback_hours",
+          "id": "cfg-raid_cargo_fast_payback_hours",
+          "title": "Raid Cargo Fast-Payback Hours",
+          "boundsLabel": "default: 6.0 · 0–336 h",
+          "description": "When the candidate Transmitter (s3) block pays back its Metal + Kryptonite cost within this many hours (measured from 24h won battle_reports loot or fallback excess loot), the order becomes P1, ignores the hub build reserve, pulls missing resources via transports, and ranks before Research and Starbase program steps. Accepts 0 to 336 hours.",
+          "control": "number",
+          "defaultValue": 6.0,
+          "min": 0.0,
+          "max": 336.0,
+          "step": 0.5,
+          "unit": "h"
+        },
+        {
+          "key": "allow_alien_attacks",
+          "id": "cfg-allow_alien_attacks",
+          "title": "Autonomous Alien Black Hole Attacks",
+          "boundsLabel": "default: false · boolean",
+          "description": "When enabled and the weekly Alien Wave fleet is assembled with remaining attacks, picks one P1 ALIEN_ATTACK at a time for the highest-emblem affordable Black Hole whose required ship types and power fit remaining wave capacity (white l1 below 25M points, l2+ at 25M+ points). Queued for fleet slots identically to a ready Large raid. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
+          "key": "alien_warship_auto",
+          "id": "cfg-alien_warship_auto",
+          "title": "Auto-Build Warships for Alien Wave",
+          "boundsLabel": "default: true · boolean",
+          "description": "When enabled and a recent Alien scanner lists white l1 Black Holes requesting Warships (s5) whose required power fits within the 25% tactical wave cap including the target Warships, orders missing Warships at P2 (minimum 10, clamped to 48h queue) from surplus above the origin colony's next build reserve, up to alien_warship_max. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "alien_warship_max",
+          "id": "cfg-alien_warship_max",
+          "title": "Max Auto-Built Alien Warships",
+          "boundsLabel": "default: 150 · 0–100000 ships",
+          "description": "Upper bound on total empire Warships (s5, docked + in-flight + queued) targeted by the automatic Alien Wave Warship rule when sizing up to scanned Black Hole requirements. Accepts 0 to 100000.",
+          "control": "number",
+          "defaultValue": 150,
+          "min": 0,
+          "max": 100000,
+          "step": 10,
           "unit": "ships"
         },
         {
@@ -2204,6 +2522,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "views/min"
         },
         {
+          "key": "space_pass_status_enabled",
+          "id": "cfg-space_pass_status_enabled",
+          "title": "Daily Space Pass Status Check",
+          "boundsLabel": "default: true · boolean",
+          "description": "Visits internalSpacePass read-only at normal priority once per Europe/Berlin calendar day (and never more than once every 6 hours) under page purpose 'space_pass' to track weekly Space Pass task progress and notify when a free reward is ready to claim. Never clicks any booster, VIP, or reward control automatically. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "ga_population_size",
           "id": "cfg-ga_population_size",
           "title": "Evolutionary Population Size",
@@ -2272,6 +2599,10 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_min_weapons_factory_level",
     "starbase_first_squadron",
     "starbase_sink_enabled",
+    "solar_cells_mode",
+    "solar_cells_trial_planet_id",
+    "solar_vs_fusion_cost_ratio",
+    "solar_cells_max_per_planet",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "home_galaxy_sweeps_per_day",
@@ -2305,11 +2636,16 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_cargo_auto",
     "raid_cargo_fill_share",
     "raid_cargo_max_transmitters",
+    "raid_cargo_fast_payback_hours",
+    "allow_alien_attacks",
+    "alien_warship_auto",
+    "alien_warship_max",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
     "max_actions_per_hour",
     "page_view_limit_per_minute",
+    "space_pass_status_enabled",
     "ga_population_size",
     "ga_generations",
     "ga_mutation_rate"
@@ -2338,7 +2674,10 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbases_fly_missions",
     "allow_pvp_in_az",
     "raid_cargo_auto",
-    "allow_fleetsave"
+    "allow_alien_attacks",
+    "alien_warship_auto",
+    "allow_fleetsave",
+    "space_pass_status_enabled"
   ],
   "number_defaults": {
     "max_planets": 11,
@@ -2349,6 +2688,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "storage_warn_ratio": 0.85,
     "starbase_min_weapons_factory_level": 13,
     "starbase_first_squadron": 3,
+    "solar_vs_fusion_cost_ratio": 0.5,
+    "solar_cells_max_per_planet": 1000,
     "home_galaxy_sweeps_per_day": 2,
     "home_galaxy_min_page_delay_seconds": 0.15,
     "home_galaxy_block_size": 50,
@@ -2365,6 +2706,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "recycle_min_res_per_hour": 0.0,
     "raid_cargo_fill_share": 0.5,
     "raid_cargo_max_transmitters": 600,
+    "raid_cargo_fast_payback_hours": 6.0,
+    "alien_warship_max": 150,
     "fleet_save_fuel_reserve_spice": 500,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,

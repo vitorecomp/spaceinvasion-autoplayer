@@ -16,6 +16,7 @@ from backend.planner.heuristics._common import (
 )
 from backend.planner.heuristics._types import (
     _BUDGET_RES_KEYS,
+    AI_ALIEN_FLEET_TAG,
     AI_INFRA_CARGO_TAG,
     AI_RAID_CARGO_TAG,
     SHIP_SLUG_BY_KEY,
@@ -128,6 +129,8 @@ def _filter_ship_actions(
         if act.kind != "BUILD_SHIP" or act.manual_queue_id is not None or not act.executable_now:
             continue
         sid = catalog.safe_optional_int(act.target_id, None)
+        if sid == catalog.SOLAR_CELL_ID and _safe_strategy_str(act.priority).upper() == "P1":
+            continue
         if sid == 10 and urg_s10:
             continue
         if sid in (1, 2) and urg_tr:
@@ -142,7 +145,8 @@ def _filter_ship_actions(
                 unit_obj = _resources_from_dict(info.get("base_cost", {}))
         unit_c = {rk: float(max(0, _safe_strategy_int(getattr(unit_obj, rk, 0), 0))) for rk in _BUDGET_RES_KEYS}
         need_c = {rk: unit_c[rk] * qty for rk in _BUDGET_RES_KEYS}
-        if AI_RAID_CARGO_TAG in _safe_strategy_str(act.reason):
+        reason_s = _safe_strategy_str(act.reason)
+        if AI_RAID_CARGO_TAG in reason_s or AI_ALIEN_FLEET_TAG in reason_s:
             continue
         if AI_INFRA_CARGO_TAG in _safe_strategy_str(act.reason):
             fit_units = qty

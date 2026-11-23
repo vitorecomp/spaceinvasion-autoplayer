@@ -71,6 +71,11 @@ class LedgerTelemetryService(_LedgersTxBuMixin, _LedgerGameStatsMixin, _SynthLed
     def max_fleet_slots_for_planet_locked(self, planet: PlanetState | None) -> int:
         return _fleet.max_fleet_slots_for_planet(self._ctx, planet)
 
+    def get_alien_status_locked(self, *, now_ts: float | None = None) -> dict[str, object]:
+        from backend.runtime.bridge._alien_status import get_alien_status
+
+        return get_alien_status(self._ctx, now_ts=now_ts)
+
     def record_transport_dispatch_locked(
         self,
         *,

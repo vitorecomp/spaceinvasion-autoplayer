@@ -220,7 +220,9 @@ class EmpirePathSimulator:
         self._queries.init_start_stocks(self)
         self.levels: list[dict[str, int]] = [int_mapping(p.get("levels")) for p in data.planets]
         self.research: dict[str, int] = int_mapping(data.problem.get("research_levels"))
-        self.solar: list[int] = [coerce_int(p.get("solar_cells"), 0) for p in data.planets]
+        self.solar: list[int] = [
+            coerce_int(p.get("solar_cells"), 0) + coerce_int(p.get("queued_solar_cells"), 0) for p in data.planets
+        ]
         self.founded: list[bool] = [bool(p.get("founded")) for p in data.planets]
         self.fields_used: list[int] = [sum(lvls.values()) for lvls in self.levels]
         self.next_step: list[int] = [0] * len(self.chain_steps)

@@ -1,0 +1,596 @@
+"""Unit tests for Alien Wave status schema, planner attack/Warship rules, slot priority, and Commander payloads."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from backend.core.alien_status import (
+    ALIEN_HOLE_BLOCK_SECONDS,
+    ALIEN_SCAN_INTERVAL_SECONDS,
+    alien_status_from_scan_result,
+    apply_alien_attack_failure_to_status,
+    apply_alien_attack_launch_to_status,
+    apply_alien_setup_to_status,
+    default_alien_status,
+    is_wave_window_active,
+    normalize_alien_status,
+    summarize_alien_for_plan_eval,
+)
+from backend.core.config import StrategyConfig
+from backend.core.model import BuildingOffer, EnergyBalance, GameState, PlanetState, PlannedAction, QueueJob, Resources
+from backend.planner.alien_wave_rules import (
+    compute_alien_warship_target,
+    plan_alien_attack_action,
+    plan_alien_warship_action,
+)
+from backend.planner.heuristics import (
+    AI_ALIEN_FLEET_TAG,
+    AI_RAID_CARGO_TAG,
+    plan_actions,
+    plan_fleet_and_attack_actions,
+)
+from backend.planner.heuristics._assembly_rank import plan_band_subrank
+from backend.planner.provenance import PLAN_TAG_ALIEN_FLEET, classify_plan_reason
+from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._ledgers_fleet import apply_fleet_slot_holds
+from backend.runtime.bridge._plan_helpers import hybrid_action_subrank
+from backend.runtime.commander._types import FLEET_ACTION_KINDS
+from backend.runtime.commander.payloads import action_to_command_payload
+
+
+def _planet(
+    pid: int,
+    coords: str,
+    *,
+    b9: int = 8,
+    b10: int = 2,
+    b1: int = 10,
+    res: Resources = Resources(500_000, 1_000_000, 500_000, 100_000),
+    ships: dict[str, int] | None = None,
+    planet_type: str = "normal",
+    offers: tuple[BuildingOffer, ...] = (),
+) -> PlanetState:
+    return PlanetState(
+        planet_id=pid,
+        name=f"P{pid}",
+        coords=coords,
+        planet_type=planet_type,
+        temperature=15,
+        fields_used=60,
+        fields_max=300,
+        resources=res,
+        storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+        energy=EnergyBalance(produced=4000, used=1500),
+        buildings={"b1": b1, "b5": 10, "b8": 10, "b9": b9, "b10": b10},
+        ships=dict(ships or {}),
+        building_offers=offers,
+    )
+
+
+def _state(
+    *planets: PlanetState,
+    points: int = 5_000_000,
+    queues: tuple[QueueJob, ...] = (),
+    researches: dict[str, int] | None = None,
+    raid_targets: tuple[dict[str, object], ...] = (),
+    ts: float = 1_700_000_000.0,
+) -> GameState:
+    default_res = {
+        "r1": 10,
+        "r2": 10,
+        "r3": 6,
+        "r4": 8,
+        "r5": 8,
+        "r6": 6,
+        "r7": 8,
+        "r8": 8,
+        "r9": 4,
+        "r15": 2,
+        "r17": 0,
+    }
+    if researches is not None:
+        default_res.update(researches)
+    return GameState(
+        timestamp=ts,
+        universe_id=31,
+        user_id=1,
+        nickname="tester",
+        planets=tuple(planets),
+        active_planet_id=planets[0].planet_id if planets else None,
+        account_points=points,
+        researches=default_res,
+        active_queues=queues,
+        raid_targets=raid_targets,
+        speedup_factor=1.0,
+    )
+
+
+def _assembled_status(
+    *,
+    holes: list[dict[str, object]],
+    remaining_ships: dict[str, int] | None = None,
+    strength_start: int = 4800,
+    strength_current: int = 4800,
+    attacks_used: int = 0,
+    attacks_max: int = 100,
+    last_scan_ts: float = 1_700_000_000.0,
+    time_left_seconds: int = 200_000,
+    hole_blocks: dict[str, float] | None = None,
+) -> dict[str, object]:
+    return normalize_alien_status(
+        {
+            "window": "2026-11-20 => 2026-11-26",
+            "time_left": "02:07:33:20",
+            "time_left_seconds": time_left_seconds,
+            "wave_active": True,
+            "fleet_assembled": True,
+            "strength_start": strength_start,
+            "strength_current": strength_current,
+            "attacks_used": attacks_used,
+            "attacks_max": attacks_max,
+            "emblems_looted": 0,
+            "emblems_max": 1500,
+            "spice_looted": 0,
+            "spice_limit": 500_000,
+            "remaining_ships": dict(remaining_ships or {"1": 40, "2": 20, "13": 10}),
+            "assembled_ships": [
+                {"ship_id": int(sid), "name": f"Ship {sid}", "remaining": cnt, "start": cnt}
+                for sid, cnt in sorted(
+                    (remaining_ships or {"1": 40, "2": 20, "13": 10}).items(), key=lambda kv: int(kv[0])
+                )
+            ],
+            "holes": holes,
+            "hole_blocks": dict(hole_blocks or {}),
+            "last_scan_ts": last_scan_ts,
+            "navi_has_alien": True,
+        },
+        now_ts=last_scan_ts,
+    )
+
+
+def test_alien_status_lifecycle_transitions_and_plan_eval_summary() -> None:
+    empty = default_alien_status()
+    assert empty["wave_active"] is False and empty["holes"] == [] and empty["hole_blocks"] == {}
+
+    scan_raw = {
+        "alien": {
+            "fleet_assembled": True,
+            "wave_window": "2026-11-20 => 2026-11-26",
+            "time_left": "02:00:00:00",
+            "time_left_seconds": 172_800,
+            "start_fleet_strength": 5000,
+            "current_fleet_strength": 4800,
+            "attacks_used": 1,
+            "attacks_max": 100,
+            "emblems_looted": 8,
+            "emblems_max": 1500,
+            "spice_looted": 12_007,
+            "spice_limit": 500_000,
+            "assembled_ships": [
+                {"ship_id": 13, "name": "Battleship", "remaining": 10, "start": 10},
+                {"ship_id": 2, "name": "Large transport", "remaining": 20, "start": 20},
+            ],
+        },
+        "holes": [
+            {
+                "hole_id": 9001,
+                "galaxy": 2,
+                "system": 380,
+                "level_class": 1,
+                "required_power": 72,
+                "required_ships": {},
+                "required_ship_ids": {},
+                "reward_spice": 12_007,
+                "reward_emblems": 8,
+                "other_rewards": {},
+            },
+            {
+                "hole_id": 9002,
+                "galaxy": 2,
+                "system": 385,
+                "level_class": 1,
+                "required_power": 500,
+                "required_ships": {},
+                "required_ship_ids": {},
+                "reward_spice": 50_000,
+                "reward_emblems": 25,
+                "other_rewards": {},
+            },
+        ],
+    }
+    st = alien_status_from_scan_result(scan_raw, scanned_at_ts=1000.0, navi_has_alien=True)
+    assert st["wave_active"] is True
+    assert st["strength_start"] == 5000 and st["strength_current"] == 4800
+    assert st["remaining_ships"] == {"2": 20, "13": 10}
+    assert is_wave_window_active(st, now_ts=1000.0) is True
+    assert is_wave_window_active(st, now_ts=1000.0 + 172_800.0) is False
+
+    # Failure adds 6h block; launch marks attacked, increments attacks_used, deducts ships & power.
+    st_blk = apply_alien_attack_failure_to_status(st, galaxy=2, system=385, now_ts=1100.0)
+    assert st_blk["hole_blocks"] == {"2:385": 1100.0 + ALIEN_HOLE_BLOCK_SECONDS}
+    ev_blk = summarize_alien_for_plan_eval(st_blk, now_ts=1100.0)
+    assert ev_blk["best_hole"] is not None and ev_blk["best_hole"]["coords"] == "02:380"
+
+    st_launched = apply_alien_attack_launch_to_status(
+        st_blk,
+        galaxy=2,
+        system=380,
+        planned_ships={13: 1},
+        planned_power=300.0,
+        now_ts=1200.0,
+    )
+    assert st_launched["attacks_used"] == 2
+    assert st_launched["remaining_ships"] == {"2": 20, "13": 9}
+    assert st_launched["strength_current"] == 4500
+    assert st_launched["holes"][0]["attacked"] is True
+
+    # Setup mutation preserves holes & unexpired blocks.
+    st_setup = apply_alien_setup_to_status(st_launched, scan_raw["alien"], now_ts=1300.0)
+    assert len(st_setup["holes"]) == 2 and "2:385" in st_setup["hole_blocks"]
+    assert ALIEN_SCAN_INTERVAL_SECONDS == 21_600
+
+
+def test_allow_alien_attacks_eligibility_tiebreakers_origin_and_reason() -> None:
+    # Two normal colonies: P11 closer to [02:380] (even if active P10 is further), plus a raid planet ignored.
+    p_far = _planet(10, "01:100:01")
+    p_near = _planet(11, "02:375:05")
+    p_raid = _planet(12, "02:380:01", planet_type="raid")
+    state = _state(p_far, p_near, p_raid, points=5_000_000)
+
+    holes = [
+        # Missing required Warship -> ineligible
+        {
+            "hole_id": 1,
+            "galaxy": 2,
+            "system": 378,
+            "level_class": 1,
+            "required_power": 9540,
+            "required_ship_ids": {"5": 106},
+            "reward_spice": 500_000,
+            "reward_emblems": 500,
+        },
+        # l3 above AZ (<25M) -> ineligible
+        {
+            "hole_id": 2,
+            "galaxy": 2,
+            "system": 381,
+            "level_class": 3,
+            "required_power": 50,
+            "required_ship_ids": {},
+            "reward_spice": 900_000,
+            "reward_emblems": 999,
+        },
+        # Blocked for 6h -> ineligible
+        {
+            "hole_id": 3,
+            "galaxy": 2,
+            "system": 382,
+            "level_class": 1,
+            "required_power": 60,
+            "required_ship_ids": {},
+            "reward_spice": 50_000,
+            "reward_emblems": 8,
+        },
+        # Tie on emblems (8), higher power (150) -> loses tiebreak to power 72
+        {
+            "hole_id": 4,
+            "galaxy": 2,
+            "system": 383,
+            "level_class": 1,
+            "required_power": 150,
+            "required_ship_ids": {},
+            "reward_spice": 99_000,
+            "reward_emblems": 8,
+        },
+        # Winner: l1, 8 emblems, least required_power 72; 1 Battleship covers 300 >= 72, + 2 Small transport for 12,007 Spice
+        {
+            "hole_id": 5,
+            "galaxy": 2,
+            "system": 380,
+            "level_class": 1,
+            "required_power": 72,
+            "required_ship_ids": {},
+            "reward_spice": 12_007,
+            "reward_emblems": 8,
+        },
+    ]
+    status = _assembled_status(
+        holes=holes,
+        remaining_ships={"1": 10, "13": 5},
+        strength_current=4800,
+        hole_blocks={"2:382": 1_700_005_000.0},
+    )
+
+    assert plan_alien_attack_action(state, StrategyConfig(), alien_status=status) is None
+    cfg_on = StrategyConfig(allow_alien_attacks=True)
+    act = plan_alien_attack_action(state, cfg_on, alien_status=status, now_ts=1_700_000_000.0)
+    assert act is not None
+    assert act.priority == "P1" and act.kind == "ALIEN_ATTACK"
+    assert act.planet_id == 11 and act.planet_coords == "02:375:05"
+    assert act.target_id == 5 and act.target_name == "g=2,s=380"
+    assert (
+        act.reason
+        == "Alien attack [02:380]: 8 emblems + 12,007 Spice for power 72; sending 2 Small transport, 1 Battleship"
+    )
+
+    # Without transport hulls (only Battleships remaining), exact 1 Battleship reason format matches spec.
+    status_bs_only = _assembled_status(
+        holes=[holes[-1]],
+        remaining_ships={"13": 5},
+        strength_current=4800,
+    )
+    act_bs = plan_alien_attack_action(state, cfg_on, alien_status=status_bs_only, now_ts=1_700_000_000.0)
+    assert act_bs is not None
+    assert act_bs.reason == "Alien attack [02:380]: 8 emblems + 12,007 Spice for power 72; sending 1 Battleship"
+
+    # Also verify >=25M tier switches eligibility to level_class >= 2 (l3 at [02:381]).
+    st_high = replace(state, account_points=30_000_000)
+    act_high = plan_alien_attack_action(st_high, cfg_on, alien_status=status, now_ts=1_700_000_000.0)
+    assert act_high is not None and act_high.target_name == "g=2,s=381"
+
+    # Once block expires after 6h and [02:380] is marked attacked, next cycle picks [02:382] immediately.
+    st_after = apply_alien_attack_launch_to_status(
+        status, galaxy=2, system=380, planned_ships={13: 1}, planned_power=300.0, now_ts=1_700_005_000.0
+    )
+    act_next = plan_alien_attack_action(state, cfg_on, alien_status=st_after, now_ts=1_700_005_001.0)
+    assert act_next is not None and act_next.target_name == "g=2,s=382"
+
+    # Both Priority mode and Hybrid/Fleet AI mode emit ALIEN_ATTACK when enabled.
+    prio = plan_actions(state, config=cfg_on, alien_status=status, now_ts=1_700_000_000.0)
+    assert any(a.kind == "ALIEN_ATTACK" and a.target_name == "g=2,s=380" for a in prio)
+    fleet = plan_fleet_and_attack_actions(state, config=cfg_on, alien_status=status, now_ts=1_700_000_000.0)
+    assert any(a.kind == "ALIEN_ATTACK" and a.target_name == "g=2,s=380" for a in fleet)
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_alien_attack_slot_priority_overrides_spy_transport_station_yields_to_colonize(pg_dsn: str) -> None:
+    p1 = _planet(1, "02:380:01", b10=0, ships={"s10": 5, "s2": 10, "s8": 1})
+    state = _state(p1)
+    ctx = BridgeContext(db_url=pg_dsn, log_dir=None)
+    try:
+        ctx.strategy_config = StrategyConfig(
+            reserved_spy_slots=1,
+            allow_transport=True,
+            allow_colonize=True,
+            allow_alien_attacks=True,
+        )
+
+        spy = PlannedAction(
+            priority="P1",
+            kind="SPY",
+            planet_id=1,
+            planet_coords="02:380:01",
+            target_name="02:380:05",
+            reason="Spy",
+            executable_now=True,
+        )
+        tr = PlannedAction(
+            priority="P1",
+            kind="TRANSPORT",
+            planet_id=1,
+            planet_coords="02:380:01",
+            target_name="02:380:06",
+            reason="Tr",
+            executable_now=True,
+        )
+        st_act = PlannedAction(
+            priority="P2",
+            kind="STATION",
+            planet_id=1,
+            planet_coords="02:380:01",
+            target_name="02:380:07",
+            reason="St",
+            executable_now=True,
+        )
+        al = PlannedAction(
+            priority="P1",
+            kind="ALIEN_ATTACK",
+            planet_id=1,
+            planet_coords="02:380:01",
+            target_name="g=2,s=380",
+            reason="Alien attack [02:380]: 8 emblems + 1 Spice for power 72; sending 1 Battleship",
+            executable_now=True,
+        )
+
+        held = apply_fleet_slot_holds(ctx, state, [al, spy, tr, st_act])
+        by_kind = {a.kind: a for a in held}
+        assert by_kind["ALIEN_ATTACK"].executable_now is True
+        assert by_kind["SPY"].executable_now is False
+        assert by_kind["TRANSPORT"].executable_now is False
+        assert by_kind["STATION"].executable_now is False
+
+        # Yields to COLONIZE when colony ship reservation fills available slot(s).
+        col = PlannedAction(
+            priority="P1",
+            kind="COLONIZE",
+            planet_id=1,
+            planet_coords="02:380:01",
+            target_name="02:380:09",
+            reason="Col",
+            executable_now=True,
+        )
+        held_col = apply_fleet_slot_holds(ctx, state, [col, al])
+        col_by = {a.kind: a for a in held_col}
+        assert col_by["COLONIZE"].executable_now is True
+        assert col_by["ALIEN_ATTACK"].executable_now is False
+        assert "reserved for colony" in col_by["ALIEN_ATTACK"].reason.lower()
+    finally:
+        if ctx.db is not None:
+            ctx.db.close()
+
+
+def test_alien_warship_rule_25pct_math_queues_reserves_min_10_48h_and_order() -> None:
+    # Account tactical strength: 130 * 300 (Battleships) = 39_000 -> +106*90 = 48_540; 25% = 12_135 >= 9_540 (fits!)
+    # +127*90 = 50_430; 25% = 12_607.5 >= 11_430 (fits!)
+    # Hub has b9=12 and next P1 building offer reserving 200k M, 100k K, 0 S; stock has surplus for 40 Warships.
+    next_bld = BuildingOffer(1, "Pig iron mine", 10, 11, Resources(0, 200_000, 100_000, 0), True, "Build")
+    p_low_wf = _planet(10, "02:100:01", b9=6, res=Resources(0, 5_000_000, 5_000_000, 5_000_000), ships={"s13": 130})
+    p_hub = _planet(
+        11,
+        "02:380:12",
+        b9=12,
+        res=Resources(0, 200_000 + 40 * 8000, 100_000 + 40 * 4000, 40 * 300),
+        offers=(next_bld,),
+    )
+    p_raid = _planet(12, "02:380:09", b9=20, planet_type="raid", res=Resources(0, 9_000_000, 9_000_000, 9_000_000))
+    state = _state(p_low_wf, p_hub, p_raid)
+
+    holes = [
+        {
+            "hole_id": 1001,
+            "galaxy": 2,
+            "system": 378,
+            "level_class": 1,
+            "required_power": 9_540,
+            "required_ship_ids": {"5": 106},
+            "reward_emblems": 500,
+        },
+        {
+            "hole_id": 1002,
+            "galaxy": 2,
+            "system": 384,
+            "level_class": 1,
+            "required_power": 11_430,
+            "required_ship_ids": {"5": 127},
+            "reward_emblems": 500,
+        },
+        {
+            "hole_id": 1003,
+            "galaxy": 2,
+            "system": 385,
+            "level_class": 1,
+            "required_power": 30_000,  # Does NOT fit 25% of (39_000 + 150*90 = 52_500 -> 13_125 < 30_000)
+            "required_ship_ids": {"5": 150},
+            "reward_emblems": 900,
+        },
+    ]
+    status = _assembled_status(holes=holes)
+    p1_res = PlannedAction(
+        priority="P1",
+        kind="BUILD",
+        planet_id=11,
+        planet_coords="02:380:12",
+        target_id=1,
+        target_name="Pig iron mine",
+        target_level=11,
+        cost=Resources(0, 200_000, 100_000, 0),
+        reason="Next mine build",
+        executable_now=True,
+    )
+
+    plan_res = compute_alien_warship_target(state, StrategyConfig(), alien_status=status, existing_plan=[p1_res])
+    assert plan_res.target == 127
+    assert plan_res.matching_holes == 2
+    assert plan_res.max_emblems == 500
+    assert plan_res.planet_id == 11  # highest normal b9 (ignores raid b9=20)
+    assert plan_res.order_qty == 40
+    assert plan_res.action is not None
+    assert plan_res.action.priority == "P2" and plan_res.action.kind == "BUILD_SHIP" and plan_res.action.target_id == 5
+    assert plan_res.action.reason == "[Alien fleet target] 40 Warships: 2 holes ask for up to 127, 500 emblems each"
+    assert classify_plan_reason("BUILD_SHIP", plan_res.action.reason)[0] == PLAN_TAG_ALIEN_FLEET
+
+    # Queued Warships count toward owned_s5: 120 queued leaves missing=7 (<10) -> no new order!
+    q_s5 = QueueJob(
+        category="fleet",
+        name="120x Warship",
+        detail="Shipyard",
+        finish_ts=1_700_005_000.0,
+        origin_coords="02:100:01",
+        target_level=120,
+    )
+    st_q = _state(p_low_wf, p_hub, queues=(q_s5,))
+    assert plan_alien_warship_action(st_q, StrategyConfig(), alien_status=status, existing_plan=[p1_res]) is None
+
+    # Busy hub shipyard stops order cleanly.
+    q_busy = QueueJob(
+        category="ship",
+        name="10x Transmitter",
+        detail="Building",
+        finish_ts=1_700_005_000.0,
+        origin_coords="02:380:12",
+        target_level=10,
+    )
+    st_busy = _state(p_low_wf, p_hub, queues=(q_busy,))
+    assert plan_alien_warship_action(st_busy, StrategyConfig(), alien_status=status, existing_plan=[p1_res]) is None
+
+    # Surplus < 10 -> minimum 10 skips order.
+    p_poor = replace(p_hub, resources=Resources(0, 200_000 + 9 * 8000, 100_000 + 9 * 4000, 9 * 300))
+    st_poor = _state(p_low_wf, p_poor)
+    assert plan_alien_warship_action(st_poor, StrategyConfig(), alien_status=status, existing_plan=[p1_res]) is None
+
+    # Ordering in BOTH Priority (plan_band_subrank) and Hybrid AI (hybrid_action_subrank):
+    # [Raid cargo target] < [Alien fleet target] < Starbase program sink
+    rc = PlannedAction(
+        priority="P2",
+        kind="BUILD_SHIP",
+        planet_id=11,
+        planet_coords="02:380:12",
+        target_id=3,
+        target_name="Transmitter",
+        reason=f"{AI_RAID_CARGO_TAG} 40 Transmitters",
+    )
+    wf = plan_res.action
+    sb = PlannedAction(
+        priority="P2",
+        kind="BUILD_SHIP",
+        planet_id=11,
+        planet_coords="02:380:12",
+        target_id=16,
+        target_name="Imperial starbase",
+        reason="Starbase program: Imperial starbase sink",
+    )
+    assert plan_band_subrank(rc) < plan_band_subrank(wf) < plan_band_subrank(sb)
+    assert hybrid_action_subrank(rc) < hybrid_action_subrank(wf) < hybrid_action_subrank(sb)
+
+    # Integer-exact 25% tactical threshold & singular "1 hole asks" phrasing + 48h cap check:
+    # Base strength 100*300 = 30,000 + 20*90 = 31,800 -> exact 25% = 7,950.
+    p_single = _planet(11, "02:380:12", b9=4, res=Resources(0, 50_000_000, 50_000_000, 50_000_000), ships={"s13": 100})
+    st_exact = _state(p_single)
+    exact_fit = _assembled_status(
+        holes=[
+            {
+                "hole_id": 1,
+                "galaxy": 2,
+                "system": 390,
+                "level_class": 1,
+                "required_power": 7950,
+                "required_ship_ids": {"5": 20},
+                "reward_emblems": 500,
+            }
+        ]
+    )
+    exact_miss = _assembled_status(
+        holes=[
+            {
+                "hole_id": 1,
+                "galaxy": 2,
+                "system": 390,
+                "level_class": 1,
+                "required_power": 7951,
+                "required_ship_ids": {"5": 20},
+                "reward_emblems": 500,
+            }
+        ]
+    )
+    assert plan_alien_warship_action(st_exact, StrategyConfig(), alien_status=exact_miss) is None
+    act_single = plan_alien_warship_action(st_exact, StrategyConfig(), alien_status=exact_fit)
+    assert act_single is not None
+    assert act_single.reason == "[Alien fleet target] 20 Warships: 1 hole asks for up to 20, 500 emblems each"
+
+
+def test_commander_payload_and_fleet_kind_for_alien_attack() -> None:
+    assert "ALIEN_ATTACK" in FLEET_ACTION_KINDS
+    act = PlannedAction(
+        priority="P1",
+        kind="ALIEN_ATTACK",
+        planet_id=11,
+        planet_coords="02:375:05",
+        target_id=5,
+        target_name="g=2,s=380",
+        reason="Alien attack [02:380]: 8 emblems + 12,007 Spice for power 72; sending 1 Battleship",
+        executable_now=True,
+    )
+    payload = action_to_command_payload(act, dry_run=False)
+    assert payload == {"command": "alien_attack", "galaxy": 2, "system": 380, "planet_id": 11, "dry_run": False}

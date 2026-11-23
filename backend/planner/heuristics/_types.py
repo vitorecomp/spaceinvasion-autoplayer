@@ -87,6 +87,7 @@ _PLAN_ORDER_NO_RANK: int = 10**9
 # Plan v2/v4 infrastructure cargo target constants
 AI_INFRA_CARGO_TAG: str = "[Plan infra cargo target]"
 AI_RAID_CARGO_TAG: str = "[Raid cargo target]"
+AI_ALIEN_FLEET_TAG: str = "[Alien fleet target]"
 INFRA_TRANSPORT_INCOME_SHARE: float = 0.25
 INFRA_TRANSPORT_MIN_UTILIZATION: float = 0.5
 INFRA_TRANSPORT_MAX_BATCH: int = 10

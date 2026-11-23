@@ -26,6 +26,7 @@ from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
 )
+from backend.planner.heuristics._queues import queued_solar_cells_for_planet
 from backend.planner.heuristics._tutorial_tasks import _milestone_helper_ship_id
 from backend.planner.heuristics._types import (
     _SLUG_TO_SHIP_KEY,
@@ -117,6 +118,21 @@ def _resolve_ship_offer_meta(
     return str(info.get("name") or ship_slug), _resources_from_dict(info.get("base_cost", {}))
 
 
+def _skip_forbidden_planetary_solar(
+    planet: PlanetState,
+    config: StrategyConfig,
+    ship_slug: str,
+    tutorial_ship_ids: set[int],
+) -> bool:
+    return (
+        ship_slug == "solar-cells"
+        and _norm_planet_type(planet) != "asteroid"
+        and bool(getattr(config, "forbid_planetary_solar", False))
+        and not catalog.solar_cells_planet_enabled(config, planet.planet_id)
+        and 9 not in tutorial_ship_ids
+    )
+
+
 def _build_shipyard_target_action(
     *,
     state: GameState,
@@ -132,14 +148,7 @@ def _build_shipyard_target_action(
     infra_slugs: set[str],
     configured_floor: Mapping[str, int] | None,
 ) -> tuple[PlannedAction | None, bool, int]:
-    if target_cnt <= 0:
-        return None, False, 0
-    if (
-        ship_slug == "solar-cells"
-        and _norm_planet_type(planet) != "asteroid"
-        and bool(getattr(config, "forbid_planetary_solar", False))
-        and 9 not in tutorial_ship_ids
-    ):
+    if target_cnt <= 0 or _skip_forbidden_planetary_solar(planet, config, ship_slug, tutorial_ship_ids):
         return None, False, 0
     skey = _SLUG_TO_SHIP_KEY.get(ship_slug)
     if not skey or len(skey) > 8 or not skey[1:].isascii() or not skey[1:].isdigit():
@@ -152,6 +161,12 @@ def _build_shipyard_target_action(
         return None, False, sid_num
 
     owned = max(0, _safe_strategy_int(planet.ships.get(skey, offer.owned if offer is not None else 0), 0))
+    if skey == catalog.SOLAR_CELL_KEY:
+        owned += queued_solar_cells_for_planet(
+            state, planet, is_active_planet=(planet.planet_id == state.active_planet_id)
+        )
+        if catalog.solar_cells_planet_enabled(config, planet.planet_id):
+            target_cnt = min(target_cnt, catalog.resolve_solar_params(config).max_per_planet)
     if adaptive:
         owned += max(0, _safe_strategy_int(flying_here.get(skey, 0), 0))
     need = target_cnt - owned

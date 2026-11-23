@@ -1,26 +1,30 @@
-"""Registration entrypoint for all 23 browser execution API commands."""
+"""Registration entrypoint for all browser execution API commands."""
 
 from __future__ import annotations
 
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._exec_alien import register_alien_handlers
+from backend.runtime.api.handlers._exec_alien_attack import register_alien_attack_handlers
 from backend.runtime.api.handlers._exec_build import register_build_handlers
 from backend.runtime.api.handlers._exec_economy import register_economy_handlers
 from backend.runtime.api.handlers._exec_fleet import register_fleet_core_handlers
 from backend.runtime.api.handlers._exec_fleet_attack import register_fleet_combat_handlers
 from backend.runtime.api.handlers._exec_fleet_logistics import register_fleet_logistics_handlers
 from backend.runtime.api.handlers._exec_nav import register_nav_handlers
+from backend.runtime.api.handlers._exec_space_pass import register_space_pass_handlers
 from backend.runtime.api.handlers._exec_synth import register_synth_handlers
 from backend.runtime.api.registry import CommandRegistry
 
 
 def register_execution_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register all 24 browser execution commands onto `registry`."""
+    """Register all browser execution commands onto `registry`."""
     register_nav_handlers(registry)
     register_alien_handlers(registry)
+    register_alien_attack_handlers(registry)
     register_synth_handlers(registry)
     register_build_handlers(registry)
     register_economy_handlers(registry)
     register_fleet_core_handlers(registry)
     register_fleet_logistics_handlers(registry)
     register_fleet_combat_handlers(registry)
+    register_space_pass_handlers(registry)

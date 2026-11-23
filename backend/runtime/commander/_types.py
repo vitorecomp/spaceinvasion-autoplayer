@@ -52,7 +52,7 @@ SESSION_RECOVERY_MARKERS: tuple[str, ...] = (
 )
 
 FLEET_ACTION_KINDS: frozenset[str] = frozenset(
-    {"ATTACK", "SPY", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
+    {"ATTACK", "ALIEN_ATTACK", "SPY", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
 )
 
 PARALLEL_BUILD_KINDS: frozenset[str] = frozenset({"BUILD", "DEMOLISH_BUILDING"})
@@ -302,6 +302,7 @@ class BotControlSnapshot:
     transmitter_status: dict[str, object] | None = None
     building_upgrades: dict[str, object] | None = None
     synth_status: dict[str, object] | None = None
+    alien_status: dict[str, object] | None = None
     strategy_config_raw: Mapping[str, object] | None = None
 
 

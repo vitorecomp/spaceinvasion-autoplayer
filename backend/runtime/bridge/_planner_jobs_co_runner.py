@@ -7,9 +7,11 @@ import logging
 import threading
 import time
 
+from backend.core.catalog import normalize_solar_cells_mode, resolve_solar_params
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
 from backend.planner import config_optimizer as co_mod
+from backend.planner.config_optimizer._solar_co import SOLAR_OPT_PARAM_KEYS
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, redact_api_payload, safe_api_int
@@ -135,7 +137,7 @@ def finish_job_record(
         return dict(target), ctx.planner_closed
 
 
-def _prepare_config_opt_params(
+def prepare_config_opt_params(
     active_co: Mapping[str, object] | None,
     persisted_specs: Mapping[str, str],
     custom_names: Mapping[str, str],
@@ -166,6 +168,15 @@ def _prepare_config_opt_params(
     base_params["max_planets"] = (
         max(1, int(max_planets_cap)) if max_planets_cap is not None else max(1, safe_api_int(cfg.max_planets, 11))
     )
+    live_solar = resolve_solar_params(cfg)
+    if live_solar.mode == "off":
+        for s_key in SOLAR_OPT_PARAM_KEYS:
+            base_params.pop(s_key, None)
+    else:
+        base_params["solar_cells_mode"] = normalize_solar_cells_mode(live_solar.mode)
+        base_params["solar_cells_trial_planet_id"] = live_solar.trial_planet_id
+        base_params["solar_vs_fusion_cost_ratio"] = live_solar.vs_fusion_cost_ratio
+        base_params["solar_cells_max_per_planet"] = live_solar.max_per_planet
     if isinstance(params, Mapping):
         base_params.update(dict(params))
         if "planet_specializations" in params:
@@ -187,6 +198,9 @@ def _prepare_config_opt_params(
                 slot_f[str(bk)] = max(slot_f.get(str(bk), 0), max(0, safe_api_int(lv, 0)))
     base_params["reserved_floors_by_planet"] = merged_floors
     return base_params, merged_floors, previous_result
+
+
+_prepare_config_opt_params = prepare_config_opt_params
 
 
 def _run_config_opt_worker(
@@ -313,7 +327,7 @@ def start_config_optimizer_job(
         cfg = ctx.strategy_config
         eff_max_p = effective_max_planets(ctx, cfg=cfg)
 
-    base_params, merged_floors, previous_result = _prepare_config_opt_params(
+    base_params, merged_floors, previous_result = prepare_config_opt_params(
         active_co,
         persisted_specs,
         custom_names,

@@ -93,6 +93,8 @@ def test_dashboard_combat_overview_and_config_validation(tmp_path: Path) -> None
         assert rc["s3_queued"] == 0
         assert rc["block"] == 40
         assert rc["factory_busy"] is False
+        assert rc["loot_per_cargo_per_hour"] == pytest.approx(0.25)
+        assert rc["payback_hours"] == pytest.approx(0.8)
 
         cmb_res = bridge.handle_command({"command": "combat_overview", "refresh": False})
         assert cmb_res["ok"] is True
@@ -105,6 +107,7 @@ def test_dashboard_combat_overview_and_config_validation(tmp_path: Path) -> None
                     "raid_cargo_auto": False,
                     "raid_cargo_fill_share": 0.25,
                     "raid_cargo_max_transmitters": 300,
+                    "raid_cargo_fast_payback_hours": 12.0,
                 },
             }
         )
@@ -112,9 +115,12 @@ def test_dashboard_combat_overview_and_config_validation(tmp_path: Path) -> None
         assert bridge.ctx.strategy_config.raid_cargo_auto is False
         assert bridge.ctx.strategy_config.raid_cargo_fill_share == pytest.approx(0.25)
         assert bridge.ctx.strategy_config.raid_cargo_max_transmitters == 300
+        assert bridge.ctx.strategy_config.raid_cargo_fast_payback_hours == pytest.approx(12.0)
 
         with pytest.raises(Exception, match="raid_cargo_fill_share"):
             bridge.handle_command({"command": "update_config", "config": {"raid_cargo_fill_share": 0.01}})
+        with pytest.raises(Exception, match="raid_cargo_fast_payback_hours"):
+            bridge.handle_command({"command": "update_config", "config": {"raid_cargo_fast_payback_hours": 400.0}})
     finally:
         bridge.close()
 
@@ -154,5 +160,103 @@ def test_postprocess_exempts_raid_cargo_from_infra_and_spare_ledgers(tmp_path: P
         )
         assert recorded_infra == []
         assert recorded_spare == []
+    finally:
+        bridge.close()
+
+
+def test_battle_reports_in_db_drive_raid_cargo_payback_and_hybrid_rank(tmp_path: Path) -> None:
+    import time
+
+    from backend.parsing.models import InboxMessage
+
+    bridge = _make_bridge(tmp_path)
+    try:
+        now = time.time()
+        st = _sample_state()
+        p1_lab = PlanetState(
+            planet_id=st.planets[0].planet_id,
+            name=st.planets[0].name,
+            coords=st.planets[0].coords,
+            temperature=st.planets[0].temperature,
+            fields_used=st.planets[0].fields_used,
+            fields_max=st.planets[0].fields_max,
+            energy=st.planets[0].energy,
+            planet_type=st.planets[0].planet_type,
+            buildings={**st.planets[0].buildings, "b8": 8},
+            resources=Resources(0, 5_000_000, 5_000_000, 500_000),
+            storage=st.planets[0].storage,
+            ships=st.planets[0].ships,
+        )
+        extras = tuple(
+            PlanetState(
+                planet_id=200 + i,
+                name=f"Colony-{i}",
+                coords=f"02:381:{1 + i:02d}",
+                temperature=20,
+                fields_used=10,
+                fields_max=300,
+                energy=EnergyBalance(500, 400),
+                planet_type="normal",
+                resources=Resources(),
+                storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+            )
+            for i in range(10)
+        )
+        st = GameState(
+            universe_id=st.universe_id,
+            user_id=st.user_id,
+            nickname=st.nickname,
+            timestamp=now,
+            speedup_factor=st.speedup_factor,
+            active_planet_id=st.active_planet_id,
+            planets=(p1_lab, *extras),
+            researches={"r1": 10, "r2": 10, "r3": 10, "r4": 8, "r5": 8, "r6": 7},
+            specs=st.specs,
+            raid_targets=({**st.raid_targets[0], "last_spied_ts": now - 600.0},),
+        )
+        bridge.state_cache.record_state(st, fetched_home=True)
+        # 7 s3 = 1,750,000 cargo_have. 42,000,000 loot in last 24h -> rate = 42M / (24 * 1.75M) = 1.0/h -> 0.2 h!
+        assert bridge.ctx.db is not None
+        bridge.ctx.db.record_game_messages(
+            [
+                InboxMessage(
+                    msg_uid="br-24h-1",
+                    server_msg_id="br-24h-1",
+                    folder_type="combat",
+                    category="battle_report",
+                    coords="02:382:07",
+                    subject="Battle report",
+                    body_text="Attacker wins",
+                    parsed_data={
+                        "outcome": "win",
+                        "loot": {
+                            "pig_iron": 10_000_000,
+                            "metal": 12_000_000,
+                            "kryptonite": 15_000_000,
+                            "spice": 5_000_000,
+                        },
+                    },
+                )
+            ],
+            ts=now - 3600.0,
+        )
+        cmb_res = bridge.handle_command({"command": "combat_overview", "refresh": False})
+        assert cmb_res["ok"] is True
+        rc = cmb_res["combat"]["raid_cargo"]
+        assert rc["loot_per_cargo_per_hour"] == pytest.approx(1.0)
+        assert rc["payback_hours"] == pytest.approx(0.2)
+
+        # In hybrid ai_planner mode, P1 Raid cargo also ranks strictly before P1 Research program (Warp engine).
+        bridge.handle_command({"command": "update_config", "config": {"allow_shipyard": True, "allow_research": True}})
+        bridge.ctx.db.record_ai_planner_run({"steps": [], "meta_parameters": {}}, set_active=True, ts=now)
+        bridge.ctx.active_ai_cache = None
+        dash = bridge.dashboard(refresh=False)
+        assert dash["combat"]["raid_cargo"] == rc
+        assert bridge.ctx.last_state is not None
+        actions = bridge.plan_assembly.plan_with_context(bridge.ctx.last_state)
+        idx_rc = next(i for i, a in enumerate(actions) if a.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in a.reason)
+        idx_res = next(i for i, a in enumerate(actions) if a.kind == "RESEARCH" and "Warp engine" in a.target_name)
+        assert actions[idx_rc].priority == "P1"
+        assert idx_rc < idx_res
     finally:
         bridge.close()

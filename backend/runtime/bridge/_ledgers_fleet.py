@@ -25,9 +25,11 @@ from backend.runtime.bridge._helpers import safe_api_int
 from backend.runtime.bridge._helpers_sig import fleet_subrank
 
 _FLEET_COOLDOWN_KINDS: frozenset[str] = frozenset(
-    {"ATTACK", "SPY", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
+    {"ATTACK", "ALIEN_ATTACK", "SPY", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
 )
-_FLEET_HOLD_KINDS: frozenset[str] = frozenset({"SPY", "TRANSPORT", "COLONIZE", "STATION", "ATTACK", "RECYCLE"})
+_FLEET_HOLD_KINDS: frozenset[str] = frozenset(
+    {"SPY", "TRANSPORT", "COLONIZE", "STATION", "ATTACK", "RECYCLE", "ALIEN_ATTACK"}
+)
 _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 
@@ -222,7 +224,7 @@ def _maybe_hold_reason(
 ) -> tuple[str, str] | None:
     if used_slots >= max_slots:
         return "full", f"[Hold: Fleet slots full ({used_slots}/{max_slots} in flight)]"
-    if is_large_raid(act):
+    if act.kind == "ALIEN_ATTACK" or is_large_raid(act):
         eff_res = tr_res = st_res = 0  # first in line: only a colony ship keeps a slot from it
     if eff_res > 0 and used_slots >= max_slots - eff_res:
         return (
@@ -239,7 +241,7 @@ def _maybe_hold_reason(
             f"[Hold: Fleet slot reserved for Transport ({used_slots}/{max_slots} in flight, {tr_res} reserved)]",
         )
     if (
-        act.kind in ("STATION", "ATTACK", "RECYCLE")
+        act.kind in ("STATION", "ATTACK", "RECYCLE", "ALIEN_ATTACK")
         and col_res > 0
         and used_slots >= max_slots - eff_res - tr_res - col_res
     ):
@@ -248,7 +250,7 @@ def _maybe_hold_reason(
             f"[Hold: Fleet slot reserved for Colony ship ({used_slots}/{max_slots} in flight, {col_res} reserved)]",
         )
     if (
-        act.kind in ("ATTACK", "RECYCLE")
+        act.kind in ("ATTACK", "RECYCLE", "ALIEN_ATTACK")
         and st_res > 0
         and used_slots >= max_slots - eff_res - tr_res - col_res - st_res
     ):

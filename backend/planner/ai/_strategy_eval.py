@@ -13,7 +13,9 @@ from backend.planner.ai._sim_types import (
     SimulatorView,
     Vec4,
     int_mapping,
+    mapping_or_empty,
 )
+from backend.planner.ai._solar_eval import append_solar_energy_steps, collect_bundle_changes, fill_payback_solar_cells
 from backend.planner.ai._types import PATH_ACCELERATOR_KEYS, PATH_MINE_KEYS, PATH_NEVER
 from backend.planner.ai.problem import planet_hourly_output
 from backend.planner.config_optimizer import RESOURCE_KEYS, WAREHOUSE_KEYS, full_cost
@@ -47,9 +49,17 @@ def value_of(values: Vec4, amounts: Sequence[float]) -> float:
     return values[0] * amounts[0] + values[1] * amounts[1] + values[2] * amounts[2] + values[3] * amounts[3]
 
 
-def planet_gain(sim: SimulatorView, planet: int, changes: Mapping[str, int]) -> Vec4:
-    """Compute net hourly resource gain from applying ``changes`` on ``planet``."""
-    after = planet_hourly_output(sim.changed_totals(planet, changes))
+def planet_gain(sim: SimulatorView, planet: int, changes: Mapping[str, int], *, extra_solar: int = 0) -> Vec4:
+    """Compute net hourly resource gain from applying ``changes`` (plus optional ``extra_solar``) on ``planet``."""
+    if extra_solar > 0:
+        merged = dict(sim.levels[planet])
+        for k, v in changes.items():
+            merged[k] = int(v)
+        after = planet_hourly_output(
+            sim.planet_totals(planet, merged, sim.solar[planet] + extra_solar, sim.research["r1"], sim.research["r2"])
+        )
+    else:
+        after = planet_hourly_output(sim.changed_totals(planet, changes))
     before = sim.output[planet]
     keep = sim.keep
     dl_b10 = 0
@@ -157,24 +167,28 @@ def collect_enablers(
 
 
 def energy_steps(sim: SimulatorView, planet: int, totals: Sequence[float]) -> list[int]:
-    """Return planned Fusion plant (``b5``) steps needed to cover an energy deficit on ``planet``."""
+    """Return planned Fusion plant (``b5``) and/or Solar cell (``s9``) steps covering energy deficit."""
     energy_produced, energy_used = totals[6], totals[7]
     if energy_used <= energy_produced + 1e-9:
         return []
-    chain = sim.build_chains[planet].get("b5")
-    if chain is None or sim.next_step[chain] >= len(sim.chain_steps[chain]):
-        return []
     temperature = sim.temperature[planet]
     mining, energy = sim.research["r1"], sim.research["r2"]
-    standing = sim.levels[planet].get("b5", 0)
-    standing_energy = sim.level_flows("b5", standing, temperature, mining, energy)[6] if standing > 0 else 0.0
+    covered = energy_produced
     needed: list[int] = []
-    for step in sim.chain_steps[chain][sim.next_step[chain] :]:
-        needed.append(step)
-        fusion_energy = sim.level_flows("b5", sim.level_to[step], temperature, mining, energy)[6]
-        if energy_used <= energy_produced - standing_energy + fusion_energy + 1e-9:
-            break
-    return needed
+    chain = sim.build_chains[planet].get("b5")
+    if chain is not None and sim.next_step[chain] < len(sim.chain_steps[chain]):
+        standing = sim.levels[planet].get("b5", 0)
+        standing_energy = sim.level_flows("b5", standing, temperature, mining, energy)[6] if standing > 0 else 0.0
+        for step in sim.chain_steps[chain][sim.next_step[chain] :]:
+            needed.append(step)
+            fusion_energy = sim.level_flows("b5", sim.level_to[step], temperature, mining, energy)[6]
+            covered = energy_produced - standing_energy + fusion_energy
+            if energy_used <= covered + 1e-9:
+                return needed
+    cell_e = game_data.solar_cell_energy_per_unit(temperature, energy)
+    return append_solar_energy_steps(
+        sim, planet, energy_used=energy_used, covered=covered, cell_e=cell_e, needed=needed
+    )
 
 
 def compute_research_gain(sim: SimulatorView, key: str, cache: dict[str, tuple[int, Vec4]]) -> Vec4:
@@ -208,9 +222,11 @@ def compute_colony_payback(
 ) -> float:
     """Estimate peak cumulative payback ratio of founding ``planet`` and upgrading its mines."""
     target = int_mapping(sim.planets[planet].get("target_levels"))
+    missing_s9 = max(0, int_mapping(mapping_or_empty(sim.planets[planet].get("missing_ships"))).get("s9", 0))
+    tok_target = {**target, "_s9": missing_s9} if missing_s9 > 0 else target
     token: ColonyCacheKey = (
         sim.temperature[planet],
-        tuple(sorted(target.items())),
+        tuple(sorted(tok_target.items())),
         tuple(sorted(sim.levels[planet].items())),
     )
     cached = cache.get(token)
@@ -218,9 +234,12 @@ def compute_colony_payback(
         return cached
     mining, energy = sim.research["r1"], sim.research["r2"]
     solar, keep, fixed_cc = sim.solar[planet], sim.keep, sim.fleet_command_center_level
+    cell_e = game_data.solar_cell_energy_per_unit(sim.temperature[planet], energy) if missing_s9 > 0 else 0.0
+    s9_cost = game_data.solar_cell_cost()
+    s9_price = sum(values[pos] * float(s9_cost.get(resource, 0)) for pos, resource in enumerate(RESOURCE_KEYS))
 
-    def supply_value(levels: Mapping[str, int]) -> float:
-        output = planet_hourly_output(sim.planet_totals(planet, levels, solar, mining, energy))
+    def supply_value(levels: Mapping[str, int], solar_cnt: int = solar) -> float:
+        output = planet_hourly_output(sim.planet_totals(planet, levels, solar_cnt, mining, energy))
         slots = 1 + (levels.get("b10", 0) if fixed_cc is None else fixed_cc)
         return sum(values[pos] * keep[pos] * (output[pos + 1] + slots * sim.slot_attack[pos]) for pos in range(4))
 
@@ -229,34 +248,48 @@ def compute_colony_payback(
         return sum(values[pos] * float(cost[resource]) for pos, resource in enumerate(RESOURCE_KEYS))
 
     levels = dict(sim.levels[planet])
+    solar_cur = solar
+    solar_max = solar + missing_s9
     ship = sim.colonize_step[planet]
     spent = value_of(values, sim.cost[ship]) if ship >= 0 else 0.0
-    current = supply_value(levels)
+    current = supply_value(levels, solar_cur)
     added = current
     best = (added / spent) if spent > 0.0 else 0.0
     for _ in range(depth):
-        choice: tuple[float, dict[str, int], float, float] | None = None
+        choice: tuple[float, dict[str, int], int, float, float] | None = None
         for bkey in PATH_MINE_KEYS:
             level = levels.get(bkey, 0) + 1
             if level > target.get(bkey, 0):
                 continue
             trial = dict(levels)
             trial[bkey] = level
+            trial_solar = solar_cur
             price = level_price(bkey, level)
             while True:
-                totals = sim.planet_totals(planet, trial, solar, mining, energy)
+                totals = sim.planet_totals(planet, trial, trial_solar, mining, energy)
                 fusion = trial.get("b5", 0) + 1
                 if totals[7] <= totals[6] + 1e-9 or fusion > target.get("b5", 0):
                     break
                 trial["b5"] = fusion
                 price += level_price("b5", fusion)
-            val = supply_value(trial) - current
+            if cell_e > 0.0 and target.get("b9", 0) >= 1 and trial_solar < solar_max:
+                totals = sim.planet_totals(planet, trial, trial_solar, mining, energy)
+                trial_solar, added_s9_price = fill_payback_solar_cells(
+                    totals[6],
+                    totals[7],
+                    cell_e=cell_e,
+                    trial_solar=trial_solar,
+                    solar_max=solar_max,
+                    s9_price=s9_price,
+                )
+                price += added_s9_price
+            val = supply_value(trial, trial_solar) - current
             ratio = val / price if price > 0.0 else 0.0
             if val > 0.0 and (choice is None or ratio > choice[0]):
-                choice = (ratio, trial, val, price)
+                choice = (ratio, trial, trial_solar, val, price)
         if choice is None:
             break
-        _, levels, val, price = choice
+        _, levels, solar_cur, val, price = choice
         current += val
         added += val
         spent += price
@@ -322,11 +355,8 @@ def offer_step(
         for position in range(4):
             cost[position] += enabler_cost[position]
     if enablers and bundle_planet >= 0:
-        changes = {sim.key[step]: sim.level_to[step]}
-        for enabler in enablers:
-            if sim.kind[enabler] == "build" and sim.step_planet[enabler] == bundle_planet:
-                changes[sim.key[enabler]] = max(changes.get(sim.key[enabler], 0), sim.level_to[enabler])
-        gain = planet_gain(sim, bundle_planet, changes)
+        changes, extra_solar = collect_bundle_changes(sim, step, enablers, bundle_planet)
+        gain = planet_gain(sim, bundle_planet, changes, extra_solar=extra_solar)
     added = value_of(values, gain)
     own_hours = other_hours = 0.0
     if added > 0.0 or urgent > 0.0:

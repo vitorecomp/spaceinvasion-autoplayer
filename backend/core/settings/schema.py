@@ -11,6 +11,7 @@ SettingDefaultValue = bool | int | float | str | tuple[tuple[str, int], ...]
 
 VALID_PLANNER_MODES: tuple[str, ...] = ("priority", "ai_planner")
 VALID_PLAYSTYLES: tuple[str, ...] = ("fleeter", "hybrid", "miner")
+VALID_SOLAR_CELLS_MODES: tuple[str, ...] = ("off", "trial", "all")
 
 # Fields removed per Refactor Plan Decision D1 (legacy ga_nn rollout engine retired).
 REMOVED_GA_NN_FIELDS: frozenset[str] = frozenset(

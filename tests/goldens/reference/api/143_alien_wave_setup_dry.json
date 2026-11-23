@@ -49,14 +49,41 @@
    "wait_hours": 0.0,
    "wait_seconds": 0.0
   },
+  "alien_status": {
+   "assembled_ships": [],
+   "attacks_max": null,
+   "attacks_used": null,
+   "emblems_looted": null,
+   "emblems_max": null,
+   "fleet_assembled": false,
+   "hole_blocks": {},
+   "holes": [],
+   "last_navi_check_ts": 1700000000.0,
+   "last_scan_ts": 0.0,
+   "navi_has_alien": false,
+   "remaining_ships": {},
+   "spice_limit": null,
+   "spice_looted": null,
+   "strength_current": null,
+   "strength_start": null,
+   "time_left": "",
+   "time_left_seconds": null,
+   "wave_active": false,
+   "window": ""
+  },
   "command": "alien_wave_setup",
   "dry_run": true,
   "executed": false,
   "inspection": {
    "parsed": {
+    "assembled_ships": [],
+    "attacks_max": null,
+    "attacks_used": null,
     "available_fleet_strength_text": "10.168",
     "current_fleet_strength": 0,
     "current_fleet_strength_text": "0",
+    "emblems_looted": null,
+    "emblems_max": null,
     "fleet_assembled": false,
     "mypower": 10168.0,
     "page_text": "",
@@ -86,6 +113,9 @@
       "ship_id": 4
      }
     ],
+    "spice_limit": null,
+    "spice_looted": null,
+    "start_fleet_strength": null,
     "time_left": "03:17:53:07",
     "time_left_seconds": 323587,
     "wave_window": "2026-11-20 => 2026-11-26"
@@ -142,9 +172,14 @@
   },
   "ok": true,
   "parsed": {
+   "assembled_ships": [],
+   "attacks_max": null,
+   "attacks_used": null,
    "available_fleet_strength_text": "10.168",
    "current_fleet_strength": 0,
    "current_fleet_strength_text": "0",
+   "emblems_looted": null,
+   "emblems_max": null,
    "fleet_assembled": false,
    "mypower": 10168.0,
    "page_text": "",
@@ -174,6 +209,9 @@
      "ship_id": 4
     }
    ],
+   "spice_limit": null,
+   "spice_looted": null,
+   "start_fleet_strength": null,
    "time_left": "03:17:53:07",
    "time_left_seconds": 323587,
    "wave_window": "2026-11-20 => 2026-11-26"

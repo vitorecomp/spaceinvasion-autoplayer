@@ -13,7 +13,11 @@ from selenium.webdriver.common.by import By
 
 from backend.core.coercion import cap_json_int, coerce_int
 from backend.session.auth import SpaceInvasionAuthError
-from backend.session.client._frames_inspect import PageFramesSnapshot, read_page_frames_impl
+from backend.session.client._frames_inspect import (
+    PageFramesSnapshot,
+    find_menu_action_link_impl,
+    read_page_frames_impl,
+)
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -340,7 +344,7 @@ class FrameNavigator:
             try:
                 nav_token = self.mark_frame_navigation("F_Hauptframe")
                 self.switch_frame("F_Navi")
-                link = self._state.driver.find_element(By.CSS_SELECTOR, f'a[href*="action={action}"]')
+                link = find_menu_action_link_impl(self._state.driver, action)
                 self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
                 try:
                     link.click()

@@ -10,6 +10,9 @@
     "action_batch_interval_seconds": 120,
     "ai_adaptive_execution": false,
     "ai_resource_spare_pct": 10.0,
+    "alien_warship_auto": true,
+    "alien_warship_max": 150,
+    "allow_alien_attacks": false,
     "allow_colonize": false,
     "allow_fleet_research": true,
     "allow_fleetsave": true,
@@ -58,6 +61,7 @@
     "planner_mode": "priority",
     "playstyle": "hybrid",
     "raid_cargo_auto": true,
+    "raid_cargo_fast_payback_hours": 6.0,
     "raid_cargo_fill_share": 0.5,
     "raid_cargo_max_transmitters": 600,
     "raid_min_loot_spice_eq": 2500.0,
@@ -76,6 +80,11 @@
      "stealth-bomber": 4,
      "transmitter": 6
     },
+    "solar_cells_max_per_planet": 1000,
+    "solar_cells_mode": "off",
+    "solar_cells_trial_planet_id": 0,
+    "solar_vs_fusion_cost_ratio": 0.5,
+    "space_pass_status_enabled": true,
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
     "starbase_first_squadron": 3,
@@ -445,6 +454,9 @@
     "action_batch_interval_seconds": 120,
     "ai_adaptive_execution": false,
     "ai_resource_spare_pct": 10.0,
+    "alien_warship_auto": true,
+    "alien_warship_max": 150,
+    "allow_alien_attacks": false,
     "allow_colonize": false,
     "allow_fleet_research": true,
     "allow_fleetsave": true,
@@ -493,6 +505,7 @@
     "planner_mode": "priority",
     "playstyle": "hybrid",
     "raid_cargo_auto": true,
+    "raid_cargo_fast_payback_hours": 6.0,
     "raid_cargo_fill_share": 0.5,
     "raid_cargo_max_transmitters": 600,
     "raid_min_loot_spice_eq": 2500.0,
@@ -511,6 +524,11 @@
      "stealth-bomber": 4,
      "transmitter": 6
     },
+    "solar_cells_max_per_planet": 1000,
+    "solar_cells_mode": "off",
+    "solar_cells_trial_planet_id": 0,
+    "solar_vs_fusion_cost_ratio": 0.5,
+    "space_pass_status_enabled": true,
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
     "starbase_first_squadron": 3,
@@ -1959,6 +1977,28 @@
     "total_nodes": 33,
     "waiting_count": 0
    }
+  },
+  "alien_status": {
+   "assembled_ships": [],
+   "attacks_max": null,
+   "attacks_used": null,
+   "emblems_looted": null,
+   "emblems_max": null,
+   "fleet_assembled": false,
+   "hole_blocks": {},
+   "holes": [],
+   "last_navi_check_ts": 1700000000.0,
+   "last_scan_ts": 0.0,
+   "navi_has_alien": false,
+   "remaining_ships": {},
+   "spice_limit": null,
+   "spice_looted": null,
+   "strength_current": null,
+   "strength_start": null,
+   "time_left": "",
+   "time_left_seconds": null,
+   "wave_active": false,
+   "window": ""
   },
   "bot_control": {
    "captcha_blocked": false,
@@ -5870,7 +5910,9 @@
     "block": 0,
     "cargo_have": 210000,
     "factory_busy": false,
+    "loot_per_cargo_per_hour": 0.0,
     "lootable_now": 0,
+    "payback_hours": null,
     "s3_owned": 0,
     "s3_queued": 0,
     "want": 0
@@ -6369,6 +6411,9 @@
    "action_batch_interval_seconds": 120,
    "ai_adaptive_execution": false,
    "ai_resource_spare_pct": 10.0,
+   "alien_warship_auto": true,
+   "alien_warship_max": 150,
+   "allow_alien_attacks": false,
    "allow_colonize": false,
    "allow_fleet_research": true,
    "allow_fleetsave": true,
@@ -6417,6 +6462,7 @@
    "planner_mode": "priority",
    "playstyle": "hybrid",
    "raid_cargo_auto": true,
+   "raid_cargo_fast_payback_hours": 6.0,
    "raid_cargo_fill_share": 0.5,
    "raid_cargo_max_transmitters": 600,
    "raid_min_loot_spice_eq": 2500.0,
@@ -6435,6 +6481,11 @@
     "stealth-bomber": 4,
     "transmitter": 6
    },
+   "solar_cells_max_per_planet": 1000,
+   "solar_cells_mode": "off",
+   "solar_cells_trial_planet_id": 0,
+   "solar_vs_fusion_cost_ratio": 0.5,
+   "space_pass_status_enabled": true,
    "spy_dispatch_planet_id": 0,
    "spy_reserved_slots_only": false,
    "starbase_first_squadron": 3,
@@ -6688,6 +6739,7 @@
     "spy_report": 1
    },
    "persisted_meta_keys": [
+    "alien_status",
     "bridge_runtime_state",
     "custom_planet_names",
     "discarded_colony_coords",
@@ -7143,7 +7195,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 7,
+     "meta": 8,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7151,7 +7203,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 136
+    "hot_total_rows": 137
    },
    "tutorial_history": [
     {
@@ -9214,6 +9266,16 @@
    }
   },
   "server_boot_id": "<volatile>",
+  "space_pass_status": {
+   "claimed_keys": [],
+   "due": true,
+   "enabled": true,
+   "read_day": "",
+   "read_ts": 0.0,
+   "runtime": null,
+   "tasks": [],
+   "today_day_key": "2023-11-14"
+  },
   "starbases": {
    "docked": 0,
    "hub_b9": 5,
@@ -9956,6 +10018,7 @@
    ],
    "raid_stats": {
     "bash_blocks": [],
+    "battle_reports": [],
     "blocked_targets": {},
     "building_upgrades": {
      "activations_today": 0,

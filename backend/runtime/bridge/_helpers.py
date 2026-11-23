@@ -99,6 +99,28 @@ ALLOWED_MENU_ACTIONS: frozenset[str] = frozenset(
     }
 )
 
+MENU_ACTION_DENYLIST: tuple[str, ...] = (
+    "shop",
+    "urplasma",
+    "premium",
+    "vip",
+    "buy",
+    "pay",
+    "delete",
+    "logout",
+    "reset",
+)
+
+
+def find_denylisted_menu_term(action: str, link_text: str = "") -> str | None:
+    """Return the matching denylist token if `action` or `link_text` is blocked case-insensitively."""
+    action_l = action.lower()
+    text_l = link_text.lower()
+    for term in MENU_ACTION_DENYLIST:
+        if term in action_l or term in text_l:
+            return term
+    return None
+
 
 class GalaxyScanInProgressError(RuntimeError):
     """Raised when a non-emergency live browser action is requested during an active galaxy scan."""

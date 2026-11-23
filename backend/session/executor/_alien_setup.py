@@ -62,6 +62,7 @@ def alien_wave_page_to_dict(page: AlienWavePage) -> dict[str, object]:
         "time_left": page.time_left,
         "time_left_seconds": page.time_left_seconds,
         "mypower": float(page.mypower),
+        "start_fleet_strength": page.start_fleet_strength,
         "current_fleet_strength": page.current_fleet_strength,
         "current_fleet_strength_text": page.current_fleet_strength_text,
         "available_fleet_strength_text": page.available_fleet_strength_text,
@@ -77,6 +78,21 @@ def alien_wave_page_to_dict(page: AlienWavePage) -> dict[str, object]:
             for opt in page.ships
         ],
         "page_text": page.page_text,
+        "attacks_used": page.attacks_used,
+        "attacks_max": page.attacks_max,
+        "emblems_looted": page.emblems_looted,
+        "emblems_max": page.emblems_max,
+        "spice_looted": page.spice_looted,
+        "spice_limit": page.spice_limit,
+        "assembled_ships": [
+            {
+                "ship_id": row.ship_id,
+                "name": row.name,
+                "remaining": row.remaining,
+                "start": row.start,
+            }
+            for row in page.assembled_ships
+        ],
     }
 
 

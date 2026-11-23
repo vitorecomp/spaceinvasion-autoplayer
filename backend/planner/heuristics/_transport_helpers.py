@@ -151,11 +151,16 @@ def _collect_p01_reserved_by_planet(existing_plan: Sequence[PlannedAction]) -> d
     reserved: dict[int, list[int]] = {}
     for act in existing_plan:
         if act.priority in ("P0", "P1") and act.kind not in _NON_RESOURCE_ACTION_KINDS:
+            mult = (
+                max(1, _safe_strategy_int(act.target_level, 1))
+                if (act.kind == "BUILD_SHIP" and act.manual_queue_id is None)
+                else 1
+            )
             buf = reserved.setdefault(act.planet_id, [0, 0, 0, 0])
-            buf[0] += max(0, _safe_strategy_int(act.cost.pig_iron, 0))
-            buf[1] += max(0, _safe_strategy_int(act.cost.metal, 0))
-            buf[2] += max(0, _safe_strategy_int(act.cost.kryptonite, 0))
-            buf[3] += max(0, _safe_strategy_int(act.cost.spice, 0))
+            buf[0] += max(0, _safe_strategy_int(act.cost.pig_iron, 0)) * mult
+            buf[1] += max(0, _safe_strategy_int(act.cost.metal, 0)) * mult
+            buf[2] += max(0, _safe_strategy_int(act.cost.kryptonite, 0)) * mult
+            buf[3] += max(0, _safe_strategy_int(act.cost.spice, 0)) * mult
     return reserved
 
 
@@ -172,7 +177,11 @@ def _build_plan_order_context(
     if not plan_order_on:
         return _PlanOrderContext(False, step_rank_by_pid, waiting_step_by_pid, lendable_cost_by_pid)
     for act in existing_plan:
-        if act.priority != "P1" or act.kind not in ("BUILD", "WAIT_RESOURCES") or act.planet_id in step_rank_by_pid:
+        if (
+            act.priority != "P1"
+            or act.kind not in ("BUILD", "WAIT_RESOURCES", "BUILD_SHIP")
+            or act.planet_id in step_rank_by_pid
+        ):
             continue
         m_rank = _AI_PLAN_STEP_RANK_RE.match(_safe_strategy_str(act.reason))
         if m_rank is None:
