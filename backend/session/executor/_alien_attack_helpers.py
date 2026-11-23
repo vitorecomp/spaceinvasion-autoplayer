@@ -221,9 +221,125 @@ def evaluate_hole_snapshot(
     return (err, hole_id, want_hidden, plan, enriched_act, details)
 
 
+READ_PLAN_STATE_JS = """
+if (typeof si === 'undefined' || !si) { return null; }
+return {
+  planShips: si.planShips || null,
+  planHiddenFlight: Boolean(si.planHiddenFlight)
+};
+"""
+
+POLL_FLIGHT_OUTCOME_JS = """
+if (typeof si === 'undefined' || !si) { return null; }
+var blk = document.getElementById("blackhole-attack");
+var visible = Boolean(blk && blk.innerHTML !== "" && (!blk.style || blk.style.display !== "none"));
+return {
+  err: (si.lastAlienFlightError !== false && si.lastAlienFlightError != null) ? String(si.lastAlienFlightError) : "",
+  att: (si.hole && si.hole.att) ? si.hole.att : false,
+  playerPlanAttack: Boolean(si.playerPlanAttack),
+  planVisible: visible,
+  loading: Boolean(si.isLoading || si.loading)
+};
+"""
+
+READ_HOLE_STATE_JS = """
+var wantG = Number(arguments[0]), wantS = Number(arguments[1]);
+if (typeof si === 'undefined' || !si) { return null; }
+var resObj = si.result;
+var resType = typeof resObj;
+var hasResult = Boolean(resObj && resType === 'object');
+var rp = (hasResult && resObj.position) ? resObj.position : null;
+var resG = rp ? Number(rp.galaxy || 0) : 0;
+var resS = rp ? Number((rp.system != null ? rp.system : rp.sun) || 0) : 0;
+var siG = (si.galaxy != null && !isNaN(Number(si.galaxy))) ? Number(si.galaxy) : null;
+var siS = (si.sun != null && !isNaN(Number(si.sun))) ? Number(si.sun) : null;
+var hc = document.getElementById('hole-container');
+var hcDisp = false;
+if (hc) {
+  var st = window.getComputedStyle ? window.getComputedStyle(hc) : hc.style;
+  var disp = st ? String(st.display || '').toLowerCase() : '';
+  hcDisp = (disp !== '' && disp !== 'none');
+}
+var sysMatches = (siG === wantG && siS === wantS) && (!resG || !resS || (resG === wantG && resS === wantS));
+var ready = Boolean(hasResult && !si._getStatus && sysMatches && (typeof si.hole !== 'undefined'));
+return {
+  ready: ready,
+  hasResult: hasResult,
+  resultType: resType,
+  siGalaxy: siG,
+  siSun: siS,
+  resultGalaxy: resG || null,
+  resultSun: resS || null,
+  holeContainerDisplayed: hcDisp,
+  hasHole: Boolean(si.hole && si.hole !== false),
+  hole: (si.hole && typeof si.hole === 'object') ? si.hole : null,
+  my: (hasResult && resObj.my) ? resObj.my : null,
+  shipdata: si.shipdata || null,
+  issue: (typeof si.getBlackHoleIssue === 'function') ? si.getBlackHoleIssue() : null
+};
+"""
+
+
+def hole_snapshot_is_ready(snap: object, *, want_g: int, want_s: int) -> bool:
+    """Return True once `si.result` exists for `(want_g, want_s)` or legacy stub has a hole."""
+    if not isinstance(snap, Mapping):
+        return False
+    if "ready" in snap:
+        if not bool(snap.get("ready")):
+            return False
+        if not bool(snap.get("hasResult", True)):
+            return False
+        si_g = snap.get("siGalaxy")
+        si_s = snap.get("siSun")
+        if si_g is not None and coerce_int(si_g, 0) != int(want_g):
+            return False
+        return not (si_s is not None and coerce_int(si_s, 0) != int(want_s))
+    return bool(snap.get("hasHole") and isinstance(snap.get("hole"), Mapping))
+
+
+def build_missing_hole_diagnostics(
+    snap: object,
+    *,
+    act: PlannedAction,
+    want_g: int,
+    want_s: int,
+    polls: int,
+) -> tuple[str, dict[str, object]]:
+    """Format diagnostic message and raw `si` inspection facts when `si.hole` is absent."""
+    m = snap if isinstance(snap, Mapping) else {}
+    si_g = m.get("siGalaxy")
+    si_s = m.get("siSun")
+    res_type = str(m.get("resultType") or ("null" if snap is None else type(snap).__name__))
+    hc_disp = bool(m.get("holeContainerDisplayed", False))
+    details: dict[str, object] = {
+        "origin_planet_id": act.planet_id,
+        "origin_coords": act.planet_coords,
+        "galaxy": want_g,
+        "system": want_s,
+        "si_galaxy": si_g,
+        "si_sun": si_s,
+        "result_type": res_type,
+        "has_result": bool(m.get("hasResult", False)),
+        "result_galaxy": m.get("resultGalaxy"),
+        "result_sun": m.get("resultSun"),
+        "hole_container_displayed": hc_disp,
+        "polls": int(polls),
+    }
+    msg = (
+        f"No Black Hole found at galaxy {want_g} system {want_s} "
+        f"(si.galaxy={si_g!r}, si.sun={si_s!r}, typeof si.result={res_type!r}, #hole-container displayed={hc_disp})."
+    )
+    return (msg, details)
+
+
 __all__ = [
+    "POLL_FLIGHT_OUTCOME_JS",
+    "READ_HOLE_STATE_JS",
+    "READ_PLAN_STATE_JS",
+    "build_missing_hole_diagnostics",
     "coerce_int",
     "evaluate_hole_snapshot",
     "format_alien_attack_spec",
+    "hole_snapshot_is_ready",
     "parse_alien_attack_spec",
 ]

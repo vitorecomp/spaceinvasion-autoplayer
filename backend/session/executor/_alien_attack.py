@@ -21,9 +21,14 @@ from backend.parsing.fleet_page import extract_internal_fleet_planet_coords, par
 from backend.parsing.models import GameState, PlanetState
 from backend.session.client._protocols import WebElementLike
 from backend.session.executor._alien_attack_helpers import (
+    POLL_FLIGHT_OUTCOME_JS,
+    READ_HOLE_STATE_JS,
+    READ_PLAN_STATE_JS,
+    build_missing_hole_diagnostics,
     coerce_int,
     evaluate_hole_snapshot,
     format_alien_attack_spec,
+    hole_snapshot_is_ready,
     parse_alien_attack_spec,
 )
 from backend.session.executor._planet_nav import navigate_and_select_planet_impl
@@ -39,6 +44,8 @@ from backend.session.executor._types import ExecutionResult, call_with_interacti
 
 _FORBIDDEN_CONTROL_TOKENS: tuple[str, ...] = ("urplasma", "pay", "extended", "explode", "startflight")
 _PLAN_INPUT_ID_RE = re.compile(r"^plan-ship-(\d+)$")
+_HOLE_WAIT_TIMEOUT_S: float = 8.0
+_HOLE_POLL_STEP_S: float = 0.25
 _CLICK_ERRORS = (
     ElementClickInterceptedException,
     ElementNotInteractableException,
@@ -46,38 +53,6 @@ _CLICK_ERRORS = (
     StaleElementReferenceException,
     WebDriverException,
 )
-
-_READ_HOLE_STATE_JS = """
-if (typeof si === 'undefined' || !si) { return null; }
-return {
-  hasHole: Boolean(si.hole),
-  hole: si.hole || null,
-  my: (si.result && si.result.my) ? si.result.my : null,
-  shipdata: si.shipdata || null,
-  issue: (typeof si.getBlackHoleIssue === 'function') ? si.getBlackHoleIssue() : null
-};
-"""
-
-_READ_PLAN_STATE_JS = """
-if (typeof si === 'undefined' || !si) { return null; }
-return {
-  planShips: si.planShips || null,
-  planHiddenFlight: Boolean(si.planHiddenFlight)
-};
-"""
-
-_POLL_FLIGHT_OUTCOME_JS = """
-if (typeof si === 'undefined' || !si) { return null; }
-var blk = document.getElementById("blackhole-attack");
-var visible = Boolean(blk && blk.innerHTML !== "" && (!blk.style || blk.style.display !== "none"));
-return {
-  err: (si.lastAlienFlightError !== false && si.lastAlienFlightError != null) ? String(si.lastAlienFlightError) : "",
-  att: (si.hole && si.hole.att) ? si.hole.att : false,
-  playerPlanAttack: Boolean(si.playerPlanAttack),
-  planVisible: visible,
-  loading: Boolean(si.isLoading || si.loading)
-};
-"""
 
 
 def _control_forbidden_reason(el: WebElementLike, label: str) -> str | None:
@@ -148,7 +123,7 @@ def _fill_and_verify_plan_ships(client: BrowserClientLike, planned_ships: Mappin
         return f"Aborted: missing #plan-ship-<id> inputs for planned ship ids {missing_inputs}."
 
     try:
-        plan_state = client.driver.execute_script(_READ_PLAN_STATE_JS)
+        plan_state = client.driver.execute_script(READ_PLAN_STATE_JS)
     except WebDriverException as exc:
         return f"Aborted: failed to read back si.planShips: {exc}"
     if not isinstance(plan_state, Mapping) or not isinstance(plan_state.get("planShips"), Mapping):
@@ -189,7 +164,7 @@ def _sync_hidden_checkbox(client: BrowserClientLike, *, want_hidden: bool) -> st
         return f"Aborted: #plan-hidden selected={cur_checked} does not match expected want_hidden={want_hidden}."
 
     try:
-        plan_state = client.driver.execute_script(_READ_PLAN_STATE_JS)
+        plan_state = client.driver.execute_script(READ_PLAN_STATE_JS)
     except WebDriverException as exc:
         return f"Aborted: failed reading si.planHiddenFlight: {exc}"
     if not isinstance(plan_state, Mapping):
@@ -207,7 +182,7 @@ def _poll_attack_result(client: BrowserClientLike) -> tuple[bool, str, str, obje
     while True:
         client._check_page_guards(client.driver.page_source or "")
         try:
-            st = client.driver.execute_script(_POLL_FLIGHT_OUTCOME_JS)
+            st = client.driver.execute_script(POLL_FLIGHT_OUTCOME_JS)
         except WebDriverException as exc:
             return (False, f"Failed: polling flightAlien outcome errored: {exc}", "", False)
         if isinstance(st, Mapping):
@@ -268,6 +243,25 @@ def _execute_live_attack_ui(
     return _poll_attack_result(client)
 
 
+def _poll_hole_snapshot(client: BrowserClientLike, *, want_g: int, want_s: int) -> tuple[object, int, str | None]:
+    deadline = _exec_monotonic() + _HOLE_WAIT_TIMEOUT_S
+    snap: object = None
+    polls = 0
+    while True:
+        polls += 1
+        client._check_page_guards(client.driver.page_source or "")
+        try:
+            snap = client.driver.execute_script(READ_HOLE_STATE_JS, want_g, want_s)
+        except WebDriverException as exc:
+            return (None, polls, f"Aborted: failed to read si.hole state on {want_g}:{want_s}: {exc}")
+        if hole_snapshot_is_ready(snap, want_g=want_g, want_s=want_s):
+            return (snap, polls, None)
+        remaining = deadline - _exec_monotonic()
+        if remaining <= 0.0:
+            return (snap, polls, None)
+        _exec_sleep(min(_HOLE_POLL_STEP_S, remaining))
+
+
 def execute_alien_attack_impl(
     ctx: ExecutorContext,
     client: BrowserClientLike,
@@ -302,18 +296,22 @@ def execute_alien_attack_impl(
                 )
         client.open_galaxy_with_coords(galaxy=want_g, system=want_s, priority="interactive")
         client._switch_frame("F_Hauptframe")
-        try:
-            snap = client.driver.execute_script(_READ_HOLE_STATE_JS)
-        except WebDriverException as exc:
-            msg = f"Aborted: failed to read si.hole state on {want_g}:{want_s}: {exc}"
+        snap, polls, js_err = _poll_hole_snapshot(client, want_g=want_g, want_s=want_s)
+        if js_err is not None:
             return ExecutionResult(
-                executed=False, dry_run=dry_run, action=act, validated=False, validation_error=msg, message=msg
+                executed=False, dry_run=dry_run, action=act, validated=False, validation_error=js_err, message=js_err
             )
 
         if not isinstance(snap, Mapping) or not snap.get("hasHole") or not isinstance(snap.get("hole"), Mapping):
-            msg = f"No Black Hole found at galaxy {want_g} system {want_s}."
+            msg, diag = build_missing_hole_diagnostics(snap, act=act, want_g=want_g, want_s=want_s, polls=polls)
             return ExecutionResult(
-                executed=False, dry_run=dry_run, action=act, validated=False, validation_error=msg, message=msg
+                executed=False,
+                dry_run=dry_run,
+                action=act,
+                validated=False,
+                validation_error=msg,
+                message=msg,
+                details=diag,
             )
 
         err, hole_id, want_hidden, plan, enriched_act, details = evaluate_hole_snapshot(

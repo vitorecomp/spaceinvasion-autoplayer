@@ -438,6 +438,14 @@ export interface AlienAttackResponse {
   last_alien_flight_error?: string | null;
   att?: boolean | number | string | null;
   slot_free?: boolean | null;
+  si_galaxy?: number | null;
+  si_sun?: number | null;
+  result_type?: string | null;
+  has_result?: boolean | null;
+  result_galaxy?: number | null;
+  result_sun?: number | null;
+  hole_container_displayed?: boolean | null;
+  polls?: number | null;
   [key: string]: any;
 }
 

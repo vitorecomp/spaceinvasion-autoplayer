@@ -365,6 +365,14 @@ def build_execution_summary(
                 "invisible_attack",
                 "last_alien_flight_error",
                 "att",
+                "si_galaxy",
+                "si_sun",
+                "result_type",
+                "has_result",
+                "result_galaxy",
+                "result_sun",
+                "hole_container_displayed",
+                "polls",
             ):
                 if key in redacted_details:
                     summary[key] = redacted_details[key]

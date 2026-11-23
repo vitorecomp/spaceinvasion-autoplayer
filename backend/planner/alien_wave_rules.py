@@ -141,27 +141,32 @@ def _collect_owned_fleet_and_factory_busy(
 
 
 def _extract_remaining_wave_ships(status: Mapping[str, object]) -> dict[int, int]:
+    _ensure_ship_maps()
     out: dict[int, int] = {}
-    raw_rem = status.get("remaining_ships")
-    if isinstance(raw_rem, Mapping):
-        for raw_k, raw_v in raw_rem.items():
-            k_s = str(raw_k).strip().lstrip("sS")
-            if k_s.isascii() and k_s.isdigit() and int(k_s) > 0:
-                out[int(k_s)] = max(0, _safe_strategy_int(raw_v, 0))
-    if out:
-        return out
     raw_assm = status.get("assembled_ships")
     if isinstance(raw_assm, (list, tuple)):
         for row in raw_assm:
             if not isinstance(row, Mapping):
                 continue
             sid = max(0, _safe_strategy_int(row.get("ship_id"), 0))
+            if sid <= 0:
+                name_low = _safe_strategy_str(row.get("name")).strip().lower()
+                skey = _KEY_BY_LOWER_NAME.get(name_low, "")
+                if skey.startswith("s") and skey[1:].isdigit():
+                    sid = int(skey[1:])
             if sid > 0:
                 out[sid] = max(0, _safe_strategy_int(row.get("remaining"), 0))
+    raw_rem = status.get("remaining_ships")
+    if isinstance(raw_rem, Mapping):
+        for raw_k, raw_v in raw_rem.items():
+            k_s = str(raw_k).strip().lstrip("sS")
+            if k_s.isascii() and k_s.isdigit() and int(k_s) > 0:
+                out[int(k_s)] = max(0, _safe_strategy_int(raw_v, 0))
     return out
 
 
 def _hole_required_ship_ids(hole: Mapping[str, object]) -> dict[int, int]:
+    _ensure_ship_maps()
     out: dict[int, int] = {}
     raw_ids = hole.get("required_ship_ids")
     if isinstance(raw_ids, Mapping):
@@ -170,6 +175,15 @@ def _hole_required_ship_ids(hole: Mapping[str, object]) -> dict[int, int]:
             cnt = max(0, _safe_strategy_int(raw_v, 0))
             if k_s.isascii() and k_s.isdigit() and int(k_s) > 0 and cnt > 0:
                 out[int(k_s)] = cnt
+    raw_names = hole.get("required_ships")
+    if isinstance(raw_names, Mapping):
+        for raw_name, raw_v in raw_names.items():
+            cnt = max(0, _safe_strategy_int(raw_v, 0))
+            if cnt <= 0:
+                continue
+            skey = _KEY_BY_LOWER_NAME.get(str(raw_name or "").strip().lower(), "")
+            if skey.startswith("s") and skey[1:].isdigit():
+                out.setdefault(int(skey[1:]), cnt)
     return out
 
 
