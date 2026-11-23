@@ -113,9 +113,7 @@ def _append_post_economy_phases(
             plan[:] = [
                 a
                 for a in plan
-                if not (
-                    a.kind == "BUILD_SHIP" and a.planet_id == raid_cargo_act.planet_id and a.target_id == 3
-                )
+                if not (a.kind == "BUILD_SHIP" and a.planet_id == raid_cargo_act.planet_id and a.target_id == 3)
             ]
             plan.append(raid_cargo_act)
 
