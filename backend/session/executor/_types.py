@@ -186,3 +186,38 @@ def format_dry_run_suffix(action: PlannedAction) -> str:
     if tgt_lvl_opt:
         return f" -> L{catalog.fmt_compact_int(tgt_lvl_opt)}"
     return ""
+
+
+SUPPORTED_EXECUTOR_KINDS: frozenset[str] = frozenset(
+    {
+        "BUILD",
+        "DEMOLISH_BUILDING",
+        "ABANDON_COLONY",
+        "CLAIM_TUTORIAL",
+        "ACTIVATE_TRANSMITTER",
+        "ACTIVATE_BUILDING_UPGRADE",
+        "RESEARCH",
+        "CANCEL_RESEARCH",
+        "BUILD_SHIP",
+        "THROTTLE_BUILDING",
+        "ESCAPE_FLIGHT",
+        "SCAN_GALAXY",
+        "SPY",
+        "TRANSPORT",
+        "STATION",
+        "RECYCLE",
+        "COLONIZE",
+        "ATTACK",
+    }
+)
+TARGET_ID_REQUIRED_KINDS: frozenset[str] = frozenset(
+    {
+        "BUILD",
+        "DEMOLISH_BUILDING",
+        "RESEARCH",
+        "CANCEL_RESEARCH",
+        "BUILD_SHIP",
+        "THROTTLE_BUILDING",
+        "ACTIVATE_BUILDING_UPGRADE",
+    }
+)

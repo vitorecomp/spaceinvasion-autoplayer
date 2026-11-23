@@ -9,13 +9,22 @@ import time
 from backend.core.catalog import cap_json_int
 from backend.core.coords import normalize_coords
 from backend.db.dto import NotificationRecord
+from backend.runtime.bridge._building_upgrade_common import (
+    build_building_upgrade_attempt_payload,
+    build_building_upgrade_observed_payload,
+    build_building_upgrade_status,
+)
 from backend.runtime.bridge._db_gateway_common import (
     _clean_str,
     _GatewayCore,
     _loads_dict,
     _safe_float,
     _safe_int,
-    server_day_key,
+)
+from backend.runtime.bridge._transmitter_common import (
+    apply_daily_bonus_seen_payload,
+    build_transmitter_record_payload,
+    build_transmitter_status,
 )
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
@@ -193,35 +202,8 @@ class _MetaGatewayMixin(_GatewayCore):
 
     def get_transmitter_status(self, *, now_ts: float | None = None) -> dict[str, object]:
         """Return persisted Interdimensional Transmitter daily free-spin status."""
-        eff_now = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
-        today = server_day_key(eff_now)
         raw = self.load_meta_json("transmitter_state")
-        data = raw if isinstance(raw, Mapping) else {}
-        last_act_day = _clean_str(data.get("last_activated_day")).strip()
-        last_chk_day = _clean_str(data.get("last_checked_day")).strip()
-        bonus_chk_day = _clean_str(data.get("daily_bonus_checked_day")).strip()
-        bonus_col_day = _clean_str(data.get("daily_bonus_collected_day")).strip()
-        bonus_avail_day = _clean_str(data.get("daily_bonus_available_day")).strip()
-        bonus_avail = bool(data.get("daily_bonus_available", False)) and (bonus_avail_day in ("", today))
-        free_rem = data.get("free_spins_remaining")
-        free_opt = cap_json_int(max(0, _safe_int(free_rem, 0))) if free_rem is not None else None
-        done_today = (last_act_day == today) or (
-            last_chk_day == today and free_opt == 0 and bonus_chk_day == today and not bonus_avail
-        )
-        return {
-            "today_day_key": today,
-            "due": not done_today,
-            "last_activated_day": last_act_day,
-            "last_checked_day": last_chk_day,
-            "daily_bonus_checked_day": bonus_chk_day,
-            "daily_bonus_collected_day": bonus_col_day,
-            "daily_bonus_available": bonus_avail,
-            "last_activated_ts": _safe_float(data.get("last_activated_ts"), 0.0),
-            "last_checked_ts": _safe_float(data.get("last_checked_ts"), 0.0),
-            "free_spins_remaining": free_opt,
-            "last_reward": _clean_str(data.get("last_reward"), 160).strip(),
-            "total_activations": cap_json_int(max(0, _safe_int(data.get("total_activations"), 0))),
-        }
+        return build_transmitter_status(raw if isinstance(raw, Mapping) else {}, now_ts=now_ts)
 
     def record_transmitter_state(
         self,
@@ -235,62 +217,67 @@ class _MetaGatewayMixin(_GatewayCore):
         ts: float | None = None,
     ) -> dict[str, object]:
         """Persist Interdimensional Transmitter daily check or activation outcome into `meta`."""
-        eff_now = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
-        today = server_day_key(eff_now)
-        cur = self.get_transmitter_status(now_ts=eff_now)
-        checked_day = (
-            today if (daily_bonus_checked is True or daily_bonus_collected is True) else cur["daily_bonus_checked_day"]
+        cur = self.get_transmitter_status(now_ts=ts)
+        eff_now, payload = build_transmitter_record_payload(
+            cur,
+            activated=activated,
+            free_spins_remaining=free_spins_remaining,
+            reward=reward,
+            daily_bonus_checked=daily_bonus_checked,
+            daily_bonus_collected=daily_bonus_collected,
+            daily_bonus_available=daily_bonus_available,
+            ts=ts,
         )
-        collected_day = today if daily_bonus_collected is True else cur["daily_bonus_collected_day"]
-        if daily_bonus_available is not None:
-            avail_flag = bool(daily_bonus_available)
-        elif activated or daily_bonus_collected is True or daily_bonus_checked is True:
-            avail_flag = False
-        else:
-            avail_flag = bool(cur["daily_bonus_available"])
-        tot_act = _safe_int(cur["total_activations"], 0)
-        payload: dict[str, object] = {
-            "last_activated_day": today if activated else cur["last_activated_day"],
-            "last_checked_day": today,
-            "daily_bonus_checked_day": checked_day,
-            "daily_bonus_collected_day": collected_day,
-            "daily_bonus_available": avail_flag,
-            "daily_bonus_available_day": today if avail_flag else "",
-            "last_activated_ts": eff_now if activated else cur["last_activated_ts"],
-            "last_checked_ts": eff_now,
-            "free_spins_remaining": (
-                cap_json_int(max(0, _safe_int(free_spins_remaining, 0)))
-                if free_spins_remaining is not None
-                else cur["free_spins_remaining"]
-            ),
-            "last_reward": _clean_str(reward, 160).strip() if reward else cur["last_reward"],
-            "total_activations": cap_json_int(tot_act + 1) if activated else tot_act,
-        }
         self.save_meta_json("transmitter_state", payload, ts=eff_now)
         return self.get_transmitter_status(now_ts=eff_now)
 
     def note_daily_login_bonus_seen(self, *, present: bool, ts: float | None = None) -> dict[str, object]:
         """Record passive observation of the Daily Login Bonus popup without overwriting checks."""
-        eff_now = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
-        today = server_day_key(eff_now)
-        cur = self.get_transmitter_status(now_ts=eff_now)
-        if present:
-            if (
-                cur["last_activated_day"] == today
-                or cur["daily_bonus_collected_day"] == today
-                or cur["daily_bonus_available"]
-            ):
-                return cur
-            new_avail = True
-        else:
-            if not cur["daily_bonus_available"]:
-                return cur
-            new_avail = False
-        payload = {k: v for k, v in cur.items() if k not in ("today_day_key", "due")}
-        payload["daily_bonus_available"] = new_avail
-        payload["daily_bonus_available_day"] = today if new_avail else ""
+        cur = self.get_transmitter_status(now_ts=ts)
+        eff_now, changed, payload = apply_daily_bonus_seen_payload(cur, present=present, ts=ts)
+        if not changed:
+            return payload
         self.save_meta_json("transmitter_state", payload, ts=eff_now)
         return self.get_transmitter_status(now_ts=eff_now)
+
+    def get_building_upgrade_status(self, *, now_ts: float | None = None) -> dict[str, object]:
+        """Return persisted free Building Upgrade slot status and daily attempt ledger."""
+        raw = self.load_meta_json("building_upgrade_state")
+        return build_building_upgrade_status(raw if isinstance(raw, Mapping) else {}, now_ts=now_ts)
+
+    def record_building_upgrades_observed(
+        self,
+        upgrades: Mapping[str, object] | Mapping[int, dict[str, object]],
+        *,
+        ts: float | None = None,
+    ) -> dict[str, object]:
+        """Persist freshly parsed `internalEconomy` building upgrade slots into `meta`."""
+        cur = self.get_building_upgrade_status(now_ts=ts)
+        eff_now, payload = build_building_upgrade_observed_payload(cur, upgrades, ts=ts)
+        self.save_meta_json("building_upgrade_state", payload, ts=eff_now)
+        return self.get_building_upgrade_status(now_ts=eff_now)
+
+    def record_building_upgrade_attempt(
+        self,
+        *,
+        succeeded: bool,
+        building_id: int | None = None,
+        reason: str = "",
+        upgrades: Mapping[str, object] | Mapping[int, dict[str, object]] | None = None,
+        ts: float | None = None,
+    ) -> dict[str, object]:
+        """Persist daily free Building Upgrade attempt outcome into `meta`."""
+        cur = self.get_building_upgrade_status(now_ts=ts)
+        eff_now, payload = build_building_upgrade_attempt_payload(
+            cur,
+            succeeded=succeeded,
+            building_id=building_id,
+            reason=reason,
+            upgrades=upgrades,
+            ts=ts,
+        )
+        self.save_meta_json("building_upgrade_state", payload, ts=eff_now)
+        return self.get_building_upgrade_status(now_ts=eff_now)
 
     def create_or_bump_notification(
         self,

@@ -27,7 +27,8 @@ from backend.runtime.api.handlers._galaxy_intel_sectors_summary import (
     build_sectors_summary,
     resolve_sector_config,
 )
-from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._helpers import safe_api_float, sanitize_json_dict
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._sweep_modes import query_strategic_plan_for_ctx, resolve_ctx_home_galaxy
 
 
@@ -106,9 +107,7 @@ def _load_sector_intel_locked(
         state=state_snap,
         scanned_systems=scanned_snap,
     )
-    collect_colonies = count_allocated_normal_planets(state_snap) < max(
-        1, safe_api_int(ctx.strategy_config.max_planets, 11)
-    )
+    collect_colonies = count_allocated_normal_planets(state_snap) < effective_max_planets(ctx)
     smart_plan = plan_smart_sweep_locked(
         bridge,
         batch_size=snap.sweep_pages,

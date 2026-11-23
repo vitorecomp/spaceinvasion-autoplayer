@@ -296,6 +296,7 @@ def test_commander_error_classification_timers_and_all_16_payload_kinds() -> Non
         ("COLONIZE", "colonize", {"target_name": "Colony 01:105:08"}),
         ("ABANDON_COLONY", "abandon_colony", {"planet_id": 102, "planet_coords": "01:102:06", "target_level": 300}),
         ("ACTIVATE_TRANSMITTER", "activate_transmitter", {}),
+        ("ACTIVATE_BUILDING_UPGRADE", "building_upgrade", {"target_id": 3}),
         ("ATTACK", "attack", {"target_name": "Raid 01:101:09"}),
     ]
     for kind, expected_cmd, extra in expected_cmd_by_kind:

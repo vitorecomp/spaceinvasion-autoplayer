@@ -18,6 +18,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._planner_jobs_persist import persist_config_optimizer_result
 from backend.runtime.bridge._planner_jobs_state import (
     get_active_config_optimizer,
@@ -161,6 +162,8 @@ def _build_override_params(
     custom_names: Mapping[str, str],
     reserved_floors: Mapping[str, Mapping[str, int]],
     cfg_snap: StrategyConfig,
+    *,
+    max_planets_cap: int,
 ) -> tuple[dict[str, object] | None, dict[str, object], dict[str, dict[str, int]]]:
     raw_base_res = active_co.get("result") if isinstance(active_co, Mapping) else None
     base_res = dict(raw_base_res) if isinstance(raw_base_res, Mapping) else None
@@ -172,7 +175,7 @@ def _build_override_params(
     merged_params["planet_specializations"] = dict(persisted_specs)
     merged_params["planet_names"] = dict(custom_names)
     merged_params["custom_planet_names"] = dict(custom_names)
-    merged_params["max_planets"] = max(1, safe_api_int(cfg_snap.max_planets, 11))
+    merged_params["max_planets"] = max(1, int(max_planets_cap))
     merged_floors = {
         str(pk): {str(bk): max(0, safe_api_int(lv, 0)) for bk, lv in bm.items()}
         for pk, bm in reserved_floors.items()
@@ -235,6 +238,7 @@ def handle_config_optimizer_update_planet(
             names.get_custom_planet_names_locked(),
             get_reserved_floors(ctx),
             ctx.strategy_config,
+            max_planets_cap=effective_max_planets(ctx),
         )
 
     try:

@@ -9,6 +9,7 @@ from typing import cast
 from backend.core.coercion import coerce_int
 from backend.core.model import GameState as LegacyGameState
 from backend.core.model import PlannedAction
+from backend.planner import research_program
 from backend.planner.ai._reconcile_fields import (
     _field_conflict_candidates,
     _is_planet_demolish_energy_safe,
@@ -49,14 +50,87 @@ def _attach_etas(state: GameStateLike, actions: Sequence[PlannedAction]) -> list
     return [act for act in raw_attached if isinstance(act, PlannedAction)]
 
 
+def _append_step_action(
+    state: GameStateLike,
+    step: Mapping[str, object],
+    config: ReadConfigLike,
+    *,
+    planets_by_id: Mapping[int, PlanetLike],
+    planets_by_coords: Mapping[str, PlanetLike],
+    handled_planets: set[int],
+    in_flight_buildings: Mapping[int, Mapping[str, int]],
+    planet_queue_counts: Mapping[int, int],
+    max_build_slots: int,
+    allow_multi_planet: bool,
+    allow_live_demolition: bool,
+    demolish_floors_by_pid: Mapping[int, Mapping[str, int]],
+    lab_planet: PlanetLike | None,
+    in_flight_research: Mapping[str, int],
+    research_queue_busy: bool,
+    research_offers_by_key: Mapping[str, ResearchOfferLike],
+    prog_active: bool,
+    handled_research: bool,
+    actions: list[PlannedAction],
+    field_conflicts: list[dict[str, object]],
+) -> bool:
+    kind = str(step.get("kind") or "").strip().upper()
+    if kind in ("COLONIZE_PREVIEW", "COLONIZE", "DEMOLISH", "DEMOLISH_BUILDING"):
+        return handled_research
+    entity_key = str(step.get("entity_key") or "").strip()
+    target_level = coerce_int(step.get("target_level"), 0)
+    seq = coerce_int(step.get("seq"), 0)
+    if not entity_key or target_level <= 0:
+        return handled_research
+    if kind == "BUILD":
+        action, conflict = reconcile_build_step(
+            state,
+            step,
+            entity_key=entity_key,
+            target_level=target_level,
+            seq=seq,
+            planets_by_id=planets_by_id,
+            planets_by_coords=planets_by_coords,
+            handled_planets=handled_planets,
+            in_flight_buildings=in_flight_buildings,
+            planet_queue_counts=planet_queue_counts,
+            max_build_slots=max_build_slots,
+            allow_multi_planet=allow_multi_planet,
+            allow_live_demolition=allow_live_demolition,
+            demolish_floors_by_pid=demolish_floors_by_pid,
+        )
+        if action is not None:
+            actions.append(action)
+        if conflict is not None:
+            field_conflicts.append(conflict)
+    elif kind == "RESEARCH" and not handled_research and not prog_active:
+        res_action = reconcile_research_step(
+            state,
+            step,
+            config,
+            entity_key=entity_key,
+            target_level=target_level,
+            seq=seq,
+            lab_planet=lab_planet,
+            in_flight_research=in_flight_research,
+            research_queue_busy=research_queue_busy,
+            research_offers_by_key=research_offers_by_key,
+            allow_multi_planet=allow_multi_planet,
+        )
+        if res_action is not None:
+            actions.append(res_action)
+            return True
+    return handled_research
+
+
 def reconcile_live_ai_actions(
     state: GameStateLike,
     plan_result: Mapping[str, object],
     config: ReadConfigLike,
 ) -> tuple[list[PlannedAction], list[dict[str, object]]]:
     """Map a saved AI-Planner sequential plan onto live causally ready ``PlannedAction``s."""
+    prog_active = research_program.program_blocks_other_research(state, config)
     steps = plan_result.get("steps") if isinstance(plan_result, Mapping) else None
-    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or not steps:
+    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or (not steps and not prog_active):
         return [], []
 
     planets_by_id, planets_by_coords, non_raid_planets = index_planets(state.planets or ())
@@ -76,26 +150,24 @@ def reconcile_live_ai_actions(
     field_conflicts: list[dict[str, object]] = []
     handled_planets: set[int] = set()
     handled_research = False
+    if prog_active:
+        handled_research = True
+        if (
+            prog_action := research_program.plan_program_research_action(
+                state,
+                config,
+                research_queue_busy=research_queue_busy or bool(in_flight_research),
+                lab_planet=lab_planet,
+            )
+        ) is not None:
+            actions.append(prog_action)
 
     for step in steps:
-        if not isinstance(step, Mapping):
-            continue
-        kind = str(step.get("kind") or "").strip().upper()
-        if kind in ("COLONIZE_PREVIEW", "COLONIZE", "DEMOLISH", "DEMOLISH_BUILDING"):
-            continue
-        entity_key = str(step.get("entity_key") or "").strip()
-        target_level = coerce_int(step.get("target_level"), 0)
-        seq = coerce_int(step.get("seq"), 0)
-        if not entity_key or target_level <= 0:
-            continue
-
-        if kind == "BUILD":
-            action, conflict = reconcile_build_step(
+        if isinstance(step, Mapping):
+            handled_research = _append_step_action(
                 state,
                 step,
-                entity_key=entity_key,
-                target_level=target_level,
-                seq=seq,
+                config,
                 planets_by_id=planets_by_id,
                 planets_by_coords=planets_by_coords,
                 handled_planets=handled_planets,
@@ -105,28 +177,15 @@ def reconcile_live_ai_actions(
                 allow_multi_planet=allow_multi_planet,
                 allow_live_demolition=allow_live_demolition,
                 demolish_floors_by_pid=demolish_floors_by_pid,
-            )
-            if action is not None:
-                actions.append(action)
-            if conflict is not None:
-                field_conflicts.append(conflict)
-        elif kind == "RESEARCH" and not handled_research:
-            res_action = reconcile_research_step(
-                state,
-                step,
-                config,
-                entity_key=entity_key,
-                target_level=target_level,
-                seq=seq,
                 lab_planet=lab_planet,
                 in_flight_research=in_flight_research,
                 research_queue_busy=research_queue_busy,
                 research_offers_by_key=research_offers_by_key,
-                allow_multi_planet=allow_multi_planet,
+                prog_active=prog_active,
+                handled_research=handled_research,
+                actions=actions,
+                field_conflicts=field_conflicts,
             )
-            if res_action is not None:
-                actions.append(res_action)
-                handled_research = True
 
     if actions and bool(config.ai_adaptive_execution):
         try:

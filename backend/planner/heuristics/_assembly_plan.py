@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.planner import research_program
 from backend.planner.heuristics._assembly_guards import (
     append_hostile_escape_actions,
     append_negative_energy_guard,
@@ -101,32 +102,15 @@ def _append_post_economy_phases(
         )
 
 
-def _build_pre_throttle_plan(
+def _append_planet_guards(
     state: GameState,
+    active: PlanetState,
+    planets_to_check: Sequence[PlanetState],
     *,
     warn_ratio: float,
     cfg: StrategyConfig,
-    scanned_systems: Mapping[str, float] | None = None,
-    now_ts: float | None = None,
-    include_combat: bool = True,
-    priority_resource_need: Mapping[int, object] | None = None,
-) -> tuple[list[PlannedAction], list[PlanetState]]:
-    plan: list[PlannedAction] = []
-    active = state.active_planet()
-    if active is None:
-        return plan, []
-
-    append_hostile_escape_actions(state, active, cfg, plan)
-    queued_counts = _queued_building_counts(state, active, is_active_planet=True)
-    active_queue_full = _count_planet_building_queues(state, active, is_active_planet=True) >= _max_build_slots(
-        active, state
-    )
-    research_offers = _research_offer_map(state)
-    research_queue_busy = any(q.category == "research" for q in state.active_queues) or any(
-        o.active for o in state.research_offers
-    )
-    planets_to_check = select_planets_and_abandon_actions(state, active, cfg, plan)
-
+    plan: list[PlannedAction],
+) -> None:
     for planet in planets_to_check:
         is_active = planet.planet_id == active.planet_id
         offers = _offer_map(planet)
@@ -172,6 +156,35 @@ def _build_pre_throttle_plan(
             plan=plan,
         )
 
+
+def _build_pre_throttle_plan(
+    state: GameState,
+    *,
+    warn_ratio: float,
+    cfg: StrategyConfig,
+    scanned_systems: Mapping[str, float] | None = None,
+    now_ts: float | None = None,
+    include_combat: bool = True,
+    priority_resource_need: Mapping[int, object] | None = None,
+) -> tuple[list[PlannedAction], list[PlanetState]]:
+    plan: list[PlannedAction] = []
+    active = state.active_planet()
+    if active is None:
+        return plan, []
+
+    append_hostile_escape_actions(state, active, cfg, plan)
+    queued_counts = _queued_building_counts(state, active, is_active_planet=True)
+    active_queue_full = _count_planet_building_queues(state, active, is_active_planet=True) >= _max_build_slots(
+        active, state
+    )
+    research_offers = _research_offer_map(state)
+    research_queue_busy = any(q.category == "research" for q in state.active_queues) or any(
+        o.active for o in state.research_offers
+    )
+    planets_to_check = select_planets_and_abandon_actions(state, active, cfg, plan)
+
+    _append_planet_guards(state, active, planets_to_check, warn_ratio=warn_ratio, cfg=cfg, plan=plan)
+
     tutorial_actions = plan_tutorial_or_economy(
         state,
         active,
@@ -183,6 +196,10 @@ def _build_pre_throttle_plan(
         cfg=cfg,
         plan=plan,
     )
+    if (
+        prog_act := research_program.plan_program_research_action(state, cfg, research_queue_busy=research_queue_busy)
+    ) is not None:
+        plan.append(prog_act)
     _append_post_economy_phases(
         state,
         active,

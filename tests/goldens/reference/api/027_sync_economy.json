@@ -744,6 +744,26 @@
    "raid_stats": {
     "bash_blocks": [],
     "blocked_targets": {},
+    "building_upgrades": {
+     "activations_today": 0,
+     "activations_today_day": "",
+     "attempted_today": false,
+     "buildings": {},
+     "due": false,
+     "failed_today": false,
+     "last_attempt_building_id": null,
+     "last_attempt_day": "",
+     "last_attempt_ok": null,
+     "last_attempt_ts": 0.0,
+     "last_failure_day": "",
+     "last_failure_reason": "",
+     "last_failure_ts": 0.0,
+     "last_success_day": "",
+     "last_success_ts": 0.0,
+     "next_building_id": null,
+     "today_day_key": "2023-11-14",
+     "total_activations": 0
+    },
     "history": [],
     "overall": {
      "attempts": 0,
@@ -768,6 +788,13 @@
      "wins": 0
     },
     "per_target": {},
+    "refusal_cap": {
+     "cap_expires_ts": 0.0,
+     "cap_planets": null,
+     "cap_set_ts": 0.0,
+     "consecutive_refusals": 0,
+     "pending_flights": []
+    },
     "telemetry_summary": {
      "action_count": 7,
      "action_history": {
@@ -973,7 +1000,10 @@
      "spy_targets_count": 0
     },
     "transmitter_status": {
+     "activations_today": 0,
+     "activations_today_day": "",
      "daily_bonus_available": false,
+     "daily_bonus_available_day": "",
      "daily_bonus_checked_day": "",
      "daily_bonus_collected_day": "",
      "due": true,
@@ -985,6 +1015,12 @@
      "last_reward": "",
      "today_day_key": "2023-11-14",
      "total_activations": 0
+    },
+    "universe_status": {
+     "day": "2023-11-14",
+     "planet_limit": null,
+     "read_ts": 1700000000.0,
+     "shop_extra": null
     }
    },
    "raid_targets": [],

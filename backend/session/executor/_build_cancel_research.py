@@ -18,6 +18,7 @@ from backend.session.executor._cancel_research_dom import (
     click_and_confirm_cancel_anchor,
     switch_to_research_planet,
 )
+from backend.session.executor._cancel_research_inspect import AbortHandlerInfo, inspect_abort_handler
 from backend.session.executor._planet_state import (
     confirmed_planet_mismatch_id,
     extract_selected_planet_id,
@@ -192,10 +193,11 @@ def _abort_result(
     matches_expected: bool = False,
     validated: bool = False,
     validation_error: str | None = None,
-    confirmation_kind: str | None = None,
-    confirmation_detail: str | None = None,
+    outcome: CancelClickOutcome | None = None,
     observed_after_click: Sequence[str] = (),
+    abort_handler: AbortHandlerInfo | None = None,
 ) -> ExecutionResult:
+    obs = observed_after_click or (outcome.observed_after_click if outcome is not None else ())
     return ExecutionResult(
         executed=False,
         dry_run=dry_run,
@@ -207,9 +209,10 @@ def _abort_result(
             row,
             page_pid=page_pid,
             matches_expected=matches_expected,
-            confirmation_kind=confirmation_kind,
-            confirmation_detail=confirmation_detail,
-            observed_after_click=observed_after_click,
+            confirmation_kind=outcome.confirmation_kind if outcome is not None else None,
+            confirmation_detail=outcome.confirmation_detail if outcome is not None else None,
+            observed_after_click=obs,
+            abort_handler=abort_handler,
         ),
     )
 
@@ -242,9 +245,7 @@ def _execute_live_cancel(
             page_pid=page_pid,
             matches_expected=True,
             validation_error=outcome.error,
-            confirmation_kind=outcome.confirmation_kind,
-            confirmation_detail=outcome.confirmation_detail,
-            observed_after_click=outcome.observed_after_click,
+            outcome=outcome,
         )
 
     client._wait_frame_ready("F_Hauptframe", nav_token=outcome.nav_token)
@@ -260,8 +261,7 @@ def _execute_live_cancel(
             page_pid=page_pid,
             matches_expected=True,
             validation_error=empty_msg,
-            confirmation_kind=outcome.confirmation_kind,
-            confirmation_detail=outcome.confirmation_detail,
+            outcome=outcome,
             observed_after_click=("empty_verify_html",),
         )
     still_running = parse_running_research_row(verify_html)
@@ -275,8 +275,7 @@ def _execute_live_cancel(
             page_pid=extract_selected_planet_id(verify_html, "internalResearch") or page_pid,
             matches_expected=True,
             validation_error=fail_msg,
-            confirmation_kind=outcome.confirmation_kind,
-            confirmation_detail=outcome.confirmation_detail,
+            outcome=outcome,
             observed_after_click=(f"still_running: {still_running.row_text}",),
         )
 
@@ -344,6 +343,7 @@ def execute_cancel_research_impl(
         return _abort_result(
             resolved_act, nav_err, dry_run=dry_run, row=row, page_pid=page_pid, validation_error=nav_err
         )
+    abort_handler = inspect_abort_handler(client) if dry_run else None
     if row is None:
         msg = "No research is currently running on internalResearch."
         return _abort_result(
@@ -353,6 +353,7 @@ def execute_cancel_research_impl(
             page_pid=page_pid,
             validated=dry_run,
             validation_error=None if dry_run else msg,
+            abort_handler=abort_handler,
         )
 
     mismatch_msg = _check_row_matches(
@@ -364,7 +365,13 @@ def execute_cancel_research_impl(
     )
     if mismatch_msg is not None:
         return _abort_result(
-            resolved_act, mismatch_msg, dry_run=dry_run, row=row, page_pid=page_pid, validation_error=mismatch_msg
+            resolved_act,
+            mismatch_msg,
+            dry_run=dry_run,
+            row=row,
+            page_pid=page_pid,
+            validation_error=mismatch_msg,
+            abort_handler=abort_handler,
         )
 
     if dry_run:
@@ -384,6 +391,7 @@ def execute_cancel_research_impl(
             page_pid=page_pid,
             matches_expected=True,
             validated=True,
+            abort_handler=abort_handler,
         )
 
     return _execute_live_cancel(ctx, selector, client, state, resolved_act, row, page_pid)

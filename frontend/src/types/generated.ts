@@ -241,6 +241,9 @@ export interface CancelResearchInspection {
   confirmation_kind?: string | null;
   confirmation_detail?: string | null;
   observed_after_click?: string[];
+  abort_handler_where?: string | null;
+  abort_handler_source?: string | null;
+  abort_handler_callees?: Record<string, string>;
   [key: string]: any;
 }
 
@@ -259,6 +262,9 @@ export interface CancelResearchResponse {
   cancel_text?: string | null;
   cancel_href?: string | null;
   other_anchor_hrefs?: string[];
+  abort_handler_where?: string | null;
+  abort_handler_source?: string | null;
+  abort_handler_callees?: Record<string, string>;
   inspection?: CancelResearchInspection | null;
   [key: string]: any;
 }
@@ -281,6 +287,7 @@ export interface StrategyConfigData {
   allow_colonize?: boolean;
   allow_transport?: boolean;
   allow_transmitter?: boolean;
+  allow_free_building_upgrades?: boolean;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -296,6 +303,7 @@ export interface StrategyConfigData {
   min_free_fields_warning?: number;
   min_colony_fields?: number;
   max_planets?: number;
+  planet_limit_from_universe?: boolean;
   home_galaxy_sweeps_per_day?: number;
   home_galaxy_min_page_delay_seconds?: number;
   home_galaxy_block_size?: number;
@@ -1168,6 +1176,13 @@ export interface GalaxySweepPayload {
   [key: string]: any;
 }
 
+export interface UniverseStatusData {
+  day?: string;
+  planet_limit?: number | null;
+  shop_extra?: number | null;
+  read_ts?: number;
+}
+
 export interface DashboardPayload {
   ok?: boolean;
   code_version?: string | null;
@@ -1206,6 +1221,8 @@ export interface DashboardPayload {
   db_summary?: Record<string, any> | null;
   db_backend?: DbBackendPayload | null;
   galaxy_sweep?: GalaxySweepPayload | null;
+  building_upgrades?: Record<string, any> | null;
+  universe_status?: UniverseStatusData;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
   delta?: boolean;
@@ -1375,6 +1392,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "planets"
         },
         {
+          "key": "planet_limit_from_universe",
+          "id": "cfg-planet_limit_from_universe",
+          "title": "Read Planet Limit from Universe Page",
+          "boundsLabel": "default: true · boolean",
+          "description": "Reads the universe base planet limit once per Europe/Berlin day from internalUniverse and falls back to max_planets when unknown, capped for 7 days after two consecutive refused colonization arrivals. Disable to use max_planets directly.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "min_colony_fields",
           "id": "cfg-min_colony_fields",
           "title": "Minimum Colony Fields Target",
@@ -1477,7 +1503,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-allow_research",
           "title": "Autonomous Research Queue",
           "boundsLabel": "default: true · boolean",
-          "description": "Queues P2 account-wide RESEARCH upgrades (r1–r15) from the colony with the highest Research lab (b8) level whenever the global research slot is idle; research duration scales with (b8 + 1) * speedup and is unaffected by Microsystem (b17). Boolean toggle.",
+          "description": "Queues P2 account-wide RESEARCH upgrades (r1–r15) from the colony with the highest Research lab (b8) level whenever the global research slot is idle; research duration scales with max(1, b8) * speedup when base duration <= 100 days (8,640,000 s), or max(1, b8) without speedup above 100 days, and is unaffected by Microsystem (b17). Boolean toggle.",
           "control": "checkbox",
           "defaultValue": true
         },
@@ -1504,7 +1530,16 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-allow_transmitter",
           "title": "Daily Free Interdimensional Transmitter Spin",
           "boundsLabel": "default: false · boolean",
-          "description": "Schedules P2 ACTIVATE_TRANSMITTER once per Europe/Berlin server day to claim the free daily Interdimensional Transmitter spin, strictly guarded by _freeSpins >= 1 and idtSrc == 1 so zero paid Urplasma is ever spent. Boolean toggle.",
+          "description": "Schedules P2 ACTIVATE_TRANSMITTER to collect the daily login bonus and spin every available free Interdimensional Transmitter charge (up to 10 spins per Europe/Berlin server day), strictly guarded by _freeSpins >= 1 and idtSrc == 1 so zero paid Urplasma is ever spent. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
+          "key": "allow_free_building_upgrades",
+          "id": "cfg-allow_free_building_upgrades",
+          "title": "Free Building Upgrades (+3% Output)",
+          "boundsLabel": "default: false · boolean",
+          "description": "Schedules P2 ACTIVATE_BUILDING_UPGRADE across both modes whenever Industry offers a free (o=0) slot (max 5/day Europe/Berlin), in priority order (Kryptonite, Spice, Blast furnace, Fusion, Pig iron up to 5 each); only clicks o=0 links with ': 0' confirm, stops on failure.",
           "control": "checkbox",
           "defaultValue": false
         }
@@ -1898,6 +1933,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "playstyle",
     "allow_multi_planet",
     "max_planets",
+    "planet_limit_from_universe",
     "min_colony_fields",
     "min_free_fields_warning",
     "auto_throttle_blast_furnace",
@@ -1910,6 +1946,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_fleet_research",
     "allow_shipyard",
     "allow_transmitter",
+    "allow_free_building_upgrades",
     "shipyard_targets",
     "fleet_research_targets",
     "allow_galaxy_scan",
@@ -1953,6 +1990,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "bool_keys": [
     "ai_adaptive_execution",
     "allow_multi_planet",
+    "planet_limit_from_universe",
     "auto_throttle_blast_furnace",
     "merchant_mode",
     "forbid_planetary_solar",
@@ -1960,6 +1998,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_fleet_research",
     "allow_shipyard",
     "allow_transmitter",
+    "allow_free_building_upgrades",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "allow_colonize",

@@ -183,6 +183,7 @@ class SimProblemData:
     cost_floor: list[Vec4]
     cost_spice_eq: list[float]
     base_hours: list[float]
+    research_no_speedup: list[bool]
     queue: list[int]
     pay_planet: list[int]
     requires: list[tuple[StepReq, ...]]
@@ -199,6 +200,7 @@ class FinalMetrics:
     final_building_divisor: list[float]
     final_shipyard_divisor: list[float]
     final_research_divisor: float
+    final_research_no_speedup_divisor: float
     final_output: list[PlanetOutput]
     final_fleet_slots: int
     final_supply: Vec4

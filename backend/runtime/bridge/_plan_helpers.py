@@ -138,6 +138,8 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             if "negative energy" in rsn_l or "metal storage full" in rsn_l or "metal overflow cleared" in rsn_l:
                 return (0, 0)
             return (1, 0)
+        if act.kind == "ABANDON_COLONY":
+            return (0, 0)
         if act.kind in ("BUILD", "DEMOLISH_BUILDING", "RESEARCH"):
             return (0, 1)
         if act.kind == "TRANSPORT":

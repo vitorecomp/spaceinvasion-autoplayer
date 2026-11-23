@@ -13,6 +13,7 @@
     "allow_colonize": false,
     "allow_fleet_research": true,
     "allow_fleetsave": true,
+    "allow_free_building_upgrades": false,
     "allow_galaxy_scan": true,
     "allow_multi_planet": true,
     "allow_pvp_in_az": false,
@@ -52,6 +53,7 @@
     "min_colony_fields": 300,
     "min_free_fields_warning": 20,
     "page_view_limit_per_minute": 60,
+    "planet_limit_from_universe": true,
     "planner_mode": "priority",
     "playstyle": "hybrid",
     "raid_min_loot_spice_eq": 2500.0,
@@ -113,85 +115,73 @@
      ]
     },
     {
-     "id": "edge_act_2_act_12",
+     "id": "edge_act_2_act_13",
      "label": "P1 safety recovery precedes Blast furnace",
      "primary_type": "priority_gate",
      "source": "act_2",
-     "target": "act_12",
+     "target": "act_13",
      "types": [
       "priority_gate"
      ]
     },
     {
-     "id": "edge_act_3_act_12",
+     "id": "edge_act_3_act_13",
      "label": "P1 safety recovery precedes Blast furnace",
      "primary_type": "priority_gate",
      "source": "act_3",
-     "target": "act_12",
+     "target": "act_13",
      "types": [
       "priority_gate",
       "execution_order"
      ]
     },
     {
-     "id": "edge_act_3_act_20",
+     "id": "edge_act_3_act_21",
      "label": "Colony fleet dispatch order (03:120:07)",
      "primary_type": "queue_order",
      "source": "act_3",
-     "target": "act_20",
+     "target": "act_21",
      "types": [
       "queue_order"
      ]
     },
     {
-     "id": "edge_act_4_act_5",
+     "id": "edge_act_4_act_6",
      "label": "P1 safety recovery precedes Research lab",
      "primary_type": "priority_gate",
      "source": "act_4",
-     "target": "act_5",
+     "target": "act_6",
      "types": [
       "priority_gate",
       "execution_order"
      ]
     },
     {
-     "id": "edge_act_5_act_6",
-     "label": "Colony build queue (03:120:11)",
-     "primary_type": "queue_order",
+     "id": "edge_act_5_act_13",
+     "label": "P1 safety recovery precedes Blast furnace",
+     "primary_type": "priority_gate",
      "source": "act_5",
-     "target": "act_6",
+     "target": "act_13",
      "types": [
-      "queue_order",
-      "execution_order"
+      "priority_gate"
      ]
     },
     {
-     "id": "edge_act_6_act_9",
+     "id": "edge_act_6_act_7",
      "label": "Colony build queue (03:120:11)",
      "primary_type": "queue_order",
      "source": "act_6",
-     "target": "act_9",
+     "target": "act_7",
      "types": [
       "queue_order",
       "execution_order"
      ]
     },
     {
-     "id": "edge_act_7_act_8",
-     "label": "Colony build queue (03:121:04)",
+     "id": "edge_act_7_act_10",
+     "label": "Colony build queue (03:120:11)",
      "primary_type": "queue_order",
      "source": "act_7",
-     "target": "act_8",
-     "types": [
-      "queue_order",
-      "execution_order"
-     ]
-    },
-    {
-     "id": "edge_act_8_act_10",
-     "label": "Colony build queue (03:121:04)",
-     "primary_type": "queue_order",
-     "source": "act_8",
      "target": "act_10",
      "types": [
       "queue_order",
@@ -199,8 +189,19 @@
      ]
     },
     {
+     "id": "edge_act_8_act_9",
+     "label": "Colony build queue (03:121:04)",
+     "primary_type": "queue_order",
+     "source": "act_8",
+     "target": "act_9",
+     "types": [
+      "queue_order",
+      "execution_order"
+     ]
+    },
+    {
      "id": "edge_act_9_act_11",
-     "label": "Colony build queue (03:120:11)",
+     "label": "Colony build queue (03:121:04)",
      "primary_type": "queue_order",
      "source": "act_9",
      "target": "act_11",
@@ -210,43 +211,21 @@
      ]
     },
     {
-     "id": "edge_act_10_act_14",
-     "label": "Colony build queue (03:121:04)",
+     "id": "edge_act_10_act_12",
+     "label": "Colony build queue (03:120:11)",
      "primary_type": "queue_order",
      "source": "act_10",
-     "target": "act_14",
+     "target": "act_12",
      "types": [
       "queue_order",
       "execution_order"
      ]
     },
     {
-     "id": "edge_act_11_act_13",
-     "label": "Colony build queue (03:120:11)",
+     "id": "edge_act_11_act_15",
+     "label": "Colony build queue (03:121:04)",
      "primary_type": "queue_order",
      "source": "act_11",
-     "target": "act_13",
-     "types": [
-      "queue_order",
-      "execution_order"
-     ]
-    },
-    {
-     "id": "edge_act_12_act_16",
-     "label": "Colony build queue (03:120:07)",
-     "primary_type": "queue_order",
-     "source": "act_12",
-     "target": "act_16",
-     "types": [
-      "queue_order",
-      "execution_order"
-     ]
-    },
-    {
-     "id": "edge_act_13_act_15",
-     "label": "Colony build queue (03:120:11)",
-     "primary_type": "queue_order",
-     "source": "act_13",
      "target": "act_15",
      "types": [
       "queue_order",
@@ -254,11 +233,33 @@
      ]
     },
     {
-     "id": "edge_act_16_act_17",
+     "id": "edge_act_12_act_14",
+     "label": "Colony build queue (03:120:11)",
+     "primary_type": "queue_order",
+     "source": "act_12",
+     "target": "act_14",
+     "types": [
+      "queue_order",
+      "execution_order"
+     ]
+    },
+    {
+     "id": "edge_act_13_act_17",
      "label": "Colony build queue (03:120:07)",
      "primary_type": "queue_order",
-     "source": "act_16",
+     "source": "act_13",
      "target": "act_17",
+     "types": [
+      "queue_order",
+      "execution_order"
+     ]
+    },
+    {
+     "id": "edge_act_14_act_16",
+     "label": "Colony build queue (03:120:11)",
+     "primary_type": "queue_order",
+     "source": "act_14",
+     "target": "act_16",
      "types": [
       "queue_order",
       "execution_order"
@@ -277,22 +278,13 @@
     },
     {
      "id": "edge_act_18_act_19",
-     "label": "Dispatch sequence #18 -> #19",
-     "primary_type": "execution_order",
-     "source": "act_18",
-     "target": "act_19",
-     "types": [
-      "execution_order"
-     ]
-    },
-    {
-     "id": "edge_act_18_act_30",
      "label": "Colony build queue (03:120:07)",
      "primary_type": "queue_order",
      "source": "act_18",
-     "target": "act_30",
+     "target": "act_19",
      "types": [
-      "queue_order"
+      "queue_order",
+      "execution_order"
      ]
     },
     {
@@ -306,24 +298,33 @@
      ]
     },
     {
-     "id": "edge_act_19_act_24",
-     "label": "Weapons factory queue (03:120:07)",
+     "id": "edge_act_19_act_31",
+     "label": "Colony build queue (03:120:07)",
      "primary_type": "queue_order",
      "source": "act_19",
-     "target": "act_24",
+     "target": "act_31",
      "types": [
       "queue_order"
      ]
     },
     {
      "id": "edge_act_20_act_21",
-     "label": "Colony fleet dispatch order (03:120:07)",
-     "primary_type": "queue_order",
+     "label": "Dispatch sequence #20 -> #21",
+     "primary_type": "execution_order",
      "source": "act_20",
      "target": "act_21",
      "types": [
-      "queue_order",
       "execution_order"
+     ]
+    },
+    {
+     "id": "edge_act_20_act_25",
+     "label": "Weapons factory queue (03:120:07)",
+     "primary_type": "queue_order",
+     "source": "act_20",
+     "target": "act_25",
+     "types": [
+      "queue_order"
      ]
     },
     {
@@ -349,23 +350,24 @@
      ]
     },
     {
-     "id": "edge_act_23_act_30",
-     "label": "Dispatch sequence #23 -> #24",
-     "primary_type": "execution_order",
+     "id": "edge_act_23_act_24",
+     "label": "Colony fleet dispatch order (03:120:07)",
+     "primary_type": "queue_order",
      "source": "act_23",
-     "target": "act_30",
+     "target": "act_24",
      "types": [
+      "queue_order",
       "execution_order"
      ]
     },
     {
-     "id": "edge_act_24_act_25",
-     "label": "Weapons factory queue (03:120:07)",
-     "primary_type": "queue_order",
+     "id": "edge_act_24_act_31",
+     "label": "Dispatch sequence #24 -> #25",
+     "primary_type": "execution_order",
      "source": "act_24",
-     "target": "act_25",
+     "target": "act_31",
      "types": [
-      "queue_order"
+      "execution_order"
      ]
     },
     {
@@ -379,11 +381,11 @@
      ]
     },
     {
-     "id": "edge_act_27_act_28",
-     "label": "Weapons factory queue (03:120:11)",
+     "id": "edge_act_26_act_27",
+     "label": "Weapons factory queue (03:120:07)",
      "primary_type": "queue_order",
-     "source": "act_27",
-     "target": "act_28",
+     "source": "act_26",
+     "target": "act_27",
      "types": [
       "queue_order"
      ]
@@ -399,14 +401,13 @@
      ]
     },
     {
-     "id": "edge_act_31_act_32",
-     "label": "Single global research lab slot",
+     "id": "edge_act_29_act_30",
+     "label": "Weapons factory queue (03:120:11)",
      "primary_type": "queue_order",
-     "source": "act_31",
-     "target": "act_32",
+     "source": "act_29",
+     "target": "act_30",
      "types": [
-      "queue_order",
-      "execution_order"
+      "queue_order"
      ]
     }
    ],
@@ -417,6 +418,7 @@
     "allow_colonize": false,
     "allow_fleet_research": true,
     "allow_fleetsave": true,
+    "allow_free_building_upgrades": false,
     "allow_galaxy_scan": true,
     "allow_multi_planet": true,
     "allow_pvp_in_az": false,
@@ -456,6 +458,7 @@
     "min_colony_fields": 300,
     "min_free_fields_warning": 20,
     "page_view_limit_per_minute": 60,
+    "planet_limit_from_universe": true,
     "planner_mode": "priority",
     "playstyle": "hybrid",
     "raid_min_loot_spice_eq": 2500.0,
@@ -491,7 +494,7 @@
      "fields_used": 0,
      "id": "lane:global",
      "label": "Empire & Global Research",
-     "node_count": 2,
+     "node_count": 1,
      "planet_id": 0,
      "planet_type": "global",
      "scope": "global"
@@ -741,6 +744,47 @@
      "wait_seconds": 0.0
     },
     {
+     "category": "research",
+     "cost": {
+      "kryptonite": 0,
+      "metal": 6400,
+      "pig_iron": 0,
+      "spice": 2000
+     },
+     "duration_seconds": 285.71,
+     "duration_text": "4m 46s",
+     "eta_bottleneck": null,
+     "exec_rank": 4,
+     "executable_now": true,
+     "ga_step": null,
+     "id": "act_5",
+     "in_degree": 0,
+     "kind": "RESEARCH",
+     "lane_id": "lane:global",
+     "missing": {
+      "kryptonite": 0,
+      "metal": 0,
+      "pig_iron": 0,
+      "spice": 0
+     },
+     "order_index": 5,
+     "out_degree": 1,
+     "planet_coords": "03:120:07",
+     "planet_id": 20001,
+     "planet_name": "Golden Prime",
+     "priority": "P1",
+     "reason": "Research program: Engine research L4/8 (needed for Warp engine)",
+     "status": "ready",
+     "target_id": 3,
+     "target_level": 4,
+     "target_name": "Engine research",
+     "topological_layer": 0,
+     "total_eta": "5m",
+     "total_seconds": 285.71,
+     "wait_eta": "Ready",
+     "wait_seconds": 0.0
+    },
+    {
      "category": "economy",
      "cost": {
       "kryptonite": 0,
@@ -751,10 +795,10 @@
      "duration_seconds": 27.79,
      "duration_text": "28s",
      "eta_bottleneck": null,
-     "exec_rank": 4,
+     "exec_rank": 5,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_5",
+     "id": "act_6",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20002",
@@ -764,7 +808,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 5,
+     "order_index": 6,
      "out_degree": 1,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -792,10 +836,10 @@
      "duration_seconds": 370.38,
      "duration_text": "6m 10s",
      "eta_bottleneck": null,
-     "exec_rank": 5,
+     "exec_rank": 6,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_6",
+     "id": "act_7",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20002",
@@ -805,7 +849,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 6,
+     "order_index": 7,
      "out_degree": 1,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -833,10 +877,10 @@
      "duration_seconds": 7.5,
      "duration_text": "8s",
      "eta_bottleneck": null,
-     "exec_rank": 6,
+     "exec_rank": 7,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_7",
+     "id": "act_8",
      "in_degree": 0,
      "kind": "BUILD",
      "lane_id": "lane:planet:20003",
@@ -846,7 +890,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 7,
+     "order_index": 8,
      "out_degree": 1,
      "planet_coords": "03:121:04",
      "planet_id": 20003,
@@ -874,10 +918,10 @@
      "duration_seconds": 60.83,
      "duration_text": "1m 01s",
      "eta_bottleneck": null,
-     "exec_rank": 7,
+     "exec_rank": 8,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_8",
+     "id": "act_9",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20003",
@@ -887,7 +931,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 8,
+     "order_index": 9,
      "out_degree": 1,
      "planet_coords": "03:121:04",
      "planet_id": 20003,
@@ -915,10 +959,10 @@
      "duration_seconds": 44.67,
      "duration_text": "45s",
      "eta_bottleneck": null,
-     "exec_rank": 8,
+     "exec_rank": 9,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_9",
+     "id": "act_10",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20002",
@@ -928,7 +972,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 9,
+     "order_index": 10,
      "out_degree": 1,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -956,10 +1000,10 @@
      "duration_seconds": 59.0,
      "duration_text": "59s",
      "eta_bottleneck": null,
-     "exec_rank": 9,
+     "exec_rank": 10,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_10",
+     "id": "act_11",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20003",
@@ -969,7 +1013,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 10,
+     "order_index": 11,
      "out_degree": 1,
      "planet_coords": "03:121:04",
      "planet_id": 20003,
@@ -997,10 +1041,10 @@
      "duration_seconds": 157.83,
      "duration_text": "2m 38s",
      "eta_bottleneck": null,
-     "exec_rank": 10,
+     "exec_rank": 11,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_11",
+     "id": "act_12",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20002",
@@ -1010,7 +1054,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 11,
+     "order_index": 12,
      "out_degree": 1,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -1038,11 +1082,11 @@
      "duration_seconds": 102.36,
      "duration_text": "1m 42s",
      "eta_bottleneck": null,
-     "exec_rank": 11,
+     "exec_rank": 12,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_12",
-     "in_degree": 2,
+     "id": "act_13",
+     "in_degree": 3,
      "kind": "BUILD",
      "lane_id": "lane:planet:20001",
      "missing": {
@@ -1051,7 +1095,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 12,
+     "order_index": 13,
      "out_degree": 1,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1079,10 +1123,10 @@
      "duration_seconds": 101.54,
      "duration_text": "1m 42s",
      "eta_bottleneck": null,
-     "exec_rank": 12,
+     "exec_rank": 13,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_13",
+     "id": "act_14",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20002",
@@ -1092,7 +1136,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 13,
+     "order_index": 14,
      "out_degree": 1,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -1120,10 +1164,10 @@
      "duration_seconds": 51.83,
      "duration_text": "52s",
      "eta_bottleneck": null,
-     "exec_rank": 13,
+     "exec_rank": 14,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_14",
+     "id": "act_15",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20003",
@@ -1133,7 +1177,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 14,
+     "order_index": 15,
      "out_degree": 0,
      "planet_coords": "03:121:04",
      "planet_id": 20003,
@@ -1161,10 +1205,10 @@
      "duration_seconds": 89.12,
      "duration_text": "1m 29s",
      "eta_bottleneck": null,
-     "exec_rank": 14,
+     "exec_rank": 15,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_15",
+     "id": "act_16",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20002",
@@ -1174,7 +1218,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 15,
+     "order_index": 16,
      "out_degree": 0,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -1202,10 +1246,10 @@
      "duration_seconds": 233.03,
      "duration_text": "3m 53s",
      "eta_bottleneck": null,
-     "exec_rank": 15,
+     "exec_rank": 16,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_16",
+     "id": "act_17",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20001",
@@ -1215,7 +1259,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 16,
+     "order_index": 17,
      "out_degree": 1,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1243,10 +1287,10 @@
      "duration_seconds": 546.83,
      "duration_text": "9m 07s",
      "eta_bottleneck": null,
-     "exec_rank": 16,
+     "exec_rank": 17,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_17",
+     "id": "act_18",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20001",
@@ -1256,7 +1300,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 17,
+     "order_index": 18,
      "out_degree": 1,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1284,10 +1328,10 @@
      "duration_seconds": 204.42,
      "duration_text": "3m 24s",
      "eta_bottleneck": null,
-     "exec_rank": 17,
+     "exec_rank": 18,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_18",
+     "id": "act_19",
      "in_degree": 1,
      "kind": "BUILD",
      "lane_id": "lane:planet:20001",
@@ -1297,7 +1341,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 18,
+     "order_index": 19,
      "out_degree": 2,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1325,10 +1369,10 @@
      "duration_seconds": 10.0,
      "duration_text": "10s",
      "eta_bottleneck": null,
-     "exec_rank": 18,
+     "exec_rank": 19,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_19",
+     "id": "act_20",
      "in_degree": 1,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20001",
@@ -1338,7 +1382,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 19,
+     "order_index": 20,
      "out_degree": 2,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1366,53 +1410,12 @@
      "duration_seconds": 0.0,
      "duration_text": "Instant",
      "eta_bottleneck": null,
-     "exec_rank": 19,
-     "executable_now": true,
-     "ga_step": null,
-     "id": "act_20",
-     "in_degree": 2,
-     "kind": "ATTACK",
-     "lane_id": "lane:planet:20001",
-     "missing": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "order_index": 20,
-     "out_degree": 1,
-     "planet_coords": "03:120:07",
-     "planet_id": 20001,
-     "planet_name": "Golden Prime",
-     "priority": "P2",
-     "reason": "Inactive raid ~63,000 res (1h 17m RT \u00b7 48,994 res/h) (ratio 71.97551020408163x) [Safe >=1.4x] [Fleet: 30x s4, 6x s5, 12x s1, 4x s2]",
-     "status": "ready",
-     "target_id": null,
-     "target_level": null,
-     "target_name": "03:120:03 (DormantOne)",
-     "topological_layer": 9,
-     "total_eta": "Ready",
-     "total_seconds": 0.0,
-     "wait_eta": "Ready",
-     "wait_seconds": 0.0
-    },
-    {
-     "category": "recon",
-     "cost": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "duration_seconds": 0.0,
-     "duration_text": "Instant",
-     "eta_bottleneck": null,
      "exec_rank": 20,
      "executable_now": true,
      "ga_step": null,
      "id": "act_21",
-     "in_degree": 1,
-     "kind": "RECYCLE",
+     "in_degree": 2,
+     "kind": "ATTACK",
      "lane_id": "lane:planet:20001",
      "missing": {
       "kryptonite": 0,
@@ -1426,12 +1429,12 @@
      "planet_id": 20001,
      "planet_name": "Golden Prime",
      "priority": "P2",
-     "reason": "Harvest ~25,000 est. rubble at 03:120:09 with 2 Recycler(s) (1h 42m RT \u00b7 14,697 res/h)",
+     "reason": "Inactive raid ~63,000 res (1h 17m RT \u00b7 48,994 res/h) (ratio 71.97551020408163x) [Safe >=1.4x] [Fleet: 30x s4, 6x s5, 12x s1, 4x s2]",
      "status": "ready",
-     "target_id": 11,
-     "target_level": 2,
-     "target_name": "Rubble -> 03:120:09 (Spacia)",
-     "topological_layer": 10,
+     "target_id": null,
+     "target_level": null,
+     "target_name": "03:120:03 (DormantOne)",
+     "topological_layer": 9,
      "total_eta": "Ready",
      "total_seconds": 0.0,
      "wait_eta": "Ready",
@@ -1467,12 +1470,12 @@
      "planet_id": 20001,
      "planet_name": "Golden Prime",
      "priority": "P2",
-     "reason": "Harvest ~25,000 est. rubble at 03:121:12 with 2 Recycler(s) (2h 54m RT \u00b7 8,645 res/h)",
+     "reason": "Harvest ~25,000 est. rubble at 03:120:09 with 2 Recycler(s) (1h 42m RT \u00b7 14,697 res/h)",
      "status": "ready",
      "target_id": 11,
      "target_level": 2,
-     "target_name": "Rubble -> 03:121:12 (Spacia)",
-     "topological_layer": 11,
+     "target_name": "Rubble -> 03:120:09 (Spacia)",
+     "topological_layer": 10,
      "total_eta": "Ready",
      "total_seconds": 0.0,
      "wait_eta": "Ready",
@@ -1508,6 +1511,47 @@
      "planet_id": 20001,
      "planet_name": "Golden Prime",
      "priority": "P2",
+     "reason": "Harvest ~25,000 est. rubble at 03:121:12 with 2 Recycler(s) (2h 54m RT \u00b7 8,645 res/h)",
+     "status": "ready",
+     "target_id": 11,
+     "target_level": 2,
+     "target_name": "Rubble -> 03:121:12 (Spacia)",
+     "topological_layer": 11,
+     "total_eta": "Ready",
+     "total_seconds": 0.0,
+     "wait_eta": "Ready",
+     "wait_seconds": 0.0
+    },
+    {
+     "category": "recon",
+     "cost": {
+      "kryptonite": 0,
+      "metal": 0,
+      "pig_iron": 0,
+      "spice": 0
+     },
+     "duration_seconds": 0.0,
+     "duration_text": "Instant",
+     "eta_bottleneck": null,
+     "exec_rank": 23,
+     "executable_now": true,
+     "ga_step": null,
+     "id": "act_24",
+     "in_degree": 1,
+     "kind": "RECYCLE",
+     "lane_id": "lane:planet:20001",
+     "missing": {
+      "kryptonite": 0,
+      "metal": 0,
+      "pig_iron": 0,
+      "spice": 0
+     },
+     "order_index": 24,
+     "out_degree": 1,
+     "planet_coords": "03:120:07",
+     "planet_id": 20001,
+     "planet_name": "Golden Prime",
+     "priority": "P2",
      "reason": "Harvest ~25,000 est. rubble at 03:122:05 with 2 Recycler(s) (3h 04m RT \u00b7 8,165 res/h)",
      "status": "ready",
      "target_id": 11,
@@ -1533,7 +1577,7 @@
      "exec_rank": null,
      "executable_now": false,
      "ga_step": null,
-     "id": "act_24",
+     "id": "act_25",
      "in_degree": 1,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20001",
@@ -1543,7 +1587,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 24,
+     "order_index": 25,
      "out_degree": 1,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1574,7 +1618,7 @@
      "exec_rank": null,
      "executable_now": false,
      "ga_step": null,
-     "id": "act_25",
+     "id": "act_26",
      "in_degree": 1,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20001",
@@ -1584,7 +1628,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 25,
+     "order_index": 26,
      "out_degree": 1,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1615,7 +1659,7 @@
      "exec_rank": null,
      "executable_now": false,
      "ga_step": null,
-     "id": "act_26",
+     "id": "act_27",
      "in_degree": 1,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20001",
@@ -1625,7 +1669,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 26,
+     "order_index": 27,
      "out_degree": 0,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1656,7 +1700,7 @@
      "exec_rank": null,
      "executable_now": false,
      "ga_step": null,
-     "id": "act_27",
+     "id": "act_28",
      "in_degree": 0,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20002",
@@ -1666,7 +1710,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 27,
+     "order_index": 28,
      "out_degree": 1,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -1697,7 +1741,7 @@
      "exec_rank": null,
      "executable_now": false,
      "ga_step": null,
-     "id": "act_28",
+     "id": "act_29",
      "in_degree": 1,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20002",
@@ -1707,7 +1751,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 28,
+     "order_index": 29,
      "out_degree": 1,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -1738,7 +1782,7 @@
      "exec_rank": null,
      "executable_now": false,
      "ga_step": null,
-     "id": "act_29",
+     "id": "act_30",
      "in_degree": 1,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20002",
@@ -1748,7 +1792,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 29,
+     "order_index": 30,
      "out_degree": 0,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -1776,10 +1820,10 @@
      "duration_seconds": 987.67,
      "duration_text": "16m 28s",
      "eta_bottleneck": null,
-     "exec_rank": 23,
+     "exec_rank": 24,
      "executable_now": true,
      "ga_step": null,
-     "id": "act_30",
+     "id": "act_31",
      "in_degree": 2,
      "kind": "BUILD",
      "lane_id": "lane:planet:20001",
@@ -1789,7 +1833,7 @@
       "pig_iron": 0,
       "spice": 0
      },
-     "order_index": 30,
+     "order_index": 31,
      "out_degree": 0,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1805,88 +1849,6 @@
      "total_seconds": 987.67,
      "wait_eta": "Ready",
      "wait_seconds": 0.0
-    },
-    {
-     "category": "research",
-     "cost": {
-      "kryptonite": 8000,
-      "metal": 0,
-      "pig_iron": 16000,
-      "spice": 0
-     },
-     "duration_seconds": 1041.66,
-     "duration_text": "17m 22s",
-     "eta_bottleneck": null,
-     "exec_rank": 24,
-     "executable_now": true,
-     "ga_step": null,
-     "id": "act_31",
-     "in_degree": 0,
-     "kind": "RESEARCH",
-     "lane_id": "lane:global",
-     "missing": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "order_index": 31,
-     "out_degree": 1,
-     "planet_coords": "03:120:07",
-     "planet_id": 20001,
-     "planet_name": "Golden Prime",
-     "priority": "P3",
-     "reason": "+2% Pig/Kryp/Spice across 3 planet(s): +21.0 Spice-eq/h (254.5h payback)",
-     "status": "ready",
-     "target_id": 1,
-     "target_level": 5,
-     "target_name": "Mining technology",
-     "topological_layer": 0,
-     "total_eta": "17m",
-     "total_seconds": 1041.66,
-     "wait_eta": "Ready",
-     "wait_seconds": 0.0
-    },
-    {
-     "category": "research",
-     "cost": {
-      "kryptonite": 5600,
-      "metal": 6400,
-      "pig_iron": 0,
-      "spice": 1600
-     },
-     "duration_seconds": 541.66,
-     "duration_text": "9m 02s",
-     "eta_bottleneck": null,
-     "exec_rank": 25,
-     "executable_now": true,
-     "ga_step": null,
-     "id": "act_32",
-     "in_degree": 1,
-     "kind": "RESEARCH",
-     "lane_id": "lane:global",
-     "missing": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "order_index": 32,
-     "out_degree": 0,
-     "planet_coords": "03:120:07",
-     "planet_id": 20001,
-     "planet_name": "Golden Prime",
-     "priority": "P3",
-     "reason": "Tech step (4/8) toward Colony ship",
-     "status": "ready",
-     "target_id": 4,
-     "target_level": 5,
-     "target_name": "Rocket engine",
-     "topological_layer": 1,
-     "total_eta": "9m",
-     "total_seconds": 541.66,
-     "wait_eta": "Ready",
-     "wait_seconds": 0.0
     }
    ],
    "planet_filter": null,
@@ -1897,24 +1859,24 @@
     "blocked_count": 1,
     "by_edge_type": {
      "execution_order": 3,
-     "priority_gate": 5,
-     "queue_order": 23
+     "priority_gate": 6,
+     "queue_order": 22
     },
     "by_priority": {
      "P0": 2,
-     "P1": 3,
+     "P1": 4,
      "P2": 25,
-     "P3": 3
+     "P3": 1
     },
-    "critical_path_eta": "17m 22s",
-    "critical_path_seconds": 1041.66,
+    "critical_path_eta": "16m 28s",
+    "critical_path_seconds": 987.67,
     "lane_count": 4,
     "max_layer": 13,
     "primary_bottleneck": null,
     "queued_count": 6,
-    "ready_count": 26,
+    "ready_count": 25,
     "total_edges": 31,
-    "total_nodes": 33,
+    "total_nodes": 32,
     "waiting_count": 0
    }
   },
@@ -1953,6 +1915,26 @@
     "target_level": null
    }
   ],
+  "building_upgrades": {
+   "activations_today": 0,
+   "activations_today_day": "",
+   "attempted_today": false,
+   "buildings": {},
+   "due": false,
+   "failed_today": false,
+   "last_attempt_building_id": null,
+   "last_attempt_day": "",
+   "last_attempt_ok": null,
+   "last_attempt_ts": 0.0,
+   "last_failure_day": "",
+   "last_failure_reason": "",
+   "last_failure_ts": 0.0,
+   "last_success_day": "",
+   "last_success_ts": 0.0,
+   "next_building_id": null,
+   "today_day_key": "2023-11-14",
+   "total_activations": 0
+  },
   "buildings_eta": {
    "buildings": [
     {
@@ -4416,7 +4398,7 @@
     "planet_id": 20001,
     "planet_type": "normal",
     "research_lab_level": 7,
-    "research_time_divisor": 32.0,
+    "research_time_divisor": 28.0,
     "resources": {
      "kryptonite": 70487,
      "metal": 96000,
@@ -4448,8 +4430,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 1041.7,
-     "build_time_text": "17m 22s",
+     "build_time_seconds": 1190.5,
+     "build_time_text": "19m 50s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4462,7 +4444,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "17m 22s",
+       "build_time_text": "19m 50s",
        "cost": {
         "kryptonite": 8000,
         "metal": 0,
@@ -4470,12 +4452,12 @@
         "spice": 0
        },
        "level": 5,
-       "reach_eta": "17m",
+       "reach_eta": "20m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "34m 43s",
+       "build_time_text": "39m 41s",
        "cost": {
         "kryptonite": 16000,
         "metal": 0,
@@ -4483,12 +4465,12 @@
         "spice": 0
        },
        "level": 6,
-       "reach_eta": "52m",
+       "reach_eta": "60m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "1h 09m",
+       "build_time_text": "1h 19m",
        "cost": {
         "kryptonite": 32000,
         "metal": 0,
@@ -4496,7 +4478,7 @@
         "spice": 0
        },
        "level": 7,
-       "reach_eta": "2.0h",
+       "reach_eta": "2.3h",
        "wait_eta": "Reached"
       }
      ],
@@ -4511,8 +4493,8 @@
      "name": "Mining technology",
      "next_level": 5,
      "offer_visible": true,
-     "reach_eta": "17m",
-     "reach_hours": 0.289,
+     "reach_eta": "20m",
+     "reach_hours": 0.331,
      "research_id": 1,
      "slug": "mining-technology",
      "unmet_prerequisites": [],
@@ -4522,8 +4504,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 1833.3,
-     "build_time_text": "30m 33s",
+     "build_time_seconds": 2095.2,
+     "build_time_text": "34m 55s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4536,7 +4518,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "30m 33s",
+       "build_time_text": "34m 55s",
        "cost": {
         "kryptonite": 25600,
         "metal": 12800,
@@ -4544,12 +4526,12 @@
         "spice": 12800
        },
        "level": 6,
-       "reach_eta": "31m",
+       "reach_eta": "35m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": "spice",
-       "build_time_text": "1h 01m",
+       "build_time_text": "1h 09m",
        "cost": {
         "kryptonite": 51200,
         "metal": 25600,
@@ -4557,12 +4539,12 @@
         "spice": 25600
        },
        "level": 7,
-       "reach_eta": "13.9h",
+       "reach_eta": "14.1h",
        "wait_eta": "12.3h"
       },
       {
        "bottleneck": "spice",
-       "build_time_text": "2h 02m",
+       "build_time_text": "2h 19m",
        "cost": {
         "kryptonite": 102400,
         "metal": 51200,
@@ -4585,8 +4567,8 @@
      "name": "Energy technology",
      "next_level": 6,
      "offer_visible": true,
-     "reach_eta": "31m",
-     "reach_hours": 0.509,
+     "reach_eta": "35m",
+     "reach_hours": 0.582,
      "research_id": 2,
      "slug": "energy-technology",
      "unmet_prerequisites": [],
@@ -4596,8 +4578,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 250.0,
-     "build_time_text": "4m 10s",
+     "build_time_seconds": 285.7,
+     "build_time_text": "4m 46s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4610,7 +4592,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "4m 10s",
+       "build_time_text": "4m 46s",
        "cost": {
         "kryptonite": 0,
         "metal": 6400,
@@ -4618,12 +4600,12 @@
         "spice": 2000
        },
        "level": 4,
-       "reach_eta": "4m",
+       "reach_eta": "5m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "8m 20s",
+       "build_time_text": "9m 31s",
        "cost": {
         "kryptonite": 0,
         "metal": 12800,
@@ -4631,12 +4613,12 @@
         "spice": 4000
        },
        "level": 5,
-       "reach_eta": "12m",
+       "reach_eta": "14m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "16m 40s",
+       "build_time_text": "19m 03s",
        "cost": {
         "kryptonite": 0,
         "metal": 25600,
@@ -4644,7 +4626,7 @@
         "spice": 8000
        },
        "level": 6,
-       "reach_eta": "29m",
+       "reach_eta": "33m",
        "wait_eta": "Reached"
       }
      ],
@@ -4659,8 +4641,8 @@
      "name": "Engine research",
      "next_level": 4,
      "offer_visible": true,
-     "reach_eta": "4m",
-     "reach_hours": 0.069,
+     "reach_eta": "5m",
+     "reach_hours": 0.079,
      "research_id": 3,
      "slug": "engine-research",
      "unmet_prerequisites": [],
@@ -4670,8 +4652,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 541.7,
-     "build_time_text": "9m 02s",
+     "build_time_seconds": 619.0,
+     "build_time_text": "10m 19s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4684,7 +4666,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "9m 02s",
+       "build_time_text": "10m 19s",
        "cost": {
         "kryptonite": 5600,
         "metal": 6400,
@@ -4692,12 +4674,12 @@
         "spice": 1600
        },
        "level": 5,
-       "reach_eta": "9m",
+       "reach_eta": "10m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "18m 03s",
+       "build_time_text": "20m 38s",
        "cost": {
         "kryptonite": 11200,
         "metal": 12800,
@@ -4705,12 +4687,12 @@
         "spice": 3200
        },
        "level": 6,
-       "reach_eta": "27m",
+       "reach_eta": "31m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "36m 07s",
+       "build_time_text": "41m 16s",
        "cost": {
         "kryptonite": 22400,
         "metal": 25600,
@@ -4718,7 +4700,7 @@
         "spice": 6400
        },
        "level": 7,
-       "reach_eta": "1.1h",
+       "reach_eta": "1.2h",
        "wait_eta": "Reached"
       }
      ],
@@ -4733,8 +4715,8 @@
      "name": "Rocket engine",
      "next_level": 5,
      "offer_visible": true,
-     "reach_eta": "9m",
-     "reach_hours": 0.15,
+     "reach_eta": "10m",
+     "reach_hours": 0.172,
      "research_id": 4,
      "slug": "rocket-engine",
      "unmet_prerequisites": [],
@@ -4744,8 +4726,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 109.4,
-     "build_time_text": "1m 49s",
+     "build_time_seconds": 125.0,
+     "build_time_text": "2m 05s",
      "can_afford": true,
      "can_research_live": false,
      "cost": {
@@ -4758,7 +4740,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 49s",
+       "build_time_text": "2m 05s",
        "cost": {
         "kryptonite": 1200,
         "metal": 1200,
@@ -4771,7 +4753,7 @@
       },
       {
        "bottleneck": null,
-       "build_time_text": "3m 39s",
+       "build_time_text": "4m 10s",
        "cost": {
         "kryptonite": 2400,
         "metal": 2400,
@@ -4779,12 +4761,12 @@
         "spice": 1600
        },
        "level": 4,
-       "reach_eta": "5m",
+       "reach_eta": "6m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "7m 18s",
+       "build_time_text": "8m 20s",
        "cost": {
         "kryptonite": 4800,
         "metal": 4800,
@@ -4792,7 +4774,7 @@
         "spice": 3200
        },
        "level": 5,
-       "reach_eta": "13m",
+       "reach_eta": "15m",
        "wait_eta": "Reached"
       }
      ],
@@ -4808,7 +4790,7 @@
      "next_level": 3,
      "offer_visible": true,
      "reach_eta": "2m",
-     "reach_hours": 0.03,
+     "reach_hours": 0.035,
      "research_id": 5,
      "slug": "diffusion-engine",
      "unmet_prerequisites": [
@@ -4820,8 +4802,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 2395.8,
-     "build_time_text": "39m 56s",
+     "build_time_seconds": 2738.1,
+     "build_time_text": "45m 38s",
      "can_afford": true,
      "can_research_live": false,
      "cost": {
@@ -4834,7 +4816,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "39m 56s",
+       "build_time_text": "45m 38s",
        "cost": {
         "kryptonite": 16000,
         "metal": 40000,
@@ -4842,12 +4824,12 @@
         "spice": 8000
        },
        "level": 4,
-       "reach_eta": "40m",
+       "reach_eta": "46m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": "metal",
-       "build_time_text": "1h 19m",
+       "build_time_text": "1h 31m",
        "cost": {
         "kryptonite": 32000,
         "metal": 80000,
@@ -4855,12 +4837,12 @@
         "spice": 16000
        },
        "level": 5,
-       "reach_eta": "20.1h",
+       "reach_eta": "20.4h",
        "wait_eta": "18.1h"
       },
       {
        "bottleneck": "metal",
-       "build_time_text": "2h 39m",
+       "build_time_text": "3h 02m",
        "cost": {
         "kryptonite": 64000,
         "metal": 160000,
@@ -4883,8 +4865,8 @@
      "name": "Warp engine",
      "next_level": 4,
      "offer_visible": true,
-     "reach_eta": "40m",
-     "reach_hours": 0.666,
+     "reach_eta": "46m",
+     "reach_hours": 0.761,
      "research_id": 6,
      "slug": "warp-engine",
      "unmet_prerequisites": [
@@ -4897,8 +4879,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 494.8,
-     "build_time_text": "8m 15s",
+     "build_time_seconds": 565.5,
+     "build_time_text": "9m 25s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4911,7 +4893,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "8m 15s",
+       "build_time_text": "9m 25s",
        "cost": {
         "kryptonite": 8000,
         "metal": 2000,
@@ -4919,12 +4901,12 @@
         "spice": 1200
        },
        "level": 3,
-       "reach_eta": "8m",
+       "reach_eta": "9m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "16m 30s",
+       "build_time_text": "18m 51s",
        "cost": {
         "kryptonite": 16000,
         "metal": 4000,
@@ -4932,12 +4914,12 @@
         "spice": 2400
        },
        "level": 4,
-       "reach_eta": "25m",
+       "reach_eta": "28m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "32m 59s",
+       "build_time_text": "37m 42s",
        "cost": {
         "kryptonite": 32000,
         "metal": 8000,
@@ -4945,7 +4927,7 @@
         "spice": 4800
        },
        "level": 5,
-       "reach_eta": "58m",
+       "reach_eta": "1.1h",
        "wait_eta": "Reached"
       }
      ],
@@ -4960,8 +4942,8 @@
      "name": "Spy technology",
      "next_level": 3,
      "offer_visible": true,
-     "reach_eta": "8m",
-     "reach_hours": 0.137,
+     "reach_eta": "9m",
+     "reach_hours": 0.157,
      "research_id": 7,
      "slug": "spy-technology",
      "unmet_prerequisites": [],
@@ -4971,8 +4953,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 83.3,
-     "build_time_text": "1m 23s",
+     "build_time_seconds": 95.2,
+     "build_time_text": "1m 35s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -4985,7 +4967,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 23s",
+       "build_time_text": "1m 35s",
        "cost": {
         "kryptonite": 100,
         "metal": 2000,
@@ -4993,12 +4975,12 @@
         "spice": 0
        },
        "level": 1,
-       "reach_eta": "1m",
+       "reach_eta": "2m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "2m 47s",
+       "build_time_text": "3m 10s",
        "cost": {
         "kryptonite": 200,
         "metal": 4000,
@@ -5006,12 +4988,12 @@
         "spice": 0
        },
        "level": 2,
-       "reach_eta": "4m",
+       "reach_eta": "5m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "5m 33s",
+       "build_time_text": "6m 21s",
        "cost": {
         "kryptonite": 400,
         "metal": 8000,
@@ -5019,7 +5001,7 @@
         "spice": 0
        },
        "level": 3,
-       "reach_eta": "10m",
+       "reach_eta": "11m",
        "wait_eta": "Reached"
       }
      ],
@@ -5034,8 +5016,8 @@
      "name": "Weapons technology",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "1m",
-     "reach_hours": 0.023,
+     "reach_eta": "2m",
+     "reach_hours": 0.026,
      "research_id": 8,
      "slug": "weapons-technology",
      "unmet_prerequisites": [],
@@ -5045,8 +5027,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 113.9,
-     "build_time_text": "1m 54s",
+     "build_time_seconds": 130.2,
+     "build_time_text": "2m 10s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -5059,7 +5041,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 54s",
+       "build_time_text": "2m 10s",
        "cost": {
         "kryptonite": 2000,
         "metal": 250,
@@ -5072,7 +5054,7 @@
       },
       {
        "bottleneck": null,
-       "build_time_text": "3m 48s",
+       "build_time_text": "4m 20s",
        "cost": {
         "kryptonite": 4000,
         "metal": 500,
@@ -5080,12 +5062,12 @@
         "spice": 0
        },
        "level": 2,
-       "reach_eta": "6m",
+       "reach_eta": "7m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "7m 36s",
+       "build_time_text": "8m 41s",
        "cost": {
         "kryptonite": 8000,
         "metal": 1000,
@@ -5093,7 +5075,7 @@
         "spice": 0
        },
        "level": 3,
-       "reach_eta": "13m",
+       "reach_eta": "15m",
        "wait_eta": "Reached"
       }
      ],
@@ -5109,7 +5091,7 @@
      "next_level": 1,
      "offer_visible": true,
      "reach_eta": "2m",
-     "reach_hours": 0.032,
+     "reach_hours": 0.036,
      "research_id": 9,
      "slug": "shield-technology",
      "unmet_prerequisites": [],
@@ -5119,8 +5101,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 97.7,
-     "build_time_text": "1m 38s",
+     "build_time_seconds": 111.6,
+     "build_time_text": "1m 52s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -5133,7 +5115,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 38s",
+       "build_time_text": "1m 52s",
        "cost": {
         "kryptonite": 0,
         "metal": 2500,
@@ -5146,7 +5128,7 @@
       },
       {
        "bottleneck": null,
-       "build_time_text": "3m 15s",
+       "build_time_text": "3m 43s",
        "cost": {
         "kryptonite": 0,
         "metal": 5000,
@@ -5154,12 +5136,12 @@
         "spice": 0
        },
        "level": 2,
-       "reach_eta": "5m",
+       "reach_eta": "6m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "6m 31s",
+       "build_time_text": "7m 26s",
        "cost": {
         "kryptonite": 0,
         "metal": 10000,
@@ -5167,7 +5149,7 @@
         "spice": 0
        },
        "level": 3,
-       "reach_eta": "11m",
+       "reach_eta": "13m",
        "wait_eta": "Reached"
       }
      ],
@@ -5183,7 +5165,7 @@
      "next_level": 1,
      "offer_visible": true,
      "reach_eta": "2m",
-     "reach_hours": 0.027,
+     "reach_hours": 0.031,
      "research_id": 10,
      "slug": "defense-systems",
      "unmet_prerequisites": [],
@@ -5193,8 +5175,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 143.2,
-     "build_time_text": "2m 23s",
+     "build_time_seconds": 163.7,
+     "build_time_text": "2m 44s",
      "can_afford": true,
      "can_research_live": false,
      "cost": {
@@ -5207,7 +5189,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "2m 23s",
+       "build_time_text": "2m 44s",
        "cost": {
         "kryptonite": 2000,
         "metal": 1000,
@@ -5215,12 +5197,12 @@
         "spice": 500
        },
        "level": 1,
-       "reach_eta": "2m",
+       "reach_eta": "3m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "4m 46s",
+       "build_time_text": "5m 27s",
        "cost": {
         "kryptonite": 4000,
         "metal": 2000,
@@ -5228,12 +5210,12 @@
         "spice": 1000
        },
        "level": 2,
-       "reach_eta": "7m",
+       "reach_eta": "8m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "9m 33s",
+       "build_time_text": "10m 55s",
        "cost": {
         "kryptonite": 8000,
         "metal": 4000,
@@ -5241,7 +5223,7 @@
         "spice": 2000
        },
        "level": 3,
-       "reach_eta": "17m",
+       "reach_eta": "19m",
        "wait_eta": "Reached"
       }
      ],
@@ -5256,8 +5238,8 @@
      "name": "Targeting systems",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "2m",
-     "reach_hours": 0.04,
+     "reach_eta": "3m",
+     "reach_hours": 0.045,
      "research_id": 11,
      "slug": "targeting-systems",
      "unmet_prerequisites": [
@@ -5269,8 +5251,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 612.0,
-     "build_time_text": "10m 12s",
+     "build_time_seconds": 699.4,
+     "build_time_text": "11m 39s",
      "can_afford": true,
      "can_research_live": false,
      "cost": {
@@ -5283,7 +5265,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "10m 12s",
+       "build_time_text": "11m 39s",
        "cost": {
         "kryptonite": 8000,
         "metal": 5000,
@@ -5291,12 +5273,12 @@
         "spice": 10000
        },
        "level": 1,
-       "reach_eta": "10m",
+       "reach_eta": "12m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "20m 24s",
+       "build_time_text": "23m 19s",
        "cost": {
         "kryptonite": 16000,
         "metal": 10000,
@@ -5304,12 +5286,12 @@
         "spice": 20000
        },
        "level": 2,
-       "reach_eta": "31m",
+       "reach_eta": "35m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": "spice",
-       "build_time_text": "40m 48s",
+       "build_time_text": "46m 38s",
        "cost": {
         "kryptonite": 32000,
         "metal": 20000,
@@ -5332,8 +5314,8 @@
      "name": "Particle analyzer",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "10m",
-     "reach_hours": 0.17,
+     "reach_eta": "12m",
+     "reach_hours": 0.194,
      "research_id": 12,
      "slug": "particle-analyzer",
      "unmet_prerequisites": [
@@ -5345,8 +5327,8 @@
     {
      "active": false,
      "bottleneck": null,
-     "build_time_seconds": 115.9,
-     "build_time_text": "1m 56s",
+     "build_time_seconds": 132.4,
+     "build_time_text": "2m 12s",
      "can_afford": true,
      "can_research_live": true,
      "cost": {
@@ -5359,7 +5341,7 @@
      "horizons": [
       {
        "bottleneck": null,
-       "build_time_text": "1m 56s",
+       "build_time_text": "2m 12s",
        "cost": {
         "kryptonite": 2000,
         "metal": 300,
@@ -5372,7 +5354,7 @@
       },
       {
        "bottleneck": null,
-       "build_time_text": "3m 52s",
+       "build_time_text": "4m 25s",
        "cost": {
         "kryptonite": 4000,
         "metal": 600,
@@ -5380,12 +5362,12 @@
         "spice": 600
        },
        "level": 2,
-       "reach_eta": "6m",
+       "reach_eta": "7m",
        "wait_eta": "Reached"
       },
       {
        "bottleneck": null,
-       "build_time_text": "7m 44s",
+       "build_time_text": "8m 50s",
        "cost": {
         "kryptonite": 8000,
         "metal": 1200,
@@ -5393,7 +5375,7 @@
         "spice": 1200
        },
        "level": 3,
-       "reach_eta": "14m",
+       "reach_eta": "15m",
        "wait_eta": "Reached"
       }
      ],
@@ -5409,7 +5391,7 @@
      "next_level": 1,
      "offer_visible": true,
      "reach_eta": "2m",
-     "reach_hours": 0.032,
+     "reach_hours": 0.037,
      "research_id": 13,
      "slug": "graviton-technology",
      "unmet_prerequisites": [],
@@ -5419,8 +5401,8 @@
     {
      "active": false,
      "bottleneck": "kryptonite",
-     "build_time_seconds": 8072.9,
-     "build_time_text": "2h 14m",
+     "build_time_seconds": 9226.2,
+     "build_time_text": "2h 33m",
      "can_afford": false,
      "can_research_live": false,
      "cost": {
@@ -5433,7 +5415,7 @@
      "horizons": [
       {
        "bottleneck": "kryptonite",
-       "build_time_text": "2h 14m",
+       "build_time_text": "2h 33m",
        "cost": {
         "kryptonite": 80000,
         "metal": 100000,
@@ -5441,12 +5423,12 @@
         "spice": 20000
        },
        "level": 1,
-       "reach_eta": "6.7h",
+       "reach_eta": "7.0h",
        "wait_eta": "4.4h"
       },
       {
        "bottleneck": "metal",
-       "build_time_text": "4h 29m",
+       "build_time_text": "5h 07m",
        "cost": {
         "kryptonite": 160000,
         "metal": 200000,
@@ -5459,7 +5441,7 @@
       },
       {
        "bottleneck": "metal",
-       "build_time_text": "8h 58m",
+       "build_time_text": "10h 15m",
        "cost": {
         "kryptonite": 320000,
         "metal": 400000,
@@ -5467,7 +5449,7 @@
         "spice": 80000
        },
        "level": 3,
-       "reach_eta": "19.6d",
+       "reach_eta": "19.7d",
        "wait_eta": "19.0d"
       }
      ],
@@ -5482,8 +5464,8 @@
      "name": "Teleportation",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "6.7h",
-     "reach_hours": 6.691,
+     "reach_eta": "7.0h",
+     "reach_hours": 7.011,
      "research_id": 14,
      "slug": "teleportation",
      "unmet_prerequisites": [
@@ -5495,8 +5477,8 @@
     {
      "active": false,
      "bottleneck": "kryptonite",
-     "build_time_seconds": 71614.6,
-     "build_time_text": "19h 53m",
+     "build_time_seconds": 81845.2,
+     "build_time_text": "22h 44m",
      "can_afford": false,
      "can_research_live": false,
      "cost": {
@@ -5509,7 +5491,7 @@
      "horizons": [
       {
        "bottleneck": "kryptonite",
-       "build_time_text": "19h 53m",
+       "build_time_text": "22h 44m",
        "cost": {
         "kryptonite": 1000000,
         "metal": 500000,
@@ -5517,12 +5499,12 @@
         "spice": 250000
        },
        "level": 1,
-       "reach_eta": "18.9d",
+       "reach_eta": "19.1d",
        "wait_eta": "18.1d"
       },
       {
        "bottleneck": "kryptonite",
-       "build_time_text": "1d 15h",
+       "build_time_text": "1d 21h",
        "cost": {
         "kryptonite": 2000000,
         "metal": 1000000,
@@ -5530,12 +5512,12 @@
         "spice": 500000
        },
        "level": 2,
-       "reach_eta": "59.6d",
+       "reach_eta": "59.9d",
        "wait_eta": "57.1d"
       },
       {
        "bottleneck": "kryptonite",
-       "build_time_text": "3d 7h",
+       "build_time_text": "15d 3h",
        "cost": {
         "kryptonite": 4000000,
         "metal": 2000000,
@@ -5543,7 +5525,7 @@
         "spice": 1000000
        },
        "level": 3,
-       "reach_eta": "140.8d",
+       "reach_eta": "153.0d",
        "wait_eta": "135.0d"
       }
      ],
@@ -5558,8 +5540,8 @@
      "name": "Black hole research",
      "next_level": 1,
      "offer_visible": true,
-     "reach_eta": "18.9d",
-     "reach_hours": 454.57,
+     "reach_eta": "19.1d",
+     "reach_hours": 457.412,
      "research_id": 15,
      "slug": "black-hole-research",
      "unmet_prerequisites": [
@@ -6301,6 +6283,7 @@
    "allow_colonize": false,
    "allow_fleet_research": true,
    "allow_fleetsave": true,
+   "allow_free_building_upgrades": false,
    "allow_galaxy_scan": true,
    "allow_multi_planet": true,
    "allow_pvp_in_az": false,
@@ -6340,6 +6323,7 @@
    "min_colony_fields": 300,
    "min_free_fields_warning": 20,
    "page_view_limit_per_minute": 60,
+   "planet_limit_from_universe": true,
    "planner_mode": "priority",
    "playstyle": "hybrid",
    "raid_min_loot_spice_eq": 2500.0,
@@ -6559,7 +6543,7 @@
   },
   "db_summary": {
    "counts": {
-    "action_history": 26,
+    "action_history": 27,
     "ai_planner_active": 1,
     "ai_planner_runs": 1,
     "bash_blocks": 0,
@@ -6611,14 +6595,15 @@
     "discarded_colony_coords",
     "galaxy_sweep_state",
     "latest_game_state",
-    "strategy_config"
+    "strategy_config",
+    "universe_status"
    ],
    "recent_actions": [
     {
      "command": "escape_flight",
      "dry_run": 1,
      "executed": 0,
-     "id": 26,
+     "id": 27,
      "kind": "ESCAPE_FLIGHT",
      "message": "[DRY-RUN] Would execute ESCAPE_FLIGHT: Save -> 03:120:08 on [03:120:07].",
      "planet_coords": "03:120:07",
@@ -6632,7 +6617,7 @@
      "command": "tick_once",
      "dry_run": 1,
      "executed": 0,
-     "id": 25,
+     "id": 26,
      "kind": "ESCAPE_FLIGHT",
      "message": "[DRY-RUN] Would execute ESCAPE_FLIGHT: Save -> 03:120:11 on [03:120:07].",
      "planet_coords": "03:120:07",
@@ -6646,21 +6631,21 @@
      "command": "tick_once",
      "dry_run": 1,
      "executed": 0,
-     "id": 24,
-     "kind": "CLAIM_TUTORIAL",
-     "message": "[DRY-RUN] Would execute CLAIM_TUTORIAL: Tutorial 3/11 Reward on [03:120:07].",
+     "id": 25,
+     "kind": "RESEARCH",
+     "message": "[DRY-RUN] Would execute RESEARCH: Engine research -> L4 on [03:120:07].",
      "planet_coords": "03:120:07",
-     "priority": "P2",
+     "priority": "P1",
      "source": "api",
-     "target_level": null,
-     "target_name": "Tutorial 3/11 Reward",
+     "target_level": 4,
+     "target_name": "Engine research",
      "ts": 1700000060.0
     },
     {
      "command": "claim_tutorial",
      "dry_run": 1,
      "executed": 0,
-     "id": 23,
+     "id": 24,
      "kind": "CLAIM_TUTORIAL",
      "message": "[DRY-RUN] Would execute CLAIM_TUTORIAL: Tutorial 3/11 Reward on [03:120:07].",
      "planet_coords": "03:120:07",
@@ -6674,7 +6659,7 @@
      "command": "tick_once",
      "dry_run": 1,
      "executed": 0,
-     "id": 22,
+     "id": 23,
      "kind": "SPY",
      "message": "[DRY-RUN] Would execute SPY: 03:120:09 (Spacia) (1x s10) on [03:120:07].",
      "planet_coords": "03:120:07",
@@ -6688,7 +6673,7 @@
      "command": "build",
      "dry_run": 0,
      "executed": 1,
-     "id": 21,
+     "id": 22,
      "kind": "BUILD",
      "message": "Built/queued Pig iron mine -> L13 (verified=ok, current_lvl=13).",
      "planet_coords": "03:120:07",
@@ -6702,7 +6687,7 @@
      "command": "spy",
      "dry_run": 0,
      "executed": 1,
-     "id": 20,
+     "id": 21,
      "kind": "SPY",
      "message": "Dispatched spy probe (1x s10) to [03:120:03] from [03:120:07].",
      "planet_coords": "03:120:07",
@@ -6716,7 +6701,7 @@
      "command": "scan_galaxy",
      "dry_run": 0,
      "executed": 1,
-     "id": 19,
+     "id": 20,
      "kind": "SCAN_GALAXY",
      "message": "Scanned Galaxy [03:122]: 1 occupied (1 inactive yellow, 0 Spacia).",
      "planet_coords": "03:120:07",
@@ -6730,7 +6715,7 @@
      "command": "scan_galaxy",
      "dry_run": 0,
      "executed": 1,
-     "id": 18,
+     "id": 19,
      "kind": "SCAN_GALAXY",
      "message": "Scanned Galaxy [03:121]: 3 occupied (2 inactive yellow, 1 Spacia).",
      "planet_coords": "03:120:07",
@@ -6744,7 +6729,7 @@
      "command": "scan_galaxy",
      "dry_run": 0,
      "executed": 1,
-     "id": 17,
+     "id": 18,
      "kind": "SCAN_GALAXY",
      "message": "Scanned Galaxy [03:120]: 5 occupied (2 inactive yellow, 1 Spacia).",
      "planet_coords": "03:120:07",
@@ -6752,6 +6737,20 @@
      "source": "api",
      "target_level": null,
      "target_name": "Galaxy [03:120]",
+     "ts": 1700000000.0
+    },
+    {
+     "command": "building_upgrade",
+     "dry_run": 1,
+     "executed": 0,
+     "id": 17,
+     "kind": "ACTIVATE_BUILDING_UPGRADE",
+     "message": "[DRY-RUN] Would execute ACTIVATE_BUILDING_UPGRADE: Kryptonite mine on [03:120:07].",
+     "planet_coords": "03:120:07",
+     "priority": "P2",
+     "source": "api",
+     "target_level": null,
+     "target_name": "Kryptonite mine",
      "ts": 1700000000.0
     },
     {
@@ -6766,20 +6765,6 @@
      "source": "api",
      "target_level": null,
      "target_name": "Interdimensional Transmitter",
-     "ts": 1700000000.0
-    },
-    {
-     "command": "escape_flight",
-     "dry_run": 1,
-     "executed": 0,
-     "id": 15,
-     "kind": "ESCAPE_FLIGHT",
-     "message": "[DRY-RUN] Would execute ESCAPE_FLIGHT: Save -> 03:120:08 on [03:120:07].",
-     "planet_coords": "03:120:07",
-     "priority": "P2",
-     "source": "api",
-     "target_level": null,
-     "target_name": "Save -> 03:120:08",
      "ts": 1700000000.0
     }
    ],
@@ -7001,7 +6986,7 @@
      "runtime_events"
     ],
     "history_counts": {
-     "action_history": 26,
+     "action_history": 27,
      "ai_planner_runs": 1,
      "bash_blocks": 0,
      "battle_reports": 0,
@@ -7025,7 +7010,7 @@
      "state_snapshots": 1,
      "universe_research_max_history": 0
     },
-    "history_total_rows": 113,
+    "history_total_rows": 114,
     "hot": [
      "meta",
      "latest_state_hot",
@@ -7060,7 +7045,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 6,
+     "meta": 7,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7068,7 +7053,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 135
+    "hot_total_rows": 136
    },
    "tutorial_history": [
     {
@@ -7867,6 +7852,42 @@
     "total_eta": "Ready",
     "total_hours": 0.0,
     "total_seconds": 0.0,
+    "wait_eta": "Ready",
+    "wait_hours": 0.0,
+    "wait_seconds": 0.0
+   },
+   {
+    "action_href": "indexInternal.es?action=internalBuildItem&researchID=3&sid=REDACTED",
+    "cost": {
+     "kryptonite": 0,
+     "metal": 6400,
+     "pig_iron": 0,
+     "spice": 2000
+    },
+    "duration_seconds": 285.71,
+    "duration_text": "4m 46s",
+    "eta_bottleneck": null,
+    "executable_now": true,
+    "kind": "RESEARCH",
+    "manual_queue_id": null,
+    "manual_sort_rank": null,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "planet_coords": "03:120:07",
+    "planet_id": 20001,
+    "planet_name": "Golden Prime",
+    "priority": "P1",
+    "reason": "Research program: Engine research L4/8 (needed for Warp engine)",
+    "target_id": 3,
+    "target_level": 4,
+    "target_name": "Engine research",
+    "total_eta": "5m",
+    "total_hours": 0.079365,
+    "total_seconds": 285.71,
     "wait_eta": "Ready",
     "wait_hours": 0.0,
     "wait_seconds": 0.0
@@ -8803,78 +8824,6 @@
     "total_eta": "16m",
     "total_hours": 0.274352,
     "total_seconds": 987.67,
-    "wait_eta": "Ready",
-    "wait_hours": 0.0,
-    "wait_seconds": 0.0
-   },
-   {
-    "action_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=REDACTED",
-    "cost": {
-     "kryptonite": 8000,
-     "metal": 0,
-     "pig_iron": 16000,
-     "spice": 0
-    },
-    "duration_seconds": 1041.66,
-    "duration_text": "17m 22s",
-    "eta_bottleneck": null,
-    "executable_now": true,
-    "kind": "RESEARCH",
-    "manual_queue_id": null,
-    "manual_sort_rank": null,
-    "missing": {
-     "kryptonite": 0,
-     "metal": 0,
-     "pig_iron": 0,
-     "spice": 0
-    },
-    "planet_coords": "03:120:07",
-    "planet_id": 20001,
-    "planet_name": "Golden Prime",
-    "priority": "P3",
-    "reason": "+2% Pig/Kryp/Spice across 3 planet(s): +21.0 Spice-eq/h (254.5h payback)",
-    "target_id": 1,
-    "target_level": 5,
-    "target_name": "Mining technology",
-    "total_eta": "17m",
-    "total_hours": 0.289349,
-    "total_seconds": 1041.66,
-    "wait_eta": "Ready",
-    "wait_hours": 0.0,
-    "wait_seconds": 0.0
-   },
-   {
-    "action_href": "indexInternal.es?action=internalBuildItem&researchID=4&sid=REDACTED",
-    "cost": {
-     "kryptonite": 5600,
-     "metal": 6400,
-     "pig_iron": 0,
-     "spice": 1600
-    },
-    "duration_seconds": 541.66,
-    "duration_text": "9m 02s",
-    "eta_bottleneck": null,
-    "executable_now": true,
-    "kind": "RESEARCH",
-    "manual_queue_id": null,
-    "manual_sort_rank": null,
-    "missing": {
-     "kryptonite": 0,
-     "metal": 0,
-     "pig_iron": 0,
-     "spice": 0
-    },
-    "planet_coords": "03:120:07",
-    "planet_id": 20001,
-    "planet_name": "Golden Prime",
-    "priority": "P3",
-    "reason": "Tech step (4/8) toward Colony ship",
-    "target_id": 4,
-    "target_level": 5,
-    "target_name": "Rocket engine",
-    "total_eta": "9m",
-    "total_hours": 0.15046,
-    "total_seconds": 541.66,
     "wait_eta": "Ready",
     "wait_hours": 0.0,
     "wait_seconds": 0.0
@@ -9865,6 +9814,26 @@
    "raid_stats": {
     "bash_blocks": [],
     "blocked_targets": {},
+    "building_upgrades": {
+     "activations_today": 0,
+     "activations_today_day": "",
+     "attempted_today": false,
+     "buildings": {},
+     "due": false,
+     "failed_today": false,
+     "last_attempt_building_id": null,
+     "last_attempt_day": "",
+     "last_attempt_ok": null,
+     "last_attempt_ts": 0.0,
+     "last_failure_day": "",
+     "last_failure_reason": "",
+     "last_failure_ts": 0.0,
+     "last_success_day": "",
+     "last_success_ts": 0.0,
+     "next_building_id": null,
+     "today_day_key": "2023-11-14",
+     "total_activations": 0
+    },
     "history": [],
     "overall": {
      "attempts": 0,
@@ -9889,10 +9858,23 @@
      "wins": 0
     },
     "per_target": {},
+    "refusal_cap": {
+     "cap_expires_ts": 0.0,
+     "cap_planets": null,
+     "cap_set_ts": 0.0,
+     "consecutive_refusals": 0,
+     "pending_flights": []
+    },
     "telemetry_summary": {
-     "action_count": 26,
+     "action_count": 27,
      "action_history": {
       "by_kind": {
+       "ACTIVATE_BUILDING_UPGRADE": {
+        "dry_run": 1,
+        "executed": 0,
+        "failed": 0,
+        "total": 1
+       },
        "ACTIVATE_TRANSMITTER": {
         "dry_run": 1,
         "executed": 0,
@@ -9918,10 +9900,10 @@
         "total": 1
        },
        "CLAIM_TUTORIAL": {
-        "dry_run": 2,
+        "dry_run": 1,
         "executed": 0,
         "failed": 0,
-        "total": 2
+        "total": 1
        },
        "COLONIZE": {
         "dry_run": 1,
@@ -9948,10 +9930,10 @@
         "total": 1
        },
        "RESEARCH": {
-        "dry_run": 1,
+        "dry_run": 2,
         "executed": 0,
         "failed": 0,
-        "total": 1
+        "total": 2
        },
        "SCAN_GALAXY": {
         "dry_run": 1,
@@ -9984,13 +9966,13 @@
         "total": 2
        }
       },
-      "dry_run": 21,
+      "dry_run": 22,
       "executed": 5,
       "failed": 0,
       "success_rate": 1.0,
-      "total": 26
+      "total": 27
      },
-     "action_history_count": 26,
+     "action_history_count": 27,
      "action_success_rate": 1.0,
      "action_successes": 5,
      "economy_trend": 0.82,
@@ -10163,7 +10145,10 @@
      "spy_targets_count": 9
     },
     "transmitter_status": {
+     "activations_today": 0,
+     "activations_today_day": "",
      "daily_bonus_available": false,
+     "daily_bonus_available_day": "",
      "daily_bonus_checked_day": "",
      "daily_bonus_collected_day": "",
      "due": true,
@@ -10175,6 +10160,12 @@
      "last_reward": "",
      "today_day_key": "2023-11-14",
      "total_activations": 0
+    },
+    "universe_status": {
+     "day": "2023-11-14",
+     "planet_limit": null,
+     "read_ts": 1700000000.0,
+     "shop_extra": null
     }
    },
    "raid_targets": [
@@ -10736,7 +10727,10 @@
    "user_id": 900001
   },
   "transmitter_status": {
+   "activations_today": 0,
+   "activations_today_day": "",
    "daily_bonus_available": false,
+   "daily_bonus_available_day": "",
    "daily_bonus_checked_day": "",
    "daily_bonus_collected_day": "",
    "due": true,
@@ -10991,6 +10985,12 @@
     "universe_max_level": 0,
     "updated_ts": 1700000000.0
    }
-  ]
+  ],
+  "universe_status": {
+   "day": "2023-11-14",
+   "planet_limit": null,
+   "read_ts": 1700000000.0,
+   "shop_extra": null
+  }
  }
 }

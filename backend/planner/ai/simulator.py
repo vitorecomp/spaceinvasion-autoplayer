@@ -122,6 +122,7 @@ class EmpirePathSimulator:
         self.final_building_divisor = final.final_building_divisor
         self.final_shipyard_divisor = final.final_shipyard_divisor
         self.final_research_divisor = final.final_research_divisor
+        self.final_research_no_speedup_divisor = final.final_research_no_speedup_divisor
         self.final_output = final.final_output
         self.final_fleet_slots = final.final_fleet_slots
         self.final_supply = final.final_supply
@@ -242,6 +243,7 @@ class EmpirePathSimulator:
         self.work_demolitions: list[float] = [0.0] * count
         self.work_ships: list[float] = [0.0] * count
         self.work_research: float = 0.0
+        self.work_research_no_speedup: float = 0.0
         for step in range(len(self.steps)):
             self._engine.count_work(self, step, 1.0)
         for planet in range(count):

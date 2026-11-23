@@ -44,6 +44,9 @@ def _wire_state_and_planning(
     def _on_note_daily_bonus(present: bool) -> None:
         ledgers.note_daily_login_bonus_seen_locked(present)
 
+    def _on_note_building_upgrades(upgrades: Mapping[str, object] | Mapping[int, dict[str, object]]) -> None:
+        ledgers.record_building_upgrades_observed_locked(upgrades)
+
     def _on_record_hourly_production_void(state: GameState) -> None:
         ledgers.record_hourly_production_locked(state)
 
@@ -61,6 +64,7 @@ def _wire_state_and_planning(
     ledgers.bind_hooks(on_persist_runtime_state=lifecycle.persist_runtime_state)
     state_cache.bind_hooks(
         on_note_daily_bonus=_on_note_daily_bonus,
+        on_note_building_upgrades=_on_note_building_upgrades,
         on_capture_outbound_transports=ledgers.capture_observed_outbound_transports_locked,
         on_record_hourly_production=_on_record_hourly_production_void,
         on_record_new_colonies=intel_sync.record_new_colonies_locked,
@@ -138,6 +142,8 @@ def _wire_execution_and_views(
         on_plan_with_context=plan_assembly.plan_with_context,
         on_serialize_action=plan_assembly.serialize_action,
         on_note_transmitter_activation=ledgers.record_transmitter_state_locked,
+        on_record_building_upgrades_observed=ledgers.record_building_upgrades_observed_locked,
+        on_record_building_upgrade_attempt=ledgers.record_building_upgrade_attempt_locked,
         on_record_transport_dispatch=ledgers.record_transport_dispatch_locked,
         on_record_infra_transport_spend=_on_record_infra_spend,
         on_record_spare_ship_spend=_on_record_spare_spend,
@@ -170,6 +176,7 @@ def _wire_execution_and_views(
         on_evaluate_ai_gate=planner_jobs.evaluate_ai_planner_gate_locked,
         on_get_planner_jobs_status=planner_jobs.get_planner_jobs_snapshot_locked,
         on_get_transmitter_status=ledgers.get_transmitter_status_locked,
+        on_get_building_upgrade_status=ledgers.get_building_upgrade_status_locked,
         on_get_galaxy_sweep_state=galaxy_sweep.get_galaxy_sweep_state_locked,
         on_is_galaxy_scan_blocking=galaxy_sweep.is_galaxy_scan_blocking_locked,
         on_has_urgent_p0_escape=_on_has_urgent_p0,

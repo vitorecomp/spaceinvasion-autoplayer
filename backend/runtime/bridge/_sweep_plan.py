@@ -15,6 +15,7 @@ from backend.runtime.bridge._intel_sectors import (
     owned_sweep_galaxies_for_ctx,
     sweep_target_galaxies_for_ctx,
 )
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._sweep_modes import (
     build_mode_sweep_targets_locked,
     normalize_sweep_mode,
@@ -204,7 +205,7 @@ def _prepare_explicit_mode_batch(
 ) -> SweepBatchPlan:
     cfg = ctx.strategy_config
     owned_gals = owned_sweep_galaxies_for_ctx(ctx)
-    max_planets_cap = max(1, safe_api_int(cfg.max_planets, 11))
+    max_planets_cap = effective_max_planets(ctx, cfg=cfg)
     if eff_mode in ("home", "universe"):
         cfg_delay_s = round(max(0.0, min(60.0, safe_api_float(cfg.home_galaxy_min_page_delay_seconds, 0.15))), 3)
         cfg_jitter_s = 0.0
@@ -279,7 +280,7 @@ def prepare_sweep_batch_locked(
     cfg = ctx.strategy_config
     max_g = max_galaxies_for_ctx(ctx)
     owned_gals = owned_sweep_galaxies_for_ctx(ctx)
-    max_planets_cap = max(1, safe_api_int(cfg.max_planets, 11))
+    max_planets_cap = effective_max_planets(ctx, cfg=cfg)
     collect_colonies = bool(allocated_normal < max_planets_cap)
     total_pages = max(1, min(400, int(pages if pages is not None else safe_api_int(cfg.galaxy_sweep_pages, 100))))
     cur_gal, cur_sys = resolve_initial_cursor(

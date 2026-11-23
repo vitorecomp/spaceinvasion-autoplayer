@@ -12,6 +12,7 @@ from backend.planner.heuristics import (
     merge_manual_queue_actions,
     plan_ai_blast_furnace_throttles,
     plan_fleet_and_attack_actions,
+    select_planets_and_abandon_actions,
 )
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
@@ -134,6 +135,14 @@ def _build_adaptive_inputs(
     return inbound_cargo, in_prog_rem, in_prog_res_rem, transport_demand
 
 
+def _plan_hybrid_abandon_actions(state: GameState, cfg: StrategyConfig) -> list[PlannedAction]:
+    abandon_actions: list[PlannedAction] = []
+    active_p = state.active_planet() or (state.planets[0] if state.planets else None)
+    if active_p is not None:
+        select_planets_and_abandon_actions(state, active_p, cfg, abandon_actions)
+    return abandon_actions
+
+
 def plan_hybrid_ai_actions(
     ctx: BridgeContext,
     ledgers: LedgerTelemetryService,
@@ -188,6 +197,7 @@ def plan_hybrid_ai_actions(
             config=cfg,
             scanned_systems=ledgers.get_scanned_systems(),
             transmitter_status=ledgers.get_transmitter_status_locked(),
+            building_upgrades=ledgers.get_building_upgrade_status_locked(),
             existing_plan=ai_actions,
             priority_resource_need=merged_priority_needs,
             spare_budget=spare_budget,
@@ -211,26 +221,58 @@ def plan_hybrid_ai_actions(
         enable_donor_smelting=bool(adaptive_on and transport_demand),
         enable_surplus_smelting=bool(adaptive_on),
     )
+    _persist_hybrid_post_plan_state(
+        ctx,
+        ledgers,
+        enriched_state,
+        active_plan_result,
+        ai_actions=ai_actions,
+        cfg=cfg,
+        field_conflicts=field_conflicts,
+        inbound_cargo=inbound_cargo,
+        cleared_overflow_pids=cleared_overflow_pids,
+        record_conflicts=record_conflicts,
+        on_persist_runtime_state=on_persist_runtime_state,
+    )
+    abandon_actions = _plan_hybrid_abandon_actions(enriched_state, cfg)
+    return dedupe_and_sort_hybrid_actions(
+        enriched_state, [*ai_actions, *abandon_actions, *fleet_actions, *throttle_actions]
+    )
+
+
+def _persist_hybrid_post_plan_state(
+    ctx: BridgeContext,
+    ledgers: LedgerTelemetryService,
+    enriched_state: GameState,
+    active_plan_result: Mapping[str, object],
+    *,
+    ai_actions: Sequence[PlannedAction],
+    cfg: StrategyConfig,
+    field_conflicts: Sequence[Mapping[str, object]],
+    inbound_cargo: dict[int, Resources] | None,
+    cleared_overflow_pids: set[int],
+    record_conflicts: bool,
+    on_persist_runtime_state: Callable[[], None] | None,
+) -> None:
+    if not record_conflicts:
+        return
     runtime_dirty = False
-    if record_conflicts and cleared_overflow_pids:
-        for cpid in cleared_overflow_pids:
-            if ctx.metal_overflow_paused_planets.pop(cpid, None) is not None:
-                runtime_dirty = True
-    if record_conflicts:
-        ctx.plan_eval.field_conflicts = tuple(c for c in field_conflicts if isinstance(c, Mapping))
-        ctx.plan_eval.inbound_cargo = inbound_cargo
-        if ledgers.record_adaptive_idle_bucket_locked(
-            enriched_state,
-            active_plan_result,
-            ai_actions=ai_actions,
-            cfg=cfg,
-            field_conflicts=field_conflicts,
-            inbound_cargo_by_planet=inbound_cargo,
-        ):
+    for cpid in cleared_overflow_pids:
+        if ctx.metal_overflow_paused_planets.pop(cpid, None) is not None:
             runtime_dirty = True
+    ctx.plan_eval.field_conflicts = tuple(c for c in field_conflicts if isinstance(c, Mapping))
+    ctx.plan_eval.inbound_cargo = inbound_cargo
+    if ledgers.record_adaptive_idle_bucket_locked(
+        enriched_state,
+        active_plan_result,
+        ai_actions=ai_actions,
+        cfg=cfg,
+        field_conflicts=field_conflicts,
+        inbound_cargo_by_planet=inbound_cargo,
+    ):
+        runtime_dirty = True
     if runtime_dirty and on_persist_runtime_state is not None:
         on_persist_runtime_state()
-    return dedupe_and_sort_hybrid_actions(enriched_state, [*ai_actions, *fleet_actions, *throttle_actions])
 
 
 def apply_manual_queue_to_plan(

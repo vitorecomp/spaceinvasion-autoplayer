@@ -208,7 +208,15 @@ class BridgeLifecycleService:
                 else 0.0
             ),
             "last_auto_ai_replan_reason": str(ctx.last_auto_ai_replan_reason or "")[:128],
+            "auto_handoff_last_ts": (
+                round(float(ctx.auto_handoff_last_ts), 3)
+                if math.isfinite(ctx.auto_handoff_last_ts) and ctx.auto_handoff_last_ts > 0.0
+                else 0.0
+            ),
+            "auto_handoff_consecutive_failures": max(0, int(ctx.auto_handoff_consecutive_failures)),
         }
+        if isinstance(ctx.ai_planner_latched, bool):
+            payload["ai_planner_latched"] = bool(ctx.ai_planner_latched)
         db.save_runtime_state(payload, ts=now_wall)
 
     def record_antibot_pause(self, exc: BaseException) -> None:

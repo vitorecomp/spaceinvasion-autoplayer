@@ -14,7 +14,7 @@ from selenium.webdriver.common.by import By
 from backend.core import catalog
 from backend.core.model import PlannedAction, normalize_planet_type
 from backend.parsing.models import GameState
-from backend.parsing.pages import parse_economy_rates
+from backend.parsing.pages import parse_building_upgrades, parse_economy_rates
 from backend.session.executor._dom import mark_frame_nav, safe_click
 from backend.session.executor._planet_state import (
     pace_client_action,
@@ -155,6 +155,9 @@ def execute_throttle_building_impl(
     tname_s = safe_str(action.target_name)
     coords_s = safe_str(action.planet_coords)
     cur_rates = parse_economy_rates(html)
+    init_upgrades = parse_building_upgrades(html)
+    if init_upgrades is not None:
+        selector.last_building_upgrades = init_upgrades
     if bid == 6 and "resource6" not in cur_rates and "resource5" in cur_rates:
         field_name = "resource5"
     if cur_rates:
@@ -173,6 +176,9 @@ def execute_throttle_building_impl(
         return dom_err
 
     updated_html = client._wait_frame_ready("F_Hauptframe", nav_token=nav_token)
+    post_upgrades = parse_building_upgrades(updated_html)
+    if post_upgrades is not None:
+        selector.last_building_upgrades = post_upgrades
     post_rates = parse_economy_rates(updated_html)
     if field_name in post_rates and post_rates[field_name] != target_pct:
         selector.last_economy_rates[action.planet_id] = dict(post_rates)

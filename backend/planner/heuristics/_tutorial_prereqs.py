@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import BuildingOffer, GameState, PlanetState, ResearchOffer
+from backend.planner import research_program
 from backend.planner.heuristics._actions import _make_build_action, _make_research_action
 from backend.planner.heuristics._common import (
     _apply_queue_cap_if_full,
@@ -95,6 +96,8 @@ def _emit_tutorial_prereq_actions(
             )
             out.append(_apply_queue_cap_if_full(act, queue_full))
         elif req_cat == "research" and research_planet is not None:
+            if research_program.program_blocks_other_research(state, config):
+                continue
             res_info = catalog.resolve_unit("research", req["slug"])
             rkey = str((res_info or {}).get("id") or "")
             if not rkey or rkey in emitted_res_keys:

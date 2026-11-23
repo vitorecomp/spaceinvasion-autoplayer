@@ -17,6 +17,7 @@ def _make_server(
     active_planet_id: int = 100,
     running_research: dict[str, object] | None = None,
     abort_confirm_mode: str = "confirm",
+    abort_handler_js: dict[str, object] | None = None,
     cancel_research_fails: bool = False,
     include_planet_switcher: bool = True,
 ) -> tuple[FakeClock, FakeSpaceInvasionServer, FakeDriver, GameBrowserClient]:
@@ -61,6 +62,7 @@ def _make_server(
         researches={"r1": 13, "r2": 10},
         running_research=running_research,
         abort_confirm_mode=abort_confirm_mode,
+        abort_handler_js=abort_handler_js,
         cancel_research_fails=cancel_research_fails,
         include_planet_switcher=include_planet_switcher,
     )
@@ -436,3 +438,147 @@ def test_cancel_research_propagates_antibot_gate() -> None:
 
     with pytest.raises(AntiBotChallengeError):
         ex.execute_action(client, state, _make_action(1, 14))
+
+
+def test_dry_run_returns_redacted_abort_handler_source_and_callees_capped() -> None:
+    long_tail = "x" * 7000
+    handler_js: dict[str, object] = {
+        "where": "top",
+        "source": (
+            f"function handleAbortRequest(t, u) {{ top.framework.confirm(u + '&sid=raw_secret_sid_value'); /* {long_tail} */ }}"
+        ),
+        "callees": {
+            "top.framework.confirm": f"function confirm(u) {{ var s = 'sid=raw_secret_sid_value'; /* {long_tail} */ }}",
+            "showConfirm": "function showConfirm() { return '?sid=raw_secret_sid_value'; }",
+            "helper3": "function helper3() { return 3; }",
+            "helper4": "function helper4() { return 4; }",
+            "helper5": "function helper5() { return 5; }",
+            "helper6_dropped": "function helper6() { return 6; }",
+        },
+    }
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_handler_js=handler_js,
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=True)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.dry_run is True
+    assert res.validated is True
+    assert server.action_log == []
+    assert res.details is not None
+    assert res.details["abort_handler_where"] == "top"
+    src = str(res.details["abort_handler_source"] or "")
+    assert src.startswith("function handleAbortRequest(")
+    assert len(src) <= 6000
+    assert "sid=REDACTED" in src
+    assert "raw_secret_sid_value" not in src
+    callees = res.details["abort_handler_callees"]
+    assert isinstance(callees, dict)
+    assert len(callees) == 5
+    assert "helper6_dropped" not in callees
+    assert "top.framework.confirm" in callees
+    assert len(callees["top.framework.confirm"]) <= 6000
+    assert "sid=REDACTED" in callees["top.framework.confirm"]
+    assert all("raw_secret_sid_value" not in str(v) for v in callees.values())
+
+
+def test_live_cancel_clicks_matching_top_document_confirmation_layer() -> None:
+    clock, server, driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="top_layer",
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is True
+    assert res.validated is True
+    assert server.running_research is None
+    assert driver._top_extra_html == []
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "in_page_layer"
+    assert str(res.details["confirmation_detail"] or "").startswith("[top]")
+
+
+def test_live_cancel_unmatched_top_document_layer_is_reported_and_left_open() -> None:
+    clock, server, driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="top_unknown_layer",
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+    t0 = clock.monotonic()
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert clock.monotonic() - t0 >= 5.0
+    assert res.executed is False
+    assert res.validated is False
+    assert server.running_research is not None
+    assert server.action_log == []
+    # Confirmation layer was left open without closing.
+    assert len(driver._top_extra_html) == 1
+    assert "left it open" in res.message.lower()
+    assert "next page load" in res.message.lower()
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "unmatched_after_click"
+    observed = res.details["observed_after_click"]
+    assert isinstance(observed, list) and observed
+    assert any(str(item).startswith("[top]") and "top-framework-modal" in str(item) for item in observed)
+    assert any(
+        str(item).startswith("[top]") and "fw-yes" in str(item) and "sid=REDACTED" in str(item) for item in observed
+    )
+    assert all("raw_secret_sid_value" not in str(item) for item in observed)
+
+
+def test_live_cancel_ambiguous_top_layer_is_left_open() -> None:
+    clock, server, driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="top_ambiguous_layer",
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert server.action_log == []
+    assert len(driver._top_extra_html) == 1
+    assert "left open" in res.message.lower()
+    assert res.details is not None
+    assert res.details["confirmation_kind"] == "ambiguous_layer"
+    assert all(str(x).startswith("[top]") for x in res.details["observed_after_click"])
+
+
+def test_live_cancel_reports_layer_in_other_same_origin_frame() -> None:
+    clock, server, _driver, client = _make_server(
+        active_planet_id=200,
+        running_research=_default_running_research(show_cancel_anchor=True),
+        abort_confirm_mode="other_frame_unknown_layer",
+    )
+    state = _make_state(active_planet_id=200, queue_coords="02:380:12")
+    ex = _make_executor(clock, dry_run=False)
+
+    res = ex.execute_action(client, state, _make_action(1, 14))
+
+    assert res.executed is False
+    assert res.validated is False
+    assert server.action_log == []
+    assert res.details is not None
+    observed = res.details["observed_after_click"]
+    assert isinstance(observed, list) and observed
+    assert any(
+        str(item).startswith("[frame:F_Navi]") and "navi-ok" in str(item) and "sid=REDACTED" in str(item)
+        for item in observed
+    )
+    assert all("raw_secret_sid_value" not in str(item) for item in observed)

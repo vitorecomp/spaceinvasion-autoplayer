@@ -25,6 +25,7 @@ from backend.runtime.bridge._intel_sectors_rows import (
     collect_and_sort_sector_rows,
     resolve_origin_sector,
 )
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 
 
 def _resolve_smart_plan_for_view(
@@ -270,7 +271,7 @@ def build_scanned_sectors_payload(
             state_override=state_snap,
             scanned_systems_override=scanned_snap,
         )
-        collect_col = count_allocated_normal_planets(state_snap) < max(1, safe_api_int(cfg.max_planets, 11))
+        collect_col = count_allocated_normal_planets(state_snap) < effective_max_planets(ctx, cfg=cfg)
         smart_plan = _resolve_smart_plan_for_view(
             ctx,
             sweep_pages=sweep_pages,

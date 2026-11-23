@@ -39,6 +39,7 @@ from backend.runtime.api.payloads.dashboard import (
     SpeedBonusTierItem,
     TutorialState,
     TutorialTaskItem,
+    UniverseStatusData,
 )
 from backend.runtime.api.payloads.intel import (
     ColonyAttemptCoordStats,
@@ -167,6 +168,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     PodmanStatusPayload,
     DbBackendPayload,
     GalaxySweepPayload,
+    UniverseStatusData,
     DashboardPayload,
     FeedbackState,
     SettingOptionPayload,
@@ -258,6 +260,7 @@ __all__ = [
     "TutorialState",
     "TutorialTaskItem",
     "UniverseResearchMaxRow",
+    "UniverseStatusData",
     "YearlyShipsSummaryRow",
     "YearlyShipsWeekPoint",
 ]

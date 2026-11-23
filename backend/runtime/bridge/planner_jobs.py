@@ -26,6 +26,7 @@ from backend.runtime.bridge._planner_jobs_fleet_views import (
     handle_fleet_planner_get,
     handle_resolve_field_conflict,
 )
+from backend.runtime.bridge._planner_jobs_handoff import evaluate_auto_handoff, launch_auto_handoff
 from backend.runtime.bridge._planner_jobs_state import (
     get_active_ai_planner,
     get_active_config_optimizer,
@@ -254,12 +255,11 @@ class PlannerJobService:
         return handle_fleet_planner_get(self._ctx, self._names, self._ledgers, payload)
 
     def maybe_trigger_ai_drift_replan(self, *, now_ts: float | None = None) -> str | None:
-        """Check adaptive AI-Planner drift triggers non-blockingly and launch a background replan when due."""
+        """Check auto CO->AI handoff and adaptive AI-Planner drift triggers non-blockingly."""
         ctx = self._ctx
         cfg_ref = ctx.strategy_config
         if (
-            not cfg_ref.ai_adaptive_execution
-            or ctx.planner_closed
+            ctx.planner_closed
             or normalize_planner_mode(cfg_ref.planner_mode) != "ai_planner"
             or ctx.bot_control.get("paused")
             or ctx.bot_control.get("captcha_blocked")
@@ -268,54 +268,60 @@ class PlannerJobService:
         eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
         if eff_now <= 0.0:
             eff_now = time.time()
-        if (
-            ctx.last_auto_ai_replan_ts > 0.0
-            and (eff_now - ctx.last_auto_ai_replan_ts) < BridgeConstants.AI_DRIFT_REPLAN_COOLDOWN_SECONDS
-        ):
-            return None
-        now_mono = time.monotonic()
-        if (
-            now_ts is None
-            and ctx.last_drift_check_mono > 0.0
-            and (now_mono - ctx.last_drift_check_mono) < BridgeConstants.AI_DRIFT_CHECK_MIN_INTERVAL_SECONDS
-        ):
-            return None
         with ctx.planner_jobs_lock:
             if ctx.config_opt_job.get("status") == "running" or ctx.ai_planner_job.get("status") == "running":
                 return None
 
         if ctx.lock.locked() or not ctx.state_lock.acquire(blocking=False):
             return None
+        handoff_ev: dict[str, object] | None = None
         reason: str | None = None
         warm_genes: dict[str, object] | None = None
         try:
-            if now_ts is None:
-                now_mono_in = time.monotonic()
-                if (
-                    ctx.last_drift_check_mono > 0.0
-                    and (now_mono_in - ctx.last_drift_check_mono) < BridgeConstants.AI_DRIFT_CHECK_MIN_INTERVAL_SECONDS
+            cand_handoff = evaluate_auto_handoff(ctx, ctx.last_state, cfg=cfg_ref, now_ts=eff_now)
+            if cand_handoff.get("eligible"):
+                handoff_ev = cand_handoff
+            else:
+                if not cfg_ref.ai_adaptive_execution or (
+                    ctx.last_auto_ai_replan_ts > 0.0
+                    and (eff_now - ctx.last_auto_ai_replan_ts) < BridgeConstants.AI_DRIFT_REPLAN_COOLDOWN_SECONDS
                 ):
                     return None
-                ctx.last_drift_check_mono = now_mono_in
-            ev = evaluate_ai_drift_replan(
-                ctx,
-                self._ledgers,
-                ctx.last_state,
-                cfg=ctx.strategy_config,
-                now_ts=now_ts,
-                compute_telemetry_fn=self.compute_live_attack_telemetry_locked,
-            )
-            if not ev.get("eligible") or not ev.get("reason"):
-                return None
-            reason = str(ev["reason"])
-            raw_warm = ev.get("warm_genes")
-            warm_genes = dict(raw_warm) if isinstance(raw_warm, Mapping) else None
-            ctx.last_auto_ai_replan_ts = safe_api_float(ev.get("now_ts"), eff_now)
-            ctx.last_auto_ai_replan_reason = reason
-            if self._on_persist_runtime_state is not None:
-                self._on_persist_runtime_state()
+                if now_ts is None:
+                    now_mono_in = time.monotonic()
+                    if (
+                        ctx.last_drift_check_mono > 0.0
+                        and (now_mono_in - ctx.last_drift_check_mono)
+                        < BridgeConstants.AI_DRIFT_CHECK_MIN_INTERVAL_SECONDS
+                    ):
+                        return None
+                    ctx.last_drift_check_mono = now_mono_in
+                ev = evaluate_ai_drift_replan(
+                    ctx,
+                    self._ledgers,
+                    ctx.last_state,
+                    cfg=cfg_ref,
+                    now_ts=now_ts,
+                    compute_telemetry_fn=self.compute_live_attack_telemetry_locked,
+                )
+                if not ev.get("eligible") or not ev.get("reason"):
+                    return None
+                reason = str(ev["reason"])
+                raw_warm = ev.get("warm_genes")
+                warm_genes = dict(raw_warm) if isinstance(raw_warm, Mapping) else None
+                ctx.last_auto_ai_replan_ts = safe_api_float(ev.get("now_ts"), eff_now)
+                ctx.last_auto_ai_replan_reason = reason
+                if self._on_persist_runtime_state is not None:
+                    self._on_persist_runtime_state()
         finally:
             ctx.state_lock.release()
+        if handoff_ev is not None:
+            return launch_auto_handoff(
+                ctx,
+                handoff_ev,
+                start_co_fn=self._start_co_job,
+                on_persist_runtime_state=self._on_persist_runtime_state,
+            )
         try:
             self.start_ai_planner_job(
                 params={"warm_start_genes": warm_genes} if warm_genes else None,

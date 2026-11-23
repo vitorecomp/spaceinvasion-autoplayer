@@ -45,6 +45,9 @@ class StateCacheService:
         self._names = names
         self._lifecycle = lifecycle
         self._on_note_daily_bonus: Callable[[bool], None] | None = None
+        self._on_note_building_upgrades: (
+            Callable[[Mapping[str, object] | Mapping[int, dict[str, object]]], None] | None
+        ) = None
         self._on_capture_outbound_transports: Callable[[GameState], None] | None = None
         self._on_record_hourly_production: Callable[[GameState], None] | None = None
         self._on_record_new_colonies: Callable[[GameState | None, GameState], None] | None = None
@@ -60,6 +63,8 @@ class StateCacheService:
         self,
         *,
         on_note_daily_bonus: Callable[[bool], None] | None = None,
+        on_note_building_upgrades: Callable[[Mapping[str, object] | Mapping[int, dict[str, object]]], None]
+        | None = None,
         on_capture_outbound_transports: Callable[[GameState], None] | None = None,
         on_record_hourly_production: Callable[[GameState], None] | None = None,
         on_record_new_colonies: Callable[[GameState | None, GameState], None] | None = None,
@@ -74,6 +79,8 @@ class StateCacheService:
         """Wire post-record and read-time collaborator hooks explicitly."""
         if on_note_daily_bonus is not None:
             self._on_note_daily_bonus = on_note_daily_bonus
+        if on_note_building_upgrades is not None:
+            self._on_note_building_upgrades = on_note_building_upgrades
         if on_capture_outbound_transports is not None:
             self._on_capture_outbound_transports = on_capture_outbound_transports
         if on_record_hourly_production is not None:
@@ -136,6 +143,15 @@ class StateCacheService:
             bonus_seen = None
         if isinstance(bonus_seen, bool) and self._on_note_daily_bonus is not None:
             self._on_note_daily_bonus(bonus_seen)
+        try:
+            bu_seen: object = client.last_building_upgrades
+        except AttributeError:
+            bu_seen = None
+        if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
+            self._on_note_building_upgrades(bu_seen)
+        from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
+
+        sync_universe_status_if_due(self._ctx, client, raw_snap, priority=priority)
         return raw_snap
 
     @staticmethod

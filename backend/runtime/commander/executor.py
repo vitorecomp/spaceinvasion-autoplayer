@@ -89,6 +89,10 @@ def _handle_failed_execution(
     if isinstance(raw_st, Mapping):
         state = decode_matching_state(raw_st, state)
         return state, recompute(state, cur_mq)
+    if isinstance(res_dict.get("building_upgrades"), Mapping) or isinstance(
+        res_dict.get("transmitter_status"), Mapping
+    ):
+        return state, recompute(state, cur_mq)
     return state, actions
 
 
@@ -104,6 +108,7 @@ def _execute_tick_batch(
     is_ai_planner: bool,
     active_fsc: dict[int, float],
     recompute: _RecomputeFn,
+    on_telemetry: Callable[[Mapping[str, object]], None] | None = None,
 ) -> tuple[
     GameStateCmdLike,
     list[PlannedAction],
@@ -148,6 +153,8 @@ def _execute_tick_batch(
         raw_mq = res_dict.get("manual_queue")
         if isinstance(raw_mq, list):
             cur_mq = [x for x in raw_mq if isinstance(x, Mapping)]
+        if on_telemetry is not None:
+            on_telemetry(res_dict)
         actual_result = res_dict
         outcomes.append(res_dict)
         acted += 1
@@ -182,6 +189,53 @@ def _execute_tick_batch(
     return state, actions, actual_action, actual_result, outcomes, after_live
 
 
+class _TickPlanContext:
+    """Mutable per-tick planner status and recomputation wrapper."""
+
+    def __init__(
+        self,
+        api: CommanderApiLike,
+        *,
+        cfg: StrategyConfig,
+        is_ai_planner: bool,
+        active_fsc: dict[int, float],
+        scanned_systems: Mapping[str, float] | None,
+        throttle_cooldowns: Mapping[int, float] | None,
+        transmitter_status: Mapping[str, object] | None,
+        building_upgrades: Mapping[str, object] | None,
+    ) -> None:
+        self._api = api
+        self._cfg = cfg
+        self._is_ai_planner = is_ai_planner
+        self._active_fsc = active_fsc
+        self._scanned_systems = scanned_systems
+        self._throttle_cooldowns = throttle_cooldowns
+        self.tm_status: Mapping[str, object] | None = transmitter_status
+        self.bu_status: Mapping[str, object] | None = building_upgrades
+
+    def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
+        return compute_tick_actions(
+            self._api,
+            st,
+            mq,
+            cfg=self._cfg,
+            is_ai_planner=self._is_ai_planner,
+            active_fsc=self._active_fsc,
+            scanned_systems=self._scanned_systems,
+            throttle_cooldowns=self._throttle_cooldowns,
+            transmitter_status=self.tm_status,
+            building_upgrades=self.bu_status,
+        )
+
+    def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
+        raw_tm = res_dict.get("transmitter_status")
+        if isinstance(raw_tm, Mapping):
+            self.tm_status = {str(k): v for k, v in raw_tm.items()}
+        raw_bu = res_dict.get("building_upgrades")
+        if isinstance(raw_bu, Mapping):
+            self.bu_status = {str(k): v for k, v in raw_bu.items()}
+
+
 def run_commander_tick(
     api: CommanderApiLike,
     *,
@@ -195,6 +249,7 @@ def run_commander_tick(
     fleet_slot_cooldowns: Mapping[int, float] | None = None,
     manual_queue: Sequence[Mapping[str, object]] | None = None,
     transmitter_status: Mapping[str, object] | None = None,
+    building_upgrades: Mapping[str, object] | None = None,
     logger: logging.Logger = LOGGER,
 ) -> tuple[
     GameStateCmdLike,
@@ -214,26 +269,18 @@ def run_commander_tick(
         cfg=cfg,
         economy_sync_timestamps=economy_sync_timestamps,
     )
-    norm_mode = normalize_planner_mode(cfg.planner_mode)
-    is_ai_planner = norm_mode == "ai_planner"
-    max_planets_gate = max(1, safe_cmd_int(cfg.max_planets, 11))
     active_fsc: dict[int, float] = dict(fleet_slot_cooldowns) if fleet_slot_cooldowns else {}
-
-    def _recompute(st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
-        return compute_tick_actions(
-            api,
-            st,
-            mq,
-            cfg=cfg,
-            is_ai_planner=is_ai_planner,
-            max_planets_gate=max_planets_gate,
-            active_fsc=active_fsc,
-            scanned_systems=scanned_systems,
-            throttle_cooldowns=throttle_cooldowns,
-            transmitter_status=transmitter_status,
-        )
-
-    actions = _recompute(state, manual_queue)
+    plan_ctx = _TickPlanContext(
+        api,
+        cfg=cfg,
+        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
+        active_fsc=active_fsc,
+        scanned_systems=scanned_systems,
+        throttle_cooldowns=throttle_cooldowns,
+        transmitter_status=transmitter_status,
+        building_upgrades=building_upgrades,
+    )
+    actions = plan_ctx.recompute(state, manual_queue)
     if (
         not include_buildings
         and not any(a.executable_now for a in actions)
@@ -242,7 +289,7 @@ def run_commander_tick(
         refetched = api.get_state(include_buildings=True)
         if isinstance(refetched, GameStateCmdLike):
             state = refetched
-            actions = _recompute(state, manual_queue)
+            actions = plan_ctx.recompute(state, manual_queue)
 
     for alert in actions:
         if alert.priority == "P0":
@@ -256,9 +303,10 @@ def run_commander_tick(
         live=live,
         max_actions=max_actions,
         cfg=cfg,
-        is_ai_planner=is_ai_planner,
+        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
         active_fsc=active_fsc,
-        recompute=_recompute,
+        recompute=plan_ctx.recompute,
+        on_telemetry=plan_ctx.on_telemetry,
     )
 
     if actual_action is None and actions:

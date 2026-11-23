@@ -8,6 +8,7 @@ from typing import Protocol, runtime_checkable
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.planner import research_program
 from backend.planner.ai._problem_in_progress import _extract_live_in_progress_state
 from backend.planner.ai._problem_queues import estimate_interplanet_transport_seconds
 from backend.planner.ai._reconcile_helpers import (
@@ -25,7 +26,6 @@ from backend.planner.config_optimizer import (
     build_monotonic_base_times,
     building_level_flows,
     building_time_divisor,
-    research_time_divisor,
     solar_cell_energy_per_unit,
     technology_multiplier,
 )
@@ -281,8 +281,9 @@ def process_rule_a_actions(
             elif act.kind == "RESEARCH" and act.target_id is not None and act.target_level:
                 rkey = f"r{int(act.target_id)}"
                 eff_researches[rkey] = max(eff_researches.get(rkey, 0), int(act.target_level))
-                div = research_time_divisor(planet.building_level(8), speedup)
-                dur_s = (base_hours_fn(rkey, int(act.target_level)) / max(1e-9, div)) * 3600.0
+                dur_s = game_data.research_seconds(
+                    base_hours_fn(rkey, int(act.target_level)) * 3600.0, planet.building_level(8), speedup
+                )
                 exec_res_dur = max(exec_res_dur, dur_s)
             continue
 
@@ -305,3 +306,69 @@ def process_rule_a_actions(
             cap_ratio=storage_cap_ratio_for(planet, cost_vals),
         )
     return needs, exec_cost_by_pid, exec_dur_by_pid, exec_res_dur
+
+
+def projected_gap(
+    planet: PlanetLike,
+    cost_vals: Sequence[float],
+    spent: Sequence[float],
+    inb: Sequence[float],
+    rates_p: Sequence[float],
+    rem_hr: float,
+) -> list[int]:
+    """Return rounded-up missing resources for `planet` after pending spend, inbound cargo, and production."""
+    local_vals = resources_float_list(planet.resources)
+    gap: list[int] = []
+    for pos in range(4):
+        local_after = max(0.0, local_vals[pos] - spent[pos])
+        proj = local_after + inb[pos] + rates_p[pos] * rem_hr
+        gap.append(max(0, int(math.ceil(cost_vals[pos] - proj))))
+    return gap
+
+
+def apply_program_research_need(
+    state: GameStateLike,
+    *,
+    prog_active: bool,
+    lab_planet: PlanetLike | None,
+    normal_planets: Sequence[PlanetLike],
+    empire_ships: Mapping[str, int],
+    researches: Mapping[str, int],
+    research_rem_sec: float,
+    exec_res_dur: float,
+    exec_cost_by_pid: Mapping[int, Sequence[float]],
+    inbound_cargo_by_pid: Mapping[int, Sequence[float]],
+    needs: dict[int, dict[str, object]],
+    dispatch_delay_sec: float,
+) -> None:
+    """Register the next Research Program entry as a live transport need when the lab planet is short."""
+    if not prog_active:
+        return
+    if lab_planet is None or research_rem_sec > 0.0 or exec_res_dur > 0.0:
+        return
+    prog = research_program.select_next_program_step(state, lab_planet)
+    if prog is None:
+        return
+    cost_res, _ = research_program.resolve_program_step_cost(state, lab_planet, prog.key, prog.next_level)
+    cost_vals = [float(cost_res.pig_iron), float(cost_res.metal), float(cost_res.kryptonite), float(cost_res.spice)]
+    lab_pid = int(lab_planet.planet_id)
+    gap = projected_gap(
+        lab_planet,
+        cost_vals,
+        exec_cost_by_pid.get(lab_pid, (0.0, 0.0, 0.0, 0.0)),
+        inbound_cargo_by_pid.get(lab_pid, (0.0, 0.0, 0.0, 0.0)),
+        (0.0, 0.0, 0.0, 0.0),
+        0.0,
+    )
+    if sum(gap) <= 0:
+        return
+    lead_s = dispatch_delay_sec + best_donor_travel_sec(lab_planet, normal_planets, empire_ships, researches)
+    merge_need_entry(
+        needs,
+        lab_pid,
+        gap=gap,
+        label=f"{prog.name} L{prog.next_level}",
+        need_by_sec=0.0,
+        lead_sec=lead_s,
+        cap_ratio=storage_cap_ratio_for(lab_planet, cost_vals),
+    )

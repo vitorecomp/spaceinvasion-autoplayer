@@ -53,10 +53,10 @@
   "next_action": {
    "action_href": null,
    "cost": {
-    "kryptonite": 13773,
-    "metal": 24338,
-    "pig_iron": 26466,
-    "spice": 5263
+    "kryptonite": 14157,
+    "metal": 23556,
+    "pig_iron": 27100,
+    "spice": 5027
    },
    "duration_seconds": 0.0,
    "duration_text": "Instant",
@@ -75,7 +75,7 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "priority": "P1",
-   "reason": "Supply Golden Outpost [03:121:04] (26,466P/24,338M/13,773K/5,263S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
+   "reason": "Supply Golden Outpost [03:121:04] (27,100P/23,556M/14,157K/5,027S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
    "target_id": 20003,
    "target_level": null,
    "target_name": "Transport -> 03:121:04 (Golden Outpost)",
@@ -92,7 +92,10 @@
   },
   "ok": true,
   "transmitter_status": {
+   "activations_today": 0,
+   "activations_today_day": "",
    "daily_bonus_available": false,
+   "daily_bonus_available_day": "",
    "daily_bonus_checked_day": "",
    "daily_bonus_collected_day": "",
    "due": true,

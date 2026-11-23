@@ -8,10 +8,13 @@ import time
 
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import GameState, count_allocated_normal_planets
+from backend.core.planet_limit import settled_normal_planet_ids
 from backend.planner import ai as ai_mod
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
+from backend.runtime.bridge._planner_jobs_handoff import co_non_placeholder_planet_ids, resolve_ai_planner_latch
 from backend.runtime.bridge._planner_jobs_state import (
     extract_plan_colony_count,
     extract_record_timestamp,
@@ -112,16 +115,26 @@ def evaluate_ai_planner_gate(
     state: GameState | None,
     *,
     cfg: StrategyConfig | None = None,
+    allow_latch_write: bool = True,
 ) -> dict[str, object]:
     """Evaluate whether live AI-Planner execution is unlocked and backed by an active plan."""
     eff_cfg = cfg or ctx.strategy_config
     colonies_owned = count_allocated_normal_planets(state) if state is not None else 0
-    max_planets = max(1, safe_api_int(eff_cfg.max_planets, 11))
-    live_ai_unlocked = colonies_owned >= max_planets
+    max_planets = effective_max_planets(ctx, cfg=eff_cfg)
     active_rec = get_active_ai_planner(ctx)
     raw_res = active_rec.get("result") if isinstance(active_rec, Mapping) else None
     active_result: dict[str, object] | None = dict(raw_res) if isinstance(raw_res, Mapping) else None
     has_plan = active_result is not None
+    latched = resolve_ai_planner_latch(
+        ctx,
+        state,
+        cfg=eff_cfg,
+        colonies_owned=colonies_owned,
+        effective_limit=max_planets,
+        has_plan=has_plan,
+        allow_write=allow_latch_write,
+    )
+    live_ai_unlocked = bool(latched) or (colonies_owned >= max_planets)
     active_mode = normalize_planner_mode(eff_cfg.planner_mode)
     effective_mode = active_mode
     fallback_reason = ""
@@ -138,6 +151,7 @@ def evaluate_ai_planner_gate(
         "colonies_owned": colonies_owned,
         "max_planets": max_planets,
         "live_ai_unlocked": live_ai_unlocked,
+        "ai_planner_latched": latched,
         "has_plan": has_plan,
         "active_planner_mode": active_mode,
         "effective_planner_mode": effective_mode,
@@ -187,14 +201,16 @@ def _detect_drift_reason(
     active_plan_ts: float,
     eff_now: float,
     *,
+    cfg: StrategyConfig | None = None,
     compute_telemetry_fn: Callable[[GameState | None], dict[str, object]] | None = None,
 ) -> str | None:
     active_co = get_active_config_optimizer(ctx)
+    raw_co_res_for_pids: object = None
     if isinstance(active_co, Mapping):
         co_run_id = safe_api_int(active_co.get("run_id"), 0)
         ai_co_run_id = safe_api_int(active_rec.get("config_run_id"), 0)
-        raw_co_res = active_co.get("result")
-        co_res: Mapping[str, object] = raw_co_res if isinstance(raw_co_res, Mapping) else {}
+        raw_co_res_for_pids = active_co.get("result")
+        co_res: Mapping[str, object] = raw_co_res_for_pids if isinstance(raw_co_res_for_pids, Mapping) else {}
         co_gen_at = str(co_res.get("generated_at") or "").strip()
         ai_co_gen_at = str(
             active_result.get("config_generated_at") or active_result.get("target_config_generated_at") or ""
@@ -204,9 +220,17 @@ def _detect_drift_reason(
         ):
             return "config_optimizer_changed"
 
-    live_colonies = count_allocated_normal_planets(state)
+    eff_cfg = cfg or ctx.strategy_config
+    settled_pids = settled_normal_planet_ids(state, eff_cfg)
+    co_res_for_pids = raw_co_res_for_pids if isinstance(raw_co_res_for_pids, Mapping) else None
+    co_pids = co_non_placeholder_planet_ids(co_res_for_pids)
     plan_colonies = extract_plan_colony_count(active_result)
-    if plan_colonies > 0 and live_colonies != plan_colonies:
+    if (
+        co_res_for_pids is not None
+        and co_pids == settled_pids
+        and plan_colonies > 0
+        and len(settled_pids) != plan_colonies
+    ):
         return "colony_count_changed"
 
     plan_tel = active_result.get("attack_telemetry")
@@ -339,6 +363,7 @@ def evaluate_ai_drift_replan(
         active_result,
         active_plan_ts,
         eff_now,
+        cfg=eff_cfg,
         compute_telemetry_fn=compute_telemetry_fn,
     )
     warm_genes: dict[str, object] | None = None

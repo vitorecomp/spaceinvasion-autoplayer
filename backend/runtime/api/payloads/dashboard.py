@@ -217,6 +217,16 @@ class GalaxySweepPayload:
 
 
 @dataclass(frozen=True)
+class UniverseStatusData:
+    """Persisted daily planet-limit status parsed from `internalUniverse`."""
+
+    day: str = field(default="", metadata=OPT)
+    planet_limit: int | None = field(default=None, metadata=OPT)
+    shop_extra: int | None = field(default=None, metadata=OPT)
+    read_ts: float = field(default=0.0, metadata=OPT)
+
+
+@dataclass(frozen=True)
 class DashboardPayload:
     """Primary `/dashboard` aggregate envelope served to the Operator Console."""
 
@@ -259,6 +269,8 @@ class DashboardPayload:
     db_summary: JsonDict | None = field(default=None, metadata=OPT)
     db_backend: DbBackendPayload | None = field(default=None, metadata=OPT)
     galaxy_sweep: GalaxySweepPayload | None = field(default=None, metadata=OPT)
+    building_upgrades: JsonDict | None = field(default=None, metadata=OPT)
+    universe_status: UniverseStatusData = field(default_factory=UniverseStatusData, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(
         default_factory=lambda: NotificationsState(unread_count=0, items=[]),

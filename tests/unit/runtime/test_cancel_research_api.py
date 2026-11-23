@@ -61,6 +61,7 @@ def _boot_cancel_harness(
     *,
     running_research: dict[str, object] | None,
     abort_confirm_mode: str = "confirm",
+    abort_handler_js: dict[str, object] | None = None,
     active_planet_id: int = 100,
 ) -> tuple[E2ETestHarness, FakeSpaceInvasionServer, requests.Session]:
     clock: FakeClock = FrozenClock(GOLDEN_EPOCH)
@@ -104,6 +105,7 @@ def _boot_cancel_harness(
         researches={"r1": 13, "r2": 10},
         running_research=running_research,
         abort_confirm_mode=abort_confirm_mode,
+        abort_handler_js=abort_handler_js,
     )
     http = requests.Session()
     http.trust_env = False
@@ -125,8 +127,20 @@ def test_cancel_research_api_dry_run_default_then_live_cancel_records_history() 
         "progress": "9%",
         "list_id": 18399581,
     }
+    handler_js: dict[str, object] = {
+        "where": "top",
+        "source": "function handleAbortRequest(k, u) { top.framework.confirm(u + '&sid=super_secret_api_sid'); }",
+        "callees": {
+            "top.framework.confirm": "function confirm(u) { return '?sid=super_secret_api_sid'; }",
+        },
+    }
     with ExitStack() as stack:
-        h, server, http = _boot_cancel_harness(stack, running_research=running, active_planet_id=100)
+        h, server, http = _boot_cancel_harness(
+            stack,
+            running_research=running,
+            abort_handler_js=handler_js,
+            active_planet_id=100,
+        )
 
         # Reject unknown research_id with HTTP 400.
         bad = http.post(
@@ -158,6 +172,11 @@ def test_cancel_research_api_dry_run_default_then_live_cancel_records_history() 
         assert dry_body["cancel_text"] == "Cancel"
         assert "javascript:handleAbortRequest(" in str(dry_body["cancel_href"])
         assert "sid=REDACTED" in str(dry_body["cancel_href"])
+        assert dry_body["abort_handler_where"] == "top"
+        assert "handleAbortRequest" in str(dry_body["abort_handler_source"])
+        assert "sid=REDACTED" in str(dry_body["abort_handler_source"])
+        assert "top.framework.confirm" in (dry_body["abort_handler_callees"] or {})
+        assert "sid=REDACTED" in str(dry_body["abort_handler_callees"]["top.framework.confirm"])
         assert "super_secret_api_sid" not in json.dumps(dry_body)
         assert server.running_research is not None
         assert server.action_log == []

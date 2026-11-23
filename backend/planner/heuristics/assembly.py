@@ -17,6 +17,7 @@ from backend.planner.heuristics._assembly_rank import (
     fleet_subrank,
     plan_band_subrank,
 )
+from backend.planner.heuristics._building_upgrades import plan_building_upgrade_action
 from backend.planner.heuristics._cargo_helpers import (
     _adaptive_execution_enabled,
     _in_flight_ship_counts,
@@ -46,6 +47,7 @@ def plan_fleet_and_attack_actions(
     now_ts: float | None = None,
     raid_stats: Mapping[str, object] | None = None,
     transmitter_status: Mapping[str, object] | None = None,
+    building_upgrades: Mapping[str, object] | None = None,
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
     spare_budget: Mapping[str, object] | None = None,
@@ -99,6 +101,9 @@ def plan_fleet_and_attack_actions(
     tm_act = _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status)
     if tm_act is not None:
         actions.append(tm_act)
+    bu_act = plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts)
+    if bu_act is not None:
+        actions.append(bu_act)
     if spare_budget is not None:
         actions = filter_shipyard_actions_by_spare_budget(state_for_plan, actions, spare_budget)
 
@@ -122,6 +127,7 @@ def plan_actions(
     now_ts: float | None = None,
     raid_stats: Mapping[str, object] | None = None,
     transmitter_status: Mapping[str, object] | None = None,
+    building_upgrades: Mapping[str, object] | None = None,
     priority_resource_need: Mapping[int, object] | None = None,
 ) -> list[PlannedAction]:
     """Generate an ETA-annotated action plan via the configured planner (`priority` or `ai_planner`)."""
@@ -129,6 +135,7 @@ def plan_actions(
     warn_ratio = _resolve_storage_warn_ratio(cfg, storage_warn_ratio)
     state_for_plan = replace(state, raid_stats=dict(raid_stats)) if isinstance(raid_stats, Mapping) else state
     tm_act = _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status)
+    bu_act = plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts)
 
     plan, planets_to_check = _build_pre_throttle_plan(
         state_for_plan,
@@ -141,6 +148,8 @@ def plan_actions(
     )
     if tm_act is not None:
         plan.append(tm_act)
+    if bu_act is not None:
+        plan.append(bu_act)
     if not planets_to_check:
         return attach_action_etas(state, plan)
 

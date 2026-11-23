@@ -31,18 +31,16 @@ from backend.runtime.bridge import (
     _ledgers_telemetry as _tel,
 )
 from backend.runtime.bridge import (
-    _ledgers_transmitter as _tx,
-)
-from backend.runtime.bridge import (
     _ledgers_transport as _tr,
 )
 from backend.runtime.bridge import (
     _ledgers_transport_util as _tr_util,
 )
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._ledgers_tx_bu_mixin import _LedgersTxBuMixin
 
 
-class LedgerTelemetryService:
+class LedgerTelemetryService(_LedgersTxBuMixin):
     """Owns bridge cooldowns, transmitter state, rolling spend ledgers, and telemetry projections."""
 
     def __init__(self, ctx: BridgeContext, *, on_persist_runtime_state: Callable[[], None] | None = None) -> None:
@@ -90,55 +88,6 @@ class LedgerTelemetryService:
 
     def max_fleet_slots_for_planet_locked(self, planet: PlanetState | None) -> int:
         return _fleet.max_fleet_slots_for_planet(self._ctx, planet)
-
-    def get_transmitter_status_locked(self, *, now_ts: float | None = None) -> dict[str, object]:
-        return _tx.get_transmitter_status(self._ctx, now_ts=now_ts)
-
-    def record_transmitter_state_locked(
-        self,
-        *,
-        activated: bool,
-        free_spins_remaining: int | None = None,
-        reward: str = "",
-        daily_bonus_checked: bool | None = None,
-        daily_bonus_collected: bool | None = None,
-        daily_bonus_available: bool | None = None,
-        ts: float | None = None,
-    ) -> dict[str, object]:
-        return _tx.record_transmitter_state(
-            self._ctx,
-            activated=activated,
-            free_spins_remaining=free_spins_remaining,
-            reward=reward,
-            daily_bonus_checked=daily_bonus_checked,
-            daily_bonus_collected=daily_bonus_collected,
-            daily_bonus_available=daily_bonus_available,
-            ts=ts,
-        )
-
-    def note_daily_login_bonus_seen_locked(self, present: bool, *, ts: float | None = None) -> dict[str, object]:
-        return _tx.note_daily_login_bonus_seen(self._ctx, present, ts=ts)
-
-    def note_transmitter_activation_locked(
-        self,
-        *,
-        reward: str = "",
-        free_spins: int | None = None,
-        daily_bonus_collected: bool = False,
-        activated: bool = True,
-        daily_bonus_checked: bool = True,
-        ts: float | None = None,
-    ) -> dict[str, object]:
-        return _tx.record_transmitter_state(
-            self._ctx,
-            activated=activated,
-            free_spins_remaining=free_spins,
-            reward=reward,
-            daily_bonus_checked=daily_bonus_checked,
-            daily_bonus_collected=daily_bonus_collected,
-            daily_bonus_available=False,
-            ts=ts,
-        )
 
     def record_transport_dispatch_locked(
         self,

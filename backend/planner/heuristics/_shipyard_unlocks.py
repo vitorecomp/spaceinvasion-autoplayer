@@ -15,6 +15,7 @@ from backend.core.model import (
     UnitOffer,
     count_in_flight_fleets_for_planet,
 )
+from backend.planner import research_program
 from backend.planner.heuristics._actions import _make_build_action, _make_research_action
 from backend.planner.heuristics._cargo_helpers import _adaptive_execution_enabled, _in_flight_ship_counts
 from backend.planner.heuristics._common import (
@@ -129,7 +130,9 @@ def _plan_weapons_factory_unlock(
                         allow_remote_colony_build=ctx.allow_remote_build,
                     )
                     build_unlocks.append(_apply_queue_cap_if_full(act, ctx.queue_full))
-            elif req["category"] == "research":
+            elif req["category"] == "research" and not research_program.program_blocks_other_research(
+                ctx.state, ctx.config
+            ):
                 res_info = catalog.resolve_unit("research", req["slug"])
                 rkey = str((res_info or {}).get("id") or "r2")
                 advisories.append(

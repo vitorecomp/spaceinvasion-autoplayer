@@ -18,6 +18,7 @@ from backend.runtime.bridge._intel_sectors import (
     own_sweep_coords_for_ctx,
     sweep_target_galaxies_for_ctx,
 )
+from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.logs import append_crash_debug_log
 
 SMART_SWEEP_SUMMARY_TTL_S: float = 60.0
@@ -297,7 +298,7 @@ def refresh_smart_sweep_summary_for_ctx(
     cfg = ctx.strategy_config
     pages = max(1, min(400, safe_api_int(cfg.galaxy_sweep_pages, 100)))
     allocated_normal = count_allocated_normal_planets(ctx.last_state)
-    max_planets_cap = max(1, safe_api_int(cfg.max_planets, 11))
+    max_planets_cap = effective_max_planets(ctx, cfg=cfg)
     plan = plan_smart_galaxy_sweep_for_ctx(
         ctx,
         sw_state,

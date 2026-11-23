@@ -894,6 +894,12 @@ class AiPlannerUnitTests(unittest.TestCase):
     def test_mathematical_parity_with_full_planner_notebook(self) -> None:
         """Cross-check `EmpirePathSimulator` & `PathStrategy` against `notebooks/full_planner.ipynb` §11."""
         nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+
+        # The frozen notebook cannot express the 100-day rule, so parity is
+        # checked below the line only (r1/r2 base times here are well under 100d).
+        def _below_line_research_divisor(lab_level: int, speedup: float) -> float:
+            return max(1.0, float(max(1, int(lab_level))) * float(speedup))
+
         ns: dict[str, object] = {
             "RESOURCE_KEYS": co.RESOURCE_KEYS,
             "WAREHOUSE_KEYS": co.WAREHOUSE_KEYS,
@@ -902,7 +908,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             "produced_resource": co.produced_resource,
             "building_level_flows": co.building_level_flows,
             "building_time_divisor": co.building_time_divisor,
-            "research_time_divisor": co.research_time_divisor,
+            "research_time_divisor": _below_line_research_divisor,
             "shipyard_time_divisor": co.shipyard_time_divisor,
             "solar_cell_energy_per_unit": co.solar_cell_energy_per_unit,
             "technology_multiplier": co.technology_multiplier,

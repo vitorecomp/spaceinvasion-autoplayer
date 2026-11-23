@@ -333,7 +333,16 @@ def build_execution_summary(
         redacted_details = redact_api_payload(res.details)
         summary["inspection"] = redacted_details
         if isinstance(redacted_details, Mapping):
-            for key in ("row_text", "has_cancel_anchor", "cancel_text", "cancel_href", "other_anchor_hrefs"):
+            for key in (
+                "row_text",
+                "has_cancel_anchor",
+                "cancel_text",
+                "cancel_href",
+                "other_anchor_hrefs",
+                "abort_handler_where",
+                "abort_handler_source",
+                "abort_handler_callees",
+            ):
                 if key in redacted_details:
                     summary[key] = redacted_details[key]
     if after_state is not None:

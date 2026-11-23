@@ -652,7 +652,13 @@ class TestBridgeLedgersAndRealizedLoot(unittest.TestCase):
                 bridge.ctx.active_config_opt_mem = {
                     "run_id": 10,
                     "updated_ts": now_ts - 18_000.0,
-                    "result": {"generated_at": "2026-11-19T00:00:00+00:00"},
+                    "result": {
+                        "generated_at": "2026-11-19T00:00:00+00:00",
+                        "planets": [
+                            {"planet_id": p1.planet_id, "coords": p1.coords, "is_placeholder": False},
+                            {"planet_id": p2.planet_id, "coords": p2.coords, "is_placeholder": False},
+                        ],
+                    },
                 }
                 bridge._db.close()
                 bridge._db = None

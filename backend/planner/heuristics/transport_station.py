@@ -83,6 +83,10 @@ def plan_interplanet_transports(
     if len(normal_planets) < 2:
         return []
 
+    min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
+    undersized_pids = {
+        p.planet_id for p in (state.planets or ()) if is_undersized_fresh_colony(p, state, min_colony_fields)
+    }
     miner_spec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     fuel_reserve = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
     norm_prio_needs, norm_prio_meta = _normalize_priority_needs(priority_resource_need)
@@ -96,6 +100,7 @@ def plan_interplanet_transports(
         norm_prio_needs,
         norm_prio_meta,
         plan_ctx,
+        exclude_pids=undersized_pids,
     )
     if not demands:
         return []

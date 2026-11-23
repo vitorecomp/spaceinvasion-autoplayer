@@ -283,10 +283,14 @@ def _collect_transport_demands(
     norm_prio_needs: Mapping[int, Resources],
     norm_prio_meta: Mapping[int, _PrioNeedMeta],
     plan_ctx: _PlanOrderContext,
+    *,
+    exclude_pids: frozenset[int] | set[int] = frozenset(),
 ) -> list[_TransportDemand]:
     """Collect and priority-sort per-colony transport demands across eligible normal planets."""
     demands: list[_TransportDemand] = []
     for dest in normal_planets:
+        if dest.planet_id in exclude_pids:
+            continue
         norm_dest = normalize_coords(dest.coords)
         if not norm_dest or norm_dest in inbound_transport_coords:
             continue

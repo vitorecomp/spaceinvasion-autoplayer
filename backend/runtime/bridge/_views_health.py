@@ -30,6 +30,7 @@ class ViewHooks:
     on_evaluate_ai_gate: Callable[..., dict[str, object]] | None = None
     on_get_planner_jobs_status: Callable[..., dict[str, object]] | None = None
     on_get_transmitter_status: Callable[[], dict[str, object]] | None = None
+    on_get_building_upgrade_status: Callable[[], dict[str, object]] | None = None
     on_get_galaxy_sweep_state: Callable[[], dict[str, object]] | None = None
     on_is_galaxy_scan_blocking: Callable[[], bool] | None = None
     on_has_urgent_p0_escape: Callable[[], tuple[bool, str]] | None = None
@@ -241,6 +242,11 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
         if hooks.on_get_transmitter_status is not None
         else dict(ctx.transmitter_state_mem)
     )
+    bu_status = (
+        hooks.on_get_building_upgrade_status()
+        if hooks.on_get_building_upgrade_status is not None
+        else dict(ctx.building_upgrade_state_mem)
+    )
     sw_state = (
         hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state is not None else dict(ctx.galaxy_sweep_mem)
     )
@@ -260,6 +266,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "metal_production_by_planet": metal_prod,
             "manual_queue": manual_queue,
             "transmitter_status": tm_status,
+            "building_upgrades": bu_status,
             "galaxy_sweep": sw_state,
             "novnc_url": ctx.novnc_url,
             "strategy_config": asdict(ctx.strategy_config),
@@ -307,31 +314,14 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "metal_production_by_planet": {},
             "manual_queue": [],
             "transmitter_status": {},
+            "building_upgrades": {},
             "galaxy_sweep": {"in_progress": sw_active, "blocking_other_actions": sw_blocking},
         }
     )
 
 
 def default_evaluate_ai_gate(ctx: BridgeContext, state: GameState | None, cfg: StrategyConfig) -> dict[str, object]:
-    """Fallback AI planner gate evaluation when `on_evaluate_ai_gate` hook is unbound."""
-    from backend.core.config import normalize_planner_mode
-    from backend.core.model import count_allocated_normal_planets
+    """Fallback AI planner gate evaluation matching `evaluate_ai_planner_gate`."""
+    from backend.runtime.bridge._planner_jobs_telemetry import evaluate_ai_planner_gate
 
-    colonies_owned = count_allocated_normal_planets(state)
-    max_planets = max(1, safe_api_int(cfg.max_planets, 11))
-    mode = normalize_planner_mode(cfg.planner_mode)
-    live_unlocked = colonies_owned >= max_planets
-    eff_mode = mode if (mode != "ai_planner" or live_unlocked) else "priority"
-    fallback_reason = (
-        f"Need {max_planets} allocated planets for live AI planner ({colonies_owned}/{max_planets})."
-        if mode == "ai_planner" and not live_unlocked
-        else None
-    )
-    return {
-        "colonies_owned": colonies_owned,
-        "max_planets": max_planets,
-        "live_ai_unlocked": live_unlocked,
-        "active_planner_mode": mode,
-        "effective_planner_mode": eff_mode,
-        "fallback_reason": fallback_reason,
-    }
+    return evaluate_ai_planner_gate(ctx, state, cfg=cfg)

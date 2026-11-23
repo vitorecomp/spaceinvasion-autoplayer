@@ -41,6 +41,7 @@ class PlanetSelector:
         self._ctx = ctx
         self._nav_hook = nav_hook
         self.last_economy_rates: dict[int, dict[str, int]] = {}
+        self.last_building_upgrades: dict[int, dict[str, object]] | None = None
 
     @property
     def ctx(self) -> ExecutorContext:

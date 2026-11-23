@@ -2384,6 +2384,11 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
                     self.frames["F_Hauptframe"]["html"] = (
                         "<table><tr><td>02:380:04 Player: Sleepy Pig iron: 9.000 Metal: 4.000 Kryptonite: 2.000 Spice: 500</td></tr></table>"
                     )
+                elif action_name == "internalUniverse":
+                    self.frames["F_Hauptframe"]["href"] = (
+                        "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalUniverse&sid=m2r4"
+                    )
+                    self.frames["F_Hauptframe"]["html"] = "<div>Universe Overview</div>"
 
             def _switch_planet_option(self, target_pid: int) -> None:
                 self.page_view_log.append("switchPlanet")

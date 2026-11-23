@@ -6,6 +6,7 @@ from collections.abc import Sequence
 import heapq
 from typing import Protocol
 
+from backend.core.catalog import research_seconds
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner.ai._sim_production import ProductionModel
 from backend.planner.ai._sim_transport import TransportScheduler
@@ -22,7 +23,6 @@ from backend.planner.ai._types import PATH_NEVER
 from backend.planner.config_optimizer import (
     WAREHOUSE_KEYS,
     building_time_divisor,
-    research_time_divisor,
     shipyard_time_divisor,
 )
 
@@ -56,6 +56,7 @@ class SimMutableState(Protocol):
     work_demolitions: list[float]
     work_ships: list[float]
     work_research: float
+    work_research_no_speedup: float
     supply_version: int
     totals: list[list[float]]
     output: list[PlanetOutput]
@@ -175,9 +176,14 @@ class SimStateQueries:
             slow[yard] += sim.work_ships[planet] / float(
                 shipyard_time_divisor(levels.get("b9", 0), levels.get("b17", 0), data.speedup)
             )
-        least[count] += sim.work_research / final.final_research_divisor
+        least[count] += (
+            sim.work_research / final.final_research_divisor
+            + sim.work_research_no_speedup / final.final_research_no_speedup_divisor
+        )
         lab_level = sim.levels[data.lab_planet].get("b8", 0) if data.lab_planet >= 0 else 0
-        slow[count] += sim.work_research / float(research_time_divisor(lab_level, data.speedup))
+        slow[count] += sim.work_research * research_seconds(
+            1.0, lab_level, data.speedup
+        ) + sim.work_research_no_speedup * research_seconds(1.0, lab_level, 1.0)
         return least, slow
 
     def missing_resources(self, sim: SimMutableState) -> Vec4:

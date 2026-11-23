@@ -53,6 +53,7 @@ def _build_plan_cache_key(
         sorted((str(c), round(float(u), 1), str(r)) for c, (u, r) in ctx.target_blocks.items() if u > now_wall)
     )
     ai_mem_sig = None if db_tok is not None else freeze_sig_tree(ctx.active_ai_plan_mem)
+    bu_mem_sig = None if db_tok is not None else freeze_sig_tree(ctx.building_upgrade_state_mem)
     return (
         dash_sig,
         custom_names_sig,
@@ -62,6 +63,7 @@ def _build_plan_cache_key(
         mq_sig,
         ai_job_sig,
         ai_mem_sig,
+        bu_mem_sig,
         scanned_sig,
         throttle_sig,
         overflow_sig,

@@ -26,7 +26,6 @@ from backend.planner.ai.problem import planet_hourly_output
 from backend.planner.config_optimizer import (
     RESOURCE_KEYS,
     building_time_divisor,
-    research_time_divisor,
     shipyard_time_divisor,
 )
 
@@ -281,12 +280,21 @@ def build_problem_data(
         cost_floor=cost_floor,
         cost_spice_eq=[coerce_finite_float(s.get("cost_spice_eq"), 0.0) for s in steps],
         base_hours=[coerce_finite_float(s.get("base_hours"), 0.0) for s in steps],
+        research_no_speedup=_step_research_no_speedup(steps),
         queue=[coerce_int(s.get("queue"), -1) for s in steps],
         pay_planet=[coerce_int(s.get("pay_planet"), 0) for s in steps],
         requires=[reqs_from_object(s.get("requires")) for s in steps],
         warehouse_levels=[int4_from_object(s.get("warehouse_levels")) for s in steps],
         chains=chains,
     )
+
+
+def _step_research_no_speedup(steps: Sequence[Mapping[str, object]]) -> list[bool]:
+    return [
+        str(s.get("kind")) == "research"
+        and (coerce_finite_float(s.get("base_hours"), 0.0) * 3600.0) > game_data.RESEARCH_SPEEDUP_MAX_BASE_SECONDS
+        for s in steps
+    ]
 
 
 def compute_final_metrics(data: SimProblemData, prod: ProductionModel) -> FinalMetrics:
@@ -305,7 +313,8 @@ def compute_final_metrics(data: SimProblemData, prod: ProductionModel) -> FinalM
         float(shipyard_time_divisor(lvls.get("b9", 0), lvls.get("b17", 0), data.speedup)) for lvls in final_levels
     ]
     lab_b8 = final_levels[data.lab_planet].get("b8", 0) if data.lab_planet >= 0 else 0
-    final_r_div = float(research_time_divisor(lab_b8, data.speedup))
+    final_r_div = 1.0 / game_data.research_seconds(1.0, lab_b8, data.speedup)
+    final_r_no_spd_div = 1.0 / game_data.research_seconds(1.0, lab_b8, 1.0)
     final_output = [
         planet_hourly_output(prod.planet_totals(planet, lvls, final_solar[planet], r1, r2))
         for planet, lvls in enumerate(final_levels)
@@ -329,16 +338,12 @@ def compute_final_metrics(data: SimProblemData, prod: ProductionModel) -> FinalM
     h_need = [0.0, 0.0, 0.0, 0.0]
     for step in range(len(data.steps)):
         planet, skind = data.step_planet[step], data.kind[step]
-        divisor = (
-            1.0
-            if skind == "colonize"
-            else final_r_div
-            if skind == "research"
-            else final_s_div[planet]
-            if skind == "ships"
-            else final_b_div[planet]
-        )
-        if data.base_hours[step] / divisor <= data.horizon_hours:
+        if skind == "research":
+            step_hours = game_data.research_seconds(data.base_hours[step] * 3600.0, lab_b8, data.speedup) / 3600.0
+        else:
+            divisor = 1.0 if skind == "colonize" else final_s_div[planet] if skind == "ships" else final_b_div[planet]
+            step_hours = data.base_hours[step] / divisor
+        if step_hours <= data.horizon_hours:
             in_horizon[step] = True
             c = data.cost[step]
             h_need[0] += c[0]
@@ -352,6 +357,7 @@ def compute_final_metrics(data: SimProblemData, prod: ProductionModel) -> FinalM
         final_building_divisor=final_b_div,
         final_shipyard_divisor=final_s_div,
         final_research_divisor=final_r_div,
+        final_research_no_speedup_divisor=final_r_no_spd_div,
         final_output=final_output,
         final_fleet_slots=final_fleet_slots,
         final_supply=final_supply,

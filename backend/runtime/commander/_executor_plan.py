@@ -115,6 +115,8 @@ def _ai_tick_rank(act: PlannedActionCmdLike, built_pids: set[int]) -> tuple[int,
             if "negative energy" in rsn_l or "metal storage full" in rsn_l or "metal overflow cleared" in rsn_l:
                 return (1, 0, 0, 0)
             return (1, is_manual, 4, 0)
+        if act.kind == "ABANDON_COLONY":
+            return (1, is_manual, 0, 0)
         if act.kind in PARALLEL_BUILD_KINDS:
             pid_v = safe_cmd_int(act.planet_id, 0)
             return (1, is_manual, 1, 1 if pid_v in built_pids else 0)
@@ -193,10 +195,6 @@ def sync_active_planet_economy(
     return state
 
 
-def _count_normal_planets(state: GameStateCmdLike) -> int:
-    return sum(1 for p in state.planets if normalize_planet_type(p.planet_type) == "normal")
-
-
 def compute_tick_actions(
     api: CommanderApiLike,
     cur_st: GameStateCmdLike,
@@ -204,14 +202,14 @@ def compute_tick_actions(
     *,
     cfg: StrategyConfig,
     is_ai_planner: bool,
-    max_planets_gate: int,
     active_fsc: Mapping[int, float],
     scanned_systems: Mapping[str, float] | None,
     throttle_cooldowns: Mapping[int, float] | None,
     transmitter_status: Mapping[str, object] | None,
+    building_upgrades: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via remote AI plan or local heuristic strategy + manual queue."""
-    if is_ai_planner and _count_normal_planets(cur_st) >= max_planets_gate:
+    if is_ai_planner:
         try:
             plan_resp = api.send_command({"command": "plan", "refresh": False})
             raw_actions = plan_resp.get("actions") if isinstance(plan_resp, Mapping) else None
@@ -235,6 +233,7 @@ def compute_tick_actions(
         scanned_systems=dict(scanned_systems) if scanned_systems is not None else None,
         throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
         transmitter_status=dict(transmitter_status) if transmitter_status is not None else None,
+        building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
     )
     base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
     if mq_items:

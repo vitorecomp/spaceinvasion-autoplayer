@@ -10,6 +10,11 @@ import time
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, homeworld_planet_id, normalize_planet_type
+from backend.runtime.bridge._colony_refusal import (
+    clear_colony_refusals_on_new_planet_for_ctx,
+    evaluate_colony_refusals_for_ctx,
+    track_colony_dispatch_for_refusal_ctx,
+)
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_int
 from backend.session.executor import ExecutionResult
@@ -224,44 +229,57 @@ def record_colony_dispatch_outcome_for_ctx(
         status_message=msg,
         details={"source": cmd, "origin_planet_id": origin_pid},
     )
+    track_colony_dispatch_for_refusal_ctx(
+        ctx,
+        state,
+        target_coords=norm_target,
+        origin_coords=origin_coords,
+    )
 
 
 def record_new_colonies_for_ctx(ctx: BridgeContext, prev: GameState | None, new_state: GameState) -> None:
     """Append `kept`/`settled` rows when a newly colonized secondary normal planet appears."""
-    if prev is None or ctx.db is None:
-        return
-    try:
-        prev_ids = {p.planet_id for p in prev.planets}
-        hw_id = homeworld_planet_id(new_state)
-        min_f = colony_min_fields(ctx)
-        for planet in new_state.planets:
-            pid_n = safe_api_int(planet.planet_id, 0)
-            if pid_n <= 0 or pid_n == hw_id or normalize_planet_type(planet) != "normal":
-                continue
-            if pid_n in prev_ids and pid_n not in ctx.colony_attempt_pending_pids:
-                continue
-            nc_n = normalize_coords(str(planet.coords or ""))
-            if not nc_n:
-                continue
-            key = (pid_n, nc_n)
-            if key in ctx.colony_attempt_seen:
+    if prev is not None and ctx.db is not None:
+        try:
+            prev_ids = {p.planet_id for p in prev.planets}
+            hw_id = homeworld_planet_id(new_state)
+            min_f = colony_min_fields(ctx)
+            settled_coords: set[str] = set()
+            for planet in new_state.planets:
+                pid_n = safe_api_int(planet.planet_id, 0)
+                if pid_n <= 0 or pid_n == hw_id or normalize_planet_type(planet) != "normal":
+                    continue
+                if pid_n in prev_ids and pid_n not in ctx.colony_attempt_pending_pids:
+                    continue
+                nc_n = normalize_coords(str(planet.coords or ""))
+                if not nc_n:
+                    continue
+                key = (pid_n, nc_n)
+                if key in ctx.colony_attempt_seen:
+                    ctx.colony_attempt_pending_pids.discard(pid_n)
+                    continue
+                f_max = safe_api_int(planet.fields_max, 0)
+                if f_max <= 0:
+                    ctx.colony_attempt_pending_pids.add(pid_n)
+                    continue
                 ctx.colony_attempt_pending_pids.discard(pid_n)
-                continue
-            f_max = safe_api_int(planet.fields_max, 0)
-            if f_max <= 0:
-                ctx.colony_attempt_pending_pids.add(pid_n)
-                continue
-            ctx.colony_attempt_pending_pids.discard(pid_n)
-            ctx.colony_attempt_seen.add(key)
-            safe_record_colony_attempt(
-                ctx,
-                target_coords=nc_n,
-                event_type="kept" if f_max >= min_f else "settled",
-                planet_id=pid_n,
-                fields_rolled=f_max,
-                min_fields_target=min_f,
-                temperature=safe_api_int(planet.temperature, 0),
-                details={"source": "state", "planet_name": bounded_api_str(planet.name, default="")},
-            )
+                ctx.colony_attempt_seen.add(key)
+                settled_coords.add(nc_n)
+                safe_record_colony_attempt(
+                    ctx,
+                    target_coords=nc_n,
+                    event_type="kept" if f_max >= min_f else "settled",
+                    planet_id=pid_n,
+                    fields_rolled=f_max,
+                    min_fields_target=min_f,
+                    temperature=safe_api_int(planet.temperature, 0),
+                    details={"source": "state", "planet_name": bounded_api_str(planet.name, default="")},
+                )
+            if settled_coords:
+                clear_colony_refusals_on_new_planet_for_ctx(ctx, new_state, settled_coords=settled_coords)
+        except BRIDGE_RUNTIME_ERRORS:
+            _LOGGER.warning("Failed to record newly settled colonies", exc_info=True)
+    try:
+        evaluate_colony_refusals_for_ctx(ctx, new_state)
     except BRIDGE_RUNTIME_ERRORS:
-        _LOGGER.warning("Failed to record newly settled colonies", exc_info=True)
+        _LOGGER.warning("Failed to evaluate colonization refusals", exc_info=True)

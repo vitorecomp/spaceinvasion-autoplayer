@@ -225,6 +225,7 @@ def _run_tick_cycle(
             fleet_slot_cooldowns=snapshot.fleet_slot_cooldowns,
             manual_queue=snapshot.manual_queue,
             transmitter_status=snapshot.transmitter_status,
+            building_upgrades=snapshot.building_upgrades,
             logger=logger,
         )
         if should_refresh_buildings_after_tick(need_buildings, effective_live, outcomes):

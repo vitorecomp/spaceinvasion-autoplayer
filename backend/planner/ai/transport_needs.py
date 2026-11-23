@@ -3,48 +3,32 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-import math
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.planner import research_program
 from backend.planner.ai._reconcile_helpers import (
     PlannedActionLike,
     ReadConfigLike,
     index_planets,
     match_step_planet,
     resource_value,
-    resources_float_list,
 )
 from backend.planner.ai._transport_helpers import (
+    apply_program_research_need,
     best_donor_travel_sec,
     extract_in_progress_maps,
     make_base_hours_fn,
     merge_need_entry,
     planet_hourly_rates,
     process_rule_a_actions,
+    projected_gap,
     select_lab_planet_index,
     storage_cap_ratio_for,
 )
 from backend.planner.ai._types import GameStateLike, PlanetLike, safe_speedup
 from backend.planner.ai.telemetry import fmt_path_time
 from backend.planner.config_optimizer import RESOURCE_KEYS, full_cost, research_catalog
-
-
-def _projected_gap(
-    planet: PlanetLike,
-    cost_vals: Sequence[float],
-    spent: Sequence[float],
-    inb: Sequence[float],
-    rates_p: Sequence[float],
-    rem_hr: float,
-) -> list[int]:
-    local_vals = resources_float_list(planet.resources)
-    gap: list[int] = []
-    for pos in range(4):
-        local_after = max(0.0, local_vals[pos] - spent[pos])
-        proj = local_after + inb[pos] + rates_p[pos] * rem_hr
-        gap.append(max(0, int(math.ceil(cost_vals[pos] - proj))))
-    return gap
 
 
 def _apply_early_build_step(
@@ -106,7 +90,7 @@ def _apply_early_build_step(
         return
 
     rem_hr = rem_s / 3600.0
-    gap = _projected_gap(
+    gap = projected_gap(
         planet,
         cost_vals,
         exec_cost_by_pid.get(pid, (0.0, 0.0, 0.0, 0.0)),
@@ -180,7 +164,7 @@ def _apply_early_research_step(
     cost_dict = full_cost(raw_c or {})
     cost_vals = [float(cost_dict[r]) for r in RESOURCE_KEYS]
     rem_hr = rem_s / 3600.0
-    gap = _projected_gap(
+    gap = projected_gap(
         lab_planet,
         cost_vals,
         exec_cost_by_pid.get(lab_pid, (0.0, 0.0, 0.0, 0.0)),
@@ -209,6 +193,7 @@ def _apply_early_research_step(
 def _apply_early_preship_steps(
     steps: Sequence[object],
     *,
+    prog_active: bool,
     planets_by_id: Mapping[int, PlanetLike],
     planets_by_coords: Mapping[str, PlanetLike],
     normal_planets: Sequence[PlanetLike],
@@ -263,6 +248,8 @@ def _apply_early_preship_steps(
                 speedup=speedup,
             )
         elif kind == "RESEARCH" and not early_checked_research and lab_planet is not None:
+            if prog_active:
+                continue
             early_checked_research = _apply_early_research_step(
                 step,
                 entity_key=entity_key,
@@ -293,11 +280,11 @@ def compute_early_transport_needs(
     config: ReadConfigLike | None = None,
 ) -> dict[int, dict[str, object]]:
     """Compute distance- & dispatch-delay-aware live transport needs for AI-Planner steps."""
-    del config
     if not isinstance(plan_result, Mapping):
         return {}
+    prog_active = research_program.program_blocks_other_research(state, config)
     steps = plan_result.get("steps")
-    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or not steps:
+    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or (not steps and not prog_active):
         return {}
     planets_by_id, planets_by_coords, normal_planets = index_planets(state.planets or (), normal_only=True)
     if len(normal_planets) < 2:
@@ -342,8 +329,23 @@ def compute_early_transport_needs(
         base_hours_fn=base_hours_fn,
     )
     lab_planet = normal_planets[lab_idx] if 0 <= lab_idx < len(normal_planets) else None
+    apply_program_research_need(
+        state,
+        prog_active=prog_active,
+        lab_planet=lab_planet,
+        normal_planets=normal_planets,
+        empire_ships=empire_ships,
+        researches=state.researches or {},
+        research_rem_sec=research_rem_sec,
+        exec_res_dur=exec_res_dur,
+        exec_cost_by_pid=exec_cost_by_pid,
+        inbound_cargo_by_pid=inbound_by_pid,
+        needs=needs,
+        dispatch_delay_sec=dispatch_delay_sec,
+    )
     _apply_early_preship_steps(
         steps,
+        prog_active=prog_active,
         planets_by_id=planets_by_id,
         planets_by_coords=planets_by_coords,
         normal_planets=normal_planets,

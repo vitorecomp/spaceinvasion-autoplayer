@@ -7,7 +7,8 @@ import time
 
 from backend.core import catalog as game_data
 from backend.core.model import PlannedAction, normalize_planet_type
-from backend.parsing import parse_economy_rates
+from backend.parsing import parse_building_upgrades, parse_economy_rates
+from backend.planner.heuristics import BUILDING_UPGRADE_NAMES
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.registry import CommandRegistry
@@ -48,6 +49,15 @@ class ClaimTutorialParams:
     refresh: bool = False
 
 
+@dataclass(frozen=True)
+class BuildingUpgradeParams:
+    """Parameters for `building_upgrade`."""
+
+    building_id: object = None
+    dry_run: bool = True
+    refresh: bool = False
+
+
 def _cmd_sync_economy(bridge: BrowserBridgeFacade, params: SyncEconomyParams) -> dict[str, object]:
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
@@ -75,6 +85,9 @@ def _cmd_sync_economy(bridge: BrowserBridgeFacade, params: SyncEconomyParams) ->
             )
         client = session.get_client()
         e_html = ctx.live_executor._navigate_and_select_planet(client, state, "internalEconomy", planet.planet_id)
+        upgrades = parse_building_upgrades(e_html)
+        if upgrades is not None:
+            bridge.record_building_upgrades_observed_locked(upgrades)
         rates = parse_economy_rates(e_html)
         if rates:
             ctx.economy_rates[planet.planet_id] = dict(rates)
@@ -181,8 +194,45 @@ def _cmd_claim_tutorial(bridge: BrowserBridgeFacade, params: ClaimTutorialParams
     return run_browser_command(bridge, "claim_tutorial", {"dry_run": params.dry_run, "refresh": params.refresh}, _run)
 
 
+def _cmd_building_upgrade(bridge: BrowserBridgeFacade, params: BuildingUpgradeParams) -> dict[str, object]:
+    def _run(session: BrowserCommandSession) -> dict[str, object]:
+        bid = parse_command_int("building_id", params.building_id, allow_none=False, min_val=1, max_val=5)
+        assert bid is not None
+        state = session.cached_or_fetch(
+            include_buildings=False,
+            include_research=False,
+            include_shipyard=False,
+            include_home=False,
+            priority="interactive",
+        )
+        planet = bridge.ctx.resolve_planet(state, None)
+        bname = BUILDING_UPGRADE_NAMES.get(bid, f"Building {bid}")
+        planned = PlannedAction(
+            priority="P2",
+            kind="ACTIVATE_BUILDING_UPGRADE",
+            planet_id=planet.planet_id,
+            planet_coords=planet.coords,
+            target_id=bid,
+            target_name=bname,
+            reason=f"Activate free +3% building upgrade slot for {bname} (0 Urplasma)",
+            executable_now=True,
+        )
+        res_out = bridge.execute_and_summarize_browser(
+            "building_upgrade", session.exec_client(planned), state, planned, dry_run=params.dry_run
+        )
+        res_out["building_upgrades"] = bridge.get_building_upgrade_status_locked()
+        return res_out
+
+    return run_browser_command(
+        bridge,
+        "building_upgrade",
+        {"building_id": params.building_id, "dry_run": params.dry_run, "refresh": params.refresh},
+        _run,
+    )
+
+
 def register_economy_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register `sync_economy`, `throttle_building`, and `claim_tutorial`."""
+    """Register `sync_economy`, `throttle_building`, `claim_tutorial`, and `building_upgrade`."""
     registry.command(
         "sync_economy",
         needs_browser=True,
@@ -204,3 +254,10 @@ def register_economy_handlers(registry: CommandRegistry[BrowserBridgeFacade]) ->
         summary="Claim a completed SpaceInvasion tutorial step reward.",
         params=ClaimTutorialParams,
     )(_cmd_claim_tutorial)
+    registry.command(
+        "building_upgrade",
+        needs_browser=True,
+        mutates=True,
+        summary="Activate a free (+0 Urplasma) Building Upgrade slot on internalEconomy.",
+        params=BuildingUpgradeParams,
+    )(_cmd_building_upgrade)

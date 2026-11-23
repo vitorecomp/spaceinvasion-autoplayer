@@ -7,7 +7,7 @@ import logging
 import random
 
 from backend.core.model import count_allocated_normal_planets
-from backend.parsing.account_pages import parse_universe_research_records
+from backend.parsing.account_pages import parse_universe_planet_limit, parse_universe_research_records
 from backend.runtime.api.handlers._bridge_proto import BridgeApiFacade
 from backend.runtime.api.handlers._galaxy_intel_helpers import (
     GS_SEARCH_RE,
@@ -24,6 +24,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._ledgers_universe import effective_max_planets, record_universe_status
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import RateLimitError
 
@@ -53,6 +54,9 @@ def try_sync_live_research_records(bridge: BridgeApiFacade) -> tuple[bool, dict[
                     html_rec = ""
                 if isinstance(html_rec, str) and html_rec:
                     synced_live = True
+                    if act_name == "internalUniverse":
+                        u_lim, u_ext = parse_universe_planet_limit(html_rec)
+                        record_universe_status(ctx, planet_limit=u_lim, shop_extra=u_ext)
                     found_recs = parse_universe_research_records(html_rec)
                     if found_recs:
                         for rk, rv in found_recs.items():
@@ -282,7 +286,7 @@ def run_dry_galaxy_sweep(
             max_g=max_g,
         )
         allocated_normal = count_allocated_normal_planets(ctx.last_state)
-        max_planets_cap = max(1, safe_api_int(cfg.max_planets, 11))
+        max_planets_cap = effective_max_planets(ctx, cfg=cfg)
         collect_colonies = allocated_normal < max_planets_cap
         cfg_delay_s = round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3)
         cfg_jitter_s = round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3)

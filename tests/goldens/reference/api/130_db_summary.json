@@ -11,7 +11,7 @@
   "command": "db_summary",
   "db": {
    "counts": {
-    "action_history": 26,
+    "action_history": 27,
     "ai_planner_active": 1,
     "ai_planner_runs": 1,
     "bash_blocks": 0,
@@ -63,14 +63,15 @@
     "discarded_colony_coords",
     "galaxy_sweep_state",
     "latest_game_state",
-    "strategy_config"
+    "strategy_config",
+    "universe_status"
    ],
    "recent_actions": [
     {
      "command": "escape_flight",
      "dry_run": 1,
      "executed": 0,
-     "id": 26,
+     "id": 27,
      "kind": "ESCAPE_FLIGHT",
      "message": "[DRY-RUN] Would execute ESCAPE_FLIGHT: Save -> 03:120:08 on [03:120:07].",
      "planet_coords": "03:120:07",
@@ -84,7 +85,7 @@
      "command": "tick_once",
      "dry_run": 1,
      "executed": 0,
-     "id": 25,
+     "id": 26,
      "kind": "ESCAPE_FLIGHT",
      "message": "[DRY-RUN] Would execute ESCAPE_FLIGHT: Save -> 03:120:11 on [03:120:07].",
      "planet_coords": "03:120:07",
@@ -98,21 +99,21 @@
      "command": "tick_once",
      "dry_run": 1,
      "executed": 0,
-     "id": 24,
-     "kind": "CLAIM_TUTORIAL",
-     "message": "[DRY-RUN] Would execute CLAIM_TUTORIAL: Tutorial 3/11 Reward on [03:120:07].",
+     "id": 25,
+     "kind": "RESEARCH",
+     "message": "[DRY-RUN] Would execute RESEARCH: Engine research -> L4 on [03:120:07].",
      "planet_coords": "03:120:07",
-     "priority": "P2",
+     "priority": "P1",
      "source": "api",
-     "target_level": null,
-     "target_name": "Tutorial 3/11 Reward",
+     "target_level": 4,
+     "target_name": "Engine research",
      "ts": 1700000060.0
     },
     {
      "command": "claim_tutorial",
      "dry_run": 1,
      "executed": 0,
-     "id": 23,
+     "id": 24,
      "kind": "CLAIM_TUTORIAL",
      "message": "[DRY-RUN] Would execute CLAIM_TUTORIAL: Tutorial 3/11 Reward on [03:120:07].",
      "planet_coords": "03:120:07",
@@ -126,7 +127,7 @@
      "command": "tick_once",
      "dry_run": 1,
      "executed": 0,
-     "id": 22,
+     "id": 23,
      "kind": "SPY",
      "message": "[DRY-RUN] Would execute SPY: 03:120:09 (Spacia) (1x s10) on [03:120:07].",
      "planet_coords": "03:120:07",
@@ -140,7 +141,7 @@
      "command": "build",
      "dry_run": 0,
      "executed": 1,
-     "id": 21,
+     "id": 22,
      "kind": "BUILD",
      "message": "Built/queued Pig iron mine -> L13 (verified=ok, current_lvl=13).",
      "planet_coords": "03:120:07",
@@ -154,7 +155,7 @@
      "command": "spy",
      "dry_run": 0,
      "executed": 1,
-     "id": 20,
+     "id": 21,
      "kind": "SPY",
      "message": "Dispatched spy probe (1x s10) to [03:120:03] from [03:120:07].",
      "planet_coords": "03:120:07",
@@ -168,7 +169,7 @@
      "command": "scan_galaxy",
      "dry_run": 0,
      "executed": 1,
-     "id": 19,
+     "id": 20,
      "kind": "SCAN_GALAXY",
      "message": "Scanned Galaxy [03:122]: 1 occupied (1 inactive yellow, 0 Spacia).",
      "planet_coords": "03:120:07",
@@ -182,7 +183,7 @@
      "command": "scan_galaxy",
      "dry_run": 0,
      "executed": 1,
-     "id": 18,
+     "id": 19,
      "kind": "SCAN_GALAXY",
      "message": "Scanned Galaxy [03:121]: 3 occupied (2 inactive yellow, 1 Spacia).",
      "planet_coords": "03:120:07",
@@ -196,7 +197,7 @@
      "command": "scan_galaxy",
      "dry_run": 0,
      "executed": 1,
-     "id": 17,
+     "id": 18,
      "kind": "SCAN_GALAXY",
      "message": "Scanned Galaxy [03:120]: 5 occupied (2 inactive yellow, 1 Spacia).",
      "planet_coords": "03:120:07",
@@ -204,6 +205,20 @@
      "source": "api",
      "target_level": null,
      "target_name": "Galaxy [03:120]",
+     "ts": 1700000000.0
+    },
+    {
+     "command": "building_upgrade",
+     "dry_run": 1,
+     "executed": 0,
+     "id": 17,
+     "kind": "ACTIVATE_BUILDING_UPGRADE",
+     "message": "[DRY-RUN] Would execute ACTIVATE_BUILDING_UPGRADE: Kryptonite mine on [03:120:07].",
+     "planet_coords": "03:120:07",
+     "priority": "P2",
+     "source": "api",
+     "target_level": null,
+     "target_name": "Kryptonite mine",
      "ts": 1700000000.0
     },
     {
@@ -218,20 +233,6 @@
      "source": "api",
      "target_level": null,
      "target_name": "Interdimensional Transmitter",
-     "ts": 1700000000.0
-    },
-    {
-     "command": "escape_flight",
-     "dry_run": 1,
-     "executed": 0,
-     "id": 15,
-     "kind": "ESCAPE_FLIGHT",
-     "message": "[DRY-RUN] Would execute ESCAPE_FLIGHT: Save -> 03:120:08 on [03:120:07].",
-     "planet_coords": "03:120:07",
-     "priority": "P2",
-     "source": "api",
-     "target_level": null,
-     "target_name": "Save -> 03:120:08",
      "ts": 1700000000.0
     }
    ],
@@ -453,7 +454,7 @@
      "runtime_events"
     ],
     "history_counts": {
-     "action_history": 26,
+     "action_history": 27,
      "ai_planner_runs": 1,
      "bash_blocks": 0,
      "battle_reports": 0,
@@ -477,7 +478,7 @@
      "state_snapshots": 1,
      "universe_research_max_history": 0
     },
-    "history_total_rows": 113,
+    "history_total_rows": 114,
     "hot": [
      "meta",
      "latest_state_hot",
@@ -512,7 +513,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 6,
+     "meta": 7,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -520,7 +521,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 135
+    "hot_total_rows": 136
    },
    "tutorial_history": [
     {

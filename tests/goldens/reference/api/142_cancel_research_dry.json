@@ -10,6 +10,9 @@
   "path": "/command"
  },
  "response": {
+  "abort_handler_callees": {},
+  "abort_handler_source": null,
+  "abort_handler_where": "missing",
   "action": {
    "action_href": null,
    "cost": {
@@ -53,6 +56,9 @@
   "executed": false,
   "has_cancel_anchor": false,
   "inspection": {
+   "abort_handler_callees": {},
+   "abort_handler_source": null,
+   "abort_handler_where": "missing",
    "cancel_href": null,
    "cancel_text": null,
    "confirmation_detail": null,

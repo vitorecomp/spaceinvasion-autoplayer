@@ -12,10 +12,12 @@ from backend.parsing import (
     SpyReport,
     extract_galaxy_system_coords,
     extract_message_folder_links,
+    parse_building_upgrades,
     parse_daily_login_bonus,
     parse_economy_rates,
     parse_galaxy_system_html,
     parse_home_metadata,
+    parse_universe_planet_limit,
     parse_universe_research_records,
 )
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
@@ -29,6 +31,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._ledgers_universe import record_universe_status
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
 from backend.session.executor import ActionExecutor
@@ -132,6 +135,9 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
 
 def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, html: str) -> None:
     ctx = bridge.ctx
+    if html and action == "internalUniverse":
+        u_lim, u_ext = parse_universe_planet_limit(html)
+        record_universe_status(ctx, planet_limit=u_lim, shop_extra=u_ext)
     if html and action in ("internalStatistics", "internalToplist", "internalUniverse") and ctx.db is not None:
         nav_srv_recs = parse_universe_research_records(html)
         if nav_srv_recs:
@@ -146,6 +152,9 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
     obs_nav_pid = _detect_nav_observed_planet(bridge, action, html)
     handled_econ = False
     if action == "internalEconomy":
+        upgrades = parse_building_upgrades(html)
+        if upgrades is not None:
+            bridge.record_building_upgrades_observed_locked(upgrades)
         rates = parse_economy_rates(html)
         if rates and ctx.last_state is not None:
             valid_pid = (

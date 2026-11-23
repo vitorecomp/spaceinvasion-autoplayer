@@ -19,6 +19,7 @@ from backend.runtime.bridge._context_init import (
     build_action_executors,
     build_db_backend_status_dict,
     default_bot_control_state,
+    default_building_upgrade_state,
     default_galaxy_sweep_state,
     default_transmitter_state,
     new_idle_planner_job,
@@ -181,6 +182,9 @@ class BridgeContext:
     def _init_control_and_planner_state(self) -> None:
         self.bot_control: dict[str, object] = default_bot_control_state()
         self.transmitter_state_mem: dict[str, object] = default_transmitter_state()
+        self.building_upgrade_state_mem: dict[str, object] = default_building_upgrade_state()
+        self.universe_status: dict[str, object] = {}
+        self.colony_refusal_state: dict[str, object] = {}
         self.galaxy_sweep_mem: dict[str, object] = default_galaxy_sweep_state()
         self.sweep_xhr_timestamps: deque[float] = deque()
         self.last_galaxy_browser_coords: tuple[int, int] | None = None
@@ -230,6 +234,9 @@ class BridgeContext:
         self.last_auto_ai_replan_ts: float = 0.0
         self.last_auto_ai_replan_reason: str = ""
         self.last_drift_check_mono: float = 0.0
+        self.ai_planner_latched: bool | None = None
+        self.auto_handoff_last_ts: float = 0.0
+        self.auto_handoff_consecutive_failures: int = 0
 
     def _init_browser_factories(
         self,
@@ -278,6 +285,7 @@ class BridgeContext:
             executor.allow_colonize = cfg.allow_colonize
             executor.allow_transport = cfg.allow_transport
             executor.allow_transmitter = cfg.allow_transmitter
+            executor.allow_free_building_upgrades = cfg.allow_free_building_upgrades
             if self.max_actions_per_hour_override is None:
                 executor.max_actions_per_hour = safe_hourly_budget(cfg.max_actions_per_hour, 60)
 

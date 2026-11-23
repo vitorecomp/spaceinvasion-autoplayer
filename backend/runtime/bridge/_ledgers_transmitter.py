@@ -5,8 +5,12 @@ from __future__ import annotations
 import time
 
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._db_gateway_common import server_day_key
-from backend.runtime.bridge._helpers import bounded_api_str, safe_api_float, safe_api_int
+from backend.runtime.bridge._helpers import safe_api_float
+from backend.runtime.bridge._transmitter_common import (
+    apply_daily_bonus_seen_payload,
+    build_transmitter_record_payload,
+    build_transmitter_status,
+)
 
 
 def get_transmitter_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
@@ -14,32 +18,7 @@ def get_transmitter_status(ctx: BridgeContext, *, now_ts: float | None = None) -
     eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
     if ctx.db is not None:
         return dict(ctx.db.get_transmitter_status(now_ts=eff_now))
-    today = server_day_key(eff_now)
-    mem = ctx.transmitter_state_mem
-    last_act_day = str(mem.get("last_activated_day") or "")
-    last_chk_day = str(mem.get("last_checked_day") or "")
-    db_chk_day = str(mem.get("daily_bonus_checked_day") or "")
-    db_col_day = str(mem.get("daily_bonus_collected_day") or "")
-    db_avail_day = str(mem.get("daily_bonus_available_day") or "")
-    db_avail = bool(mem.get("daily_bonus_available", False)) and (db_avail_day in ("", today))
-    free_rem = mem.get("free_spins_remaining")
-    already_done = (last_act_day == today) or (
-        last_chk_day == today and free_rem == 0 and db_chk_day == today and not db_avail
-    )
-    return {
-        "today_day_key": today,
-        "due": not already_done,
-        "last_activated_day": last_act_day,
-        "last_checked_day": last_chk_day,
-        "daily_bonus_checked_day": db_chk_day,
-        "daily_bonus_collected_day": db_col_day,
-        "daily_bonus_available": db_avail,
-        "last_activated_ts": safe_api_float(mem.get("last_activated_ts"), 0.0),
-        "last_checked_ts": safe_api_float(mem.get("last_checked_ts"), 0.0),
-        "free_spins_remaining": free_rem,
-        "last_reward": str(mem.get("last_reward") or ""),
-        "total_activations": safe_api_int(mem.get("total_activations"), 0),
-    }
+    return build_transmitter_status(ctx.transmitter_state_mem, now_ts=eff_now)
 
 
 def record_transmitter_state(
@@ -67,29 +46,19 @@ def record_transmitter_state(
                 ts=eff_now,
             )
         )
-    today = server_day_key(eff_now)
-    mem = ctx.transmitter_state_mem
-    if activated:
-        mem["last_activated_day"] = today
-        mem["last_activated_ts"] = eff_now
-        mem["total_activations"] = safe_api_int(mem.get("total_activations"), 0) + 1
-    if daily_bonus_checked is True or daily_bonus_collected is True:
-        mem["daily_bonus_checked_day"] = today
-    if daily_bonus_collected is True:
-        mem["daily_bonus_collected_day"] = today
-    if daily_bonus_available is not None:
-        mem["daily_bonus_available"] = bool(daily_bonus_available)
-        mem["daily_bonus_available_day"] = today if daily_bonus_available else ""
-    elif activated or daily_bonus_collected is True or daily_bonus_checked is True:
-        mem["daily_bonus_available"] = False
-        mem["daily_bonus_available_day"] = ""
-    mem["last_checked_day"] = today
-    mem["last_checked_ts"] = eff_now
-    if free_spins_remaining is not None:
-        mem["free_spins_remaining"] = max(0, safe_api_int(free_spins_remaining, 0))
-    if reward:
-        mem["last_reward"] = bounded_api_str(reward, default="")[:160]
-    return get_transmitter_status(ctx, now_ts=eff_now)
+    _, payload = build_transmitter_record_payload(
+        ctx.transmitter_state_mem,
+        activated=activated,
+        free_spins_remaining=free_spins_remaining,
+        reward=reward,
+        daily_bonus_checked=daily_bonus_checked,
+        daily_bonus_collected=daily_bonus_collected,
+        daily_bonus_available=daily_bonus_available,
+        ts=eff_now,
+    )
+    ctx.transmitter_state_mem.clear()
+    ctx.transmitter_state_mem.update(payload)
+    return build_transmitter_status(ctx.transmitter_state_mem, now_ts=eff_now)
 
 
 def note_daily_login_bonus_seen(
@@ -102,16 +71,8 @@ def note_daily_login_bonus_seen(
     eff_now = round(safe_api_float(ts, time.time()) if ts is not None else time.time(), 3)
     if ctx.db is not None:
         return dict(ctx.db.note_daily_login_bonus_seen(present=present, ts=eff_now))
-    today = server_day_key(eff_now)
-    mem = ctx.transmitter_state_mem
-    if present:
-        if (
-            str(mem.get("last_activated_day") or "") != today
-            and str(mem.get("daily_bonus_collected_day") or "") != today
-        ):
-            mem["daily_bonus_available"] = True
-            mem["daily_bonus_available_day"] = today
-    else:
-        mem["daily_bonus_available"] = False
-        mem["daily_bonus_available_day"] = ""
-    return get_transmitter_status(ctx, now_ts=eff_now)
+    _, changed, payload = apply_daily_bonus_seen_payload(ctx.transmitter_state_mem, present=present, ts=eff_now)
+    if changed:
+        ctx.transmitter_state_mem.clear()
+        ctx.transmitter_state_mem.update(payload)
+    return build_transmitter_status(ctx.transmitter_state_mem, now_ts=eff_now)

@@ -1,0 +1,118 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "building_id": 3,
+   "command": "building_upgrade",
+   "dry_run": true
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "ACTIVATE_BUILDING_UPGRADE",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P2",
+   "reason": "Activate free +3% building upgrade slot for Kryptonite mine (0 Urplasma)",
+   "target_id": 3,
+   "target_level": null,
+   "target_name": "Kryptonite mine",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "building_upgrades": {
+   "activations_today": 0,
+   "activations_today_day": "",
+   "attempted_today": false,
+   "buildings": {},
+   "due": false,
+   "failed_today": false,
+   "last_attempt_building_id": null,
+   "last_attempt_day": "",
+   "last_attempt_ok": null,
+   "last_attempt_ts": 0.0,
+   "last_failure_day": "",
+   "last_failure_reason": "",
+   "last_failure_ts": 0.0,
+   "last_success_day": "",
+   "last_success_ts": 0.0,
+   "next_building_id": null,
+   "today_day_key": "2023-11-14",
+   "total_activations": 0
+  },
+  "command": "building_upgrade",
+  "dry_run": true,
+  "executed": false,
+  "manual_queue": [],
+  "message": "[DRY-RUN] Would execute ACTIVATE_BUILDING_UPGRADE: Kryptonite mine on [03:120:07].",
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 14157,
+    "metal": 23556,
+    "pig_iron": 27100,
+    "spice": 5027
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "TRANSPORT",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P1",
+   "reason": "Supply Golden Outpost [03:121:04] (27,100P/23,556M/14,157K/5,027S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
+   "target_id": 20003,
+   "target_level": null,
+   "target_name": "Transport -> 03:121:04 (Golden Outpost)",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "validated": true,
+  "validation_error": null
+ }
+}

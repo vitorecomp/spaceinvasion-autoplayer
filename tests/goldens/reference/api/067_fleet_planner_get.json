@@ -54,6 +54,7 @@
    "allow_colonize": false,
    "allow_fleet_research": true,
    "allow_fleetsave": true,
+   "allow_free_building_upgrades": false,
    "allow_galaxy_scan": true,
    "allow_multi_planet": true,
    "allow_pvp_in_az": false,
@@ -93,6 +94,7 @@
    "min_colony_fields": 300,
    "min_free_fields_warning": 20,
    "page_view_limit_per_minute": 60,
+   "planet_limit_from_universe": true,
    "planner_mode": "priority",
    "playstyle": "hybrid",
    "raid_min_loot_spice_eq": 1500.0,
@@ -229,7 +231,7 @@
     },
     {
      "id": "edge_fleet_7_fleet_8",
-     "label": "Global Research lab queue",
+     "label": "Weapons factory queue (03:120:07)",
      "primary_type": "queue_order",
      "source": "fleet_7",
      "target": "fleet_8",
@@ -238,99 +240,18 @@
      ]
     },
     {
-     "id": "edge_fleet_7_fleet_15",
-     "label": "Unlocks Starcruiser (Shield technology)",
-     "primary_type": "prerequisite",
-     "source": "fleet_7",
-     "target": "fleet_15",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
      "id": "edge_fleet_8_fleet_9",
-     "label": "Prerequisite Engine research for Rocket engine",
-     "primary_type": "prerequisite",
+     "label": "Weapons factory queue (03:120:07)",
+     "primary_type": "queue_order",
      "source": "fleet_8",
      "target": "fleet_9",
      "types": [
-      "prerequisite",
       "queue_order"
      ]
     },
     {
-     "id": "edge_fleet_8_fleet_12",
-     "label": "Unlocks Spy probe (Engine research)",
-     "primary_type": "prerequisite",
-     "source": "fleet_8",
-     "target": "fleet_12",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_8_fleet_13",
-     "label": "Unlocks Colony ship (Engine research)",
-     "primary_type": "prerequisite",
-     "source": "fleet_8",
-     "target": "fleet_13",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_8_fleet_14",
-     "label": "Unlocks Recycler (Engine research)",
-     "primary_type": "prerequisite",
-     "source": "fleet_8",
-     "target": "fleet_14",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_8_fleet_15",
-     "label": "Unlocks Starcruiser (Engine research)",
-     "primary_type": "prerequisite",
-     "source": "fleet_8",
-     "target": "fleet_15",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_8_fleet_16",
-     "label": "Unlocks Small fighter (Engine research)",
-     "primary_type": "prerequisite",
-     "source": "fleet_8",
-     "target": "fleet_16",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_8_fleet_17",
-     "label": "Unlocks Small transport (Engine research)",
-     "primary_type": "prerequisite",
-     "source": "fleet_8",
-     "target": "fleet_17",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_8_fleet_18",
-     "label": "Unlocks Spy probe (Engine research)",
-     "primary_type": "prerequisite",
-     "source": "fleet_8",
-     "target": "fleet_18",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
      "id": "edge_fleet_9_fleet_10",
-     "label": "Global Research lab queue",
+     "label": "Weapons factory queue (03:120:07)",
      "primary_type": "queue_order",
      "source": "fleet_9",
      "target": "fleet_10",
@@ -339,131 +260,21 @@
      ]
     },
     {
-     "id": "edge_fleet_9_fleet_12",
-     "label": "Unlocks Spy probe (Rocket engine)",
-     "primary_type": "prerequisite",
-     "source": "fleet_9",
-     "target": "fleet_12",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_9_fleet_13",
-     "label": "Unlocks Colony ship (Rocket engine)",
-     "primary_type": "prerequisite",
-     "source": "fleet_9",
-     "target": "fleet_13",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_9_fleet_16",
-     "label": "Unlocks Small fighter (Rocket engine)",
-     "primary_type": "prerequisite",
-     "source": "fleet_9",
-     "target": "fleet_16",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_9_fleet_17",
-     "label": "Unlocks Small transport (Rocket engine)",
-     "primary_type": "prerequisite",
-     "source": "fleet_9",
-     "target": "fleet_17",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_9_fleet_18",
-     "label": "Unlocks Spy probe (Rocket engine)",
-     "primary_type": "prerequisite",
-     "source": "fleet_9",
-     "target": "fleet_18",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_10_fleet_11",
-     "label": "Global Research lab queue",
+     "id": "edge_fleet_11_fleet_12",
+     "label": "Weapons factory queue (03:120:11)",
      "primary_type": "queue_order",
-     "source": "fleet_10",
-     "target": "fleet_11",
+     "source": "fleet_11",
+     "target": "fleet_12",
      "types": [
       "queue_order"
-     ]
-    },
-    {
-     "id": "edge_fleet_11_fleet_12",
-     "label": "Unlocks Spy probe (Spy technology)",
-     "primary_type": "prerequisite",
-     "source": "fleet_11",
-     "target": "fleet_12",
-     "types": [
-      "prerequisite"
-     ]
-    },
-    {
-     "id": "edge_fleet_11_fleet_18",
-     "label": "Unlocks Spy probe (Spy technology)",
-     "primary_type": "prerequisite",
-     "source": "fleet_11",
-     "target": "fleet_18",
-     "types": [
-      "prerequisite"
      ]
     },
     {
      "id": "edge_fleet_12_fleet_13",
-     "label": "Weapons factory queue (03:120:07)",
+     "label": "Weapons factory queue (03:120:11)",
      "primary_type": "queue_order",
      "source": "fleet_12",
      "target": "fleet_13",
-     "types": [
-      "queue_order"
-     ]
-    },
-    {
-     "id": "edge_fleet_13_fleet_14",
-     "label": "Weapons factory queue (03:120:07)",
-     "primary_type": "queue_order",
-     "source": "fleet_13",
-     "target": "fleet_14",
-     "types": [
-      "queue_order"
-     ]
-    },
-    {
-     "id": "edge_fleet_14_fleet_15",
-     "label": "Weapons factory queue (03:120:07)",
-     "primary_type": "queue_order",
-     "source": "fleet_14",
-     "target": "fleet_15",
-     "types": [
-      "queue_order"
-     ]
-    },
-    {
-     "id": "edge_fleet_16_fleet_17",
-     "label": "Weapons factory queue (03:120:11)",
-     "primary_type": "queue_order",
-     "source": "fleet_16",
-     "target": "fleet_17",
-     "types": [
-      "queue_order"
-     ]
-    },
-    {
-     "id": "edge_fleet_17_fleet_18",
-     "label": "Weapons factory queue (03:120:11)",
-     "primary_type": "queue_order",
-     "source": "fleet_17",
-     "target": "fleet_18",
      "types": [
       "queue_order"
      ]
@@ -480,7 +291,7 @@
      "fleet_slots_used": 1,
      "id": "lane:global",
      "label": "Empire Tactical, Research & Transmitter",
-     "node_count": 5,
+     "node_count": 0,
      "planet_id": 0,
      "planet_type": "global",
      "scope": "global"
@@ -869,216 +680,6 @@
      "wait_seconds": 0.0
     },
     {
-     "category": "research",
-     "cost": {
-      "kryptonite": 2000,
-      "metal": 250,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "duration_seconds": 113.94,
-     "duration_text": "1m 54s",
-     "eta_bottleneck": null,
-     "exec_rank": null,
-     "executable_now": false,
-     "id": "fleet_7",
-     "in_degree": 0,
-     "in_flight": false,
-     "kind": "RESEARCH",
-     "lane_id": "lane:global",
-     "missing": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "mission_kind": "RESEARCH",
-     "order_index": 8,
-     "out_degree": 2,
-     "planet_coords": "03:120:07",
-     "planet_id": 20001,
-     "planet_name": "Golden Prime",
-     "priority": "P2",
-     "reason": "Fleet research (spare budget): Shield technology L1/4 \u2014 unlocks Starcruiser [Hold: reserved for next AI-Planner step / spare % fleet research budget]",
-     "status": "blocked_gate",
-     "target_id": 9,
-     "target_level": 1,
-     "target_name": "Shield technology",
-     "topological_layer": 0,
-     "total_eta": "2m",
-     "total_seconds": 113.94,
-     "wait_eta": "Ready",
-     "wait_seconds": 0.0
-    },
-    {
-     "category": "research",
-     "cost": {
-      "kryptonite": 0,
-      "metal": 6400,
-      "pig_iron": 0,
-      "spice": 2000
-     },
-     "duration_seconds": 250.0,
-     "duration_text": "4m 10s",
-     "eta_bottleneck": null,
-     "exec_rank": null,
-     "executable_now": false,
-     "id": "fleet_8",
-     "in_degree": 1,
-     "in_flight": false,
-     "kind": "RESEARCH",
-     "lane_id": "lane:global",
-     "missing": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "mission_kind": "RESEARCH",
-     "order_index": 9,
-     "out_degree": 8,
-     "planet_coords": "03:120:07",
-     "planet_id": 20001,
-     "planet_name": "Golden Prime",
-     "priority": "P2",
-     "reason": "Fleet research (spare budget): Engine research L4/8 \u2014 unlocks Recycler, Starcruiser, Phoenix (+4) [Hold: reserved for next AI-Planner step / spare % fleet research budget]",
-     "status": "blocked_gate",
-     "target_id": 3,
-     "target_level": 4,
-     "target_name": "Engine research",
-     "topological_layer": 1,
-     "total_eta": "4m",
-     "total_seconds": 250.0,
-     "wait_eta": "Ready",
-     "wait_seconds": 0.0
-    },
-    {
-     "category": "research",
-     "cost": {
-      "kryptonite": 5600,
-      "metal": 6400,
-      "pig_iron": 0,
-      "spice": 1600
-     },
-     "duration_seconds": 541.66,
-     "duration_text": "9m 02s",
-     "eta_bottleneck": null,
-     "exec_rank": null,
-     "executable_now": false,
-     "id": "fleet_9",
-     "in_degree": 1,
-     "in_flight": false,
-     "kind": "RESEARCH",
-     "lane_id": "lane:global",
-     "missing": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "mission_kind": "RESEARCH",
-     "order_index": 10,
-     "out_degree": 6,
-     "planet_coords": "03:120:07",
-     "planet_id": 20001,
-     "planet_name": "Golden Prime",
-     "priority": "P2",
-     "reason": "Fleet research (spare budget): Rocket engine L5/8 \u2014 unlocks Colony ship [Hold: reserved for next AI-Planner step / spare % fleet research budget]",
-     "status": "blocked_gate",
-     "target_id": 4,
-     "target_level": 5,
-     "target_name": "Rocket engine",
-     "topological_layer": 2,
-     "total_eta": "9m",
-     "total_seconds": 541.66,
-     "wait_eta": "Ready",
-     "wait_seconds": 0.0
-    },
-    {
-     "category": "research",
-     "cost": {
-      "kryptonite": 0,
-      "metal": 2500,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "duration_seconds": 97.66,
-     "duration_text": "1m 38s",
-     "eta_bottleneck": null,
-     "exec_rank": null,
-     "executable_now": false,
-     "id": "fleet_10",
-     "in_degree": 1,
-     "in_flight": false,
-     "kind": "RESEARCH",
-     "lane_id": "lane:global",
-     "missing": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "mission_kind": "RESEARCH",
-     "order_index": 11,
-     "out_degree": 1,
-     "planet_coords": "03:120:07",
-     "planet_id": 20001,
-     "planet_name": "Golden Prime",
-     "priority": "P2",
-     "reason": "Fleet research (spare budget): Defense systems L1/5 \u2014 unlocks Phoenix [Hold: reserved for next AI-Planner step / spare % fleet research budget]",
-     "status": "blocked_gate",
-     "target_id": 10,
-     "target_level": 1,
-     "target_name": "Defense systems",
-     "topological_layer": 3,
-     "total_eta": "2m",
-     "total_seconds": 97.66,
-     "wait_eta": "Ready",
-     "wait_seconds": 0.0
-    },
-    {
-     "category": "research",
-     "cost": {
-      "kryptonite": 8000,
-      "metal": 2000,
-      "pig_iron": 0,
-      "spice": 1200
-     },
-     "duration_seconds": 494.78,
-     "duration_text": "8m 15s",
-     "eta_bottleneck": null,
-     "exec_rank": null,
-     "executable_now": false,
-     "id": "fleet_11",
-     "in_degree": 1,
-     "in_flight": false,
-     "kind": "RESEARCH",
-     "lane_id": "lane:global",
-     "missing": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "mission_kind": "RESEARCH",
-     "order_index": 12,
-     "out_degree": 2,
-     "planet_coords": "03:120:07",
-     "planet_id": 20001,
-     "planet_name": "Golden Prime",
-     "priority": "P2",
-     "reason": "Fleet research (spare budget): Spy technology L3/8 \u2014 unlocks Stealth bomber [Hold: reserved for next AI-Planner step / spare % fleet research budget]",
-     "status": "blocked_gate",
-     "target_id": 7,
-     "target_level": 3,
-     "target_name": "Spy technology",
-     "topological_layer": 4,
-     "total_eta": "8m",
-     "total_seconds": 494.78,
-     "wait_eta": "Ready",
-     "wait_seconds": 0.0
-    },
-    {
      "category": "shipyard",
      "cost": {
       "kryptonite": 3000,
@@ -1091,8 +692,8 @@
      "eta_bottleneck": null,
      "exec_rank": null,
      "executable_now": false,
-     "id": "fleet_12",
-     "in_degree": 3,
+     "id": "fleet_7",
+     "in_degree": 0,
      "in_flight": false,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20001",
@@ -1103,7 +704,7 @@
       "spice": 0
      },
      "mission_kind": "BUILD_SHIP",
-     "order_index": 13,
+     "order_index": 8,
      "out_degree": 1,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1114,7 +715,7 @@
      "target_id": 10,
      "target_level": 1,
      "target_name": "Spy probe",
-     "topological_layer": 5,
+     "topological_layer": 0,
      "total_eta": "1m",
      "total_seconds": 10.0,
      "wait_eta": "Ready",
@@ -1133,8 +734,8 @@
      "eta_bottleneck": null,
      "exec_rank": null,
      "executable_now": false,
-     "id": "fleet_13",
-     "in_degree": 3,
+     "id": "fleet_8",
+     "in_degree": 1,
      "in_flight": false,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20001",
@@ -1145,7 +746,7 @@
       "spice": 0
      },
      "mission_kind": "BUILD_SHIP",
-     "order_index": 14,
+     "order_index": 9,
      "out_degree": 1,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1156,7 +757,7 @@
      "target_id": 8,
      "target_level": 1,
      "target_name": "Colony ship",
-     "topological_layer": 6,
+     "topological_layer": 1,
      "total_eta": "13m",
      "total_seconds": 800.0,
      "wait_eta": "Ready",
@@ -1175,8 +776,8 @@
      "eta_bottleneck": null,
      "exec_rank": null,
      "executable_now": false,
-     "id": "fleet_14",
-     "in_degree": 2,
+     "id": "fleet_9",
+     "in_degree": 1,
      "in_flight": false,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20001",
@@ -1187,7 +788,7 @@
       "spice": 0
      },
      "mission_kind": "BUILD_SHIP",
-     "order_index": 15,
+     "order_index": 10,
      "out_degree": 1,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1198,7 +799,7 @@
      "target_id": 11,
      "target_level": 1,
      "target_name": "Recycler",
-     "topological_layer": 7,
+     "topological_layer": 2,
      "total_eta": "5m",
      "total_seconds": 316.67,
      "wait_eta": "Ready",
@@ -1217,8 +818,8 @@
      "eta_bottleneck": null,
      "exec_rank": null,
      "executable_now": false,
-     "id": "fleet_15",
-     "in_degree": 3,
+     "id": "fleet_10",
+     "in_degree": 1,
      "in_flight": false,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20001",
@@ -1229,7 +830,7 @@
       "spice": 0
      },
      "mission_kind": "BUILD_SHIP",
-     "order_index": 16,
+     "order_index": 11,
      "out_degree": 0,
      "planet_coords": "03:120:07",
      "planet_id": 20001,
@@ -1240,7 +841,7 @@
      "target_id": 6,
      "target_level": 1,
      "target_name": "Starcruiser",
-     "topological_layer": 8,
+     "topological_layer": 3,
      "total_eta": "11m",
      "total_seconds": 658.33,
      "wait_eta": "Ready",
@@ -1259,8 +860,8 @@
      "eta_bottleneck": null,
      "exec_rank": null,
      "executable_now": false,
-     "id": "fleet_16",
-     "in_degree": 2,
+     "id": "fleet_11",
+     "in_degree": 0,
      "in_flight": false,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20002",
@@ -1271,7 +872,7 @@
       "spice": 0
      },
      "mission_kind": "BUILD_SHIP",
-     "order_index": 17,
+     "order_index": 12,
      "out_degree": 1,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -1282,7 +883,7 @@
      "target_id": 4,
      "target_level": 1,
      "target_name": "Small fighter",
-     "topological_layer": 3,
+     "topological_layer": 0,
      "total_eta": "4m",
      "total_seconds": 266.67,
      "wait_eta": "Ready",
@@ -1301,8 +902,8 @@
      "eta_bottleneck": null,
      "exec_rank": null,
      "executable_now": false,
-     "id": "fleet_17",
-     "in_degree": 3,
+     "id": "fleet_12",
+     "in_degree": 1,
      "in_flight": false,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20002",
@@ -1313,7 +914,7 @@
       "spice": 0
      },
      "mission_kind": "BUILD_SHIP",
-     "order_index": 18,
+     "order_index": 13,
      "out_degree": 1,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -1324,7 +925,7 @@
      "target_id": 1,
      "target_level": 1,
      "target_name": "Small transport",
-     "topological_layer": 4,
+     "topological_layer": 1,
      "total_eta": "4m",
      "total_seconds": 212.5,
      "wait_eta": "Ready",
@@ -1343,8 +944,8 @@
      "eta_bottleneck": null,
      "exec_rank": null,
      "executable_now": false,
-     "id": "fleet_18",
-     "in_degree": 4,
+     "id": "fleet_13",
+     "in_degree": 1,
      "in_flight": false,
      "kind": "BUILD_SHIP",
      "lane_id": "lane:planet:20002",
@@ -1355,7 +956,7 @@
       "spice": 0
      },
      "mission_kind": "BUILD_SHIP",
-     "order_index": 19,
+     "order_index": 14,
      "out_degree": 0,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
@@ -1366,7 +967,7 @@
      "target_id": 10,
      "target_level": 1,
      "target_name": "Spy probe",
-     "topological_layer": 5,
+     "topological_layer": 2,
      "total_eta": "1m",
      "total_seconds": 25.0,
      "wait_eta": "Ready",
@@ -1515,39 +1116,37 @@
     "window_hours": 1.0
    },
    "summary": {
-    "active_lane_count": 3,
-    "blocked_count": 7,
+    "active_lane_count": 2,
+    "blocked_count": 2,
     "by_edge_type": {
-     "prerequisite": 16,
-     "queue_order": 14
+     "queue_order": 11
     },
     "by_kind": {
      "ATTACK": 1,
      "BUILD_SHIP": 7,
      "IN_FLIGHT": 1,
      "RECYCLE": 3,
-     "RESEARCH": 5,
      "SPY": 2,
      "TRANSPORT": 1
     },
     "by_priority": {
      "P0": 0,
      "P1": 4,
-     "P2": 16,
+     "P2": 11,
      "P3": 0
     },
     "critical_path_eta": "30m 0s",
     "critical_path_seconds": 1800.0,
     "in_flight_count": 1,
     "lane_count": 4,
-    "max_layer": 8,
+    "max_layer": 6,
     "planned_fleet_actions": 7,
-    "planned_research_actions": 5,
+    "planned_research_actions": 0,
     "planned_shipyard_actions": 7,
     "queued_count": 5,
     "ready_count": 7,
-    "total_edges": 30,
-    "total_nodes": 20,
+    "total_edges": 11,
+    "total_nodes": 15,
     "total_slots_available": 8,
     "total_slots_max": 9,
     "total_slots_used": 1,

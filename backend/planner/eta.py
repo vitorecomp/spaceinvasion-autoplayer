@@ -28,6 +28,7 @@ from backend.core.catalog import (
     building_level_stats,
     safe_finite_float,
 )
+from backend.core.catalog.formulas import research_seconds
 from backend.core.model import GameState, PlanetState, normalize_planet_type
 from backend.planner._eta_helpers import (
     ETA_RESOURCE_KEYS,
@@ -80,7 +81,7 @@ def build_buildings_eta(
     lab_lvl = max(0, target.building_level(8))
     micro_lvl = max(0, target.building_level(17))
     b_divisor = max(1.0, float(min(dev_lvl, 1_000_000) + 1) * float(2 ** min(micro_lvl, 60)) * speedup)
-    r_divisor = max(1.0, float(min(lab_lvl, 1_000_000) + 1) * speedup)
+    r_divisor = max(1.0, float(max(1, min(lab_lvl, 1_000_000))) * speedup)
 
     return {
         "planet": {
@@ -116,7 +117,8 @@ def build_buildings_eta(
             target,
             rates_hr,
             res_have,
-            r_divisor=r_divisor,
+            lab_level=lab_lvl,
+            speedup=speedup,
             safe_horizon=safe_horizon,
         ),
     }
@@ -159,8 +161,7 @@ def _compute_action_duration_seconds(
         if rkey is not None and tgt_lvl > 0:
             stats = research_level_stats(RESEARCH_BY_ID[rkey], tgt_lvl)
             base_s = safe_finite_float(stats.get("base_time_s", 0.0), 0.0)
-            r_div = max(1.0, float(min(lab_lvl, 1_000_000) + 1) * speedup)
-            return cap_eta_float(base_s / r_div)
+            return cap_eta_float(research_seconds(base_s, min(lab_lvl, 1_000_000), speedup))
         return 0.0
     if kind in ("BUILD_SHIP", "BUILD_DEFENSE", "DEFENSE"):
         is_ship = kind == "BUILD_SHIP"

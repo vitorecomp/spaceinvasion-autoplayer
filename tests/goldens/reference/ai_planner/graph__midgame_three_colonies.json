@@ -2244,8 +2244,8 @@
     "pig_iron": 16000,
     "spice": 0
    },
-   "duration_seconds": 833.33,
-   "duration_text": "13m 53s",
+   "duration_seconds": 952.37,
+   "duration_text": "15m 52s",
    "entity_key": "r1",
    "eta_bottleneck": null,
    "exec_rank": 3,
@@ -2267,15 +2267,15 @@
    "planet_id": 0,
    "planet_name": "Account",
    "priority": "P1",
-   "reason": "Week 1 \u00b7 Step #27 \u00b7 Start 1h 10m \u00b7 Build 13m 53s",
+   "reason": "Week 1 \u00b7 Step #27 \u00b7 Start 1h 10m \u00b7 Build 15m 52s",
    "status": "ready",
    "step_seq": 27,
    "target_id": 1,
    "target_level": 5,
    "target_name": "Mining technology",
    "topological_layer": 0,
-   "total_eta": "1h 23m",
-   "total_seconds": 5033.33,
+   "total_eta": "1h 25m",
+   "total_seconds": 5152.37,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2428,7 +2428,7 @@
    "target_name": "Pig iron mine",
    "topological_layer": 11,
    "total_eta": "1h 37m",
-   "total_seconds": 5823.05,
+   "total_seconds": 5825.22,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2436,7 +2436,7 @@
    "transport_sources": [],
    "transport_travel_sec": 0.0,
    "wait_eta": "1h 29m",
-   "wait_seconds": 5388.45,
+   "wait_seconds": 5390.62,
    "week": 1
   },
   {
@@ -2530,7 +2530,7 @@
    "target_name": "Fusion plant",
    "topological_layer": 6,
    "total_eta": "3h 49m",
-   "total_seconds": 13747.2,
+   "total_seconds": 13748.96,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2538,7 +2538,7 @@
    "transport_sources": [],
    "transport_travel_sec": 0.0,
    "wait_eta": "3h 20m",
-   "wait_seconds": 12033.6,
+   "wait_seconds": 12035.36,
    "week": 1
   },
   {
@@ -2581,7 +2581,7 @@
    "target_name": "Spice mine",
    "topological_layer": 7,
    "total_eta": "4h 6m",
-   "total_seconds": 14805.21,
+   "total_seconds": 14806.96,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2589,7 +2589,7 @@
    "transport_sources": [],
    "transport_travel_sec": 0.0,
    "wait_eta": "4h 0m",
-   "wait_seconds": 14432.38,
+   "wait_seconds": 14434.14,
    "week": 1
   },
   {
@@ -2632,15 +2632,15 @@
    "target_name": "Pig iron mine",
    "topological_layer": 8,
    "total_eta": "6h 45m",
-   "total_seconds": 24305.73,
+   "total_seconds": 24307.48,
    "transport_dispatch_delay_sec": 7200.0,
    "transport_lead_sec": 8367.21,
-   "transport_request_at_sec": 14432.38,
+   "transport_request_at_sec": 14434.14,
    "transport_request_text": "4h 00m",
    "transport_sources": [],
    "transport_travel_sec": 1167.21,
    "wait_eta": "6h 20m",
-   "wait_seconds": 22799.59,
+   "wait_seconds": 22801.35,
    "week": 1
   },
   {
@@ -2683,7 +2683,7 @@
    "target_name": "Blast furnace",
    "topological_layer": 9,
    "total_eta": "6h 47m",
-   "total_seconds": 24429.4,
+   "total_seconds": 24431.15,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2691,7 +2691,7 @@
    "transport_sources": [],
    "transport_travel_sec": 0.0,
    "wait_eta": "6h 45m",
-   "wait_seconds": 24305.73,
+   "wait_seconds": 24307.48,
    "week": 1
   },
   {
@@ -2734,7 +2734,7 @@
    "target_name": "Blast furnace",
    "topological_layer": 10,
    "total_eta": "6h 54m",
-   "total_seconds": 24867.97,
+   "total_seconds": 24869.73,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2742,7 +2742,7 @@
    "transport_sources": [],
    "transport_travel_sec": 0.0,
    "wait_eta": "6h 51m",
-   "wait_seconds": 24681.26,
+   "wait_seconds": 24683.02,
    "week": 1
   },
   {
@@ -2785,7 +2785,7 @@
    "target_name": "Pig iron warehouse",
    "topological_layer": 11,
    "total_eta": "6h 55m",
-   "total_seconds": 24919.82,
+   "total_seconds": 24921.57,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2793,7 +2793,7 @@
    "transport_sources": [],
    "transport_travel_sec": 0.0,
    "wait_eta": "6h 54m",
-   "wait_seconds": 24867.97,
+   "wait_seconds": 24869.73,
    "week": 1
   },
   {
@@ -2836,7 +2836,7 @@
    "target_name": "Pig iron warehouse",
    "topological_layer": 12,
    "total_eta": "6h 55m",
-   "total_seconds": 24945.74,
+   "total_seconds": 24947.5,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2844,7 +2844,7 @@
    "transport_sources": [],
    "transport_travel_sec": 0.0,
    "wait_eta": "6h 54m",
-   "wait_seconds": 24867.97,
+   "wait_seconds": 24869.73,
    "week": 1
   },
   {
@@ -2887,7 +2887,7 @@
    "target_name": "Metal warehouse",
    "topological_layer": 12,
    "total_eta": "9h 17m",
-   "total_seconds": 33462.89,
+   "total_seconds": 33464.64,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2895,7 +2895,7 @@
    "transport_sources": [],
    "transport_travel_sec": 0.0,
    "wait_eta": "9h 16m",
-   "wait_seconds": 33411.04,
+   "wait_seconds": 33412.8,
    "week": 1
   },
   {
@@ -2938,7 +2938,7 @@
    "target_name": "Metal warehouse",
    "topological_layer": 13,
    "total_eta": "9h 18m",
-   "total_seconds": 33488.81,
+   "total_seconds": 33490.57,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2946,7 +2946,7 @@
    "transport_sources": [],
    "transport_travel_sec": 0.0,
    "wait_eta": "9h 16m",
-   "wait_seconds": 33411.04,
+   "wait_seconds": 33412.8,
    "week": 1
   }
  ],
@@ -2973,7 +2973,7 @@
   "completed_in_window": 0,
   "completed_steps": 0,
   "critical_path_eta": "9h 18m",
-  "critical_path_seconds": 33488.81,
+  "critical_path_seconds": 33490.57,
   "filtered_steps": 115,
   "lane_count": 4,
   "max_layer": 13,
@@ -2988,6 +2988,6 @@
   "week_filter": null,
   "window_size": 40,
   "window_span_eta": "9h 18m",
-  "window_span_seconds": 33488.81
+  "window_span_seconds": 33490.57
  }
 }

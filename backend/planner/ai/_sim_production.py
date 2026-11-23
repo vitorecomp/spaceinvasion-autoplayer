@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from backend.core.catalog import research_seconds
 from backend.planner.ai._sim_types import PlanetOutput, RateSnapshot, SimProblemData, Vec4, int_mapping
 from backend.planner.ai._types import (
     PATH_ACCELERATOR_KEYS,
@@ -16,7 +17,6 @@ from backend.planner.config_optimizer import (
     PRODUCTION_FLOW_KEYS,
     building_level_flows,
     building_time_divisor,
-    research_time_divisor,
     shipyard_time_divisor,
     solar_cell_energy_per_unit,
     technology_multiplier,
@@ -272,7 +272,7 @@ class ProductionModel:
             return data.base_hours[step]
         if kind == "research":
             lab_b8 = levels_list[data.lab_planet].get("b8", 0) if data.lab_planet >= 0 else 0
-            return data.base_hours[step] / float(research_time_divisor(lab_b8, data.speedup))
+            return research_seconds(data.base_hours[step] * 3600.0, lab_b8, data.speedup) / 3600.0
         levels = levels_list[planet]
         if kind == "ships":
             return data.base_hours[step] / float(

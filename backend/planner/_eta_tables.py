@@ -23,6 +23,7 @@ from backend.core.catalog import (
     safe_key,
     safe_optional_int,
 )
+from backend.core.catalog.formulas import research_seconds
 from backend.core.model import GameState, PlanetState
 from backend.planner._eta_helpers import (
     ETA_RESOURCE_KEYS,
@@ -191,13 +192,19 @@ def build_building_eta_rows(
     return rows
 
 
+def _capped_research_seconds(stats: Mapping[str, object], lab_level: int, speedup: float) -> float:
+    base_s = safe_finite_float(stats.get("base_time_s", 0.0), 0.0)
+    return cap_eta_float(research_seconds(base_s, lab_level, speedup))
+
+
 def build_research_eta_rows(
     state: GameState,
     target: PlanetState,
     rates_hr: Mapping[str, float],
     res_have: Mapping[str, int],
     *,
-    r_divisor: float,
+    lab_level: int,
+    speedup: float,
     safe_horizon: int,
 ) -> list[dict[str, object]]:
     """Compute ETA rows for all researches `r1`-`r15` evaluated at `target`."""
@@ -226,7 +233,7 @@ def build_research_eta_rows(
         wait_h, bottleneck = compute_resource_eta(missing, rates_hr)
         if wait_h is not None:
             wait_h = cap_eta_float(wait_h)
-        res_s = cap_eta_float(safe_finite_float(stats_next.get("base_time_s", 0.0), 0.0) / r_divisor)
+        res_s = _capped_research_seconds(stats_next, lab_level, speedup)
         reach_h = cap_eta_float(wait_h + res_s / 3600.0) if wait_h is not None else None
         unmet = missing_prerequisites("research", rkey, buildings=target.buildings, researches=state.researches)
 
@@ -246,7 +253,7 @@ def build_research_eta_rows(
             step_wait_h, step_bn = compute_resource_eta(cum_missing, rates_hr)
             if step_wait_h is not None:
                 step_wait_h = cap_eta_float(step_wait_h)
-            step_s = cap_eta_float(safe_finite_float(step_stats.get("base_time_s", 0.0), 0.0) / r_divisor)
+            step_s = _capped_research_seconds(step_stats, lab_level, speedup)
             cum_res_s = cap_eta_float(cum_res_s + step_s)
             step_reach_h = cap_eta_float(step_wait_h + cum_res_s / 3600.0) if step_wait_h is not None else None
             r_horizons.append(

@@ -12,6 +12,7 @@ from backend.parsing.models import GameState, PlanetState, QueueJob, ResearchOff
 from backend.parsing.overview import parse_ticker_rates
 from backend.parsing.pages import (
     parse_building_queue,
+    parse_building_upgrades,
     parse_buildings_page,
     parse_economy_rates,
     parse_research_page,
@@ -147,8 +148,9 @@ def enrich_economy(
     active_idx: int | None,
     *,
     priority: str,
+    session_state: ClientSessionState | None = None,
 ) -> tuple[int | None, int | None]:
-    """Fetch `internalEconomy` dropdown rates (`resource1`..`resource6`) for normal planets."""
+    """Fetch `internalEconomy` dropdown rates (`resource1`..`resource6`) and building upgrades."""
     if active_idx is None or not planets or normalize_planet_type(planets[active_idx]) in ("asteroid", "raid"):
         return active_pid, active_idx
     e_html = frames.navigate_menu("internalEconomy", priority=priority)
@@ -156,6 +158,9 @@ def enrich_economy(
     econ_rates = parse_economy_rates(e_html)
     if econ_rates and active_idx is not None:
         planets[active_idx] = replace(planets[active_idx], economy_rates=econ_rates)
+    upgrades = parse_building_upgrades(e_html)
+    if session_state is not None and upgrades is not None:
+        session_state.last_building_upgrades = upgrades
     return active_pid, active_idx
 
 

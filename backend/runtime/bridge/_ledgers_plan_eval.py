@@ -35,6 +35,7 @@ from backend.runtime.bridge._ledgers_production import count_active_builders
 _LOGGER = logging.getLogger(__name__)
 
 EVENT_API_BOOT: str = "api_boot"
+EVENT_AUTO_HANDOFF: str = "auto_handoff"
 EVENT_BOT_PAUSED: str = "bot_paused"
 EVENT_BOT_RESUMED: str = "bot_resumed"
 EVENT_GATE_DETECTED: str = "gate_detected"
@@ -245,6 +246,7 @@ def record_boot_event(ctx: BridgeContext) -> bool:
 
 __all__ = [
     "EVENT_API_BOOT",
+    "EVENT_AUTO_HANDOFF",
     "EVENT_BOT_PAUSED",
     "EVENT_BOT_RESUMED",
     "EVENT_GATE_CLEARED",

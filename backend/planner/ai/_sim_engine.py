@@ -37,7 +37,10 @@ class RolloutEngine:
         data = self._data
         kind, planet = data.kind[step], data.step_planet[step]
         if kind == "research":
-            sim.work_research += sign * data.base_hours[step]
+            if data.research_no_speedup[step]:
+                sim.work_research_no_speedup += sign * data.base_hours[step]
+            else:
+                sim.work_research += sign * data.base_hours[step]
         elif kind == "ships":
             sim.work_ships[planet] += sign * data.base_hours[step]
         elif kind == "build" and data.key[step] in PATH_ACCELERATOR_KEYS:

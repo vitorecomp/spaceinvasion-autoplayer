@@ -127,6 +127,7 @@ class StrategyConfig:
     allow_colonize: bool = False
     allow_transport: bool = False
     allow_transmitter: bool = False
+    allow_free_building_upgrades: bool = False
     forbid_planetary_solar: bool = False
     storage_warn_ratio: float = 0.85
     blast_pig_iron_max_share: float = 0.70
@@ -142,6 +143,7 @@ class StrategyConfig:
     min_free_fields_warning: int = 20
     min_colony_fields: int = 300
     max_planets: int = 11
+    planet_limit_from_universe: bool = True
     home_galaxy_sweeps_per_day: int = 2
     home_galaxy_min_page_delay_seconds: float = 0.15
     home_galaxy_block_size: int = 50
