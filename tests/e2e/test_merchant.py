@@ -499,3 +499,75 @@ def test_commander_autonomously_claims_space_pass_and_unlocks_merchant_in_one_ti
         bot_after = _get_json(h.base_url, "/bot_status")
         assert bot_after["merchant_status"]["active"] is True
         assert bot_after["merchant_status"]["trades_24h"] >= 1
+
+
+def test_merchant_concurrent_fleet_landing_succeeds_with_verify_note_and_intended_ledger() -> None:
+    # Live case (#316): 2,000,000 Pig iron -> 1,000,000 Kryptonite while a fleet lands +265,000 Pig iron
+    # and +260,000 Kryptonite between before and after reads -> succeeds with verify_note, NO cooldown,
+    # and ledger records intended 2,000,000 given / 1,000,000 received.
+    clock = FakeClock(1_700_000_000.0)
+    server = _make_server(
+        clock,
+        merchant=_default_merchant(
+            post_trade_delta_override={
+                "from_delta": -2_000_000 + 265_000,
+                "to_delta": 1_000_000 + 260_000,
+            }
+        ),
+    )
+    with E2ETestHarness(server=server, clock=clock, config=StrategyConfig(merchant_auto=True)) as h:
+        res = h.api.send_command(
+            {
+                "command": "merchant_trade",
+                "planet_id": HOME_ID,
+                "from": 1,
+                "to": 3,
+                "amount": 2_000_000,
+                "dry_run": False,
+            }
+        )
+        assert res["executed"] is True
+        assert res["validated"] is True
+        assert res["given"] == 2_000_000
+        assert res["received"] == 1_000_000
+        assert "pig_iron delta -1,735,000 outside expected" in str(res["verify_note"])
+        ms = res["merchant_status"]
+        assert ms["active"] is True
+        assert ms["cooldown_until_ts"] is None
+        assert ms["trades_24h"] == 1
+        assert ms["given"]["pig_iron"] == 2_000_000
+        assert ms["received"]["kryptonite"] == 1_000_000
+
+
+def test_merchant_received_side_short_fails_without_retry_and_triggers_cooldown() -> None:
+    # Received side short (< expected 1,000,000) even though given side dropped exactly -2,000,000 ->
+    # fails with no retry and sets 30-min cooldown + inactive status.
+    clock = FakeClock(1_700_000_000.0)
+    server = _make_server(
+        clock,
+        merchant=_default_merchant(
+            post_trade_delta_override={
+                "from_delta": -2_000_000,
+                "to_delta": 500_000,
+            }
+        ),
+    )
+    with E2ETestHarness(server=server, clock=clock, config=StrategyConfig(merchant_auto=True)) as h:
+        res = h.api.send_command(
+            {
+                "command": "merchant_trade",
+                "planet_id": HOME_ID,
+                "from": 1,
+                "to": 3,
+                "amount": 2_000_000,
+                "dry_run": False,
+            }
+        )
+        assert res["executed"] is False
+        assert res["validated"] is False
+        assert "kryptonite delta +500,000 (expected >= +1,000,000)" in str(res["validation_error"])
+        assert len([a for a in server.action_log if a.get("action") == "merchant_trade"]) == 1
+        ms = res["merchant_status"]
+        assert ms["active"] is False
+        assert ms["cooldown_until_ts"] is not None
+        assert float(ms["cooldown_until_ts"]) > clock.time()

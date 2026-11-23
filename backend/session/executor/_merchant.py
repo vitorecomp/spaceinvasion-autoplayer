@@ -25,6 +25,7 @@ from backend.session.executor._merchant_dom import (
     inspect_live_submit_and_fee_guard,
     native_click,
     open_merchant_page,
+    read_live_trade_stocks_before_submit,
     readback_and_verify_offer_form,
     verify_post_trade_deltas,
     wait_trade_reload_html,
@@ -210,6 +211,7 @@ def _execute_live_merchant_trade(
     pace_client_action(ctx, client, priority="interactive")
     nav_token = mark_frame_nav(client)
     sleep_action_delay(ctx)
+    live_before_stocks = read_live_trade_stocks_before_submit(client, form, before_page.stocks)
     try:
         native_click(client, submit_el)
         after_html = wait_trade_reload_html(client, nav_token=nav_token)
@@ -228,6 +230,7 @@ def _execute_live_merchant_trade(
         to_key=TRADE_RES_ID_TO_KEY[to_id],
         amount=amount,
         expected_receive=expected_recv,
+        before_stocks=live_before_stocks,
     )
     base_details.update(verify_info)
     if not ok_verify:
