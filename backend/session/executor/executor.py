@@ -7,6 +7,7 @@ import random
 
 from backend.core.model import PlannedAction
 from backend.parsing.models import GalaxySlot, GameState, Resources
+from backend.session.executor._alien_attack import execute_alien_attack_impl
 from backend.session.executor._alien_setup import execute_alien_wave_setup_impl
 from backend.session.executor._building_upgrade import BuildingUpgradeOps
 from backend.session.executor._compat import ExecutorCompatMixin
@@ -34,6 +35,8 @@ from backend.session.executor.settings_sync import SettingsSyncOps
 from backend.session.executor.synth import SynthOps
 from backend.session.executor.transmitter import TransmitterOps
 from backend.session.limiter import PageViewLimiter
+
+_DRY_INSPECT_KINDS = frozenset({"CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES", "ALIEN_ATTACK"})
 
 
 class ActionExecutor(ExecutorCompatMixin):
@@ -256,9 +259,7 @@ class ActionExecutor(ExecutorCompatMixin):
             return self._skip(action, f"Skipped: unsupported live action kind {action.kind}.", dry=self.dry_run)
         if action.kind in TARGET_ID_REQUIRED_KINDS and action.target_id is None:
             return self._skip(action, f"Skipped: {action.kind} action missing target_id.", dry=self.dry_run)
-        if self.dry_run and not (
-            action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES") and has_client
-        ):
+        if self.dry_run and not (action.kind in _DRY_INSPECT_KINDS and has_client):
             suffix = format_dry_run_suffix(action)
             msg = (
                 f"[DRY-RUN] Would execute {action.kind}: "
@@ -283,7 +284,7 @@ class ActionExecutor(ExecutorCompatMixin):
         if (
             self.enforce_hourly_cap
             and action.kind != "SCAN_GALAXY"
-            and not (self.dry_run and action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES"))
+            and not (self.dry_run and action.kind in _DRY_INSPECT_KINDS)
             and self.remaining_hourly_budget() <= 0
         ):
             return self._skip(action, "Paused: hourly action rate cap reached.", dry=False)
@@ -327,6 +328,8 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._build_ops.execute_cancel_research(client, state, act, dry_run=self.dry_run)
         elif kind == "ALIEN_WAVE_SETUP":
             res = execute_alien_wave_setup_impl(self._ctx, client, state, act, dry_run=self.dry_run)
+        elif kind == "ALIEN_ATTACK":
+            res = execute_alien_attack_impl(self._ctx, client, state, act, dry_run=self.dry_run)
         elif kind == "BUILD_SHIP":
             res = self._build_ops.execute_build_ship(client, state, act)
         elif kind == "THROTTLE_BUILDING":

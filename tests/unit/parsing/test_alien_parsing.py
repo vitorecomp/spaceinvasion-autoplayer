@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backend.parsing import extract_visible_main_text, parse_alien_page
+from backend.parsing import extract_visible_main_text, parse_alien_page, parse_alien_scanner
 
 
 def test_parse_alien_page_not_assembled_hand_made_fixture() -> None:
@@ -172,3 +172,81 @@ def test_parse_alien_page_float_mypower_and_plain_js_ship_ints() -> None:
     assert parsed_int.mypower == 10168.0
     assert isinstance(parsed_int.mypower, float)
     assert parsed_int.available_fleet_strength_text == "10.168"
+
+
+def test_parse_alien_scanner_handles_hidden_containers_and_ship_variants() -> None:
+    html = """
+    <html><body><div class="page-content">
+      <div class="bh-container bh-bg-l0" id="hole-487660" style="display: none;">
+        <div class="bh-header" onclick="openGalaxyMapView(3, 198)">03:198</div>
+        <div class="bh-container-normal"><div class="header">Attack:</div> 15.000</div>
+        <div class="bh-container-normal"><div class="header">Ships:</div> no ships</div>
+        <div class="bh-container-normal"><div class="header">rewards:</div> 1.250.000 Spice 4 <img src="emblem.png"></div>
+      </div>
+      <div class="bh-container bh-bg-l0" id="hole-487661" style="display: none;">
+        <div class="bh-header" onclick="openGalaxyMapView(2, 380)">02:380</div>
+        <div class="bh-container-normal"><div class="header">Attack:</div> 12.000</div>
+        <div class="bh-container-normal"><div class="header">Ships:</div> 106x Warship</div>
+        <div class="bh-container-normal"><div class="header">rewards:</div> 500.000 Spice 8 emblem.png</div>
+      </div>
+      <div class="bh-container bh-bg-l2" id="hole-487662" style="display: none;">
+        <div class="bh-header" onclick="openGalaxyMapView(1, 55)">01:055</div>
+        <div class="bh-container-normal"><div class="header">Attack:</div> 45.000</div>
+        <div class="bh-container-normal"><div class="header">Ships:</div> 2x Small fighter, 3x Battleship</div>
+        <div class="bh-container-normal">
+          <div class="header">rewards:</div> 900.000 Spice 12 emblem.png <span class="mentor_star"></span>13
+        </div>
+      </div>
+    </div></body></html>
+    """
+    holes = parse_alien_scanner(html)
+    assert len(holes) == 3
+
+    h0, h1, h2 = holes
+    assert (h0.hole_id, h0.galaxy, h0.system, h0.level_class) == (487660, 3, 198, 0)
+    assert (h0.required_power, h0.required_ships, h0.required_ship_ids) == (15_000, {}, {})
+    assert (h0.reward_spice, h0.reward_emblems, h0.other_rewards) == (1_250_000, 4, {})
+
+    assert (h1.hole_id, h1.galaxy, h1.system) == (487661, 2, 380)
+    assert h1.required_ships == {"Warship": 106}
+    assert h1.required_ship_ids == {5: 106}
+    assert (h1.reward_spice, h1.reward_emblems) == (500_000, 8)
+
+    assert (h2.hole_id, h2.galaxy, h2.system, h2.level_class) == (487662, 1, 55, 2)
+    assert h2.required_ships == {"Small fighter": 2, "Battleship": 3}
+    assert h2.required_ship_ids == {4: 2, 13: 3}
+    assert h2.other_rewards == {"mentor_star": 13}
+
+    assert parse_alien_scanner("") == ()
+    assert parse_alien_scanner('<div class="bh-container"><broken') == ()
+
+
+def test_parse_alien_page_assembled_extracts_counters_strength_and_start_fleets() -> None:
+    html = """
+    <html><body><div class="page-content">
+      <div>active attack wave left: <span id="counter-wave">02:01:02:03</span> 2026-11-20 => 2026-11-26</div>
+      <table>
+        <tr><td>Attacks:</td><td>0 / 100</td></tr>
+        <tr><td>emblems looted:</td><td>0 / 1.500</td></tr>
+        <tr><td>spice looted:</td><td><div id="alien-spice-limit-info">Base 100.000 limit</div>0 / 1.903.946.951</td></tr>
+      </table>
+      <div>fleet strength (start): 5.000 (100%)</div>
+      <div>fleet strength (current): 4.800 (96%)</div>
+      <table>
+        <tr><td>Ship</td><td>remaining fleets / Start-Fleets</td></tr>
+        <tr><td><a href="indexInternal.es?action=internalDetail&type=ship&id=1">Small transport</a></td><td>40 / 47</td></tr>
+        <tr><td><a href="indexInternal.es?action=internalDetail&type=ship&id=13">Battleship</a></td><td>12 / 12</td></tr>
+      </table>
+    </div></body></html>
+    """
+    parsed = parse_alien_page(html)
+    assert parsed.fleet_assembled is True
+    assert (parsed.attacks_used, parsed.attacks_max) == (0, 100)
+    assert (parsed.emblems_looted, parsed.emblems_max) == (0, 1500)
+    assert (parsed.spice_looted, parsed.spice_limit) == (0, 1_903_946_951)
+    assert parsed.current_fleet_strength == 4800
+    assert parsed.current_fleet_strength_text == "4.800"
+    assert [(r.ship_id, r.name, r.remaining, r.start) for r in parsed.assembled_ships] == [
+        (1, "Small transport", 40, 47),
+        (13, "Battleship", 12, 12),
+    ]

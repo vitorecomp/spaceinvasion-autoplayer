@@ -1,4 +1,4 @@
-"""Typed API payload dataclasses for operator Alien Wave commands (`alien_wave_setup`, `alien_explore`)."""
+"""Typed API payload dataclasses for operator Alien Wave commands (`alien_wave_setup`, `alien_explore`, `alien_scan`, `alien_attack`)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,16 @@ class AlienShipOptionData:
 
 
 @dataclass(frozen=True)
+class AlienAssembledShipData:
+    """One ship row from assembled `internalAlien` (`remaining / start`)."""
+
+    ship_id: int
+    name: str
+    remaining: int
+    start: int
+
+
+@dataclass(frozen=True)
 class AlienWavePageData:
     """Parsed Alien Wave status and ship roster from `internalAlien`."""
 
@@ -35,6 +45,13 @@ class AlienWavePageData:
     available_fleet_strength_text: str | None = None
     ships: list[AlienShipOptionData] = field(default_factory=list)
     page_text: str = ""
+    attacks_used: int | None = None
+    attacks_max: int | None = None
+    emblems_looted: int | None = None
+    emblems_max: int | None = None
+    spice_looted: int | None = None
+    spice_limit: int | None = None
+    assembled_ships: list[AlienAssembledShipData] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -126,3 +143,72 @@ class AlienExploreResponse:
     confirm_accepted: bool = field(default=False, metadata=OPT)
     confirm_dismissed: bool = field(default=False, metadata=OPT)
     confirm_text: str | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class AlienScannerHoleData:
+    """One Black Hole entry parsed from `internalAlienScan`."""
+
+    hole_id: int
+    galaxy: int
+    system: int
+    level_class: int | None
+    required_power: int
+    required_ships: dict[str, int]
+    required_ship_ids: dict[str, int]
+    reward_spice: int
+    reward_emblems: int
+    other_rewards: dict[str, int]
+
+
+@dataclass(frozen=True)
+class AlienScanResponse:
+    """API response envelope returned by `alien_scan`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool
+    command: str
+    alien: AlienWavePageData | None = field(default=None, metadata=OPT)
+    holes: list[AlienScannerHoleData] = field(default_factory=list, metadata=OPT)
+    hole_count: int = field(default=0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class AlienExpectedRewardsData:
+    """Expected rewards from a scanned Black Hole on the Galaxy map."""
+
+    spice: int
+    emblems: int
+    other: dict[str, int]
+
+
+@dataclass(frozen=True)
+class AlienAttackResponse:
+    """API response envelope returned by `alien_attack`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool
+    command: str
+    executed: bool
+    validated: bool
+    validation_error: str | None = field(default=None, metadata=OPT)
+    dry_run: bool = field(default=True, metadata=OPT)
+    message: str = field(default="", metadata=OPT)
+    action: PlannedActionData | None = field(default=None, metadata=OPT)
+    next_action: PlannedActionData | None = field(default=None, metadata=OPT)
+    origin_planet_id: int = field(default=0, metadata=OPT)
+    origin_coords: str = field(default="", metadata=OPT)
+    galaxy: int = field(default=0, metadata=OPT)
+    system: int = field(default=0, metadata=OPT)
+    hole: dict[str, object] | None = field(default=None, metadata=OPT)
+    my: dict[str, object] | None = field(default=None, metadata=OPT)
+    issue: bool | str | None = field(default=None, metadata=OPT)
+    planned_ships: dict[str, int] = field(default_factory=dict, metadata=OPT)
+    planned_power: float = field(default=0.0, metadata=OPT)
+    planned_capacity: int = field(default=0, metadata=OPT)
+    expected_rewards: AlienExpectedRewardsData | None = field(default=None, metadata=OPT)
+    invisible_attack: bool = field(default=False, metadata=OPT)
+    last_alien_flight_error: str | None = field(default=None, metadata=OPT)
+    att: bool | int | str | None = field(default=None, metadata=OPT)

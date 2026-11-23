@@ -1,0 +1,199 @@
+"""Unit tests for `alien_scan` and `alien_attack` session executors."""
+
+from __future__ import annotations
+
+from backend.core.model import PlannedAction
+from backend.core.page_purpose import PAGE_LEDGER
+from backend.parsing.models import EnergyBalance, GameState, PlanetState, Resources
+from backend.session.client import GameBrowserClient
+from backend.session.executor import (
+    ActionExecutor,
+    execute_alien_attack_impl,
+    execute_alien_scan_impl,
+    format_alien_attack_spec,
+)
+from backend.session.executor._protocols import ExecutorContext
+from backend.session.limiter import PageViewLimiter
+from tests.e2e.harness import FakeDriver, FakeSpaceInvasionServer
+
+
+def _make_state() -> GameState:
+    return GameState(
+        timestamp=100.0,
+        universe_id=1,
+        user_id=1,
+        nickname="tester",
+        planets=(
+            PlanetState(
+                planet_id=101,
+                name="Home",
+                coords="02:380:12",
+                planet_type="normal",
+                temperature=15,
+                fields_used=50,
+                fields_max=250,
+                resources=Resources(1000, 1000, 1000, 1000),
+                storage=Resources(100_000, 100_000, 100_000, 100_000),
+                energy=EnergyBalance(produced=500, used=200),
+            ),
+        ),
+        active_planet_id=101,
+    )
+
+
+def _attack_action(*, galaxy: int = 2, system: int = 380, ships: dict[int, int] | None = None) -> PlannedAction:
+    return PlannedAction(
+        priority="P1",
+        kind="ALIEN_ATTACK",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_id=None,
+        target_name=format_alien_attack_spec(galaxy=galaxy, system=system, ships=ships),
+        reason="Test alien_attack",
+        executable_now=True,
+    )
+
+
+def _make_session(
+    server: FakeSpaceInvasionServer,
+) -> tuple[FakeDriver, GameBrowserClient, ExecutorContext]:
+    driver = FakeDriver(server)
+    limiter = PageViewLimiter(min_delay_range=(0.0, 0.0), max_views_per_minute=10_000)
+    client = GameBrowserClient(driver, page_limiter=limiter)
+    ctx = ExecutorContext(page_limiter=limiter, action_delay_range=(0.0, 0.0))
+    return (driver, client, ctx)
+
+
+def test_alien_scan_returns_assembled_stats_and_holes_under_alien_purpose() -> None:
+    server = FakeSpaceInvasionServer()
+    server.alien_fleet_assembled = True
+    _, client, _ = _make_session(server)
+    before = float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0))
+
+    res = execute_alien_scan_impl(client)
+    assert res["hole_count"] == 2
+    alien = res["alien"]
+    assert isinstance(alien, dict)
+    assert alien["fleet_assembled"] is True
+    assert alien["attacks_used"] == 0 and alien["attacks_max"] == 100
+    assert alien["spice_limit"] == 500_000
+    assert len(alien["assembled_ships"]) == 3
+    holes = res["holes"]
+    assert isinstance(holes, list)
+    assert holes[0]["hole_id"] == 9001
+    assert holes[1]["other_rewards"] == {"mentor_star": 13}
+    assert float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0)) >= before + 2.0
+
+
+def test_alien_attack_dry_and_eligibility_refusals() -> None:
+    state = _make_state()
+    server = FakeSpaceInvasionServer(account_points=5_000_000)
+    _, client, ctx = _make_session(server)
+
+    dry = ActionExecutor(dry_run=True, page_limiter=client.page_limiter, action_delay_range=(0.0, 0.0)).execute_action(
+        client, state, _attack_action()
+    )
+    assert dry.executed is False
+    assert dry.dry_run is True
+    assert dry.validated is True
+    assert dry.details is not None
+    assert dry.details["invisible_attack"] is True
+    assert server.launched_fleets == []
+
+    # Level 1 black hole refused when player has < 25M points.
+    server.alien_holes[(2, 381)] = {
+        "id": 9002,
+        "g": 2,
+        "s": 381,
+        "l": 1,
+        "att": False,
+        "al": 2,
+        "t": {"p": 200, "s": {}},
+        "r": {"s": 1000, "e": 1, "o": {}},
+    }
+    lvl1_low = execute_alien_attack_impl(ctx, client, state, _attack_action(galaxy=2, system=381), dry_run=False)
+    assert lvl1_low.executed is False and lvl1_low.validated is False
+    assert "25000000" in lvl1_low.message
+
+    # Already attacked or zero attacks left refused cleanly.
+    server.alien_holes[(2, 380)]["att"] = True
+    att_refused = execute_alien_attack_impl(ctx, client, state, _attack_action(), dry_run=False)
+    assert att_refused.executed is False and "getBlackHoleIssue" in att_refused.message
+
+
+def test_alien_attack_live_hidden_and_unhidden_uses_native_clicks_only() -> None:
+    state = _make_state()
+
+    # Case A: ha.l > 0 -> #plan-hidden stays checked, native clicks only, fleet launches.
+    server_vis = FakeSpaceInvasionServer(account_points=5_000_000)
+    driver_vis, client_vis, _ = _make_session(server_vis)
+    live_ok = ActionExecutor(
+        dry_run=False, page_limiter=client_vis.page_limiter, action_delay_range=(0.0, 0.0)
+    ).execute_action(client_vis, state, _attack_action())
+    assert live_ok.executed is True
+    assert live_ok.validated is True
+    assert live_ok.action.target_id == 9001
+    assert driver_vis.js_click_log == []
+    assert any("clickBlackHole" in c for c in driver_vis.native_click_log)
+    assert any("planBlackHoleAttack" in c for c in driver_vis.native_click_log)
+    assert any("startPlanFlight" in c for c in driver_vis.native_click_log)
+    assert len(server_vis.launched_fleets) == 1
+    assert server_vis.launched_fleets[0]["hidden"] is True
+
+    # Case B: ha.l == 0 -> #plan-hidden checked=False & si.planHiddenFlight=False; sticky checkbox aborts.
+    server_noha = FakeSpaceInvasionServer(account_points=5_000_000)
+    server_noha.alien_ha_left = 0
+    _, client_noha, ctx_noha = _make_session(server_noha)
+    res_noha = execute_alien_attack_impl(ctx_noha, client_noha, state, _attack_action(), dry_run=False)
+    assert res_noha.executed is True
+    assert server_noha.launched_fleets[0]["hidden"] is False
+
+    # Case C: sticky #plan-hidden mismatch (box stays checked when ha.l == 0) aborts before startPlanFlight.
+    server_stick = FakeSpaceInvasionServer(account_points=5_000_000)
+    server_stick.alien_ha_left = 0
+    server_stick.alien_force_hidden_checkbox_stick = True
+    d_stick, c_stick, ctx_stick = _make_session(server_stick)
+    orig_open_panel = d_stick._open_bh_plan_panel
+
+    def _stale_checked_open_panel(frame: Any) -> None:
+        orig_open_panel(frame)
+        frame.window_vars["__siPlanHidden"] = True
+        d_stick._render_bh_plan_start(frame)
+
+    d_stick._open_bh_plan_panel = _stale_checked_open_panel  # type: ignore[method-assign]
+    r_stick = execute_alien_attack_impl(ctx_stick, c_stick, state, _attack_action(), dry_run=False)
+    assert r_stick.executed is False
+    assert "#plan-hidden" in r_stick.message
+    assert not any("startPlanFlight" in x for x in d_stick.native_click_log)
+
+
+def test_alien_attack_aborts_on_planship_mismatch_flight_error_and_forbidden_button() -> None:
+    state = _make_state()
+
+    # 1) si.planShips read-back mismatch aborts before clicking start.
+    s_mis = FakeSpaceInvasionServer()
+    s_mis.alien_force_plan_ships_mismatch = {"4": 99}
+    d_mis, c_mis, ctx_mis = _make_session(s_mis)
+    r_mis = execute_alien_attack_impl(ctx_mis, c_mis, state, _attack_action(), dry_run=False)
+    assert r_mis.executed is False and "planShips" in r_mis.message
+    assert not any("startPlanFlight" in x for x in d_mis.native_click_log)
+
+    # 2) si.lastAlienFlightError surfaces cleanly without retry.
+    s_err = FakeSpaceInvasionServer()
+    s_err.alien_flight_error = "Not enough deuterium on wave planet"
+    d_err, c_err, ctx_err = _make_session(s_err)
+    r_err = execute_alien_attack_impl(ctx_err, c_err, state, _attack_action(), dry_run=False)
+    assert r_err.executed is False
+    assert r_err.details is not None
+    assert "Not enough deuterium" in str(r_err.details["last_alien_flight_error"])
+    assert sum(1 for x in d_err.native_click_log if "startPlanFlight" in x) == 1
+
+    # 3) Forbidden markers on start button are refused.
+    for bad in ("urplasma", "pay", "extended", "explode", "startflight"):
+        s_bad = FakeSpaceInvasionServer()
+        s_bad.alien_forbidden_start_marker = bad
+        d_bad, c_bad, ctx_bad = _make_session(s_bad)
+        r_bad = execute_alien_attack_impl(ctx_bad, c_bad, state, _attack_action(), dry_run=False)
+        assert r_bad.executed is False
+        assert bad in r_bad.message.lower()
+        assert not any("startPlanFlight" in x for x in d_bad.native_click_log)

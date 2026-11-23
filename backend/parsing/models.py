@@ -152,6 +152,32 @@ class AlienShipOption:
 
 
 @dataclass(frozen=True)
+class AlienAssembledShipRow:
+    """One remaining / starting ship count row on the assembled `internalAlien` page."""
+
+    ship_id: int
+    name: str
+    remaining: int
+    start: int
+
+
+@dataclass(frozen=True)
+class AlienScannerHole:
+    """One Black Hole target listed on `internalAlienScan`."""
+
+    hole_id: int
+    galaxy: int
+    system: int
+    level_class: int | None = None
+    required_power: int = 0
+    required_ships: dict[str, int] = field(default_factory=dict)
+    required_ship_ids: dict[int, int] = field(default_factory=dict)
+    reward_spice: int = 0
+    reward_emblems: int = 0
+    other_rewards: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class AlienWavePage:
     """Parsed state of the SpaceInvasion Classic Alien Wave page (`internalAlien`)."""
 
@@ -165,9 +191,18 @@ class AlienWavePage:
     available_fleet_strength_text: str | None = None
     ships: tuple[AlienShipOption, ...] = ()
     page_text: str = ""
+    attacks_used: int | None = None
+    attacks_max: int | None = None
+    emblems_looted: int | None = None
+    emblems_max: int | None = None
+    spice_looted: int | None = None
+    spice_limit: int | None = None
+    assembled_ships: tuple[AlienAssembledShipRow, ...] = ()
 
 
 __all__ = [
+    "AlienAssembledShipRow",
+    "AlienScannerHole",
     "AlienShipOption",
     "AlienWavePage",
     "BuildingOffer",
