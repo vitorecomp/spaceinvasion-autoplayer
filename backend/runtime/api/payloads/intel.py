@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 from backend.runtime.api.payloads._meta import OPT, JsonDict
+from backend.runtime.api.payloads.state import ResourceBundle
 
 
 @dataclass(frozen=True)
@@ -271,3 +272,93 @@ class ScannedSectorsPayload:
     strategic_queue: list[ScanQueueItem] = field(default_factory=list, metadata=OPT)
     summary: ScannedSectorsSummary = field(default_factory=ScannedSectorsSummary, metadata=OPT)
     sectors: list[ScannedSectorItem] = field(default_factory=list, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ShipLedgerShipCount:
+    """Single ship-hull count entry inside a `ship_ledger` event."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ship_key: str = field(default="", metadata=OPT)
+    slug: str = field(default="", metadata=OPT)
+    name: str = field(default="", metadata=OPT)
+    count: int = field(default=0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ShipLedgerEventItem:
+    """Chronological Built, Combat-Lost, or Settled ship ledger event."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    event_id: str = field(default="", metadata=OPT)
+    ts: float = field(default=0.0, metadata=OPT)
+    date_text: str = field(default="", metadata=OPT)
+    event_type: Literal["built", "lost", "colonized"] | str = field(default="built", metadata=OPT)
+    ships: list[ShipLedgerShipCount] = field(default_factory=list, metadata=OPT)
+    hull_summary: str = field(default="", metadata=OPT)
+    total_ships: int = field(default=0, metadata=OPT)
+    planet_id: int | None = field(default=None, metadata=OPT)
+    planet_coords: str = field(default="", metadata=OPT)
+    target_coords: str = field(default="", metadata=OPT)
+    opponent: str = field(default="", metadata=OPT)
+    battle_id: str = field(default="", metadata=OPT)
+    outcome: str = field(default="", metadata=OPT)
+    cost: ResourceBundle = field(default_factory=ResourceBundle, metadata=OPT)
+    spice_eq: float = field(default=0.0, metadata=OPT)
+    source_label: str = field(default="", metadata=OPT)
+    detail: str = field(default="", metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ShipLedgerByShipRow:
+    """Per-hull Built, Lost, Settled, and Owned rollup row."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ship_key: str = field(default="", metadata=OPT)
+    slug: str = field(default="", metadata=OPT)
+    name: str = field(default="", metadata=OPT)
+    owned_now: int = field(default=0, metadata=OPT)
+    built_count: int = field(default=0, metadata=OPT)
+    lost_count: int = field(default=0, metadata=OPT)
+    colonized_count: int = field(default=0, metadata=OPT)
+    net_logged: int = field(default=0, metadata=OPT)
+    built_spice_eq: float = field(default=0.0, metadata=OPT)
+    lost_spice_eq: float = field(default=0.0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ShipLedgerSummary:
+    """Aggregate KPI counters for `ship_ledger`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    total_events: int = field(default=0, metadata=OPT)
+    built_events: int = field(default=0, metadata=OPT)
+    lost_events: int = field(default=0, metadata=OPT)
+    colonized_events: int = field(default=0, metadata=OPT)
+    total_built_ships: int = field(default=0, metadata=OPT)
+    total_lost_ships: int = field(default=0, metadata=OPT)
+    total_colonized_ships: int = field(default=0, metadata=OPT)
+    total_owned_ships: int = field(default=0, metadata=OPT)
+    built_24h_ships: int = field(default=0, metadata=OPT)
+    lost_24h_ships: int = field(default=0, metadata=OPT)
+    total_built_spice_eq: float = field(default=0.0, metadata=OPT)
+    total_lost_spice_eq: float = field(default=0.0, metadata=OPT)
+    built_24h_spice_eq: float = field(default=0.0, metadata=OPT)
+    lost_24h_spice_eq: float = field(default=0.0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ShipLedgerPayload:
+    """Response envelope for `ship_ledger`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool = field(default=True, metadata=OPT)
+    command: str = field(default="ship_ledger", metadata=OPT)
+    summary: ShipLedgerSummary = field(default_factory=ShipLedgerSummary, metadata=OPT)
+    by_ship: list[ShipLedgerByShipRow] = field(default_factory=list, metadata=OPT)
+    events: list[ShipLedgerEventItem] = field(default_factory=list, metadata=OPT)

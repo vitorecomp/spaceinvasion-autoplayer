@@ -12,6 +12,7 @@ import { BuildingsView } from "./features/buildings";
 import { ResearchView } from "./features/research";
 import { CombatView } from "./features/combat";
 import { FleetControlView } from "./features/fleet-control";
+import { ShipLogView } from "./features/ship-log";
 import { SectorsView } from "./features/sectors";
 import { EspionageView } from "./features/espionage";
 import { ColoniesView } from "./features/colonies";
@@ -29,6 +30,7 @@ export const CONSOLE_PAGE_ORDER: readonly PageKey[] = [
   "research",
   "combat",
   "fleet-control",
+  "ship-log",
   "sectors",
   "espionage",
   "colonies",
@@ -67,6 +69,9 @@ const ActivePageStage: React.FC<{ onPageRender?: React.ProfilerOnRenderCallback 
       break;
     case "fleet-control":
       pageNode = <FleetControlView />;
+      break;
+    case "ship-log":
+      pageNode = <ShipLogView />;
       break;
     case "sectors":
       pageNode = <SectorsView />;

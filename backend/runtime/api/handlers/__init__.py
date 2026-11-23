@@ -1,4 +1,4 @@
-"""Phase 4.1 declarative `@command` handler registry assembling all 60 kept API commands."""
+"""Phase 4.1 declarative `@command` handler registry assembling all 61 kept API commands."""
 
 from __future__ import annotations
 
@@ -13,17 +13,19 @@ from backend.runtime.api.handlers.galaxy_intel import register_galaxy_intel_hand
 from backend.runtime.api.handlers.planners import register_planner_handlers
 from backend.runtime.api.handlers.planning import register_planning_handlers
 from backend.runtime.api.handlers.queue import register_queue_handlers
+from backend.runtime.api.handlers.ship_ledger import register_ship_ledger_handlers
 from backend.runtime.api.registry import CommandRegistry
 
 
 def build_command_registry() -> CommandRegistry[BrowserBridgeFacade]:
-    """Create and populate a `CommandRegistry` with all 60 kept SpaceInvasion API commands."""
+    """Create and populate a `CommandRegistry` with all 61 kept SpaceInvasion API commands."""
     db_registry: CommandRegistry[BridgeApiFacade] = CommandRegistry()
     register_bot_control_handlers(db_registry)
     register_config_handlers(db_registry)
     register_queue_handlers(db_registry)
     register_galaxy_intel_handlers(db_registry)
     register_colony_handlers(db_registry)
+    register_ship_ledger_handlers(db_registry)
     register_planner_handlers(db_registry)
     register_diagnostic_handlers(db_registry)
 
@@ -48,4 +50,5 @@ __all__ = [
     "register_planner_handlers",
     "register_planning_handlers",
     "register_queue_handlers",
+    "register_ship_ledger_handlers",
 ]

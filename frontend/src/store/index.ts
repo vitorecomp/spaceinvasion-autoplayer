@@ -66,6 +66,7 @@ export {
   useRuntimeSelector,
   useSectorsData,
   useSelectedPlanetId,
+  useShipLogData,
   useUiPref,
   useUiPrefs,
 } from "./selectors";

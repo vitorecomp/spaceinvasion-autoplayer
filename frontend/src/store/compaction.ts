@@ -16,6 +16,7 @@ export interface PersistedConsoleEnvelope {
   espData?: Record<string, any> | null;
   colonyData?: Record<string, any> | null;
   atkData?: Record<string, any> | null;
+  shipLogData?: Record<string, any> | null;
   recData?: Record<string, any> | null;
   lastOptimizerSummary?: Record<string, any> | null;
   notifications?: NotificationsState;
@@ -206,6 +207,8 @@ export function buildPersistedPayload(
         page === "attacks"
           ? compactArrayRecord(state.atkData, { battles: 60, blocks: 60, reports: 60, items: 60 })
           : null,
+      shipLogData:
+        page === "ship-log" ? compactArrayRecord(state.shipLogData, { events: 100 }) : null,
       recData:
         page === "recyclers"
           ? compactArrayRecord(
@@ -244,6 +247,7 @@ export function buildPersistedPayload(
         reports: 150,
         items: 150,
       }),
+      shipLogData: compactArrayRecord(state.shipLogData, { events: 250 }),
       recData: compactArrayRecord(
         state.recData,
         { harvests: 150, debris: 150, emails: 150, items: 150 },
@@ -268,6 +272,7 @@ export function buildPersistedPayload(
     espData: state.espData,
     colonyData: state.colonyData,
     atkData: state.atkData,
+    shipLogData: state.shipLogData,
     recData: state.recData,
     lastOptimizerSummary: state.lastOptimizerSummary,
     notifications: state.notifications,

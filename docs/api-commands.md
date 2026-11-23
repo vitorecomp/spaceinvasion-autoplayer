@@ -53,6 +53,7 @@ Generated automatically from `CommandRegistry`.
 | `resolve_field_conflict` | No | Yes | `ResolveFieldConflictParams` | Resolve a pending colony field-capacity conflict. |
 | `scan_galaxy` | Yes | Yes | `ScanGalaxyParams` | Scan a single galaxy sector and persist slots and debris fields. |
 | `scanned_sectors` | No | No | `ScannedSectorsParams` | List scanned sectors, galaxy stats, and smart sweep queue. |
+| `ship_ledger` | No | No | `ShipLedgerParams` | List chronological Built, Combat-Lost, and Settled ships with per-hull totals. |
 | `simulate_combat` | No | No | `SimulateCombatParams` | Run the 1:1 zero-rapidfire combat simulator. |
 | `spy` | Yes | Yes | `SpyParams` | Dispatch spy probe(s) to target coordinates. |
 | `station` | Yes | Yes | `StationParams` | Rebase ships permanently to another owned non-raid planet. |
@@ -587,6 +588,14 @@ List scanned sectors, galaxy stats, and smart sweep queue.
 | `preview_min_interval_minutes` | `int | None` | No | `None` | min=5, max=1440 |
 | `preview_min_spacia` | `int | None` | No | `None` | min=1, max=16 |
 | `preview_home_sweeps_per_day` | `int | None` | No | `None` | min=0, max=24 |
+
+## `ship_ledger`
+
+List chronological Built, Combat-Lost, and Settled ships with per-hull totals.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `limit` | `int` | No | `500` | min=1, max=2000 |
 
 ## `simulate_combat`
 

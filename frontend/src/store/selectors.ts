@@ -206,6 +206,10 @@ export function useAtkData(): Record<string, any> | null {
   return usePersistedSelector((s) => s.atkData);
 }
 
+export function useShipLogData(): Record<string, any> | null {
+  return usePersistedSelector((s) => s.shipLogData);
+}
+
 export function useRecData(): Record<string, any> | null {
   return usePersistedSelector((s) => s.recData);
 }

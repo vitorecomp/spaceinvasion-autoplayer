@@ -11,6 +11,7 @@ import { useActivePage,
   useEspData,
   useRecData,
   useSectorsData,
+  useShipLogData,
   useUiPrefs,
 } from "../../store";
 import { isOngoingFleetFlight } from "../../features/operations/planActions";
@@ -25,6 +26,7 @@ export const AppSidebar: React.FC = () => {
   const espData = useEspData();
   const colonyData = useColonyData();
   const atkData = useAtkData();
+  const shipLogData = useShipLogData();
   const recData = useRecData();
   const { apiOnline, reconnectAttempts } = useApiStatus();
   const {
@@ -274,6 +276,26 @@ export const AppSidebar: React.FC = () => {
   const activeFlightCount = Array.isArray(gs.active_queues)
     ? gs.active_queues.filter((q) => isOngoingFleetFlight(q)).length
     : 0;
+  const ownedShipTotal = Array.isArray(gs.planets)
+    ? gs.planets.reduce((acc, p) => {
+        const shipsObj = p?.ships && typeof p.ships === "object" ? p.ships : {};
+        const pSum = Object.values(shipsObj).reduce<number>(
+          (s, v) => s + Math.max(0, Math.round(safeFiniteNumber(v, 0) ?? 0)),
+          0
+        );
+        return acc + pSum;
+      }, 0)
+    : 0;
+  const shpCnt =
+    shipLogData?.summary != null
+      ? Math.max(
+          0,
+          Math.round(
+            (safeFiniteNumber(shipLogData.summary.built_events, 0) ?? 0) +
+              (safeFiniteNumber(shipLogData.summary.lost_events, 0) ?? 0)
+          )
+        )
+      : ownedShipTotal;
 
   const navItems: Array<{ page: PageKey; code: string; title: string; badgeId?: string; badgeText?: string; badgeExtraCls?: string }> = [
     { page: "dashboard", code: "DSH", title: "Dashboard" },
@@ -281,6 +303,7 @@ export const AppSidebar: React.FC = () => {
     { page: "research", code: "RES", title: "Research & ETAs", badgeId: "nav-res-badge", badgeText: String(resCount) },
     { page: "combat", code: "CMB", title: "Fleet Build", badgeId: "nav-cmb-badge", badgeText: "1:1" },
     { page: "fleet-control", code: "FLT", title: "Fleet Control", badgeId: "nav-flt-ctrl-badge", badgeText: String(activeFlightCount) },
+    { page: "ship-log", code: "SHP", title: "Ships Built & Lost", badgeId: "nav-shp-badge", badgeText: String(shpCnt) },
     { page: "sectors", code: "SEC", title: "Scanned Sectors", badgeId: "nav-sec-badge", badgeText: String(secCnt) },
     { page: "espionage", code: "SPY", title: "Espionage Intel", badgeId: "nav-spy-badge", badgeText: String(spyCnt) },
     { page: "colonies", code: "COL", title: "Possible Colonies", badgeId: "nav-col-badge", badgeText: String(colCnt) },

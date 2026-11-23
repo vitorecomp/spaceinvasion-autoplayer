@@ -212,6 +212,20 @@ def finalize_live_sweep(
     return sanitize_json_dict(payload)
 
 
+def _sweep_skip_payload(dry_run: bool, message: str, sw: dict[str, object], **extra: object) -> dict[str, object]:
+    return sanitize_json_dict(
+        {
+            "ok": True,
+            "command": "galaxy_sweep",
+            "executed": False,
+            "dry_run": dry_run,
+            "message": message,
+            "galaxy_sweep": sw,
+            **extra,
+        }
+    )
+
+
 def _check_sweep_start_preconditions(
     ctx: BridgeContext,
     *,
@@ -221,30 +235,15 @@ def _check_sweep_start_preconditions(
 ) -> dict[str, object] | None:
     with ctx.lock:
         if ctx.bot_control.get("captcha_blocked"):
-            return sanitize_json_dict(
-                {
-                    "ok": True,
-                    "command": "galaxy_sweep",
-                    "executed": False,
-                    "dry_run": dry_run,
-                    "captcha_blocked": True,
-                    "message": "Paused for CAPTCHA — confirm solved in UI before sweeping galaxy.",
-                    "galaxy_sweep": get_state_fn(),
-                }
+            return _sweep_skip_payload(
+                dry_run,
+                "Paused for CAPTCHA — confirm solved in UI before sweeping galaxy.",
+                get_state_fn(),
+                captcha_blocked=True,
             )
         p0_urg, p0_rsn = has_p0_escape_fn() if not dry_run else (False, "")
         if p0_urg:
-            return sanitize_json_dict(
-                {
-                    "ok": True,
-                    "command": "galaxy_sweep",
-                    "executed": False,
-                    "dry_run": False,
-                    "preempted": True,
-                    "message": p0_rsn,
-                    "galaxy_sweep": get_state_fn(),
-                }
-            )
+            return _sweep_skip_payload(False, p0_rsn, get_state_fn(), preempted=True)
     return None
 
 
@@ -337,17 +336,7 @@ def run_galaxy_sweep_workflow(
     if not ctx.sweep_run_lock.acquire(blocking=False):
         with ctx.lock:
             cur_st = get_state_fn()
-        return sanitize_json_dict(
-            {
-                "ok": True,
-                "command": "galaxy_sweep",
-                "executed": False,
-                "dry_run": dry_run,
-                "in_progress": True,
-                "message": "Galaxy sweep is already in progress.",
-                "galaxy_sweep": cur_st,
-            }
-        )
+        return _sweep_skip_payload(dry_run, "Galaxy sweep is already in progress.", cur_st, in_progress=True)
     sweep_started_ts = round(time.time(), 3)
     enforce_scan_toggle = (automatic or bool(ctx.strategy_config.allow_galaxy_scan)) and priority != "interactive"
     is_manual = bool(manual) if manual is not None else (not enforce_scan_toggle)

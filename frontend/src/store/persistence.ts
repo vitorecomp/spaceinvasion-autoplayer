@@ -39,6 +39,7 @@ export function createDefaultConsoleStoreState(): ConsoleStoreState {
     espData: null,
     colonyData: null,
     atkData: null,
+    shipLogData: null,
     recData: null,
     lastOptimizerSummary: null,
     notifications: { unread_count: 0, items: [] },
@@ -61,6 +62,7 @@ export const SERVER_CONSOLE_SNAPSHOT: ConsoleStoreState = Object.freeze({
   espData: null,
   colonyData: null,
   atkData: null,
+  shipLogData: null,
   recData: null,
   lastOptimizerSummary: null,
   notifications: EMPTY_NOTIFICATIONS,
@@ -221,6 +223,14 @@ function sanitizeUiPrefs(raw: unknown): UiPrefs {
       : DEFAULT_UI_PREFS.colonyFilter;
   prefs.atkTab =
     raw.atkTab === "blocks" || raw.atkTab === "battles" ? raw.atkTab : DEFAULT_UI_PREFS.atkTab;
+  prefs.shipLogTab =
+    raw.shipLogTab === "by-ship" || raw.shipLogTab === "events"
+      ? raw.shipLogTab
+      : DEFAULT_UI_PREFS.shipLogTab;
+  prefs.shipLogFilter =
+    typeof raw.shipLogFilter === "string" && raw.shipLogFilter
+      ? raw.shipLogFilter
+      : DEFAULT_UI_PREFS.shipLogFilter;
   prefs.recTab =
     raw.recTab === "debris" || raw.recTab === "emails" || raw.recTab === "harvests"
       ? raw.recTab
@@ -315,6 +325,7 @@ export function readPersistedConsoleState(
       if (isPlainObject(saved.espData)) next.espData = saved.espData;
       if (isPlainObject(saved.colonyData)) next.colonyData = saved.colonyData;
       if (isPlainObject(saved.atkData)) next.atkData = saved.atkData;
+      if (isPlainObject(saved.shipLogData)) next.shipLogData = saved.shipLogData;
       if (isPlainObject(saved.recData)) next.recData = saved.recData;
 
       if (isPlainObject(saved.lastOptimizerSummary)) {
@@ -338,6 +349,7 @@ export function readPersistedConsoleState(
           next.espData ||
           next.colonyData ||
           next.atkData ||
+          next.shipLogData ||
           next.recData ||
           next.notifications.items.length > 0
       );

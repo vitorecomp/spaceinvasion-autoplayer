@@ -42,6 +42,8 @@ export interface UiPrefs {
   espTab: "targets" | "reports";
   colonyFilter: string;
   atkTab: "battles" | "blocks";
+  shipLogTab: "events" | "by-ship";
+  shipLogFilter: string;
   recTab: "harvests" | "debris" | "emails";
   emailCatFilter: string;
   notifFilter: "active" | "unread" | "all";
@@ -69,6 +71,8 @@ export const DEFAULT_UI_PREFS: UiPrefs = Object.freeze({
   espTab: "targets",
   colonyFilter: "all",
   atkTab: "battles",
+  shipLogTab: "events",
+  shipLogFilter: "all",
   recTab: "harvests",
   emailCatFilter: "all",
   notifFilter: "active",
@@ -88,6 +92,7 @@ export interface ConsoleStoreState {
   espData: Record<string, any> | null;
   colonyData: Record<string, any> | null;
   atkData: Record<string, any> | null;
+  shipLogData: Record<string, any> | null;
   recData: Record<string, any> | null;
   lastOptimizerSummary: Record<string, any> | null;
   notifications: NotificationsState;
@@ -173,6 +178,7 @@ export interface ConsoleStore {
   setEspData: (data: Record<string, any> | null) => void;
   setColonyData: (data: Record<string, any> | null) => void;
   setAtkData: (data: Record<string, any> | null) => void;
+  setShipLogData: (data: Record<string, any> | null) => void;
   setRecData: (data: Record<string, any> | null) => void;
   setLastOptimizerSummary: (summary: Record<string, any> | null) => void;
   setNotifications: (notifications: NotificationsState) => void;
@@ -231,6 +237,8 @@ export interface ConsoleActions {
   refreshColoniesView: (opts?: { background?: boolean }) => Promise<void>;
   setAtkData: (data: Record<string, any> | null) => void;
   refreshAttacksView: () => Promise<void>;
+  setShipLogData: (data: Record<string, any> | null) => void;
+  refreshShipLogView: () => Promise<void>;
   setRecData: (data: Record<string, any> | null) => void;
   refreshRecyclersView: (categoryOverride?: string) => Promise<void>;
   setActionGraphData: (data: Record<string, any> | null) => void;
