@@ -241,6 +241,9 @@ export interface CancelResearchInspection {
   confirmation_kind?: string | null;
   confirmation_detail?: string | null;
   observed_after_click?: string[];
+  abort_handler_where?: string | null;
+  abort_handler_source?: string | null;
+  abort_handler_callees?: Record<string, string>;
   [key: string]: any;
 }
 
@@ -259,6 +262,9 @@ export interface CancelResearchResponse {
   cancel_text?: string | null;
   cancel_href?: string | null;
   other_anchor_hrefs?: string[];
+  abort_handler_where?: string | null;
+  abort_handler_source?: string | null;
+  abort_handler_callees?: Record<string, string>;
   inspection?: CancelResearchInspection | null;
   [key: string]: any;
 }

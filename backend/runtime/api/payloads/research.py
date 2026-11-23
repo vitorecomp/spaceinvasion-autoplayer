@@ -33,6 +33,9 @@ class CancelResearchInspection:
     confirmation_kind: str | None = field(default=None, metadata=OPT)
     confirmation_detail: str | None = field(default=None, metadata=OPT)
     observed_after_click: list[str] = field(default_factory=list, metadata=OPT)
+    abort_handler_where: str | None = field(default=None, metadata=OPT)
+    abort_handler_source: str | None = field(default=None, metadata=OPT)
+    abort_handler_callees: dict[str, str] = field(default_factory=dict, metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -55,4 +58,7 @@ class CancelResearchResponse:
     cancel_text: str | None = field(default=None, metadata=OPT)
     cancel_href: str | None = field(default=None, metadata=OPT)
     other_anchor_hrefs: list[str] = field(default_factory=list, metadata=OPT)
+    abort_handler_where: str | None = field(default=None, metadata=OPT)
+    abort_handler_source: str | None = field(default=None, metadata=OPT)
+    abort_handler_callees: dict[str, str] = field(default_factory=dict, metadata=OPT)
     inspection: CancelResearchInspection | None = field(default=None, metadata=OPT)

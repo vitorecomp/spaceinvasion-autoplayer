@@ -1,8 +1,9 @@
-"""DOM anchor click and confirmation-dialog handling for `cancel_research`."""
+"""DOM anchor click and multi-document confirmation handling for `cancel_research`."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 import re
 
@@ -17,10 +18,21 @@ from selenium.common.exceptions import (
 from selenium.webdriver.common.by import By
 
 from backend.core.redaction import redact_text
-from backend.parsing.models import RunningResearchRow
 from backend.parsing.pages import ABORT_HREF_PREFIX
-from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
+from backend.session.executor._cancel_research_inspect import (
+    ALERT_OR_SECURITY_ERRORS,
+    SECURITY_ERRORS,
+    DocTarget,
+    ElementSig,
+    build_cancel_inspection,
+    describe_element_in_doc,
+    diff_visible_documents,
+    discover_document_targets,
+    el_is_displayed,
+    snapshot_visible_documents,
+    switch_to_document,
+)
 from backend.session.executor._dom import mark_frame_nav, safe_click
 from backend.session.executor._planet_state import (
     extract_selected_planet_id,
@@ -30,7 +42,6 @@ from backend.session.executor._planet_state import (
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor.planet_select import PlanetSelector
-from backend.session.limiter import RateLimitError
 
 # Single selector constant for an in-page confirmation layer if handleAbortRequest opens one instead of confirm().
 ABORT_CONFIRM_BUTTON_SELECTOR: str = (
@@ -61,17 +72,17 @@ ABORT_CONFIRM_BUTTON_SELECTOR: str = (
 
 _ABORT_ANCHOR_CSS: str = f'a[href^="{ABORT_HREF_PREFIX}"]'
 _COUNTER_ABORT_ANCHOR_CSS: str = f"#counter1 {_ABORT_ANCHOR_CSS}"
-_VISIBLE_DIAG_CSS: str = (
-    '[role="dialog"], [id*="abort"], [id*="confirm"], [id*="modal"], [id*="layer"], '
-    'button, input[type="submit"], input[type="button"]'
-)
-_CONFIRM_POLL_TIMEOUT_S: float = 1.5
+_CONFIRM_POLL_TIMEOUT_S: float = 5.0
 _CONFIRM_POLL_INTERVAL_S: float = 0.1
-SECURITY_ERRORS: tuple[type[BaseException], ...] = (
-    AntiBotChallengeError,
-    RateLimitError,
-    SpaceInvasionAuthError,
-)
+
+__all__ = [
+    "ABORT_CONFIRM_BUTTON_SELECTOR",
+    "SECURITY_ERRORS",
+    "CancelClickOutcome",
+    "build_cancel_inspection",
+    "click_and_confirm_cancel_anchor",
+    "switch_to_research_planet",
+]
 
 
 @dataclass(frozen=True)
@@ -83,49 +94,6 @@ class CancelClickOutcome:
     confirmation_detail: str | None = None
     observed_after_click: tuple[str, ...] = ()
     error: str | None = None
-
-
-def _el_is_displayed(el: WebElementLike) -> bool:
-    try:
-        return bool(el.is_displayed())
-    except AttributeError:
-        return True
-    except SELENIUM_NAV_ERRORS:
-        return False
-
-
-def _describe_element(el: WebElementLike) -> str:
-    parts: list[str] = []
-    for attr in ("id", "class", "type", "value", "href", "onclick"):
-        try:
-            val = el.get_attribute(attr)
-        except SELENIUM_NAV_ERRORS:
-            val = None
-        if val:
-            parts.append(f"{attr}={redact_text(str(val))[:120]}")
-    try:
-        txt = redact_text(" ".join(str(el.text or "").split()))[:80]
-    except SELENIUM_NAV_ERRORS:
-        txt = ""
-    if txt:
-        parts.append(f"text={txt!r}")
-    return ", ".join(parts) if parts else "<element>"
-
-
-def _describe_visible_after_click(client: BrowserClientLike) -> tuple[str, ...]:
-    seen: list[str] = []
-    try:
-        client._switch_frame("F_Hauptframe")
-        for el in client.driver.find_elements(By.CSS_SELECTOR, _VISIBLE_DIAG_CSS):
-            if len(seen) >= 15:
-                break
-            if _el_is_displayed(el):
-                seen.append(_describe_element(el))
-    except SECURITY_ERRORS:
-        raise
-    except SELENIUM_NAV_ERRORS:
-        pass
-    return tuple(seen)
 
 
 def _try_accept_js_confirm(client: BrowserClientLike) -> tuple[bool, str | None]:
@@ -218,11 +186,14 @@ def _find_live_cancel_anchor(client: BrowserClientLike) -> tuple[WebElementLike 
 def _click_layer_confirm_button(
     ctx: ExecutorContext,
     client: BrowserClientLike,
+    doc_label: str,
     btn: WebElementLike,
+    *,
+    nav_token: str | None,
 ) -> CancelClickOutcome:
-    btn_desc = _describe_element(btn)
+    # Keep driver focus in `doc_label` and reuse `nav_token` already planted on `F_Hauptframe`.
+    btn_desc = describe_element_in_doc(doc_label, btn)
     pace_client_action(ctx, client, priority="interactive")
-    layer_nav_token = mark_frame_nav(client)
     sleep_action_delay(ctx)
     try:
         safe_click(client, btn)
@@ -230,7 +201,7 @@ def _click_layer_confirm_button(
         accepted, alert_txt = _try_accept_js_confirm(client)
         if accepted:
             return CancelClickOutcome(
-                nav_token=layer_nav_token,
+                nav_token=nav_token,
                 confirmation_kind="in_page_layer_and_js_confirm",
                 confirmation_detail=f"{btn_desc} | {alert_txt}",
             )
@@ -245,19 +216,56 @@ def _click_layer_confirm_button(
         return CancelClickOutcome(
             confirmation_kind="in_page_layer_error",
             confirmation_detail=btn_desc,
-            error=f"Aborted: confirmation button click failed ({type(exc).__name__}).",
+            error=f"Aborted: confirmation button click failed in {doc_label} ({type(exc).__name__}).",
         )
     return CancelClickOutcome(
-        nav_token=layer_nav_token,
+        nav_token=nav_token,
         confirmation_kind="in_page_layer",
         confirmation_detail=btn_desc,
     )
+
+
+def _scan_documents_for_confirm_button(
+    ctx: ExecutorContext,
+    client: BrowserClientLike,
+    nav_token: str | None,
+) -> CancelClickOutcome | None:
+    discovered = discover_document_targets(client)
+    ordered = [DocTarget(label="frame:F_Hauptframe", frame_id="F_Hauptframe")]
+    ordered.extend(t for t in discovered if t.label == "top")
+    ordered.extend(t for t in discovered if t.label not in ("top", "frame:F_Hauptframe"))
+    for doc in ordered:
+        if not switch_to_document(client, doc):
+            continue
+        try:
+            btns = [
+                el
+                for el in client.driver.find_elements(By.CSS_SELECTOR, ABORT_CONFIRM_BUTTON_SELECTOR)
+                if el_is_displayed(el)
+            ]
+        except ALERT_OR_SECURITY_ERRORS:
+            raise
+        except SELENIUM_NAV_ERRORS:
+            continue
+        if len(btns) == 1:
+            return _click_layer_confirm_button(ctx, client, doc.label, btns[0], nav_token=nav_token)
+        if len(btns) > 1:
+            return CancelClickOutcome(
+                confirmation_kind="ambiguous_layer",
+                observed_after_click=tuple(describe_element_in_doc(doc.label, el) for el in btns[:10]),
+                error=(
+                    f"Aborted: {len(btns)} visible controls matched ABORT_CONFIRM_BUTTON_SELECTOR in {doc.label}; "
+                    "confirmation layer left open without clicking or closing (the next page load removes it)."
+                ),
+            )
+    return None
 
 
 def _handle_post_click_confirmation(
     ctx: ExecutorContext,
     client: BrowserClientLike,
     nav_token: str | None,
+    before_snapshots: Mapping[str, Counter[ElementSig]],
 ) -> CancelClickOutcome:
     deadline = ctx.clock() + _CONFIRM_POLL_TIMEOUT_S
     while True:
@@ -269,12 +277,9 @@ def _handle_post_click_confirmation(
         try:
             if _frame_token_changed(client, nav_token):
                 return CancelClickOutcome(nav_token=nav_token, confirmation_kind="direct")
-            client._switch_frame("F_Hauptframe")
-            btns = [
-                el
-                for el in client.driver.find_elements(By.CSS_SELECTOR, ABORT_CONFIRM_BUTTON_SELECTOR)
-                if _el_is_displayed(el)
-            ]
+            matched_outcome = _scan_documents_for_confirm_button(ctx, client, nav_token)
+            if matched_outcome is not None:
+                return matched_outcome
         except UnexpectedAlertPresentException:
             continue
         except SECURITY_ERRORS:
@@ -284,35 +289,33 @@ def _handle_post_click_confirmation(
                 confirmation_kind="error",
                 error=f"Aborted: error inspecting confirmation state ({type(exc).__name__}).",
             )
-
-        if len(btns) == 1:
-            return _click_layer_confirm_button(ctx, client, btns[0])
-        if len(btns) > 1:
-            return CancelClickOutcome(
-                confirmation_kind="ambiguous_layer",
-                observed_after_click=tuple(_describe_element(el) for el in btns[:10]),
-                error=(
-                    f"Aborted: {len(btns)} visible controls matched ABORT_CONFIRM_BUTTON_SELECTOR; "
-                    "stopping without clicking."
-                ),
-            )
         if ctx.clock() >= deadline:
             break
         ctx.sleeper(_CONFIRM_POLL_INTERVAL_S)
 
     _check_frame_guards_safe(client)
+    after_snapshots = snapshot_visible_documents(client)
+    appeared = diff_visible_documents(before_snapshots, after_snapshots)
+    if appeared:
+        err = (
+            "Aborted: clicked cancel anchor and a confirmation layer appeared, but no button matched "
+            "ABORT_CONFIRM_BUTTON_SELECTOR; left it open without clicking or closing (the next page load removes it)."
+        )
+    else:
+        err = (
+            "Aborted: clicked cancel anchor, but no confirm() dialog, matching confirmation "
+            "layer button, newly visible element, or navigation was seen across main, top, and same-origin frames."
+        )
     return CancelClickOutcome(
         confirmation_kind="unmatched_after_click",
-        observed_after_click=_describe_visible_after_click(client),
-        error=(
-            "Aborted: clicked cancel anchor, but no confirm() dialog, matching confirmation "
-            "layer button, or navigation was seen."
-        ),
+        observed_after_click=appeared,
+        error=err,
     )
 
 
 def click_and_confirm_cancel_anchor(ctx: ExecutorContext, client: BrowserClientLike) -> CancelClickOutcome:
     """Click the unique `handleAbortRequest(` anchor and accept any confirm dialog or layer."""
+    before_snapshots = snapshot_visible_documents(client)
     cancel_el, anchor_err = _find_live_cancel_anchor(client)
     if anchor_err is not None or cancel_el is None:
         return CancelClickOutcome(error=anchor_err or "Aborted: cancel anchor missing.")
@@ -327,36 +330,4 @@ def click_and_confirm_cancel_anchor(ctx: ExecutorContext, client: BrowserClientL
         raise
     except (ElementNotInteractableException, StaleElementReferenceException, WebDriverException) as exc:
         return CancelClickOutcome(error=f"Aborted: failed to click cancel anchor ({type(exc).__name__}).")
-    return _handle_post_click_confirmation(ctx, client, nav_token)
-
-
-def build_cancel_inspection(
-    row: RunningResearchRow | None,
-    *,
-    page_pid: int | None,
-    matches_expected: bool,
-    confirmation_kind: str | None = None,
-    confirmation_detail: str | None = None,
-    observed_after_click: Sequence[str] = (),
-) -> dict[str, object]:
-    """Assemble the redacted inspection dictionary returned by `cancel_research`."""
-    return {
-        "running": row is not None,
-        "matches_expected": matches_expected,
-        "page_planet_id": page_pid,
-        "row_planet_id": row.planet_id if row is not None else None,
-        "row_planet_coords": row.planet_coords if row is not None else "",
-        "row_research_id": row.research_id if row is not None else None,
-        "row_name": row.name if row is not None else "",
-        "row_level": row.level if row is not None else None,
-        "row_text": row.row_text if row is not None else None,
-        "remaining_text": row.remaining_text if row is not None else "",
-        "progress_text": row.progress_text if row is not None else "",
-        "has_cancel_anchor": row.has_cancel_anchor if row is not None else False,
-        "cancel_text": row.cancel_text if row is not None else None,
-        "cancel_href": row.cancel_href if row is not None else None,
-        "other_anchor_hrefs": list(row.other_anchor_hrefs) if row is not None else [],
-        "confirmation_kind": confirmation_kind,
-        "confirmation_detail": confirmation_detail,
-        "observed_after_click": list(observed_after_click),
-    }
+    return _handle_post_click_confirmation(ctx, client, nav_token, before_snapshots)
