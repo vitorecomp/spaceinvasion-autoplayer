@@ -1165,6 +1165,8 @@ class AiPlannerUnitTests(unittest.TestCase):
                     "reward_weeks": 2,
                     "ga_generations": 0,
                     "transport_dispatch_delay_minutes": 0.0,
+                    "planner_valuation": "merchant",
+                    "payback_window_days": 0.0,
                 },
             )
 
@@ -1256,13 +1258,37 @@ class AiPlannerUnitTests(unittest.TestCase):
             planned_research={"r1": 2, "r2": 4},
         )
         p0 = ap.run_ai_planner(
-            state, target, params={"reward_weeks": 2, "ga_generations": 0, "transport_dispatch_delay_minutes": 0}
+            state,
+            target,
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "transport_dispatch_delay_minutes": 0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         p120 = ap.run_ai_planner(
-            state, target, params={"reward_weeks": 2, "ga_generations": 0, "transport_dispatch_delay_minutes": 120}
+            state,
+            target,
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "transport_dispatch_delay_minutes": 120,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         p300 = ap.run_ai_planner(
-            state, target, params={"reward_weeks": 2, "ga_generations": 0, "transport_dispatch_delay_minutes": 300}
+            state,
+            target,
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "transport_dispatch_delay_minutes": 300,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
 
         s0, s120, s300 = p0["steps"][0], p120["steps"][0], p300["steps"][0]
@@ -1378,7 +1404,13 @@ class AiPlannerUnitTests(unittest.TestCase):
         plan = ap.run_ai_planner(
             state,
             target,
-            params={"reward_weeks": 2, "ga_generations": 0, "transport_dispatch_delay_minutes": 120.0},
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "transport_dispatch_delay_minutes": 120.0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         self.assertEqual(plan["summary"]["in_progress_buildings_count"], 1)
         self.assertEqual(plan["summary"]["in_progress_research_count"], 1)
@@ -1461,7 +1493,15 @@ class AiPlannerUnitTests(unittest.TestCase):
             planned_research={"r1": 1, "r2": 2},
         )
         plan = ap.run_ai_planner(
-            state, target, params={"reward_weeks": 1, "ga_generations": 0, "transport_dispatch_delay_minutes": 120.0}
+            state,
+            target,
+            params={
+                "reward_weeks": 1,
+                "ga_generations": 0,
+                "transport_dispatch_delay_minutes": 120.0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         self.assertEqual(plan["summary"]["in_flight_arrivals_count"], 1)
         b1_5 = plan["steps"][0]
@@ -1548,7 +1588,16 @@ class AiPlannerUnitTests(unittest.TestCase):
             researches={"r1": 1, "r2": 4},
             speedup_factor=5.0,
         )
-        run1 = ap.run_ai_planner(s1, base_target, params={"reward_weeks": 2, "ga_generations": 0})
+        run1 = ap.run_ai_planner(
+            s1,
+            base_target,
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
+        )
         r1_keys = {(s["planet_id"], s["entity_key"], s["target_level"]) for s in run1["steps"]}
         self.assertIn((101, "b1", 5), r1_keys)
         self.assertIn((101, "b1", 6), r1_keys)
@@ -1589,7 +1638,16 @@ class AiPlannerUnitTests(unittest.TestCase):
             ),
             speedup_factor=5.0,
         )
-        run2 = ap.run_ai_planner(s2, base_target, params={"reward_weeks": 2, "ga_generations": 0})
+        run2 = ap.run_ai_planner(
+            s2,
+            base_target,
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
+        )
         r2_keys = {(s["planet_id"], s["entity_key"], s["target_level"]) for s in run2["steps"]}
         # Already built & in-progress Homeworld levels are gone; newly founded colony 102 is automatically bound and planned!
         self.assertNotIn((101, "b1", 5), r2_keys)
@@ -2237,7 +2295,16 @@ class AiPlannerUnitTests(unittest.TestCase):
 
         # Case 1: Live b2 OFF (0%), 0 Metal stock -> AI-Planner wants ON (100%) at t=0 -> emits t=0 ENABLE toggle!
         st_off_need = _state_with_single(Resources(200_000, 0, 200_000, 100_000), {"resource2": 0})
-        plan_off_need = ap.run_ai_planner(st_off_need, target_single, params={"reward_weeks": 2, "ga_generations": 0})
+        plan_off_need = ap.run_ai_planner(
+            st_off_need,
+            target_single,
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
+        )
         sm1 = plan_off_need["smelting"]
         self.assertEqual(sm1["initial_live_mode"], "off")
         self.assertFalse(sm1["initial_live_any_enabled"])
@@ -2270,7 +2337,16 @@ class AiPlannerUnitTests(unittest.TestCase):
         # Case 2: Live b2 ALREADY ON (100%) with same 0 Metal stock -> aligned at t=0, NO initial toggle event,
         # and simulation reward/steps/metal_smelted remain 100% identical to Case 1!
         st_on_need = _state_with_single(Resources(200_000, 0, 200_000, 100_000), {"resource2": 100})
-        plan_on_need = ap.run_ai_planner(st_on_need, target_single, params={"reward_weeks": 2, "ga_generations": 0})
+        plan_on_need = ap.run_ai_planner(
+            st_on_need,
+            target_single,
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
+        )
         sm2 = plan_on_need["smelting"]
         self.assertEqual(sm2["initial_live_mode"], "on")
         self.assertTrue(sm2["initial_live_any_enabled"])
@@ -2286,7 +2362,14 @@ class AiPlannerUnitTests(unittest.TestCase):
         # Case 3: Live b2 ON (100%), abundant Metal stock -> AI-Planner wants OFF (0%) at t=0 -> emits t=0 DISABLE!
         st_on_abundant = _state_with_single(Resources(0, 300_000, 200_000, 100_000), {"resource2": 100})
         plan_on_abundant = ap.run_ai_planner(
-            st_on_abundant, target_single, params={"reward_weeks": 2, "ga_generations": 0}
+            st_on_abundant,
+            target_single,
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         sm3 = plan_on_abundant["smelting"]
         self.assertEqual(sm3["initial_live_mode"], "on")
@@ -2353,7 +2436,13 @@ class AiPlannerUnitTests(unittest.TestCase):
         plan_mixed = ap.run_ai_planner(
             st_mixed,
             target_mixed,
-            params={"reward_weeks": 2, "ga_generations": 0, "transport_dispatch_delay_minutes": 0},
+            params={
+                "reward_weeks": 2,
+                "ga_generations": 0,
+                "transport_dispatch_delay_minutes": 0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         sm4 = plan_mixed["smelting"]
         self.assertEqual(sm4["initial_live_mode"], "mixed")
@@ -2398,7 +2487,16 @@ class AiPlannerUnitTests(unittest.TestCase):
             ],
             planned_research={"r1": 1, "r2": 1},
         )
-        plan_nob2 = ap.run_ai_planner(st_nob2, target_nob2, params={"reward_weeks": 1, "ga_generations": 0})
+        plan_nob2 = ap.run_ai_planner(
+            st_nob2,
+            target_nob2,
+            params={
+                "reward_weeks": 1,
+                "ga_generations": 0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
+        )
         sm5 = plan_nob2["smelting"]
         self.assertEqual(sm5["initial_live_mode"], "none")
         self.assertEqual(sm5["total_b2_planets"], 0)
@@ -3370,7 +3468,14 @@ class AiPlannerUnitTests(unittest.TestCase):
         base_plan = ap.run_ai_planner(
             state,
             target,
-            params={"reward_weeks": 4, "ga_generations": 2, "ga_population_size": 4, "ga_random_seed": 42},
+            params={
+                "reward_weeks": 4,
+                "ga_generations": 2,
+                "ga_population_size": 4,
+                "ga_random_seed": 42,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         search_base = base_plan["search"]
         self.assertIn("best_parameters", search_base)
@@ -3383,7 +3488,12 @@ class AiPlannerUnitTests(unittest.TestCase):
         base_only_no_ga = ap.run_ai_planner(
             state,
             target,
-            params={"reward_weeks": 4, "ga_generations": 0},
+            params={
+                "reward_weeks": 4,
+                "ga_generations": 0,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         best_baseline_reward = float(base_only_no_ga["search"]["best_reward"])
 
@@ -3396,6 +3506,8 @@ class AiPlannerUnitTests(unittest.TestCase):
                 "reward_weeks": 4,
                 "ga_generations": 0,
                 "warm_start_genes": extreme_seq,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
             },
         )
         ws_search = warm_seq_plan["search"]
@@ -3435,6 +3547,8 @@ class AiPlannerUnitTests(unittest.TestCase):
                 "ga_population_size": 4,
                 "ga_random_seed": 99,
                 "warm_start_genes": warm_dict,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
             },
         )
         wga_search = warm_ga_plan["search"]
@@ -3460,7 +3574,13 @@ class AiPlannerUnitTests(unittest.TestCase):
         warm_bp_plan = ap.run_ai_planner(
             state,
             target,
-            params={"reward_weeks": 4, "ga_generations": 0, "warm_start_genes": bp_payload},
+            params={
+                "reward_weeks": 4,
+                "ga_generations": 0,
+                "warm_start_genes": bp_payload,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         self.assertTrue(warm_bp_plan["search"]["warm_start_used"])
         self.assertEqual(warm_bp_plan["search"]["warm_start_genes"]["value_pig_iron"], 1.0)
@@ -3471,7 +3591,13 @@ class AiPlannerUnitTests(unittest.TestCase):
         cheapest_bp_plan = ap.run_ai_planner(
             state,
             target,
-            params={"reward_weeks": 4, "ga_generations": 0, "warm_start_genes": {"rule": "cheapest"}},
+            params={
+                "reward_weeks": 4,
+                "ga_generations": 0,
+                "warm_start_genes": {"rule": "cheapest"},
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         self.assertFalse(cheapest_bp_plan["search"]["warm_start_used"])
         self.assertEqual(len(cheapest_bp_plan["search"]["strategy_comparisons"]), 3)
@@ -3597,7 +3723,13 @@ class AiPlannerUnitTests(unittest.TestCase):
         plan = ap.run_ai_planner(
             state_38,
             target_cfg,
-            params={"reward_weeks": 4, "ga_generations": 1, "ga_population_size": 4},
+            params={
+                "reward_weeks": 4,
+                "ga_generations": 1,
+                "ga_population_size": 4,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
+            },
         )
         self.assertEqual(plan["summary"]["status"], "reached")
         self.assertTrue(plan["allow_demolition"])

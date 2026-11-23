@@ -81,12 +81,15 @@ def _ship_step_reason(
     b9_live: int,
     b9_eff: int,
     storage_blocked: bool,
+    payback_days: object = None,
 ) -> str:
     r2_cur = max(0, coerce_int((state.researches or {}).get("r2", 0), 0))
     b5_cur = planet.building_level(game_data.FUSION_PLANT_ID)
     cell_e = game_data.solar_cell_energy_per_unit(planet.temperature, r2_cur)
     cmp = game_data.compare_solar_vs_fusion(planet.temperature, b5_cur, r2_cur, energy_needed=float(rem_qty) * cell_e)
     base_reason = f"AI-Planner #{seq}: {game_data.solar_advantage_reason(cmp, cells=rem_qty)}"
+    if isinstance(payback_days, (int, float)) and not isinstance(payback_days, bool):
+        base_reason = f"{base_reason} (payback {float(payback_days):.1f}d)"
     if not allow_shipyard:
         return f"{base_reason} (shipyard disabled)"
     if not allow_planet:
@@ -173,6 +176,7 @@ def reconcile_ships_step(
         b9_live=b9_live,
         b9_eff=b9_eff,
         storage_blocked=storage_blocked,
+        payback_days=step.get("payback_days") if isinstance(step, Mapping) else None,
     )
     return PlannedAction(
         priority="P1",

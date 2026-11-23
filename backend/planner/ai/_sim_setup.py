@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.planner.ai._payback_sim import build_sim_payback_setup
 from backend.planner.ai._problem_queues import summarize_blast_furnace_entries
 from backend.planner.ai._sim_production import ProductionModel
 from backend.planner.ai._sim_types import (
@@ -13,13 +14,15 @@ from backend.planner.ai._sim_types import (
     FinalMetrics,
     SimProblemData,
     Vec4,
+    build_sim_cost_tables,
+    build_sim_horizon_and_rates,
     chain_key_from_object,
     int4_from_object,
     int_mapping,
     list_of_mappings,
     mapping_or_empty,
     reqs_from_object,
-    vec4_from_object,
+    validate_simulator_args,
 )
 from backend.planner.ai._types import PATH_HOURS_PER_WEEK
 from backend.planner.ai.problem import planet_hourly_output
@@ -28,46 +31,6 @@ from backend.planner.config_optimizer import (
     building_time_divisor,
     shipyard_time_divisor,
 )
-
-
-def validate_simulator_args(
-    *,
-    spare_percent: Mapping[str, float] | None,
-    fleet_command_center_level: int | None,
-    reward_weeks: int,
-    weekly_discount: float,
-    transport_dispatch_delay_minutes: float,
-) -> tuple[Vec4, Vec4, int | None, int, float, float]:
-    """Validate simulator hyperparameters and return normalized tuples/scalars."""
-    if int(reward_weeks) < 1:
-        raise ValueError(f"reward_weeks must be at least 1, got {reward_weeks!r}")
-    if not (0.0 < float(weekly_discount) <= 1.0):
-        raise ValueError(f"weekly_discount must be in (0, 1], got {weekly_discount!r}")
-    if fleet_command_center_level is not None and int(fleet_command_center_level) < 0:
-        raise ValueError(f"fleet_command_center_level must be >= 0 or None, got {fleet_command_center_level!r}")
-    if float(transport_dispatch_delay_minutes) < 0.0:
-        raise ValueError(f"transport_dispatch_delay_minutes must be >= 0, got {transport_dispatch_delay_minutes!r}")
-    if spare_percent is not None:
-        if set(spare_percent) != set(RESOURCE_KEYS):
-            raise ValueError(f"spare_percent must set {RESOURCE_KEYS}, got {sorted(spare_percent)}")
-        for resource, pct in spare_percent.items():
-            if not (0.0 <= float(pct) < 100.0):
-                raise ValueError(f"spare_percent[{resource!r}] must be in [0, 100), got {pct!r}")
-    spare_t: Vec4 = (
-        float(spare_percent["pig_iron"]) if spare_percent is not None else 0.0,
-        float(spare_percent["metal"]) if spare_percent is not None else 0.0,
-        float(spare_percent["kryptonite"]) if spare_percent is not None else 0.0,
-        float(spare_percent["spice"]) if spare_percent is not None else 0.0,
-    )
-    keep_t: Vec4 = (
-        1.0 - spare_t[0] / 100.0,
-        1.0 - spare_t[1] / 100.0,
-        1.0 - spare_t[2] / 100.0,
-        1.0 - spare_t[3] / 100.0,
-    )
-    fixed_cc = None if fleet_command_center_level is None else int(fleet_command_center_level)
-    delay_min = min(1440.0, max(0.0, float(transport_dispatch_delay_minutes)))
-    return spare_t, keep_t, fixed_cc, int(reward_weeks), float(weekly_discount), delay_min
 
 
 def _build_initial_blast_furnace(
@@ -187,6 +150,55 @@ def _compute_attack_vectors(
     return fixed_atk, slot_atk, attack
 
 
+def _prepare_rates_and_setup(
+    problem: Mapping[str, object],
+    planets: list[dict[str, object]],
+    steps: list[dict[str, object]],
+    kind: list[str],
+    step_planet: list[int],
+    *,
+    spare_percent: Mapping[str, float] | None,
+    fleet_command_center_level: int | None,
+    reward_weeks: int,
+    weekly_discount: float,
+    transport_dispatch_delay_minutes: float,
+    attack_income: Mapping[str, float],
+    slot_attack_income: Mapping[str, float] | None,
+    valuation_mode: str,
+    payback_window_hours: float,
+    starbase_prices: Vec4 | None,
+) -> tuple[
+    tuple[Vec4, Vec4, int | None, int, float, float],
+    tuple[tuple[float, ...], tuple[float, ...], Vec4],
+    tuple[Vec4, Vec4, Vec4],
+    tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[int], int],
+]:
+    args_t = validate_simulator_args(
+        spare_percent=spare_percent,
+        fleet_command_center_level=fleet_command_center_level,
+        reward_weeks=reward_weeks,
+        weekly_discount=weekly_discount,
+        transport_dispatch_delay_minutes=transport_dispatch_delay_minutes,
+        resource_keys=RESOURCE_KEYS,
+    )
+    rates_t = build_sim_horizon_and_rates(
+        args_t[3], args_t[4], PATH_HOURS_PER_WEEK, game_data.MERCHANT_RATES_IN_SPICE, RESOURCE_KEYS
+    )
+    atk_t = _compute_attack_vectors(planets, attack_income, slot_attack_income, args_t[2])
+    pb_t = build_sim_payback_setup(
+        problem,
+        steps,
+        kind,
+        step_planet,
+        len(planets),
+        rates_t[2],
+        valuation_mode=valuation_mode,
+        payback_window_hours=payback_window_hours,
+        starbase_prices=starbase_prices,
+    )
+    return args_t, rates_t, atk_t, pb_t
+
+
 def build_problem_data(
     problem: Mapping[str, object],
     attack_income: Mapping[str, float],
@@ -198,67 +210,60 @@ def build_problem_data(
     weekly_discount: float = 0.90,
     transport_dispatch_delay_minutes: float = 120.0,
     model_transport_travel: bool = True,
+    valuation_mode: str = "merchant",
+    payback_window_hours: float = 0.0,
+    starbase_prices: Vec4 | None = None,
 ) -> SimProblemData:
     """Validate simulator arguments and extract all immutable step/planet tables from ``problem``."""
-    spare_t, keep_t, fixed_cc, weeks, discount, delay_min = validate_simulator_args(
+    planets, steps = list_of_mappings(problem.get("planets")), list_of_mappings(problem.get("steps"))
+    planet_count = len(planets)
+    init_bf, b2_capable = _build_initial_blast_furnace(problem, planets)
+    kind = [str(s.get("kind") or "") for s in steps]
+    step_planet = [coerce_int(s.get("planet"), -1) for s in steps]
+    args_t, rates_t, atk_t, pb_t = _prepare_rates_and_setup(
+        problem,
+        planets,
+        steps,
+        kind,
+        step_planet,
         spare_percent=spare_percent,
         fleet_command_center_level=fleet_command_center_level,
         reward_weeks=reward_weeks,
         weekly_discount=weekly_discount,
         transport_dispatch_delay_minutes=transport_dispatch_delay_minutes,
+        attack_income=attack_income,
+        slot_attack_income=slot_attack_income,
+        valuation_mode=valuation_mode,
+        payback_window_hours=payback_window_hours,
+        starbase_prices=starbase_prices,
     )
-    week_weights = tuple(discount**week for week in range(weeks))
-    suffix = [0.0] * (weeks + 1)
-    for week in range(weeks - 1, -1, -1):
-        suffix[week] = suffix[week + 1] + PATH_HOURS_PER_WEEK * week_weights[week]
-    merchant_rates: Vec4 = (
-        1.0 / float(game_data.MERCHANT_RATES_IN_SPICE["pig_iron"]),
-        1.0 / float(game_data.MERCHANT_RATES_IN_SPICE["metal"]),
-        1.0 / float(game_data.MERCHANT_RATES_IN_SPICE["kryptonite"]),
-        1.0 / float(game_data.MERCHANT_RATES_IN_SPICE["spice"]),
-    )
-    planets = list_of_mappings(problem.get("planets"))
-    steps = list_of_mappings(problem.get("steps"))
-    fixed_atk, slot_atk, attack = _compute_attack_vectors(planets, attack_income, slot_attack_income, fixed_cc)
-    planet_count = len(planets)
-    research_queue = planet_count
-    init_bf, b2_capable = _build_initial_blast_furnace(problem, planets)
-    kind = [str(s.get("kind") or "") for s in steps]
-    step_planet = [coerce_int(s.get("planet"), -1) for s in steps]
-    costs = [vec4_from_object(s.get("cost")) for s in steps]
-    cost_floor: list[Vec4] = [
-        (
-            c[0] - (1e-9 * c[0] + 1e-6),
-            c[1] - (1e-9 * c[1] + 1e-6),
-            c[2] - (1e-9 * c[2] + 1e-6),
-            c[3] - (1e-9 * c[3] + 1e-6),
-        )
-        for c in costs
-    ]
-    chains = _index_step_chains(steps, kind, step_planet, planet_count, research_queue)
+    costs, cost_floor, cost_spice_eq, base_hours = build_sim_cost_tables(steps)
     return SimProblemData(
         problem=problem,
         planets=planets,
         steps=steps,
-        spare_percent=spare_t,
-        keep=keep_t,
-        fleet_command_center_level=fixed_cc,
-        reward_weeks=weeks,
-        weekly_discount=discount,
-        transport_dispatch_delay_minutes=delay_min,
-        dispatch_delay_hours=delay_min / 60.0,
-        horizon_hours=PATH_HOURS_PER_WEEK * weeks,
-        week_weights=week_weights,
-        suffix_discounted_hours=tuple(suffix),
-        merchant_rates=merchant_rates,
+        spare_percent=args_t[0],
+        keep=args_t[1],
+        fleet_command_center_level=args_t[2],
+        reward_weeks=args_t[3],
+        weekly_discount=args_t[4],
+        transport_dispatch_delay_minutes=args_t[5],
+        dispatch_delay_hours=args_t[5] / 60.0,
+        horizon_hours=PATH_HOURS_PER_WEEK * args_t[3],
+        week_weights=rates_t[0],
+        suffix_discounted_hours=rates_t[1],
+        merchant_rates=rates_t[2],
+        valuation_mode=pb_t[0],
+        price_weights=pb_t[1],
+        payback_window_hours=pb_t[2],
         speedup=coerce_finite_float(problem.get("speedup_factor"), 1.0),
-        fixed_attack=fixed_atk,
-        slot_attack=slot_atk,
-        attack=attack,
+        fixed_attack=atk_t[0],
+        slot_attack=atk_t[1],
+        attack=atk_t[2],
         lab_planet=coerce_int(problem.get("lab_planet"), -1),
         central_planet=coerce_int(problem.get("central_planet"), 0),
         planet_count=planet_count,
-        research_queue=research_queue,
+        research_queue=planet_count,
         queue_count=2 * planet_count + 1,
         temperature=[coerce_int(p.get("temperature_c"), 0) for p in planets],
         fields_max=[coerce_int(p.get("fields_max"), 0) for p in planets],
@@ -278,14 +283,19 @@ def build_problem_data(
         level_to=[coerce_int(s.get("level_to"), 0) for s in steps],
         cost=costs,
         cost_floor=cost_floor,
-        cost_spice_eq=[coerce_finite_float(s.get("cost_spice_eq"), 0.0) for s in steps],
-        base_hours=[coerce_finite_float(s.get("base_hours"), 0.0) for s in steps],
+        cost_spice_eq=cost_spice_eq,
+        base_hours=base_hours,
         research_no_speedup=_step_research_no_speedup(steps),
         queue=[coerce_int(s.get("queue"), -1) for s in steps],
         pay_planet=[coerce_int(s.get("pay_planet"), 0) for s in steps],
         requires=[reqs_from_object(s.get("requires")) for s in steps],
         warehouse_levels=[int4_from_object(s.get("warehouse_levels")) for s in steps],
-        chains=chains,
+        payback_econ_building=pb_t[3],
+        is_economy_step=pb_t[4],
+        is_payback_extra=pb_t[5],
+        initial_non_econ_reserved_fields=pb_t[6],
+        required_target_step_count=pb_t[7],
+        chains=_index_step_chains(steps, kind, step_planet, planet_count, planet_count),
     )
 
 

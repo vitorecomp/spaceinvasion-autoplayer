@@ -469,6 +469,8 @@ class SolarOptimizerAndAiTests(unittest.TestCase):
                 "solar_cells_trial_planet_id": 1,
                 "solar_vs_fusion_cost_ratio": 0.5,
                 "solar_cells_max_per_planet": 500,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
             },
         )
         steps = plan_res["steps"]
@@ -639,6 +641,8 @@ class SolarOptimizerAndAiTests(unittest.TestCase):
                 "solar_cells_mode": "trial",
                 "solar_cells_trial_planet_id": 1,
                 "solar_cells_max_per_planet": 500,
+                "planner_valuation": "merchant",
+                "payback_window_days": 0.0,
             },
         )
         steps = plan_res["steps"]

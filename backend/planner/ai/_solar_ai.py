@@ -153,14 +153,18 @@ def _finalize_solar_target_entry(
     r2_target: int,
     solar_settings: game_data.SolarSettings,
     needs_b9_unlock: bool,
+    crossover_b5: int = -1,
 ) -> None:
     raw_tlvls["b5"] = trimmed_b5
     ms = dict(mapping_or_empty(p_entry.get("missing_ships")))
     ms["s9"] = new_s9_total
     p_entry["missing_ships"] = ms
+    if crossover_b5 >= 0:
+        p_entry["solar_crossover_b5"] = crossover_b5
+    cmp_level = min(trimmed_b5, crossover_b5) if crossover_b5 >= 0 else trimmed_b5
     cmp_hint = game_data.compare_solar_vs_fusion(
         temp_c,
-        trimmed_b5,
+        cmp_level,
         r2_target,
         vs_fusion_cost_ratio=solar_settings.vs_fusion_cost_ratio,
         include_weapons_factory_unlock=needs_b9_unlock,
@@ -228,6 +232,7 @@ def _apply_solar_planet_transform(
         crossover=crossover,
     )
     trial_targets, trimmed_b5, orig_tgt_b5, new_s9_total, e_used, cell_e, target_deficit = solved
+    crossover_b5 = trimmed_b5
 
     if new_s9_total <= 0:
         if orig_tgt_b5 > trimmed_b5 and target_deficit <= 1e-9:
@@ -265,6 +270,7 @@ def _apply_solar_planet_transform(
             r2_target=r2_target,
             solar_settings=solar_settings,
             needs_b9_unlock=needs_b9_unlock,
+            crossover_b5=crossover_b5,
         )
 
 
@@ -339,7 +345,7 @@ def add_solar_ship_steps(
         if needed <= batch_cap and needed <= max(45, hint):
             batches = [needed]
         else:
-            chunk = min(batch_cap, max(hint, math.ceil(needed / 6), 20))
+            chunk = min(batch_cap, max(hint, math.ceil(needed / 12), 20))
             chunk = max(1, chunk)
             batches = []
             rem = needed

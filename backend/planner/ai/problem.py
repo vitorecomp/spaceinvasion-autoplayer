@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import normalize_planet_type
+from backend.planner.ai._payback_expand import expand_payback_candidates, tag_payback_extra_steps
 from backend.planner.ai._problem_in_progress import _extract_live_in_progress_state
 from backend.planner.ai._problem_planets import (
     _extract_explicit_demolition_targets,
@@ -23,7 +24,7 @@ from backend.planner.ai._problem_steps import (
     generate_and_validate_steps,
 )
 from backend.planner.ai._solar_ai import apply_solar_cells_plan_transforms
-from backend.planner.ai._types import GameStateLike, safe_speedup
+from backend.planner.ai._types import GameStateLike, PlanetLike, safe_speedup
 from backend.planner.config_optimizer import (
     build_monotonic_base_times,
     normalize_planet_names_map,
@@ -140,6 +141,74 @@ def _validate_target_config(target_config: Mapping[str, object]) -> Sequence[obj
     return raw_planets
 
 
+def _assemble_problem_payload(
+    *,
+    state: GameStateLike,
+    problem_planets: list[dict[str, object]],
+    owned_normal: Sequence[PlanetLike],
+    used_ids: set[int],
+    central_planet: int,
+    lab_planet: int,
+    speedup: float,
+    allow_demo: bool,
+    research_now: Mapping[str, int],
+    research_target: Mapping[str, int],
+    steps: list[dict[str, object]],
+    in_prog_builds: Sequence[Mapping[str, object]],
+    in_prog_res: Sequence[Mapping[str, object]],
+    in_flight: Sequence[Mapping[str, object]],
+) -> dict[str, object]:
+    stock = aggregate_start_stock(state, problem_planets, used_ids, central_planet)
+    emp_ships, fb_dist, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec = compute_transport_matrices(
+        problem_planets, owned_normal, research_now
+    )
+    init_bf, demo_by_pid = _summarize_problem_meta(problem_planets)
+    return {
+        "speedup_factor": speedup,
+        "planets": problem_planets,
+        "allow_demolition": bool(allow_demo),
+        "demolish_targets": demo_by_pid,
+        "initial_blast_furnace": init_bf,
+        "research_levels": dict(research_now),
+        "research_target": dict(research_target),
+        "lab_planet": lab_planet,
+        "central_planet": central_planet,
+        "start_stock": tuple(stock),
+        "steps": steps,
+        "in_progress_builds": in_prog_builds,
+        "in_progress_research": in_prog_res,
+        "in_flight_arrivals": in_flight,
+        "empire_transport_ships": emp_ships,
+        "fallback_distance_units": fb_dist,
+        "travel_seconds": t_sec,
+        "travel_hours": t_hrs,
+        "distance_units": d_units,
+        "transport_hull_by_planet": hulls,
+        "avg_transport_travel_seconds": round(avg_sec, 2),
+        "max_transport_travel_seconds": round(max_sec, 2),
+        "live_snapshot_ts": max(0.0, coerce_finite_float(state.timestamp, 0.0)),
+        "started_from_live_state": True,
+    }
+
+
+def _extract_problem_inputs(
+    state: GameStateLike,
+    target_config: Mapping[str, object],
+    planet_names: Mapping[str, str] | None,
+) -> tuple[Sequence[object], dict[str, str], bool, float, list[PlanetLike], dict[str, int], dict[str, int]]:
+    raw_planets = _validate_target_config(target_config)
+    merged_names, allow_demo = _resolve_target_meta(target_config, planet_names)
+    raw_inputs = target_config.get("inputs")
+    speed_in = raw_inputs.get("universe_speedup_factor") if isinstance(raw_inputs, Mapping) else None
+    speedup = safe_speedup(state, {"speedup_factor": speed_in})
+    owned_normal = [p for p in state.planets if normalize_planet_type(p) == "normal"]
+    research_now = {str(k): max(0, int(state.researches.get(str(k), 0) or 0)) for k, _ in research_catalog()}
+    raw_pr = target_config.get("planned_research_levels")
+    pr_map: Mapping[str, object] = raw_pr if isinstance(raw_pr, Mapping) else {}
+    research_target = {k: max(research_now[k], max(0, coerce_int(pr_map.get(k, 0), 0))) for k in research_now}
+    return raw_planets, merged_names, allow_demo, speedup, owned_normal, research_now, research_target
+
+
 def build_path_problem(
     state: GameStateLike,
     target_config: Mapping[str, object],
@@ -149,20 +218,12 @@ def build_path_problem(
     demolition_time_factor: float = 1.0,
     planet_names: Mapping[str, str] | None = None,
     solar_settings: game_data.SolarSettings | None = None,
+    expand_economy_beyond_targets: bool = False,
 ) -> dict[str, object]:
     """Build the causal step problem from live ``state`` to ``target_config``."""
-    raw_planets = _validate_target_config(target_config)
-
-    merged_names, allow_demo = _resolve_target_meta(target_config, planet_names)
-    raw_inputs = target_config.get("inputs")
-    speed_in = raw_inputs.get("universe_speedup_factor") if isinstance(raw_inputs, Mapping) else None
-    speedup = safe_speedup(state, {"speedup_factor": speed_in})
-    owned_normal = [p for p in state.planets if normalize_planet_type(p) == "normal"]
-
-    research_now = {str(k): max(0, int(state.researches.get(str(k), 0) or 0)) for k, _ in research_catalog()}
-    raw_pr = target_config.get("planned_research_levels")
-    pr_map: Mapping[str, object] = raw_pr if isinstance(raw_pr, Mapping) else {}
-    research_target = {k: max(research_now[k], max(0, coerce_int(pr_map.get(k, 0), 0))) for k in research_now}
+    raw_planets, merged_names, allow_demo, speedup, owned_normal, research_now, research_target = (
+        _extract_problem_inputs(state, target_config, planet_names)
+    )
 
     problem_planets, used_ids = resolve_problem_planets(
         raw_planets,
@@ -183,6 +244,18 @@ def build_path_problem(
     )
     in_prog_b_max, in_prog_r_max = apply_in_progress_floors(
         problem_planets, research_target, in_prog_builds, in_prog_res
+    )
+    co_research_target = (
+        expand_payback_candidates(
+            problem_planets,
+            lab_planet=lab_planet,
+            research_now=research_now,
+            research_target=research_target,
+            in_prog_b_max=in_prog_b_max,
+            in_prog_r_max=in_prog_r_max,
+        )
+        if expand_economy_beyond_targets
+        else dict(research_target)
     )
     apply_solar_cells_plan_transforms(
         state,
@@ -206,37 +279,24 @@ def build_path_problem(
         base_hours=base_hours,
         speedup=speedup,
     )
-    stock = aggregate_start_stock(state, problem_planets, used_ids, central_planet)
-    emp_ships, fb_dist, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec = compute_transport_matrices(
-        problem_planets, owned_normal, research_now
+    if expand_economy_beyond_targets:
+        tag_payback_extra_steps(steps, problem_planets, co_research_target)
+    return _assemble_problem_payload(
+        state=state,
+        problem_planets=problem_planets,
+        owned_normal=owned_normal,
+        used_ids=used_ids,
+        central_planet=central_planet,
+        lab_planet=lab_planet,
+        speedup=speedup,
+        allow_demo=allow_demo,
+        research_now=research_now,
+        research_target=research_target,
+        steps=steps,
+        in_prog_builds=in_prog_builds,
+        in_prog_res=in_prog_res,
+        in_flight=in_flight,
     )
-    init_bf, demo_by_pid = _summarize_problem_meta(problem_planets)
-    return {
-        "speedup_factor": speedup,
-        "planets": problem_planets,
-        "allow_demolition": bool(allow_demo),
-        "demolish_targets": demo_by_pid,
-        "initial_blast_furnace": init_bf,
-        "research_levels": research_now,
-        "research_target": research_target,
-        "lab_planet": lab_planet,
-        "central_planet": central_planet,
-        "start_stock": tuple(stock),
-        "steps": steps,
-        "in_progress_builds": in_prog_builds,
-        "in_progress_research": in_prog_res,
-        "in_flight_arrivals": in_flight,
-        "empire_transport_ships": emp_ships,
-        "fallback_distance_units": fb_dist,
-        "travel_seconds": t_sec,
-        "travel_hours": t_hrs,
-        "distance_units": d_units,
-        "transport_hull_by_planet": hulls,
-        "avg_transport_travel_seconds": round(avg_sec, 2),
-        "max_transport_travel_seconds": round(max_sec, 2),
-        "live_snapshot_ts": max(0.0, coerce_finite_float(state.timestamp, 0.0)),
-        "started_from_live_state": True,
-    }
 
 
 __all__ = [

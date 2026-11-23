@@ -156,6 +156,9 @@ class SimProblemData:
     week_weights: tuple[float, ...]
     suffix_discounted_hours: tuple[float, ...]
     merchant_rates: Vec4
+    valuation_mode: str
+    price_weights: Vec4
+    payback_window_hours: float
     speedup: float
     fixed_attack: Vec4
     slot_attack: Vec4
@@ -188,6 +191,11 @@ class SimProblemData:
     pay_planet: list[int]
     requires: list[tuple[StepReq, ...]]
     warehouse_levels: list[Int4]
+    payback_econ_building: list[bool]
+    is_economy_step: list[bool]
+    is_payback_extra: list[bool]
+    initial_non_econ_reserved_fields: list[int]
+    required_target_step_count: int
     chains: ChainIndex
 
 
@@ -212,6 +220,16 @@ class FinalMetrics:
     reward_upper_bound: float
 
 
+class AcceleratorOptionLike(Protocol):
+    """Typed structural view of an ``AcceleratorOption`` bundle."""
+
+    step: int
+    needs: dict[int, list[Blocker]]
+    needs_price: float
+    needs_hours: float
+    faster: float
+
+
 class SimulatorView(Protocol):
     """Typed read/query surface of ``EmpirePathSimulator`` used by ``PathStrategy``."""
 
@@ -219,6 +237,10 @@ class SimulatorView(Protocol):
     queue_count: int
     research_queue: int
     lab_planet: int
+    valuation_mode: str
+    price_weights: Vec4
+    payback_window_hours: float
+    problem: Mapping[str, object]
     planets: list[dict[str, object]]
     steps: list[dict[str, object]]
     keep: Vec4
@@ -227,12 +249,24 @@ class SimulatorView(Protocol):
     temperature: list[int]
     fields_max: list[int]
     fields_used: list[int]
+    non_econ_reserved_remaining: list[int]
     kind: list[str]
     step_planet: list[int]
     key: list[str]
     level_to: list[int]
     cost: list[Vec4]
     cost_spice_eq: list[float]
+    payback_econ_building: list[bool]
+    is_economy_step: list[bool]
+    is_payback_extra: list[bool]
+    payback_rejected: dict[int, float | None]
+    step_offer_payback_days: dict[int, float | None]
+    step_enabler_payback_days: dict[int, float | None]
+    heap: list[tuple[float, int]]
+    reserved: int
+    unstarted_targets: int
+    stock: list[float]
+    totals: list[list[float]]
     queue: list[int]
     chain_steps: list[list[int]]
     next_step: list[int]
@@ -278,3 +312,72 @@ class PathStrategyLike(Protocol):
     def begin(self, sim: SimulatorView) -> None: ...
     def review(self, sim: SimulatorView) -> tuple[float, int, bool]: ...
     def proposals(self, sim: SimulatorView, *, forced: bool) -> list[Proposal]: ...
+
+
+def validate_simulator_args(
+    *,
+    spare_percent: Mapping[str, float] | None,
+    fleet_command_center_level: int | None,
+    reward_weeks: int,
+    weekly_discount: float,
+    transport_dispatch_delay_minutes: float,
+    resource_keys: Sequence[str],
+) -> tuple[Vec4, Vec4, int | None, int, float, float]:
+    """Validate simulator hyperparameters and return normalized tuples/scalars."""
+    if int(reward_weeks) < 1:
+        raise ValueError(f"reward_weeks must be at least 1, got {reward_weeks!r}")
+    if not (0.0 < float(weekly_discount) <= 1.0):
+        raise ValueError(f"weekly_discount must be in (0, 1], got {weekly_discount!r}")
+    if fleet_command_center_level is not None and int(fleet_command_center_level) < 0:
+        raise ValueError(f"fleet_command_center_level must be >= 0 or None, got {fleet_command_center_level!r}")
+    if float(transport_dispatch_delay_minutes) < 0.0:
+        raise ValueError(f"transport_dispatch_delay_minutes must be >= 0, got {transport_dispatch_delay_minutes!r}")
+    if spare_percent is not None:
+        if set(spare_percent) != set(resource_keys):
+            raise ValueError(f"spare_percent must set {resource_keys}, got {sorted(spare_percent)}")
+        for resource, pct in spare_percent.items():
+            if not (0.0 <= float(pct) < 100.0):
+                raise ValueError(f"spare_percent[{resource!r}] must be in [0, 100), got {pct!r}")
+    spare_t: Vec4 = tuple(float(spare_percent[rk]) if spare_percent is not None else 0.0 for rk in resource_keys)  # type: ignore[assignment]
+    keep_t: Vec4 = tuple(1.0 - spare_t[i] / 100.0 for i in range(4))  # type: ignore[assignment]
+    fixed_cc = None if fleet_command_center_level is None else int(fleet_command_center_level)
+    delay_min = min(1440.0, max(0.0, float(transport_dispatch_delay_minutes)))
+    return spare_t, keep_t, fixed_cc, int(reward_weeks), float(weekly_discount), delay_min
+
+
+def build_sim_horizon_and_rates(
+    weeks: int,
+    discount: float,
+    hours_per_week: float,
+    rates_in_spice: Mapping[str, float],
+    resource_keys: Sequence[str],
+) -> tuple[tuple[float, ...], tuple[float, ...], Vec4]:
+    """Return ``(week_weights, suffix_discounted_hours, merchant_rates)`` for ``build_problem_data``."""
+    week_weights = tuple(discount**week for week in range(weeks))
+    suffix = [0.0] * (weeks + 1)
+    for week in range(weeks - 1, -1, -1):
+        suffix[week] = suffix[week + 1] + hours_per_week * week_weights[week]
+    merchant_rates: Vec4 = tuple(1.0 / float(rates_in_spice[rk]) for rk in resource_keys)  # type: ignore[assignment]
+    return week_weights, tuple(suffix), merchant_rates
+
+
+def build_sim_cost_tables(
+    steps: Sequence[Mapping[str, object]],
+) -> tuple[list[Vec4], list[Vec4], list[float], list[float]]:
+    """Extract step costs, tolerance floors, spice-eq costs, and base durations."""
+    costs = [vec4_from_object(s.get("cost")) for s in steps]
+    floors: list[Vec4] = [
+        (
+            c[0] - (1e-9 * c[0] + 1e-6),
+            c[1] - (1e-9 * c[1] + 1e-6),
+            c[2] - (1e-9 * c[2] + 1e-6),
+            c[3] - (1e-9 * c[3] + 1e-6),
+        )
+        for c in costs
+    ]
+    return (
+        costs,
+        floors,
+        [coerce_finite_float(s.get("cost_spice_eq"), 0.0) for s in steps],
+        [coerce_finite_float(s.get("base_hours"), 0.0) for s in steps],
+    )

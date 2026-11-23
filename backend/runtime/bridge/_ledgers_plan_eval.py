@@ -171,6 +171,7 @@ def record_plan_eval_sample(
             config=cfg,
             now_ts=now,
             alien_status=get_alien_status(ctx, now_ts=now),
+            plan_result=active_plan_result,
         )
         empire = sample.get("empire")
         if isinstance(empire, dict):

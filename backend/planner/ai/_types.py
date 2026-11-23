@@ -70,6 +70,8 @@ DEFAULT_AI_PLANNER_PARAMS: dict[str, object] = {
     "ga_random_seed": 20261117,
     "pad_generic_colonies": False,
     "transport_dispatch_delay_minutes": 120.0,
+    "planner_valuation": "starbase",
+    "payback_window_days": 14.0,
 }
 
 PATH_GENE_RANGES: dict[str, tuple[float, float]] = {

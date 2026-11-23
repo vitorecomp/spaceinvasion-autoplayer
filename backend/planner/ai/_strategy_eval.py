@@ -6,6 +6,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from backend.core import catalog as game_data
+from backend.planner.ai._payback import starbase_adjusted_planet_gain
+from backend.planner.ai._payback_sim import (
+    eval_research_gain,
+    evaluate_offer_with_payback,
+    starbase_colony_output,
+)
 from backend.planner.ai._sim_types import (
     Blocker,
     PriorityKey,
@@ -15,7 +21,7 @@ from backend.planner.ai._sim_types import (
     int_mapping,
     mapping_or_empty,
 )
-from backend.planner.ai._solar_eval import append_solar_energy_steps, collect_bundle_changes, fill_payback_solar_cells
+from backend.planner.ai._solar_eval import collect_bundle_changes, fill_payback_solar_cells, select_energy_cover_steps
 from backend.planner.ai._types import PATH_ACCELERATOR_KEYS, PATH_MINE_KEYS, PATH_NEVER
 from backend.planner.ai.problem import planet_hourly_output
 from backend.planner.config_optimizer import RESOURCE_KEYS, WAREHOUSE_KEYS, full_cost
@@ -55,21 +61,29 @@ def planet_gain(sim: SimulatorView, planet: int, changes: Mapping[str, int], *, 
         merged = dict(sim.levels[planet])
         for k, v in changes.items():
             merged[k] = int(v)
-        after = planet_hourly_output(
-            sim.planet_totals(planet, merged, sim.solar[planet] + extra_solar, sim.research["r1"], sim.research["r2"])
+        after_totals = sim.planet_totals(
+            planet, merged, sim.solar[planet] + extra_solar, sim.research["r1"], sim.research["r2"]
         )
     else:
-        after = planet_hourly_output(sim.changed_totals(planet, changes))
+        after_totals = sim.changed_totals(planet, changes)
+    after = planet_hourly_output(after_totals)
     before = sim.output[planet]
     keep = sim.keep
     dl_b10 = 0
     if "b10" in changes and sim.fleet_command_center_level is None:
         dl_b10 = max(0, int(changes["b10"]) - sim.levels[planet].get("b10", 0))
-    return (
+    raw_gain: Vec4 = (
         keep[0] * (after[1] - before[1] + dl_b10 * sim.slot_attack[0]),
         keep[1] * (after[2] - before[2] + dl_b10 * sim.slot_attack[1]),
         keep[2] * (after[3] - before[3] + dl_b10 * sim.slot_attack[2]),
         keep[3] * (after[4] - before[4] + dl_b10 * sim.slot_attack[3]),
+    )
+    return (
+        starbase_adjusted_planet_gain(
+            sim, planet, changes, raw_gain=raw_gain, before_totals=sim.totals[planet], after_totals=after_totals
+        )
+        if sim.valuation_mode == "starbase"
+        else raw_gain
     )
 
 
@@ -171,46 +185,18 @@ def energy_steps(sim: SimulatorView, planet: int, totals: Sequence[float]) -> li
     energy_produced, energy_used = totals[6], totals[7]
     if energy_used <= energy_produced + 1e-9:
         return []
-    temperature = sim.temperature[planet]
-    mining, energy = sim.research["r1"], sim.research["r2"]
-    covered = energy_produced
-    needed: list[int] = []
-    chain = sim.build_chains[planet].get("b5")
-    if chain is not None and sim.next_step[chain] < len(sim.chain_steps[chain]):
-        standing = sim.levels[planet].get("b5", 0)
-        standing_energy = sim.level_flows("b5", standing, temperature, mining, energy)[6] if standing > 0 else 0.0
-        for step in sim.chain_steps[chain][sim.next_step[chain] :]:
-            needed.append(step)
-            fusion_energy = sim.level_flows("b5", sim.level_to[step], temperature, mining, energy)[6]
-            covered = energy_produced - standing_energy + fusion_energy
-            if energy_used <= covered + 1e-9:
-                return needed
-    cell_e = game_data.solar_cell_energy_per_unit(temperature, energy)
-    return append_solar_energy_steps(
-        sim, planet, energy_used=energy_used, covered=covered, cell_e=cell_e, needed=needed
+    can_b5_field = (
+        sim.payback_window_hours <= 0.0
+        or sim.fields_used[planet] + sim.non_econ_reserved_remaining[planet] < sim.fields_max[planet]
+    )
+    return select_energy_cover_steps(
+        sim, planet, energy_produced=energy_produced, energy_used=energy_used, can_b5_field=can_b5_field
     )
 
 
 def compute_research_gain(sim: SimulatorView, key: str, cache: dict[str, tuple[int, Vec4]]) -> Vec4:
     """Compute empire-wide hourly net production gain for the next level of ``r1`` or ``r2``."""
-    token = sim.supply_version
-    cached = cache.get(key)
-    if cached is not None and cached[0] == token:
-        return cached[1]
-    mining = sim.research["r1"] + (1 if key == "r1" else 0)
-    energy = sim.research["r2"] + (1 if key == "r2" else 0)
-    outputs = [
-        planet_hourly_output(sim.planet_totals(planet, sim.levels[planet], sim.solar[planet], mining, energy))
-        for planet in range(sim.planet_count)
-    ]
-    gain: Vec4 = (
-        sim.keep[0] * sum(outputs[p][1] - sim.output[p][1] for p in range(sim.planet_count) if sim.founded[p]),
-        sim.keep[1] * sum(outputs[p][2] - sim.output[p][2] for p in range(sim.planet_count) if sim.founded[p]),
-        sim.keep[2] * sum(outputs[p][3] - sim.output[p][3] for p in range(sim.planet_count) if sim.founded[p]),
-        sim.keep[3] * sum(outputs[p][4] - sim.output[p][4] for p in range(sim.planet_count) if sim.founded[p]),
-    )
-    cache[key] = (token, gain)
-    return gain
+    return eval_research_gain(sim, key, cache)
 
 
 def compute_colony_payback(
@@ -239,9 +225,10 @@ def compute_colony_payback(
     s9_price = sum(values[pos] * float(s9_cost.get(resource, 0)) for pos, resource in enumerate(RESOURCE_KEYS))
 
     def supply_value(levels: Mapping[str, int], solar_cnt: int = solar) -> float:
-        output = planet_hourly_output(sim.planet_totals(planet, levels, solar_cnt, mining, energy))
+        totals = sim.planet_totals(planet, levels, solar_cnt, mining, energy)
+        out4 = starbase_colony_output(sim, totals, planet_hourly_output(totals))
         slots = 1 + (levels.get("b10", 0) if fixed_cc is None else fixed_cc)
-        return sum(values[pos] * keep[pos] * (output[pos + 1] + slots * sim.slot_attack[pos]) for pos in range(4))
+        return sum(values[pos] * keep[pos] * (out4[pos] + slots * sim.slot_attack[pos]) for pos in range(4))
 
     def level_price(bkey: str, level: int) -> float:
         cost = full_cost(game_data.building_cost(int(bkey[1:]), level))
@@ -347,6 +334,8 @@ def offer_step(
             enablers[extra] = sim.blockers(extra)
             if enablers[extra]:
                 collect_enablers(sim, enablers[extra], enablers, values)
+    if sim.is_payback_extra[step] and any(b[0] == "field" for b in blockers):
+        return
     if blockers and not enablers:
         return
     cost = list(sim.cost[step])
@@ -359,31 +348,27 @@ def offer_step(
         gain = planet_gain(sim, bundle_planet, changes, extra_solar=extra_solar)
     added = value_of(values, gain)
     own_hours = other_hours = 0.0
-    if added > 0.0 or urgent > 0.0:
+    if added > 0.0 or urgent > 0.0 or (sim.payback_window_hours > 0.0 and sim.is_economy_step[step]):
         own_hours = sim.duration(step)
         queue = sim.queue[step]
         other_hours = sum(sim.duration(enabler) for enabler in enablers if sim.queue[enabler] == queue)
     price = value_of(values, cost)
-    rank = rank_candidate(sim, added, price, urgent, own_hours + other_hours, income_value)
-    if own_hours > 0.0 and added > 0.0:
-        for acc in accelerators:
-            if acc.step in enablers:
-                continue
-            faster_rank = rank_candidate(
-                sim,
-                added,
-                price + acc.needs_price,
-                urgent,
-                own_hours / acc.faster + other_hours + acc.needs_hours,
-                income_value,
-            )
-            if faster_rank > rank:
-                rank = faster_rank
-                price += acc.needs_price
-                other_hours += acc.needs_hours
-                own_hours /= acc.faster
-                enablers = {**enablers, **acc.needs}
-    if rank <= 0.0:
+    ok, rank, price, enablers = evaluate_offer_with_payback(
+        sim,
+        step,
+        gain,
+        cost,
+        enablers,
+        added=added,
+        price=price,
+        urgent=urgent,
+        own_hours=own_hours,
+        other_hours=other_hours,
+        income_value=income_value,
+        accelerators=accelerators,
+        rank_fn=rank_candidate,
+    )
+    if not ok:
         return
     if not enablers:
         entries.append(((rank, -price, -step), step))

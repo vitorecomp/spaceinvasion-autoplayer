@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core.coercion import coerce_int
+from backend.planner.ai._payback_sim import remaining_stopped_by_payback
 from backend.planner.ai._sim_engine import RolloutEngine
 from backend.planner.ai._sim_production import ProductionModel
 from backend.planner.ai._sim_proposals import ProposalDispatcher
@@ -41,6 +42,9 @@ class EmpirePathSimulator:
         weekly_discount: float = 0.90,
         transport_dispatch_delay_minutes: float = 120.0,
         model_transport_travel: bool = True,
+        valuation_mode: str = "merchant",
+        payback_window_hours: float | None = None,
+        starbase_prices: Vec4 | None = None,
     ) -> None:
         data = build_problem_data(
             problem,
@@ -52,6 +56,9 @@ class EmpirePathSimulator:
             weekly_discount=weekly_discount,
             transport_dispatch_delay_minutes=transport_dispatch_delay_minutes,
             model_transport_travel=model_transport_travel,
+            valuation_mode=valuation_mode,
+            payback_window_hours=float(payback_window_hours or 0.0),
+            starbase_prices=starbase_prices,
         )
         self._data = data
         self._prod = ProductionModel(data)
@@ -77,6 +84,13 @@ class EmpirePathSimulator:
         self.week_weights = data.week_weights
         self.suffix_discounted_hours = data.suffix_discounted_hours
         self.merchant_rates = data.merchant_rates
+        self.valuation_mode = data.valuation_mode
+        self.price_weights = data.price_weights
+        self.payback_window_hours = data.payback_window_hours
+        self.payback_econ_building = data.payback_econ_building
+        self.is_economy_step = data.is_economy_step
+        self.is_payback_extra = data.is_payback_extra
+        self._required_target_step_count = data.required_target_step_count
         self.problem = data.problem
         self.planets = data.planets
         self.steps = data.steps
@@ -225,6 +239,10 @@ class EmpirePathSimulator:
         ]
         self.founded: list[bool] = [bool(p.get("founded")) for p in data.planets]
         self.fields_used: list[int] = [sum(lvls.values()) for lvls in self.levels]
+        self.non_econ_reserved_remaining: list[int] = list(data.initial_non_econ_reserved_fields)
+        self.payback_rejected: dict[int, float | None] = {}
+        self.step_offer_payback_days: dict[int, float | None] = {}
+        self.step_enabler_payback_days: dict[int, float | None] = {}
         self.next_step: list[int] = [0] * len(self.chain_steps)
         self.queue_step: list[int] = [-1] * self.queue_count
         self.queue_end: list[float] = [0.0] * self.queue_count
@@ -238,6 +256,7 @@ class EmpirePathSimulator:
         self.end: list[float | None] = [None] * len(self.steps)
         self.unstarted: int = len(self.steps)
         self.unstarted_targets: int = self._target_step_count
+        self.unstarted_required_targets: int = self._required_target_step_count
         self.remaining_builds: list[int] = list(data.chains.builds_per_planet)
         self.need: list[float] = [sum(cost[pos] for cost in self.cost) for pos in range(4)]
         self.work_accelerators: list[float] = [0.0] * count
@@ -310,7 +329,13 @@ class EmpirePathSimulator:
         for _ in range(self.queue_count + 2):
             if not self._dispatcher.start_proposals(self, self.strategy.proposals(self, forced=False)):
                 break
-        if self.reserved < 0 and not self.heap and not self._transport.transit_heap and self.unstarted_targets > 0:
+        if (
+            self.reserved < 0
+            and not self.heap
+            and not self._transport.transit_heap
+            and self.unstarted_targets > 0
+            and (self.payback_window_hours <= 0.0 or self.unstarted_required_targets > 0 or self.clock == 0.0)
+        ):
             allow_forced = (
                 self.clock == 0.0
                 or self.run_limit_hours == PATH_NEVER
@@ -343,20 +368,22 @@ class EmpirePathSimulator:
                 status = "reached"
                 break
             if self.clock >= limit:
-                status = "horizon"
+                status = "reached" if remaining_stopped_by_payback(self) else "horizon"
                 break
             elapsed, until_done, until_transit = self._engine.next_event_step(self)
             if elapsed == PATH_NEVER:
                 if self.reserved < 0 and limit < PATH_NEVER:
                     self._engine.advance(self, max(0.0, limit - self.clock), ends_a_step=False, ends_a_transit=False)
-                    status = "reached" if (self.unstarted_targets == 0 and not self.heap) else "horizon"
+                    status = "reached" if remaining_stopped_by_payback(self) else "horizon"
+                elif self.reserved < 0 and remaining_stopped_by_payback(self):
+                    status = "reached"
                 else:
                     status = "stuck"
                 break
             until_limit = limit - self.clock
             if until_limit < elapsed:
                 self._engine.advance(self, max(0.0, until_limit), ends_a_step=False, ends_a_transit=False)
-                status = "reached" if (self.unstarted_targets == 0 and not self.heap) else "horizon"
+                status = "reached" if remaining_stopped_by_payback(self) else "horizon"
                 break
             events += 1
             if events > event_limit:

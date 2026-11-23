@@ -38,6 +38,7 @@ class SimMutableState(Protocol):
     solar: list[int]
     founded: list[bool]
     fields_used: list[int]
+    non_econ_reserved_remaining: list[int]
     next_step: list[int]
     queue_step: list[int]
     queue_end: list[float]
@@ -49,6 +50,10 @@ class SimMutableState(Protocol):
     end: list[float | None]
     unstarted: int
     unstarted_targets: int
+    unstarted_required_targets: int
+    payback_rejected: dict[int, float | None]
+    step_offer_payback_days: dict[int, float | None]
+    step_enabler_payback_days: dict[int, float | None]
     remaining_builds: list[int]
     need: list[float]
     work_accelerators: list[float]
@@ -239,8 +244,10 @@ class SimStateQueries:
         for position, needed in enumerate(data.warehouse_levels[step]):
             if needed > 0 and needed > pay_levels.get(WAREHOUSE_KEYS[position], 0):
                 result.append(("storage", pay_planet, position, needed))
-        if kind == "build" and sim.fields_used[planet] >= data.fields_max[planet]:
-            result.append(("field", planet))
+        if kind == "build":
+            reserved = sim.non_econ_reserved_remaining[planet] if data.payback_econ_building[step] else 0
+            if sim.fields_used[planet] + reserved >= data.fields_max[planet]:
+                result.append(("field", planet))
         return result
 
     def wait_hours(self, sim: SimMutableState, stock: Sequence[float], step: int) -> float:

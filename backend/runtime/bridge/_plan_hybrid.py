@@ -66,6 +66,57 @@ def _plan_hybrid_abandon_actions(state: GameState, cfg: StrategyConfig) -> list[
     return abandon_actions
 
 
+def _resolve_hybrid_attack_telemetry(
+    ledgers: LedgerTelemetryService,
+    enriched_state: GameState,
+    active_plan_result: Mapping[str, object],
+    adaptive_on: bool,
+    on_compute_live_attack_telemetry: Callable[[GameState], dict[str, object]] | None,
+) -> Mapping[str, object]:
+    raw_atk_tel = active_plan_result.get("attack_telemetry")
+    atk_tel: Mapping[str, object] = (
+        raw_atk_tel
+        if isinstance(raw_atk_tel, Mapping)
+        else (on_compute_live_attack_telemetry(enriched_state) if on_compute_live_attack_telemetry is not None else {})
+    )
+    return ledgers.overlay_realized_loot_locked(atk_tel) if adaptive_on else atk_tel
+
+
+def _idle_complete_pids_for_starbase(
+    enriched_state: GameState,
+    active_plan_result: Mapping[str, object],
+    ai_actions: Sequence[PlannedAction],
+    cfg: StrategyConfig,
+    *,
+    field_conflicts: Sequence[Mapping[str, object]],
+    inbound_cargo: Mapping[int, Resources] | None,
+) -> frozenset[int]:
+    if (
+        str(cfg.planner_valuation or "starbase").strip().lower() != "starbase"
+        or not isinstance(active_plan_result, Mapping)
+        or not active_plan_result
+    ):
+        return frozenset()
+    diag = ai_mod.diagnose_ai_colony_idle_states(
+        enriched_state,
+        active_plan_result,
+        ai_actions=ai_actions,
+        config=cfg,
+        field_conflicts=field_conflicts,
+        inbound_cargo_by_planet=inbound_cargo,
+    )
+    raw_cols = diag.get("colonies")
+    if not isinstance(raw_cols, Sequence) or isinstance(raw_cols, (str, bytes)):
+        return frozenset()
+    return frozenset(
+        pid_v
+        for row in raw_cols
+        if isinstance(row, Mapping)
+        and row.get("state") == "idle_complete"
+        and (pid_v := safe_api_int(row.get("planet_id"), 0)) > 0
+    )
+
+
 def plan_hybrid_ai_actions(
     ctx: BridgeContext,
     ledgers: LedgerTelemetryService,
@@ -91,16 +142,10 @@ def plan_hybrid_ai_actions(
         ctx, enriched_state, active_plan_result, ai_actions, cfg, reserved_cost, prio_needs
     )
     spare_pct = extract_spare_pct(active_plan_result, cfg)
-    raw_atk_tel = active_plan_result.get("attack_telemetry")
-    atk_tel: Mapping[str, object]
-    atk_tel = (
-        raw_atk_tel
-        if isinstance(raw_atk_tel, Mapping)
-        else (on_compute_live_attack_telemetry(enriched_state) if on_compute_live_attack_telemetry is not None else {})
-    )
     adaptive_on = bool(cfg.ai_adaptive_execution)
-    if adaptive_on:
-        atk_tel = ledgers.overlay_realized_loot_locked(atk_tel)
+    atk_tel = _resolve_hybrid_attack_telemetry(
+        ledgers, enriched_state, active_plan_result, adaptive_on, on_compute_live_attack_telemetry
+    )
     inbound_cargo, in_prog_rem, in_prog_res_rem, transport_demand = _build_adaptive_inputs(
         ledgers, enriched_state, active_plan_result, adaptive_on
     )
@@ -131,6 +176,14 @@ def plan_hybrid_ai_actions(
     ]
     hold_program_steps_for_p1_raid_cargo(enriched_state, ai_actions, fleet_actions)
     cleared_overflow_pids: set[int] = set()
+    idle_complete_pids = _idle_complete_pids_for_starbase(
+        enriched_state,
+        active_plan_result,
+        ai_actions,
+        cfg,
+        field_conflicts=field_conflicts,
+        inbound_cargo=inbound_cargo,
+    )
     throttle_actions = plan_ai_blast_furnace_throttles(
         enriched_state,
         ai_actions,
@@ -145,6 +198,7 @@ def plan_hybrid_ai_actions(
         in_progress_research_rem_seconds=in_prog_res_rem,
         enable_donor_smelting=bool(adaptive_on and transport_demand),
         enable_surplus_smelting=bool(adaptive_on),
+        idle_complete_pids=idle_complete_pids,
     )
     _persist_hybrid_post_plan_state(
         ctx,

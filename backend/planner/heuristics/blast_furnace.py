@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 import time
 
 from backend.core.config import StrategyConfig
@@ -246,6 +247,13 @@ def _plan_blast_furnace_throttle(
     return candidate
 
 
+def _resolve_idle_complete_pids(cfg: StrategyConfig, idle_complete_pids: Iterable[int] | None) -> AbstractSet[int]:
+    val = str(getattr(cfg, "planner_valuation", "starbase") or "starbase").strip().lower()
+    if val != "starbase" or not idle_complete_pids:
+        return frozenset()
+    return frozenset(pid_v for raw_pid in idle_complete_pids if (pid_v := _safe_strategy_int(raw_pid, 0)) > 0)
+
+
 def plan_ai_blast_furnace_throttles(
     state: GameState,
     ai_actions: Sequence[PlannedAction],
@@ -262,6 +270,7 @@ def plan_ai_blast_furnace_throttles(
     in_progress_research_rem_seconds: float | None = None,
     enable_donor_smelting: bool = False,
     enable_surplus_smelting: bool = False,
+    idle_complete_pids: Iterable[int] | None = None,
 ) -> list[PlannedAction]:
     """Strict binary (`100%` / `0%`) Blast furnace (`b2`) control for active `ai_planner` mode."""
     _ = (fleet_actions, storage_warn_ratio)
@@ -319,6 +328,8 @@ def plan_ai_blast_furnace_throttles(
         else None
     )
 
+    idle_complete_set = _resolve_idle_complete_pids(cfg, idle_complete_pids)
+
     out: list[PlannedAction] = []
     for planet in target_planets:
         act = _plan_single_colony_ai_throttle(
@@ -334,6 +345,7 @@ def plan_ai_blast_furnace_throttles(
             adaptive_ctx=adaptive_ctx,
             waiting_ai=waiting_ai,
             ready_ai=ready_ai,
+            idle_complete_pids=idle_complete_set,
         )
         if act is not None:
             out.append(act)

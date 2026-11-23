@@ -178,6 +178,8 @@ class StrategyConfig:
     spy_reserved_slots_only: bool = False
     spy_dispatch_planet_id: int = 0
     planner_mode: str = "priority"
+    planner_valuation: str = "starbase"
+    payback_window_days: float = 14.0
     ai_resource_spare_pct: float = 10.0
     ai_adaptive_execution: bool = False
     ga_population_size: int = 24
