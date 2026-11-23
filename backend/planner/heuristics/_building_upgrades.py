@@ -49,6 +49,7 @@ BUILDING_UPGRADE_NAMES: dict[int, str] = {
     4: "Spice mine",
     5: "Fusion plant",
 }
+MAX_BUILDING_UPGRADES_PER_DAY: int = 5
 
 
 def server_day_key_berlin(ts: float | None = None) -> str:
@@ -78,7 +79,7 @@ def lookup_upgrade_entry(buildings: BuildingUpgradeMap, building_id: int) -> Map
 
 
 def select_next_building_upgrade(buildings: BuildingUpgradeMap | None) -> int | None:
-    """Select the next building ID from ``BUILDING_UPGRADE_ORDER`` whose slot quota is not yet met."""
+    """Select the next building ID from ``BUILDING_UPGRADE_ORDER`` with an available free slot."""
     if not isinstance(buildings, Mapping) or not buildings:
         return None
     counts_seen: dict[int, int] = {}
@@ -87,7 +88,9 @@ def select_next_building_upgrade(buildings: BuildingUpgradeMap | None) -> int | 
         counts_seen[bid] = req
         entry = lookup_upgrade_entry(buildings, bid)
         if entry is None:
-            return bid
+            continue
+        if not bool(entry.get("has_free_link", False)):
+            continue
         active_cnt = max(0, coerce_int(entry.get("active"), 0))
         max_cnt = max(0, coerce_int(entry.get("max"), 0))
         if max_cnt > 0 and active_cnt >= max_cnt:
@@ -115,7 +118,7 @@ def plan_building_upgrade_action(
     *,
     now_ts: float | None = None,
 ) -> PlannedAction | None:
-    """Emit at most once per Europe/Berlin day an ``ACTIVATE_BUILDING_UPGRADE`` action when due."""
+    """Emit ``ACTIVATE_BUILDING_UPGRADE`` while free links exist (max 5/day, stops for the day on failure)."""
     if not bool(getattr(cfg, "allow_free_building_upgrades", False)):
         return None
     if state.tutorial is not None and state.tutorial.can_complete:
@@ -133,11 +136,17 @@ def plan_building_upgrade_action(
 
     eff_str: dict[str, object] = {str(k): v for k, v in eff_bu.items()}
     today = server_day_key_berlin(now_ts)
-    last_attempt_day = str(eff_str.get("last_attempt_day") or "").strip()
     last_failure_day = str(eff_str.get("last_failure_day") or "").strip()
-    if last_attempt_day == today or last_failure_day == today:
+    if last_failure_day == today:
         return None
-    if not last_attempt_day and "due" in eff_str and not bool(eff_str.get("due")):
+    if bool(eff_str.get("failed_today")) and str(eff_str.get("today_day_key") or today).strip() == today:
+        return None
+    act_day = str(eff_str.get("activations_today_day") or eff_str.get("today_day_key") or "").strip()
+    if (not act_day or act_day == today) and coerce_int(
+        eff_str.get("activations_today"), 0
+    ) >= MAX_BUILDING_UPGRADES_PER_DAY:
+        return None
+    if "due" in eff_str and not bool(eff_str.get("due")):
         return None
 
     buildings_map = extract_buildings_upgrade_map(eff_bu)
@@ -176,6 +185,7 @@ def plan_building_upgrade_action(
 __all__ = [
     "BUILDING_UPGRADE_NAMES",
     "BUILDING_UPGRADE_ORDER",
+    "MAX_BUILDING_UPGRADES_PER_DAY",
     "extract_buildings_upgrade_map",
     "lookup_upgrade_entry",
     "plan_building_upgrade_action",

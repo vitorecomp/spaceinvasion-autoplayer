@@ -832,9 +832,11 @@
     "bash_blocks": [],
     "blocked_targets": {},
     "building_upgrades": {
+     "activations_today": 0,
+     "activations_today_day": "",
      "attempted_today": false,
      "buildings": {},
-     "due": true,
+     "due": false,
      "failed_today": false,
      "last_attempt_building_id": null,
      "last_attempt_day": "",

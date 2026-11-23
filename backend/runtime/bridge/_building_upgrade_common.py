@@ -7,7 +7,7 @@ import time
 
 from backend.core.catalog import cap_json_int
 from backend.core.redaction import redact_text
-from backend.planner.heuristics import select_next_building_upgrade
+from backend.planner.heuristics import MAX_BUILDING_UPGRADES_PER_DAY, select_next_building_upgrade
 from backend.runtime.bridge._db_gateway_common import _clean_str, _safe_float, _safe_int, server_day_key
 
 
@@ -30,6 +30,16 @@ def normalize_building_upgrades_map(raw: object) -> dict[str, dict[str, object]]
     return out
 
 
+def _activations_for_day(data: Mapping[str, object], today: str, last_success_day: str) -> int:
+    act_day = _clean_str(data.get("activations_today_day")).strip()
+    raw_act = data.get("activations_today")
+    if act_day == today:
+        return max(0, _safe_int(raw_act, 0))
+    if act_day == "" and last_success_day == today:
+        return max(1, _safe_int(raw_act, 1))
+    return 0
+
+
 def build_building_upgrade_status(data: Mapping[str, object], *, now_ts: float | None = None) -> dict[str, object]:
     """Compute normalized `building_upgrades` dashboard/planner status from raw persisted fields."""
     eff_now = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
@@ -48,7 +58,8 @@ def build_building_upgrade_status(data: Mapping[str, object], *, now_ts: float |
     next_bid = select_next_building_upgrade(buildings) if buildings else None
     attempted_today = last_attempt_day == today
     failed_today = last_failure_day == today or (attempted_today and last_attempt_ok is False)
-    due = not attempted_today and not failed_today
+    activations_today = _activations_for_day(data, today, last_success_day)
+    due = bool(next_bid is not None and not failed_today and activations_today < MAX_BUILDING_UPGRADES_PER_DAY)
 
     return {
         "today_day_key": today,
@@ -65,6 +76,8 @@ def build_building_upgrade_status(data: Mapping[str, object], *, now_ts: float |
         "last_failure_ts": _safe_float(data.get("last_failure_ts"), 0.0),
         "last_failure_reason": redact_text(_clean_str(data.get("last_failure_reason"), 400).strip()),
         "total_activations": cap_json_int(max(0, _safe_int(data.get("total_activations"), 0))),
+        "activations_today": cap_json_int(activations_today),
+        "activations_today_day": today if activations_today > 0 else "",
         "next_building_id": next_bid,
         "buildings": buildings,
     }
@@ -91,6 +104,8 @@ def build_building_upgrade_observed_payload(
         "last_failure_ts": cur_norm["last_failure_ts"],
         "last_failure_reason": cur_norm["last_failure_reason"],
         "total_activations": cur_norm["total_activations"],
+        "activations_today": cur_norm["activations_today"],
+        "activations_today_day": cur_norm["activations_today_day"],
         "buildings": buildings if buildings else cur_norm["buildings"],
     }
     return eff_now, payload
@@ -110,6 +125,8 @@ def build_building_upgrade_attempt_payload(
     today = server_day_key(eff_now)
     cur_norm = build_building_upgrade_status(cur, now_ts=eff_now)
     tot_act = _safe_int(cur_norm["total_activations"], 0)
+    prev_today_act = _safe_int(cur_norm["activations_today"], 0)
+    next_today_act = prev_today_act + 1 if succeeded else prev_today_act
     parsed_buildings = normalize_building_upgrades_map(upgrades)
     clean_reason = redact_text(_clean_str(reason, 400).strip()) if not succeeded else ""
 
@@ -128,6 +145,8 @@ def build_building_upgrade_attempt_payload(
         "last_failure_ts": cur_norm["last_failure_ts"] if succeeded else eff_now,
         "last_failure_reason": cur_norm["last_failure_reason"] if succeeded else clean_reason,
         "total_activations": cap_json_int(tot_act + 1) if succeeded else tot_act,
+        "activations_today": cap_json_int(next_today_act),
+        "activations_today_day": today if next_today_act > 0 else "",
         "buildings": parsed_buildings if parsed_buildings else cur_norm["buildings"],
     }
     return eff_now, payload

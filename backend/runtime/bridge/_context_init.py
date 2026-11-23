@@ -137,6 +137,8 @@ def default_building_upgrade_state() -> dict[str, object]:
         "last_failure_ts": 0.0,
         "last_failure_reason": "",
         "total_activations": 0,
+        "activations_today": 0,
+        "activations_today_day": "",
         "buildings": {},
     }
 

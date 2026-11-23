@@ -340,18 +340,17 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
     ),
     SettingSpec(
         key="allow_free_building_upgrades",
-        title="Daily Free Building Upgrades (+3% Output)",
+        title="Free Building Upgrades (+3% Output)",
         group="economy",
         kind="bool",
         default=False,
         control="checkbox",
         bounds_label="default: false · boolean",
-        summary="Activate at most one free +3% building upgrade slot per Europe/Berlin day (never spends Urplasma).",
+        summary="Activate free +3% slots whenever Industry offers a free slot; stops for the day on failure.",
         mechanics_help=(
-            "Schedules P2 ACTIVATE_BUILDING_UPGRADE at most once per Europe/Berlin server day across "
-            "both planner modes, following the fixed priority order (Kryptonite mine, Spice mine, "
-            "Blast furnace, Fusion plant, Pig iron mine up to 5 slots each). Only clicks free (o=0) "
-            "links and only accepts confirm dialogs ending in ': 0'; stops for the day on any failure."
+            "Schedules P2 ACTIVATE_BUILDING_UPGRADE across both modes whenever Industry offers a free "
+            "(o=0) slot (max 5/day Europe/Berlin), in priority order (Kryptonite, Spice, Blast furnace, "
+            "Fusion, Pig iron up to 5 each); only clicks o=0 links with ': 0' confirm, stops on failure."
         ),
     ),
     SettingSpec(

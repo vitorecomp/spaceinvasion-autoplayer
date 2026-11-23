@@ -19,6 +19,9 @@ from backend.planner.heuristics._building_upgrades import (
     BUILDING_UPGRADE_ORDER as BUILDING_UPGRADE_ORDER,
 )
 from backend.planner.heuristics._building_upgrades import (
+    MAX_BUILDING_UPGRADES_PER_DAY as MAX_BUILDING_UPGRADES_PER_DAY,
+)
+from backend.planner.heuristics._building_upgrades import (
     select_next_building_upgrade as select_next_building_upgrade,
 )
 from backend.planner.heuristics._cargo_helpers import (
@@ -246,6 +249,7 @@ __all__ = [
     "INFRA_TRANSPORT_RAID_ALLOWANCE_CARGO",
     "KRYPTONITE_MINE",
     "KRYPTONITE_WAREHOUSE",
+    "MAX_BUILDING_UPGRADES_PER_DAY",
     "METAL_OVERFLOW_RESUME_PCT",
     "METAL_WAREHOUSE",
     "PIG_IRON_MINE",

@@ -335,6 +335,10 @@ class BuildingUpgradesTests(unittest.TestCase):
         self.assertFalse(res_fail.validated)
         self.assertIn("No free slots left", res_fail.message)
         self.assertNotIn("secret_token_999", res_fail.message)
+        self.assertIsNotNone(res_fail.details)
+        assert res_fail.details is not None
+        self.assertIn("No free slots left", str(res_fail.details.get("page_text") or ""))
+        self.assertNotIn("secret_token_999", str(res_fail.details.get("page_text") or ""))
 
         # 3. Dialog text does NOT end with ': 0' -> dismissed and aborted.
         free_el_3 = _StubElement("javascript:buyUpgrade('Kryptonite mine', 3, 0)", "activate")
@@ -420,7 +424,7 @@ class BuildingUpgradesTests(unittest.TestCase):
             self.assertEqual(len(ai_bu), 1)
             self.assertEqual(ai_bu[0].target_id, 3)
 
-            # Once per Europe/Berlin day after success.
+            # Two free links in a row: 1st success refreshes map -> 2nd building (4) is immediately planned & due.
             bu_after_ok = db.record_building_upgrade_attempt(
                 succeeded=True,
                 building_id=3,
@@ -433,25 +437,93 @@ class BuildingUpgradesTests(unittest.TestCase):
                 },
                 ts=day1_ts + 60.0,
             )
-            self.assertFalse(bu_after_ok["due"])
+            self.assertTrue(bu_after_ok["attempted_today"])
+            self.assertEqual(bu_after_ok["activations_today"], 1)
+            self.assertTrue(bu_after_ok["due"])
             self.assertEqual(bu_after_ok["next_building_id"], 4)
+            second_prio = [
+                a
+                for a in plan_actions(st, config=on_cfg, building_upgrades=bu_after_ok, now_ts=day1_ts + 120.0)
+                if a.kind == "ACTIVATE_BUILDING_UPGRADE"
+            ]
+            second_ai = [
+                a
+                for a in plan_fleet_and_attack_actions(
+                    st, config=on_cfg, building_upgrades=bu_after_ok, now_ts=day1_ts + 120.0
+                )
+                if a.kind == "ACTIVATE_BUILDING_UPGRADE"
+            ]
+            self.assertEqual([a.target_id for a in second_prio], [4])
+            self.assertEqual([a.target_id for a in second_ai], [4])
+
+            # After 2nd success exhausts the pool (no free link left) -> next_building_id=None, due=False, no action.
+            bu_no_link = db.record_building_upgrade_attempt(
+                succeeded=True,
+                building_id=4,
+                upgrades={
+                    bid: {"active": (1 if bid in (3, 4) else 0), "max": 5, "has_free_link": False}
+                    for bid in (1, 2, 3, 4, 5)
+                },
+                ts=day1_ts + 180.0,
+            )
+            self.assertFalse(bu_no_link["due"])
+            self.assertIsNone(bu_no_link["next_building_id"])
+            self.assertEqual(bu_no_link["activations_today"], 2)
             self.assertFalse(
                 any(
                     a.kind == "ACTIVATE_BUILDING_UPGRADE"
-                    for a in plan_actions(st, config=on_cfg, building_upgrades=bu_after_ok, now_ts=day1_ts + 3600.0)
+                    for a in plan_actions(st, config=on_cfg, building_upgrades=bu_no_link, now_ts=day1_ts + 240.0)
+                )
+            )
+            self.assertFalse(
+                any(
+                    a.kind == "ACTIVATE_BUILDING_UPGRADE"
+                    for a in plan_fleet_and_attack_actions(
+                        st, config=on_cfg, building_upgrades=bu_no_link, now_ts=day1_ts + 240.0
+                    )
                 )
             )
 
-            # Next day (+25h) -> emits building 4; if attempt fails, stops for rest of day 2 with reason stored.
+            # New free link observed on day 1 -> resumes; hitting 5 activations on one Berlin day engages cap.
+            bu_more_links = db.record_building_upgrades_observed(
+                {
+                    1: {"active": 0, "max": 5, "has_free_link": True},
+                    2: {"active": 0, "max": 5, "has_free_link": True},
+                    3: {"active": 1, "max": 5, "has_free_link": True},
+                    4: {"active": 1, "max": 5, "has_free_link": True},
+                    5: {"active": 0, "max": 5, "has_free_link": True},
+                },
+                ts=day1_ts + 300.0,
+            )
+            self.assertTrue(bu_more_links["due"])
+            self.assertEqual(bu_more_links["next_building_id"], 3)
+            for idx, bid_cap in enumerate((3, 4, 3), start=3):
+                bu_cap = db.record_building_upgrade_attempt(
+                    succeeded=True,
+                    building_id=bid_cap,
+                    upgrades={bid: {"active": 0, "max": 5, "has_free_link": True} for bid in (1, 2, 3, 4, 5)},
+                    ts=day1_ts + 300.0 + idx * 10.0,
+                )
+                self.assertEqual(bu_cap["activations_today"], idx)
+                self.assertEqual(bool(bu_cap["due"]), idx < 5)
+            self.assertFalse(
+                any(
+                    a.kind == "ACTIVATE_BUILDING_UPGRADE"
+                    for a in plan_actions(st, config=on_cfg, building_upgrades=bu_cap, now_ts=day1_ts + 400.0)
+                )
+            )
+
+            # Next day (+25h) resets daily cap -> emits building 3; failure brake stops rest of day 2.
             day2_ts = day1_ts + 25 * 3600.0
             bu_day2 = db.get_building_upgrade_status(now_ts=day2_ts)
+            self.assertEqual(bu_day2["activations_today"], 0)
             self.assertTrue(bu_day2["due"])
             day2_acts = [
                 a
                 for a in plan_actions(st, config=on_cfg, building_upgrades=bu_day2, now_ts=day2_ts)
                 if a.kind == "ACTIVATE_BUILDING_UPGRADE"
             ]
-            self.assertEqual([a.target_id for a in day2_acts], [4])
+            self.assertEqual([a.target_id for a in day2_acts], [3])
 
             bu_failed = db.record_building_upgrade_attempt(
                 succeeded=False,

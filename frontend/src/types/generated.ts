@@ -1519,9 +1519,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
         {
           "key": "allow_free_building_upgrades",
           "id": "cfg-allow_free_building_upgrades",
-          "title": "Daily Free Building Upgrades (+3% Output)",
+          "title": "Free Building Upgrades (+3% Output)",
           "boundsLabel": "default: false · boolean",
-          "description": "Schedules P2 ACTIVATE_BUILDING_UPGRADE at most once per Europe/Berlin server day across both planner modes, following the fixed priority order (Kryptonite mine, Spice mine, Blast furnace, Fusion plant, Pig iron mine up to 5 slots each). Only clicks free (o=0) links and only accepts confirm dialogs ending in ': 0'; stops for the day on any failure.",
+          "description": "Schedules P2 ACTIVATE_BUILDING_UPGRADE across both modes whenever Industry offers a free (o=0) slot (max 5/day Europe/Berlin), in priority order (Kryptonite, Spice, Blast furnace, Fusion, Pig iron up to 5 each); only clicks o=0 links with ': 0' confirm, stops on failure.",
           "control": "checkbox",
           "defaultValue": false
         }
