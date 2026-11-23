@@ -68,6 +68,14 @@ class _CommandFacadeIntelMixin:
     ) -> dict[str, object]:
         return self._ledgers.record_building_upgrades_observed_locked(upgrades)
 
+    def get_game_statistics_locked(self) -> dict[str, object] | None:
+        return self._ledgers.get_game_statistics_locked()
+
+    def record_game_statistics_locked(
+        self, stats: Mapping[str, object], *, ts: float | None = None
+    ) -> dict[str, object] | None:
+        return self._ledgers.record_game_statistics_locked(stats, ts=ts)
+
     def note_transmitter_activation_locked(
         self, *, reward: str = "", free_spins: int | None = None, daily_bonus_collected: bool = False
     ) -> dict[str, object]:

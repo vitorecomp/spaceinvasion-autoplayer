@@ -10,6 +10,8 @@ import bisect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import datetime as dt
+import json
+import math
 
 RESOURCES: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
 STOP_GAP_SECONDS: float = 300.0
@@ -29,6 +31,8 @@ StorageRow = tuple[float, Mapping[str, float], Mapping[str, float]]
 LevelUp = tuple[str, int, int]
 # (ts, id of the process that took the sample, {purpose: pages that process has loaded since it started}).
 PageSample = tuple[float, str, Mapping[str, float]]
+# (ts, {counter_key: cumulative integer counter from action=internalStatistics}).
+GameStatsSample = tuple[float, Mapping[str, float]]
 
 
 @dataclass(frozen=True)
@@ -278,11 +282,85 @@ def page_report_lines(rec: Mapping[str, object]) -> list[str]:
     ]
 
 
+def parse_game_stats_json(value: object) -> dict[str, float]:
+    """Decode `empire_json->'game_stats'`, keeping only finite numeric counters (excluding `read_ts`)."""
+    raw: object = json.loads(value) if isinstance(value, str) else value
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, float] = {}
+    for key, val in raw.items():
+        k_str = str(key)
+        if k_str == "read_ts" or isinstance(val, bool) or not isinstance(val, (int, float)):
+            continue
+        fval = float(val)
+        if math.isfinite(fval):
+            out[k_str] = fval
+    return out
+
+
+def game_stats_delta(samples: Sequence[GameStatsSample], period: Period) -> dict[str, float]:
+    """Difference between the first and last sample inside `period` that carry `game_stats`."""
+    valid: list[dict[str, float]] = []
+    for ts, stats in samples:
+        if not period.holds(ts):
+            continue
+        clean = {
+            str(k): float(v)
+            for k, v in stats.items()
+            if str(k) != "read_ts"
+            and not isinstance(v, bool)
+            and isinstance(v, (int, float))
+            and math.isfinite(float(v))
+        }
+        if clean:
+            valid.append(clean)
+    if len(valid) < 2:
+        return {}
+    first, last = valid[0], valid[-1]
+    return {k: last[k] - first[k] for k in sorted(first.keys() & last.keys())}
+
+
+def game_stats_report_lines(rec: Mapping[str, object]) -> list[str]:
+    """Render game statistics deltas (battles won/lost, units lost, captured & recycled resources)."""
+    raw = rec.get("game_stats")
+    stats = (
+        {
+            str(k): float(v)
+            for k, v in raw.items()
+            if not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(float(v))
+        }
+        if isinstance(raw, Mapping)
+        else {}
+    )
+    if not stats:
+        return ["  game statistics                -"]
+
+    def fmt(key: str) -> str:
+        return f"{stats[key]:,.0f}" if key in stats else "-"
+
+    def res(raw_key: str, spice_key: str) -> str:
+        if raw_key in stats and spice_key in stats:
+            return f"{stats[raw_key]:,.0f} ({stats[spice_key]:,.0f} Spice)"
+        if raw_key in stats:
+            return f"{stats[raw_key]:,.0f}"
+        if spice_key in stats:
+            return f"{stats[spice_key]:,.0f} Spice"
+        return "-"
+
+    return [
+        f"  game statistics                battles won {fmt('battles_won')}, lost {fmt('battles_lost')}; "
+        f"units lost {fmt('units_lost_attack')}",
+        f"    captured / recycled          captured {res('captured_resources', 'captured_resources_spice')}; "
+        f"recycled {res('recycled_resources', 'recycled_resources_spice')}",
+    ]
+
+
 __all__ = [
     "BUILDING_GROUPS",
     "RESOURCES",
     "STOP_GAP_SECONDS",
     "EmpireTimeline",
+    "GameStatsSample",
     "LevelUp",
     "PageSample",
     "Period",
@@ -291,11 +369,14 @@ __all__ = [
     "StorageRow",
     "build_periods",
     "count_by_key",
+    "game_stats_delta",
+    "game_stats_report_lines",
     "growth_pct_per_hour",
     "mean_in_period",
     "overlap_sum",
     "page_report_lines",
     "pages_by_purpose",
+    "parse_game_stats_json",
     "parse_utc",
     "running_stats",
     "spend_by_group",

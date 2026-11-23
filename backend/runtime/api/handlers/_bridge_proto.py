@@ -235,6 +235,12 @@ class BridgeApiFacade(Protocol):
         self, upgrades: Mapping[str, object] | Mapping[int, dict[str, object]]
     ) -> dict[str, object]: ...
 
+    def get_game_statistics_locked(self) -> dict[str, object] | None: ...
+
+    def record_game_statistics_locked(
+        self, stats: Mapping[str, object], *, ts: float | None = None
+    ) -> dict[str, object] | None: ...
+
     def note_transmitter_activation_locked(
         self,
         *,

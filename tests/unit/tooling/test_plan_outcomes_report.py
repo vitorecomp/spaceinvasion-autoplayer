@@ -12,10 +12,13 @@ from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from scripts._plan_outcomes_metrics import (
     EmpireTimeline,
+    GameStatsSample,
     PageSample,
     Period,
     build_periods,
     count_by_key,
+    game_stats_delta,
+    game_stats_report_lines,
     growth_pct_per_hour,
     mean_in_period,
     overlap_sum,
@@ -274,6 +277,81 @@ def test_the_report_reads_the_page_ledger_from_the_samples(pg_dsn: str) -> None:
         report = build_report(conn, build_periods([("first", T0)], until=T0 + HOUR))
     assert report[0]["pages"] == {"attack": 20.0}  # 30 at the last sample, 10 at the one before the period
     assert "  pages loaded                   20" in format_report(report)
+
+
+def test_game_stats_delta_and_report_lines_compute_period_differences(pg_dsn: str) -> None:
+    period = Period("p", T0, T0 + HOUR)
+    samples: list[GameStatsSample] = [
+        (T0 - 300.0, {"battles_won": 100.0, "battles_lost": 2.0}),  # outside period: ignored
+        (
+            T0 + 300.0,
+            {
+                "read_ts": T0 + 250.0,
+                "battles_won": 150.0,
+                "battles_lost": 10.0,
+                "units_lost_attack": 40.0,
+                "captured_resources": 30_000_000.0,
+                "captured_resources_spice": 14_000_000.0,
+                "recycled_resources": 20_000_000.0,
+                "recycled_resources_spice": 8_000_000.0,
+            },
+        ),
+        (
+            T0 + 1800.0,
+            {
+                "read_ts": T0 + 1700.0,
+                "battles_won": 163.0,
+                "battles_lost": 12.0,
+                "units_lost_attack": 64.0,
+                "captured_resources": 32_534_477.0,
+                "captured_resources_spice": 15_039_985.0,
+                "recycled_resources": 33_543_901.0,
+                "recycled_resources_spice": 13_859_130.0,
+            },
+        ),
+        (T0 + HOUR + 60.0, {"battles_won": 999.0, "battles_lost": 99.0}),  # after period: ignored
+    ]
+    delta = game_stats_delta(samples, period)
+    assert delta == {
+        "battles_lost": 2.0,
+        "battles_won": 13.0,
+        "captured_resources": 2_534_477.0,
+        "captured_resources_spice": 1_039_985.0,
+        "recycled_resources": 13_543_901.0,
+        "recycled_resources_spice": 5_859_130.0,
+        "units_lost_attack": 24.0,
+    }
+    assert game_stats_delta(samples[:2], period) == {}
+    assert game_stats_report_lines({"game_stats": {}}) == ["  game statistics                -"]
+    assert game_stats_report_lines({"game_stats": delta}) == [
+        "  game statistics                battles won 13, lost 2; units lost 24",
+        "    captured / recycled          captured 2,534,477 (1,039,985 Spice); recycled 13,543,901 (5,859,130 Spice)",
+    ]
+
+    gw = RuntimeDatabaseGateway.from_dsn(pg_dsn, pool_size=2, max_overflow=0, ensure_ready=True)
+    try:
+        gw.record_plan_eval_sample({"totals": {}, "empire": {}, "colonies": []}, ts=T0 + 60.0)
+        for offset, stats_map in ((300.0, samples[1][1]), (900.0, samples[1][1]), (1800.0, samples[2][1])):
+            gw.record_plan_eval_sample(
+                {"totals": {"total_colonies": 1}, "empire": {"game_stats": dict(stats_map)}, "colonies": []},
+                planner_mode="ai_planner",
+                ts=T0 + offset,
+            )
+    finally:
+        gw.close()
+
+    with psycopg.connect(pg_dsn, autocommit=True) as conn:
+        conn.execute("SET default_transaction_read_only = on")
+        report = build_report(conn, build_periods([("first", T0), ("second", T0 + HOUR)], until=T0 + 2 * HOUR))
+    assert report[0]["game_stats"] == delta
+    assert report[1]["game_stats"] == {}
+    rendered = format_report(report)
+    assert "  game statistics                battles won 13, lost 2; units lost 24" in rendered
+    assert (
+        "    captured / recycled          captured 2,534,477 (1,039,985 Spice); recycled 13,543,901 (5,859,130 Spice)"
+        in rendered
+    )
+    assert "  game statistics                -" in rendered
 
 
 def test_bad_arguments_exit_with_the_usage_code() -> None:

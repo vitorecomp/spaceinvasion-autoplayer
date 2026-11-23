@@ -6,41 +6,22 @@ from collections.abc import Callable, Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
-from backend.runtime.bridge import (
-    _ledgers_adaptive as _adaptive,
-)
-from backend.runtime.bridge import (
-    _ledgers_budgets as _budgets,
-)
-from backend.runtime.bridge import (
-    _ledgers_fleet as _fleet,
-)
-from backend.runtime.bridge import (
-    _ledgers_plan_eval as _plan_eval,
-)
-from backend.runtime.bridge import (
-    _ledgers_production as _prod,
-)
-from backend.runtime.bridge import (
-    _ledgers_queue_enrich as _qenrich,
-)
-from backend.runtime.bridge import (
-    _ledgers_requests as _reqs,
-)
-from backend.runtime.bridge import (
-    _ledgers_telemetry as _tel,
-)
-from backend.runtime.bridge import (
-    _ledgers_transport as _tr,
-)
-from backend.runtime.bridge import (
-    _ledgers_transport_util as _tr_util,
-)
 from backend.runtime.bridge._context import BridgeContext
+import backend.runtime.bridge._ledgers_adaptive as _adaptive
+import backend.runtime.bridge._ledgers_budgets as _budgets
+import backend.runtime.bridge._ledgers_fleet as _fleet
+from backend.runtime.bridge._ledgers_game_stats import _LedgerGameStatsMixin
+import backend.runtime.bridge._ledgers_plan_eval as _plan_eval
+import backend.runtime.bridge._ledgers_production as _prod
+import backend.runtime.bridge._ledgers_queue_enrich as _qenrich
+import backend.runtime.bridge._ledgers_requests as _reqs
+import backend.runtime.bridge._ledgers_telemetry as _tel
+import backend.runtime.bridge._ledgers_transport as _tr
+import backend.runtime.bridge._ledgers_transport_util as _tr_util
 from backend.runtime.bridge._ledgers_tx_bu_mixin import _LedgersTxBuMixin
 
 
-class LedgerTelemetryService(_LedgersTxBuMixin):
+class LedgerTelemetryService(_LedgersTxBuMixin, _LedgerGameStatsMixin):
     """Owns bridge cooldowns, transmitter state, rolling spend ledgers, and telemetry projections."""
 
     def __init__(self, ctx: BridgeContext, *, on_persist_runtime_state: Callable[[], None] | None = None) -> None:

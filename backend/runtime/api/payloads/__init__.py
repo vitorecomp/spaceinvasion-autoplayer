@@ -106,6 +106,7 @@ from backend.runtime.api.payloads.state import (
     StrategyConfigData,
 )
 from backend.runtime.api.payloads.statistics import (
+    GameStatisticsPayload,
     RaidSliceStatsPayload,
     RaidStatsPayload,
     RaidTargetPayload,
@@ -191,6 +192,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     ConfigOptimizerGoalsPayload,
     PodmanStatusPayload,
     DbBackendPayload,
+    GameStatisticsPayload,
     GalaxySweepPayload,
     UniverseStatusData,
     DashboardPayload,
@@ -250,6 +252,7 @@ __all__ = [
     "GalaxyStatsItem",
     "GalaxySweepPayload",
     "GameStatePayload",
+    "GameStatisticsPayload",
     "HealthPayload",
     "HourlyProductionPoint",
     "LootRecycleBucket",

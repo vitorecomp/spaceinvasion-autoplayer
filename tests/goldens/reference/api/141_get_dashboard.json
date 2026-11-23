@@ -7187,6 +7187,7 @@
    "universe_total_systems": 5600,
    "unscanned_systems": 397
   },
+  "game_statistics": null,
   "health": {
    "action_batch_interval_seconds": 120,
    "debug_port": 0,

@@ -1307,6 +1307,39 @@ export interface DbBackendPayload {
   [key: string]: any;
 }
 
+export interface GameStatisticsPayload {
+  read_ts?: number | null;
+  start_date?: string | null;
+  fleet_points?: number | null;
+  building_points?: number | null;
+  research_points?: number | null;
+  total_points?: number | null;
+  pig_iron_mined?: number | null;
+  metal_produced?: number | null;
+  kryptonite_mined?: number | null;
+  spice_mined?: number | null;
+  non_battle_ships_built?: number | null;
+  battleships_built?: number | null;
+  fuel_costs?: number | null;
+  colonization_flights?: number | null;
+  transported_resources_spice?: number | null;
+  transported_resources?: number | null;
+  spy_missions?: number | null;
+  recycled_resources_spice?: number | null;
+  recycled_resources?: number | null;
+  captured_resources_spice?: number | null;
+  captured_resources?: number | null;
+  involved_battles?: number | null;
+  initiated_battles?: number | null;
+  battles_won?: number | null;
+  battles_lost?: number | null;
+  units_destroyed_attack?: number | null;
+  units_lost_attack?: number | null;
+  alien_attacks?: number | null;
+  war_emblems_received?: number | null;
+  synth_energy?: number | null;
+}
+
 export interface GalaxySweepPayload {
   cursor_galaxy?: number;
   cursor_system?: number;
@@ -1389,6 +1422,7 @@ export interface DashboardPayload {
   novnc_url?: string | null;
   db_summary?: Record<string, any> | null;
   db_backend?: DbBackendPayload | null;
+  game_statistics?: GameStatisticsPayload | null;
   galaxy_sweep?: GalaxySweepPayload | null;
   building_upgrades?: Record<string, any> | null;
   universe_status?: UniverseStatusData;

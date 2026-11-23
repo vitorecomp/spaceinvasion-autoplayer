@@ -185,6 +185,7 @@ class BridgeContext:
         self.building_upgrade_state_mem: dict[str, object] = default_building_upgrade_state()
         self.universe_status: dict[str, object] = {}
         self.colony_refusal_state: dict[str, object] = {}
+        self.game_statistics_mem: dict[str, object] | None = None
         self.galaxy_sweep_mem: dict[str, object] = default_galaxy_sweep_state()
         self.sweep_xhr_timestamps: deque[float] = deque()
         self.last_galaxy_browser_coords: tuple[int, int] | None = None

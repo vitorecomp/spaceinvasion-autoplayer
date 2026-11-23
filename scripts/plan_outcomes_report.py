@@ -43,11 +43,14 @@ from scripts._plan_outcomes_metrics import (  # noqa: E402
     StorageRow,
     build_periods,
     count_by_key,
+    game_stats_delta,
+    game_stats_report_lines,
     growth_pct_per_hour,
     mean_in_period,
     overlap_sum,
     page_report_lines,
     pages_by_purpose,
+    parse_game_stats_json,
     parse_utc,
     running_stats,
     spend_by_group,
@@ -153,6 +156,11 @@ def read_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, list[tuple[obj
             "FROM plan_eval_samples WHERE empire_json->'pages' IS NOT NULL AND ts >= %s AND ts < %s ORDER BY ts",
             span,
         ),
+        "game_stats": (
+            "SELECT ts, (empire_json->'game_stats')::text FROM plan_eval_samples "
+            "WHERE empire_json->'game_stats' IS NOT NULL AND ts >= %s AND ts < %s ORDER BY ts",
+            exact,
+        ),
         "speed": ("SELECT state_json->>'speedup_factor' FROM state_snapshots ORDER BY id DESC LIMIT 1", ()),
     }
     return {name: conn.execute(sql, params).fetchall() for name, (sql, params) in queries.items()}
@@ -248,6 +256,9 @@ def _sample_metrics(rows: Mapping[str, list[tuple[object, ...]]], period: Period
         "actions_by_rule": count_by_key(tagged, period),
         "events": count_by_key([(_f(r[0], 0.0), str(r[1])) for r in rows["events"]], period),
         "pages": pages_by_purpose([(_f(r[0], 0.0), str(r[1]), _json_map(r[2])) for r in rows["pages"]], period),
+        "game_stats": game_stats_delta(
+            [(_f(r[0], 0.0), parse_game_stats_json(r[1])) for r in rows["game_stats"]], period
+        ),
     }
 
 
@@ -308,6 +319,7 @@ def format_report(report: Sequence[Mapping[str, object]]) -> str:
             f"  stock on the colonies          {_num(rec['stock_change_per_hour'], scale=1e6, digits=2, suffix='M')} per hour",
             f"  executed actions by kind       {_counts(rec['actions_by_kind'], top=8)}",
             *page_report_lines(rec),
+            *game_stats_report_lines(rec),
             f"  plan evaluation samples        {_num(rec['samples'])}",
             f"    idle with an affordable step {_num(rec['idle_with_affordable_share'], scale=0.01, suffix='%')} of colony time",
             f"    lost to full warehouses      {_num(rec['lost_per_hour'])} per hour",

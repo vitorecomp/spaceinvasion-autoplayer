@@ -177,6 +177,7 @@ def _wire_execution_and_views(
         on_get_planner_jobs_status=planner_jobs.get_planner_jobs_snapshot_locked,
         on_get_transmitter_status=ledgers.get_transmitter_status_locked,
         on_get_building_upgrade_status=ledgers.get_building_upgrade_status_locked,
+        on_get_game_statistics=ledgers.get_game_statistics_locked,
         on_get_galaxy_sweep_state=galaxy_sweep.get_galaxy_sweep_state_locked,
         on_is_galaxy_scan_blocking=galaxy_sweep.is_galaxy_scan_blocking_locked,
         on_has_urgent_p0_escape=_on_has_urgent_p0,

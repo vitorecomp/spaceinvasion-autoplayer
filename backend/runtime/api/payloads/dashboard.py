@@ -19,7 +19,11 @@ from backend.runtime.api.payloads.state import (
     QueueJobData,
     StrategyConfigData,
 )
-from backend.runtime.api.payloads.statistics import RaidStatsPayload, RaidTargetPayload
+from backend.runtime.api.payloads.statistics import (
+    GameStatisticsPayload,
+    RaidStatsPayload,
+    RaidTargetPayload,
+)
 
 
 @dataclass(frozen=True)
@@ -271,6 +275,7 @@ class DashboardPayload:
     novnc_url: str | None = field(default=None, metadata=OPT)
     db_summary: JsonDict | None = field(default=None, metadata=OPT)
     db_backend: DbBackendPayload | None = field(default=None, metadata=OPT)
+    game_statistics: GameStatisticsPayload | None = field(default=None, metadata=OPT)
     galaxy_sweep: GalaxySweepPayload | None = field(default=None, metadata=OPT)
     building_upgrades: JsonDict | None = field(default=None, metadata=OPT)
     universe_status: UniverseStatusData = field(default_factory=UniverseStatusData, metadata=OPT)
