@@ -2,22 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-import math
-
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, literal, or_, select, union_all
 from sqlalchemy.orm import Session
 
-from backend.db.dto import ActiveTargetBlock, BashWindowEntry, RaidStatsSummary, TargetRaidStats
-from backend.db.models import BashBlock, RaidHistory, SpyTarget
-from backend.db.repos._helpers import (
-    RESOURCE_KEYS,
-    is_win_outcome,
-    normalize_coords,
-    normalize_loot_dict,
-    round_ts,
-    spice_equivalent_from_counts,
+from backend.db.dto import ActiveTargetBlock, BashWindowEntry, RaidStatsSummary
+from backend.db.models import BashBlock, BattleReport, RaidHistory, SpyTarget
+from backend.db.queries._raid_stats_calc import (
+    BattleSample,
+    LaunchSample,
+    aggregate_raid_slice_dto,
+    normalize_battle_sample,
 )
+from backend.db.repos._helpers import normalize_coords, round_ts, sanitize_text, to_float
 
 
 def query_bash_window(
@@ -121,58 +117,70 @@ def query_bash_window(
     return tuple(entries)
 
 
-def _aggregate_raid_slice(
-    target_coords: str,
-    rows: Sequence[tuple[str, float, str, dict[str, int], float, bool]],
+def _load_launches_and_battles(
+    session: Session,
     *,
-    ref_ts: float,
-) -> TargetRaidStats:
-    n = len(rows)
-    if n == 0:
-        return TargetRaidStats(target_coords, 0, 0, 0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0.0, None, "")
-    wins = sum(1 for r in rows if r[5])
-    losses = n - wins
-    tot_loot: dict[str, int] = {rk: 0 for rk in RESOURCE_KEYS}
-    tot_sp = 0.0
-    order_weights: list[float] = []
-    combined_weights: list[float] = []
-    sp_values: list[float] = []
-    for idx, r in enumerate(rows):
-        loot = r[3]
-        for rk in RESOURCE_KEYS:
-            tot_loot[rk] += max(0, int(loot.get(rk, 0)))
-        sp = float(r[4])
-        sp_values.append(sp)
-        tot_sp += sp
-        order_w = 0.65 ** ((n - 1) - idx)
-        ts_i = float(r[1])
-        time_w = math.exp(-max(0.0, ref_ts - ts_i) / (3.0 * 86400.0)) if (ts_i > 0.0 and ref_ts > 0.0) else 0.75
-        order_weights.append(order_w)
-        combined_weights.append(order_w * time_w)
-    weight_tot = sum(combined_weights)
-    if weight_tot <= 1e-12:
-        weights = order_weights
-        weight_tot = sum(weights)
-    else:
-        weights = combined_weights
-    weighted_sum = sum(w * sp for w, sp in zip(weights, sp_values, strict=True))
-    last = rows[-1]
-    return TargetRaidStats(
-        target_coords=target_coords,
-        attempts=n,
-        wins=wins,
-        losses=losses,
-        success_rate=round(wins / n, 6),
-        pig_iron=tot_loot["pig_iron"],
-        metal=tot_loot["metal"],
-        kryptonite=tot_loot["kryptonite"],
-        spice=tot_loot["spice"],
-        total_loot_spice_eq=round(tot_sp, 3),
-        avg_loot_spice_eq=round(tot_sp / n, 3),
-        recency_weighted_loot_spice_eq=round(weighted_sum / max(1e-12, weight_tot), 3),
-        last_attacked_ts=float(last[1]),
-        last_outcome=last[2],
+    window_seconds: float | None,
+    active_now: float,
+) -> tuple[
+    list[LaunchSample],
+    list[BattleSample],
+    dict[str, list[LaunchSample]],
+    dict[str, list[BattleSample]],
+]:
+    launch_stmt = select(
+        literal(0).label("is_battle"),
+        RaidHistory.id.label("row_id"),
+        RaidHistory.target_coords.label("coords"),
+        RaidHistory.attacked_ts.label("ts"),
+        RaidHistory.outcome.label("outcome"),
+        literal(0).label("pig_iron"),
+        literal(0).label("metal"),
+        literal(0).label("kryptonite"),
+        literal(0).label("spice"),
+        literal(0.0).label("loot_spice_eq"),
     )
+    battle_stmt = select(
+        literal(1).label("is_battle"),
+        BattleReport.id.label("row_id"),
+        BattleReport.target_coords.label("coords"),
+        BattleReport.ts.label("ts"),
+        BattleReport.outcome.label("outcome"),
+        BattleReport.pig_iron.label("pig_iron"),
+        BattleReport.metal.label("metal"),
+        BattleReport.kryptonite.label("kryptonite"),
+        BattleReport.spice.label("spice"),
+        BattleReport.loot_spice_eq.label("loot_spice_eq"),
+    )
+    if window_seconds is not None:
+        cutoff = active_now - max(0.0, float(window_seconds))
+        launch_stmt = launch_stmt.where(RaidHistory.attacked_ts >= cutoff)
+        battle_stmt = battle_stmt.where(BattleReport.ts >= cutoff)
+    events_sq = union_all(launch_stmt, battle_stmt).subquery("raid_and_battle_events")
+    raw_events = session.execute(
+        select(events_sq).order_by(events_sq.c.is_battle.asc(), events_sq.c.ts.asc(), events_sq.c.row_id.asc())
+    ).all()
+
+    launches_all: list[LaunchSample] = []
+    battles_all: list[BattleSample] = []
+    launches_by_coord: dict[str, list[LaunchSample]] = {}
+    battles_by_coord: dict[str, list[BattleSample]] = {}
+    for ev in raw_events:
+        if int(ev[0]) == 0:
+            item_l = LaunchSample(
+                target_coords=normalize_coords(str(ev[2] or "")),
+                attacked_ts=to_float(ev[3], 0.0),
+                outcome=sanitize_text(ev[4] or ""),
+            )
+            launches_all.append(item_l)
+            if item_l.target_coords:
+                launches_by_coord.setdefault(item_l.target_coords, []).append(item_l)
+        else:
+            item_b = normalize_battle_sample(ev[2], ev[3], ev[4], ev[5], ev[6], ev[7], ev[8], ev[9])
+            battles_all.append(item_b)
+            if item_b.target_coords:
+                battles_by_coord.setdefault(item_b.target_coords, []).append(item_b)
+    return launches_all, battles_all, launches_by_coord, battles_by_coord
 
 
 def query_raid_stats(
@@ -181,36 +189,28 @@ def query_raid_stats(
     window_seconds: float | None = None,
     now_ts: float | None = None,
 ) -> RaidStatsSummary:
-    """Compute overall and per-target raid statistics plus active target blocks in 3 SQL queries."""
+    """Compute overall and per-target raid statistics from launches and battle reports in 3 SQL queries."""
     active_now = round_ts(now_ts)
-    raid_stmt = select(
-        RaidHistory.target_coords,
-        RaidHistory.attacked_ts,
-        RaidHistory.outcome,
-        RaidHistory.loot_json,
+    launches_all, battles_all, launches_by_coord, battles_by_coord = _load_launches_and_battles(
+        session, window_seconds=window_seconds, active_now=active_now
     )
-    if window_seconds is not None:
-        cutoff = active_now - max(0.0, float(window_seconds))
-        raid_stmt = raid_stmt.where(RaidHistory.attacked_ts >= cutoff)
-    raw_raids = session.execute(raid_stmt.order_by(RaidHistory.attacked_ts.asc(), RaidHistory.id.asc())).all()
 
-    norm_rows: list[tuple[str, float, str, dict[str, int], float, bool]] = []
-    grouped: dict[str, list[tuple[str, float, str, dict[str, int], float, bool]]] = {}
-    for r in raw_raids:
-        coords = normalize_coords(str(r[0] or ""))
-        atk_ts = float(r[1] or 0.0)
-        outcome = str(r[2] or "")
-        loot = normalize_loot_dict(str(r[3] or "{}"))
-        sp = round(spice_equivalent_from_counts(loot["pig_iron"], loot["metal"], loot["kryptonite"], loot["spice"]), 3)
-        tup = (coords, atk_ts, outcome, loot, sp, is_win_outcome(outcome, sp))
-        norm_rows.append(tup)
-        if coords:
-            grouped.setdefault(coords, []).append(tup)
-
-    max_row_ts = max((r[1] for r in norm_rows), default=0.0)
+    max_row_ts = max(
+        [*(x.attacked_ts for x in launches_all), *(b.ts for b in battles_all)],
+        default=0.0,
+    )
     ref_ts = active_now if (now_ts is not None and active_now > 0.0) else max_row_ts
-    overall = _aggregate_raid_slice("*", norm_rows, ref_ts=ref_ts)
-    per_target = tuple(_aggregate_raid_slice(coords, grouped[coords], ref_ts=ref_ts) for coords in sorted(grouped))
+    overall = aggregate_raid_slice_dto("*", launches_all, battles_all, ref_ts=ref_ts)
+    all_coords = sorted(launches_by_coord.keys() | battles_by_coord.keys())
+    per_target = tuple(
+        aggregate_raid_slice_dto(
+            coords,
+            launches_by_coord.get(coords, ()),
+            battles_by_coord.get(coords, ()),
+            ref_ts=ref_ts,
+        )
+        for coords in all_coords
+    )
 
     block_rows = session.execute(
         select(

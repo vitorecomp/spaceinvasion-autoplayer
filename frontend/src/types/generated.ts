@@ -1183,6 +1183,74 @@ export interface SpeedBonusState {
   tiers?: SpeedBonusTierItem[];
 }
 
+export interface RaidSliceStatsPayload {
+  attacks?: number;
+  attempts?: number;
+  battles?: number;
+  wins?: number;
+  attack_wins?: number;
+  losses?: number;
+  attack_losses?: number;
+  attacks_pending?: number;
+  success_rate?: number;
+  attack_success_rate?: number;
+  total_loot?: ResourceBundle;
+  avg_loot?: ResourceBundle;
+  total_loot_spice_eq?: number;
+  avg_loot_spice_eq?: number;
+  recency_weighted_loot_spice_eq?: number;
+  last_outcome?: string;
+  last_attacked_ts?: number;
+  last_loot?: ResourceBundle | null;
+  last_loot_spice_eq?: number;
+  last_attack?: Record<string, any> | null;
+  [key: string]: any;
+}
+
+export interface RaidStatsPayload {
+  overall?: RaidSliceStatsPayload;
+  per_target?: Record<string, RaidSliceStatsPayload>;
+  history?: Array<Record<string, any>>;
+  bash_blocks?: Array<Record<string, any>>;
+  blocked_targets?: Record<string, Record<string, any>>;
+  telemetry_summary?: Record<string, any>;
+  transmitter_status?: Record<string, any>;
+  total_24h?: number;
+  [key: string]: any;
+}
+
+export interface RaidTargetPayload {
+  coords?: string;
+  owner?: string;
+  planet_name?: string;
+  status_color?: string;
+  is_inactive?: boolean;
+  is_spacia?: boolean;
+  has_debris?: boolean;
+  has_spy_intel?: boolean;
+  blocked_until_ts?: number;
+  block_reason?: string;
+  bash_hits?: number;
+  last_blocked_ts?: number;
+  attacks?: number;
+  attack_attempts?: number;
+  battles?: number;
+  attack_wins?: number;
+  attack_losses?: number;
+  attacks_pending?: number;
+  attack_success_rate?: number | null;
+  avg_attack_loot?: ResourceBundle | null;
+  avg_attack_loot_spice_eq?: number | null;
+  total_attack_loot?: ResourceBundle | null;
+  total_attack_loot_spice_eq?: number | null;
+  recency_weighted_loot_spice_eq?: number | null;
+  last_attack_outcome?: string;
+  last_attack_loot?: ResourceBundle | null;
+  last_attack_loot_spice_eq?: number | null;
+  last_attack_ts?: number;
+  [key: string]: any;
+}
+
 export interface GameStatePayload {
   universe_id?: number;
   user_id?: number;
@@ -1197,6 +1265,8 @@ export interface GameStatePayload {
   active_queues?: QueueJobData[];
   fleet_alerts?: FleetAlertItem[];
   tutorial?: TutorialState | null;
+  raid_stats?: RaidStatsPayload | null;
+  raid_targets?: RaidTargetPayload[];
   [key: string]: any;
 }
 

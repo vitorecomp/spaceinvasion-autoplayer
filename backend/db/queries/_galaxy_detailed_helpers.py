@@ -6,13 +6,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 import math
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
 from backend.db.models import BattleReport, GalaxySectorHot, RaidHistory
 from backend.db.repos._helpers import (
-    is_win_outcome,
     loads_json_dict,
     loads_json_list,
     normalize_coords,
@@ -145,18 +144,21 @@ def merge_battle_reports(
     owner_sectors_all: dict[str, set[str]],
     active_gal_set: set[int],
     eff_max_g: int,
-) -> tuple[dict[str, float], dict[tuple[int, int], dict[str, set[str]]]]:
-    """Aggregate `battle_reports` loot and backfill defender ownership onto unscanned coords."""
+) -> tuple[dict[str, float], dict[str, int], dict[tuple[int, int], dict[str, set[str]]]]:
+    """Aggregate `battle_reports` loot, won battles, and backfill defender ownership onto unscanned coords."""
+    win_expr = case((func.lower(func.trim(BattleReport.outcome)) == "win", 1), else_=0)
     battle_rows = session.execute(
         select(
             BattleReport.target_coords,
             BattleReport.defender,
             func.coalesce(func.sum(BattleReport.loot_spice_eq), 0.0),
+            func.coalesce(func.sum(win_expr), 0),
         )
         .where(BattleReport.target_coords != "")
         .group_by(BattleReport.target_coords, BattleReport.defender)
     ).all()
     battle_loot_by_coord: dict[str, float] = {}
+    battle_wins_by_coord: dict[str, int] = {}
     battle_extra_owners: dict[tuple[int, int], dict[str, set[str]]] = {}
     for row in battle_rows:
         nc_b = normalize_coords(str(row[0] or ""))
@@ -166,7 +168,9 @@ def merge_battle_reports(
         gb_i, sb_i, _ = gsp
         def_name = sanitize_text(row[1] or "").strip()
         sum_sp = max(0.0, float(row[2] or 0.0))
+        sum_wins = max(0, int(row[3] or 0))
         battle_loot_by_coord[nc_b] = battle_loot_by_coord.get(nc_b, 0.0) + sum_sp
+        battle_wins_by_coord[nc_b] = battle_wins_by_coord.get(nc_b, 0) + sum_wins
         if (
             def_name
             and def_name.lower() != "spacia"
@@ -181,7 +185,7 @@ def merge_battle_reports(
                 owner_sectors_all.setdefault(ok_b, set()).add(f"{gb_i:02d}:{sb_i:03d}")
                 if gb_i in active_gal_set:
                     battle_extra_owners.setdefault((gb_i, sb_i), {}).setdefault(ok_b, set()).add(nc_b)
-    return battle_loot_by_coord, battle_extra_owners
+    return battle_loot_by_coord, battle_wins_by_coord, battle_extra_owners
 
 
 def aggregate_raids_for_sectors(
@@ -194,10 +198,11 @@ def aggregate_raids_for_sectors(
     owner_display: dict[str, str],
     active_gal_set: set[int],
     battle_loot_by_coord: dict[str, float],
+    battle_wins_by_coord: dict[str, int] | None = None,
 ) -> tuple[dict[str, OwnerAgg], dict[tuple[int, int], SectorRaidAgg]]:
-    """Aggregate raid counts, recency decay, and loot by owner and sector."""
+    """Aggregate raid counts, recency decay, won battles, and loot by owner and sector."""
     raid_rows = session.execute(
-        select(RaidHistory.target_coords, RaidHistory.attacked_ts, RaidHistory.outcome, RaidHistory.loot_json).order_by(
+        select(RaidHistory.target_coords, RaidHistory.attacked_ts, RaidHistory.loot_json).order_by(
             RaidHistory.attacked_ts.asc(), RaidHistory.id.asc()
         )
     ).all()
@@ -216,11 +221,10 @@ def aggregate_raids_for_sectors(
         rts = float(rr[1] or 0.0)
         age_r = max(0.0, eff_now - rts) if rts > 0.0 else 0.0
         decay = 0.25 + 0.75 * math.exp(-age_r / (7.0 * 86400.0))
-        loot = normalize_loot_dict(str(rr[3] or "{}"))
+        loot = normalize_loot_dict(str(rr[2] or "{}"))
         sp_eq = round(
             spice_equivalent_from_counts(loot["pig_iron"], loot["metal"], loot["kryptonite"], loot["spice"]), 3
         )
-        won = is_win_outcome(str(rr[2] or ""), sp_eq)
         raid_loot_by_coord[nc_r] = raid_loot_by_coord.get(nc_r, 0.0) + sp_eq
 
         owner_s = coord_owner.get(nc_r, "")
@@ -228,7 +232,6 @@ def aggregate_raids_for_sectors(
             okey = owner_s.lower()
             oa = owner_agg.setdefault(okey, OwnerAgg(owner=owner_display.get(okey, owner_s)))
             oa.raid_count += 1
-            oa.raid_wins += 1 if won else 0
             oa.raid_24h_count += 1 if (rts > 0.0 and age_r <= 86400.0) else 0
             oa.raid_7d_count += 1 if (rts > 0.0 and age_r <= 7.0 * 86400.0) else 0
             oa.recency_raid_score += decay
@@ -238,23 +241,31 @@ def aggregate_raids_for_sectors(
         if gr_i in active_gal_set and 1 <= sr_i <= SYSTEMS_PER_GALAXY:
             sa = sector_agg.setdefault((gr_i, sr_i), SectorRaidAgg())
             sa.direct_raid_count += 1
-            sa.direct_raid_wins += 1 if won else 0
             sa.direct_raid_24h_count += 1 if (rts > 0.0 and age_r <= 86400.0) else 0
             sa.direct_raid_7d_count += 1 if (rts > 0.0 and age_r <= 7.0 * 86400.0) else 0
             sa.direct_recency_raid_score += decay
             sa.direct_loot_spice_eq += sp_eq
             sa.last_attacked_ts = max(sa.last_attacked_ts, rts)
 
-    for nc_b, b_sp in battle_loot_by_coord.items():
-        extra_sp = b_sp - raid_loot_by_coord.get(nc_b, 0.0)
-        if extra_sp <= 0.0:
+    wins_map = battle_wins_by_coord or {}
+    for nc_b in battle_loot_by_coord.keys() | wins_map.keys():
+        if nc_b in own_coords:
+            continue
+        extra_sp = max(0.0, battle_loot_by_coord.get(nc_b, 0.0) - raid_loot_by_coord.get(nc_b, 0.0))
+        b_wins = max(0, int(wins_map.get(nc_b, 0)))
+        if extra_sp <= 0.0 and b_wins <= 0:
             continue
         gsp_b = parse_coords_gsp(nc_b)
-        if gsp_b is not None and (gsp_b[0], gsp_b[1]) in sector_agg:
-            sector_agg[(gsp_b[0], gsp_b[1])].direct_loot_spice_eq += extra_sp
+        if gsp_b is not None and gsp_b[0] in active_gal_set and 1 <= gsp_b[1] <= SYSTEMS_PER_GALAXY:
+            sa_b = sector_agg.setdefault((gsp_b[0], gsp_b[1]), SectorRaidAgg())
+            sa_b.direct_loot_spice_eq += extra_sp
+            sa_b.direct_raid_wins += b_wins
         owner_s = coord_owner.get(nc_b, "")
-        if owner_s and owner_s.lower() in owner_agg:
-            owner_agg[owner_s.lower()].loot_spice_eq += extra_sp
+        if owner_s and nc_b not in spacia_coords and owner_s.lower() != "spacia":
+            okey_b = owner_s.lower()
+            oa_b = owner_agg.setdefault(okey_b, OwnerAgg(owner=owner_display.get(okey_b, owner_s)))
+            oa_b.loot_spice_eq += extra_sp
+            oa_b.raid_wins += b_wins
     return owner_agg, sector_agg
 
 

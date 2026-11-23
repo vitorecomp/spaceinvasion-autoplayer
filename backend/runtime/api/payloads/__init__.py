@@ -105,6 +105,11 @@ from backend.runtime.api.payloads.state import (
     ResourceBundle,
     StrategyConfigData,
 )
+from backend.runtime.api.payloads.statistics import (
+    RaidSliceStatsPayload,
+    RaidStatsPayload,
+    RaidTargetPayload,
+)
 
 # Deterministic declaration order matching frontend/src/types/api.ts dependencies.
 PAYLOAD_MODELS: tuple[type[object], ...] = (
@@ -178,6 +183,9 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     TutorialState,
     SpeedBonusTierItem,
     SpeedBonusState,
+    RaidSliceStatsPayload,
+    RaidStatsPayload,
+    RaidTargetPayload,
     GameStatePayload,
     PlanetGoalEntry,
     ConfigOptimizerGoalsPayload,
@@ -261,6 +269,9 @@ __all__ = [
     "PlannerJobsStatusPayload",
     "PodmanStatusPayload",
     "QueueJobData",
+    "RaidSliceStatsPayload",
+    "RaidStatsPayload",
+    "RaidTargetPayload",
     "RenamePlanetResponse",
     "RenamePlanetTarget",
     "ResourceBundle",

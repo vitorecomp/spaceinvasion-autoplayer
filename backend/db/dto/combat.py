@@ -65,6 +65,12 @@ class TargetRaidStats:
     recency_weighted_loot_spice_eq: float
     last_attacked_ts: float | None
     last_outcome: str
+    attacks: int = 0
+    battles: int = 0
+    attack_wins: int = 0
+    attack_losses: int = 0
+    attacks_pending: int = 0
+    attack_success_rate: float = 0.0
 
 
 @dataclass(frozen=True)

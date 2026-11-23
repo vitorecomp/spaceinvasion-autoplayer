@@ -169,7 +169,7 @@ def _collect_battle_samples(
         elif is_valid_coords(origin) and is_valid_coords(target):
             rt_samples.append(2.0 * _estimate_physics_one_way_seconds(origin, target, fleet_speed_factor=fleet_speed))
         outcome = str(battle.get("outcome") or "").strip().lower()
-        if outcome in ("win", "victory") or ("loss" not in outcome and "defeat" not in outcome and outcome != ""):
+        if outcome == "win":
             wins += 1
         else:
             losses += 1
@@ -203,9 +203,9 @@ def _collect_raid_samples(
         sp_eq = coerce_finite_float(raid.get("loot_spice_eq"), float(game_data.spice_equivalent(loot)))
         spice_eq_samples.append(max(0.0, sp_eq))
         outcome = str(raid.get("outcome") or "").strip().lower()
-        if ("defeat" not in outcome) and ("loss" not in outcome):
+        if outcome == "win":
             wins += 1
-        else:
+        elif outcome in ("loss", "defeat"):
             losses += 1
         explicit_rt = coerce_finite_float(raid.get("round_trip_sec", raid.get("round_trip_seconds")), 0.0)
         explicit_ow = coerce_finite_float(raid.get("one_way_sec", raid.get("one_way_seconds")), 0.0)

@@ -1,0 +1,89 @@
+"""Typed API payload dataclasses for battle-based raid statistics and game statistics."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import ClassVar
+
+from backend.runtime.api.payloads._meta import OPT, JsonDict
+from backend.runtime.api.payloads.state import ResourceBundle
+
+
+@dataclass(frozen=True)
+class RaidSliceStatsPayload:
+    """Overall or per-target raid statistics derived from launches and battle reports."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    attacks: int = field(default=0, metadata=OPT)
+    attempts: int = field(default=0, metadata=OPT)
+    battles: int = field(default=0, metadata=OPT)
+    wins: int = field(default=0, metadata=OPT)
+    attack_wins: int = field(default=0, metadata=OPT)
+    losses: int = field(default=0, metadata=OPT)
+    attack_losses: int = field(default=0, metadata=OPT)
+    attacks_pending: int = field(default=0, metadata=OPT)
+    success_rate: float = field(default=0.0, metadata=OPT)
+    attack_success_rate: float = field(default=0.0, metadata=OPT)
+    total_loot: ResourceBundle = field(default_factory=ResourceBundle, metadata=OPT)
+    avg_loot: ResourceBundle = field(default_factory=ResourceBundle, metadata=OPT)
+    total_loot_spice_eq: float = field(default=0.0, metadata=OPT)
+    avg_loot_spice_eq: float = field(default=0.0, metadata=OPT)
+    recency_weighted_loot_spice_eq: float = field(default=0.0, metadata=OPT)
+    last_outcome: str = field(default="", metadata=OPT)
+    last_attacked_ts: float = field(default=0.0, metadata=OPT)
+    last_loot: ResourceBundle | None = field(default=None, metadata=OPT)
+    last_loot_spice_eq: float = field(default=0.0, metadata=OPT)
+    last_attack: JsonDict | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class RaidStatsPayload:
+    """`raid_stats` object attached to `GameStatePayload` and `attack_results`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    overall: RaidSliceStatsPayload = field(default_factory=RaidSliceStatsPayload, metadata=OPT)
+    per_target: dict[str, RaidSliceStatsPayload] = field(default_factory=dict, metadata=OPT)
+    history: list[JsonDict] = field(default_factory=list, metadata=OPT)
+    bash_blocks: list[JsonDict] = field(default_factory=list, metadata=OPT)
+    blocked_targets: dict[str, JsonDict] = field(default_factory=dict, metadata=OPT)
+    telemetry_summary: JsonDict = field(default_factory=dict, metadata=OPT)
+    transmitter_status: JsonDict = field(default_factory=dict, metadata=OPT)
+    total_24h: int = field(default=0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class RaidTargetPayload:
+    """Enriched per-target row inside `GameStatePayload.raid_targets` and espionage payloads."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    coords: str = field(default="", metadata=OPT)
+    owner: str = field(default="", metadata=OPT)
+    planet_name: str = field(default="", metadata=OPT)
+    status_color: str = field(default="", metadata=OPT)
+    is_inactive: bool = field(default=False, metadata=OPT)
+    is_spacia: bool = field(default=False, metadata=OPT)
+    has_debris: bool = field(default=False, metadata=OPT)
+    has_spy_intel: bool = field(default=False, metadata=OPT)
+    blocked_until_ts: float = field(default=0.0, metadata=OPT)
+    block_reason: str = field(default="", metadata=OPT)
+    bash_hits: int = field(default=0, metadata=OPT)
+    last_blocked_ts: float = field(default=0.0, metadata=OPT)
+    attacks: int = field(default=0, metadata=OPT)
+    attack_attempts: int = field(default=0, metadata=OPT)
+    battles: int = field(default=0, metadata=OPT)
+    attack_wins: int = field(default=0, metadata=OPT)
+    attack_losses: int = field(default=0, metadata=OPT)
+    attacks_pending: int = field(default=0, metadata=OPT)
+    attack_success_rate: float | None = field(default=None, metadata=OPT)
+    avg_attack_loot: ResourceBundle | None = field(default=None, metadata=OPT)
+    avg_attack_loot_spice_eq: float | None = field(default=None, metadata=OPT)
+    total_attack_loot: ResourceBundle | None = field(default=None, metadata=OPT)
+    total_attack_loot_spice_eq: float | None = field(default=None, metadata=OPT)
+    recency_weighted_loot_spice_eq: float | None = field(default=None, metadata=OPT)
+    last_attack_outcome: str = field(default="", metadata=OPT)
+    last_attack_loot: ResourceBundle | None = field(default=None, metadata=OPT)
+    last_attack_loot_spice_eq: float | None = field(default=None, metadata=OPT)
+    last_attack_ts: float = field(default=0.0, metadata=OPT)

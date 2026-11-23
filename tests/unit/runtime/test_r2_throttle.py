@@ -33,6 +33,7 @@ from backend.runtime.commander_client import (
 from backend.core.config import StrategyConfig
 from backend.parsing.models import (
     GalaxySlot,
+    InboxMessage,
     SpyReport,
 )
 from backend.runtime.reloader import snapshot_mtimes
@@ -47,10 +48,9 @@ from backend.core.model import (
     TutorialTask,
     game_state_from_dict,
 )
-from tests.pg_harness import open_test_db as GameDatabase, run_pg_query
+from tests.pg_harness import run_pg_query
 from backend.core.model import PlannedAction
 from backend.planner.heuristics import (
-    BLAST_FURNACE,
     FUSION_PLANT,
     PIG_IRON_MINE,
     plan_actions,
@@ -1211,22 +1211,54 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
                     "02:380:04",
                     attacked_ts=1100.0,
                     is_exempt=True,
-                    outcome="Victory",
-                    loot={"pig_iron": 6000, "metal": 0, "kryptonite": 0, "spice": 0},
+                    outcome="Dispatched attack",
                 )
-                bridge._db.record_raid("02:380:04", attacked_ts=1200.0, is_exempt=True, outcome="Defeat", loot={})
+                bridge._db.record_raid("02:380:04", attacked_ts=1200.0, is_exempt=True, outcome="Dispatched attack")
+                bridge._db.record_game_messages(
+                    [
+                        InboxMessage(
+                            msg_uid="r2-f19-win",
+                            category="battle_report",
+                            coords="02:380:04",
+                            subject="Battle report",
+                            body_text="Battle report",
+                            parsed_data={
+                                "outcome": "win",
+                                "loot": {"pig_iron": 6000, "metal": 0, "kryptonite": 0, "spice": 0},
+                            },
+                        )
+                    ],
+                    ts=1150.0,
+                )
+                bridge._db.record_game_messages(
+                    [
+                        InboxMessage(
+                            msg_uid="r2-f19-loss",
+                            category="battle_report",
+                            coords="02:380:04",
+                            subject="Battle report",
+                            body_text="Battle report",
+                            parsed_data={"outcome": "loss", "loot": {}},
+                        )
+                    ],
+                    ts=1250.0,
+                )
                 bridge.ctx.last_snapshot_at = time.monotonic()
                 st_dict = bridge.get_state(include_buildings=True)
                 rt_map = {t["coords"]: t for t in st_dict["raid_targets"]}
                 t4 = rt_map["02:380:04"]
                 self.assertEqual(t4["attack_attempts"], 2)
+                self.assertEqual(t4["attacks"], 2)
+                self.assertEqual(t4["battles"], 2)
                 self.assertEqual(t4["attack_wins"], 1)
+                self.assertEqual(t4["attack_losses"], 1)
+                self.assertEqual(t4["attacks_pending"], 0)
                 self.assertAlmostEqual(t4["attack_success_rate"], 0.5)
                 self.assertIsNotNone(t4["avg_attack_loot"])
                 self.assertGreater(t4["avg_attack_loot_spice_eq"], 0.0)
                 self.assertGreater(t4["total_attack_loot_spice_eq"], 0.0)
                 self.assertGreater(t4["recency_weighted_loot_spice_eq"], 0.0)
-                self.assertEqual(t4["last_attack_outcome"], "Defeat")
+                self.assertEqual(t4["last_attack_outcome"], "loss")
                 self.assertEqual(t4["last_attack_loot_spice_eq"], 0.0)
                 self.assertEqual(t4["last_attack_ts"], 1200.0)
 
@@ -3072,7 +3104,6 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
     def test_home_freshness_ttl_queue_clearing_prereq_cache_and_ship_qty_affordability(self) -> None:
         from tests.e2e.harness import FakeClock, FakeDriver, FakeSpaceInvasionServer
         from backend.core.model import (
-            ResearchOffer,
             UnitOffer,
         )
 

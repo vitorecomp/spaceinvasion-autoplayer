@@ -19,6 +19,7 @@ from backend.runtime.api.payloads.state import (
     QueueJobData,
     StrategyConfigData,
 )
+from backend.runtime.api.payloads.statistics import RaidStatsPayload, RaidTargetPayload
 
 
 @dataclass(frozen=True)
@@ -122,6 +123,8 @@ class GameStatePayload:
     active_queues: list[QueueJobData] = field(default_factory=list, metadata=OPT)
     fleet_alerts: list[FleetAlertItem] = field(default_factory=list, metadata=OPT)
     tutorial: TutorialState | None = field(default=None, metadata=OPT)
+    raid_stats: RaidStatsPayload | None = field(default=None, metadata=OPT)
+    raid_targets: list[RaidTargetPayload] = field(default_factory=list, metadata=OPT)
 
 
 @dataclass(frozen=True)

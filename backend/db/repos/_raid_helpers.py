@@ -9,7 +9,6 @@ from backend.db.dto import BashBlockRecord, BattleReportRecord, RaidHistoryRecor
 from backend.db.models import BashBlock, BattleReport, RaidHistory
 from backend.db.repos._helpers import (
     clamp_int64,
-    is_win_outcome,
     normalize_coords,
     normalize_loot_dict,
     round_ts,
@@ -57,7 +56,7 @@ def raid_to_dto(row: RaidHistory) -> RaidHistoryRecord:
         outcome=row.outcome,
         loot_json=row.loot_json,
         loot_spice_eq=loot_sp,
-        won=is_win_outcome(row.outcome, loot_sp),
+        won=False,
     )
 
 

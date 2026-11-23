@@ -241,17 +241,12 @@ _LOSS_TOKENS: tuple[str, ...] = (
     "timeout",
     "intercept",
 )
-_WIN_TOKENS: tuple[str, ...] = (
-    "win",
-    "won",
-    "vict",
-    "succ",
-    "loot",
-    "plunder",
-    "captur",
-    "ok",
-    "dispatch",
-)
+_WIN_TOKENS: tuple[str, ...] = ("win", "won", "vict", "succ", "loot", "plunder", "captur")
+
+
+def is_battle_win(outcome: object) -> bool:
+    """Return True only when a battle report's outcome is `'win'`."""
+    return sanitize_text(outcome).strip().lower() == "win"
 
 
 def spice_equivalent_from_counts(pig_iron: int, metal: int, kryptonite: int, spice: int) -> float:
@@ -375,6 +370,7 @@ __all__ = [
     "coord_query_variants",
     "dumps_json",
     "dumps_json_unsorted",
+    "is_battle_win",
     "is_non_recycle_notice_text",
     "is_win_outcome",
     "json_dumps",

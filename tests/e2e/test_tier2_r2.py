@@ -15,6 +15,7 @@ import commander
 from tests.e2e.fixtures import make_midgame_state
 from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer
 from backend.core.config import StrategyConfig
+from backend.parsing.models import InboxMessage
 from tests.pg_harness import open_test_db as GameDatabase
 
 
@@ -880,29 +881,58 @@ class TestTier2R2(unittest.TestCase):
             try:
                 self.assertTrue(hasattr(db1, "get_raid_stats"), "GameDatabase missing get_raid_stats() (F19)")
                 db1.record_state_snapshot(make_midgame_state())
-                # 7 wins & 3 losses across 2 targets, newer attacks yield higher loot on 02:380:04
+                # 7 wins & 3 losses across 2 targets, newer battles yield higher loot on 02:380:04
                 for i in range(6):
-                    db1.record_raid(
-                        "02:380:04",
-                        attacked_ts=1_700_000_000.0 + i * 3600.0,
-                        is_exempt=True,
-                        outcome="Victory looted",
-                        loot={"pig_iron": 6000 * (i + 1), "metal": 0, "kryptonite": 0, "spice": 0},
+                    ts_i = 1_700_000_000.0 + i * 3600.0
+                    db1.record_raid("02:380:04", attacked_ts=ts_i, is_exempt=True, outcome="Dispatched attack")
+                    db1.record_game_messages(
+                        [
+                            InboxMessage(
+                                msg_uid=f"t2-b4-{i}",
+                                category="battle_report",
+                                coords="02:380:04",
+                                subject="Battle report",
+                                body_text="Battle report",
+                                parsed_data={
+                                    "outcome": "win",
+                                    "loot": {"pig_iron": 6000 * (i + 1), "metal": 0, "kryptonite": 0, "spice": 0},
+                                },
+                            )
+                        ],
+                        ts=ts_i + 300.0,
                     )
                 for i in range(3):
-                    db1.record_raid(
-                        "02:380:05",
-                        attacked_ts=1_700_000_000.0 + i * 3600.0,
-                        is_exempt=False,
-                        outcome="Aborted: combat defeated / lost fleet",
-                        loot={},
+                    ts_i = 1_700_000_000.0 + i * 3600.0
+                    db1.record_raid("02:380:05", attacked_ts=ts_i, is_exempt=False, outcome="Dispatched attack")
+                    db1.record_game_messages(
+                        [
+                            InboxMessage(
+                                msg_uid=f"t2-b5-loss-{i}",
+                                category="battle_report",
+                                coords="02:380:05",
+                                subject="Battle report",
+                                body_text="Battle report Winner: 2",
+                                parsed_data={"outcome": "loss", "loot": {}},
+                            )
+                        ],
+                        ts=ts_i + 300.0,
                     )
-                db1.record_raid(
-                    "02:380:05",
-                    attacked_ts=1_700_020_000.0,
-                    is_exempt=False,
-                    outcome="Victory looted",
-                    loot={"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 2000},
+                db1.record_raid("02:380:05", attacked_ts=1_700_020_000.0, is_exempt=False, outcome="Dispatched attack")
+                db1.record_game_messages(
+                    [
+                        InboxMessage(
+                            msg_uid="t2-b5-win-3",
+                            category="battle_report",
+                            coords="02:380:05",
+                            subject="Battle report",
+                            body_text="Battle report",
+                            parsed_data={
+                                "outcome": "win",
+                                "loot": {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 2000},
+                            },
+                        )
+                    ],
+                    ts=1_700_020_300.0,
                 )
             finally:
                 db1.close()

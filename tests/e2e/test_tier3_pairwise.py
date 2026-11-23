@@ -23,6 +23,7 @@ from backend.core.model import (
     EnergyBalance,
     Resources,
 )
+from backend.parsing.models import InboxMessage
 from tests.pg_harness import open_test_db as GameDatabase
 from backend.core.model import PlannedAction
 from backend.planner.heuristics import (
@@ -890,19 +891,29 @@ class TestTier3Pairwise(unittest.TestCase):
             try:
                 self.assertTrue(hasattr(db, "get_raid_stats"), "GameDatabase missing get_raid_stats()")
                 for i in range(6):
-                    db.record_raid(
-                        "02:380:04",
-                        attacked_ts=1_700_000_000.0 + i * 60,
-                        is_exempt=True,
-                        outcome="Victory",
-                        loot={"pig_iron": 15000, "metal": 10000},
-                    )
-                    db.record_raid(
-                        "02:380:05",
-                        attacked_ts=1_700_000_000.0 + i * 60,
-                        is_exempt=True,
-                        outcome="Defeat / bounced",
-                        loot={},
+                    ts_i = 1_700_000_000.0 + i * 60
+                    db.record_raid("02:380:04", attacked_ts=ts_i, is_exempt=True, outcome="Dispatched attack")
+                    db.record_raid("02:380:05", attacked_ts=ts_i, is_exempt=True, outcome="Dispatched attack")
+                    db.record_game_messages(
+                        [
+                            InboxMessage(
+                                msg_uid=f"pw-b4-{i}",
+                                category="battle_report",
+                                coords="02:380:04",
+                                subject="Battle report",
+                                body_text="Battle report",
+                                parsed_data={"outcome": "win", "loot": {"pig_iron": 15000, "metal": 10000}},
+                            ),
+                            InboxMessage(
+                                msg_uid=f"pw-b5-{i}",
+                                category="battle_report",
+                                coords="02:380:05",
+                                subject="Battle report",
+                                body_text="Battle report Winner: 2",
+                                parsed_data={"outcome": "loss", "loot": {}},
+                            ),
+                        ],
+                        ts=ts_i + 30,
                     )
                 mirror = getattr(db, "attack_history_path", None) or (h.db_path.parent / "attack_history.json")
             finally:
