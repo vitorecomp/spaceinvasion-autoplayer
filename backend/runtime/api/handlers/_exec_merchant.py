@@ -27,6 +27,7 @@ _PROMOTED_MERCHANT_KEYS: tuple[str, ...] = (
     "fee_detected",
     "given",
     "received",
+    "verify_note",
 )
 
 

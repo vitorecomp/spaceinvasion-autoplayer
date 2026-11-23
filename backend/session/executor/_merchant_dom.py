@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import contextlib
+import logging
 import math
 import re
 from typing import Protocol, runtime_checkable
@@ -12,12 +13,14 @@ from selenium.common.exceptions import NoSuchElementException, WebDriverExceptio
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
-from backend.parsing.trade import TradePageData, trade_page_to_dict
+from backend.parsing.trade import TRADE_RES_ID_TO_KEY, TradePageData, trade_page_to_dict
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._frames_inspect import PageFramesSnapshot
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike, call_with_optional_priority
 from backend.session.executor._protocols import BrowserClientLike
 from backend.session.limiter import RateLimitError
+
+_LOGGER = logging.getLogger(__name__)
 
 SECURITY_ERRORS: tuple[type[BaseException], ...] = (
     RateLimitError,
@@ -26,6 +29,7 @@ SECURITY_ERRORS: tuple[type[BaseException], ...] = (
 )
 _NAVI_MERCHANT_ENTRY_RE = re.compile(r"(?:action\s*=\s*internalTrade\b|['\"]internalTrade['\"])", re.IGNORECASE)
 _URPLASMA_RE = re.compile(r"urplasma", re.IGNORECASE)
+_PLAIN_DOM_INT_RE = re.compile(r"^\s*\d[\d.,\s]*\s*$")
 
 
 @runtime_checkable
@@ -291,6 +295,29 @@ def wait_trade_reload_html(client: BrowserClientLike, *, nav_token: str | None) 
 
 
 MERCHANT_PRODUCTION_DRIFT_SECONDS: float = 120.0
+_READ_LIVE_RESS_JS = (
+    "return (typeof ress !== 'undefined' && Array.isArray(ress) && ress.length >= 4) ? ress.slice(0, 4) : null;"
+)
+
+
+def read_live_trade_stocks_before_submit(
+    client: BrowserClientLike,
+    form: WebElementLike,
+    fallback_stocks: Mapping[str, int],
+) -> dict[str, int]:
+    """Read live planet stocks directly from the open `internalTrade` page right before submit click."""
+    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+        raw_arr = client.driver.execute_script(_READ_LIVE_RESS_JS)
+        if isinstance(raw_arr, (list, tuple)) and len(raw_arr) >= 4:
+            vals = [float(v) for v in raw_arr[:4] if not isinstance(v, bool) and isinstance(v, (int, float))]
+            if len(vals) == 4 and all(math.isfinite(v) and v >= 0.0 for v in vals):
+                return {TRADE_RES_ID_TO_KEY[i + 1]: max(0, math.floor(vals[i])) for i in range(4)}
+    dom_stocks: dict[str, int] = {}
+    for rid, key in TRADE_RES_ID_TO_KEY.items():
+        raw_txt = _read_attr_or_text(form, f"step1Amt-{rid}")
+        if _PLAIN_DOM_INT_RE.fullmatch(raw_txt) and (parsed := parse_dom_int(raw_txt)) is not None:
+            dom_stocks[key] = parsed
+    return dom_stocks if len(dom_stocks) == 4 else {**dict(fallback_stocks), **dom_stocks}
 
 
 def verify_post_trade_deltas(
@@ -302,53 +329,51 @@ def verify_post_trade_deltas(
     to_key: str,
     amount: int,
     expected_receive: int,
+    before_stocks: Mapping[str, int] | None = None,
 ) -> tuple[bool, str, dict[str, object]]:
-    """Verify reloaded `internalTrade` stocks reflect `-amount` (within 2 min prod drift) and `>= expected_receive`."""
+    """Verify reloaded `internalTrade` received stock rose by `>= expected_receive`; log given-side drift as note."""
     if after_page is None:
         return False, "Post-trade verification failed: reloaded page did not parse as internalTrade.", {}
+    after_dict = trade_page_to_dict(after_page)
     if planet_id > 0 and after_page.planet_id is not None and after_page.planet_id != planet_id:
-        return (
-            False,
-            f"Post-trade verification failed: reloaded planet {after_page.planet_id} != expected {planet_id}.",
-            {"after": trade_page_to_dict(after_page)},
-        )
-    if from_key not in before_page.stocks or to_key not in before_page.stocks:
-        return (
-            False,
-            "Post-trade verification failed: pre-trade stocks missing from parsed page.",
-            {"after": trade_page_to_dict(after_page)},
-        )
+        msg = f"Post-trade verification failed: reloaded planet {after_page.planet_id} != expected {planet_id}."
+        return False, msg, {"after": after_dict}
+    eff_before = dict(before_stocks) if before_stocks is not None else dict(before_page.stocks)
+    if from_key not in eff_before or to_key not in eff_before:
+        return False, "Post-trade verification failed: pre-trade stocks missing from trade page.", {"after": after_dict}
     if from_key not in after_page.stocks or to_key not in after_page.stocks:
-        return (
-            False,
-            "Post-trade verification failed: post-trade stocks missing from reloaded page.",
-            {"after": trade_page_to_dict(after_page)},
-        )
-    from_delta = int(after_page.stocks[from_key]) - int(before_page.stocks[from_key])
-    to_delta = int(after_page.stocks[to_key]) - int(before_page.stocks[to_key])
+        msg = "Post-trade verification failed: post-trade stocks missing from reloaded page."
+        return False, msg, {"after": after_dict}
+    from_delta = int(after_page.stocks[from_key]) - int(eff_before[from_key])
+    to_delta = int(after_page.stocks[to_key]) - int(eff_before[to_key])
     prod_from = float(before_page.production_per_sec.get(from_key, after_page.production_per_sec.get(from_key, 0.0)))
     max_drift = max(0, math.ceil(max(0.0, prod_from) * MERCHANT_PRODUCTION_DRIFT_SECONDS))
     from_lo, from_hi = -amount, -amount + max_drift
+    verify_note = ""
+    if to_delta >= expected_receive and not (from_lo <= from_delta <= from_hi):
+        verify_note = (
+            f"{from_key} delta {from_delta:+,} outside expected [{from_lo:+,}, {from_hi:+,}] "
+            f"(concurrent landing/production); {to_key} delta {to_delta:+,} >= {expected_receive:+,}."
+        )
+        _LOGGER.info("Merchant trade verified with note: %s", verify_note)
     verify_info: dict[str, object] = {
-        "after": trade_page_to_dict(after_page),
-        "before_stocks": dict(before_page.stocks),
+        "after": after_dict,
+        "before_stocks": eff_before,
         "after_stocks": dict(after_page.stocks),
         "from_delta": from_delta,
         "to_delta": to_delta,
         "expected_from_range": [from_lo, from_hi],
         "expected_to_min": expected_receive,
         "max_from_drift": max_drift,
+        "verify_note": verify_note,
     }
-    if not (from_lo <= from_delta <= from_hi and to_delta >= expected_receive):
-        return (
-            False,
-            (
-                f"Post-trade verification mismatch (no retry): {from_key} delta {from_delta:+,} "
-                f"(expected [{from_lo:+,}, {from_hi:+,}]), {to_key} delta {to_delta:+,} "
-                f"(expected >= {expected_receive:+,})."
-            ),
-            verify_info,
+    if to_delta < expected_receive:
+        err = (
+            f"Post-trade verification mismatch (no retry): {to_key} delta {to_delta:+,} "
+            f"(expected >= {expected_receive:+,}); {from_key} delta {from_delta:+,} "
+            f"(expected [{from_lo:+,}, {from_hi:+,}])."
         )
+        return False, err, verify_info
     return True, "", verify_info
 
 
@@ -361,6 +386,7 @@ __all__ = [
     "navi_has_merchant_entry",
     "open_merchant_page",
     "parse_dom_int",
+    "read_live_trade_stocks_before_submit",
     "readback_and_verify_offer_form",
     "type_amount_input",
     "verify_post_trade_deltas",
