@@ -1,4 +1,4 @@
-"""Typed API payload dataclasses for navigation and frame-inspection commands (`navigate`, `page_frames`)."""
+"""Typed API payload dataclasses for navigation and frame-inspection commands (`navigate`, `page_frames`, `menu_refresh`)."""
 
 from __future__ import annotations
 
@@ -48,3 +48,25 @@ class NavigatePayload:
     galaxy: int | None = field(default=None, metadata=OPT)
     system: int | None = field(default=None, metadata=OPT)
     html: str | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class MenuLinkItem:
+    """Single `(action, text)` entry extracted from the `Navi` menu frame."""
+
+    action: str
+    text: str
+
+
+@dataclass(frozen=True)
+class MenuRefreshPayload:
+    """Response envelope for `menu_refresh` command."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool = field(default=True, metadata=OPT)
+    command: str = field(default="menu_refresh", metadata=OPT)
+    links: list[MenuLinkItem] = field(default_factory=list, metadata=OPT)
+    added: list[MenuLinkItem] = field(default_factory=list, metadata=OPT)
+    removed: list[MenuLinkItem] = field(default_factory=list, metadata=OPT)
+    html_bytes: int = field(default=0, metadata=OPT)

@@ -36,8 +36,8 @@
   "F_Hauptframe:internalSynth": 1,
   "F_Hauptframe:internalUniverse": 1,
   "F_Hauptframe:internalWeaponFactory": 2,
-  "F_Navi:internalMenu": 1,
+  "F_Navi:internalMenu": 2,
   "F_planets:internalPlanetsOverview": 13
  },
- "page_views_total": 58
+ "page_views_total": 59
 }

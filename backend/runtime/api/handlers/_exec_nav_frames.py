@@ -139,7 +139,7 @@ def resolve_navigate_action_source(
 
 
 def register_page_frames_handler(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register the read-only `page_frames` browser inspection command."""
+    """Register read-only `page_frames` and `menu_refresh` browser inspection commands."""
     registry.command(
         "page_frames",
         needs_browser=True,
@@ -147,3 +147,54 @@ def register_page_frames_handler(registry: CommandRegistry[BrowserBridgeFacade])
         summary="Inspect open game-window frames without loading any page.",
         params=PageFramesParams,
     )(cmd_page_frames)
+    registry.command(
+        "menu_refresh",
+        needs_browser=True,
+        mutates=False,
+        summary="Reload only the Navi menu frame once and return its current and diffed links.",
+        params=MenuRefreshParams,
+    )(cmd_menu_refresh)
+
+
+@dataclass(frozen=True)
+class MenuRefreshParams:
+    """Parameters for `menu_refresh`."""
+
+
+def _unique_menu_link_pairs(html: str) -> list[tuple[str, str]]:
+    seen: set[tuple[str, str]] = set()
+    out: list[tuple[str, str]] = []
+    for item in extract_menu_action_links(html):
+        pair = (item.action, item.text)
+        if pair not in seen:
+            seen.add(pair)
+            out.append(pair)
+    return out
+
+
+def cmd_menu_refresh(bridge: BrowserBridgeFacade, _params: MenuRefreshParams) -> dict[str, object]:
+    """Handle `menu_refresh` by reloading only the `Navi` frame and diffing menu links."""
+
+    def _run(session: BrowserCommandSession) -> dict[str, object]:
+        client = session.get_client()
+        if client.driver is None:
+            raise SpaceInvasionAuthError("Browser driver is not attached.")
+        snap = client.refresh_menu_frame(priority="interactive")
+        before_pairs = _unique_menu_link_pairs(snap.before_html)
+        after_pairs = _unique_menu_link_pairs(snap.after_html)
+        before_set = set(before_pairs)
+        after_set = set(after_pairs)
+        added_pairs = [pair for pair in after_pairs if pair not in before_set]
+        removed_pairs = [pair for pair in before_pairs if pair not in after_set]
+        return sanitize_json_dict(
+            {
+                "ok": True,
+                "command": "menu_refresh",
+                "links": [{"action": act, "text": txt} for act, txt in after_pairs],
+                "added": [{"action": act, "text": txt} for act, txt in added_pairs],
+                "removed": [{"action": act, "text": txt} for act, txt in removed_pairs],
+                "html_bytes": len(snap.after_html),
+            }
+        )
+
+    return run_browser_command(bridge, "menu_refresh", {}, _run)

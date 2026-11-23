@@ -73,6 +73,8 @@ from backend.runtime.api.payloads.intel import (
     UniverseResearchMaxRow,
 )
 from backend.runtime.api.payloads.navigate import (
+    MenuLinkItem,
+    MenuRefreshPayload,
     NavigatePayload,
     PageFrameInfo,
     PageFramesPayload,
@@ -237,6 +239,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     PageFrameInfo,
     PageFramesPayload,
     NavigatePayload,
+    MenuLinkItem,
+    MenuRefreshPayload,
 )
 
 __all__ = [
@@ -298,6 +302,8 @@ __all__ = [
     "HourlyProductionPoint",
     "LootRecycleBucket",
     "LootRecycleSummary",
+    "MenuLinkItem",
+    "MenuRefreshPayload",
     "NavigatePayload",
     "NotificationItem",
     "NotificationsState",
