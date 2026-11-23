@@ -6,9 +6,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TypeVar
 
+from backend.combat.slot_yardstick import (
+    SLOT_RESERVE_HOLD_NEEDLE,
+    SlotYardstickSnapshot,
+    format_slot_yardstick_hold_tag,
+    is_low_value_flight,
+    parse_reason_rph,
+)
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
-from backend.core.raid_slots import is_large_raid
+from backend.core.raid_slots import is_large_raid, is_priority_raid_slot_action
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _FleetContext, _S8PoolEntry
 from backend.planner.heuristics._fleet_helper_builds import _ColonizeSortKey, _ColonySpySortKey
@@ -30,6 +37,7 @@ class _SlotReservations:
     tr_res_by_planet: dict[int, int]
     col_res_by_planet: dict[int, int]
     st_res_by_planet: dict[int, int]
+    yardstick: SlotYardstickSnapshot | None = None
 
     def spy_res_for(self, ctx: _FleetContext, p_obj: PlanetState) -> int:
         has_spy_demand_p = (
@@ -55,7 +63,39 @@ class _SlotReservations:
             - self.st_res_by_planet.get(p_obj.planet_id, 0),
         )
 
-    def gate_non_spy_slot(self, ctx: _FleetContext, act: PlannedAction) -> PlannedAction:
+    def free_low_slots(self, ctx: _FleetContext, p_obj: PlanetState, *, dispatched_low: int = 0) -> int | None:
+        del ctx
+        if self.yardstick is None or not self.yardstick.enabled:
+            return None
+        col = self.yardstick.colony_for(p_obj.planet_id)
+        if col is None or not col.cap_active:
+            return None
+        return max(0, col.low_cap - col.in_flight_low - max(0, int(dispatched_low)))
+
+    def is_low_value_for(
+        self,
+        p_obj: PlanetState,
+        *,
+        kind: str,
+        priority: str,
+        rph: float,
+        is_priority: bool = False,
+    ) -> bool:
+        if self.yardstick is None or not self.yardstick.enabled:
+            return False
+        col = self.yardstick.colony_for(p_obj.planet_id)
+        if col is None or not col.cap_active:
+            return False
+        return is_low_value_flight(kind=kind, priority=priority, rph=rph, r_hi=col.R_hi, is_priority=is_priority)
+
+    def gate_non_spy_slot(
+        self,
+        ctx: _FleetContext,
+        act: PlannedAction,
+        *,
+        rph: float | None = None,
+        low_dispatched: int = 0,
+    ) -> PlannedAction:
         p_obj = ctx.planet_by_id.get(act.planet_id, ctx.pools.origin)
         max_p_slots = ctx.max_slots_for(p_obj)
         used_p_slots = ctx.used_slots_for(p_obj)
@@ -86,6 +126,26 @@ class _SlotReservations:
                     )
                 return (
                     replace(act, executable_now=False, reason=rsn) if act.executable_now or rsn != act.reason else act
+                )
+        eff_rph = rph if rph is not None else (parse_reason_rph(act.reason) or 0.0)
+        if self.is_low_value_for(
+            p_obj,
+            kind=act.kind,
+            priority=act.priority,
+            rph=eff_rph,
+            is_priority=is_priority_raid_slot_action(act),
+        ):
+            rem_low = self.free_low_slots(ctx, p_obj, dispatched_low=low_dispatched)
+            if rem_low is not None and rem_low <= 0 and self.yardstick is not None:
+                col_m = self.yardstick.colony_for(p_obj.planet_id)
+                low_cap_val = col_m.low_cap if col_m is not None else 0
+                rsn_low = act.reason
+                if SLOT_RESERVE_HOLD_NEEDLE not in rsn_low.lower():
+                    rsn_low = f"{rsn_low} {format_slot_yardstick_hold_tag(low_cap_val, max_p_slots)}".strip()
+                return (
+                    replace(act, executable_now=False, reason=rsn_low)
+                    if act.executable_now or rsn_low != act.reason
+                    else act
                 )
         return act
 

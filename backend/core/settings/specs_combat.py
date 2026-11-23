@@ -5,6 +5,7 @@ from __future__ import annotations
 from backend.core.settings.schema import SettingSpec
 from backend.core.settings.specs_convoy import CONVOY_SPECS
 from backend.core.settings.specs_runtime import RUNTIME_SPECS
+from backend.core.settings.specs_slot_yardstick import SLOT_YARDSTICK_SPECS
 
 COMBAT_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -205,6 +206,7 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
             "missions remain exempt."
         ),
     ),
+    *SLOT_YARDSTICK_SPECS,
     SettingSpec(
         key="raid_cargo_auto",
         title="Auto-Grow Raid Transmitter Fleet",
