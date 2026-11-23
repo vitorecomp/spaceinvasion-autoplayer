@@ -344,6 +344,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("064_universe_research_max", "universe_research_max"),
     _cmd("065_attack_results", "attack_results"),
     _cmd("066_recycler_results", "recycler_results"),
+    _cmd("066b_ship_ledger", "ship_ledger"),
     _cmd("067_fleet_planner_get", "fleet_planner_get"),
     _cmd("068_plan_priority_after_scans", "plan", dry_run=True),
     _cmd("069_combat_overview_after_scans", "combat_overview", refresh=True),

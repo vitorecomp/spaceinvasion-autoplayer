@@ -21,6 +21,7 @@ from backend.db.queries import (
     query_colony_candidates,
     query_raid_stats_detailed,
     query_recent_raids_for_bash,
+    query_ship_ledger,
 )
 from backend.db.repos import GameMessageInput
 from backend.parsing.inbox import is_non_recycle_fleet_notice_text
@@ -357,6 +358,24 @@ class _CombatGatewayMixin(_GatewayCore):
                 for nc, item in summary.by_coords.items()
             },
         }
+
+    def get_ship_ledger(
+        self,
+        *,
+        own_nickname: str = "",
+        owned_ships_by_key: Mapping[str, int] | None = None,
+        limit: int = 500,
+        now_ts: float | None = None,
+    ) -> dict[str, object]:
+        """Return chronological Built / Lost / Settled ship events and per-hull totals."""
+        with self._store.session() as session:
+            return query_ship_ledger(
+                session,
+                own_nickname=own_nickname,
+                owned_ships_by_key=owned_ships_by_key,
+                limit=limit,
+                now_ts=now_ts,
+            )
 
 
 __all__ = ["_CombatGatewayMixin"]

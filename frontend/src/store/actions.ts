@@ -391,6 +391,8 @@ export function createConsoleActions(
         void refreshers.refreshColoniesView({ background: true });
       } else if (curPage === "attacks") {
         void refreshers.refreshAttacksView();
+      } else if (curPage === "ship-log") {
+        void refreshers.refreshShipLogView();
       } else if (curPage === "recyclers") {
         void refreshers.refreshRecyclersView();
       } else if (curPage === "buildings" || (curPage as string) === "research") {
@@ -504,6 +506,8 @@ export function createConsoleActions(
       void refreshers.refreshColoniesView();
     } else if (target === "attacks") {
       void refreshers.refreshAttacksView();
+    } else if (target === "ship-log") {
+      void refreshers.refreshShipLogView();
     } else if (target === "recyclers") {
       void refreshers.refreshRecyclersView();
     } else if (target === "action-graph") {
@@ -610,6 +614,7 @@ export function createConsoleActions(
     setEspData: (d) => store.setEspData(d),
     setColonyData: (d) => store.setColonyData(d),
     setAtkData: (d) => store.setAtkData(d),
+    setShipLogData: (d) => store.setShipLogData(d),
     setRecData: (d) => store.setRecData(d),
     setActionGraphData: (d) => store.setActionGraphData(d),
     setPlannerJobsStatus: (s) => store.setPlannerJobsStatus(s),

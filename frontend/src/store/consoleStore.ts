@@ -333,6 +333,10 @@ export function createConsoleStore(options: CreateConsoleStoreOptions = {}): Con
     setState({ atkData: data }, { persist: true, touchHydratedAt: Boolean(data) });
   };
 
+  const setShipLogData: ConsoleStore["setShipLogData"] = (data) => {
+    setState({ shipLogData: data }, { persist: true, touchHydratedAt: Boolean(data) });
+  };
+
   const setRecData: ConsoleStore["setRecData"] = (data) => {
     setState({ recData: data }, { persist: true, touchHydratedAt: Boolean(data) });
   };
@@ -420,6 +424,7 @@ export function createConsoleStore(options: CreateConsoleStoreOptions = {}): Con
     setEspData,
     setColonyData,
     setAtkData,
+    setShipLogData,
     setRecData,
     setLastOptimizerSummary,
     setNotifications,

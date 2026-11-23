@@ -8,6 +8,7 @@ export type PageKey =
   | "research"
   | "combat"
   | "fleet-control"
+  | "ship-log"
   | "sectors"
   | "espionage"
   | "colonies"
@@ -24,6 +25,7 @@ export const PAGE_TITLES: Record<PageKey, string> = {
   research: "RESEARCH // LEVEL ETAS",
   combat: "FLEET BUILD // SHIPYARD & SIM",
   "fleet-control": "FLEET CONTROL // CURRENT FLIGHTS",
+  "ship-log": "FLEET // SHIPS BUILT & LOST",
   sectors: "GALAXY // SCANNED SECTORS",
   espionage: "ESPIONAGE // INTEL & ARCHIVE",
   colonies: "COLONIES // 300+ GRADING",
@@ -902,6 +904,76 @@ export interface ScannedSectorsPayload {
   strategic_queue?: ScanQueueItem[];
   summary?: ScannedSectorsSummary;
   sectors?: ScannedSectorItem[];
+  [key: string]: any;
+}
+
+export interface ShipLedgerShipCount {
+  ship_key?: string;
+  slug?: string;
+  name?: string;
+  count?: number;
+  [key: string]: any;
+}
+
+export interface ShipLedgerEventItem {
+  event_id?: string;
+  ts?: number;
+  date_text?: string;
+  event_type?: "built" | "lost" | "colonized" | string;
+  ships?: ShipLedgerShipCount[];
+  hull_summary?: string;
+  total_ships?: number;
+  planet_id?: number | null;
+  planet_coords?: string;
+  target_coords?: string;
+  opponent?: string;
+  battle_id?: string;
+  outcome?: string;
+  cost?: ResourceBundle;
+  spice_eq?: number;
+  source_label?: string;
+  detail?: string;
+  [key: string]: any;
+}
+
+export interface ShipLedgerByShipRow {
+  ship_key?: string;
+  slug?: string;
+  name?: string;
+  owned_now?: number;
+  built_count?: number;
+  lost_count?: number;
+  colonized_count?: number;
+  net_logged?: number;
+  built_spice_eq?: number;
+  lost_spice_eq?: number;
+  [key: string]: any;
+}
+
+export interface ShipLedgerSummary {
+  total_events?: number;
+  built_events?: number;
+  lost_events?: number;
+  colonized_events?: number;
+  total_built_ships?: number;
+  total_lost_ships?: number;
+  total_colonized_ships?: number;
+  total_owned_ships?: number;
+  built_24h_ships?: number;
+  lost_24h_ships?: number;
+  total_built_spice_eq?: number;
+  total_lost_spice_eq?: number;
+  built_24h_spice_eq?: number;
+  lost_24h_spice_eq?: number;
+  [key: string]: any;
+}
+
+export interface ShipLedgerPayload {
+  ok?: boolean;
+  command?: string;
+  summary?: ShipLedgerSummary;
+  by_ship?: ShipLedgerByShipRow[];
+  events?: ShipLedgerEventItem[];
   [key: string]: any;
 }
 

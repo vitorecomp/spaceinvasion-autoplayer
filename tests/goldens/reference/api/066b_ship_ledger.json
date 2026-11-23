@@ -1,0 +1,213 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "ship_ledger"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "by_ship": [
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Small transport",
+    "net_logged": 0,
+    "owned_now": 15,
+    "ship_key": "s1",
+    "slug": "small-transport"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Large transport",
+    "net_logged": 0,
+    "owned_now": 4,
+    "ship_key": "s2",
+    "slug": "large-transport"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Transmitter",
+    "net_logged": 0,
+    "owned_now": 0,
+    "ship_key": "s3",
+    "slug": "transmitter"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Small fighter",
+    "net_logged": 0,
+    "owned_now": 30,
+    "ship_key": "s4",
+    "slug": "small-fighter"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Warship",
+    "net_logged": 0,
+    "owned_now": 6,
+    "ship_key": "s5",
+    "slug": "warship"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Starcruiser",
+    "net_logged": 0,
+    "owned_now": 0,
+    "ship_key": "s6",
+    "slug": "starcruiser"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Phoenix",
+    "net_logged": 0,
+    "owned_now": 0,
+    "ship_key": "s7",
+    "slug": "phoenix"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Colony ship",
+    "net_logged": 0,
+    "owned_now": 0,
+    "ship_key": "s8",
+    "slug": "colony-ship"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Solar cells",
+    "net_logged": 0,
+    "owned_now": 0,
+    "ship_key": "s9",
+    "slug": "solar-cells"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Spy probe",
+    "net_logged": 0,
+    "owned_now": 10,
+    "ship_key": "s10",
+    "slug": "spy-probe"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Recycler",
+    "net_logged": 0,
+    "owned_now": 3,
+    "ship_key": "s11",
+    "slug": "recycler"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Battleship",
+    "net_logged": 0,
+    "owned_now": 0,
+    "ship_key": "s13",
+    "slug": "battleship"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Stealth bomber",
+    "net_logged": 0,
+    "owned_now": 0,
+    "ship_key": "s14",
+    "slug": "stealth-bomber"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Destroyer",
+    "net_logged": 0,
+    "owned_now": 0,
+    "ship_key": "s15",
+    "slug": "destroyer"
+   },
+   {
+    "built_count": 0,
+    "built_spice_eq": 0.0,
+    "colonized_count": 0,
+    "lost_count": 0,
+    "lost_spice_eq": 0.0,
+    "name": "Imperial starbase",
+    "net_logged": 0,
+    "owned_now": 0,
+    "ship_key": "s16",
+    "slug": "imperial-starbase"
+   }
+  ],
+  "command": "ship_ledger",
+  "events": [],
+  "ok": true,
+  "summary": {
+   "built_24h_ships": 0,
+   "built_24h_spice_eq": 0,
+   "built_events": 0,
+   "colonized_events": 0,
+   "lost_24h_ships": 0,
+   "lost_24h_spice_eq": 0,
+   "lost_events": 0,
+   "total_built_ships": 0,
+   "total_built_spice_eq": 0,
+   "total_colonized_ships": 0,
+   "total_events": 0,
+   "total_lost_ships": 0,
+   "total_lost_spice_eq": 0,
+   "total_owned_ships": 68
+  }
+ }
+}

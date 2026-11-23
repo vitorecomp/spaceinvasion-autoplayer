@@ -21,6 +21,7 @@ export interface ViewRefreshActions {
   refreshEspionageView: () => Promise<void>;
   refreshColoniesView: (refreshOpts?: { background?: boolean }) => Promise<void>;
   refreshAttacksView: () => Promise<void>;
+  refreshShipLogView: () => Promise<void>;
   refreshRecyclersView: (categoryOverride?: string) => Promise<void>;
   toggleBlastFurnaceRate: (targetPct: number) => Promise<void>;
   syncAllInboxFolders: () => Promise<void>;
@@ -222,6 +223,15 @@ export function createViewRefreshActions(
     }
   };
 
+  const refreshShipLogView = async () => {
+    try {
+      const data = await rawApiCommand({ command: "ship_ledger", limit: 500 });
+      if (data && typeof data === "object") store.setShipLogData(data);
+    } catch (err: any) {
+      showFeedback(`Ships built & lost log failed: ${err.message}`, feedbackKindForError(err));
+    }
+  };
+
   const refreshRecyclersView = async (categoryOverride?: string) => {
     try {
       const cat = categoryOverride ?? store.getSnapshot().uiPrefs.emailCatFilter ?? "all";
@@ -280,6 +290,7 @@ export function createViewRefreshActions(
       if (curPage === "espionage") await refreshEspionageView();
       else if (curPage === "colonies") await refreshColoniesView();
       else if (curPage === "attacks") await refreshAttacksView();
+      else if (curPage === "ship-log") await refreshShipLogView();
       else if (curPage === "recyclers") await refreshRecyclersView();
     } catch (err: any) {
       showFeedback(`Inbox sync failed: ${err.message}`, feedbackKindForError(err));
@@ -308,6 +319,7 @@ export function createViewRefreshActions(
     refreshEspionageView,
     refreshColoniesView,
     refreshAttacksView,
+    refreshShipLogView,
     refreshRecyclersView,
     toggleBlastFurnaceRate,
     syncAllInboxFolders,
