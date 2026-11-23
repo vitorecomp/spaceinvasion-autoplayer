@@ -1,6 +1,6 @@
 # Fleet plan: cargo space to the raids
 
-**Status: built on 2026-11-21 and live since 08:06 UTC that day. Read after 24 hours on 2026-11-22: raids and recycling brought a third more, and so did the fleet slots; see [Reading after 24 hours](#reading-after-24-hours).** A fourth rule, for small raids on targets with an attack cap, went live at 23:55 UTC the same day: see [After the first day](#after-the-first-day-small-raids-on-capped-targets). A fifth, which puts a large raid first in line for a fleet slot, went live at 09:08 UTC on 2026-11-22. It is not an AI-Planner plan. It changes how the rule-based fleet planner uses fleet slots and cargo ships, whichever planner runs the buildings.
+**Status: built on 2026-11-21 and live since 08:06 UTC that day. Read after 24 hours on 2026-11-22: raids and recycling brought a third more, and so did the fleet slots; see [Reading after 24 hours](#reading-after-24-hours).** A fourth rule, for small raids on targets with an attack cap, went live at 23:55 UTC the same day: see [After the first day](#after-the-first-day-small-raids-on-capped-targets). A fifth, which puts a large raid first in line for a fleet slot, went live at 09:08 UTC on 2026-11-22. **On 2026-11-22 the third commit sent transports alone to a planet whose defence the spy reports hide, and eight fleets were destroyed: see [The fleets lost at 02:266:08](#the-fleets-lost-at-0226608).** The fix, a sixth commit, went live at 01:06 UTC on 2026-11-23. It is not an AI-Planner plan. It changes how the rule-based fleet planner uses fleet slots and cargo ships, whichever planner runs the buildings.
 
 The operator asked for a review of the fleet strategy with two observations: "a lot of attacks on nearby players are being missed" and "we are missing Transmitters so large amounts of cargo can be moved". The review was delivered on 2026-11-21 at 05:10 UTC. The operator answered "yes recycler can be used to transport" and then "go, dont use recycler on attack".
 
@@ -44,7 +44,7 @@ The server allows three attacks on a Spacia in 24 hours. `02:331:07` used two of
 
 ## What changed
 
-Three commits on the first morning, each tested on its own, on top of the measurement of [page 06](06-measurement-for-the-next-plan.md), a fourth after the first day's raids were read, and a fifth after the reading of 24 hours.
+Three commits on the first morning, each tested on its own, on top of the measurement of [page 06](06-measurement-for-the-next-plan.md), a fourth after the first day's raids were read, a fifth after the reading of 24 hours, and a sixth after fleets were lost.
 
 | # | Commit | Live since (UTC, 2026-11-21) | What it does |
 |---|---|---|---|
@@ -54,10 +54,11 @@ Three commits on the first morning, each tested on its own, on top of the measur
 | 3 | `edd2110` | 08:06:13 | A raid on an undefended target with a known stock takes cargo hulls only, fastest types first while the loot per hour rises. Every docked hull is counted once. Spacia are limited to three attacks in 24 hours. A target is priced on what own raids left |
 | 4 | `2a4c253` | 23:55:13 | A raid that is small for a target with an attack cap flies only as the first attack on that target in 24 hours. See [After the first day](#after-the-first-day-small-raids-on-capped-targets) |
 | 5 | `bb932f2` | 09:08:03 on 2026-11-22 | A large raid that is ready is first in line for a fleet slot of its colony, ahead of probes, transports and stationing. See [Reading after 24 hours](#reading-after-24-hours) |
+| 6 | `afa4df1` | 01:06:44 on 2026-11-23 | A target is neither raided nor probed after a lost battle, or while its spy report hides its fleet and defence, unless the last battle there was won with nothing destroyed on either side. See [The fleets lost at 02:266:08](#the-fleets-lost-at-0226608) |
 
 Between commits 0 and 1 a fault of the refactor was fixed (`fc1a580`, live at 08:01:35): every `activate_transmitter` command had failed since 23:45 on 2026-11-20 and the commander repeated it tick after tick. It is not a fleet change, but it sits inside every "before" number taken after that time: executed actions fell from about 41 to about 25 per hour over those hours.
 
-The rules are described in [heuristic-strategy.md](../heuristic-strategy.md) (tiers 2 and 4). The code is in `backend/core/transport_hulls.py`, `backend/core/raid_ships.py`, `backend/core/raid_slots.py`, `backend/combat/raid_fleet.py` and `backend/planner/heuristics/_fleet_raid_pairs.py`, `_fleet_harvest.py`, `_fleet_target_stock.py`, `_fleet_slot_limits.py`.
+The rules are described in [heuristic-strategy.md](../heuristic-strategy.md) (tiers 2 and 4). The code is in `backend/core/transport_hulls.py`, `backend/core/raid_ships.py`, `backend/core/raid_slots.py`, `backend/combat/raid_fleet.py`, `backend/combat/raid_risk.py` and `backend/planner/heuristics/_fleet_raid_pairs.py`, `_fleet_harvest.py`, `_fleet_target_stock.py`, `_fleet_slot_limits.py`.
 
 ## Decisions
 
@@ -81,6 +82,11 @@ Taken by the assistant, with how to reverse each:
 | A small raid may be the first attack on a capped target in 24 hours, never the second or third | An attack frees up 24 hours after it was flown and the hulls docked at that moment took it. Holding every small raid would leave four colonies that have less cargo room than the floor without a Spacia to raid | `_score_pair` in `_fleet_raid_pairs.py`: without the `attacks_last_24h` condition every small raid is held; without the whole condition none is |
 | A large raid that is ready is first in line for a fleet slot of its colony, ahead of probes, transports and stationing | A quarter of the raid cargo space waited docked, most of it for a slot. A raid of one million at 354,000 an hour waited three hours behind probes and transports, and a recycling run brings about 7,000 an hour per slot. On 2026-11-21 the assistant had told the operator it would measure the waiting for slots before changing the rule | Without the `[Large raid]` note (`_assign_attack_item` in `_fleet_harvest.py`) every raid is back in the last tier. The rule is in `backend/core/raid_slots.py`, `gate_non_spy_slot` and `_maybe_hold_reason` |
 | A raid is large for this when it is expected to bring a twentieth of the empire's raid cargo room, and at least 100,000 | The floor of commit 4, read on the load instead of the cargo room, so that a large fleet sent to a poor target does not jump the queue. The 100,000 keeps the old order for a young empire, where the rule was not measured | `LARGE_RAID_MIN_LOOT` and `is_large_raid_loot` in `backend/combat/raid_fleet.py` |
+| A target whose spy report hides its fleet and defence is raided only after a battle there was won with nothing destroyed on either side | The report cannot tell a harmless planet from one that destroys every fleet: `02:400:05` and `02:266:08` give the same report. A battle with no loss on either side shows there was nothing to shoot. A battle that destroyed defender units was won by combat hulls, and the next raid would bring none | `raid_risk_reason` in `backend/combat/raid_risk.py`: return an empty string for a hidden defence |
+| After a lost battle a target whose row names no fleet and no defence is blocked until a later report reads them | The row is wrong, and the next fleet would be picked on the same wrong row. A target whose row names its defence is left to the combat simulator as before: `02:378:15` was lost once and then won six times with more hulls | The first branch of `raid_risk_reason` |
+| A blocked target is not probed either | Each probe sent to these planets is shot down, and a report that hides the defence changes nothing | The planner plans a probe only for a target it may raid (`_classify_occupied_target`); the block uses the fields that rule reads |
+| The block is worked out from the battle reports and spy reports each time the target rows are built, and nothing is stored | It covered the losses already in the database the moment it went live, and it ends by itself with the first battle won there or the first report that reads the planet, also when the operator does either by hand | `apply_raid_risk_blocks` in `backend/runtime/bridge/_raid_risk.py`; without the call in `enrich_raid_target_rows` no target is blocked |
+| No recall command was built on the night of the losses | Four fleets were still on their way. Recalling them means new clicks in the live fleet screen with no test behind them, for transports that cost 256,000 resources to build. The operator was told at once and can recall them in the game | Build a `recall_fleet` command on the `recallFleet` forms that `backend/parsing/overview.py` already reads |
 | A colony ship still leaves before a large raid; a transport waits for one only when slots are short; a stationing flight always waits | A new colony is worth more than a raid. A transport may be what a builder waits for, and on this empire it rides on Recyclers and Small transports. A stationing flight is never urgent and can take the hulls the raid needs | `keep_slots_for_large_raids` in `backend/core/raid_slots.py` |
 
 Left as they were, because they are the operator's settings: attacks on active players stay off (`allow_pvp_in_az`), the combat ship quotas, and the order of the slot ladder (probes, transports, colonizing, stationing, then raids and recycling).
@@ -226,8 +232,91 @@ The recycling runs are untouched. `recycle_min_res_per_hour` stays the operator'
 
 How the numbers were read: `loot_recycle_hourly`; `raid_history` matched to `battle_reports` by target in launch order (54 raids were launched in the window, 46 had a report at 08:15); `state_snapshots` for where the cargo hulls were (taken only while the bot runs, 111 in the window); `plan_eval_samples` for slots by mission and for docked cargo against free slots (243 samples); `bash_blocks`; and the plan line stored with each recycling order (`action_history.details_json`).
 
+## The fleets lost at 02:266:08
+
+Found by the assistant on 2026-11-23 at 00:17 UTC, while reading the battle reports for the marks above. The operator was told at 00:43 UTC.
+
+**What happened.** `02:266:08` is the planet Swan of the inactive player hunter_z, 114 systems from the homeworld. Its spy reports showed 47.9 million in stock on 2026-11-21 and 62.4 million at 06:30 UTC on 2026-11-22. None of them read its fleet or its defence, and the bot stored that as none. From 02:56 UTC on 2026-11-22 the bot sent it twelve raids of Small and Large transports alone, each a small fleet left over at a colony: 24,000 to 120,000 of cargo room, round trips of 11 to 15 hours, 1,600 to 10,600 per hour in the plan.
+
+| Launch (UTC, 2026-11-22) | From | Fleet | Battle (UTC) | Result |
+|---|---|---|---|---|
+| 02:56:49 | `02:381:05` | 2 Large transports | 08:41:57 | Destroyed in two rounds, no loot |
+| 09:37:34 | `02:379:05` | 2 Large | 15:17:26 | Destroyed |
+| 10:48:13 | `02:380:08` | 2 Large | 16:30:44 | Destroyed |
+| 10:55:54 | `02:381:05` | 2 Large | 16:41:02 | Destroyed |
+| 17:16:56 | `02:380:06` | 2 Large | 22:59:26 | Destroyed |
+| 17:27:18 | `02:379:05` | 4 Large | 23:07:10 | Destroyed |
+| 18:42:49 | `02:379:05` | 1 Large | 00:22:42 on 2026-11-23 | Destroyed |
+| 18:49:03 | `02:380:08` | 2 Large | 00:31:33 on 2026-11-23 | Destroyed |
+| 20:03:08 | `02:379:05` | 9 Small transports, 1 Large | due 03:21:59 | In flight when the fix went live |
+| 20:31:07 | `02:381:08` | 4 Small | due 03:56:45 | In flight |
+| 21:48:43 | `02:381:08` | 4 Large | due 03:33:54 | In flight |
+| 21:49:26 | `02:380:06` | 18 Small | due 05:11:40 | In flight |
+
+Eight fleets, 17 Large transports, were destroyed and brought nothing. The defender lost nothing in any battle. A Large transport costs 14,000 resources (8,000 Metal and 6,000 Kryptonite), which is the loss each battle report gives: 238,000 together. The four fleets still in flight hold 31 Small and 5 Large transports, 256,000 to build. If they are lost too, the raids on this planet will have cost 22 of the empire's 58 Large transports and 31 of its 54 Small ones: 846,000 of the 3.81 million of raid cargo room.
+
+**Why.** Two faults, and the first is the assistant's.
+
+1. *Commit 3 trusts a spy report that read nothing.* The planet shoots down the probe (`"chance": 100, "destroyed": 1` in the report, and "Your 1 spyprobes are found and shot down!"). Such a report gives the resources and marks buildings, ships, defence and research as not read: `"ships": false, "defense": false`, where a report that read them gives a list or an object. The parser stores "not read" as an empty fleet and an empty defence. Commit 3 (`edd2110`) sends cargo hulls alone against a target with no fleet and no defence. Before commit 3 the same report sent every raid hull of the colony, combat ships included, into the same unknown: the fault in the report is older, but commit 3 is what made twelve small cargo fleets go.
+2. *A lost battle changed nothing.* The battle reports are stored with their outcome, but nothing in the plan reads it. The raid statistics count every launch as a win: the console showed twelve attacks, twelve wins and a success rate of 100% for this planet. An inactive player has no attack limit. The first loss was on record at 08:43 UTC; the next fleet left 54 minutes later, and eleven of the twelve fleets left after it.
+
+The assistant's tests of commit 3 used targets with an empty fleet and defence and never asked where an empty one comes from. The assistant's checks of that day counted loot and never losses: the first loss was found more than fifteen hours after it was on record.
+
+**The other planets with such reports.** 28 of the 192 spy reports stored since 2026-11-19 read nothing. Six planets of inactive players have such a report as their last one (five more are free slots today):
+
+| Planet | Owner | In stock at the last report | Battles | After the fix |
+|---|---|---|---|---|
+| `02:266:08` | hunter_z | 9.6 million (62.4 million before another player raided it) | 8 lost | Blocked |
+| `02:156:07` | Sigilo_respec | 72.9 million | Never attacked | Blocked |
+| `02:120:09` | Ada-Wong | 0.7 million | Never attacked; one Large transport was in the plan, waiting for a fleet slot | Blocked |
+| `02:400:05` | ~RockStar~ | 0.7 million | 30 won, nothing lost on either side, 3.8 million of loot | Open |
+| `01:363:15` | acojonator | 0.2 million | 5 won on 2026-11-22, nothing lost on either side | Open |
+| `02:378:15` | Sigilo_respec | 0.5 million | One lost on 2026-11-16, then six won; the last three with nothing lost on either side | Open |
+
+**The rule (commit 6, `afa4df1`, live since 01:06:44 UTC on 2026-11-23).** A raid target is blocked, for raids and for probes, in two cases:
+
+- Its last battle was lost (not won, or won with ships lost), its row names no fleet and no defence, and no later spy report read the planet.
+- Its last spy report hides fleet and defence, and the planet was never fought, or the last battle there destroyed defender units.
+
+A planet with a hidden defence is open again after a battle won with nothing destroyed on either side. A target whose row names its defence is not blocked by a lost battle: there the combat simulator decides, as before. The console lists a blocked planet under the attack blocks with the reason, for example `Battle lost here on 2026-11-22 21:31:33 and the spy report shows no fleet and no defence: no raid until a report names them or a battle here is won`. The date is the server's.
+
+Nothing is stored and nothing in the database was changed. The facts are read from `battle_reports` and `spy_reports` whenever the target rows are built (`query_target_raid_risks`), and the block is written into the two fields of the row that the planner, the `attack` and `spy` commands and the console already read. So the block was in place for the losses already on record the moment the code went live, and it ends by itself when the operator wins a battle there or gets a report that reads the planet.
+
+**What it costs.** A planet that hides its defence and is harmless is never found out by the bot: `02:400:05` would not have been raided for the first time under this rule, and it gave 3.8 million in two days. See the scout raid under Not fixed.
+
+**Not fixed.**
+
+- *The four fleets in flight.* The bot cannot recall a fleet. The operator can, in the game.
+- *The parser* still stores a section that was not read as an empty one, and the target row has no field for "not read". The rule reads the stored report text instead. A proper fix adds that field from the parser to the row.
+- *The raid statistics* still count a launch as a win (`attack_wins`, `attack_success_rate` on the target rows).
+- *A scout raid.* One Small transport, 6,000 resources, sent to a planet that hides its defence would show whether it is harmless: won with nothing lost, the planet opens; lost, it stays blocked. That would have opened `02:400:05` and cost one Small transport at `02:266:08`. It is a deliberate blind attack, so it waits for the operator.
+- *More probes.* The bot sends one probe. More probes may read more; the game's rule for that is not known to the assistant.
+- *No rule replaces lost raid cargo ships.* The cargo rule buys for the plan's own transports only (see [Not built](#not-built)).
+
+**What the operator can do about `02:266:08` and `02:156:07`.** Both are rich and both shoot down one probe. A report that names their defence, from more probes sent by hand, hands them to the combat simulator. Until then the bot leaves them alone.
+
+**How to read it.**
+
+```sql
+-- battles lost, or won with ships lost
+select target_coords, msg_date_text as server_time, outcome, rounds, attacker_lost_spice, defender_lost_spice
+  from battle_reports
+ where outcome <> 'win' or attacker_lost_spice > 0
+ order by msg_date_text;
+
+-- targets whose last spy report read neither fleet nor defence
+select distinct on (target_coords) target_coords, to_timestamp(ts) as stored, pig_iron + metal + kryptonite + spice as stock
+  from spy_reports
+ order by target_coords, ts desc, id desc;   -- then keep the rows whose raw_text has "ships": false
+```
+
+`msg_date_text` is the server's time, three hours behind UTC.
+
 ## Known problems
 
+- **The bot cannot recall a fleet**, and it learns that a target destroys fleets only from the battle report, one flight time after the launch. Fleets launched in between are lost with the first: see [The fleets lost at 02:266:08](#the-fleets-lost-at-0226608).
+- **A raid on a planet that hides its defence still flies when the last battle there was won against nothing.** That battle may be days old. An inactive player builds nothing, so the risk is small; a player who comes back is no longer inactive and is not raided.
+- **The raid statistics count every launch as a win.** `attack_wins` and `attack_success_rate` on a target row say nothing about battles.
 - **Transports are slower.** A Recycler is the slowest hull: 71 minutes one way to a neighbouring system, against 45 for a Large transport. Transports hold fleet slots for longer, and they keep their place ahead of raids in the slot ladder.
 - **Spare fill grows with the Recyclers.** A transport tops itself up with surplus the destination can store, and it may now load every Recycler above the reserve to carry it. At 08:14 the plan held seven transports with 7.1 million of cargo, of which 6.0 million was spare fill, most of it Pig iron; one of them would carry 3.1 million on 128 Recyclers for a need of 90,000 Metal. No harm was found: every colony's Pig iron mine makes more than its Blast furnace uses, so no furnace lives on the stock that leaves, and fuel is small (about 60 Spice for 2 Small transports and 4 Recyclers to a neighbour, read from the colony's stock before and after the launch). No gain was shown either: the empire held 33.7 million of Pig iron and mined 2 million an hour more than its furnaces used. Watch Metal, Kryptonite and Spice: a donor is drained to its cushion, and its own later steps may then need a trip back. To bound it, give `spare_fill_hulls` a limit on the Recyclers it adds.
 - **A large raid that keeps failing would hold the other fleet actions of its colony.** While a large raid is ready, the colony's stationing waits, and its probes, transports and recycling runs wait when slots are short. If the launch failed on every try for a reason that does not clear itself, they would wait with it. The failures seen so far clear themselves: a target the server refuses is blocked, a target that vanished is removed, and an empty dock refreshes the colony's state. The hold `a large raid of this colony leaves first` in the plan samples should come and go within minutes; if it stays, set `LARGE_RAID_MIN_LOOT` out of reach to switch the rule off.
@@ -246,5 +335,6 @@ How the numbers were read: `loot_recycle_hourly`; `raid_history` matched to `bat
 - `tests/unit/planner/test_fleet_slot_faults.py` (9), `test_recycler_transports.py` (7), `test_raid_fleets.py` (13), and changed cases in `test_strategy.py`, `tests/unit/combat/`, `tests/invariants/test_combat_invariants.py`, `tests/unit/db/test_runtime_db_gateway.py` and `tests/e2e/test_tier2_r2.py`.
 - Commit 4: `tests/unit/planner/test_raid_floor.py` (12). No recorded reference output changed. The full suites on `2a4c253` gave 893 passed and 159 passed (end to end); two static checks failed, as they do on `main` since `dc2132f`, a commit of other work whose `backend/runtime/bridge/_sweep_finalize.py` has 405 lines against a limit of 400. Commit 4 does not touch that file.
 - Commit 5: `tests/unit/planner/test_large_raid_slots.py` (13) and one changed case in `test_fleet_slot_faults.py`. Three recorded reference outputs of the late-game scenario changed: its raid carries `[Large raid]` and two stationing flights wait for it. The full suites on `bb932f2` gave 906 passed and 159 passed (end to end), with the same two static checks failing as on `main` since `dc2132f`.
+- Commit 6: `tests/unit/combat/test_raid_risk.py` (6) and `tests/unit/runtime/test_raid_risk_blocks.py` (4, on PostgreSQL: the query, the block on the target rows and its end, the row the `attack` command reads, and the planner, which neither raids nor probes a blocked planet). No recorded reference output changed. The full suites on `afa4df1` gave 920 passed and 159 passed (end to end), with no static check failing: the file of other work that was over the line limit is back under it.
 - Every commit passed the full suites on its own (unit, goldens, integration and invariants; then end to end): 825 and 159 for the measurement, 834 and 159 for commit 1, 841 and 159 for commit 2, 854 and 159 for commit 3. These runs were made before the three fleet commits were moved on top of the Transmitter fix, which changes one line of wiring and adds one test; the fix passed 826 and 159, and the final code (`edd2110`) passed 855 and 159.
 - Replayed offline on the live state of 2026-11-21 04:57 UTC: the old code planned 12 recycling runs, no raid and no transport. The new code plans the homeworld's raid on `02:286:15` with 24 Large transports and 2 Transmitters (1.22 million, 237,000 per hour) and seven transports on 6 to 135 Recyclers for the building steps the plan was waiting on.
