@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 from backend.core.config import StrategyConfig
+from backend.core.merchant_status import (
+    MERCHANT_DURATION_SECONDS,
+    MERCHANT_EXPIRY_GRACE_SECONDS,
+    MERCHANT_SWEEP_BEFORE_END_SECONDS,
+    apply_merchant_menu_refresh,
+    is_merchant_expired,
+    merchant_status_public_view,
+    normalize_merchant_status,
+)
 from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, Resources
 from backend.parsing.trade import DEFAULT_TRADE_RATES, decode_merchant_target_id, expected_trade_receive
 from backend.planner.heuristics import plan_actions
 from backend.planner.merchant import (
     MERCHANT_MAX_TRADES_PER_CYCLE,
+    MERCHANT_UNBLOCK_LONG_WAIT_SECONDS,
+    MERCHANT_UNBLOCK_MIN_GIVE,
     compute_merchant_bulk_metal_pig,
     plan_merchant_actions,
 )
@@ -181,22 +192,233 @@ def test_storage_cap_95_percent_clamps_received_amount() -> None:
             assert 9_400_000 + recv <= 9_500_000
 
 
-def test_final_sweep_drops_min_trade_to_100k_after_23h() -> None:
-    first_seen = 1_700_000_000.0
+def test_final_sweep_drops_min_trade_to_100k_from_sweep_from_ts() -> None:
+    claim_ts = 1_700_000_000.0
+    first_seen = claim_ts + 2 * 3600.0
     # Spare Pig iron = 750,000 - 500,000 floor = 250,000 (below 3,000,000 default, above 100,000 final sweep)
     p = _planet(101, "02:381:04", pig_iron=750_000, metal=100_000, kryptonite=100_000)
     cfg = StrategyConfig(merchant_auto=True, merchant_pig_floor=500_000, merchant_min_trade=3_000_000)
 
-    before_sweep = plan_merchant_actions(
-        _state(p), cfg, merchant_status=_active_status(first_seen_ts=first_seen), now_ts=first_seen + 22 * 3600
+    # Window anchored to Assistant pack claim (started_ts = claim_ts, sweep_from_ts = ends - 90 min = claim_ts + 22.5h)
+    ms = normalize_merchant_status(
+        _active_status(first_seen_ts=first_seen),
+        now_ts=first_seen + 60.0,
+        assistant_pack_claim_ts=claim_ts,
     )
+    assert ms["started_ts"] == claim_ts
+    assert ms["ends_ts_estimate"] == claim_ts + MERCHANT_DURATION_SECONDS
+    sweep_from = claim_ts + MERCHANT_DURATION_SECONDS - MERCHANT_SWEEP_BEFORE_END_SECONDS
+    assert ms["sweep_from_ts"] == sweep_from
+
+    before_sweep = plan_merchant_actions(_state(p), cfg, merchant_status=ms, now_ts=sweep_from - 60.0)
     assert before_sweep == []
 
-    in_sweep = plan_merchant_actions(
-        _state(p), cfg, merchant_status=_active_status(first_seen_ts=first_seen), now_ts=first_seen + 23 * 3600
-    )
+    # Active at sweep_from_ts (even though only 20.5h after first_seen_ts!)
+    in_sweep = plan_merchant_actions(_state(p), cfg, merchant_status=ms, now_ts=sweep_from)
     assert len(in_sweep) >= 1
     assert all("final sweep" in a.reason for a in in_sweep)
+
+
+def test_merchant_window_claim_vs_first_seen_fallback_and_passive_expiry() -> None:
+    t0 = 1_700_000_000.0
+    first_seen = t0 + 3 * 3600.0
+
+    # 1. Recent claim within 25h anchors started_ts -> ends_ts_estimate (+24h) & sweep_from_ts (-90m)
+    pub_claim = merchant_status_public_view(
+        _active_status(first_seen_ts=first_seen),
+        now_ts=first_seen + 30.0,
+        assistant_pack_claim_ts=t0,
+    )
+    assert pub_claim["active"] is True
+    assert pub_claim["started_ts"] == t0
+    assert pub_claim["ends_ts_estimate"] == t0 + MERCHANT_DURATION_SECONDS
+    assert pub_claim["sweep_from_ts"] == t0 + MERCHANT_DURATION_SECONDS - MERCHANT_SWEEP_BEFORE_END_SECONDS
+
+    # 2. Missing or stale (>25h) claim falls back to first_seen_ts
+    pub_stale = merchant_status_public_view(
+        _active_status(first_seen_ts=first_seen),
+        now_ts=first_seen + 30.0,
+        assistant_pack_claim_ts=first_seen - 26 * 3600.0,
+    )
+    assert pub_stale["started_ts"] == first_seen
+    assert pub_stale["ends_ts_estimate"] == first_seen + MERCHANT_DURATION_SECONDS
+
+    # 3. Passive expiry at ends_ts_estimate + 5 min flips inactive with zero page loads
+    ends = t0 + MERCHANT_DURATION_SECONDS
+    still_live = normalize_merchant_status(
+        _active_status(first_seen_ts=first_seen),
+        now_ts=ends + MERCHANT_EXPIRY_GRACE_SECONDS - 1.0,
+        assistant_pack_claim_ts=t0,
+    )
+    assert still_live["active"] is True
+    assert is_merchant_expired(still_live, now_ts=ends + MERCHANT_EXPIRY_GRACE_SECONDS - 1.0) is False
+
+    exp_now = ends + MERCHANT_EXPIRY_GRACE_SECONDS
+    expired = normalize_merchant_status(still_live, now_ts=exp_now, assistant_pack_claim_ts=t0)
+    assert expired["active"] is False
+    assert is_merchant_expired(expired, now_ts=exp_now) is True
+    # Planner also refuses stale active=True dict once ends + 5m elapsed
+    st = _state(_planet(101, "02:381:04", pig_iron=20_000_000))
+    assert (
+        plan_merchant_actions(st, StrategyConfig(merchant_auto=True), merchant_status=still_live, now_ts=exp_now) == []
+    )
+
+    # 4. menu_refresh without a newer claim (or with the same old claim) stays inactive
+    same_claim_refresh = apply_merchant_menu_refresh(
+        expired, navi_has_merchant=True, now_ts=exp_now + 60.0, assistant_pack_claim_ts=t0
+    )
+    assert same_claim_refresh["active"] is False
+    no_claim_refresh = apply_merchant_menu_refresh(
+        expired, navi_has_merchant=True, now_ts=exp_now + 120.0, assistant_pack_claim_ts=None
+    )
+    assert no_claim_refresh["active"] is False
+
+    # 5. menu_refresh with internalTrade AND a newer claim reactivates with the new window
+    new_claim = exp_now + 180.0
+    reactivated = apply_merchant_menu_refresh(
+        expired, navi_has_merchant=True, now_ts=new_claim + 5.0, assistant_pack_claim_ts=new_claim
+    )
+    assert reactivated["active"] is True
+    assert reactivated["started_ts"] == new_claim
+    assert reactivated["ends_ts_estimate"] == new_claim + MERCHANT_DURATION_SECONDS
+    assert reactivated["sweep_from_ts"] == new_claim + MERCHANT_DURATION_SECONDS - MERCHANT_SWEEP_BEFORE_END_SECONDS
+
+
+def test_p1_unblock_and_p2_bulk_caps_are_counted_separately() -> None:
+    # 6 planets each have a P1 missing Metal AND abundant spare Pig iron for P2 bulk trades.
+    # P1 unblock cap (6) must NOT starve P2 bulk trades (up to 6 more -> 12 total).
+    planets = [
+        _planet(100 + i, f"02:381:{i:02d}", pig_iron=25_000_000, metal=100_000, kryptonite=100_000) for i in range(1, 7)
+    ]
+    p1_plan = [
+        PlannedAction(
+            priority="P1",
+            kind="WAIT_RESOURCES",
+            planet_id=100 + i,
+            planet_coords=f"02:381:{i:02d}",
+            target_id=5,
+            target_name="Fusion plant",
+            target_level=26,
+            cost=Resources(pig_iron=500_000, metal=600_000),
+            missing=Resources(metal=500_000),
+            reason=f"Fusion plant 26 on {i}",
+            executable_now=False,
+        )
+        for i in range(1, 7)
+    ]
+    cfg = StrategyConfig(merchant_auto=True, merchant_pig_floor=500_000, merchant_min_trade=3_000_000)
+    acts = plan_merchant_actions(
+        _state(*planets), cfg, existing_plan=p1_plan, merchant_status=_active_status(), now_ts=1_700_000_500.0
+    )
+    p1_acts = [a for a in acts if a.priority == "P1"]
+    p2_acts = [a for a in acts if a.priority == "P2"]
+    assert len(p1_acts) == MERCHANT_MAX_TRADES_PER_CYCLE == 6
+    assert len(p2_acts) == MERCHANT_MAX_TRADES_PER_CYCLE == 6
+
+
+def test_unblock_below_20k_floor_dropped_unless_wait_exceeds_600s() -> None:
+    # Producing planet: Spice mine L10 covers 7 Spice in seconds (<< 600s).
+    p_prod = _planet(
+        101,
+        "02:381:04",
+        pig_iron=2_000_000,
+        spice=100,
+        buildings={"b1": 10, "b2": 10, "b3": 10, "b4": 10, "b5": 15},
+    )
+    cfg = StrategyConfig(merchant_auto=True, merchant_min_trade=50_000_000)
+
+    # 7 Spice needs ~43 Pig iron (< 20,000 floor); explicit short wait_seconds=120s -> DROPPED.
+    tiny_short = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:381:04",
+        target_id=4,
+        target_name="Spice mine",
+        target_level=11,
+        cost=Resources(spice=107),
+        missing=Resources(spice=7),
+        wait_seconds=120.0,
+        reason="Spice mine 11",
+        executable_now=False,
+    )
+    assert (
+        plan_merchant_actions(
+            _state(p_prod), cfg, existing_plan=[tiny_short], merchant_status=_active_status(), now_ts=1_700_000_500.0
+        )
+        == []
+    )
+
+    # Same tiny trade with wait_seconds=None (pre-ETA) on producing planet -> computed wait << 600s -> DROPPED.
+    tiny_pre_eta = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:381:04",
+        target_id=4,
+        target_name="Spice mine",
+        target_level=11,
+        cost=Resources(spice=107),
+        missing=Resources(spice=7),
+        wait_seconds=None,
+        reason="Spice mine 11",
+        executable_now=False,
+    )
+    assert (
+        plan_merchant_actions(
+            _state(p_prod), cfg, existing_plan=[tiny_pre_eta], merchant_status=_active_status(), now_ts=1_700_000_500.0
+        )
+        == []
+    )
+
+    # Tiny trade (< 20,000) with explicit wait_seconds > 600s -> KEPT.
+    tiny_long = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:381:04",
+        target_id=4,
+        target_name="Spice mine",
+        target_level=11,
+        cost=Resources(spice=107),
+        missing=Resources(spice=7),
+        wait_seconds=MERCHANT_UNBLOCK_LONG_WAIT_SECONDS + 1.0,
+        reason="Spice mine 11",
+        executable_now=False,
+    )
+    kept_long = plan_merchant_actions(
+        _state(p_prod), cfg, existing_plan=[tiny_long], merchant_status=_active_status(), now_ts=1_700_000_500.0
+    )
+    assert len(kept_long) == 1
+    assert 0 < int(kept_long[0].target_level or 0) < MERCHANT_UNBLOCK_MIN_GIVE
+
+    # Tiny trade with wait_seconds=None on planet with 0 Spice production (nothing supplies it) -> KEPT.
+    p_no_spice = _planet(101, "02:381:04", pig_iron=2_000_000, buildings={"b1": 10, "b5": 10})
+    kept_no_prod = plan_merchant_actions(
+        _state(p_no_spice), cfg, existing_plan=[tiny_pre_eta], merchant_status=_active_status(), now_ts=1_700_000_500.0
+    )
+    assert len(kept_no_prod) == 1
+
+    # Trade >= 20,000 Pig iron given with short wait_seconds=60s -> KEPT (above floor).
+    big_short = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:381:04",
+        target_id=4,
+        target_name="Spice mine",
+        target_level=11,
+        cost=Resources(spice=5_000),
+        missing=Resources(spice=4_000),
+        wait_seconds=60.0,
+        reason="Spice mine 11",
+        executable_now=False,
+    )
+    kept_big = plan_merchant_actions(
+        _state(p_prod), cfg, existing_plan=[big_short], merchant_status=_active_status(), now_ts=1_700_000_500.0
+    )
+    assert len(kept_big) == 1
+    assert int(kept_big[0].target_level or 0) >= MERCHANT_UNBLOCK_MIN_GIVE
 
 
 def test_cycle_cap_at_six_merchant_trades() -> None:

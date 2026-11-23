@@ -81,6 +81,22 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="space_pass_auto_claim",
+        title="Auto-Claim Free Space Pass Rewards",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: On",
+        summary="Automatically claim completed Space Pass tasks that have exactly one free, non-forbidden control.",
+        mechanics_help=(
+            "When enabled, emits a P2 SPACE_PASS_CLAIM action whenever a Space Pass task has "
+            "done >= goal and exactly one free, non-forbidden control (at most one attempt per "
+            "task per Europe/Berlin day), then refreshes the Navi menu frame once so newly "
+            "unlocked entries such as the Merchant appear immediately. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
         key="merchant_auto",
         title="Auto Merchant Trades",
         group="runtime",

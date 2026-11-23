@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
-from backend.planner import alien_wave_rules, merchant, starbase_program
+from backend.planner import alien_wave_rules, merchant, space_pass, starbase_program
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
@@ -192,6 +192,7 @@ def plan_actions(
     priority_resource_need: Mapping[int, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
     merchant_status: Mapping[str, object] | None = None,
+    space_pass_status: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Generate an ETA-annotated action plan via the configured planner (`priority` or `ai_planner`)."""
     cfg = config or StrategyConfig()
@@ -253,6 +254,14 @@ def plan_actions(
             cfg,
             existing_plan=plan,
             merchant_status=merchant_status,
+            now_ts=now_ts,
+        )
+    )
+    plan.extend(
+        space_pass.plan_space_pass_claim_actions(
+            state_for_plan,
+            cfg,
+            space_pass_status=space_pass_status,
             now_ts=now_ts,
         )
     )

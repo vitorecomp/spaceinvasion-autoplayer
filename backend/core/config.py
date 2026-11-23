@@ -130,6 +130,7 @@ class StrategyConfig:
     allow_free_building_upgrades: bool = False
     allow_synth_nodes: bool = False
     space_pass_status_enabled: bool = True
+    space_pass_auto_claim: bool = True
     merchant_auto: bool = False
     merchant_pig_floor: int = 500_000
     merchant_min_trade: int = 3_000_000

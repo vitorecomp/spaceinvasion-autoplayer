@@ -35,6 +35,7 @@ PLAN_TAG_MANUAL_QUEUE: str = "manual_queue"
 PLAN_TAG_STARBASE_PROGRAM: str = "starbase_program"
 PLAN_TAG_HUB_CONVOY: str = "hub_convoy"
 PLAN_TAG_MERCHANT: str = "merchant"
+PLAN_TAG_SPACE_PASS: str = "space_pass"
 PLAN_TAG_OTHER: str = "other"
 
 PLAN_TAGS: tuple[str, ...] = (
@@ -52,6 +53,7 @@ PLAN_TAGS: tuple[str, ...] = (
     PLAN_TAG_STARBASE_PROGRAM,
     PLAN_TAG_HUB_CONVOY,
     PLAN_TAG_MERCHANT,
+    PLAN_TAG_SPACE_PASS,
     PLAN_TAG_OTHER,
 )
 
@@ -111,6 +113,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_HUB_CONVOY, seq
     if str(kind or "").upper() == "MERCHANT_TRADE" or text.startswith("Merchant:"):
         return PLAN_TAG_MERCHANT, seq
+    if str(kind or "").upper() == "SPACE_PASS_CLAIM" or text.startswith("Space Pass auto-claim:"):
+        return PLAN_TAG_SPACE_PASS, seq
     return PLAN_TAG_OTHER, seq
 
 

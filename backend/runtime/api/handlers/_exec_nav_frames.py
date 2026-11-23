@@ -17,6 +17,7 @@ from backend.runtime.bridge._helpers import (
     redact_api_payload,
     sanitize_json_dict,
 )
+from backend.runtime.bridge.merchant_status import record_merchant_menu_refresh
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient
 
@@ -186,6 +187,10 @@ def cmd_menu_refresh(bridge: BrowserBridgeFacade, _params: MenuRefreshParams) ->
         after_set = set(after_pairs)
         added_pairs = [pair for pair in after_pairs if pair not in before_set]
         removed_pairs = [pair for pair in before_pairs if pair not in after_set]
+        record_merchant_menu_refresh(
+            bridge.ctx,
+            navi_has_merchant=any(act == "internalTrade" for act, _ in after_pairs),
+        )
         return sanitize_json_dict(
             {
                 "ok": True,

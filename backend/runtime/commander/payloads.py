@@ -163,6 +163,18 @@ def _core_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: boo
             "amount": amt,
             "dry_run": dry_run,
         }
+    if action.kind == "SPACE_PASS_CLAIM":
+        task_sel: object = (
+            safe_cmd_opt_int(action.target_id)
+            if action.target_id is not None
+            else safe_cmd_str(action.target_name).strip()
+        )
+        if task_sel in (None, ""):
+            return None
+        sp_payload: dict[str, object] = {"command": "space_pass_claim", "task": task_sel, "dry_run": dry_run}
+        if pid > 0:
+            sp_payload["planet_id"] = pid
+        return sp_payload
     return None
 
 
@@ -285,7 +297,7 @@ def _cmd_fleet_subrank(act: PlannedActionCmdLike) -> int:
             return 5
         return 6
     if act.priority == "P2":
-        if act.kind == "CLAIM_TUTORIAL":
+        if act.kind in ("CLAIM_TUTORIAL", "SPACE_PASS_CLAIM"):
             return 0
         if act.kind == "SPY":
             return 1

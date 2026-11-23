@@ -23,6 +23,7 @@ from backend.db.models import (
 from backend.db.repos._helpers import (
     clamp_int64,
     clamp_limit,
+    loads_json_dict,
     normalize_coords,
     sanitize_text,
     to_float,
@@ -261,12 +262,71 @@ def query_active_debris_targets_raw(
     return tuple(spy_target_to_dto(r) for r in rows)
 
 
+def _rewards_mention_assistant_pack(raw_rewards: object) -> bool:
+    if isinstance(raw_rewards, str):
+        return "assistant pack" in raw_rewards.lower()
+    if isinstance(raw_rewards, Sequence) and not isinstance(raw_rewards, (str, bytes)):
+        return any(isinstance(item, str) and "assistant pack" in item.lower() for item in raw_rewards)
+    return False
+
+
+def _action_row_claims_assistant_pack(details_json: str | None, message: str | None) -> bool:
+    details = loads_json_dict(details_json or "")
+    found_reward_field = False
+    candidates: list[dict[str, object]] = [details]
+    insp = details.get("inspection")
+    if isinstance(insp, dict):
+        candidates.append(insp)
+        for sub_key in ("task", "after_task"):
+            sub = insp.get(sub_key)
+            if isinstance(sub, dict):
+                candidates.append(sub)
+    for sub_key in ("task", "after_task"):
+        sub = details.get(sub_key)
+        if isinstance(sub, dict):
+            candidates.append(sub)
+    for container in candidates:
+        for rew_key in ("free_rewards", "rewards"):
+            if rew_key in container:
+                found_reward_field = True
+                if _rewards_mention_assistant_pack(container.get(rew_key)):
+                    return True
+    return not found_reward_field and isinstance(message, str) and "assistant pack" in message.lower()
+
+
+def query_latest_assistant_pack_claim_ts(
+    session: Session,
+    *,
+    since_ts: float,
+    now_ts: float | None = None,
+    limit: int = 50,
+) -> float | None:
+    """Return `ts` of the newest executed live `SPACE_PASS_CLAIM` whose task rewards mention `'Assistant pack'`."""
+    lim = clamp_limit(limit, 50, max_limit=200)
+    stmt = select(ActionHistory.ts, ActionHistory.details_json, ActionHistory.message).where(
+        ActionHistory.kind == "SPACE_PASS_CLAIM",
+        ActionHistory.executed == 1,
+        ActionHistory.dry_run == 0,
+        ActionHistory.ts >= to_float(since_ts, 0.0),
+    )
+    if now_ts is not None:
+        stmt = stmt.where(ActionHistory.ts <= to_float(now_ts, 0.0) + 60.0)
+    rows = session.execute(stmt.order_by(ActionHistory.ts.desc(), ActionHistory.id.desc()).limit(lim)).all()
+    for row in rows:
+        if _action_row_claims_assistant_pack(row[1], row[2]):
+            ts_val = to_float(row[0], 0.0)
+            if ts_val > 0.0:
+                return round(ts_val, 3)
+    return None
+
+
 __all__ = [
     "query_active_blocked_targets",
     "query_active_debris_targets_raw",
     "query_battle_debris_fallbacks",
     "query_executed_transport_actions",
     "query_last_throttle_timestamps",
+    "query_latest_assistant_pack_claim_ts",
     "query_latest_own_researches_and_nick",
     "query_needs_loot_recycle_backfill",
     "query_recent_raids_for_bash",

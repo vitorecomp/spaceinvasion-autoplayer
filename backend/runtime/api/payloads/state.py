@@ -306,6 +306,7 @@ class StrategyConfigData:
     allow_free_building_upgrades: bool = field(default=False, metadata=OPT)
     allow_synth_nodes: bool = field(default=False, metadata=OPT)
     space_pass_status_enabled: bool = field(default=True, metadata=OPT)
+    space_pass_auto_claim: bool = field(default=True, metadata=OPT)
     merchant_auto: bool = field(default=False, metadata=OPT)
     merchant_pig_floor: int = field(default=500_000, metadata=OPT)
     merchant_min_trade: int = field(default=3_000_000, metadata=OPT)

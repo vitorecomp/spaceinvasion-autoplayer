@@ -92,6 +92,7 @@
     "solar_cells_mode": "off",
     "solar_cells_trial_planet_id": 0,
     "solar_vs_fusion_cost_ratio": 0.5,
+    "space_pass_auto_claim": true,
     "space_pass_status_enabled": true,
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
@@ -544,6 +545,7 @@
     "solar_cells_mode": "off",
     "solar_cells_trial_planet_id": 0,
     "solar_vs_fusion_cost_ratio": 0.5,
+    "space_pass_auto_claim": true,
     "space_pass_status_enabled": true,
     "spy_dispatch_planet_id": 0,
     "spy_reserved_slots_only": false,
@@ -6520,6 +6522,7 @@
    "solar_cells_mode": "off",
    "solar_cells_trial_planet_id": 0,
    "solar_vs_fusion_cost_ratio": 0.5,
+   "space_pass_auto_claim": true,
    "space_pass_status_enabled": true,
    "spy_dispatch_planet_id": 0,
    "spy_reserved_slots_only": false,
@@ -7858,6 +7861,7 @@
   "merchant_status": {
    "active": false,
    "cooldown_until_ts": null,
+   "ends_ts_estimate": null,
    "first_seen_ts": null,
    "given": {
     "kryptonite": 0,
@@ -7875,6 +7879,8 @@
     "pig_iron": 0,
     "spice": 0
    },
+   "started_ts": null,
+   "sweep_from_ts": null,
    "trades_24h": 0
   },
   "notifications": {
@@ -9325,6 +9331,7 @@
   },
   "server_boot_id": "<volatile>",
   "space_pass_status": {
+   "attempted_claims": {},
    "claimed_keys": [],
    "due": true,
    "enabled": true,

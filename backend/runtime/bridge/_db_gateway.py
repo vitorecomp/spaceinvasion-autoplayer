@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 from backend.db.dsn import redact_db_url
 from backend.db.dto.serializers import (
@@ -11,7 +12,7 @@ from backend.db.dto.serializers import (
     tutorial_progress_to_dict,
 )
 from backend.db.migrations import BASELINE_REVISION, NO_BACKUP, BackupOption, get_revision_status
-from backend.db.queries import query_db_summary, query_db_verify
+from backend.db.queries import query_db_summary, query_db_verify, query_latest_assistant_pack_claim_ts
 from backend.db.repos.notifications import format_notification_code, parse_notification_id
 from backend.db.session import DEFAULT_MAX_OVERFLOW, DEFAULT_POOL_SIZE, DEFAULT_STATEMENT_TIMEOUT_MS
 from backend.db.store import DatabaseStore
@@ -191,6 +192,18 @@ class RuntimeDatabaseGateway(
             "recent_actions": [recent_action_to_dict(a) for a in rec.recent_actions],
             "spy_targets": spy_dicts,
         }
+
+    def get_latest_assistant_pack_claim_ts(
+        self,
+        *,
+        now_ts: float | None = None,
+        window_seconds: float = 25.0 * 3600.0,
+    ) -> float | None:
+        """Return `ts` of the last executed live `SPACE_PASS_CLAIM` mentioning `'Assistant pack'` within window."""
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        since_ts = max(0.0, eff_now - max(0.0, float(window_seconds)))
+        with self._store.session() as session:
+            return query_latest_assistant_pack_claim_ts(session, since_ts=since_ts, now_ts=eff_now)
 
     def verify_schema(self, *, full_integrity: bool = False) -> dict[str, object]:
         """Verify PostgreSQL catalog tables, ORM zero-drift equivalence, Alembic revision, and ledger."""

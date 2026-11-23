@@ -84,6 +84,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "allow_free_building_upgrades",
     "allow_synth_nodes",
     "space_pass_status_enabled",
+    "space_pass_auto_claim",
     "merchant_auto",
     "forbid_planetary_solar",
     "galaxy_scan_explore_first",

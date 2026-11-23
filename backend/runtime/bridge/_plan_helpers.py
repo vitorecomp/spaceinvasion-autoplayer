@@ -297,6 +297,8 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 6)
         if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in str(act.reason or ""):
             return (0, 7)
+        if act.kind == "SPACE_PASS_CLAIM":
+            return (0, 8)
         if act.kind == "SPY":
             return (1, 0)
         if act.kind == "ATTACK" and is_large_raid(act):

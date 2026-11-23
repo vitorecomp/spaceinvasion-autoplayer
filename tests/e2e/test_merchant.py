@@ -8,6 +8,7 @@ import pytest
 import requests
 
 from backend.core.config import StrategyConfig
+from backend.runtime.commander import CommanderOptions, run_commander_loop
 from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer
 
 HOME_ID = 12476
@@ -285,3 +286,216 @@ def test_merchant_inactive_loads_zero_trade_pages_and_active_throttles_6h_refres
         _get_json(h.base_url, "/state?refresh=1")
         second_views = len([v for v in server_on.page_view_log if v.get("action") == "internalTrade"])
         assert second_views == 1
+
+
+def _make_space_pass_server(
+    clock: FakeClock,
+    *,
+    tasks: list[dict[str, object]],
+    merchant: dict[str, object] | None = None,
+) -> FakeSpaceInvasionServer:
+    srv = _make_server(clock, merchant=merchant)
+    srv.space_pass = {
+        "runtime_text": "10:15:42:58",
+        "runtime_seconds": 920578,
+        "tasks": [dict(t) for t in tasks],
+    }
+    return srv
+
+
+def test_space_pass_auto_claim_unlocks_merchant_and_tracks_window_and_passive_expiry() -> None:
+    clock = FakeClock(1_760_000_000.0)
+    tasks: list[dict[str, object]] = [
+        {
+            "stage": 1,
+            "period": "Daily",
+            "name": "Assistant Milestone",
+            "description": "Earn an Assistant pack",
+            "done": 100,
+            "goal": 100,
+            "free_rewards": ["1x Assistant pack (24h)"],
+            "vip_rewards": [],
+            "free_controls": [
+                {
+                    "tag": "a",
+                    "text": "Collect",
+                    "onclick": "collectBattlePassReward(1, 0)",
+                    "confirm_text": "Collect free Space Pass reward on this planet?",
+                }
+            ],
+            "unlock_merchant": _default_merchant(),
+        },
+        {
+            "stage": 2,
+            "period": "Daily",
+            "name": "Assistant Milestone 2",
+            "description": "Second Assistant pack",
+            "done": 100,
+            "goal": 100,
+            "free_rewards": ["1x Assistant pack (24h)"],
+            "vip_rewards": [],
+            "free_controls": [
+                {
+                    "tag": "a",
+                    "text": "Collect",
+                    "onclick": "collectBattlePassReward(2, 0)",
+                    "confirm_text": "Collect free Space Pass reward on this planet?",
+                }
+            ],
+            "unlock_merchant": _default_merchant(),
+        },
+    ]
+    # Start with NO Merchant active and Space Pass ready with an Assistant pack reward.
+    server = _make_space_pass_server(clock, tasks=[tasks[0]], merchant=None)
+    cfg = StrategyConfig(merchant_auto=True, space_pass_auto_claim=True)
+    with E2ETestHarness(server=server, clock=clock, config=cfg) as h:
+        # 1. Initial state refresh observes internalSpacePass and confirms Merchant is inactive.
+        _get_json(h.base_url, "/state?refresh=1")
+        bot_before = _get_json(h.base_url, "/bot_status")
+        assert bot_before["merchant_status"]["active"] is False
+
+        # Plan emits P2 SPACE_PASS_CLAIM for Assistant Milestone.
+        plan_resp = h.api.send_command({"command": "plan", "refresh": False})
+        sp_acts = [a for a in plan_resp["actions"] if a["kind"] == "SPACE_PASS_CLAIM"]
+        assert len(sp_acts) == 1
+        assert sp_acts[0]["target_name"] == "Assistant Milestone"
+
+        # 2. Live claim executes via commander-style command, triggers one-shot menu_refresh,
+        #    and activates Merchant immediately with started_ts == claim_ts!
+        navi_views_before = len([v for v in server.page_view_log if v.get("frame") == "F_Navi"])
+        claim_res = h.api.send_command(
+            {"command": "space_pass_claim", "task": "Assistant Milestone", "planet_id": HOME_ID, "dry_run": False}
+        )
+        assert claim_res["executed"] is True
+        assert claim_res["validated"] is True
+        navi_views_after = len([v for v in server.page_view_log if v.get("frame") == "F_Navi"])
+        assert navi_views_after == navi_views_before + 1
+
+        ms_after = claim_res["merchant_status"]
+        assert ms_after["active"] is True
+        started_1 = float(ms_after["started_ts"])
+        ends_1 = float(ms_after["ends_ts_estimate"])
+        sweep_1 = float(ms_after["sweep_from_ts"])
+        assert ends_1 == pytest.approx(started_1 + 24 * 3600.0, abs=1.0)
+        assert sweep_1 == pytest.approx(ends_1 - 90 * 60.0, abs=1.0)
+
+        # Exposed identically on /dashboard and /bot_status.
+        dash = h.get_dashboard(refresh=0)
+        assert dash["merchant_status"]["started_ts"] == ms_after["started_ts"]
+        assert dash["merchant_status"]["ends_ts_estimate"] == ms_after["ends_ts_estimate"]
+        assert dash["merchant_status"]["sweep_from_ts"] == ms_after["sweep_from_ts"]
+
+        # 3. Advance clock past ends_ts_estimate + 5 min -> flips inactive passively with ZERO internalTrade page loads.
+        trade_views_before_exp = len([v for v in server.page_view_log if v.get("action") == "internalTrade"])
+        clock.advance((ends_1 + 5 * 60.0 + 10.0) - clock.time())
+        _get_json(h.base_url, "/state?refresh=1")
+        trade_views_after_exp = len([v for v in server.page_view_log if v.get("action") == "internalTrade"])
+        assert trade_views_after_exp == trade_views_before_exp
+        bot_exp = _get_json(h.base_url, "/bot_status")
+        assert bot_exp["merchant_status"]["active"] is False
+
+        # Manual menu_refresh WITHOUT a newer claim keeps Merchant inactive even while F_Navi still lists internalTrade.
+        h.api.send_command({"command": "menu_refresh"})
+        assert _get_json(h.base_url, "/bot_status")["merchant_status"]["active"] is False
+
+        # 4. Claiming a NEWER Assistant pack runs menu_refresh and reactivates Merchant with the new window.
+        assert server.space_pass is not None
+        server.space_pass["tasks"].append(dict(tasks[1]))
+        claim_2 = h.api.send_command(
+            {"command": "space_pass_claim", "task": "Assistant Milestone 2", "planet_id": HOME_ID, "dry_run": False}
+        )
+        assert claim_2["executed"] is True
+        ms_2 = claim_2["merchant_status"]
+        assert ms_2["active"] is True
+        assert float(ms_2["started_ts"]) > started_1
+        assert float(ms_2["ends_ts_estimate"]) == pytest.approx(float(ms_2["started_ts"]) + 24 * 3600.0, abs=1.0)
+
+
+def test_space_pass_auto_claim_attempts_at_most_once_per_berlin_day_on_failure() -> None:
+    clock = FakeClock(1_760_000_000.0)
+    sticky_task: dict[str, object] = {
+        "stage": 5,
+        "period": "Daily",
+        "name": "Sticky Reward",
+        "description": "Control stays present after click",
+        "done": 10,
+        "goal": 10,
+        "free_rewards": ["10x Spice"],
+        "vip_rewards": [],
+        "keep_control_after_claim": True,
+        "free_controls": [{"tag": "a", "text": "Collect", "onclick": "collectBattlePassReward(5, 0)"}],
+    }
+    server = _make_space_pass_server(clock, tasks=[sticky_task], merchant=None)
+    cfg = StrategyConfig(space_pass_auto_claim=True)
+    with E2ETestHarness(server=server, clock=clock, config=cfg) as h:
+        _get_json(h.base_url, "/state?refresh=1")
+        plan_1 = h.api.send_command({"command": "plan", "refresh": False})
+        assert any(a["kind"] == "SPACE_PASS_CLAIM" and a["target_name"] == "Sticky Reward" for a in plan_1["actions"])
+
+        # Live attempt fails (control did not disappear) -> recorded in attempted_claims for today.
+        res = h.api.send_command(
+            {"command": "space_pass_claim", "task": "Sticky Reward", "planet_id": HOME_ID, "dry_run": False}
+        )
+        assert res["executed"] is False
+        assert res["validated"] is False
+
+        # Subsequent plan on the same Berlin day does NOT re-emit SPACE_PASS_CLAIM for Sticky Reward.
+        plan_2 = h.api.send_command({"command": "plan", "refresh": False})
+        assert not any(
+            a["kind"] == "SPACE_PASS_CLAIM" and a["target_name"] == "Sticky Reward" for a in plan_2["actions"]
+        )
+
+        # Advancing 24 hours into the next Berlin day makes it eligible again.
+        clock.advance(24 * 3600.0)
+        plan_3 = h.api.send_command({"command": "plan", "refresh": False})
+        assert any(a["kind"] == "SPACE_PASS_CLAIM" and a["target_name"] == "Sticky Reward" for a in plan_3["actions"])
+
+
+def test_commander_autonomously_claims_space_pass_and_unlocks_merchant_in_one_tick() -> None:
+    clock = FakeClock(1_760_000_000.0)
+    task: dict[str, object] = {
+        "stage": 3,
+        "period": "Daily",
+        "name": "Auto Pack",
+        "description": "Auto-claim unlocks Merchant",
+        "done": 100,
+        "goal": 100,
+        "free_rewards": ["1x Assistant pack (24h)"],
+        "vip_rewards": [],
+        "free_controls": [
+            {
+                "tag": "a",
+                "text": "Collect",
+                "onclick": "collectBattlePassReward(3, 0)",
+                "confirm_text": "Collect free Space Pass reward on this planet?",
+            }
+        ],
+        "unlock_merchant": _default_merchant(),
+    }
+    server = _make_space_pass_server(clock, tasks=[task], merchant=None)
+    server.planets[HOME_ID]["building_offers"] = []
+    cfg = StrategyConfig(
+        allow_research=False,
+        allow_fleet_research=False,
+        allow_shipyard=False,
+        allow_raids=False,
+        allow_galaxy_scan=False,
+        allow_transport=False,
+        allow_transmitter=False,
+        auto_throttle_blast_furnace=False,
+        merchant_auto=True,
+        space_pass_auto_claim=True,
+    )
+    with E2ETestHarness(server=server, clock=clock, config=cfg) as h:
+        _get_json(h.base_url, "/state?refresh=1")
+        rc = run_commander_loop(
+            CommanderOptions(api_url=h.base_url, live=True, once=True, max_actions=2, log_dir=None),
+            api=h.api,
+        )
+        assert rc == 0
+        actions_done = [ev.get("action") for ev in server.action_log]
+        assert actions_done[0] == "space_pass_claim"
+        assert "merchant_trade" in actions_done
+        bot_after = _get_json(h.base_url, "/bot_status")
+        assert bot_after["merchant_status"]["active"] is True
+        assert bot_after["merchant_status"]["trades_24h"] >= 1

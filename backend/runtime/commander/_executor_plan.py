@@ -212,6 +212,7 @@ def compute_tick_actions(
     synth_status: Mapping[str, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
     merchant_status: Mapping[str, object] | None = None,
+    space_pass_status: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via remote AI plan or local heuristic strategy + manual queue."""
     if is_ai_planner:
@@ -232,16 +233,19 @@ def compute_tick_actions(
                 raise
 
     st_for_plan = _to_legacy_state(cur_st)
+    now_wall = time.time()
     raw_base = plan_actions(
         st_for_plan,
         config=cfg,
         scanned_systems=dict(scanned_systems) if scanned_systems is not None else None,
         throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
+        now_ts=now_wall,
         transmitter_status=dict(transmitter_status) if transmitter_status is not None else None,
         building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
         synth_status=dict(synth_status) if synth_status is not None else None,
         alien_status=dict(alien_status) if alien_status is not None else None,
         merchant_status=dict(merchant_status) if merchant_status is not None else None,
+        space_pass_status=dict(space_pass_status) if space_pass_status is not None else None,
     )
     base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
     if mq_items:
