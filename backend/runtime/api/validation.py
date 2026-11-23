@@ -188,9 +188,14 @@ def coerce_params(params_cls: type[P], payload: Mapping[str, object]) -> P:
     kwargs: dict[str, object] = {}
     for dc_field in fields(params_cls):
         fname = dc_field.name
+        raw_alias = dc_field.metadata.get("alias")
+        wire_name = raw_alias if isinstance(raw_alias, str) and raw_alias else fname
         raw_bounds = dc_field.metadata.get("bounds")
         bounds = raw_bounds if isinstance(raw_bounds, FieldBounds) else None
-        if fname in payload:
+        if wire_name in payload:
+            annotation = hints.get(fname, dc_field.type)
+            kwargs[fname] = _coerce_field_value(wire_name, payload[wire_name], annotation, bounds)
+        elif fname in payload:
             annotation = hints.get(fname, dc_field.type)
             kwargs[fname] = _coerce_field_value(fname, payload[fname], annotation, bounds)
         elif dc_field.default is not MISSING:
@@ -199,8 +204,8 @@ def coerce_params(params_cls: type[P], payload: Mapping[str, object]) -> P:
             kwargs[fname] = dc_field.default_factory()
         else:
             raise ApiRequestError(
-                f"Missing required command parameter {fname!r}.",
+                f"Missing required command parameter {wire_name!r}.",
                 error_code="missing_parameter",
-                field=fname,
+                field=wire_name,
             )
     return params_cls(**kwargs)

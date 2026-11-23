@@ -427,6 +427,8 @@ export interface AlienAttackResponse {
   origin_coords?: string;
   galaxy?: number;
   system?: number;
+  hole_level?: number | null;
+  hole_keys?: string[];
   hole?: Record<string, any> | null;
   my?: Record<string, any> | null;
   issue?: boolean | string | null;
@@ -442,8 +444,14 @@ export interface AlienAttackResponse {
   si_sun?: number | null;
   result_type?: string | null;
   has_result?: boolean | null;
+  has_position?: boolean | null;
+  has_start_time?: boolean | null;
   result_galaxy?: number | null;
   result_sun?: number | null;
+  result_keys?: string[];
+  hole_type?: string | null;
+  si_hole_json?: string | null;
+  result_hole_json?: string | null;
   hole_container_displayed?: boolean | null;
   polls?: number | null;
   [key: string]: any;
@@ -489,6 +497,7 @@ export interface SpacePassStatusPayload {
   runtime?: SpacePassRuntimePayload | null;
   tasks?: SpacePassTaskPayload[];
   claimed_keys?: string[];
+  attempted_claims?: Record<string, string>;
   [key: string]: any;
 }
 
@@ -556,6 +565,10 @@ export interface StrategyConfigData {
   allow_free_building_upgrades?: boolean;
   allow_synth_nodes?: boolean;
   space_pass_status_enabled?: boolean;
+  space_pass_auto_claim?: boolean;
+  merchant_auto?: boolean;
+  merchant_pig_floor?: number;
+  merchant_min_trade?: number;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -566,6 +579,7 @@ export interface StrategyConfigData {
   fleet_save_fuel_reserve_spice?: number;
   action_batch_interval_seconds?: number;
   max_actions_per_hour?: number;
+  tick_build_streak_max?: number;
   page_view_limit_per_minute?: number;
   hot_planet_solar_temp_threshold?: number;
   min_free_fields_warning?: number;
@@ -1318,6 +1332,7 @@ export interface BotControlPayload {
   captcha_message?: string | null;
   space_pass_status?: SpacePassStatusPayload | null;
   alien_status?: AlienStatusData | null;
+  merchant_status?: MerchantStatusData | null;
   [key: string]: any;
 }
 
@@ -1597,9 +1612,48 @@ export interface AlienStatusData {
   assembled_ships?: AlienAssembledShipData[];
   holes?: AlienStatusHoleData[];
   hole_blocks?: Record<string, number>;
+  blocked_classes?: Record<string, number>;
   last_scan_ts?: number;
   last_navi_check_ts?: number;
   navi_has_alien?: boolean | null;
+  [key: string]: any;
+}
+
+export interface MerchantStatusData {
+  active?: boolean;
+  first_seen_ts?: number | null;
+  last_seen_ts?: number | null;
+  started_ts?: number | null;
+  ends_ts_estimate?: number | null;
+  sweep_from_ts?: number | null;
+  last_error?: string;
+  cooldown_until_ts?: number | null;
+  last_read_ts?: number | null;
+  rates?: Record<string, number>;
+  trades_24h?: number;
+  given?: Record<string, number>;
+  received?: Record<string, number>;
+  [key: string]: any;
+}
+
+export interface MerchantTradeResponse {
+  ok?: boolean;
+  command?: string;
+  executed?: boolean;
+  validated?: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  planet_id?: number | null;
+  expected_receive?: number;
+  rates?: Record<string, number>;
+  stocks?: Record<string, number>;
+  key_present?: boolean;
+  fee_detected?: boolean;
+  merchant_status?: MerchantStatusData | null;
+  inspection?: Record<string, any> | null;
+  action?: Record<string, any> | null;
+  next_action?: Record<string, any> | null;
   [key: string]: any;
 }
 
@@ -1653,6 +1707,7 @@ export interface DashboardPayload {
   synth_status?: Record<string, any> | null;
   universe_status?: UniverseStatusData;
   alien_status?: AlienStatusData;
+  merchant_status?: MerchantStatusData;
   starbases?: StarbaseStatusData;
   space_pass_status?: SpacePassStatusPayload | null;
   universe_research_max?: UniverseResearchMaxRow[];
@@ -2568,6 +2623,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "ops/hr"
         },
         {
+          "key": "tick_build_streak_max",
+          "id": "cfg-tick_build_streak_max",
+          "title": "Max Consecutive Builds Before Other Actions",
+          "boundsLabel": "default: 2 · 0–10 builds (0 = off)",
+          "description": "Caps consecutive PARALLEL_BUILD_KINDS picks (BUILD, DEMOLISH_BUILDING) inside one Commander general tick batch when a ready non-build action (Merchant trade, transport, espionage, raid, recycle, or research) is waiting, preventing fast mine upgrades from starving fleet and trade actions. P0 actions keep precedence and are not counted. Set to 0 to disable rotation. Accepts integers from 0 to 10.",
+          "control": "number",
+          "defaultValue": 2,
+          "min": 0,
+          "max": 10,
+          "step": 1,
+          "unit": "builds"
+        },
+        {
           "key": "page_view_limit_per_minute",
           "id": "cfg-page_view_limit_per_minute",
           "title": "Max Page Views per Rolling Minute",
@@ -2588,6 +2656,50 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "Visits internalSpacePass read-only at normal priority once per Europe/Berlin calendar day (and never more than once every 6 hours) under page purpose 'space_pass' to track weekly Space Pass task progress and notify when a free reward is ready to claim. Never clicks any booster, VIP, or reward control automatically. Boolean toggle.",
           "control": "checkbox",
           "defaultValue": true
+        },
+        {
+          "key": "space_pass_auto_claim",
+          "id": "cfg-space_pass_auto_claim",
+          "title": "Auto-Claim Free Space Pass Rewards",
+          "boundsLabel": "default: On",
+          "description": "When enabled, emits a P2 SPACE_PASS_CLAIM action whenever a Space Pass task has done >= goal and exactly one free, non-forbidden control (at most one attempt per task per Europe/Berlin day), then refreshes the Navi menu frame once so newly unlocked entries such as the Merchant appear immediately. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "merchant_auto",
+          "id": "cfg-merchant_auto",
+          "title": "Auto Merchant Trades",
+          "boundsLabel": "default: Off",
+          "description": "When enabled and the Merchant Assistant is active in the navigation menu without fee or urplasma markers, emits P1 unblock trades and P2 bulk Pig iron splits into Metal and Kryptonite. Disabled by default so operators opt in explicitly. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
+          "key": "merchant_pig_floor",
+          "id": "cfg-merchant_pig_floor",
+          "title": "Merchant Pig Iron Reserve Floor",
+          "boundsLabel": "default: 500,000 · 0–1,000,000,000,000 Pig iron",
+          "description": "Minimum Pig iron stock reserved on each planet above its P0/P1 plan needs before bulk Merchant conversions to Metal and Kryptonite are scheduled. Accepts integers from 0 to 1,000,000,000,000.",
+          "control": "number",
+          "defaultValue": 500000,
+          "min": 0,
+          "max": 1000000000000,
+          "step": 100000,
+          "unit": "Pig iron"
+        },
+        {
+          "key": "merchant_min_trade",
+          "id": "cfg-merchant_min_trade",
+          "title": "Merchant Minimum Bulk Trade",
+          "boundsLabel": "default: 3,000,000 · 1–1,000,000,000,000 Pig iron",
+          "description": "Minimum spare Pig iron above P0/P1 needs and the Pig iron floor required before emitting a P2 bulk Merchant conversion. Drops to 100,000 during the final-sweep window starting 23 hours after first_seen_ts. Accepts integers from 1 to 1,000,000,000,000.",
+          "control": "number",
+          "defaultValue": 3000000,
+          "min": 1,
+          "max": 1000000000000,
+          "step": 100000,
+          "unit": "Pig iron"
         },
         {
           "key": "ga_population_size",
@@ -2738,8 +2850,13 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
     "max_actions_per_hour",
+    "tick_build_streak_max",
     "page_view_limit_per_minute",
     "space_pass_status_enabled",
+    "space_pass_auto_claim",
+    "merchant_auto",
+    "merchant_pig_floor",
+    "merchant_min_trade",
     "ga_population_size",
     "ga_generations",
     "ga_mutation_rate",
@@ -2774,7 +2891,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "alien_warship_auto",
     "hub_convoy_enabled",
     "allow_fleetsave",
-    "space_pass_status_enabled"
+    "space_pass_status_enabled",
+    "space_pass_auto_claim",
+    "merchant_auto"
   ],
   "number_defaults": {
     "max_planets": 11,
@@ -2810,7 +2929,10 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "fleet_save_fuel_reserve_spice": 500,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,
+    "tick_build_streak_max": 2,
     "page_view_limit_per_minute": 60,
+    "merchant_pig_floor": 500000,
+    "merchant_min_trade": 3000000,
     "ga_population_size": 24,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,

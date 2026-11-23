@@ -130,6 +130,10 @@ class StrategyConfig:
     allow_free_building_upgrades: bool = False
     allow_synth_nodes: bool = False
     space_pass_status_enabled: bool = True
+    space_pass_auto_claim: bool = True
+    merchant_auto: bool = False
+    merchant_pig_floor: int = 500_000
+    merchant_min_trade: int = 3_000_000
     forbid_planetary_solar: bool = False
     solar_cells_mode: str = "off"
     solar_cells_trial_planet_id: int = 0
@@ -154,6 +158,7 @@ class StrategyConfig:
     fleet_save_fuel_reserve_spice: int = 500
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60
+    tick_build_streak_max: int = 2
     page_view_limit_per_minute: int = 60
     hot_planet_solar_temp_threshold: int = 40
     min_free_fields_warning: int = 20

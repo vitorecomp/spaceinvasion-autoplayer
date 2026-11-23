@@ -121,6 +121,20 @@ from backend.parsing.synth import (
     SynthState,
     parse_synth_page,
 )
+from backend.parsing.trade import (
+    DEFAULT_TRADE_RATES,
+    TRADE_RES_ID_TO_KEY,
+    TRADE_RES_KEY_TO_ID,
+    TRADE_RES_KEYS,
+    TRADE_RES_LABELS,
+    TradePageData,
+    decode_merchant_target_id,
+    encode_merchant_target_id,
+    expected_trade_receive,
+    parse_trade_page,
+    parse_trade_resource_id,
+    trade_page_to_dict,
+)
 from backend.parsing.tutorial import parse_tutorial_from_home
 
 __all__ = [
@@ -132,6 +146,7 @@ __all__ = [
     "AlienWavePage",
     "BUY_UPGRADE_CALL_RE",
     "BuildingOffer",
+    "DEFAULT_TRADE_RATES",
     "DEFENSE_SLUG_BY_KEY",
     "EnergyBalance",
     "FleetAlert",
@@ -162,10 +177,18 @@ __all__ = [
     "SynthPoints",
     "SynthSkill",
     "SynthState",
+    "TRADE_RES_ID_TO_KEY",
+    "TRADE_RES_KEYS",
+    "TRADE_RES_KEY_TO_ID",
+    "TRADE_RES_LABELS",
+    "TradePageData",
     "TutorialStatus",
     "TutorialTask",
     "UnitOffer",
+    "decode_merchant_target_id",
     "empty_game_statistics",
+    "encode_merchant_target_id",
+    "expected_trade_receive",
     "extract_economy_page_text",
     "extract_galaxy_coords_from_html",
     "extract_galaxy_system_coords",
@@ -208,6 +231,8 @@ __all__ = [
     "parse_station_ships_spec",
     "parse_synth_page",
     "parse_ticker_rates",
+    "parse_trade_page",
+    "parse_trade_resource_id",
     "parse_transmitter_page",
     "parse_tutorial_from_home",
     "parse_unit_factory_page",
@@ -216,4 +241,5 @@ __all__ = [
     "parse_unread_banner_count",
     "space_pass_control_to_dict",
     "space_pass_task_to_dict",
+    "trade_page_to_dict",
 ]

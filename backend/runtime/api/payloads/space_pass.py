@@ -65,6 +65,7 @@ class SpacePassStatusPayload:
     runtime: SpacePassRuntimePayload | None = field(default=None, metadata=OPT)
     tasks: list[SpacePassTaskPayload] = field(default_factory=list, metadata=OPT)
     claimed_keys: list[str] = field(default_factory=list, metadata=OPT)
+    attempted_claims: dict[str, str] = field(default_factory=dict, metadata=OPT)
 
 
 @dataclass(frozen=True)

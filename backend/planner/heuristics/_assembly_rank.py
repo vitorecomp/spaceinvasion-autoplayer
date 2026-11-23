@@ -124,22 +124,24 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 0)
         if act.kind == "SPY":
             return (0, 1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2)
-        if act.kind == "TRANSPORT":
+        if act.kind == "MERCHANT_TRADE":
             return (0, 3)
-        if act.kind == "COLONIZE":
+        if act.kind == "TRANSPORT":
             return (0, 4)
-        if act.kind == "ALIEN_ATTACK":
+        if act.kind == "COLONIZE":
             return (0, 5)
-        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
+        if act.kind == "ALIEN_ATTACK":
             return (0, 6)
+        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
+            return (0, 7)
         if (
             act.kind == "BUILD_SHIP"
             and catalog.safe_optional_int(act.target_id, None) == 10
             and "designated spy" in _safe_strategy_str(act.reason).lower()
         ):
-            return (0, 7)
-        if act.kind == "SCAN_GALAXY":
             return (0, 8)
+        if act.kind == "SCAN_GALAXY":
+            return (0, 9)
         if "negative energy" in _safe_strategy_str(act.reason).lower():
             return (1, 0)
         if "negative energy" in _safe_strategy_str(act.reason).lower():
@@ -156,8 +158,12 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (0, 0)
     if act.kind == "CLAIM_TUTORIAL":
         return (0, 0)
+    if act.kind == "SPACE_PASS_CLAIM":
+        return (0, 5)
     if act.kind == "SPY":
         return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
+    if act.kind == "MERCHANT_TRADE":
+        return (2, 5)
     if act.kind == "TRANSPORT" and not _safe_strategy_str(act.reason).startswith("Hub convoy:"):
         return (3, 0)
     if act.kind == "COLONIZE":

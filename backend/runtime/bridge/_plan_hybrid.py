@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 import math
+import time
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction, Resources
@@ -15,6 +16,8 @@ from backend.planner.heuristics import (
     plan_fleet_and_attack_actions,
     select_planets_and_abandon_actions,
 )
+from backend.planner.merchant import plan_merchant_actions
+from backend.planner.space_pass import plan_space_pass_claim_actions
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._plan_helpers import (
@@ -24,7 +27,9 @@ from backend.runtime.bridge._plan_helpers import (
     extract_spare_pct,
     filter_demolish_actions,
 )
+from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
+from backend.runtime.bridge.merchant_status import get_merchant_status
 
 
 def _build_adaptive_inputs(
@@ -213,10 +218,30 @@ def plan_hybrid_ai_actions(
         record_conflicts=record_conflicts,
         on_persist_runtime_state=on_persist_runtime_state,
     )
-    abandon_actions = _plan_hybrid_abandon_actions(enriched_state, cfg)
-    return dedupe_and_sort_hybrid_actions(
-        enriched_state, [*ai_actions, *abandon_actions, *fleet_actions, *throttle_actions]
+    return _finalize_hybrid_plan(ctx, enriched_state, cfg, ai_actions, fleet_actions, throttle_actions)
+
+
+def _finalize_hybrid_plan(
+    ctx: BridgeContext,
+    enriched_state: GameState,
+    cfg: StrategyConfig,
+    ai_actions: Sequence[PlannedAction],
+    fleet_actions: Sequence[PlannedAction],
+    throttle_actions: Sequence[PlannedAction],
+) -> list[PlannedAction]:
+    now_wall = time.time()
+    pre = [*ai_actions, *_plan_hybrid_abandon_actions(enriched_state, cfg), *fleet_actions, *throttle_actions]
+    m_acts = plan_merchant_actions(
+        enriched_state,
+        cfg,
+        existing_plan=pre,
+        merchant_status=get_merchant_status(ctx, now_ts=now_wall),
+        now_ts=now_wall,
     )
+    sp_acts = plan_space_pass_claim_actions(
+        enriched_state, cfg, space_pass_status=get_space_pass_status(ctx, now_ts=now_wall), now_ts=now_wall
+    )
+    return dedupe_and_sort_hybrid_actions(enriched_state, [*pre, *m_acts, *sp_acts])
 
 
 def _persist_hybrid_post_plan_state(

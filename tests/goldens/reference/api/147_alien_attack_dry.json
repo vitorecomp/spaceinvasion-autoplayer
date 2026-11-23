@@ -51,6 +51,7 @@
    "assembled_ships": [],
    "attacks_max": null,
    "attacks_used": null,
+   "blocked_classes": {},
    "emblems_looted": null,
    "emblems_max": null,
    "fleet_assembled": false,
@@ -133,6 +134,17 @@
     }
    }
   },
+  "hole_keys": [
+   "al",
+   "att",
+   "g",
+   "id",
+   "l",
+   "r",
+   "s",
+   "t"
+  ],
+  "hole_level": 0,
   "inspection": {
    "att": false,
    "expected_rewards": {
@@ -162,6 +174,17 @@
      }
     }
    },
+   "hole_keys": [
+    "al",
+    "att",
+    "g",
+    "id",
+    "l",
+    "r",
+    "s",
+    "t"
+   ],
+   "hole_level": 0,
    "invisible_attack": true,
    "issue": true,
    "last_alien_flight_error": null,
@@ -195,7 +218,7 @@
   "issue": true,
   "last_alien_flight_error": null,
   "manual_queue": [],
-  "message": "[DRY-RUN] Alien Black Hole #9001 at 2:380 valid: power 420.0, cargo 100400, hidden=True.",
+  "message": "[DRY-RUN] Alien Black Hole #9001 at 2:380 valid: hole_level=0, issue=True, power 420.0, cargo 100400, hidden=True.",
   "my": {
    "alien": {
     "ha": {

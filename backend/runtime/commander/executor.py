@@ -16,6 +16,7 @@ from backend.runtime.commander._executor_plan import (
     action_dedup_key,
     compute_tick_actions,
     decode_matching_state,
+    next_build_streak,
     pick_next_ready_action,
     should_refresh_buildings_for_wait,
     sync_active_planet_economy,
@@ -93,12 +94,14 @@ def _handle_failed_execution(
         isinstance(res_dict.get("building_upgrades"), Mapping)
         or isinstance(res_dict.get("transmitter_status"), Mapping)
         or isinstance(res_dict.get("alien_status"), Mapping)
+        or isinstance(res_dict.get("merchant_status"), Mapping)
+        or isinstance(res_dict.get("space_pass_status"), Mapping)
     ):
         return state, recompute(state, cur_mq)
     return state, actions
 
 
-def _execute_tick_batch(
+def execute_tick_batch(
     api: CommanderApiLike,
     state: GameStateCmdLike,
     actions: list[PlannedAction],
@@ -123,9 +126,9 @@ def _execute_tick_batch(
     actual_action: PlannedAction | None = None
     actual_result: dict[str, object] | None = None
     after_live = False
-    acted = 0
-    failed_attempts = 0
+    acted = failed_attempts = build_streak = 0
     max_failures = max(6, max_actions * 2)
+    streak_max = max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2)))
     attempted_keys: set[ActionDedupKey] = set()
     built_planets: set[int] = set()
     allow_parallel = bool(live and max_actions > 1 and cfg.allow_multi_planet)
@@ -141,6 +144,8 @@ def _execute_tick_batch(
             built_planets,
             is_ai_planner=is_ai_planner,
             only_parallel_builds=only_parallel,
+            build_streak=build_streak,
+            build_streak_max=streak_max,
         )
         if ready is None:
             break
@@ -160,6 +165,8 @@ def _execute_tick_batch(
         actual_result = res_dict
         outcomes.append(res_dict)
         acted += 1
+        if not only_parallel:
+            build_streak = next_build_streak(ready, build_streak)
         if not live or res_dict.get("captcha_gate") or res_dict.get("paused") or res_dict.get("rate_limited"):
             break
         if not res_dict.get("executed"):
@@ -191,6 +198,9 @@ def _execute_tick_batch(
     return state, actions, actual_action, actual_result, outcomes, after_live
 
 
+_execute_tick_batch = execute_tick_batch
+
+
 class _TickPlanContext:
     """Mutable per-tick planner status and recomputation wrapper."""
 
@@ -207,6 +217,8 @@ class _TickPlanContext:
         building_upgrades: Mapping[str, object] | None,
         synth_status: Mapping[str, object] | None = None,
         alien_status: Mapping[str, object] | None = None,
+        merchant_status: Mapping[str, object] | None = None,
+        space_pass_status: Mapping[str, object] | None = None,
     ) -> None:
         self._api = api
         self._cfg = cfg
@@ -218,6 +230,8 @@ class _TickPlanContext:
         self.bu_status: Mapping[str, object] | None = building_upgrades
         self.synth_status: Mapping[str, object] | None = synth_status
         self.alien_status: Mapping[str, object] | None = alien_status
+        self.merchant_status: Mapping[str, object] | None = merchant_status
+        self.space_pass_status: Mapping[str, object] | None = space_pass_status
 
     def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
         return compute_tick_actions(
@@ -233,6 +247,8 @@ class _TickPlanContext:
             building_upgrades=self.bu_status,
             synth_status=self.synth_status,
             alien_status=self.alien_status,
+            merchant_status=self.merchant_status,
+            space_pass_status=self.space_pass_status,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
@@ -254,6 +270,12 @@ class _TickPlanContext:
             st_alien = st_rs.get("alien_status") if isinstance(st_rs, Mapping) else None
             if isinstance(st_alien, Mapping):
                 self.alien_status = {str(k): v for k, v in st_alien.items()}
+        raw_merchant = res_dict.get("merchant_status")
+        if isinstance(raw_merchant, Mapping):
+            self.merchant_status = {str(k): v for k, v in raw_merchant.items()}
+        raw_sp = res_dict.get("space_pass_status")
+        if isinstance(raw_sp, Mapping):
+            self.space_pass_status = {str(k): v for k, v in raw_sp.items()}
 
 
 def run_commander_tick(
@@ -272,6 +294,8 @@ def run_commander_tick(
     building_upgrades: Mapping[str, object] | None = None,
     synth_status: Mapping[str, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
+    merchant_status: Mapping[str, object] | None = None,
+    space_pass_status: Mapping[str, object] | None = None,
     logger: logging.Logger = LOGGER,
 ) -> tuple[
     GameStateCmdLike,
@@ -303,6 +327,8 @@ def run_commander_tick(
         building_upgrades=building_upgrades,
         synth_status=synth_status,
         alien_status=alien_status,
+        merchant_status=merchant_status,
+        space_pass_status=space_pass_status,
     )
     actions = plan_ctx.recompute(state, manual_queue)
     if (
@@ -357,6 +383,7 @@ def run_commander_tick(
 __all__ = [
     "ActionDedupKey",
     "action_dedup_key",
+    "execute_tick_batch",
     "pick_next_ready_action",
     "run_commander_tick",
 ]

@@ -33,6 +33,8 @@ from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
+from backend.runtime.bridge.merchant_status import record_merchant_trade_outcome
+from backend.runtime.bridge.space_pass_auto import record_space_pass_claim_outcome
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.client import GameBrowserClient
 from backend.session.executor import ActionExecutor, ExecutionResult
@@ -239,6 +241,7 @@ class ActionExecutionService:
         self._apply_synth_outcome(executor, res, dry_run=dry_run)
         record_alien_setup_result(ctx, res, dry_run=dry_run)
         record_alien_attack_outcome(ctx, res, dry_run=dry_run)
+        record_merchant_trade_outcome(ctx, res, dry_run=dry_run)
 
         if not dry_run:
             apply_live_economy_and_galaxy_effects(ctx, self._intel_sync, executor, state, res)
@@ -258,6 +261,7 @@ class ActionExecutionService:
             manual_queue_id=manual_queue_id,
             source=source,
         )
+        record_space_pass_claim_outcome(ctx, client, res, dry_run=dry_run)
         after_state, after_plan = refresh_after_state_and_plan(
             ctx,
             self._state_cache,

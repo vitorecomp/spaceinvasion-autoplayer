@@ -10346,6 +10346,7 @@ class TestApiAndCommander(unittest.TestCase):
             "schema_version": 1,
             "generated_at": "2026-11-19T00:00:00+00:00",
             "config_generated_at": "2026-11-19T00:00:00+00:00",
+            "meta_parameters": {"planner_valuation": "starbase", "payback_window_days": 14.0},
             "summary": {"colonies_founded": 2, "colonies_target": 2},
             "attack_telemetry": {"median_loot": {"spice_eq": 10_000.0}},
             "search": {

@@ -28,8 +28,10 @@ from backend.session.executor._alien_attack_helpers import (
     coerce_int,
     evaluate_hole_snapshot,
     format_alien_attack_spec,
+    format_dry_run_attack_message,
     hole_snapshot_is_ready,
     parse_alien_attack_spec,
+    snapshot_has_valid_hole,
 )
 from backend.session.executor._planet_nav import navigate_and_select_planet_impl
 from backend.session.executor._protocols import (
@@ -262,6 +264,23 @@ def _poll_hole_snapshot(client: BrowserClientLike, *, want_g: int, want_s: int) 
         _exec_sleep(min(_HOLE_POLL_STEP_S, remaining))
 
 
+def _fail_attack(
+    dry_run: bool,
+    act: PlannedActionLike,
+    msg: str,
+    details: dict[str, object] | None = None,
+) -> ExecutionResult:
+    return ExecutionResult(
+        executed=False,
+        dry_run=dry_run,
+        action=coerce_planned_action(act),
+        validated=False,
+        validation_error=msg,
+        message=msg,
+        details=details,
+    )
+
+
 def execute_alien_attack_impl(
     ctx: ExecutorContext,
     client: BrowserClientLike,
@@ -280,62 +299,45 @@ def execute_alien_attack_impl(
     want_s = system if system is not None else spec_s
     chosen_explicit = explicit_ships if explicit_ships is not None else spec_ships
     if want_g is None or want_s is None or want_g <= 0 or want_s <= 0:
-        msg = f"Aborted: ALIEN_ATTACK missing valid target galaxy:system ({act.target_name!r})."
-        return ExecutionResult(
-            executed=False, dry_run=dry_run, action=act, validated=False, validation_error=msg, message=msg
+        return _fail_attack(
+            dry_run, act, f"Aborted: ALIEN_ATTACK missing valid target galaxy:system ({act.target_name!r})."
         )
 
     with page_purpose("alien", rank=RANK_ACTION):
         call_with_interactive_priority(client.ensure_in_game)
         if act.planet_id > 0 and state.active_planet_id != act.planet_id:
-            nav_html = navigate_and_select_planet_impl(ctx, client, state, "internalBuildings", act.planet_id)
-            if not nav_html:
-                msg = f"Aborted: failed to switch active planet to origin planet_id={act.planet_id}."
-                return ExecutionResult(
-                    executed=False, dry_run=dry_run, action=act, validated=False, validation_error=msg, message=msg
+            if not navigate_and_select_planet_impl(ctx, client, state, "internalBuildings", act.planet_id):
+                return _fail_attack(
+                    dry_run, act, f"Aborted: failed to switch active planet to origin planet_id={act.planet_id}."
                 )
         client.open_galaxy_with_coords(galaxy=want_g, system=want_s, priority="interactive")
         client._switch_frame("F_Hauptframe")
         snap, polls, js_err = _poll_hole_snapshot(client, want_g=want_g, want_s=want_s)
         if js_err is not None:
-            return ExecutionResult(
-                executed=False, dry_run=dry_run, action=act, validated=False, validation_error=js_err, message=js_err
-            )
+            return _fail_attack(dry_run, act, js_err)
 
-        if not isinstance(snap, Mapping) or not snap.get("hasHole") or not isinstance(snap.get("hole"), Mapping):
+        if not isinstance(snap, Mapping) or not snapshot_has_valid_hole(snap):
             msg, diag = build_missing_hole_diagnostics(snap, act=act, want_g=want_g, want_s=want_s, polls=polls)
-            return ExecutionResult(
-                executed=False,
-                dry_run=dry_run,
-                action=act,
-                validated=False,
-                validation_error=msg,
-                message=msg,
-                details=diag,
-            )
+            return _fail_attack(dry_run, act, msg, diag)
 
         err, hole_id, want_hidden, plan, enriched_act, details = evaluate_hole_snapshot(
             act, snap, want_g=want_g, want_s=want_s, chosen_explicit=chosen_explicit
         )
         if err is not None:
-            return ExecutionResult(
-                executed=False,
-                dry_run=dry_run,
-                action=enriched_act,
-                validated=False,
-                validation_error=err,
-                message=err,
-                details=details,
-            )
+            return _fail_attack(dry_run, enriched_act, err, details)
         if dry_run:
             return ExecutionResult(
                 executed=False,
                 dry_run=True,
                 action=enriched_act,
                 validated=True,
-                message=(
-                    f"[DRY-RUN] Alien Black Hole #{hole_id} at {want_g}:{want_s} valid: "
-                    f"power {plan.total_power}, cargo {plan.total_capacity}, hidden={want_hidden}."
+                message=format_dry_run_attack_message(
+                    hole_id=hole_id,
+                    want_g=want_g,
+                    want_s=want_s,
+                    plan=plan,
+                    want_hidden=want_hidden,
+                    details=details,
                 ),
                 details=details,
             )

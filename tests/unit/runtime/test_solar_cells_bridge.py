@@ -143,7 +143,13 @@ class SolarBridgeConfigTests(unittest.TestCase):
         self.assertEqual(captured["solar_cells_mode"], "trial")
         self.assertEqual(captured["solar_cells_max_per_planet"], 300)
 
-        active_res = {"meta_parameters": {"target_config_colonies_allocated": 1}}
+        active_res = {
+            "meta_parameters": {
+                "target_config_colonies_allocated": 1,
+                "planner_valuation": "starbase",
+                "payback_window_days": 14.0,
+            }
+        }
         active_rec = {"config_optimizer_run_id": 1}
         ledgers = mock.Mock(telemetry_income_basis=lambda _t: "expected")
         with mock.patch(

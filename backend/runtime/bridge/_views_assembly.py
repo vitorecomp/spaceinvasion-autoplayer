@@ -39,6 +39,7 @@ from backend.runtime.bridge._views_telemetry import (
     get_loot_recycle_for_dashboard,
 )
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
+from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.state_cache import StateCacheService
 
@@ -57,6 +58,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "game_statistics",
     "starbases",
     "space_pass_status",
+    "merchant_status",
     "galaxy_sweep",
     "universe_research_max",
     "current_hourly_production",
@@ -129,6 +131,7 @@ def _assemble_dashboard_envelope(
             "synth_status": synth_status,
             "universe_status": get_universe_status(ctx),
             "alien_status": get_alien_status(ctx),
+            "merchant_status": get_merchant_public_status(ctx),
             "game_statistics": game_stats,
             "starbases": summarize_starbases(dash_state, ctx.strategy_config),
             "space_pass_status": get_space_pass_status(ctx),
@@ -177,6 +180,7 @@ def _assemble_dashboard_result(
         "synth_status": envelope["synth_status"],
         "universe_status": envelope["universe_status"],
         "alien_status": envelope["alien_status"],
+        "merchant_status": envelope["merchant_status"],
         "game_statistics": envelope["game_statistics"],
         "starbases": envelope["starbases"],
         "space_pass_status": envelope["space_pass_status"],

@@ -232,10 +232,12 @@ def generate_command_reference_markdown(registry: CommandRegistry[Any]) -> str:
                 default_txt = "`<factory>`"
             else:
                 default_txt = "—"
+            raw_alias = dc_field.metadata.get("alias")
+            wire_name = raw_alias if isinstance(raw_alias, str) and raw_alias else dc_field.name
             raw_bounds = dc_field.metadata.get("bounds")
             bounds = raw_bounds if isinstance(raw_bounds, FieldBounds) else None
             lines.append(
-                f"| `{dc_field.name}` | `{f_type}` | {required_txt} | {default_txt} | {_format_bounds_label(bounds)} |"
+                f"| `{wire_name}` | `{f_type}` | {required_txt} | {default_txt} | {_format_bounds_label(bounds)} |"
             )
 
     return "\n".join(lines) + "\n"

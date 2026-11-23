@@ -132,6 +132,21 @@ def is_space_pass_status_due(raw: Mapping[str, object], *, enabled: bool, now_ts
     return not (read_ts > 0.0 and (eff_now - read_ts) < SPACE_PASS_MIN_INTERVAL_SECONDS)
 
 
+def _normalize_attempted_claims(raw: object) -> dict[str, str]:
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in raw.items():
+        ks = _clean_str(k, 200).strip().lower()
+        vs = _clean_str(v, 16).strip()
+        if ks and vs:
+            out[ks] = vs
+    if len(out) > _MAX_CLAIMED_KEYS:
+        keep = sorted(out.items(), key=lambda kv: (kv[1], kv[0]))[-_MAX_CLAIMED_KEYS:]
+        out = dict(keep)
+    return out
+
+
 def build_space_pass_status(
     raw: Mapping[str, object], *, enabled: bool = True, now_ts: float | None = None
 ) -> dict[str, object]:
@@ -142,6 +157,7 @@ def build_space_pass_status(
     read_day = _clean_str(raw.get("read_day"), 16).strip() or (server_day_key(read_ts) if read_ts > 0.0 else "")
     claimed_list = sorted(set(_str_list(raw.get("claimed_keys"))))[-_MAX_CLAIMED_KEYS:]
     claimed_set = set(claimed_list)
+    attempted_claims = _normalize_attempted_claims(raw.get("attempted_claims"))
     raw_tasks = raw.get("tasks")
     tasks = (
         [t for i, item in enumerate(raw_tasks) if (t := _normalize_task(item, i, claimed_set)) is not None]
@@ -157,6 +173,7 @@ def build_space_pass_status(
         "runtime": _normalize_runtime(raw.get("runtime")),
         "tasks": tasks,
         "claimed_keys": claimed_list,
+        "attempted_claims": attempted_claims,
     }
 
 
@@ -244,6 +261,8 @@ def record_space_pass_observed(
     *,
     claimed_period: str = "",
     claimed_name: str = "",
+    attempted_period: str = "",
+    attempted_name: str = "",
     ts: float | None = None,
 ) -> dict[str, object]:
     """Persist observed Space Pass data into `meta['space_pass_status']` and sync notifications."""
@@ -254,6 +273,9 @@ def record_space_pass_observed(
     claimed_set = set(_str_list(prev.get("claimed_keys")))
     if claimed_name.strip():
         claimed_set.add(space_pass_task_key(claimed_period, claimed_name))
+    attempts = _normalize_attempted_claims(prev.get("attempted_claims"))
+    if attempted_name.strip():
+        attempts[space_pass_task_key(attempted_period, attempted_name)] = today
 
     runtime_obj: dict[str, object] | None = None
     tasks_list: list[dict[str, object]] = []
@@ -270,13 +292,22 @@ def record_space_pass_observed(
         raw_t = parsed.get("tasks")
         if isinstance(raw_t, Sequence) and not isinstance(raw_t, (str, bytes)):
             tasks_list = [n for i, item in enumerate(raw_t) if (n := _normalize_task(item, i, claimed_set)) is not None]
+    else:
+        raw_prev_rt = prev.get("runtime")
+        runtime_obj = dict(raw_prev_rt) if isinstance(raw_prev_rt, Mapping) else None
+        raw_prev_t = prev.get("tasks")
+        if isinstance(raw_prev_t, Sequence) and not isinstance(raw_prev_t, (str, bytes)):
+            tasks_list = [
+                n for i, item in enumerate(raw_prev_t) if (n := _normalize_task(item, i, claimed_set)) is not None
+            ]
 
     stored: dict[str, object] = {
-        "read_ts": eff_now,
-        "read_day": today,
+        "read_ts": eff_now if parsed is not None else safe_api_float(prev.get("read_ts"), eff_now),
+        "read_day": today if parsed is not None else (str(prev.get("read_day") or "") or today),
         "runtime": runtime_obj,
         "tasks": tasks_list,
         "claimed_keys": sorted(claimed_set)[-_MAX_CLAIMED_KEYS:],
+        "attempted_claims": _normalize_attempted_claims(attempts),
     }
     if ctx.db is not None:
         ctx.db.save_meta_json(SPACE_PASS_META_KEY, stored, ts=eff_now)

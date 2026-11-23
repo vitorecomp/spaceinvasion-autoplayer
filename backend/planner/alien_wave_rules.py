@@ -6,11 +6,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import re
 
-from backend.combat._points_helpers import resolve_server_points
-from backend.combat.points import estimate_account_points
 from backend.core import catalog
 from backend.core.alien_attack import choose_alien_attack_ships
-from backend.core.alien_status import is_wave_window_active, normalize_alien_status, normalize_hole_block_key
+from backend.core.alien_status import (
+    blocked_class_is_active,
+    is_wave_window_active,
+    normalize_alien_status,
+    normalize_hole_block_key,
+)
 from backend.core.config import StrategyConfig
 from backend.core.coords import galaxy_sector_distance, normalize_coords, parse_coords
 from backend.core.model import (
@@ -34,7 +37,6 @@ from backend.planner.heuristics._raid_cargo import _max_affordable, _max_units_i
 from backend.planner.heuristics._raid_cargo_helpers import _parse_queued_s3_count, _resolve_now_ts
 from backend.planner.heuristics._types import AI_ALIEN_FLEET_TAG, SHIP_SLUG_BY_KEY, WEAPONS_FACTORY
 
-_AZ_POINTS_MIN: int = 25_000_000
 _WARSHIP_ID: int = 5
 _WARSHIP_KEY: str = "s5"
 _WARSHIP_SLUG: str = "warship"
@@ -68,14 +70,6 @@ def _ship_attack_power(ship_key: str) -> int:
     if isinstance(stats, Mapping):
         return max(0, _safe_strategy_int(stats.get("attack", 0), 0))
     return 0
-
-
-def _resolve_account_points(state: GameState) -> int:
-    srv_pts = resolve_server_points(state)
-    if srv_pts is not None:
-        return srv_pts
-    est = estimate_account_points(state)
-    return max(0, _safe_strategy_int(est.get("total", 0), 0))
 
 
 def _queued_ship_key(job: object) -> str | None:
@@ -216,8 +210,8 @@ def _select_best_attack_hole(
     *,
     rem_ships: Mapping[int, int],
     strength_current: int | None,
-    points: int,
     blocks: Mapping[str, object],
+    blocked_classes: Mapping[str, object],
     ref_now: float,
 ) -> tuple[Mapping[str, object], dict[int, int]] | None:
     best_score: tuple[int, int, int, int, int, int] | None = None
@@ -232,7 +226,7 @@ def _select_best_attack_hole(
             continue
         lvl = hole.get("level_class")
         lvl_i = _safe_strategy_int(lvl, -1) if isinstance(lvl, int) else None
-        if (points < _AZ_POINTS_MIN and lvl_i != 1) or (points >= _AZ_POINTS_MIN and (lvl_i is None or lvl_i < 2)):
+        if blocked_class_is_active(blocked_classes, lvl_i, now_ts=ref_now):
             continue
         req_power = max(0, _safe_strategy_int(hole.get("required_power"), 0))
         if strength_current is not None and req_power > strength_current:
@@ -289,12 +283,13 @@ def plan_alien_attack_action(
     str_cur_raw = status.get("strength_current")
     strength_current = _safe_strategy_int(str_cur_raw, 0) if isinstance(str_cur_raw, int) else None
     blocks_raw = status.get("hole_blocks")
+    blocked_cls_raw = status.get("blocked_classes")
     best_pick = _select_best_attack_hole(
         holes_raw,
         rem_ships=rem_ships,
         strength_current=strength_current,
-        points=_resolve_account_points(state),
         blocks=blocks_raw if isinstance(blocks_raw, Mapping) else {},
+        blocked_classes=blocked_cls_raw if isinstance(blocked_cls_raw, Mapping) else {},
         ref_now=ref_now,
     )
     if best_pick is None:
@@ -444,10 +439,18 @@ def compute_alien_warship_target(
     owned_s5 = counts.get(_WARSHIP_KEY, 0)
     tactical_strength = sum(cnt * _ship_attack_power(skey) for skey, cnt in counts.items())
 
-    holes_raw = normalize_alien_status(alien_status).get("holes")
+    ref_now = _resolve_now_ts(state, None)
+    norm_status = normalize_alien_status(alien_status, now_ts=ref_now)
+    holes_raw = norm_status.get("holes")
     holes = holes_raw if isinstance(holes_raw, list) else []
+    blocked_cls_raw = norm_status.get("blocked_classes")
+    blocked_cls = blocked_cls_raw if isinstance(blocked_cls_raw, Mapping) else {}
     fitting: list[tuple[int, int]] = []
-    if bool(getattr(cfg, "alien_warship_auto", True)) and warship_max > 0:
+    if (
+        bool(getattr(cfg, "alien_warship_auto", True))
+        and warship_max > 0
+        and not blocked_class_is_active(blocked_cls, 1, now_ts=ref_now)
+    ):
         for hole in holes:
             if not isinstance(hole, Mapping) or hole.get("level_class") != 1:
                 continue

@@ -122,12 +122,21 @@ def _ai_tick_rank(act: PlannedActionCmdLike, built_pids: set[int]) -> tuple[int,
             return (1, is_manual, 1, 1 if pid_v in built_pids else 0)
         if act.kind == "RESEARCH":
             return (1, is_manual, 1, 1)
-        if act.kind == "TRANSPORT":
+        if act.kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0)
-        if act.kind == "SPY":
+        if act.kind == "TRANSPORT":
             return (1, is_manual, 3, 0)
+        if act.kind == "SPY":
+            return (1, is_manual, 4, 0)
         return (1, is_manual, 5, 0)
     return (pr, is_manual, 0, 0)
+
+
+def next_build_streak(act: PlannedActionCmdLike, current_streak: int) -> int:
+    """Update consecutive ``PARALLEL_BUILD_KINDS`` streak after an executed/attempted pick; P0 never counts."""
+    if _PRIO_RANK.get(str(act.priority or "").upper(), 9) == 0:
+        return current_streak
+    return current_streak + 1 if act.kind in PARALLEL_BUILD_KINDS else 0
 
 
 def pick_next_ready_action(
@@ -137,6 +146,8 @@ def pick_next_ready_action(
     *,
     is_ai_planner: bool,
     only_parallel_builds: bool = False,
+    build_streak: int = 0,
+    build_streak_max: int = 0,
 ) -> PlannedAction | None:
     """Select the next executable, unattempted action for the current tick."""
     candidates = [a for a in cur_actions if a.executable_now and action_dedup_key(a) not in attempted]
@@ -150,9 +161,23 @@ def pick_next_ready_action(
         ]
     if not candidates:
         return None
-    if not is_ai_planner or only_parallel_builds:
+    if only_parallel_builds:
         return candidates[0]
-    return min(candidates, key=lambda act: _ai_tick_rank(act, built_pids))
+    p0_candidates = [a for a in candidates if _PRIO_RANK.get(str(a.priority or "").upper(), 9) == 0]
+    if p0_candidates:
+        return (
+            p0_candidates[0]
+            if not is_ai_planner
+            else min(p0_candidates, key=lambda act: _ai_tick_rank(act, built_pids))
+        )
+    pool = candidates
+    if build_streak_max > 0 and build_streak >= build_streak_max:
+        non_builds = [a for a in candidates if a.kind not in PARALLEL_BUILD_KINDS]
+        if non_builds:
+            pool = non_builds
+    if not is_ai_planner:
+        return pool[0]
+    return min(pool, key=lambda act: _ai_tick_rank(act, built_pids))
 
 
 def sync_active_planet_economy(
@@ -209,6 +234,8 @@ def compute_tick_actions(
     building_upgrades: Mapping[str, object] | None = None,
     synth_status: Mapping[str, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
+    merchant_status: Mapping[str, object] | None = None,
+    space_pass_status: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via remote AI plan or local heuristic strategy + manual queue."""
     if is_ai_planner:
@@ -229,15 +256,19 @@ def compute_tick_actions(
                 raise
 
     st_for_plan = _to_legacy_state(cur_st)
+    now_wall = time.time()
     raw_base = plan_actions(
         st_for_plan,
         config=cfg,
         scanned_systems=dict(scanned_systems) if scanned_systems is not None else None,
         throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
+        now_ts=now_wall,
         transmitter_status=dict(transmitter_status) if transmitter_status is not None else None,
         building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
         synth_status=dict(synth_status) if synth_status is not None else None,
         alien_status=dict(alien_status) if alien_status is not None else None,
+        merchant_status=dict(merchant_status) if merchant_status is not None else None,
+        space_pass_status=dict(space_pass_status) if space_pass_status is not None else None,
     )
     base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
     if mq_items:

@@ -39,6 +39,8 @@ INSTANT_ACTION_KINDS: frozenset[str] = frozenset(
         "TUTORIAL_TASK",
         "NONE",
         "COLONIZE",
+        "MERCHANT_TRADE",
+        "SPACE_PASS_CLAIM",
         "RECYCLE",
         "TRANSPORT",
         "STATION",

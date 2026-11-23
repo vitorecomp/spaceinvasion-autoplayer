@@ -365,5 +365,66 @@ def test_bridge_persists_prices_detects_payback_drift_and_feeds_plan_eval(tmp_pa
         assert emp["prices"] == prev_prices
         assert emp["potential_starbases_per_day"] == 1.75
         assert emp["payback"] == {"accepted_count": 3, "rejected_count": 1}
+
+        # Pre-landing / legacy plans missing payback keys trigger immediate replan against default StrategyConfig
+        for legacy_meta in (None, {}, {"scarcity_focus": 1.0}):
+            legacy_res = {"schema_version": 1, "summary": {"colonies_founded": 1}}
+            if legacy_meta is not None:
+                legacy_res["meta_parameters"] = legacy_meta
+            assert (
+                detect_drift_reason(
+                    bridge.ctx,
+                    bridge.ledgers,
+                    st,
+                    {"id": 61, "result": legacy_res},
+                    legacy_res,
+                    1_700_000_000.0,
+                    1_700_000_100.0,
+                    cfg=cfg,
+                )
+                == "payback_config_changed"
+            )
     finally:
         bridge.close()
+
+
+def test_effective_keys_treat_missing_meta_as_legacy_and_solar_off() -> None:
+    from backend.core.catalog.solar_power import solar_settings_effective_key
+    from backend.planner.ai._payback import payback_settings_effective_key
+
+    # Legacy / empty mappings lacking keys default to Merchant 0d (never current Starbase 14d defaults)
+    assert payback_settings_effective_key(None) == ("merchant", 0.0)
+    assert payback_settings_effective_key({}) == ("merchant", 0.0)
+    assert payback_settings_effective_key({"scarcity_focus": 1.0}) == ("merchant", 0.0)
+
+    # Config objects & mappings carrying keys preserve configured values
+    assert payback_settings_effective_key(StrategyConfig()) == ("starbase", 14.0)
+    assert payback_settings_effective_key(StrategyConfig(planner_valuation="merchant", payback_window_days=7.0)) == (
+        "merchant",
+        7.0,
+    )
+    assert payback_settings_effective_key({"planner_valuation": "starbase", "payback_window_days": 10.0}) == (
+        "starbase",
+        10.0,
+    )
+    assert payback_settings_effective_key({"planner_valuation": "merchant"}) == ("merchant", 0.0)
+
+    # Same contract for solar_settings_effective_key: missing keys = "off"
+    assert solar_settings_effective_key(None) == ("off", 0, 0.5, 1000)
+    assert solar_settings_effective_key({}) == ("off", 0, 0.5, 1000)
+    assert solar_settings_effective_key({"other_key": 123}) == ("off", 0, 0.5, 1000)
+    solar_cfg = StrategyConfig(
+        solar_cells_mode="trial",
+        solar_cells_trial_planet_id=5,
+        solar_vs_fusion_cost_ratio=0.7,
+        solar_cells_max_per_planet=400,
+    )
+    assert solar_settings_effective_key(solar_cfg) == ("trial", 5, 0.7, 400)
+    assert solar_settings_effective_key(
+        {
+            "solar_cells_mode": "trial",
+            "solar_cells_trial_planet_id": 5,
+            "solar_vs_fusion_cost_ratio": 0.7,
+            "solar_cells_max_per_planet": 400,
+        }
+    ) == ("trial", 5, 0.7, 400)

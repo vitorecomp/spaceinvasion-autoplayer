@@ -49,7 +49,10 @@
   "hub_convoy_spice_floor": 100000,
   "max_actions_per_hour": 60,
   "max_planets": 11,
+  "merchant_auto": false,
+  "merchant_min_trade": 3000000,
   "merchant_mode": false,
+  "merchant_pig_floor": 500000,
   "min_colony_fields": 300,
   "min_free_fields_warning": 20,
   "page_view_limit_per_minute": 60,
@@ -82,6 +85,7 @@
   "solar_cells_mode": "off",
   "solar_cells_trial_planet_id": 0,
   "solar_vs_fusion_cost_ratio": 0.5,
+  "space_pass_auto_claim": true,
   "space_pass_status_enabled": true,
   "spy_dispatch_planet_id": 0,
   "spy_reserved_slots_only": false,
@@ -93,7 +97,8 @@
   "storage_warn_ratio": 0.85,
   "strategic_sweep_budget": 50,
   "strategic_sweep_min_interval_minutes": 60,
-  "strategic_sweep_min_spacia": 2
+  "strategic_sweep_min_spacia": 2,
+  "tick_build_streak_max": 2
  },
  "changed_keys": [
   "allow_colonize",
@@ -293,7 +298,10 @@
   "hub_convoy_spice_floor": 100000,
   "max_actions_per_hour": 60,
   "max_planets": 6,
+  "merchant_auto": false,
+  "merchant_min_trade": 3000000,
   "merchant_mode": false,
+  "merchant_pig_floor": 500000,
   "min_colony_fields": 300,
   "min_free_fields_warning": 20,
   "page_view_limit_per_minute": 60,
@@ -326,6 +334,7 @@
   "solar_cells_mode": "off",
   "solar_cells_trial_planet_id": 0,
   "solar_vs_fusion_cost_ratio": 0.5,
+  "space_pass_auto_claim": true,
   "space_pass_status_enabled": true,
   "spy_dispatch_planet_id": 0,
   "spy_reserved_slots_only": false,
@@ -337,7 +346,8 @@
   "storage_warn_ratio": 0.85,
   "strategic_sweep_budget": 50,
   "strategic_sweep_min_interval_minutes": 60,
-  "strategic_sweep_min_spacia": 2
+  "strategic_sweep_min_spacia": 2,
+  "tick_build_streak_max": 2
  },
  "ga_summary": null,
  "is_dirty": true,

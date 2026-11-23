@@ -12,6 +12,7 @@ from backend.core.alien_status import (
     alien_status_from_scan_result,
     apply_alien_attack_failure_to_status,
     apply_alien_attack_launch_to_status,
+    apply_alien_class_block_to_status,
     apply_alien_setup_to_status,
     default_alien_status,
     is_wave_window_active,
@@ -251,7 +252,7 @@ def test_allow_alien_attacks_eligibility_tiebreakers_origin_and_reason() -> None
             "reward_spice": 500_000,
             "reward_emblems": 500,
         },
-        # l3 above AZ (<25M) -> ineligible
+        # Highest emblems l3 at [02:381] — NOT skipped by guessed points threshold until blocked_classes records l3.
         {
             "hole_id": 2,
             "galaxy": 2,
@@ -261,6 +262,17 @@ def test_allow_alien_attacks_eligibility_tiebreakers_origin_and_reason() -> None
             "required_ship_ids": {},
             "reward_spice": 900_000,
             "reward_emblems": 999,
+        },
+        # Second l3 hole — also skipped as soon as class 3 is AZ-blocked for this wave.
+        {
+            "hole_id": 6,
+            "galaxy": 2,
+            "system": 384,
+            "level_class": 3,
+            "required_power": 60,
+            "required_ship_ids": {},
+            "reward_spice": 400_000,
+            "reward_emblems": 500,
         },
         # Blocked for 6h -> ineligible
         {
@@ -305,7 +317,13 @@ def test_allow_alien_attacks_eligibility_tiebreakers_origin_and_reason() -> None
 
     assert plan_alien_attack_action(state, StrategyConfig(), alien_status=status) is None
     cfg_on = StrategyConfig(allow_alien_attacks=True)
-    act = plan_alien_attack_action(state, cfg_on, alien_status=status, now_ts=1_700_000_000.0)
+    # Without AZ class block, planner does NOT guess from points: picks highest-emblem l3 hole first.
+    act_unblocked = plan_alien_attack_action(state, cfg_on, alien_status=status, now_ts=1_700_000_000.0)
+    assert act_unblocked is not None and act_unblocked.target_name == "g=2,s=381"
+
+    # Blocking scanner class 3 skips ALL l3 holes ([02:381] and [02:384]) for any account_points until wave ends.
+    status_cls3_blocked = apply_alien_class_block_to_status(status, level_class=3, now_ts=1_700_000_000.0)
+    act = plan_alien_attack_action(state, cfg_on, alien_status=status_cls3_blocked, now_ts=1_700_000_000.0)
     assert act is not None
     assert act.priority == "P1" and act.kind == "ALIEN_ATTACK"
     assert act.planet_id == 11 and act.planet_coords == "02:375:05"
@@ -325,22 +343,44 @@ def test_allow_alien_attacks_eligibility_tiebreakers_origin_and_reason() -> None
     assert act_bs is not None
     assert act_bs.reason == "Alien attack [02:380]: 8 emblems + 12,007 Spice for power 72; sending 1 Battleship"
 
-    # Also verify >=25M tier switches eligibility to level_class >= 2 (l3 at [02:381]).
+    # High account_points still respects explicit blocked_classes and skips all l3 holes.
     st_high = replace(state, account_points=30_000_000)
-    act_high = plan_alien_attack_action(st_high, cfg_on, alien_status=status, now_ts=1_700_000_000.0)
-    assert act_high is not None and act_high.target_name == "g=2,s=381"
+    act_high = plan_alien_attack_action(st_high, cfg_on, alien_status=status_cls3_blocked, now_ts=1_700_000_000.0)
+    assert act_high is not None and act_high.target_name == "g=2,s=380"
 
     # Once block expires after 6h and [02:380] is marked attacked, next cycle picks [02:382] immediately.
     st_after = apply_alien_attack_launch_to_status(
-        status, galaxy=2, system=380, planned_ships={13: 1}, planned_power=300.0, now_ts=1_700_005_000.0
+        status_cls3_blocked, galaxy=2, system=380, planned_ships={13: 1}, planned_power=300.0, now_ts=1_700_005_000.0
     )
     act_next = plan_alien_attack_action(state, cfg_on, alien_status=st_after, now_ts=1_700_005_001.0)
     assert act_next is not None and act_next.target_name == "g=2,s=382"
 
+    # New wave window clears blocked_classes so l3 is eligible again.
+    new_wave = alien_status_from_scan_result(
+        {
+            "alien": {
+                "wave_window": "2026-11-27 => 2026-12-03",
+                "time_left": "05:00:00:00",
+                "time_left_seconds": 432_000,
+                "fleet_assembled": True,
+                "strength_current": 4800,
+                "assembled_ships": [{"ship_id": 13, "name": "Battleship", "remaining": 5, "start": 5}],
+            },
+            "holes": holes,
+        },
+        prev_status=status_cls3_blocked,
+        scanned_at_ts=1_700_400_000.0,
+    )
+    assert new_wave["blocked_classes"] == {}
+    act_new_wave = plan_alien_attack_action(state, cfg_on, alien_status=new_wave, now_ts=1_700_400_001.0)
+    assert act_new_wave is not None and act_new_wave.target_name == "g=2,s=381"
+
     # Both Priority mode and Hybrid/Fleet AI mode emit ALIEN_ATTACK when enabled.
-    prio = plan_actions(state, config=cfg_on, alien_status=status, now_ts=1_700_000_000.0)
+    prio = plan_actions(state, config=cfg_on, alien_status=status_cls3_blocked, now_ts=1_700_000_000.0)
     assert any(a.kind == "ALIEN_ATTACK" and a.target_name == "g=2,s=380" for a in prio)
-    fleet = plan_fleet_and_attack_actions(state, config=cfg_on, alien_status=status, now_ts=1_700_000_000.0)
+    fleet = plan_fleet_and_attack_actions(
+        state, config=cfg_on, alien_status=status_cls3_blocked, now_ts=1_700_000_000.0
+    )
     assert any(a.kind == "ALIEN_ATTACK" and a.target_name == "g=2,s=380" for a in fleet)
 
 
@@ -594,3 +634,24 @@ def test_commander_payload_and_fleet_kind_for_alien_attack() -> None:
     )
     payload = action_to_command_payload(act, dry_run=False)
     assert payload == {"command": "alien_attack", "galaxy": 2, "system": 380, "planet_id": 11, "dry_run": False}
+
+
+def test_warship_buildup_skips_az_blocked_l1_class_until_wave_ends() -> None:
+    p1 = _planet(11, "02:380:12", b9=4, res=Resources(0, 50_000_000, 50_000_000, 50_000_000), ships={"s13": 100})
+    st = _state(p1)
+    base = _assembled_status(
+        holes=[
+            {
+                "hole_id": 1,
+                "galaxy": 2,
+                "system": 390,
+                "level_class": 1,
+                "required_power": 7000,
+                "required_ship_ids": {"5": 20},
+                "reward_emblems": 50,
+            }
+        ]
+    )
+    assert compute_alien_warship_target(st, StrategyConfig(), alien_status=base).target == 20
+    blocked = apply_alien_class_block_to_status(base, level_class=1, now_ts=1_700_000_000.0)
+    assert compute_alien_warship_target(st, StrategyConfig(), alien_status=blocked).target == 0

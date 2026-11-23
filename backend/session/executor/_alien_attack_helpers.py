@@ -7,10 +7,17 @@ from dataclasses import replace
 import re
 
 from backend.core.alien_attack import AlienAttackPlan, choose_alien_attack_ships
+from backend.core.alien_status import is_attack_zone_issue_text
 from backend.core.model import PlannedAction
+from backend.session.executor._alien_attack_js import (
+    POLL_FLIGHT_OUTCOME_JS,
+    READ_HOLE_STATE_JS,
+    READ_PLAN_STATE_JS,
+)
 from backend.session.executor._alien_setup import format_alien_ships_spec, parse_alien_ships_spec
 
 _AZ_POINTS_MIN = 25_000_000
+_RAW_DIAG_JSON_MAX = 1500
 _ATTACK_SPEC_COORDS_RE = re.compile(r"g=(\d+),s=(\d+)")
 
 
@@ -132,7 +139,8 @@ def _validate_hole_eligibility(
     want_system: int,
 ) -> tuple[str | None, int, bool]:
     hole_id = coerce_int(hole.get("id"), 0)
-    level = coerce_int(hole.get("l"), 0)
+    raw_lvl = coerce_int(hole.get("l"), -1) if "l" in hole else -1
+    level: int | None = raw_lvl if raw_lvl >= 0 else None
     hole_g = coerce_int(hole.get("g"), want_galaxy)
     hole_s = coerce_int(hole.get("s"), want_system)
     att_raw = hole.get("att")
@@ -146,14 +154,29 @@ def _validate_hole_eligibility(
             hole_id,
             att,
         )
-    if not (level == 0 or points >= _AZ_POINTS_MIN):
+    raw_t = hole.get("t")
+    if raw_t is False or raw_t is None or not isinstance(raw_t, Mapping):
+        lvl_txt = str(level) if level is not None else "unknown"
+        t_txt = "false" if raw_t is False else ("null" if raw_t is None else type(raw_t).__name__)
         return (
-            f"Refused: Black Hole level {level} requires >= {_AZ_POINTS_MIN} points (account has {points}).",
+            f"Refused: hole has no target data (t === {t_txt}) (hole.l={lvl_txt}, si.getBlackHoleIssue()={issue!r}).",
             hole_id,
             att,
         )
     if issue is not True:
-        return (f"Refused: si.getBlackHoleIssue() returned {issue!r} (must be True).", hole_id, att)
+        lvl_txt = str(level) if level is not None else "unknown"
+        if is_attack_zone_issue_text(issue) and points < _AZ_POINTS_MIN:
+            return (
+                f"Refused: si.getBlackHoleIssue() returned {issue!r} "
+                f"(hole.l={lvl_txt}; account has {points}, requires >= {_AZ_POINTS_MIN} points for higher attack zones).",
+                hole_id,
+                att,
+            )
+        return (
+            f"Refused: si.getBlackHoleIssue() returned {issue!r} (hole.l={lvl_txt}, must be True).",
+            hole_id,
+            att,
+        )
     if att:
         return ("Refused: Black Hole already has an active attack (hole.att is set).", hole_id, att)
     if al <= 0:
@@ -202,11 +225,16 @@ def evaluate_hole_snapshot(
         target_id=hole_id if hole_id > 0 else act.target_id,
         target_name=format_alien_attack_spec(galaxy=want_g, system=want_s, ships=plan.ships or chosen_explicit),
     )
+    raw_lvl = coerce_int(hole.get("l"), -1) if "l" in hole else -1
+    hole_level: int | None = raw_lvl if raw_lvl >= 0 else None
+    hole_keys = _extract_hole_keys(snap, hole)
     details: dict[str, object] = {
         "origin_planet_id": act.planet_id,
         "origin_coords": act.planet_coords,
         "galaxy": want_g,
         "system": want_s,
+        "hole_level": hole_level,
+        "hole_keys": hole_keys,
         "hole": dict(hole),
         "my": dict(my),
         "issue": issue,
@@ -221,80 +249,43 @@ def evaluate_hole_snapshot(
     return (err, hole_id, want_hidden, plan, enriched_act, details)
 
 
-READ_PLAN_STATE_JS = """
-if (typeof si === 'undefined' || !si) { return null; }
-return {
-  planShips: si.planShips || null,
-  planHiddenFlight: Boolean(si.planHiddenFlight)
-};
-"""
+def _cap_diag_str(raw: object) -> str | None:
+    if raw is None:
+        return None
+    return str(raw)[:_RAW_DIAG_JSON_MAX]
 
-POLL_FLIGHT_OUTCOME_JS = """
-if (typeof si === 'undefined' || !si) { return null; }
-var blk = document.getElementById("blackhole-attack");
-var visible = Boolean(blk && blk.innerHTML !== "" && (!blk.style || blk.style.display !== "none"));
-return {
-  err: (si.lastAlienFlightError !== false && si.lastAlienFlightError != null) ? String(si.lastAlienFlightError) : "",
-  att: (si.hole && si.hole.att) ? si.hole.att : false,
-  playerPlanAttack: Boolean(si.playerPlanAttack),
-  planVisible: visible,
-  loading: Boolean(si.isLoading || si.loading)
-};
-"""
 
-READ_HOLE_STATE_JS = """
-var wantG = Number(arguments[0]), wantS = Number(arguments[1]);
-if (typeof si === 'undefined' || !si) { return null; }
-var resObj = si.result;
-var resType = typeof resObj;
-var hasResult = Boolean(resObj && resType === 'object');
-var rp = (hasResult && resObj.position) ? resObj.position : null;
-var resG = rp ? Number(rp.galaxy || 0) : 0;
-var resS = rp ? Number((rp.system != null ? rp.system : rp.sun) || 0) : 0;
-var siG = (si.galaxy != null && !isNaN(Number(si.galaxy))) ? Number(si.galaxy) : null;
-var siS = (si.sun != null && !isNaN(Number(si.sun))) ? Number(si.sun) : null;
-var hc = document.getElementById('hole-container');
-var hcDisp = false;
-if (hc) {
-  var st = window.getComputedStyle ? window.getComputedStyle(hc) : hc.style;
-  var disp = st ? String(st.display || '').toLowerCase() : '';
-  hcDisp = (disp !== '' && disp !== 'none');
-}
-var sysMatches = (siG === wantG && siS === wantS) && (!resG || !resS || (resG === wantG && resS === wantS));
-var ready = Boolean(hasResult && !si._getStatus && sysMatches && (typeof si.hole !== 'undefined'));
-return {
-  ready: ready,
-  hasResult: hasResult,
-  resultType: resType,
-  siGalaxy: siG,
-  siSun: siS,
-  resultGalaxy: resG || null,
-  resultSun: resS || null,
-  holeContainerDisplayed: hcDisp,
-  hasHole: Boolean(si.hole && si.hole !== false),
-  hole: (si.hole && typeof si.hole === 'object') ? si.hole : null,
-  my: (hasResult && resObj.my) ? resObj.my : null,
-  shipdata: si.shipdata || null,
-  issue: (typeof si.getBlackHoleIssue === 'function') ? si.getBlackHoleIssue() : null
-};
-"""
+def _extract_hole_keys(snap: Mapping[str, object], hole: Mapping[str, object] | None) -> list[str]:
+    raw_hk = snap.get("holeKeys")
+    if isinstance(raw_hk, list):
+        return sorted(str(k) for k in raw_hk)
+    if isinstance(hole, Mapping):
+        return sorted(str(k) for k in hole)
+    return []
 
 
 def hole_snapshot_is_ready(snap: object, *, want_g: int, want_s: int) -> bool:
-    """Return True once `si.result` exists for `(want_g, want_s)` or legacy stub has a hole."""
+    """Return True once `si.result.position` and `si.startTime` reflect `(want_g, want_s)`."""
     if not isinstance(snap, Mapping):
         return False
     if "ready" in snap:
         if not bool(snap.get("ready")):
             return False
-        if not bool(snap.get("hasResult", True)):
+        if not bool(snap.get("hasResult", False)) or not bool(snap.get("hasPosition", False)):
+            return False
+        if not bool(snap.get("hasStartTime", False)):
+            return False
+        if coerce_int(snap.get("resultGalaxy"), 0) != int(want_g) or coerce_int(snap.get("resultSun"), 0) != int(
+            want_s
+        ):
             return False
         si_g = snap.get("siGalaxy")
         si_s = snap.get("siSun")
-        if si_g is not None and coerce_int(si_g, 0) != int(want_g):
+        if si_g is None or coerce_int(si_g, 0) != int(want_g):
             return False
-        return not (si_s is not None and coerce_int(si_s, 0) != int(want_s))
-    return bool(snap.get("hasHole") and isinstance(snap.get("hole"), Mapping))
+        return si_s is not None and coerce_int(si_s, 0) == int(want_s)
+    hole = snap.get("hole")
+    return bool(snap.get("hasHole") and isinstance(hole, Mapping) and hole)
 
 
 def build_missing_hole_diagnostics(
@@ -311,6 +302,13 @@ def build_missing_hole_diagnostics(
     si_s = m.get("siSun")
     res_type = str(m.get("resultType") or ("null" if snap is None else type(snap).__name__))
     hc_disp = bool(m.get("holeContainerDisplayed", False))
+    raw_keys = m.get("resultKeys")
+    result_keys = [str(k) for k in raw_keys] if isinstance(raw_keys, list) else []
+    raw_hole = m.get("hole")
+    hole_keys = _extract_hole_keys(m, raw_hole if isinstance(raw_hole, Mapping) else None)
+    hole_type = str(m.get("holeType")) if m.get("holeType") is not None else None
+    si_hole_json = _cap_diag_str(m.get("siHoleJson"))
+    result_hole_json = _cap_diag_str(m.get("resultHoleJson"))
     details: dict[str, object] = {
         "origin_planet_id": act.planet_id,
         "origin_coords": act.planet_coords,
@@ -320,16 +318,51 @@ def build_missing_hole_diagnostics(
         "si_sun": si_s,
         "result_type": res_type,
         "has_result": bool(m.get("hasResult", False)),
+        "has_position": bool(m.get("hasPosition", False)),
+        "has_start_time": bool(m.get("hasStartTime", False)),
         "result_galaxy": m.get("resultGalaxy"),
         "result_sun": m.get("resultSun"),
+        "result_keys": result_keys,
+        "hole_keys": hole_keys,
+        "hole_type": hole_type,
+        "si_hole_json": si_hole_json,
+        "result_hole_json": result_hole_json,
         "hole_container_displayed": hc_disp,
         "polls": int(polls),
     }
     msg = (
         f"No Black Hole found at galaxy {want_g} system {want_s} "
-        f"(si.galaxy={si_g!r}, si.sun={si_s!r}, typeof si.result={res_type!r}, #hole-container displayed={hc_disp})."
+        f"(si.galaxy={si_g!r}, si.sun={si_s!r}, typeof si.result={res_type!r}, "
+        f"has_position={details['has_position']}, has_start_time={details['has_start_time']}, "
+        f"hole_type={hole_type!r}, hole_keys={hole_keys!r}, result_keys={result_keys!r}, "
+        f"#hole-container displayed={hc_disp})."
     )
     return (msg, details)
+
+
+def snapshot_has_valid_hole(snap: object) -> bool:
+    """Return True iff `snap` is a mapping whose `hole` is a non-empty mapping."""
+    if not isinstance(snap, Mapping) or not snap.get("hasHole"):
+        return False
+    hole_val = snap.get("hole")
+    return isinstance(hole_val, Mapping) and bool(hole_val)
+
+
+def format_dry_run_attack_message(
+    *,
+    hole_id: int,
+    want_g: int,
+    want_s: int,
+    plan: AlienAttackPlan,
+    want_hidden: bool,
+    details: Mapping[str, object],
+) -> str:
+    """Format `[DRY-RUN]` summary string exposing `hole_level`, `issue`, power, and cargo."""
+    return (
+        f"[DRY-RUN] Alien Black Hole #{hole_id} at {want_g}:{want_s} valid: "
+        f"hole_level={details.get('hole_level')}, issue={details.get('issue')!r}, "
+        f"power {plan.total_power}, cargo {plan.total_capacity}, hidden={want_hidden}."
+    )
 
 
 __all__ = [
@@ -340,6 +373,8 @@ __all__ = [
     "coerce_int",
     "evaluate_hole_snapshot",
     "format_alien_attack_spec",
+    "format_dry_run_attack_message",
     "hole_snapshot_is_ready",
     "parse_alien_attack_spec",
+    "snapshot_has_valid_hole",
 ]

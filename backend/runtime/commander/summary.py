@@ -11,6 +11,7 @@ from backend.core.coercion import fmt_compact_int
 from backend.core.model import normalize_planet_type
 from backend.core.redaction import redact_sensitive
 from backend.runtime.commander._types import (
+    PARALLEL_BUILD_KINDS,
     GameStateCmdLike,
     PlanetCmdLike,
     PlannedActionCmdLike,
@@ -20,6 +21,16 @@ from backend.runtime.commander.wakeup import compute_next_wakeup_seconds
 from backend.runtime.logs import append_tick_logs, format_action_summary
 
 LOGGER = logging.getLogger("backend.runtime.commander")
+_PARALLEL_BUILD_COMMANDS: frozenset[str] = frozenset({"build", "demolish_building"})
+
+
+def _is_parallel_build_outcome(item: Mapping[str, object]) -> bool:
+    act = item.get("action")
+    if isinstance(act, Mapping):
+        kind = safe_cmd_str(act.get("kind")).upper()
+        if kind:
+            return kind in PARALLEL_BUILD_KINDS
+    return safe_cmd_str(item.get("command")).lower() in _PARALLEL_BUILD_COMMANDS
 
 
 def should_refresh_buildings_after_tick(
@@ -75,8 +86,14 @@ def format_tick_summary_lines(
     msg = str(redact_sensitive(safe_cmd_str(raw_msg, "no action")))
     coords_txt = str(redact_sensitive(safe_cmd_str(planet.coords, "?"))) if planet is not None else "?"
     metal_tag = format_metal_production_tag(planet)
-    executed_count = sum(1 for o in outcomes if isinstance(o, Mapping) and bool(o.get("executed")))
-    batch_tag = f" | BatchExec={executed_count}" if executed_count > 1 else ""
+    executed_items = [o for o in outcomes if isinstance(o, Mapping) and bool(o.get("executed"))]
+    executed_count = len(executed_items)
+    if executed_count > 1:
+        builds_count = sum(1 for o in executed_items if _is_parallel_build_outcome(o))
+        other_count = executed_count - builds_count
+        batch_tag = f" | BatchExec={executed_count} (builds {builds_count}, other {other_count})"
+    else:
+        batch_tag = ""
     headline = f"[CMD tick {fmt_compact_int(tick)} | {mode_label}] {coords_txt} | {res_str}{metal_tag}{batch_tag}"
     actual_line = f"  Actual: {format_action_summary(actual_action)} => {msg}"
     next_line = f"  Next:   {format_action_summary(next_action)}"

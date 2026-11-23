@@ -72,6 +72,10 @@ from backend.runtime.api.payloads.intel import (
     ShipLedgerSummary,
     UniverseResearchMaxRow,
 )
+from backend.runtime.api.payloads.merchant import (
+    MerchantStatusData,
+    MerchantTradeResponse,
+)
 from backend.runtime.api.payloads.navigate import (
     MenuLinkItem,
     MenuRefreshPayload,
@@ -229,6 +233,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     StarbaseStatusData,
     AlienStatusHoleData,
     AlienStatusData,
+    MerchantStatusData,
+    MerchantTradeResponse,
     UniverseStatusData,
     DashboardPayload,
     FeedbackState,
@@ -304,6 +310,8 @@ __all__ = [
     "LootRecycleSummary",
     "MenuLinkItem",
     "MenuRefreshPayload",
+    "MerchantStatusData",
+    "MerchantTradeResponse",
     "NavigatePayload",
     "NotificationItem",
     "NotificationsState",

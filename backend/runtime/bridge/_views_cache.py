@@ -28,8 +28,10 @@ from backend.runtime.bridge._helpers_sig import (
     summary_without_elapsed,
     supports_kwarg,
 )
+from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._views_health import ViewHooks, build_dashboard_embedded_health
 from backend.runtime.bridge._views_telemetry import compute_current_hourly_production, count_active_builders
+from backend.runtime.bridge.merchant_status import get_merchant_public_status, get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 
 
@@ -60,6 +62,26 @@ def _build_plan_cache_key(
     )
     ai_mem_sig = None if db_tok is not None else freeze_sig_tree(ctx.active_ai_plan_mem)
     bu_mem_sig = None if db_tok is not None else freeze_sig_tree(ctx.building_upgrade_state_mem)
+    merch_pub = get_merchant_public_status(ctx, now_ts=now_wall)
+    raw_sweep_ts = merch_pub.get("sweep_from_ts")
+    in_sweep = (
+        isinstance(raw_sweep_ts, (int, float)) and not isinstance(raw_sweep_ts, bool) and now_wall >= raw_sweep_ts
+    )
+    merch_sig = (
+        bool(merch_pub.get("active")),
+        merch_pub.get("cooldown_until_ts"),
+        merch_pub.get("started_ts"),
+        merch_pub.get("ends_ts_estimate"),
+        in_sweep,
+        freeze_sig_tree(merch_pub.get("rates")),
+    )
+    sp_st = get_space_pass_status(ctx, now_ts=now_wall)
+    sp_sig = (
+        sp_st.get("today_day_key"),
+        sp_st.get("read_ts"),
+        freeze_sig_tree(sp_st.get("claimed_keys")),
+        freeze_sig_tree(sp_st.get("attempted_claims")),
+    )
     return (
         dash_sig,
         custom_names_sig,
@@ -70,6 +92,8 @@ def _build_plan_cache_key(
         ai_job_sig,
         ai_mem_sig,
         bu_mem_sig,
+        merch_sig,
+        sp_sig,
         scanned_sig,
         throttle_sig,
         overflow_sig,
@@ -131,7 +155,14 @@ def resolve_cached_plan_for_dashboard(
             actions, opt_summary = fn(plan_state_in)
     else:
         actions, opt_summary = (
-            plan_actions(plan_state_in, config=ctx.strategy_config, alien_status=get_alien_status(ctx)),
+            plan_actions(
+                plan_state_in,
+                config=ctx.strategy_config,
+                now_ts=now_wall,
+                alien_status=get_alien_status(ctx),
+                merchant_status=get_merchant_status(ctx, now_ts=now_wall),
+                space_pass_status=get_space_pass_status(ctx, now_ts=now_wall),
+            ),
             None,
         )
 

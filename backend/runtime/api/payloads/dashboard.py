@@ -8,6 +8,7 @@ from typing import ClassVar, Literal
 from backend.runtime.api.payloads._meta import OPT, JsonDict
 from backend.runtime.api.payloads.alien import AlienStatusData
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
+from backend.runtime.api.payloads.merchant import MerchantStatusData
 from backend.runtime.api.payloads.planners import FieldConflictItem, PlannerJobsStatusPayload
 from backend.runtime.api.payloads.space_pass import SpacePassStatusPayload
 from backend.runtime.api.payloads.state import (
@@ -56,6 +57,7 @@ class BotControlPayload:
     captcha_message: str | None = field(default=None, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     alien_status: AlienStatusData | None = field(default=None, metadata=OPT)
+    merchant_status: MerchantStatusData | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -299,6 +301,7 @@ class DashboardPayload:
     synth_status: JsonDict | None = field(default=None, metadata=OPT)
     universe_status: UniverseStatusData = field(default_factory=UniverseStatusData, metadata=OPT)
     alien_status: AlienStatusData = field(default_factory=AlienStatusData, metadata=OPT)
+    merchant_status: MerchantStatusData = field(default_factory=MerchantStatusData, metadata=OPT)
     starbases: StarbaseStatusData = field(default_factory=StarbaseStatusData, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)

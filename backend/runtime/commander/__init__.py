@@ -30,6 +30,7 @@ from backend.runtime.commander.errors import (
 )
 from backend.runtime.commander.executor import (
     action_dedup_key,
+    execute_tick_batch,
     pick_next_ready_action,
     run_commander_tick,
 )
@@ -78,6 +79,7 @@ __all__ = [
     "compute_next_wakeup_seconds",
     "compute_rate_limit_backoff",
     "discover_commander_watch_paths",
+    "execute_tick_batch",
     "format_metal_production_tag",
     "format_tick_summary_lines",
     "hold_busy_fleet_slots",
