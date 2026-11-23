@@ -52,22 +52,31 @@ def _catalog_ship_stats(ship_id: int) -> tuple[float, int]:
     return (dmg, cap)
 
 
+def _finite_float(raw: object) -> float | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        v = float(raw)
+        return v if math.isfinite(v) else None
+    if isinstance(raw, str):
+        s = raw.strip()
+        if s:
+            try:
+                v = float(s)
+                return v if math.isfinite(v) else None
+            except ValueError:
+                return None
+    return None
+
+
 def _ship_stats(ship_id: int, shipdata: Mapping[int, Mapping[str, object]]) -> tuple[float, int]:
     raw = shipdata.get(ship_id)
     if isinstance(raw, Mapping):
-        raw_dmg = raw.get("damage")
-        raw_cap = raw.get("capacity")
+        raw_dmg = _finite_float(raw.get("damage"))
+        raw_cap = _finite_float(raw.get("capacity"))
         cat_dmg, cat_cap = _catalog_ship_stats(ship_id)
-        dmg = (
-            float(raw_dmg)
-            if isinstance(raw_dmg, (int, float)) and not isinstance(raw_dmg, bool) and math.isfinite(float(raw_dmg))
-            else cat_dmg
-        )
-        cap = (
-            max(0, int(raw_cap))
-            if isinstance(raw_cap, (int, float)) and not isinstance(raw_cap, bool) and math.isfinite(float(raw_cap))
-            else cat_cap
-        )
+        dmg = raw_dmg if raw_dmg is not None else cat_dmg
+        cap = max(0, int(raw_cap)) if raw_cap is not None else cat_cap
         return (max(0.0, dmg), cap)
     return _catalog_ship_stats(ship_id)
 

@@ -357,6 +357,7 @@ def build_execution_summary(
                 "galaxy",
                 "system",
                 "hole_level",
+                "hole_keys",
                 "hole",
                 "my",
                 "issue",

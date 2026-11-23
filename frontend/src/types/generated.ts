@@ -428,6 +428,7 @@ export interface AlienAttackResponse {
   galaxy?: number;
   system?: number;
   hole_level?: number | null;
+  hole_keys?: string[];
   hole?: Record<string, any> | null;
   my?: Record<string, any> | null;
   issue?: boolean | string | null;
