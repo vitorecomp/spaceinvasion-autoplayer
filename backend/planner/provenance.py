@@ -33,6 +33,7 @@ PLAN_TAG_SURPLUS_SMELT: str = "surplus_smelt"
 PLAN_TAG_AI_THROTTLE: str = "ai_throttle"
 PLAN_TAG_MANUAL_QUEUE: str = "manual_queue"
 PLAN_TAG_STARBASE_PROGRAM: str = "starbase_program"
+PLAN_TAG_HUB_CONVOY: str = "hub_convoy"
 PLAN_TAG_OTHER: str = "other"
 
 PLAN_TAGS: tuple[str, ...] = (
@@ -48,6 +49,7 @@ PLAN_TAGS: tuple[str, ...] = (
     PLAN_TAG_AI_THROTTLE,
     PLAN_TAG_MANUAL_QUEUE,
     PLAN_TAG_STARBASE_PROGRAM,
+    PLAN_TAG_HUB_CONVOY,
     PLAN_TAG_OTHER,
 )
 
@@ -103,6 +105,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_AI_THROTTLE, seq
     if text.startswith("Starbase program:"):
         return PLAN_TAG_STARBASE_PROGRAM, seq
+    if text.startswith("Hub convoy:") and str(kind or "").upper() == "TRANSPORT":
+        return PLAN_TAG_HUB_CONVOY, seq
     return PLAN_TAG_OTHER, seq
 
 
@@ -162,6 +166,7 @@ __all__ = [
     "PLAN_TAG_ALIEN_FLEET",
     "PLAN_TAG_EMPIRE_SMELT",
     "PLAN_TAG_FILL",
+    "PLAN_TAG_HUB_CONVOY",
     "PLAN_TAG_INFRA_CARGO",
     "PLAN_TAG_LOAN",
     "PLAN_TAG_MANUAL_QUEUE",

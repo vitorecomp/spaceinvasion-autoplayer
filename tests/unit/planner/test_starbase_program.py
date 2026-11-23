@@ -261,7 +261,15 @@ class StarbaseProgramTests(unittest.TestCase):
             ships={"s16": 3},
         )
         st_sink_partial = _state((sink_partial_hub, donor), res_done)
-        self.assertFalse(any(a.kind == "TRANSPORT" for a in plan_actions(st_sink_partial, config=cfg_prio)))
+        self.assertFalse(
+            any(
+                a.kind == "TRANSPORT"
+                for a in plan_actions(st_sink_partial, config=replace(cfg_prio, hub_convoy_enabled=False))
+            )
+        )
+        self.assertFalse(
+            any(a.kind == "TRANSPORT" and a.priority == "P1" for a in plan_actions(st_sink_partial, config=cfg_prio))
+        )
         sink_ai, _ = reconcile_live_ai_actions(st_sink_partial, {"steps": []}, cfg_ai)
         self.assertEqual(sink_ai, [])
         self.assertEqual(extract_ai_resource_targets(sink_ai)[1], {})

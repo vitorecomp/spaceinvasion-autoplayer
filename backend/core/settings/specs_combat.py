@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.core.settings.schema import SettingSpec
+from backend.core.settings.specs_convoy import CONVOY_SPECS
 from backend.core.settings.specs_runtime import RUNTIME_SPECS
 
 COMBAT_SPECS: tuple[SettingSpec, ...] = (
@@ -327,6 +328,7 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
             "Alien Wave Warship rule when sizing up to scanned Black Hole requirements. Accepts 0 to 100000."
         ),
     ),
+    *CONVOY_SPECS,
     SettingSpec(
         key="allow_fleetsave",
         title="P0 Automatic Hostile Escape Flight (SAVE)",

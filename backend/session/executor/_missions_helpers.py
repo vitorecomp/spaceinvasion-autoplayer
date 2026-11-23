@@ -179,9 +179,18 @@ def compute_transport_cargo_and_ships(
             ),
         )
     miner_spec = catalog.safe_int((state.specs or {}).get("miner", 0), 0)
-    ships_to_send = select_transport_ships(
-        transport_hulls_available(origin.ships), total_units + fuel_reserve, miner_spec_level=miner_spec
-    )
+    reason_s = safe_str(action.reason)
+    if reason_s.startswith("Hub convoy:") or "[Explicit hulls:" in reason_s:
+        req_ships = parse_station_ships_spec(reason_s)
+        ships_to_send = {
+            k: min(cnt, max(0, catalog.safe_int(origin.ships.get(k, 0), 0)))
+            for k, cnt in req_ships.items()
+            if min(cnt, max(0, catalog.safe_int(origin.ships.get(k, 0), 0))) > 0
+        }
+    else:
+        ships_to_send = select_transport_ships(
+            transport_hulls_available(origin.ships), total_units + fuel_reserve, miner_spec_level=miner_spec
+        )
     if not ships_to_send:
         return (
             None,

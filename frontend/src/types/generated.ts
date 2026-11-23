@@ -1380,6 +1380,7 @@ export interface RaidStatsPayload {
   per_target?: Record<string, RaidSliceStatsPayload>;
   history?: Array<Record<string, any>>;
   battle_reports?: Array<Record<string, any>>;
+  hub_convoy?: Record<string, any>;
   bash_blocks?: Array<Record<string, any>>;
   blocked_targets?: Record<string, Record<string, any>>;
   telemetry_summary?: Record<string, any>;
@@ -2453,6 +2454,41 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "ships"
         },
         {
+          "key": "hub_convoy_enabled",
+          "id": "cfg-hub_convoy_enabled",
+          "title": "Hub Surplus Convoy",
+          "boundsLabel": "default: true · boolean",
+          "description": "Active once the starbase program unlocks. For each non-hub normal colony holding Metal, Kryptonite, and Spice above its P0/P1 plan reserve plus hub_convoy_spice_floor, dispatches one P2 TRANSPORT carrying what fits when that surplus reaches hub_convoy_min_load, preferring Transmitters, Large transports, Small transports, and Recyclers only when no other hull is docked. Pig iron is never shipped. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "hub_convoy_spice_floor",
+          "id": "cfg-hub_convoy_spice_floor",
+          "title": "Hub Convoy Spice Floor",
+          "boundsLabel": "default: 100000 · >= 0 Spice",
+          "description": "Extra Spice reserve kept on each non-hub colony on top of its P0/P1 action reserve so stationed fleets retain fuel after a hub convoy departs. Accepts integers >= 0.",
+          "control": "number",
+          "defaultValue": 100000,
+          "min": 0,
+          "max": 1000000000000,
+          "step": 10000,
+          "unit": "Spice"
+        },
+        {
+          "key": "hub_convoy_min_load",
+          "id": "cfg-hub_convoy_min_load",
+          "title": "Hub Convoy Minimum Surplus",
+          "boundsLabel": "default: 400000 · >= 0 res",
+          "description": "Threshold on spare colony Metal + Kryptonite + Spice above its P0/P1 build reserve and Spice floor before a P2 hub convoy TRANSPORT is scheduled. Accepts integers >= 0.",
+          "control": "number",
+          "defaultValue": 400000,
+          "min": 0,
+          "max": 1000000000000,
+          "step": 50000,
+          "unit": "res"
+        },
+        {
           "key": "allow_fleetsave",
           "id": "cfg-allow_fleetsave",
           "title": "P0 Automatic Hostile Escape Flight (SAVE)",
@@ -2640,6 +2676,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_alien_attacks",
     "alien_warship_auto",
     "alien_warship_max",
+    "hub_convoy_enabled",
+    "hub_convoy_spice_floor",
+    "hub_convoy_min_load",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
@@ -2676,6 +2715,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_cargo_auto",
     "allow_alien_attacks",
     "alien_warship_auto",
+    "hub_convoy_enabled",
     "allow_fleetsave",
     "space_pass_status_enabled"
   ],
@@ -2708,6 +2748,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_cargo_max_transmitters": 600,
     "raid_cargo_fast_payback_hours": 6.0,
     "alien_warship_max": 150,
+    "hub_convoy_spice_floor": 100000,
+    "hub_convoy_min_load": 400000,
     "fleet_save_fuel_reserve_spice": 500,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,

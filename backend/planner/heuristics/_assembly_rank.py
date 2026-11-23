@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, ResearchOffer
+from backend.core.raid_slots import is_large_raid
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _offer_map,
@@ -101,10 +102,12 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 6)
         if act.kind == "SPY":
             return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
-        if act.kind == "TRANSPORT":
-            return (3, 0)
         if act.kind == "COLONIZE":
+            return (3, 5)
+        if act.kind == "ATTACK" and is_large_raid(act):
             return (4, 0)
+        if act.kind == "TRANSPORT":
+            return (4, 2)
         if act.kind == "STATION":
             return (4, 5)
         if act.kind in ("ATTACK", "RECYCLE"):
@@ -155,7 +158,7 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (0, 0)
     if act.kind == "SPY":
         return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
-    if act.kind == "TRANSPORT":
+    if act.kind == "TRANSPORT" and not _safe_strategy_str(act.reason).startswith("Hub convoy:"):
         return (3, 0)
     if act.kind == "COLONIZE":
         return (4, 0)
@@ -163,6 +166,8 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (4, 5)
     rsn_p2 = _safe_strategy_str(act.reason)
     if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn_p2:
+        return (5, 1)
+    if act.kind == "TRANSPORT":
         return (5, 1)
     if act.kind == "BUILD_SHIP" and rsn_p2.startswith("Starbase program:"):
         return (5, 2)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
@@ -16,6 +17,7 @@ from backend.planner.heuristics._fleet_helper_builds import (
     _ColonizeSortKey,
     _ColonySpySortKey,
 )
+from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_scan_plan import (
     _next_spiral_scan_action,
     _plan_tutorial_recycle_result,
@@ -32,6 +34,7 @@ from backend.planner.heuristics._fleet_targets import (
     _collect_target_candidates,
     _SpySortKey,
 )
+from backend.planner.heuristics._hub_convoy import plan_hub_convoys
 from backend.planner.heuristics._types import PlannedAction
 
 __all__ = ["_plan_combat_and_raid_actions"]
@@ -153,6 +156,68 @@ def _assemble_fleet_output(
     return out_tail
 
 
+def _collect_raid_hull_reservations(raid_payloads: Sequence[_AttackWorkPayload]) -> dict[int, dict[str, int]]:
+    reserved: dict[int, dict[str, int]] = {}
+    for payload in raid_payloads:
+        for cand in payload.candidates:
+            if not cand.can_exec:
+                continue
+            buf = reserved.setdefault(cand.planet.planet_id, {})
+            for sk, qty in cand.ships.items():
+                buf[sk] = buf.get(sk, 0) + max(0, qty)
+    return reserved
+
+
+def _gate_hub_convoys(
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    slots: _SlotReservations,
+    raw_convoys: Sequence[PlannedAction],
+    p1_transports: Sequence[PlannedAction],
+    tr_res_by_planet: dict[int, int],
+    col_res_by_planet: Mapping[int, int],
+) -> list[PlannedAction]:
+    if not raw_convoys:
+        return []
+    tr_dispatch: dict[int, int] = {}
+    for act in p1_transports:
+        if act.executable_now:
+            tr_dispatch[act.planet_id] = tr_dispatch.get(act.planet_id, 0) + 1
+    gated: list[PlannedAction] = []
+    allow_tr = bool(getattr(cfg, "allow_transport", False))
+    for act_hc in raw_convoys:
+        exec_p = ctx.planet_by_id.get(act_hc.planet_id, ctx.pools.origin)
+        max_hc = ctx.max_slots_for(exec_p)
+        spy_res = slots.spy_res_for(ctx, exec_p)
+        col_res = col_res_by_planet.get(exec_p.planet_id, 0)
+        slot_idx = ctx.used_slots_for(exec_p) + tr_dispatch.get(exec_p.planet_id, 0)
+        rsn = act_hc.reason
+        can_hc = bool(act_hc.executable_now and allow_tr)
+        if can_hc and slot_idx >= max_hc:
+            can_hc = False
+            if "in flight" not in rsn.lower():
+                rsn += f" [Hold: Fleet slots full ({slot_idx}/{max_hc} in flight)]"
+        elif can_hc and spy_res > 0 and slot_idx >= max_hc - spy_res:
+            can_hc = False
+            if "reserved for spy" not in rsn.lower():
+                rsn += (
+                    f" [Hold: Fleet slot reserved for Spy probes ({slot_idx}/{max_hc} in flight, {spy_res} reserved)]"
+                )
+        elif can_hc and col_res > 0 and slot_idx >= max_hc - spy_res - col_res:
+            can_hc = False
+            if "reserved for colony" not in rsn.lower():
+                rsn += (
+                    f" [Hold: Fleet slot reserved for Colony ship ({slot_idx}/{max_hc} in flight, {col_res} reserved)]"
+                )
+        if can_hc:
+            tr_dispatch[exec_p.planet_id] = tr_dispatch.get(exec_p.planet_id, 0) + 1
+        if allow_tr:
+            cur_res = tr_res_by_planet.get(exec_p.planet_id, 0)
+            tr_res_by_planet[exec_p.planet_id] = min(cur_res + 1, max(0, max_hc - spy_res))
+        gated.append(replace(act_hc, executable_now=can_hc, reason=rsn))
+    return gated
+
+
 def _plan_combat_and_raid_actions(
     state: GameState,
     active: PlanetState,
@@ -197,6 +262,19 @@ def _plan_combat_and_raid_actions(
     colonize_actions, col_res_by_planet = _gate_colonize_tier(
         cfg, ctx, base_slots, tr_res_by_planet, scanned.colonize_actions
     )
+    raid_payloads = plan_raid_pairs(state, cfg, ctx, scanned.attack_entries)
+    raid_ships_by_pid = _collect_raid_hull_reservations(raid_payloads)
+    raw_convoys = plan_hub_convoys(
+        state,
+        cfg,
+        existing_plan,
+        priority_resource_need=priority_resource_need,
+        p1_transports=transport_actions,
+        raid_ships_by_pid=raid_ships_by_pid,
+    )
+    transport_actions.extend(
+        _gate_hub_convoys(cfg, ctx, base_slots, raw_convoys, transport_actions, tr_res_by_planet, col_res_by_planet)
+    )
     station_actions, st_res_by_planet = _gate_station_tier(
         state, cfg, ctx, base_slots, tr_res_by_planet, col_res_by_planet, existing_plan
     )
@@ -205,7 +283,7 @@ def _plan_combat_and_raid_actions(
     )
 
     recycle_actions, scored_attacks = _plan_unified_harvest(
-        state, cfg, ctx, slots, scanned.debris_entries, scanned.attack_entries
+        state, cfg, ctx, slots, scanned.debris_entries, scanned.attack_entries, raid_payloads=raid_payloads
     )
     tut_rec_result = _plan_tutorial_recycle_result(cfg, ctx, recycle_actions)
     if tut_rec_result is not None:

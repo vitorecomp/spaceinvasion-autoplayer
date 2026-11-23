@@ -23,6 +23,7 @@ from backend.core.coercion import coerce_int
 RECYCLER_KEY: str = "s11"
 RAID_HAULER_KEYS: frozenset[str] = frozenset({"s2", "s3"})
 TRANSPORT_HULL_ORDER: tuple[str, ...] = ("s1", "s11", "s2", "s3")
+HUB_CONVOY_HULL_ORDER: tuple[str, ...] = ("s3", "s2", "s1")
 # A transport's hulls are named largest first in its reason text; they are loaded in the order above.
 TRANSPORT_HULL_NAMING_ORDER: tuple[str, ...] = ("s3", "s2", "s1", "s11")
 RECYCLER_TRANSPORT_RESERVE: int = 20
@@ -103,12 +104,43 @@ def spare_fill_hulls(chosen: Mapping[str, int], docked_rest: Mapping[str, int]) 
     return out
 
 
+def hub_convoy_hulls_available(
+    uncommitted: Mapping[str, object] | None,
+    docked: Mapping[str, object] | None = None,
+) -> dict[str, int]:
+    """Return hulls usable for a Hub convoy (`s3 -> s2 -> s1`, or `s11` only when no other cargo hull is docked)."""
+    if not isinstance(uncommitted, Mapping):
+        return {}
+    ref_docked = docked if isinstance(docked, Mapping) else uncommitted
+    if any(max(0, coerce_int(ref_docked.get(k, 0), 0)) > 0 for k in HUB_CONVOY_HULL_ORDER):
+        return {
+            key: cnt for key in HUB_CONVOY_HULL_ORDER if (cnt := max(0, coerce_int(uncommitted.get(key, 0), 0))) > 0
+        }
+    rec_cnt = max(0, coerce_int(uncommitted.get(RECYCLER_KEY, 0), 0))
+    return {RECYCLER_KEY: rec_cnt} if rec_cnt > 0 else {}
+
+
+def load_hub_convoy_hulls(
+    available: Mapping[str, object],
+    cargo_units: int,
+    cap_of: Callable[[str], int],
+) -> dict[str, int]:
+    """Select the fewest docked cargo hulls for `cargo_units` (`s3 -> s2 -> s1`, then `s11`)."""
+    if not isinstance(available, Mapping) or cargo_units <= 0:
+        return {}
+    chosen, _left = _load_in_order(available, int(cargo_units), cap_of, (*HUB_CONVOY_HULL_ORDER, RECYCLER_KEY))
+    return chosen
+
+
 __all__ = [
+    "HUB_CONVOY_HULL_ORDER",
     "RAID_HAULER_KEYS",
     "RECYCLER_KEY",
     "RECYCLER_TRANSPORT_RESERVE",
     "TRANSPORT_HULL_NAMING_ORDER",
     "TRANSPORT_HULL_ORDER",
+    "hub_convoy_hulls_available",
+    "load_hub_convoy_hulls",
     "load_transport_hulls",
     "spare_fill_hulls",
     "transport_hulls_available",
