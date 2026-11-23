@@ -139,11 +139,12 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
         unit="SpEq",
         control="number",
         bounds_label="default: 1500 · >= 0 SpEq",
-        summary="Minimum expected 50% raid plunder in Spice-equivalent units.",
+        summary="Minimum expected raid plunder in Spice-equivalent units (50% base, up to 70% with Fleeter).",
         mechanics_help=(
-            "Minimum expected 50% raid plunder converted into Spice-equivalent units (4 : 2 : 2 : 1 "
-            "standard value) required before committing cargo hulls, Spice flight fuel, and a 1 + b10 "
-            "fleet slot to an ATTACK mission. Accepts floats of 0 or higher."
+            "Minimum expected raid plunder (50% base, or 53%/57%/65%/70% with Fleeter tier 1–4) "
+            "converted into Spice-equivalent units (4 : 2 : 2 : 1 standard value) required before "
+            "committing cargo hulls, Spice flight fuel, and a 1 + b10 fleet slot to an ATTACK mission. "
+            "Accepts floats of 0 or higher."
         ),
     ),
     SettingSpec(

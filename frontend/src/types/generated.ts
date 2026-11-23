@@ -1670,7 +1670,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-raid_min_loot_spice_eq",
           "title": "Minimum Raid Plunder Threshold (Spice Eq)",
           "boundsLabel": "default: 1500 · >= 0 SpEq",
-          "description": "Minimum expected 50% raid plunder converted into Spice-equivalent units (4 : 2 : 2 : 1 standard value) required before committing cargo hulls, Spice flight fuel, and a 1 + b10 fleet slot to an ATTACK mission. Accepts floats of 0 or higher.",
+          "description": "Minimum expected raid plunder (50% base, or 53%/57%/65%/70% with Fleeter tier 1–4) converted into Spice-equivalent units (4 : 2 : 2 : 1 standard value) required before committing cargo hulls, Spice flight fuel, and a 1 + b10 fleet slot to an ATTACK mission. Accepts floats of 0 or higher.",
           "control": "number",
           "defaultValue": 1500.0,
           "min": 0.0,
