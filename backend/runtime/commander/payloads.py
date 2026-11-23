@@ -227,7 +227,7 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
                 payload_tr["ships"] = ships_tr
         return payload_tr
     if action.kind == "STATION":
-        ships_map = parse_station_ships_spec(f"{t_name} {safe_cmd_str(action.reason)}")
+        ships_map = parse_station_ships_spec(t_name) or parse_station_ships_spec(safe_cmd_str(action.reason))
         payload_st: dict[str, object] = {
             "command": "station",
             "target_coords": coords_or_name,

@@ -17,6 +17,7 @@ from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_coold
 from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
 from backend.runtime.bridge._ledgers_plan_eval import safe_action_details
+from backend.runtime.bridge._starbase_cooldown import record_starbase_gather_cooldown_if_executed
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -358,17 +359,15 @@ def record_action_and_manual_queue(
     extra_details: Mapping[str, object] | None = None,
 ) -> None:
     """Append action telemetry to DB, complete matching manual queue entries, and raise alerts."""
+    record_starbase_gather_cooldown_if_executed(ctx, res, dry_run=dry_run)
     if ctx.db is None:
         return
-    details = safe_action_details(ctx, res.action)
-    if extra_details:
-        merged_extra: dict[str, object] = dict(details) if isinstance(details, Mapping) else {}
-        merged_extra.update(extra_details)
-        details = merged_extra
-    if res.details is not None:
-        merged_details: dict[str, object] = dict(details) if isinstance(details, Mapping) else {}
-        merged_details["inspection"] = redact_api_payload(res.details)
-        details = merged_details
+    details = safe_action_details(
+        ctx,
+        res.action,
+        extra_details=extra_details,
+        redacted_inspection=redact_api_payload(res.details) if res.details is not None else None,
+    )
     ctx.db.record_action(
         source=source,
         command=cmd,

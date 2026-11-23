@@ -20,6 +20,7 @@ from backend.runtime.bridge._ledgers_queue_enrich import enrich_active_queues
 from backend.runtime.bridge._ledgers_synth import get_synth_status
 from backend.runtime.bridge._ledgers_transmitter import get_transmitter_status
 from backend.runtime.bridge._ledgers_universe import effective_max_planets, get_universe_status
+from backend.runtime.bridge._starbase_cooldown import get_starbase_station_cooldowns
 
 
 def get_db_summary_cached(ctx: BridgeContext) -> dict[str, object] | None:
@@ -220,6 +221,19 @@ def attach_raid_stats(
             base_rs["synth_status"] = get_synth_status(ctx)
     base_rs["universe_status"] = get_universe_status(ctx)
     base_rs["refusal_cap"] = get_colony_refusal_state(ctx)
+    sb_cds: dict[int, float] = {}
+    raw_sb_cds = base_rs.get("starbase_station_cooldowns")
+    if isinstance(raw_sb_cds, Mapping):
+        for k, v in raw_sb_cds.items():
+            pid_i = safe_api_int(k, 0)
+            ts_f = safe_api_float(v, 0.0)
+            if pid_i > 0 and ts_f > 0.0:
+                sb_cds[pid_i] = ts_f
+    for pid_i, ts_f in get_starbase_station_cooldowns(ctx).items():
+        if ts_f > sb_cds.get(pid_i, 0.0):
+            sb_cds[pid_i] = ts_f
+    if sb_cds:
+        base_rs["starbase_station_cooldowns"] = sb_cds
     enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
     enriched = merge_colony_candidates_if_needed(ctx, enriched, ctx.strategy_config)
     return enrich_active_queues(ctx, enriched, on_persist_runtime_state=on_persist_runtime_state)

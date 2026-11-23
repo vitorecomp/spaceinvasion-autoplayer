@@ -254,8 +254,17 @@ def dashboard_state_sig(
 
 def supports_kwarg(fn: Callable[..., object], kwarg_name: str) -> bool:
     """Return True if `fn` accepts `kwarg_name` (either explicitly or via `**kwargs`)."""
+    target: Callable[..., object] = fn
+    if "unittest.mock" in type(fn).__module__:
+        try:
+            inst_dict = vars(fn)
+        except TypeError:
+            inst_dict = {}
+        side_effect = inst_dict.get("_mock_side_effect")
+        if callable(side_effect) and not isinstance(side_effect, type):
+            target = side_effect
     try:
-        sig = inspect.signature(fn)
+        sig = inspect.signature(target)
     except (TypeError, ValueError):
         return False
     return kwarg_name in sig.parameters or any(

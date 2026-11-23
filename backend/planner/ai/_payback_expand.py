@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core import catalog as game_data
-from backend.core.coercion import coerce_int
+from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.config import StrategyConfig
+from backend.planner._starbase_capacity import capacity_unlock_in_reach, select_starbase_capacity_upgrade
+from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner.ai._payback import (
     PAYBACK_EXPAND_BLDG_KEYS,
     PAYBACK_EXPAND_MINE_ENERGY_KEYS,
@@ -200,13 +203,113 @@ def expand_payback_candidates(
     return orig_research_target
 
 
+def _ensure_building_warehouses(
+    tgt: dict[str, int],
+    *,
+    bid: int,
+    lvl_from: int,
+    lvl_to: int,
+) -> None:
+    for lvl in range(lvl_from + 1, lvl_to + 1):
+        c = full_cost(game_data.building_cost(bid, lvl))
+        for rkey, whk in zip(RESOURCE_KEYS, WAREHOUSE_KEYS, strict=True):
+            need_wh = warehouse_level_for(float(c[rkey]))
+            if need_wh > tgt.get(whk, 0):
+                tgt[whk] = need_wh
+
+
+def expand_starbase_capacity_target(
+    state: object,
+    problem_planets: list[dict[str, object]],
+    *,
+    research_now: Mapping[str, int],
+    research_target: dict[str, int],
+    starbase_config: object | None = None,
+) -> None:
+    """Add winning Starbase capacity target (`hub b17` + `b7/r2`, or `colony b9->13` + `b7`) to AI targets."""
+    if not capacity_unlock_in_reach(research_now):
+        return
+    eff_cfg = (
+        starbase_config
+        if starbase_config is not None
+        else StrategyConfig(
+            max_planets=max(1, sum(1 for p in problem_planets if bool(p.get("founded")))),
+            planner_valuation="starbase",
+            payback_window_days=14.0,
+        )
+    )
+    choice = select_starbase_capacity_upgrade(state, eff_cfg)
+    if choice is None or choice.delta_per_day <= 0.0:
+        return
+    p_idx = next(
+        (i for i, p in enumerate(problem_planets) if coerce_int(p.get("planet_id"), -1) == choice.planet_id),
+        -1,
+    )
+    if p_idx < 0:
+        return
+    planet = problem_planets[p_idx]
+    lvls = int_mapping(planet.get("levels"))
+    tgt = int_mapping(planet.get("target_levels"))
+    if choice.kind == "hub_b17":
+        cur_b7 = max(lvls.get("b7", 0), tgt.get("b7", 0))
+        if cur_b7 < 12:
+            _ensure_building_warehouses(tgt, bid=7, lvl_from=cur_b7, lvl_to=12)
+            tgt["b7"] = 12
+        cur_b17 = max(lvls.get("b17", 0), tgt.get("b17", 0))
+        if choice.target_level > cur_b17:
+            _ensure_building_warehouses(tgt, bid=17, lvl_from=cur_b17, lvl_to=choice.target_level)
+            tgt["b17"] = choice.target_level
+        cur_r2 = max(research_now.get("r2", 0), research_target.get("r2", 0))
+        if cur_r2 < 10:
+            research_target["r2"] = 10
+            pay_idx = next((i for i, p in enumerate(problem_planets) if p.get("pays_for_research")), 0)
+            pay_tgt = int_mapping(problem_planets[pay_idx].get("target_levels"))
+            raw_r_lvls = game_data.RESEARCH_BY_ID.get("r2", {}).get("levels")
+            r_lvls = raw_r_lvls if isinstance(raw_r_lvls, Mapping) else {}
+            for r_lvl in range(cur_r2 + 1, 11):
+                r_info = r_lvls.get(r_lvl)
+                rc = full_cost(r_info.get("cost") if isinstance(r_info, Mapping) else None)
+                for rkey, whk in zip(RESOURCE_KEYS, WAREHOUSE_KEYS, strict=True):
+                    need_wh = warehouse_level_for(float(rc[rkey]))
+                    if need_wh > pay_tgt.get(whk, 0):
+                        pay_tgt[whk] = need_wh
+            problem_planets[pay_idx]["target_levels"] = pay_tgt
+    else:
+        cur_b7 = max(lvls.get("b7", 0), tgt.get("b7", 0))
+        if cur_b7 < 3:
+            _ensure_building_warehouses(tgt, bid=7, lvl_from=cur_b7, lvl_to=3)
+            tgt["b7"] = 3
+        cur_b9 = max(lvls.get("b9", 0), tgt.get("b9", 0))
+        if choice.target_level > cur_b9:
+            _ensure_building_warehouses(tgt, bid=9, lvl_from=cur_b9, lvl_to=choice.target_level)
+            tgt["b9"] = choice.target_level
+    planet["target_levels"] = tgt
+    planet["starbase_capacity_target"] = {
+        "key": f"b{choice.target_building_id}",
+        "level_to": int(choice.target_level),
+        "delta_per_day": float(choice.delta_per_day),
+    }
+
+
 def tag_payback_extra_steps(
     steps: list[dict[str, object]],
     problem_planets: Sequence[Mapping[str, object]],
     co_research_target: Mapping[str, int],
 ) -> None:
-    """Annotate steps added beyond the Config Optimizer target floors with ``is_payback_extra=True``."""
+    """Annotate extra payback & starbase-capacity steps beyond Config Optimizer target floors."""
     co_planet_tgts = [int_mapping(p.get("co_target_levels")) for p in problem_planets]
+    cap_targets: dict[tuple[int, str, int], tuple[float, float, float, float]] = {}
+    for p_idx, p in enumerate(problem_planets):
+        raw_ct = p.get("starbase_capacity_target")
+        if isinstance(raw_ct, Mapping):
+            delta_d = coerce_finite_float(raw_ct.get("delta_per_day"), 0.0)
+            if delta_d > 0.0:
+                cap_targets[(p_idx, str(raw_ct.get("key") or ""), coerce_int(raw_ct.get("level_to"), 0))] = (
+                    0.0,
+                    delta_d * float(STARBASE_RECIPE[1]) / 24.0,
+                    delta_d * float(STARBASE_RECIPE[2]) / 24.0,
+                    delta_d * float(STARBASE_RECIPE[3]) / 24.0,
+                )
     for s in steps:
         kind = str(s.get("kind") or "")
         key = str(s.get("key") or "")
@@ -216,6 +319,9 @@ def tag_payback_extra_steps(
             p_idx = coerce_int(s.get("planet"), -1)
             if 0 <= p_idx < len(co_planet_tgts) and lvl_to > co_planet_tgts[p_idx].get(key, 0):
                 extra = True
+            if (cap_gain := cap_targets.get((p_idx, key, lvl_to))) is not None:
+                s["starbase_capacity_gain"] = cap_gain
+                s["is_starbase_capacity"] = True
         elif kind == "research" and key in ("r1", "r2"):
             if lvl_to > co_research_target.get(key, 0):
                 extra = True
@@ -227,4 +333,4 @@ def tag_payback_extra_steps(
             s["is_payback_extra"] = True
 
 
-__all__ = ["expand_payback_candidates", "tag_payback_extra_steps"]
+__all__ = ["expand_payback_candidates", "expand_starbase_capacity_target", "tag_payback_extra_steps"]

@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_float,
     safe_api_int,
 )
+from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._planner_jobs_co_runner import (
     WORKER_ERRORS,
@@ -207,13 +208,23 @@ def _run_ai_planner_worker(
             )
         else:
             telemetry = ai_mod.compute_attack_telemetry(raid_rows, message_rows, state=display_state)
-        res = ai_mod.run_ai_planner(
-            display_state,
-            eff_target,
-            attack_telemetry=telemetry,
-            params=base_params,
-            progress_cb=_progress,
-        )
+        if supports_kwarg(ai_mod.run_ai_planner, "starbase_config"):
+            res = ai_mod.run_ai_planner(
+                display_state,
+                eff_target,
+                attack_telemetry=telemetry,
+                params=base_params,
+                progress_cb=_progress,
+                starbase_config=cfg,
+            )
+        else:
+            res = ai_mod.run_ai_planner(
+                display_state,
+                eff_target,
+                attack_telemetry=telemetry,
+                params=base_params,
+                progress_cb=_progress,
+            )
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
         run_id = persist_ai_planner_result(
             ctx,
