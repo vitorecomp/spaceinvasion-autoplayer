@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 import numpy as np
 
+from backend.planner.config_optimizer._solar_co import solar_seed_rows
 from backend.planner.config_optimizer.constants import FloatArray, IntArray
 from backend.planner.config_optimizer.model import EmpireProductionModel
 
@@ -153,6 +154,11 @@ def coarse_designs(model: EmpireProductionModel, planet: int, grid_size: int) ->
         if extra is not None:
             feas_grid = np.concatenate([feas_grid, extra[0]], axis=0)
             feas_limits = np.concatenate([feas_limits, extra[1]], axis=0)
+    if model.has_virtual_solar:
+        solar_extra = solar_seed_rows(model, planet, lower, upper)
+        if solar_extra is not None:
+            feas_grid = np.concatenate([feas_grid, solar_extra[0]], axis=0)
+            feas_limits = np.concatenate([feas_limits, solar_extra[1]], axis=0)
     return feas_grid, feas_limits
 
 

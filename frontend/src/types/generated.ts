@@ -1986,6 +1986,66 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "After starbase_first_squadron is met, emits a P2 BUILD_SHIP s16 x1 order at the hub whenever the hub's own stock covers one Imperial starbase above the cost reserved for the hub's next build and research steps. Never requests inter-planet transports.",
           "control": "checkbox",
           "defaultValue": true
+        },
+        {
+          "key": "solar_cells_mode",
+          "id": "cfg-solar_cells_mode",
+          "title": "Solar Cells Power Mode",
+          "boundsLabel": "default: off · off | trial | all",
+          "description": "Controls orbital Solar cells (s9) vs Fusion plant (b5) Merchant Spice-equivalent comparison (Pig iron 6 : Metal 2.5 : Kryptonite 3 : Spice 1). 'off' preserves legacy forbid_planetary_solar behavior; 'trial' enables Solar cells on solar_cells_trial_planet_id (overriding forbid_planetary_solar on that planet); 'all' enables cost-compared Solar cells across every colony. Updates take effect immediately in priority mode and trigger AI drift replanning when adaptive execution is active.",
+          "control": "select",
+          "defaultValue": "off",
+          "options": [
+            {
+              "value": "off",
+              "label": "off — Legacy Fusion / Asteroid Policy"
+            },
+            {
+              "value": "trial",
+              "label": "trial — Trial Colony Cost Comparison"
+            },
+            {
+              "value": "all",
+              "label": "all — All Colonies Cost Comparison"
+            }
+          ]
+        },
+        {
+          "key": "solar_cells_trial_planet_id",
+          "id": "cfg-solar_cells_trial_planet_id",
+          "title": "Solar Cells Trial Colony",
+          "boundsLabel": "default: 0 (None) · colony planet_id",
+          "description": "Selects the single owned colony planet_id allowed to use cost-compared orbital Solar cells (s9) when solar_cells_mode is 'trial' (0 leaves all colonies on legacy power policy). Takes precedence over forbid_planetary_solar on the selected colony while unselected colonies follow 'off'.",
+          "control": "planet-select",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 9223372036854775807,
+          "step": 1
+        },
+        {
+          "key": "solar_vs_fusion_cost_ratio",
+          "id": "cfg-solar_vs_fusion_cost_ratio",
+          "title": "Solar vs Fusion Cost Ratio Threshold",
+          "boundsLabel": "default: 0.5 · 0.05–5.0x",
+          "description": "Prefers orbital Solar cells (s9) over upgrading Fusion plant (b5) whenever the Spice-equivalent cost of cells supplying the Fusion energy delta (including Weapons factory level 1 once when b9 is 0) is at most this fraction of the Fusion upgrade cost. Accepts finite floats from 0.05 to 5.0.",
+          "control": "number",
+          "defaultValue": 0.5,
+          "min": 0.05,
+          "max": 5.0,
+          "step": 0.05
+        },
+        {
+          "key": "solar_cells_max_per_planet",
+          "id": "cfg-solar_cells_max_per_planet",
+          "title": "Max Solar Cells per Planet",
+          "boundsLabel": "default: 1000 · 0–100,000 cells",
+          "description": "Hard per-planet ceiling on stationed plus queued orbital Solar cells (s9). Once a solar-enabled planet reaches this cap, further energy demand falls back to Fusion plant (b5). Accepts integers from 0 to 100,000.",
+          "control": "number",
+          "defaultValue": 1000,
+          "min": 0,
+          "max": 100000,
+          "step": 50,
+          "unit": "cells"
         }
       ]
     },
@@ -2463,6 +2523,10 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_min_weapons_factory_level",
     "starbase_first_squadron",
     "starbase_sink_enabled",
+    "solar_cells_mode",
+    "solar_cells_trial_planet_id",
+    "solar_vs_fusion_cost_ratio",
+    "solar_cells_max_per_planet",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "home_galaxy_sweeps_per_day",
@@ -2543,6 +2607,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "storage_warn_ratio": 0.85,
     "starbase_min_weapons_factory_level": 13,
     "starbase_first_squadron": 3,
+    "solar_vs_fusion_cost_ratio": 0.5,
+    "solar_cells_max_per_planet": 1000,
     "home_galaxy_sweeps_per_day": 2,
     "home_galaxy_min_page_delay_seconds": 0.15,
     "home_galaxy_block_size": 50,

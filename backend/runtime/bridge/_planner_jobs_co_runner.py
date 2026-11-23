@@ -7,9 +7,11 @@ import logging
 import threading
 import time
 
+from backend.core.catalog import normalize_solar_cells_mode, resolve_solar_params
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
 from backend.planner import config_optimizer as co_mod
+from backend.planner.config_optimizer._solar_co import SOLAR_OPT_PARAM_KEYS
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, redact_api_payload, safe_api_int
@@ -166,6 +168,15 @@ def _prepare_config_opt_params(
     base_params["max_planets"] = (
         max(1, int(max_planets_cap)) if max_planets_cap is not None else max(1, safe_api_int(cfg.max_planets, 11))
     )
+    live_solar = resolve_solar_params(cfg)
+    if live_solar.mode == "off":
+        for s_key in SOLAR_OPT_PARAM_KEYS:
+            base_params.pop(s_key, None)
+    else:
+        base_params["solar_cells_mode"] = normalize_solar_cells_mode(live_solar.mode)
+        base_params["solar_cells_trial_planet_id"] = live_solar.trial_planet_id
+        base_params["solar_vs_fusion_cost_ratio"] = live_solar.vs_fusion_cost_ratio
+        base_params["solar_cells_max_per_planet"] = live_solar.max_per_planet
     if isinstance(params, Mapping):
         base_params.update(dict(params))
         if "planet_specializations" in params:

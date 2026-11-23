@@ -6,7 +6,42 @@ from collections.abc import Mapping
 import math
 
 from backend.core import catalog as game_data
-from backend.core.catalog import SHIP_SLUG_BY_KEY
+from backend.core.catalog import (
+    SHIP_SLUG_BY_KEY,
+)
+from backend.core.catalog import (
+    SolarSettings as SolarSettings,
+)
+from backend.core.catalog import (
+    SolarVsFusionComparison as SolarVsFusionComparison,
+)
+from backend.core.catalog import (
+    compare_solar_vs_fusion as compare_solar_vs_fusion,
+)
+from backend.core.catalog import (
+    normalize_solar_cells_mode as normalize_solar_cells_mode,
+)
+from backend.core.catalog import (
+    resolve_solar_params as resolve_solar_params,
+)
+from backend.core.catalog import (
+    solar_advantage_reason as solar_advantage_reason,
+)
+from backend.core.catalog import (
+    solar_cell_cost as solar_cell_cost,
+)
+from backend.core.catalog import (
+    solar_cell_energy_per_unit as solar_cell_energy_per_unit,
+)
+from backend.core.catalog import (
+    solar_cell_spice_eq as solar_cell_spice_eq,
+)
+from backend.core.catalog import (
+    solar_cells_planet_enabled as solar_cells_planet_enabled,
+)
+from backend.core.catalog import (
+    solar_crossover_fusion_level as solar_crossover_fusion_level,
+)
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner.config_optimizer.constants import (
     _MINE_BUILDING_TO_RESOURCE,
@@ -159,15 +194,6 @@ def warehouse_level_for(amount: float) -> int:
         if level > 200:
             break
     return level
-
-
-def solar_cell_energy_per_unit(temperature_c: float) -> float:
-    """Base energy of one orbital Solar cell (``s9``), interpolated from the wiki curve."""
-    raw_table = ship_info("s9").get("solar_cell_energy_by_temp")
-    table: dict[int, int] = (
-        {coerce_int(k, 0): coerce_int(v, 0) for k, v in raw_table.items()} if isinstance(raw_table, Mapping) else {}
-    )
-    return float(game_data.interpolate_temp_value(table, temperature_c))
 
 
 def technology_multiplier(research_key: str, level: int) -> float:

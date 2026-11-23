@@ -14,6 +14,7 @@ from backend.planner.ai._strategy_eval import (
     energy_steps,
     offer_step,
     planet_accelerators,
+    planet_gain,
     rank_candidate,
     value_of,
 )
@@ -227,7 +228,7 @@ class PathStrategy:
 
     def _scan_cheapest_planet(self, sim: SimulatorView, planet: int, entries: list[Proposal]) -> None:
         builds_left_cheap = 0
-        for chain in sim.build_chains[planet].values():
+        for chain in (*sim.build_chains[planet].values(), *sim.ship_chains[planet]):
             position = sim.next_step[chain]
             if position < len(sim.chain_steps[chain]):
                 builds_left_cheap += 1
@@ -285,12 +286,7 @@ class PathStrategy:
                     accelerators=accelerators,
                 )
             elif key == "b10" and sim.fleet_command_center_level is None and any(x > 0.0 for x in sim.slot_attack):
-                slot_gain: Vec4 = (
-                    sim.keep[0] * sim.slot_attack[0],
-                    sim.keep[1] * sim.slot_attack[1],
-                    sim.keep[2] * sim.slot_attack[2],
-                    sim.keep[3] * sim.slot_attack[3],
-                )
+                slot_gain: Vec4 = tuple(sim.keep[i] * sim.slot_attack[i] for i in range(4))  # type: ignore[assignment]
                 offer_step(
                     sim,
                     step,
@@ -331,6 +327,16 @@ class PathStrategy:
             elif urgent > 0.0:
                 offer_step(
                     sim, step, nothing, urgent, entries, requests, values=self.values, income_value=self.income_value
+                )
+        for s_chain in sim.ship_chains[planet]:
+            position = sim.next_step[s_chain]
+            if position >= len(sim.chain_steps[s_chain]):
+                continue
+            step = sim.chain_steps[s_chain][position]
+            s_gain = planet_gain(sim, planet, {}, extra_solar=sim.level_to[step]) if sim.key[step] == "s9" else nothing
+            if any(x > 0.0 for x in s_gain) or urgent > 0.0:
+                offer_step(
+                    sim, step, s_gain, urgent, entries, requests, values=self.values, income_value=self.income_value
                 )
 
     def _scan_research(self, sim: SimulatorView) -> None:

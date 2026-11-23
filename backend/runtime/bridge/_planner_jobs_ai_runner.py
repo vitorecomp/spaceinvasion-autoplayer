@@ -101,6 +101,23 @@ def _maybe_refresh_live_state_for_ai(
             )
 
 
+def _sync_solar_params(target: dict[str, object], cfg: object) -> None:
+    from backend.core.catalog.solar_power import SolarConfigLike, resolve_solar_params
+    from backend.planner.config_optimizer._solar_co import SOLAR_OPT_PARAM_KEYS
+
+    if not isinstance(cfg, SolarConfigLike):
+        return
+    solar = resolve_solar_params(cfg)
+    if solar.mode == "off":
+        for key in SOLAR_OPT_PARAM_KEYS:
+            target.pop(key, None)
+        return
+    target["solar_cells_mode"] = solar.mode
+    target["solar_cells_trial_planet_id"] = solar.trial_planet_id
+    target["solar_vs_fusion_cost_ratio"] = solar.vs_fusion_cost_ratio
+    target["solar_cells_max_per_planet"] = solar.max_per_planet
+
+
 def _bootstrap_config_optimizer_for_ai(
     ctx: BridgeContext,
     display_state: GameState,
@@ -113,6 +130,7 @@ def _bootstrap_config_optimizer_for_ai(
 ) -> tuple[int, dict[str, object]]:
     co_params: dict[str, object] = dict(co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS)
     co_params["max_planets"] = effective_max_planets(ctx, cfg=cfg)
+    _sync_solar_params(co_params, cfg)
     co_params["pad_generic_colonies"] = bool(base_params.get("pad_generic_colonies", False))
     co_params["reserved_floors_by_planet"] = reserved_floors
     co_params["planet_names"] = dict(custom_names)
@@ -234,6 +252,7 @@ def _resolve_ai_job_params(
     auto_run_config_if_missing: bool,
     override_config_run_id: int | None,
     override_config_result: Mapping[str, object] | None,
+    cfg: StrategyConfig | None = None,
 ) -> tuple[Mapping[str, object] | None, int | None, dict[str, object], dict[str, object]]:
     target_config: Mapping[str, object] | None = override_config_result
     config_run_id: int | None = override_config_run_id
@@ -249,6 +268,7 @@ def _resolve_ai_job_params(
         raw_ai_p = active_ai["params"]
         if isinstance(raw_ai_p, Mapping):
             base_params.update({k: v for k, v in raw_ai_p.items() if k != "warm_start_genes"})
+    _sync_solar_params(base_params, cfg)
     if isinstance(params, Mapping):
         base_params.update(dict(params))
     persisted_params = {k: v for k, v in base_params.items() if k != "warm_start_genes"}
@@ -297,6 +317,7 @@ def start_ai_planner_job(
         auto_run_config_if_missing=auto_run_config_if_missing,
         override_config_run_id=override_config_run_id,
         override_config_result=override_config_result,
+        cfg=cfg,
     )
     job_id, seq, started_ts, initial_or_busy = claim_planner_job(
         ctx, kind="ai_planner", command="ai_planner_run", sync=sync, trigger_source=trigger_source, auto_replan_ai=False

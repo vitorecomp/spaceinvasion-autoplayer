@@ -303,7 +303,9 @@ def compute_final_metrics(data: SimProblemData, prod: ProductionModel) -> FinalM
     r1, r2 = final_research.get("r1", 0), final_research.get("r2", 0)
     final_levels = [int_mapping(p.get("target_levels")) for p in data.planets]
     final_solar = [
-        coerce_int(p.get("solar_cells"), 0) + coerce_int(mapping_or_empty(p.get("missing_ships")).get("s9"), 0)
+        coerce_int(p.get("solar_cells"), 0)
+        + coerce_int(p.get("queued_solar_cells"), 0)
+        + coerce_int(mapping_or_empty(p.get("missing_ships")).get("s9"), 0)
         for p in data.planets
     ]
     final_b_div = [

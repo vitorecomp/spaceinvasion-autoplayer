@@ -260,15 +260,21 @@ def process_rule_a_actions(
     exec_res_dur = 0.0
 
     for act in ai_actions:
-        if act.kind not in ("BUILD", "WAIT_RESOURCES", "RESEARCH"):
+        if act.kind not in ("BUILD", "WAIT_RESOURCES", "RESEARCH", "BUILD_SHIP"):
+            continue
+        if act.kind == "BUILD_SHIP" and str(act.priority or "").strip().upper() != "P1":
             continue
         pid = int(act.planet_id)
         planet = planets_by_id.get(pid)
         if planet is None:
             continue
+        cost_vals = resources_float_list(act.cost)
+        if act.kind == "BUILD_SHIP":
+            qty = max(1, coerce_int(act.target_level, 1))
+            cost_vals = [val * float(qty) for val in cost_vals]
         if act.executable_now:
             buf = exec_cost_by_pid.setdefault(pid, [0.0, 0.0, 0.0, 0.0])
-            for pos, val in enumerate(resources_float_list(act.cost)):
+            for pos, val in enumerate(cost_vals):
                 buf[pos] += val
             if act.kind == "BUILD" and act.target_id is not None and act.target_level:
                 bkey = f"b{int(act.target_id)}"
@@ -295,12 +301,17 @@ def process_rule_a_actions(
         if sum(gap) <= 0:
             continue
         lead_s = dispatch_delay_sec + best_donor_travel_sec(planet, normal_planets, empire_ships, researches)
-        cost_vals = resources_float_list(act.cost)
+        if act.kind == "BUILD_SHIP" and act.target_level:
+            label = f"{int(act.target_level)}x {act.target_name}"
+        elif act.target_level:
+            label = f"{act.target_name} L{act.target_level}"
+        else:
+            label = str(act.target_name)
         merge_need_entry(
             needs,
             pid,
             gap=gap,
-            label=f"{act.target_name} L{act.target_level}" if act.target_level else str(act.target_name),
+            label=label,
             need_by_sec=0.0,
             lead_sec=lead_s,
             cap_ratio=storage_cap_ratio_for(planet, cost_vals),

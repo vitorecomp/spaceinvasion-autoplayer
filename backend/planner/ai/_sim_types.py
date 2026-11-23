@@ -238,6 +238,7 @@ class SimulatorView(Protocol):
     next_step: list[int]
     build_chains: list[dict[str, int]]
     demolish_chains: list[list[int]]
+    ship_chains: list[list[int]]
     research_chains: dict[str, int]
     colonize_step: list[int]
     started: list[bool]

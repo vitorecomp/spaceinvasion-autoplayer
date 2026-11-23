@@ -205,6 +205,8 @@ def _plan_economy_for_planet(
             queue_full=queue_full,
             allow_remote_build=allow_remote_build,
             config=config,
+            research_offers=research_offers,
+            research_queue_busy=research_queue_busy,
         )
         if power_act is not None:
             priority_builds.append(power_act)
@@ -254,5 +256,8 @@ def _plan_economy_for_planet(
             advisories=advisories,
             mine_actions=mine_actions,
             priority_builds=priority_builds,
+            ship_offers=ship_offers,
+            research_offers=research_offers,
+            research_queue_busy=research_queue_busy,
         )
     return mine_actions, priority_builds, advisories

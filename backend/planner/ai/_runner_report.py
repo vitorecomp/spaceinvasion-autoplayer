@@ -222,7 +222,13 @@ def build_steps_output(
     step_tr_map: Mapping[object, object] = raw_tr if isinstance(raw_tr, Mapping) else {}
     order = seq_int(best_run.get("order"))
     starts, ends = seq_opt_float(best_run.get("start")), seq_opt_float(best_run.get("end"))
-    kind_map = {"build": "BUILD", "demolish": "DEMOLISH", "research": "RESEARCH", "colonize": "COLONIZE_PREVIEW"}
+    kind_map = {
+        "build": "BUILD",
+        "demolish": "DEMOLISH",
+        "research": "RESEARCH",
+        "colonize": "COLONIZE_PREVIEW",
+        "ships": "SHIPS",
+    }
     steps_out: list[dict[str, object]] = []
     for seq, step_id in enumerate(order, start=1):
         details = simulator.steps[step_id]
@@ -281,6 +287,14 @@ def build_steps_output(
                 "transport_dispatch_delay_sec": dispatch_delay_sec if needs_tr else 0.0,
                 "transport_lead_sec": tr_lead_sec,
                 "transport_sources": tr_sources,
+                **(
+                    {
+                        "solar_cumulative_from": coerce_int(details.get("solar_cumulative_from"), 0),
+                        "solar_cumulative_to": coerce_int(details.get("solar_cumulative_to"), 0),
+                    }
+                    if out_kind == "SHIPS" and "solar_cumulative_to" in details
+                    else {}
+                ),
             }
         )
     return steps_out

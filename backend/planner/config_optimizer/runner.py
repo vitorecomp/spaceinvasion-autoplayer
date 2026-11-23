@@ -24,6 +24,10 @@ from backend.planner.config_optimizer._runner_report import (
     StabilitySelection,
     assemble_optimizer_result,
 )
+from backend.planner.config_optimizer._solar_co import (
+    annotate_planet_plans_solar_config,
+    attach_planned_solar_summary,
+)
 from backend.planner.config_optimizer.catalog_math import research_catalog
 from backend.planner.config_optimizer.constants import SPECIALIZATION_ALLOWED_BUILDINGS, IntArray
 from backend.planner.config_optimizer.model import EmpireProductionModel, build_planet_plans, plan_research_levels
@@ -183,6 +187,11 @@ def _build_production_model(
         planet_names=as_str_dict(cfg["planet_names"]),
     )
     _apply_manual_planet_pins(planet_plans, as_mapping(cfg.get("manual_planet_configs")), opt_max)
+    annotate_planet_plans_solar_config(
+        planet_plans,
+        cfg,
+        r2_energy_tech=map_int(acct_ctx, "r2_energy_tech", 0),
+    )
     planet_contexts: list[dict[str, object]] = [
         {
             **acct_ctx,
@@ -340,6 +349,7 @@ def run_config_optimizer(
             ga_levels=ga_levels,
         )
     )
+    attach_planned_solar_summary(result, selection.model, selection.levels, planet_plans)
     if progress_cb is not None:
         progress_cb("completed", 1.0)
     return result

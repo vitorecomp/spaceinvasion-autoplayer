@@ -22,6 +22,7 @@ from backend.planner.ai._problem_steps import (
     compute_transport_matrices,
     generate_and_validate_steps,
 )
+from backend.planner.ai._solar_ai import apply_solar_cells_plan_transforms
 from backend.planner.ai._types import GameStateLike, safe_speedup
 from backend.planner.config_optimizer import (
     build_monotonic_base_times,
@@ -127,16 +128,7 @@ def _make_base_hours_fn() -> Callable[[str, int], float]:
     return _base_hours
 
 
-def build_path_problem(
-    state: GameStateLike,
-    target_config: Mapping[str, object],
-    *,
-    pad_generic_colonies: bool = False,
-    colony_founding_hours: float = 0.0,
-    demolition_time_factor: float = 1.0,
-    planet_names: Mapping[str, str] | None = None,
-) -> dict[str, object]:
-    """Build the causal step problem from live ``state`` to ``target_config``."""
+def _validate_target_config(target_config: Mapping[str, object]) -> Sequence[object]:
     if not isinstance(target_config, Mapping) or target_config.get("schema_version") != 1:
         found = (
             target_config.get("schema_version") if isinstance(target_config, Mapping) else type(target_config).__name__
@@ -145,6 +137,21 @@ def build_path_problem(
     raw_planets = target_config.get("planets")
     if not isinstance(raw_planets, Sequence) or isinstance(raw_planets, (str, bytes)) or not raw_planets:
         raise ValueError("target_config['planets'] must be a non-empty sequence")
+    return raw_planets
+
+
+def build_path_problem(
+    state: GameStateLike,
+    target_config: Mapping[str, object],
+    *,
+    pad_generic_colonies: bool = False,
+    colony_founding_hours: float = 0.0,
+    demolition_time_factor: float = 1.0,
+    planet_names: Mapping[str, str] | None = None,
+    solar_settings: game_data.SolarSettings | None = None,
+) -> dict[str, object]:
+    """Build the causal step problem from live ``state`` to ``target_config``."""
+    raw_planets = _validate_target_config(target_config)
 
     merged_names, allow_demo = _resolve_target_meta(target_config, planet_names)
     raw_inputs = target_config.get("inputs")
@@ -177,6 +184,14 @@ def build_path_problem(
     in_prog_b_max, in_prog_r_max = apply_in_progress_floors(
         problem_planets, research_target, in_prog_builds, in_prog_res
     )
+    apply_solar_cells_plan_transforms(
+        state,
+        problem_planets,
+        research_now=research_now,
+        research_target=research_target,
+        in_prog_b_max=in_prog_b_max,
+        solar_settings=solar_settings,
+    )
     steps = generate_and_validate_steps(
         problem_planets,
         research_now=research_now,
@@ -189,6 +204,7 @@ def build_path_problem(
         lab_planet=lab_planet,
         central_planet=central_planet,
         base_hours=base_hours,
+        speedup=speedup,
     )
     stock = aggregate_start_stock(state, problem_planets, used_ids, central_planet)
     emp_ships, fb_dist, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec = compute_transport_matrices(
