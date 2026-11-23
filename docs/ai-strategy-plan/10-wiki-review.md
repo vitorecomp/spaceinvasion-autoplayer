@@ -176,7 +176,7 @@ The mission and its 28 decisions stand. What changes is the order: repairs first
 | Review before building, the game's pages included | Operator | Features documented in the wiki were missing from the plan |
 | Read the game only through the bot's `navigate` command, ten pages | Assistant | The bridge lock and the limiter apply; the bot loads over two thousand pages a day |
 | Change nothing in the game during the review | Assistant | The operator paused the plan. The Synth nodes, the upgrade slots, the planet limit and the research all wait for him |
-| Hold the page ledger on its branch (`feat/page-ledger`, `764d593`; 933 and 159 tests pass) | Assistant | It is step 1 of the paused plan, even though it only counts |
+| Hold the page ledger on its branch (`feat/page-ledger`; 933 and 159 tests pass) | Assistant | It is step 1 of the paused plan, even though it only counts |
 | Recommend cancelling Mining technology 14 | Assistant | 18 days of research for the price of 83 minutes of Kryptonite |
 | Recommend that raising the planet limit waits for the gate to be changed | Assistant | Otherwise the setting switches the AI-Planner off for days |
 
