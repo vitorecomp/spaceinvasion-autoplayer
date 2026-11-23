@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
-from backend.planner import research_program, starbase_program
+from backend.planner import alien_wave_rules, research_program, starbase_program
 from backend.planner.heuristics._assembly_guards import (
     append_hostile_escape_actions,
     append_negative_energy_guard,
@@ -58,6 +58,7 @@ def _append_post_economy_phases(
     include_combat: bool,
     priority_resource_need: Mapping[int, object] | None,
     plan: list[PlannedAction],
+    alien_status: Mapping[str, object] | None = None,
 ) -> None:
     if state.tutorial and state.tutorial.can_complete:
         return
@@ -120,6 +121,29 @@ def _append_post_economy_phases(
                 priority_resource_need=priority_resource_need,
             )
         )
+    if include_combat:
+        alien_atk_act = alien_wave_rules.plan_alien_attack_action(
+            state,
+            cfg,
+            alien_status=alien_status,
+            now_ts=now_ts,
+        )
+        if alien_atk_act is not None:
+            plan.append(alien_atk_act)
+        alien_warship_act = alien_wave_rules.plan_alien_warship_action(
+            state,
+            cfg,
+            alien_status=alien_status,
+            existing_plan=plan,
+            priority_resource_need=priority_resource_need,
+        )
+        if alien_warship_act is not None:
+            plan[:] = [
+                a
+                for a in plan
+                if not (a.kind == "BUILD_SHIP" and a.planet_id == alien_warship_act.planet_id and a.target_id == 5)
+            ]
+            plan.append(alien_warship_act)
 
 
 def _append_planet_guards(
@@ -186,6 +210,7 @@ def _build_pre_throttle_plan(
     now_ts: float | None = None,
     include_combat: bool = True,
     priority_resource_need: Mapping[int, object] | None = None,
+    alien_status: Mapping[str, object] | None = None,
 ) -> tuple[list[PlannedAction], list[PlanetState]]:
     plan: list[PlannedAction] = []
     active = state.active_planet()
@@ -243,5 +268,6 @@ def _build_pre_throttle_plan(
         include_combat=include_combat,
         priority_resource_need=priority_resource_need,
         plan=plan,
+        alien_status=alien_status,
     )
     return plan, planets_to_check

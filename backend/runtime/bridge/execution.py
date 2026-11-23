@@ -8,6 +8,7 @@ from dataclasses import asdict
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.core.page_purpose import RANK_ACTION, page_purpose
 from backend.planner.heuristics import attach_action_etas
+from backend.runtime.bridge._alien_status import record_alien_attack_outcome, record_alien_setup_result
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_after_state import (
     build_execution_summary,
@@ -236,6 +237,8 @@ class ActionExecutionService:
                 ctx.last_url = url_now
 
         self._apply_synth_outcome(executor, res, dry_run=dry_run)
+        record_alien_setup_result(ctx, res, dry_run=dry_run)
+        record_alien_attack_outcome(ctx, res, dry_run=dry_run)
 
         if not dry_run:
             apply_live_economy_and_galaxy_effects(ctx, self._intel_sync, executor, state, res)

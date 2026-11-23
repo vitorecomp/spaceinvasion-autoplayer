@@ -296,6 +296,7 @@ export interface AlienWavePageData {
   time_left: string;
   time_left_seconds: number | null;
   mypower: number;
+  start_fleet_strength: number | null;
   current_fleet_strength: number;
   current_fleet_strength_text: string | null;
   available_fleet_strength_text: string | null;
@@ -436,6 +437,7 @@ export interface AlienAttackResponse {
   invisible_attack?: boolean;
   last_alien_flight_error?: string | null;
   att?: boolean | number | string | null;
+  slot_free?: boolean | null;
   [key: string]: any;
 }
 
@@ -536,6 +538,9 @@ export interface StrategyConfigData {
   allow_galaxy_scan?: boolean;
   galaxy_scan_block_other_actions?: boolean;
   allow_raids?: boolean;
+  allow_alien_attacks?: boolean;
+  alien_warship_auto?: boolean;
+  alien_warship_max?: number;
   allow_pvp_in_az?: boolean;
   allow_colonize?: boolean;
   allow_transport?: boolean;
@@ -1304,6 +1309,7 @@ export interface BotControlPayload {
   captcha_blocked?: boolean;
   captcha_message?: string | null;
   space_pass_status?: SpacePassStatusPayload | null;
+  alien_status?: AlienStatusData | null;
   [key: string]: any;
 }
 
@@ -1550,6 +1556,44 @@ export interface StarbaseStatusData {
   phase?: "factory" | "squadron" | "sink" | "waiting_research" | string;
 }
 
+export interface AlienStatusHoleData {
+  hole_id: number;
+  galaxy: number;
+  system: number;
+  level_class: number | null;
+  required_power: number;
+  required_ships: Record<string, number>;
+  required_ship_ids: Record<string, number>;
+  reward_spice: number;
+  reward_emblems: number;
+  other_rewards: Record<string, number>;
+  attacked: boolean;
+}
+
+export interface AlienStatusData {
+  window?: string;
+  time_left?: string;
+  time_left_seconds?: number | null;
+  wave_active?: boolean;
+  fleet_assembled?: boolean;
+  strength_start?: number | null;
+  strength_current?: number | null;
+  attacks_used?: number | null;
+  attacks_max?: number | null;
+  emblems_looted?: number | null;
+  emblems_max?: number | null;
+  spice_looted?: number | null;
+  spice_limit?: number | null;
+  remaining_ships?: Record<string, number>;
+  assembled_ships?: AlienAssembledShipData[];
+  holes?: AlienStatusHoleData[];
+  hole_blocks?: Record<string, number>;
+  last_scan_ts?: number;
+  last_navi_check_ts?: number;
+  navi_has_alien?: boolean | null;
+  [key: string]: any;
+}
+
 export interface UniverseStatusData {
   day?: string;
   planet_limit?: number | null;
@@ -1599,6 +1643,7 @@ export interface DashboardPayload {
   building_upgrades?: Record<string, any> | null;
   synth_status?: Record<string, any> | null;
   universe_status?: UniverseStatusData;
+  alien_status?: AlienStatusData;
   starbases?: StarbaseStatusData;
   space_pass_status?: SpacePassStatusPayload | null;
   universe_research_max?: UniverseResearchMaxRow[];
@@ -2317,6 +2362,37 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "h"
         },
         {
+          "key": "allow_alien_attacks",
+          "id": "cfg-allow_alien_attacks",
+          "title": "Autonomous Alien Black Hole Attacks",
+          "boundsLabel": "default: false · boolean",
+          "description": "When enabled and the weekly Alien Wave fleet is assembled with remaining attacks, picks one P1 ALIEN_ATTACK at a time for the highest-emblem affordable Black Hole whose required ship types and power fit remaining wave capacity (white l1 below 25M points, l2+ at 25M+ points). Queued for fleet slots identically to a ready Large raid. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
+          "key": "alien_warship_auto",
+          "id": "cfg-alien_warship_auto",
+          "title": "Auto-Build Warships for Alien Wave",
+          "boundsLabel": "default: true · boolean",
+          "description": "When enabled and a recent Alien scanner lists white l1 Black Holes requesting Warships (s5) whose required power fits within the 25% tactical wave cap including the target Warships, orders missing Warships at P2 (minimum 10, clamped to 48h queue) from surplus above the origin colony's next build reserve, up to alien_warship_max. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "alien_warship_max",
+          "id": "cfg-alien_warship_max",
+          "title": "Max Auto-Built Alien Warships",
+          "boundsLabel": "default: 150 · 0–100000 ships",
+          "description": "Upper bound on total empire Warships (s5, docked + in-flight + queued) targeted by the automatic Alien Wave Warship rule when sizing up to scanned Black Hole requirements. Accepts 0 to 100000.",
+          "control": "number",
+          "defaultValue": 150,
+          "min": 0,
+          "max": 100000,
+          "step": 10,
+          "unit": "ships"
+        },
+        {
           "key": "allow_fleetsave",
           "id": "cfg-allow_fleetsave",
           "title": "P0 Automatic Hostile Escape Flight (SAVE)",
@@ -2497,6 +2573,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_cargo_fill_share",
     "raid_cargo_max_transmitters",
     "raid_cargo_fast_payback_hours",
+    "allow_alien_attacks",
+    "alien_warship_auto",
+    "alien_warship_max",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
@@ -2531,6 +2610,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbases_fly_missions",
     "allow_pvp_in_az",
     "raid_cargo_auto",
+    "allow_alien_attacks",
+    "alien_warship_auto",
     "allow_fleetsave",
     "space_pass_status_enabled"
   ],
@@ -2560,6 +2641,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_cargo_fill_share": 0.5,
     "raid_cargo_max_transmitters": 600,
     "raid_cargo_fast_payback_hours": 6.0,
+    "alien_warship_max": 150,
     "fleet_save_fuel_reserve_spice": 500,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,

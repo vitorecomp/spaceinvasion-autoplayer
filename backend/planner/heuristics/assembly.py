@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
-from backend.planner import starbase_program
+from backend.planner import alien_wave_rules, starbase_program
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
@@ -41,6 +41,40 @@ def attach_action_etas(state: GameState, actions: Sequence[PlannedAction]) -> li
     return [a for a in _attach_etas_impl(state, list(actions)) if isinstance(a, PlannedAction)]
 
 
+def _append_alien_fleet_actions(
+    actions: list[PlannedAction],
+    state_for_plan: GameState,
+    cfg: StrategyConfig,
+    *,
+    alien_status: Mapping[str, object] | None,
+    existing_plan: Sequence[PlannedAction],
+    priority_resource_need: Mapping[int, object] | None,
+    now_ts: float | None,
+) -> None:
+    alien_atk_act = alien_wave_rules.plan_alien_attack_action(
+        state_for_plan,
+        cfg,
+        alien_status=alien_status,
+        now_ts=now_ts,
+    )
+    if alien_atk_act is not None:
+        actions.append(alien_atk_act)
+    alien_warship_act = alien_wave_rules.plan_alien_warship_action(
+        state_for_plan,
+        cfg,
+        alien_status=alien_status,
+        existing_plan=existing_plan,
+        priority_resource_need=priority_resource_need,
+    )
+    if alien_warship_act is not None:
+        actions[:] = [
+            a
+            for a in actions
+            if not (a.kind == "BUILD_SHIP" and a.planet_id == alien_warship_act.planet_id and a.target_id == 5)
+        ]
+        actions.append(alien_warship_act)
+
+
 def plan_fleet_and_attack_actions(
     state: GameState,
     *,
@@ -55,6 +89,7 @@ def plan_fleet_and_attack_actions(
     priority_resource_need: Mapping[int, object] | None = None,
     spare_budget: Mapping[str, object] | None = None,
     transport_demand: Mapping[str, object] | None = None,
+    alien_status: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Generate the tactical Fleet / Attack Planner action layer (Tab 4 & hybrid AI-Planner layer)."""
     cfg = config or StrategyConfig()
@@ -110,6 +145,15 @@ def plan_fleet_and_attack_actions(
         if raid_cargo_act is not None and planet.planet_id == raid_cargo_act.planet_id:
             target_ships = [a for a in target_ships if not (a.kind == "BUILD_SHIP" and a.target_id == 3)]
         actions.extend(target_ships)
+    _append_alien_fleet_actions(
+        actions,
+        state_for_plan,
+        cfg,
+        alien_status=alien_status,
+        existing_plan=[*combined_context, *actions],
+        priority_resource_need=priority_resource_need,
+        now_ts=now_ts,
+    )
 
     tm_act = _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status)
     if tm_act is not None:
@@ -146,6 +190,7 @@ def plan_actions(
     building_upgrades: Mapping[str, object] | None = None,
     synth_status: Mapping[str, object] | None = None,
     priority_resource_need: Mapping[int, object] | None = None,
+    alien_status: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Generate an ETA-annotated action plan via the configured planner (`priority` or `ai_planner`)."""
     cfg = config or StrategyConfig()
@@ -163,6 +208,7 @@ def plan_actions(
         now_ts=now_ts,
         include_combat=True,
         priority_resource_need=priority_resource_need,
+        alien_status=alien_status,
     )
     if tm_act is not None:
         plan.append(tm_act)

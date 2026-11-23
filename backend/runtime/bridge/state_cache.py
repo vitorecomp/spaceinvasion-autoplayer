@@ -18,6 +18,7 @@ from backend.runtime.bridge._state_helpers import (
     compute_snapshot_sync_flags,
     merge_economy_rates_for_ctx,
     refresh_raid_targets_for_ctx,
+    run_post_snapshot_syncs,
     sync_observed_active_planet_for_ctx,
 )
 from backend.runtime.bridge._state_offers import (
@@ -127,14 +128,6 @@ class StateCacheService:
         if not isinstance(raw_snap, GameState):
             raise TypeError(f"Expected GameState from read_full_snapshot, got {type(raw_snap).__name__}")
         try:
-            drv = client.driver
-        except AttributeError:
-            drv = None
-        if drv is not None:
-            cur_u = str(drv.current_url or "")
-            if cur_u:
-                self._ctx.last_url = cur_u
-        try:
             bonus_seen: object = client.last_home_daily_bonus_present
         except AttributeError:
             bonus_seen = None
@@ -146,9 +139,7 @@ class StateCacheService:
             bu_seen = None
         if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
             self._on_note_building_upgrades(bu_seen)
-        from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
-
-        sync_universe_status_if_due(self._ctx, client, raw_snap, priority=priority)
+        run_post_snapshot_syncs(self._ctx, client, raw_snap, priority=priority)
         return raw_snap
 
     @staticmethod

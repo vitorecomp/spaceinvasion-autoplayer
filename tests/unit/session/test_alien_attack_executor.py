@@ -11,6 +11,8 @@ from backend.session.executor import (
     execute_alien_attack_impl,
     execute_alien_scan_impl,
     format_alien_attack_spec,
+    navi_has_alien_entry,
+    read_live_origin_fleet_slot_status,
 )
 from backend.session.executor._protocols import ExecutorContext
 from backend.session.limiter import PageViewLimiter
@@ -197,3 +199,50 @@ def test_alien_attack_aborts_on_planship_mismatch_flight_error_and_forbidden_but
         assert r_bad.executed is False
         assert bad in r_bad.message.lower()
         assert not any("startPlanFlight" in x for x in d_bad.native_click_log)
+
+
+def test_navi_has_alien_entry_and_normal_priority_scan_and_live_fleet_slot_read() -> None:
+    server = FakeSpaceInvasionServer()
+    server.alien_fleet_assembled = True
+    _, client, ctx = _make_session(server)
+    views_before = len(server.page_view_log)
+
+    # No internalAlien link in F_Navi -> False, ZERO page views triggered!
+    assert navi_has_alien_entry(client) is False
+    assert len(server.page_view_log) == views_before
+
+    # With internalAlien menu item in F_Navi -> True, still zero page views!
+    navi_frame = client.driver._frames["F_Navi"]
+    navi_frame.html = navi_frame.html.replace(
+        "</body>",
+        '<a href="indexInternal.es?action=internalAlien&sid=S1">Alien</a></body>',
+    )
+    from bs4 import BeautifulSoup
+
+    navi_frame.soup = BeautifulSoup(navi_frame.html, "html.parser")
+    assert navi_has_alien_entry(client) is True
+    assert len(server.page_view_log) == views_before
+
+    # Periodic scan accepts priority="normal" cleanly and logs under "alien".
+    res = execute_alien_scan_impl(client, priority="normal")
+    assert res["alien"]["fleet_assembled"] is True and res["hole_count"] == 2
+
+    # Live origin fleet slot reader confirms matching planet coords and slot counts.
+    state = _make_state()
+    orig_render = server._render_fleet_step1_html
+    server._render_fleet_step1_html = (  # type: ignore[method-assign]
+        lambda ap, sq_amp: orig_render(ap, sq_amp).replace(
+            "</body>",
+            "<div>Fleet bases (available: 3, filled: 1) Only flights from here: [02:380:12]</div></body>",
+        )
+    )
+    assert read_live_origin_fleet_slot_status(ctx, client, state, state.planets[0]) == (3, 1)
+
+    # Mismatched planet coords in internalFleet rejects confirmation (returns None).
+    server._render_fleet_step1_html = (  # type: ignore[method-assign]
+        lambda ap, sq_amp: orig_render(ap, sq_amp).replace(
+            "</body>",
+            "<div>Fleet bases (available: 3, filled: 1) Only flights from here: [02:999:01]</div></body>",
+        )
+    )
+    assert read_live_origin_fleet_slot_status(ctx, client, state, state.planets[0]) is None

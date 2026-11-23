@@ -19,7 +19,12 @@ from backend.planner.heuristics._queues import (
     _max_build_slots,
     _queued_building_counts,
 )
-from backend.planner.heuristics._types import AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG, PlannedAction
+from backend.planner.heuristics._types import (
+    AI_ALIEN_FLEET_TAG,
+    AI_INFRA_CARGO_TAG,
+    AI_RAID_CARGO_TAG,
+    PlannedAction,
+)
 from backend.planner.heuristics.economy import _plan_economy_for_planet
 from backend.planner.heuristics.tutorial import _plan_tutorial_actions
 
@@ -77,19 +82,23 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 3)
         if act.kind == "COLONIZE":
             return (0, 4)
-        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
+        if act.kind == "ALIEN_ATTACK":
             return (0, 5)
-        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 10:
+        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
             return (0, 6)
-        if act.kind == "SCAN_GALAXY":
+        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 10:
             return (0, 7)
         if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in _safe_strategy_str(act.reason):
             return (0, 8)
+        if act.kind == "SCAN_GALAXY":
+            return (0, 9)
         return (1, 0)
     if act.priority == "P2":
         rsn = _safe_strategy_str(act.reason)
         if act.kind == "BUILD_SHIP" and (AI_INFRA_CARGO_TAG in rsn or AI_RAID_CARGO_TAG in rsn):
             return (0, 5)
+        if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn:
+            return (0, 6)
         if act.kind == "SPY":
             return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
         if act.kind == "TRANSPORT":
@@ -116,16 +125,18 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 3)
         if act.kind == "COLONIZE":
             return (0, 4)
-        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
+        if act.kind == "ALIEN_ATTACK":
             return (0, 5)
+        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
+            return (0, 6)
         if (
             act.kind == "BUILD_SHIP"
             and catalog.safe_optional_int(act.target_id, None) == 10
             and "designated spy" in _safe_strategy_str(act.reason).lower()
         ):
-            return (0, 6)
-        if act.kind == "SCAN_GALAXY":
             return (0, 7)
+        if act.kind == "SCAN_GALAXY":
+            return (0, 8)
         if "negative energy" in _safe_strategy_str(act.reason).lower():
             return (1, 0)
         if "negative energy" in _safe_strategy_str(act.reason).lower():
@@ -150,8 +161,11 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (4, 0)
     if act.kind == "STATION":
         return (4, 5)
-    if act.kind == "BUILD_SHIP" and _safe_strategy_str(act.reason).startswith("Starbase program:"):
+    rsn_p2 = _safe_strategy_str(act.reason)
+    if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn_p2:
         return (5, 1)
+    if act.kind == "BUILD_SHIP" and rsn_p2.startswith("Starbase program:"):
+        return (5, 2)
     return (5, 0)
 
 

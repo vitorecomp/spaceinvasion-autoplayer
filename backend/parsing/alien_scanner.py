@@ -23,6 +23,7 @@ _INLINE_SPICE_RE = re.compile(r"([0-9][0-9.,]*)\s*spice\b", re.IGNORECASE)
 _INLINE_NUM_BEFORE_EMBLEM_RE = re.compile(r"([0-9][0-9.,]*)\s*(?:emblem(?:\.png)?\b)", re.IGNORECASE)
 _SLASH_PAIR_RE = re.compile(r"([0-9][0-9.,]*)\s*/\s*([0-9][0-9.,]*)")
 _DETAIL_SHIP_ID_RE = re.compile(r"[?&]id=(\d+)\b", re.IGNORECASE)
+_START_STRENGTH_RE = re.compile(r"fleet\s+strength\s*\(\s*start\s*\)\s*[^:]*:\s*([0-9][0-9.,]*)", re.IGNORECASE)
 
 
 def _ship_name_to_id_map() -> dict[str, int]:
@@ -368,4 +369,19 @@ def parse_alien_assembled_extras(
     )
 
 
-__all__ = ["parse_alien_assembled_extras", "parse_alien_scanner"]
+def parse_alien_start_strength(html: str) -> int | None:
+    """Extract `fleet strength (start): <num>` from assembled `internalAlien` HTML."""
+    if not isinstance(html, str) or not html.strip():
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+    for tag_name in ("script", "style", "noscript"):
+        for node in soup.find_all(tag_name):
+            node.decompose()
+    text = _clean_text(soup.get_text(" ", strip=True))
+    m = _START_STRENGTH_RE.search(text)
+    if m is None:
+        return None
+    return max(0, parse_game_int(m.group(1)))
+
+
+__all__ = ["parse_alien_assembled_extras", "parse_alien_scanner", "parse_alien_start_strength"]

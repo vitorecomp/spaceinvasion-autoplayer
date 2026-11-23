@@ -89,8 +89,10 @@ def _handle_failed_execution(
     if isinstance(raw_st, Mapping):
         state = decode_matching_state(raw_st, state)
         return state, recompute(state, cur_mq)
-    if isinstance(res_dict.get("building_upgrades"), Mapping) or isinstance(
-        res_dict.get("transmitter_status"), Mapping
+    if (
+        isinstance(res_dict.get("building_upgrades"), Mapping)
+        or isinstance(res_dict.get("transmitter_status"), Mapping)
+        or isinstance(res_dict.get("alien_status"), Mapping)
     ):
         return state, recompute(state, cur_mq)
     return state, actions
@@ -204,6 +206,7 @@ class _TickPlanContext:
         transmitter_status: Mapping[str, object] | None,
         building_upgrades: Mapping[str, object] | None,
         synth_status: Mapping[str, object] | None = None,
+        alien_status: Mapping[str, object] | None = None,
     ) -> None:
         self._api = api
         self._cfg = cfg
@@ -214,6 +217,7 @@ class _TickPlanContext:
         self.tm_status: Mapping[str, object] | None = transmitter_status
         self.bu_status: Mapping[str, object] | None = building_upgrades
         self.synth_status: Mapping[str, object] | None = synth_status
+        self.alien_status: Mapping[str, object] | None = alien_status
 
     def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
         return compute_tick_actions(
@@ -228,6 +232,7 @@ class _TickPlanContext:
             transmitter_status=self.tm_status,
             building_upgrades=self.bu_status,
             synth_status=self.synth_status,
+            alien_status=self.alien_status,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
@@ -240,6 +245,15 @@ class _TickPlanContext:
         raw_synth = res_dict.get("synth_status")
         if isinstance(raw_synth, Mapping):
             self.synth_status = {str(k): v for k, v in raw_synth.items()}
+        raw_alien = res_dict.get("alien_status")
+        if isinstance(raw_alien, Mapping):
+            self.alien_status = {str(k): v for k, v in raw_alien.items()}
+        else:
+            raw_st = res_dict.get("state")
+            st_rs = raw_st.get("raid_stats") if isinstance(raw_st, Mapping) else None
+            st_alien = st_rs.get("alien_status") if isinstance(st_rs, Mapping) else None
+            if isinstance(st_alien, Mapping):
+                self.alien_status = {str(k): v for k, v in st_alien.items()}
 
 
 def run_commander_tick(
@@ -257,6 +271,7 @@ def run_commander_tick(
     transmitter_status: Mapping[str, object] | None = None,
     building_upgrades: Mapping[str, object] | None = None,
     synth_status: Mapping[str, object] | None = None,
+    alien_status: Mapping[str, object] | None = None,
     logger: logging.Logger = LOGGER,
 ) -> tuple[
     GameStateCmdLike,
@@ -287,6 +302,7 @@ def run_commander_tick(
         transmitter_status=transmitter_status,
         building_upgrades=building_upgrades,
         synth_status=synth_status,
+        alien_status=alien_status,
     )
     actions = plan_ctx.recompute(state, manual_queue)
     if (

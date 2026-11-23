@@ -10,6 +10,9 @@
     "action_batch_interval_seconds": 120,
     "ai_adaptive_execution": false,
     "ai_resource_spare_pct": 10.0,
+    "alien_warship_auto": true,
+    "alien_warship_max": 150,
+    "allow_alien_attacks": false,
     "allow_colonize": false,
     "allow_fleet_research": true,
     "allow_fleetsave": true,
@@ -447,6 +450,9 @@
     "action_batch_interval_seconds": 120,
     "ai_adaptive_execution": false,
     "ai_resource_spare_pct": 10.0,
+    "alien_warship_auto": true,
+    "alien_warship_max": 150,
+    "allow_alien_attacks": false,
     "allow_colonize": false,
     "allow_fleet_research": true,
     "allow_fleetsave": true,
@@ -1963,6 +1969,28 @@
     "total_nodes": 33,
     "waiting_count": 0
    }
+  },
+  "alien_status": {
+   "assembled_ships": [],
+   "attacks_max": null,
+   "attacks_used": null,
+   "emblems_looted": null,
+   "emblems_max": null,
+   "fleet_assembled": false,
+   "hole_blocks": {},
+   "holes": [],
+   "last_navi_check_ts": 1700000000.0,
+   "last_scan_ts": 0.0,
+   "navi_has_alien": false,
+   "remaining_ships": {},
+   "spice_limit": null,
+   "spice_looted": null,
+   "strength_current": null,
+   "strength_start": null,
+   "time_left": "",
+   "time_left_seconds": null,
+   "wave_active": false,
+   "window": ""
   },
   "bot_control": {
    "captcha_blocked": false,
@@ -6375,6 +6403,9 @@
    "action_batch_interval_seconds": 120,
    "ai_adaptive_execution": false,
    "ai_resource_spare_pct": 10.0,
+   "alien_warship_auto": true,
+   "alien_warship_max": 150,
+   "allow_alien_attacks": false,
    "allow_colonize": false,
    "allow_fleet_research": true,
    "allow_fleetsave": true,
@@ -6696,6 +6727,7 @@
     "spy_report": 1
    },
    "persisted_meta_keys": [
+    "alien_status",
     "bridge_runtime_state",
     "custom_planet_names",
     "discarded_colony_coords",
@@ -7151,7 +7183,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 7,
+     "meta": 8,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7159,7 +7191,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 136
+    "hot_total_rows": 137
    },
    "tutorial_history": [
     {

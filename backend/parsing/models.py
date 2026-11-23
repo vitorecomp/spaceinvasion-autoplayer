@@ -198,6 +198,7 @@ class AlienWavePage:
     spice_looted: int | None = None
     spice_limit: int | None = None
     assembled_ships: tuple[AlienAssembledShipRow, ...] = ()
+    start_fleet_strength: int | None = None
 
 
 __all__ = [

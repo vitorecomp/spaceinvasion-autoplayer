@@ -14,9 +14,11 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.common.by import By
 
+from backend.core.coords import normalize_coords
 from backend.core.page_purpose import RANK_ACTION, page_purpose
 from backend.core.redaction import redact_text
-from backend.parsing.models import GameState
+from backend.parsing.fleet_page import extract_internal_fleet_planet_coords, parse_internal_fleet_slot_status
+from backend.parsing.models import GameState, PlanetState
 from backend.session.client._protocols import WebElementLike
 from backend.session.executor._alien_attack_helpers import (
     coerce_int,
@@ -359,8 +361,37 @@ def execute_alien_attack_impl(
     )
 
 
+def read_live_origin_fleet_slot_status(
+    ctx: ExecutorContext,
+    client: BrowserClientLike,
+    state: GameState,
+    origin: PlanetState,
+    *,
+    active_planet_confirmed: bool = True,
+) -> tuple[int, int] | None:
+    """Open `origin`'s live `internalFleet` page and return `(available, filled)` slots if confirmed."""
+    with page_purpose("alien", rank=RANK_ACTION):
+        call_with_interactive_priority(client.ensure_in_game)
+        fleet_html = navigate_and_select_planet_impl(
+            ctx,
+            client,
+            state,
+            "internalFleet",
+            origin.planet_id,
+            active_planet_confirmed=active_planet_confirmed,
+        )
+    if not fleet_html or not fleet_html.strip():
+        return None
+    obs_coords = extract_internal_fleet_planet_coords(fleet_html)
+    exp_coords = normalize_coords(origin.coords or "")
+    if obs_coords and exp_coords and obs_coords != exp_coords:
+        return None
+    return parse_internal_fleet_slot_status(fleet_html)
+
+
 __all__ = [
     "execute_alien_attack_impl",
     "format_alien_attack_spec",
     "parse_alien_attack_spec",
+    "read_live_origin_fleet_slot_status",
 ]

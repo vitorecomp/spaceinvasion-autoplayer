@@ -14,6 +14,7 @@ import re
 from backend.core.model import PlannedAction
 from backend.planner.ai._types import AI_FILL_REASON_PREFIX, AI_STEP_SEQ_RE
 from backend.planner.heuristics._types import (
+    AI_ALIEN_FLEET_TAG,
     AI_INFRA_CARGO_TAG,
     AI_PLAN_ORDER_LOAN_TAG,
     AI_RAID_CARGO_TAG,
@@ -26,6 +27,7 @@ PLAN_TAG_LOAN: str = "loan"
 PLAN_TAG_PLAN_TRANSPORT: str = "plan_transport"
 PLAN_TAG_INFRA_CARGO: str = "infra_cargo"
 PLAN_TAG_RAID_CARGO: str = "raid_cargo"
+PLAN_TAG_ALIEN_FLEET: str = "alien_fleet"
 PLAN_TAG_EMPIRE_SMELT: str = "empire_smelt"
 PLAN_TAG_SURPLUS_SMELT: str = "surplus_smelt"
 PLAN_TAG_AI_THROTTLE: str = "ai_throttle"
@@ -40,6 +42,7 @@ PLAN_TAGS: tuple[str, ...] = (
     PLAN_TAG_PLAN_TRANSPORT,
     PLAN_TAG_INFRA_CARGO,
     PLAN_TAG_RAID_CARGO,
+    PLAN_TAG_ALIEN_FLEET,
     PLAN_TAG_EMPIRE_SMELT,
     PLAN_TAG_SURPLUS_SMELT,
     PLAN_TAG_AI_THROTTLE,
@@ -86,6 +89,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_INFRA_CARGO, seq
     if AI_RAID_CARGO_TAG in text:
         return PLAN_TAG_RAID_CARGO, seq
+    if AI_ALIEN_FLEET_TAG in text:
+        return PLAN_TAG_ALIEN_FLEET, seq
     if text.startswith(AI_EMPIRE_SMELT_REASON_PREFIX):
         return PLAN_TAG_EMPIRE_SMELT, seq
     if text.startswith(AI_SURPLUS_SMELT_REASON_PREFIX):
@@ -154,6 +159,7 @@ __all__ = [
     "AI_EMPIRE_SMELT_REASON_PREFIX",
     "PLAN_TAGS",
     "PLAN_TAG_AI_THROTTLE",
+    "PLAN_TAG_ALIEN_FLEET",
     "PLAN_TAG_EMPIRE_SMELT",
     "PLAN_TAG_FILL",
     "PLAN_TAG_INFRA_CARGO",

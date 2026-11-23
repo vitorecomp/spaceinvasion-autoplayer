@@ -141,6 +141,9 @@ class StrategyConfig:
     raid_cargo_fill_share: float = 0.5
     raid_cargo_max_transmitters: int = 600
     raid_cargo_fast_payback_hours: float = 6.0
+    allow_alien_attacks: bool = False
+    alien_warship_auto: bool = True
+    alien_warship_max: int = 150
     fleet_save_fuel_reserve_spice: int = 500
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60

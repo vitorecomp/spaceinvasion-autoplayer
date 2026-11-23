@@ -40,6 +40,7 @@ class AlienWavePageData:
     time_left: str = ""
     time_left_seconds: int | None = None
     mypower: float = 0.0
+    start_fleet_strength: int | None = None
     current_fleet_strength: int = 0
     current_fleet_strength_text: str | None = None
     available_fleet_strength_text: str | None = None
@@ -212,3 +213,49 @@ class AlienAttackResponse:
     invisible_attack: bool = field(default=False, metadata=OPT)
     last_alien_flight_error: str | None = field(default=None, metadata=OPT)
     att: bool | int | str | None = field(default=None, metadata=OPT)
+    slot_free: bool | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class AlienStatusHoleData:
+    """One persisted Black Hole entry in `alien_status.holes`."""
+
+    hole_id: int
+    galaxy: int
+    system: int
+    level_class: int | None
+    required_power: int
+    required_ships: dict[str, int]
+    required_ship_ids: dict[str, int]
+    reward_spice: int
+    reward_emblems: int
+    other_rewards: dict[str, int]
+    attacked: bool = False
+
+
+@dataclass(frozen=True)
+class AlienStatusData:
+    """Persisted Alien Wave status summary exposed on `/dashboard` and `/bot_status`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    window: str = field(default="", metadata=OPT)
+    time_left: str = field(default="", metadata=OPT)
+    time_left_seconds: int | None = field(default=None, metadata=OPT)
+    wave_active: bool = field(default=False, metadata=OPT)
+    fleet_assembled: bool = field(default=False, metadata=OPT)
+    strength_start: int | None = field(default=None, metadata=OPT)
+    strength_current: int | None = field(default=None, metadata=OPT)
+    attacks_used: int | None = field(default=None, metadata=OPT)
+    attacks_max: int | None = field(default=None, metadata=OPT)
+    emblems_looted: int | None = field(default=None, metadata=OPT)
+    emblems_max: int | None = field(default=None, metadata=OPT)
+    spice_looted: int | None = field(default=None, metadata=OPT)
+    spice_limit: int | None = field(default=None, metadata=OPT)
+    remaining_ships: dict[str, int] = field(default_factory=dict, metadata=OPT)
+    assembled_ships: list[AlienAssembledShipData] = field(default_factory=list, metadata=OPT)
+    holes: list[AlienStatusHoleData] = field(default_factory=list, metadata=OPT)
+    hole_blocks: dict[str, float] = field(default_factory=dict, metadata=OPT)
+    last_scan_ts: float = field(default=0.0, metadata=OPT)
+    last_navi_check_ts: float = field(default=0.0, metadata=OPT)
+    navi_has_alien: bool | None = field(default=None, metadata=OPT)

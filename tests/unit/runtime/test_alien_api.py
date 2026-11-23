@@ -316,30 +316,60 @@ def test_alien_scan_and_attack_api_end_to_end() -> None:
         assert dry["expected_rewards"] == {"spice": 100_000, "emblems": 5, "other": {}}
         assert server.launched_fleets == []
 
-        r_live = http.post(
+        # Cached fleet slots busy: dry_run still inspects hole and sets slot_free=False.
+        h.bridge.ctx.fleet_slot_cooldown_until[200] = 1e18
+        r_busy_dry = http.post(
+            f"{h.base_url}/command", json={"command": "alien_attack", "galaxy": 2, "system": 380}, timeout=15.0
+        )
+        assert r_busy_dry.status_code == 200
+        busy_dry = r_busy_dry.json()
+        assert (
+            busy_dry["validated"] is True
+            and busy_dry["slot_free"] is False
+            and busy_dry["expected_rewards"]["spice"] > 0
+        )
+
+        # dry_run=False checks live internalFleet: unconfirmed slot banner refuses cleanly.
+        r_busy_live = http.post(
             f"{h.base_url}/command",
             json={"command": "alien_attack", "galaxy": 2, "system": 380, "dry_run": False},
             timeout=15.0,
         )
+        assert r_busy_live.status_code == 200
+        busy_live = r_busy_live.json()
+        assert (
+            busy_live["validated"] is False
+            and busy_live["slot_free"] is False
+            and "free fleet slot" in busy_live["message"]
+        )
+
+        # Live internalFleet with free slot clears cached cooldown and launches.
+        orig_render = server._render_fleet_step1_html
+        server._render_fleet_step1_html = (  # type: ignore[method-assign]
+            lambda ap, sq_amp: orig_render(ap, sq_amp).replace(
+                "</body>",
+                "<div>Fleet bases (available: 2, filled: 1) Only flights from here: [02:380:12]</div></body>",
+            )
+        )
+        try:
+            r_live = http.post(
+                f"{h.base_url}/command",
+                json={"command": "alien_attack", "galaxy": 2, "system": 380, "dry_run": False},
+                timeout=15.0,
+            )
+        finally:
+            server._render_fleet_step1_html = orig_render  # type: ignore[method-assign]
         assert r_live.status_code == 200
         live = r_live.json()
         assert (
-            live["executed"] is True
+            live["validated"] is True
+            and live["executed"] is True
+            and live["slot_free"] is True
             and live["action"]["kind"] == "ALIEN_ATTACK"
             and live["action"]["target_id"] == 9001
+            and 200 not in h.bridge.ctx.fleet_slot_cooldown_until
         )
         assert len(server.launched_fleets) == 1
-
-        # All fleet slots busy refuses cleanly without opening galaxy.
-        h.bridge.ctx.fleet_slot_cooldown_until[200] = 1e18
-        r_busy = http.post(
-            f"{h.base_url}/command", json={"command": "alien_attack", "galaxy": 2, "system": 380}, timeout=15.0
-        )
-        assert (
-            r_busy.status_code == 200
-            and r_busy.json()["validated"] is False
-            and "free fleet slot" in r_busy.json()["message"]
-        )
 
         db = h.bridge.ctx.db
         assert db is not None

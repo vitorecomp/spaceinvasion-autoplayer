@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import time
+from typing import Protocol, runtime_checkable
 
 from backend.core.alien_attack import pick_alien_origin_planet
 from backend.core.model import GameState, PlanetState, PlannedAction, count_in_flight_fleets_for_planet
@@ -14,8 +15,20 @@ from backend.runtime.api.handlers._exec_alien import _validate_ships_mapping
 from backend.runtime.api.handlers._exec_fleet_helpers import aborted_action_response
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
+from backend.runtime.bridge._alien_status import record_alien_scan_result
+from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_json_dict
-from backend.session.executor import execute_alien_scan_impl, format_alien_attack_spec
+from backend.session.executor import (
+    execute_alien_scan_impl,
+    format_alien_attack_spec,
+    read_live_origin_fleet_slot_status,
+)
+from backend.session.executor._protocols import ExecutorContext
+
+
+@runtime_checkable
+class _HasExecCtx(Protocol):
+    _ctx: ExecutorContext
 
 
 @dataclass(frozen=True)
@@ -67,17 +80,15 @@ def _resolve_origin_planet(
     bridge: BrowserBridgeFacade,
     state: GameState,
     params: AlienAttackParams,
-) -> tuple[PlanetState | None, str | None]:
+) -> tuple[PlanetState | None, bool]:
     if not state.planets:
-        return (None, "Refused: no owned planets found to dispatch alien attack.")
+        return (None, False)
     free_by_pid = _free_fleet_slots_by_pid(bridge, state)
     if params.planet_id is not None:
         origin = next((p for p in state.planets if p.planet_id == params.planet_id), None)
         if origin is None:
             raise ApiRequestError(f"Unknown planet_id {params.planet_id}.", field="planet_id")
-        if free_by_pid.get(origin.planet_id, 0) <= 0:
-            return (origin, f"Refused: origin planet [{origin.coords}] has no free fleet slot.")
-        return (origin, None)
+        return (origin, free_by_pid.get(origin.planet_id, 0) > 0)
 
     chosen_pid = pick_alien_origin_planet(
         state.planets,
@@ -85,17 +96,29 @@ def _resolve_origin_planet(
         target_system=params.system,
         free_slots_by_pid=free_by_pid,
         active_planet_id=state.active_planet_id,
+        require_free_slot=True,
     )
-    if chosen_pid is None:
-        return (None, "Refused: no owned planet has a free fleet slot for alien attack.")
-    origin = next((p for p in state.planets if p.planet_id == chosen_pid), None)
-    return (origin, None)
+    if chosen_pid is not None:
+        origin = next((p for p in state.planets if p.planet_id == chosen_pid), None)
+        return (origin, True)
+
+    nearest_pid = pick_alien_origin_planet(
+        state.planets,
+        target_galaxy=params.galaxy,
+        target_system=params.system,
+        free_slots_by_pid=free_by_pid,
+        active_planet_id=state.active_planet_id,
+        require_free_slot=False,
+    )
+    origin = next((p for p in state.planets if p.planet_id == nearest_pid), None) if nearest_pid is not None else None
+    return (origin, False)
 
 
 def _cmd_alien_scan(bridge: BrowserBridgeFacade, _params: AlienScanParams) -> dict[str, object]:
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         live_client = session.get_client()
         raw = execute_alien_scan_impl(live_client)
+        record_alien_scan_result(bridge.ctx, raw, navi_has_alien=True)
         redacted = redact_api_payload(raw)
         payload = dict(redacted) if isinstance(redacted, Mapping) else {"result": redacted}
         payload["ok"] = True
@@ -117,9 +140,33 @@ def _cmd_alien_attack(bridge: BrowserBridgeFacade, params: AlienAttackParams) ->
             include_shipyard=False,
             include_home=False,
         )
-        origin, origin_err = _resolve_origin_planet(bridge, state, params)
+        origin, slot_free = _resolve_origin_planet(bridge, state, params)
         origin_pid = origin.planet_id if origin is not None else (state.active_planet_id or 0)
         origin_coords = origin.coords if origin is not None else ""
+        origin_err: str | None = None
+        if origin is None:
+            origin_err = "Refused: no owned planets found to dispatch alien attack."
+        elif not params.dry_run and not slot_free:
+            live_client = session.get_client()
+            exec_obj = bridge.ctx.pick_executor(False)
+            raw_ctx = exec_obj._ctx if isinstance(exec_obj, _HasExecCtx) else None
+            exec_ctx = raw_ctx if isinstance(raw_ctx, ExecutorContext) else ExecutorContext()
+            live_slots = read_live_origin_fleet_slot_status(
+                exec_ctx,
+                live_client,
+                state,
+                origin,
+                active_planet_confirmed=bool(bridge.ctx.active_planet_confirmed),
+            )
+            if live_slots is not None:
+                avail_slots, filled_slots = live_slots
+                bridge.record_observed_fleet_slots_locked(origin, avail_slots)
+                if (avail_slots - filled_slots) > 0:
+                    bridge.ctx.fleet_slot_cooldown_until.pop(origin.planet_id, None)
+                    slot_free = True
+            if not slot_free:
+                origin_err = f"Refused: origin planet [{origin.coords}] has no free fleet slot."
+
         planned = PlannedAction(
             priority="P1",
             kind="ALIEN_ATTACK",
@@ -141,6 +188,7 @@ def _cmd_alien_attack(bridge: BrowserBridgeFacade, params: AlienAttackParams) ->
                 state=state,
             )
             out["validation_error"] = origin_err
+            out["slot_free"] = False
             out["origin_planet_id"] = origin_pid
             out["origin_coords"] = origin_coords
             out["galaxy"] = params.galaxy
@@ -148,7 +196,16 @@ def _cmd_alien_attack(bridge: BrowserBridgeFacade, params: AlienAttackParams) ->
             return out
 
         live_client = session.get_client()
-        return bridge.execute_and_summarize_browser("alien_attack", live_client, state, planned, dry_run=params.dry_run)
+        out = bridge.execute_and_summarize_browser("alien_attack", live_client, state, planned, dry_run=params.dry_run)
+        if (
+            not params.dry_run
+            and not out.get("executed")
+            and any(m in str(out.get("message") or "").lower() for m in BridgeConstants.FLEET_SLOT_BUSY_MARKERS)
+        ):
+            out["slot_free"] = False
+        else:
+            out["slot_free"] = bool(slot_free)
+        return out
 
     return run_browser_command(bridge, "alien_attack", {"dry_run": params.dry_run, "refresh": False}, _run)
 

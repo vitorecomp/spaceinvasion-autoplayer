@@ -58,6 +58,7 @@
     "spy_report": 1
    },
    "persisted_meta_keys": [
+    "alien_status",
     "bridge_runtime_state",
     "custom_planet_names",
     "discarded_colony_coords",
@@ -513,7 +514,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 7,
+     "meta": 8,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -521,7 +522,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 136
+    "hot_total_rows": 137
    },
    "tutorial_history": [
     {

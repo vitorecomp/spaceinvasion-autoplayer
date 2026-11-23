@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.parsing import extract_visible_main_text, parse_alien_page, parse_alien_scanner
+from backend.parsing.alien_scanner import parse_alien_start_strength
 
 
 def test_parse_alien_page_not_assembled_hand_made_fixture() -> None:
@@ -246,7 +247,11 @@ def test_parse_alien_page_assembled_extracts_counters_strength_and_start_fleets(
     assert (parsed.spice_looted, parsed.spice_limit) == (0, 1_903_946_951)
     assert parsed.current_fleet_strength == 4800
     assert parsed.current_fleet_strength_text == "4.800"
+    assert parsed.start_fleet_strength == 5000
     assert [(r.ship_id, r.name, r.remaining, r.start) for r in parsed.assembled_ships] == [
         (1, "Small transport", 40, 47),
         (13, "Battleship", 12, 12),
     ]
+    assert parse_alien_start_strength("<div><b>fleet strength (start):</b> 4.800 (100%)</div>") == 4800
+    assert parse_alien_start_strength("<div>fleet strength (current): 4.800</div>") is None
+    assert parse_alien_start_strength("") is None

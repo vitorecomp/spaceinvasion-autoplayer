@@ -93,12 +93,11 @@ def plan_hybrid_ai_actions(
     spare_pct = extract_spare_pct(active_plan_result, cfg)
     raw_atk_tel = active_plan_result.get("attack_telemetry")
     atk_tel: Mapping[str, object]
-    if isinstance(raw_atk_tel, Mapping):
-        atk_tel = raw_atk_tel
-    elif on_compute_live_attack_telemetry is not None:
-        atk_tel = on_compute_live_attack_telemetry(enriched_state)
-    else:
-        atk_tel = {}
+    atk_tel = (
+        raw_atk_tel
+        if isinstance(raw_atk_tel, Mapping)
+        else (on_compute_live_attack_telemetry(enriched_state) if on_compute_live_attack_telemetry is not None else {})
+    )
     adaptive_on = bool(cfg.ai_adaptive_execution)
     if adaptive_on:
         atk_tel = ledgers.overlay_realized_loot_locked(atk_tel)
@@ -122,6 +121,7 @@ def plan_hybrid_ai_actions(
             transmitter_status=ledgers.get_transmitter_status_locked(),
             building_upgrades=ledgers.get_building_upgrade_status_locked(),
             synth_status=ledgers.get_synth_status_locked(),
+            alien_status=ledgers.get_alien_status_locked(),
             existing_plan=ai_actions,
             priority_resource_need=merged_priority_needs,
             spare_budget=spare_budget,

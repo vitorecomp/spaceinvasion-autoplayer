@@ -278,6 +278,56 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="allow_alien_attacks",
+        title="Autonomous Alien Black Hole Attacks",
+        group="combat",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · boolean",
+        summary="Dispatch P1 ALIEN_ATTACK missions against scanned Alien Black Holes using the assembled wave fleet.",
+        mechanics_help=(
+            "When enabled and the weekly Alien Wave fleet is assembled with remaining attacks, picks one P1 "
+            "ALIEN_ATTACK at a time for the highest-emblem affordable Black Hole whose required ship types and power "
+            "fit remaining wave capacity (white l1 below 25M points, l2+ at 25M+ points). Queued for fleet slots "
+            "identically to a ready Large raid. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="alien_warship_auto",
+        title="Auto-Build Warships for Alien Wave",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Automatically order Warships (s5) from local surplus to meet scanned Black Hole ship quotas.",
+        mechanics_help=(
+            "When enabled and a recent Alien scanner lists white l1 Black Holes requesting Warships (s5) whose "
+            "required power fits within the 25% tactical wave cap including the target Warships, orders missing "
+            "Warships at P2 (minimum 10, clamped to 48h queue) from surplus above the origin colony's next build "
+            "reserve, up to alien_warship_max. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="alien_warship_max",
+        title="Max Auto-Built Alien Warships",
+        group="combat",
+        kind="int",
+        default=150,
+        min_value=0,
+        max_value=100_000,
+        step=10,
+        unit="ships",
+        control="number",
+        bounds_label="default: 150 · 0–100000 ships",
+        summary="Maximum empire Warship (s5) fleet target for the automatic Alien Wave shipyard rule.",
+        mechanics_help=(
+            "Upper bound on total empire Warships (s5, docked + in-flight + queued) targeted by the automatic "
+            "Alien Wave Warship rule when sizing up to scanned Black Hole requirements. Accepts 0 to 100000."
+        ),
+    ),
+    SettingSpec(
         key="allow_fleetsave",
         title="P0 Automatic Hostile Escape Flight (SAVE)",
         group="combat",

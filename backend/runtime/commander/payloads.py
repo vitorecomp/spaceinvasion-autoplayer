@@ -20,6 +20,8 @@ _TAction = TypeVar("_TAction", bound=PlannedActionCmdLike)
 
 _COORD_TRIPLE_RE = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
 _GAL_SYS_RE = re.compile(r"(\d{1,2}):(\d{1,3})", re.ASCII)
+_ALIEN_COORDS_RE = re.compile(r"g=(\d+),s=(\d+)", re.ASCII)
+_ALIEN_SHIP_PAIR_RE = re.compile(r"s?(\d+)\s*[:=]\s*(\d+)", re.ASCII)
 _STATION_SHIP_TOKEN_RE = re.compile(r"\b(\d{1,9})\s*x\s*(s\d{1,3})\b", re.IGNORECASE | re.ASCII)
 _INT_KEY_RE = re.compile(r"-?\d{1,18}", re.ASCII)
 _VALID_STATION_SHIP_KEYS: frozenset[str] = frozenset({f"s{i}" for i in range(1, 17)} - {"s9"})
@@ -207,6 +209,34 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
         return payload_st
     if action.kind in ("COLONIZE", "ATTACK"):
         return {"command": action.kind.lower(), "target_coords": coords_or_name, "planet_id": pid, "dry_run": dry_run}
+    if action.kind == "ALIEN_ATTACK":
+        raw_t = str(action.target_name or "").strip()
+        m_al = _ALIEN_COORDS_RE.search(raw_t)
+        if m_al:
+            gal_v, sys_v = int(m_al.group(1)), int(m_al.group(2))
+        else:
+            m_gs = _GAL_SYS_RE.search(raw_t)
+            if not m_gs:
+                raise ValueError(f"ALIEN_ATTACK action missing valid g=,s= coordinates: {raw_t!r}")
+            gal_v, sys_v = int(m_gs.group(1)), int(m_gs.group(2))
+        payload_al: dict[str, object] = {
+            "command": "alien_attack",
+            "galaxy": gal_v,
+            "system": sys_v,
+            "dry_run": dry_run,
+        }
+        if pid > 0:
+            payload_al["planet_id"] = pid
+        if ";" in raw_t:
+            _, ship_part = raw_t.split(";", 1)
+            ships_al = {
+                str(int(m_sp.group(1))): int(m_sp.group(2))
+                for m_sp in _ALIEN_SHIP_PAIR_RE.finditer(ship_part)
+                if int(m_sp.group(1)) > 0 and int(m_sp.group(2)) > 0
+            }
+            if ships_al:
+                payload_al["ships"] = ships_al
+        return payload_al
     return None
 
 

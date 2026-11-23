@@ -109,6 +109,9 @@ from backend.planner.heuristics._tutorial_tasks import (
     _tutorial_colonize_task as _tutorial_colonize_task,
 )
 from backend.planner.heuristics._types import (
+    AI_ALIEN_FLEET_TAG as AI_ALIEN_FLEET_TAG,
+)
+from backend.planner.heuristics._types import (
     AI_INFRA_CARGO_TAG as AI_INFRA_CARGO_TAG,
 )
 from backend.planner.heuristics._types import (
@@ -251,6 +254,7 @@ from backend.planner.heuristics.tutorial import (
 )
 
 __all__ = [
+    "AI_ALIEN_FLEET_TAG",
     "AI_INFRA_CARGO_TAG",
     "AI_PLAN_ORDER_LOAN_TAG",
     "AI_RAID_CARGO_TAG",

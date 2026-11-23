@@ -10,6 +10,7 @@ import time
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
 from backend.planner.starbase_program import summarize_starbases
+from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_messages import extract_client_current_url
@@ -276,6 +277,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "space_pass_status": get_space_pass_status(ctx),
             "galaxy_sweep": sw_state,
             "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config),
+            "alien_status": get_alien_status(ctx),
             "novnc_url": ctx.novnc_url,
             "strategy_config": asdict(ctx.strategy_config),
         }
@@ -308,6 +310,8 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
         if "starbases" not in fallback:
             raw_fb_st = snap.state if (snap is not None and isinstance(snap.state, GameState)) else ctx.last_state
             fallback["starbases"] = summarize_starbases(raw_fb_st, ctx.strategy_config)
+        if "alien_status" not in fallback:
+            fallback["alien_status"] = get_alien_status(ctx)
         return sanitize_json_dict(fallback)
     return sanitize_json_dict(
         {
@@ -328,6 +332,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "building_upgrades": {},
             "synth_status": {},
             "space_pass_status": get_space_pass_mem_status(ctx),
+            "alien_status": get_alien_status(ctx),
             "galaxy_sweep": {"in_progress": sw_active, "blocking_other_actions": sw_blocking},
         }
     )

@@ -8,6 +8,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
 from backend.planner.graph import build_action_graph
 from backend.planner.heuristics import plan_actions
+from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
@@ -171,6 +172,7 @@ class PlanAssemblyService:
             transmitter_status=self._ledgers.get_transmitter_status_locked(),
             building_upgrades=self._ledgers.get_building_upgrade_status_locked(),
             synth_status=self._ledgers.get_synth_status_locked(),
+            alien_status=get_alien_status(self._ctx),
         )
         actions = self._ledgers.apply_fleet_slot_cooldowns(actions, re_sort_priority=True)
         actions = self._ledgers.apply_fleet_slot_holds(enriched_state, actions, cfg=cfg, re_sort_priority=True)

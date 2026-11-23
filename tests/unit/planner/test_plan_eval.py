@@ -397,3 +397,45 @@ def test_count_actions_by_rule_separates_ready_actions() -> None:
     assert counts["n"] == 3 and counts["ready"] == 2
     assert counts["by_tag"] == {PLAN_TAG_FILL: {"n": 2, "ready": 1}, PLAN_TAG_LOAN: {"n": 1, "ready": 1}}
     assert counts["by_kind"] == {"BUILD": {"n": 2, "ready": 1}, "TRANSPORT": {"n": 1, "ready": 1}}
+
+
+def test_plan_eval_sample_includes_compact_alien_summary() -> None:
+    planet = _planet(901, "02:380:01")
+    alien_st = {
+        "wave_active": True,
+        "fleet_assembled": True,
+        "attacks_used": 2,
+        "attacks_max": 100,
+        "emblems_looted": 16,
+        "emblems_max": 1500,
+        "holes": [
+            {
+                "hole_id": 1,
+                "galaxy": 2,
+                "system": 380,
+                "level_class": 1,
+                "required_power": 72,
+                "reward_emblems": 8,
+                "reward_spice": 12_007,
+                "attacked": False,
+            },
+            {
+                "hole_id": 2,
+                "galaxy": 2,
+                "system": 381,
+                "level_class": 1,
+                "required_power": 500,
+                "reward_emblems": 25,
+                "reward_spice": 50_000,
+                "attacked": True,
+            },
+        ],
+    }
+    sample = build_plan_eval_sample(_state(planet), [], alien_status=alien_st)
+    alien = sample["empire"]["alien"]
+    assert alien["wave_active"] is True
+    assert alien["fleet_assembled"] is True
+    assert alien["attacks"] == {"used": 2, "max": 100}
+    assert alien["emblems"] == {"looted": 16, "max": 1500}
+    assert alien["holes_count"] == 2
+    assert alien["best_hole"]["coords"] == "02:380" and alien["best_hole"]["reward_emblems"] == 8

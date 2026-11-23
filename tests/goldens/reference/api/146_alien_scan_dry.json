@@ -48,6 +48,7 @@
    ],
    "spice_limit": null,
    "spice_looted": null,
+   "start_fleet_strength": null,
    "time_left": "03:17:53:07",
    "time_left_seconds": 323587,
    "wave_window": "2026-11-20 => 2026-11-26"

@@ -8,6 +8,7 @@ import time
 
 from backend.core.model import GameState, PlannedAction
 from backend.parsing import parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
+from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
@@ -367,6 +368,8 @@ def build_execution_summary(
             ):
                 if key in redacted_details:
                     summary[key] = redacted_details[key]
+    if res.action.kind in ("ALIEN_ATTACK", "ALIEN_WAVE_SETUP"):
+        summary["alien_status"] = get_alien_status(ctx)
     if after_state is not None:
         enriched = hooks.on_attach_raid_stats(after_state) if hooks.on_attach_raid_stats is not None else after_state
         summary["state"] = sanitize_finite_json(asdict(enriched))

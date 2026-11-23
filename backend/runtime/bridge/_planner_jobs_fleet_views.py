@@ -284,6 +284,7 @@ def _build_fleet_graph_for_state(
         transmitter_status=ledgers.get_transmitter_status_locked(),
         building_upgrades=ledgers.get_building_upgrade_status_locked(),
         synth_status=ledgers.get_synth_status_locked(),
+        alien_status=ledgers.get_alien_status_locked(),
         existing_plan=ai_acts,
         priority_resource_need=priority_resource_need,
         spare_budget=spare_budget,

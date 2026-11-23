@@ -13,7 +13,12 @@ from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.planner import ai as ai_mod
-from backend.planner.heuristics import AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG, attach_action_etas
+from backend.planner.heuristics import (
+    AI_ALIEN_FLEET_TAG,
+    AI_INFRA_CARGO_TAG,
+    AI_RAID_CARGO_TAG,
+    attach_action_etas,
+)
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
@@ -253,10 +258,12 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 4) if act.executable_now else (1, 2)
         if act.kind in ("BUILD", "DEMOLISH_BUILDING", "RESEARCH"):
             return (0, 5)
-        if act.kind == "TRANSPORT":
+        if act.kind == "ALIEN_ATTACK":
             return (0, 6)
-        if act.kind == "SPY":
+        if act.kind == "TRANSPORT":
             return (0, 7)
+        if act.kind == "SPY":
+            return (0, 8)
         if act.kind == "WAIT_RESOURCES":
             return (1, 1)
         return (2, 0)
@@ -269,6 +276,8 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             AI_INFRA_CARGO_TAG in str(act.reason or "") or AI_RAID_CARGO_TAG in str(act.reason or "")
         ):
             return (0, 6)
+        if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in str(act.reason or ""):
+            return (0, 7)
         if act.kind == "SPY":
             return (1, 0)
         if act.kind == "TRANSPORT":

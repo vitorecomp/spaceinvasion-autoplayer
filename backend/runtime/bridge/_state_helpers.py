@@ -13,6 +13,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import safe_api_int
 from backend.runtime.bridge._state_offers import enrich_raid_target_rows
+from backend.session.client import GameBrowserClient
 
 
 def compute_snapshot_sync_flags(ctx: BridgeContext, *, include_buildings: bool, now: float) -> tuple[bool, bool]:
@@ -280,3 +281,26 @@ def commit_recorded_state_metadata(
         ctx.rank_samples = [
             dict(r) for r in record_rank_snapshot(ctx.rank_history_path, merged) if isinstance(r, Mapping)
         ]
+
+
+def run_post_snapshot_syncs(
+    ctx: BridgeContext,
+    client: GameBrowserClient,
+    raw_snap: GameState,
+    *,
+    priority: str,
+) -> None:
+    """Record last seen browser URL and run throttled normal-priority universe and alien syncs."""
+    try:
+        drv = client.driver
+    except AttributeError:
+        drv = None
+    if drv is not None:
+        cur_u = str(drv.current_url or "")
+        if cur_u:
+            ctx.last_url = cur_u
+    from backend.runtime.bridge._alien_status import sync_alien_status_if_due
+    from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
+
+    sync_universe_status_if_due(ctx, client, raw_snap, priority=priority)
+    sync_alien_status_if_due(ctx, client, raw_snap, priority=priority)

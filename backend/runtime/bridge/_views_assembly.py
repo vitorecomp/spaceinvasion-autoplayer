@@ -9,6 +9,7 @@ import time
 from backend.core.config import normalize_planner_mode
 from backend.core.model import GameState
 from backend.planner.starbase_program import summarize_starbases
+from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     SERVER_BOOT_ID,
@@ -126,6 +127,7 @@ def _assemble_dashboard_envelope(
             "building_upgrades": bu_status,
             "synth_status": synth_status,
             "universe_status": get_universe_status(ctx),
+            "alien_status": get_alien_status(ctx),
             "game_statistics": game_stats,
             "starbases": summarize_starbases(dash_state, ctx.strategy_config),
             "space_pass_status": get_space_pass_status(ctx),
@@ -173,6 +175,7 @@ def _assemble_dashboard_result(
         "building_upgrades": envelope["building_upgrades"],
         "synth_status": envelope["synth_status"],
         "universe_status": envelope["universe_status"],
+        "alien_status": envelope["alien_status"],
         "game_statistics": envelope["game_statistics"],
         "starbases": envelope["starbases"],
         "space_pass_status": envelope["space_pass_status"],

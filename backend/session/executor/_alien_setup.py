@@ -62,6 +62,7 @@ def alien_wave_page_to_dict(page: AlienWavePage) -> dict[str, object]:
         "time_left": page.time_left,
         "time_left_seconds": page.time_left_seconds,
         "mypower": float(page.mypower),
+        "start_fleet_strength": page.start_fleet_strength,
         "current_fleet_strength": page.current_fleet_strength,
         "current_fleet_strength_text": page.current_fleet_strength_text,
         "available_fleet_strength_text": page.available_fleet_strength_text,

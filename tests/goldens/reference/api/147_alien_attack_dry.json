@@ -47,6 +47,61 @@
    "wait_hours": 0.0,
    "wait_seconds": 0.0
   },
+  "alien_status": {
+   "assembled_ships": [],
+   "attacks_max": null,
+   "attacks_used": null,
+   "emblems_looted": null,
+   "emblems_max": null,
+   "fleet_assembled": false,
+   "hole_blocks": {},
+   "holes": [
+    {
+     "attacked": false,
+     "galaxy": 2,
+     "hole_id": 9001,
+     "level_class": 0,
+     "other_rewards": {},
+     "required_power": 400,
+     "required_ship_ids": {
+      "4": 2
+     },
+     "required_ships": {
+      "Small fighter": 2
+     },
+     "reward_emblems": 5,
+     "reward_spice": 100000,
+     "system": 380
+    },
+    {
+     "attacked": false,
+     "galaxy": 3,
+     "hole_id": 9002,
+     "level_class": 1,
+     "other_rewards": {
+      "mentor_star": 13
+     },
+     "required_power": 25000,
+     "required_ship_ids": {},
+     "required_ships": {},
+     "reward_emblems": 20,
+     "reward_spice": 2500000,
+     "system": 125
+    }
+   ],
+   "last_navi_check_ts": 1700000120.0,
+   "last_scan_ts": 1700000120.0,
+   "navi_has_alien": true,
+   "remaining_ships": {},
+   "spice_limit": null,
+   "spice_looted": null,
+   "strength_current": null,
+   "strength_start": null,
+   "time_left": "03:17:53:07",
+   "time_left_seconds": 323587,
+   "wave_active": true,
+   "window": "2026-11-20 => 2026-11-26"
+  },
   "att": false,
   "command": "alien_attack",
   "dry_run": true,
@@ -206,6 +261,7 @@
    "2": 4,
    "4": 8
   },
+  "slot_free": true,
   "system": 380,
   "validated": true,
   "validation_error": null

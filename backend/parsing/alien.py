@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup, Tag
 from backend.core.coercion import parse_game_int
 from backend.core.redaction import redact_text
 from backend.parsing.alien_scanner import catalog_ship_info as _catalog_ship_info
-from backend.parsing.alien_scanner import parse_alien_assembled_extras
+from backend.parsing.alien_scanner import parse_alien_assembled_extras, parse_alien_start_strength
 from backend.parsing.models import AlienShipOption, AlienWavePage
 
 _UNASSEMBLED_PHRASES: tuple[str, ...] = (
@@ -388,6 +388,7 @@ def parse_alien_page(html: str) -> AlienWavePage:
         spice_looted=sp_u,
         spice_limit=sp_m,
         assembled_ships=assm_ships,
+        start_fleet_strength=parse_alien_start_strength(html),
     )
 
 

@@ -238,12 +238,16 @@ def pick_alien_origin_planet(
     target_system: int,
     free_slots_by_pid: Mapping[int, int],
     active_planet_id: int | None = None,
+    require_free_slot: bool = True,
 ) -> int | None:
-    """Pick owned planet ID nearest to `(target_galaxy, target_system)` having >= 1 free fleet slot."""
-    ranked: list[tuple[float, int, int]] = []
+    """Pick owned planet ID nearest to `(target_galaxy, target_system)` (requiring >= 1 free slot by default)."""
+    ranked: list[tuple[int, float, int, int]] = []
     for p in planets:
         pid = int(p.planet_id or 0)
-        if pid <= 0 or free_slots_by_pid.get(pid, 0) <= 0:
+        if pid <= 0:
+            continue
+        has_free = free_slots_by_pid.get(pid, 0) > 0
+        if require_free_slot and not has_free:
             continue
         coords = parse_coords(p.coords)
         dist = (
@@ -252,11 +256,11 @@ def pick_alien_origin_planet(
             else float("inf")
         )
         active_tie = 0 if (active_planet_id is not None and pid == active_planet_id) else 1
-        ranked.append((dist, active_tie, pid))
+        ranked.append((0 if has_free else 1, dist, active_tie, pid))
     if not ranked:
         return None
     ranked.sort()
-    return ranked[0][2]
+    return ranked[0][3]
 
 
 __all__ = [
