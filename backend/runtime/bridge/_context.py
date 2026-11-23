@@ -290,6 +290,7 @@ class BridgeContext:
             executor.allow_transmitter = cfg.allow_transmitter
             executor.allow_free_building_upgrades = cfg.allow_free_building_upgrades
             executor.allow_synth_nodes = cfg.allow_synth_nodes
+            executor.starbases_fly_missions = cfg.starbases_fly_missions
             if self.max_actions_per_hour_override is None:
                 executor.max_actions_per_hour = safe_hourly_budget(cfg.max_actions_per_hour, 60)
 

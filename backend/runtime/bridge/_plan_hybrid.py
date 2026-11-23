@@ -20,6 +20,7 @@ from backend.runtime.bridge._plan_helpers import (
     check_demolish_energy_safety,
     dedupe_and_sort_hybrid_actions,
     extract_ai_resource_targets,
+    merge_priority_and_early_need,
 )
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 
@@ -75,7 +76,7 @@ def _collect_early_transport_needs(
             pid_int = safe_api_int(pid_k, 0)
             if pid_int <= 0:
                 continue
-            clean_entry: dict[str, object] = dict(entry)
+            clean_entry = merge_priority_and_early_need(entry, merged_needs.get(pid_int))
             early_needs_map[pid_int] = clean_entry
             merged_needs[pid_int] = clean_entry
     ctx.last_early_transport_needs = {int(k): dict(v) for k, v in early_needs_map.items()}

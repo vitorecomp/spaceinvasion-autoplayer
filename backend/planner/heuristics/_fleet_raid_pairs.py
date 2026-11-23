@@ -97,6 +97,7 @@ def _score_pair(
         entry.norm_coords,
         researches=state.researches,
         plunder_percent=plunder_pct,
+        allow_starbases=bool(getattr(cfg, "starbases_fly_missions", False)),
     )
     if not ships:
         return None

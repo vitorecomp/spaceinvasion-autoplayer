@@ -11,7 +11,7 @@ from backend.combat.cargo import plan_escape_flight
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
-from backend.planner.heuristics import AI_INFRA_CARGO_TAG, attach_action_etas
+from backend.planner.heuristics import AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG, attach_action_etas
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
@@ -23,22 +23,24 @@ _LOGGER = logging.getLogger(__name__)
 _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 
+def _is_target_resource_action(act: PlannedAction) -> bool:
+    if act.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH"):
+        return True
+    return act.kind == "BUILD_SHIP" and act.priority == "P1"
+
+
 def extract_ai_resource_targets(
     ai_actions: Sequence[PlannedAction],
 ) -> tuple[Resources, dict[int, Resources]]:
     """Derive `(reserved_cost, priority_resource_need_by_planet)` from live AI-Planner steps."""
     reserved = Resources()
     first_waiting = next(
-        (
-            a
-            for a in ai_actions
-            if a.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH") and not a.executable_now and not a.cost.is_zero()
-        ),
+        (a for a in ai_actions if _is_target_resource_action(a) and not a.executable_now and not a.cost.is_zero()),
         None,
     )
     if first_waiting is None:
         first_waiting = next(
-            (a for a in ai_actions if a.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH") and not a.cost.is_zero()),
+            (a for a in ai_actions if _is_target_resource_action(a) and not a.cost.is_zero()),
             None,
         )
     if first_waiting is not None:
@@ -46,7 +48,7 @@ def extract_ai_resource_targets(
 
     needs_by_pid: dict[int, list[int]] = {}
     for act in ai_actions:
-        if act.kind not in ("BUILD", "WAIT_RESOURCES", "RESEARCH"):
+        if not _is_target_resource_action(act):
             continue
         if act.planet_id <= 0 or act.missing.is_zero():
             continue
@@ -59,6 +61,22 @@ def extract_ai_resource_targets(
         pid: Resources(vals[0], vals[1], vals[2], vals[3]) for pid, vals in needs_by_pid.items() if sum(vals) > 0
     }
     return reserved, prio_needs
+
+
+def merge_priority_and_early_need(entry: Mapping[str, object], prev_need: object) -> dict[str, object]:
+    """Combine a pre-existing `Resources` priority need with an early-transport dict entry."""
+    clean_entry: dict[str, object] = dict(entry)
+    if isinstance(prev_need, Resources):
+        prev_vals = (
+            ("pig_iron", prev_need.pig_iron),
+            ("metal", prev_need.metal),
+            ("kryptonite", prev_need.kryptonite),
+            ("spice", prev_need.spice),
+        )
+        for rk, raw_v in prev_vals:
+            cur_v = max(0, safe_api_int(clean_entry.get(rk), 0))
+            clean_entry[rk] = max(cur_v, max(0, safe_api_int(raw_v, 0)))
+    return clean_entry
 
 
 def check_demolish_energy_safety(
@@ -140,12 +158,17 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (1, 0)
         if act.kind == "ABANDON_COLONY":
             return (0, 0)
-        if act.kind in ("BUILD", "DEMOLISH_BUILDING", "RESEARCH"):
+        rsn_str = str(act.reason or "")
+        if act.kind == "RESEARCH" and rsn_str.startswith("Research program:"):
             return (0, 1)
-        if act.kind == "TRANSPORT":
-            return (0, 2)
-        if act.kind == "SPY":
+        if rsn_str.startswith("Starbase program:"):
+            return (0, 2) if act.executable_now else (1, 0)
+        if act.kind in ("BUILD", "DEMOLISH_BUILDING", "RESEARCH"):
             return (0, 3)
+        if act.kind == "TRANSPORT":
+            return (0, 4)
+        if act.kind == "SPY":
+            return (0, 5)
         if act.kind == "WAIT_RESOURCES":
             return (1, 1)
         return (2, 0)
@@ -154,7 +177,9 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 0)
         if act.kind == "THROTTLE_BUILDING":
             return (0, 5)
-        if act.kind == "BUILD_SHIP" and AI_INFRA_CARGO_TAG in str(act.reason or ""):
+        if act.kind == "BUILD_SHIP" and (
+            AI_INFRA_CARGO_TAG in str(act.reason or "") or AI_RAID_CARGO_TAG in str(act.reason or "")
+        ):
             return (0, 6)
         if act.kind == "SPY":
             return (1, 0)
@@ -164,6 +189,8 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (3, 0)
         if act.kind in ("ATTACK", "RECYCLE"):
             return (4, 0)
+        if act.kind == "BUILD_SHIP" and str(act.reason or "").startswith("Starbase program:"):
+            return (5, 1)
         return (5, 0)
     return (0, 0)
 

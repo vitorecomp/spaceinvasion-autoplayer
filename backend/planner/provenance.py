@@ -16,6 +16,7 @@ from backend.planner.ai._types import AI_FILL_REASON_PREFIX, AI_STEP_SEQ_RE
 from backend.planner.heuristics._types import (
     AI_INFRA_CARGO_TAG,
     AI_PLAN_ORDER_LOAN_TAG,
+    AI_RAID_CARGO_TAG,
     AI_SURPLUS_SMELT_REASON_PREFIX,
 )
 
@@ -24,10 +25,12 @@ PLAN_TAG_PLAN_STEP: str = "plan_step"
 PLAN_TAG_LOAN: str = "loan"
 PLAN_TAG_PLAN_TRANSPORT: str = "plan_transport"
 PLAN_TAG_INFRA_CARGO: str = "infra_cargo"
+PLAN_TAG_RAID_CARGO: str = "raid_cargo"
 PLAN_TAG_EMPIRE_SMELT: str = "empire_smelt"
 PLAN_TAG_SURPLUS_SMELT: str = "surplus_smelt"
 PLAN_TAG_AI_THROTTLE: str = "ai_throttle"
 PLAN_TAG_MANUAL_QUEUE: str = "manual_queue"
+PLAN_TAG_STARBASE_PROGRAM: str = "starbase_program"
 PLAN_TAG_OTHER: str = "other"
 
 PLAN_TAGS: tuple[str, ...] = (
@@ -36,10 +39,12 @@ PLAN_TAGS: tuple[str, ...] = (
     PLAN_TAG_LOAN,
     PLAN_TAG_PLAN_TRANSPORT,
     PLAN_TAG_INFRA_CARGO,
+    PLAN_TAG_RAID_CARGO,
     PLAN_TAG_EMPIRE_SMELT,
     PLAN_TAG_SURPLUS_SMELT,
     PLAN_TAG_AI_THROTTLE,
     PLAN_TAG_MANUAL_QUEUE,
+    PLAN_TAG_STARBASE_PROGRAM,
     PLAN_TAG_OTHER,
 )
 
@@ -79,6 +84,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_LOAN, int(borrower.group(1)) if borrower else seq
     if AI_INFRA_CARGO_TAG in text:
         return PLAN_TAG_INFRA_CARGO, seq
+    if AI_RAID_CARGO_TAG in text:
+        return PLAN_TAG_RAID_CARGO, seq
     if text.startswith(AI_EMPIRE_SMELT_REASON_PREFIX):
         return PLAN_TAG_EMPIRE_SMELT, seq
     if text.startswith(AI_SURPLUS_SMELT_REASON_PREFIX):
@@ -89,6 +96,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_PLAN_TRANSPORT, seq
     if text.startswith(_AI_REASON_PREFIX) and str(kind or "").upper() == "THROTTLE_BUILDING":
         return PLAN_TAG_AI_THROTTLE, seq
+    if text.startswith("Starbase program:"):
+        return PLAN_TAG_STARBASE_PROGRAM, seq
     return PLAN_TAG_OTHER, seq
 
 
@@ -153,6 +162,7 @@ __all__ = [
     "PLAN_TAG_OTHER",
     "PLAN_TAG_PLAN_STEP",
     "PLAN_TAG_PLAN_TRANSPORT",
+    "PLAN_TAG_RAID_CARGO",
     "PLAN_TAG_SURPLUS_SMELT",
     "classify_plan_reason",
     "find_planned_action",

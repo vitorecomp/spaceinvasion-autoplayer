@@ -19,7 +19,7 @@ from backend.planner.heuristics._queues import (
     _max_build_slots,
     _queued_building_counts,
 )
-from backend.planner.heuristics._types import AI_INFRA_CARGO_TAG, PlannedAction
+from backend.planner.heuristics._types import AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG, PlannedAction
 from backend.planner.heuristics.economy import _plan_economy_for_planet
 from backend.planner.heuristics.tutorial import _plan_tutorial_actions
 
@@ -85,7 +85,8 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 7)
         return (1, 0)
     if act.priority == "P2":
-        if act.kind == "BUILD_SHIP" and AI_INFRA_CARGO_TAG in _safe_strategy_str(act.reason):
+        rsn = _safe_strategy_str(act.reason)
+        if act.kind == "BUILD_SHIP" and (AI_INFRA_CARGO_TAG in rsn or AI_RAID_CARGO_TAG in rsn):
             return (0, 5)
         if act.kind == "SPY":
             return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
@@ -125,7 +126,12 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 7)
         if "negative energy" in _safe_strategy_str(act.reason).lower():
             return (1, 0)
-        return (2, 0)
+        rsn_s = _safe_strategy_str(act.reason)
+        if act.kind == "RESEARCH" and rsn_s.startswith("Research program:"):
+            return (2, 0)
+        if rsn_s.startswith("Starbase program:"):
+            return (2, 1)
+        return (2, 2)
     if act.priority != "P2":
         return (0, 0)
     if act.kind == "CLAIM_TUTORIAL":
@@ -138,6 +144,8 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (4, 0)
     if act.kind == "STATION":
         return (4, 5)
+    if act.kind == "BUILD_SHIP" and _safe_strategy_str(act.reason).startswith("Starbase program:"):
+        return (5, 1)
     return (5, 0)
 
 

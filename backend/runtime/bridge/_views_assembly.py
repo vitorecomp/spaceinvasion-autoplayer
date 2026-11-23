@@ -8,6 +8,7 @@ import time
 
 from backend.core.config import normalize_planner_mode
 from backend.core.model import GameState
+from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     SERVER_BOOT_ID,
@@ -51,6 +52,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "synth_status",
     "universe_status",
     "game_statistics",
+    "starbases",
     "galaxy_sweep",
     "universe_research_max",
     "current_hourly_production",
@@ -123,6 +125,7 @@ def _assemble_dashboard_envelope(
             "synth_status": synth_status,
             "universe_status": get_universe_status(ctx),
             "game_statistics": game_stats,
+            "starbases": summarize_starbases(dash_state, ctx.strategy_config),
             "galaxy_sweep": sw_state,
             "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
             "novnc_url": ctx.novnc_url,
@@ -168,6 +171,7 @@ def _assemble_dashboard_result(
         "synth_status": envelope["synth_status"],
         "universe_status": envelope["universe_status"],
         "game_statistics": envelope["game_statistics"],
+        "starbases": envelope["starbases"],
         "galaxy_sweep": envelope["galaxy_sweep"],
         "universe_research_max": envelope["universe_research_max"],
         "hourly_production_history": hourly_prod_hist,

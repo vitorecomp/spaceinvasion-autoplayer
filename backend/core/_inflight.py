@@ -139,6 +139,12 @@ def _parse_inflight_ships_detail(detail: str) -> tuple[dict[str, int], bool]:
     return ships, had_unparsed
 
 
+def parse_ship_counts_text(detail: str) -> dict[str, int]:
+    """Parse ship counts from queue or shipyard detail text (e.g. `'1x Imperial starbase'`)."""
+    ships, _ = _parse_inflight_ships_detail(detail)
+    return ships
+
+
 def _index_planet_coords(state: object) -> tuple[dict[int, dict[str, int]], dict[int, bool], dict[str, int]]:
     by_pid: dict[int, dict[str, int]] = {}
     complete_by_pid: dict[int, bool] = {}

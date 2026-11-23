@@ -161,6 +161,11 @@ def read_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, list[tuple[obj
             "WHERE empire_json->'game_stats' IS NOT NULL AND ts >= %s AND ts < %s ORDER BY ts",
             exact,
         ),
+        "starbases": (
+            "SELECT ts, (empire_json->'starbases')::text "
+            "FROM plan_eval_samples WHERE empire_json->'starbases' IS NOT NULL AND ts >= %s AND ts < %s ORDER BY ts",
+            exact,
+        ),
         "speed": ("SELECT state_json->>'speedup_factor' FROM state_snapshots ORDER BY id DESC LIMIT 1", ()),
     }
     return {name: conn.execute(sql, params).fetchall() for name, (sql, params) in queries.items()}
@@ -237,6 +242,30 @@ def _history_metrics(rows: Mapping[str, list[tuple[object, ...]]], period: Perio
     }
 
 
+def _starbase_summary(rows: Sequence[tuple[object, ...]], period: Period) -> dict[str, object] | None:
+    parsed: list[dict[str, object]] = []
+    for row in rows:
+        if len(row) < 2 or not period.holds(_f(row[0], 0.0)):
+            continue
+        raw: object = json.loads(row[1]) if isinstance(row[1], str) else row[1]
+        if isinstance(raw, Mapping) and raw:
+            parsed.append(dict(raw))
+    if not parsed:
+        return None
+    first, last = parsed[0], parsed[-1]
+    docked_start = int(_f(first.get("docked"), 0.0))
+    docked = int(_f(last.get("docked"), 0.0))
+    return {
+        "docked_start": docked_start,
+        "docked": docked,
+        "docked_delta": docked - docked_start,
+        "in_flight": int(_f(last.get("in_flight"), 0.0)),
+        "queued": int(_f(last.get("queued"), 0.0)),
+        "hub_b9": int(_f(last.get("hub_b9"), 0.0)),
+        "phase": str(last.get("phase") or "waiting_research"),
+    }
+
+
 def _sample_metrics(rows: Mapping[str, list[tuple[object, ...]]], period: Period) -> dict[str, object]:
     """Figures from plan evaluation samples, runtime events and action provenance (revision 0005 on)."""
     samples = [r for r in rows["samples"] if period.holds(_f(r[0], 0.0))]
@@ -259,6 +288,7 @@ def _sample_metrics(rows: Mapping[str, list[tuple[object, ...]]], period: Period
         "game_stats": game_stats_delta(
             [(_f(r[0], 0.0), parse_game_stats_json(r[1])) for r in rows["game_stats"]], period
         ),
+        "starbases": _starbase_summary(rows.get("starbases", ()), period),
     }
 
 
@@ -290,6 +320,19 @@ def _counts(value: object, *, top: int = 5) -> str:
     if not isinstance(value, Mapping) or not value:
         return "-"
     return ", ".join(f"{k} {int(_f(v, 0.0))}" for k, v in list(value.items())[:top])
+
+
+def _starbase_line(raw: object) -> str:
+    if not isinstance(raw, Mapping) or not raw:
+        return "    starbases                    -"
+    docked = int(_f(raw.get("docked"), 0.0))
+    delta = int(_f(raw.get("docked_delta"), 0.0))
+    in_flight = int(_f(raw.get("in_flight"), 0.0))
+    queued = int(_f(raw.get("queued"), 0.0))
+    hub_b9 = int(_f(raw.get("hub_b9"), 0.0))
+    phase = str(raw.get("phase") or "waiting_research")
+    delta_txt = f" ({delta:+d})" if delta != 0 else ""
+    return f"    starbases                    {docked} docked{delta_txt}, {in_flight} in flight, {queued} queued, hub b9 L{hub_b9} ({phase})"
 
 
 def format_report(report: Sequence[Mapping[str, object]]) -> str:
@@ -327,6 +370,7 @@ def format_report(report: Sequence[Mapping[str, object]]) -> str:
             f"    next steps short of          {_shares(rec['binding'])}",
             f"    colony time by state         {_shares(rec['idle_states'], top=6)}",
             f"    executed actions by rule     {_counts(rec['actions_by_rule'], top=9)}",
+            _starbase_line(rec.get("starbases")),
             f"    runtime events               {_counts(rec['events'], top=6)}",
             "",
         ]

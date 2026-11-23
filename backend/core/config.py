@@ -136,6 +136,9 @@ class StrategyConfig:
     raid_min_loot_spice_eq: float = 1500.0
     attack_min_res_per_hour: float = 0.0
     recycle_min_res_per_hour: float = 0.0
+    raid_cargo_auto: bool = True
+    raid_cargo_fill_share: float = 0.5
+    raid_cargo_max_transmitters: int = 600
     fleet_save_fuel_reserve_spice: int = 500
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60
@@ -171,6 +174,11 @@ class StrategyConfig:
     ga_population_size: int = 24
     ga_generations: int = 12
     ga_mutation_rate: float = 0.25
+    starbase_program_enabled: bool = True
+    starbase_min_weapons_factory_level: int = 13
+    starbase_first_squadron: int = 3
+    starbase_sink_enabled: bool = True
+    starbases_fly_missions: bool = False
     shipyard_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_SHIPYARD_TARGETS))
     fleet_research_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_FLEET_RESEARCH_TARGETS))
 

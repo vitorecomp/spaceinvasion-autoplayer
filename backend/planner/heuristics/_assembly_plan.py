@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
-from backend.planner import research_program
+from backend.planner import research_program, starbase_program
 from backend.planner.heuristics._assembly_guards import (
     append_hostile_escape_actions,
     append_negative_energy_guard,
@@ -18,6 +18,7 @@ from backend.planner.heuristics._assembly_pre import (
     append_warehouse_guards_and_cap_expansions,
 )
 from backend.planner.heuristics._assembly_rank import plan_tutorial_or_economy
+from backend.planner.heuristics._cargo_helpers import plan_raid_cargo_action
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _offer_map,
@@ -100,6 +101,21 @@ def _append_post_economy_phases(
                 priority_resource_need=priority_resource_need,
             )
         )
+    if include_combat:
+        raid_cargo_act = plan_raid_cargo_action(
+            state,
+            cfg,
+            existing_plan=plan,
+            priority_resource_need=priority_resource_need,
+            now_ts=now_ts,
+        )
+        if raid_cargo_act is not None:
+            plan[:] = [
+                a
+                for a in plan
+                if not (a.kind == "BUILD_SHIP" and a.planet_id == raid_cargo_act.planet_id and a.target_id == 3)
+            ]
+            plan.append(raid_cargo_act)
 
 
 def _append_planet_guards(
@@ -200,6 +216,16 @@ def _build_pre_throttle_plan(
         prog_act := research_program.plan_program_research_action(state, cfg, research_queue_busy=research_queue_busy)
     ) is not None:
         plan.append(prog_act)
+    plan.extend(
+        starbase_program.plan_starbase_program_actions(
+            state,
+            cfg,
+            existing_plan=plan,
+            include_factory=True,
+            include_squadron=True,
+            include_sink=False,
+        )
+    )
     _append_post_economy_phases(
         state,
         active,

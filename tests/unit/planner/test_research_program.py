@@ -285,7 +285,10 @@ class ResearchProgramTests(unittest.TestCase):
             active_queues=(QueueJob("research", "Mining technology", target_level=6, remaining_seconds=3600.0),),
         )
         self.assertFalse(any(a.kind == "RESEARCH" and a.executable_now for a in plan_actions(st_busy, config=cfg)))
-        self.assertEqual(reconcile_live_ai_actions(st_busy, ai_plan, cfg_ai)[0], [])
+        cfg_ai_no_sb = StrategyConfig(
+            planner_mode="ai_planner", allow_research=True, max_planets=1, starbase_program_enabled=False
+        )
+        self.assertEqual(reconcile_live_ai_actions(st_busy, ai_plan, cfg_ai_no_sb)[0], [])
 
         # Completed program -> non-program research runs normally in both modes.
         st_done = _state(

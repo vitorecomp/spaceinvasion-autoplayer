@@ -429,6 +429,11 @@ export interface StrategyConfigData {
   ga_population_size?: number;
   ga_generations?: number;
   ga_mutation_rate?: number;
+  starbase_program_enabled?: boolean;
+  starbase_min_weapons_factory_level?: number;
+  starbase_first_squadron?: number;
+  starbase_sink_enabled?: boolean;
+  starbases_fly_missions?: boolean;
   shipyard_targets?: Record<string, number>;
   fleet_research_targets?: Record<string, number>;
   [key: string]: any;
@@ -1381,6 +1386,15 @@ export interface GalaxySweepPayload {
   [key: string]: any;
 }
 
+export interface StarbaseStatusData {
+  docked?: number;
+  in_flight?: number;
+  queued?: number;
+  hub_planet_id?: number | null;
+  hub_b9?: number;
+  phase?: "factory" | "squadron" | "sink" | "waiting_research" | string;
+}
+
 export interface UniverseStatusData {
   day?: string;
   planet_limit?: number | null;
@@ -1430,6 +1444,7 @@ export interface DashboardPayload {
   building_upgrades?: Record<string, any> | null;
   synth_status?: Record<string, any> | null;
   universe_status?: UniverseStatusData;
+  starbases?: StarbaseStatusData;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
   delta?: boolean;
@@ -1758,6 +1773,50 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "Refreshes the Synth network once per Europe/Berlin day and schedules P2 SYNTH_PLACE_NODES whenever free Synth points are available, picking the highest weighted daily Spice-equivalent connected extension. Never triggers resets, node upgrades, or core exchanges. Boolean toggle.",
           "control": "checkbox",
           "defaultValue": false
+        },
+        {
+          "key": "starbase_program_enabled",
+          "id": "cfg-starbase_program_enabled",
+          "title": "Imperial Starbase Program",
+          "boundsLabel": "default: true · boolean",
+          "description": "Activates once normal planets reach max_planets and the research program is active or complete: raises the research hub's Weapons factory to starbase_min_weapons_factory_level at P1 (ranked right after the research program step), builds the starbase_first_squadron garrison at P1 with inter-planet transport support, and optionally converts hub surplus into additional starbases at P2.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "starbase_min_weapons_factory_level",
+          "id": "cfg-starbase_min_weapons_factory_level",
+          "title": "Starbase Hub Weapons Factory Level",
+          "boundsLabel": "default: 13 · level 1–50",
+          "description": "Target Weapons factory (b9) level on the hub planet (and prerequisite buildings such as Development center 3) built at P1 by the Imperial starbase program. Imperial starbases require at least level 13.",
+          "control": "number",
+          "defaultValue": 13,
+          "min": 1,
+          "max": 50,
+          "step": 1,
+          "unit": "level"
+        },
+        {
+          "key": "starbase_first_squadron",
+          "id": "cfg-starbase_first_squadron",
+          "title": "Imperial Starbase First Squadron",
+          "boundsLabel": "default: 3 · 0–1,000 ships",
+          "description": "Number of Imperial starbases (s16) counted across docked, in-flight, and Weapons factory queued ships before leaving P1 squadron build mode. Accepts integers from 0 to 1,000.",
+          "control": "number",
+          "defaultValue": 3,
+          "min": 0,
+          "max": 1000,
+          "step": 1,
+          "unit": "ships"
+        },
+        {
+          "key": "starbase_sink_enabled",
+          "id": "cfg-starbase_sink_enabled",
+          "title": "Imperial Starbase Surplus Sink",
+          "boundsLabel": "default: true · boolean",
+          "description": "After starbase_first_squadron is met, emits a P2 BUILD_SHIP s16 x1 order at the hub whenever the hub's own stock covers one Imperial starbase above the cost reserved for the hub's next build and research steps. Never requests inter-planet transports.",
+          "control": "checkbox",
+          "defaultValue": true
         }
       ]
     },
@@ -1960,6 +2019,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": false
         },
         {
+          "key": "starbases_fly_missions",
+          "id": "cfg-starbases_fly_missions",
+          "title": "Allow Starbases on Raids & Stationing",
+          "boundsLabel": "default: false · boolean",
+          "description": "By default, Imperial starbases stay docked as the hub garrison and are excluded from automatic ATTACK raids and inter-planet STATION transfers (escape flights still include them). Enable to allow starbases to join raids and stationing flights. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
           "key": "spy_dispatch_planet_id",
           "id": "cfg-spy_dispatch_planet_id",
           "title": "Designated Spy Dispatch Colony",
@@ -2031,6 +2099,40 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 1000000000000.0,
           "step": 100.0,
           "unit": "res/h"
+        },
+        {
+          "key": "raid_cargo_auto",
+          "id": "cfg-raid_cargo_auto",
+          "title": "Auto-Grow Raid Transmitter Fleet",
+          "boundsLabel": "default: true · boolean",
+          "description": "When enabled, measures total lootable stock across eligible undefended raid targets and compares total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. When below target, orders Transmitters (s3) in blocks of 40 (<40 owned) or 20 (>=40 owned) at the qualifying colony with the highest Weapons factory, paid strictly from local stock above its next build-step reserve.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "raid_cargo_fill_share",
+          "id": "cfg-raid_cargo_fill_share",
+          "title": "Raid Cargo Target Share of Lootable Stock",
+          "boundsLabel": "default: 0.50 · 0.05–1.00",
+          "description": "Fraction of current lootable stock across undefended raid targets to match with empire cargo capacity (s1 + s2 + s3, docked and in flight), capped at the capacity of raid_cargo_max_transmitters Transmitters plus existing s1/s2 hulls. Accepts 0.05 to 1.00.",
+          "control": "number",
+          "defaultValue": 0.5,
+          "min": 0.05,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "raid_cargo_max_transmitters",
+          "id": "cfg-raid_cargo_max_transmitters",
+          "title": "Max Auto-Built Raid Transmitters",
+          "boundsLabel": "default: 600 · 0–1000000 ships",
+          "description": "Upper bound on empire-wide Transmitters (s3, 250k cargo each) targeted by the automatic raid cargo rule. Stops ordering once owned plus queued Transmitters reach this cap. Accepts integers >= 0.",
+          "control": "number",
+          "defaultValue": 600,
+          "min": 0,
+          "max": 1000000,
+          "step": 20,
+          "unit": "ships"
         },
         {
           "key": "allow_fleetsave",
@@ -2166,6 +2268,10 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_synth_nodes",
     "shipyard_targets",
     "fleet_research_targets",
+    "starbase_program_enabled",
+    "starbase_min_weapons_factory_level",
+    "starbase_first_squadron",
+    "starbase_sink_enabled",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "home_galaxy_sweeps_per_day",
@@ -2189,12 +2295,16 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_transport",
     "reserved_spy_slots",
     "spy_reserved_slots_only",
+    "starbases_fly_missions",
     "spy_dispatch_planet_id",
     "allow_pvp_in_az",
     "combat_safety_margin",
     "raid_min_loot_spice_eq",
     "attack_min_res_per_hour",
     "recycle_min_res_per_hour",
+    "raid_cargo_auto",
+    "raid_cargo_fill_share",
+    "raid_cargo_max_transmitters",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
@@ -2217,13 +2327,17 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_transmitter",
     "allow_free_building_upgrades",
     "allow_synth_nodes",
+    "starbase_program_enabled",
+    "starbase_sink_enabled",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "allow_colonize",
     "allow_raids",
     "allow_transport",
     "spy_reserved_slots_only",
+    "starbases_fly_missions",
     "allow_pvp_in_az",
+    "raid_cargo_auto",
     "allow_fleetsave"
   ],
   "number_defaults": {
@@ -2233,6 +2347,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "blast_pig_iron_max_share": 0.7,
     "hot_planet_solar_temp_threshold": 40,
     "storage_warn_ratio": 0.85,
+    "starbase_min_weapons_factory_level": 13,
+    "starbase_first_squadron": 3,
     "home_galaxy_sweeps_per_day": 2,
     "home_galaxy_min_page_delay_seconds": 0.15,
     "home_galaxy_block_size": 50,
@@ -2247,6 +2363,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_min_loot_spice_eq": 1500.0,
     "attack_min_res_per_hour": 0.0,
     "recycle_min_res_per_hour": 0.0,
+    "raid_cargo_fill_share": 0.5,
+    "raid_cargo_max_transmitters": 600,
     "fleet_save_fuel_reserve_spice": 500,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,

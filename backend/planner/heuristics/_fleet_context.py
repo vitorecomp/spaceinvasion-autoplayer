@@ -166,11 +166,11 @@ class _FleetContext:
         return self.used_spy_slots_by_pid.get(p_obj.planet_id, count_in_flight_spy_fleets_for_planet(self.state, p_obj))
 
 
-def _planet_attack_ships(planet: PlanetState) -> dict[str, int]:
+def _planet_attack_ships(planet: PlanetState, *, allow_starbases: bool = False) -> dict[str, int]:
     return {
         k: max(0, _safe_strategy_int(planet.ships.get(k, 0), 0))
         for k in _COMBAT_AND_RAID_SHIP_KEYS
-        if _safe_strategy_int(planet.ships.get(k, 0), 0) > 0
+        if (allow_starbases or k != "s16") and _safe_strategy_int(planet.ships.get(k, 0), 0) > 0
     }
 
 
@@ -211,6 +211,7 @@ def _collect_ship_pools(
 ) -> _ShipPools:
     attack_planets: list[tuple[PlanetState, dict[str, int]]] = []
     seen_atk_pids: set[int] = set()
+    allow_starbases = bool(getattr(cfg, "starbases_fly_missions", False))
     for candidate in [active, *state.planets]:
         if (
             candidate.planet_id in seen_atk_pids
@@ -218,7 +219,7 @@ def _collect_ship_pools(
             or (candidate.planet_id in undersized_pids and candidate.planet_id != active.planet_id)
         ):
             continue
-        cand_ships = _planet_attack_ships(candidate)
+        cand_ships = _planet_attack_ships(candidate, allow_starbases=allow_starbases)
         if cand_ships:
             seen_atk_pids.add(candidate.planet_id)
             attack_planets.append((candidate, cand_ships))

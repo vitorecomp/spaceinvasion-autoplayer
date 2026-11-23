@@ -9,7 +9,7 @@ from typing import cast
 from backend.core.coercion import coerce_int
 from backend.core.model import GameState as LegacyGameState
 from backend.core.model import PlannedAction
-from backend.planner import research_program
+from backend.planner import research_program, starbase_program
 from backend.planner.ai._reconcile_fields import (
     _field_conflict_candidates,
     _is_planet_demolish_energy_safe,
@@ -129,8 +129,13 @@ def reconcile_live_ai_actions(
 ) -> tuple[list[PlannedAction], list[dict[str, object]]]:
     """Map a saved AI-Planner sequential plan onto live causally ready ``PlannedAction``s."""
     prog_active = research_program.program_blocks_other_research(state, config)
+    sb_active = starbase_program.program_unlock_active(state, config)
     steps = plan_result.get("steps") if isinstance(plan_result, Mapping) else None
-    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or (not steps and not prog_active):
+    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
+        if not (prog_active or sb_active):
+            return [], []
+        steps = ()
+    if not steps and not prog_active and not sb_active:
         return [], []
 
     planets_by_id, planets_by_coords, non_raid_planets = index_planets(state.planets or ())
@@ -186,6 +191,25 @@ def reconcile_live_ai_actions(
                 actions=actions,
                 field_conflicts=field_conflicts,
             )
+
+    if sb_active:
+        sb_actions = starbase_program.plan_starbase_program_actions(state, config, existing_plan=actions)
+        if sb_actions:
+            sb_build_keys = {
+                (int(sa.planet_id), sa.target_id, sa.target_level)
+                for sa in sb_actions
+                if sa.kind in ("BUILD", "WAIT_RESOURCES") and sa.target_id is not None and sa.target_level is not None
+            }
+            if sb_build_keys:
+                actions = [
+                    a
+                    for a in actions
+                    if not (
+                        a.kind in ("BUILD", "WAIT_RESOURCES")
+                        and (int(a.planet_id), a.target_id, a.target_level) in sb_build_keys
+                    )
+                ]
+            actions.extend(sb_actions)
 
     if actions and bool(config.ai_adaptive_execution):
         try:

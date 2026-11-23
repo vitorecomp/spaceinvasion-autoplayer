@@ -355,3 +355,19 @@ def _fallback_inbound_cargo_by_planet(state: GameState) -> dict[int, dict[str, i
         bucket["metal"] += _inbound_resource_value(cargo, "metal")
         bucket["pig_iron"] += _inbound_resource_value(cargo, "pig_iron")
     return out
+
+
+from backend.planner.heuristics._raid_cargo import (  # noqa: E402
+    RaidCargoPlan,
+    compute_raid_cargo_target,
+    plan_raid_cargo_action,
+    summarize_raid_cargo,
+)
+
+__all__ = [
+    "RaidCargoPlan",
+    "compute_infra_transport_targets",
+    "compute_raid_cargo_target",
+    "plan_raid_cargo_action",
+    "summarize_raid_cargo",
+]

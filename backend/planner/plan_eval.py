@@ -15,7 +15,9 @@ from collections.abc import Mapping, Sequence
 from backend.combat.points import estimate_planet_hourly_economy
 from backend.core.catalog import mine_production_per_hour
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.planner.heuristics._raid_cargo import summarize_raid_cargo
 from backend.planner.plan_eval_fleet import (
     colony_slot_use,
     fleets_by_origin,
@@ -23,6 +25,7 @@ from backend.planner.plan_eval_fleet import (
     summarize_fleet_actions,
 )
 from backend.planner.provenance import classify_plan_reason
+from backend.planner.starbase_program import summarize_starbases
 
 RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
 
@@ -187,6 +190,8 @@ def build_plan_eval_sample(
     inbound_cargo_by_planet: Mapping[int, Resources] | None = None,
     active_builders: int = 0,
     fleet_slot_limits: Mapping[int, int] | None = None,
+    config: StrategyConfig | None = None,
+    now_ts: float | None = None,
 ) -> dict[str, object]:
     """Build one plan evaluation sample: `totals` (typed columns), `empire` and `colonies` (JSON).
 
@@ -257,6 +262,8 @@ def build_plan_eval_sample(
         "actions": count_actions_by_rule(actions),
         "fleet": summarize_fleet(state, planets),
         "fleet_actions": summarize_fleet_actions(actions),
+        "raid_cargo": summarize_raid_cargo(state, config, now_ts=now_ts),
+        "starbases": summarize_starbases(state, config),
     }
     totals: dict[str, object] = {
         "total_colonies": len(planets),

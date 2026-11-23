@@ -53,6 +53,7 @@ class ActionExecutor(ExecutorCompatMixin):
         allow_transmitter: bool = True,
         allow_free_building_upgrades: bool = False,
         allow_synth_nodes: bool = False,
+        starbases_fly_missions: bool = False,
         page_limiter: PageViewLimiter | None = None,
         max_limiter_wait: float | None = None,
         clock: Callable[[], float] = _exec_monotonic,
@@ -64,6 +65,7 @@ class ActionExecutor(ExecutorCompatMixin):
             max_actions_per_hour=max_actions_per_hour,
             enforce_hourly_cap=enforce_hourly_cap,
             action_delay_range=action_delay_range,
+            starbases_fly_missions=starbases_fly_missions,
             page_limiter=page_limiter,
             max_limiter_wait=max_limiter_wait,
             clock=clock,
@@ -166,6 +168,14 @@ class ActionExecutor(ExecutorCompatMixin):
         self._ctx.dry_run = bool(value)
 
     @property
+    def starbases_fly_missions(self) -> bool:
+        return self._ctx.starbases_fly_missions
+
+    @starbases_fly_missions.setter
+    def starbases_fly_missions(self, value: bool) -> None:
+        self._ctx.starbases_fly_missions = bool(value)
+
+    @property
     def max_actions_per_hour(self) -> int:
         return self._ctx.max_actions_per_hour
 
@@ -236,41 +246,25 @@ class ActionExecutor(ExecutorCompatMixin):
     def remaining_hourly_budget(self) -> int:
         return self._ctx.remaining_hourly_budget()
 
+    def _skip(self, action: PlannedAction, message: str, *, dry: bool) -> ExecutionResult:
+        return ExecutionResult(executed=False, dry_run=dry, action=action, message=message)
+
     def _check_pre_dispatch_guards(self, action: PlannedAction, *, has_client: bool = False) -> ExecutionResult | None:
         if not action.executable_now:
-            return ExecutionResult(
-                executed=False,
-                dry_run=self.dry_run,
-                action=action,
-                message="Skipped: action is not currently executable.",
-            )
+            return self._skip(action, "Skipped: action is not currently executable.", dry=self.dry_run)
         if action.kind not in SUPPORTED_EXECUTOR_KINDS:
-            return ExecutionResult(
-                executed=False,
-                dry_run=self.dry_run,
-                action=action,
-                message=f"Skipped: unsupported live action kind {action.kind}.",
-            )
+            return self._skip(action, f"Skipped: unsupported live action kind {action.kind}.", dry=self.dry_run)
         if action.kind in TARGET_ID_REQUIRED_KINDS and action.target_id is None:
-            return ExecutionResult(
-                executed=False,
-                dry_run=self.dry_run,
-                action=action,
-                message=f"Skipped: {action.kind} action missing target_id.",
-            )
+            return self._skip(action, f"Skipped: {action.kind} action missing target_id.", dry=self.dry_run)
         if self.dry_run and not (
             action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES") and has_client
         ):
             suffix = format_dry_run_suffix(action)
-            return ExecutionResult(
-                executed=False,
-                dry_run=True,
-                action=action,
-                message=(
-                    f"[DRY-RUN] Would execute {action.kind}: "
-                    f"{safe_str(action.target_name)}{suffix} on [{safe_str(action.planet_coords)}]."
-                ),
+            msg = (
+                f"[DRY-RUN] Would execute {action.kind}: "
+                f"{safe_str(action.target_name)}{suffix} on [{safe_str(action.planet_coords)}]."
             )
+            return self._skip(action, msg, dry=True)
         perm_guards: dict[str, tuple[bool, str]] = {
             "ESCAPE_FLIGHT": (self.allow_fleetsave, "allow_fleetsave=true"),
             "COLONIZE": (self.allow_colonize, "allow_colonize=true"),
@@ -285,24 +279,14 @@ class ActionExecutor(ExecutorCompatMixin):
         if not self.dry_run and action.kind in perm_guards:
             allowed, flag_txt = perm_guards[action.kind]
             if not allowed:
-                return ExecutionResult(
-                    executed=False,
-                    dry_run=False,
-                    action=action,
-                    message=f"Guarded: live {action.kind} requires {flag_txt} in config.",
-                )
+                return self._skip(action, f"Guarded: live {action.kind} requires {flag_txt} in config.", dry=False)
         if (
             self.enforce_hourly_cap
             and action.kind != "SCAN_GALAXY"
             and not (self.dry_run and action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES"))
             and self.remaining_hourly_budget() <= 0
         ):
-            return ExecutionResult(
-                executed=False,
-                dry_run=False,
-                action=action,
-                message="Paused: hourly action rate cap reached.",
-            )
+            return self._skip(action, "Paused: hourly action rate cap reached.", dry=False)
         return None
 
     def execute_action(
@@ -389,10 +373,7 @@ class ActionExecutor(ExecutorCompatMixin):
         )
 
     def sync_planet_names_in_game(
-        self,
-        client: BrowserClientLike,
-        state: GameState,
-        target_names: Mapping[int, str],
+        self, client: BrowserClientLike, state: GameState, target_names: Mapping[int, str]
     ) -> dict[str, object]:
         """Update owned planet names in SpaceInvasion Classic via `internalSettings` (never touches delete buttons)."""
         return self._settings_sync.sync_planet_names_in_game(client, state, target_names)

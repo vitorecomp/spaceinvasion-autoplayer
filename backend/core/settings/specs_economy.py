@@ -250,4 +250,72 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
             "levels from 0 to 100."
         ),
     ),
+    SettingSpec(
+        key="starbase_program_enabled",
+        title="Imperial Starbase Program",
+        group="economy",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Enable the ordered Weapons factory L13, first squadron, and surplus sink Imperial starbase program.",
+        mechanics_help=(
+            "Activates once normal planets reach max_planets and the research program is active or complete: "
+            "raises the research hub's Weapons factory to starbase_min_weapons_factory_level at P1 (ranked "
+            "right after the research program step), builds the starbase_first_squadron garrison at P1 with "
+            "inter-planet transport support, and optionally converts hub surplus into additional starbases at P2."
+        ),
+    ),
+    SettingSpec(
+        key="starbase_min_weapons_factory_level",
+        title="Starbase Hub Weapons Factory Level",
+        group="economy",
+        kind="int",
+        default=13,
+        min_value=1,
+        max_value=50,
+        step=1,
+        unit="level",
+        control="number",
+        bounds_label="default: 13 · level 1–50",
+        summary="Minimum Weapons factory (b9) level built at the hub before Imperial starbase production begins.",
+        mechanics_help=(
+            "Target Weapons factory (b9) level on the hub planet (and prerequisite buildings such as "
+            "Development center 3) built at P1 by the Imperial starbase program. Imperial starbases require "
+            "at least level 13."
+        ),
+    ),
+    SettingSpec(
+        key="starbase_first_squadron",
+        title="Imperial Starbase First Squadron",
+        group="economy",
+        kind="int",
+        default=3,
+        min_value=0,
+        max_value=1000,
+        step=1,
+        unit="ships",
+        control="number",
+        bounds_label="default: 3 · 0–1,000 ships",
+        summary="Initial Imperial starbase (s16) garrison target prioritized at P1 once r15 >= 2 and b9 >= target.",
+        mechanics_help=(
+            "Number of Imperial starbases (s16) counted across docked, in-flight, and Weapons factory queued "
+            "ships before leaving P1 squadron build mode. Accepts integers from 0 to 1,000."
+        ),
+    ),
+    SettingSpec(
+        key="starbase_sink_enabled",
+        title="Imperial Starbase Surplus Sink",
+        group="economy",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Build extra P2 Imperial starbases at the hub when own stock covers a full ship above next-step reserves.",
+        mechanics_help=(
+            "After starbase_first_squadron is met, emits a P2 BUILD_SHIP s16 x1 order at the hub whenever "
+            "the hub's own stock covers one Imperial starbase above the cost reserved for the hub's next build "
+            "and research steps. Never requests inter-planet transports."
+        ),
+    ),
 )

@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
+from backend.planner import starbase_program
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
@@ -22,6 +23,7 @@ from backend.planner.heuristics._cargo_helpers import (
     _adaptive_execution_enabled,
     _in_flight_ship_counts,
     compute_infra_transport_targets,
+    plan_raid_cargo_action,
 )
 from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _ship_offer_map
 from backend.planner.heuristics._types import PlannedAction
@@ -98,6 +100,15 @@ def plan_fleet_and_attack_actions(
                 infra_transport_targets=infra_targets,
             )
         )
+    raid_cargo_act = plan_raid_cargo_action(
+        state_for_plan,
+        cfg,
+        existing_plan=combined_context,
+        priority_resource_need=priority_resource_need,
+        now_ts=now_ts,
+    )
+    if raid_cargo_act is not None:
+        actions.append(raid_cargo_act)
 
     tm_act = _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status)
     if tm_act is not None:
@@ -160,6 +171,17 @@ def plan_actions(
         plan.append(synth_act)
     if not planets_to_check:
         return attach_action_etas(state, plan)
+
+    plan.extend(
+        starbase_program.plan_starbase_program_actions(
+            state_for_plan,
+            cfg,
+            existing_plan=plan,
+            include_factory=False,
+            include_squadron=False,
+            include_sink=True,
+        )
+    )
 
     if cfg.auto_throttle_blast_furnace and not cfg.merchant_mode:
         cooldown_map = throttle_cooldowns or {}

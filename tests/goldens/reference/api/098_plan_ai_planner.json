@@ -48,6 +48,42 @@
     "wait_seconds": 0.0
    },
    {
+    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=9&sid=REDACTED",
+    "cost": {
+     "kryptonite": 0,
+     "metal": 6400,
+     "pig_iron": 9600,
+     "spice": 11200
+    },
+    "duration_seconds": 370.36,
+    "duration_text": "6m 10s",
+    "eta_bottleneck": null,
+    "executable_now": true,
+    "kind": "BUILD",
+    "manual_queue_id": null,
+    "manual_sort_rank": null,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "planet_coords": "03:120:07",
+    "planet_id": 20001,
+    "planet_name": "Golden Prime",
+    "priority": "P1",
+    "reason": "Starbase program: Weapons factory 6/13 at hub [03:120:07]",
+    "target_id": 9,
+    "target_level": 6,
+    "target_name": "Weapons factory",
+    "total_eta": "6m",
+    "total_hours": 0.102878,
+    "total_seconds": 370.36,
+    "wait_eta": "Ready",
+    "wait_hours": 0.0,
+    "wait_seconds": 0.0
+   },
+   {
     "action_href": null,
     "cost": {
      "kryptonite": 25,
@@ -158,10 +194,10 @@
    {
     "action_href": null,
     "cost": {
-     "kryptonite": 13477,
-     "metal": 23797,
-     "pig_iron": 27459,
-     "spice": 5107
+     "kryptonite": 14329,
+     "metal": 23462,
+     "pig_iron": 28968,
+     "spice": 3081
     },
     "duration_seconds": 0.0,
     "duration_text": "Instant",
@@ -180,7 +216,7 @@
     "planet_id": 20001,
     "planet_name": "Golden Prime",
     "priority": "P1",
-    "reason": "Supply Outpost Two [03:121:04] (27,459P/23,797M/13,477K/5,107S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
+    "reason": "Supply Outpost Two [03:121:04] (28,968P/23,462M/14,329K/3,081S \u00b7 69,840 res (+54,840 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
     "target_id": 20003,
     "target_level": null,
     "target_name": "Transport -> 03:121:04 (Outpost Two)",

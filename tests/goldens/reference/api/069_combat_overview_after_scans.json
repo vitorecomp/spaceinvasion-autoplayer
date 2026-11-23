@@ -241,6 +241,15 @@
    "newbie_protected": false,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
+   "raid_cargo": {
+    "block": 0,
+    "cargo_have": 210000,
+    "factory_busy": false,
+    "lootable_now": 0,
+    "s3_owned": 0,
+    "s3_queued": 0,
+    "want": 0
+   },
    "safety_margin": 1.4,
    "ship_offers": [
     {
