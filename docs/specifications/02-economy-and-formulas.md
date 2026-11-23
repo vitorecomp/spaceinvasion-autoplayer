@@ -41,8 +41,11 @@ Verified empirically across all scraped wiki level tables in [../spaceinvasion/g
   - **Universe Speed Multiplier** (`1x` RETRO, `1.5x` Sirius, `2x` GeNeSIS/Infinity, `3x` Nexus): multiplies **both** mine/furnace hourly output and build/research/shipyard speed inversely, **except Energy**, which does **not** scale with universe speed (`basics/universes`).
 
 ### Speed-Up Catch-Up System (`internalUniverse`) `[VERIFIED-LIVE]`
-- **REQ-ECO-011 (RETRO Speed-Up Tiers)**: New/smaller accounts receive temporary speed multipliers relative to #1 account points:
+- **REQ-ECO-011 (RETRO Speed-Up Tiers)**: New/smaller accounts receive temporary speed multipliers relative to the **Spice value** of the #1 account (not its points; corrected 2026-11-23 from the page header and `internalUniverse`):
   `<0.2%: 20x`, `<0.5%: 10x`, `<1%: 5x`, `<2%: 3x`, `<5%: 2x`, `<10%: 1.5x` (also grants account upgrade points as points rise).
+  - **Spice value** is the whole account at Merchant rates `6 : 2.5 : 3 : 1`: buildings, research, ships and defence, stock on planets and cargo in flight (`internalUniverse`, "account overview": 142,820,454 on 2026-11-23). `internalUniverse` also prints the tiers in Spice (`below 15,8 bn: x20` ... `below 789,9 bn: x1.5`).
+  - **Renewal**: the bonus runs 24 hours from an hourly check that finds the account's points at or above the goal; the next goal is the points of that moment plus 1%. The header of every page shows `active factor`, `active until`, `Spice 1st`, `Spice (own Account)`, `current factor` and `points for next activation [left n]`.
+  - **REQ-ECO-012 (Research above 100 days)** `[VERIFIED-LIVE]`: `internalResearch` prints "The speed-up bonus is no longer applied to research with a basic duration of over 100 days". Basic duration is the time at *Research lab* 1 with no bonus. *Mining technology* 13 (98.8 days) ran with the bonus in 13.0 hours at lab 9; level 14 (197.5 days) runs without it: 473.9 hours at lab 10.
 
 ---
 
