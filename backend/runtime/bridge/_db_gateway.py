@@ -23,11 +23,13 @@ from backend.runtime.bridge._db_gateway_ops import _OpsGatewayMixin
 from backend.runtime.bridge._db_gateway_plan_eval import _PlanEvalGatewayMixin
 from backend.runtime.bridge._db_gateway_startup import run_gateway_startup_maintenance
 from backend.runtime.bridge._db_gateway_state import _StateGatewayMixin
+from backend.runtime.bridge._db_gateway_synth import _SynthGatewayMixin
 from backend.runtime.bridge._db_gateway_telemetry import _normalize_cargo_dict, _TelemetryGatewayMixin
 
 
 class RuntimeDatabaseGateway(
     _MetaGatewayMixin,
+    _SynthGatewayMixin,
     _OpsGatewayMixin,
     _StateGatewayMixin,
     _TelemetryGatewayMixin,

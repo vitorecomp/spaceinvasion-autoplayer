@@ -440,6 +440,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd(
         "144_alien_explore_dry", "alien_explore", page="internalAlien", href_contains="internalAlienScan", dry_run=True
     ),
+    _cmd("145_synth_place_dry", "synth_place", dry_run=True),
 )
 
 

@@ -301,6 +301,7 @@ class BotControlSnapshot:
     manual_queue: list[Mapping[str, object]] | None = None
     transmitter_status: dict[str, object] | None = None
     building_upgrades: dict[str, object] | None = None
+    synth_status: dict[str, object] | None = None
     strategy_config_raw: Mapping[str, object] | None = None
 
 

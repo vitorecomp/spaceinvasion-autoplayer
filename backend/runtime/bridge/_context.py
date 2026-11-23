@@ -21,6 +21,7 @@ from backend.runtime.bridge._context_init import (
     default_bot_control_state,
     default_building_upgrade_state,
     default_galaxy_sweep_state,
+    default_synth_state,
     default_transmitter_state,
     new_idle_planner_job,
     open_bridge_database,
@@ -183,6 +184,7 @@ class BridgeContext:
         self.bot_control: dict[str, object] = default_bot_control_state()
         self.transmitter_state_mem: dict[str, object] = default_transmitter_state()
         self.building_upgrade_state_mem: dict[str, object] = default_building_upgrade_state()
+        self.synth_state_mem: dict[str, object] = default_synth_state()
         self.universe_status: dict[str, object] = {}
         self.colony_refusal_state: dict[str, object] = {}
         self.game_statistics_mem: dict[str, object] | None = None
@@ -287,6 +289,7 @@ class BridgeContext:
             executor.allow_transport = cfg.allow_transport
             executor.allow_transmitter = cfg.allow_transmitter
             executor.allow_free_building_upgrades = cfg.allow_free_building_upgrades
+            executor.allow_synth_nodes = cfg.allow_synth_nodes
             if self.max_actions_per_hour_override is None:
                 executor.max_actions_per_hour = safe_hourly_budget(cfg.max_actions_per_hour, 60)
 
@@ -297,11 +300,9 @@ class BridgeContext:
         return bool(browser_mod.is_debug_port_open(self.debug_port, self.debug_host))
 
     def record_rate_limit(self, retry_after: float | None = None) -> float:
-        """Record a server rate-limit cooldown on the page limiter."""
         return float(self.page_limiter.record_rate_limit(retry_after))
 
     def rate_limit_remaining(self) -> float:
-        """Return remaining seconds on the active rate-limit cooldown."""
         return float(self.page_limiter.rate_limit_remaining())
 
     def record_server_rate_limit(self, exc: RateLimitError) -> None:
@@ -381,18 +382,18 @@ class BridgeContext:
         return None
 
     def pick_executor(self, dry_run: bool) -> ActionExecutor:
-        """Return either the dry-run or live `ActionExecutor`."""
         return self.dry_executor if dry_run else self.live_executor
 
     @staticmethod
     def resolve_planet(state: GameState, planet_id: int | None) -> PlanetState:
         """Resolve a target `PlanetState` by ID or active planet, raising `ApiRequestError` if absent."""
         planet = (
-            next((p for p in state.planets if p.planet_id == planet_id), None)
-            if planet_id is not None
-            else state.active_planet()
+            state.active_planet()
+            if planet_id is None
+            else next((p for p in state.planets if p.planet_id == planet_id), None)
         )
         if planet is None:
-            pid_txt = game_data.fmt_compact_int(planet_id) if planet_id is not None else "None"
-            raise ApiRequestError(f"Planet {pid_txt} not found in state.")
+            raise ApiRequestError(
+                f"Planet {game_data.fmt_compact_int(planet_id) if planet_id is not None else 'None'} not found in state."
+            )
         return planet

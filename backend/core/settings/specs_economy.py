@@ -196,6 +196,21 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="allow_synth_nodes",
+        title="Automatic Synth Network Node Placement",
+        group="economy",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · boolean",
+        summary="Check the Synth network daily and automatically spend free Synth points on best economy nodes.",
+        mechanics_help=(
+            "Refreshes the Synth network once per Europe/Berlin day and schedules P2 SYNTH_PLACE_NODES "
+            "whenever free Synth points are available, picking the highest weighted daily Spice-equivalent "
+            "connected extension. Never triggers resets, node upgrades, or core exchanges. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
         key="shipyard_targets",
         title="Shipyard Hull Quotas",
         group="economy",

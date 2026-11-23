@@ -65,6 +65,7 @@ Generated automatically from `CommandRegistry`.
 | `sync_economy` | Yes | Yes | `SyncEconomyParams` | Read live internalEconomy production percentages for a planet. |
 | `sync_messages` | Yes | Yes | `SyncMessagesParams` | Ingest spy, battle, fleet, and inbox messages into PostgreSQL and clean processed pages. |
 | `sync_planet_names` | Yes | Yes | `SyncPlanetNamesParams` | Sync custom planet display names to SpaceInvasion internalSettings. |
+| `synth_place` | Yes | Yes | `SynthPlaceParams` | Inspect the Synth network and place free Synth points onto highest-value production nodes. |
 | `throttle_building` | Yes | Yes | `ThrottleBuildingParams` | Adjust a mine or power plant production percentage (0..100 in steps of 10). |
 | `tick_once` | Yes | Yes | `TickOnceParams` | Refresh live state and execute the highest-priority ready action once. |
 | `transport` | Yes | Yes | `TransportParams` | Transport resources between own planets. |
@@ -719,6 +720,15 @@ Sync custom planet display names to SpaceInvasion internalSettings.
 | `name` | `object` | No | `None` | — |
 | `force` | `bool` | No | `False` | — |
 | `dry_run` | `bool` | No | `False` | — |
+| `refresh` | `bool` | No | `False` | — |
+
+## `synth_place`
+
+Inspect the Synth network and place free Synth points onto highest-value production nodes.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `dry_run` | `bool` | No | `True` | — |
 | `refresh` | `bool` | No | `False` | — |
 
 ## `throttle_building`

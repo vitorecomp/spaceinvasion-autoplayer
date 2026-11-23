@@ -15,13 +15,14 @@ import backend.runtime.bridge._ledgers_plan_eval as _plan_eval
 import backend.runtime.bridge._ledgers_production as _prod
 import backend.runtime.bridge._ledgers_queue_enrich as _qenrich
 import backend.runtime.bridge._ledgers_requests as _reqs
+from backend.runtime.bridge._ledgers_synth import _SynthLedgerMixin
 import backend.runtime.bridge._ledgers_telemetry as _tel
 import backend.runtime.bridge._ledgers_transport as _tr
 import backend.runtime.bridge._ledgers_transport_util as _tr_util
 from backend.runtime.bridge._ledgers_tx_bu_mixin import _LedgersTxBuMixin
 
 
-class LedgerTelemetryService(_LedgersTxBuMixin, _LedgerGameStatsMixin):
+class LedgerTelemetryService(_LedgersTxBuMixin, _LedgerGameStatsMixin, _SynthLedgerMixin):
     """Owns bridge cooldowns, transmitter state, rolling spend ledgers, and telemetry projections."""
 
     def __init__(self, ctx: BridgeContext, *, on_persist_runtime_state: Callable[[], None] | None = None) -> None:

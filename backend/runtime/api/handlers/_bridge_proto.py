@@ -241,6 +241,22 @@ class BridgeApiFacade(Protocol):
         self, stats: Mapping[str, object], *, ts: float | None = None
     ) -> dict[str, object] | None: ...
 
+    def get_synth_status_locked(self) -> dict[str, object]: ...
+
+    def record_synth_state_locked(
+        self,
+        *,
+        points: int | None = None,
+        used: int | None = None,
+        free: int | None = None,
+        active_ids: Sequence[int] | None = None,
+        energy: int | None = None,
+        deleted: bool | None = None,
+        placed: bool = False,
+        placed_ids: Sequence[int] | None = None,
+        failed: bool = False,
+        error: str = "",
+    ) -> dict[str, object]: ...
     def note_transmitter_activation_locked(
         self,
         *,

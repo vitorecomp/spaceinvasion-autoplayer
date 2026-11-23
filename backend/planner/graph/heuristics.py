@@ -87,7 +87,11 @@ def _build_single_heuristic_node(
     )
     lane_id = (
         "lane:global"
-        if (kind in ("RESEARCH", "CLAIM_TUTORIAL", "ACTIVATE_TRANSMITTER", "ACTIVATE_BUILDING_UPGRADE") or pid <= 0)
+        if (
+            kind
+            in ("RESEARCH", "CLAIM_TUTORIAL", "ACTIVATE_TRANSMITTER", "ACTIVATE_BUILDING_UPGRADE", "SYNTH_PLACE_NODES")
+            or pid <= 0
+        )
         else f"lane:planet:{pid}"
     )
 
@@ -319,7 +323,13 @@ def build_action_graph(
             for a in raw_list
             if clean_int(getattr(a, "planet_id", 0), 0) in (0, clean_pfilter)
             or clean_str(getattr(a, "kind", "")).upper()
-            in ("RESEARCH", "CLAIM_TUTORIAL", "ACTIVATE_TRANSMITTER", "ACTIVATE_BUILDING_UPGRADE")
+            in (
+                "RESEARCH",
+                "CLAIM_TUTORIAL",
+                "ACTIVATE_TRANSMITTER",
+                "ACTIVATE_BUILDING_UPGRADE",
+                "SYNTH_PLACE_NODES",
+            )
         ]
     if state is not None and raw_list:
         needs_eta = any(

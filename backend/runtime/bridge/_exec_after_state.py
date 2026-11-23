@@ -242,7 +242,7 @@ def refresh_after_state_and_plan(
     res_updated = res.updated_state
     valid_obs_pid, obs_conf_bool = _extract_valid_observed_planet(res)
 
-    if res.executed and res.action.kind in ("SCAN_GALAXY", "ALIEN_WAVE_SETUP"):
+    if res.executed and res.action.kind in ("SCAN_GALAXY", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES"):
         after_state = state_cache.record_state(
             state,
             fetched_buildings=ctx.last_buildings_fetched,

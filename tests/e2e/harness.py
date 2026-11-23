@@ -609,6 +609,7 @@ class FakeSpaceInvasionServer:
                 ("internalWeaponFactory", "Weapons factory"),
                 ("internalDefense", "Defence"),
                 ("internalFleet", "Fleet commands"),
+                ("internalSynth", "Synth"),
                 ("internalUniverse", "Overview"),
                 *self.extra_menu_items,
             ]
@@ -854,7 +855,39 @@ class FakeSpaceInvasionServer:
         ):
             return url, self._render_alien_html(action, sq_amp, qs=qs, form_data=form_data)
 
+        if action == "internalSynth":
+            return url, self._render_synth_html()
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
+
+    def _render_synth_html(self) -> str:
+        sid_js = json.dumps(self.menu_sid_js_value())
+        nodes = [
+            {"id": 0, "name": "root", "parent": [], "children": [1], "grade": 0},
+            {"id": 1, "name": "fusion_up", "parent": [0], "children": [2], "grade": 0},
+            {"id": 2, "name": "prod_up", "parent": [1], "children": [], "grade": 0},
+        ]
+        items = {
+            "fusion_up": {
+                "descr": "Increase fusion plant energy output by %1.",
+                "category": "economy",
+                "upgrade": {"1": 1},
+                "rule": {},
+            },
+            "prod_up": {
+                "descr": "Increase total resource production by %1.",
+                "category": "economy",
+                "upgrade": {"1": 1},
+                "rule": {},
+            },
+        }
+        points = {"points": 2, "used": 0, "free": 2, "deleted": False, "deleteLeft": 0}
+        return (
+            "<html><body><script>window.SI_TPL = window.SI_TPL || {};"
+            f"SI_TPL.synth={{beta:false,sid:{sid_js},nodes:{json.dumps(nodes)},"
+            f"items:{json.dumps(items)},skills:[],points:{json.dumps(points)},res:[500,0,0,0,0,0]}};"
+            '</script><button id="save-path-center">Save</button></body></html>'
+        )
 
     def _render_buildings_html(
         self,

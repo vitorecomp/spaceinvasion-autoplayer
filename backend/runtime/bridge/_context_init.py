@@ -143,6 +143,26 @@ def default_building_upgrade_state() -> dict[str, object]:
     }
 
 
+def default_synth_state() -> dict[str, object]:
+    """Return initial in-memory Synth network summary state."""
+    return {
+        "points": None,
+        "used": None,
+        "free": None,
+        "active_ids": [],
+        "energy": None,
+        "deleted": False,
+        "last_checked_day": "",
+        "last_checked_ts": 0.0,
+        "last_placed_day": "",
+        "last_placed_ts": 0.0,
+        "last_placed_ids": [],
+        "last_failed_day": "",
+        "last_error": "",
+        "total_placements": 0,
+    }
+
+
 def default_galaxy_sweep_state() -> dict[str, object]:
     """Return initial in-memory galaxy sweep telemetry."""
     return {
@@ -274,6 +294,7 @@ def build_action_executors(
         allow_transport=cfg.allow_transport,
         allow_transmitter=cfg.allow_transmitter,
         allow_free_building_upgrades=cfg.allow_free_building_upgrades,
+        allow_synth_nodes=cfg.allow_synth_nodes,
         page_limiter=page_limiter,
         max_limiter_wait=executor_max_limiter_wait,
     )
@@ -287,6 +308,7 @@ def build_action_executors(
         allow_transport=cfg.allow_transport,
         allow_transmitter=cfg.allow_transmitter,
         allow_free_building_upgrades=cfg.allow_free_building_upgrades,
+        allow_synth_nodes=cfg.allow_synth_nodes,
         page_limiter=page_limiter,
         max_limiter_wait=executor_max_limiter_wait,
     )

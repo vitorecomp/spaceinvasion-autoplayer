@@ -19,17 +19,11 @@ from backend.session.executor._protocols import (
     coerce_planned_action,
 )
 from backend.session.executor._types import (
-    SUPPORTED_EXECUTOR_KINDS as _SUPPORTED_KINDS,
-)
-from backend.session.executor._types import (
-    TARGET_ID_REQUIRED_KINDS as _TARGET_ID_REQUIRED_KINDS,
-)
-from backend.session.executor._types import (
+    SUPPORTED_EXECUTOR_KINDS,
+    TARGET_ID_REQUIRED_KINDS,
     ExecutionResult,
+    format_dry_run_suffix,
     safe_str,
-)
-from backend.session.executor._types import (
-    format_dry_run_suffix as _format_dry_run_suffix,
 )
 from backend.session.executor.build import BuildOps
 from backend.session.executor.colony import ColonyOps
@@ -37,6 +31,7 @@ from backend.session.executor.fleet_dispatch import FleetMissionDispatcher
 from backend.session.executor.missions import MissionRunner
 from backend.session.executor.planet_select import PlanetSelector
 from backend.session.executor.settings_sync import SettingsSyncOps
+from backend.session.executor.synth import SynthOps
 from backend.session.executor.transmitter import TransmitterOps
 from backend.session.limiter import PageViewLimiter
 
@@ -57,6 +52,7 @@ class ActionExecutor(ExecutorCompatMixin):
         allow_transport: bool = False,
         allow_transmitter: bool = True,
         allow_free_building_upgrades: bool = False,
+        allow_synth_nodes: bool = False,
         page_limiter: PageViewLimiter | None = None,
         max_limiter_wait: float | None = None,
         clock: Callable[[], float] = _exec_monotonic,
@@ -80,6 +76,7 @@ class ActionExecutor(ExecutorCompatMixin):
         self.allow_transport = allow_transport
         self.allow_transmitter = allow_transmitter
         self.allow_free_building_upgrades = allow_free_building_upgrades
+        self.allow_synth_nodes = allow_synth_nodes
 
         self._selector = PlanetSelector(self._ctx, nav_hook=self._nav_hook)
         self._build_ops = BuildOps(self._ctx, self._selector)
@@ -98,6 +95,7 @@ class ActionExecutor(ExecutorCompatMixin):
             build_updated_state_fn=self._build_state_hook,
         )
         self._transmitter_ops = TransmitterOps(self._ctx, self._selector)
+        self._synth_ops = SynthOps(self._ctx)
         self._colony_ops = ColonyOps(self._ctx, self._selector)
         self._settings_sync = SettingsSyncOps(self._ctx, self._selector)
 
@@ -224,6 +222,10 @@ class ActionExecutor(ExecutorCompatMixin):
         return self._transmitter_ops.last_transmitter_info
 
     @property
+    def last_synth_info(self) -> dict[str, object] | None:
+        return self._synth_ops.last_synth_info
+
+    @property
     def last_observed_active_planet_id(self) -> int | None:
         return self._ctx.observed_active_planet_id
 
@@ -242,22 +244,24 @@ class ActionExecutor(ExecutorCompatMixin):
                 action=action,
                 message="Skipped: action is not currently executable.",
             )
-        if action.kind not in _SUPPORTED_KINDS:
+        if action.kind not in SUPPORTED_EXECUTOR_KINDS:
             return ExecutionResult(
                 executed=False,
                 dry_run=self.dry_run,
                 action=action,
                 message=f"Skipped: unsupported live action kind {action.kind}.",
             )
-        if action.kind in _TARGET_ID_REQUIRED_KINDS and action.target_id is None:
+        if action.kind in TARGET_ID_REQUIRED_KINDS and action.target_id is None:
             return ExecutionResult(
                 executed=False,
                 dry_run=self.dry_run,
                 action=action,
                 message=f"Skipped: {action.kind} action missing target_id.",
             )
-        if self.dry_run and not (action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP") and has_client):
-            suffix = _format_dry_run_suffix(action)
+        if self.dry_run and not (
+            action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES") and has_client
+        ):
+            suffix = format_dry_run_suffix(action)
             return ExecutionResult(
                 executed=False,
                 dry_run=True,
@@ -275,12 +279,10 @@ class ActionExecutor(ExecutorCompatMixin):
             "ABANDON_COLONY": (self.allow_colonize, "allow_colonize=true"),
             "ATTACK": (self.allow_raids, "allow_raids=true"),
             "ACTIVATE_TRANSMITTER": (self.allow_transmitter, "allow_transmitter=true"),
-            "ACTIVATE_BUILDING_UPGRADE": (
-                self.allow_free_building_upgrades,
-                "allow_free_building_upgrades=true",
-            ),
+            "ACTIVATE_BUILDING_UPGRADE": (self.allow_free_building_upgrades, "allow_free_building_upgrades=true"),
+            "SYNTH_PLACE_NODES": (self.allow_synth_nodes, "allow_synth_nodes=true"),
         }
-        if action.kind in perm_guards:
+        if not self.dry_run and action.kind in perm_guards:
             allowed, flag_txt = perm_guards[action.kind]
             if not allowed:
                 return ExecutionResult(
@@ -292,7 +294,7 @@ class ActionExecutor(ExecutorCompatMixin):
         if (
             self.enforce_hourly_cap
             and action.kind != "SCAN_GALAXY"
-            and not (self.dry_run and action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP"))
+            and not (self.dry_run and action.kind in ("CANCEL_RESEARCH", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES"))
             and self.remaining_hourly_budget() <= 0
         ):
             return ExecutionResult(
@@ -327,6 +329,8 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._transmitter_ops.execute_activate_transmitter(client, state, act)
         elif kind == "ACTIVATE_BUILDING_UPGRADE":
             res = self._building_upgrade_ops.execute_activate_building_upgrade(client, state, act)
+        elif kind == "SYNTH_PLACE_NODES":
+            res = self._synth_ops.execute_place_nodes(client, state, act, dry_run=self.dry_run)
         elif kind == "BUILD":
             res = self._build_ops.execute_build(client, state, act)
         elif kind == "DEMOLISH_BUILDING":

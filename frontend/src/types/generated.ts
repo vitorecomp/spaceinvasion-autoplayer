@@ -389,6 +389,7 @@ export interface StrategyConfigData {
   allow_transport?: boolean;
   allow_transmitter?: boolean;
   allow_free_building_upgrades?: boolean;
+  allow_synth_nodes?: boolean;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -1427,6 +1428,7 @@ export interface DashboardPayload {
   game_statistics?: GameStatisticsPayload | null;
   galaxy_sweep?: GalaxySweepPayload | null;
   building_upgrades?: Record<string, any> | null;
+  synth_status?: Record<string, any> | null;
   universe_status?: UniverseStatusData;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
@@ -1745,6 +1747,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "title": "Free Building Upgrades (+3% Output)",
           "boundsLabel": "default: false · boolean",
           "description": "Schedules P2 ACTIVATE_BUILDING_UPGRADE across both modes whenever Industry offers a free (o=0) slot (max 5/day Europe/Berlin), in priority order (Kryptonite, Spice, Blast furnace, Fusion, Pig iron up to 5 each); only clicks o=0 links with ': 0' confirm, stops on failure.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
+          "key": "allow_synth_nodes",
+          "id": "cfg-allow_synth_nodes",
+          "title": "Automatic Synth Network Node Placement",
+          "boundsLabel": "default: false · boolean",
+          "description": "Refreshes the Synth network once per Europe/Berlin day and schedules P2 SYNTH_PLACE_NODES whenever free Synth points are available, picking the highest weighted daily Spice-equivalent connected extension. Never triggers resets, node upgrades, or core exchanges. Boolean toggle.",
           "control": "checkbox",
           "defaultValue": false
         }
@@ -2152,6 +2163,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_shipyard",
     "allow_transmitter",
     "allow_free_building_upgrades",
+    "allow_synth_nodes",
     "shipyard_targets",
     "fleet_research_targets",
     "allow_galaxy_scan",
@@ -2204,6 +2216,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_shipyard",
     "allow_transmitter",
     "allow_free_building_upgrades",
+    "allow_synth_nodes",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "allow_colonize",

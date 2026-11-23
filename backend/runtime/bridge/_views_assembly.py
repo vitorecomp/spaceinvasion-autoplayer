@@ -48,6 +48,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "notifications",
     "transmitter_status",
     "building_upgrades",
+    "synth_status",
     "universe_status",
     "game_statistics",
     "galaxy_sweep",
@@ -91,6 +92,7 @@ def _assemble_dashboard_envelope(
         if hooks.on_get_building_upgrade_status is not None
         else dict(ctx.building_upgrade_state_mem)
     )
+    synth_status = hooks.on_get_synth_status() if hooks.on_get_synth_status is not None else dict(ctx.synth_state_mem)
     game_stats = (
         hooks.on_get_game_statistics()
         if hooks.on_get_game_statistics is not None
@@ -118,6 +120,7 @@ def _assemble_dashboard_envelope(
             "notifications": lifecycle.get_notifications_summary_locked(),
             "transmitter_status": tm_status,
             "building_upgrades": bu_status,
+            "synth_status": synth_status,
             "universe_status": get_universe_status(ctx),
             "game_statistics": game_stats,
             "galaxy_sweep": sw_state,
@@ -162,6 +165,7 @@ def _assemble_dashboard_result(
         "notifications": envelope["notifications"],
         "transmitter_status": envelope["transmitter_status"],
         "building_upgrades": envelope["building_upgrades"],
+        "synth_status": envelope["synth_status"],
         "universe_status": envelope["universe_status"],
         "game_statistics": envelope["game_statistics"],
         "galaxy_sweep": envelope["galaxy_sweep"],

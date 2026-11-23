@@ -198,6 +198,7 @@ def plan_hybrid_ai_actions(
             scanned_systems=ledgers.get_scanned_systems(),
             transmitter_status=ledgers.get_transmitter_status_locked(),
             building_upgrades=ledgers.get_building_upgrade_status_locked(),
+            synth_status=ledgers.get_synth_status_locked(),
             existing_plan=ai_actions,
             priority_resource_need=merged_priority_needs,
             spare_budget=spare_budget,

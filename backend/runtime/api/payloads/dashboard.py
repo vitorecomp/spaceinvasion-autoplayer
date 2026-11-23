@@ -278,6 +278,7 @@ class DashboardPayload:
     game_statistics: GameStatisticsPayload | None = field(default=None, metadata=OPT)
     galaxy_sweep: GalaxySweepPayload | None = field(default=None, metadata=OPT)
     building_upgrades: JsonDict | None = field(default=None, metadata=OPT)
+    synth_status: JsonDict | None = field(default=None, metadata=OPT)
     universe_status: UniverseStatusData = field(default_factory=UniverseStatusData, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(
