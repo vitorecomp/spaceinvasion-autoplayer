@@ -18,9 +18,9 @@ The plans were made between 2026-11-18 and 2026-11-21 in one working session bet
 
 [Measurement for the next plan](06-measurement-for-the-next-plan.md) records what the bot stores since 2026-11-21 so that the next plan can be judged from the database.
 
-[Fleet plan: cargo space to the raids](07-fleet-plan-cargo-to-the-raids.md) records the fleet strategy review of 2026-11-21 and the changes that followed. It is not an AI-Planner plan: it changes the rule-based fleet planner.
+[Fleet plan: cargo space to the raids](07-fleet-plan-cargo-to-the-raids.md) records the fleet strategy review of 2026-11-21, the changes that followed, their readings, and the cargo fleets lost on 2026-11-22 to a planet whose defence the spy reports hide. It is not an AI-Planner plan: it changes the rule-based fleet planner.
 
-[Idle stock: flight times and smelting ahead](08-idle-stock-flight-times-and-smelting.md) records why 34 million of Pig iron sat idle on 2026-11-21, the flight times the server really takes, and the rule that keeps furnaces running on spare Pig iron.
+[Idle stock: flight times and smelting ahead](08-idle-stock-flight-times-and-smelting.md) records why 34 million of Pig iron sat idle on 2026-11-21, the flight times the server really takes, the rule that keeps furnaces running on spare Pig iron, and the reading of 2026-11-23: Metal no longer holds the builders back, Kryptonite does.
 
 ## The thread through them
 
