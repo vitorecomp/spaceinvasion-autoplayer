@@ -22,6 +22,8 @@ The plans were made between 2026-11-18 and 2026-11-21 in one working session bet
 
 [Idle stock: flight times and smelting ahead](08-idle-stock-flight-times-and-smelting.md) records why 34 million of Pig iron sat idle on 2026-11-21, the flight times the server really takes, the rule that keeps furnaces running on spare Pig iron, and the reading of 2026-11-23: Metal no longer holds the builders back, Kryptonite does.
 
+[Mission: an automatic player that builds Imperial starbases](09-mission-automatic-starbase-player.md) records the mission the operator set on 2026-11-23, the 18 decisions of the interview that followed, the design in four phases (opening, hand-off, unlock, balance) and the order of work. Nothing in it is built yet; each step gets its own page.
+
 ## The thread through them
 
 The goal has not changed since plan v1: **colonies advance as fast as the planner intends, without hand fixes.** When asked which bottleneck to fix first, the operator answered that the point was not to fix one bottleneck but to have planners that solve such situations by themselves.
