@@ -17,6 +17,15 @@
    "battle_reports": [],
    "blocked_targets": {},
    "history": [],
+   "hub_convoy": {
+    "flights_24h": 0,
+    "sent_24h": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    }
+   },
    "overall": {
     "attack_losses": 0,
     "attack_success_rate": 0.0,
