@@ -129,7 +129,7 @@ The daily login bonus and one free Transmitter spin. The tutorial and its reward
 
 | What | The bot | The game |
 |---|---|---|
-| Points | 1 per 1,000 resources: 375,926 | About 1 per 2,000: 190,724 on the statistics page |
+| Points | 1 per 1,000 resources: 375,926 | About 1 per 2,000: 190,724 on the statistics page. The exact rule, read from the game's script after this review: (Pig iron + Metal + Kryptonite spent) / 2,000, Spice not counted (see [page 11](11-repairs-planets-and-free-gains.md)) |
 | Attack zone | 7 (250,000 to 500,000) | 6 (100,000 to 250,000) |
 | Wins of its raids | Every launch | 163 of 175 battles |
 | Idle Pig iron | Was 34 million on 21 November | 54.4 million on planets on 23 November |
