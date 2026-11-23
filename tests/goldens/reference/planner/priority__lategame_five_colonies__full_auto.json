@@ -24,7 +24,7 @@
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "priority": "P1",
-   "reason": "Supply Golden Prime [03:120:07] (190,591P/87,874M/148,377K/53,158S \u00b7 480,000 res / 1-way 33m \u00b7 RT 1h 06m, 434,870 res/h via 12x s2, 20x s1) for Development center",
+   "reason": "Supply Golden Prime [03:120:07] (190,591P/87,874M/148,377K/53,158S \u00b7 480,000 res / 1-way 33m \u00b7 RT 1h 06m, 434,870 res/h via 12x s2, 20x s1) for Warp engine",
    "target_id": 20001,
    "target_level": null,
    "target_name": "Transport -> 03:120:07 (Golden Prime)",
@@ -38,8 +38,8 @@
   {
    "action_href": null,
    "cost": {
-    "kryptonite": 48782,
-    "metal": 1021650,
+    "kryptonite": 35536,
+    "metal": 60464,
     "pig_iron": 0,
     "spice": 0
    },
@@ -56,10 +56,10 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
+   "planet_coords": "03:124:09",
+   "planet_id": 20004,
    "priority": "P1",
-   "reason": "Supply Golden Outpost [03:121:04] (1,021,650M/48,782K \u00b7 1,070,432 res / 1-way 56m \u00b7 RT 1h 53m, 570,464 res/h via 24x s2, 60x s1) for Spice mine",
+   "reason": "Supply Golden Outpost [03:121:04] (60,464M/35,536K \u00b7 96,000 res / 1-way 1h 03m \u00b7 RT 2h 06m, 45,776 res/h via 2x s2, 6x s1) for Spice mine",
    "target_id": 20003,
    "target_level": null,
    "target_name": "Transport -> 03:121:04 (Golden Outpost)",
@@ -139,6 +139,41 @@
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
+  },
+  {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 1024000,
+    "metal": 2560000,
+    "pig_iron": 0,
+    "spice": 512000
+   },
+   "duration_seconds": 70095.24,
+   "duration_text": "19h 28m",
+   "eta_bottleneck": "metal",
+   "executable_now": false,
+   "kind": "RESEARCH",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 1140000,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P1",
+   "reason": "Research program: Warp engine L10/10",
+   "target_id": 6,
+   "target_level": 10,
+   "target_name": "Warp engine",
+   "total_eta": "3.1d",
+   "total_hours": 74.41066,
+   "total_seconds": 267878.38,
+   "wait_eta": "2.3d",
+   "wait_hours": 54.939759,
+   "wait_seconds": 197783.13
   },
   {
    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=8&sid=goldensid0001#8",
@@ -1506,41 +1541,6 @@
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=goldensid0001",
-   "cost": {
-    "kryptonite": 1024000,
-    "metal": 0,
-    "pig_iron": 2048000,
-    "spice": 0
-   },
-   "duration_seconds": 60952.39,
-   "duration_text": "16h 55m",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "RESEARCH",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P3",
-   "reason": "+2% Pig/Kryp/Spice across 5 planet(s): +496.8 Spice-eq/h (1374.1h payback)",
-   "target_id": 1,
-   "target_level": 12,
-   "target_name": "Mining technology",
-   "total_eta": "16.9h",
-   "total_hours": 16.931218,
-   "total_seconds": 60952.39,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=10&sid=goldensid0001#10",
    "cost": {
     "kryptonite": 32000,
@@ -1659,17 +1659,17 @@
    "WAIT_RESOURCES": 8
   },
   "by_planet_id": {
-   "20001": 18,
+   "20001": 17,
    "20002": 12,
    "20003": 8,
-   "20004": 9
+   "20004": 10
   },
   "by_priority": {
-   "P1": 4,
+   "P1": 5,
    "P2": 39,
-   "P3": 4
+   "P3": 3
   },
-  "executable_now": 24,
+  "executable_now": 23,
   "first_executable": {
    "kind": "TRANSPORT",
    "planet_id": 20002,

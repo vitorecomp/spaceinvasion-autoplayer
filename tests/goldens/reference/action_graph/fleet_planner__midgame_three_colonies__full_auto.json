@@ -138,7 +138,7 @@
    "fleet_slots_used": 0,
    "id": "lane:global",
    "label": "Empire Tactical, Research & Transmitter",
-   "node_count": 1,
+   "node_count": 0,
    "planet_id": 0,
    "planet_type": "global",
    "scope": "global"
@@ -693,48 +693,6 @@
    "total_seconds": 213.33,
    "wait_eta": "Ready",
    "wait_seconds": 0.0
-  },
-  {
-   "category": "research",
-   "cost": {
-    "kryptonite": 5600,
-    "metal": 6400,
-    "pig_iron": 0,
-    "spice": 1600
-   },
-   "duration_seconds": 495.23,
-   "duration_text": "8m 15s",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "id": "fleet_12",
-   "in_degree": 0,
-   "in_flight": false,
-   "kind": "RESEARCH",
-   "lane_id": "lane:global",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "mission_kind": "RESEARCH",
-   "order_index": 12,
-   "out_degree": 0,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
-   "priority": "P3",
-   "reason": "Tech step (4/8) toward Colony ship (research slot busy)",
-   "status": "queued",
-   "target_id": 4,
-   "target_level": 5,
-   "target_name": "Rocket engine",
-   "topological_layer": 0,
-   "total_eta": "8m",
-   "total_seconds": 495.23,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
   }
  ],
  "planner_mode": "fleet_planner",
@@ -809,7 +767,7 @@
  ],
  "spare_budget": {},
  "summary": {
-  "active_lane_count": 3,
+  "active_lane_count": 2,
   "blocked_count": 2,
   "by_edge_type": {
    "execution_order": 3,
@@ -823,14 +781,13 @@
    "BUILD_SHIP": 6,
    "ESCAPE_FLIGHT": 1,
    "RECYCLE": 1,
-   "RESEARCH": 1,
    "TRANSPORT": 2
   },
   "by_priority": {
    "P0": 2,
    "P1": 3,
    "P2": 7,
-   "P3": 1
+   "P3": 0
   },
   "critical_path_eta": "10m 40s",
   "critical_path_seconds": 640.0,
@@ -838,12 +795,12 @@
   "lane_count": 4,
   "max_layer": 6,
   "planned_fleet_actions": 6,
-  "planned_research_actions": 1,
+  "planned_research_actions": 0,
   "planned_shipyard_actions": 6,
-  "queued_count": 2,
+  "queued_count": 1,
   "ready_count": 9,
   "total_edges": 12,
-  "total_nodes": 13,
+  "total_nodes": 12,
   "total_slots_available": 9,
   "total_slots_max": 9,
   "total_slots_used": 0,

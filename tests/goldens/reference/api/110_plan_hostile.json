@@ -192,6 +192,42 @@
     "wait_seconds": 0.0
    },
    {
+    "action_href": "indexInternal.es?action=internalBuildItem&researchID=13&sid=REDACTED",
+    "cost": {
+     "kryptonite": 2000,
+     "metal": 300,
+     "pig_iron": 0,
+     "spice": 300
+    },
+    "duration_seconds": 132.43,
+    "duration_text": "2m 12s",
+    "eta_bottleneck": null,
+    "executable_now": true,
+    "kind": "RESEARCH",
+    "manual_queue_id": null,
+    "manual_sort_rank": null,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "planet_coords": "03:120:07",
+    "planet_id": 20001,
+    "planet_name": "Golden Prime",
+    "priority": "P1",
+    "reason": "Research program: Graviton technology L1/10",
+    "target_id": 13,
+    "target_level": 1,
+    "target_name": "Graviton technology",
+    "total_eta": "2m",
+    "total_hours": 0.036786,
+    "total_seconds": 132.43,
+    "wait_eta": "Ready",
+    "wait_hours": 0.0,
+    "wait_seconds": 0.0
+   },
+   {
     "action_href": null,
     "cost": {
      "kryptonite": 0,
@@ -1123,78 +1159,6 @@
     "total_eta": "16m",
     "total_hours": 0.274352,
     "total_seconds": 987.67,
-    "wait_eta": "Ready",
-    "wait_hours": 0.0,
-    "wait_seconds": 0.0
-   },
-   {
-    "action_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=REDACTED",
-    "cost": {
-     "kryptonite": 8000,
-     "metal": 0,
-     "pig_iron": 16000,
-     "spice": 0
-    },
-    "duration_seconds": 1190.46,
-    "duration_text": "19m 50s",
-    "eta_bottleneck": null,
-    "executable_now": true,
-    "kind": "RESEARCH",
-    "manual_queue_id": null,
-    "manual_sort_rank": null,
-    "missing": {
-     "kryptonite": 0,
-     "metal": 0,
-     "pig_iron": 0,
-     "spice": 0
-    },
-    "planet_coords": "03:120:07",
-    "planet_id": 20001,
-    "planet_name": "Golden Prime",
-    "priority": "P3",
-    "reason": "+2% Pig/Kryp/Spice across 3 planet(s): +21.0 Spice-eq/h (254.5h payback)",
-    "target_id": 1,
-    "target_level": 5,
-    "target_name": "Mining technology",
-    "total_eta": "20m",
-    "total_hours": 0.330685,
-    "total_seconds": 1190.46,
-    "wait_eta": "Ready",
-    "wait_hours": 0.0,
-    "wait_seconds": 0.0
-   },
-   {
-    "action_href": "indexInternal.es?action=internalBuildItem&researchID=4&sid=REDACTED",
-    "cost": {
-     "kryptonite": 5600,
-     "metal": 6400,
-     "pig_iron": 0,
-     "spice": 1600
-    },
-    "duration_seconds": 619.04,
-    "duration_text": "10m 19s",
-    "eta_bottleneck": null,
-    "executable_now": true,
-    "kind": "RESEARCH",
-    "manual_queue_id": null,
-    "manual_sort_rank": null,
-    "missing": {
-     "kryptonite": 0,
-     "metal": 0,
-     "pig_iron": 0,
-     "spice": 0
-    },
-    "planet_coords": "03:120:07",
-    "planet_id": 20001,
-    "planet_name": "Golden Prime",
-    "priority": "P3",
-    "reason": "Tech step (4/8) toward Colony ship",
-    "target_id": 4,
-    "target_level": 5,
-    "target_name": "Rocket engine",
-    "total_eta": "10m",
-    "total_hours": 0.171954,
-    "total_seconds": 619.04,
     "wait_eta": "Ready",
     "wait_hours": 0.0,
     "wait_seconds": 0.0

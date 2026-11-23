@@ -1,0 +1,291 @@
+"""Fixed ordered Research Program enforcement shared across planners.
+
+While incomplete and enabled, the bot advances:
+``r6`` (Warp engine -> 10), ``r13`` (Graviton technology -> 10),
+``r15`` (Black hole research -> 2), ``r14`` (Teleportation -> 6)
+before starting any other research in either rule-based or AI-Planner mode.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol, TypeVar, runtime_checkable
+
+from backend.core import catalog
+from backend.core.coercion import coerce_int
+from backend.core.model import PlannedAction, Resources, normalize_planet_type
+
+RESEARCH_PROGRAM_ENABLED: bool = True
+RESEARCH_PROGRAM_REASON_PREFIX: str = "Research program:"
+RESEARCH_PROGRAM_TARGETS: tuple[tuple[str, int], ...] = (
+    ("r6", 10),
+    ("r13", 10),
+    ("r15", 2),
+    ("r14", 6),
+)
+
+
+class _ResourcesProto(Protocol):
+    @property
+    def pig_iron(self) -> int: ...
+    @property
+    def metal(self) -> int: ...
+    @property
+    def kryptonite(self) -> int: ...
+    @property
+    def spice(self) -> int: ...
+
+
+class _OfferProto(Protocol):
+    @property
+    def research_key(self) -> str: ...
+    @property
+    def target_level(self) -> int | None: ...
+    @property
+    def cost(self) -> _ResourcesProto: ...
+    @property
+    def can_research(self) -> bool: ...
+    @property
+    def active(self) -> bool: ...
+    @property
+    def research_href(self) -> str | None: ...
+
+
+class _QueueProto(Protocol):
+    @property
+    def category(self) -> str: ...
+
+
+@runtime_checkable
+class _AllowResearchProto(Protocol):
+    @property
+    def allow_research(self) -> bool: ...
+
+
+@runtime_checkable
+class _AllowMultiPlanetProto(Protocol):
+    @property
+    def allow_multi_planet(self) -> bool: ...
+
+
+class _PlanetProto(Protocol):
+    @property
+    def planet_id(self) -> int: ...
+    @property
+    def coords(self) -> str: ...
+    @property
+    def planet_type(self) -> str: ...
+    @property
+    def buildings(self) -> Mapping[str, int]: ...
+    @property
+    def resources(self) -> _ResourcesProto: ...
+
+    def building_level(self, building_id: int) -> int: ...
+
+
+class _StateProto(Protocol):
+    @property
+    def planets(self) -> Sequence[_PlanetProto]: ...
+    @property
+    def active_planet_id(self) -> int | None: ...
+    @property
+    def researches(self) -> Mapping[str, int]: ...
+    @property
+    def research_offers(self) -> Sequence[_OfferProto]: ...
+    @property
+    def active_queues(self) -> Sequence[_QueueProto]: ...
+
+
+_PlanetT = TypeVar("_PlanetT", bound=_PlanetProto)
+
+
+@dataclass(frozen=True)
+class ProgramResearchStep:
+    """Next eligible research upgrade mandated by the ordered research program."""
+
+    key: str
+    research_id: int
+    name: str
+    current_level: int
+    next_level: int
+    target_level: int
+    reason: str
+    cost: Resources
+
+
+def _as_resources(raw: _ResourcesProto | None) -> Resources:
+    if raw is None:
+        return Resources()
+    return Resources(
+        pig_iron=max(0, coerce_int(raw.pig_iron, 0)),
+        metal=max(0, coerce_int(raw.metal, 0)),
+        kryptonite=max(0, coerce_int(raw.kryptonite, 0)),
+        spice=max(0, coerce_int(raw.spice, 0)),
+    )
+
+
+def _resources_from_mapping(cost_map: Mapping[str, object]) -> Resources:
+    return Resources(
+        pig_iron=max(0, coerce_int(cost_map.get("pig_iron", 0), 0)),
+        metal=max(0, coerce_int(cost_map.get("metal", 0), 0)),
+        kryptonite=max(0, coerce_int(cost_map.get("kryptonite", 0), 0)),
+        spice=max(0, coerce_int(cost_map.get("spice", 0), 0)),
+    )
+
+
+def program_is_complete(researches: Mapping[str, int] | None) -> bool:
+    """Return True when the rule is off or every target level in the program is already met."""
+    if not RESEARCH_PROGRAM_ENABLED:
+        return True
+    res_map = researches or {}
+    return all(max(0, coerce_int(res_map.get(rkey, 0), 0)) >= target for rkey, target in RESEARCH_PROGRAM_TARGETS)
+
+
+def program_blocks_other_research(researches: Mapping[str, int] | None) -> bool:
+    """Return True when non-program research starts must be suppressed."""
+    return bool(RESEARCH_PROGRAM_ENABLED and not program_is_complete(researches))
+
+
+def is_research_running(state: _StateProto) -> bool:
+    """Return True when any account research queue job or active offer is already running."""
+    if any(str(q.category or "").strip().lower() == "research" for q in (state.active_queues or ())):
+        return True
+    return any(bool(o.active) for o in (state.research_offers or ()))
+
+
+def select_lab_planet(state: _StateProto, planets: Sequence[_PlanetT] | None = None) -> _PlanetT | None:
+    """Return the highest-Research-Lab (`b8 >= 1`) non-raid planet (active planet breaks ties)."""
+    source = state.planets if planets is None else planets
+    eligible = [p for p in (source or ()) if normalize_planet_type(p.planet_type) != "raid"]
+    if not eligible:
+        return None
+    active_pid = state.active_planet_id
+    best = max(
+        eligible,
+        key=lambda p: (
+            p.building_level(8),
+            1 if (active_pid is not None and int(p.planet_id) == int(active_pid)) else 0,
+        ),
+    )
+    return best if best.building_level(8) >= 1 else None  # type: ignore[return-value]
+
+
+def research_wiki_cost(rkey: str, level: int) -> Resources:
+    """Return the catalog resource cost for `rkey` at `level`."""
+    r_info = catalog.RESEARCH_BY_ID.get(rkey)
+    levels_raw = r_info.get("levels") if isinstance(r_info, Mapping) else None
+    lvl_row = levels_raw.get(level) if isinstance(levels_raw, Mapping) else None
+    cost_raw = lvl_row.get("cost") if isinstance(lvl_row, Mapping) else None
+    return _resources_from_mapping(cost_raw) if isinstance(cost_raw, Mapping) else Resources()
+
+
+def resolve_program_step_cost(
+    state: _StateProto,
+    lab_planet: _PlanetProto,
+    rkey: str,
+    next_level: int,
+) -> tuple[Resources, _OfferProto | None]:
+    """Return `(cost, matching_active_offer)` preferring live active-planet offer pricing when present."""
+    is_lab_active = state.active_planet_id is not None and int(lab_planet.planet_id) == int(state.active_planet_id)
+    matching_offer: _OfferProto | None = None
+    if is_lab_active:
+        for off in state.research_offers or ():
+            if str(off.research_key or "").strip() == rkey:
+                matching_offer = off
+                break
+    if (
+        matching_offer is not None
+        and coerce_int(matching_offer.target_level, next_level) == next_level
+        and not (off_cost := _as_resources(matching_offer.cost)).is_zero()
+    ):
+        return off_cost, matching_offer
+    return research_wiki_cost(rkey, next_level), matching_offer
+
+
+def select_next_program_step(state: _StateProto, lab_planet: _PlanetProto) -> ProgramResearchStep | None:
+    """Return the first unfinished program entry whose catalog requirements are met on `lab_planet`."""
+    if not RESEARCH_PROGRAM_ENABLED:
+        return None
+    researches = state.researches or {}
+    for rkey, target_lvl in RESEARCH_PROGRAM_TARGETS:
+        cur_lvl = max(0, coerce_int(researches.get(rkey, 0), 0))
+        if cur_lvl >= target_lvl:
+            continue
+        if catalog.missing_prerequisites("research", rkey, buildings=lab_planet.buildings, researches=researches):
+            continue
+        next_lvl = cur_lvl + 1
+        r_info = catalog.RESEARCH_BY_ID.get(rkey) or {}
+        r_name = str(r_info.get("name") or rkey)
+        rid_num = int(rkey[1:])
+        cost, _ = resolve_program_step_cost(state, lab_planet, rkey, next_lvl)
+        return ProgramResearchStep(
+            key=rkey,
+            research_id=rid_num,
+            name=r_name,
+            current_level=cur_lvl,
+            next_level=next_lvl,
+            target_level=target_lvl,
+            reason=f"{RESEARCH_PROGRAM_REASON_PREFIX} {r_name} L{next_lvl}/{target_lvl}",
+            cost=cost,
+        )
+    return None
+
+
+def plan_program_research_action(
+    state: _StateProto,
+    config: object,
+    *,
+    research_queue_busy: bool | None = None,
+    lab_planet: _PlanetProto | None = None,
+) -> PlannedAction | None:
+    """Build a P1 `RESEARCH` action for the next eligible program entry when no research is running."""
+    if not program_blocks_other_research(state.researches):
+        return None
+    busy = is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
+    if busy:
+        return None
+    lab = select_lab_planet(state) if lab_planet is None else lab_planet
+    if lab is None:
+        return None
+    prog = select_next_program_step(state, lab)
+    if prog is None:
+        return None
+
+    cost, offer = resolve_program_step_cost(state, lab, prog.key, prog.next_level)
+    lab_res = _as_resources(lab.resources)
+    missing = lab_res.missing(cost)
+    affordable = missing.is_zero() and not cost.is_zero()
+    allow_research = bool(config.allow_research) if isinstance(config, _AllowResearchProto) else True
+    allow_multi = bool(config.allow_multi_planet) if isinstance(config, _AllowMultiPlanetProto) else True
+    is_lab_active = state.active_planet_id is not None and int(lab.planet_id) == int(state.active_planet_id)
+    is_remote_lab = state.active_planet_id is not None and int(lab.planet_id) != int(state.active_planet_id)
+
+    if is_lab_active and offer is not None and coerce_int(offer.target_level, prog.next_level) == prog.next_level:
+        can_exec = allow_research and bool(offer.can_research) and affordable
+        href = (str(offer.research_href) or None) if (can_exec and offer.research_href) else None
+    else:
+        can_exec = allow_research and (not is_remote_lab or allow_multi) and affordable
+        href = None
+
+    if not allow_research:
+        out_reason = f"{prog.reason} (research disabled)"
+    elif is_remote_lab and not allow_multi:
+        out_reason = f"{prog.reason} (multi-planet disabled)"
+    else:
+        out_reason = prog.reason
+
+    return PlannedAction(
+        priority="P1",
+        kind="RESEARCH",
+        planet_id=int(lab.planet_id),
+        planet_coords=str(lab.coords or ""),
+        target_id=prog.research_id,
+        target_name=prog.name,
+        target_level=prog.next_level,
+        cost=cost,
+        missing=missing,
+        reason=out_reason,
+        executable_now=can_exec,
+        action_href=href,
+    )

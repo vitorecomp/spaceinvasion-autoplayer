@@ -649,7 +649,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             timestamp=1_700_000_000.0,
             planets=(p1, p2, p3),
             active_planet_id=101,
-            researches={"r1": 2, "r2": 4},
+            researches={"r1": 2, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
             research_offers=(r1_offer,),
             active_queues=(
                 QueueJob(
@@ -2669,7 +2669,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             timestamp=1_700_000_000.0,
             planets=(lab, remote_other),
             active_planet_id=101,
-            researches={"r1": 2, "r2": 4},
+            researches={"r1": 2, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
             research_offers=(),
             speedup_factor=5.0,
         )
@@ -2693,7 +2693,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             timestamp=1_700_000_000.0,
             planets=(lab, remote_other),
             active_planet_id=102,
-            researches={"r1": 2, "r2": 4},
+            researches={"r1": 2, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
             research_offers=(stale_nonlab_offer,),
             speedup_factor=5.0,
         )
@@ -2728,7 +2728,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             timestamp=1_700_000_000.0,
             planets=(lab, remote_other),
             active_planet_id=101,
-            researches={"r1": 2, "r2": 4},
+            researches={"r1": 2, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
             research_offers=(stale_nonlab_offer,),
             speedup_factor=5.0,
         )
@@ -2742,7 +2742,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             timestamp=1_700_000_000.0,
             planets=(lab, remote_other),
             active_planet_id=101,
-            researches={"r1": 2, "r2": 4},
+            researches={"r1": 2, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
             research_offers=(ready_lab_offer,),
             speedup_factor=5.0,
         )
@@ -2758,7 +2758,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             timestamp=1_700_000_000.0,
             planets=(lab, remote_other),
             active_planet_id=102,
-            researches={"r1": 2, "r2": 4},
+            researches={"r1": 2, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
             active_queues=(QueueJob(category="research", name="Energy technology (Level 5)", target_level=5),),
             speedup_factor=5.0,
         )
@@ -2781,7 +2781,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             timestamp=1_700_000_000.0,
             planets=(poor_lab, remote_other),
             active_planet_id=102,
-            researches={"r1": 2, "r2": 4},
+            researches={"r1": 2, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
             research_offers=(),
             speedup_factor=5.0,
         )
@@ -3552,7 +3552,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             timestamp=1_700_000_000.0,
             planets=(p_38,),
             active_planet_id=701,
-            researches={"r1": 4, "r2": 4},
+            researches={"r1": 4, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
             speedup_factor=20.0,
         )
         target_cfg = {
@@ -3563,7 +3563,13 @@ class AiPlannerUnitTests(unittest.TestCase):
                 "min_fleet_per_planet": {},
             },
             "inputs": {"universe_speedup_factor": 20.0},
-            "planned_research_levels": {f"r{i}": (4 if i in (1, 2) else 0) for i in range(1, 16)},
+            "planned_research_levels": {
+                **{f"r{i}": (4 if i in (1, 2) else 0) for i in range(1, 16)},
+                "r6": 10,
+                "r13": 10,
+                "r14": 6,
+                "r15": 2,
+            },
             "summary": {"target_ship": "Imperial starbase", "ships_per_month": 100.0, "allow_demolition": True},
             "planets": [
                 {
@@ -3635,7 +3641,7 @@ class AiPlannerUnitTests(unittest.TestCase):
             timestamp=1_700_000_000.0,
             planets=(p_40,),
             active_planet_id=701,
-            researches={"r1": 4, "r2": 4},
+            researches={"r1": 4, "r2": 4, "r6": 10, "r13": 10, "r15": 2, "r14": 6},
             speedup_factor=20.0,
         )
         acts_40, confs_40 = ap.reconcile_live_ai_actions(state_40, plan, StrategyConfig())

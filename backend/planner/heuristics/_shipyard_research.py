@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, ResearchOffer
+from backend.planner import research_program
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _research_offer_map,
@@ -259,6 +260,8 @@ def _plan_fleet_research_actions(
     existing_plan: Sequence[PlannedAction] = (),
 ) -> list[PlannedAction]:
     """Plan P2 fleet/ship prerequisite and target `RESEARCH` actions funded by the Fleet Planner spare budget."""
+    if research_program.program_blocks_other_research(state.researches):
+        return []
     if not config.allow_research or not bool(getattr(config, "allow_fleet_research", True)):
         return []
     if state.tutorial and not state.tutorial.can_complete:

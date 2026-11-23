@@ -1,6 +1,41 @@
 {
  "actions": [
   {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 1024000,
+    "metal": 2560000,
+    "pig_iron": 0,
+    "spice": 512000
+   },
+   "duration_seconds": 70095.24,
+   "duration_text": "19h 28m",
+   "eta_bottleneck": "metal",
+   "executable_now": false,
+   "kind": "RESEARCH",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 1140000,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P1",
+   "reason": "Research program: Warp engine L10/10",
+   "target_id": 6,
+   "target_level": 10,
+   "target_name": "Warp engine",
+   "total_eta": "3.1d",
+   "total_hours": 74.41066,
+   "total_seconds": 267878.38,
+   "wait_eta": "2.3d",
+   "wait_hours": 54.939759,
+   "wait_seconds": 197783.13
+  },
+  {
    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=3&sid=goldensid0001#3",
    "cost": {
     "kryptonite": 26609,
@@ -101,41 +136,6 @@
    "total_eta": "44m",
    "total_hours": 0.72703,
    "total_seconds": 2617.31,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=goldensid0001",
-   "cost": {
-    "kryptonite": 1024000,
-    "metal": 0,
-    "pig_iron": 2048000,
-    "spice": 0
-   },
-   "duration_seconds": 60952.39,
-   "duration_text": "16h 55m",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "RESEARCH",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P1",
-   "reason": "AI-Planner #22: research Mining technology L12",
-   "target_id": 1,
-   "target_level": 12,
-   "target_name": "Mining technology",
-   "total_eta": "16.9h",
-   "total_hours": 16.931218,
-   "total_seconds": 60952.39,
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
@@ -269,7 +269,7 @@
   "by_priority": {
    "P1": 4
   },
-  "executable_now": 4,
+  "executable_now": 3,
   "first_executable": {
    "kind": "BUILD",
    "planet_id": 20004,

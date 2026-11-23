@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import BuildingOffer, GameState, PlanetState, ResearchOffer
+from backend.planner import research_program
 from backend.planner.heuristics._actions import _make_build_action, _make_research_action
 from backend.planner.heuristics._common import (
     _apply_queue_cap_if_full,
@@ -44,6 +45,8 @@ def _plan_mining_tech_advisory(
     config: StrategyConfig,
     advisories: list[PlannedAction],
 ) -> None:
+    if research_program.program_blocks_other_research(state.researches):
+        return
     mining_lvl = max(0, _safe_strategy_int((state.researches or {}).get("r1", 0), 0))
     r1_info = catalog.RESEARCH_BY_ID.get("r1")
     if r1_info and not catalog.missing_prerequisites(
@@ -141,23 +144,24 @@ def _plan_goal_ship_advisories(
             continue
         first_res = next((s for s in steps if s["category"] == "research"), None)
         if first_res:
-            res_info = catalog.resolve_unit("research", first_res["slug"])
-            rkey = str((res_info or {}).get("id") or "")
-            if rkey and int(rkey[1:]) not in {a.target_id for a in advisories if a.kind == "RESEARCH"}:
-                cur_s = catalog.fmt_compact_int(_safe_strategy_int(first_res.get("current", 0), 0))
-                req_s = catalog.fmt_compact_int(_safe_strategy_int(first_res.get("required", 0), 0))
-                advisories.append(
-                    _make_research_action(
-                        "P3",
-                        planet,
-                        state,
-                        rkey,
-                        f"Tech step ({cur_s}/{req_s}) toward {first_res['goal']}",
-                        research_offers,
-                        research_queue_busy,
-                        allow_live=config.allow_research,
+            if not research_program.program_blocks_other_research(state.researches):
+                res_info = catalog.resolve_unit("research", first_res["slug"])
+                rkey = str((res_info or {}).get("id") or "")
+                if rkey and int(rkey[1:]) not in {a.target_id for a in advisories if a.kind == "RESEARCH"}:
+                    cur_s = catalog.fmt_compact_int(_safe_strategy_int(first_res.get("current", 0), 0))
+                    req_s = catalog.fmt_compact_int(_safe_strategy_int(first_res.get("required", 0), 0))
+                    advisories.append(
+                        _make_research_action(
+                            "P3",
+                            planet,
+                            state,
+                            rkey,
+                            f"Tech step ({cur_s}/{req_s}) toward {first_res['goal']}",
+                            research_offers,
+                            research_queue_busy,
+                            allow_live=config.allow_research,
+                        )
                     )
-                )
             continue
         first_bld = next((s for s in steps if s["category"] == "buildings"), None)
         if first_bld and base_ready and _planet_has_free_building_fields(planet):

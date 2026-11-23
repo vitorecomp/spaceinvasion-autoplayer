@@ -126,11 +126,11 @@
    ]
   },
   {
-   "id": "edge_act_3_act_12",
+   "id": "edge_act_3_act_10",
    "label": "Supplies 2:1 Pig iron feedstock for Blast furnace",
    "primary_type": "resource_feed",
    "source": "act_3",
-   "target": "act_12",
+   "target": "act_10",
    "types": [
     "resource_feed"
    ]
@@ -157,11 +157,11 @@
    ]
   },
   {
-   "id": "edge_act_5_act_12",
+   "id": "edge_act_5_act_10",
    "label": "Colony build queue (03:120:11)",
    "primary_type": "queue_order",
    "source": "act_5",
-   "target": "act_12",
+   "target": "act_10",
    "types": [
     "queue_order"
    ]
@@ -198,23 +198,13 @@
    ]
   },
   {
-   "id": "edge_act_8_act_12",
+   "id": "edge_act_8_act_10",
    "label": "Resumes Blast furnace (100%) to smelt Metal for Blast furnace",
    "primary_type": "throttle_control",
    "source": "act_8",
-   "target": "act_12",
+   "target": "act_10",
    "types": [
     "throttle_control"
-   ]
-  },
-  {
-   "id": "edge_act_10_act_11",
-   "label": "Single global research lab slot",
-   "primary_type": "queue_order",
-   "source": "act_10",
-   "target": "act_11",
-   "types": [
-    "queue_order"
    ]
   }
  ],
@@ -299,7 +289,7 @@
    "fields_used": 0,
    "id": "lane:global",
    "label": "Empire & Global Research",
-   "node_count": 2,
+   "node_count": 0,
    "planet_id": 0,
    "planet_type": "global",
    "scope": "global"
@@ -730,88 +720,6 @@
    "wait_seconds": 0.0
   },
   {
-   "category": "research",
-   "cost": {
-    "kryptonite": 8000,
-    "metal": 0,
-    "pig_iron": 16000,
-    "spice": 0
-   },
-   "duration_seconds": 952.37,
-   "duration_text": "15m 52s",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "ga_step": null,
-   "id": "act_10",
-   "in_degree": 0,
-   "kind": "RESEARCH",
-   "lane_id": "lane:global",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "order_index": 10,
-   "out_degree": 1,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
-   "priority": "P3",
-   "reason": "+2% Pig/Kryp/Spice across 3 planet(s): +27.4 Spice-eq/h (194.8h payback) (research slot busy)",
-   "status": "queued",
-   "target_id": 1,
-   "target_level": 5,
-   "target_name": "Mining technology",
-   "topological_layer": 0,
-   "total_eta": "16m",
-   "total_seconds": 952.37,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
-   "category": "research",
-   "cost": {
-    "kryptonite": 5600,
-    "metal": 6400,
-    "pig_iron": 0,
-    "spice": 1600
-   },
-   "duration_seconds": 495.23,
-   "duration_text": "8m 15s",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "ga_step": null,
-   "id": "act_11",
-   "in_degree": 1,
-   "kind": "RESEARCH",
-   "lane_id": "lane:global",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "order_index": 11,
-   "out_degree": 0,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
-   "priority": "P3",
-   "reason": "Tech step (4/8) toward Colony ship (research slot busy)",
-   "status": "queued",
-   "target_id": 4,
-   "target_level": 5,
-   "target_name": "Rocket engine",
-   "topological_layer": 1,
-   "total_eta": "8m",
-   "total_seconds": 495.23,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
    "category": "economy",
    "cost": {
     "kryptonite": 448,
@@ -825,7 +733,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_12",
+   "id": "act_10",
    "in_degree": 3,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20002",
@@ -835,7 +743,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 12,
+   "order_index": 10,
    "out_degree": 0,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -857,12 +765,12 @@
  "simulated": true,
  "state_available": true,
  "summary": {
-  "active_lane_count": 2,
+  "active_lane_count": 1,
   "blocked_count": 0,
   "by_edge_type": {
    "execution_order": 2,
    "priority_gate": 1,
-   "queue_order": 8,
+   "queue_order": 7,
    "resource_feed": 1,
    "throttle_control": 1
   },
@@ -870,17 +778,17 @@
    "P0": 0,
    "P1": 1,
    "P2": 9,
-   "P3": 3
+   "P3": 1
   },
-  "critical_path_eta": "15m 52s",
-  "critical_path_seconds": 952.37,
+  "critical_path_eta": "4m 56s",
+  "critical_path_seconds": 296.3,
   "lane_count": 2,
   "max_layer": 9,
   "primary_bottleneck": null,
-  "queued_count": 3,
+  "queued_count": 1,
   "ready_count": 9,
-  "total_edges": 13,
-  "total_nodes": 13,
+  "total_edges": 12,
+  "total_nodes": 11,
   "waiting_count": 1
  }
 }

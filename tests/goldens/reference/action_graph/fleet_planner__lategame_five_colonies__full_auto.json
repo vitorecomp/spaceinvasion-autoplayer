@@ -2,71 +2,61 @@
  "attack_telemetry": {},
  "edges": [
   {
-   "id": "edge_fleet_0_fleet_3",
+   "id": "edge_fleet_0_fleet_4",
    "label": "Dispatch sequence #1 -> #4",
    "primary_type": "execution_order",
    "source": "fleet_0",
-   "target": "fleet_3",
-   "types": [
-    "execution_order"
-   ]
-  },
-  {
-   "id": "edge_fleet_1_fleet_2",
-   "label": "Dispatch sequence #2 -> #3",
-   "primary_type": "execution_order",
-   "source": "fleet_1",
-   "target": "fleet_2",
-   "types": [
-    "execution_order"
-   ]
-  },
-  {
-   "id": "edge_fleet_1_fleet_4",
-   "label": "Colony fleet dispatch order (03:120:07)",
-   "primary_type": "queue_order",
-   "source": "fleet_1",
    "target": "fleet_4",
    "types": [
-    "queue_order"
+    "execution_order"
    ]
   },
   {
-   "id": "edge_fleet_2_fleet_4",
+   "id": "edge_fleet_2_fleet_5",
    "label": "Dispatch sequence #3 -> #5",
    "primary_type": "execution_order",
    "source": "fleet_2",
-   "target": "fleet_4",
+   "target": "fleet_5",
    "types": [
     "execution_order"
    ]
   },
   {
-   "id": "edge_fleet_2_fleet_7",
+   "id": "edge_fleet_2_fleet_8",
    "label": "Weapons factory queue (03:120:07)",
    "primary_type": "queue_order",
    "source": "fleet_2",
-   "target": "fleet_7",
+   "target": "fleet_8",
    "types": [
     "queue_order"
+   ]
+  },
+  {
+   "id": "edge_fleet_3_fleet_9",
+   "label": "Unlocks Battleship (Warp engine)",
+   "primary_type": "prerequisite",
+   "source": "fleet_3",
+   "target": "fleet_9",
+   "types": [
+    "prerequisite"
    ]
   },
   {
    "id": "edge_fleet_3_fleet_10",
-   "label": "Weapons factory queue (03:120:11)",
-   "primary_type": "queue_order",
+   "label": "Unlocks Destroyer (Warp engine)",
+   "primary_type": "prerequisite",
    "source": "fleet_3",
    "target": "fleet_10",
    "types": [
-    "queue_order"
+    "prerequisite"
    ]
   },
   {
-   "id": "edge_fleet_4_fleet_5",
-   "label": "Colony fleet dispatch order (03:120:07)",
+   "id": "edge_fleet_4_fleet_11",
+   "label": "Weapons factory queue (03:120:11)",
    "primary_type": "queue_order",
    "source": "fleet_4",
-   "target": "fleet_5",
+   "target": "fleet_11",
    "types": [
     "queue_order"
    ]
@@ -82,11 +72,11 @@
    ]
   },
   {
-   "id": "edge_fleet_7_fleet_8",
-   "label": "Weapons factory queue (03:120:07)",
+   "id": "edge_fleet_6_fleet_7",
+   "label": "Colony fleet dispatch order (03:120:07)",
    "primary_type": "queue_order",
-   "source": "fleet_7",
-   "target": "fleet_8",
+   "source": "fleet_6",
+   "target": "fleet_7",
    "types": [
     "queue_order"
    ]
@@ -102,11 +92,11 @@
    ]
   },
   {
-   "id": "edge_fleet_10_fleet_11",
-   "label": "Weapons factory queue (03:120:11)",
+   "id": "edge_fleet_9_fleet_10",
+   "label": "Weapons factory queue (03:120:07)",
    "primary_type": "queue_order",
-   "source": "fleet_10",
-   "target": "fleet_11",
+   "source": "fleet_9",
+   "target": "fleet_10",
    "types": [
     "queue_order"
    ]
@@ -122,11 +112,11 @@
    ]
   },
   {
-   "id": "edge_fleet_13_fleet_14",
-   "label": "Weapons factory queue (03:121:04)",
+   "id": "edge_fleet_12_fleet_13",
+   "label": "Weapons factory queue (03:120:11)",
    "primary_type": "queue_order",
-   "source": "fleet_13",
-   "target": "fleet_14",
+   "source": "fleet_12",
+   "target": "fleet_13",
    "types": [
     "queue_order"
    ]
@@ -142,11 +132,11 @@
    ]
   },
   {
-   "id": "edge_fleet_16_fleet_17",
-   "label": "Weapons factory queue (03:124:09)",
+   "id": "edge_fleet_15_fleet_16",
+   "label": "Weapons factory queue (03:121:04)",
    "primary_type": "queue_order",
-   "source": "fleet_16",
-   "target": "fleet_17",
+   "source": "fleet_15",
+   "target": "fleet_16",
    "types": [
     "queue_order"
    ]
@@ -157,6 +147,16 @@
    "primary_type": "queue_order",
    "source": "fleet_17",
    "target": "fleet_18",
+   "types": [
+    "queue_order"
+   ]
+  },
+  {
+   "id": "edge_fleet_18_fleet_19",
+   "label": "Weapons factory queue (03:124:09)",
+   "primary_type": "queue_order",
+   "source": "fleet_18",
+   "target": "fleet_19",
    "types": [
     "queue_order"
    ]
@@ -173,7 +173,7 @@
    "fleet_slots_used": 1,
    "id": "lane:global",
    "label": "Empire Tactical, Research & Transmitter",
-   "node_count": 0,
+   "node_count": 1,
    "planet_id": 0,
    "planet_type": "global",
    "scope": "global"
@@ -188,7 +188,7 @@
    "fleet_slots_used": 0,
    "id": "lane:planet:20001",
    "label": "Golden Prime [03:120:07]",
-   "node_count": 8,
+   "node_count": 7,
    "planet_id": 20001,
    "planet_type": "normal",
    "scope": "planet"
@@ -233,7 +233,7 @@
    "fleet_slots_used": 0,
    "id": "lane:planet:20004",
    "label": "Golden Reach [03:124:09]",
-   "node_count": 3,
+   "node_count": 4,
    "planet_id": 20004,
    "planet_type": "normal",
    "scope": "planet"
@@ -328,7 +328,7 @@
    "planet_id": 20002,
    "planet_name": "Golden Forge",
    "priority": "P1",
-   "reason": "Supply Golden Prime [03:120:07] (190,591P/87,874M/148,377K/53,158S \u00b7 480,000 res / 1-way 33m \u00b7 RT 1h 06m, 434,870 res/h via 12x s2, 20x s1) for Development center",
+   "reason": "Supply Golden Prime [03:120:07] (190,591P/87,874M/148,377K/53,158S \u00b7 480,000 res / 1-way 33m \u00b7 RT 1h 06m, 434,870 res/h via 12x s2, 20x s1) for Warp engine",
    "status": "ready",
    "target_id": 20001,
    "target_level": null,
@@ -342,8 +342,8 @@
   {
    "category": "recon",
    "cost": {
-    "kryptonite": 48782,
-    "metal": 1021650,
+    "kryptonite": 35536,
+    "metal": 60464,
     "pig_iron": 0,
     "spice": 0
    },
@@ -356,7 +356,7 @@
    "in_degree": 0,
    "in_flight": false,
    "kind": "TRANSPORT",
-   "lane_id": "lane:planet:20001",
+   "lane_id": "lane:planet:20004",
    "missing": {
     "kryptonite": 0,
     "metal": 0,
@@ -365,12 +365,12 @@
    },
    "mission_kind": "TRANSPORT",
    "order_index": 2,
-   "out_degree": 2,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
+   "out_degree": 0,
+   "planet_coords": "03:124:09",
+   "planet_id": 20004,
+   "planet_name": "Golden Reach",
    "priority": "P1",
-   "reason": "Supply Golden Outpost [03:121:04] (1,021,650M/48,782K \u00b7 1,070,432 res / 1-way 56m \u00b7 RT 1h 53m, 570,464 res/h via 24x s2, 60x s1) for Spice mine",
+   "reason": "Supply Golden Outpost [03:121:04] (60,464M/35,536K \u00b7 96,000 res / 1-way 1h 03m \u00b7 RT 2h 06m, 45,776 res/h via 2x s2, 6x s1) for Spice mine",
    "status": "ready",
    "target_id": 20003,
    "target_level": null,
@@ -395,7 +395,7 @@
    "exec_rank": 2,
    "executable_now": true,
    "id": "fleet_2",
-   "in_degree": 1,
+   "in_degree": 0,
    "in_flight": false,
    "kind": "BUILD_SHIP",
    "lane_id": "lane:planet:20001",
@@ -417,11 +417,53 @@
    "target_id": 8,
    "target_level": 1,
    "target_name": "Colony ship",
-   "topological_layer": 1,
+   "topological_layer": 0,
    "total_eta": "1m",
    "total_seconds": 33.33,
    "wait_eta": "Ready",
    "wait_seconds": 0.0
+  },
+  {
+   "category": "research",
+   "cost": {
+    "kryptonite": 1024000,
+    "metal": 2560000,
+    "pig_iron": 0,
+    "spice": 512000
+   },
+   "duration_seconds": 70095.24,
+   "duration_text": "19h 28m",
+   "eta_bottleneck": "metal",
+   "exec_rank": null,
+   "executable_now": false,
+   "id": "fleet_3",
+   "in_degree": 0,
+   "in_flight": false,
+   "kind": "RESEARCH",
+   "lane_id": "lane:global",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 1140000,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "mission_kind": "RESEARCH",
+   "order_index": 4,
+   "out_degree": 2,
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P1",
+   "reason": "Research program: Warp engine L10/10",
+   "status": "waiting_resources",
+   "target_id": 6,
+   "target_level": 10,
+   "target_name": "Warp engine",
+   "topological_layer": 0,
+   "total_eta": "3.1d",
+   "total_seconds": 267878.38,
+   "wait_eta": "2.3d",
+   "wait_seconds": 197783.13
   },
   {
    "category": "shipyard",
@@ -436,7 +478,7 @@
    "eta_bottleneck": null,
    "exec_rank": 3,
    "executable_now": true,
-   "id": "fleet_3",
+   "id": "fleet_4",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -448,7 +490,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 4,
+   "order_index": 5,
    "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -478,8 +520,8 @@
    "eta_bottleneck": null,
    "exec_rank": 4,
    "executable_now": true,
-   "id": "fleet_4",
-   "in_degree": 2,
+   "id": "fleet_5",
+   "in_degree": 1,
    "in_flight": false,
    "kind": "ATTACK",
    "lane_id": "lane:planet:20001",
@@ -490,7 +532,7 @@
     "spice": 0
    },
    "mission_kind": "ATTACK",
-   "order_index": 5,
+   "order_index": 6,
    "out_degree": 1,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -501,49 +543,7 @@
    "target_id": null,
    "target_level": null,
    "target_name": "03:121:12 (DormantOne)",
-   "topological_layer": 2,
-   "total_eta": "Ready",
-   "total_seconds": 0.0,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
-   "category": "recon",
-   "cost": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 0.0,
-   "duration_text": "Instant",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "id": "fleet_5",
-   "in_degree": 1,
-   "in_flight": false,
-   "kind": "STATION",
-   "lane_id": "lane:planet:20001",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "mission_kind": "STATION",
-   "order_index": 6,
-   "out_degree": 1,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
-   "priority": "P2",
-   "reason": "One-way deploy 8x s11 to Golden Reach [03:124:09] (b10 L3, 4 independent flight slots \u00b7 1h 23m one-way) [Hold: a large raid of this colony leaves first (1/10 fleets in flight)]",
-   "status": "blocked_gate",
-   "target_id": 20004,
-   "target_level": 8,
-   "target_name": "Station -> 03:124:09 (Golden Reach) [8x s11]",
-   "topological_layer": 3,
+   "topological_layer": 1,
    "total_eta": "Ready",
    "total_seconds": 0.0,
    "wait_eta": "Ready",
@@ -575,6 +575,48 @@
    },
    "mission_kind": "STATION",
    "order_index": 7,
+   "out_degree": 1,
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P2",
+   "reason": "One-way deploy 8x s11 to Golden Reach [03:124:09] (b10 L3, 4 independent flight slots \u00b7 1h 23m one-way) [Hold: a large raid of this colony leaves first (1/10 fleets in flight)]",
+   "status": "blocked_gate",
+   "target_id": 20004,
+   "target_level": 8,
+   "target_name": "Station -> 03:124:09 (Golden Reach) [8x s11]",
+   "topological_layer": 2,
+   "total_eta": "Ready",
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_seconds": 0.0
+  },
+  {
+   "category": "recon",
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "exec_rank": null,
+   "executable_now": false,
+   "id": "fleet_7",
+   "in_degree": 1,
+   "in_flight": false,
+   "kind": "STATION",
+   "lane_id": "lane:planet:20001",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "mission_kind": "STATION",
+   "order_index": 8,
    "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -585,7 +627,7 @@
    "target_id": 20005,
    "target_level": 8,
    "target_name": "Station -> 03:120:07 (Golden Shard) [8x s11]",
-   "topological_layer": 4,
+   "topological_layer": 3,
    "total_eta": "Ready",
    "total_seconds": 0.0,
    "wait_eta": "Ready",
@@ -601,48 +643,6 @@
    },
    "duration_seconds": 29.51,
    "duration_text": "30s",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "id": "fleet_7",
-   "in_degree": 1,
-   "in_flight": false,
-   "kind": "BUILD_SHIP",
-   "lane_id": "lane:planet:20001",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "mission_kind": "BUILD_SHIP",
-   "order_index": 8,
-   "out_degree": 1,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
-   "priority": "P2",
-   "reason": "Fleet build target (0/6 Transmitter) (hold while own fleet is in transit)",
-   "status": "blocked_gate",
-   "target_id": 3,
-   "target_level": 1,
-   "target_name": "Transmitter",
-   "topological_layer": 2,
-   "total_eta": "1m",
-   "total_seconds": 29.51,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
-   "category": "shipyard",
-   "cost": {
-    "kryptonite": 25000,
-    "metal": 35000,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 39.93,
-   "duration_text": "40s",
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
@@ -664,12 +664,54 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "priority": "P2",
+   "reason": "Fleet build target (0/6 Transmitter) (hold while own fleet is in transit)",
+   "status": "blocked_gate",
+   "target_id": 3,
+   "target_level": 1,
+   "target_name": "Transmitter",
+   "topological_layer": 1,
+   "total_eta": "1m",
+   "total_seconds": 29.51,
+   "wait_eta": "Ready",
+   "wait_seconds": 0.0
+  },
+  {
+   "category": "shipyard",
+   "cost": {
+    "kryptonite": 25000,
+    "metal": 35000,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 39.93,
+   "duration_text": "40s",
+   "eta_bottleneck": null,
+   "exec_rank": null,
+   "executable_now": false,
+   "id": "fleet_9",
+   "in_degree": 2,
+   "in_flight": false,
+   "kind": "BUILD_SHIP",
+   "lane_id": "lane:planet:20001",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "mission_kind": "BUILD_SHIP",
+   "order_index": 10,
+   "out_degree": 1,
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P2",
    "reason": "Fleet build target (0/8 Battleship) (hold while own fleet is in transit)",
    "status": "blocked_gate",
    "target_id": 13,
    "target_level": 1,
    "target_name": "Battleship",
-   "topological_layer": 3,
+   "topological_layer": 2,
    "total_eta": "1m",
    "total_seconds": 39.93,
    "wait_eta": "Ready",
@@ -688,8 +730,8 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_9",
-   "in_degree": 1,
+   "id": "fleet_10",
+   "in_degree": 2,
    "in_flight": false,
    "kind": "BUILD_SHIP",
    "lane_id": "lane:planet:20001",
@@ -700,7 +742,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 10,
+   "order_index": 11,
    "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -711,7 +753,7 @@
    "target_id": 15,
    "target_level": 1,
    "target_name": "Destroyer",
-   "topological_layer": 4,
+   "topological_layer": 3,
    "total_eta": "1m",
    "total_seconds": 69.44,
    "wait_eta": "Ready",
@@ -730,7 +772,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_10",
+   "id": "fleet_11",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -742,7 +784,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 11,
+   "order_index": 12,
    "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -772,7 +814,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_11",
+   "id": "fleet_12",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -784,7 +826,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 12,
+   "order_index": 13,
    "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -814,7 +856,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_12",
+   "id": "fleet_13",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -826,7 +868,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 13,
+   "order_index": 14,
    "out_degree": 0,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -856,7 +898,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_13",
+   "id": "fleet_14",
    "in_degree": 0,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -868,7 +910,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 14,
+   "order_index": 15,
    "out_degree": 1,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
@@ -898,7 +940,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_14",
+   "id": "fleet_15",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -910,7 +952,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 15,
+   "order_index": 16,
    "out_degree": 1,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
@@ -940,7 +982,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_15",
+   "id": "fleet_16",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -952,7 +994,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 16,
+   "order_index": 17,
    "out_degree": 0,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
@@ -982,7 +1024,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_16",
+   "id": "fleet_17",
    "in_degree": 0,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -994,7 +1036,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 17,
+   "order_index": 18,
    "out_degree": 1,
    "planet_coords": "03:124:09",
    "planet_id": 20004,
@@ -1024,7 +1066,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_17",
+   "id": "fleet_18",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -1036,7 +1078,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 18,
+   "order_index": 19,
    "out_degree": 1,
    "planet_coords": "03:124:09",
    "planet_id": 20004,
@@ -1066,7 +1108,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_18",
+   "id": "fleet_19",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -1078,7 +1120,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 19,
+   "order_index": 20,
    "out_degree": 0,
    "planet_coords": "03:124:09",
    "planet_id": 20004,
@@ -1118,7 +1160,7 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "planet_type": "normal",
-   "planned_fleet_count": 4,
+   "planned_fleet_count": 3,
    "planned_shipyard_count": 4,
    "reserved_spy_slots": 1,
    "solar_cells": 0,
@@ -1187,7 +1229,7 @@
    "planet_id": 20004,
    "planet_name": "Golden Reach",
    "planet_type": "normal",
-   "planned_fleet_count": 0,
+   "planned_fleet_count": 1,
    "planned_shipyard_count": 3,
    "reserved_spy_slots": 1,
    "solar_cells": 0,
@@ -1221,40 +1263,42 @@
  ],
  "spare_budget": {},
  "summary": {
-  "active_lane_count": 5,
+  "active_lane_count": 6,
   "blocked_count": 5,
   "by_edge_type": {
-   "execution_order": 3,
-   "queue_order": 13
+   "execution_order": 2,
+   "prerequisite": 2,
+   "queue_order": 12
   },
   "by_kind": {
    "ATTACK": 1,
    "BUILD_SHIP": 14,
    "IN_FLIGHT": 1,
+   "RESEARCH": 1,
    "STATION": 2,
    "TRANSPORT": 2
   },
   "by_priority": {
    "P0": 0,
-   "P1": 4,
+   "P1": 5,
    "P2": 16,
    "P3": 0
   },
-  "critical_path_eta": "18m 30s",
-  "critical_path_seconds": 1110.0,
+  "critical_path_eta": "3d 2h",
+  "critical_path_seconds": 267878.38,
   "in_flight_count": 1,
   "lane_count": 6,
   "max_layer": 4,
   "planned_fleet_actions": 5,
-  "planned_research_actions": 0,
+  "planned_research_actions": 1,
   "planned_shipyard_actions": 14,
   "queued_count": 9,
   "ready_count": 5,
   "total_edges": 16,
-  "total_nodes": 20,
+  "total_nodes": 21,
   "total_slots_available": 29,
   "total_slots_max": 30,
   "total_slots_used": 1,
-  "waiting_count": 0
+  "waiting_count": 1
  }
 }

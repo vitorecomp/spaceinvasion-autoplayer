@@ -99,13 +99,13 @@
      "dry_run": 1,
      "executed": 0,
      "id": 24,
-     "kind": "CLAIM_TUTORIAL",
-     "message": "[DRY-RUN] Would execute CLAIM_TUTORIAL: Tutorial 3/11 Reward on [03:120:07].",
+     "kind": "RESEARCH",
+     "message": "[DRY-RUN] Would execute RESEARCH: Graviton technology -> L1 on [03:120:07].",
      "planet_coords": "03:120:07",
-     "priority": "P2",
+     "priority": "P1",
      "source": "api",
-     "target_level": null,
-     "target_name": "Tutorial 3/11 Reward",
+     "target_level": 1,
+     "target_name": "Graviton technology",
      "ts": 1700000060.0
     },
     {

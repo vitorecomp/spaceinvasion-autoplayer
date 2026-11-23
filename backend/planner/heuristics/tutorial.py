@@ -14,6 +14,7 @@ from backend.core.model import (
     ResearchOffer,
     TutorialTask,
 )
+from backend.planner import research_program
 from backend.planner.heuristics._actions import _make_build_action, _make_research_action
 from backend.planner.heuristics._common import (
     _apply_queue_cap_if_full,
@@ -267,7 +268,7 @@ def _emit_tutorial_research_actions(
             eff_researches=ctx.eff_researches,
         )
         actions.extend(prereq_acts)
-        if rid in ctx.emitted_res_keys:
+        if rid in ctx.emitted_res_keys or research_program.program_blocks_other_research(ctx.state.researches):
             continue
         ctx.emitted_res_keys.add(rid)
         desc_s = _safe_strategy_str(rtask.description)

@@ -4042,7 +4042,7 @@ class TestApiAndCommander(unittest.TestCase):
         st_no_rec = dc_replace(
             base,
             planets=(p_no_rec,),
-            researches={"r2": 4, "r3": 4, "r6": 2},
+            researches={"r2": 4, "r3": 4, "r6": 10, "r13": 10, "r14": 6, "r15": 2},
             tutorial=tut9,
         )
         cfg_live = StrategyConfig(allow_raids=True, allow_galaxy_scan=True, allow_shipyard=True)
@@ -8635,7 +8635,20 @@ class TestApiAndCommander(unittest.TestCase):
             timestamp=7000.0,
             planets=tuple(planets_list),
             active_planet_id=910,
-            researches={"r1": 8, "r2": 7, "r3": 6, "r4": 6, "r5": 4, "r6": 0, "r7": 4, "r8": 0, "r9": 0},
+            researches={
+                "r1": 8,
+                "r2": 7,
+                "r3": 6,
+                "r4": 6,
+                "r5": 4,
+                "r6": 10,
+                "r7": 4,
+                "r8": 0,
+                "r9": 0,
+                "r13": 10,
+                "r14": 6,
+                "r15": 2,
+            },
             research_offers=(
                 ResearchOffer(9, "r9", "Shield technology", 0, 1, Resources(0, 200, 600, 0), True, "", "?r=9"),
                 ResearchOffer(8, "r8", "Weapons technology", 0, 1, Resources(0, 800, 200, 0), True, "", "?r=8"),

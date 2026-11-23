@@ -349,6 +349,10 @@ def compute_in_progress_build_rem_by_planet(state: GameStateLike | None) -> dict
     return rem_by_pid
 
 
+def _fallback_research_seconds(base_hours: float, lab_b8: int, speedup: float) -> float:
+    return max(1.0, game_data.research_seconds(base_hours * 3600.0, lab_b8, speedup))
+
+
 def compute_in_progress_research_rem_seconds(state: GameStateLike | None) -> float:
     """Return max remaining seconds for any active global research job (0.0 if idle)."""
     if state is None:
@@ -374,9 +378,7 @@ def compute_in_progress_research_rem_seconds(state: GameStateLike | None) -> flo
             if tgt is None or tgt <= cur:
                 m_lvl = LEVEL_RE.search(raw_name)
                 tgt = max(cur + 1, int(m_lvl.group(1))) if m_lvl else (cur + 1)
-            fallback_sec = max(
-                1.0, game_data.research_seconds(_cached_base_hours(base_cache, rkey, tgt) * 3600.0, lab_b8, speedup)
-            )
+            fallback_sec = _fallback_research_seconds(_cached_base_hours(base_cache, rkey, tgt), lab_b8, speedup)
             seen_res.add((rkey, int(tgt)))
         max_rem = max(
             max_rem, max(1.0, parse_queue_remaining_seconds(job, state_ts=state_ts, fallback_seconds=fallback_sec))
@@ -390,11 +392,7 @@ def compute_in_progress_research_rem_seconds(state: GameStateLike | None) -> flo
             tgt = max(cur + 1, coerce_int(roff.target_level, cur + 1))
             if (rkey, int(tgt)) not in seen_res:
                 max_rem = max(
-                    max_rem,
-                    max(
-                        1.0,
-                        game_data.research_seconds(_cached_base_hours(base_cache, rkey, tgt) * 3600.0, lab_b8, speedup),
-                    ),
+                    max_rem, _fallback_research_seconds(_cached_base_hours(base_cache, rkey, tgt), lab_b8, speedup)
                 )
         elif max_rem <= 0.0:
             max_rem = 60.0
