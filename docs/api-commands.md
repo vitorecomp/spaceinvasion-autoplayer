@@ -41,7 +41,7 @@ Generated automatically from `CommandRegistry`.
 | `fleet_planner_get` | No | No | `FleetPlannerGetParams` | Evaluate Fleet & Attack Planner graph and spare ship budget. |
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
-| `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowed in-game menu page and harvest intel side effects. |
+| `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowlisted or live Navi menu page and harvest intel side effects. |
 | `notification_ack` | No | Yes | `NotificationAckParams` | Acknowledge, dismiss, or re-mark a single operator notification. |
 | `notification_get` | No | No | `NotificationGetParams` | Fetch a single operator notification by numeric ID or NTF-XXXX code. |
 | `notifications_ack_all` | No | Yes | `NotificationsAckAllParams` | Mark all active operator notifications as read or dismissed. |
@@ -459,7 +459,7 @@ Start, stop, reset, inspect, or dry-run the background galaxy sweep.
 
 ## `navigate`
 
-Navigate to an allowed in-game menu page and harvest intel side effects.
+Navigate to an allowlisted or live Navi menu page and harvest intel side effects.
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |

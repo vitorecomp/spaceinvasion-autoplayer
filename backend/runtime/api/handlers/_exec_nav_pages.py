@@ -26,9 +26,8 @@ from backend.parsing import (
 )
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
-from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.api.handlers._exec_nav_frames import resolve_navigate_action_source
 from backend.runtime.bridge._helpers import (
-    ALLOWED_MENU_ACTIONS,
     BRIDGE_RUNTIME_ERRORS,
     parse_command_int,
     redact_api_payload,
@@ -265,16 +264,18 @@ def cmd_navigate(bridge: BrowserBridgeFacade, params: NavigateParams) -> dict[st
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         client = session.get_client()
-        if not isinstance(params.action, str):
-            raise ApiRequestError(f"Unsupported menu action; allowed: {sorted(ALLOWED_MENU_ACTIONS)}")
-        action = params.action.strip()
-        if action not in ALLOWED_MENU_ACTIONS:
-            raise ApiRequestError(f"Unsupported menu action {action!r}; allowed: {sorted(ALLOWED_MENU_ACTIONS)}")
+        action, allowed_by = resolve_navigate_action_source(client, params.action)
         gal_int = parse_command_int("galaxy", params.galaxy, allow_none=True, min_val=1, max_val=1000)
         sys_int = parse_command_int("system", params.system, allow_none=True, min_val=1, max_val=1000)
         html = _navigate_open_html(client, action, params)
         _process_navigate_side_effects(bridge, action, html)
-        res_payload: dict[str, object] = {"ok": True, "command": "navigate", "action": action, "html_bytes": len(html)}
+        res_payload: dict[str, object] = {
+            "ok": True,
+            "command": "navigate",
+            "action": action,
+            "allowed_by": allowed_by,
+            "html_bytes": len(html),
+        }
         if action == "internalGalaxy":
             actual_gal, actual_sys, saved_slots = _process_navigate_galaxy(bridge, client, html, gal_int, sys_int)
             res_payload["scanned_targets"] = saved_slots

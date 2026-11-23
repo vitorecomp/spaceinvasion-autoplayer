@@ -41,8 +41,6 @@ from backend.runtime.api.payloads.dashboard import (
     GalaxySweepPayload,
     GameStatePayload,
     HealthPayload,
-    PageFrameInfo,
-    PageFramesPayload,
     PlanetGoalEntry,
     PodmanStatusPayload,
     SettingGroupSchemaPayload,
@@ -71,6 +69,11 @@ from backend.runtime.api.payloads.intel import (
     ShipLedgerShipCount,
     ShipLedgerSummary,
     UniverseResearchMaxRow,
+)
+from backend.runtime.api.payloads.navigate import (
+    NavigatePayload,
+    PageFrameInfo,
+    PageFramesPayload,
 )
 from backend.runtime.api.payloads.planners import (
     ConfigOptimizerActiveRun,
@@ -229,6 +232,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     SettingsSchemaPayload,
     PageFrameInfo,
     PageFramesPayload,
+    NavigatePayload,
 )
 
 __all__ = [
@@ -288,6 +292,7 @@ __all__ = [
     "HourlyProductionPoint",
     "LootRecycleBucket",
     "LootRecycleSummary",
+    "NavigatePayload",
     "NotificationItem",
     "NotificationsState",
     "PAGE_TITLES",
