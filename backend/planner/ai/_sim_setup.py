@@ -171,7 +171,7 @@ def _prepare_rates_and_setup(
     tuple[Vec4, Vec4, int | None, int, float, float],
     tuple[tuple[float, ...], tuple[float, ...], Vec4],
     tuple[Vec4, Vec4, Vec4],
-    tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[int], int],
+    tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[Vec4], list[int], int],
 ]:
     args_t = validate_simulator_args(
         spare_percent=spare_percent,
@@ -293,8 +293,9 @@ def build_problem_data(
         payback_econ_building=pb_t[3],
         is_economy_step=pb_t[4],
         is_payback_extra=pb_t[5],
-        initial_non_econ_reserved_fields=pb_t[6],
-        required_target_step_count=pb_t[7],
+        step_capacity_gain=pb_t[6],
+        initial_non_econ_reserved_fields=pb_t[7],
+        required_target_step_count=pb_t[8],
         chains=_index_step_chains(steps, kind, step_planet, planet_count, planet_count),
     )
 

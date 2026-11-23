@@ -55,6 +55,7 @@
     "wins": 0
    },
    "per_target": {},
+   "starbase_station_cooldowns": {},
    "telemetry_summary": {
     "action_count": 22,
     "action_history": {

@@ -222,6 +222,31 @@ def _query_hub_convoy_stats_24h(session: Session, *, now: float) -> dict[str, ob
     return {"flights_24h": flights, "sent_24h": {k: cap_json_int(v) for k, v in sent.items()}}
 
 
+def _query_starbase_station_cooldowns(session: Session, *, now: float) -> dict[int, float]:
+    """Return latest executed Starbase gather `STATION` timestamp per origin planet within trailing 2 hours."""
+    since_ts = max(0.0, float(now) - 7200.0)
+    rows = session.execute(
+        select(ActionHistory.planet_id, ActionHistory.ts, ActionHistory.reason)
+        .where(
+            ActionHistory.kind == "STATION",
+            ActionHistory.executed == 1,
+            ActionHistory.dry_run == 0,
+            ActionHistory.ts >= since_ts,
+        )
+        .order_by(ActionHistory.ts.desc())
+    ).all()
+    out: dict[int, float] = {}
+    for raw_pid, raw_ts, raw_reason in rows:
+        pid = to_int(raw_pid, 0)
+        ts_val = to_float(raw_ts, 0.0)
+        reason_s = str(raw_reason or "")
+        if pid <= 0 or ts_val <= 0.0 or not reason_s.startswith("Starbase program:"):
+            continue
+        if pid not in out or ts_val > out[pid]:
+            out[pid] = ts_val
+    return out
+
+
 def _serialize_battle_reports_slice(battles: Sequence[BattleSample]) -> list[dict[str, object]]:
     return [
         {
@@ -328,6 +353,7 @@ def query_raid_stats_detailed(
         "history": [r.to_dict() for r in norm_rows],
         "battle_reports": _serialize_battle_reports_slice(norm_battles),
         "hub_convoy": _query_hub_convoy_stats_24h(session, now=active_now),
+        "starbase_station_cooldowns": _query_starbase_station_cooldowns(session, now=active_now),
         "bash_blocks": bash_blocks,
         "telemetry_summary": query_full_history_summary(session) if include_telemetry_summary else {},
         "blocked_targets": blocked_targets,

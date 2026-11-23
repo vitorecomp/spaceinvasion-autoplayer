@@ -90,6 +90,7 @@ class EmpirePathSimulator:
         self.payback_econ_building = data.payback_econ_building
         self.is_economy_step = data.is_economy_step
         self.is_payback_extra = data.is_payback_extra
+        self.step_capacity_gain = data.step_capacity_gain
         self._required_target_step_count = data.required_target_step_count
         self.problem = data.problem
         self.planets = data.planets

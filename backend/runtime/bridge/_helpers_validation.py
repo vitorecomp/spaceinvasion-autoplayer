@@ -39,6 +39,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "merchant_min_trade": (1, 1_000_000_000_000, False),
     "starbase_min_weapons_factory_level": (1, 50, False),
     "starbase_first_squadron": (0, 1000, False),
+    "starbase_shipyard_max_planets": (0, 50, False),
     "solar_cells_max_per_planet": (0, 100_000, False),
 }
 
@@ -94,6 +95,8 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "ai_adaptive_execution",
     "starbase_program_enabled",
     "starbase_sink_enabled",
+    "starbase_colony_shipyards_enabled",
+    "starbase_station_to_hub_enabled",
     "starbases_fly_missions",
     "hub_convoy_enabled",
 )

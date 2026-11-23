@@ -21,6 +21,8 @@ from backend.core.transport_hulls import (
     load_hub_convoy_hulls,
 )
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
+from backend.planner._starbase_gather import idle_colony_shipyard_pids
+from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _safe_strategy_int,
@@ -151,16 +153,26 @@ def _colony_surplus_and_reserve(
     priority_resource_need: Mapping[int, object] | None,
     p1_res_used: Sequence[int],
     spice_floor: int,
+    *,
+    reserve_local_starbase: bool = False,
 ) -> tuple[int, int, int, int, str]:
     resv = _planet_next_build_reserve(planet, existing_plan, priority_resource_need)
     label = _planet_next_build_label(planet, existing_plan, priority_resource_need)
+    resv_m = max(0, resv.metal)
+    resv_k = max(0, resv.kryptonite)
+    resv_s = max(0, resv.spice)
+    if reserve_local_starbase:
+        resv_m += int(STARBASE_RECIPE[1])
+        resv_k += int(STARBASE_RECIPE[2])
+        resv_s += int(STARBASE_RECIPE[3])
+        label = f"{label} + s16" if label else "Imperial starbase"
     avail_m = max(0, _safe_strategy_int(planet.resources.metal, 0)) - max(0, p1_res_used[1])
     avail_k = max(0, _safe_strategy_int(planet.resources.kryptonite, 0)) - max(0, p1_res_used[2])
     avail_s = max(0, _safe_strategy_int(planet.resources.spice, 0)) - max(0, p1_res_used[3])
-    surp_m = max(0, avail_m - max(0, resv.metal))
-    surp_k = max(0, avail_k - max(0, resv.kryptonite))
-    surp_s = max(0, avail_s - max(0, resv.spice) - spice_floor)
-    kept_total = max(0, resv.metal) + max(0, resv.kryptonite) + max(0, resv.spice) + spice_floor
+    surp_m = max(0, avail_m - resv_m)
+    surp_k = max(0, avail_k - resv_k)
+    surp_s = max(0, avail_s - resv_s - spice_floor)
+    kept_total = resv_m + resv_k + resv_s + spice_floor
     return surp_m, surp_k, surp_s, kept_total, label
 
 
@@ -226,6 +238,7 @@ def plan_hub_convoys(
     def _cap_of(key: str) -> int:
         return fleet_cargo_capacity({key: 1}, miner_spec_level=miner_spec)
 
+    local_s16_pids = idle_colony_shipyard_pids(state, cfg, hub_pid=hub.planet_id)
     out: list[PlannedAction] = []
     for planet in state.planets or ():
         if planet.planet_id == hub.planet_id or _norm_planet_type(planet) in ("raid", "asteroid"):
@@ -239,6 +252,7 @@ def plan_hub_convoys(
             priority_resource_need,
             p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
             spice_floor,
+            reserve_local_starbase=planet.planet_id in local_s16_pids,
         )
         surp_tot = surp_m + surp_k + surp_s
         if surp_tot <= 0 or surp_tot < min_load:

@@ -197,6 +197,9 @@ class StrategyConfig:
     starbase_min_weapons_factory_level: int = 13
     starbase_first_squadron: int = 3
     starbase_sink_enabled: bool = True
+    starbase_colony_shipyards_enabled: bool = True
+    starbase_station_to_hub_enabled: bool = True
+    starbase_shipyard_max_planets: int = 0
     starbases_fly_missions: bool = False
     shipyard_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_SHIPYARD_TARGETS))
     fleet_research_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_FLEET_RESEARCH_TARGETS))

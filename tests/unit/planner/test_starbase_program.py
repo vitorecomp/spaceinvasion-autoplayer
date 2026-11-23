@@ -194,7 +194,7 @@ class StarbaseProgramTests(unittest.TestCase):
 
     def test_transport_for_factory_and_squadron_but_never_sink_and_respects_reserve(self) -> None:
         donor_res = Resources(10_000_000, 10_000_000, 10_000_000, 5_000_000)
-        donor = _hub(pid=102, coords="02:380:13", b9=13, res=donor_res, ships={"s2": 300})
+        donor = _hub(pid=102, coords="02:380:13", b9=8, res=donor_res, ships={"s2": 300})
         res_done = {"r2": 10, "r3": 10, "r6": 10, "r13": 10, "r15": 2, "r14": 6}
 
         # Squadron shortfall triggers P1 TRANSPORT in priority and AI hybrid modes.

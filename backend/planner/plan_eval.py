@@ -27,7 +27,7 @@ from backend.planner.plan_eval_fleet import (
     summarize_fleet_actions,
 )
 from backend.planner.provenance import classify_plan_reason
-from backend.planner.starbase_program import summarize_starbases
+from backend.planner.starbase_program import summarize_starbase_shipyards, summarize_starbases
 
 RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
 
@@ -283,6 +283,7 @@ def build_plan_eval_sample(
         "raid_cargo": summarize_raid_cargo(state, config, now_ts=now_ts),
         "hub_convoy": summarize_hub_convoy(state, config, actions=actions, now_ts=now_ts),
         "starbases": summarize_starbases(state, config),
+        "starbase_shipyards": summarize_starbase_shipyards(state, config, existing_plan=actions),
         "alien": summarize_alien_for_plan_eval(alien_status, now_ts=now_ts),
         **_summarize_payback_for_plan_eval(plan_result),
     }

@@ -17,6 +17,7 @@ from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_coold
 from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
 from backend.runtime.bridge._ledgers_plan_eval import safe_action_details
+from backend.runtime.bridge._starbase_cooldown import record_starbase_gather_cooldown_if_executed
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -357,6 +358,7 @@ def record_action_and_manual_queue(
     source: str,
 ) -> None:
     """Append action telemetry to DB, complete matching manual queue entries, and raise alerts."""
+    record_starbase_gather_cooldown_if_executed(ctx, res, dry_run=dry_run)
     if ctx.db is None:
         return
     details = safe_action_details(ctx, res.action)

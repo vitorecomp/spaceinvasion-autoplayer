@@ -613,6 +613,9 @@ export interface StrategyConfigData {
   starbase_min_weapons_factory_level?: number;
   starbase_first_squadron?: number;
   starbase_sink_enabled?: boolean;
+  starbase_colony_shipyards_enabled?: boolean;
+  starbase_station_to_hub_enabled?: boolean;
+  starbase_shipyard_max_planets?: number;
   starbases_fly_missions?: boolean;
   shipyard_targets?: Record<string, number>;
   fleet_research_targets?: Record<string, number>;
@@ -2112,6 +2115,37 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "starbase_colony_shipyards_enabled",
+          "id": "cfg-starbase_colony_shipyards_enabled",
+          "title": "Colony Starbase Shipyards",
+          "boundsLabel": "default: true · boolean",
+          "description": "Enables P2 BUILD_SHIP s16 x1 orders on non-hub colonies whose Weapons factory reaches starbase_min_weapons_factory_level, and unlocks colony b9 1->13 capacity expansion under Starbase payback when empire demand (income + 3-day stock backlog) exceeds hub shipyard capacity.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "starbase_station_to_hub_enabled",
+          "id": "cfg-starbase_station_to_hub_enabled",
+          "title": "Gather Colony Starbases to Hub",
+          "boundsLabel": "default: true · boolean",
+          "description": "Emits P2 STATION flights carrying only Imperial starbases (s16) from colonies back to the hub once a colony has no starbase queued, at most once every 2 hours per colony. Leaves starbases_fly_missions false for raids and generic ship stationing.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "starbase_shipyard_max_planets",
+          "id": "cfg-starbase_shipyard_max_planets",
+          "title": "Max Starbase Shipyard Planets",
+          "boundsLabel": "default: 0 · 0 = automatic (0–50)",
+          "description": "When 0, additional colony shipyards are unlocked automatically whenever capacity payback justifies them against hub Microsystem accelerator (b17). Values > 0 cap total active/expanded b9 >= threshold planets.",
+          "control": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 50,
+          "step": 1,
+          "unit": "planets"
+        },
+        {
           "key": "solar_cells_mode",
           "id": "cfg-solar_cells_mode",
           "title": "Solar Cells Power Mode",
@@ -2802,6 +2836,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_min_weapons_factory_level",
     "starbase_first_squadron",
     "starbase_sink_enabled",
+    "starbase_colony_shipyards_enabled",
+    "starbase_station_to_hub_enabled",
+    "starbase_shipyard_max_planets",
     "solar_cells_mode",
     "solar_cells_trial_planet_id",
     "solar_vs_fusion_cost_ratio",
@@ -2878,6 +2915,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_synth_nodes",
     "starbase_program_enabled",
     "starbase_sink_enabled",
+    "starbase_colony_shipyards_enabled",
+    "starbase_station_to_hub_enabled",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "allow_colonize",
@@ -2904,6 +2943,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "storage_warn_ratio": 0.85,
     "starbase_min_weapons_factory_level": 13,
     "starbase_first_squadron": 3,
+    "starbase_shipyard_max_planets": 0,
     "solar_vs_fusion_cost_ratio": 0.5,
     "solar_cells_max_per_planet": 1000,
     "home_galaxy_sweeps_per_day": 2,

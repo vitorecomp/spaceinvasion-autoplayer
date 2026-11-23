@@ -882,6 +882,7 @@
      "consecutive_refusals": 0,
      "pending_flights": []
     },
+    "starbase_station_cooldowns": {},
     "synth_status": {
      "active_ids": [],
      "deleted": false,

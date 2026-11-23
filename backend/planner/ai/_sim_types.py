@@ -194,6 +194,7 @@ class SimProblemData:
     payback_econ_building: list[bool]
     is_economy_step: list[bool]
     is_payback_extra: list[bool]
+    step_capacity_gain: list[Vec4]
     initial_non_econ_reserved_fields: list[int]
     required_target_step_count: int
     chains: ChainIndex
@@ -259,6 +260,7 @@ class SimulatorView(Protocol):
     payback_econ_building: list[bool]
     is_economy_step: list[bool]
     is_payback_extra: list[bool]
+    step_capacity_gain: list[Vec4]
     payback_rejected: dict[int, float | None]
     step_offer_payback_days: dict[int, float | None]
     step_enabler_payback_days: dict[int, float | None]

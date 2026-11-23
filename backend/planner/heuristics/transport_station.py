@@ -17,6 +17,7 @@ from backend.core.model import (
     extract_in_flight_station_dest_coords,
     is_undersized_fresh_colony,
 )
+from backend.planner._starbase_gather import plan_starbase_gather_actions
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _safe_strategy_int,
@@ -323,7 +324,7 @@ def plan_interplanet_stationing(
     in one-way trips to other owned colonies so each colony utilizes its independent per-planet
     `Fleet base` (`b10`) slots for parallel `ATTACK` and `RECYCLE` missions.
     """
-    _ = existing_plan, now_ts
+    gather_actions = plan_starbase_gather_actions(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
     if not getattr(cfg, "allow_transport", False) or not getattr(cfg, "allow_multi_planet", True):
         return []
     if len(state.planets or ()) < 2:
@@ -335,8 +336,10 @@ def plan_interplanet_stationing(
 
     combat_keys = _station_combat_keys(cfg)
     recipients, donors = _select_station_recipients_and_donors(state, cfg)
+    gather_pids = {a.planet_id for a in gather_actions}
+    donors = [d for d in donors if d.planet_id not in gather_pids]
     if not recipients or not donors:
-        return []
+        return gather_actions
 
     donor_pool, donor_keep_min = _build_station_pools(donors, combat_keys)
     needy_rec_count = sum(1 for r in recipients if _planet_rec_count(r) < 2)
@@ -369,4 +372,4 @@ def plan_interplanet_stationing(
         if any(k in best_bundle for k in combat_keys):
             needy_atk_count = max(0, needy_atk_count - 1)
         out_stations.append(_format_station_action(state, best_donor, dest, norm_dest, best_bundle))
-    return out_stations
+    return [*gather_actions, *out_stations]
