@@ -12,11 +12,11 @@ import pytest
 
 from backend.combat.cargo import plan_escape_flight
 from backend.combat.flight import BashTracker
-from backend.combat.simulator import simulate_raid_outcome
+from backend.combat.simulator import simulate_combat_matchup, simulate_raid_outcome
+from backend.combat.specs import plunder_percent_for_specs, spacia_attack_limit_for_specs
 from backend.parsing.fleet_page import parse_send_fleet_mission_block
 from backend.parsing.models import SpyReport
 from backend.combat.points import build_combat_overview
-from backend.combat.simulator import simulate_combat_matchup
 from backend.core.config import StrategyConfig
 from backend.core.model import (
     EnergyBalance,
@@ -231,3 +231,20 @@ class TestCombatInvariants(unittest.TestCase):
         # Once the server bash cooldown expires, the exemption and the count apply again.
         self.assertTrue(tracker.can_attack(inactive_target, is_inactive=True, timestamp=t0 + 600.0 + cooldown_s + 1.0))
         self.assertTrue(tracker.can_attack(other_spacia, is_spacia=True, timestamp=t0 + 600.0 + cooldown_s + 1.0))
+
+        # Specialization raises the 24h Spacia cap (3 + Fleeter/Researcher extras) while keeping active targets at 3.
+        max_specs = {"fleeter": 4, "researcher": 4}
+        self.assertEqual(spacia_attack_limit_for_specs(max_specs), 6)
+        self.assertEqual(plunder_percent_for_specs({"fleeter": 2}), 57)
+        spec_tracker = BashTracker(specs=max_specs)
+        for idx in range(3):
+            spec_tracker.record_attack(active_target, timestamp=t0 + idx * 60.0)
+        self.assertFalse(spec_tracker.can_attack(active_target, timestamp=t0 + 300.0))
+        for idx in range(5):
+            spec_tracker.record_attack(spacia_target, timestamp=t0 + idx * 60.0)
+        self.assertTrue(spec_tracker.can_attack(spacia_target, is_inactive=True, is_spacia=True, timestamp=t0 + 600.0))
+        spec_tracker.record_attack(spacia_target, timestamp=t0 + 600.0)
+        self.assertFalse(spec_tracker.can_attack(spacia_target, is_inactive=True, is_spacia=True, timestamp=t0 + 700.0))
+        # A server bash-block banner still overrides the specialization Spacia limit until reset.
+        spec_tracker.record_block(other_spacia, t0 + 600.0 + cooldown_s, reason=reason)
+        self.assertFalse(spec_tracker.can_attack(other_spacia, is_spacia=True, timestamp=t0 + 700.0))

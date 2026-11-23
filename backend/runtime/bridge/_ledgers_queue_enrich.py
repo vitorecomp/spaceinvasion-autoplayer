@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 
 from backend.combat.cargo import fleet_cargo_capacity
+from backend.combat.specs import plunder_percent_for_specs
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, QueueJob, Resources, is_in_flight_fleet_job
 from backend.runtime.bridge._context import BridgeContext
@@ -61,16 +62,17 @@ def _compute_expected_attack_cargo(
     trow: Mapping[str, object] | None,
     det_s: str,
     miner_lvl: int,
+    plunder_pct: int,
 ) -> Resources | None:
     if not isinstance(trow, Mapping):
         return None
     raw_res = trow.get("resources")
     res_src: Mapping[str, object] = raw_res if isinstance(raw_res, Mapping) else trow
     plunder = Resources(
-        pig_iron=max(0, safe_api_int(res_src.get("pig_iron", 0), 0)) // 2,
-        metal=max(0, safe_api_int(res_src.get("metal", 0), 0)) // 2,
-        kryptonite=max(0, safe_api_int(res_src.get("kryptonite", 0), 0)) // 2,
-        spice=max(0, safe_api_int(res_src.get("spice", 0), 0)) // 2,
+        pig_iron=(max(0, safe_api_int(res_src.get("pig_iron", 0), 0)) * plunder_pct) // 100,
+        metal=(max(0, safe_api_int(res_src.get("metal", 0), 0)) * plunder_pct) // 100,
+        kryptonite=(max(0, safe_api_int(res_src.get("kryptonite", 0), 0)) * plunder_pct) // 100,
+        spice=(max(0, safe_api_int(res_src.get("spice", 0), 0)) * plunder_pct) // 100,
     )
     if plunder.is_zero():
         return None
@@ -128,6 +130,7 @@ def _enrich_single_fleet_job(
     *,
     raid_by_coords: Mapping[str, Mapping[str, object]],
     miner_lvl: int,
+    plunder_pct: int,
     used_dispatch_idxs: set[int],
 ) -> tuple[QueueJob, bool]:
     name_s = str(q.name or "")
@@ -146,7 +149,7 @@ def _enrich_single_fleet_job(
     delivered = bool(q.delivered)
 
     if is_attack and not is_ret and exp_cargo is None and dest_coords:
-        exp_cargo = _compute_expected_attack_cargo(raid_by_coords.get(dest_coords), det_s, miner_lvl)
+        exp_cargo = _compute_expected_attack_cargo(raid_by_coords.get(dest_coords), det_s, miner_lvl, plunder_pct)
     elif is_recycle and not is_ret and exp_cargo is None and dest_coords:
         exp_cargo = _compute_expected_recycle_cargo(ctx, raid_by_coords, dest_coords, det_s, miner_lvl)
     elif is_transport and not is_ret:
@@ -193,6 +196,7 @@ def enrich_active_queues(
                 if nc:
                     raid_by_coords[nc] = row
     miner_lvl = safe_api_int(state.specs.get("miner", 0), 0)
+    plunder_pct = plunder_percent_for_specs(state.specs)
     used_dispatch_idxs = _reserve_outbound_dispatch_indices(ctx, queues)
     changed = False
     enriched_jobs: list[QueueJob] = []
@@ -201,7 +205,12 @@ def enrich_active_queues(
             enriched_jobs.append(q)
             continue
         upd_q, did = _enrich_single_fleet_job(
-            ctx, q, raid_by_coords=raid_by_coords, miner_lvl=miner_lvl, used_dispatch_idxs=used_dispatch_idxs
+            ctx,
+            q,
+            raid_by_coords=raid_by_coords,
+            miner_lvl=miner_lvl,
+            plunder_pct=plunder_pct,
+            used_dispatch_idxs=used_dispatch_idxs,
         )
         changed = changed or did
         enriched_jobs.append(upd_q)

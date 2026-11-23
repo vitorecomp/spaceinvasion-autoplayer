@@ -277,7 +277,7 @@ def apply_raid_transport_ship_colony_effects(
             or "inactive" in reason_l
             or "yellow" in reason_l
         )
-        # A raid on a Spacia counts toward its three attacks in 24 hours; one on an inactive player does not.
+        # A raid on a Spacia counts toward its 24-hour attack limit; one on an inactive player does not.
         ctx.db.record_raid(t_coords, is_exempt=is_inactive and not is_spacia, outcome=res.message)
         state_cache.refresh_raid_targets_locked(limit=100, state_override=state)
 

@@ -50,14 +50,20 @@ class _CombatGatewayMixin(_GatewayCore):
                 include_telemetry_summary=include_telemetry_summary,
             )
 
-    def load_bash_tracker(self, *, now: float | None = None) -> BashTracker:
+    def load_bash_tracker(
+        self,
+        *,
+        now: float | None = None,
+        spacia_max_24h: int | None = None,
+        specs: Mapping[str, object] | None = None,
+    ) -> BashTracker:
         """Load 24h non-exempt raids and active target cooldown blocks into a `BashTracker`."""
         ref = _safe_float(now, time.time()) if now is not None else time.time()
         cutoff, skew_max = ref - 24 * 3600, ref + 60.0
         with self._store.session() as session:
             raids = query_recent_raids_for_bash(session, cutoff_ts=cutoff)
             blocks = query_active_blocked_targets(session, now_ts=ref)
-        tracker = BashTracker()
+        tracker = BashTracker(spacia_max_24h=spacia_max_24h, specs=specs)
         for coords, ts_val, is_exempt in raids:
             if not is_exempt and cutoff <= ts_val <= skew_max:
                 tracker.record_attack(coords, timestamp=ts_val)

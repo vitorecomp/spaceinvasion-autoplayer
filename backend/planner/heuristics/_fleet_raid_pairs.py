@@ -14,6 +14,7 @@ from backend.combat.raid_fleet import (
     too_small_for_capped_target,
 )
 from backend.combat.simulator import RaidRecommendation, score_raid_target
+from backend.combat.specs import plunder_percent_for_specs
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS
@@ -88,7 +89,15 @@ def _score_pair(
     docked: dict[str, int],
 ) -> _AttackCandidate | None:
     """Score a raid from `origin` on the target of `entry` with the hulls still `docked` there."""
-    ships = select_raid_fleet(docked, entry.report, origin.coords, entry.norm_coords, researches=state.researches)
+    plunder_pct = plunder_percent_for_specs(getattr(state, "specs", None))
+    ships = select_raid_fleet(
+        docked,
+        entry.report,
+        origin.coords,
+        entry.norm_coords,
+        researches=state.researches,
+        plunder_percent=plunder_pct,
+    )
     if not ships:
         return None
     rec = score_raid_target(
@@ -102,6 +111,7 @@ def _score_pair(
         min_loot_spice_eq=0.0 if (entry.res.is_zero() or ctx.tutorial_fight_pending) else rules.min_loot,
         allow_pvp_in_az=cfg.allow_pvp_in_az,
         timestamp=ctx.ref_now,
+        plunder_percent=plunder_pct,
     )
     if rec is None:
         return None
@@ -122,14 +132,14 @@ def _score_pair(
     rph = estimate_resource_per_hour(total_res, flight_s)
     if not ctx.tutorial_fight_pending and rules.min_rph > 0.0 and rph < rules.min_rph - 1e-6:
         return None
-    # A Spacia and an active player take three attacks in 24 hours; an inactive player has no cap.
-    # A small raid may be the first of them, never the second or third: those stay for a large fleet.
+    # Active players take 3 attacks in 24h and Spacia takes 3 plus specialization extras; inactives have no cap.
+    # A small raid may only be the first of them; subsequent attacks stay for a large fleet.
     capped = rec.is_spacia or not rec.is_inactive
     if (
         capped
         and ctx.pools.has_attack_fleet
         and not ctx.tutorial_fight_pending
-        and too_small_for_capped_target(ships, entry.report, rules.capped_floor)
+        and too_small_for_capped_target(ships, entry.report, rules.capped_floor, plunder_percent=plunder_pct)
         and ctx.bash_tracker.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now) > 0
     ):
         return _AttackCandidate(
