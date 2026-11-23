@@ -47,6 +47,8 @@ from backend.parsing.models import (
     ResearchOffer,
     Resources,
     RunningResearchRow,
+    SpeedBonusStatus,
+    SpeedBonusTier,
     SpyReport,
     TutorialStatus,
     TutorialTask,
@@ -70,6 +72,7 @@ from backend.parsing.pages import (
     parse_running_research_row,
     parse_unit_factory_page,
 )
+from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.spy import (
     is_non_spy_notice_text,
     parse_spy_messages_html,
@@ -96,6 +99,8 @@ __all__ = [
     "Resources",
     "RunningResearchRow",
     "SHIP_SLUG_BY_KEY",
+    "SpeedBonusStatus",
+    "SpeedBonusTier",
     "SpyReport",
     "TutorialStatus",
     "TutorialTask",
@@ -123,6 +128,7 @@ __all__ = [
     "parse_research_queue_timer",
     "parse_running_research_row",
     "parse_send_fleet_mission_block",
+    "parse_speed_bonus",
     "parse_spy_messages_html",
     "parse_spy_report_html",
     "parse_station_ships_spec",

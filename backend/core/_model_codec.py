@@ -20,6 +20,8 @@ from backend.core._model_types import (
     QueueJob,
     ResearchOffer,
     Resources,
+    SpeedBonusStatus,
+    SpeedBonusTier,
     TutorialStatus,
     TutorialTask,
     UnitOffer,
@@ -214,6 +216,43 @@ def _queues_and_offers_from_mapping(
     return tuple(queues), alerts, tuple(res_offers)
 
 
+def _nonneg_opt_int(raw: object) -> int | None:
+    parsed = coerce_optional_int(raw, None)
+    return cap_json_int(max(0, parsed)) if parsed is not None else None
+
+
+def _nonneg_opt_float(raw: object) -> float | None:
+    parsed = coerce_optional_finite_float(raw, None)
+    return parsed if (parsed is not None and parsed >= 0.0) else None
+
+
+def _speed_bonus_from_mapping(raw_sb: object) -> SpeedBonusStatus | None:
+    if not isinstance(raw_sb, Mapping):
+        return None
+    raw_active = raw_sb.get("active")
+    active = raw_active if isinstance(raw_active, bool) else None
+    tiers: list[SpeedBonusTier] = []
+    for item in safe_sequence(raw_sb.get("tiers")):
+        if not isinstance(item, Mapping):
+            continue
+        share = coerce_optional_finite_float(item.get("max_spice_share_pct"), None)
+        fac = coerce_optional_finite_float(item.get("factor"), None)
+        if share is not None and share > 0.0 and fac is not None and fac > 0.0:
+            tiers.append(SpeedBonusTier(max_spice_share_pct=share, factor=fac))
+    return SpeedBonusStatus(
+        active=active,
+        active_factor=_nonneg_opt_float(raw_sb.get("active_factor")),
+        active_until_text=safe_optional_state_str(raw_sb.get("active_until_text")),
+        active_until_ts=_nonneg_opt_float(raw_sb.get("active_until_ts")),
+        spice_first=_nonneg_opt_int(raw_sb.get("spice_first")),
+        spice_own=_nonneg_opt_int(raw_sb.get("spice_own")),
+        current_factor=_nonneg_opt_float(raw_sb.get("current_factor")),
+        points_goal=_nonneg_opt_int(raw_sb.get("points_goal")),
+        points_left=_nonneg_opt_int(raw_sb.get("points_left")),
+        tiers=tuple(tiers),
+    )
+
+
 def game_state_from_dict(data: Mapping[str, object]) -> GameState:
     """Reconstruct a typed ``GameState`` from serialized JSON (e.g. ``GET /state``)."""
     if not isinstance(data, Mapping):
@@ -262,6 +301,7 @@ def game_state_from_dict(data: Mapping[str, object]) -> GameState:
         account_rank=max(0, acc_rank) if acc_rank is not None else None,
         raid_targets=tuple(raid_targets),
         raid_stats=raid_stats,
+        speed_bonus=_speed_bonus_from_mapping(data.get("speed_bonus")),
     )
 
 

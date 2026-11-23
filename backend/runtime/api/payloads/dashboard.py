@@ -80,6 +80,30 @@ class TutorialState:
 
 
 @dataclass(frozen=True)
+class SpeedBonusTierItem:
+    """Single tier row of the universe Speed-Up table."""
+
+    max_spice_share_pct: float = field(default=0.0, metadata=OPT)
+    factor: float = field(default=1.0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class SpeedBonusState:
+    """Serialized header speed-bonus status block inside `GameStatePayload`."""
+
+    active: bool | None = field(default=None, metadata=OPT)
+    active_factor: float | None = field(default=None, metadata=OPT)
+    active_until_text: str | None = field(default=None, metadata=OPT)
+    active_until_ts: float | None = field(default=None, metadata=OPT)
+    spice_first: int | None = field(default=None, metadata=OPT)
+    spice_own: int | None = field(default=None, metadata=OPT)
+    current_factor: float | None = field(default=None, metadata=OPT)
+    points_goal: int | None = field(default=None, metadata=OPT)
+    points_left: int | None = field(default=None, metadata=OPT)
+    tiers: list[SpeedBonusTierItem] = field(default_factory=list, metadata=OPT)
+
+
+@dataclass(frozen=True)
 class GameStatePayload:
     """Serialized `GameState` embedded inside `/state` and `/dashboard`."""
 
@@ -90,6 +114,7 @@ class GameStatePayload:
     nickname: str = field(default="", metadata=OPT)
     timestamp: float = field(default=0.0, metadata=OPT)
     speedup_factor: float = field(default=1.0, metadata=OPT)
+    speed_bonus: SpeedBonusState | None = field(default=None, metadata=OPT)
     active_planet_id: int = field(default=0, metadata=OPT)
     planets: list[PlanetData] = field(default_factory=list, metadata=OPT)
     researches: dict[str, int] = field(default_factory=dict, metadata=OPT)

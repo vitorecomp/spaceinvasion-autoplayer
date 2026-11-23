@@ -217,6 +217,7 @@ def dashboard_state_sig(
         dash_state.fleet_alerts,
         dash_state.research_offers,
         freeze_sig_tree(dash_state.speedup_factor),
+        dash_state.speed_bonus,
         dash_state.newbie_protection,
         freeze_sig_tree(dash_state.account_points),
         dash_state.account_rank,

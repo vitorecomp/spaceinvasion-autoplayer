@@ -1613,6 +1613,7 @@
     "fleeter": 0,
     "miner": 0
    },
+   "speed_bonus": null,
    "speedup_factor": 4.0,
    "timestamp": 1700000000.0,
    "tutorial": null,

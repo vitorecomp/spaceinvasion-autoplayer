@@ -239,20 +239,14 @@ def carry_forward_prev_queues_and_metadata(
         active_pid = state.active_planet_id
         if not observed_active_planet and prev.active_planet_id is not None and prev.active_planet_id in planet_ids:
             active_pid = prev.active_planet_id
-        tutorial = state.tutorial
-        speedup = state.speedup_factor
-        newbie = state.newbie_protection
-        alerts = state.fleet_alerts
-        queues = state.active_queues
+        tutorial, speedup, speed_bonus = state.tutorial, state.speedup_factor, state.speed_bonus
+        newbie, alerts, queues = state.newbie_protection, state.fleet_alerts, state.active_queues
         if not fetched_home:
-            if tutorial is None and prev.tutorial is not None:
-                tutorial = prev.tutorial
-            if speedup is None and prev.speedup_factor is not None:
-                speedup = prev.speedup_factor
-            if not newbie and prev.newbie_protection:
-                newbie = True
-            if not alerts and prev.fleet_alerts:
-                alerts = prev.fleet_alerts
+            tutorial = tutorial if tutorial is not None else prev.tutorial
+            speedup = speedup if speedup is not None else prev.speedup_factor
+            speed_bonus = speed_bonus if speed_bonus is not None else prev.speed_bonus
+            newbie = newbie or prev.newbie_protection
+            alerts = alerts or prev.fleet_alerts
             if prev.active_queues:
                 refreshed_cats: set[str] = set()
                 if fetched_buildings:
@@ -284,6 +278,7 @@ def carry_forward_prev_queues_and_metadata(
             active_planet_id=active_pid,
             tutorial=tutorial,
             speedup_factor=speedup,
+            speed_bonus=speed_bonus,
             newbie_protection=newbie,
             fleet_alerts=alerts,
             active_queues=queues,

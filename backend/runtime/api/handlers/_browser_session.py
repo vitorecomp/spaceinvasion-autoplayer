@@ -8,8 +8,8 @@ from dataclasses import replace
 import logging
 import time
 
-from backend.core.model import FleetAlert, GameState, PlannedAction, QueueJob, TutorialStatus
-from backend.parsing import parse_home_metadata, parse_tutorial_from_home
+from backend.core.model import FleetAlert, GameState, PlannedAction, QueueJob, SpeedBonusStatus, TutorialStatus
+from backend.parsing import parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
@@ -174,8 +174,8 @@ class BrowserCommandSession:
                 priority="interactive",
             )
         unread, account_points, account_rank = _read_menu_overlay(live_client, ov_obj)
-        active_pid, obs_active, fetched_home, tutorial, speedup, newbie, queues, alerts = _inspect_live_frame_meta(
-            live_client, ov_obj
+        active_pid, obs_active, fetched_home, tutorial, speedup, speed_bonus, newbie, queues, alerts = (
+            _inspect_live_frame_meta(live_client, ov_obj)
         )
         ov = replace(
             ov_obj,
@@ -185,6 +185,7 @@ class BrowserCommandSession:
             active_queues=queues,
             fleet_alerts=alerts,
             speedup_factor=speedup,
+            speed_bonus=speed_bonus,
             newbie_protection=newbie,
             account_points=account_points,
             account_rank=account_rank,
@@ -216,6 +217,7 @@ def _inspect_live_frame_meta(
     bool,
     TutorialStatus | None,
     float | None,
+    SpeedBonusStatus | None,
     bool,
     tuple[QueueJob, ...],
     tuple[FleetAlert, ...],
@@ -226,12 +228,13 @@ def _inspect_live_frame_meta(
     fetched_home = False
     tutorial = ov.tutorial
     speedup = ov.speedup_factor
+    speed_bonus = ov.speed_bonus
     newbie = ov.newbie_protection
     queues = ov.active_queues
     alerts = ov.fleet_alerts
     drv = client.driver
     if drv is None:
-        return active_pid, obs_active, fetched_home, tutorial, speedup, newbie, queues, alerts
+        return active_pid, obs_active, fetched_home, tutorial, speedup, speed_bonus, newbie, queues, alerts
     try:
         with client._driver_lock:
             client._switch_frame("F_Hauptframe")
@@ -254,6 +257,7 @@ def _inspect_live_frame_meta(
                     obs_active = True
                 tutorial = parse_tutorial_from_home(cur_html)
                 speedup = h_spd
+                speed_bonus = parse_speed_bonus(cur_html)
                 newbie = h_newbie
                 queues = h_q
                 alerts = h_al
@@ -265,7 +269,7 @@ def _inspect_live_frame_meta(
                 obs_active = True
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.debug("Live frame inspection skipped during cold fleet read", exc_info=True)
-    return active_pid, obs_active, fetched_home, tutorial, speedup, newbie, queues, alerts
+    return active_pid, obs_active, fetched_home, tutorial, speedup, speed_bonus, newbie, queues, alerts
 
 
 def run_browser_command(

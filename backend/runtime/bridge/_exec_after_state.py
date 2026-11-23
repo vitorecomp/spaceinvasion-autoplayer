@@ -7,7 +7,7 @@ from dataclasses import asdict, replace
 import time
 
 from backend.core.model import GameState, PlannedAction
-from backend.parsing import parse_home_metadata, parse_tutorial_from_home
+from backend.parsing import parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
@@ -202,6 +202,7 @@ def _handle_return_home(
         and "sip-tab-universe" not in ret_html.lower()
     ):
         home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(ret_html)
+        h_sb = parse_speed_bonus(ret_html)
         tut_home = parse_tutorial_from_home(ret_html)
         p_ids = {p.planet_id for p in after_state.planets}
         updated = replace(
@@ -211,6 +212,7 @@ def _handle_return_home(
             fleet_alerts=h_al,
             newbie_protection=bool(h_newbie),
             speedup_factor=h_spd if h_spd is not None else after_state.speedup_factor,
+            speed_bonus=h_sb if h_sb is not None else after_state.speed_bonus,
             active_planet_id=(
                 home_pid if (home_pid is not None and home_pid in p_ids) else after_state.active_planet_id
             ),

@@ -27,6 +27,7 @@ from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_timers_and_slots,
     hydrate_transport_and_spend_ledgers,
 )
+from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
 from backend.session.executor import ExecutionResult
 
 _LOGGER = logging.getLogger(__name__)
@@ -260,6 +261,14 @@ class BridgeLifecycleService:
                         db.acknowledge_notification(nid)
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.warning("Failed to acknowledge CAPTCHA notifications", exc_info=True)
+
+    def sync_speed_bonus_alarm_locked(self, state: GameState, *, now_ts: float | None = None) -> str:
+        """Raise, keep, or clear the persistent speed-bonus alarm notification from ``state``."""
+        try:
+            return sync_speed_bonus_alarm_for_db(self._ctx.db, state.speed_bonus, now_ts=now_ts)
+        except BRIDGE_RUNTIME_ERRORS:
+            _LOGGER.warning("Failed to sync speed bonus alarm notification", exc_info=True)
+            return "noop"
 
     def get_notifications_summary_locked(self, *, limit: int = 30) -> dict[str, object]:
         """Return active notifications and unread count."""

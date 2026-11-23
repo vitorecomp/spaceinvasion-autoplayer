@@ -1058,12 +1058,31 @@ export interface TutorialState {
   tasks?: TutorialTaskItem[];
 }
 
+export interface SpeedBonusTierItem {
+  max_spice_share_pct?: number;
+  factor?: number;
+}
+
+export interface SpeedBonusState {
+  active?: boolean | null;
+  active_factor?: number | null;
+  active_until_text?: string | null;
+  active_until_ts?: number | null;
+  spice_first?: number | null;
+  spice_own?: number | null;
+  current_factor?: number | null;
+  points_goal?: number | null;
+  points_left?: number | null;
+  tiers?: SpeedBonusTierItem[];
+}
+
 export interface GameStatePayload {
   universe_id?: number;
   user_id?: number;
   nickname?: string;
   timestamp?: number;
   speedup_factor?: number;
+  speed_bonus?: SpeedBonusState | null;
   active_planet_id?: number;
   planets?: PlanetData[];
   researches?: Record<string, number>;

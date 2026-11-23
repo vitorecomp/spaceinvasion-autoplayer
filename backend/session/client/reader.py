@@ -10,13 +10,14 @@ from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.common.by import By
 
 from backend.parsing.account_pages import parse_daily_login_bonus
-from backend.parsing.models import FleetAlert, GameState, QueueJob, TutorialStatus
+from backend.parsing.models import FleetAlert, GameState, QueueJob, SpeedBonusStatus, TutorialStatus
 from backend.parsing.overview import (
     parse_home_metadata,
     parse_menu_status,
     parse_planets_overview_json,
     parse_unread_banner_count,
 )
+from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.tutorial import parse_tutorial_from_home
 from backend.session.auth import SpaceInvasionAuthError, detect_antibot_challenge
 from backend.session.client._protocols import (
@@ -228,14 +229,23 @@ class StateSnapshotReader:
         home_html: str,
         raw_main_html: str,
         main_url: str,
-    ) -> tuple[TutorialStatus | None, int | None, float | None, bool, tuple[QueueJob, ...], tuple[FleetAlert, ...]]:
+    ) -> tuple[
+        TutorialStatus | None,
+        int | None,
+        float | None,
+        SpeedBonusStatus | None,
+        bool,
+        tuple[QueueJob, ...],
+        tuple[FleetAlert, ...],
+    ]:
         if home_html:
             tutorial = parse_tutorial_from_home(home_html)
             active_pid, speedup, newbie, queues, alerts = parse_home_metadata(home_html)
+            speed_bonus = parse_speed_bonus(home_html)
             self._state.last_home_daily_bonus_present = bool(parse_daily_login_bonus(home_html).get("present", False))
-            return tutorial, active_pid, speedup, newbie, queues, alerts
+            return tutorial, active_pid, speedup, speed_bonus, newbie, queues, alerts
         self._state.last_home_daily_bonus_present = None
-        return None, extract_selected_planet_id(raw_main_html, main_url), None, False, (), ()
+        return None, extract_selected_planet_id(raw_main_html, main_url), None, None, False, (), ()
 
     def read_full_snapshot(
         self,
@@ -260,7 +270,7 @@ class StateSnapshotReader:
         main_url, raw_main_html, home_html, has_portal_redirect = self._read_main_frame_context(
             include_home=include_home, priority=priority
         )
-        tutorial, active_pid, speedup, newbie, queues, alerts = self._parse_home_fields(
+        tutorial, active_pid, speedup, speed_bonus, newbie, queues, alerts = self._parse_home_fields(
             home_html, raw_main_html, main_url
         )
 
@@ -326,6 +336,7 @@ class StateSnapshotReader:
             fleet_alerts=alerts,
             research_offers=research_offers,
             speedup_factor=speedup,
+            speed_bonus=speed_bonus,
             newbie_protection=newbie,
             account_points=account_points,
             account_rank=account_rank,
