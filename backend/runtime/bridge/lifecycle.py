@@ -12,11 +12,7 @@ from backend.core.model import GameState
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
-from backend.runtime.bridge._helpers import (
-    BRIDGE_RUNTIME_ERRORS,
-    bounded_api_str,
-    redact_api_payload,
-)
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
 from backend.runtime.bridge._lifecycle_gates import (
     ack_gate_notifications_locked,
     record_gate_pause,
@@ -31,6 +27,7 @@ from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_transport_and_spend_ledgers,
 )
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
+from backend.runtime.bridge.merchant_status import get_merchant_status, is_merchant_post_end_open_failure
 from backend.runtime.bridge.universe_guard import (
     UniverseMismatchError,
     is_universe_mismatch_blocked,
@@ -300,6 +297,10 @@ class BridgeLifecycleService:
         if db is None or res.dry_run:
             return None
         if res.executed and res.validated:
+            return None
+        if res.action.kind == "MERCHANT_TRADE" and is_merchant_post_end_open_failure(
+            get_merchant_status(self._ctx), res, now_ts=time.time()
+        ):
             return None
         if res.action.kind == "ALIEN_ATTACK" and isinstance(res.details, Mapping):
             raw_flight_err = res.details.get("last_alien_flight_error")

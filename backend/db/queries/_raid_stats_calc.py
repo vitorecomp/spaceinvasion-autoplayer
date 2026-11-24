@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import json
 import math
 import time
 
@@ -11,8 +12,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import safe_big_ratio
+from backend.core.coords import extract_coords_from_text
 from backend.db.dto import TargetRaidStats
-from backend.db.models import BattleReport
+from backend.db.models import ActionHistory, BattleReport
 from backend.db.repos._helpers import (
     RESOURCE_KEYS,
     clamp_int64,
@@ -215,11 +217,98 @@ def aggregate_raid_slice_dict(
     }
 
 
+def _parse_attack_details(raw: object) -> Mapping[str, object]:
+    if isinstance(raw, Mapping):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, Mapping):
+                return parsed
+        except (ValueError, TypeError):
+            return {}
+    return {}
+
+
+def attach_battle_report_origins(
+    session: Session,
+    battles: Sequence[BattleSample],
+    *,
+    max_flight_s: float = 172_800.0,
+) -> list[tuple[int | None, str]]:
+    """Match battle samples 1:1 against executed `ATTACK` launches in `action_history` by target and ETA."""
+    if not battles:
+        return []
+    valid_ts = [b.ts for b in battles if b.ts > 0.0]
+    if not valid_ts:
+        return [(None, "") for _ in battles]
+    min_ts = max(0.0, min(valid_ts) - max_flight_s)
+    max_ts = max(valid_ts) + 120.0
+    rows = session.execute(
+        select(
+            ActionHistory.id,
+            ActionHistory.ts,
+            ActionHistory.planet_id,
+            ActionHistory.planet_coords,
+            ActionHistory.target_name,
+            ActionHistory.details_json,
+        )
+        .where(
+            ActionHistory.kind == "ATTACK",
+            ActionHistory.executed == 1,
+            ActionHistory.dry_run == 0,
+            ActionHistory.ts >= min_ts,
+            ActionHistory.ts <= max_ts,
+        )
+        .order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())
+    ).all()
+    if not rows:
+        return [(None, "") for _ in battles]
+
+    dispatches_by_target: dict[str, list[tuple[int, float, int | None, str, float]]] = {}
+    for row_id, raw_ts, raw_pid, raw_coords, raw_target, raw_details in rows:
+        target_c = normalize_coords(extract_coords_from_text(str(raw_target or "")))
+        if not target_c:
+            continue
+        details = _parse_attack_details(raw_details)
+        pid_i = to_int(details.get("origin_planet_id"), 0) or to_int(raw_pid, 0)
+        orig_c = normalize_coords(str(raw_coords or ""))
+        if pid_i <= 0 and not orig_c:
+            continue
+        rt_s = to_float(details.get("flight_seconds_round_trip"), 0.0)
+        one_way_s = rt_s / 2.0 if rt_s > 0.0 else 0.0
+        dispatches_by_target.setdefault(target_c, []).append(
+            (to_int(row_id, 0), to_float(raw_ts, 0.0), pid_i if pid_i > 0 else None, orig_c, one_way_s)
+        )
+
+    consumed: set[int] = set()
+    origins: list[tuple[int | None, str]] = []
+    for battle in battles:
+        cands = dispatches_by_target.get(battle.target_coords, ())
+        best_item: tuple[int, float, int | None, str, float] | None = None
+        best_err = 1e18
+        for disp in cands:
+            aid, d_ts, _pid, _oc, one_way_s = disp
+            if aid in consumed or d_ts > battle.ts + 120.0 or (battle.ts - d_ts) > max_flight_s:
+                continue
+            err = abs((d_ts + one_way_s) - battle.ts) if one_way_s > 0.0 else (battle.ts - d_ts)
+            if err < best_err:
+                best_err = err
+                best_item = disp
+        if best_item is not None:
+            consumed.add(best_item[0])
+            origins.append((best_item[2], best_item[3]))
+        else:
+            origins.append((None, ""))
+    return origins
+
+
 __all__ = [
     "BattleSample",
     "LaunchSample",
     "aggregate_raid_slice_dict",
     "aggregate_raid_slice_dto",
+    "attach_battle_report_origins",
     "load_norm_battle_samples",
     "normalize_battle_sample",
 ]

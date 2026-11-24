@@ -375,6 +375,9 @@ def sync_space_pass_if_due(
         _LOGGER.debug("Periodic internalSpacePass status read failed", exc_info=True)
         return False
     record_space_pass_observed(ctx, parse_space_pass(html), ts=eff_now)
+    from backend.runtime.bridge.merchant_status import recheck_merchant_after_space_pass_read
+
+    recheck_merchant_after_space_pass_read(ctx, client, priority=priority, now_ts=eff_now)
     return True
 
 

@@ -16,6 +16,7 @@ from backend.db.queries._raid_stats_calc import (
     BattleSample,
     LaunchSample,
     aggregate_raid_slice_dict,
+    attach_battle_report_origins,
     load_norm_battle_samples,
 )
 from backend.db.queries._shipyard_ledger import query_shipyard_orders_72h
@@ -249,9 +250,14 @@ def _query_starbase_station_cooldowns(session: Session, *, now: float) -> dict[i
     return out
 
 
-def _serialize_battle_reports_slice(battles: Sequence[BattleSample]) -> list[dict[str, object]]:
-    return [
-        {
+def _serialize_battle_reports_slice(
+    battles: Sequence[BattleSample],
+    origins: Sequence[tuple[int | None, str]] | None = None,
+) -> list[dict[str, object]]:
+    recent = battles[-500:]
+    out: list[dict[str, object]] = []
+    for idx, b in enumerate(recent):
+        row: dict[str, object] = {
             "ts": b.ts,
             "won": b.won,
             "outcome": b.outcome,
@@ -261,8 +267,14 @@ def _serialize_battle_reports_slice(battles: Sequence[BattleSample]) -> list[dic
             "spice": b.loot["spice"],
             "loot": dict(b.loot),
         }
-        for b in battles[-500:]
-    ]
+        if origins is not None and idx < len(origins):
+            orig_pid, orig_coords = origins[idx]
+            if orig_pid is not None and orig_pid > 0:
+                row["origin_planet_id"] = orig_pid
+            if orig_coords:
+                row["origin_coords"] = orig_coords
+        out.append(row)
+    return out
 
 
 def query_raid_stats_detailed(
@@ -349,11 +361,13 @@ def query_raid_stats_detailed(
             "last_blocked_ts": to_float(sr[4], 0.0),
         }
 
+    recent_battles = norm_battles[-500:]
+    battle_origins = attach_battle_report_origins(session, recent_battles)
     return {
         "overall": overall,
         "per_target": per_target,
         "history": [r.to_dict() for r in norm_rows],
-        "battle_reports": _serialize_battle_reports_slice(norm_battles),
+        "battle_reports": _serialize_battle_reports_slice(recent_battles, battle_origins),
         "hub_convoy": _query_hub_convoy_stats_24h(session, now=active_now),
         "slot_yardstick_history": query_slot_yardstick_history_24h(session, now=active_now),
         "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),

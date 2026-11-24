@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
+import time
 
+from backend.core.merchant_status import is_merchant_window_closed
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.core.page_purpose import RANK_ACTION, page_purpose
 from backend.planner.heuristics import attach_action_etas
@@ -35,7 +37,7 @@ from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
-from backend.runtime.bridge.merchant_status import record_merchant_trade_outcome
+from backend.runtime.bridge.merchant_status import get_merchant_status, record_merchant_trade_outcome
 from backend.runtime.bridge.operator_alerts import notify_action_executed
 from backend.runtime.bridge.space_pass_auto import record_space_pass_claim_outcome
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -45,7 +47,7 @@ from backend.runtime.bridge.universe_guard import (
     verify_or_stamp_live_universe,
 )
 from backend.session.client import GameBrowserClient
-from backend.session.executor import ActionExecutor, ExecutionResult
+from backend.session.executor import ActionExecutor, ExecutionResult, build_merchant_window_closed_result
 
 
 class ActionExecutionService:
@@ -267,23 +269,32 @@ class ActionExecutionService:
             if abort_resp is not None:
                 return abort_resp
 
+        exec_state = state
+        closed_merchant_res: ExecutionResult | None = None
+        if planned.kind == "MERCHANT_TRADE":
+            ms_now = get_merchant_status(ctx)
+            exec_state = replace(state, raid_stats={**state.raid_stats, "merchant_status": ms_now})
+            if is_merchant_window_closed(ms_now, now_ts=time.time()):
+                closed_merchant_res = build_merchant_window_closed_result(planned, dry_run=dry_run)
+
         executor = ctx.pick_executor(dry_run)
         eff_confirmed = bool(active_planet_confirmed and ctx.active_planet_confirmed)
-        res: ExecutionResult | None = None
-        try:
-            if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
-                res = executor.execute_action(client, state, planned, active_planet_confirmed=eff_confirmed)
-            else:
-                res = executor.execute_action(client, state, planned)
-        finally:
-            if res is None and not dry_run:
-                raw_pid = executor.last_observed_active_planet_id
-                raw_conf = executor.last_observed_active_planet_confirmed
-                self._state_cache.sync_observed_active_planet_state(
-                    state,
-                    obs_pid=raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None,
-                    obs_confirmed=raw_conf if isinstance(raw_conf, bool) else None,
-                )
+        res: ExecutionResult | None = closed_merchant_res
+        if res is None:
+            try:
+                if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
+                    res = executor.execute_action(client, exec_state, planned, active_planet_confirmed=eff_confirmed)
+                else:
+                    res = executor.execute_action(client, exec_state, planned)
+            finally:
+                if res is None and not dry_run:
+                    raw_pid = executor.last_observed_active_planet_id
+                    raw_conf = executor.last_observed_active_planet_confirmed
+                    self._state_cache.sync_observed_active_planet_state(
+                        state,
+                        obs_pid=raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None,
+                        obs_confirmed=raw_conf if isinstance(raw_conf, bool) else None,
+                    )
 
         if client is not None:
             url_now = extract_client_current_url(client)

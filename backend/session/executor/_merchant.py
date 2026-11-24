@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
+import time
 
 from selenium.common.exceptions import WebDriverException
 
+from backend.core.merchant_status import is_merchant_window_closed
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.core.page_purpose import RANK_ACTION, RANK_PAGE_KIND, page_purpose
 from backend.parsing.trade import (
@@ -257,6 +260,29 @@ def _execute_live_merchant_trade(
     )
 
 
+def build_merchant_window_closed_result(action: PlannedAction, *, dry_run: bool) -> ExecutionResult:
+    """Return a zero-click refusal result once the Merchant window has closed."""
+    pair = decode_merchant_target_id(action.target_id)
+    amount = (
+        int(action.target_level)
+        if isinstance(action.target_level, int) and not isinstance(action.target_level, bool)
+        else 0
+    )
+    planet_id = int(action.planet_id) if action.planet_id > 0 else 0
+    details: dict[str, object] = {"window_closed": True, "planet_id": planet_id, "amount": amount}
+    if pair is not None:
+        from_id, to_id = pair
+        details.update(
+            {
+                "from": from_id,
+                "from_key": TRADE_RES_ID_TO_KEY[from_id],
+                "to": to_id,
+                "to_key": TRADE_RES_ID_TO_KEY[to_id],
+            }
+        )
+    return _abort(action, "Merchant window closed", dry_run=dry_run, details=details)
+
+
 def execute_merchant_trade_impl(
     ctx: ExecutorContext,
     selector: PlanetSelector,
@@ -265,8 +291,15 @@ def execute_merchant_trade_impl(
     action: PlannedAction,
     *,
     dry_run: bool,
+    merchant_status: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
 ) -> ExecutionResult:
     """Inspect (`dry_run=True`) or execute (`dry_run=False`) one Offer-mode Merchant trade."""
+    eff_status: object = merchant_status if merchant_status is not None else state.raid_stats.get("merchant_status")
+    eff_now = float(now_ts) if isinstance(now_ts, (int, float)) and not isinstance(now_ts, bool) else time.time()
+    if isinstance(eff_status, Mapping) and is_merchant_window_closed(eff_status, now_ts=eff_now):
+        return build_merchant_window_closed_result(action, dry_run=dry_run)
+
     pair = decode_merchant_target_id(action.target_id)
     amount = (
         int(action.target_level)
@@ -349,6 +382,7 @@ def execute_merchant_trade_impl(
 
 __all__ = [
     "MERCHANT_PRODUCTION_DRIFT_SECONDS",
+    "build_merchant_window_closed_result",
     "execute_merchant_trade_impl",
     "read_merchant_page_impl",
 ]

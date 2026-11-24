@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+import time
 
+from backend.core.merchant_status import is_merchant_window_closed
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.parsing.trade import (
     TRADE_RES_ID_TO_KEY,
@@ -17,6 +19,7 @@ from backend.runtime.api.handlers._browser_session import BrowserCommandSession,
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._helpers import sanitize_json_dict
+from backend.runtime.bridge.merchant_status import get_merchant_public_status, get_merchant_status
 
 _PROMOTED_MERCHANT_KEYS: tuple[str, ...] = (
     "planet_id",
@@ -129,10 +132,87 @@ def _build_merchant_action(
     )
 
 
+def _build_cold_window_closed_response(
+    bridge: BrowserBridgeFacade,
+    *,
+    planet_id: int,
+    from_id: int,
+    to_id: int,
+    amount: int,
+    dry_run: bool,
+) -> dict[str, object]:
+    from_key = TRADE_RES_ID_TO_KEY[from_id]
+    from_lbl = TRADE_RES_LABELS[from_id]
+    to_lbl = TRADE_RES_LABELS[to_id]
+    planned = PlannedAction(
+        priority="P1",
+        kind="MERCHANT_TRADE",
+        planet_id=planet_id,
+        planet_coords="",
+        target_id=encode_merchant_target_id(from_id, to_id),
+        target_name=f"{from_lbl} -> {to_lbl}",
+        target_level=amount,
+        cost=_cost_for_resource(from_key, amount),
+        reason=f"Operator merchant_trade {amount:,} {from_lbl} -> {to_lbl} on planet {planet_id}",
+        executable_now=True,
+    )
+    return sanitize_json_dict(
+        {
+            "ok": True,
+            "command": "merchant_trade",
+            "executed": False,
+            "validated": False,
+            "validation_error": "Merchant window closed",
+            "dry_run": dry_run,
+            "message": "Merchant window closed",
+            "action": bridge.serialize_action(planned, None),
+            "next_action": None,
+            "inspection": {
+                "window_closed": True,
+                "planet_id": planet_id,
+                "from": from_id,
+                "from_key": from_key,
+                "to": to_id,
+                "to_key": TRADE_RES_ID_TO_KEY[to_id],
+                "amount": amount,
+            },
+            "merchant_status": get_merchant_public_status(bridge.ctx),
+        }
+    )
+
+
 def _cmd_merchant_trade(bridge: BrowserBridgeFacade, params: MerchantTradeParams) -> dict[str, object]:
     from_id, to_id = _validate_resource_pair(params.from_resource, params.to)
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
+        ctx = bridge.ctx
+        if is_merchant_window_closed(get_merchant_status(ctx), now_ts=time.time()):
+            if ctx.last_state is not None:
+                planned_closed = _build_merchant_action(
+                    bridge,
+                    ctx.last_state,
+                    planet_id=params.planet_id,
+                    from_id=from_id,
+                    to_id=to_id,
+                    amount=params.amount,
+                )
+                return sanitize_json_dict(
+                    bridge.execute_and_summarize_browser(
+                        "merchant_trade",
+                        None,
+                        ctx.last_state,
+                        planned_closed,
+                        dry_run=params.dry_run,
+                    )
+                )
+            return _build_cold_window_closed_response(
+                bridge,
+                planet_id=params.planet_id,
+                from_id=from_id,
+                to_id=to_id,
+                amount=params.amount,
+                dry_run=params.dry_run,
+            )
         state = session.cached_or_fetch(
             include_buildings=False,
             include_research=False,

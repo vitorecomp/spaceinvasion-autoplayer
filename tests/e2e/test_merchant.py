@@ -385,14 +385,46 @@ def test_space_pass_auto_claim_unlocks_merchant_and_tracks_window_and_passive_ex
         assert dash["merchant_status"]["ends_ts_estimate"] == ms_after["ends_ts_estimate"]
         assert dash["merchant_status"]["sweep_from_ts"] == ms_after["sweep_from_ts"]
 
-        # 3. Advance clock past ends_ts_estimate + 5 min -> flips inactive passively with ZERO internalTrade page loads.
+        # 3. Advance clock to ends_ts_estimate - 120 s -> closes cleanly with ZERO internalTrade loads
+        #    and ZERO F_Navi reloads; executor refuses trade without any click, alert, or cooldown.
         trade_views_before_exp = len([v for v in server.page_view_log if v.get("action") == "internalTrade"])
-        clock.advance((ends_1 + 5 * 60.0 + 10.0) - clock.time())
+        navi_views_before_close = len([v for v in server.page_view_log if v.get("frame") == "F_Navi"])
+        clock.advance((ends_1 - 120.0) - clock.time())
         _get_json(h.base_url, "/state?refresh=1")
-        trade_views_after_exp = len([v for v in server.page_view_log if v.get("action") == "internalTrade"])
-        assert trade_views_after_exp == trade_views_before_exp
+        assert len([v for v in server.page_view_log if v.get("action") == "internalTrade"]) == trade_views_before_exp
+        assert len([v for v in server.page_view_log if v.get("frame") == "F_Navi"]) == navi_views_before_close
         bot_exp = _get_json(h.base_url, "/bot_status")
         assert bot_exp["merchant_status"]["active"] is False
+
+        closed_res = h.api.send_command(
+            {
+                "command": "merchant_trade",
+                "planet_id": HOME_ID,
+                "from": 1,
+                "to": 2,
+                "amount": 1_200_000,
+                "dry_run": False,
+            }
+        )
+        assert closed_res["executed"] is False
+        assert closed_res["validated"] is False
+        assert closed_res["message"] == "Merchant window closed"
+        assert closed_res["merchant_status"]["cooldown_until_ts"] is None
+        assert len([v for v in server.page_view_log if v.get("action") == "internalTrade"]) == trade_views_before_exp
+        notifs_closed = h.api.send_command({"command": "notifications_list"})
+        assert [n for n in notifs_closed["items"] if n.get("category") in ("merchant", "action_aborted")] == []
+
+        # At ends_ts_estimate + 60 s -> runs exactly ONE F_Navi menu_refresh (link still there, no newer claim
+        # -> stays inactive, zero internalTrade loads, and no repeat F_Navi refresh on next tick).
+        clock.advance((ends_1 + 60.0) - clock.time())
+        _get_json(h.base_url, "/state?refresh=1")
+        assert len([v for v in server.page_view_log if v.get("frame") == "F_Navi"]) == navi_views_before_close + 1
+        assert len([v for v in server.page_view_log if v.get("action") == "internalTrade"]) == trade_views_before_exp
+        assert _get_json(h.base_url, "/bot_status")["merchant_status"]["active"] is False
+
+        clock.advance(300.0)
+        _get_json(h.base_url, "/state?refresh=1")
+        assert len([v for v in server.page_view_log if v.get("frame") == "F_Navi"]) == navi_views_before_close + 1
 
         # Manual menu_refresh WITHOUT a newer claim keeps Merchant inactive even while F_Navi still lists internalTrade.
         h.api.send_command({"command": "menu_refresh"})
@@ -571,3 +603,106 @@ def test_merchant_received_side_short_fails_without_retry_and_triggers_cooldown(
         assert ms["active"] is False
         assert ms["cooldown_until_ts"] is not None
         assert float(ms["cooldown_until_ts"]) > clock.time()
+
+
+def test_merchant_window_close_prevents_stale_link_gate_and_post_end_sweep_failure() -> None:
+    # Reproduces 2026-11-24 sequence (#378):
+    # - Window ends 20:31:44 UTC (started 2026-11-23 20:31:44 UTC).
+    # - Final sweep runs in [sweep_from_ts, ends - 120 s); no trade emitted/executed at/after ends - 120 s (20:29:44).
+    # - At 20:32:38 (ends + 54 s), stale internalTrade link would trigger an anti-bot gate, but executor refuses
+    #   with "Merchant window closed" and ZERO clicks/page loads -> gate never fires.
+    # - At 20:32:44 (ends + 60 s), one menu_refresh confirms internalTrade is gone -> inactive.
+    # - At 20:35:53 (ends + 249 s), a P1 sweep attempt of 4,428,861 Pig iron is refused cleanly with ZERO page loads,
+    #   ZERO notifications, and ZERO cooldown.
+    started_ts = 1_795_465_904.0  # 2026-11-23 20:31:44 UTC
+    ends_ts = started_ts + 24 * 3600.0  # 2026-11-24 20:31:44 UTC
+    clock = FakeClock(started_ts)
+    server = _make_server(
+        clock,
+        merchant=_default_merchant(),
+        pig_iron=4_928_861,
+        metal=100_000,
+        kryptonite=500_000,
+        spice=900_000,
+    )
+    cfg = StrategyConfig(merchant_auto=True, merchant_pig_floor=500_000, merchant_min_trade=3_000_000)
+    with E2ETestHarness(server=server, clock=clock, config=cfg) as h:
+        _get_json(h.base_url, "/state?refresh=1")
+        bot_init = _get_json(h.base_url, "/bot_status")
+        assert bot_init["merchant_status"]["active"] is True
+        actual_ends = float(bot_init["merchant_status"]["ends_ts_estimate"])
+        assert actual_ends == pytest.approx(ends_ts, abs=5.0)
+
+        # 1. Just before close margin (ends - 121 s): final sweep P1 MERCHANT_TRADE is still emitted.
+        clock.advance((actual_ends - 121.0) - clock.time())
+        plan_open = h.api.send_command({"command": "plan", "refresh": False})
+        assert any(a["kind"] == "MERCHANT_TRADE" and a["priority"] == "P1" for a in plan_open["actions"])
+
+        # 2. At ends - 120 s (20:29:44 UTC): planner emits ZERO MERCHANT_TRADE actions.
+        clock.advance((actual_ends - 120.0) - clock.time())
+        plan_closed = h.api.send_command({"command": "plan", "refresh": False})
+        assert not any(a["kind"] == "MERCHANT_TRADE" for a in plan_closed["actions"])
+
+        # 3. Arm an anti-bot trap on internalTrade and advance to 20:32:38 UTC (ends + 54 s).
+        #    Attempting a live trade must refuse with zero clicks / zero page loads -> gate NEVER triggers!
+        server.inject_antibot = "turnstile"
+        server.inject_antibot_on_action = "internalTrade"
+        clock.advance((actual_ends + 54.0) - clock.time())
+        views_before_2032 = len(server.page_view_log)
+        res_2032 = h.api.send_command(
+            {
+                "command": "merchant_trade",
+                "planet_id": HOME_ID,
+                "from": 1,
+                "to": 2,
+                "amount": 4_428_861,
+                "dry_run": False,
+            }
+        )
+        assert res_2032["ok"] is True
+        assert res_2032["executed"] is False
+        assert res_2032["validated"] is False
+        assert res_2032["message"] == "Merchant window closed"
+        assert res_2032["merchant_status"]["active"] is False
+        assert res_2032["merchant_status"]["cooldown_until_ts"] is None
+        assert res_2032["merchant_status"]["last_error"] == ""
+        assert len(server.page_view_log) == views_before_2032
+        assert _get_json(h.base_url, "/bot_status")["captcha_blocked"] is False
+
+        # 4. Merchant link disappears from F_Navi; at ends + 60 s (20:32:44 UTC) exactly ONE menu_refresh runs.
+        server.inject_antibot = None
+        server.inject_antibot_on_action = None
+        server.merchant = None
+        navi_before = len([v for v in server.page_view_log if v.get("frame") == "F_Navi"])
+        trade_before = len([v for v in server.page_view_log if v.get("action") == "internalTrade"])
+        clock.advance((actual_ends + 60.0) - clock.time())
+        _get_json(h.base_url, "/state?refresh=1")
+        assert len([v for v in server.page_view_log if v.get("frame") == "F_Navi"]) == navi_before + 1
+        assert len([v for v in server.page_view_log if v.get("action") == "internalTrade"]) == trade_before
+        assert _get_json(h.base_url, "/bot_status")["merchant_status"]["active"] is False
+
+        # 5. At 20:35:53 UTC (ends + 249 s): P1 sweep trade of 4,428,861 Pig iron is refused with zero page loads,
+        #    no alert notification, and no cooldown; subsequent /state?refresh=1 does not repeat menu_refresh.
+        clock.advance((actual_ends + 249.0) - clock.time())
+        views_before_2035 = len(server.page_view_log)
+        res_2035 = h.api.send_command(
+            {
+                "command": "merchant_trade",
+                "planet_id": HOME_ID,
+                "from": 1,
+                "to": 2,
+                "amount": 4_428_861,
+                "dry_run": False,
+            }
+        )
+        assert res_2035["executed"] is False
+        assert res_2035["message"] == "Merchant window closed"
+        assert res_2035["merchant_status"]["cooldown_until_ts"] is None
+        assert res_2035["merchant_status"]["last_error"] == ""
+        assert len(server.page_view_log) == views_before_2035
+
+        _get_json(h.base_url, "/state?refresh=1")
+        assert len([v for v in server.page_view_log if v.get("frame") == "F_Navi"]) == navi_before + 1
+
+        notifs = h.api.send_command({"command": "notifications_list"})
+        assert [n for n in notifs["items"] if n.get("category") in ("merchant", "action_aborted")] == []
