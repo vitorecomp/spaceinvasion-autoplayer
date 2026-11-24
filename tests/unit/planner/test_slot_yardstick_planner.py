@@ -237,6 +237,74 @@ def test_low_value_p2_attack_capped_while_hub_convoy_is_high_value() -> None:
     assert SLOT_RESERVE_HOLD_NEEDLE in attacks[0].reason.lower()
 
 
+def test_colony_full_of_recycles_at_low_cap_still_launches_low_rph_hub_convoy_while_capping_p2_attack() -> None:
+    hub = _colony(
+        101,
+        "02:380:12",
+        b10=10,
+        lab=12,
+        ships={"s16": 3},
+        resources=Resources(0, 5_000_000, 5_000_000, 5_000_000),
+    )
+    # 02:381:04 (max_slots=8, b10=7): 9 recycles in flight (7 > low_cap), R_hi=1,000,000 (> convoy rph),
+    # ready Hub convoy (~0.5M total, < R_hi) STILL launches, and small P2 attack (< R_hi) is held.
+    # Use b10=11 -> max_slots=12 so 9 recycles leave free physical slots while exceeding low_cap=4 (l_hi=4, peak=8).
+    busy = _colony(
+        102,
+        "02:381:04",
+        b9=4,
+        b10=11,
+        ships={"s3": 10, "s1": 20, "s10": 5},
+        resources=Resources(0, 500_000, 300_000, 150_000),
+    )
+    in_flight_recycles = tuple(
+        QueueJob(
+            category="fleet",
+            name=f"Recycle → [02:385:{i:02d}]",
+            remaining_text="4h",
+            remaining_seconds=14_400.0,
+            detail="Outbound · 3x s11",
+            origin_coords="02:381:04",
+        )
+        for i in range(1, 10)
+    )
+    weak_target = {
+        "coords": "04:100:05",
+        "owner": "Sleepy",
+        "planet_name": "Farm",
+        "status_color": "yellow",
+        "is_inactive": True,
+        "is_spacia": False,
+        "has_debris": False,
+        "has_spy_intel": True,
+        "resources": {"pig_iron": 20_000, "metal": 20_000, "kryptonite": 0, "spice": 0},
+        "fleet": {},
+        "defense": {},
+    }
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=1_700_000_000.0,
+        active_planet_id=101,
+        planets=(hub, busy),
+        researches={"r4": 8, "r5": 8, "r6": 8, "r15": 2},
+        active_queues=in_flight_recycles,
+        raid_targets=(weak_target,),
+        raid_stats={"slot_yardstick_history": _active_history(102, l_hi=4.0, r_hi=1_000_000.0)},
+    )
+    actions = plan_actions(st, config=_cfg(starbase_program_enabled=True), now_ts=1_700_000_000.0)
+    convoys = [a for a in actions if a.kind == "TRANSPORT" and a.reason.startswith("Hub convoy:")]
+    attacks = [a for a in actions if a.kind == "ATTACK"]
+
+    assert len(convoys) == 1
+    assert convoys[0].executable_now is True
+    assert SLOT_RESERVE_HOLD_NEEDLE not in convoys[0].reason.lower()
+    assert len(attacks) == 1
+    assert attacks[0].executable_now is False
+    assert SLOT_RESERVE_HOLD_NEEDLE in attacks[0].reason.lower()
+
+
 def test_optional_harvest_floor_raid_share_and_plan_eval_empire_sums() -> None:
     p1 = _colony(101, "02:380:12", b10=8, lab=12, ships={"s11": 20})
     targets = (

@@ -198,7 +198,7 @@ def build_fleet_launch_telemetry(
     eff_prio = str((match.priority if match is not None else res.action.priority) or "P2")
     eff_is_prio = is_priority_raid_slot_action(match or res.action)
 
-    if kind == "STATION" or eff_prio in ("P0", "P1") or eff_is_prio:
+    if kind in ("STATION", "TRANSPORT") or eff_prio in ("P0", "P1") or eff_is_prio:
         slot_cls = "high"
     elif kind == "RECYCLE":
         slot_cls = "high" if (r_hi is not None and rph >= r_hi - 1e-6) else "low"
@@ -253,7 +253,7 @@ def apply_yardstick_low_cap_hold(
     out: list[PlannedAction] = []
     changed = False
     for act in actions:
-        if not act.executable_now or act.kind not in ("RECYCLE", "ATTACK", "TRANSPORT"):
+        if not act.executable_now or act.kind not in ("RECYCLE", "ATTACK"):
             out.append(act)
             continue
         col_m = yardstick.colony_for(act.planet_id)

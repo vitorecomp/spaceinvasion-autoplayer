@@ -85,19 +85,22 @@ def match_in_flight_classes(state: GameState, recent_classes: object) -> tuple[d
         mission = _classify_queue_mission(job)
         dest_c = extract_coords_from_text(str(job.name or ""))
         matched_class: str | None = None
-        for idx, rec in enumerate(recent_list):
-            if idx in used_recent or safe_int(rec.get("pid", 0), 0) != pid:
-                continue
-            if str(rec.get("kind") or "").upper() != mission:
-                continue
-            rec_target = normalize_coords(str(rec.get("target_coords") or ""))
-            if dest_c and rec_target and rec_target != dest_c:
-                continue
-            cls_s = str(rec.get("slot_class") or "").lower()
-            if cls_s in ("high", "low"):
-                used_recent.add(idx)
-                matched_class = cls_s
-                break
+        if mission == "TRANSPORT":
+            matched_class = "high"
+        if matched_class is None:
+            for idx, rec in enumerate(recent_list):
+                if idx in used_recent or safe_int(rec.get("pid", 0), 0) != pid:
+                    continue
+                if str(rec.get("kind") or "").upper() != mission:
+                    continue
+                rec_target = normalize_coords(str(rec.get("target_coords") or ""))
+                if dest_c and rec_target and rec_target != dest_c:
+                    continue
+                cls_s = str(rec.get("slot_class") or "").lower()
+                if cls_s in ("high", "low"):
+                    used_recent.add(idx)
+                    matched_class = cls_s
+                    break
         if matched_class is None:
             matched_class = "low" if mission == "RECYCLE" else "high"
         if matched_class == "low":

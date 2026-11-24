@@ -95,7 +95,12 @@ def query_slot_yardstick_history_24h(session: Session, *, now: float) -> dict[st
         if norm_orig and pid not in coords_by_pid:
             coords_by_pid[pid] = norm_orig
         cls_raw = str(details.get("slot_class") or "").strip().lower()
-        slot_cls = cls_raw if cls_raw in ("high", "low") else ("low" if kind_u == "RECYCLE" else "high")
+        if kind_u in ("STATION", "TRANSPORT"):
+            slot_cls = "high"
+        elif cls_raw in ("high", "low"):
+            slot_cls = cls_raw
+        else:
+            slot_cls = "low" if kind_u == "RECYCLE" else "high"
         ts_f = to_float(row_ts, 0.0)
         if (ts_f + rt_s) >= float(now) and len(recent_classes) < _MAX_RECENT_CLASSES:
             recent_classes.append(

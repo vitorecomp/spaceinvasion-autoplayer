@@ -174,7 +174,7 @@ def test_execution_persists_yardstick_details_and_db_aggregates_24h(tmp_path: Pa
             ts=now - 100.0,
         )
 
-        # Execute 3 ATTACK + 2 TRANSPORT + 1 STATION + 1 RECYCLE (= 6 high-value rows >= 5).
+        # Execute 3 ATTACK + 2 TRANSPORT + 1 P2 Hub convoy (even low res/h -> still high!) + 1 STATION + 1 RECYCLE.
         svc = ActionExecutionService(bridge.ctx, bridge.state_cache, bridge.intel_sync, bridge.lifecycle)
         for idx in range(3):
             bridge.ctx.live_executor = _StubExec(f"Dispatched attack (4x s3) to [02:381:09] from [02:380:12]. #{idx}")
@@ -184,6 +184,19 @@ def test_execution_persists_yardstick_details_and_db_aggregates_24h(tmp_path: Pa
                 f"Dispatched transport (4x s3) to [02:381:04] from [02:380:12]. #{idx}"
             )
             svc.execute_and_summarize("transport", None, st, tr_act, dry_run=False)
+        low_rph_convoy = PlannedAction(
+            priority="P2",
+            kind="TRANSPORT",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=102,
+            target_name="Transport -> 02:381:04 (Colony-102)",
+            cost=Resources(0, 10_000, 0, 0),
+            reason="Hub convoy: 10.0k (10.0k Metal) from [02:380:12] [1x s3] (10h RT · 1,000 res/h)",
+            executable_now=True,
+        )
+        bridge.ctx.live_executor = _StubExec("Dispatched transport (1x s3) to [02:381:04] from [02:380:12]. #convoy")
+        svc.execute_and_summarize("transport", None, st, low_rph_convoy, dry_run=False)
         bridge.ctx.live_executor = _StubExec("Dispatched station (2x s11) to [02:381:04] from [02:380:12].")
         svc.execute_and_summarize("station", None, st, st_act, dry_run=False)
         bridge.ctx.live_executor = _StubExec("Dispatched recycle (3x s11) to [02:381:09] from [02:380:12].")
@@ -193,11 +206,15 @@ def test_execution_persists_yardstick_details_and_db_aggregates_24h(tmp_path: Pa
             detailed = query_raid_stats_detailed(repos.session, now=now + 10.0)
         sy_hist = detailed["slot_yardstick_history"]
         p101 = sy_hist["by_planet"]["101"]
-        assert p101["hi_count_24h"] == 6
-        assert p101["r_hi_count"] == 5
+        assert p101["hi_count_24h"] == 7
+        assert p101["r_hi_count"] == 6
         assert p101["r_hi"] > 0.0
         assert p101["raid_r_hi_count"] == 3
-        assert len(sy_hist["recent_classes"]) == 7
+        assert len(sy_hist["recent_classes"]) == 8
+        assert (
+            sum(1 for row in sy_hist["recent_classes"] if row["kind"] == "TRANSPORT" and row["slot_class"] == "high")
+            == 3
+        )
 
         # Dashboard & combat_overview expose exact per-colony + empire yardstick keys.
         bridge.ctx.raid_stats_cache = None
