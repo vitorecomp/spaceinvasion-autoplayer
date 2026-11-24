@@ -84,6 +84,7 @@ def alien_wave_page_to_dict(page: AlienWavePage) -> dict[str, object]:
         "emblems_max": page.emblems_max,
         "spice_looted": page.spice_looted,
         "spice_limit": page.spice_limit,
+        "unassembled_explicit": page.unassembled_explicit,
         "assembled_ships": [
             {
                 "ship_id": row.ship_id,

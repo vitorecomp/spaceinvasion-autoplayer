@@ -44,6 +44,7 @@ _DRY_INSPECT_KINDS = frozenset(
         "ALIEN_WAVE_SETUP",
         "SYNTH_PLACE_NODES",
         "ALIEN_ATTACK",
+        "ALIEN_PROBE",
         "SPACE_PASS_CLAIM",
         "MERCHANT_TRADE",
     }
@@ -344,8 +345,9 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._build_ops.execute_cancel_research(client, state, act, dry_run=self.dry_run)
         elif kind == "ALIEN_WAVE_SETUP":
             res = execute_alien_wave_setup_impl(self._ctx, client, state, act, dry_run=self.dry_run)
-        elif kind == "ALIEN_ATTACK":
-            res = execute_alien_attack_impl(self._ctx, client, state, act, dry_run=self.dry_run)
+        elif kind in ("ALIEN_ATTACK", "ALIEN_PROBE"):
+            is_p = kind == "ALIEN_PROBE"
+            res = execute_alien_attack_impl(self._ctx, client, state, act, dry_run=is_p or self.dry_run, probe=is_p)
         elif kind == "BUILD_SHIP":
             res = self._build_ops.execute_build_ship(client, state, act)
         elif kind == "THROTTLE_BUILDING":

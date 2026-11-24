@@ -10,6 +10,7 @@ from backend.core.model import PlannedAction
 from backend.core.page_purpose import PAGE_LEDGER
 from backend.parsing.models import EnergyBalance, GameState, PlanetState, Resources
 from backend.session.client import GameBrowserClient
+from backend.session.client.frames import frame_matches_expected_action
 from backend.session.executor import (
     ActionExecutor,
     execute_alien_attack_impl,
@@ -19,6 +20,7 @@ from backend.session.executor import (
     read_live_origin_fleet_slot_status,
 )
 from backend.session.executor._alien_attack_helpers import READ_HOLE_STATE_JS, READ_PLAN_STATE_JS
+from backend.session.executor._alien_probe import execute_alien_probe_impl
 from backend.session.executor._protocols import ExecutorContext
 from backend.session.limiter import PageViewLimiter
 from tests.e2e.harness import FakeDriver, FakeSpaceInvasionServer
@@ -592,3 +594,94 @@ def test_alien_attack_accepts_plain_dict_snapshot_and_handles_empty_list_or_fals
     assert r_no_t.validated is False and r_no_t.executed is False
     assert r_no_t.details is not None and r_no_t.details["hole_level"] == 1
     assert "hole has no target data (t === false)" in r_no_t.message
+
+
+def test_frame_matches_expected_action_exact_boundary() -> None:
+    base = "https://uni31.bitmeup.com/indexInternal.es"
+    assert frame_matches_expected_action("internalAlien", f"{base}?action=internalAlien&sid=ABC") is True
+    assert frame_matches_expected_action("internalAlien", f"{base}?action=internalAlien") is True
+    assert frame_matches_expected_action("internalAlien", f"{base}?action=internalAlienScan&sid=ABC") is False
+    assert frame_matches_expected_action("internalAlien", f"{base}?action=internalAlienShop&sid=ABC") is False
+    assert frame_matches_expected_action("internalAlien", f"{base}?action=internalAlienBossRanking&sid=ABC") is False
+    assert frame_matches_expected_action("internalSendFleet", f"{base}?action=fleetErr.show&sid=ABC") is True
+    assert frame_matches_expected_action("internalTransmitter", f"{base}?sid=ABC", '<form id="tm.form"></form>') is True
+
+
+def test_alien_probe_unassembled_empty_plan_verdicts() -> None:
+    state = _make_state()
+    server = FakeSpaceInvasionServer(account_points=252_727)
+    _, client, ctx = _make_session(server)
+    probe_act = PlannedAction(
+        priority="P2",
+        kind="ALIEN_PROBE",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_id=9001,
+        target_name="g=2,s=380",
+        reason="Probe l1",
+        executable_now=True,
+    )
+    orig_exec = client.driver.execute_script
+
+    # Unassembled wave fleet (empty ships.plan) + incorrect attack zone -> verdict blocked_zone without launch.
+    client.driver.execute_script = lambda s, *a: (  # type: ignore[method-assign]
+        {
+            "ready": True,
+            "hasResult": True,
+            "hasPosition": True,
+            "hasStartTime": True,
+            "resultType": "object",
+            "resultKeys": ["position", "my", "hole"],
+            "holeType": "object",
+            "holeKeys": ["l", "t", "r"],
+            "siHoleJson": '{"l":1}',
+            "resultHoleJson": '{"l":1}',
+            "siGalaxy": 2,
+            "siSun": 380,
+            "resultGalaxy": 2,
+            "resultSun": 380,
+            "holeContainerDisplayed": True,
+            "hasHole": True,
+            "hole": {"id": 9001, "l": 1, "t": {"p": 500, "s": {}}, "r": {"s": 1000, "e": 5}},
+            "my": {"points": 252_727, "ships": {"plan": {}}},
+            "issue": "incorrect attack zone!",
+        }
+        if "getBlackHoleIssue" in str(s)
+        else orig_exec(s, *a)
+    )
+    r_zone = execute_alien_probe_impl(ctx, client, state, probe_act)
+    assert r_zone.validated is True and r_zone.executed is False
+    assert r_zone.details is not None and r_zone.details["verdict"] == "blocked_zone"
+    assert r_zone.details["hole_level"] == 1
+    assert server.launched_fleets == []
+
+    # Zone passed + missing fleet/attackpower issue -> verdict ok!
+    client.driver.execute_script = lambda s, *a: (  # type: ignore[method-assign]
+        {
+            "ready": True,
+            "hasResult": True,
+            "hasPosition": True,
+            "hasStartTime": True,
+            "resultType": "object",
+            "resultKeys": ["position", "my", "hole"],
+            "holeType": "object",
+            "holeKeys": ["l", "t", "r"],
+            "siHoleJson": '{"l":1}',
+            "resultHoleJson": '{"l":1}',
+            "siGalaxy": 2,
+            "siSun": 380,
+            "resultGalaxy": 2,
+            "resultSun": 380,
+            "holeContainerDisplayed": True,
+            "hasHole": True,
+            "hole": {"id": 9001, "l": 1, "t": {"p": 500, "s": {}}, "r": {"s": 1000, "e": 5}},
+            "my": {"points": 252_727, "ships": {"plan": {}}},
+            "issue": "Your fleet has not been setted up!",
+        }
+        if "getBlackHoleIssue" in str(s)
+        else orig_exec(s, *a)
+    )
+    r_ok = execute_alien_probe_impl(ctx, client, state, probe_act)
+    client.driver.execute_script = orig_exec  # type: ignore[method-assign]
+    assert r_ok.validated is True and r_ok.executed is False
+    assert r_ok.details is not None and r_ok.details["verdict"] == "ok"

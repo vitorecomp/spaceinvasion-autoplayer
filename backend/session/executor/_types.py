@@ -203,6 +203,7 @@ SUPPORTED_EXECUTOR_KINDS: frozenset[str] = frozenset(
         "CANCEL_RESEARCH",
         "ALIEN_WAVE_SETUP",
         "ALIEN_ATTACK",
+        "ALIEN_PROBE",
         "BUILD_SHIP",
         "THROTTLE_BUILDING",
         "ESCAPE_FLIGHT",

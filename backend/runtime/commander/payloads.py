@@ -240,22 +240,21 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
         return payload_st
     if action.kind in ("COLONIZE", "ATTACK"):
         return {"command": action.kind.lower(), "target_coords": coords_or_name, "planet_id": pid, "dry_run": dry_run}
-    if action.kind == "ALIEN_ATTACK":
+    if action.kind in ("ALIEN_ATTACK", "ALIEN_PROBE"):
         raw_t = str(action.target_name or "").strip()
-        m_al = _ALIEN_COORDS_RE.search(raw_t)
-        if m_al:
-            gal_v, sys_v = int(m_al.group(1)), int(m_al.group(2))
-        else:
-            m_gs = _GAL_SYS_RE.search(raw_t)
-            if not m_gs:
-                raise ValueError(f"ALIEN_ATTACK action missing valid g=,s= coordinates: {raw_t!r}")
-            gal_v, sys_v = int(m_gs.group(1)), int(m_gs.group(2))
+        m_al = _ALIEN_COORDS_RE.search(raw_t) or _GAL_SYS_RE.search(raw_t)
+        if not m_al:
+            raise ValueError(f"{action.kind} action missing valid g=,s= coordinates: {raw_t!r}")
+        is_probe = action.kind == "ALIEN_PROBE"
         payload_al: dict[str, object] = {
             "command": "alien_attack",
-            "galaxy": gal_v,
-            "system": sys_v,
-            "dry_run": dry_run,
+            "galaxy": int(m_al.group(1)),
+            "system": int(m_al.group(2)),
+            "dry_run": True if is_probe else dry_run,
         }
+        if is_probe:
+            payload_al["probe"] = True
+            return payload_al
         if pid > 0:
             payload_al["planet_id"] = pid
         if ";" in raw_t:

@@ -341,6 +341,26 @@ def _wait_navi_reload_ready(
     raise SpaceInvasionAuthError("Timed out waiting for menu frame 'Navi' reload.")
 
 
+def frame_matches_expected_action(expected_action: str | None, current_href: str, html: str = "") -> bool:
+    """Return True when the frame URL/HTML corresponds to exact `expected_action`."""
+    if not expected_action:
+        return True
+    exp = str(expected_action).strip().lower()
+    if not exp:
+        return True
+    href_l = str(current_href or "").lower()
+    if exp == "internalsendfleet" and "fleeterr." in href_l:
+        return True
+    if (
+        exp == "internaltransmitter"
+        and "indexinternal.es" in href_l
+        and ('id="tm.form"' in html or 'value="internalTransmitter"' in html or "action=internalTransmitter" in html)
+    ):
+        return True
+    pattern = r"(?:^|[/?=&#])" + re.escape(exp) + r"(?:$|[&#/?])"
+    return re.search(pattern, href_l) is not None
+
+
 def refresh_menu_frame_impl(
     state: ClientSessionState,
     guards: PageGuardChecker,

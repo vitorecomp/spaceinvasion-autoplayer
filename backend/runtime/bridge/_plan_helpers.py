@@ -307,6 +307,8 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (1, 5)
         if act.kind == "COLONIZE":
             return (1, 8)
+        if act.kind == "ALIEN_PROBE":
+            return (1, 10)
         if act.kind == "TRANSPORT":
             return (2, 0)
         if act.kind == "STATION":

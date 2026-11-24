@@ -186,20 +186,29 @@ def test_alien_flight_error_blocks_hole_6h_and_dedupes_notification_and_commande
         assert alien_notifs[0]["category"] == "alien_attack"
         assert "02:380" in json.dumps(alien_notifs[0])
 
-        # 2) Clear flight error and let Commander run one live tick: picks eligible l1 hole (3, 125).
+        # 2) Clear flight error and let Commander run live: probes nearest l1 (3, 125), then launches (3, 125).
         srv.alien_flight_error = None
         h.bridge.ctx.fleet_slot_cooldown_until.clear()
         with GameApiClient(base_url=h.base_url, timeout=15.0) as api:
             bot_ctrl = parse_bot_control_snapshot(api.get_bot_control(), cfg, run_loop=True, effective_live=True)
             assert bot_ctrl.alien_status is not None
-            _, actual, actual_res, _, outcomes = run_commander_tick(
+            _, act_probe0, res_probe0, _, outcomes_probe0 = run_commander_tick(
                 api, live=True, max_actions=1, config=cfg, alien_status=bot_ctrl.alien_status
+            )
+            assert act_probe0 is not None and act_probe0.kind == "ALIEN_PROBE" and act_probe0.target_name == "g=3,s=125"
+            assert res_probe0 is not None and res_probe0["validated"] is True and res_probe0["executed"] is False
+            assert len(outcomes_probe0) == 1
+            bc_after_p0 = parse_bot_control_snapshot(api.get_bot_control(), cfg, run_loop=True, effective_live=True)
+            assert bc_after_p0.alien_status is not None
+            assert bc_after_p0.alien_status["class_verdicts"]["1"]["verdict"] == "ok"
+            _, actual, actual_res, _, outcomes = run_commander_tick(
+                api, live=True, max_actions=1, config=cfg, alien_status=bc_after_p0.alien_status
             )
         assert actual is not None
         assert actual.kind == "ALIEN_ATTACK"
         assert actual.target_name == "g=3,s=125"
         assert actual_res is not None and actual_res["executed"] is True
-        assert len(outcomes) == 1 and outcomes[0]["executed"] is True
+        assert any(o.get("executed") is True for o in outcomes)
         assert any(
             f.get("mission") == "alien_attack" and f.get("target_coords") == "03:125:00" for f in srv.launched_fleets
         )
@@ -288,6 +297,15 @@ def test_alien_attack_zone_issue_blocks_entire_scanner_class_with_single_notific
             == 200
         )
 
+        # Seed 'ok' verdict for l1 so live ALIEN_ATTACK reaches galaxy & tests live AZ mismatch class block.
+        from backend.core.alien_probe import apply_alien_class_verdict_to_status
+        from backend.runtime.bridge._alien_status import get_alien_status, save_alien_status
+
+        seeded_l1 = apply_alien_class_verdict_to_status(
+            get_alien_status(h.bridge.ctx, now_ts=clock.time()), level_class=1, verdict="ok", now_ts=clock.time()
+        )
+        save_alien_status(h.bridge.ctx, seeded_l1, now_ts=clock.time())
+
         # Tick 1: tries highest-emblem l1 hole (3, 125) -> hits "incorrect attack zone!", blocks entire class 1, 1 notif.
         with GameApiClient(base_url=h.base_url, timeout=15.0) as api:
             bc1 = parse_bot_control_snapshot(api.get_bot_control(), cfg, run_loop=True, effective_live=True)
@@ -300,6 +318,7 @@ def test_alien_attack_zone_issue_blocks_entire_scanner_class_with_single_notific
 
         dash1 = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
         assert "1" in dash1["alien_status"]["blocked_classes"]
+        assert dash1["alien_status"]["class_verdicts"]["1"]["verdict"] == "blocked_zone"
         unread = http.post(
             f"{h.base_url}/command", json={"command": "notifications_list", "status": "unread"}, timeout=10.0
         ).json()["items"]
@@ -308,16 +327,17 @@ def test_alien_attack_zone_issue_blocks_entire_scanner_class_with_single_notific
         assert "alien_attack_az_class:" in str(alien_notifs[0]["dedupe_key"])
         assert "incorrect attack zone!" in str(alien_notifs[0]["message"])
 
-        # Tick 2: skips BOTH l1 holes ((3, 126) gets ZERO page loads!) and launches straight on eligible l0 (2, 380).
+        # Tick 2: skips BOTH l1 holes ((3, 126) gets ZERO page loads!), probes l0 (2, 380), and launches on (2, 380).
         views_before_t2 = len(srv.page_view_log)
         h.bridge.ctx.fleet_slot_cooldown_until.clear()
         with GameApiClient(base_url=h.base_url, timeout=15.0) as api:
             bc2 = parse_bot_control_snapshot(api.get_bot_control(), cfg, run_loop=True, effective_live=True)
             assert bc2.alien_status is not None
-            _, act2, res2, _, _ = run_commander_tick(
-                api, live=True, max_actions=1, config=cfg, alien_status=bc2.alien_status
+            _, act2, res2, _, outcomes2 = run_commander_tick(
+                api, live=True, max_actions=2, config=cfg, alien_status=bc2.alien_status
             )
-        assert act2 is not None and act2.target_name == "g=2,s=380"
+        assert outcomes2[0]["probe"] is True
+        assert act2 is not None and act2.target_name == "g=2,s=380" and act2.kind == "ALIEN_ATTACK"
         assert res2 is not None and res2["executed"] is True
         t2_galaxy_views = [v for v in srv.page_view_log[views_before_t2:] if v.get("action") == "internalGalaxy"]
         assert not any(
@@ -332,3 +352,112 @@ def test_alien_attack_zone_issue_blocks_entire_scanner_class_with_single_notific
             )
             == 0
         )
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_alien_probe_unassembled_all_blocked_single_notification_and_partial_scan_preservation() -> None:
+    clock = FrozenClock(1_700_000_000.0)
+    server = build_server(clock)
+    server.account_points = 252_727
+
+    def _patched_snapshot(gal: int, sys_num: int) -> dict[str, object]:
+        hole = dict(server.alien_holes.get((gal, sys_num)) or {"id": 9100, "g": gal, "s": sys_num, "l": 1})
+        return {
+            "ready": True,
+            "hasResult": True,
+            "hasPosition": True,
+            "hasStartTime": True,
+            "resultType": "object",
+            "resultKeys": ["position", "my", "hole"],
+            "holeType": "object",
+            "holeKeys": ["al", "att", "g", "id", "l", "r", "s", "t"],
+            "siHoleJson": json.dumps(hole),
+            "resultHoleJson": json.dumps(hole),
+            "siGalaxy": gal,
+            "siSun": sys_num,
+            "resultGalaxy": gal,
+            "resultSun": sys_num,
+            "holeContainerDisplayed": True,
+            "hasHole": True,
+            "hole": hole,
+            "my": {"points": 252_727, "ships": {"plan": {}}},
+            "issue": "incorrect attack zone!",
+        }
+
+    server._galaxy_blackhole_snapshot = _patched_snapshot  # type: ignore[method-assign]
+    for ap in server.planets.values():
+        ap["resources"] = [0, 0, 0, 0]
+        ap["buildings"]["b8"] = 0
+
+    cfg = replace(
+        build_config(),
+        allow_alien_attacks=False,
+        allow_raids=False,
+        allow_galaxy_scan=False,
+        action_batch_interval_seconds=0.0,
+    )
+    with ExitStack() as stack:
+        h, srv, http, _ = _boot_rule_harness(
+            stack,
+            extra_menu_items=[("internalAlien", "Alien")],
+            config=cfg,
+            server=server,
+            clock=clock,
+        )
+        srv.alien_fleet_assembled = False
+        assert (
+            http.post(f"{h.base_url}/command", json={"command": "plan", "refresh": True}, timeout=15.0).status_code
+            == 200
+        )
+
+        # Tick 1: unassembled fleet + allow_alien_attacks=False STILL probes nearest l1 (3:125) -> 0 alerts yet!
+        with GameApiClient(base_url=h.base_url, timeout=15.0) as api:
+            bc1 = parse_bot_control_snapshot(api.get_bot_control(), cfg, run_loop=True, effective_live=True)
+            assert bc1.alien_status is not None and bc1.alien_status["fleet_assembled"] is False
+            _, act1, res1, _, _ = run_commander_tick(
+                api, live=True, max_actions=1, config=cfg, alien_status=bc1.alien_status
+            )
+        assert act1 is not None and act1.kind == "ALIEN_PROBE" and act1.target_name == "g=3,s=125"
+        assert res1 is not None and res1["validated"] is True and res1["executed"] is False
+        notifs1 = http.post(
+            f"{h.base_url}/command", json={"command": "notifications_list", "status": "unread"}, timeout=10.0
+        ).json()["items"]
+        assert [n for n in notifs1 if n.get("category") == "alien_attack"] == []
+
+        # Tick 2: probes remaining l0 (2:380) -> ALL classes blocked -> fires ONE summary notification for the wave!
+        with GameApiClient(base_url=h.base_url, timeout=15.0) as api:
+            bc2 = parse_bot_control_snapshot(api.get_bot_control(), cfg, run_loop=True, effective_live=True)
+            assert bc2.alien_status is not None
+            _, act2, _, _, _ = run_commander_tick(
+                api, live=True, max_actions=1, config=cfg, alien_status=bc2.alien_status
+            )
+        assert act2 is not None and act2.kind == "ALIEN_PROBE" and act2.target_name == "g=2,s=380"
+
+        dash = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
+        assert dash["alien_status"]["class_verdicts"]["0"]["verdict"] == "blocked_zone"
+        assert dash["alien_status"]["class_verdicts"]["1"]["verdict"] == "blocked_zone"
+        assert len(dash["alien_status"]["probe_timestamps"]) == 2
+        assert dash["alien_status"]["no_attackable_notified_window"] == dash["alien_status"]["window"]
+
+        notifs2 = http.post(
+            f"{h.base_url}/command", json={"command": "notifications_list", "status": "unread"}, timeout=10.0
+        ).json()["items"]
+        summary_notifs = [n for n in notifs2 if n.get("category") == "alien_attack"]
+        assert len(summary_notifs) == 1
+        assert "no attackable black hole class for this account (points 252727)" in str(summary_notifs[0]["message"])
+
+        # Tick 3: wave setup blocked, no ALIEN_* actions emitted, and partial scan preserves verdicts/window.
+        r_setup = http.post(
+            f"{h.base_url}/command",
+            json={"command": "alien_wave_setup", "ships": {"1": 5}, "dry_run": False},
+            timeout=15.0,
+        )
+        assert r_setup.status_code == 200
+        assert r_setup.json()["validated"] is False and "no attackable black hole class" in r_setup.json()["message"]
+        preserved = alien_status_from_scan_result(
+            {"alien_partial": True, "holes_partial": True, "alien": {"current_fleet_strength": 4800}, "holes": []},
+            prev_status=dash["alien_status"],
+            scanned_at_ts=clock.time() + 100.0,
+        )
+        assert set(preserved["class_verdicts"].keys()) == {"0", "1"}
+        assert preserved["no_attackable_notified_window"] == dash["alien_status"]["window"]

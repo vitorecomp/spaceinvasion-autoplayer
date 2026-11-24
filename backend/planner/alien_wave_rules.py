@@ -8,6 +8,7 @@ import re
 
 from backend.core import catalog
 from backend.core.alien_attack import choose_alien_attack_ships
+from backend.core.alien_probe import ALIEN_PROBE_MAX_PER_DAY, class_has_ok_verdict, probes_used_last_24h
 from backend.core.alien_status import (
     blocked_class_is_active,
     is_wave_window_active,
@@ -212,6 +213,7 @@ def _select_best_attack_hole(
     strength_current: int | None,
     blocks: Mapping[str, object],
     blocked_classes: Mapping[str, object],
+    class_verdicts: Mapping[str, object] | None = None,
     ref_now: float,
 ) -> tuple[Mapping[str, object], dict[int, int]] | None:
     best_score: tuple[int, int, int, int, int, int] | None = None
@@ -226,6 +228,8 @@ def _select_best_attack_hole(
             continue
         lvl = hole.get("level_class")
         lvl_i = _safe_strategy_int(lvl, -1) if isinstance(lvl, int) else None
+        if not class_has_ok_verdict(class_verdicts, lvl_i):
+            continue
         if blocked_class_is_active(blocked_classes, lvl_i, now_ts=ref_now):
             continue
         req_power = max(0, _safe_strategy_int(hole.get("required_power"), 0))
@@ -284,12 +288,14 @@ def plan_alien_attack_action(
     strength_current = _safe_strategy_int(str_cur_raw, 0) if isinstance(str_cur_raw, int) else None
     blocks_raw = status.get("hole_blocks")
     blocked_cls_raw = status.get("blocked_classes")
+    verdicts_raw = status.get("class_verdicts")
     best_pick = _select_best_attack_hole(
         holes_raw,
         rem_ships=rem_ships,
         strength_current=strength_current,
         blocks=blocks_raw if isinstance(blocks_raw, Mapping) else {},
         blocked_classes=blocked_cls_raw if isinstance(blocked_cls_raw, Mapping) else {},
+        class_verdicts=verdicts_raw if isinstance(verdicts_raw, Mapping) else {},
         ref_now=ref_now,
     )
     if best_pick is None:
@@ -317,6 +323,78 @@ def plan_alien_attack_action(
         reason=(
             f"Alien attack [{best_g:02d}:{best_s:03d}]: {emb:,} emblems + {spice:,} Spice "
             f"for power {req_power:,}; sending {ship_summary}"
+        ),
+        executable_now=True,
+    )
+
+
+def plan_alien_probe_action(
+    state: GameState,
+    config: StrategyConfig | None = None,
+    *,
+    alien_status: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
+) -> PlannedAction | None:
+    """Return a P2 `ALIEN_PROBE` action for the nearest un-verdicted Black Hole class."""
+    _ = config
+    ref_now = _resolve_now_ts(state, now_ts)
+    status = normalize_alien_status(alien_status, now_ts=ref_now)
+    if not is_wave_window_active(status, now_ts=ref_now):
+        return None
+    if probes_used_last_24h(status, now_ts=ref_now) >= ALIEN_PROBE_MAX_PER_DAY:
+        return None
+    holes_raw = status.get("holes")
+    if not isinstance(holes_raw, list) or not holes_raw:
+        return None
+
+    verdicts_raw = status.get("class_verdicts")
+    verdicts = verdicts_raw if isinstance(verdicts_raw, Mapping) else {}
+    blocked_cls_raw = status.get("blocked_classes")
+    blocked_cls = blocked_cls_raw if isinstance(blocked_cls_raw, Mapping) else {}
+
+    best_key: tuple[float, int, int, int, int] | None = None
+    best_pick: tuple[Mapping[str, object], PlanetState, int, int, int] | None = None
+    for hole in holes_raw:
+        if not isinstance(hole, Mapping) or bool(hole.get("attacked", False)):
+            continue
+        lvl_raw = hole.get("level_class")
+        lvl_i = _safe_strategy_int(lvl_raw, -1) if isinstance(lvl_raw, int) else -1
+        if lvl_i < 0:
+            continue
+        if isinstance(verdicts.get(str(lvl_i)), Mapping) or blocked_class_is_active(blocked_cls, lvl_i, now_ts=ref_now):
+            continue
+        g = _safe_strategy_int(hole.get("galaxy"), 0)
+        s = _safe_strategy_int(hole.get("system"), 0)
+        if g <= 0 or s <= 0:
+            continue
+        origin = _pick_attack_origin(state, target_galaxy=g, target_system=s)
+        if origin is None:
+            continue
+        parsed = parse_coords(origin.coords)
+        dist = (
+            float(galaxy_sector_distance(g, s, [(parsed.galaxy, parsed.system)]))
+            if parsed is not None
+            else float("inf")
+        )
+        hole_id = max(0, _safe_strategy_int(hole.get("hole_id"), 0))
+        cand_key = (dist, lvl_i, g, s, hole_id)
+        if best_key is None or cand_key < best_key:
+            best_key = cand_key
+            best_pick = (hole, origin, lvl_i, g, s)
+
+    if best_pick is None:
+        return None
+    hole, origin, best_lvl, best_g, best_s = best_pick
+    hole_id = max(0, _safe_strategy_int(hole.get("hole_id"), 0))
+    return PlannedAction(
+        priority="P2",
+        kind="ALIEN_PROBE",
+        planet_id=origin.planet_id,
+        planet_coords=_safe_strategy_str(origin.coords),
+        target_id=hole_id if hole_id > 0 else None,
+        target_name=f"g={best_g},s={best_s}",
+        reason=(
+            f"Probe Alien Black Hole class l{best_lvl} eligibility at [{best_g:02d}:{best_s:03d}] via galaxy inspection"
         ),
         executable_now=True,
     )
@@ -431,7 +509,7 @@ def compute_alien_warship_target(
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
 ) -> AlienWarshipPlan:
-    """Compute target Warships (`s5`) from scanned `l1` holes within 25% tactical fleet cap."""
+    """Compute target Warships (`s5`) from scanned holes whose class verdict is `ok`."""
     cfg = config or StrategyConfig()
     warship_max = max(0, _safe_strategy_int(getattr(cfg, "alien_warship_max", 150), 150))
     origin = _pick_warship_planet(state, cfg)
@@ -445,14 +523,18 @@ def compute_alien_warship_target(
     holes = holes_raw if isinstance(holes_raw, list) else []
     blocked_cls_raw = norm_status.get("blocked_classes")
     blocked_cls = blocked_cls_raw if isinstance(blocked_cls_raw, Mapping) else {}
+    verdicts_raw = norm_status.get("class_verdicts")
+    verdicts = verdicts_raw if isinstance(verdicts_raw, Mapping) else {}
     fitting: list[tuple[int, int]] = []
-    if (
-        bool(getattr(cfg, "alien_warship_auto", True))
-        and warship_max > 0
-        and not blocked_class_is_active(blocked_cls, 1, now_ts=ref_now)
-    ):
+    if bool(getattr(cfg, "alien_warship_auto", True)) and warship_max > 0:
         for hole in holes:
-            if not isinstance(hole, Mapping) or hole.get("level_class") != 1:
+            if not isinstance(hole, Mapping):
+                continue
+            lvl_raw = hole.get("level_class")
+            lvl_i = _safe_strategy_int(lvl_raw, -1) if isinstance(lvl_raw, int) else -1
+            if lvl_i < 0 or not class_has_ok_verdict(verdicts, lvl_i):
+                continue
+            if blocked_class_is_active(blocked_cls, lvl_i, now_ts=ref_now):
                 continue
             req_s5 = _hole_required_warships(hole)
             if req_s5 <= 0:
@@ -523,5 +605,6 @@ __all__ = [
     "AlienWarshipPlan",
     "compute_alien_warship_target",
     "plan_alien_attack_action",
+    "plan_alien_probe_action",
     "plan_alien_warship_action",
 ]

@@ -12,6 +12,7 @@ from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
 from backend.parsing.alien import parse_alien_page
 from backend.parsing.alien_scanner import parse_alien_scanner
 from backend.parsing.models import AlienScannerHole
+from backend.session.client import is_server_rate_limit_html
 from backend.session.client._frames_inspect import PageFramesSnapshot
 from backend.session.client._protocols import call_with_optional_priority
 from backend.session.executor._alien_setup import alien_wave_page_to_dict
@@ -73,9 +74,27 @@ def execute_alien_scan_impl(client: BrowserClientLike, *, priority: str = "inter
         scan_html = client.open_alien_page("internalAlienScan", priority=prio)
     alien_page = parse_alien_page(alien_html)
     holes = parse_alien_scanner(scan_html)
+    alien_partial = is_server_rate_limit_html(alien_html) or (
+        not alien_page.wave_window
+        and not alien_page.time_left
+        and alien_page.attacks_used is None
+        and not alien_page.assembled_ships
+        and not alien_page.unassembled_explicit
+        and not alien_page.ships
+    )
+    scan_low = scan_html.lower()
+    holes_partial = is_server_rate_limit_html(scan_html) or (
+        not holes
+        and "bh-container" not in scan_low
+        and "hole-" not in scan_low
+        and "alienscan" not in scan_low
+        and "setup your fleet" not in scan_low
+    )
     return {
         "alien": alien_wave_page_to_dict(alien_page),
+        "alien_partial": alien_partial,
         "holes": [alien_scanner_hole_to_dict(hole) for hole in holes],
+        "holes_partial": holes_partial,
         "hole_count": len(holes),
     }
 

@@ -276,13 +276,18 @@ def _merge_ships(
     return tuple(result)
 
 
+def _has_unassembled_signal(root: Tag | BeautifulSoup, main_text: str) -> bool:
+    lowered_text = main_text.lower()
+    return (isinstance(root, Tag) and root.select_one("form#fleet-create") is not None) or any(
+        phrase in lowered_text for phrase in _UNASSEMBLED_PHRASES
+    )
+
+
 def _detect_fleet_assembled(html: str, root: Tag | BeautifulSoup, main_text: str) -> bool:
     """Infer whether an alien wave fleet is already assembled from HTML & text signals."""
-    lowered_text = main_text.lower()
-    if (isinstance(root, Tag) and root.select_one("form#fleet-create") is not None) or any(
-        phrase in lowered_text for phrase in _UNASSEMBLED_PHRASES
-    ):
+    if _has_unassembled_signal(root, main_text):
         return False
+    lowered_text = main_text.lower()
     labeled_m = _TIME_LEFT_LABELED_RE.search(main_text)
     counter_el = root.select_one("#counter-wave")
     has_alien_signal = (
@@ -347,25 +352,19 @@ def parse_alien_page(html: str) -> AlienWavePage:
     window_m = _WAVE_WINDOW_RE.search(main_text)
     wave_window = re.sub(r"\s+", " ", window_m.group(1)).strip() if window_m else ""
 
-    time_left = ""
     counter_el = root.select_one("#counter-wave")
-    if isinstance(counter_el, Tag):
-        time_left = counter_el.get_text(strip=True)
+    time_left = counter_el.get_text(strip=True) if isinstance(counter_el, Tag) else ""
     if not time_left:
-        labeled_m = _TIME_LEFT_LABELED_RE.search(main_text)
-        if labeled_m:
-            time_left = labeled_m.group(1).strip()
-        else:
-            bare_m = _TIME_LEFT_BARE_RE.search(main_text)
-            if bare_m:
-                time_left = bare_m.group(1).strip()
+        m_tl = _TIME_LEFT_LABELED_RE.search(main_text) or _TIME_LEFT_BARE_RE.search(main_text)
+        time_left = m_tl.group(1).strip() if m_tl else ""
     time_left_seconds = _parse_time_left_seconds(time_left)
 
     dom_order, dom_map = _extract_dom_ships(root)
     ships = _merge_ships(tpl_ships, dom_order, dom_map)
     mypower, current_strength, cur_text, avail_text = _extract_strength_metrics(root, main_text, tpl_power, ships)
 
-    assembled = _detect_fleet_assembled(html, root, main_text)
+    unassembled_explicit = _has_unassembled_signal(root, main_text)
+    assembled = False if unassembled_explicit else _detect_fleet_assembled(html, root, main_text)
     page_text = extract_visible_main_text(html, max_chars=6000) if assembled else ""
     att_u, att_m, emb_u, emb_m, sp_u, sp_m, assm_ships = (
         parse_alien_assembled_extras(html) if assembled else (None, None, None, None, None, None, ())
@@ -389,6 +388,7 @@ def parse_alien_page(html: str) -> AlienWavePage:
         spice_limit=sp_m,
         assembled_ships=assm_ships,
         start_fleet_strength=parse_alien_start_strength(html),
+        unassembled_explicit=unassembled_explicit,
     )
 
 

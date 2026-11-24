@@ -6,6 +6,16 @@ from dataclasses import replace
 
 import pytest
 
+from backend.core.alien_probe import (
+    ALIEN_PROBE_MAX_PER_DAY,
+    alien_setup_block_reason,
+    apply_alien_class_verdict_to_status,
+    apply_alien_probe_to_status,
+    class_has_ok_verdict,
+    classify_blackhole_verdict,
+    has_all_scanned_classes_blocked,
+    probes_used_last_24h,
+)
 from backend.core.alien_status import (
     ALIEN_HOLE_BLOCK_SECONDS,
     ALIEN_SCAN_INTERVAL_SECONDS,
@@ -24,6 +34,7 @@ from backend.core.model import BuildingOffer, EnergyBalance, GameState, PlanetSt
 from backend.planner.alien_wave_rules import (
     compute_alien_warship_target,
     plan_alien_attack_action,
+    plan_alien_probe_action,
     plan_alien_warship_action,
 )
 from backend.planner.heuristics import (
@@ -119,6 +130,7 @@ def _assembled_status(
     last_scan_ts: float = 1_700_000_000.0,
     time_left_seconds: int = 200_000,
     hole_blocks: dict[str, float] | None = None,
+    class_verdicts: dict[str, dict[str, object]] | None = None,
 ) -> dict[str, object]:
     return normalize_alien_status(
         {
@@ -144,6 +156,7 @@ def _assembled_status(
             ],
             "holes": holes,
             "hole_blocks": dict(hole_blocks or {}),
+            "class_verdicts": dict(class_verdicts or {}),
             "last_scan_ts": last_scan_ts,
             "navi_has_alien": True,
         },
@@ -308,16 +321,22 @@ def test_allow_alien_attacks_eligibility_tiebreakers_origin_and_reason() -> None
             "reward_emblems": 8,
         },
     ]
-    status = _assembled_status(
+    status_unprobed = _assembled_status(
         holes=holes,
         remaining_ships={"1": 10, "13": 5},
         strength_current=4800,
         hole_blocks={"2:382": 1_700_005_000.0},
     )
 
-    assert plan_alien_attack_action(state, StrategyConfig(), alien_status=status) is None
+    # Without class verdicts yet, planner waits for ALIEN_PROBE rather than attacking blindly.
     cfg_on = StrategyConfig(allow_alien_attacks=True)
-    # Without AZ class block, planner does NOT guess from points: picks highest-emblem l3 hole first.
+    assert plan_alien_attack_action(state, StrategyConfig(), alien_status=status_unprobed) is None
+    assert plan_alien_attack_action(state, cfg_on, alien_status=status_unprobed, now_ts=1_700_000_000.0) is None
+
+    status = apply_alien_class_verdict_to_status(status_unprobed, level_class=1, verdict="ok", now_ts=1_700_000_000.0)
+    status = apply_alien_class_verdict_to_status(status, level_class=3, verdict="ok", now_ts=1_700_000_000.0)
+
+    # Once l1 and l3 both have ok verdicts, planner picks highest-emblem l3 hole first until blocked.
     act_unblocked = plan_alien_attack_action(state, cfg_on, alien_status=status, now_ts=1_700_000_000.0)
     assert act_unblocked is not None and act_unblocked.target_name == "g=2,s=381"
 
@@ -338,6 +357,7 @@ def test_allow_alien_attacks_eligibility_tiebreakers_origin_and_reason() -> None
         holes=[holes[-1]],
         remaining_ships={"13": 5},
         strength_current=4800,
+        class_verdicts={"1": {"verdict": "ok", "issue": True, "hole_level": 1, "ts": 1_700_000_000.0}},
     )
     act_bs = plan_alien_attack_action(state, cfg_on, alien_status=status_bs_only, now_ts=1_700_000_000.0)
     assert act_bs is not None
@@ -355,7 +375,7 @@ def test_allow_alien_attacks_eligibility_tiebreakers_origin_and_reason() -> None
     act_next = plan_alien_attack_action(state, cfg_on, alien_status=st_after, now_ts=1_700_005_001.0)
     assert act_next is not None and act_next.target_name == "g=2,s=382"
 
-    # New wave window clears blocked_classes so l3 is eligible again.
+    # New wave window clears blocked_classes & class_verdicts so wave re-probes freshly before attacking.
     new_wave = alien_status_from_scan_result(
         {
             "alien": {
@@ -371,8 +391,10 @@ def test_allow_alien_attacks_eligibility_tiebreakers_origin_and_reason() -> None
         prev_status=status_cls3_blocked,
         scanned_at_ts=1_700_400_000.0,
     )
-    assert new_wave["blocked_classes"] == {}
-    act_new_wave = plan_alien_attack_action(state, cfg_on, alien_status=new_wave, now_ts=1_700_400_001.0)
+    assert new_wave["blocked_classes"] == {} and new_wave["class_verdicts"] == {}
+    assert plan_alien_attack_action(state, cfg_on, alien_status=new_wave, now_ts=1_700_400_001.0) is None
+    new_wave_ok = apply_alien_class_verdict_to_status(new_wave, level_class=3, verdict="ok", now_ts=1_700_400_001.0)
+    act_new_wave = plan_alien_attack_action(state, cfg_on, alien_status=new_wave_ok, now_ts=1_700_400_001.0)
     assert act_new_wave is not None and act_new_wave.target_name == "g=2,s=381"
 
     # Both Priority mode and Hybrid/Fleet AI mode emit ALIEN_ATTACK when enabled.
@@ -506,7 +528,8 @@ def test_alien_warship_rule_25pct_math_queues_reserves_min_10_48h_and_order() ->
             "reward_emblems": 900,
         },
     ]
-    status = _assembled_status(holes=holes)
+    unprobed = _assembled_status(holes=holes)
+    status = apply_alien_class_verdict_to_status(unprobed, level_class=1, verdict="ok", now_ts=1_700_000_000.0)
     p1_res = PlannedAction(
         priority="P1",
         kind="BUILD",
@@ -520,6 +543,9 @@ def test_alien_warship_rule_25pct_math_queues_reserves_min_10_48h_and_order() ->
         executable_now=True,
     )
 
+    assert (
+        compute_alien_warship_target(state, StrategyConfig(), alien_status=unprobed, existing_plan=[p1_res]).target == 0
+    )
     plan_res = compute_alien_warship_target(state, StrategyConfig(), alien_status=status, existing_plan=[p1_res])
     assert plan_res.target == 127
     assert plan_res.matching_holes == 2
@@ -599,7 +625,8 @@ def test_alien_warship_rule_25pct_math_queues_reserves_min_10_48h_and_order() ->
                 "required_ship_ids": {"5": 20},
                 "reward_emblems": 500,
             }
-        ]
+        ],
+        class_verdicts={"1": {"verdict": "ok", "issue": True, "hole_level": 1, "ts": 1_700_000_000.0}},
     )
     exact_miss = _assembled_status(
         holes=[
@@ -612,7 +639,8 @@ def test_alien_warship_rule_25pct_math_queues_reserves_min_10_48h_and_order() ->
                 "required_ship_ids": {"5": 20},
                 "reward_emblems": 500,
             }
-        ]
+        ],
+        class_verdicts={"1": {"verdict": "ok", "issue": True, "hole_level": 1, "ts": 1_700_000_000.0}},
     )
     assert plan_alien_warship_action(st_exact, StrategyConfig(), alien_status=exact_miss) is None
     act_single = plan_alien_warship_action(st_exact, StrategyConfig(), alien_status=exact_fit)
@@ -639,7 +667,7 @@ def test_commander_payload_and_fleet_kind_for_alien_attack() -> None:
 def test_warship_buildup_skips_az_blocked_l1_class_until_wave_ends() -> None:
     p1 = _planet(11, "02:380:12", b9=4, res=Resources(0, 50_000_000, 50_000_000, 50_000_000), ships={"s13": 100})
     st = _state(p1)
-    base = _assembled_status(
+    unprobed = _assembled_status(
         holes=[
             {
                 "hole_id": 1,
@@ -649,9 +677,108 @@ def test_warship_buildup_skips_az_blocked_l1_class_until_wave_ends() -> None:
                 "required_power": 7000,
                 "required_ship_ids": {"5": 20},
                 "reward_emblems": 50,
-            }
+            },
+            {
+                "hole_id": 2,
+                "galaxy": 2,
+                "system": 391,
+                "level_class": 2,
+                "required_power": 6000,
+                "required_ship_ids": {"5": 15},
+                "reward_emblems": 40,
+            },
         ]
     )
+    assert compute_alien_warship_target(st, StrategyConfig(), alien_status=unprobed).target == 0
+    base = apply_alien_class_verdict_to_status(unprobed, level_class=1, verdict="ok", now_ts=1_700_000_000.0)
     assert compute_alien_warship_target(st, StrategyConfig(), alien_status=base).target == 20
     blocked = apply_alien_class_block_to_status(base, level_class=1, now_ts=1_700_000_000.0)
     assert compute_alien_warship_target(st, StrategyConfig(), alien_status=blocked).target == 0
+    # Non-l1 class with 'ok' verdict (e.g. l2) also drives Warship buildup dynamically.
+    l2_ok = apply_alien_class_verdict_to_status(blocked, level_class=2, verdict="ok", now_ts=1_700_000_000.0)
+    assert compute_alien_warship_target(st, StrategyConfig(), alien_status=l2_ok).target == 15
+
+
+def test_alien_probe_planning_rate_limit_verdicts_and_setup_block() -> None:
+    p_home = _planet(11, "02:380:12", ships={"s13": 50})
+    state = _state(p_home)
+    holes = [
+        {"hole_id": 10, "galaxy": 2, "system": 384, "level_class": 3, "required_power": 500, "reward_emblems": 30},
+        {"hole_id": 11, "galaxy": 2, "system": 378, "level_class": 1, "required_power": 500, "reward_emblems": 10},
+        {"hole_id": 12, "galaxy": 2, "system": 395, "level_class": 1, "required_power": 500, "reward_emblems": 90},
+    ]
+    unassembled = normalize_alien_status(
+        {
+            "window": "2026-11-20 => 2026-11-26",
+            "time_left": "02:00:00:00",
+            "time_left_seconds": 172_800,
+            "wave_active": True,
+            "fleet_assembled": False,
+            "holes": holes,
+            "last_scan_ts": 1_700_000_000.0,
+        },
+        now_ts=1_700_000_000.0,
+    )
+    # Emits P2 ALIEN_PROBE for nearest un-verdicted hole even with allow_alien_attacks=False and unassembled fleet.
+    cfg_off = StrategyConfig(allow_alien_attacks=False)
+    probe1 = plan_alien_probe_action(state, cfg_off, alien_status=unassembled, now_ts=1_700_000_000.0)
+    assert probe1 is not None and probe1.priority == "P2" and probe1.kind == "ALIEN_PROBE"
+    assert probe1.target_name == "g=2,s=378"
+    assert "class l1" in probe1.reason
+    assert action_to_command_payload(probe1, dry_run=False) == {
+        "command": "alien_attack",
+        "galaxy": 2,
+        "system": 378,
+        "dry_run": True,
+        "probe": True,
+    }
+    assert any(a.kind == "ALIEN_PROBE" for a in plan_actions(state, config=cfg_off, alien_status=unassembled))
+    assert any(
+        a.kind == "ALIEN_PROBE" for a in plan_fleet_and_attack_actions(state, config=cfg_off, alien_status=unassembled)
+    )
+    assert "not probed yet" in (alien_setup_block_reason(unassembled, now_ts=1_700_000_000.0) or "")
+    assert has_all_scanned_classes_blocked(unassembled) is False
+
+    # Verdict classification covers ok (True + power/fleet messages), blocked_zone, and blocked_other.
+    assert classify_blackhole_verdict(True) == "ok"
+    assert classify_blackhole_verdict("Not enough attackpower!") == "ok"
+    assert classify_blackhole_verdict("Your fleet has not been setted up!") == "ok"
+    assert classify_blackhole_verdict("incorrect attack zone!") == "blocked_zone"
+    assert classify_blackhole_verdict("spectral hole", raw_t=True) == "blocked_other"
+    assert classify_blackhole_verdict(True, has_hole=False) == "blocked_other"
+    assert classify_blackhole_verdict(True, raw_t=False) == "blocked_other"
+
+    # Once l1 gets blocked_zone, next probe moves to remaining un-verdicted class l3, never re-probing l1.
+    after_l1 = apply_alien_probe_to_status(
+        unassembled,
+        level_class=1,
+        verdict="blocked_zone",
+        issue="incorrect attack zone!",
+        hole_level=1,
+        now_ts=1_700_000_100.0,
+    )
+    assert class_has_ok_verdict(after_l1["class_verdicts"], 1) is False
+    assert probes_used_last_24h(after_l1, now_ts=1_700_000_100.0) == 1
+    assert "not probed yet" in (alien_setup_block_reason(after_l1, now_ts=1_700_000_100.0) or "")
+    probe2 = plan_alien_probe_action(state, cfg_off, alien_status=after_l1, now_ts=1_700_000_100.0)
+    assert probe2 is not None and probe2.target_name == "g=2,s=384"
+
+    # Once l3 also fails, all scanned classes are blocked and setup is blocked with no more probes.
+    all_blk = apply_alien_probe_to_status(
+        after_l1, level_class=3, verdict="blocked_other", issue="Too high", hole_level=3, now_ts=1_700_000_200.0
+    )
+    assert has_all_scanned_classes_blocked(all_blk, now_ts=1_700_000_200.0) is True
+    assert "all scanned classes blocked" in (alien_setup_block_reason(all_blk, now_ts=1_700_000_200.0) or "")
+    assert plan_alien_probe_action(state, cfg_off, alien_status=all_blk, now_ts=1_700_000_200.0) is None
+
+    # Rate limit: 3 probes within 24h stops further probing until oldest ages past 24h.
+    limited = apply_alien_probe_to_status(
+        all_blk, level_class=5, verdict="blocked_other", issue="x", hole_level=5, now_ts=1_700_000_300.0
+    )
+    limited["holes"] = [*holes, {"hole_id": 99, "galaxy": 2, "system": 399, "level_class": 4, "required_power": 100}]
+    assert ALIEN_PROBE_MAX_PER_DAY == 3
+    assert probes_used_last_24h(limited, now_ts=1_700_000_300.0) == 3
+    assert plan_alien_probe_action(state, cfg_off, alien_status=limited, now_ts=1_700_000_300.0) is None
+    after_24h = 1_700_000_100.0 + 86_401.0
+    assert probes_used_last_24h(limited, now_ts=after_24h) == 2
+    assert plan_alien_probe_action(state, cfg_off, alien_status=limited, now_ts=after_24h) is not None

@@ -59,6 +59,14 @@ def _append_alien_fleet_actions(
     )
     if alien_atk_act is not None:
         actions.append(alien_atk_act)
+    alien_probe_act = alien_wave_rules.plan_alien_probe_action(
+        state_for_plan,
+        cfg,
+        alien_status=alien_status,
+        now_ts=now_ts,
+    )
+    if alien_probe_act is not None:
+        actions.append(alien_probe_act)
     alien_warship_act = alien_wave_rules.plan_alien_warship_action(
         state_for_plan,
         cfg,

@@ -167,6 +167,8 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (0, 5)
     if act.kind == "SPY":
         return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
+    if act.kind == "ALIEN_PROBE":
+        return (2, 6)
     if act.kind == "TRANSPORT" and not _safe_strategy_str(act.reason).startswith("Hub convoy:"):
         return (3, 0)
     if act.kind == "COLONIZE":

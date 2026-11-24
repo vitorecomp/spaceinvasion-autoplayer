@@ -395,9 +395,103 @@ def test_parse_alien_page_live_nested_table_structure_maps_all_13_ships_and_coun
             ),
         ),
     )
+    assert (
+        plan_alien_attack_action(
+            state, StrategyConfig(allow_alien_attacks=True), alien_status=status, now_ts=1_700_000_000.0
+        )
+        is None
+    )
+    from backend.core.alien_probe import apply_alien_class_verdict_to_status
+
+    probed = apply_alien_class_verdict_to_status(status, level_class=1, verdict="ok", now_ts=1_700_000_000.0)
     act = plan_alien_attack_action(
-        state, StrategyConfig(allow_alien_attacks=True), alien_status=status, now_ts=1_700_000_000.0
+        state, StrategyConfig(allow_alien_attacks=True), alien_status=probed, now_ts=1_700_000_000.0
     )
     assert act is not None and act.kind == "ALIEN_ATTACK"
     assert act.target_id == 701 and act.target_name == "g=2,s=390"
     assert "Battleship" in act.reason
+
+
+def test_partial_alien_scan_preserves_assembled_fields_and_explicit_unassembled_clears() -> None:
+    prev = alien_status_from_scan_result(
+        {
+            "alien": {
+                "wave_window": "2026-11-20 => 2026-11-26",
+                "time_left": "02:10:00:00",
+                "time_left_seconds": 208_800,
+                "fleet_assembled": True,
+                "start_fleet_strength": 4800,
+                "current_fleet_strength": 4800,
+                "attacks_used": 2,
+                "attacks_max": 100,
+                "emblems_looted": 8,
+                "emblems_max": 1500,
+                "spice_looted": 12_007,
+                "spice_limit": 500_000,
+                "assembled_ships": [{"ship_id": 13, "name": "Battleship", "remaining": 16, "start": 16}],
+            },
+            "holes": [{"hole_id": 1, "galaxy": 2, "system": 378, "level_class": 1, "required_power": 1000}],
+        },
+        scanned_at_ts=1_700_000_000.0,
+        navi_has_alien=True,
+    )
+    assert prev["fleet_assembled"] is True and prev["attacks_used"] == 2
+
+    # Partial / wrong-frame internalAlien response lacking explicit unassembled markers preserves full prior state.
+    partial_after = alien_status_from_scan_result(
+        {
+            "alien_partial": True,
+            "holes_partial": True,
+            "alien": {
+                "wave_window": "",
+                "time_left": "",
+                "fleet_assembled": False,
+                "unassembled_explicit": False,
+                "current_fleet_strength": 0,
+                "ships": [],
+            },
+            "holes": [],
+        },
+        prev_status=prev,
+        scanned_at_ts=1_700_000_600.0,
+        navi_has_alien=True,
+    )
+    assert partial_after["fleet_assembled"] is True
+    assert partial_after["attacks_used"] == 2
+    assert partial_after["attacks_max"] == 100
+    assert partial_after["strength_start"] == 4800
+    assert partial_after["strength_current"] == 4800
+    assert partial_after["remaining_ships"] == {"13": 16}
+    assert len(partial_after["holes"]) == 1
+
+    # Explicit unassembled signal parsed from live "You haven't compose a fleet" page flips fleet_assembled -> False.
+    unassembled_html = (
+        '<div class="page-content">active attack wave left: 03:17:53:07 2026-11-20 => 2026-11-26 '
+        "You haven't compose a fleet for this weeks attack wave! "
+        '<form id="fleet-create" action="indexInternal.es?action=internalAlien&create=1">'
+        '<input type="text" id="ship-1" name="ship1" value="0">'
+        "</form><script>SI_TPL.alien={mypower:10168,ships:[[1,{'s':0,'a':47,'p':2,'min':0}]]};</script></div>"
+    )
+    parsed_unassm = parse_alien_page(unassembled_html)
+    assert parsed_unassm.unassembled_explicit is True
+    assert parsed_unassm.fleet_assembled is False
+
+    reset_after = alien_status_from_scan_result(
+        {
+            "alien": {
+                "wave_window": parsed_unassm.wave_window,
+                "time_left": parsed_unassm.time_left,
+                "time_left_seconds": parsed_unassm.time_left_seconds,
+                "fleet_assembled": False,
+                "unassembled_explicit": True,
+                "current_fleet_strength": 0,
+                "ships": [{"ship_id": 1, "name": "Small transport", "available": 47, "power_per_ship": 2}],
+            },
+            "holes": [],
+        },
+        prev_status=prev,
+        scanned_at_ts=1_700_001_200.0,
+        navi_has_alien=True,
+    )
+    assert reset_after["fleet_assembled"] is False
+    assert reset_after["remaining_ships"] == {}

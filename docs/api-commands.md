@@ -149,6 +149,7 @@ Inspect, plan, or launch one guarded Alien Wave Black Hole attack (dry_run defau
 | `planet_id` | `int | None` | No | `None` | min=1 |
 | `ships` | `dict[str, int] | None` | No | `None` | — |
 | `dry_run` | `bool` | No | `True` | — |
+| `probe` | `bool` | No | `False` | — |
 
 ## `alien_explore`
 

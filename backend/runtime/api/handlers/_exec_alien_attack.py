@@ -60,6 +60,7 @@ class AlienAttackParams:
         },
     )
     dry_run: bool = True
+    probe: bool = False
 
 
 def _free_fleet_slots_by_pid(bridge: BrowserBridgeFacade, state: GameState) -> dict[int, int]:
@@ -132,6 +133,7 @@ def _cmd_alien_attack(bridge: BrowserBridgeFacade, params: AlienAttackParams) ->
     clean_ships = _validate_ships_mapping(params.ships) if params.ships is not None else None
     if clean_ships is not None and sum(clean_ships.values()) <= 0:
         raise ApiRequestError("Parameter 'ships' must specify at least one ship when provided.", field="ships")
+    eff_dry_run = True if params.probe else params.dry_run
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         state = session.cached_or_fetch(
@@ -146,7 +148,7 @@ def _cmd_alien_attack(bridge: BrowserBridgeFacade, params: AlienAttackParams) ->
         origin_err: str | None = None
         if origin is None:
             origin_err = "Refused: no owned planets found to dispatch alien attack."
-        elif not params.dry_run and not slot_free:
+        elif not eff_dry_run and not slot_free:
             live_client = session.get_client()
             exec_obj = bridge.ctx.pick_executor(False)
             raw_ctx = exec_obj._ctx if isinstance(exec_obj, _HasExecCtx) else None
@@ -168,20 +170,24 @@ def _cmd_alien_attack(bridge: BrowserBridgeFacade, params: AlienAttackParams) ->
                 origin_err = f"Refused: origin planet [{origin.coords}] has no free fleet slot."
 
         planned = PlannedAction(
-            priority="P1",
-            kind="ALIEN_ATTACK",
+            priority="P2" if params.probe else "P1",
+            kind="ALIEN_PROBE" if params.probe else "ALIEN_ATTACK",
             planet_id=origin_pid,
             planet_coords=origin_coords,
             target_id=None,
-            target_name=format_alien_attack_spec(galaxy=params.galaxy, system=params.system, ships=clean_ships),
-            reason="Operator alien_attack",
+            target_name=format_alien_attack_spec(
+                galaxy=params.galaxy,
+                system=params.system,
+                ships=None if params.probe else clean_ships,
+            ),
+            reason="Operator alien_probe" if params.probe else "Operator alien_attack",
             executable_now=origin_err is None,
         )
         if origin_err is not None:
             out = aborted_action_response(
                 bridge,
                 cmd="alien_attack",
-                dry_run=params.dry_run,
+                dry_run=eff_dry_run,
                 validated=False,
                 message=origin_err,
                 planned=planned,
@@ -193,21 +199,24 @@ def _cmd_alien_attack(bridge: BrowserBridgeFacade, params: AlienAttackParams) ->
             out["origin_coords"] = origin_coords
             out["galaxy"] = params.galaxy
             out["system"] = params.system
+            out["probe"] = bool(params.probe)
             return out
 
         live_client = session.get_client()
-        out = bridge.execute_and_summarize_browser("alien_attack", live_client, state, planned, dry_run=params.dry_run)
+        out = bridge.execute_and_summarize_browser("alien_attack", live_client, state, planned, dry_run=eff_dry_run)
         if (
-            not params.dry_run
+            not eff_dry_run
             and not out.get("executed")
             and any(m in str(out.get("message") or "").lower() for m in BridgeConstants.FLEET_SLOT_BUSY_MARKERS)
         ):
             out["slot_free"] = False
         else:
             out["slot_free"] = bool(slot_free)
+        if params.probe:
+            out["probe"] = True
         return out
 
-    return run_browser_command(bridge, "alien_attack", {"dry_run": params.dry_run, "refresh": False}, _run)
+    return run_browser_command(bridge, "alien_attack", {"dry_run": eff_dry_run, "refresh": False}, _run)
 
 
 def register_alien_attack_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:

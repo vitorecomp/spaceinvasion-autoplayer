@@ -90,15 +90,25 @@ def _handle_failed_execution(
     if isinstance(raw_st, Mapping):
         state = decode_matching_state(raw_st, state)
         return state, recompute(state, cur_mq)
-    if (
-        isinstance(res_dict.get("building_upgrades"), Mapping)
-        or isinstance(res_dict.get("transmitter_status"), Mapping)
-        or isinstance(res_dict.get("alien_status"), Mapping)
-        or isinstance(res_dict.get("merchant_status"), Mapping)
-        or isinstance(res_dict.get("space_pass_status"), Mapping)
+    if any(
+        isinstance(res_dict.get(k), Mapping)
+        for k in ("building_upgrades", "transmitter_status", "alien_status", "merchant_status", "space_pass_status")
     ):
         return state, recompute(state, cur_mq)
     return state, actions
+
+
+def _has_parallel_build_candidate(
+    actions: Sequence[PlannedAction], built_pids: set[int], attempted: set[ActionDedupKey]
+) -> bool:
+    return any(
+        a.executable_now
+        and a.kind in PARALLEL_BUILD_KINDS
+        and safe_cmd_int(a.planet_id, 0) > 0
+        and safe_cmd_int(a.planet_id, 0) not in built_pids
+        and action_dedup_key(a) not in attempted
+        for a in actions
+    )
 
 
 def execute_tick_batch(
@@ -169,9 +179,14 @@ def execute_tick_batch(
             build_streak = next_build_streak(ready, build_streak)
         if not live or res_dict.get("captcha_gate") or res_dict.get("paused") or res_dict.get("rate_limited"):
             break
-        if not res_dict.get("executed"):
+        is_probe_done = ready.kind == "ALIEN_PROBE" and bool(res_dict.get("validated"))
+        if not res_dict.get("executed") and not is_probe_done:
             failed_attempts += 1
             state, actions = _handle_failed_execution(ready, res_dict, state, actions, cur_mq, active_fsc, recompute)
+            continue
+        if is_probe_done:
+            after_live = True
+            actions = recompute(state, cur_mq)
             continue
         after_live = True
         if ready.kind in PARALLEL_BUILD_KINDS and (pid_built := safe_cmd_int(ready.planet_id, 0)) > 0:
@@ -179,14 +194,7 @@ def execute_tick_batch(
         need_refresh = acted < max_actions or (
             allow_parallel
             and acted < parallel_cap
-            and any(
-                a.executable_now
-                and a.kind in PARALLEL_BUILD_KINDS
-                and safe_cmd_int(a.planet_id, 0) > 0
-                and safe_cmd_int(a.planet_id, 0) not in built_planets
-                and action_dedup_key(a) not in attempted_keys
-                for a in actions
-            )
+            and _has_parallel_build_candidate(actions, built_planets, attempted_keys)
         )
         raw_st = res_dict.get("state")
         if isinstance(raw_st, Mapping):

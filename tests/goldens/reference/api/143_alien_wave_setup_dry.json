@@ -54,6 +54,7 @@
    "attacks_max": null,
    "attacks_used": null,
    "blocked_classes": {},
+   "class_verdicts": {},
    "emblems_looted": null,
    "emblems_max": null,
    "fleet_assembled": false,
@@ -62,6 +63,8 @@
    "last_navi_check_ts": 1700000000.0,
    "last_scan_ts": 0.0,
    "navi_has_alien": false,
+   "no_attackable_notified_window": "",
+   "probe_timestamps": [],
    "remaining_ships": {},
    "spice_limit": null,
    "spice_looted": null,
@@ -119,6 +122,7 @@
     "start_fleet_strength": null,
     "time_left": "03:17:53:07",
     "time_left_seconds": 323587,
+    "unassembled_explicit": true,
     "wave_window": "2026-11-20 => 2026-11-26"
    },
    "planned_counts": {
@@ -215,6 +219,7 @@
    "start_fleet_strength": null,
    "time_left": "03:17:53:07",
    "time_left_seconds": 323587,
+   "unassembled_explicit": true,
    "wave_window": "2026-11-20 => 2026-11-26"
   },
   "planned_counts": {

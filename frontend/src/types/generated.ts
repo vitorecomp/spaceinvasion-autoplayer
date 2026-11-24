@@ -309,6 +309,7 @@ export interface AlienWavePageData {
   spice_looted: number | null;
   spice_limit: number | null;
   assembled_ships: AlienAssembledShipData[];
+  unassembled_explicit: boolean;
 }
 
 export interface AlienWaveSetupResponse {
@@ -454,6 +455,8 @@ export interface AlienAttackResponse {
   result_hole_json?: string | null;
   hole_container_displayed?: boolean | null;
   polls?: number | null;
+  probe?: boolean;
+  verdict?: string | null;
   [key: string]: any;
 }
 
@@ -1602,6 +1605,13 @@ export interface AlienStatusHoleData {
   attacked: boolean;
 }
 
+export interface AlienClassVerdictData {
+  verdict: string;
+  issue: boolean | string | null;
+  hole_level: number | null;
+  ts: number;
+}
+
 export interface AlienStatusData {
   window?: string;
   time_left?: string;
@@ -1621,6 +1631,9 @@ export interface AlienStatusData {
   holes?: AlienStatusHoleData[];
   hole_blocks?: Record<string, number>;
   blocked_classes?: Record<string, number>;
+  class_verdicts?: Record<string, AlienClassVerdictData>;
+  probe_timestamps?: number[];
+  no_attackable_notified_window?: string;
   last_scan_ts?: number;
   last_navi_check_ts?: number;
   navi_has_alien?: boolean | null;
