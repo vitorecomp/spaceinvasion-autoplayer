@@ -125,6 +125,8 @@ def parse_friendly_inbound_fleet_job(
         return None
     q_name, q_det = str(job.name or ""), str(job.detail or "")
     q_name_l, q_det_l = q_name.lower(), q_det.lower()
+    if q_det_l.strip().startswith(("shipyard", "weapons factory")):
+        return None
     if isinstance(job, HostileFlagged) and bool(job.hostile):
         return None
     if strict_hostile_text and (

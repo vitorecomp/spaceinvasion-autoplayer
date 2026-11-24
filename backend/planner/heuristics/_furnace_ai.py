@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import math
 
 from backend.core import catalog
-from backend.core.model import GameState, PlanetState
+from backend.core.model import GameState, PlanetState, is_in_flight_fleet_job
 from backend.planner.heuristics._common import (
     _safe_strategy_float,
     _safe_strategy_int,
@@ -46,7 +46,7 @@ def _build_empire_pool_context(
     empire_metal_stock = sum(max(0, _safe_strategy_int(getattr(p.resources, "metal", 0), 0)) for p in normal_planets)
     empire_pig_stock = sum(max(0, _safe_strategy_int(getattr(p.resources, "pig_iron", 0), 0)) for p in normal_planets)
     for fq in getattr(state, "active_queues", None) or ():
-        if _safe_strategy_str(getattr(fq, "category", "")).lower() != "fleet":
+        if not is_in_flight_fleet_job(fq):
             continue
         cargo = getattr(fq, "cargo", None)
         if cargo is None:

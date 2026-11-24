@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import json
 import re
@@ -183,8 +183,20 @@ def _parse_home_queue_box(
         finish_ts=fin_ts,
         queue_slot=1,
         detail=f"{detail_prefix} ({pct_str})" if pct_str else detail_default,
-        origin_coords=(norm_origin if cat == "building" else ""),
+        origin_coords=(norm_origin if cat in ("building", "fleet") else ""),
     )
+
+
+def home_origin_coords(html: str, planets: Sequence[PlanetState] = (), *, fallback_planet_id: int | None = None) -> str:
+    """Resolve active planet coordinates from `internalHome` `planetID` against `planets`."""
+    m_pid = re.search(r"planetID\s*:\s*(\d+)", html or "", re.ASCII)
+    pid = coerce_bounded_int(m_pid.group(1), -1) if m_pid else -1
+    if pid < 0 and fallback_planet_id is not None:
+        pid = coerce_bounded_int(fallback_planet_id, -1)
+    if pid < 0:
+        return ""
+    matched = next((p for p in planets if int(p.planet_id) == pid), None)
+    return normalize_coord_triple(matched.coords, strict_bounds=False) if matched is not None else ""
 
 
 def parse_home_metadata(

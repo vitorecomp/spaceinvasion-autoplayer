@@ -18,6 +18,7 @@ from backend.db.queries._raid_stats_calc import (
     aggregate_raid_slice_dict,
     load_norm_battle_samples,
 )
+from backend.db.queries._shipyard_ledger import query_shipyard_orders_72h
 from backend.db.queries._slot_yardstick import query_slot_yardstick_history_24h
 from backend.db.queries._telemetry_summary_parts import (
     summarize_actions,
@@ -355,6 +356,7 @@ def query_raid_stats_detailed(
         "battle_reports": _serialize_battle_reports_slice(norm_battles),
         "hub_convoy": _query_hub_convoy_stats_24h(session, now=active_now),
         "slot_yardstick_history": query_slot_yardstick_history_24h(session, now=active_now),
+        "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),
         "starbase_station_cooldowns": _query_starbase_station_cooldowns(session, now=active_now),
         "bash_blocks": bash_blocks,
         "telemetry_summary": query_full_history_summary(session) if include_telemetry_summary else {},

@@ -366,4 +366,24 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
             "against hub Microsystem accelerator (b17). Values > 0 cap total active/expanded b9 >= threshold planets."
         ),
     ),
+    SettingSpec(
+        key="starbase_queue_horizon_hours",
+        title="Starbase Shipyard Queue Horizon",
+        group="economy",
+        kind="float",
+        default=12.0,
+        min_value=0.0,
+        max_value=48.0,
+        step=1.0,
+        unit="h",
+        control="number",
+        bounds_label="default: 12.0 · 0 = single ship when idle (0–48 h)",
+        summary="Hours of Imperial starbase work to keep queued per eligible shipyard before topping up.",
+        mechanics_help=(
+            "When > 0 and queued starbase work falls below horizon/2 hours, emits one P2 BUILD_SHIP s16 batch "
+            "topping the shipyard queue up to horizon hours from local stock above P0/P1 reserves (clamped to "
+            "the 48 h package limit and capped before any planned/active b9 or b17 capacity upgrade). Set 0 for "
+            "legacy single-ship idle ordering."
+        ),
+    ),
 )

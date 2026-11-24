@@ -618,3 +618,53 @@ def test_p1_raid_cargo_transports_missing_and_ranks_before_research_and_starbase
     )
     assert any(a.kind == "BUILD_SHIP" and a.priority == "P1" and AI_RAID_CARGO_TAG in a.reason for a in fleet_acts)
     assert any(a.kind == "TRANSPORT" and a.cost.metal >= 300_000 for a in fleet_acts)
+
+
+def test_shipyard_ledger_prevents_double_transmitter_and_prices_queue_wait() -> None:
+    now = 1_700_001_000.0
+    p1 = _planet(101, "02:380:12", wf=10, ships={"s3": 45}, resources=Resources(0, 5_000_000, 5_000_000, 0))
+    tgt = _spacia_target("02:382:07", metal=200_000_000, kryp=100_000_000)
+
+    # 1. Transmitter block (20x s3) ordered 55s ago with no visible job -> ledger s3_queued prevents doubling.
+    rs_55s = {
+        **_band2_raid_stats(now, 45 * 250_000, payback_h=0.8),
+        "shipyard_orders": {101: [{"ts": now - 55.0, "ship_id": 3, "quantity": 20}]},
+    }
+    res_55s = compute_raid_cargo_target(_state(p1, targets=(tgt,), raid_stats=rs_55s), StrategyConfig(), now_ts=now)
+    assert res_55s.s3_queued in (19, 20)
+    assert res_55s.action is None
+
+    # 2. Busy factory with s16 wait (2.0h) keeps Band-1 payback inside 6h (0.8 + 2.0 + build <= 6h) -> appends P1 + names wait!
+    rs_wait_ok = {
+        **_band2_raid_stats(now, 45 * 250_000, payback_h=0.8),
+        "shipyard_orders": {101: [{"ts": now - 100.0, "ship_id": 16, "quantity": 1}]},
+    }
+    res_wait_ok = compute_raid_cargo_target(
+        _state(p1, targets=(tgt,), raid_stats=rs_wait_ok), StrategyConfig(), now_ts=now
+    )
+    assert res_wait_ok.factory_busy is True and res_wait_ok.s3_queued == 0
+    assert res_wait_ok.action is not None and res_wait_ok.action.priority == "P1"
+    assert "(wait " in res_wait_ok.action.reason
+
+    # 3. Longer wait (10h) exceeds 6h fast band -> drops to Band-2 P2 (still <= 336h); huge wait (340h) -> blocked.
+    p1_with_resv = _planet(101, "02:380:12", wf=10, ships={"s3": 45}, resources=Resources(0, 800_000, 800_000, 0))
+    rs_wait_10h = {
+        **_band2_raid_stats(now, 45 * 250_000, payback_h=0.8),
+        "shipyard_orders": {101: [{"ts": now - 60.0, "ship_id": 16, "quantity": 5}]},
+    }
+    res_wait_10h = compute_raid_cargo_target(
+        _state(p1_with_resv, targets=(tgt,), raid_stats=rs_wait_10h), StrategyConfig(), now_ts=now
+    )
+    assert res_wait_10h.action is not None and res_wait_10h.action.priority == "P2"
+    assert "(wait " in res_wait_10h.action.reason
+
+    rs_wait_340h = {
+        **_band2_raid_stats(now, 45 * 250_000, payback_h=0.8),
+        "shipyard_orders": {101: [{"ts": now - 60.0, "ship_id": 16, "quantity": 160}]},
+    }
+    assert (
+        compute_raid_cargo_target(
+            _state(p1, targets=(tgt,), raid_stats=rs_wait_340h), StrategyConfig(), now_ts=now
+        ).action
+        is None
+    )
