@@ -390,7 +390,16 @@ def test_bridge_persists_prices_detects_payback_drift_and_feeds_plan_eval(tmp_pa
 
 def test_effective_keys_treat_missing_meta_as_legacy_and_solar_off() -> None:
     from backend.core.catalog.solar_power import solar_settings_effective_key
+    from backend.planner.ai import travel_law_settings_effective_key
     from backend.planner.ai._payback import payback_settings_effective_key
+
+    # Legacy / empty mappings lacking keys default to legacy travel (False), Merchant 0d, Solar off.
+    assert travel_law_settings_effective_key(None) is False
+    assert travel_law_settings_effective_key({}) is False
+    assert travel_law_settings_effective_key({"scarcity_focus": 1.0}) is False
+    assert travel_law_settings_effective_key(StrategyConfig()) is True
+    assert travel_law_settings_effective_key(StrategyConfig(ai_use_measured_travel_law=False)) is False
+    assert travel_law_settings_effective_key({"ai_use_measured_travel_law": True}) is True
 
     # Legacy / empty mappings lacking keys default to Merchant 0d (never current Starbase 14d defaults)
     assert payback_settings_effective_key(None) == ("merchant", 0.0)

@@ -101,6 +101,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "galaxy_scan_all_galaxies",
     "spy_reserved_slots_only",
     "ai_adaptive_execution",
+    "ai_use_measured_travel_law",
     "starbase_program_enabled",
     "starbase_sink_enabled",
     "starbase_colony_shipyards_enabled",

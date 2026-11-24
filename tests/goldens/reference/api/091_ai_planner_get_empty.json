@@ -159,6 +159,7 @@
    "20003": "Outpost Two"
   },
   "default_params": {
+   "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,
    "fleet_command_center_level": null,
@@ -379,6 +380,7 @@
   },
   "max_planets": 3,
   "meta_parameters": {
+   "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,
    "fleet_command_center_level": null,

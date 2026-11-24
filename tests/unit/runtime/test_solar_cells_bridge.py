@@ -148,6 +148,7 @@ class SolarBridgeConfigTests(unittest.TestCase):
                 "target_config_colonies_allocated": 1,
                 "planner_valuation": "starbase",
                 "payback_window_days": 14.0,
+                "ai_use_measured_travel_law": True,
             }
         }
         active_rec = {"config_optimizer_run_id": 1}

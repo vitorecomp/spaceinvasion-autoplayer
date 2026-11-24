@@ -10,7 +10,8 @@ from backend.core import catalog as game_data
 from backend.core.catalog import SHIP_SLUG_BY_KEY
 from backend.core.coercion import coerce_int
 from backend.core.coords import flight_distance as _flight_distance_units
-from backend.planner.ai._problem_queues import estimate_interplanet_transport_seconds
+from backend.core.coords import flight_time_factor as _flight_time_factor
+from backend.planner.ai._problem_queues import DEFAULT_FALLBACK_TIME_FACTOR, estimate_interplanet_transport_seconds
 from backend.planner.ai._solar_ai import add_solar_ship_steps
 from backend.planner.ai._types import GameStateLike, PlanetLike, is_valid_coords, resources_tuple
 from backend.planner.config_optimizer import (
@@ -247,7 +248,19 @@ def compute_transport_matrices(
     problem_planets: Sequence[Mapping[str, object]],
     owned_normal: Sequence[PlanetLike],
     research_now: Mapping[str, int],
-) -> tuple[dict[str, int], float, list[list[float]], list[list[float]], list[list[float]], list[str], float, float]:
+    *,
+    use_measured_travel_law: bool = True,
+) -> tuple[
+    dict[str, int],
+    float,
+    float,
+    list[list[float]],
+    list[list[float]],
+    list[list[float]],
+    list[str],
+    float,
+    float,
+]:
     """Precompute pairwise distance, one-way travel seconds/hours, and representative transport hulls."""
     empire_ships: dict[str, int] = {"s1": 0, "s2": 0, "s3": 0}
     for p in owned_normal:
@@ -255,6 +268,7 @@ def compute_transport_matrices(
             empire_ships[sk] += max(0, int(p.ships.get(sk, 0) or 0))
     n = len(problem_planets)
     real_dists: list[float] = []
+    real_factors: list[float] = []
     for i in range(n):
         ci = str(problem_planets[i]["coords"])
         if not is_valid_coords(ci):
@@ -263,7 +277,11 @@ def compute_transport_matrices(
             cj = str(problem_planets[j]["coords"])
             if is_valid_coords(cj):
                 real_dists.append(float(_flight_distance_units(ci, cj)))
+                real_factors.append(float(_flight_time_factor(ci, cj)))
     fallback_dist = float(np.median(np.asarray(real_dists, dtype=np.float64))) if real_dists else 1175.0
+    fallback_factor = (
+        float(np.median(np.asarray(real_factors, dtype=np.float64))) if real_factors else DEFAULT_FALLBACK_TIME_FACTOR
+    )
     t_sec = [[0.0] * n for _ in range(n)]
     t_hrs = [[0.0] * n for _ in range(n)]
     d_units = [[0.0] * n for _ in range(n)]
@@ -283,12 +301,14 @@ def compute_transport_matrices(
                 empire_ships=empire_ships,
                 researches=research_now,
                 fallback_distance_units=fallback_dist,
+                fallback_time_factor=fallback_factor,
+                use_measured_travel_law=use_measured_travel_law,
             )
             t_sec[i][j], t_hrs[i][j], d_units[i][j], hulls[i] = ow, ow / 3600.0, du, hull
             off_diag.append(ow)
     avg_sec = float(np.mean(np.asarray(off_diag, dtype=np.float64))) if off_diag else 0.0
     max_sec = float(max(off_diag)) if off_diag else 0.0
-    return empire_ships, fallback_dist, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec
+    return empire_ships, fallback_dist, fallback_factor, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec
 
 
 def apply_in_progress_floors(

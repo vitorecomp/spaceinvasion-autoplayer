@@ -344,6 +344,22 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
             "Set to 0 to disable the payback cutoff."
         ),
     ),
+    SettingSpec(
+        key="ai_use_measured_travel_law",
+        title="AI-Planner Measured Travel Law",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · Boolean toggle",
+        summary="Use the measured flight-time law (1000 * F / sqrt(speed)) in AI-Planner transport rollouts.",
+        mechanics_help=(
+            "When enabled (default), AI-Planner inter-planet transport rollouts and demand estimates use the "
+            "measured SpaceInvasion flight-time law (1000 * F / sqrt(speed)) with drive technologies rebuilt "
+            "when Rocket/Diffusion engine finishes. Turn off to restore the legacy linear formula "
+            "(10 + 4765 * dist / speed)."
+        ),
+    ),
 )
 
 __all__ = ["RUNTIME_SPECS"]

@@ -226,6 +226,7 @@ Autonomous Commander tick cadence, rolling hourly DOM mutation budget, page-view
 | `ga_mutation_rate` | `float` | `0.25` | `0.0` .. `1.0` | Per-gene mutation probability during evolutionary offspring reproduction. |
 | `planner_valuation` | `enum` | `starbase` | `merchant` \| `starbase` | How the AI-Planner prices resources when ranking builds and payback. |
 | `payback_window_days` | `float` | `14.0` | `0.0` .. `365.0` d | Maximum allowed payback from order time for AI-Planner economy upgrades (0 disables). |
+| `ai_use_measured_travel_law` | `bool` | `true` | `true` \| `false` | Use the measured flight-time law (1000 * F / sqrt(speed)) in AI-Planner transport rollouts. |
 
 - **`action_batch_interval_seconds` (Minimum Batch & Snapshot Refresh Interval (s))**: Minimum pause in seconds between autonomous Commander execution batches and full Chrome DOM snapshot refreshes when no active building or fleet timer completes sooner, pacing navigation under SpaceInvasion page-view limits. Accepts integers from 5 to 86400 seconds.
 - **`max_actions_per_hour` (Max Live Actions per Rolling Hour)**: Rolling 60-minute action cap limiting total live browser mutations (BUILD, RESEARCH, BUILD_SHIP, THROTTLE_BUILDING, and fleet dispatches) executed by GameApiBridge to prevent runaway click loops. Accepts integers from 1 to 100000 actions/hour.
@@ -245,6 +246,7 @@ Autonomous Commander tick cadence, rolling hourly DOM mutation budget, page-view
 - **`ga_mutation_rate` (Evolutionary Genome Mutation Rate)**: Per-gene mutation probability applied during evolutionary offspring reproduction to diversify build-order search and escape local optima such as warehouse or power bottlenecks. Accepts floats from 0.00 to 1.00.
 - **`planner_valuation` (AI-Planner Resource Valuation)**: Controls how the AI-Planner values resources. 'starbase' prices Metal, Kryptonite, and Spice against the 3M / 2M / 500k Imperial Starbase bottleneck (with Pig iron headroom) and blends 50% with the previous run; 'merchant' keeps static Merchant trade ratios (6:4:3:1).
 - **`payback_window_days` (AI-Planner Economy Payback Window (days))**: Rejects mines, Blast furnaces, power plants, solar cells, warehouses, and Mining/Energy research whose payback (step duration + cost / marginal hourly value) exceeds this window in days. Set to 0 to disable the payback cutoff.
+- **`ai_use_measured_travel_law` (AI-Planner Measured Travel Law)**: When enabled (default), AI-Planner inter-planet transport rollouts and demand estimates use the measured SpaceInvasion flight-time law (1000 * F / sqrt(speed)) with drive technologies rebuilt when Rocket/Diffusion engine finishes. Turn off to restore the legacy linear formula (10 + 4765 * dist / speed).
 
 ## Autonomy Profiles
 

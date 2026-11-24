@@ -24,9 +24,11 @@ class TransportScheduler:
 
     def __init__(self, data: SimProblemData) -> None:
         self._data = data
+        problem_measured = data.problem.get("use_measured_travel_law")
+        precomputed_ok = problem_measured is None or bool(problem_measured) == data.use_measured_travel_law
         self._base_travel_hours = self.compute_travel_hours_matrix(
             mapping_or_empty(data.problem.get("research_levels")),
-            precomputed=data.problem.get("travel_hours"),
+            precomputed=data.problem.get("travel_hours") if precomputed_ok else None,
         )
         self.travel_hours: list[list[float]] = [list(row) for row in self._base_travel_hours]
         self.lead_hours: list[list[float]] = [[0.0] * data.planet_count for _ in range(data.planet_count)]
@@ -78,6 +80,8 @@ class TransportScheduler:
                     empire_ships=self._data.empire_transport_ships,
                     researches=research_levels,
                     fallback_distance_units=self._data.fallback_distance_units,
+                    fallback_time_factor=self._data.fallback_time_factor,
+                    use_measured_travel_law=self._data.use_measured_travel_law,
                 )
                 mat[i][j] = ow_sec / 3600.0
         return mat

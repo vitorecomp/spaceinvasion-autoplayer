@@ -9,6 +9,7 @@ from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.model import PlannedAction, Resources, normalize_planet_type
 from backend.core.ship_timing import clamp_ship_build_quantity
+from backend.planner.ai._problem_queues import best_donor_travel_sec
 from backend.planner.ai._protocols import GameStateLike, PlanetLike
 from backend.planner.ai._reconcile_helpers import (
     ReadConfigLike,
@@ -24,7 +25,6 @@ from backend.planner.ai._reconcile_helpers import (
 )
 from backend.planner.ai._sim_types import mapping_or_empty
 from backend.planner.ai._transport_helpers import (
-    best_donor_travel_sec,
     merge_need_entry,
     planet_hourly_rates,
     storage_cap_ratio_for,
@@ -215,6 +215,7 @@ def apply_early_ship_step(
     needs: dict[int, dict[str, object]],
     dispatch_delay_sec: float,
     speedup: float,
+    use_measured_travel_law: bool = True,
 ) -> None:
     """Queue early inter-planet transport needs for an upcoming ``SHIPS`` (``s9``) step."""
     if entity_key != game_data.SOLAR_CELL_KEY or target_level <= 0:
@@ -246,7 +247,9 @@ def apply_early_ship_step(
     rem_qty = _clamp_solar_batch_48h(state, planet, rem_qty)
 
     rem_s = 0.0 if b9_live >= 1 else float(queue_rem_by_pid.get(pid, 0.0) + exec_dur_by_pid.get(pid, 0.0))
-    ow_s = best_donor_travel_sec(planet, normal_planets, empire_ships, researches)
+    ow_s = best_donor_travel_sec(
+        planet, normal_planets, empire_ships, researches, use_measured_travel_law=use_measured_travel_law
+    )
     lead_sec = float(ow_s) + float(dispatch_delay_sec)
     if rem_s > lead_sec:
         return
@@ -295,6 +298,7 @@ def apply_early_ship_steps(
     needs: dict[int, dict[str, object]],
     dispatch_delay_sec: float,
     speedup: float,
+    use_measured_travel_law: bool = True,
 ) -> None:
     """Queue early transport needs across all upcoming ``SHIPS`` (``s9``) plan steps."""
     planets_by_id, planets_by_coords, normal_planets = planet_index
@@ -331,4 +335,5 @@ def apply_early_ship_steps(
             needs=needs,
             dispatch_delay_sec=dispatch_delay_sec,
             speedup=speedup,
+            use_measured_travel_law=use_measured_travel_law,
         )

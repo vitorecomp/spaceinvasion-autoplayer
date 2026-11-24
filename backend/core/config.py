@@ -204,6 +204,7 @@ class StrategyConfig:
     payback_window_days: float = 14.0
     ai_resource_spare_pct: float = 10.0
     ai_adaptive_execution: bool = False
+    ai_use_measured_travel_law: bool = True
     ga_population_size: int = 24
     ga_generations: int = 12
     ga_mutation_rate: float = 0.25

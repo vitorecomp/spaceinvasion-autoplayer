@@ -547,6 +547,7 @@ export interface SpacePassClaimResponse {
 export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
+  ai_use_measured_travel_law?: boolean;
   autonomy_profile?: "safe" | "autonomous" | "custom" | string;
   playstyle?: "fleeter" | "hybrid" | "miner" | string;
   merchant_mode?: boolean;
@@ -2999,6 +3000,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 365.0,
           "step": 0.5,
           "unit": "d"
+        },
+        {
+          "key": "ai_use_measured_travel_law",
+          "id": "cfg-ai_use_measured_travel_law",
+          "title": "AI-Planner Measured Travel Law",
+          "boundsLabel": "default: true · Boolean toggle",
+          "description": "When enabled (default), AI-Planner inter-planet transport rollouts and demand estimates use the measured SpaceInvasion flight-time law (1000 * F / sqrt(speed)) with drive technologies rebuilt when Rocket/Diffusion engine finishes. Turn off to restore the legacy linear formula (10 + 4765 * dist / speed).",
+          "control": "checkbox",
+          "defaultValue": true
         }
       ]
     }
@@ -3104,7 +3114,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_generations",
     "ga_mutation_rate",
     "planner_valuation",
-    "payback_window_days"
+    "payback_window_days",
+    "ai_use_measured_travel_law"
   ],
   "bool_keys": [
     "ai_adaptive_execution",
@@ -3141,7 +3152,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "space_pass_status_enabled",
     "space_pass_auto_claim",
     "merchant_auto",
-    "merchant_recipe_balance"
+    "merchant_recipe_balance",
+    "ai_use_measured_travel_law"
   ],
   "number_defaults": {
     "max_planets": 11,

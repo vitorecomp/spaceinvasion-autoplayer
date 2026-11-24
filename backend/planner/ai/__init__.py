@@ -28,6 +28,7 @@ from backend.planner.ai._problem_queues import (
     estimate_interplanet_transport_seconds,
     summarize_blast_furnace_entries,
     summarize_live_blast_furnace_state,
+    travel_law_settings_effective_key,
 )
 from backend.planner.ai._runner_params import _normalize_ai_params
 from backend.planner.ai._runner_report import _build_factor_levels
@@ -133,5 +134,6 @@ __all__ = [
     "strategy_from_genes",
     "summarize_blast_furnace_entries",
     "summarize_live_blast_furnace_state",
+    "travel_law_settings_effective_key",
     "tune_path_strategy",
 ]
