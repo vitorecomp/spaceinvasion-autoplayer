@@ -30,6 +30,8 @@ The plans were made between 2026-11-18 and 2026-11-21 in one working session bet
 
 [Build day one, part two: starbase economy, payback rule, and the Merchant](12-starbase-economy-payback-and-merchant.md) records the rest of 2026-11-23: the starbase program (Weapons factory 13 reached at the hub), Transmitter blocks with 24-hour payback bands, the hub surplus convoy, orbital Solar cells across all three planners, Starbase bottleneck pricing with the 14-day payback gate, the Space Pass claim that unlocked the 24-hour Assistant pack and the Merchant conversion rule, the alien wave follow-ups, raid statistics from battle reports, and live menu navigation.
 
+[Build day one, night shift: throughput, fleet slots, shipyards, and a new universe](13-throughput-slots-and-a-new-universe.md) records the overnight landings of 2026-11-23 23:07 UTC to 2026-11-24 02:00 UTC: commander tick fairness, the completed Merchant window/verification/crumb/bulk-priority rules (71.97 million Pig iron converted across 52 trades by 02:00 UTC), the fleet-slot value yardstick and per-colony low-yield cap (610k res/slot-hour median high-value yield), pre-unlock hub Microsystem vs colony Weapons factory 13 starbase shipyards with hub gathering, unattended new-universe autonomy profiles and one PostgreSQL database per universe with a mismatch guard, and automatic alien black-hole class probing verified live on classes 1 and 3.
+
 ## The thread through them
 
 The goal has not changed since plan v1: **colonies advance as fast as the planner intends, without hand fixes.** When asked which bottleneck to fix first, the operator answered that the point was not to fix one bottleneck but to have planners that solve such situations by themselves.
