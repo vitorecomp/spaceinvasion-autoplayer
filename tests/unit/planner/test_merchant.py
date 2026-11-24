@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from backend.core.config import StrategyConfig
 from backend.core.merchant_status import (
+    MERCHANT_CLOSE_MARGIN_SECONDS,
     MERCHANT_DURATION_SECONDS,
-    MERCHANT_EXPIRY_GRACE_SECONDS,
+    MERCHANT_END_MENU_REFRESH_DELAY_SECONDS,
     MERCHANT_SWEEP_BEFORE_END_SECONDS,
     apply_merchant_menu_refresh,
     is_merchant_expired,
+    is_merchant_final_sweep,
+    is_merchant_window_closed,
     merchant_status_public_view,
+    needs_merchant_end_menu_refresh,
+    needs_merchant_space_pass_recheck,
     normalize_merchant_status,
 )
 from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, Resources
@@ -254,45 +259,84 @@ def test_merchant_window_claim_vs_first_seen_fallback_and_passive_expiry() -> No
     assert pub_stale["started_ts"] == first_seen
     assert pub_stale["ends_ts_estimate"] == first_seen + MERCHANT_DURATION_SECONDS
 
-    # 3. Passive expiry at ends_ts_estimate + 5 min flips inactive with zero page loads
+    # 3. Window closes at ends_ts_estimate - 120 s (final sweep is [sweep_from_ts, ends - 120 s))
     ends = t0 + MERCHANT_DURATION_SECONDS
+    close_at = ends - MERCHANT_CLOSE_MARGIN_SECONDS
     still_live = normalize_merchant_status(
         _active_status(first_seen_ts=first_seen),
-        now_ts=ends + MERCHANT_EXPIRY_GRACE_SECONDS - 1.0,
+        now_ts=close_at - 1.0,
         assistant_pack_claim_ts=t0,
     )
     assert still_live["active"] is True
-    assert is_merchant_expired(still_live, now_ts=ends + MERCHANT_EXPIRY_GRACE_SECONDS - 1.0) is False
+    assert is_merchant_expired(still_live, now_ts=close_at - 1.0) is False
+    assert is_merchant_window_closed(still_live, now_ts=close_at - 1.0) is False
+    assert is_merchant_final_sweep(still_live, now_ts=close_at - 1.0) is True
+    assert needs_merchant_end_menu_refresh(still_live, now_ts=close_at - 1.0) is False
 
-    exp_now = ends + MERCHANT_EXPIRY_GRACE_SECONDS
-    expired = normalize_merchant_status(still_live, now_ts=exp_now, assistant_pack_claim_ts=t0)
-    assert expired["active"] is False
-    assert is_merchant_expired(expired, now_ts=exp_now) is True
-    # Planner also refuses stale active=True dict once ends + 5m elapsed
+    closed = normalize_merchant_status(still_live, now_ts=close_at, assistant_pack_claim_ts=t0)
+    assert closed["active"] is False
+    assert is_merchant_expired(closed, now_ts=close_at) is True
+    assert is_merchant_window_closed(closed, now_ts=close_at) is True
+    assert is_merchant_final_sweep(closed, now_ts=close_at) is False
+    assert is_merchant_final_sweep(still_live, now_ts=close_at) is False
+    # Planner also refuses stale active=True dict once ends - 120 s is reached
     st = _state(_planet(101, "02:381:04", pig_iron=20_000_000))
     assert (
-        plan_merchant_actions(st, StrategyConfig(merchant_auto=True), merchant_status=still_live, now_ts=exp_now) == []
+        plan_merchant_actions(st, StrategyConfig(merchant_auto=True), merchant_status=still_live, now_ts=close_at) == []
     )
+    assert "end_menu_refreshed_started_ts" not in merchant_status_public_view(closed, now_ts=close_at)
 
-    # 4. menu_refresh without a newer claim (or with the same old claim) stays inactive
+    # 4. Single post-end menu_refresh triggers at ends_ts_estimate + 60 s (never before)
+    refresh_at = ends + MERCHANT_END_MENU_REFRESH_DELAY_SECONDS
+    assert needs_merchant_end_menu_refresh(closed, now_ts=close_at) is False
+    assert needs_merchant_end_menu_refresh(closed, now_ts=ends) is False
+    assert needs_merchant_end_menu_refresh(closed, now_ts=refresh_at - 1.0) is False
+    assert needs_merchant_end_menu_refresh(closed, now_ts=refresh_at) is True
+
+    # 5. menu_refresh without a newer claim (or with the same old claim) stays inactive and marks once-per-window
     same_claim_refresh = apply_merchant_menu_refresh(
-        expired, navi_has_merchant=True, now_ts=exp_now + 60.0, assistant_pack_claim_ts=t0
+        closed,
+        navi_has_merchant=True,
+        now_ts=refresh_at,
+        assistant_pack_claim_ts=t0,
+        mark_end_refreshed=True,
     )
     assert same_claim_refresh["active"] is False
+    assert needs_merchant_end_menu_refresh(same_claim_refresh, now_ts=refresh_at + 300.0) is False
+    assert needs_merchant_space_pass_recheck(same_claim_refresh, now_ts=refresh_at + 10.0) is False
+    assert needs_merchant_space_pass_recheck(same_claim_refresh, now_ts=refresh_at + 24 * 3600.0) is True
+
+    gone_refresh = apply_merchant_menu_refresh(
+        closed,
+        navi_has_merchant=False,
+        now_ts=refresh_at,
+        assistant_pack_claim_ts=None,
+        mark_end_refreshed=True,
+    )
+    assert gone_refresh["active"] is False
+    assert gone_refresh["navi_has_merchant"] is False
+    assert needs_merchant_end_menu_refresh(gone_refresh, now_ts=refresh_at + 300.0) is False
+    assert needs_merchant_space_pass_recheck(gone_refresh, now_ts=refresh_at + 24 * 3600.0) is False
+
     no_claim_refresh = apply_merchant_menu_refresh(
-        expired, navi_has_merchant=True, now_ts=exp_now + 120.0, assistant_pack_claim_ts=None
+        closed, navi_has_merchant=True, now_ts=refresh_at + 120.0, assistant_pack_claim_ts=None
     )
     assert no_claim_refresh["active"] is False
 
-    # 5. menu_refresh with internalTrade AND a newer claim reactivates with the new window
-    new_claim = exp_now + 180.0
+    # 6. menu_refresh with internalTrade AND a newer claim reactivates with the new window
+    new_claim = refresh_at + 180.0
     reactivated = apply_merchant_menu_refresh(
-        expired, navi_has_merchant=True, now_ts=new_claim + 5.0, assistant_pack_claim_ts=new_claim
+        same_claim_refresh,
+        navi_has_merchant=True,
+        now_ts=new_claim + 5.0,
+        assistant_pack_claim_ts=new_claim,
+        mark_end_refreshed=True,
     )
     assert reactivated["active"] is True
     assert reactivated["started_ts"] == new_claim
     assert reactivated["ends_ts_estimate"] == new_claim + MERCHANT_DURATION_SECONDS
     assert reactivated["sweep_from_ts"] == new_claim + MERCHANT_DURATION_SECONDS - MERCHANT_SWEEP_BEFORE_END_SECONDS
+    assert reactivated["end_menu_refreshed_started_ts"] is None
 
 
 def test_p1_unblock_and_p2_bulk_caps_are_counted_separately() -> None:

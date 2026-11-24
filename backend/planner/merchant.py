@@ -10,9 +10,9 @@ from backend.combat._points_helpers import estimate_hourly_economy
 from backend.core.config import StrategyConfig
 from backend.core.merchant_status import (
     MERCHANT_FINAL_SWEEP_MIN_TRADE,
-    is_merchant_expired,
     is_merchant_final_sweep,
     is_merchant_in_cooldown,
+    is_merchant_window_closed,
 )
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.parsing.trade import DEFAULT_TRADE_RATES, TRADE_RES_LABELS, encode_merchant_target_id
@@ -198,7 +198,9 @@ def plan_merchant_actions(
     ):
         return []
     eff_now = float(now_ts) if isinstance(now_ts, (int, float)) and math.isfinite(float(now_ts)) else time.time()
-    if is_merchant_in_cooldown(merchant_status, now_ts=eff_now) or is_merchant_expired(merchant_status, now_ts=eff_now):
+    if is_merchant_in_cooldown(merchant_status, now_ts=eff_now) or is_merchant_window_closed(
+        merchant_status, now_ts=eff_now
+    ):
         return []
 
     active = state.active_planet()
