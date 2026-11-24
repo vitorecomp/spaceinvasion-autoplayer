@@ -145,13 +145,13 @@ def is_low_value_flight(
     r_hi: float | None,
     is_priority: bool = False,
 ) -> bool:
-    """Return True when a flight counts as low-value against `low_cap(p)`."""
+    """Return True when a flight counts as low-value against `low_cap(p)` (RECYCLE or P2 ATTACK below `R_hi`)."""
     if r_hi is None or not math.isfinite(r_hi) or r_hi <= 0.0:
         return False
     if is_priority or str(priority or "").upper() in ("P0", "P1"):
         return False
     kind_u = str(kind or "").upper()
-    if kind_u == "RECYCLE" or (str(priority or "").upper() == "P2" and kind_u in SLOT_YARDSTICK_VALUE_KINDS):
+    if kind_u == "RECYCLE" or (str(priority or "").upper() == "P2" and kind_u == "ATTACK"):
         return safe_finite_float(rph, 0.0) < float(r_hi) - 1e-6
     return False
 

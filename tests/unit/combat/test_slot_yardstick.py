@@ -84,13 +84,13 @@ def test_is_low_value_flight_classification_and_override() -> None:
     assert is_low_value_flight(kind="RECYCLE", priority="P2", rph=150_000.0, r_hi=150_000.0) is False
     assert is_low_value_flight(kind="RECYCLE", priority="P2", rph=220_000.0, r_hi=150_000.0) is False
 
-    # P2 ATTACK / TRANSPORT below R_hi are low-value; >= R_hi are high-value.
+    # P2 ATTACK below R_hi is low-value; >= R_hi is high-value.
     assert is_low_value_flight(kind="ATTACK", priority="P2", rph=80_000.0, r_hi=150_000.0) is True
     assert is_low_value_flight(kind="ATTACK", priority="P2", rph=180_000.0, r_hi=150_000.0) is False
-    assert is_low_value_flight(kind="TRANSPORT", priority="P2", rph=250_000.0, r_hi=150_000.0) is False
-    assert is_low_value_flight(kind="TRANSPORT", priority="P2", rph=40_000.0, r_hi=150_000.0) is True
 
-    # P1 transports and priority raids are never low-value.
+    # Own-planet TRANSPORT flights (hub convoy, supply, loan) are never low-value regardless of rph vs R_hi.
+    assert is_low_value_flight(kind="TRANSPORT", priority="P2", rph=250_000.0, r_hi=150_000.0) is False
+    assert is_low_value_flight(kind="TRANSPORT", priority="P2", rph=40_000.0, r_hi=150_000.0) is False
     assert is_low_value_flight(kind="TRANSPORT", priority="P1", rph=10_000.0, r_hi=150_000.0) is False
     assert is_low_value_flight(kind="ATTACK", priority="P2", rph=10_000.0, r_hi=150_000.0, is_priority=True) is False
 
