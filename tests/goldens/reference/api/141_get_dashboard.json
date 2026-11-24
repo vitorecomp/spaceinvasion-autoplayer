@@ -56,6 +56,8 @@
     "hub_convoy_enabled": true,
     "hub_convoy_min_load": 400000,
     "hub_convoy_spice_floor": 100000,
+    "hub_lender_convoy_cooldown_seconds": 3600,
+    "hub_lender_enabled": true,
     "max_actions_per_hour": 60,
     "max_planets": 3,
     "merchant_auto": false,
@@ -522,6 +524,8 @@
     "hub_convoy_enabled": true,
     "hub_convoy_min_load": 400000,
     "hub_convoy_spice_floor": 100000,
+    "hub_lender_convoy_cooldown_seconds": 3600,
+    "hub_lender_enabled": true,
     "max_actions_per_hour": 60,
     "max_planets": 3,
     "merchant_auto": false,
@@ -5961,6 +5965,30 @@
     },
     "waiting_colonies": 0
    },
+   "hub_lender": {
+    "enabled": true,
+    "flights_24h": 0,
+    "horizon_reserve": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "lendable": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "returned_within_6h": 0,
+    "sent_24h": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "waiting": 0
+   },
    "newbie_protected": false,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -6585,6 +6613,8 @@
    "hub_convoy_enabled": true,
    "hub_convoy_min_load": 400000,
    "hub_convoy_spice_floor": 100000,
+   "hub_lender_convoy_cooldown_seconds": 3600,
+   "hub_lender_enabled": true,
    "max_actions_per_hour": 60,
    "max_planets": 3,
    "merchant_auto": false,
@@ -10239,6 +10269,17 @@
       "spice": 0
      }
     },
+    "hub_lender": {
+     "flights_24h": 0,
+     "returned_within_6h": 0,
+     "sent_24h": {
+      "kryptonite": 0,
+      "metal": 0,
+      "pig_iron": 0,
+      "spice": 0
+     }
+    },
+    "hub_lender_cooldowns": {},
     "overall": {
      "attack_losses": 0,
      "attack_success_rate": 0.0,

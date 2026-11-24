@@ -20,6 +20,7 @@ from backend.planner._starbase_counts import program_unlock_active, select_hub_p
 from backend.planner._starbase_gather import idle_colony_shipyard_pids
 from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._hub_lender_pool import convoy_blocked_by_hub_loan
 from backend.planner.heuristics._raid_cargo import _planet_next_build_reserve
 
 HUB_CONVOY_PREFIX: str = "Hub convoy:"
@@ -282,6 +283,7 @@ def plan_hub_convoys(
     priority_resource_need: Mapping[int, object] | None = None,
     p1_transports: Sequence[PlannedAction] = (),
     raid_ships_by_pid: Mapping[int, Mapping[str, int]] | None = None,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Plan `P2 TRANSPORT` convoys carrying excess Metal, Kryptonite, and Spice to the hub."""
     if not bool(getattr(cfg, "hub_convoy_enabled", True)) or not bool(getattr(cfg, "allow_transport", False)):
@@ -300,6 +302,7 @@ def plan_hub_convoys(
     )
     hub_name = _safe_strategy_str(getattr(hub, "name", "Hub")) or "Hub"
     inflight_origins = _in_flight_convoy_origins(state, norm_hub)
+    loan_blocked = convoy_blocked_by_hub_loan(state, cfg, hub=hub, p1_transports=p1_transports, now_ts=now_ts)
     p1_ships_map, p1_res_map = _collect_p1_transport_commitments(p1_transports)
     raid_map = raid_ships_by_pid or {}
     local_s16_pids = idle_colony_shipyard_pids(state, cfg, hub_pid=hub.planet_id)
@@ -307,7 +310,7 @@ def plan_hub_convoys(
     for planet in state.planets or ():
         if planet.planet_id == hub.planet_id or _norm_planet_type(planet) in ("raid", "asteroid"):
             continue
-        if normalize_coords(_safe_strategy_str(planet.coords)) in inflight_origins:
+        if planet.planet_id in loan_blocked or normalize_coords(_safe_strategy_str(planet.coords)) in inflight_origins:
             continue
         act = _build_colony_convoy(
             state,
@@ -336,7 +339,6 @@ def summarize_hub_convoy(
     now_ts: float | None = None,
 ) -> dict[str, object]:
     """Summarize 24h executed hub convoys and non-hub colonies currently waiting to ship surplus."""
-    del now_ts
     sent: dict[str, int] = dict.fromkeys(_RESOURCE_KEYS, 0)
     flights_24h = 0
     rs = getattr(state, "raid_stats", None) if state is not None else None
@@ -359,8 +361,13 @@ def summarize_hub_convoy(
             p1_tr = [act for act in actions if act.kind == "TRANSPORT" and not is_hub_convoy_action(act)]
             _, p1_res_map = _collect_p1_transport_commitments(p1_tr)
             local_s16_pids = idle_colony_shipyard_pids(state, cfg, hub_pid=hub.planet_id)
+            loan_blocked = convoy_blocked_by_hub_loan(state, cfg, hub=hub, p1_transports=p1_tr, now_ts=now_ts)
             for planet in state.planets or ():
-                if planet.planet_id == hub.planet_id or _norm_planet_type(planet) in ("raid", "asteroid"):
+                if (
+                    planet.planet_id == hub.planet_id
+                    or planet.planet_id in loan_blocked
+                    or _norm_planet_type(planet) in ("raid", "asteroid")
+                ):
                     continue
                 surp_m, surp_k, surp_s, _kept, _lbl = _colony_surplus_and_reserve(
                     planet,
@@ -381,11 +388,7 @@ def summarize_hub_convoy(
                 if (surp_tot - planned_load) >= min_load:
                     waiting_colonies += 1
 
-    return {
-        "flights_24h": flights_24h,
-        "sent_24h": sent,
-        "waiting_colonies": waiting_colonies,
-    }
+    return {"flights_24h": flights_24h, "sent_24h": sent, "waiting_colonies": waiting_colonies}
 
 
 __all__ = [

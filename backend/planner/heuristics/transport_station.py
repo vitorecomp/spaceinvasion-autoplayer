@@ -24,6 +24,7 @@ from backend.planner.heuristics._common import (
     _safe_strategy_str,
 )
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
+from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
 from backend.planner.heuristics._transport_dispatch import (
     _format_transport_action,
     _plan_pass1_trips,
@@ -84,7 +85,6 @@ def plan_interplanet_transports(
     for research, for the cushion, or for fuel. It is not flown for an amount the borrower makes itself
     before the cargo could land.
     """
-    del now_ts
     if not getattr(cfg, "allow_transport", False) or not getattr(cfg, "allow_multi_planet", True):
         return []
     normal_planets = [p for p in (state.planets or ()) if _norm_planet_type(p) not in ("asteroid", "raid")]
@@ -120,12 +120,29 @@ def plan_interplanet_transports(
         plan_ctx.lendable_cost_by_pid,
         fuel_reserve,
     )
-    if not pools.ships_rem:
-        return []
+    hub_planet, lender_active = is_hub_lender_qualified(state, cfg)
+    lender_loans: list[PlannedAction] = []
+    served_pids: set[int] = set()
+    if lender_active and hub_planet is not None:
+        lender_loans, served_pids = plan_hub_lender_loans(
+            state,
+            cfg,
+            hub_planet,
+            normal_planets,
+            existing_plan,
+            pools,
+            inbound_coords=inbound_coords,
+            exclude_pids=undersized_pids,
+            miner_spec=miner_spec,
+            now_ts=now_ts,
+        )
+    rem_demands = [d for d in demands if d.dest.planet_id not in served_pids] if served_pids else demands
+    if not pools.ships_rem or not rem_demands:
+        return lender_loans
 
     planet_by_id = {p.planet_id: p for p in normal_planets}
-    planned_trips = _plan_pass1_trips(state, demands, pools, planet_by_id, plan_ctx, miner_spec=miner_spec)
-    out_transports: list[PlannedAction] = []
+    planned_trips = _plan_pass1_trips(state, rem_demands, pools, planet_by_id, plan_ctx, miner_spec=miner_spec)
+    out_transports: list[PlannedAction] = list(lender_loans)
     for trip in planned_trips:
         cargo, chosen_ships, cargo_tot, extra_added = _top_up_trip_cargo(
             trip,

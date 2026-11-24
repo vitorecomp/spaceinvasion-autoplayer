@@ -58,6 +58,42 @@ CONVOY_SPECS: tuple[SettingSpec, ...] = (
             "floor before a P2 hub convoy TRANSPORT is scheduled. Accepts integers >= 0."
         ),
     ),
+    SettingSpec(
+        key="hub_lender_enabled",
+        title="Hub Resource Lender",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Lend hub surplus above the starbase queue horizon to waiting colony builds.",
+        mechanics_help=(
+            "Once the hub Weapons factory reaches starbase_min_weapons_factory_level, reserves one full "
+            "starbase_queue_horizon_hours of ship production plus P0/P1 hub needs and lends excess Pig iron, "
+            "Metal, Kryptonite, and Spice as P1 TRANSPORT flights to colonies whose builder is idle (or free "
+            "within 10 minutes), prioritizing Starbase capacity steps then payback ascending when round-trip "
+            "time is shorter than the wait removed. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="hub_lender_convoy_cooldown_seconds",
+        title="Hub Lender Convoy Cooldown",
+        group="combat",
+        kind="int",
+        default=3600,
+        min_value=0,
+        max_value=86_400,
+        step=300,
+        unit="s",
+        control="number",
+        bounds_label="default: 3600 · 0..86400 s",
+        summary="Seconds after a hub loan lands during which the destination colony pauses hub convoys.",
+        mechanics_help=(
+            "Prevents P2 hub convoys from hauling lent resources back to the hub while a colony has an "
+            "inbound hub loan, a P1 hub loan planned this tick, or received a hub loan within this many "
+            "seconds. Set to 0 to disable the post-landing cooldown while keeping in-flight protection."
+        ),
+    ),
 )
 
 __all__ = ["CONVOY_SPECS"]

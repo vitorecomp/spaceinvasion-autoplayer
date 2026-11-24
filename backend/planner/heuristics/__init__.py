@@ -81,6 +81,9 @@ from backend.planner.heuristics._fleet_slot_limits import (
 from backend.planner.heuristics._hub_convoy import (
     summarize_hub_convoy as summarize_hub_convoy,
 )
+from backend.planner.heuristics._hub_lender import (
+    summarize_hub_lender as summarize_hub_lender,
+)
 from backend.planner.heuristics._queues import (
     _count_planet_building_queues as _count_planet_building_queues,
 )
@@ -340,6 +343,7 @@ __all__ = [
     "select_planets_and_abandon_actions",
     "ship_offer_map",
     "summarize_hub_convoy",
+    "summarize_hub_lender",
     "summarize_plan",
     "summarize_raid_cargo",
 ]

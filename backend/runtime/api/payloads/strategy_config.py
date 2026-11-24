@@ -95,5 +95,7 @@ class StrategyConfigData:
     starbase_shipyard_max_planets: int = field(default=0, metadata=OPT)
     starbase_queue_horizon_hours: float = field(default=12.0, metadata=OPT)
     starbases_fly_missions: bool = field(default=False, metadata=OPT)
+    hub_lender_enabled: bool = field(default=True, metadata=OPT)
+    hub_lender_convoy_cooldown_seconds: int = field(default=3600, metadata=OPT)
     shipyard_targets: dict[str, int] = field(default_factory=dict, metadata=OPT)
     fleet_research_targets: dict[str, int] = field(default_factory=dict, metadata=OPT)

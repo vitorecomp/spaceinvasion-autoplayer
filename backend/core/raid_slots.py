@@ -40,19 +40,30 @@ def keep_slots_for_large_raids(
 ) -> list[PlannedAction]:
     """Hold the other fleet actions of a colony while its large raids or Alien attacks need its free slots.
 
-    A stationing flight always waits, because it could take the hulls of the raid. Probes, transports,
+    A stationing flight always waits, because it could take the hulls of the raid. Probes, P2 transports,
     recycling runs and other raids wait when the colony has no more free slots than priority raids/Alien attacks
-    ready to leave. A colony ship never waits. Nothing changes for a colony without one ready.
+    ready to leave. A colony ship never waits; a P0/P1 supply transport yields to Alien attacks but never waits
+    behind a P2 large raid. Nothing changes for a colony without one ready.
     """
-    ready: dict[int, int] = {}
+    ready_alien: dict[int, int] = {}
+    ready_large: dict[int, int] = {}
     for act in actions:
-        if act.executable_now and is_priority_raid_slot_action(act):
-            ready[act.planet_id] = ready.get(act.planet_id, 0) + 1
-    if not ready:
+        if not act.executable_now:
+            continue
+        if act.kind == "ALIEN_ATTACK":
+            ready_alien[act.planet_id] = ready_alien.get(act.planet_id, 0) + 1
+        elif is_large_raid(act):
+            ready_large[act.planet_id] = ready_large.get(act.planet_id, 0) + 1
+    if not ready_alien and not ready_large:
         return list(actions)
     out: list[PlannedAction] = []
     for act in actions:
-        waiting = ready.get(act.planet_id, 0)
+        is_p01_transport = act.kind == "TRANSPORT" and str(act.priority or "").upper() in ("P0", "P1")
+        waiting = (
+            ready_alien.get(act.planet_id, 0)
+            if is_p01_transport
+            else (ready_alien.get(act.planet_id, 0) + ready_large.get(act.planet_id, 0))
+        )
         if (
             waiting <= 0
             or not act.executable_now

@@ -16,6 +16,7 @@ from backend.planner.heuristics import (
     plan_actions,
     plan_fleet_and_attack_actions,
     summarize_hub_convoy,
+    summarize_hub_lender,
     summarize_raid_cargo,
 )
 from backend.runtime.bridge._alien_status import get_alien_status
@@ -215,6 +216,7 @@ def resolve_cached_static_for_dashboard(
         build_combat_overview,
         estimate_planet_hourly_economy,
         summarize_hub_convoy,
+        summarize_hub_lender,
         summarize_raid_cargo,
         summarize_slot_yardstick,
     )
@@ -238,6 +240,7 @@ def resolve_cached_static_for_dashboard(
         if isinstance(combat, dict) and display_state is not None:
             combat["raid_cargo"] = summarize_raid_cargo(display_state, ctx.strategy_config, now_ts=time.time())
             combat["hub_convoy"] = summarize_hub_convoy(display_state, ctx.strategy_config, now_ts=time.time())
+            combat["hub_lender"] = summarize_hub_lender(display_state, ctx.strategy_config, now_ts=time.time())
             combat["slot_yardstick"] = summarize_slot_yardstick(display_state, ctx.strategy_config).to_dict()
         static_clean = sanitize_finite_json(
             {
