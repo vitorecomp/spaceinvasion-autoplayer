@@ -175,11 +175,21 @@ class StarbaseProgramTests(unittest.TestCase):
         self.assertEqual(len(acts_2), 1)
         self.assertIn("first squadron 2/3", acts_2[0].reason)
 
-        # 1 docked + 1 in flight + 1 queued -> no duplicate BUILD_SHIP order, total reaches 3.
+        # 1 docked + 1 in flight + 1 queued -> total reaches 3; with horizon=0 (legacy) no duplicate order,
+        # and with horizon=12 and queue timer >= horizon/2 (7h >= 6h) no extra order either.
         queued_ship_job = QueueJob(category="ship", name="1x Imperial starbase", origin_coords="02:380:12")
         st_3q = _state((hub, col), res_done, active_queues=(inflight_job, queued_ship_job))
         self.assertEqual(starbase_program.starbase_counts(st_3q), (1, 1, 1))
-        self.assertEqual(starbase_program.plan_starbase_program_actions(st_3q, cfg), [])
+        cfg_h0 = replace(cfg, starbase_queue_horizon_hours=0.0)
+        self.assertEqual(starbase_program.plan_starbase_program_actions(st_3q, cfg_h0), [])
+        queued_timed = QueueJob(
+            category="ship",
+            name="4x Imperial starbase",
+            origin_coords="02:380:12",
+            remaining_seconds=7.0 * 3600.0,
+        )
+        st_3q_timed = _state((hub, col), res_done, active_queues=(inflight_job, queued_timed))
+        self.assertEqual(starbase_program.plan_starbase_program_actions(st_3q_timed, cfg), [])
 
         # Even if total=1 (<3), if 1 is already queued in Weapons factory -> no duplicate order.
         st_q_only = _state(
@@ -243,7 +253,14 @@ class StarbaseProgramTests(unittest.TestCase):
         )
         self.assertEqual(len(sink_ok), 1)
         self.assertEqual((sink_ok[0].priority, sink_ok[0].kind, sink_ok[0].executable_now), ("P2", "BUILD_SHIP", True))
-        self.assertIn("sink: hub stock 3.4M/2.2M/0.6M above reserve", sink_ok[0].reason)
+        self.assertIn("Starbase sink: 1 × Imperial starbase at hub", sink_ok[0].reason)
+        sink_ok_legacy = starbase_program.plan_starbase_program_actions(
+            st_sink,
+            replace(cfg_ai, starbase_queue_horizon_hours=0.0),
+            reserved_cost=Resources(0, 600_000, 300_000, 100_000),
+        )
+        self.assertEqual(len(sink_ok_legacy), 1)
+        self.assertIn("sink: hub stock 3.4M/2.2M/0.6M above reserve", sink_ok_legacy[0].reason)
 
         sink_blocked = starbase_program.plan_starbase_program_actions(
             st_sink,
@@ -376,7 +393,28 @@ class StarbaseProgramTests(unittest.TestCase):
         sb_sink = build_plan_eval_sample(st_sq, [], config=cfg)["empire"]["starbases"]
         self.assertEqual(
             sb_sink,
-            {"docked": 1, "in_flight": 1, "queued": 1, "hub_planet_id": 101, "hub_b9": 13, "phase": "sink"},
+            {
+                "docked": 1,
+                "in_flight": 1,
+                "queued": 1,
+                "hub_planet_id": 101,
+                "hub_b9": 13,
+                "phase": "sink",
+                "horizon_hours": 12.0,
+                "queued_hours": 0.0,
+                "shipyards": [
+                    {
+                        "planet_id": 101,
+                        "coords": "02:380:12",
+                        "is_hub": True,
+                        "b9": 13,
+                        "b17": 0,
+                        "queued_s16": 1,
+                        "queued_hours": 0.0,
+                        "horizon_hours": 12.0,
+                    }
+                ],
+            },
         )
         tag, _ = classify_plan_reason("BUILD_SHIP", "Starbase program: Imperial starbase first squadron 1/3")
         self.assertEqual(tag, PLAN_TAG_STARBASE_PROGRAM)
@@ -460,7 +498,8 @@ class StarbaseProgramTests(unittest.TestCase):
         sink_idx = next(
             i
             for i, a in enumerate(prio_plan)
-            if a.kind == "BUILD_SHIP" and a.reason.startswith(starbase_program.STARBASE_PROGRAM_PREFIX)
+            if a.kind == "BUILD_SHIP"
+            and a.reason.startswith((starbase_program.STARBASE_PROGRAM_PREFIX, starbase_program.STARBASE_SINK_PREFIX))
         )
         self.assertLess(rc_idx, sink_idx)
 

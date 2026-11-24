@@ -622,6 +622,7 @@ export interface StrategyConfigData {
   starbase_colony_shipyards_enabled?: boolean;
   starbase_station_to_hub_enabled?: boolean;
   starbase_shipyard_max_planets?: number;
+  starbase_queue_horizon_hours?: number;
   starbases_fly_missions?: boolean;
   shipyard_targets?: Record<string, number>;
   fleet_research_targets?: Record<string, number>;
@@ -1592,6 +1593,17 @@ export interface GalaxySweepPayload {
   [key: string]: any;
 }
 
+export interface StarbaseShipyardQueueData {
+  planet_id?: number;
+  coords?: string;
+  is_hub?: boolean;
+  b9?: number;
+  b17?: number;
+  queued_s16?: number;
+  queued_hours?: number;
+  horizon_hours?: number;
+}
+
 export interface StarbaseStatusData {
   docked?: number;
   in_flight?: number;
@@ -1599,6 +1611,9 @@ export interface StarbaseStatusData {
   hub_planet_id?: number | null;
   hub_b9?: number;
   phase?: "factory" | "squadron" | "sink" | "waiting_research" | string;
+  horizon_hours?: number;
+  queued_hours?: number;
+  shipyards?: StarbaseShipyardQueueData[];
 }
 
 export interface AlienStatusHoleData {
@@ -2184,6 +2199,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 50,
           "step": 1,
           "unit": "planets"
+        },
+        {
+          "key": "starbase_queue_horizon_hours",
+          "id": "cfg-starbase_queue_horizon_hours",
+          "title": "Starbase Shipyard Queue Horizon",
+          "boundsLabel": "default: 12.0 · 0 = single ship when idle (0–48 h)",
+          "description": "When > 0 and queued starbase work falls below horizon/2 hours, emits one P2 BUILD_SHIP s16 batch topping the shipyard queue up to horizon hours from local stock above P0/P1 reserves (clamped to the 48 h package limit and capped before any planned/active b9 or b17 capacity upgrade). Set 0 for legacy single-ship idle ordering.",
+          "control": "number",
+          "defaultValue": 12.0,
+          "min": 0.0,
+          "max": 48.0,
+          "step": 1.0,
+          "unit": "h"
         },
         {
           "key": "solar_cells_mode",
@@ -2941,6 +2969,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_colony_shipyards_enabled",
     "starbase_station_to_hub_enabled",
     "starbase_shipyard_max_planets",
+    "starbase_queue_horizon_hours",
     "solar_cells_mode",
     "solar_cells_trial_planet_id",
     "solar_vs_fusion_cost_ratio",
@@ -3052,6 +3081,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_min_weapons_factory_level": 13,
     "starbase_first_squadron": 3,
     "starbase_shipyard_max_planets": 0,
+    "starbase_queue_horizon_hours": 12.0,
     "solar_vs_fusion_cost_ratio": 0.5,
     "solar_cells_max_per_planet": 1000,
     "home_galaxy_sweeps_per_day": 2,

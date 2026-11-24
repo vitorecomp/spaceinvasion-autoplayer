@@ -27,6 +27,7 @@ from backend.planner._starbase_counts import (
     select_hub_planet,
     starbase_counts,
     starbase_station_cooldowns_from_state,
+    starbases_ordered_in_ledger,
 )
 
 
@@ -114,7 +115,7 @@ def plan_starbase_gather_actions(
         docked_s16 = max(0, coerce_int((col.ships or {}).get(STARBASE_SHIP_KEY, 0), 0))
         if docked_s16 <= 0:
             continue
-        if count_planet_queued_starbases(state, col) > 0:
+        if count_planet_queued_starbases(state, col, now_ts=ref_now) > 0:
             continue
         if has_outbound_starbase_station(state, col, hub):
             continue
@@ -140,7 +141,13 @@ def plan_starbase_gather_actions(
     return out
 
 
-def idle_colony_shipyard_pids(state: _StateProto, config: object | None, *, hub_pid: int) -> set[int]:
+def idle_colony_shipyard_pids(
+    state: _StateProto,
+    config: object | None,
+    *,
+    hub_pid: int,
+    now_ts: float | None = None,
+) -> set[int]:
     """Return IDs of idle `b9 >= min_wf` non-hub colonies eligible to reserve `1x s16` locally."""
     if not cfg_bool(config, "starbase_colony_shipyards_enabled", True):
         return set()
@@ -150,7 +157,7 @@ def idle_colony_shipyard_pids(state: _StateProto, config: object | None, *, hub_
     if r15 < BLACK_HOLE_REQUIRED_LEVEL:
         return set()
     first_sq = cfg_int(config, "starbase_first_squadron", 3, min_val=0)
-    if sum(starbase_counts(state)) < first_sq:
+    if max(sum(starbase_counts(state, now_ts=now_ts)), starbases_ordered_in_ledger(state, now_ts=now_ts)) < first_sq:
         return set()
     min_wf = cfg_int(config, "starbase_min_weapons_factory_level", 13, min_val=1)
     cols = [
@@ -164,7 +171,7 @@ def idle_colony_shipyard_pids(state: _StateProto, config: object | None, *, hub_
     max_ship = cfg_int(config, "starbase_shipyard_max_planets", 0, min_val=0)
     if max_ship > 0:
         cols = cols[: max(0, max_ship - 1)]
-    return {int(p.planet_id) for p in cols if not planet_has_queued_shipyard(state, p)}
+    return {int(p.planet_id) for p in cols if not planet_has_queued_shipyard(state, p, now_ts=now_ts)}
 
 
 __all__ = ["idle_colony_shipyard_pids", "plan_starbase_gather_actions"]

@@ -12,6 +12,7 @@ from selenium.webdriver.common.by import By
 from backend.parsing.account_pages import parse_daily_login_bonus
 from backend.parsing.models import FleetAlert, GameState, PlanetState, QueueJob, SpeedBonusStatus, TutorialStatus
 from backend.parsing.overview import (
+    home_origin_coords,
     parse_home_metadata,
     parse_menu_status,
     parse_planets_overview_json,
@@ -229,6 +230,7 @@ class StateSnapshotReader:
         home_html: str,
         raw_main_html: str,
         main_url: str,
+        planets: tuple[PlanetState, ...] = (),
     ) -> tuple[
         TutorialStatus | None,
         int | None,
@@ -240,7 +242,8 @@ class StateSnapshotReader:
     ]:
         if home_html:
             tutorial = parse_tutorial_from_home(home_html)
-            active_pid, speedup, newbie, queues, alerts = parse_home_metadata(home_html)
+            orig_c = home_origin_coords(home_html, planets)
+            active_pid, speedup, newbie, queues, alerts = parse_home_metadata(home_html, origin_coords=orig_c)
             speed_bonus = parse_speed_bonus(home_html)
             self._state.last_home_daily_bonus_present = bool(parse_daily_login_bonus(home_html).get("present", False))
             return tutorial, active_pid, speedup, speed_bonus, newbie, queues, alerts
@@ -278,7 +281,7 @@ class StateSnapshotReader:
             include_home=include_home, priority=priority
         )
         tutorial, active_pid, speedup, speed_bonus, newbie, queues, alerts = self._parse_home_fields(
-            home_html, raw_main_html, main_url
+            home_html, raw_main_html, main_url, state.planets
         )
 
         merged_queues = list(queues)

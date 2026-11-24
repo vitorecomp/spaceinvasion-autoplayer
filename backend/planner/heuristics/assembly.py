@@ -237,6 +237,7 @@ def plan_actions(
             include_factory=False,
             include_squadron=False,
             include_sink=True,
+            now_ts=now_ts,
         )
     )
 

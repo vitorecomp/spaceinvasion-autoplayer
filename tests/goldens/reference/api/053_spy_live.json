@@ -899,6 +899,7 @@
      "consecutive_refusals": 0,
      "pending_flights": []
     },
+    "shipyard_orders": {},
     "slot_yardstick_history": {
      "by_planet": {},
      "empire": {

@@ -12,6 +12,15 @@ from backend.core.coercion import coerce_finite_float, coerce_int, coerce_option
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.model import Resources, normalize_planet_type
 from backend.core.planet_limit import should_latch_program_phase
+from backend.core.shipyard_ledger import (
+    is_shipyard_queue_job,
+    queue_job_ship_id_and_count,
+    shipyard_job_belongs_to_planet,
+    simulate_planet_shipyard_queue,
+)
+from backend.core.shipyard_ledger import (
+    starbases_ordered_in_ledger as starbases_ordered_in_ledger,
+)
 from backend.planner import research_program
 
 STARBASE_PROGRAM_PREFIX: str = "Starbase program:"
@@ -25,12 +34,6 @@ BLACK_HOLE_REQUIRED_LEVEL: int = 2
 _DEFAULT_MAX_PLANETS: int = 11
 _DEFAULT_MIN_WF: int = 13
 _DEFAULT_FIRST_SQUADRON: int = 3
-_SHIPYARD_QUEUE_CATEGORIES: frozenset[str] = frozenset({"ship", "shipyard", "weapons factory", "weapons_factory"})
-_QUEUE_PREFIX_RE = re.compile(r"^\s*(?:shipyard|weapons\s+factory)\b\s*(?:[·•:\-|]\s*)?", re.IGNORECASE | re.ASCII)
-_S16_TOKEN_RE = re.compile(
-    r"\b(?:imperial[\s\-]+starbases?|imperiale\s+sternenbasis|s16)\b",
-    re.IGNORECASE | re.ASCII,
-)
 _ACTIVE_CONSTRUCTION_TOKENS: tuple[str, ...] = (
     "in progress",
     "in construction",
@@ -41,7 +44,8 @@ _ACTIVE_CONSTRUCTION_TOKENS: tuple[str, ...] = (
 _BLDG_LVL_RE = re.compile(r"^(.*?)\s*(?:->\s*)?(?:level|lvl|l)\s*(\d{1,3})\b", re.IGNORECASE | re.ASCII)
 
 
-def _is_active_construction_status(status_text: object) -> bool:
+def is_active_construction_status(status_text: object) -> bool:
+    """Return True when `status_text` marks an active building construction offer."""
     st = str(status_text or "").lower()
     return any(tok in st for tok in _ACTIVE_CONSTRUCTION_TOKENS)
 
@@ -186,6 +190,24 @@ def cfg_int(config: object | None, attr: str, default: int, *, min_val: int) -> 
     return default if config is None else max(min_val, coerce_int(getattr(config, attr, default), default))
 
 
+def cfg_float(
+    config: object | None,
+    attr: str,
+    default: float,
+    *,
+    min_val: float,
+    max_val: float,
+) -> float:
+    """Safely read finite float setting `attr` from config clamped to `[min_val, max_val]`."""
+    if config is None:
+        return default
+    raw = getattr(config, attr, default)
+    if isinstance(raw, bool):
+        return default
+    val = coerce_finite_float(raw, default)
+    return max(min_val, min(max_val, val))
+
+
 def count_docked_starbases(state: _StateProto) -> int:
     """Return total Imperial starbases (`s16`) docked across non-raid planets."""
     total = 0
@@ -206,47 +228,28 @@ def count_in_flight_starbases(state: _StateProto) -> int:
     return max(0, coerce_int(empire.get(STARBASE_SHIP_KEY, 0), 0))
 
 
-def _queued_starbases_in_job(job: _QueueProto) -> int:
-    cat = str(job.category or "").strip().lower()
-    name = str(job.name or "").strip()
-    detail = str(job.detail or "").strip()
-    comb = f"{name} {detail}".lower()
-    if "hostile" in comb or "enemy" in comb or "feind" in comb:
+def queued_starbases_in_job(job: _QueueProto) -> int:
+    """Return count of Imperial starbases (`s16`) in shipyard job `job` (0 if unrelated)."""
+    if not is_shipyard_queue_job(job):
         return 0
-    is_ship_cat = cat in _SHIPYARD_QUEUE_CATEGORIES
-    is_fleet_shipyard = cat == "fleet" and detail.lower().startswith(("shipyard", "weapons factory"))
-    if not (is_ship_cat or is_fleet_shipyard):
+    sid, qty = queue_job_ship_id_and_count(job)
+    if sid != STARBASE_SHIP_ID:
         return 0
-
-    for text in (detail, name):
-        stripped = _QUEUE_PREFIX_RE.sub("", text).strip()
-        if not stripped:
-            continue
-        parsed = parse_ship_counts_text(stripped)
-        if parsed.get(STARBASE_SHIP_KEY, 0) > 0:
-            return int(parsed[STARBASE_SHIP_KEY])
-
-    has_s16_id = (is_ship_cat and job.building_id == STARBASE_SHIP_ID) or (
-        coerce_optional_int(getattr(job, "ship_id", None), None) == STARBASE_SHIP_ID
-    )
-    if has_s16_id or _S16_TOKEN_RE.search(comb):
-        qty_raw = getattr(job, "quantity", None)
-        if qty_raw is not None:
-            qty = coerce_int(qty_raw, 0)
-            if qty > 0:
-                return qty
-        if job.target_level is not None and coerce_int(job.target_level, 0) > 0:
-            return coerce_int(job.target_level, 1)
-        return 1
-    return 0
+    return int(qty) if (qty is not None and qty > 0) else 1
 
 
-def count_queued_starbases(state: _StateProto) -> int:
-    """Return total Imperial starbases (`s16`) queued in Weapons factory queues."""
-    return sum(_queued_starbases_in_job(job) for job in (state.active_queues or ()))
+def count_queued_starbases(state: _StateProto, *, now_ts: float | None = None) -> int:
+    """Return total unfinished Imperial starbases (`s16`) across all non-raid shipyards via the queue model."""
+    planets = [p for p in (state.planets or ()) if normalize_planet_type(p) != "raid"]
+    if not planets:
+        return sum(queued_starbases_in_job(job) for job in (state.active_queues or ()))
+    return sum(count_planet_queued_starbases(state, p, now_ts=now_ts) for p in planets)
 
 
-def _job_on_planet(state: _StateProto, planet: _PlanetProto, job: _QueueProto) -> bool:
+def job_on_planet(state: _StateProto, planet: _PlanetProto, job: _QueueProto) -> bool:
+    """Return True when `job` belongs on `planet` (shipyard origin-less jobs require active match)."""
+    if is_shipyard_queue_job(job):
+        return shipyard_job_belongs_to_planet(state, planet, job)
     norm_c = normalize_coords(planet.coords)
     q_orig = normalize_coords(job.origin_coords)
     if q_orig:
@@ -258,27 +261,28 @@ def _job_on_planet(state: _StateProto, planet: _PlanetProto, job: _QueueProto) -
 
 
 def _is_shipyard_queue_job(job: _QueueProto) -> bool:
-    cat = str(job.category or "").strip().lower()
-    name = str(job.name or "").strip().lower()
-    detail = str(job.detail or "").strip().lower()
-    comb = f"{name} {detail}"
-    if "hostile" in comb or "enemy" in comb or "feind" in comb:
-        return False
-    return cat in _SHIPYARD_QUEUE_CATEGORIES or (cat == "fleet" and detail.startswith(("shipyard", "weapons factory")))
+    return is_shipyard_queue_job(job)
 
 
-def count_planet_queued_starbases(state: _StateProto, planet: _PlanetProto) -> int:
-    """Return Imperial starbases (`s16`) queued specifically in `planet`'s shipyard queue."""
-    return sum(
-        _queued_starbases_in_job(job) for job in (state.active_queues or ()) if _job_on_planet(state, planet, job)
-    )
+def count_planet_queued_starbases(
+    state: _StateProto,
+    planet: _PlanetProto,
+    *,
+    now_ts: float | None = None,
+) -> int:
+    """Return unfinished Imperial starbases (`s16`) queued on `planet` from the queue model."""
+    model = simulate_planet_shipyard_queue(state, planet, now_ts=now_ts)
+    return int(model.unfinished_by_ship.get(STARBASE_SHIP_ID, 0))
 
 
-def planet_has_queued_shipyard(state: _StateProto, planet: _PlanetProto) -> bool:
-    """Return True when `planet` has any friendly shipyard / Weapons factory construction queued."""
-    return any(
-        _is_shipyard_queue_job(job) and _job_on_planet(state, planet, job) for job in (state.active_queues or ())
-    )
+def planet_has_queued_shipyard(
+    state: _StateProto,
+    planet: _PlanetProto,
+    *,
+    now_ts: float | None = None,
+) -> bool:
+    """Return True when `planet` has any shipyard construction queued according to the queue model."""
+    return bool(simulate_planet_shipyard_queue(state, planet, now_ts=now_ts).is_busy)
 
 
 def has_outbound_starbase_station(state: _StateProto, origin: _PlanetProto, dest: _PlanetProto) -> bool:
@@ -313,7 +317,7 @@ def has_outbound_starbase_station(state: _StateProto, origin: _PlanetProto, dest
             or "rueck" in detail_l
         ):
             continue
-        if not _job_on_planet(state, origin, job):
+        if not job_on_planet(state, origin, job):
             continue
         dest_part = (
             name_s.split("→", 1)[1] if "→" in name_s else (name_s.split("->", 1)[1] if "->" in name_s else name_s)
@@ -343,9 +347,9 @@ def starbase_station_cooldowns_from_state(state: object) -> dict[int, float]:
     return out
 
 
-def starbase_counts(state: _StateProto) -> tuple[int, int, int]:
+def starbase_counts(state: _StateProto, *, now_ts: float | None = None) -> tuple[int, int, int]:
     """Return `(docked, in_flight, queued)` Imperial starbase counts."""
-    return count_docked_starbases(state), count_in_flight_starbases(state), count_queued_starbases(state)
+    return count_docked_starbases(state), count_in_flight_starbases(state), count_queued_starbases(state, now_ts=now_ts)
 
 
 def select_hub_planet(state: _StateProto) -> _PlanetProto | None:
@@ -367,41 +371,45 @@ def program_unlock_active(state: _StateProto, config: object | None = None) -> b
     )
 
 
-def summarize_starbases(state: _StateProto | None, config: object | None = None) -> dict[str, object]:
-    """Summarize starbase counts, hub `b9`, and program `phase` for telemetry and status APIs."""
-    if state is None:
-        return {
-            "docked": 0,
-            "in_flight": 0,
-            "queued": 0,
-            "hub_planet_id": None,
-            "hub_b9": 0,
-            "phase": "waiting_research",
-        }
-    docked, in_flight, queued = starbase_counts(state)
-    hub = select_hub_planet(state)
-    hub_pid = int(hub.planet_id) if hub is not None else None
-    hub_b9 = max(0, coerce_int(hub.building_level(WEAPONS_FACTORY_ID), 0)) if hub is not None else 0
-    min_wf = cfg_int(config, "starbase_min_weapons_factory_level", _DEFAULT_MIN_WF, min_val=1)
-    first_sq = cfg_int(config, "starbase_first_squadron", _DEFAULT_FIRST_SQUADRON, min_val=0)
-    r15 = max(0, coerce_int((state.researches or {}).get(BLACK_HOLE_KEY, 0), 0))
-    total = docked + in_flight + queued
+def queue_job_building_id_lvl(job: _QueueProto) -> tuple[int | None, int | None]:
+    """Extract `(building_id, target_level)` from a building `QueueJob`."""
+    bid = coerce_optional_int(job.building_id, None)
+    lvl = coerce_optional_int(job.target_level, None)
+    if bid is None or lvl is None:
+        m_b = _BLDG_LVL_RE.match(str(job.name or "").strip())
+        if m_b:
+            info_u = catalog.resolve_unit("buildings", m_b.group(1).strip())
+            if isinstance(info_u, Mapping):
+                bid = coerce_optional_int(info_u.get("id"), bid)
+            lvl = coerce_optional_int(m_b.group(2), lvl)
+    return bid, lvl
 
-    if hub is not None and hub_b9 >= min_wf and r15 >= BLACK_HOLE_REQUIRED_LEVEL:
-        phase = "sink" if total >= first_sq else "squadron"
-    elif program_unlock_active(state, config) and hub is not None and hub_b9 < min_wf:
-        phase = "factory"
-    else:
-        phase = "waiting_research"
 
-    return {
-        "docked": docked,
-        "in_flight": in_flight,
-        "queued": queued,
-        "hub_planet_id": hub_pid,
-        "hub_b9": hub_b9,
-        "phase": phase,
-    }
+def eligible_sink_shipyard_planets(
+    state: _StateProto,
+    hub: _PlanetProto,
+    config: object | None,
+    min_wf: int,
+) -> list[_PlanetProto]:
+    """Return ordered shipyard planets (`hub` first, plus qualified colonies) up to `max_planets`."""
+    out = [hub] if max(0, coerce_int(hub.building_level(WEAPONS_FACTORY_ID), 0)) >= min_wf else []
+    if not cfg_bool(config, "starbase_colony_shipyards_enabled", True):
+        return out
+    hub_pid = int(hub.planet_id)
+    cols = [
+        p
+        for p in (state.planets or ())
+        if normalize_planet_type(p) == "normal"
+        and int(p.planet_id) != hub_pid
+        and max(0, coerce_int(p.building_level(WEAPONS_FACTORY_ID), 0)) >= min_wf
+    ]
+    cols.sort(key=lambda p: int(p.planet_id))
+    max_planets = cfg_int(config, "starbase_shipyard_max_planets", 0, min_val=0)
+    if max_planets > 0:
+        cap_cols = max(0, max_planets - 1) if out else max_planets
+        cols = cols[:cap_cols]
+    out.extend(cols)
+    return out
 
 
 def effective_hub_buildings_and_queue(state: _StateProto, hub: _PlanetProto) -> tuple[dict[str, int], int]:
@@ -418,15 +426,7 @@ def effective_hub_buildings_and_queue(state: _StateProto, hub: _PlanetProto) -> 
         q_orig = normalize_coords(job.origin_coords)
         if not ((bool(norm_hub_coords) and q_orig == norm_hub_coords) or (not q_orig and is_active_hub)):
             continue
-        bid = coerce_optional_int(job.building_id, None)
-        lvl = coerce_optional_int(job.target_level, None)
-        if bid is None or lvl is None:
-            m_b = _BLDG_LVL_RE.match(str(job.name or "").strip())
-            if m_b:
-                info_u = catalog.resolve_unit("buildings", m_b.group(1).strip())
-                if isinstance(info_u, Mapping):
-                    bid = coerce_optional_int(info_u.get("id"), bid)
-                lvl = coerce_optional_int(m_b.group(2), lvl)
+        bid, lvl = queue_job_building_id_lvl(job)
         if bid is not None:
             bkey = f"b{bid}"
             nxt = max(eff_b.get(bkey, 0) + 1, lvl or 0)
@@ -436,7 +436,7 @@ def effective_hub_buildings_and_queue(state: _StateProto, hub: _PlanetProto) -> 
 
     if is_active_hub:
         for off in hub.building_offers or ():
-            if not _is_active_construction_status(off.status_text):
+            if not is_active_construction_status(off.status_text):
                 continue
             bid = coerce_optional_int(off.building_id, None)
             if bid is None:

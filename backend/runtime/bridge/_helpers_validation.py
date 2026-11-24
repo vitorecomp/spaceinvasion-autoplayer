@@ -66,6 +66,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "galaxy_scan_click_jitter_seconds": (0.0, 30.0),
     "galaxy_scan_near_weight": (0.0, 20.0),
     "galaxy_scan_attack_weight": (0.0, 20.0),
+    "starbase_queue_horizon_hours": (0.0, 48.0),
 }
 
 _CONFIG_BOOL_KEYS: tuple[str, ...] = (

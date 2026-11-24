@@ -6,6 +6,12 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 from backend.runtime.api.payloads._meta import OPT, JsonDict
+from backend.runtime.api.payloads._starbases import (
+    StarbaseShipyardQueueData as StarbaseShipyardQueueData,
+)
+from backend.runtime.api.payloads._starbases import (
+    StarbaseStatusData as StarbaseStatusData,
+)
 from backend.runtime.api.payloads.alien import AlienStatusData
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.merchant import MerchantStatusData
@@ -251,20 +257,6 @@ class UniverseStatusData:
     planet_limit: int | None = field(default=None, metadata=OPT)
     shop_extra: int | None = field(default=None, metadata=OPT)
     read_ts: float = field(default=0.0, metadata=OPT)
-
-
-@dataclass(frozen=True)
-class StarbaseStatusData:
-    """Imperial starbase construction program snapshot for `/dashboard` and `/bot_status`."""
-
-    docked: int = field(default=0, metadata=OPT)
-    in_flight: int = field(default=0, metadata=OPT)
-    queued: int = field(default=0, metadata=OPT)
-    hub_planet_id: int | None = field(default=None, metadata=OPT)
-    hub_b9: int = field(default=0, metadata=OPT)
-    phase: Literal["factory", "squadron", "sink", "waiting_research"] | str = field(
-        default="waiting_research", metadata=OPT
-    )
 
 
 @dataclass(frozen=True)
