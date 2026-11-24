@@ -15,6 +15,7 @@ from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
 from backend.runtime.bridge._lifecycle_gates import (
     ack_gate_notifications_locked,
+    get_last_gate_cleared_ts,
     record_gate_pause,
     resolve_login_gate_message,
 )
@@ -197,6 +198,7 @@ class BridgeLifecycleService:
                 else 0.0
             ),
             "auto_handoff_consecutive_failures": max(0, int(ctx.auto_handoff_consecutive_failures)),
+            "last_gate_cleared_ts": get_last_gate_cleared_ts(ctx),
         }
         if isinstance(ctx.ai_planner_latched, bool):
             payload["ai_planner_latched"] = bool(ctx.ai_planner_latched)

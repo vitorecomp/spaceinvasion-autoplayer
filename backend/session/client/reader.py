@@ -9,6 +9,7 @@ from typing import cast
 from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.common.by import By
 
+from backend.core.page_purpose import note_requested_page
 from backend.parsing.account_pages import parse_daily_login_bonus
 from backend.parsing.models import FleetAlert, GameState, PlanetState, QueueJob, SpeedBonusStatus, TutorialStatus
 from backend.parsing.overview import (
@@ -105,6 +106,7 @@ class StateSnapshotReader:
 
     def read_planets_overview_impl(self, *, refresh: bool = False, priority: str = "normal") -> GameState:
         """Read `#json-container` from `F_planets`, optionally reloading the iframe first."""
+        note_requested_page("F_planets")
         json_text, missing_html = "", ""
         missing_exc: NoSuchElementException | None = None
         frame_src = ""
@@ -178,6 +180,7 @@ class StateSnapshotReader:
                 self._guards.check_page_guards(raw_main_html)
                 return raw_main_html, has_portal_redirect
             if include_home:
+                note_requested_page("internalHome")
                 try:
                     return self._frames.navigate_menu("internalHome", priority=priority), has_portal_redirect
                 except NoSuchElementException:

@@ -17,6 +17,7 @@ from backend.db.models import (
     RaidHistory,
     RankSnapshot,
     RecycleReport,
+    RuntimeEvent,
     SpyReportRecord,
     SpyTarget,
 )
@@ -320,6 +321,45 @@ def query_latest_assistant_pack_claim_ts(
     return None
 
 
+def query_recent_executed_action_kinds(session: Session, *, limit: int = 5) -> tuple[str, ...]:
+    """Return up to `limit` newest executed non-dry-run action kinds (newest first)."""
+    lim = clamp_limit(limit, 5, max_limit=50)
+    rows = session.execute(
+        select(ActionHistory.kind)
+        .where(
+            ActionHistory.executed == 1,
+            ActionHistory.dry_run == 0,
+        )
+        .order_by(ActionHistory.ts.desc(), ActionHistory.id.desc())
+        .limit(lim)
+    ).all()
+    return tuple(sanitize_text(r[0], max_len=64) for r in rows if isinstance(r[0], str) and r[0].strip())
+
+
+def query_latest_runtime_event(
+    session: Session,
+    *,
+    kinds: Sequence[str] = (),
+) -> dict[str, object] | None:
+    """Return the single newest `runtime_events` row matching `kinds`, or `None`."""
+    stmt = select(RuntimeEvent)
+    clean_kinds = tuple(str(k).strip() for k in kinds if str(k).strip())
+    if clean_kinds:
+        stmt = stmt.where(RuntimeEvent.kind.in_(clean_kinds))
+    row = session.execute(stmt.order_by(RuntimeEvent.ts.desc(), RuntimeEvent.id.desc()).limit(1)).scalar_one_or_none()
+    if row is None:
+        return None
+    return {
+        "id": cap_json_int(to_int(row.id, 0)),
+        "ts": round(to_float(row.ts, 0.0), 3),
+        "kind": sanitize_text(row.kind, max_len=64),
+        "source": sanitize_text(row.source, max_len=64),
+        "plan_run_id": cap_json_int(to_int(row.plan_run_id, 0)) if row.plan_run_id is not None else None,
+        "message": sanitize_text(row.message, max_len=500),
+        "details": loads_json_dict(row.details_json),
+    }
+
+
 __all__ = [
     "query_active_blocked_targets",
     "query_active_debris_targets_raw",
@@ -328,7 +368,9 @@ __all__ = [
     "query_last_throttle_timestamps",
     "query_latest_assistant_pack_claim_ts",
     "query_latest_own_researches_and_nick",
+    "query_latest_runtime_event",
     "query_needs_loot_recycle_backfill",
+    "query_recent_executed_action_kinds",
     "query_recent_raids_for_bash",
     "query_recycle_debris_candidates",
     "query_spy_research_observations",

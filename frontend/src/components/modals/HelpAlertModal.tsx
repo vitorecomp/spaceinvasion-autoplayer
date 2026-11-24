@@ -1,10 +1,11 @@
 import React from "react";
+import { safeFiniteNumber } from "../../api/httpClient";
 import {
-  feedbackKindForError,
-  safeFiniteNumber } from "../../api/httpClient";
-import { useActiveHelpNotif,
+  RESUMING_FROM_GATE_MESSAGE,
+  useActiveHelpNotif,
   useConsoleActions,
   useDashboard,
+  useGateResumeState,
 } from "../../store";
 import { copyNotificationCode, formatNotificationCode } from "./notificationId";
 
@@ -21,56 +22,47 @@ function formatNotifAge(tsVal: unknown): string {
 export const HelpAlertModal: React.FC = () => {
   const dashboard = useDashboard();
   const activeHelpNotif = useActiveHelpNotif();
+  const gateResume = useGateResumeState();
   const {
     ackActiveHelpPopup,
     closeHelpPopupOnly,
+    clearGateResumeModal,
     openNotificationCenter,
-    apiCommand,
-    loadDashboard,
+    resumeFromGate,
     showFeedback,
   } = useConsoleActions();
 
-  const n = activeHelpNotif;
+  const n = activeHelpNotif ?? gateResume.modalNotif;
   const notifCode = formatNotificationCode(n);
-  const sev = String(n?.severity || "ALERT").toUpperCase();
-  const title = String(n?.title || "Action Validation Needs Attention");
+  const bc = dashboard?.bot_control;
+  const gateBlockedNow = Boolean(bc?.captcha_blocked || bc?.login_blocked);
+  const isResumingAfterGate = Boolean(gateResume.isResuming && !gateBlockedNow);
+  const sev = isResumingAfterGate ? "RESUME" : String(n?.severity || "ALERT").toUpperCase();
+  const title = isResumingAfterGate
+    ? "Resuming Bot Automation"
+    : String(n?.title || "Action Validation Needs Attention");
   const cnt = Math.max(1, Math.round(safeFiniteNumber(n?.occurrence_count, 1) ?? 1));
   const metaParts: string[] = [];
   if (n?.planet_coords) metaParts.push(`[${n.planet_coords}]`);
   if (n?.action_kind) metaParts.push(String(n.action_kind));
   if (cnt > 1) metaParts.push(`x${cnt}`);
-  if (n) metaParts.push(formatNotifAge(n.updated_ts));
+  if (isResumingAfterGate) metaParts.push("RESUMING");
+  else if (n) metaParts.push(formatNotifAge(n.updated_ts));
   const metaTxt = n ? metaParts.join(" · ") : "SYSTEM";
 
   const isCaptchaGate = Boolean(
     n &&
       (n.category === "captcha_gate" ||
         n.category === "antibot" ||
-        dashboard?.bot_control?.captcha_blocked)
+        bc?.captcha_blocked)
   );
   const isLoginGate = Boolean(
-    n && (n.category === "login_gate" || dashboard?.bot_control?.login_blocked)
+    n && (n.category === "login_gate" || bc?.login_blocked)
   );
-  const isGateAlert = isCaptchaGate || isLoginGate;
+  const isGateAlert = isCaptchaGate || isLoginGate || isResumingAfterGate;
 
-  const onCaptchaResume = async () => {
-    try {
-      await apiCommand({
-        command: "bot_control",
-        paused: false,
-        ...(isCaptchaGate ? { captcha_solved: true } : {}),
-      });
-      await ackActiveHelpPopup("read");
-      await loadDashboard({ refresh: true, force: true });
-      showFeedback(
-        isCaptchaGate
-          ? "CAPTCHA solved confirmed — page refresh & Commander automation resumed."
-          : "Login gate cleared — page refresh & Commander automation resumed.",
-        "ok"
-      );
-    } catch (err: any) {
-      showFeedback(`Resume failed: ${err.message}`, feedbackKindForError(err));
-    }
+  const onCaptchaResume = () => {
+    void resumeFromGate({ isCaptchaGate, notifSnapshot: n });
   };
 
   return (
@@ -107,12 +99,14 @@ export const HelpAlertModal: React.FC = () => {
             {String(n?.message || "")}
           </p>
           <p className="notif-prompt-copy" id="notif-help-prompt">
-            {n
-              ? String(
-                  n.help_prompt ||
-                    "Please inspect Chrome (:9222) to verify this action or acknowledge to continue."
-                )
-              : ""}
+            {isResumingAfterGate
+              ? RESUMING_FROM_GATE_MESSAGE
+              : n
+                ? String(
+                    n.help_prompt ||
+                      "Please inspect Chrome (:9222) to verify this action or acknowledge to continue."
+                  )
+                : ""}
           </p>
         </div>
         <div className="notif-modal-footer">
@@ -144,7 +138,13 @@ export const HelpAlertModal: React.FC = () => {
               type="button"
               className="btn btn-secondary btn-sm"
               id="btn-notif-help-dismiss"
-              onClick={() => (isGateAlert ? closeHelpPopupOnly() : ackActiveHelpPopup("dismissed"))}
+              onClick={() =>
+                isResumingAfterGate
+                  ? clearGateResumeModal()
+                  : isGateAlert
+                    ? closeHelpPopupOnly()
+                    : ackActiveHelpPopup("dismissed")
+              }
             >
               {isGateAlert ? "Hide Popup" : "Dismiss"}
             </button>
@@ -153,9 +153,14 @@ export const HelpAlertModal: React.FC = () => {
                 type="button"
                 className="btn btn-primary btn-sm"
                 id="btn-captcha-resume"
+                disabled={isResumingAfterGate}
                 onClick={onCaptchaResume}
               >
-                {isCaptchaGate ? "Solved in Chrome — Resume Bot" : "Logged in — Resume Bot"}
+                {isResumingAfterGate
+                  ? "Resuming Bot..."
+                  : isCaptchaGate
+                    ? "Solved in Chrome — Resume Bot"
+                    : "Logged in — Resume Bot"}
               </button>
             ) : (
               <button

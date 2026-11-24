@@ -1,13 +1,14 @@
 import React from "react";
+import { feedbackKindForError, safeFiniteNumber } from "../../api/httpClient";
 import {
-  feedbackKindForError,
-  safeFiniteNumber } from "../../api/httpClient";
-import { useActiveHelpNotif,
+  RESUMING_FROM_GATE_MESSAGE,
+  useActiveHelpNotif,
   useActivePage,
   useActivePlanet,
   useBuildingsEtaData,
   useConsoleActions,
   useDashboard,
+  useGateResumeState,
   useNotifCenterOpen,
   useNotifications,
 } from "../../store";
@@ -58,12 +59,13 @@ export const AppHeader: React.FC = () => {
   const notifications = useNotifications();
   const notifCenterOpen = useNotifCenterOpen();
   const activeHelpNotif = useActiveHelpNotif();
+  const gateResume = useGateResumeState();
   const {
     setDashboard,
     setActivePage,
     setSelectedPlanetId,
     openNotificationCenter,
-    ackActiveHelpPopup,
+    resumeFromGate,
     apiCommand,
     loadDashboard,
     setConfigSaving,
@@ -219,32 +221,18 @@ export const AppHeader: React.FC = () => {
     "Log in / join universe in the browser, then Resume.";
   const gateMsg = captchaBlocked ? captchaMsg : loginMsg;
   const helpModalHasCaptchaBtn = Boolean(
-    activeHelpNotif &&
+    (activeHelpNotif &&
       (activeHelpNotif.category === "captcha_gate" ||
         activeHelpNotif.category === "antibot" ||
-        activeHelpNotif.category === "login_gate")
+        activeHelpNotif.category === "login_gate")) ||
+      gateResume.modalNotif
   );
+  const isResumingAfterGate = Boolean(gateResume.isResuming && !gateBlocked);
+  const showGateBanner = gateBlocked || isResumingAfterGate;
+  const gateBannerText = isResumingAfterGate ? RESUMING_FROM_GATE_MESSAGE : gateMsg;
 
-  const onResumeFromCaptcha = async () => {
-    try {
-      await apiCommand({
-        command: "bot_control",
-        paused: false,
-        ...(captchaBlocked ? { captcha_solved: true } : {}),
-      });
-      if (activeHelpNotif) {
-        await ackActiveHelpPopup("read");
-      }
-      await loadDashboard({ refresh: true, force: true });
-      showFeedback(
-        captchaBlocked
-          ? "CAPTCHA solved confirmed — page refresh & Commander automation resumed."
-          : "Login gate cleared — page refresh & Commander automation resumed.",
-        "ok"
-      );
-    } catch (err: any) {
-      showFeedback(`Resume failed: ${err.message}`, feedbackKindForError(err));
-    }
+  const onResumeFromCaptcha = () => {
+    void resumeFromGate({ isCaptchaGate: captchaBlocked });
   };
 
   return (
@@ -387,23 +375,25 @@ export const AppHeader: React.FC = () => {
                 ? "CAPTCHA PAUSE · SOLVE IN CHROME"
                 : loginBlocked
                   ? "LOGIN REQUIRED · OPEN BROWSER"
-                  : hostileCount > 0
-                    ? `HOSTILE ALERT (${hostileCount})`
-                    : "SECTOR CLEAR · 0 HOSTILES"}
+                  : isResumingAfterGate
+                    ? "RESUMING · READING GAME"
+                    : hostileCount > 0
+                      ? `HOSTILE ALERT (${hostileCount})`
+                      : "SECTOR CLEAR · 0 HOSTILES"}
             </span>
           </div>
         </div>
       </header>
 
       <div
-        className="captcha-gate-banner"
+        className={`captcha-gate-banner${isResumingAfterGate ? " is-resuming" : ""}`}
         id="captcha-gate-banner"
         role="alert"
-        hidden={!gateBlocked}
+        hidden={!showGateBanner}
       >
         <div className="captcha-gate-copy">
-          <span className="module-code tabular">GATE</span>
-          <span>{gateMsg}</span>
+          <span className="module-code tabular">{isResumingAfterGate ? "RESUMING" : "GATE"}</span>
+          <span>{gateBannerText}</span>
         </div>
         <div className="inline-actions" style={{ gap: "8px" }}>
           {novncUrl ? (
@@ -422,9 +412,14 @@ export const AppHeader: React.FC = () => {
             type="button"
             className="btn btn-primary btn-sm"
             id={helpModalHasCaptchaBtn ? "btn-header-captcha-resume" : "btn-captcha-resume"}
+            disabled={isResumingAfterGate}
             onClick={onResumeFromCaptcha}
           >
-            {captchaBlocked ? "Solved in Chrome — Resume Bot" : "Logged in — Resume Bot"}
+            {isResumingAfterGate
+              ? "Resuming Bot..."
+              : captchaBlocked
+                ? "Solved in Chrome — Resume Bot"
+                : "Logged in — Resume Bot"}
           </button>
         </div>
       </div>

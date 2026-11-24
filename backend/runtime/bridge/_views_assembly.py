@@ -16,6 +16,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import SERVER_BOOT_ID, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import compute_ui_assets_state, dashboard_state_sig, freeze_sig_tree
 from backend.runtime.bridge._ledgers_universe import get_universe_status
+from backend.runtime.bridge._lifecycle_gates import get_latest_gate_event, sync_gate_resuming_state
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._views_cache import (
     resolve_cached_action_graph_for_dashboard,
@@ -55,6 +56,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "space_pass_status",
     "merchant_status",
     "operator_alerts",
+    "latest_gate",
     "galaxy_sweep",
     "universe_research_max",
     "current_hourly_production",
@@ -105,6 +107,7 @@ def _assemble_dashboard_envelope(
     sw_state = (
         hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state is not None else dict(ctx.galaxy_sweep_mem)
     )
+    sync_gate_resuming_state(ctx)
     return sanitize_json_dict(
         {
             "ok": True,
@@ -182,6 +185,7 @@ def _assemble_dashboard_result(
         "starbases": envelope["starbases"],
         "space_pass_status": envelope["space_pass_status"],
         "operator_alerts": envelope["operator_alerts"],
+        "latest_gate": get_latest_gate_event(ctx),
         "galaxy_sweep": envelope["galaxy_sweep"],
         "universe_research_max": envelope["universe_research_max"],
         "hourly_production_history": hourly_prod_hist,

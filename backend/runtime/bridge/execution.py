@@ -35,6 +35,7 @@ from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
+from backend.runtime.bridge._lifecycle_gates import note_executed_action_for_gate_ledger
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_status, record_merchant_trade_outcome
@@ -244,6 +245,9 @@ class ActionExecutionService:
             extra_details=fleet_telemetry,
         )
         if res.executed and not dry_run:
+            if note_executed_action_for_gate_ledger(ctx, res.action.kind):
+                ctx.invalidate_dashboard_cache()
+                self._lifecycle.persist_runtime_state()
             notify_action_executed(ctx, action_kind=res.action.kind)
 
     def _execute_and_summarize(

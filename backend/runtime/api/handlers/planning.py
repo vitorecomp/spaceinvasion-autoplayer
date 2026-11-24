@@ -26,7 +26,9 @@ from backend.runtime.bridge._helpers import (
     parse_command_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume, is_post_gate_fast_resume
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
+from backend.session.auth import AntiBotChallengeError
 from backend.session.client import RateLimitError
 
 
@@ -95,6 +97,10 @@ def _cmd_ensure_session(bridge: BrowserBridgeFacade, _params: EnsureSessionParam
     bridge.ctx.raise_if_rate_limited()
     try:
         bridge.ctx.ensure_session_fn()
+    except AntiBotChallengeError as exc:
+        bridge.lifecycle.record_antibot_pause(exc)
+        bridge.publish_snapshot()
+        raise
     except RateLimitError as exc:
         bridge.ctx.record_server_rate_limit(exc)
         raise
@@ -109,10 +115,13 @@ def _cmd_plan(bridge: BrowserBridgeFacade, params: PlanParams) -> dict[str, obje
         return _build_plan_response(bridge, fast_state, override_cfg=override_cfg, serialize_with_state=False)
 
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
+        fast_resume = is_post_gate_fast_resume(bridge.ctx)
         state = session.cached_or_fetch(
             include_buildings=True, include_research=False, include_shipyard=False, priority="normal"
         )
-        if (
+        if fast_resume:
+            consume_post_gate_fast_resume(bridge.ctx)
+        elif (
             bridge.sync_spio_if_unread_ex(
                 None,
                 state,
@@ -165,10 +174,15 @@ def _cmd_fleetsave_plan(bridge: BrowserBridgeFacade, params: FleetsavePlanParams
 def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[str, object]:
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
         ctx = bridge.ctx
+        fast_resume = is_post_gate_fast_resume(ctx)
         client = session.get_client()
         inc_r = (
-            ctx.last_research_sync_at <= 0.0
-            or (session.now_mono - ctx.last_research_sync_at) >= BridgeConstants.RESEARCH_SYNC_TTL_S
+            False
+            if fast_resume
+            else (
+                ctx.last_research_sync_at <= 0.0
+                or (session.now_mono - ctx.last_research_sync_at) >= BridgeConstants.RESEARCH_SYNC_TTL_S
+            )
         )
         state = bridge.state_cache.read_snapshot(
             client,
@@ -185,17 +199,20 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
             fetched_home=True,
             observed_active_planet=bool(client.last_snapshot_observed_active_planet),
         )
-        if bridge.sync_spio_if_unread(client, state, priority="normal") > 0:
-            state = bridge.state_cache.record_state(
-                state,
-                fetched_buildings=ctx.last_buildings_fetched,
-                fetched_research=inc_r,
-                fetched_home=False,
-                observed_active_planet=False,
-                update_snapshot_ts=False,
-            )
-        if not params.dry_run and sync_space_pass_if_due(ctx, client, priority="normal"):
-            bridge.publish_snapshot()
+        if fast_resume:
+            consume_post_gate_fast_resume(ctx)
+        else:
+            if bridge.sync_spio_if_unread(client, state, priority="normal") > 0:
+                state = bridge.state_cache.record_state(
+                    state,
+                    fetched_buildings=ctx.last_buildings_fetched,
+                    fetched_research=inc_r,
+                    fetched_home=False,
+                    observed_active_planet=False,
+                    update_snapshot_ts=False,
+                )
+            if not params.dry_run and sync_space_pass_if_due(ctx, client, priority="normal"):
+                bridge.publish_snapshot()
         actions = bridge.plan_with_context(state)
         ready = next((a for a in actions if a.executable_now), None)
         if ready is None:

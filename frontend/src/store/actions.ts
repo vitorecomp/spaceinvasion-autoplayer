@@ -21,6 +21,9 @@ import { ConsoleActions, ConsoleStore, UiPrefs } from "./types";
 
 const HOT_RELOAD_GUARD_KEY = "si_hot_reload_guard";
 const HOT_RELOAD_GUARD_TTL_MS = 15_000;
+const GATE_RESUMING_TIMEOUT_MS = 300_000;
+const GATE_RESUMING_MSG =
+  "Resuming — the bot first reads the game again; the first action follows in about a minute";
 
 function isViteDevDocument(): boolean {
   if (typeof document === "undefined") return false;
@@ -72,6 +75,8 @@ export function createConsoleActions(
   opts: CreateConsoleActionsOptions
 ): ConsoleActions {
   let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let gateResumeTimer: ReturnType<typeof setTimeout> | null = null;
+  let gateResumeInFlight = false;
   const uiVersions: {
     code_version: string | null;
     css_version: string | null;
@@ -369,6 +374,24 @@ export function createConsoleActions(
       if (nextDash.notifications && typeof nextDash.notifications === "object") {
         syncNotificationsPayload(nextDash.notifications);
       }
+      const nextBc = nextDash.bot_control;
+      if (!gateResumeInFlight && nextBc) {
+        if (nextBc.paused || nextBc.captcha_blocked || nextBc.login_blocked) {
+          clearGateResumeRuntime();
+        } else if (nextBc.resuming_from_gate) {
+          const srvUntilSec = safeFiniteNumber(nextBc.resuming_until_ts, 0) ?? 0;
+          const srvUntilMs =
+            srvUntilSec > 0 ? srvUntilSec * 1000 : Date.now() + GATE_RESUMING_TIMEOUT_MS;
+          if (Date.now() >= srvUntilMs) {
+            clearGateResumeRuntime();
+          } else {
+            store.setRuntime({ resumingGateUntilMs: srvUntilMs });
+            scheduleGateResumeExpiry(srvUntilMs);
+          }
+        } else {
+          clearGateResumeRuntime();
+        }
+      }
 
       if (refresh && (nextDash as any).sweep_deferred_refresh) {
         showFeedback(
@@ -561,18 +584,53 @@ export function createConsoleActions(
     }
   };
 
+  const clearGateResumeTimer = () => {
+    if (gateResumeTimer) {
+      clearTimeout(gateResumeTimer);
+      gateResumeTimer = null;
+    }
+  };
+
+  const clearGateResumeRuntime = () => {
+    clearGateResumeTimer();
+    const cur = store.getRuntimeSnapshot();
+    if (cur.resumingGateModalNotif !== null || cur.resumingGateKind !== null || cur.resumingGateUntilMs !== 0) {
+      store.setRuntime({
+        resumingGateModalNotif: null,
+        resumingGateKind: null,
+        resumingGateUntilMs: 0,
+      });
+    }
+  };
+
+  const scheduleGateResumeExpiry = (untilMs: number) => {
+    clearGateResumeTimer();
+    const delay = Math.max(0, untilMs - Date.now());
+    gateResumeTimer = setTimeout(() => {
+      gateResumeTimer = null;
+      clearGateResumeRuntime();
+      store.setRuntime({ nowEpochSec: Math.floor(Date.now() / 1000) });
+    }, delay);
+  };
+
+  const clearGateResumeModal = () => {
+    store.setRuntime({ resumingGateModalNotif: null });
+  };
+
   const openNotificationCenter = async () => {
     store.setRuntime({ notifCenterOpen: true, nowEpochSec: Math.floor(Date.now() / 1000) });
     await refreshNotificationCenter();
   };
 
   const closeNotificationCenter = () => store.setRuntime({ notifCenterOpen: false });
-  const closeHelpPopupOnly = () => store.setRuntime({ activeHelpNotif: null });
+  const closeHelpPopupOnly = () => {
+    store.setRuntime({ activeHelpNotif: null, resumingGateModalNotif: null });
+  };
 
   const ackActiveHelpPopup = async (targetStatus: "read" | "dismissed") => {
     const activeHelp = store.getRuntimeSnapshot().activeHelpNotif;
     const nid = activeHelp ? safeFiniteNumber(activeHelp.id, null) : null;
-    closeHelpPopupOnly();
+    store.setRuntime({ activeHelpNotif: null });
     if (!nid || nid <= 0) return;
     try {
       await rawApiCommand({ command: "notification_ack", notification_id: nid, status: targetStatus });
@@ -581,11 +639,67 @@ export function createConsoleActions(
     }
   };
 
+  const resumeFromGate = async ({
+    isCaptchaGate = true,
+    notifSnapshot = null,
+  }: {
+    isCaptchaGate?: boolean;
+    notifSnapshot?: Record<string, any> | null;
+  } = {}) => {
+    if (gateResumeInFlight) return;
+    gateResumeInFlight = true;
+    const activeRt = store.getRuntimeSnapshot();
+    const frozen = notifSnapshot ?? activeRt.activeHelpNotif;
+    const kind: "captcha" | "login" = isCaptchaGate ? "captcha" : "login";
+    const optimisticUntilMs = Date.now() + GATE_RESUMING_TIMEOUT_MS;
+    const displayNotif = frozen
+      ? { ...frozen }
+      : {
+          title: isCaptchaGate ? "CAPTCHA Gate Resuming" : "Login Gate Resuming",
+          severity: "info",
+          category: isCaptchaGate ? "captcha_gate" : "login_gate",
+          message: GATE_RESUMING_MSG,
+          help_prompt: GATE_RESUMING_MSG,
+        };
+    store.setRuntime({
+      resumingGateKind: kind,
+      resumingGateUntilMs: optimisticUntilMs,
+      resumingGateModalNotif: displayNotif,
+    });
+    try {
+      const cmdResp = await rawApiCommand({
+        command: "bot_control",
+        paused: false,
+        ...(isCaptchaGate ? { captcha_solved: true } : {}),
+      });
+      await ackActiveHelpPopup("read");
+      const respBc = cmdResp?.bot_control;
+      if (respBc && respBc.resuming_from_gate) {
+        const srvUntilSec = safeFiniteNumber(respBc.resuming_until_ts, 0) ?? 0;
+        const untilMs = srvUntilSec > 0 ? srvUntilSec * 1000 : optimisticUntilMs;
+        store.setRuntime({ resumingGateUntilMs: untilMs });
+        scheduleGateResumeExpiry(untilMs);
+      } else if (respBc && respBc.resuming_from_gate === false) {
+        clearGateResumeRuntime();
+      } else {
+        scheduleGateResumeExpiry(optimisticUntilMs);
+      }
+      await loadDashboard({ refresh: false, preserveConfig: true, force: true });
+      showFeedback(GATE_RESUMING_MSG, "ok");
+    } catch (err: any) {
+      clearGateResumeRuntime();
+      showFeedback(`Resume failed: ${err.message}`, feedbackKindForError(err));
+    } finally {
+      gateResumeInFlight = false;
+    }
+  };
+
   const cleanup = () => {
     if (feedbackTimer) {
       clearTimeout(feedbackTimer);
       feedbackTimer = null;
     }
+    clearGateResumeTimer();
   };
 
   return {
@@ -630,6 +744,8 @@ export function createConsoleActions(
     refreshNotificationCenter,
     ackActiveHelpPopup,
     closeHelpPopupOnly,
+    resumeFromGate,
+    clearGateResumeModal,
     cleanup,
   };
 }

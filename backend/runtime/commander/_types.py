@@ -297,6 +297,7 @@ class BotControlSnapshot:
     login_blocked: bool = False
     login_message: str = ""
     paused: bool = False
+    resuming_from_gate: bool = False
     galaxy_scan_blocking: bool = False
     mode_override: str | None = None
     scanned_systems: dict[str, float] | None = None

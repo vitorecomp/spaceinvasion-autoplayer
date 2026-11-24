@@ -6,9 +6,11 @@ from collections.abc import Callable, Mapping
 import json
 
 from backend.core.model import GameState, PlannedAction
+from backend.core.page_purpose import command_context
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import sanitize_finite_json
 from backend.runtime.bridge._intel_messages import extract_client_current_url
+from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume, is_post_gate_fast_resume
 from backend.runtime.bridge._views_assembly import (
     build_dashboard_payload_from_state,
     extract_snapshot_sections,
@@ -219,39 +221,43 @@ class DashboardViewService:
         )
         current_url: object = ctx.last_url
         if port_open and rate_rem <= 0.0 and not cap_blocked and not sweep_blocking:
-            try:
-                with ctx.client_factory(ctx.debug_port) as client:
-                    snap = self._state_cache.read_snapshot(
-                        client,
-                        include_buildings=True,
-                        include_research=True,
-                        include_shipyard=True,
-                        return_home=False,
-                        priority="normal",
-                    )
-                    try:
-                        obs_active = bool(client.last_snapshot_observed_active_planet)
-                    except AttributeError:
-                        obs_active = False
-                    self._state_cache.record_state(
-                        snap,
-                        fetched_buildings=True,
-                        fetched_research=True,
-                        fetched_shipyard=True,
-                        fetched_home=True,
-                        observed_active_planet=obs_active,
-                    )
-                    current_url = extract_client_current_url(client)
-                    ctx.last_url = str(current_url) if current_url else None
-                    in_game = True
-            except RateLimitError as exc:
-                ctx.record_server_rate_limit(exc)
-                in_game = port_open
-            except AntiBotChallengeError as exc:
-                self._lifecycle.record_antibot_pause(exc)
-                in_game = False
-            except SpaceInvasionAuthError:
-                in_game = False
+            fast_resume = is_post_gate_fast_resume(ctx)
+            with command_context("dashboard", overwrite=False):
+                try:
+                    with ctx.client_factory(ctx.debug_port) as client:
+                        snap = self._state_cache.read_snapshot(
+                            client,
+                            include_buildings=True,
+                            include_research=not fast_resume,
+                            include_shipyard=not fast_resume,
+                            return_home=False,
+                            priority="normal",
+                        )
+                        try:
+                            obs_active = bool(client.last_snapshot_observed_active_planet)
+                        except AttributeError:
+                            obs_active = False
+                        self._state_cache.record_state(
+                            snap,
+                            fetched_buildings=True,
+                            fetched_research=not fast_resume,
+                            fetched_shipyard=not fast_resume,
+                            fetched_home=True,
+                            observed_active_planet=obs_active,
+                        )
+                        if fast_resume:
+                            consume_post_gate_fast_resume(ctx)
+                        current_url = extract_client_current_url(client)
+                        ctx.last_url = str(current_url) if current_url else None
+                        in_game = True
+                except RateLimitError as exc:
+                    ctx.record_server_rate_limit(exc)
+                    in_game = port_open
+                except AntiBotChallengeError as exc:
+                    self._lifecycle.record_antibot_pause(exc)
+                    in_game = False
+                except SpaceInvasionAuthError:
+                    in_game = False
         return port_open, in_game, current_url, sweep_blocking
 
     def _dashboard_busy_fallback(self) -> dict[str, object]:

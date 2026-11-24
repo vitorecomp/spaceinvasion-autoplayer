@@ -385,8 +385,59 @@ def test_commander_loop_captcha_passive_wait_reconnect_and_rate_limit(tmp_path: 
     assert api_cap.bot_ctrl_calls == 2
     assert api_cap.get_state_calls == []
     assert api_cap.commands_sent == []
-    assert sleeps == [5.0]
+    assert sleeps == [10.0]
     assert api_cap.closed
+
+    api_login = _FakeApi(
+        bot_controls=[
+            {"paused": True, "login_blocked": True, "login_message": "Sign in to RETRO"},
+            {"paused": True, "login_blocked": True, "login_message": "Sign in to RETRO"},
+        ]
+    )
+    sleeps_login: list[float] = []
+    rc_login = run_commander_loop(
+        CommanderOptions(loop=True, max_ticks=2, interval=15.0, log_dir=tmp_path),
+        api=api_login,
+        config_loader=lambda _p: StrategyConfig(),
+        jitter_fn=lambda a, _b: a,
+        sleep_fn=sleeps_login.append,
+        monotonic_fn=lambda: 100.0,
+    )
+    assert rc_login == 0 and sleeps_login == [10.0]
+
+    # When resuming_from_gate is active and commander already read buildings earlier,
+    # the first post-gate loop tick requests get_state(include_buildings=False).
+    now_clock = [200.0]
+    api_resume_fast = _FakeApi(
+        bot_controls=[
+            {"paused": False, "captcha_blocked": False},
+            {"paused": True, "captcha_blocked": True, "captcha_message": "Gate"},
+            {"paused": False, "captcha_blocked": False, "resuming_from_gate": True},
+        ],
+        command_results=[
+            {"ok": True, "actions": []},
+            {"ok": True, "actions": []},
+        ],
+    )
+    sleeps_rf: list[float] = []
+
+    def _adv_mono() -> float:
+        return now_clock[0]
+
+    def _adv_sleep(sec: float) -> None:
+        sleeps_rf.append(sec)
+        now_clock[0] += 100.0
+
+    rc_rf = run_commander_loop(
+        CommanderOptions(loop=True, max_ticks=3, interval=10.0, log_dir=tmp_path),
+        api=api_resume_fast,
+        config_loader=lambda _p: StrategyConfig(),
+        jitter_fn=lambda a, _b: a,
+        sleep_fn=_adv_sleep,
+        monotonic_fn=_adv_mono,
+    )
+    assert rc_rf == 0
+    assert api_resume_fast.get_state_calls == [True, False]
 
     api_reconn = _FakeApi(
         bot_controls=[

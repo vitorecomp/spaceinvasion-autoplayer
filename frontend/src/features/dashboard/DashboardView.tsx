@@ -489,6 +489,7 @@ export const DashboardView: React.FC = () => {
           dashAzText={dashAzText}
           dashPtsHrText={dashPtsHrText}
           dashSpiceHrText={dashSpiceHrText}
+          latestGate={dashboard?.latest_gate ?? null}
         />
 
         <DashboardColonyPanel

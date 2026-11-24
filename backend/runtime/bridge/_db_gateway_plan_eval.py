@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core import catalog as game_data
+from backend.db.queries import query_latest_runtime_event
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _loads_dict, _loads_list
 
 
@@ -114,6 +115,11 @@ class _PlanEvalGatewayMixin(_GatewayCore):
             }
             for rec in rows
         ]
+
+    def get_latest_runtime_event(self, *, kinds: Sequence[str] = ()) -> dict[str, object] | None:
+        """Return the newest `runtime_events` row matching `kinds`, or `None`."""
+        with self._store.session() as session:
+            return query_latest_runtime_event(session, kinds=kinds)
 
 
 __all__ = ["_PlanEvalGatewayMixin"]

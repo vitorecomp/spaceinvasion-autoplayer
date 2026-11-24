@@ -3,10 +3,17 @@ import {
   feedbackKindForError,
   safeFiniteNumber } from "../../api/httpClient";
 import { useConsoleActions,
+  useDashboard,
   useNotifCenterOpen,
   useNotifications,
   useUiPrefs,
 } from "../../store";
+import {
+  formatGateActionKinds,
+  formatGateAge,
+  formatGateDuration,
+  normalizeGateEntry,
+} from "../../utils/gateFormat";
 import { copyNotificationCode, formatNotificationCode } from "./notificationId";
 
 function formatNotifAge(tsVal: unknown): string {
@@ -20,6 +27,7 @@ function formatNotifAge(tsVal: unknown): string {
 }
 
 export const NotificationCenterModal: React.FC = () => {
+  const dashboard = useDashboard();
   const notifications = useNotifications();
   const notifCenterOpen = useNotifCenterOpen();
   const uiPrefs = useUiPrefs();
@@ -33,6 +41,7 @@ export const NotificationCenterModal: React.FC = () => {
 
   const items = Array.isArray(notifications.items) ? notifications.items : [];
   const curFilter = uiPrefs.notifFilter || "active";
+  const latestGate = normalizeGateEntry(dashboard?.latest_gate);
 
   const onFilterClick = (f: "active" | "unread" | "all") => {
     setUiPref("notifFilter", f);
@@ -111,6 +120,38 @@ export const NotificationCenterModal: React.FC = () => {
           </button>
         </div>
         <div className="notif-center-body" id="notif-center-list">
+          {latestGate ? (
+            <section className="gate-ledger-card" id="latest-gate-ledger" aria-label="Latest gate cause entry">
+              <div className="notif-item-head">
+                <div className="notif-item-title-wrap">
+                  <span className="notif-sev-pill tabular sev-error">GATE LEDGER</span>
+                  <span className="notif-item-title">
+                    {latestGate.command_kind ? `cmd: ${latestGate.command_kind}` : "Latest recorded gate"}
+                  </span>
+                </div>
+                <span className="notif-item-meta tabular">{formatGateAge(latestGate.ts)}</span>
+              </div>
+              {latestGate.message ? (
+                <p className="notif-item-msg tabular">{String(latestGate.message)}</p>
+              ) : null}
+              <div className="gate-ledger-grid tabular">
+                <span>
+                  Page: <strong>{latestGate.requested_page || "—"}</strong>
+                </span>
+                <span>
+                  Since Prev Clear:{" "}
+                  <strong>{formatGateDuration(latestGate.seconds_since_previous_gate_cleared)}</strong>
+                </span>
+                <span>
+                  Views (60s): <strong>{String(latestGate.page_views_last_60s ?? 0)}</strong>
+                </span>
+                <span>
+                  Last Actions:{" "}
+                  <strong>{formatGateActionKinds(latestGate.last_executed_action_kinds)}</strong>
+                </span>
+              </div>
+            </section>
+          ) : null}
           {items.length === 0 ? (
             <p className="muted">
               {curFilter === "unread"

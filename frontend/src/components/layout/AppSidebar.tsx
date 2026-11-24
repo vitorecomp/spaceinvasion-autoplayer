@@ -36,6 +36,7 @@ export const AppSidebar: React.FC = () => {
     endGaCalc,
     loadDashboard,
     apiCommand,
+    resumeFromGate,
     showFeedback,
     getSnapshot,
   } = useConsoleActions();
@@ -240,14 +241,18 @@ export const AppSidebar: React.FC = () => {
     const currentPaused = Boolean(dashboard?.bot_control?.paused);
     const wasCaptcha = Boolean(dashboard?.bot_control?.captcha_blocked);
     const wasLogin = Boolean(dashboard?.bot_control?.login_blocked);
+    if ((wasCaptcha || wasLogin) && currentPaused) {
+      await resumeFromGate({ isCaptchaGate: wasCaptcha });
+      return;
+    }
     try {
       await apiCommand({
         command: "bot_control",
         paused: !currentPaused,
-        ...(wasCaptcha && currentPaused ? { captcha_solved: true } : {}),
       });
       await loadDashboard({
-        refresh: Boolean((wasCaptcha || wasLogin) && currentPaused),
+        refresh: false,
+        preserveConfig: true,
         force: true,
       });
       showFeedback(

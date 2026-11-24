@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+import re
 import threading
 
 UNTAGGED: str = "untagged"
@@ -23,8 +24,68 @@ RANK_COMMAND: int = 0  # the API command that started the work, for example `tic
 RANK_PAGE_KIND: int = 1  # what is being read: `state`, `messages` or `galaxy`
 RANK_ACTION: int = 2  # the kind of the action being executed, for example `attack`
 _NAME_MAX: int = 48
+_REQ_PAGE_MAX: int = 96
 
 _ACTIVE: ContextVar[tuple[int, str]] = ContextVar("page_purpose", default=(-1, UNTAGGED))
+_COMMAND_KIND: ContextVar[str] = ContextVar("command_kind", default="")
+_REQUESTED_PAGE: ContextVar[str] = ContextVar("requested_page", default="")
+_SID_STRIP_RE = re.compile(r"([?&])sid=[^&\s\"'<>]+", re.IGNORECASE)
+_ACTION_PARAM_RE = re.compile(r"(?:^|[?&])action=([A-Za-z0-9_.-]+)")
+
+
+def _clean_requested_page(raw: object) -> str:
+    txt = str(raw or "").strip()
+    if not txt:
+        return ""
+    match = _ACTION_PARAM_RE.search(txt)
+    if match and ("?" in txt or "indexinternal" in txt.lower()):
+        txt = match.group(1)
+    else:
+        txt = _SID_STRIP_RE.sub(r"\1sid=REDACTED", txt)
+    return txt[:_REQ_PAGE_MAX]
+
+
+def current_command_kind() -> str:
+    """Return the active top-level command or worker kind for gate diagnostics."""
+    return _COMMAND_KIND.get()
+
+
+def current_requested_page() -> str:
+    """Return the most recently requested menu action or page in this thread context."""
+    return _REQUESTED_PAGE.get()
+
+
+def note_requested_page(page: object, *, overwrite: bool = True) -> None:
+    """Record the menu action or page currently being requested before a browser fetch/guard."""
+    clean = _clean_requested_page(page)
+    if not clean:
+        return
+    cur = _REQUESTED_PAGE.get()
+    if cur and not overwrite:
+        return
+    if cur and cur != clean and (cur.startswith(f"{clean}(") or cur.startswith(f"{clean}:")):
+        return
+    _REQUESTED_PAGE.set(clean)
+
+
+@contextmanager
+def command_context(name: str, *, overwrite: bool = True) -> Iterator[None]:
+    """Bind top-level `command_kind` and reset `requested_page` across this block."""
+    clean = str(name or "").strip().lower()[:_NAME_MAX]
+    if not clean:
+        yield
+        return
+    if _COMMAND_KIND.get() and not overwrite:
+        yield
+        return
+    tok_cmd = _COMMAND_KIND.set(clean)
+    tok_page = _REQUESTED_PAGE.set("")
+    with page_purpose(clean, rank=RANK_COMMAND):
+        try:
+            yield
+        finally:
+            _REQUESTED_PAGE.reset(tok_page)
+            _COMMAND_KIND.reset(tok_cmd)
 
 
 @contextmanager
@@ -39,9 +100,15 @@ def page_purpose(name: str, *, rank: int) -> Iterator[None]:
         yield
         return
     token = _ACTIVE.set((rank, clean))
+    tok_cmd = _COMMAND_KIND.set(clean) if rank <= RANK_COMMAND and not _COMMAND_KIND.get() else None
+    tok_page = _REQUESTED_PAGE.set("") if tok_cmd is not None else None
     try:
         yield
     finally:
+        if tok_page is not None:
+            _REQUESTED_PAGE.reset(tok_page)
+        if tok_cmd is not None:
+            _COMMAND_KIND.reset(tok_cmd)
         _ACTIVE.reset(token)
 
 
@@ -90,7 +157,11 @@ __all__ = [
     "RANK_PAGE_KIND",
     "UNTAGGED",
     "PageLedger",
+    "command_context",
+    "current_command_kind",
     "current_page_purpose",
+    "current_requested_page",
     "note_page_views",
+    "note_requested_page",
     "page_purpose",
 ]

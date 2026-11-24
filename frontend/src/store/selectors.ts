@@ -238,6 +238,53 @@ export function useActiveHelpNotif(): Record<string, any> | null {
   return useRuntimeSelector((r) => r.activeHelpNotif);
 }
 
+export const RESUMING_FROM_GATE_MESSAGE =
+  "Resuming — the bot first reads the game again; the first action follows in about a minute";
+
+export interface GateResumeViewState {
+  isResuming: boolean;
+  kind: "captcha" | "login" | null;
+  untilMs: number;
+  modalNotif: Record<string, any> | null;
+}
+
+export function useGateResumeState(): GateResumeViewState {
+  const dashboard = useDashboard();
+  const nowEpochSec = useNowEpochSec();
+  const rtResume = useRuntimeSelector(
+    (r) => ({
+      modalNotif: r.resumingGateModalNotif,
+      kind: r.resumingGateKind,
+      untilMs: r.resumingGateUntilMs,
+    }),
+    shallowEqual
+  );
+
+  return useMemo(() => {
+    const bc = dashboard?.bot_control;
+    const blocked = Boolean(bc?.paused || bc?.captcha_blocked || bc?.login_blocked);
+    if (blocked) {
+      return { isResuming: false, kind: null, untilMs: 0, modalNotif: null };
+    }
+    const srvUntilMs =
+      typeof bc?.resuming_until_ts === "number" && Number.isFinite(bc.resuming_until_ts) && bc.resuming_until_ts > 0
+        ? bc.resuming_until_ts * 1000
+        : 0;
+    const untilMs = Math.max(rtResume.untilMs, srvUntilMs);
+    const nowMs = nowEpochSec > 0 ? nowEpochSec * 1000 : 0;
+    const withinWindow = untilMs <= 0 || nowMs <= 0 || nowMs < untilMs;
+    const srvActive = Boolean(bc?.resuming_from_gate) && withinWindow;
+    const rtActive = rtResume.untilMs > 0 && (nowMs <= 0 || nowMs < rtResume.untilMs);
+    const isResuming = srvActive || rtActive;
+    return {
+      isResuming,
+      kind: isResuming ? (rtResume.kind ?? "captcha") : null,
+      untilMs: isResuming ? untilMs : 0,
+      modalNotif: isResuming ? rtResume.modalNotif : null,
+    };
+  }, [dashboard, nowEpochSec, rtResume]);
+}
+
 export function useAgSimState(): {
   agSimDirty: boolean;
   agSimRunning: number;

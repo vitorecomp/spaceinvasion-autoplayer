@@ -20,6 +20,7 @@ from backend.runtime.bridge._ledgers_plan_eval import (
     EVENT_GATE_CLEARED,
     record_runtime_event,
 )
+from backend.runtime.bridge._lifecycle_gates import clear_gate_resuming, mark_gate_resuming
 from backend.runtime.bridge.operator_alerts import notify_operator_pause_state, send_operator_alert_test
 from backend.runtime.bridge.universe_guard import (
     UNIVERSE_MISMATCH_NOTIFICATION_CODE,
@@ -134,12 +135,15 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
             if paused_in is not None:
                 bridge.ctx.bot_control["paused"] = paused_in
                 if paused_in:
+                    clear_gate_resuming(bridge.ctx, clear_fast_resume=True)
                     bridge.ctx.sweep_wake_event.set()
                 else:
                     bridge.ctx.bot_control["captcha_blocked"] = False
                     bridge.ctx.bot_control["captcha_message"] = None
                     bridge.ctx.bot_control.pop("login_blocked", None)
                     bridge.ctx.bot_control.pop("login_message", None)
+                    if was_gated:
+                        mark_gate_resuming(bridge.ctx)
                     bridge.lifecycle.ack_captcha_notifications_locked()
                     bridge.lifecycle.ack_login_notifications_locked()
                     bridge.ctx.invalidate_dashboard_cache()
