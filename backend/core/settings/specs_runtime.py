@@ -163,12 +163,50 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
         unit="Pig iron",
         control="number",
         bounds_label="default: 3,000,000 · 1–1,000,000,000,000 Pig iron",
-        summary="Minimum spare Pig iron on a planet before emitting a P2 bulk Merchant trade.",
+        summary="Minimum spare Pig iron (or Spice-value equivalent) before emitting a bulk/recipe Merchant trade.",
         mechanics_help=(
-            "Minimum spare Pig iron above P0/P1 needs and the Pig iron floor required before "
-            "emitting a P2 bulk Merchant conversion. Drops to 100,000 during the final-sweep "
-            "window starting 23 hours after first_seen_ts. Accepts integers from 1 to "
+            "Minimum spare Pig iron above P0/P1 needs and the Pig iron floor (or equivalent Spice "
+            "value on hub/shipyard recipe-balance trades, 500,000 Spice at default rates) required "
+            "before emitting a bulk or recipe-balance Merchant conversion. Drops to 100,000 Pig-iron "
+            "equivalent during the final-sweep window before expiry. Accepts integers from 1 to "
             "1,000,000,000,000."
+        ),
+    ),
+    SettingSpec(
+        key="merchant_recipe_balance",
+        title="Merchant Starbase Recipe Balance",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: On",
+        summary="Balance hub and qualified starbase shipyards toward the starbase recipe and unblock from any spare resource.",
+        mechanics_help=(
+            "When enabled alongside merchant_auto, balances the hub and any planet with a qualified "
+            "starbase shipyard (b9 >= starbase_min_weapons_factory_level) toward the Imperial "
+            "starbase recipe from any surplus resource above P0/P1 needs and floors whenever payable "
+            "starbases rise by at least 1, and generalizes P1 unblock trades to use the largest spare "
+            "resource when the step's builder, lab, or shipyard is free within 10 minutes. Turn Off "
+            "to restore legacy Pig-iron-only Merchant behaviour. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="merchant_spice_reserve",
+        title="Merchant Spice Reserve",
+        group="runtime",
+        kind="int",
+        default=2_000_000,
+        min_value=0,
+        max_value=1_000_000_000_000,
+        step=100_000,
+        unit="Spice",
+        control="number",
+        bounds_label="default: 2,000,000 · 0–1,000,000,000,000 Spice",
+        summary="Minimum Spice reserved for fuel and research at the hub and qualified starbase shipyards.",
+        mechanics_help=(
+            "Minimum Spice kept above P0/P1 plan needs on the hub and qualified starbase shipyards "
+            "during starbase recipe-balance trades, and at the hub during multi-resource P1 unblock "
+            "trades. Accepts integers from 0 to 1,000,000,000,000."
         ),
     ),
     SettingSpec(

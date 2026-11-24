@@ -573,6 +573,8 @@ export interface StrategyConfigData {
   merchant_auto?: boolean;
   merchant_pig_floor?: number;
   merchant_min_trade?: number;
+  merchant_recipe_balance?: boolean;
+  merchant_spice_reserve?: number;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -2791,13 +2793,35 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-merchant_min_trade",
           "title": "Merchant Minimum Bulk Trade",
           "boundsLabel": "default: 3,000,000 · 1–1,000,000,000,000 Pig iron",
-          "description": "Minimum spare Pig iron above P0/P1 needs and the Pig iron floor required before emitting a P2 bulk Merchant conversion. Drops to 100,000 during the final-sweep window starting 23 hours after first_seen_ts. Accepts integers from 1 to 1,000,000,000,000.",
+          "description": "Minimum spare Pig iron above P0/P1 needs and the Pig iron floor (or equivalent Spice value on hub/shipyard recipe-balance trades, 500,000 Spice at default rates) required before emitting a bulk or recipe-balance Merchant conversion. Drops to 100,000 Pig-iron equivalent during the final-sweep window before expiry. Accepts integers from 1 to 1,000,000,000,000.",
           "control": "number",
           "defaultValue": 3000000,
           "min": 1,
           "max": 1000000000000,
           "step": 100000,
           "unit": "Pig iron"
+        },
+        {
+          "key": "merchant_recipe_balance",
+          "id": "cfg-merchant_recipe_balance",
+          "title": "Merchant Starbase Recipe Balance",
+          "boundsLabel": "default: On",
+          "description": "When enabled alongside merchant_auto, balances the hub and any planet with a qualified starbase shipyard (b9 >= starbase_min_weapons_factory_level) toward the Imperial starbase recipe from any surplus resource above P0/P1 needs and floors whenever payable starbases rise by at least 1, and generalizes P1 unblock trades to use the largest spare resource when the step's builder, lab, or shipyard is free within 10 minutes. Turn Off to restore legacy Pig-iron-only Merchant behaviour. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "merchant_spice_reserve",
+          "id": "cfg-merchant_spice_reserve",
+          "title": "Merchant Spice Reserve",
+          "boundsLabel": "default: 2,000,000 · 0–1,000,000,000,000 Spice",
+          "description": "Minimum Spice kept above P0/P1 plan needs on the hub and qualified starbase shipyards during starbase recipe-balance trades, and at the hub during multi-resource P1 unblock trades. Accepts integers from 0 to 1,000,000,000,000.",
+          "control": "number",
+          "defaultValue": 2000000,
+          "min": 0,
+          "max": 1000000000000,
+          "step": 100000,
+          "unit": "Spice"
         },
         {
           "key": "ga_population_size",
@@ -2962,6 +2986,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "merchant_auto",
     "merchant_pig_floor",
     "merchant_min_trade",
+    "merchant_recipe_balance",
+    "merchant_spice_reserve",
     "ga_population_size",
     "ga_generations",
     "ga_mutation_rate",
@@ -3001,7 +3027,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_fleetsave",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
-    "merchant_auto"
+    "merchant_auto",
+    "merchant_recipe_balance"
   ],
   "number_defaults": {
     "max_planets": 11,
@@ -3044,6 +3071,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "page_view_limit_per_minute": 60,
     "merchant_pig_floor": 500000,
     "merchant_min_trade": 3000000,
+    "merchant_spice_reserve": 2000000,
     "ga_population_size": 24,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,

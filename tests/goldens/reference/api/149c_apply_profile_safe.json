@@ -66,6 +66,8 @@
    "merchant_min_trade": 3000000,
    "merchant_mode": false,
    "merchant_pig_floor": 500000,
+   "merchant_recipe_balance": true,
+   "merchant_spice_reserve": 2000000,
    "min_colony_fields": 300,
    "min_free_fields_warning": 20,
    "page_view_limit_per_minute": 60,
