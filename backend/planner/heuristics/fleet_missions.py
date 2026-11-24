@@ -187,6 +187,7 @@ def _plan_convoy_tier(
         priority_resource_need=priority_resource_need,
         p1_transports=transport_actions,
         raid_ships_by_pid=raid_ships_by_pid,
+        now_ts=ctx.ref_now,
     )
     low_dispatched: dict[int, int] = {}
     transport_actions.extend(

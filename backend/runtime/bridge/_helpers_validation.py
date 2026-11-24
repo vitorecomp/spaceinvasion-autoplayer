@@ -37,6 +37,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "fleet_save_fuel_reserve_spice": (0, 1_000_000_000_000, False),
     "hub_convoy_spice_floor": (0, 1_000_000_000_000, False),
     "hub_convoy_min_load": (0, 1_000_000_000_000, False),
+    "hub_lender_convoy_cooldown_seconds": (0, 86_400, False),
     "merchant_pig_floor": (0, 1_000_000_000_000, False),
     "merchant_min_trade": (1, 1_000_000_000_000, False),
     "merchant_spice_reserve": (0, 1_000_000_000_000, False),
@@ -106,6 +107,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "starbase_station_to_hub_enabled",
     "starbases_fly_missions",
     "hub_convoy_enabled",
+    "hub_lender_enabled",
     "slot_yardstick_enabled",
 )
 

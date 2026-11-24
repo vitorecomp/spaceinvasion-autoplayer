@@ -626,6 +626,8 @@ export interface StrategyConfigData {
   starbase_shipyard_max_planets?: number;
   starbase_queue_horizon_hours?: number;
   starbases_fly_missions?: boolean;
+  hub_lender_enabled?: boolean;
+  hub_lender_convoy_cooldown_seconds?: number;
   shipyard_targets?: Record<string, number>;
   fleet_research_targets?: Record<string, number>;
   [key: string]: any;
@@ -1443,6 +1445,7 @@ export interface RaidStatsPayload {
   history?: Array<Record<string, any>>;
   battle_reports?: Array<Record<string, any>>;
   hub_convoy?: Record<string, any>;
+  hub_lender?: Record<string, any>;
   slot_yardstick_history?: Record<string, any>;
   bash_blocks?: Array<Record<string, any>>;
   blocked_targets?: Record<string, Record<string, any>>;
@@ -2723,6 +2726,28 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "res"
         },
         {
+          "key": "hub_lender_enabled",
+          "id": "cfg-hub_lender_enabled",
+          "title": "Hub Resource Lender",
+          "boundsLabel": "default: true · boolean",
+          "description": "Once the hub Weapons factory reaches starbase_min_weapons_factory_level, reserves one full starbase_queue_horizon_hours of ship production plus P0/P1 hub needs and lends excess Pig iron, Metal, Kryptonite, and Spice as P1 TRANSPORT flights to colonies whose builder is idle (or free within 10 minutes), prioritizing Starbase capacity steps then payback ascending when round-trip time is shorter than the wait removed. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "hub_lender_convoy_cooldown_seconds",
+          "id": "cfg-hub_lender_convoy_cooldown_seconds",
+          "title": "Hub Lender Convoy Cooldown",
+          "boundsLabel": "default: 3600 · 0..86400 s",
+          "description": "Prevents P2 hub convoys from hauling lent resources back to the hub while a colony has an inbound hub loan, a P1 hub loan planned this tick, or received a hub loan within this many seconds. Set to 0 to disable the post-landing cooldown while keeping in-flight protection.",
+          "control": "number",
+          "defaultValue": 3600,
+          "min": 0,
+          "max": 86400,
+          "step": 300,
+          "unit": "s"
+        },
+        {
           "key": "allow_fleetsave",
           "id": "cfg-allow_fleetsave",
           "title": "P0 Automatic Hostile Escape Flight (SAVE)",
@@ -3058,6 +3083,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hub_convoy_enabled",
     "hub_convoy_spice_floor",
     "hub_convoy_min_load",
+    "hub_lender_enabled",
+    "hub_lender_convoy_cooldown_seconds",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
@@ -3109,6 +3136,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_alien_attacks",
     "alien_warship_auto",
     "hub_convoy_enabled",
+    "hub_lender_enabled",
     "allow_fleetsave",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
@@ -3150,6 +3178,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "alien_warship_max": 150,
     "hub_convoy_spice_floor": 100000,
     "hub_convoy_min_load": 400000,
+    "hub_lender_convoy_cooldown_seconds": 3600,
     "fleet_save_fuel_reserve_spice": 500,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,

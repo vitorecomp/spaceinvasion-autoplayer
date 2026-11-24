@@ -48,6 +48,7 @@ class RaidStatsPayload:
     history: list[JsonDict] = field(default_factory=list, metadata=OPT)
     battle_reports: list[JsonDict] = field(default_factory=list, metadata=OPT)
     hub_convoy: JsonDict = field(default_factory=dict, metadata=OPT)
+    hub_lender: JsonDict = field(default_factory=dict, metadata=OPT)
     slot_yardstick_history: JsonDict = field(default_factory=dict, metadata=OPT)
     bash_blocks: list[JsonDict] = field(default_factory=list, metadata=OPT)
     blocked_targets: dict[str, JsonDict] = field(default_factory=dict, metadata=OPT)

@@ -846,6 +846,17 @@
       "spice": 0
      }
     },
+    "hub_lender": {
+     "flights_24h": 0,
+     "returned_within_6h": 0,
+     "sent_24h": {
+      "kryptonite": 0,
+      "metal": 0,
+      "pig_iron": 0,
+      "spice": 0
+     }
+    },
+    "hub_lender_cooldowns": {},
     "overall": {
      "attack_losses": 0,
      "attack_success_rate": 0.0,

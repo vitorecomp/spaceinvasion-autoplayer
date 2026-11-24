@@ -20,6 +20,7 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.planner.heuristics._hub_convoy import summarize_hub_convoy
+from backend.planner.heuristics._hub_lender import summarize_hub_lender
 from backend.planner.heuristics._raid_cargo import summarize_raid_cargo
 from backend.planner.plan_eval_fleet import (
     colony_slot_use,
@@ -299,6 +300,7 @@ def build_plan_eval_sample(
         "fleet_actions": summarize_fleet_actions(actions),
         "raid_cargo": summarize_raid_cargo(state, config, now_ts=now_ts),
         "hub_convoy": summarize_hub_convoy(state, config, actions=actions, now_ts=now_ts),
+        "hub_lender": summarize_hub_lender(state, config, actions=actions, now_ts=now_ts),
         "slot_yardstick": summarize_slot_yardstick(state, config, fleet_slot_limits=slot_limits).empire.to_dict(),
         "starbases": summarize_starbases(state, config, now_ts=now_ts),
         "starbase_shipyards": summarize_starbase_shipyards(state, config, existing_plan=actions),
