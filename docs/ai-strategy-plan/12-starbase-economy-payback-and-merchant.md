@@ -4,16 +4,18 @@
 
 ## In short
 
-- The bot now prepares the research planet as a starbase hub (Weapons factory 13 finished at 16:35 UTC), builds a first squadron of three Imperial starbases as soon as Black hole research 2 finishes, turns spare hub stock into more starbases, and keeps starbases out of raids.
-- It grows the Transmitter raid fleet automatically in blocks of 40 and 20 while reachable loot exceeds twice the fleet's cargo room and the block pays back in time (66 ordered by rule, 93 owned and 26.7 million cargo room by 22:27 UTC), and plans cargo convoys of spare colony Metal, Kryptonite and Spice to the hub.
-- Its planner now values resources by what Imperial starbases need and drops any mine, furnace, power plant, warehouse or economy research that takes over 14 days from order time to pay back — halting Pig iron mines while 71–84 million Pig iron lies idle and starting Kryptonite mines across eight colonies instead.
-- It checks and auto-claims free Space Pass rewards, refreshes the menu when new entries appear, and while today's claimed 24-hour Merchant is active (20:31 UTC on 23 November to 20:31 UTC on 24 November, final sweep from 19:01 UTC) trades spare Pig iron on each planet into missing build resources and a starbase-balanced split of Metal and Kryptonite (21 automatic trades by 23:54 UTC turned 9.73 million Pig iron into 1.69 million Metal and 2.83 million Kryptonite on top of a watched 2.40 million into 1.00 million Metal trade, with bulk trades of 15.4M, 14.5M and 10.5M Pig iron into Metal now queued).
-- It counts raid wins and losses from battle reports instead of launches, stores the game's own statistics page, can compare orbital Solar cells against Fusion plants in all three planners (left off until a one-planet trial), and rotates ready non-build actions into every commander tick after two consecutive builds so fast 20x-speed builds never starve trades or fleets.
-- Six live settings were changed today: free +3% building upgrades (07:31), free Synth network nodes (09:05), and automatic Merchant trading (22:14) were switched on; Stealth bomber and Destroyer quotas were zeroed (10:45); eight colony Pig iron mine targets were pinned as a stopgap before the payback rule (11:18); automatic alien Warship building was switched off (23:56); and one planner run was triggered by hand at 21:51 after a migration bug skipped the automatic replan.
-- Four one-off actions were watched live: cancelling the 19-day Mining technology 14 research, assembling a first alien wave fleet of 16 Battleships, claiming the Space Pass 24-hour Assistant pack, and executing the first hub Merchant trade.
-- Commander tick rotation (23:07), claim-timed Merchant expiry and separate trade caps (23:21), and received-side trade verification (23:36) are all live; one small Merchant fix is in work because brand-new colonies loop on tiny partial-cover trades of 4–248 Pig iron.
-- Alien black-hole verdict at 23:50 UTC: after converting the game's PHP-style JavaScript arrays into plain objects (23:48), the game's own check answered that all six scanned holes in this wave are levels 1 and 3 (restricted to accounts with at least 25 million points; this account has 252,727 points), so nothing is attackable this wave, Warship building is off, and a one-probe-per-class rule is in work.
-- Three approved designs are now being built: a fleet-slot return yardstick so low-yield recycling stops holding slots needed by raids and hub convoys, hub-and-colony starbase shipyards ahead of the research unlock, and cold-start readiness with one database per universe for the next universe.
+- The research planet is now the starbase hub, where Weapons factory level 13 is ready to build Imperial starbases.
+- The bot orders Transmitter cargo ships automatically when reachable raid loot outgrows the fleet, reaching 26.7 million cargo space.
+- Colonies now send cargo convoys of spare Metal, Kryptonite and Spice to feed the research hub.
+- The planner now prices resources for Imperial starbases and drops any economy upgrade with payback above 14 days.
+- That payback rule stopped Pig iron mine upgrades and started Kryptonite mines across 8 colonies instead.
+- The bot claims free Space Pass rewards automatically and refreshes the navigation menu when new features unlock.
+- During the claimed Merchant window, automatic trades converted 9.73 million idle Pig iron into Metal and Kryptonite before midnight.
+- Every commander tick now runs a ready trade or fleet action after 2 consecutive building starts.
+- Raid wins and losses are now counted from real battle reports instead of fleet launches.
+- Live switches today enabled free building upgrades, free Synth nodes and Merchant trading, and stopped extra warship orders.
+- Checked black holes in this alien wave require 25 million account points, so alien Warship building was turned off.
+- Still open at midnight are a Solar cell trial, a tiny-trade fix, fleet-slot reserves, extra shipyards, and new-universe startup.
 
 ## What went live
 
