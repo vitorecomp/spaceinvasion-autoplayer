@@ -39,7 +39,7 @@ def _build_designated_probe_action(
     is_first_probe = False
     target_p: PlanetState | None = None
     if designated is not None:
-        if not ctx.pools.designated_missing_probes:
+        if not ctx.pools.designated_missing_probes or ctx.pools.designated_queued_s10:
             return None
         if designated.building_level(WEAPONS_FACTORY) < 1:
             return None

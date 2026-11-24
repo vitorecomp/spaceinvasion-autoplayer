@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-import re
 
 from backend.core import catalog
 from backend.core.alien_attack import choose_alien_attack_ships
@@ -16,7 +15,7 @@ from backend.core.alien_status import (
     normalize_hole_block_key,
 )
 from backend.core.config import StrategyConfig
-from backend.core.coords import galaxy_sector_distance, normalize_coords, parse_coords
+from backend.core.coords import galaxy_sector_distance, parse_coords
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -24,8 +23,8 @@ from backend.core.model import (
     Resources,
     count_in_flight_fleets_for_planet,
     count_in_flight_ships_by_planet,
-    is_in_flight_fleet_job,
 )
+from backend.core.shipyard_ledger import empire_shipyard_queue_models, simulate_planet_shipyard_queue
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _resources_from_dict,
@@ -35,7 +34,7 @@ from backend.planner.heuristics._common import (
     _ship_offer_map,
 )
 from backend.planner.heuristics._raid_cargo import _max_affordable, _max_units_in_48h, _planet_next_build_reserve
-from backend.planner.heuristics._raid_cargo_helpers import _parse_queued_s3_count, _resolve_now_ts
+from backend.planner.heuristics._raid_cargo_helpers import _resolve_now_ts
 from backend.planner.heuristics._types import AI_ALIEN_FLEET_TAG, SHIP_SLUG_BY_KEY, WEAPONS_FACTORY
 
 _WARSHIP_ID: int = 5
@@ -73,23 +72,11 @@ def _ship_attack_power(ship_key: str) -> int:
     return 0
 
 
-def _queued_ship_key(job: object) -> str | None:
-    _ensure_ship_maps()
-    tid = catalog.safe_optional_int(getattr(job, "target_id", None), None)
-    if tid is not None and f"s{tid}" in SHIP_SLUG_BY_KEY:
-        return f"s{tid}"
-    name_low = _safe_strategy_str(getattr(job, "name", "")).strip().lower()
-    if not name_low:
-        return None
-    for known_name, skey in sorted(_KEY_BY_LOWER_NAME.items(), key=lambda kv: -len(kv[0])):
-        if re.search(rf"\b{re.escape(known_name)}s?\b", name_low):
-            return skey
-    return None
-
-
 def _collect_owned_fleet_and_factory_busy(
     state: GameState,
     target_planet: PlanetState | None,
+    *,
+    now_ts: float | None = None,
 ) -> tuple[dict[str, int], bool]:
     """Return empire ship counts `(docked + in_flight + queued)` and whether `target_planet` shipyard is busy."""
     counts: dict[str, int] = {}
@@ -107,30 +94,19 @@ def _collect_owned_fleet_and_factory_busy(
             if key_s:
                 counts[key_s] = counts.get(key_s, 0) + max(0, _safe_strategy_int(raw_cnt, 0))
 
-    st_ts = _safe_strategy_float(state.timestamp, 0.0)
-    active_p = state.active_planet()
-    active_pid = active_p.planet_id if active_p is not None else None
-    target_coords = normalize_coords(target_planet.coords) if target_planet is not None else ""
-    factory_busy = False
+    ref_now = _resolve_now_ts(state, now_ts)
+    models_by_pid, emp_unfinished = empire_shipyard_queue_models(state, now_ts=ref_now)
+    for sid, qty in emp_unfinished.items():
+        if qty > 0:
+            skey = f"s{sid}"
+            counts[skey] = counts.get(skey, 0) + qty
 
-    for job in state.active_queues:
-        cat = _safe_strategy_str(job.category).strip().lower()
-        if cat not in ("fleet", "ship", "shipyard") or is_in_flight_fleet_job(job):
-            continue
-        if _safe_strategy_str(job.detail).strip().lower().startswith(("outbound", "returning", "in flight")):
-            continue
-        fin_ts = _safe_strategy_float(job.finish_ts, 0.0)
-        if fin_ts > 0.0 and st_ts > 0.0 and fin_ts <= st_ts:
-            continue
-        if target_planet is not None:
-            orig_c = normalize_coords(_safe_strategy_str(job.origin_coords))
-            if (orig_c and orig_c == target_coords) or (not orig_c and target_planet.planet_id == active_pid):
-                factory_busy = True
-        queued_skey = _queued_ship_key(job)
-        if queued_skey is not None:
-            qty = _parse_queued_s3_count(job) or 0
-            if qty > 0:
-                counts[queued_skey] = counts.get(queued_skey, 0) + qty
+    factory_busy = False
+    if target_planet is not None:
+        t_model = models_by_pid.get(target_planet.planet_id) or simulate_planet_shipyard_queue(
+            state, target_planet, now_ts=ref_now
+        )
+        factory_busy = bool(t_model.is_busy)
 
     return counts, factory_busy
 
@@ -508,16 +484,17 @@ def compute_alien_warship_target(
     alien_status: Mapping[str, object] | None = None,
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
+    now_ts: float | None = None,
 ) -> AlienWarshipPlan:
     """Compute target Warships (`s5`) from scanned holes whose class verdict is `ok`."""
     cfg = config or StrategyConfig()
     warship_max = max(0, _safe_strategy_int(getattr(cfg, "alien_warship_max", 150), 150))
     origin = _pick_warship_planet(state, cfg)
-    counts, factory_busy = _collect_owned_fleet_and_factory_busy(state, origin)
+    ref_now = _resolve_now_ts(state, now_ts)
+    counts, factory_busy = _collect_owned_fleet_and_factory_busy(state, origin, now_ts=ref_now)
     owned_s5 = counts.get(_WARSHIP_KEY, 0)
     tactical_strength = sum(cnt * _ship_attack_power(skey) for skey, cnt in counts.items())
 
-    ref_now = _resolve_now_ts(state, None)
     norm_status = normalize_alien_status(alien_status, now_ts=ref_now)
     holes_raw = norm_status.get("holes")
     holes = holes_raw if isinstance(holes_raw, list) else []
@@ -590,6 +567,7 @@ def plan_alien_warship_action(
     alien_status: Mapping[str, object] | None = None,
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
+    now_ts: float | None = None,
 ) -> PlannedAction | None:
     """Return a P2 `BUILD_SHIP` action for `s5` Warships when Alien Wave targets apply."""
     return compute_alien_warship_target(
@@ -598,6 +576,7 @@ def plan_alien_warship_action(
         alien_status=alien_status,
         existing_plan=existing_plan,
         priority_resource_need=priority_resource_need,
+        now_ts=now_ts,
     ).action
 
 

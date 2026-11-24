@@ -250,6 +250,7 @@ def _append_lab_and_shipyard_advisories(
     need_local_wf: bool,
     build_unlocks: list[PlannedAction],
     advisories: list[PlannedAction],
+    now_ts: float | None = None,
 ) -> None:
     is_raid = _norm_planet_type(ctx.planet) == "raid"
     if lab >= 1 and not is_raid:
@@ -292,6 +293,7 @@ def _append_lab_and_shipyard_advisories(
                 flights=flights,
                 infra_slugs=set(),
                 configured_floor=None,
+                now_ts=now_ts,
             )
         )
 
@@ -307,6 +309,8 @@ def _plan_unlock_and_advisory_actions(
     research_queue_busy: bool,
     allow_remote_build: bool,
     config: StrategyConfig,
+    *,
+    now_ts: float | None = None,
 ) -> tuple[list[PlannedAction], list[PlannedAction]]:
     """Plan Research lab/Weapons factory unlocks, research ROI steps, and utility ship builds."""
     ctx = _UnlockContext(
@@ -391,5 +395,6 @@ def _plan_unlock_and_advisory_actions(
         need_local_wf=need_local_wf,
         build_unlocks=build_unlocks,
         advisories=advisories,
+        now_ts=now_ts,
     )
     return build_unlocks, advisories

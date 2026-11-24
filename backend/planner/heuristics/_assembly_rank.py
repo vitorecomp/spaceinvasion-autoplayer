@@ -195,6 +195,7 @@ def _append_cross_planet_economy(
     research_queue_busy: bool,
     cfg: StrategyConfig,
     plan: list[PlannedAction],
+    now_ts: float | None = None,
 ) -> None:
     all_mines: list[tuple[float, PlannedAction]] = []
     all_advisories: list[PlannedAction] = []
@@ -222,6 +223,7 @@ def _append_cross_planet_economy(
             research_queue_busy,
             cfg.allow_multi_planet and not is_active,
             cfg,
+            now_ts=now_ts,
         )
         all_mines.extend(mines)
         plan.extend(extra_builds)
@@ -243,6 +245,7 @@ def plan_tutorial_or_economy(
     research_queue_busy: bool,
     cfg: StrategyConfig,
     plan: list[PlannedAction],
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
     active_offers = _offer_map(active)
     active_eff, active_proj_net = _effective_building_levels_and_energy(state, active, is_active_planet=True)
@@ -312,5 +315,6 @@ def plan_tutorial_or_economy(
         research_queue_busy=research_queue_busy,
         cfg=cfg,
         plan=plan,
+        now_ts=now_ts,
     )
     return tutorial_actions
