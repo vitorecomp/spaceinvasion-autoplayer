@@ -262,6 +262,8 @@
      "pig_iron": 0,
      "spice": 0
     },
+    "reserve_basis": "unqualified",
+    "reserve_starbases": 0,
     "returned_within_6h": 0,
     "sent_24h": {
      "kryptonite": 0,
