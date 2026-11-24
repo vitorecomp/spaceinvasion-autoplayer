@@ -16,6 +16,7 @@ class StrategyConfigData:
 
     planner_mode: Literal["priority", "ai_planner"] | str = field(default="priority", metadata=OPT)
     ai_adaptive_execution: bool = field(default=False, metadata=OPT)
+    ai_use_measured_travel_law: bool = field(default=True, metadata=OPT)
     autonomy_profile: Literal["safe", "autonomous", "custom"] | str = field(default="safe", metadata=OPT)
     playstyle: Literal["fleeter", "hybrid", "miner"] | str = field(default="fleeter", metadata=OPT)
     merchant_mode: bool = field(default=False, metadata=OPT)

@@ -10,7 +10,7 @@ from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner import research_program
 from backend.planner.ai._problem_in_progress import _extract_live_in_progress_state
-from backend.planner.ai._problem_queues import estimate_interplanet_transport_seconds
+from backend.planner.ai._problem_queues import best_donor_travel_sec
 from backend.planner.ai._reconcile_helpers import (
     PlannedActionLike,
     ReadResourcesLike,
@@ -18,7 +18,7 @@ from backend.planner.ai._reconcile_helpers import (
     resources_float_list,
     resources_is_zero,
 )
-from backend.planner.ai._types import PATH_FLOW_BUILDING_KEYS, PATH_NEVER, GameStateLike, PlanetLike
+from backend.planner.ai._types import PATH_FLOW_BUILDING_KEYS, GameStateLike, PlanetLike
 from backend.planner.ai.problem import planet_hourly_output
 from backend.planner.config_optimizer import (
     PRODUCTION_FLOW_KEYS,
@@ -68,34 +68,6 @@ def make_base_hours_fn() -> Callable[[str, int], float]:
         return float(base_times_cache[key].get(level, 0.0)) / 3600.0
 
     return _base_hours
-
-
-def best_donor_travel_sec(
-    dest_planet: PlanetLike,
-    normal_planets: Sequence[PlanetLike],
-    empire_ships: Mapping[str, int],
-    researches: Mapping[str, int],
-) -> float:
-    """Return minimum one-way transport travel seconds from any donor normal planet to ``dest_planet``."""
-    ship_donors = [
-        p
-        for p in normal_planets
-        if p.planet_id != dest_planet.planet_id
-        and sum(max(0, int((p.ships or {}).get(sk, 0) or 0)) for sk in ("s1", "s2", "s3")) > 0
-    ]
-    pool = ship_donors if ship_donors else [p for p in normal_planets if p.planet_id != dest_planet.planet_id]
-    best_s = PATH_NEVER
-    for src in pool:
-        ow_s, _, _ = estimate_interplanet_transport_seconds(
-            str(src.coords),
-            str(dest_planet.coords),
-            origin_ships=src.ships,
-            empire_ships=empire_ships,
-            researches=researches,
-        )
-        if ow_s < best_s:
-            best_s = ow_s
-    return 0.0 if not math.isfinite(best_s) else float(best_s)
 
 
 def planet_hourly_rates(
@@ -252,6 +224,7 @@ def process_rule_a_actions(
     dispatch_delay_sec: float,
     speedup: float,
     base_hours_fn: Callable[[str, int], float],
+    use_measured_travel_law: bool = True,
 ) -> tuple[dict[int, dict[str, object]], dict[int, list[float]], dict[int, float], float]:
     """Apply Rule A for stalled actions and track launching action costs/durations for Rule C."""
     needs: dict[int, dict[str, object]] = {}
@@ -300,7 +273,9 @@ def process_rule_a_actions(
         gap = [max(0, int(math.ceil(max(0.0, missing_vals[pos] - inb[pos])))) for pos in range(4)]
         if sum(gap) <= 0:
             continue
-        lead_s = dispatch_delay_sec + best_donor_travel_sec(planet, normal_planets, empire_ships, researches)
+        lead_s = dispatch_delay_sec + best_donor_travel_sec(
+            planet, normal_planets, empire_ships, researches, use_measured_travel_law=use_measured_travel_law
+        )
         if act.kind == "BUILD_SHIP" and act.target_level:
             label = f"{int(act.target_level)}x {act.target_name}"
         elif act.target_level:
@@ -351,6 +326,7 @@ def apply_program_research_need(
     inbound_cargo_by_pid: Mapping[int, Sequence[float]],
     needs: dict[int, dict[str, object]],
     dispatch_delay_sec: float,
+    use_measured_travel_law: bool = True,
 ) -> None:
     """Register the next Research Program entry as a live transport need when the lab planet is short."""
     if not prog_active:
@@ -373,7 +349,9 @@ def apply_program_research_need(
     )
     if sum(gap) <= 0:
         return
-    lead_s = dispatch_delay_sec + best_donor_travel_sec(lab_planet, normal_planets, empire_ships, researches)
+    lead_s = dispatch_delay_sec + best_donor_travel_sec(
+        lab_planet, normal_planets, empire_ships, researches, use_measured_travel_law=use_measured_travel_law
+    )
     merge_need_entry(
         needs,
         lab_pid,

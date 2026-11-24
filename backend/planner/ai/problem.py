@@ -161,10 +161,11 @@ def _assemble_problem_payload(
     in_prog_builds: Sequence[Mapping[str, object]],
     in_prog_res: Sequence[Mapping[str, object]],
     in_flight: Sequence[Mapping[str, object]],
+    use_measured_travel_law: bool = True,
 ) -> dict[str, object]:
     stock = aggregate_start_stock(state, problem_planets, used_ids, central_planet)
-    emp_ships, fb_dist, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec = compute_transport_matrices(
-        problem_planets, owned_normal, research_now
+    emp_ships, fb_dist, fb_factor, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec = compute_transport_matrices(
+        problem_planets, owned_normal, research_now, use_measured_travel_law=use_measured_travel_law
     )
     init_bf, demo_by_pid = _summarize_problem_meta(problem_planets)
     return {
@@ -184,6 +185,8 @@ def _assemble_problem_payload(
         "in_flight_arrivals": in_flight,
         "empire_transport_ships": emp_ships,
         "fallback_distance_units": fb_dist,
+        "fallback_time_factor": fb_factor,
+        "use_measured_travel_law": bool(use_measured_travel_law),
         "travel_seconds": t_sec,
         "travel_hours": t_hrs,
         "distance_units": d_units,
@@ -224,6 +227,7 @@ def build_path_problem(
     solar_settings: game_data.SolarSettings | None = None,
     expand_economy_beyond_targets: bool = False,
     starbase_config: object | None = None,
+    use_measured_travel_law: bool = True,
 ) -> dict[str, object]:
     """Build the causal step problem from live ``state`` to ``target_config``."""
     raw_planets, merged_names, allow_demo, speedup, owned_normal, research_now, research_target = (
@@ -309,6 +313,7 @@ def build_path_problem(
         in_prog_builds=in_prog_builds,
         in_prog_res=in_prog_res,
         in_flight=in_flight,
+        use_measured_travel_law=use_measured_travel_law,
     )
 
 

@@ -6,8 +6,12 @@ from collections.abc import Mapping, Sequence
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.config import safe_cfg_bool
 from backend.planner.ai._payback_sim import build_sim_payback_setup
-from backend.planner.ai._problem_queues import summarize_blast_furnace_entries
+from backend.planner.ai._problem_queues import (
+    DEFAULT_FALLBACK_TIME_FACTOR,
+    build_initial_blast_furnace,
+)
 from backend.planner.ai._sim_production import ProductionModel
 from backend.planner.ai._sim_types import (
     ChainIndex,
@@ -31,35 +35,6 @@ from backend.planner.config_optimizer import (
     building_time_divisor,
     shipyard_time_divisor,
 )
-
-
-def _build_initial_blast_furnace(
-    problem: Mapping[str, object], planets: Sequence[Mapping[str, object]]
-) -> tuple[dict[str, object], tuple[dict[str, object], ...]]:
-    raw_init_bf = problem.get("initial_blast_furnace")
-    if isinstance(raw_init_bf, Mapping) and isinstance(raw_init_bf.get("planets"), Sequence):
-        summary = summarize_blast_furnace_entries(list_of_mappings(raw_init_bf.get("planets")))
-    else:
-        entries: list[dict[str, object]] = []
-        for idx, p in enumerate(planets):
-            if not bool(p.get("founded")):
-                continue
-            lvls = int_mapping(p.get("levels"))
-            b2_lvl = lvls.get("b2", 0)
-            entries.append(
-                {
-                    "planet_index": coerce_int(p.get("index"), idx),
-                    "planet_id": coerce_int(p.get("planet_id"), idx + 1),
-                    "coords": str(p.get("coords") or ""),
-                    "name": str(p.get("name") or p.get("coords") or ""),
-                    "b2_level": b2_lvl,
-                    "initial_pct": coerce_int(p.get("blast_furnace_pct"), 100 if b2_lvl > 0 else 0),
-                    "rate_known": bool(p.get("blast_furnace_rate_known", False)),
-                }
-            )
-        summary = summarize_blast_furnace_entries(entries)
-    capable = tuple(row for row in list_of_mappings(summary.get("planets")) if coerce_int(row.get("b2_level"), 0) > 0)
-    return summary, capable
 
 
 def _index_step_chains(
@@ -124,18 +99,16 @@ def _compute_attack_vectors(
     slot_attack_income: Mapping[str, float] | None,
     fixed_cc: int | None,
 ) -> tuple[Vec4, Vec4, Vec4]:
-    fixed_atk: Vec4 = (
-        float(attack_income.get("pig_iron", 0.0)),
-        float(attack_income.get("metal", 0.0)),
-        float(attack_income.get("kryptonite", 0.0)),
-        float(attack_income.get("spice", 0.0)),
-    )
-    slot_atk: Vec4 = (
-        float(slot_attack_income.get("pig_iron", 0.0)) if slot_attack_income is not None else 0.0,
-        float(slot_attack_income.get("metal", 0.0)) if slot_attack_income is not None else 0.0,
-        float(slot_attack_income.get("kryptonite", 0.0)) if slot_attack_income is not None else 0.0,
-        float(slot_attack_income.get("spice", 0.0)) if slot_attack_income is not None else 0.0,
-    )
+    def _vec(src: Mapping[str, float] | None) -> Vec4:
+        m = src or {}
+        return (
+            float(m.get("pig_iron", 0.0)),
+            float(m.get("metal", 0.0)),
+            float(m.get("kryptonite", 0.0)),
+            float(m.get("spice", 0.0)),
+        )
+
+    fixed_atk, slot_atk = _vec(attack_income), _vec(slot_attack_income)
     start_slots = sum(
         1 + (int_mapping(p.get("levels")).get("b10", 0) if fixed_cc is None else fixed_cc)
         for p in planets
@@ -167,11 +140,22 @@ def _prepare_rates_and_setup(
     valuation_mode: str,
     payback_window_hours: float,
     starbase_prices: Vec4 | None,
+    use_measured_travel_law: bool | None,
 ) -> tuple[
     tuple[Vec4, Vec4, int | None, int, float, float],
     tuple[tuple[float, ...], tuple[float, ...], Vec4],
     tuple[Vec4, Vec4, Vec4],
     tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[Vec4], list[int], int],
+    tuple[
+        tuple[dict[str, object], ...],
+        tuple[dict[str, object], ...],
+        dict[str, int],
+        float,
+        float,
+        bool,
+        dict[str, object],
+        tuple[dict[str, object], ...],
+    ],
 ]:
     args_t = validate_simulator_args(
         spare_percent=spare_percent,
@@ -196,7 +180,21 @@ def _prepare_rates_and_setup(
         payback_window_hours=payback_window_hours,
         starbase_prices=starbase_prices,
     )
-    return args_t, rates_t, atk_t, pb_t
+    init_bf, b2_capable = build_initial_blast_furnace(problem, planets)
+    jobs = list_of_mappings(problem.get("in_progress_builds")) + list_of_mappings(problem.get("in_progress_research"))
+    tr_t = (
+        tuple(jobs),
+        tuple(list_of_mappings(problem.get("in_flight_arrivals"))),
+        int_mapping(problem.get("empire_transport_ships")),
+        coerce_finite_float(problem.get("fallback_distance_units"), 1175.0),
+        coerce_finite_float(problem.get("fallback_time_factor"), DEFAULT_FALLBACK_TIME_FACTOR),
+        safe_cfg_bool(problem.get("use_measured_travel_law"), True)
+        if use_measured_travel_law is None
+        else bool(use_measured_travel_law),
+        init_bf,
+        b2_capable,
+    )
+    return args_t, rates_t, atk_t, pb_t, tr_t
 
 
 def build_problem_data(
@@ -213,14 +211,14 @@ def build_problem_data(
     valuation_mode: str = "merchant",
     payback_window_hours: float = 0.0,
     starbase_prices: Vec4 | None = None,
+    use_measured_travel_law: bool | None = None,
 ) -> SimProblemData:
     """Validate simulator arguments and extract all immutable step/planet tables from ``problem``."""
     planets, steps = list_of_mappings(problem.get("planets")), list_of_mappings(problem.get("steps"))
     planet_count = len(planets)
-    init_bf, b2_capable = _build_initial_blast_furnace(problem, planets)
     kind = [str(s.get("kind") or "") for s in steps]
     step_planet = [coerce_int(s.get("planet"), -1) for s in steps]
-    args_t, rates_t, atk_t, pb_t = _prepare_rates_and_setup(
+    args_t, rates_t, atk_t, pb_t, tr_t = _prepare_rates_and_setup(
         problem,
         planets,
         steps,
@@ -236,6 +234,7 @@ def build_problem_data(
         valuation_mode=valuation_mode,
         payback_window_hours=payback_window_hours,
         starbase_prices=starbase_prices,
+        use_measured_travel_law=use_measured_travel_law,
     )
     costs, cost_floor, cost_spice_eq, base_hours = build_sim_cost_tables(steps)
     return SimProblemData(
@@ -269,14 +268,14 @@ def build_problem_data(
         fields_max=[coerce_int(p.get("fields_max"), 0) for p in planets],
         model_transport_travel_requested=bool(model_transport_travel),
         model_transport_travel=bool(model_transport_travel) and planet_count >= 2,
-        initial_jobs=tuple(
-            list_of_mappings(problem.get("in_progress_builds")) + list_of_mappings(problem.get("in_progress_research"))
-        ),
-        initial_arrivals=tuple(list_of_mappings(problem.get("in_flight_arrivals"))),
-        initial_blast_furnace=init_bf,
-        initial_b2_capable_planets=b2_capable,
-        empire_transport_ships=int_mapping(problem.get("empire_transport_ships")),
-        fallback_distance_units=coerce_finite_float(problem.get("fallback_distance_units"), 1175.0),
+        initial_jobs=tr_t[0],
+        initial_arrivals=tr_t[1],
+        initial_blast_furnace=tr_t[6],
+        initial_b2_capable_planets=tr_t[7],
+        empire_transport_ships=tr_t[2],
+        fallback_distance_units=tr_t[3],
+        fallback_time_factor=tr_t[4],
+        use_measured_travel_law=tr_t[5],
         kind=kind,
         step_planet=step_planet,
         key=[str(s.get("key") or "") for s in steps],

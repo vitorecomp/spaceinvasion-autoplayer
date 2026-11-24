@@ -95,12 +95,24 @@ def test_speed_of_a_fleet_without_engines_falls_back() -> None:
     assert seconds == pytest.approx(FLIGHT_SECONDS_SCALE * 255.0 / math.sqrt(3_000.0), abs=0.01)
 
 
-def test_the_plan_keeps_its_own_travel_assumption() -> None:
-    """The AI-Planner's travel time is not the measured law; changing it changes what the yards buy."""
-    seconds, distance, hull = estimate_interplanet_transport_seconds(
+def test_the_plan_uses_the_measured_law_by_default_and_can_keep_legacy() -> None:
+    """AI-Planner transport estimates use the measured law by default and restore legacy when toggled off."""
+    measured, distance, hull = estimate_interplanet_transport_seconds(
         "02:380:12", "02:381:08", origin_ships={"s2": 5}, researches=ENGINES
     )
-    assert (seconds, distance, hull) == (632.1, 1175.0, "s2")
+    expected_measured = estimate_fleet_flight_seconds(
+        "02:380:12", "02:381:08", {"s2": 1}, researches=ENGINES, round_trip=False
+    )
+    assert (measured, distance, hull) == (expected_measured, 1175.0, "s2")
     assert distance == flight_distance("02:380:12", "02:381:08")
-    fallback = estimate_interplanet_transport_seconds("", "", origin_ships={"s2": 5}, researches=ENGINES)
-    assert fallback == (632.1, 1175.0, "s2")
+    fallback_measured = estimate_interplanet_transport_seconds("", "", origin_ships={"s2": 5}, researches=ENGINES)
+    assert fallback_measured == (round(FLIGHT_SECONDS_SCALE * 255.0 / math.sqrt(9_000.0), 2), 1175.0, "s2")
+
+    legacy = estimate_interplanet_transport_seconds(
+        "02:380:12", "02:381:08", origin_ships={"s2": 5}, researches=ENGINES, use_measured_travel_law=False
+    )
+    assert legacy == (632.1, 1175.0, "s2")
+    fallback_legacy = estimate_interplanet_transport_seconds(
+        "", "", origin_ships={"s2": 5}, researches=ENGINES, use_measured_travel_law=False
+    )
+    assert fallback_legacy == (632.1, 1175.0, "s2")

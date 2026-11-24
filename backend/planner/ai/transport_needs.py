@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner import research_program
+from backend.planner.ai._problem_queues import (
+    TravelLawConfigLike,
+    make_donor_lead_lookup,
+    travel_law_settings_effective_key,
+)
 from backend.planner.ai._reconcile_helpers import (
     PlannedActionLike,
     ReadConfigLike,
@@ -17,7 +22,6 @@ from backend.planner.ai._reconcile_helpers import (
 from backend.planner.ai._reconcile_solar import apply_early_ship_steps
 from backend.planner.ai._transport_helpers import (
     apply_program_research_need,
-    best_donor_travel_sec,
     extract_in_progress_maps,
     make_base_hours_fn,
     merge_need_entry,
@@ -40,9 +44,6 @@ def _apply_early_build_step(
     seq: int,
     planets_by_id: Mapping[int, PlanetLike],
     planets_by_coords: Mapping[str, PlanetLike],
-    normal_planets: Sequence[PlanetLike],
-    empire_ships: Mapping[str, int],
-    researches: Mapping[str, int],
     research_now: Mapping[str, int],
     eff_buildings_by_pid: Mapping[int, Mapping[str, int]],
     eff_researches: Mapping[str, int],
@@ -52,7 +53,7 @@ def _apply_early_build_step(
     inbound_cargo_by_pid: Mapping[int, Sequence[float]],
     early_checked_planets: set[int],
     needs: dict[int, dict[str, object]],
-    dispatch_delay_sec: float,
+    lead_for_planet: Callable[[PlanetLike], float],
     speedup: float,
 ) -> None:
     planet = match_step_planet(step, planets_by_id, planets_by_coords)
@@ -78,7 +79,7 @@ def _apply_early_build_step(
     rem_s = max(queue_rem_by_pid.get(pid, 0.0), exec_dur_by_pid.get(pid, 0.0))
     if rem_s <= 0.0:
         return
-    lead_s = dispatch_delay_sec + best_donor_travel_sec(planet, normal_planets, empire_ships, researches)
+    lead_s = lead_for_planet(planet)
     early_checked_planets.add(pid)
     if rem_s > lead_s + 1e-6:
         return
@@ -124,9 +125,6 @@ def _apply_early_research_step(
     target_level: int,
     seq: int,
     lab_planet: PlanetLike,
-    normal_planets: Sequence[PlanetLike],
-    empire_ships: Mapping[str, int],
-    researches: Mapping[str, int],
     research_now: Mapping[str, int],
     eff_buildings_by_pid: Mapping[int, Mapping[str, int]],
     eff_researches: Mapping[str, int],
@@ -135,7 +133,7 @@ def _apply_early_research_step(
     exec_cost_by_pid: Mapping[int, Sequence[float]],
     inbound_cargo_by_pid: Mapping[int, Sequence[float]],
     needs: dict[int, dict[str, object]],
-    dispatch_delay_sec: float,
+    lead_for_planet: Callable[[PlanetLike], float],
     speedup: float,
 ) -> bool:
     """Return True when the global early-research slot has been evaluated (consuming the single check)."""
@@ -154,7 +152,7 @@ def _apply_early_research_step(
     rem_s = max(research_rem_sec, exec_res_dur)
     if rem_s <= 0.0:
         return False
-    lead_s = dispatch_delay_sec + best_donor_travel_sec(lab_planet, normal_planets, empire_ships, researches)
+    lead_s = lead_for_planet(lab_planet)
     if rem_s > lead_s + 1e-6:
         return True
 
@@ -197,8 +195,6 @@ def _apply_early_preship_steps(
     prog_active: bool,
     planet_index: tuple[Mapping[int, PlanetLike], Mapping[str, PlanetLike], Sequence[PlanetLike]],
     lab_planet: PlanetLike | None,
-    empire_ships: Mapping[str, int],
-    researches: Mapping[str, int],
     research_now: Mapping[str, int],
     eff_buildings_by_pid: Mapping[int, Mapping[str, int]],
     eff_researches: Mapping[str, int],
@@ -211,10 +207,10 @@ def _apply_early_preship_steps(
         Mapping[int, Sequence[float]],
     ],
     needs: dict[int, dict[str, object]],
-    dispatch_delay_sec: float,
+    lead_for_planet: Callable[[PlanetLike], float],
     speedup: float,
 ) -> None:
-    planets_by_id, planets_by_coords, normal_planets = planet_index
+    planets_by_id, planets_by_coords, _normal_planets = planet_index
     queue_rem_by_pid, exec_dur_by_pid, research_rem_sec, exec_res_dur, exec_cost_by_pid, inbound_cargo_by_pid = (
         queue_timing
     )
@@ -237,9 +233,6 @@ def _apply_early_preship_steps(
                 seq=seq,
                 planets_by_id=planets_by_id,
                 planets_by_coords=planets_by_coords,
-                normal_planets=normal_planets,
-                empire_ships=empire_ships,
-                researches=researches,
                 research_now=research_now,
                 eff_buildings_by_pid=eff_buildings_by_pid,
                 eff_researches=eff_researches,
@@ -249,7 +242,7 @@ def _apply_early_preship_steps(
                 inbound_cargo_by_pid=inbound_cargo_by_pid,
                 early_checked_planets=early_checked_planets,
                 needs=needs,
-                dispatch_delay_sec=dispatch_delay_sec,
+                lead_for_planet=lead_for_planet,
                 speedup=speedup,
             )
         elif kind == "RESEARCH" and not early_checked_research and lab_planet is not None:
@@ -261,9 +254,6 @@ def _apply_early_preship_steps(
                 target_level=target_level,
                 seq=seq,
                 lab_planet=lab_planet,
-                normal_planets=normal_planets,
-                empire_ships=empire_ships,
-                researches=researches,
                 research_now=research_now,
                 eff_buildings_by_pid=eff_buildings_by_pid,
                 eff_researches=eff_researches,
@@ -272,7 +262,7 @@ def _apply_early_preship_steps(
                 exec_cost_by_pid=exec_cost_by_pid,
                 inbound_cargo_by_pid=inbound_cargo_by_pid,
                 needs=needs,
-                dispatch_delay_sec=dispatch_delay_sec,
+                lead_for_planet=lead_for_planet,
                 speedup=speedup,
             )
 
@@ -281,11 +271,17 @@ def _collect_early_transport_setup(
     state: GameStateLike,
     plan_result: Mapping[str, object],
     normal_planets: Sequence[PlanetLike],
-) -> tuple[float, dict[str, int], float, dict[str, int]]:
+    config: object = None,
+) -> tuple[float, bool, dict[str, int], float, dict[str, int]]:
     raw_meta = plan_result.get("meta_parameters")
     meta: Mapping[str, object] = raw_meta if isinstance(raw_meta, Mapping) else {}
     dispatch_delay_sec = (
         min(1440.0, max(0.0, coerce_finite_float(meta.get("transport_dispatch_delay_minutes"), 120.0))) * 60.0
+    )
+    use_measured = (
+        bool(config.ai_use_measured_travel_law)
+        if isinstance(config, TravelLawConfigLike)
+        else (travel_law_settings_effective_key(meta) if "ai_use_measured_travel_law" in meta else True)
     )
     empire_ships = {
         sk: sum(max(0, int((p.ships or {}).get(sk, 0) or 0)) for p in normal_planets) for sk in ("s1", "s2", "s3")
@@ -294,7 +290,7 @@ def _collect_early_transport_setup(
     research_now = {
         str(key): max(0, int((state.researches or {}).get(str(key), 0) or 0)) for key, _ in research_catalog()
     }
-    return dispatch_delay_sec, empire_ships, speedup, research_now
+    return dispatch_delay_sec, use_measured, empire_ships, speedup, research_now
 
 
 def compute_early_transport_needs(
@@ -315,11 +311,13 @@ def compute_early_transport_needs(
     if len(normal_planets) < 2:
         return {}
 
-    dispatch_delay_sec, empire_ships, speedup, research_now = _collect_early_transport_setup(
-        state, plan_result, normal_planets
+    dispatch_delay_sec, use_measured, empire_ships, speedup, research_now = _collect_early_transport_setup(
+        state, plan_result, normal_planets, config=config
     )
     lab_idx = select_lab_planet_index(state, normal_planets)
     base_hours_fn = make_base_hours_fn()
+    researches = state.researches or {}
+    lead_fn = make_donor_lead_lookup(normal_planets, empire_ships, researches, dispatch_delay_sec, use_measured)
 
     inbound_by_pid, queue_rem_by_pid, eff_buildings_by_pid, research_rem_sec, eff_researches = extract_in_progress_maps(
         state,
@@ -334,13 +332,14 @@ def compute_early_transport_needs(
         planets_by_id=planets_by_id,
         normal_planets=normal_planets,
         empire_ships=empire_ships,
-        researches=state.researches or {},
+        researches=researches,
         inbound_cargo_by_pid=inbound_by_pid,
         eff_buildings_by_pid=eff_buildings_by_pid,
         eff_researches=eff_researches,
         dispatch_delay_sec=dispatch_delay_sec,
         speedup=speedup,
         base_hours_fn=base_hours_fn,
+        use_measured_travel_law=use_measured,
     )
     lab_planet = normal_planets[lab_idx] if 0 <= lab_idx < len(normal_planets) else None
     apply_program_research_need(
@@ -349,13 +348,14 @@ def compute_early_transport_needs(
         lab_planet=lab_planet,
         normal_planets=normal_planets,
         empire_ships=empire_ships,
-        researches=state.researches or {},
+        researches=researches,
         research_rem_sec=research_rem_sec,
         exec_res_dur=exec_res_dur,
         exec_cost_by_pid=exec_cost_by_pid,
         inbound_cargo_by_pid=inbound_by_pid,
         needs=needs,
         dispatch_delay_sec=dispatch_delay_sec,
+        use_measured_travel_law=use_measured,
     )
     initial_need_pids = set(needs.keys())
     _apply_early_preship_steps(
@@ -363,8 +363,6 @@ def compute_early_transport_needs(
         prog_active=prog_active,
         planet_index=(planets_by_id, planets_by_coords, normal_planets),
         lab_planet=lab_planet,
-        empire_ships=empire_ships,
-        researches=state.researches or {},
         research_now=research_now,
         eff_buildings_by_pid=eff_buildings_by_pid,
         eff_researches=eff_researches,
@@ -377,7 +375,7 @@ def compute_early_transport_needs(
             inbound_by_pid,
         ),
         needs=needs,
-        dispatch_delay_sec=dispatch_delay_sec,
+        lead_for_planet=lead_fn,
         speedup=speedup,
     )
     apply_early_ship_steps(
@@ -390,6 +388,7 @@ def compute_early_transport_needs(
         needs=needs,
         dispatch_delay_sec=dispatch_delay_sec,
         speedup=speedup,
+        use_measured_travel_law=use_measured,
     )
     return needs
 

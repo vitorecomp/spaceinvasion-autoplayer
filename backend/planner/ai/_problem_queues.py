@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import TypeVar
+from collections.abc import Callable, Mapping, Sequence
+import math
+from typing import Protocol, TypeVar, runtime_checkable
 
-from backend.combat.flight import ship_effective_speed
+from backend.combat.flight import FLIGHT_SECONDS_SCALE, estimate_fleet_flight_seconds, ship_effective_speed
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
+from backend.core.config import safe_cfg_bool
 from backend.core.coords import flight_distance as _flight_distance_units
 from backend.core.coords import normalize_coords
 from backend.core.model import Resources, normalize_planet_type
+from backend.planner.ai._sim_types import int_mapping, list_of_mappings
 from backend.planner.ai._types import (
     EMBEDDED_COORDS_RE,
+    PATH_NEVER,
     GameStateLike,
     HostileFlagged,
     PlanetLike,
@@ -24,6 +28,31 @@ from backend.planner.ai._types import (
 )
 
 _T = TypeVar("_T")
+
+
+DEFAULT_FALLBACK_TIME_FACTOR: float = 255.0
+
+
+@runtime_checkable
+class TravelLawConfigLike(Protocol):
+    """Structural config interface exposing the AI travel-law toggle without ``getattr``."""
+
+    ai_use_measured_travel_law: bool
+
+
+def travel_law_settings_effective_key(source: object) -> bool:
+    """Return canonical ``ai_use_measured_travel_law`` boolean for drift checks and param sync.
+
+    A result/meta mapping lacking ``ai_use_measured_travel_law`` (or ``None``) represents a legacy plan
+    computed under ``_plan_travel_seconds`` (``False``), so landing ``True`` triggers auto-replan once.
+    """
+    if isinstance(source, TravelLawConfigLike):
+        return bool(source.ai_use_measured_travel_law)
+    if isinstance(source, Mapping):
+        if "ai_use_measured_travel_law" not in source:
+            return False
+        return safe_cfg_bool(source.get("ai_use_measured_travel_law"), False)
+    return False
 
 
 def _pick_transport_hull(pool: Mapping[str, object] | None) -> str | None:
@@ -42,13 +71,7 @@ def _pick_transport_hull(pool: Mapping[str, object] | None) -> str | None:
 
 
 def _plan_travel_seconds(distance_units: float, speed: float) -> float:
-    """Return the one-way travel time the plan assumes for ``distance_units`` at ``speed``.
-
-    The live server is slower: between neighbouring systems a Large transport needs 44.7 minutes
-    where this gives 10.5 (``backend.combat.flight.estimate_fleet_flight_seconds`` holds the measured
-    law). The assumption stays as it was because the plan derives its round trips per hour from it,
-    and the size of the cargo fleet the shipyards are asked to build follows from those.
-    """
+    """Legacy linear rollout travel formula (``10 + 4765 * dist / speed``) when measured law is disabled."""
     return round(max(1.0, 10.0 + (4765.0 * distance_units) / max(1.0, speed)), 2)
 
 
@@ -60,22 +83,27 @@ def estimate_interplanet_transport_seconds(
     empire_ships: Mapping[str, object] | None = None,
     researches: Mapping[str, object] | None = None,
     fallback_distance_units: float = 1175.0,
+    fallback_time_factor: float = DEFAULT_FALLBACK_TIME_FACTOR,
+    use_measured_travel_law: bool = True,
 ) -> tuple[float, float, str]:
-    """Return ``(one_way_seconds, distance_units, representative_hull)`` between two colonies.
-
-    The seconds are the plan's own travel-time assumption (``_plan_travel_seconds``), not the
-    measured flight time.
-    """
+    """Return ``(one_way_seconds, distance_units, representative_hull)`` between two colonies."""
     orig, dest = str(origin_coords or "").strip(), str(target_coords or "").strip()
     if orig and dest and normalize_coords(orig) == normalize_coords(dest):
         return 0.0, 0.0, "local"
     hull = _pick_transport_hull(origin_ships) or _pick_transport_hull(empire_ships) or "s2"
     hull_speed = float(ship_effective_speed(hull, researches))
-    if is_valid_coords(orig) and is_valid_coords(dest):
-        dist = float(_flight_distance_units(orig, dest))
-        return _plan_travel_seconds(dist, hull_speed if hull_speed > 0.0 else 3000.0), round(dist, 2), hull
-    dist = max(100.0, float(fallback_distance_units))
-    return _plan_travel_seconds(dist, max(100.0, hull_speed)), round(dist, 2), hull
+    has_coords = is_valid_coords(orig) and is_valid_coords(dest)
+    dist = float(_flight_distance_units(orig, dest)) if has_coords else max(100.0, float(fallback_distance_units))
+    if not use_measured_travel_law:
+        eff_speed = (hull_speed if hull_speed > 0.0 else 3000.0) if has_coords else max(100.0, hull_speed)
+        return _plan_travel_seconds(dist, eff_speed), round(dist, 2), hull
+    if has_coords:
+        ow = estimate_fleet_flight_seconds(orig, dest, {hull: 1}, researches=researches, round_trip=False)
+        return ow, round(dist, 2), hull
+    factor = max(100.0, float(fallback_time_factor))
+    eff_speed = hull_speed if hull_speed > 0.0 else 3000.0
+    ow = round(max(1.0, FLIGHT_SECONDS_SCALE * factor / math.sqrt(eff_speed)), 2)
+    return ow, round(dist, 2), hull
 
 
 def resolve_untagged_building_job_planet(
@@ -269,3 +297,81 @@ def summarize_live_blast_furnace_state(state: GameStateLike | None) -> dict[str,
             }
         )
     return summarize_blast_furnace_entries(entries)
+
+
+def build_initial_blast_furnace(
+    problem: Mapping[str, object], planets: Sequence[Mapping[str, object]]
+) -> tuple[dict[str, object], tuple[dict[str, object], ...]]:
+    """Build initial Blast furnace summary and b2-capable planet descriptors for simulator state."""
+    raw_init_bf = problem.get("initial_blast_furnace")
+    if isinstance(raw_init_bf, Mapping) and isinstance(raw_init_bf.get("planets"), Sequence):
+        summary = summarize_blast_furnace_entries(list_of_mappings(raw_init_bf.get("planets")))
+    else:
+        entries: list[dict[str, object]] = []
+        for idx, p in enumerate(planets):
+            if not bool(p.get("founded")):
+                continue
+            lvls = int_mapping(p.get("levels"))
+            b2_lvl = lvls.get("b2", 0)
+            entries.append(
+                {
+                    "planet_index": coerce_int(p.get("index"), idx),
+                    "planet_id": coerce_int(p.get("planet_id"), idx + 1),
+                    "coords": str(p.get("coords") or ""),
+                    "name": str(p.get("name") or p.get("coords") or ""),
+                    "b2_level": b2_lvl,
+                    "initial_pct": coerce_int(p.get("blast_furnace_pct"), 100 if b2_lvl > 0 else 0),
+                    "rate_known": bool(p.get("blast_furnace_rate_known", False)),
+                }
+            )
+        summary = summarize_blast_furnace_entries(entries)
+    capable = tuple(row for row in list_of_mappings(summary.get("planets")) if coerce_int(row.get("b2_level"), 0) > 0)
+    return summary, capable
+
+
+def best_donor_travel_sec(
+    dest_planet: PlanetLike,
+    normal_planets: Sequence[PlanetLike],
+    empire_ships: Mapping[str, int],
+    researches: Mapping[str, int],
+    *,
+    use_measured_travel_law: bool = True,
+) -> float:
+    """Return minimum one-way transport travel seconds from any donor normal planet to ``dest_planet``."""
+    ship_donors = [
+        p
+        for p in normal_planets
+        if p.planet_id != dest_planet.planet_id
+        and sum(max(0, int((p.ships or {}).get(sk, 0) or 0)) for sk in ("s1", "s2", "s3")) > 0
+    ]
+    pool = ship_donors if ship_donors else [p for p in normal_planets if p.planet_id != dest_planet.planet_id]
+    best_s = PATH_NEVER
+    for src in pool:
+        ow_s, _, _ = estimate_interplanet_transport_seconds(
+            str(src.coords),
+            str(dest_planet.coords),
+            origin_ships=src.ships,
+            empire_ships=empire_ships,
+            researches=researches,
+            use_measured_travel_law=use_measured_travel_law,
+        )
+        if ow_s < best_s:
+            best_s = ow_s
+    return 0.0 if not math.isfinite(best_s) else float(best_s)
+
+
+def make_donor_lead_lookup(
+    normal_planets: Sequence[PlanetLike],
+    empire_ships: Mapping[str, int],
+    researches: Mapping[str, int],
+    dispatch_delay_sec: float,
+    use_measured_travel_law: bool,
+) -> Callable[[PlanetLike], float]:
+    """Return a per-planet lead-seconds evaluator (dispatch delay + shortest donor travel)."""
+
+    def _lead(dest: PlanetLike) -> float:
+        return dispatch_delay_sec + best_donor_travel_sec(
+            dest, normal_planets, empire_ships, researches, use_measured_travel_law=use_measured_travel_law
+        )
+
+    return _lead

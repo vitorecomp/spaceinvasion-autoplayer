@@ -45,6 +45,7 @@ class EmpirePathSimulator:
         valuation_mode: str = "merchant",
         payback_window_hours: float | None = None,
         starbase_prices: Vec4 | None = None,
+        use_measured_travel_law: bool | None = None,
     ) -> None:
         data = build_problem_data(
             problem,
@@ -59,6 +60,7 @@ class EmpirePathSimulator:
             valuation_mode=valuation_mode,
             payback_window_hours=float(payback_window_hours or 0.0),
             starbase_prices=starbase_prices,
+            use_measured_travel_law=use_measured_travel_law,
         )
         self._data = data
         self._prod = ProductionModel(data)

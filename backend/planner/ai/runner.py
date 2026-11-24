@@ -6,8 +6,9 @@ from collections.abc import Callable, Mapping, Sequence
 import datetime
 import time
 
-from backend.core.catalog import MERCHANT_RATES_IN_SPICE, resolve_solar_params
+from backend.core.catalog import MERCHANT_RATES_IN_SPICE, SolarSettings, resolve_solar_params
 from backend.core.coercion import coerce_finite_float, coerce_int, sanitize_json_tree
+from backend.core.config import safe_cfg_bool
 from backend.planner._starbase_capacity import summarize_starbase_shipyards
 from backend.planner.ai._payback import compute_problem_starbase_prices
 from backend.planner.ai._runner_params import _normalize_ai_params, resolve_attack_income_basis
@@ -291,6 +292,20 @@ def _assemble_final_payload(
     return payload if isinstance(payload, dict) else {}
 
 
+def _resolve_plan_policy_settings(
+    cfg: Mapping[str, object], target_config: Mapping[str, object]
+) -> tuple[SolarSettings | None, str, float, bool]:
+    solar_settings: SolarSettings | None = resolve_solar_params(cfg) if "solar_cells_mode" in cfg else None
+    if solar_settings is None:
+        raw_tc_meta = target_config.get("meta_parameters") if isinstance(target_config, Mapping) else None
+        if isinstance(raw_tc_meta, Mapping) and "solar_cells_mode" in raw_tc_meta:
+            solar_settings = resolve_solar_params(raw_tc_meta)
+    val_mode = str(cfg["planner_valuation"])
+    pb_days = coerce_finite_float(cfg["payback_window_days"], 14.0)
+    pb_hours = pb_days * 24.0 if (val_mode == "starbase" and pb_days > 0.0) else 0.0
+    return solar_settings, val_mode, pb_hours, safe_cfg_bool(cfg.get("ai_use_measured_travel_law"), True)
+
+
 def run_ai_planner(
     state: GameStateLike,
     target_config: Mapping[str, object],
@@ -310,16 +325,7 @@ def run_ai_planner(
     if isinstance(params, Mapping):
         param_names.update(normalize_planet_names_map(params.get("custom_planet_names")))
         param_names.update(normalize_planet_names_map(params.get("planet_names")))
-    solar_settings = None
-    if "solar_cells_mode" in cfg:
-        solar_settings = resolve_solar_params(cfg)
-    else:
-        raw_tc_meta = target_config.get("meta_parameters") if isinstance(target_config, Mapping) else None
-        if isinstance(raw_tc_meta, Mapping) and "solar_cells_mode" in raw_tc_meta:
-            solar_settings = resolve_solar_params(raw_tc_meta)
-    val_mode = str(cfg["planner_valuation"])
-    pb_days = coerce_finite_float(cfg["payback_window_days"], 14.0)
-    pb_hours = pb_days * 24.0 if (val_mode == "starbase" and pb_days > 0.0) else 0.0
+    solar_settings, val_mode, pb_hours, use_measured_travel = _resolve_plan_policy_settings(cfg, target_config)
     problem = build_path_problem(
         state,
         target_config,
@@ -329,6 +335,7 @@ def run_ai_planner(
         solar_settings=solar_settings,
         expand_economy_beyond_targets=(val_mode == "starbase"),
         starbase_config=starbase_config,
+        use_measured_travel_law=use_measured_travel,
     )
     telemetry = (
         {str(k): v for k, v in attack_telemetry.items()}
@@ -365,6 +372,7 @@ def run_ai_planner(
         valuation_mode=val_mode,
         payback_window_hours=pb_hours,
         starbase_prices=price_w,
+        use_measured_travel_law=use_measured_travel,
     )
     if progress_cb is not None:
         progress_cb("simulating_baselines", 0.12)

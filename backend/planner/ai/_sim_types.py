@@ -178,6 +178,8 @@ class SimProblemData:
     initial_b2_capable_planets: tuple[dict[str, object], ...]
     empire_transport_ships: dict[str, int]
     fallback_distance_units: float
+    fallback_time_factor: float
+    use_measured_travel_law: bool
     kind: list[str]
     step_planet: list[int]
     key: list[str]

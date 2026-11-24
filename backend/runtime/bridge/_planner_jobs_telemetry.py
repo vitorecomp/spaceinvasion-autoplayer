@@ -223,11 +223,16 @@ def detect_drift_reason(
     eff_cfg = cfg or ctx.strategy_config
     from backend.core.catalog.solar_power import solar_settings_effective_key
     from backend.planner.ai._payback import payback_settings_effective_key
+    from backend.planner.ai._problem_queues import travel_law_settings_effective_key
 
     if solar_settings_effective_key(eff_cfg) != solar_settings_effective_key(active_result.get("meta_parameters")):
         return "solar_cells_config_changed"
     if payback_settings_effective_key(eff_cfg) != payback_settings_effective_key(active_result.get("meta_parameters")):
         return "payback_config_changed"
+    if travel_law_settings_effective_key(eff_cfg) != travel_law_settings_effective_key(
+        active_result.get("meta_parameters")
+    ):
+        return "travel_law_config_changed"
 
     settled_pids = settled_normal_planet_ids(state, eff_cfg)
     co_res_for_pids = raw_co_res_for_pids if isinstance(raw_co_res_for_pids, Mapping) else None

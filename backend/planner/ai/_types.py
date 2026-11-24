@@ -70,6 +70,7 @@ DEFAULT_AI_PLANNER_PARAMS: dict[str, object] = {
     "ga_random_seed": 20261117,
     "pad_generic_colonies": False,
     "transport_dispatch_delay_minutes": 120.0,
+    "ai_use_measured_travel_law": True,
     "planner_valuation": "starbase",
     "payback_window_days": 14.0,
 }

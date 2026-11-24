@@ -11,23 +11,23 @@
  "response": {
   "active_planner_mode": "priority",
   "active_summary": {
-   "actions_count": 129,
+   "actions_count": 128,
    "allow_demolition": false,
    "attacks_per_slot_per_hour": 0.0,
-   "avg_transport_travel_seconds": 1284.45,
+   "avg_transport_travel_seconds": 3394.68,
    "busiest_queue": "building queue of 03:120:11",
-   "busy_hours_of_that_queue": 24.86,
+   "busy_hours_of_that_queue": 25.05,
    "colonies_founded": 3,
    "colonies_target": 3,
    "cost_spent": {
-    "kryptonite": 2334678,
-    "metal": 145255,
-    "pig_iron": 4134609,
-    "spice": 18400
+    "kryptonite": 2329422,
+    "metal": 167655,
+    "pig_iron": 4098042,
+    "spice": 24800
    },
    "demolitions_planned": 0,
-   "discounted_reward": 2943831.45,
-   "discounted_reward_spice_eq": 2943831.45,
+   "discounted_reward": 2905992.23,
+   "discounted_reward_spice_eq": 2905992.23,
    "early_transports_dispatched": 10,
    "elapsed_ms": "<volatile>",
    "final_fleet_slots": 9,
@@ -41,7 +41,7 @@
    "initial_smelting_live_mode": "on",
    "initial_smelting_target_enabled": false,
    "initial_smelting_toggle_needed": true,
-   "last_week_spice_eq": 1702209.28,
+   "last_week_spice_eq": 1670226.87,
    "live_snapshot_ts": 1700000060.0,
    "loot_counted": {
     "kryptonite": 0,
@@ -54,11 +54,11 @@
    "lower_bound_hours": 70707124.68,
    "lower_bound_set_by": "building queue of 03:120:11",
    "max_building_levels_reached": {
-    "Blast furnace": "15/59",
+    "Blast furnace": "14/59",
     "Development center": "8/12",
     "Fleet base": "4/5",
     "Fusion plant": "20/56",
-    "Kryptonite mine": "21/52",
+    "Kryptonite mine": "22/52",
     "Kryptonite warehouse": "3/23",
     "Metal warehouse": "2/21",
     "Microsystem accelerator": "0/3",
@@ -69,10 +69,10 @@
     "Spice warehouse": "2/15",
     "Weapons factory": "5/13"
    },
-   "max_transport_travel_seconds": 1343.07,
-   "metal_smelted": 63001,
+   "max_transport_travel_seconds": 3934.74,
+   "metal_smelted": 79635,
    "payback": {
-    "accepted": 126,
+    "accepted": 124,
     "best_rejected": {
      "payback_days": 14.91,
      "step": "Spice mine L13 @ 03:120:07"
@@ -81,7 +81,7 @@
     "valuation": "starbase",
     "window_days": 14.0
    },
-   "planned_cargo_per_hour_24h": 6152.97,
+   "planned_cargo_per_hour_24h": 4038.0,
    "potential_starbases_per_day": 0.0153,
    "prices": {
     "kryptonite": 0.072588,
@@ -89,7 +89,7 @@
     "pig_iron": 0.0,
     "spice": 0.242408
    },
-   "recommended_cargo_capacity": 8782,
+   "recommended_cargo_capacity": 15232,
    "recommended_large_transports": 1,
    "research_levels_reached": {
     "Black hole research": "0/2",
@@ -105,13 +105,13 @@
    "reward_upper_bound": 2995597001.0,
    "reward_weeks": 2,
    "share_of_reward_ceiling_percent": 0.1,
-   "smelting_hours_total": 9.4852,
-   "smelting_toggles_count": 22,
+   "smelting_hours_total": 12.3657,
+   "smelting_toggles_count": 14,
    "spare_diverted": {
-    "kryptonite": 1349945,
-    "metal": 6300,
-    "pig_iron": 434390,
-    "spice": 112079
+    "kryptonite": 1360624,
+    "metal": 7964,
+    "pig_iron": 431063,
+    "spice": 109027
    },
    "spare_percent": {
     "kryptonite": 10.0,
@@ -138,18 +138,18 @@
    "started_from_live_state": true,
    "status": "horizon",
    "steps": 761,
-   "steps_completed": 127,
-   "steps_running": 2,
-   "steps_started": 129,
+   "steps_completed": 128,
+   "steps_running": 0,
+   "steps_started": 128,
    "stopped_at_hours": 336.0,
    "strategy": "discounted payback tuned by the genetic algorithm",
    "time": "never",
-   "total_net_spice_eq": 3114052.37,
-   "total_spice_eq_produced": 3114052.37,
+   "total_net_spice_eq": 3073014.91,
+   "total_spice_eq_produced": 3073014.91,
    "transport_dispatch_delay_minutes": 120.0,
-   "transports_dispatched": 94,
+   "transports_dispatched": 91,
    "waiting_for": null,
-   "week_1_spice_eq": 1411843.1,
+   "week_1_spice_eq": 1402788.04,
    "weekly_discount": 0.9
   },
   "adaptive_status": {
@@ -226,10 +226,10 @@
     "in_flight_cargo": 0,
     "ordered_cargo_last_hour": 0,
     "owned_parked_cargo": 210000,
-    "planned_cargo_per_hour_24h": 6152.97,
+    "planned_cargo_per_hour_24h": 4038.0,
     "realized_utilization": 0.5,
     "sizing_utilization": 0.5,
-    "target_fleet_cargo": 8782,
+    "target_fleet_cargo": 15232,
     "total_fleet_cargo": 210000
    },
    "window_24h": {
@@ -302,6 +302,7 @@
    "20003": "Outpost Two"
   },
   "default_params": {
+   "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,
    "fleet_command_center_level": null,
@@ -1016,11 +1017,11 @@
      ]
     },
     {
-     "id": "edge_ai_25_ai_37",
+     "id": "edge_ai_25_ai_38",
      "label": "Mining technology (+2%/lvl) boosts Pig iron for Kryptonite mine",
      "primary_type": "resource_feed",
      "source": "ai_25",
-     "target": "ai_37",
+     "target": "ai_38",
      "types": [
       "resource_feed"
      ]
@@ -1066,11 +1067,11 @@
      ]
     },
     {
-     "id": "edge_ai_26_ai_38",
+     "id": "edge_ai_26_ai_37",
      "label": "Boosts Metal output for Spice mine",
      "primary_type": "resource_feed",
      "source": "ai_26",
-     "target": "ai_38",
+     "target": "ai_37",
      "types": [
       "resource_feed"
      ]
@@ -1149,11 +1150,11 @@
      ]
     },
     {
-     "id": "edge_ai_31_ai_38",
+     "id": "edge_ai_31_ai_37",
      "label": "Supplies energy for Spice mine L7",
      "primary_type": "energy_support",
      "source": "ai_31",
-     "target": "ai_38",
+     "target": "ai_37",
      "types": [
       "energy_support"
      ]
@@ -1169,11 +1170,11 @@
      ]
     },
     {
-     "id": "edge_ai_33_ai_37",
+     "id": "edge_ai_33_ai_38",
      "label": "Kryptonite mine L12 -> L13",
      "primary_type": "level_chain",
      "source": "ai_33",
-     "target": "ai_37",
+     "target": "ai_38",
      "types": [
       "level_chain"
      ]
@@ -1189,32 +1190,32 @@
      ]
     },
     {
-     "id": "edge_ai_35_ai_37",
+     "id": "edge_ai_35_ai_38",
      "label": "Supplies energy for Kryptonite mine L13",
      "primary_type": "energy_support",
      "source": "ai_35",
-     "target": "ai_37",
+     "target": "ai_38",
      "types": [
       "energy_support",
       "queue_order"
      ]
     },
     {
-     "id": "edge_ai_36_ai_38",
+     "id": "edge_ai_36_ai_37",
      "label": "Spice mine L6 -> L7",
      "primary_type": "level_chain",
      "source": "ai_36",
-     "target": "ai_38",
+     "target": "ai_37",
      "types": [
       "level_chain",
       "queue_order"
      ]
     },
     {
-     "id": "edge_ai_37_ai_39",
+     "id": "edge_ai_38_ai_39",
      "label": "Colony build queue (03:120:07)",
      "primary_type": "queue_order",
-     "source": "ai_37",
+     "source": "ai_38",
      "target": "ai_39",
      "types": [
       "queue_order"
@@ -3122,57 +3123,6 @@
      "category": "economy",
      "completed": false,
      "cost": {
-      "kryptonite": 7729,
-      "metal": 0,
-      "pig_iron": 12647,
-      "spice": 0
-     },
-     "duration_seconds": 531.31,
-     "duration_text": "8m 51s",
-     "entity_key": "b3",
-     "eta_bottleneck": null,
-     "exec_rank": null,
-     "executable_now": false,
-     "id": "ai_37",
-     "in_degree": 3,
-     "kind": "BUILD",
-     "lane_id": "lane:planet:20001",
-     "missing": {
-      "kryptonite": 0,
-      "metal": 0,
-      "pig_iron": 0,
-      "spice": 0
-     },
-     "needs_transport": false,
-     "order_index": 36,
-     "out_degree": 1,
-     "planet_coords": "03:120:07",
-     "planet_id": 20001,
-     "planet_name": "Golden Prime",
-     "priority": "P2",
-     "reason": "Week 1 \u00b7 Step #37 \u00b7 Start 58m 41s \u00b7 Build 8m 51s",
-     "status": "queued",
-     "step_seq": 37,
-     "target_id": 3,
-     "target_level": 13,
-     "target_name": "Kryptonite mine",
-     "topological_layer": 9,
-     "total_eta": "1h 7m",
-     "total_seconds": 4052.67,
-     "transport_dispatch_delay_sec": 0.0,
-     "transport_lead_sec": 0.0,
-     "transport_request_at_sec": null,
-     "transport_request_text": "",
-     "transport_sources": [],
-     "transport_travel_sec": 0.0,
-     "wait_eta": "58m 41s",
-     "wait_seconds": 3521.36,
-     "week": 1
-    },
-    {
-     "category": "economy",
-     "completed": false,
-     "cost": {
       "kryptonite": 949,
       "metal": 2608,
       "pig_iron": 0,
@@ -3184,7 +3134,7 @@
      "eta_bottleneck": null,
      "exec_rank": null,
      "executable_now": false,
-     "id": "ai_38",
+     "id": "ai_37",
      "in_degree": 3,
      "kind": "BUILD",
      "lane_id": "lane:planet:20002",
@@ -3195,21 +3145,72 @@
       "spice": 0
      },
      "needs_transport": false,
-     "order_index": 37,
+     "order_index": 36,
      "out_degree": 0,
      "planet_coords": "03:120:11",
      "planet_id": 20002,
      "planet_name": "Golden Forge",
      "priority": "P2",
-     "reason": "Week 1 \u00b7 Step #38 \u00b7 Start 58m 41s \u00b7 Build 2m 14s",
+     "reason": "Week 1 \u00b7 Step #37 \u00b7 Start 45m 34s \u00b7 Build 2m 14s",
      "status": "queued",
-     "step_seq": 38,
+     "step_seq": 37,
      "target_id": 4,
      "target_level": 7,
      "target_name": "Spice mine",
      "topological_layer": 13,
-     "total_eta": "1h 0m",
-     "total_seconds": 3655.86,
+     "total_eta": "47m 48s",
+     "total_seconds": 2868.21,
+     "transport_dispatch_delay_sec": 0.0,
+     "transport_lead_sec": 0.0,
+     "transport_request_at_sec": null,
+     "transport_request_text": "",
+     "transport_sources": [],
+     "transport_travel_sec": 0.0,
+     "wait_eta": "45m 34s",
+     "wait_seconds": 2733.71,
+     "week": 1
+    },
+    {
+     "category": "economy",
+     "completed": false,
+     "cost": {
+      "kryptonite": 7729,
+      "metal": 0,
+      "pig_iron": 12647,
+      "spice": 0
+     },
+     "duration_seconds": 531.31,
+     "duration_text": "8m 51s",
+     "entity_key": "b3",
+     "eta_bottleneck": null,
+     "exec_rank": null,
+     "executable_now": false,
+     "id": "ai_38",
+     "in_degree": 3,
+     "kind": "BUILD",
+     "lane_id": "lane:planet:20001",
+     "missing": {
+      "kryptonite": 0,
+      "metal": 0,
+      "pig_iron": 0,
+      "spice": 0
+     },
+     "needs_transport": false,
+     "order_index": 37,
+     "out_degree": 1,
+     "planet_coords": "03:120:07",
+     "planet_id": 20001,
+     "planet_name": "Golden Prime",
+     "priority": "P2",
+     "reason": "Week 1 \u00b7 Step #38 \u00b7 Start 58m 41s \u00b7 Build 8m 51s",
+     "status": "queued",
+     "step_seq": 38,
+     "target_id": 3,
+     "target_level": 13,
+     "target_name": "Kryptonite mine",
+     "topological_layer": 9,
+     "total_eta": "1h 7m",
+     "total_seconds": 4052.67,
      "transport_dispatch_delay_sec": 0.0,
      "transport_lead_sec": 0.0,
      "transport_request_at_sec": null,
@@ -3347,16 +3348,16 @@
     "completed_steps": 0,
     "critical_path_eta": "1h 9m",
     "critical_path_seconds": 4182.28,
-    "filtered_steps": 129,
+    "filtered_steps": 128,
     "lane_count": 4,
     "max_layer": 13,
     "planet_filter": null,
     "queued_count": 36,
     "ready_count": 4,
-    "remaining_steps": 129,
+    "remaining_steps": 128,
     "total_edges": 87,
     "total_nodes": 40,
-    "total_plan_steps": 129,
+    "total_plan_steps": 128,
     "waiting_count": 0,
     "week_filter": null,
     "window_size": 40,
@@ -3472,6 +3473,7 @@
   },
   "max_planets": 3,
   "meta_parameters": {
+   "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,
    "fleet_command_center_level": null,
@@ -3504,13 +3506,14 @@
   "pending_field_conflicts": [],
   "runs": [
    {
-    "actions_count": 129,
+    "actions_count": 128,
     "config_run_id": 2,
     "created_ts": 1700000060.0,
-    "discounted_reward_spice_eq": 2943831.45,
+    "discounted_reward_spice_eq": 2905992.23,
     "elapsed_ms": "<volatile>",
     "id": 1,
     "params": {
+     "ai_use_measured_travel_law": true,
      "attacks_per_day": null,
      "critical_queue_share": 0.9,
      "fleet_command_center_level": null,
@@ -3541,23 +3544,23 @@
     },
     "reward_weeks": 2,
     "summary": {
-     "actions_count": 129,
+     "actions_count": 128,
      "allow_demolition": false,
      "attacks_per_slot_per_hour": 0.0,
-     "avg_transport_travel_seconds": 1284.45,
+     "avg_transport_travel_seconds": 3394.68,
      "busiest_queue": "building queue of 03:120:11",
-     "busy_hours_of_that_queue": 24.86,
+     "busy_hours_of_that_queue": 25.05,
      "colonies_founded": 3,
      "colonies_target": 3,
      "cost_spent": {
-      "kryptonite": 2334678,
-      "metal": 145255,
-      "pig_iron": 4134609,
-      "spice": 18400
+      "kryptonite": 2329422,
+      "metal": 167655,
+      "pig_iron": 4098042,
+      "spice": 24800
      },
      "demolitions_planned": 0,
-     "discounted_reward": 2943831.45,
-     "discounted_reward_spice_eq": 2943831.45,
+     "discounted_reward": 2905992.23,
+     "discounted_reward_spice_eq": 2905992.23,
      "early_transports_dispatched": 10,
      "elapsed_ms": "<volatile>",
      "final_fleet_slots": 9,
@@ -3571,7 +3574,7 @@
      "initial_smelting_live_mode": "on",
      "initial_smelting_target_enabled": false,
      "initial_smelting_toggle_needed": true,
-     "last_week_spice_eq": 1702209.28,
+     "last_week_spice_eq": 1670226.87,
      "live_snapshot_ts": 1700000060.0,
      "loot_counted": {
       "kryptonite": 0,
@@ -3584,11 +3587,11 @@
      "lower_bound_hours": 70707124.68,
      "lower_bound_set_by": "building queue of 03:120:11",
      "max_building_levels_reached": {
-      "Blast furnace": "15/59",
+      "Blast furnace": "14/59",
       "Development center": "8/12",
       "Fleet base": "4/5",
       "Fusion plant": "20/56",
-      "Kryptonite mine": "21/52",
+      "Kryptonite mine": "22/52",
       "Kryptonite warehouse": "3/23",
       "Metal warehouse": "2/21",
       "Microsystem accelerator": "0/3",
@@ -3599,10 +3602,10 @@
       "Spice warehouse": "2/15",
       "Weapons factory": "5/13"
      },
-     "max_transport_travel_seconds": 1343.07,
-     "metal_smelted": 63001,
+     "max_transport_travel_seconds": 3934.74,
+     "metal_smelted": 79635,
      "payback": {
-      "accepted": 126,
+      "accepted": 124,
       "best_rejected": {
        "payback_days": 14.91,
        "step": "Spice mine L13 @ 03:120:07"
@@ -3611,7 +3614,7 @@
       "valuation": "starbase",
       "window_days": 14.0
      },
-     "planned_cargo_per_hour_24h": 6152.97,
+     "planned_cargo_per_hour_24h": 4038.0,
      "potential_starbases_per_day": 0.0153,
      "prices": {
       "kryptonite": 0.072588,
@@ -3619,7 +3622,7 @@
       "pig_iron": 0.0,
       "spice": 0.242408
      },
-     "recommended_cargo_capacity": 8782,
+     "recommended_cargo_capacity": 15232,
      "recommended_large_transports": 1,
      "research_levels_reached": {
       "Black hole research": "0/2",
@@ -3635,13 +3638,13 @@
      "reward_upper_bound": 2995597001.0,
      "reward_weeks": 2,
      "share_of_reward_ceiling_percent": 0.1,
-     "smelting_hours_total": 9.4852,
-     "smelting_toggles_count": 22,
+     "smelting_hours_total": 12.3657,
+     "smelting_toggles_count": 14,
      "spare_diverted": {
-      "kryptonite": 1349945,
-      "metal": 6300,
-      "pig_iron": 434390,
-      "spice": 112079
+      "kryptonite": 1360624,
+      "metal": 7964,
+      "pig_iron": 431063,
+      "spice": 109027
      },
      "spare_percent": {
       "kryptonite": 10.0,
@@ -3668,21 +3671,21 @@
      "started_from_live_state": true,
      "status": "horizon",
      "steps": 761,
-     "steps_completed": 127,
-     "steps_running": 2,
-     "steps_started": 129,
+     "steps_completed": 128,
+     "steps_running": 0,
+     "steps_started": 128,
      "stopped_at_hours": 336.0,
      "strategy": "discounted payback tuned by the genetic algorithm",
      "time": "never",
-     "total_net_spice_eq": 3114052.37,
-     "total_spice_eq_produced": 3114052.37,
+     "total_net_spice_eq": 3073014.91,
+     "total_spice_eq_produced": 3073014.91,
      "transport_dispatch_delay_minutes": 120.0,
-     "transports_dispatched": 94,
+     "transports_dispatched": 91,
      "waiting_for": null,
-     "week_1_spice_eq": 1411843.1,
+     "week_1_spice_eq": 1402788.04,
      "weekly_discount": 0.9
     },
-    "total_net_spice_eq": 3114052.37,
+    "total_net_spice_eq": 3073014.91,
     "trigger_source": "manual",
     "weekly_discount": 0.9
    }
@@ -3702,7 +3705,7 @@
     "speed_weight": 0.01598176877,
     "values": "scarcity"
    },
-   "best_reward": 2943831.446,
+   "best_reward": 2905992.226,
    "best_strategy": "discounted payback tuned by the genetic algorithm",
    "genetic_algorithm_ran": true,
    "tuned_genes": {
@@ -3715,7 +3718,7 @@
     "value_pig_iron": 1.159693,
     "value_spice": 1.531782
    },
-   "why": "discounted payback at Starbase values left 99.91 % headroom below ceiling"
+   "why": "discounted payback at Starbase values left 99.90 % headroom below ceiling"
   },
   "smelting": {
    "initial_live_all_enabled": true,
@@ -3744,7 +3747,7 @@
    "initial_target_enabled": false,
    "initial_target_pct": 0,
    "initial_toggle_needed": true,
-   "metal_smelted": 63001,
+   "metal_smelted": 79635,
    "planets": [
     {
      "b2_level": 9,
@@ -3824,9 +3827,9 @@
      "step_label": "Energy technology L7",
      "step_planet_coords": "account",
      "target_pct": 100,
-     "time_hours": 25.4781,
-     "time_sec": 91721.28,
-     "time_text": "25h 28m",
+     "time_hours": 28.1944,
+     "time_sec": 101499.86,
+     "time_text": "28h 11m",
      "week": 1
     },
     {
@@ -3841,9 +3844,9 @@
      "step_label": "Fusion plant L17",
      "step_planet_coords": "03:120:07",
      "target_pct": 0,
-     "time_hours": 25.8146,
-     "time_sec": 92932.64,
-     "time_text": "25h 48m",
+     "time_hours": 28.5309,
+     "time_sec": 102711.22,
+     "time_text": "28h 31m",
      "week": 1
     },
     {
@@ -3858,9 +3861,9 @@
      "step_label": "Development center L3",
      "step_planet_coords": "03:121:04",
      "target_pct": 100,
-     "time_hours": 102.97,
-     "time_sec": 370691.84,
-     "time_text": "4d 06h",
+     "time_hours": 103.3833,
+     "time_sec": 372179.79,
+     "time_text": "4d 07h",
      "week": 1
     },
     {
@@ -3875,9 +3878,9 @@
      "step_label": "Kryptonite mine L19",
      "step_planet_coords": "03:120:11",
      "target_pct": 0,
-     "time_hours": 102.997,
-     "time_sec": 370789.05,
-     "time_text": "4d 06h",
+     "time_hours": 103.4103,
+     "time_sec": 372277.0,
+     "time_text": "4d 07h",
      "week": 1
     },
     {
@@ -3887,14 +3890,14 @@
      "from_enabled": false,
      "from_mode": "off",
      "is_initial": false,
-     "reason": "ENABLE 100%: Metal shortfall for Energy technology L7",
+     "reason": "ENABLE 100%: Metal shortfall for Development center L3 on 03:121:04",
      "seq": 6,
-     "step_label": "Energy technology L7",
-     "step_planet_coords": "account",
+     "step_label": "Development center L3",
+     "step_planet_coords": "03:121:04",
      "target_pct": 100,
-     "time_hours": 122.3685,
-     "time_sec": 440526.52,
-     "time_text": "5d 02h",
+     "time_hours": 125.6065,
+     "time_sec": 452183.33,
+     "time_text": "5d 05h",
      "week": 1
     },
     {
@@ -3904,14 +3907,14 @@
      "from_enabled": true,
      "from_mode": "on",
      "is_initial": false,
-     "reason": "DISABLE 0%: Metal satisfied for Fusion plant L18 on 03:120:11",
+     "reason": "DISABLE 0%: Metal satisfied for Kryptonite mine L19 on 03:120:07",
      "seq": 7,
-     "step_label": "Fusion plant L18",
-     "step_planet_coords": "03:120:11",
+     "step_label": "Kryptonite mine L19",
+     "step_planet_coords": "03:120:07",
      "target_pct": 0,
-     "time_hours": 122.5902,
-     "time_sec": 441324.68,
-     "time_text": "5d 02h",
+     "time_hours": 125.6245,
+     "time_sec": 452248.14,
+     "time_text": "5d 05h",
      "week": 1
     },
     {
@@ -3926,9 +3929,9 @@
      "step_label": "Development center L3",
      "step_planet_coords": "03:121:04",
      "target_pct": 100,
-     "time_hours": 124.9633,
-     "time_sec": 449867.75,
-     "time_text": "5d 04h",
+     "time_hours": 137.0754,
+     "time_sec": 493471.53,
+     "time_text": "5d 17h",
      "week": 1
     },
     {
@@ -3938,14 +3941,14 @@
      "from_enabled": true,
      "from_mode": "on",
      "is_initial": false,
-     "reason": "DISABLE 0%: Metal satisfied for Kryptonite mine L19 on 03:120:07",
+     "reason": "DISABLE 0%: Metal satisfied for Fusion plant L18 on 03:120:11",
      "seq": 9,
-     "step_label": "Kryptonite mine L19",
-     "step_planet_coords": "03:120:07",
+     "step_label": "Fusion plant L18",
+     "step_planet_coords": "03:120:11",
      "target_pct": 0,
-     "time_hours": 124.9813,
-     "time_sec": 449932.56,
-     "time_text": "5d 04h",
+     "time_hours": 138.9058,
+     "time_sec": 500060.84,
+     "time_text": "5d 18h",
      "week": 1
     },
     {
@@ -3960,10 +3963,10 @@
      "step_label": "Development center L3",
      "step_planet_coords": "03:121:04",
      "target_pct": 100,
-     "time_hours": 149.0739,
-     "time_sec": 536666.17,
-     "time_text": "6d 05h",
-     "week": 1
+     "time_hours": 177.2338,
+     "time_sec": 638041.76,
+     "time_text": "7d 09h",
+     "week": 2
     },
     {
      "action": "disable",
@@ -3972,15 +3975,15 @@
      "from_enabled": true,
      "from_mode": "on",
      "is_initial": false,
-     "reason": "DISABLE 0%: Metal satisfied for Fusion plant L19 on 03:120:07",
+     "reason": "DISABLE 0%: Metal satisfied for Fusion plant L19 on 03:120:11",
      "seq": 11,
      "step_label": "Fusion plant L19",
-     "step_planet_coords": "03:120:07",
+     "step_planet_coords": "03:120:11",
      "target_pct": 0,
-     "time_hours": 149.1099,
-     "time_sec": 536795.8,
-     "time_text": "6d 05h",
-     "week": 1
+     "time_hours": 178.5554,
+     "time_sec": 642799.6,
+     "time_text": "7d 10h",
+     "week": 2
     },
     {
      "action": "enable",
@@ -3994,10 +3997,10 @@
      "step_label": "Development center L3",
      "step_planet_coords": "03:121:04",
      "target_pct": 100,
-     "time_hours": 159.6241,
-     "time_sec": 574646.92,
-     "time_text": "6d 15h",
-     "week": 1
+     "time_hours": 283.3949,
+     "time_sec": 1020221.5,
+     "time_text": "11d 19h",
+     "week": 2
     },
     {
      "action": "disable",
@@ -4006,150 +4009,14 @@
      "from_enabled": true,
      "from_mode": "on",
      "is_initial": false,
-     "reason": "DISABLE 0%: Metal satisfied for Kryptonite mine L20 on 03:120:07",
+     "reason": "DISABLE 0%: Metal satisfied for Kryptonite mine L22 on 03:120:11",
      "seq": 13,
-     "step_label": "Kryptonite mine L20",
-     "step_planet_coords": "03:120:07",
-     "target_pct": 0,
-     "time_hours": 160.9808,
-     "time_sec": 579530.81,
-     "time_text": "6d 16h",
-     "week": 1
-    },
-    {
-     "action": "enable",
-     "affected_planets": [],
-     "enabled": true,
-     "from_enabled": false,
-     "from_mode": "off",
-     "is_initial": false,
-     "reason": "ENABLE 100%: Metal shortfall for Development center L3 on 03:121:04",
-     "seq": 14,
-     "step_label": "Development center L3",
-     "step_planet_coords": "03:121:04",
-     "target_pct": 100,
-     "time_hours": 180.0435,
-     "time_sec": 648156.51,
-     "time_text": "7d 12h",
-     "week": 2
-    },
-    {
-     "action": "disable",
-     "affected_planets": [],
-     "enabled": false,
-     "from_enabled": true,
-     "from_mode": "on",
-     "is_initial": false,
-     "reason": "DISABLE 0%: Metal satisfied for Kryptonite mine L20 on 03:120:11",
-     "seq": 15,
-     "step_label": "Kryptonite mine L20",
-     "step_planet_coords": "03:120:11",
-     "target_pct": 0,
-     "time_hours": 180.0975,
-     "time_sec": 648350.97,
-     "time_text": "7d 12h",
-     "week": 2
-    },
-    {
-     "action": "enable",
-     "affected_planets": [],
-     "enabled": true,
-     "from_enabled": false,
-     "from_mode": "off",
-     "is_initial": false,
-     "reason": "ENABLE 100%: Metal shortfall for Development center L3 on 03:121:04",
-     "seq": 16,
-     "step_label": "Development center L3",
-     "step_planet_coords": "03:121:04",
-     "target_pct": 100,
-     "time_hours": 227.8597,
-     "time_sec": 820294.92,
-     "time_text": "9d 11h",
-     "week": 2
-    },
-    {
-     "action": "disable",
-     "affected_planets": [],
-     "enabled": false,
-     "from_enabled": true,
-     "from_mode": "on",
-     "is_initial": false,
-     "reason": "DISABLE 0%: Metal satisfied for Fusion plant L19 on 03:120:11",
-     "seq": 17,
-     "step_label": "Fusion plant L19",
-     "step_planet_coords": "03:120:11",
-     "target_pct": 0,
-     "time_hours": 230.3099,
-     "time_sec": 829115.74,
-     "time_text": "9d 14h",
-     "week": 2
-    },
-    {
-     "action": "enable",
-     "affected_planets": [],
-     "enabled": true,
-     "from_enabled": false,
-     "from_mode": "off",
-     "is_initial": false,
-     "reason": "ENABLE 100%: Metal shortfall for Development center L4 on 03:121:04",
-     "seq": 18,
-     "step_label": "Development center L4",
-     "step_planet_coords": "03:121:04",
-     "target_pct": 100,
-     "time_hours": 242.7292,
-     "time_sec": 873824.98,
-     "time_text": "10d 02h",
-     "week": 2
-    },
-    {
-     "action": "disable",
-     "affected_planets": [],
-     "enabled": false,
-     "from_enabled": true,
-     "from_mode": "on",
-     "is_initial": false,
-     "reason": "DISABLE 0%: Metal satisfied for Fusion plant L20 on 03:120:07",
-     "seq": 19,
-     "step_label": "Fusion plant L20",
-     "step_planet_coords": "03:120:07",
-     "target_pct": 0,
-     "time_hours": 244.6269,
-     "time_sec": 880656.83,
-     "time_text": "10d 04h",
-     "week": 2
-    },
-    {
-     "action": "enable",
-     "affected_planets": [],
-     "enabled": true,
-     "from_enabled": false,
-     "from_mode": "off",
-     "is_initial": false,
-     "reason": "ENABLE 100%: Metal shortfall for Development center L4 on 03:121:04",
-     "seq": 20,
-     "step_label": "Development center L4",
-     "step_planet_coords": "03:121:04",
-     "target_pct": 100,
-     "time_hours": 289.8285,
-     "time_sec": 1043382.55,
-     "time_text": "12d 01h",
-     "week": 2
-    },
-    {
-     "action": "disable",
-     "affected_planets": [],
-     "enabled": false,
-     "from_enabled": true,
-     "from_mode": "on",
-     "is_initial": false,
-     "reason": "DISABLE 0%: Metal satisfied for Kryptonite mine L22 on 03:120:07",
-     "seq": 21,
      "step_label": "Kryptonite mine L22",
-     "step_planet_coords": "03:120:07",
+     "step_planet_coords": "03:120:11",
      "target_pct": 0,
-     "time_hours": 291.877,
-     "time_sec": 1050757.21,
-     "time_text": "12d 03h",
+     "time_hours": 285.3514,
+     "time_sec": 1027265.03,
+     "time_text": "11d 21h",
      "week": 2
     },
     {
@@ -4159,133 +4026,93 @@
      "from_enabled": false,
      "from_mode": "off",
      "is_initial": false,
-     "reason": "ENABLE 100%: Metal shortfall for Development center L5 on 03:121:04",
-     "seq": 22,
-     "step_label": "Development center L5",
+     "reason": "ENABLE 100%: Metal shortfall for Development center L4 on 03:121:04",
+     "seq": 14,
+     "step_label": "Development center L4",
      "step_planet_coords": "03:121:04",
      "target_pct": 100,
-     "time_hours": 334.9612,
-     "time_sec": 1205860.2,
-     "time_text": "13d 22h",
+     "time_hours": 329.1243,
+     "time_sec": 1184847.4,
+     "time_text": "13d 17h",
      "week": 2
     }
    ],
-   "smelting_hours_total": 9.4852,
+   "smelting_hours_total": 12.3657,
    "smelting_spans": [
     {
      "duration_sec": 1211.36,
      "duration_text": "20m 11s",
-     "end_hours": 25.8146,
-     "end_sec": 92932.64,
-     "end_text": "25h 48m",
-     "start_hours": 25.4781,
-     "start_sec": 91721.28,
-     "start_text": "25h 28m"
+     "end_hours": 28.5309,
+     "end_sec": 102711.22,
+     "end_text": "28h 31m",
+     "start_hours": 28.1944,
+     "start_sec": 101499.86,
+     "start_text": "28h 11m"
     },
     {
      "duration_sec": 97.21,
      "duration_text": "1m 37s",
-     "end_hours": 102.997,
-     "end_sec": 370789.05,
-     "end_text": "4d 06h",
-     "start_hours": 102.97,
-     "start_sec": 370691.84,
-     "start_text": "4d 06h"
-    },
-    {
-     "duration_sec": 798.17,
-     "duration_text": "13m 18s",
-     "end_hours": 122.5902,
-     "end_sec": 441324.68,
-     "end_text": "5d 02h",
-     "start_hours": 122.3685,
-     "start_sec": 440526.52,
-     "start_text": "5d 02h"
+     "end_hours": 103.4103,
+     "end_sec": 372277.0,
+     "end_text": "4d 07h",
+     "start_hours": 103.3833,
+     "start_sec": 372179.79,
+     "start_text": "4d 07h"
     },
     {
      "duration_sec": 64.81,
      "duration_text": "1m 05s",
-     "end_hours": 124.9813,
-     "end_sec": 449932.56,
-     "end_text": "5d 04h",
-     "start_hours": 124.9633,
-     "start_sec": 449867.75,
-     "start_text": "5d 04h"
+     "end_hours": 125.6245,
+     "end_sec": 452248.14,
+     "end_text": "5d 05h",
+     "start_hours": 125.6065,
+     "start_sec": 452183.33,
+     "start_text": "5d 05h"
     },
     {
-     "duration_sec": 129.64,
-     "duration_text": "2m 10s",
-     "end_hours": 149.1099,
-     "end_sec": 536795.8,
-     "end_text": "6d 05h",
-     "start_hours": 149.0739,
-     "start_sec": 536666.17,
-     "start_text": "6d 05h"
+     "duration_sec": 6589.31,
+     "duration_text": "1h 49m",
+     "end_hours": 138.9058,
+     "end_sec": 500060.84,
+     "end_text": "5d 18h",
+     "start_hours": 137.0754,
+     "start_sec": 493471.53,
+     "start_text": "5d 17h"
     },
     {
-     "duration_sec": 4883.89,
-     "duration_text": "1h 21m",
-     "end_hours": 160.9808,
-     "end_sec": 579530.81,
-     "end_text": "6d 16h",
-     "start_hours": 159.6241,
-     "start_sec": 574646.92,
-     "start_text": "6d 15h"
+     "duration_sec": 4757.84,
+     "duration_text": "1h 19m",
+     "end_hours": 178.5554,
+     "end_sec": 642799.6,
+     "end_text": "7d 10h",
+     "start_hours": 177.2338,
+     "start_sec": 638041.76,
+     "start_text": "7d 09h"
     },
     {
-     "duration_sec": 194.46,
-     "duration_text": "3m 14s",
-     "end_hours": 180.0975,
-     "end_sec": 648350.97,
-     "end_text": "7d 12h",
-     "start_hours": 180.0435,
-     "start_sec": 648156.51,
-     "start_text": "7d 12h"
+     "duration_sec": 7043.53,
+     "duration_text": "1h 57m",
+     "end_hours": 285.3514,
+     "end_sec": 1027265.03,
+     "end_text": "11d 21h",
+     "start_hours": 283.3949,
+     "start_sec": 1020221.5,
+     "start_text": "11d 19h"
     },
     {
-     "duration_sec": 8820.82,
-     "duration_text": "2h 27m",
-     "end_hours": 230.3099,
-     "end_sec": 829115.74,
-     "end_text": "9d 14h",
-     "start_hours": 227.8597,
-     "start_sec": 820294.92,
-     "start_text": "9d 11h"
-    },
-    {
-     "duration_sec": 6831.85,
-     "duration_text": "1h 53m",
-     "end_hours": 244.6269,
-     "end_sec": 880656.83,
-     "end_text": "10d 04h",
-     "start_hours": 242.7292,
-     "start_sec": 873824.98,
-     "start_text": "10d 02h"
-    },
-    {
-     "duration_sec": 7374.67,
-     "duration_text": "2h 02m",
-     "end_hours": 291.877,
-     "end_sec": 1050757.21,
-     "end_text": "12d 03h",
-     "start_hours": 289.8285,
-     "start_sec": 1043382.55,
-     "start_text": "12d 01h"
-    },
-    {
-     "duration_sec": 3739.8,
-     "duration_text": "1h 02m",
+     "duration_sec": 24752.6,
+     "duration_text": "6h 52m",
      "end_hours": 336.0,
      "end_sec": 1209600.0,
      "end_text": "14d 00h",
-     "start_hours": 334.9612,
-     "start_sec": 1205860.2,
-     "start_text": "13d 22h"
+     "start_hours": 329.1243,
+     "start_sec": 1184847.4,
+     "start_text": "13d 17h"
     }
    ],
-   "smelting_spans_count": 11,
-   "smelting_time_text": "9h 29m",
-   "smelting_toggles_count": 22,
+   "smelting_spans_count": 7,
+   "smelting_time_text": "12h 21m",
+   "smelting_toggles_count": 14,
    "total_b2_planets": 2
   },
   "steps_page": {
@@ -5268,75 +5095,75 @@
    ],
    "page": 1,
    "page_size": 25,
-   "total": 129
+   "total": 128
   },
   "transport_demand": {
-   "avg_one_way_seconds": 1284.45,
-   "cargo_24h": 147671,
-   "cargo_4h": 34986,
-   "cargo_per_hour_24h": 6152.97,
-   "cargo_per_hour_4h": 8746.57,
-   "max_single_shipment_cargo": 46623,
+   "avg_one_way_seconds": 3394.68,
+   "cargo_24h": 96912,
+   "cargo_4h": 29039,
+   "cargo_per_hour_24h": 4038.0,
+   "cargo_per_hour_4h": 7259.84,
+   "max_single_shipment_cargo": 33974,
    "realized_utilization": 0.5,
-   "recommended_cargo_capacity": 8782,
+   "recommended_cargo_capacity": 15232,
    "recommended_large_transports": 1,
-   "recommended_small_transports": 2,
-   "round_trips_per_hour": 1.4014,
-   "shipment_steps_24h": 13,
-   "shipment_steps_4h": 3,
+   "recommended_small_transports": 3,
+   "round_trips_per_hour": 0.5302,
+   "shipment_steps_24h": 12,
+   "shipment_steps_4h": 2,
    "utilization_assumed": 0.5
   },
   "transport_matrix": {
-   "avg_one_way_seconds": 1284.45,
+   "avg_one_way_seconds": 3394.68,
    "dispatch_delay_minutes": 120.0,
    "dispatch_delay_seconds": 7200.0,
-   "max_one_way_seconds": 1343.07,
+   "max_one_way_seconds": 3934.74,
    "pairs": [
     {
      "distance_units": 1020.0,
      "hull": "s1",
-     "lead_seconds": 8367.21,
-     "one_way_seconds": 1167.21,
+     "lead_seconds": 9514.55,
+     "one_way_seconds": 2314.55,
      "origin_coords": "03:120:07",
      "target_coords": "03:120:11"
     },
     {
      "distance_units": 1175.0,
      "hull": "s1",
-     "lead_seconds": 8543.07,
-     "one_way_seconds": 1343.07,
+     "lead_seconds": 11134.74,
+     "one_way_seconds": 3934.74,
      "origin_coords": "03:120:07",
      "target_coords": "03:121:04"
     },
     {
      "distance_units": 1020.0,
      "hull": "s1",
-     "lead_seconds": 8367.21,
-     "one_way_seconds": 1167.21,
+     "lead_seconds": 9514.55,
+     "one_way_seconds": 2314.55,
      "origin_coords": "03:120:11",
      "target_coords": "03:120:07"
     },
     {
      "distance_units": 1175.0,
      "hull": "s1",
-     "lead_seconds": 8543.07,
-     "one_way_seconds": 1343.07,
+     "lead_seconds": 11134.74,
+     "one_way_seconds": 3934.74,
      "origin_coords": "03:120:11",
      "target_coords": "03:121:04"
     },
     {
      "distance_units": 1175.0,
      "hull": "s1",
-     "lead_seconds": 8543.07,
-     "one_way_seconds": 1343.07,
+     "lead_seconds": 11134.74,
+     "one_way_seconds": 3934.74,
      "origin_coords": "03:121:04",
      "target_coords": "03:120:07"
     },
     {
      "distance_units": 1175.0,
      "hull": "s1",
-     "lead_seconds": 8543.07,
-     "one_way_seconds": 1343.07,
+     "lead_seconds": 11134.74,
+     "one_way_seconds": 3934.74,
      "origin_coords": "03:121:04",
      "target_coords": "03:120:11"
     }
@@ -5344,25 +5171,25 @@
   },
   "weekly_breakdown": [
    {
-    "cumulative_discounted_spice_eq": 1411843.1,
+    "cumulative_discounted_spice_eq": 1402788.04,
     "discount_weight": 1.0,
-    "discounted_spice_eq": 1411843.1,
-    "kryptonite": 4339106.27,
-    "metal": 981333.53,
-    "pig_iron": 47674.98,
-    "spice": 476636.8,
-    "spice_eq": 1411843.1,
+    "discounted_spice_eq": 1402788.04,
+    "kryptonite": 4361429.1,
+    "metal": 972534.47,
+    "pig_iron": 65276.21,
+    "spice": 468896.23,
+    "spice_eq": 1402788.04,
     "week": 1
    },
    {
-    "cumulative_discounted_spice_eq": 2943831.45,
+    "cumulative_discounted_spice_eq": 2905992.23,
     "discount_weight": 0.9,
-    "discounted_spice_eq": 1531988.35,
-    "kryptonite": 7810402.06,
-    "metal": 1006284.38,
-    "pig_iron": 0.0,
-    "spice": 532078.3,
-    "spice_eq": 1702209.28,
+    "discounted_spice_eq": 1503204.18,
+    "kryptonite": 7884189.36,
+    "metal": 973728.0,
+    "pig_iron": 65112.77,
+    "spice": 512350.75,
+    "spice_eq": 1670226.87,
     "week": 2
    }
   ]
