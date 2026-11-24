@@ -309,6 +309,7 @@ export interface AlienWavePageData {
   spice_looted: number | null;
   spice_limit: number | null;
   assembled_ships: AlienAssembledShipData[];
+  unassembled_explicit: boolean;
 }
 
 export interface AlienWaveSetupResponse {
@@ -454,6 +455,8 @@ export interface AlienAttackResponse {
   result_hole_json?: string | null;
   hole_container_displayed?: boolean | null;
   polls?: number | null;
+  probe?: boolean;
+  verdict?: string | null;
   [key: string]: any;
 }
 
@@ -544,6 +547,7 @@ export interface SpacePassClaimResponse {
 export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
+  autonomy_profile?: "safe" | "autonomous" | "custom" | string;
   playstyle?: "fleeter" | "hybrid" | "miner" | string;
   merchant_mode?: boolean;
   auto_throttle_blast_furnace?: boolean;
@@ -613,6 +617,9 @@ export interface StrategyConfigData {
   starbase_min_weapons_factory_level?: number;
   starbase_first_squadron?: number;
   starbase_sink_enabled?: boolean;
+  starbase_colony_shipyards_enabled?: boolean;
+  starbase_station_to_hub_enabled?: boolean;
+  starbase_shipyard_max_planets?: number;
   starbases_fly_missions?: boolean;
   shipyard_targets?: Record<string, number>;
   fleet_research_targets?: Record<string, number>;
@@ -1331,6 +1338,8 @@ export interface BotControlPayload {
   captcha_blocked?: boolean;
   captcha_message?: string | null;
   universe_mismatch_blocked?: boolean;
+  login_blocked?: boolean;
+  login_message?: string | null;
   space_pass_status?: SpacePassStatusPayload | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
@@ -1596,6 +1605,13 @@ export interface AlienStatusHoleData {
   attacked: boolean;
 }
 
+export interface AlienClassVerdictData {
+  verdict: string;
+  issue: boolean | string | null;
+  hole_level: number | null;
+  ts: number;
+}
+
 export interface AlienStatusData {
   window?: string;
   time_left?: string;
@@ -1615,6 +1631,9 @@ export interface AlienStatusData {
   holes?: AlienStatusHoleData[];
   hole_blocks?: Record<string, number>;
   blocked_classes?: Record<string, number>;
+  class_verdicts?: Record<string, AlienClassVerdictData>;
+  probe_timestamps?: number[];
+  no_attackable_notified_window?: string;
   last_scan_ts?: number;
   last_navi_check_ts?: number;
   navi_has_alien?: boolean | null;
@@ -1770,6 +1789,8 @@ export interface SettingsSchemaPayload {
   all_keys: string[];
   bool_keys: string[];
   number_defaults: Record<string, number>;
+  autonomy_profiles?: string[];
+  appliable_profiles?: string[];
 }
 
 export interface PageFrameInfo {
@@ -1822,6 +1843,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "planner_modes": [
     "priority",
     "ai_planner"
+  ],
+  "autonomy_profiles": [
+    "safe",
+    "autonomous",
+    "custom"
+  ],
+  "appliable_profiles": [
+    "safe",
+    "autonomous"
   ],
   "removed_keys": [
     "ga_horizon_steps",
@@ -2112,6 +2142,37 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "After starbase_first_squadron is met, emits a P2 BUILD_SHIP s16 x1 order at the hub whenever the hub's own stock covers one Imperial starbase above the cost reserved for the hub's next build and research steps. Never requests inter-planet transports.",
           "control": "checkbox",
           "defaultValue": true
+        },
+        {
+          "key": "starbase_colony_shipyards_enabled",
+          "id": "cfg-starbase_colony_shipyards_enabled",
+          "title": "Colony Starbase Shipyards",
+          "boundsLabel": "default: true · boolean",
+          "description": "Enables P2 BUILD_SHIP s16 x1 orders on non-hub colonies whose Weapons factory reaches starbase_min_weapons_factory_level, and unlocks colony b9 1->13 capacity expansion under Starbase payback when empire demand (income + 3-day stock backlog) exceeds hub shipyard capacity.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "starbase_station_to_hub_enabled",
+          "id": "cfg-starbase_station_to_hub_enabled",
+          "title": "Gather Colony Starbases to Hub",
+          "boundsLabel": "default: true · boolean",
+          "description": "Emits P2 STATION flights carrying only Imperial starbases (s16) from colonies back to the hub once a colony has no starbase queued, at most once every 2 hours per colony. Leaves starbases_fly_missions false for raids and generic ship stationing.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "starbase_shipyard_max_planets",
+          "id": "cfg-starbase_shipyard_max_planets",
+          "title": "Max Starbase Shipyard Planets",
+          "boundsLabel": "default: 0 · 0 = automatic (0–50)",
+          "description": "When 0, additional colony shipyards are unlocked automatically whenever capacity payback justifies them against hub Microsystem accelerator (b17). Values > 0 cap total active/expanded b9 >= threshold planets.",
+          "control": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 50,
+          "step": 1,
+          "unit": "planets"
         },
         {
           "key": "solar_cells_mode",
@@ -2812,6 +2873,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     }
   ],
   "all_keys": [
+    "autonomy_profile",
     "planner_mode",
     "ai_adaptive_execution",
     "ai_resource_spare_pct",
@@ -2839,6 +2901,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_min_weapons_factory_level",
     "starbase_first_squadron",
     "starbase_sink_enabled",
+    "starbase_colony_shipyards_enabled",
+    "starbase_station_to_hub_enabled",
+    "starbase_shipyard_max_planets",
     "solar_cells_mode",
     "solar_cells_trial_planet_id",
     "solar_vs_fusion_cost_ratio",
@@ -2918,6 +2983,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_synth_nodes",
     "starbase_program_enabled",
     "starbase_sink_enabled",
+    "starbase_colony_shipyards_enabled",
+    "starbase_station_to_hub_enabled",
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "allow_colonize",
@@ -2945,6 +3012,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "storage_warn_ratio": 0.85,
     "starbase_min_weapons_factory_level": 13,
     "starbase_first_squadron": 3,
+    "starbase_shipyard_max_planets": 0,
     "solar_vs_fusion_cost_ratio": 0.5,
     "solar_cells_max_per_planet": 1000,
     "home_galaxy_sweeps_per_day": 2,

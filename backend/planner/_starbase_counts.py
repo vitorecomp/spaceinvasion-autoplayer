@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import re
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from backend.core import catalog
 from backend.core._inflight import count_in_flight_ships_by_planet, parse_ship_counts_text
-from backend.core.coercion import coerce_int, coerce_optional_int
-from backend.core.coords import normalize_coords
+from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
+from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.model import Resources, normalize_planet_type
+from backend.core.planet_limit import should_latch_program_phase
 from backend.planner import research_program
 
 STARBASE_PROGRAM_PREFIX: str = "Starbase program:"
+STARBASE_GATHER_COOLDOWN_S: float = 7200.0
 STARBASE_SHIP_ID: int = 16
 STARBASE_SHIP_KEY: str = "s16"
 STARBASE_SHIP_SLUG: str = "imperial-starbase"
@@ -98,6 +100,16 @@ class _QueueProto(Protocol):
     def target_level(self) -> int | None: ...
     @property
     def origin_coords(self) -> str: ...
+
+
+@runtime_checkable
+class _HostileQueueProto(Protocol):
+    hostile: bool
+
+
+@runtime_checkable
+class _RaidStatsStateProto(Protocol):
+    raid_stats: Mapping[str, object] | None
 
 
 class _PlanetProto(Protocol):
@@ -234,6 +246,103 @@ def count_queued_starbases(state: _StateProto) -> int:
     return sum(_queued_starbases_in_job(job) for job in (state.active_queues or ()))
 
 
+def _job_on_planet(state: _StateProto, planet: _PlanetProto, job: _QueueProto) -> bool:
+    norm_c = normalize_coords(planet.coords)
+    q_orig = normalize_coords(job.origin_coords)
+    if q_orig:
+        return bool(norm_c) and q_orig == norm_c
+    if state.active_planet_id is not None:
+        return int(planet.planet_id) == int(state.active_planet_id)
+    hub = select_hub_planet(state)
+    return hub is not None and int(planet.planet_id) == int(hub.planet_id)
+
+
+def _is_shipyard_queue_job(job: _QueueProto) -> bool:
+    cat = str(job.category or "").strip().lower()
+    name = str(job.name or "").strip().lower()
+    detail = str(job.detail or "").strip().lower()
+    comb = f"{name} {detail}"
+    if "hostile" in comb or "enemy" in comb or "feind" in comb:
+        return False
+    return cat in _SHIPYARD_QUEUE_CATEGORIES or (cat == "fleet" and detail.startswith(("shipyard", "weapons factory")))
+
+
+def count_planet_queued_starbases(state: _StateProto, planet: _PlanetProto) -> int:
+    """Return Imperial starbases (`s16`) queued specifically in `planet`'s shipyard queue."""
+    return sum(
+        _queued_starbases_in_job(job) for job in (state.active_queues or ()) if _job_on_planet(state, planet, job)
+    )
+
+
+def planet_has_queued_shipyard(state: _StateProto, planet: _PlanetProto) -> bool:
+    """Return True when `planet` has any friendly shipyard / Weapons factory construction queued."""
+    return any(
+        _is_shipyard_queue_job(job) and _job_on_planet(state, planet, job) for job in (state.active_queues or ())
+    )
+
+
+def has_outbound_starbase_station(state: _StateProto, origin: _PlanetProto, dest: _PlanetProto) -> bool:
+    """Return True when an outbound `STATION` flight carrying (or unlabeled) `s16` is heading `origin -> dest`."""
+    norm_dest = normalize_coords(dest.coords)
+    if not norm_dest:
+        return False
+    for job in state.active_queues or ():
+        if str(job.category or "").strip().lower() != "fleet":
+            continue
+        if isinstance(job, _HostileQueueProto) and bool(job.hostile):
+            continue
+        name_s = str(job.name or "").strip()
+        detail_s = str(job.detail or "").strip()
+        name_l, detail_l = name_s.lower(), detail_s.lower()
+        if detail_l.startswith(("shipyard", "weapons factory")):
+            continue
+        comb = f"{name_l} {detail_l}"
+        if (
+            "hostile" in comb
+            or "enemy" in comb
+            or "feind" in comb
+            or name_l.startswith("incoming")
+            or detail_l.startswith("incoming")
+        ):
+            continue
+        if (
+            "station" not in name_l
+            or "↩" in name_s
+            or "return" in detail_l
+            or "rück" in detail_l
+            or "rueck" in detail_l
+        ):
+            continue
+        if not _job_on_planet(state, origin, job):
+            continue
+        dest_part = (
+            name_s.split("→", 1)[1] if "→" in name_s else (name_s.split("->", 1)[1] if "->" in name_s else name_s)
+        )
+        dest_c = extract_coords_from_text(dest_part) or extract_coords_from_text(name_s)
+        if not dest_c or normalize_coords(dest_c) != norm_dest:
+            continue
+        parsed = parse_ship_counts_text(detail_s)
+        if not parsed or parsed.get(STARBASE_SHIP_KEY, 0) > 0:
+            return True
+    return False
+
+
+def starbase_station_cooldowns_from_state(state: object) -> dict[int, float]:
+    """Extract `{planet_id: latest_gather_ts}` from `state.raid_stats['starbase_station_cooldowns']`."""
+    if not isinstance(state, _RaidStatsStateProto) or not isinstance(state.raid_stats, Mapping):
+        return {}
+    raw = state.raid_stats.get("starbase_station_cooldowns")
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[int, float] = {}
+    for k, v in raw.items():
+        pid = coerce_int(k, 0)
+        ts = coerce_finite_float(v, 0.0)
+        if pid > 0 and ts > 0.0:
+            out[pid] = ts
+    return out
+
+
 def starbase_counts(state: _StateProto) -> tuple[int, int, int]:
     """Return `(docked, in_flight, queued)` Imperial starbase counts."""
     return count_docked_starbases(state), count_in_flight_starbases(state), count_queued_starbases(state)
@@ -245,10 +354,10 @@ def select_hub_planet(state: _StateProto) -> _PlanetProto | None:
 
 
 def program_unlock_active(state: _StateProto, config: object | None = None) -> bool:
-    """Return True when the Imperial starbase program is unlocked (`max_planets` + research active/done)."""
+    """Return True when starbase program is unlocked (latched or `min(max_planets, effective)` + research)."""
     if not cfg_bool(config, "starbase_program_enabled", True):
         return False
-    if normal_planet_count(state) < config_max_planets(config):
+    if not should_latch_program_phase(state, config):
         return False
     researches = state.researches or {}
     if max(0, coerce_int(researches.get(BLACK_HOLE_KEY, 0), 0)) >= BLACK_HOLE_REQUIRED_LEVEL:

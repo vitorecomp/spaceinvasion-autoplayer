@@ -39,6 +39,7 @@ export const ConfigView: React.FC = () => {
 
   const botCtrl = dashboard?.bot_control || {};
   const modeVal = uiPrefs.modeOverride || botCtrl.mode_override || "auto";
+  const autonomyProfile = String(dashboard?.config?.autonomy_profile || "safe").toLowerCase();
   const activeDbBackend: "postgres" | "sqlite" =
     String(
       dashboard?.db_backend?.backend || dashboard?.db_summary?.backend || "postgres"
@@ -81,6 +82,56 @@ export const ConfigView: React.FC = () => {
     }
   }, [configHydrationTick, dashboard?.config, getRuntime, hydrateFromConfig]);
 
+  const applyReturnedConfig = useCallback(
+    (res: Record<string, any>) => {
+      if (!res.config || typeof res.config !== "object") return;
+      const curDash = getSnapshot().dashboard || dashboard;
+      const nextDash = curDash
+        ? {
+            ...curDash,
+            config: res.config,
+            planner_mode: res.config.planner_mode || curDash.planner_mode,
+            effective_planner_mode:
+              res.effective_planner_mode ??
+              res.config.planner_mode ??
+              curDash.effective_planner_mode,
+            fallback_reason: res.fallback_reason ?? null,
+            live_ai_unlocked: res.live_ai_unlocked ?? curDash.live_ai_unlocked,
+          }
+        : {
+            config: res.config,
+            planner_mode: res.config.planner_mode || "priority",
+            effective_planner_mode:
+              res.effective_planner_mode ?? res.config.planner_mode ?? "priority",
+            fallback_reason: res.fallback_reason ?? null,
+            live_ai_unlocked: res.live_ai_unlocked,
+          };
+      setDashboard(nextDash);
+      hydrateFromConfig(res.config);
+    },
+    [dashboard, getSnapshot, hydrateFromConfig, setDashboard]
+  );
+
+  const onApplyProfile = async (profile: "safe" | "autonomous") => {
+    const isAiProfile = profile === "autonomous";
+    if (isAiProfile) beginGaCalc();
+    bumpDashboardSeq();
+    setConfigSaving((c) => c + 1);
+    try {
+      const res = await apiCommand({ command: "apply_profile", profile });
+      bumpDashboardSeq();
+      setConfigDirty(false);
+      applyReturnedConfig(res);
+      showFeedback(`Applied '${profile}' autonomy profile — Commander & API updated.`, "ok");
+      await loadDashboard({ refresh: false, preserveConfig: false, force: true });
+    } catch (err: any) {
+      showFeedback(`Applying profile failed: ${err.message}`, feedbackKindForError(err));
+    } finally {
+      setConfigSaving((c) => Math.max(0, c - 1));
+      if (isAiProfile) endGaCalc();
+    }
+  };
+
   const markFieldChanged = (key: string, val: any) => {
     setConfigDirty(true);
     setFormValues((prev) => ({ ...prev, [key]: val }));
@@ -117,31 +168,7 @@ export const ConfigView: React.FC = () => {
       const res = await apiCommand({ command: "update_config", config: payload });
       bumpDashboardSeq();
       setConfigDirty(false);
-      if (res.config && typeof res.config === "object") {
-        const curDash = getSnapshot().dashboard || dashboard;
-        const nextDash = curDash
-          ? {
-              ...curDash,
-              config: res.config,
-              planner_mode: res.config.planner_mode || curDash.planner_mode,
-              effective_planner_mode:
-                res.effective_planner_mode ??
-                res.config.planner_mode ??
-                curDash.effective_planner_mode,
-              fallback_reason: res.fallback_reason ?? null,
-              live_ai_unlocked: res.live_ai_unlocked ?? curDash.live_ai_unlocked,
-            }
-          : {
-              config: res.config,
-              planner_mode: res.config.planner_mode || "priority",
-              effective_planner_mode:
-                res.effective_planner_mode ?? res.config.planner_mode ?? "priority",
-              fallback_reason: res.fallback_reason ?? null,
-              live_ai_unlocked: res.live_ai_unlocked,
-            };
-        setDashboard(nextDash);
-        hydrateFromConfig(res.config);
-      }
+      applyReturnedConfig(res);
       showFeedback("Saved strategy config to database — Commander & API updated.", "ok");
       await loadDashboard({ refresh: false, preserveConfig: false, force: true });
     } catch (err: any) {
@@ -328,9 +355,11 @@ export const ConfigView: React.FC = () => {
           {!filterNeedle ? (
             <RuntimeExecutionSection
               modeVal={modeVal}
+              autonomyProfile={autonomyProfile}
               activeDbBackend={activeDbBackend}
               activeDbTarget={activeDbTarget}
               onModeChange={onModeChange}
+              onApplyProfile={onApplyProfile}
             />
           ) : null}
 

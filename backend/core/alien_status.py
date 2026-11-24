@@ -12,6 +12,7 @@ from backend.core.catalog import SHIP_SLUG_BY_KEY, SHIPS
 ALIEN_STATUS_META_KEY: str = "alien_status"
 ALIEN_SCAN_INTERVAL_SECONDS: int = 6 * 3600
 ALIEN_HOLE_BLOCK_SECONDS: int = 6 * 3600
+ALIEN_PROBE_WINDOW_SECONDS: int = 24 * 3600
 _AZ_ISSUE_TOKENS: tuple[str, ...] = (
     "incorrect attack zone",
     "attack zone",
@@ -120,6 +121,9 @@ def default_alien_status() -> dict[str, object]:
         "holes": [],
         "hole_blocks": {},
         "blocked_classes": {},
+        "class_verdicts": {},
+        "probe_timestamps": [],
+        "no_attackable_notified_window": "",
         "last_scan_ts": 0.0,
         "last_navi_check_ts": 0.0,
         "navi_has_alien": None,
@@ -277,6 +281,47 @@ def compute_wave_end_ts(status: Mapping[str, object] | None, *, now_ts: float | 
     return max(now + 60.0, base + float(tl_sec))
 
 
+def _norm_class_verdicts(raw: object) -> dict[str, dict[str, object]]:
+    out: dict[str, dict[str, object]] = {}
+    if not isinstance(raw, Mapping):
+        return out
+    for raw_k, raw_v in raw.items():
+        cls_int = _coerce_opt_int(raw_k)
+        if cls_int is None or cls_int < 0 or not isinstance(raw_v, Mapping):
+            continue
+        verdict = str(raw_v.get("verdict") or "").strip().lower()
+        if verdict not in ("ok", "blocked_zone", "blocked_other"):
+            continue
+        raw_issue = raw_v.get("issue")
+        clean_issue: object = (
+            raw_issue if isinstance(raw_issue, bool) else (str(raw_issue).strip() if raw_issue is not None else None)
+        )
+        hl_opt = _coerce_opt_int(raw_v.get("hole_level"))
+        ts_val = max(0.0, _coerce_float(raw_v.get("ts"), 0.0))
+        out[str(cls_int)] = {
+            "verdict": verdict,
+            "issue": clean_issue,
+            "hole_level": hl_opt,
+            "ts": round(ts_val, 3),
+        }
+    return dict(sorted(out.items(), key=lambda kv: int(kv[0])))
+
+
+def _norm_probe_timestamps(raw: object, *, now_ts: float | None = None) -> list[float]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[float] = []
+    for item in raw:
+        ts_val = _coerce_float(item, 0.0)
+        if ts_val <= 0.0:
+            continue
+        if now_ts is not None and (float(now_ts) - ts_val) >= float(ALIEN_PROBE_WINDOW_SECONDS):
+            continue
+        out.append(round(ts_val, 3))
+    out.sort()
+    return out
+
+
 def normalize_alien_status(raw: object, *, now_ts: float | None = None) -> dict[str, object]:
     """Validate and coerce an arbitrary mapping into the canonical `alien_status` shape."""
     base = default_alien_status()
@@ -307,6 +352,9 @@ def normalize_alien_status(raw: object, *, now_ts: float | None = None) -> dict[
             "holes": _norm_holes(raw.get("holes")),
             "hole_blocks": _norm_hole_blocks(raw.get("hole_blocks"), now_ts=now_ts),
             "blocked_classes": _norm_blocked_classes(raw.get("blocked_classes"), now_ts=now_ts),
+            "class_verdicts": _norm_class_verdicts(raw.get("class_verdicts")),
+            "probe_timestamps": _norm_probe_timestamps(raw.get("probe_timestamps"), now_ts=now_ts),
+            "no_attackable_notified_window": str(raw.get("no_attackable_notified_window") or "").strip(),
             "last_scan_ts": max(0.0, _coerce_float(raw.get("last_scan_ts"), 0.0)),
             "last_navi_check_ts": max(0.0, _coerce_float(raw.get("last_navi_check_ts"), 0.0)),
             "navi_has_alien": _coerce_opt_bool(raw.get("navi_has_alien")),
@@ -354,6 +402,13 @@ def _wave_active_from_alien_dict(alien: Mapping[str, object]) -> bool:
     return bool(window) or bool(alien.get("fleet_assembled", False))
 
 
+def _pick_opt_int(val: object, prev_val: object, same_wave: bool) -> int | None:
+    parsed = _coerce_opt_int(val)
+    if parsed is not None:
+        return parsed
+    return _coerce_opt_int(prev_val) if same_wave else None
+
+
 def alien_status_from_scan_result(
     scan_result: Mapping[str, object],
     *,
@@ -361,41 +416,93 @@ def alien_status_from_scan_result(
     scanned_at_ts: float | None = None,
     navi_has_alien: bool | None = None,
 ) -> dict[str, object]:
-    """Build updated `alien_status` from `execute_alien_scan_impl(...)` output."""
+    """Build updated `alien_status` from `execute_alien_scan_impl(...)` preserving prior values on partial reads."""
     now = time.time() if scanned_at_ts is None else float(scanned_at_ts)
     prev = normalize_alien_status(prev_status, now_ts=now)
     raw_alien = scan_result.get("alien")
     alien = raw_alien if isinstance(raw_alien, Mapping) else {}
-    assembled = bool(alien.get("fleet_assembled", False))
-    assm_rows = _norm_assembled_ships(alien.get("assembled_ships")) if assembled else []
-    remaining = _remaining_ships_from_alien_dict(alien) if assembled else {}
-    cur_strength = _coerce_opt_int(alien.get("current_fleet_strength"))
-    start_strength = _coerce_opt_int(alien.get("start_fleet_strength"))
-    holes = _norm_holes(scan_result.get("holes"))
+    partial_alien = bool(scan_result.get("alien_partial", False)) or not bool(alien)
     prev_window = str(prev.get("window") or "").strip()
-    next_window = str(alien.get("wave_window") or "").strip()
-    next_active = _wave_active_from_alien_dict(alien)
-    same_wave = next_active and (not prev_window or not next_window or prev_window == next_window)
+    raw_window = str(alien.get("wave_window") or alien.get("window") or "").strip()
+    raw_tl = str(alien.get("time_left") or "").strip()
+    raw_tl_sec = _coerce_opt_int(alien.get("time_left_seconds"))
+    wave_expired = raw_tl_sec is not None and raw_tl_sec <= 0
+    same_wave = (not wave_expired) and (not prev_window or not raw_window or prev_window == raw_window)
+
+    next_window = raw_window or (prev_window if same_wave else "")
+    next_tl = raw_tl or (str(prev.get("time_left") or "") if same_wave else "")
+    next_tl_sec = _pick_opt_int(alien.get("time_left_seconds"), prev.get("time_left_seconds"), same_wave)
+
+    assembled_in = bool(alien.get("fleet_assembled", False))
+    unassembled_explicit = bool(alien.get("unassembled_explicit", False))
+    has_ship_table = isinstance(alien.get("ships"), list) and bool(alien.get("ships"))
+    if not same_wave:
+        next_assembled = assembled_in
+    elif partial_alien:
+        next_assembled = bool(prev.get("fleet_assembled", False))
+    elif assembled_in:
+        next_assembled = True
+    elif unassembled_explicit or has_ship_table:
+        next_assembled = False
+    else:
+        next_assembled = bool(prev.get("fleet_assembled", False))
+
+    next_active = (
+        False
+        if wave_expired
+        else (
+            True
+            if (raw_window or next_assembled or unassembled_explicit or has_ship_table)
+            else (bool(prev.get("wave_active", False)) if same_wave else False)
+        )
+    )
+    assm_rows = _norm_assembled_ships(alien.get("assembled_ships")) if assembled_in else []
+    remaining = _remaining_ships_from_alien_dict(alien) if assembled_in else {}
+    if same_wave and not assm_rows and not (not partial_alien and unassembled_explicit and not assembled_in):
+        prev_assm = prev.get("assembled_ships")
+        assm_rows = list(prev_assm) if isinstance(prev_assm, list) else []
+        prev_rem = prev.get("remaining_ships")
+        remaining = dict(prev_rem) if isinstance(prev_rem, Mapping) else {}
+
+    cur_strength = _coerce_opt_int(alien.get("current_fleet_strength"))
+    cur_str_text = alien.get("current_fleet_strength_text")
+    has_cur_str = cur_strength is not None and (
+        cur_strength > 0
+        or (isinstance(cur_str_text, str) and bool(cur_str_text.strip()) and next_assembled)
+        or (unassembled_explicit and not next_assembled)
+    )
+    next_cur_str = cur_strength if has_cur_str else (prev.get("strength_current") if same_wave else cur_strength)
+
+    holes_partial = bool(scan_result.get("holes_partial", False)) or ("holes" not in scan_result)
+    next_holes = (
+        prev.get("holes", [])
+        if (holes_partial and same_wave and bool(prev.get("holes")))
+        else _norm_holes(scan_result.get("holes"))
+    )
+    keep_wave_state = same_wave and next_active
     return normalize_alien_status(
         {
             "window": next_window,
-            "time_left": str(alien.get("time_left") or "").strip(),
-            "time_left_seconds": _coerce_opt_int(alien.get("time_left_seconds")),
+            "time_left": next_tl,
+            "time_left_seconds": next_tl_sec,
             "wave_active": next_active,
-            "fleet_assembled": assembled,
-            "strength_start": start_strength,
-            "strength_current": cur_strength if assembled or cur_strength else prev.get("strength_current"),
-            "attacks_used": _coerce_opt_int(alien.get("attacks_used")),
-            "attacks_max": _coerce_opt_int(alien.get("attacks_max")),
-            "emblems_looted": _coerce_opt_int(alien.get("emblems_looted")),
-            "emblems_max": _coerce_opt_int(alien.get("emblems_max")),
-            "spice_looted": _coerce_opt_int(alien.get("spice_looted")),
-            "spice_limit": _coerce_opt_int(alien.get("spice_limit")),
+            "fleet_assembled": next_assembled,
+            "strength_start": _pick_opt_int(alien.get("start_fleet_strength"), prev.get("strength_start"), same_wave),
+            "strength_current": next_cur_str,
+            "attacks_used": _pick_opt_int(alien.get("attacks_used"), prev.get("attacks_used"), same_wave),
+            "attacks_max": _pick_opt_int(alien.get("attacks_max"), prev.get("attacks_max"), same_wave),
+            "emblems_looted": _pick_opt_int(alien.get("emblems_looted"), prev.get("emblems_looted"), same_wave),
+            "emblems_max": _pick_opt_int(alien.get("emblems_max"), prev.get("emblems_max"), same_wave),
+            "spice_looted": _pick_opt_int(alien.get("spice_looted"), prev.get("spice_looted"), same_wave),
+            "spice_limit": _pick_opt_int(alien.get("spice_limit"), prev.get("spice_limit"), same_wave),
             "remaining_ships": remaining,
             "assembled_ships": assm_rows,
-            "holes": holes,
-            "hole_blocks": prev.get("hole_blocks", {}) if same_wave else {},
-            "blocked_classes": prev.get("blocked_classes", {}) if same_wave else {},
+            "holes": next_holes,
+            "hole_blocks": prev.get("hole_blocks", {}) if keep_wave_state else {},
+            "blocked_classes": prev.get("blocked_classes", {}) if keep_wave_state else {},
+            "class_verdicts": prev.get("class_verdicts", {}) if keep_wave_state else {},
+            "probe_timestamps": prev.get("probe_timestamps", []),
+            "no_attackable_notified_window": prev.get("no_attackable_notified_window", "") if keep_wave_state else "",
             "last_scan_ts": round(now, 3),
             "last_navi_check_ts": round(now, 3) if navi_has_alien is not None else prev.get("last_navi_check_ts", 0.0),
             "navi_has_alien": navi_has_alien if navi_has_alien is not None else prev.get("navi_has_alien"),
@@ -415,7 +522,6 @@ def apply_alien_setup_to_status(
     prev = normalize_alien_status(prev_status, now_ts=now)
     assembled = bool(parsed_alien.get("fleet_assembled", False))
     cur_strength = _coerce_opt_int(parsed_alien.get("current_fleet_strength"))
-    start_strength = _coerce_opt_int(parsed_alien.get("start_fleet_strength"))
     remaining = _remaining_ships_from_alien_dict(parsed_alien) if assembled else {}
     assm_rows = _norm_assembled_ships(parsed_alien.get("assembled_ships")) if assembled else []
     prev_window = str(prev.get("window") or "").strip()
@@ -427,21 +533,27 @@ def apply_alien_setup_to_status(
             **prev,
             "window": next_window,
             "time_left": str(parsed_alien.get("time_left") or prev.get("time_left") or "").strip(),
-            "time_left_seconds": _coerce_opt_int(parsed_alien.get("time_left_seconds")),
+            "time_left_seconds": _pick_opt_int(
+                parsed_alien.get("time_left_seconds"), prev.get("time_left_seconds"), same_wave
+            ),
             "wave_active": next_active,
             "fleet_assembled": assembled,
-            "strength_start": start_strength if start_strength is not None else prev.get("strength_start"),
+            "strength_start": _pick_opt_int(
+                parsed_alien.get("start_fleet_strength"), prev.get("strength_start"), same_wave
+            ),
             "strength_current": cur_strength if cur_strength is not None else prev.get("strength_current"),
-            "attacks_used": _coerce_opt_int(parsed_alien.get("attacks_used")),
-            "attacks_max": _coerce_opt_int(parsed_alien.get("attacks_max")),
-            "emblems_looted": _coerce_opt_int(parsed_alien.get("emblems_looted")),
-            "emblems_max": _coerce_opt_int(parsed_alien.get("emblems_max")),
-            "spice_looted": _coerce_opt_int(parsed_alien.get("spice_looted")),
-            "spice_limit": _coerce_opt_int(parsed_alien.get("spice_limit")),
+            "attacks_used": _pick_opt_int(parsed_alien.get("attacks_used"), prev.get("attacks_used"), same_wave),
+            "attacks_max": _pick_opt_int(parsed_alien.get("attacks_max"), prev.get("attacks_max"), same_wave),
+            "emblems_looted": _pick_opt_int(parsed_alien.get("emblems_looted"), prev.get("emblems_looted"), same_wave),
+            "emblems_max": _pick_opt_int(parsed_alien.get("emblems_max"), prev.get("emblems_max"), same_wave),
+            "spice_looted": _pick_opt_int(parsed_alien.get("spice_looted"), prev.get("spice_looted"), same_wave),
+            "spice_limit": _pick_opt_int(parsed_alien.get("spice_limit"), prev.get("spice_limit"), same_wave),
             "remaining_ships": remaining,
             "assembled_ships": assm_rows,
             "hole_blocks": prev.get("hole_blocks", {}) if same_wave else {},
             "blocked_classes": prev.get("blocked_classes", {}) if same_wave else {},
+            "class_verdicts": prev.get("class_verdicts", {}) if same_wave else {},
+            "no_attackable_notified_window": prev.get("no_attackable_notified_window", "") if same_wave else "",
         },
         now_ts=now,
     )
@@ -548,14 +660,21 @@ def summarize_alien_for_plan_eval(
     blocks: Mapping[str, object] = blocks_raw if isinstance(blocks_raw, Mapping) else {}
     blocked_cls_raw = cur.get("blocked_classes")
     blocked_cls: Mapping[str, object] = blocked_cls_raw if isinstance(blocked_cls_raw, Mapping) else {}
+    verdicts_raw = cur.get("class_verdicts")
+    verdicts: Mapping[str, object] = verdicts_raw if isinstance(verdicts_raw, Mapping) else {}
 
     best_hole_row: Mapping[str, object] | None = None
     best_score: tuple[int, int] | None = None
     for h in holes:
         if bool(h.get("attacked", False)):
             continue
-        if blocked_class_is_active(blocked_cls, _coerce_opt_int(h.get("level_class")), now_ts=now_ts):
+        lvl_opt = _coerce_opt_int(h.get("level_class"))
+        if blocked_class_is_active(blocked_cls, lvl_opt, now_ts=now_ts):
             continue
+        if lvl_opt is not None:
+            v_entry = verdicts.get(str(lvl_opt))
+            if isinstance(v_entry, Mapping) and str(v_entry.get("verdict") or "") != "ok":
+                continue
         g = _coerce_int(h.get("galaxy"), 0)
         s = _coerce_int(h.get("system"), 0)
         bkey = normalize_hole_block_key(g, s)
@@ -595,12 +714,14 @@ def summarize_alien_for_plan_eval(
             "max": _coerce_opt_int(cur.get("emblems_max")),
         },
         "holes_count": len(holes),
+        "class_verdicts": {str(k): v.get("verdict") for k, v in verdicts.items() if isinstance(v, Mapping)},
         "best_hole": best_hole,
     }
 
 
 __all__ = [
     "ALIEN_HOLE_BLOCK_SECONDS",
+    "ALIEN_PROBE_WINDOW_SECONDS",
     "ALIEN_SCAN_INTERVAL_SECONDS",
     "ALIEN_STATUS_META_KEY",
     "alien_status_from_scan_result",

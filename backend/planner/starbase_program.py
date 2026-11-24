@@ -1,12 +1,24 @@
-"""Imperial starbase (s16) hub construction program, first squadron, and surplus sink."""
+"""Imperial starbase (s16) hub/colony shipyard program, capacity expansion, first squadron, and sink."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from backend.core import catalog
 from backend.core.coercion import coerce_int, coerce_optional_int
-from backend.core.model import PlannedAction, Resources
+from backend.core.model import PlannedAction, Resources, normalize_planet_type
+from backend.planner._starbase_capacity import (
+    STARBASE_CAPACITY_PREFIX,
+    STARBASE_STOCK_BACKLOG_DAYS,
+    StarbaseCapacityChoice,
+    StarbaseCapacitySnapshot,
+    b17_energy_tech_target,
+    capacity_unlock_in_reach,
+    evaluate_starbase_capacity,
+    select_starbase_capacity_upgrade,
+    starbase_shipyard_rate_per_day,
+    summarize_starbase_shipyards,
+)
 from backend.planner._starbase_counts import (
     BLACK_HOLE_KEY,
     BLACK_HOLE_REQUIRED_LEVEL,
@@ -22,8 +34,10 @@ from backend.planner._starbase_counts import (
     cfg_int,
     count_docked_starbases,
     count_in_flight_starbases,
+    count_planet_queued_starbases,
     count_queued_starbases,
     effective_hub_buildings_and_queue,
+    planet_has_queued_shipyard,
     program_unlock_active,
     resolve_hub_building_step,
     resources_from_dict,
@@ -31,6 +45,7 @@ from backend.planner._starbase_counts import (
     starbase_counts,
     summarize_starbases,
 )
+from backend.planner._starbase_gather import plan_starbase_gather_actions
 
 _DEFAULT_MIN_WF: int = 13
 _DEFAULT_FIRST_SQUADRON: int = 3
@@ -55,31 +70,64 @@ _STALE_BLOCKING_TOKENS: tuple[str, ...] = (
 )
 
 
-def _build_factory_step_action(
+def _find_planet(state: _StateProto, planet_id: int) -> _PlanetProto | None:
+    return next((p for p in (state.planets or ()) if int(p.planet_id) == int(planet_id)), None)
+
+
+def _format_step_reason(
+    bid: int,
+    bname: str,
+    next_lvl: int,
+    goal_lvl: int,
+    coords: str,
+    target_lvl: int,
+    *,
+    choice: StarbaseCapacityChoice | None,
+) -> str:
+    if choice is None:
+        if bid == WEAPONS_FACTORY_ID:
+            return f"{STARBASE_PROGRAM_PREFIX} {bname} {next_lvl}/{goal_lvl} at hub [{coords}]"
+        return (
+            f"{STARBASE_PROGRAM_PREFIX} {bname} {next_lvl}/{goal_lvl} at hub [{coords}] "
+            f"(for Weapons factory {target_lvl}/{target_lvl})"
+        )
+    if bid == choice.target_building_id and next_lvl == choice.target_level:
+        return choice.reason
+    where = "hub" if choice.kind == "hub_b17" else f"[{coords}]"
+    cap_info = catalog.BUILDING_BY_ID.get(choice.target_building_id)
+    cap_name = (
+        str(cap_info.get("name") or f"b{choice.target_building_id}")
+        if isinstance(cap_info, Mapping)
+        else f"b{choice.target_building_id}"
+    )
+    return (
+        f"{STARBASE_CAPACITY_PREFIX} {bname} {next_lvl}/{goal_lvl} at {where} "
+        f"(for {cap_name} {choice.target_level}, +{choice.added_per_day:.2f}/day)"
+    )
+
+
+def _build_planet_step_action(
     state: _StateProto,
-    hub: _PlanetProto,
+    planet: _PlanetProto,
     config: object | None,
-    min_wf: int,
+    target_bid: int,
+    target_lvl: int,
+    *,
+    choice: StarbaseCapacityChoice | None = None,
 ) -> PlannedAction | None:
-    eff_b, queue_slots = effective_hub_buildings_and_queue(state, hub)
-    if eff_b.get(f"b{WEAPONS_FACTORY_ID}", 0) >= min_wf:
+    eff_b, queue_slots = effective_hub_buildings_and_queue(state, planet)
+    if eff_b.get(f"b{target_bid}", 0) >= target_lvl:
         return None
-    resolved = resolve_hub_building_step(WEAPONS_FACTORY_ID, min_wf, eff_b, state.researches or {}, frozenset())
+    resolved = resolve_hub_building_step(target_bid, target_lvl, eff_b, state.researches or {}, frozenset())
     if resolved is None:
         return None
     bid, bname, next_lvl, goal_lvl, res_unmet = resolved
-    coords = str(hub.coords or "")
-    if bid == WEAPONS_FACTORY_ID:
-        reason = f"{STARBASE_PROGRAM_PREFIX} {bname} {next_lvl}/{goal_lvl} at hub [{coords}]"
-    else:
-        reason = (
-            f"{STARBASE_PROGRAM_PREFIX} {bname} {next_lvl}/{goal_lvl} at hub [{coords}] "
-            f"(for Weapons factory {min_wf}/{min_wf})"
-        )
+    coords = str(planet.coords or "")
+    reason = _format_step_reason(bid, bname, next_lvl, goal_lvl, coords, target_lvl, choice=choice)
 
     offers_by_id = {
         oid: off
-        for off in (hub.building_offers or ())
+        for off in (planet.building_offers or ())
         if (oid := coerce_optional_int(off.building_id, None)) is not None
     }
     offer = offers_by_id.get(bid)
@@ -87,14 +135,14 @@ def _build_factory_step_action(
         cost = as_resources(offer.cost)
     else:
         cost = resources_from_dict(catalog.building_cost(bid, next_lvl))
-    hub_res = as_resources(hub.resources)
-    missing = hub_res.missing(cost)
+    planet_res = as_resources(planet.resources)
+    missing = planet_res.missing(cost)
 
     allow_multi = bool(getattr(config, "allow_multi_planet", True))
-    is_remote = state.active_planet_id is not None and int(hub.planet_id) != int(state.active_planet_id)
-    allow_hub = not is_remote or allow_multi
-    f_max = max(0, coerce_int(hub.fields_max, 0))
-    f_used = max(0, coerce_int(hub.fields_used, 0))
+    is_remote = state.active_planet_id is not None and int(planet.planet_id) != int(state.active_planet_id)
+    allow_planet = not is_remote or allow_multi
+    f_max = max(0, coerce_int(planet.fields_max, 0))
+    f_used = max(0, coerce_int(planet.fields_used, 0))
     has_fields = f_max <= 0 or (f_max - f_used) > 0
     max_slots = max(1, coerce_int(getattr(config, "max_build_queue_slots", 1), 1))
     queue_full = queue_slots >= max_slots
@@ -109,15 +157,15 @@ def _build_factory_step_action(
             href = str(offer.build_href) or None
 
     can_exec = (
-        allow_hub
+        allow_planet
         and has_fields
         and not queue_full
         and not res_unmet
         and offer_ok
         and (not cost.is_zero())
-        and hub_res.can_afford(cost)
+        and planet_res.can_afford(cost)
     )
-    if not allow_hub:
+    if not allow_planet:
         reason += " (multi-planet disabled)"
     elif res_unmet:
         req = res_unmet[0]
@@ -130,7 +178,7 @@ def _build_factory_step_action(
     return PlannedAction(
         priority="P1",
         kind="BUILD" if can_exec else "WAIT_RESOURCES",
-        planet_id=int(hub.planet_id),
+        planet_id=int(planet.planet_id),
         planet_coords=coords,
         target_id=bid,
         target_name=bname,
@@ -143,8 +191,8 @@ def _build_factory_step_action(
     )
 
 
-def _resolve_starbase_ship_offer(hub: _PlanetProto) -> tuple[Resources, bool]:
-    raw_offers = getattr(hub, "ship_offers", ()) or ()
+def _resolve_starbase_ship_offer(planet: _PlanetProto) -> tuple[Resources, bool]:
+    raw_offers = getattr(planet, "ship_offers", ()) or ()
     offer = next((o for o in raw_offers if getattr(o, "unit_id", None) == STARBASE_SHIP_ID), None)
     if offer is not None and not as_resources(getattr(offer, "cost", None)).is_zero():
         cost = as_resources(getattr(offer, "cost", None))
@@ -157,19 +205,19 @@ def _resolve_starbase_ship_offer(hub: _PlanetProto) -> tuple[Resources, bool]:
     return cost, bool(getattr(offer, "can_build", False)) or stale_ok
 
 
-def compute_hub_reserved_cost(
-    hub: _PlanetProto,
+def compute_planet_reserved_cost(
+    planet: _PlanetProto,
     existing_plan: Sequence[PlannedAction] = (),
     *,
     extra_reserved: object | None = None,
 ) -> Resources:
-    """Return cost reserved for the hub's next planned `BUILD`/`WAIT_RESOURCES`, `RESEARCH`, and P1 `BUILD_SHIP` steps."""
-    hub_pid = int(hub.planet_id)
+    """Return cost reserved for `planet`'s next planned `BUILD`/`WAIT_RESOURCES`, `RESEARCH`, and P1 `BUILD_SHIP` steps."""
+    pid = int(planet.planet_id)
     totals = [0, 0, 0, 0]
     saw_build = False
     saw_research = False
     for act in existing_plan:
-        if int(act.planet_id) != hub_pid:
+        if int(act.planet_id) != pid:
             continue
         rsn = str(act.reason or "")
         if act.priority in ("P0", "P1") and "[Raid cargo target]" in rsn:
@@ -209,6 +257,16 @@ def compute_hub_reserved_cost(
     return Resources(*totals)
 
 
+def compute_hub_reserved_cost(
+    hub: _PlanetProto,
+    existing_plan: Sequence[PlannedAction] = (),
+    *,
+    extra_reserved: object | None = None,
+) -> Resources:
+    """Return cost reserved for the hub's next planned `BUILD`/`WAIT_RESOURCES`, `RESEARCH`, and P1 `BUILD_SHIP` steps."""
+    return compute_planet_reserved_cost(hub, existing_plan, extra_reserved=extra_reserved)
+
+
 def _fmt_millions(amount: int) -> str:
     return f"{max(0, amount) / 1_000_000.0:.1f}M"
 
@@ -220,9 +278,9 @@ def _build_squadron_action(
     *,
     total: int,
     first_sq: int,
-    queued: int,
+    hub_queued: bool,
 ) -> PlannedAction | None:
-    if queued > 0:
+    if hub_queued:
         return None
     cost, offer_ok = _resolve_starbase_ship_offer(hub)
     hub_res = as_resources(hub.resources)
@@ -252,45 +310,47 @@ def _build_squadron_action(
     )
 
 
-def _build_sink_action(
+def _build_planet_sink_action(
     state: _StateProto,
-    hub: _PlanetProto,
+    planet: _PlanetProto,
     config: object | None,
     *,
-    queued: int,
+    is_hub: bool,
     existing_plan: Sequence[PlannedAction],
     reserved_cost: object | None,
 ) -> PlannedAction | None:
-    if queued > 0 or not cfg_bool(config, "starbase_sink_enabled", True):
+    if planet_has_queued_shipyard(state, planet) or not cfg_bool(config, "starbase_sink_enabled", True):
         return None
     allow_shipyard = bool(getattr(config, "allow_shipyard", True))
     allow_multi = bool(getattr(config, "allow_multi_planet", True))
-    allow_hub = state.active_planet_id is None or int(hub.planet_id) == int(state.active_planet_id) or allow_multi
-    if not (allow_shipyard and allow_hub):
+    allow_planet = state.active_planet_id is None or int(planet.planet_id) == int(state.active_planet_id) or allow_multi
+    if not (allow_shipyard and allow_planet):
         return None
-    cost, offer_ok = _resolve_starbase_ship_offer(hub)
+    cost, offer_ok = _resolve_starbase_ship_offer(planet)
     if cost.is_zero() or not offer_ok:
         return None
-    reserve = compute_hub_reserved_cost(hub, existing_plan, extra_reserved=reserved_cost)
-    hub_res = as_resources(hub.resources)
+    reserve = compute_planet_reserved_cost(planet, existing_plan, extra_reserved=reserved_cost if is_hub else None)
+    res = as_resources(planet.resources)
     above = Resources(
-        pig_iron=max(0, hub_res.pig_iron - reserve.pig_iron),
-        metal=max(0, hub_res.metal - reserve.metal),
-        kryptonite=max(0, hub_res.kryptonite - reserve.kryptonite),
-        spice=max(0, hub_res.spice - reserve.spice),
+        pig_iron=max(0, res.pig_iron - reserve.pig_iron),
+        metal=max(0, res.metal - reserve.metal),
+        kryptonite=max(0, res.kryptonite - reserve.kryptonite),
+        spice=max(0, res.spice - reserve.spice),
     )
     if not above.can_afford(cost):
         return None
-    coords = str(hub.coords or "")
+    coords = str(planet.coords or "")
+    scope = "hub" if is_hub else "colony"
+    where = f"hub [{coords}]" if is_hub else f"[{coords}]"
     reason = (
-        f"{STARBASE_PROGRAM_PREFIX} sink: hub stock "
+        f"{STARBASE_PROGRAM_PREFIX} sink: {scope} stock "
         f"{_fmt_millions(above.metal)}/{_fmt_millions(above.kryptonite)}/{_fmt_millions(above.spice)} "
-        f"above reserve at hub [{coords}]"
+        f"above reserve at {where}"
     )
     return PlannedAction(
         priority="P2",
         kind="BUILD_SHIP",
-        planet_id=int(hub.planet_id),
+        planet_id=int(planet.planet_id),
         planet_coords=coords,
         target_id=STARBASE_SHIP_ID,
         target_name="Imperial starbase",
@@ -299,6 +359,52 @@ def _build_sink_action(
         missing=Resources(),
         reason=reason,
         executable_now=True,
+    )
+
+
+def _sink_shipyard_planets(
+    state: _StateProto,
+    hub: _PlanetProto,
+    config: object | None,
+    min_wf: int,
+) -> list[_PlanetProto]:
+    out = [hub]
+    if not cfg_bool(config, "starbase_colony_shipyards_enabled", True):
+        return out
+    hub_pid = int(hub.planet_id)
+    cols = [
+        p
+        for p in (state.planets or ())
+        if normalize_planet_type(p) == "normal"
+        and int(p.planet_id) != hub_pid
+        and max(0, coerce_int(p.building_level(WEAPONS_FACTORY_ID), 0)) >= min_wf
+    ]
+    cols.sort(key=lambda p: int(p.planet_id))
+    max_planets = cfg_int(config, "starbase_shipyard_max_planets", 0, min_val=0)
+    if max_planets > 0:
+        cols = cols[: max(0, max_planets - 1)]
+    out.extend(cols)
+    return out
+
+
+def _plan_capacity_step(
+    state: _StateProto,
+    config: object | None,
+    existing_plan: Sequence[PlannedAction],
+) -> PlannedAction | None:
+    choice = select_starbase_capacity_upgrade(state, config, existing_plan=existing_plan)
+    if choice is None:
+        return None
+    target_planet = _find_planet(state, choice.planet_id)
+    if target_planet is None:
+        return None
+    return _build_planet_step_action(
+        state,
+        target_planet,
+        config,
+        choice.target_building_id,
+        choice.target_level,
+        choice=choice,
     )
 
 
@@ -311,8 +417,11 @@ def plan_starbase_program_actions(
     include_factory: bool = True,
     include_squadron: bool = True,
     include_sink: bool = True,
+    include_gather: bool = False,
+    now_ts: float | None = None,
+    station_cooldowns: Mapping[int, float] | None = None,
 ) -> list[PlannedAction]:
-    """Emit the next Imperial starbase program action(s): factory L13, first squadron, or P2 sink."""
+    """Emit Imperial starbase program actions: factory/capacity P1, first squadron P1, multi-shipyard sink P2, gather."""
     if not program_unlock_active(state, config):
         return []
     hub = select_hub_planet(state)
@@ -320,53 +429,94 @@ def plan_starbase_program_actions(
         return []
     min_wf = cfg_int(config, "starbase_min_weapons_factory_level", _DEFAULT_MIN_WF, min_val=1)
     hub_b9 = max(0, coerce_int(hub.building_level(WEAPONS_FACTORY_ID), 0))
+    out: list[PlannedAction] = []
+
     if hub_b9 < min_wf:
-        if not include_factory:
-            return []
-        f_act = _build_factory_step_action(state, hub, config, min_wf)
-        return [f_act] if f_act is not None else []
+        if include_factory:
+            f_act = _build_planet_step_action(state, hub, config, WEAPONS_FACTORY_ID, min_wf)
+            if f_act is not None:
+                return [f_act]
+            if (cap_act := _plan_capacity_step(state, config, existing_plan)) is not None:
+                return [cap_act]
+        return out
+
+    if include_factory and (cap_act := _plan_capacity_step(state, config, existing_plan)) is not None:
+        out.append(cap_act)
 
     r15 = max(0, coerce_int((state.researches or {}).get(BLACK_HOLE_KEY, 0), 0))
     if r15 < BLACK_HOLE_REQUIRED_LEVEL:
-        return []
+        return out
 
     docked, in_flight, queued = starbase_counts(state)
     total = docked + in_flight + queued
     first_sq = cfg_int(config, "starbase_first_squadron", _DEFAULT_FIRST_SQUADRON, min_val=0)
     if total < first_sq:
-        if not include_squadron:
-            return []
-        sq_act = _build_squadron_action(state, hub, config, total=total, first_sq=first_sq, queued=queued)
-        return [sq_act] if sq_act is not None else []
+        if include_squadron:
+            sq_act = _build_squadron_action(
+                state,
+                hub,
+                config,
+                total=total,
+                first_sq=first_sq,
+                hub_queued=planet_has_queued_shipyard(state, hub),
+            )
+            if sq_act is not None:
+                out.append(sq_act)
+    elif include_sink:
+        hub_pid = int(hub.planet_id)
+        for p in _sink_shipyard_planets(state, hub, config, min_wf):
+            sink_act = _build_planet_sink_action(
+                state,
+                p,
+                config,
+                is_hub=int(p.planet_id) == hub_pid,
+                existing_plan=existing_plan,
+                reserved_cost=reserved_cost,
+            )
+            if sink_act is not None:
+                out.append(sink_act)
 
-    if not include_sink:
-        return []
-    sink_act = _build_sink_action(
-        state,
-        hub,
-        config,
-        queued=queued,
-        existing_plan=existing_plan,
-        reserved_cost=reserved_cost,
-    )
-    return [sink_act] if sink_act is not None else []
+    if include_gather:
+        out.extend(
+            plan_starbase_gather_actions(
+                state,
+                config,
+                existing_plan=[*existing_plan, *out],
+                now_ts=now_ts,
+                station_cooldowns=station_cooldowns,
+            )
+        )
+    return out
 
 
 __all__ = [
     "BLACK_HOLE_KEY",
     "BLACK_HOLE_REQUIRED_LEVEL",
+    "STARBASE_CAPACITY_PREFIX",
     "STARBASE_PROGRAM_PREFIX",
     "STARBASE_SHIP_ID",
     "STARBASE_SHIP_KEY",
     "STARBASE_SHIP_SLUG",
+    "STARBASE_STOCK_BACKLOG_DAYS",
+    "StarbaseCapacityChoice",
+    "StarbaseCapacitySnapshot",
     "WEAPONS_FACTORY_ID",
+    "b17_energy_tech_target",
+    "capacity_unlock_in_reach",
     "compute_hub_reserved_cost",
+    "compute_planet_reserved_cost",
     "count_docked_starbases",
     "count_in_flight_starbases",
+    "count_planet_queued_starbases",
     "count_queued_starbases",
+    "evaluate_starbase_capacity",
+    "plan_starbase_gather_actions",
     "plan_starbase_program_actions",
     "program_unlock_active",
     "select_hub_planet",
+    "select_starbase_capacity_upgrade",
     "starbase_counts",
+    "starbase_shipyard_rate_per_day",
+    "summarize_starbase_shipyards",
     "summarize_starbases",
 ]

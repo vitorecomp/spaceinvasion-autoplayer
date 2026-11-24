@@ -28,7 +28,8 @@ _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
         "origin_planet_id origin_coords galaxy system hole_level hole_keys hole my issue planned_ships "
         "planned_power planned_capacity expected_rewards invisible_attack last_alien_flight_error "
         "att si_galaxy si_sun result_type has_result has_position has_start_time result_galaxy "
-        "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls"
+        "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls "
+        "probe verdict"
     ).split()
 )
 
@@ -351,7 +352,7 @@ def build_execution_summary(
             for key in _PROMOTED_DETAIL_KEYS:
                 if key in redacted_details:
                     summary[key] = redacted_details[key]
-    if res.action.kind in ("ALIEN_ATTACK", "ALIEN_WAVE_SETUP"):
+    if res.action.kind in ("ALIEN_ATTACK", "ALIEN_PROBE", "ALIEN_WAVE_SETUP"):
         summary["alien_status"] = get_alien_status(ctx)
     if res.action.kind == "MERCHANT_TRADE":
         summary["merchant_status"] = get_merchant_public_status(ctx)

@@ -102,13 +102,27 @@ def build_action_details(
     return details
 
 
-def safe_action_details(ctx: BridgeContext, executed: PlannedAction) -> dict[str, object] | None:
-    """`build_action_details` for the execution path: a fault is logged and the action is stored without details."""
+def safe_action_details(
+    ctx: BridgeContext,
+    executed: PlannedAction,
+    *,
+    extra_details: Mapping[str, object] | None = None,
+    redacted_inspection: object | None = None,
+) -> dict[str, object] | None:
+    """`build_action_details` with optional fleet telemetry and inspection payload merged in."""
     try:
-        return build_action_details(ctx, executed)
+        details: dict[str, object] | None = build_action_details(ctx, executed)
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.warning("Plan provenance failed for an executed %s", executed.kind, exc_info=True)
-        return None
+        details = None
+    if extra_details or redacted_inspection is not None:
+        merged: dict[str, object] = dict(details) if isinstance(details, Mapping) else {}
+        if extra_details:
+            merged.update(extra_details)
+        if redacted_inspection is not None:
+            merged["inspection"] = redacted_inspection
+        return merged
+    return details
 
 
 def _runtime_block(ctx: BridgeContext, active_rec: Mapping[str, object] | None, now: float) -> dict[str, object]:

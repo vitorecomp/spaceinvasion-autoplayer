@@ -6,7 +6,7 @@ from collections.abc import Mapping
 import math
 
 from backend.core.config import normalize_planner_mode
-from backend.core.settings.schema import VALID_PLANNER_VALUATIONS, VALID_SOLAR_CELLS_MODES
+from backend.core.settings.schema import VALID_AUTONOMY_PROFILES, VALID_PLANNER_VALUATIONS, VALID_SOLAR_CELLS_MODES
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import parse_command_int, redact_api_payload, validate_strict_int
 
@@ -39,6 +39,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "merchant_min_trade": (1, 1_000_000_000_000, False),
     "starbase_min_weapons_factory_level": (1, 50, False),
     "starbase_first_squadron": (0, 1000, False),
+    "starbase_shipyard_max_planets": (0, 50, False),
     "solar_cells_max_per_planet": (0, 100_000, False),
 }
 
@@ -96,6 +97,8 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "ai_adaptive_execution",
     "starbase_program_enabled",
     "starbase_sink_enabled",
+    "starbase_colony_shipyards_enabled",
+    "starbase_station_to_hub_enabled",
     "starbases_fly_missions",
     "hub_convoy_enabled",
     "slot_yardstick_enabled",
@@ -161,6 +164,15 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
         raw_playstyle = raw_cfg["playstyle"]
         if not isinstance(raw_playstyle, str) or not raw_playstyle.strip():
             raise ApiRequestError("'playstyle' must be a non-empty string.")
+    if "autonomy_profile" in raw_cfg:
+        raw_ap = raw_cfg["autonomy_profile"]
+        if not isinstance(raw_ap, str) or not raw_ap.strip():
+            raise ApiRequestError("'autonomy_profile' must be a non-empty string ('safe', 'autonomous', or 'custom').")
+        norm_ap = raw_ap.strip().lower()
+        if norm_ap not in VALID_AUTONOMY_PROFILES:
+            raise ApiRequestError(
+                f"Unsupported autonomy_profile {norm_ap!r}; expected one of {VALID_AUTONOMY_PROFILES}."
+            )
     if "solar_cells_mode" in raw_cfg:
         raw_sm = raw_cfg["solar_cells_mode"]
         if not isinstance(raw_sm, str) or not raw_sm.strip():

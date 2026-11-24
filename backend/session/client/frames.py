@@ -16,6 +16,7 @@ from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._frames_inspect import (
     PageFramesSnapshot,
     find_menu_action_link_impl,
+    frame_matches_expected_action,
     read_page_frames_impl,
 )
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
@@ -61,20 +62,6 @@ def normalize_sid_query(raw_sid: str) -> str:
         token = cleaned[4:].strip()
         return f"sid={token}" if token else ""
     return f"sid={cleaned}"
-
-
-def frame_matches_expected_action(expected_action: str | None, href: str, html: str = "") -> bool:
-    """Return True when the frame URL/HTML corresponds to `expected_action`."""
-    if not expected_action or expected_action in href:
-        return True
-    href_l = href.lower()
-    if expected_action == "internalSendFleet" and "fleeterr." in href_l:
-        return True
-    return (
-        expected_action == "internalTransmitter"
-        and "indexinternal.es" in href_l
-        and ('id="tm.form"' in html or 'value="internalTransmitter"' in html or "action=internalTransmitter" in html)
-    )
 
 
 class FrameNavigator:

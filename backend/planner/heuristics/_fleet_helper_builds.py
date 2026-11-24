@@ -32,38 +32,84 @@ def _build_designated_probe_action(
     cfg: StrategyConfig,
     ctx: _FleetContext,
 ) -> PlannedAction | None:
-    """Build a Spy probe (s10) on the designated spy colony if it currently has none stationed."""
+    """Build a Spy probe (s10) on the designated colony, or a first P1 probe when wanted."""
+    if not cfg.allow_shipyard:
+        return None
     designated = ctx.pools.designated_spy_planet
-    if not (ctx.pools.designated_missing_probes and designated is not None and cfg.allow_shipyard):
-        return None
-    if designated.building_level(WEAPONS_FACTORY) < 1:
-        return None
-    unmet_s10 = catalog.missing_prerequisites(
-        "ships",
-        "spy-probe",
-        buildings=designated.buildings,
-        researches=state.researches or {},
-    )
-    if unmet_s10:
-        return None
-    s10_off = _ship_offer_map(designated).get(10)
+    is_first_probe = False
+    target_p: PlanetState | None = None
+    if designated is not None:
+        if not ctx.pools.designated_missing_probes:
+            return None
+        if designated.building_level(WEAPONS_FACTORY) < 1:
+            return None
+        if catalog.missing_prerequisites(
+            "ships",
+            "spy-probe",
+            buildings=designated.buildings,
+            researches=state.researches or {},
+        ):
+            return None
+        target_p = designated
+    else:
+        probes_wanted = bool(
+            ctx.want_colony_probes
+            or ctx.tutorial_spy_pending
+            or (cfg.allow_galaxy_scan and (cfg.allow_raids or bool(ctx.raid_targets)))
+        )
+        if not (
+            probes_wanted and not ctx.pools.has_probes and ctx.pools.queued_s10 <= 0 and not ctx.pools.in_flight_s10
+        ):
+            return None
+        candidates = [
+            p
+            for p in state.planets
+            if p.planet_id not in ctx.undersized_pids
+            and _norm_planet_type(p) != "raid"
+            and p.building_level(WEAPONS_FACTORY) >= 1
+            and not catalog.missing_prerequisites(
+                "ships",
+                "spy-probe",
+                buildings=p.buildings,
+                researches=state.researches or {},
+            )
+        ]
+        if not candidates:
+            return None
+        candidates.sort(
+            key=lambda p: (
+                0 if p.planet_id == ctx.pools.origin.planet_id else 1,
+                -p.building_level(WEAPONS_FACTORY),
+            )
+        )
+        target_p = candidates[0]
+        is_first_probe = True
+
+    s10_off = _ship_offer_map(target_p).get(10)
     s10_cost = (
         s10_off.cost
         if (s10_off is not None and not s10_off.cost.is_zero())
         else _resources_from_dict((catalog.SHIPS.get("spy-probe") or {}).get("base_cost", {}))
     )
-    s10_can = bool(designated.resources.can_afford(s10_cost) and (s10_off is None or s10_off.can_build))
+    s10_can = bool(target_p.resources.can_afford(s10_cost) and (s10_off is None or s10_off.can_build))
+    coords = _safe_strategy_str(target_p.coords)
+    if is_first_probe:
+        priority = "P1"
+        reason = f"Build first Spy probe (s10) on [{coords}]"
+    else:
+        priority = "P1" if ctx.want_colony_probes else "P2"
+        reason = f"Build Spy probe (s10) on designated spy colony [{coords}]"
     return PlannedAction(
-        priority="P1" if ctx.want_colony_probes else "P2",
+        priority=priority,
         kind="BUILD_SHIP",
-        planet_id=designated.planet_id,
-        planet_coords=_safe_strategy_str(designated.coords),
+        planet_id=target_p.planet_id,
+        planet_coords=coords,
         target_id=10,
         target_name="Spy probe",
         target_level=1,
         cost=s10_cost,
-        missing=designated.resources.missing(s10_cost),
-        reason=f"Build Spy probe (s10) on designated spy colony [{_safe_strategy_str(designated.coords)}]",
+        missing=target_p.resources.missing(s10_cost),
+        reason=reason,
         executable_now=s10_can,
     )
 

@@ -17,7 +17,6 @@ from backend.parsing.trade import DEFAULT_TRADE_RATES, decode_merchant_target_id
 from backend.planner.heuristics import plan_actions
 from backend.planner.merchant import (
     MERCHANT_MAX_TRADES_PER_CYCLE,
-    MERCHANT_UNBLOCK_LONG_WAIT_SECONDS,
     MERCHANT_UNBLOCK_MIN_GIVE,
     compute_merchant_bulk_metal_pig,
     plan_merchant_actions,
@@ -136,13 +135,12 @@ def test_unblock_formula_plus_one_margin_and_spare_pig_cap() -> None:
     assert "[02:381:04]" in act.reason
     assert "Fusion plant 26" in act.reason
 
-    # Cap by spare Pig iron when spare < needed: 2,000,000 total - 1,000,000 P1 need = 1,000,000 spare.
+    # Partial cover when spare Pig iron < needed (1,000,000 < 3,600,001) -> no trade (transports supply the colony).
     p_tight = _planet(101, "02:381:04", pig_iron=2_000_000, metal=100_000)
     acts_tight = plan_merchant_actions(
         _state(p_tight), cfg, existing_plan=[p1_build], merchant_status=_active_status(), now_ts=1_700_000_500.0
     )
-    assert len(acts_tight) == 1
-    assert acts_tight[0].target_level == 1_000_000
+    assert acts_tight == []
 
 
 def test_bulk_split_formula_matches_spec_numbers() -> None:
@@ -213,10 +211,23 @@ def test_final_sweep_drops_min_trade_to_100k_from_sweep_from_ts() -> None:
     before_sweep = plan_merchant_actions(_state(p), cfg, merchant_status=ms, now_ts=sweep_from - 60.0)
     assert before_sweep == []
 
-    # Active at sweep_from_ts (even though only 20.5h after first_seen_ts!)
+    # Before sweep_from_ts, large eligible bulk trades stay P2.
+    p_large = _planet(101, "02:381:04", pig_iron=10_000_000, metal=100_000, kryptonite=100_000)
+    before_large = plan_merchant_actions(_state(p_large), cfg, merchant_status=ms, now_ts=sweep_from - 60.0)
+    assert len(before_large) >= 1
+    assert all(a.priority == "P2" for a in before_large)
+    assert all("final sweep" not in a.reason for a in before_large)
+
+    # Active at sweep_from_ts (even though only 20.5h after first_seen_ts!): drops min_trade to 100k AND promotes to P1.
     in_sweep = plan_merchant_actions(_state(p), cfg, merchant_status=ms, now_ts=sweep_from)
     assert len(in_sweep) >= 1
+    assert all(a.priority == "P1" for a in in_sweep)
     assert all("final sweep" in a.reason for a in in_sweep)
+
+    in_sweep_large = plan_merchant_actions(_state(p_large), cfg, merchant_status=ms, now_ts=sweep_from)
+    assert len(in_sweep_large) >= 1
+    assert all(a.priority == "P1" for a in in_sweep_large)
+    assert all("final sweep" in a.reason for a in in_sweep_large)
 
 
 def test_merchant_window_claim_vs_first_seen_fallback_and_passive_expiry() -> None:
@@ -316,109 +327,105 @@ def test_p1_unblock_and_p2_bulk_caps_are_counted_separately() -> None:
     assert len(p2_acts) == MERCHANT_MAX_TRADES_PER_CYCLE == 6
 
 
-def test_unblock_below_20k_floor_dropped_unless_wait_exceeds_600s() -> None:
-    # Producing planet: Spice mine L10 covers 7 Spice in seconds (<< 600s).
-    p_prod = _planet(
+def test_unblock_full_cover_crumbs_and_20k_floor_rules() -> None:
+    cfg = StrategyConfig(merchant_auto=True, merchant_min_trade=50_000_000)
+    now = 1_700_000_500.0
+
+    # 1. Brand-new colony crumbs case: 115 Pig iron cannot cover 500 missing Metal (needs 1,201 Pig iron),
+    # even with long wait_seconds -> NO TRADE (transports supply the colony).
+    p_new = _planet(101, "02:378:04", pig_iron=115, metal=0, buildings={})
+    dev_center = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:378:04",
+        target_id=6,
+        target_name="Development center",
+        target_level=1,
+        cost=Resources(metal=500),
+        missing=Resources(metal=500),
+        wait_seconds=7200.0,
+        reason="Development center 1",
+        executable_now=False,
+    )
+    assert (
+        plan_merchant_actions(
+            _state(p_new), cfg, existing_plan=[dev_center], merchant_status=_active_status(), now_ts=now
+        )
+        == []
+    )
+
+    # 2. Full-cover small trade (< 20,000) where all other resources are already present -> TRADE EMITTED.
+    p_small_ok = _planet(101, "02:378:04", pig_iron=2_000, metal=0, buildings={})
+    acts_small_ok = plan_merchant_actions(
+        _state(p_small_ok), cfg, existing_plan=[dev_center], merchant_status=_active_status(), now_ts=now
+    )
+    assert len(acts_small_ok) == 1
+    assert acts_small_ok[0].priority == "P1"
+    assert acts_small_ok[0].target_level == 1_201
+    assert 0 < int(acts_small_ok[0].target_level or 0) < MERCHANT_UNBLOCK_MIN_GIVE
+    assert expected_trade_receive(int(acts_small_ok[0].target_level or 0), 1, 2, DEFAULT_TRADE_RATES) >= 500
+
+    # 3. Full-cover small trade (< 20,000) while another resource is still missing -> NO TRADE (wait_seconds ignored).
+    dev_two_missing = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:378:04",
+        target_id=6,
+        target_name="Development center",
+        target_level=1,
+        cost=Resources(metal=500, kryptonite=1_000),
+        missing=Resources(metal=500, kryptonite=1_000),
+        wait_seconds=7200.0,
+        reason="Development center 1",
+        executable_now=False,
+    )
+    assert (
+        plan_merchant_actions(
+            _state(p_small_ok), cfg, existing_plan=[dev_two_missing], merchant_status=_active_status(), now_ts=now
+        )
+        == []
+    )
+
+    # 4. Full-cover large trade (>= 20,000) while another resource is still missing -> TRADE EMITTED for the covered leg.
+    p_large = _planet(101, "02:381:04", pig_iron=500_000, metal=0, kryptonite=0)
+    big_two_missing = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:381:04",
+        target_id=5,
+        target_name="Fusion plant",
+        target_level=20,
+        cost=Resources(metal=10_000, kryptonite=500_000),
+        missing=Resources(metal=10_000, kryptonite=500_000),
+        wait_seconds=60.0,
+        reason="Fusion plant 20",
+        executable_now=False,
+    )
+    acts_large = plan_merchant_actions(
+        _state(p_large), cfg, existing_plan=[big_two_missing], merchant_status=_active_status(), now_ts=now
+    )
+    assert len(acts_large) == 1
+    assert decode_merchant_target_id(acts_large[0].target_id) == (1, 2)
+    assert int(acts_large[0].target_level or 0) == 24_001
+    assert int(acts_large[0].target_level or 0) >= MERCHANT_UNBLOCK_MIN_GIVE
+
+    # 5. Storage cap prevents full cover -> NO TRADE.
+    p_capped = _planet(
         101,
         "02:381:04",
-        pig_iron=2_000_000,
-        spice=100,
-        buildings={"b1": 10, "b2": 10, "b3": 10, "b4": 10, "b5": 15},
-    )
-    cfg = StrategyConfig(merchant_auto=True, merchant_min_trade=50_000_000)
-
-    # 7 Spice needs ~43 Pig iron (< 20,000 floor); explicit short wait_seconds=120s -> DROPPED.
-    tiny_short = PlannedAction(
-        priority="P1",
-        kind="WAIT_RESOURCES",
-        planet_id=101,
-        planet_coords="02:381:04",
-        target_id=4,
-        target_name="Spice mine",
-        target_level=11,
-        cost=Resources(spice=107),
-        missing=Resources(spice=7),
-        wait_seconds=120.0,
-        reason="Spice mine 11",
-        executable_now=False,
+        pig_iron=500_000,
+        metal=9_400,
+        storage=Resources(pig_iron=1_000_000, metal=10_000, kryptonite=1_000_000, spice=1_000_000),
     )
     assert (
         plan_merchant_actions(
-            _state(p_prod), cfg, existing_plan=[tiny_short], merchant_status=_active_status(), now_ts=1_700_000_500.0
+            _state(p_capped), cfg, existing_plan=[dev_center], merchant_status=_active_status(), now_ts=now
         )
         == []
     )
-
-    # Same tiny trade with wait_seconds=None (pre-ETA) on producing planet -> computed wait << 600s -> DROPPED.
-    tiny_pre_eta = PlannedAction(
-        priority="P1",
-        kind="WAIT_RESOURCES",
-        planet_id=101,
-        planet_coords="02:381:04",
-        target_id=4,
-        target_name="Spice mine",
-        target_level=11,
-        cost=Resources(spice=107),
-        missing=Resources(spice=7),
-        wait_seconds=None,
-        reason="Spice mine 11",
-        executable_now=False,
-    )
-    assert (
-        plan_merchant_actions(
-            _state(p_prod), cfg, existing_plan=[tiny_pre_eta], merchant_status=_active_status(), now_ts=1_700_000_500.0
-        )
-        == []
-    )
-
-    # Tiny trade (< 20,000) with explicit wait_seconds > 600s -> KEPT.
-    tiny_long = PlannedAction(
-        priority="P1",
-        kind="WAIT_RESOURCES",
-        planet_id=101,
-        planet_coords="02:381:04",
-        target_id=4,
-        target_name="Spice mine",
-        target_level=11,
-        cost=Resources(spice=107),
-        missing=Resources(spice=7),
-        wait_seconds=MERCHANT_UNBLOCK_LONG_WAIT_SECONDS + 1.0,
-        reason="Spice mine 11",
-        executable_now=False,
-    )
-    kept_long = plan_merchant_actions(
-        _state(p_prod), cfg, existing_plan=[tiny_long], merchant_status=_active_status(), now_ts=1_700_000_500.0
-    )
-    assert len(kept_long) == 1
-    assert 0 < int(kept_long[0].target_level or 0) < MERCHANT_UNBLOCK_MIN_GIVE
-
-    # Tiny trade with wait_seconds=None on planet with 0 Spice production (nothing supplies it) -> KEPT.
-    p_no_spice = _planet(101, "02:381:04", pig_iron=2_000_000, buildings={"b1": 10, "b5": 10})
-    kept_no_prod = plan_merchant_actions(
-        _state(p_no_spice), cfg, existing_plan=[tiny_pre_eta], merchant_status=_active_status(), now_ts=1_700_000_500.0
-    )
-    assert len(kept_no_prod) == 1
-
-    # Trade >= 20,000 Pig iron given with short wait_seconds=60s -> KEPT (above floor).
-    big_short = PlannedAction(
-        priority="P1",
-        kind="WAIT_RESOURCES",
-        planet_id=101,
-        planet_coords="02:381:04",
-        target_id=4,
-        target_name="Spice mine",
-        target_level=11,
-        cost=Resources(spice=5_000),
-        missing=Resources(spice=4_000),
-        wait_seconds=60.0,
-        reason="Spice mine 11",
-        executable_now=False,
-    )
-    kept_big = plan_merchant_actions(
-        _state(p_prod), cfg, existing_plan=[big_short], merchant_status=_active_status(), now_ts=1_700_000_500.0
-    )
-    assert len(kept_big) == 1
-    assert int(kept_big[0].target_level or 0) >= MERCHANT_UNBLOCK_MIN_GIVE
 
 
 def test_cycle_cap_at_six_merchant_trades() -> None:
@@ -464,6 +471,107 @@ def test_p1_merchant_unblock_ranks_before_p1_transport_in_priority_plan() -> Non
     assert p1_merch, f"Expected P1 MERCHANT_TRADE in plan: {[(a.priority, a.kind, a.target_name) for a in plan]}"
     assert p1_trans, f"Expected P1 TRANSPORT in plan: {[(a.priority, a.kind, a.target_name) for a in plan]}"
     assert p1_merch[0] < p1_trans[0]
+
+
+def test_p2_bulk_merchant_ranks_first_among_p2_and_final_sweep_promotes_to_p1() -> None:
+    claim_ts = 1_700_000_000.0
+    ms = normalize_merchant_status(_active_status(first_seen_ts=claim_ts), now_ts=claim_ts + 60.0)
+    sweep_from = claim_ts + MERCHANT_DURATION_SECONDS - MERCHANT_SWEEP_BEFORE_END_SECONDS
+    before_ts = sweep_from - 600.0
+    p1 = _planet(
+        101,
+        "02:381:04",
+        pig_iron=20_000_000,
+        metal=500_000,
+        kryptonite=500_000,
+        spice=500_000,
+        storage=Resources(pig_iron=50_000_000, metal=50_000_000, kryptonite=50_000_000, spice=50_000_000),
+        buildings={"b1": 15, "b2": 10, "b3": 10, "b4": 8, "b5": 15, "b10": 5},
+        ships={"s11": 50, "s10": 20, "s3": 100},
+    )
+    raid_target: dict[str, object] = {
+        "coords": "02:381:06",
+        "owner": "Idle06",
+        "planet_name": "Ruins",
+        "is_inactive": True,
+        "status_color": "yellow",
+        "last_scanned_ts": before_ts - 5.0,
+        "last_spied_ts": before_ts - 5.0,
+        "resources": {"pig_iron": 500_000, "metal": 500_000, "kryptonite": 500_000, "spice": 500_000},
+    }
+    spy_target: dict[str, object] = {
+        "coords": "02:381:08",
+        "owner": "Idle08",
+        "planet_name": "Dormant",
+        "is_inactive": True,
+        "status_color": "yellow",
+        "last_scanned_ts": before_ts - 5.0,
+        "last_spied_ts": 0.0,
+        "resources": {},
+    }
+    st = GameState(
+        universe_id=1,
+        user_id=1,
+        nickname="tester",
+        timestamp=before_ts,
+        speedup_factor=1.0,
+        active_planet_id=101,
+        planets=(p1,),
+        researches={"r1": 5, "r2": 5, "r3": 5, "r4": 5, "r5": 5, "r8": 5},
+        raid_targets=(raid_target, spy_target),
+    )
+    cfg = StrategyConfig(
+        merchant_auto=True,
+        merchant_pig_floor=500_000,
+        merchant_min_trade=3_000_000,
+        space_pass_auto_claim=True,
+        allow_raids=True,
+        reserved_spy_slots=0,
+    )
+    sp_status = {
+        "tasks": [
+            {
+                "period": "daily",
+                "name": "Daily harvest",
+                "done": 1,
+                "goal": 1,
+                "controls": [{"row": "free", "forbidden": False}],
+            }
+        ]
+    }
+
+    # Before sweep_from_ts: bulk trades are P2 and rank strictly before all other ready P2 actions
+    # (including SPACE_PASS_CLAIM and ATTACK).
+    plan_before = plan_actions(
+        st,
+        config=cfg,
+        merchant_status=ms,
+        space_pass_status=sp_status,
+        now_ts=before_ts,
+    )
+    ready_p2 = [a for a in plan_before if a.priority == "P2" and a.executable_now]
+    p2_merch_idx = [i for i, a in enumerate(ready_p2) if a.kind == "MERCHANT_TRADE"]
+    p2_other_idx = [i for i, a in enumerate(ready_p2) if a.kind != "MERCHANT_TRADE"]
+    p2_other_kinds = {ready_p2[i].kind for i in p2_other_idx}
+    assert p2_merch_idx, f"Expected P2 bulk MERCHANT_TRADE in plan: {[(a.priority, a.kind) for a in plan_before]}"
+    assert {"SPACE_PASS_CLAIM", "ATTACK"}.issubset(p2_other_kinds), (
+        f"Expected SPACE_PASS_CLAIM and ATTACK in ready P2, got {[(a.kind, a.target_name) for a in ready_p2]}"
+    )
+    assert max(p2_merch_idx) < min(p2_other_idx), (
+        f"P2 bulk MERCHANT_TRADE must precede all other P2 actions, got {[(a.kind, a.target_name) for a in ready_p2]}"
+    )
+
+    # At sweep_from_ts: bulk trades are promoted to P1 so they cannot starve behind P1 actions either.
+    plan_sweep = plan_actions(
+        st,
+        config=cfg,
+        merchant_status=ms,
+        space_pass_status=sp_status,
+        now_ts=sweep_from,
+    )
+    p1_bulk = [a for a in plan_sweep if a.priority == "P1" and a.kind == "MERCHANT_TRADE" and "(bulk)" in a.target_name]
+    assert len(p1_bulk) >= 1
+    assert all("final sweep" in a.reason for a in p1_bulk)
 
 
 def test_commander_payload_translates_merchant_trade() -> None:

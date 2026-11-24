@@ -23,6 +23,7 @@ from backend.planner.ai._sim_types import (
     SimulatorView,
     Vec4,
     int_mapping,
+    vec4_from_object,
 )
 from backend.planner.ai._types import PATH_MINE_KEYS
 from backend.planner.ai.problem import planet_hourly_output
@@ -39,7 +40,7 @@ def build_sim_payback_setup(
     valuation_mode: str,
     payback_window_hours: float,
     starbase_prices: Vec4 | None,
-) -> tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[int], int]:
+) -> tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[Vec4], list[int], int]:
     """Compute pre-indexed Starbase valuation and payback tables for ``SimProblemData``."""
     step_keys = [str(s.get("key") or "") for s in steps]
     val_mode = normalize_planner_valuation(valuation_mode, default="merchant")
@@ -51,15 +52,18 @@ def build_sim_payback_setup(
     pb_econ_bldg = [
         k_i == "build" and s_k in PAYBACK_EXPAND_BLDG_KEYS for k_i, s_k in zip(kind, step_keys, strict=True)
     ]
-    is_econ = [s_k in PAYBACK_GATED_KEYS for s_k in step_keys]
+    cap_gain = [vec4_from_object(s.get("starbase_capacity_gain")) for s in steps]
+    is_econ = [
+        s_k in PAYBACK_GATED_KEYS or any(x > 0.0 for x in cg) for s_k, cg in zip(step_keys, cap_gain, strict=True)
+    ]
     is_extra = [bool(s.get("is_payback_extra", False)) for s in steps]
     non_econ_res = [0] * planet_count
     if pb_hours > 0.0:
-        for k_i, p_i, is_eb in zip(kind, step_planet, pb_econ_bldg, strict=True):
-            if k_i == "build" and 0 <= p_i < planet_count and not is_eb:
+        for k_i, p_i, is_eb, is_ec in zip(kind, step_planet, pb_econ_bldg, is_econ, strict=True):
+            if k_i == "build" and 0 <= p_i < planet_count and not is_eb and not is_ec:
                 non_econ_res[p_i] += 1
     req_target_count = sum(1 for k_i, ex in zip(kind, is_extra, strict=True) if k_i != "demolish" and not ex)
-    return val_mode, price_w, pb_hours, pb_econ_bldg, is_econ, is_extra, non_econ_res, req_target_count
+    return val_mode, price_w, pb_hours, pb_econ_bldg, is_econ, is_extra, cap_gain, non_econ_res, req_target_count
 
 
 def _empire_smelt_and_raw_deltas(
@@ -311,6 +315,9 @@ def build_steps_payback_days(
             res[key], totals = lvl_to, after_t
         elif kind == "build" and 0 <= p_idx < len(planets):
             levels[p_idx][key] = lvl_to
+            cap_g = simulator.step_capacity_gain[s_id]
+            if any(x > 0.0 for x in cap_g):
+                gain = cap_g
         elif kind == "ships" and key == "s9" and 0 <= p_idx < len(planets):
             bef = totals[p_idx]
             solar[p_idx] += lvl_to

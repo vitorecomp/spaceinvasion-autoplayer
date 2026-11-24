@@ -157,7 +157,6 @@ def carry_forward_prev_queues_and_metadata(
             tutorial = tutorial if tutorial is not None else prev.tutorial
             speedup = speedup if speedup is not None else prev.speedup_factor
             speed_bonus = speed_bonus if speed_bonus is not None else prev.speed_bonus
-            newbie = newbie or prev.newbie_protection
             alerts = alerts or prev.fleet_alerts
             if prev.active_queues:
                 refreshed_cats: set[str] = set()

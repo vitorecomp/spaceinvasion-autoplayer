@@ -25,12 +25,7 @@ PageKey = Literal[
     "config",
 ]
 
-ActionGraphTabKey = Literal[
-    "heuristics",
-    "config-optimizer",
-    "ai-planner",
-    "fleet-planner",
-]
+ActionGraphTabKey = Literal["heuristics", "config-optimizer", "ai-planner", "fleet-planner"]
 
 FeedbackKind = Literal["ok", "warn", "error", "info"]
 
@@ -285,6 +280,7 @@ class StrategyConfigData:
 
     planner_mode: Literal["priority", "ai_planner"] | str = field(default="priority", metadata=OPT)
     ai_adaptive_execution: bool = field(default=False, metadata=OPT)
+    autonomy_profile: Literal["safe", "autonomous", "custom"] | str = field(default="safe", metadata=OPT)
     playstyle: Literal["fleeter", "hybrid", "miner"] | str = field(default="fleeter", metadata=OPT)
     merchant_mode: bool = field(default=False, metadata=OPT)
     auto_throttle_blast_furnace: bool = field(default=True, metadata=OPT)
@@ -354,6 +350,9 @@ class StrategyConfigData:
     starbase_min_weapons_factory_level: int = field(default=13, metadata=OPT)
     starbase_first_squadron: int = field(default=3, metadata=OPT)
     starbase_sink_enabled: bool = field(default=True, metadata=OPT)
+    starbase_colony_shipyards_enabled: bool = field(default=True, metadata=OPT)
+    starbase_station_to_hub_enabled: bool = field(default=True, metadata=OPT)
+    starbase_shipyard_max_planets: int = field(default=0, metadata=OPT)
     starbases_fly_missions: bool = field(default=False, metadata=OPT)
     shipyard_targets: dict[str, int] = field(default_factory=dict, metadata=OPT)
     fleet_research_targets: dict[str, int] = field(default_factory=dict, metadata=OPT)

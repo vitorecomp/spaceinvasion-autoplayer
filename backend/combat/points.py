@@ -16,7 +16,6 @@ from backend.combat._points_helpers import (
     MAX_JSON_SAFE,
     cap_eta_float,
     points_for_resources,
-    resolve_server_points,
     safe_big_float,
     safe_eta_str,
     safe_nonneg_int,
@@ -33,6 +32,9 @@ from backend.combat._points_helpers import (
 )
 from backend.combat._points_helpers import (
     format_eta as format_eta,
+)
+from backend.combat._points_helpers import (
+    resolve_server_points as resolve_server_points,
 )
 from backend.combat._rank_history import (
     compute_observed_trend as _compute_observed_trend,

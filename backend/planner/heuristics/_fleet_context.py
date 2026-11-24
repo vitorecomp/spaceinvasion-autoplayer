@@ -19,6 +19,7 @@ from backend.core.model import (
     extract_in_flight_colonize_coords,
     extract_in_flight_recycle_coords,
     is_in_flight_fleet_job,
+    is_in_flight_spy_job,
     is_undersized_fresh_colony,
 )
 from backend.core.planet_limit import resolve_effective_max_planets
@@ -100,6 +101,8 @@ class _ShipPools:
     s8_pool: list[tuple[PlanetState, int]]
     total_stationed_s8: int
     queued_s8: int
+    queued_s10: int
+    in_flight_s10: bool
 
 
 @dataclass(frozen=True)
@@ -264,12 +267,14 @@ def _collect_ship_pools(
         if cnt_s8 > 0:
             seen_s8.add(p_s8.planet_id)
             s8_pool.append((p_s8, cnt_s8))
-    queued_s8 = sum(
-        1
+    ship_q_names = [
+        _safe_strategy_str(getattr(q, "name", "")).lower()
         for q in (state.active_queues or ())
         if _safe_strategy_str(getattr(q, "category", "")).lower() in ("ship", "shipyard")
-        and "colony ship" in _safe_strategy_str(getattr(q, "name", "")).lower()
-    )
+    ]
+    queued_s8 = sum(1 for name in ship_q_names if "colony ship" in name)
+    queued_s10 = sum(1 for name in ship_q_names if "spy probe" in name)
+    in_flight_s10 = any(is_in_flight_spy_job(q) for q in (state.active_queues or ()))
     return _ShipPools(
         attack_planets=attack_planets,
         origin=origin,
@@ -288,6 +293,8 @@ def _collect_ship_pools(
         s8_pool=s8_pool,
         total_stationed_s8=sum(cnt for _, cnt in s8_pool),
         queued_s8=queued_s8,
+        queued_s10=queued_s10,
+        in_flight_s10=in_flight_s10,
     )
 
 

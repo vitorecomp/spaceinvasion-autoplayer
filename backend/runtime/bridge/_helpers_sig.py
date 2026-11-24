@@ -29,14 +29,18 @@ def fleet_subrank(action: PlannedAction) -> int:
             return 0
         if action.kind == "SPY":
             return 1 if "(free slot)" in str(action.target_name or "").lower() else 2
-        if action.kind == "TRANSPORT":
+        if action.kind == "MERCHANT_TRADE":
             return 3
-        if action.kind == "COLONIZE":
+        if action.kind == "TRANSPORT":
             return 4
-        if action.kind == "BUILD_SHIP" and "[Raid cargo target]" in str(action.reason or ""):
+        if action.kind == "COLONIZE":
             return 5
-        return 6
+        if action.kind == "BUILD_SHIP" and "[Raid cargo target]" in str(action.reason or ""):
+            return 6
+        return 7
     if action.priority == "P2":
+        if action.kind == "MERCHANT_TRADE":
+            return -1
         if action.kind == "CLAIM_TUTORIAL":
             return 0
         if action.kind == "SPY":
@@ -254,8 +258,17 @@ def dashboard_state_sig(
 
 def supports_kwarg(fn: Callable[..., object], kwarg_name: str) -> bool:
     """Return True if `fn` accepts `kwarg_name` (either explicitly or via `**kwargs`)."""
+    target: Callable[..., object] = fn
+    if "unittest.mock" in type(fn).__module__:
+        try:
+            inst_dict = vars(fn)
+        except TypeError:
+            inst_dict = {}
+        side_effect = inst_dict.get("_mock_side_effect")
+        if callable(side_effect) and not isinstance(side_effect, type):
+            target = side_effect
     try:
-        sig = inspect.signature(fn)
+        sig = inspect.signature(target)
     except (TypeError, ValueError):
         return False
     return kwarg_name in sig.parameters or any(

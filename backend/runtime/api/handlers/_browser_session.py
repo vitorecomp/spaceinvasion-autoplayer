@@ -51,6 +51,10 @@ class BrowserCommandSession:
         """Lazily open and return the Selenium `GameBrowserClient`, enforcing CAPTCHA & sweep guards."""
         ctx = self._bridge.ctx
         raise_if_automation_blocked(ctx)
+        if ctx.bot_control.get("login_blocked"):
+            raise SpaceInvasionAuthError(
+                str(ctx.bot_control.get("login_message") or "Log in / join universe in the browser, then Resume.")
+            )
         if self._bridge.is_galaxy_scan_blocking_locked() and not (self.cmd == "escape_flight" and not self.dry_run):
             raise GalaxyScanInProgressError(self._bridge.galaxy_scan_busy_error_message())
         if self._client is None:
@@ -94,7 +98,9 @@ class BrowserCommandSession:
         sc = self._bridge.state_cache
         if is_universe_mismatch_blocked(ctx):
             raise_if_automation_blocked(ctx)
-        if ctx.bot_control.get("captcha_blocked") and ctx.last_state is not None:
+        if (
+            ctx.bot_control.get("captcha_blocked") or ctx.bot_control.get("login_blocked")
+        ) and ctx.last_state is not None:
             return sc.refresh_cached_economy(ctx.last_state)
         if self._bridge.is_galaxy_scan_blocking_locked() and not self.force_refresh and ctx.last_state is not None:
             return sc.refresh_cached_economy(ctx.last_state)

@@ -48,13 +48,26 @@ export const HelpAlertModal: React.FC = () => {
         n.category === "antibot" ||
         dashboard?.bot_control?.captcha_blocked)
   );
+  const isLoginGate = Boolean(
+    n && (n.category === "login_gate" || dashboard?.bot_control?.login_blocked)
+  );
+  const isGateAlert = isCaptchaGate || isLoginGate;
 
   const onCaptchaResume = async () => {
     try {
-      await apiCommand({ command: "bot_control", paused: false, captcha_solved: true });
+      await apiCommand({
+        command: "bot_control",
+        paused: false,
+        ...(isCaptchaGate ? { captcha_solved: true } : {}),
+      });
       await ackActiveHelpPopup("read");
       await loadDashboard({ refresh: true, force: true });
-      showFeedback("CAPTCHA solved confirmed — page refresh & Commander automation resumed.", "ok");
+      showFeedback(
+        isCaptchaGate
+          ? "CAPTCHA solved confirmed — page refresh & Commander automation resumed."
+          : "Login gate cleared — page refresh & Commander automation resumed.",
+        "ok"
+      );
     } catch (err: any) {
       showFeedback(`Resume failed: ${err.message}`, feedbackKindForError(err));
     }
@@ -131,18 +144,18 @@ export const HelpAlertModal: React.FC = () => {
               type="button"
               className="btn btn-secondary btn-sm"
               id="btn-notif-help-dismiss"
-              onClick={() => (isCaptchaGate ? closeHelpPopupOnly() : ackActiveHelpPopup("dismissed"))}
+              onClick={() => (isGateAlert ? closeHelpPopupOnly() : ackActiveHelpPopup("dismissed"))}
             >
-              {isCaptchaGate ? "Hide Popup" : "Dismiss"}
+              {isGateAlert ? "Hide Popup" : "Dismiss"}
             </button>
-            {isCaptchaGate ? (
+            {isGateAlert ? (
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
                 id="btn-captcha-resume"
                 onClick={onCaptchaResume}
               >
-                Solved in Chrome — Resume Bot
+                {isCaptchaGate ? "Solved in Chrome — Resume Bot" : "Logged in — Resume Bot"}
               </button>
             ) : (
               <button

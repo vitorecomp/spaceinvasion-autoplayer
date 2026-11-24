@@ -7,7 +7,7 @@ from fractions import Fraction
 import math
 import time
 
-from backend.combat._points_helpers import estimate_hourly_economy, estimate_planet_hourly_economy
+from backend.combat._points_helpers import estimate_hourly_economy
 from backend.core.config import StrategyConfig
 from backend.core.merchant_status import (
     MERCHANT_FINAL_SWEEP_MIN_TRADE,
@@ -27,9 +27,9 @@ from backend.parsing.trade import (
 
 MERCHANT_MAX_TRADES_PER_CYCLE: int = 6
 MERCHANT_UNBLOCK_MIN_GIVE: int = 20_000
-MERCHANT_UNBLOCK_LONG_WAIT_SECONDS: float = 600.0
 MERCHANT_STORAGE_CAP_RATIO: float = 0.95
 _UNBLOCK_TARGET_KEYS: tuple[str, ...] = ("metal", "kryptonite", "spice")
+_ALL_RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
 
 
 def _res_amount(bundle: Resources, key: str) -> int:
@@ -163,39 +163,7 @@ def _collect_p01_needs(
     return p01_pig_need, p01_actions_by_pid
 
 
-def _action_wait_exceeds_limit(
-    state: GameState,
-    planet: PlanetState,
-    act: PlannedAction,
-    econ_cache: dict[int, Mapping[str, object]],
-) -> bool:
-    if act.wait_seconds is not None and not isinstance(act.wait_seconds, bool) and math.isfinite(act.wait_seconds):
-        return float(act.wait_seconds) > MERCHANT_UNBLOCK_LONG_WAIT_SECONDS
-    pid = int(planet.planet_id)
-    econ = econ_cache.get(pid)
-    if econ is None:
-        econ = estimate_planet_hourly_economy(state, planet)
-        econ_cache[pid] = econ
-    max_wait_s = 0.0
-    for rkey, rate_key in (
-        ("pig_iron", "pig_iron_per_hr"),
-        ("metal", "metal_per_hr"),
-        ("kryptonite", "kryptonite_per_hr"),
-        ("spice", "spice_per_hr"),
-    ):
-        miss = _res_amount(act.missing, rkey)
-        if miss <= 0:
-            continue
-        raw_rate = econ.get(rate_key, 0.0)
-        rate_hr = float(raw_rate) if isinstance(raw_rate, (int, float)) and not isinstance(raw_rate, bool) else 0.0
-        if not math.isfinite(rate_hr) or rate_hr <= 0.0:
-            return True
-        max_wait_s = max(max_wait_s, (float(miss) / rate_hr) * 3600.0)
-    return max_wait_s > MERCHANT_UNBLOCK_LONG_WAIT_SECONDS
-
-
 def _emit_unblock_trades(
-    state: GameState,
     planets: Sequence[PlanetState],
     *,
     p01_pig_need: Mapping[int, int],
@@ -205,7 +173,6 @@ def _emit_unblock_trades(
     virtual_stocks: dict[int, dict[str, int]],
 ) -> list[PlannedAction]:
     actions: list[PlannedAction] = []
-    econ_cache: dict[int, Mapping[str, object]] = {}
     m_pig = float(rates["pig_iron"])
     for planet in planets:
         if len(actions) >= MERCHANT_MAX_TRADES_PER_CYCLE:
@@ -221,7 +188,6 @@ def _emit_unblock_trades(
             if len(actions) >= MERCHANT_MAX_TRADES_PER_CYCLE or spare_pig <= 0:
                 break
             act_label = _format_action_label(act)
-            long_wait: bool | None = None
             for to_key in _UNBLOCK_TARGET_KEYS:
                 if len(actions) >= MERCHANT_MAX_TRADES_PER_CYCLE or spare_pig <= 0:
                     break
@@ -230,20 +196,20 @@ def _emit_unblock_trades(
                     continue
                 to_id = TRADE_RES_KEY_TO_ID[to_key]
                 want_pig = _pig_needed_for_receive(missing_amt, m_pig, float(rates[to_key]))
+                if want_pig <= 0 or spare_pig < want_pig:
+                    continue
                 give_pig, recv_amt = _cap_give_for_storage(
-                    min(want_pig, spare_pig),
+                    want_pig,
                     to_id=to_id,
                     current_stock=virtual_stocks[pid][to_key],
                     storage_cap=_res_amount(planet.storage, to_key),
                     rates=rates,
                 )
-                if give_pig <= 0 or recv_amt <= 0:
+                if give_pig <= 0 or recv_amt < missing_amt:
                     continue
-                if give_pig < MERCHANT_UNBLOCK_MIN_GIVE:
-                    if long_wait is None:
-                        long_wait = _action_wait_exceeds_limit(state, planet, act, econ_cache)
-                    if not long_wait:
-                        continue
+                other_missing = any(_res_amount(act.missing, k) > 0 for k in _ALL_RESOURCE_KEYS if k != to_key)
+                if give_pig < MERCHANT_UNBLOCK_MIN_GIVE and other_missing:
+                    continue
                 to_label = TRADE_RES_LABELS[to_id]
                 spare_pig -= give_pig
                 remaining_pig[pid] = max(0, remaining_pig[pid] - give_pig)
@@ -338,7 +304,7 @@ def _emit_bulk_trades(
             virtual_stocks[pid][to_key] += recv_amt
             actions.append(
                 PlannedAction(
-                    priority="P2",
+                    priority="P1" if final_sweep else "P2",
                     kind="MERCHANT_TRADE",
                     planet_id=pid,
                     planet_coords=planet.coords,
@@ -361,7 +327,7 @@ def plan_merchant_actions(
     merchant_status: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
-    """Emit P1 unblock (up to 6) and P2 bulk (up to 6) `MERCHANT_TRADE` actions when active."""
+    """Emit P1 unblock (up to 6) and P2 bulk (P1 during final sweep; up to 6) `MERCHANT_TRADE` actions when active."""
     if (
         not bool(cfg.merchant_auto)
         or not isinstance(merchant_status, Mapping)
@@ -393,7 +359,6 @@ def plan_merchant_actions(
     }
 
     unblock_actions = _emit_unblock_trades(
-        state,
         planets,
         p01_pig_need=p01_pig_need,
         p01_actions_by_pid=p01_actions_by_pid,
@@ -417,7 +382,6 @@ def plan_merchant_actions(
 __all__ = [
     "MERCHANT_MAX_TRADES_PER_CYCLE",
     "MERCHANT_STORAGE_CAP_RATIO",
-    "MERCHANT_UNBLOCK_LONG_WAIT_SECONDS",
     "MERCHANT_UNBLOCK_MIN_GIVE",
     "compute_merchant_bulk_metal_pig",
     "plan_merchant_actions",

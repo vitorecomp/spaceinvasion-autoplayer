@@ -287,6 +287,8 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (1, 1)
         return (2, 0)
     if act.priority == "P2":
+        if act.kind == "MERCHANT_TRADE":
+            return (-1, 0)
         if act.kind in ("BUILD", "RESEARCH", "WAIT_RESOURCES"):
             return (0, 0)
         if act.kind == "THROTTLE_BUILDING":
@@ -305,8 +307,8 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (1, 5)
         if act.kind == "COLONIZE":
             return (1, 8)
-        if act.kind == "MERCHANT_TRADE":
-            return (1, 9)
+        if act.kind == "ALIEN_PROBE":
+            return (1, 10)
         if act.kind == "TRANSPORT":
             return (2, 0)
         if act.kind == "STATION":

@@ -92,7 +92,7 @@ def build_health_payload_lock_free(
     port_open = ctx.is_browser_port_open()
     rate_rem = ctx.page_limiter.rate_limit_remaining()
     bot_ctrl_snap = dict(ctx.bot_control)
-    cap_blocked = bool(bot_ctrl_snap.get("captcha_blocked"))
+    cap_blocked = bool(bot_ctrl_snap.get("captcha_blocked")) or bool(bot_ctrl_snap.get("login_blocked"))
     sweep_active = bool(ctx.sweep_in_progress)
     snap_in_game = bool(snap.health.get("in_game", False)) if snap is not None else False
     in_game = (
@@ -132,7 +132,7 @@ def probe_health_with_client_locked(
     """Probe Chrome `ensure_in_game()` under `ctx.lock` when idle and build `/health` payload."""
     port_open = ctx.is_browser_port_open()
     rate_rem = ctx.page_limiter.rate_limit_remaining()
-    cap_blocked = bool(ctx.bot_control.get("captcha_blocked"))
+    cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
     sweep_active = bool(ctx.sweep_in_progress)
     in_game = False
     antibot_hit = False

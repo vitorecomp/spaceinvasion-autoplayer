@@ -53,6 +53,7 @@ class AlienWavePageData:
     spice_looted: int | None = None
     spice_limit: int | None = None
     assembled_ships: list[AlienAssembledShipData] = field(default_factory=list)
+    unassembled_explicit: bool = False
 
 
 @dataclass(frozen=True)
@@ -230,6 +231,18 @@ class AlienAttackResponse:
     result_hole_json: str | None = field(default=None, metadata=OPT)
     hole_container_displayed: bool | None = field(default=None, metadata=OPT)
     polls: int | None = field(default=None, metadata=OPT)
+    probe: bool = field(default=False, metadata=OPT)
+    verdict: str | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class AlienClassVerdictData:
+    """One per-class eligibility verdict stored in `alien_status.class_verdicts`."""
+
+    verdict: str = "blocked_other"
+    issue: bool | str | None = None
+    hole_level: int | None = None
+    ts: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -273,6 +286,9 @@ class AlienStatusData:
     holes: list[AlienStatusHoleData] = field(default_factory=list, metadata=OPT)
     hole_blocks: dict[str, float] = field(default_factory=dict, metadata=OPT)
     blocked_classes: dict[str, float] = field(default_factory=dict, metadata=OPT)
+    class_verdicts: dict[str, AlienClassVerdictData] = field(default_factory=dict, metadata=OPT)
+    probe_timestamps: list[float] = field(default_factory=list, metadata=OPT)
+    no_attackable_notified_window: str = field(default="", metadata=OPT)
     last_scan_ts: float = field(default=0.0, metadata=OPT)
     last_navi_check_ts: float = field(default=0.0, metadata=OPT)
     navi_has_alien: bool | None = field(default=None, metadata=OPT)

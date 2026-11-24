@@ -28,7 +28,7 @@ from backend.planner.plan_eval_fleet import (
     summarize_fleet_actions,
 )
 from backend.planner.provenance import classify_plan_reason
-from backend.planner.starbase_program import summarize_starbases
+from backend.planner.starbase_program import summarize_starbase_shipyards, summarize_starbases
 
 RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
 
@@ -199,27 +199,14 @@ def _summarize_payback_for_plan_eval(plan_result: Mapping[str, object] | None) -
     }
 
 
-def build_plan_eval_sample(
+def _accumulate_colony_totals(
     state: GameState,
+    planets: Sequence[PlanetState],
     actions: Sequence[PlannedAction],
-    *,
-    diagnosis: Mapping[str, object] | None = None,
-    inbound_cargo_by_planet: Mapping[int, Resources] | None = None,
-    active_builders: int = 0,
-    fleet_slot_limits: Mapping[int, int] | None = None,
-    config: StrategyConfig | None = None,
-    now_ts: float | None = None,
-    alien_status: Mapping[str, object] | None = None,
-    plan_result: Mapping[str, object] | None = None,
-) -> dict[str, object]:
-    """Build one plan evaluation sample: `totals` (typed columns), `empire` and `colonies` (JSON).
-
-    `fleet_slot_limits` maps a planet id to the fleet slots the bridge enforces on it.
-    """
-    planets = [p for p in state.planets if normalize_planet_type(p) == "normal"]
-    diag_rows = _diag_rows_by_pid(diagnosis)
-    inbound_map = inbound_cargo_by_planet or {}
-    slot_limits = fleet_slot_limits or {}
+    diag_rows: Mapping[int, Mapping[str, object]],
+    inbound_map: Mapping[int, Resources],
+    slot_limits: Mapping[int, int],
+) -> tuple[list[dict[str, object]], dict[str, dict[str, float]], float, float, int, int]:
     by_origin = fleets_by_origin(state)
     sums: dict[str, dict[str, float]] = {
         name: dict.fromkeys(RESOURCE_KEYS, 0.0)
@@ -247,14 +234,43 @@ def build_plan_eval_sample(
         nxt = row["next"]
         if isinstance(nxt, Mapping):
             for dest, src in (("next_cost", "cost"), ("next_missing", "missing")):
-                part = nxt.get(src)
-                if isinstance(part, Mapping):
+                if isinstance(part := nxt.get(src), Mapping):
                     _add_into(sums[dest], {k: coerce_int(part.get(k), 0) for k in RESOURCE_KEYS})
         capacity_total += capacity
         capacity_on += capacity * max(0, min(100, furnace_pct)) / 100.0
         if planet.building_level(2) > 0:
             furnaces += 1
             furnaces_on += 1 if furnace_pct > 0 else 0
+    return colonies, sums, capacity_total, capacity_on, furnaces, furnaces_on
+
+
+def build_plan_eval_sample(
+    state: GameState,
+    actions: Sequence[PlannedAction],
+    *,
+    diagnosis: Mapping[str, object] | None = None,
+    inbound_cargo_by_planet: Mapping[int, Resources] | None = None,
+    active_builders: int = 0,
+    fleet_slot_limits: Mapping[int, int] | None = None,
+    config: StrategyConfig | None = None,
+    now_ts: float | None = None,
+    alien_status: Mapping[str, object] | None = None,
+    plan_result: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """Build one plan evaluation sample: `totals` (typed columns), `empire` and `colonies` (JSON).
+
+    `fleet_slot_limits` maps a planet id to the fleet slots the bridge enforces on it.
+    """
+    planets = [p for p in state.planets if normalize_planet_type(p) == "normal"]
+    slot_limits = fleet_slot_limits or {}
+    colonies, sums, capacity_total, capacity_on, furnaces, furnaces_on = _accumulate_colony_totals(
+        state,
+        planets,
+        actions,
+        _diag_rows_by_pid(diagnosis),
+        inbound_cargo_by_planet or {},
+        slot_limits,
+    )
 
     held = {key: sums["stock"][key] + sums["inbound"][key] for key in RESOURCE_KEYS}
     spare = {key: held[key] - sums["next_cost"][key] for key in RESOURCE_KEYS}
@@ -285,6 +301,7 @@ def build_plan_eval_sample(
         "hub_convoy": summarize_hub_convoy(state, config, actions=actions, now_ts=now_ts),
         "slot_yardstick": summarize_slot_yardstick(state, config, fleet_slot_limits=slot_limits).empire.to_dict(),
         "starbases": summarize_starbases(state, config),
+        "starbase_shipyards": summarize_starbase_shipyards(state, config, existing_plan=actions),
         "alien": summarize_alien_for_plan_eval(alien_status, now_ts=now_ts),
         **_summarize_payback_for_plan_eval(plan_result),
     }

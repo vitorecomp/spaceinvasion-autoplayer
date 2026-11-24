@@ -137,7 +137,10 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         if (
             act.kind == "BUILD_SHIP"
             and catalog.safe_optional_int(act.target_id, None) == 10
-            and "designated spy" in _safe_strategy_str(act.reason).lower()
+            and (
+                "designated spy" in _safe_strategy_str(act.reason).lower()
+                or "first spy probe" in _safe_strategy_str(act.reason).lower()
+            )
         ):
             return (0, 8)
         if act.kind == "SCAN_GALAXY":
@@ -151,19 +154,21 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
             return (1, 5)
         if act.kind == "RESEARCH" and rsn_s.startswith("Research program:"):
             return (2, 0)
-        if rsn_s.startswith("Starbase program:"):
+        if rsn_s.startswith(("Starbase program:", "Starbase capacity:")):
             return (2, 1)
         return (2, 2)
     if act.priority != "P2":
         return (0, 0)
+    if act.kind == "MERCHANT_TRADE":
+        return (-1, 0)
     if act.kind == "CLAIM_TUTORIAL":
         return (0, 0)
     if act.kind == "SPACE_PASS_CLAIM":
         return (0, 5)
     if act.kind == "SPY":
         return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
-    if act.kind == "MERCHANT_TRADE":
-        return (2, 5)
+    if act.kind == "ALIEN_PROBE":
+        return (2, 6)
     if act.kind == "TRANSPORT" and not _safe_strategy_str(act.reason).startswith("Hub convoy:"):
         return (3, 0)
     if act.kind == "COLONIZE":

@@ -164,9 +164,14 @@ export const AppSidebar: React.FC = () => {
       : rnkCur.attack_zone?.label || "#—";
 
   const onSync = async () => {
-    if (dashboard?.bot_control?.captcha_blocked) {
+    if (dashboard?.bot_control?.captcha_blocked || dashboard?.bot_control?.login_blocked) {
       showFeedback(
-        "Page refresh is frozen while CAPTCHA is active — solve it in Chrome (:9222) and click 'Solved in Chrome — Resume Bot'.",
+        dashboard?.bot_control?.captcha_blocked
+          ? "Page refresh is frozen while CAPTCHA is active — solve it in Chrome (:9222) and click 'Solved in Chrome — Resume Bot'."
+          : String(
+              dashboard?.bot_control?.login_message ||
+                "Log in / join universe in the browser, then Resume."
+            ),
         "warn"
       );
       return;
@@ -209,9 +214,14 @@ export const AppSidebar: React.FC = () => {
   };
 
   const onEnsureSession = async () => {
-    if (dashboard?.bot_control?.captcha_blocked) {
+    if (dashboard?.bot_control?.captcha_blocked || dashboard?.bot_control?.login_blocked) {
       showFeedback(
-        "Browser attachment is frozen while CAPTCHA is active — solve it in Chrome (:9222) and click 'Solved in Chrome — Resume Bot'.",
+        dashboard?.bot_control?.captcha_blocked
+          ? "Browser attachment is frozen while CAPTCHA is active — solve it in Chrome (:9222) and click 'Solved in Chrome — Resume Bot'."
+          : String(
+              dashboard?.bot_control?.login_message ||
+                "Log in / join universe in the browser, then Resume."
+            ),
         "warn"
       );
       return;
@@ -229,13 +239,17 @@ export const AppSidebar: React.FC = () => {
   const onPauseToggle = async () => {
     const currentPaused = Boolean(dashboard?.bot_control?.paused);
     const wasCaptcha = Boolean(dashboard?.bot_control?.captcha_blocked);
+    const wasLogin = Boolean(dashboard?.bot_control?.login_blocked);
     try {
       await apiCommand({
         command: "bot_control",
         paused: !currentPaused,
         ...(wasCaptcha && currentPaused ? { captcha_solved: true } : {}),
       });
-      await loadDashboard({ refresh: Boolean(wasCaptcha && currentPaused), force: true });
+      await loadDashboard({
+        refresh: Boolean((wasCaptcha || wasLogin) && currentPaused),
+        force: true,
+      });
       showFeedback(
         !currentPaused ? "Commander auto-loop paused." : "Commander auto-loop resumed.",
         "ok"

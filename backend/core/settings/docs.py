@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+from backend.core.settings.profiles import (
+    AUTONOMOUS_PROFILE_VALUES,
+    PROFILE_MANAGED_KEYS,
+    SAFE_PROFILE_VALUES,
+    VALID_APPLIABLE_PROFILES,
+)
 from backend.core.settings.schema import (
     REMOVED_GA_NN_FIELDS,
     SETTING_GROUPS,
+    VALID_AUTONOMY_PROFILES,
     VALID_PLANNER_MODES,
     SettingSpec,
 )
@@ -17,6 +24,15 @@ def _format_default(spec: SettingSpec) -> str:
         return "`true`" if val else "`false`"
     if isinstance(val, dict):
         return "`{}`" if not val else f"`{len(val)} entries`"
+    return f"`{val}`"
+
+
+def _format_profile_val(key: str, val: object) -> str:
+    if isinstance(val, bool):
+        return "`true`" if val else "`false`"
+    if key == "shipyard_targets" and isinstance(val, dict):
+        zeroed = sorted(str(k) for k, v in val.items() if v == 0)
+        return "`all defaults`" if not zeroed else f"`defaults; {', '.join(f'{k}: 0' for k in zeroed)}`"
     return f"`{val}`"
 
 
@@ -65,6 +81,8 @@ def export_frontend_settings_schema() -> dict[str, object]:
     return {
         "schema_version": 1,
         "planner_modes": list(VALID_PLANNER_MODES),
+        "autonomy_profiles": list(VALID_AUTONOMY_PROFILES),
+        "appliable_profiles": list(VALID_APPLIABLE_PROFILES),
         "removed_keys": sorted(REMOVED_GA_NN_FIELDS),
         "groups": groups_payload,
         "all_keys": [spec.key for spec in ALL_SETTING_SPECS],
@@ -112,5 +130,30 @@ def generate_settings_reference_markdown() -> str:
             help_text = spec.mechanics_help or spec.summary
             lines.append(f"- **`{spec.key}` ({spec.title})**: {help_text}")
         lines.append("")
+
+    lines.extend(
+        [
+            "## Autonomy Profiles",
+            "",
+            (
+                "Named presets (`safe` | `autonomous`) applied via `apply_profile` "
+                "(a fresh PostgreSQL database boots as `autonomous`; existing databases without "
+                "`autonomy_profile` load as `custom`). Manual `update_config` edits to any profiled "
+                "key switch `autonomy_profile` to `custom` while preserving values. Safety delays "
+                "(`galaxy_scan_click_delay_seconds`, `home_galaxy_min_page_delay_seconds`) keep code "
+                "defaults; `allow_alien_attacks`, `allow_pvp_in_az`, and `solar_cells_mode` stay off "
+                "in every profile."
+            ),
+            "",
+            "| Setting | `safe` | `autonomous` |",
+            "| :--- | :--- | :--- |",
+        ]
+    )
+    for key in PROFILE_MANAGED_KEYS:
+        lines.append(
+            f"| `{key}` | {_format_profile_val(key, SAFE_PROFILE_VALUES[key])} | "
+            f"{_format_profile_val(key, AUTONOMOUS_PROFILE_VALUES[key])} |"
+        )
+    lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"

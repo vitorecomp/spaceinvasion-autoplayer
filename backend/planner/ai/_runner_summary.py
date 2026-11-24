@@ -242,6 +242,11 @@ def _summary_tail(
         "potential_starbases_per_day": coerce_finite_float(
             (starbase_meta or {}).get("potential_starbases_per_day"), 0.0
         ),
+        **(
+            {"starbase_shipyards": dict(raw_sy)}
+            if isinstance((raw_sy := (starbase_meta or {}).get("shipyards")), Mapping)
+            else {}
+        ),
         "payback": build_payback_telemetry(
             simulator,
             rejected_hours=(raw_rej if isinstance(raw_rej, Mapping) else {}),

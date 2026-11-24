@@ -5,12 +5,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from backend.core.alien_probe import alien_setup_block_reason
 from backend.core.coercion import parse_strict_ascii_int
 from backend.core.model import PlannedAction
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
+from backend.runtime.api.handlers._exec_fleet_helpers import aborted_action_response
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
+from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_json_dict
 from backend.session.executor import (
     ALLOWED_ALIEN_EXPLORE_PAGES,
@@ -127,6 +130,20 @@ def _cmd_alien_wave_setup(bridge: BrowserBridgeFacade, params: AlienWaveSetupPar
             reason="Operator alien_wave_setup",
             executable_now=True,
         )
+        block_msg = alien_setup_block_reason(get_alien_status(bridge.ctx))
+        if block_msg is not None:
+            out = aborted_action_response(
+                bridge,
+                cmd="alien_wave_setup",
+                dry_run=params.dry_run,
+                validated=False,
+                message=block_msg,
+                planned=planned,
+                state=state,
+            )
+            out["validation_error"] = block_msg
+            out["planned_counts"] = {str(k): int(v) for k, v in clean_ships.items()}
+            return out
         live_client = session.get_client()
         return bridge.execute_and_summarize_browser(
             "alien_wave_setup", live_client, state, planned, dry_run=params.dry_run

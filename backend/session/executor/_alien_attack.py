@@ -22,17 +22,16 @@ from backend.parsing.models import GameState, PlanetState
 from backend.session.client._protocols import WebElementLike
 from backend.session.executor._alien_attack_helpers import (
     POLL_FLIGHT_OUTCOME_JS,
-    READ_HOLE_STATE_JS,
     READ_PLAN_STATE_JS,
     build_missing_hole_diagnostics,
     coerce_int,
     evaluate_hole_snapshot,
     format_alien_attack_spec,
     format_dry_run_attack_message,
-    hole_snapshot_is_ready,
     parse_alien_attack_spec,
     snapshot_has_valid_hole,
 )
+from backend.session.executor._alien_probe import execute_alien_probe_impl, poll_hole_snapshot_with_clock
 from backend.session.executor._planet_nav import navigate_and_select_planet_impl
 from backend.session.executor._protocols import (
     BrowserClientLike,
@@ -246,22 +245,9 @@ def _execute_live_attack_ui(
 
 
 def _poll_hole_snapshot(client: BrowserClientLike, *, want_g: int, want_s: int) -> tuple[object, int, str | None]:
-    deadline = _exec_monotonic() + _HOLE_WAIT_TIMEOUT_S
-    snap: object = None
-    polls = 0
-    while True:
-        polls += 1
-        client._check_page_guards(client.driver.page_source or "")
-        try:
-            snap = client.driver.execute_script(READ_HOLE_STATE_JS, want_g, want_s)
-        except WebDriverException as exc:
-            return (None, polls, f"Aborted: failed to read si.hole state on {want_g}:{want_s}: {exc}")
-        if hole_snapshot_is_ready(snap, want_g=want_g, want_s=want_s):
-            return (snap, polls, None)
-        remaining = deadline - _exec_monotonic()
-        if remaining <= 0.0:
-            return (snap, polls, None)
-        _exec_sleep(min(_HOLE_POLL_STEP_S, remaining))
+    return poll_hole_snapshot_with_clock(
+        client, want_g=want_g, want_s=want_s, monotonic_fn=_exec_monotonic, sleep_fn=_exec_sleep
+    )
 
 
 def _fail_attack(
@@ -291,9 +277,21 @@ def execute_alien_attack_impl(
     system: int | None = None,
     explicit_ships: Mapping[int, int] | None = None,
     dry_run: bool = True,
+    probe: bool = False,
 ) -> ExecutionResult:
-    """Inspect, validate, and optionally execute one Alien Wave Black Hole attack (`ALIEN_ATTACK`)."""
+    """Inspect, validate, and optionally execute one Alien Wave Black Hole attack or probe."""
     act = coerce_planned_action(action)
+    if probe or act.kind == "ALIEN_PROBE":
+        return execute_alien_probe_impl(
+            ctx,
+            client,
+            state,
+            act,
+            galaxy=galaxy,
+            system=system,
+            monotonic_fn=_exec_monotonic,
+            sleep_fn=_exec_sleep,
+        )
     spec_g, spec_s, spec_ships = parse_alien_attack_spec(act.target_name)
     want_g = galaxy if galaxy is not None else spec_g
     want_s = system if system is not None else spec_s

@@ -129,6 +129,8 @@ def _ai_tick_rank(act: PlannedActionCmdLike, built_pids: set[int]) -> tuple[int,
         if act.kind == "SPY":
             return (1, is_manual, 4, 0)
         return (1, is_manual, 5, 0)
+    if pr == 2 and act.kind == "MERCHANT_TRADE":
+        return (2, is_manual, -1, 0)
     return (pr, is_manual, 0, 0)
 
 

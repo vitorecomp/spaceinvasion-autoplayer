@@ -493,6 +493,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd(
         "149b_merchant_trade_dry", "merchant_trade", planet_id=HOME_ID, **{"from": 1}, to=2, amount=60_000, dry_run=True
     ),
+    _cmd("149c_apply_profile_safe", "apply_profile", profile="safe"),
 )
 
 

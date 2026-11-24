@@ -202,6 +202,8 @@ export const AppHeader: React.FC = () => {
   const unreadCnt = notifications.unread_count || 0;
 
   const captchaBlocked = Boolean(dashboard?.bot_control?.captcha_blocked);
+  const loginBlocked = Boolean(dashboard?.bot_control?.login_blocked);
+  const gateBlocked = captchaBlocked || loginBlocked;
   const novncUrl =
     dashboard?.novnc_url ||
     dashboard?.health?.novnc_url ||
@@ -212,19 +214,34 @@ export const AppHeader: React.FC = () => {
     (novncUrl
       ? "CAPTCHA / Security verification active in Chrome. Open the Game Browser (:7900), solve the challenge manually, then click Resume."
       : "CAPTCHA / Security verification active in Chrome (:9222). Automation is paused and waiting passively — solve it manually in Chrome, then click Resume.");
+  const loginMsg =
+    dashboard?.bot_control?.login_message ||
+    "Log in / join universe in the browser, then Resume.";
+  const gateMsg = captchaBlocked ? captchaMsg : loginMsg;
   const helpModalHasCaptchaBtn = Boolean(
     activeHelpNotif &&
-      (activeHelpNotif.category === "captcha_gate" || activeHelpNotif.category === "antibot")
+      (activeHelpNotif.category === "captcha_gate" ||
+        activeHelpNotif.category === "antibot" ||
+        activeHelpNotif.category === "login_gate")
   );
 
   const onResumeFromCaptcha = async () => {
     try {
-      await apiCommand({ command: "bot_control", paused: false, captcha_solved: true });
+      await apiCommand({
+        command: "bot_control",
+        paused: false,
+        ...(captchaBlocked ? { captcha_solved: true } : {}),
+      });
       if (activeHelpNotif) {
         await ackActiveHelpPopup("read");
       }
       await loadDashboard({ refresh: true, force: true });
-      showFeedback("CAPTCHA solved confirmed — page refresh & Commander automation resumed.", "ok");
+      showFeedback(
+        captchaBlocked
+          ? "CAPTCHA solved confirmed — page refresh & Commander automation resumed."
+          : "Login gate cleared — page refresh & Commander automation resumed.",
+        "ok"
+      );
     } catch (err: any) {
       showFeedback(`Resume failed: ${err.message}`, feedbackKindForError(err));
     }
@@ -360,7 +377,7 @@ export const AppHeader: React.FC = () => {
             </span>
           </button>
           <div
-            className={`beacon-pill tabular${hostileCount > 0 || captchaBlocked ? " is-alert" : ""}`}
+            className={`beacon-pill tabular${hostileCount > 0 || gateBlocked ? " is-alert" : ""}`}
             id="hud-alert-beacon"
             role="status"
           >
@@ -368,9 +385,11 @@ export const AppHeader: React.FC = () => {
             <span id="val-alerts">
               {captchaBlocked
                 ? "CAPTCHA PAUSE · SOLVE IN CHROME"
-                : hostileCount > 0
-                  ? `HOSTILE ALERT (${hostileCount})`
-                  : "SECTOR CLEAR · 0 HOSTILES"}
+                : loginBlocked
+                  ? "LOGIN REQUIRED · OPEN BROWSER"
+                  : hostileCount > 0
+                    ? `HOSTILE ALERT (${hostileCount})`
+                    : "SECTOR CLEAR · 0 HOSTILES"}
             </span>
           </div>
         </div>
@@ -380,11 +399,11 @@ export const AppHeader: React.FC = () => {
         className="captcha-gate-banner"
         id="captcha-gate-banner"
         role="alert"
-        hidden={!captchaBlocked}
+        hidden={!gateBlocked}
       >
         <div className="captcha-gate-copy">
           <span className="module-code tabular">GATE</span>
-          <span>{captchaMsg}</span>
+          <span>{gateMsg}</span>
         </div>
         <div className="inline-actions" style={{ gap: "8px" }}>
           {novncUrl ? (
@@ -405,7 +424,7 @@ export const AppHeader: React.FC = () => {
             id={helpModalHasCaptchaBtn ? "btn-header-captcha-resume" : "btn-captcha-resume"}
             onClick={onResumeFromCaptcha}
           >
-            Solved in Chrome — Resume Bot
+            {captchaBlocked ? "Solved in Chrome — Resume Bot" : "Logged in — Resume Bot"}
           </button>
         </div>
       </div>

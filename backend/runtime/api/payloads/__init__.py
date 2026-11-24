@@ -21,6 +21,7 @@ from backend.runtime.api.payloads.ai_planner import (
 from backend.runtime.api.payloads.alien import (
     AlienAssembledShipData,
     AlienAttackResponse,
+    AlienClassVerdictData,
     AlienExpectedRewardsData,
     AlienExploreButtonCandidate,
     AlienExploreFormCandidate,
@@ -232,6 +233,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     GalaxySweepPayload,
     StarbaseStatusData,
     AlienStatusHoleData,
+    AlienClassVerdictData,
     AlienStatusData,
     MerchantStatusData,
     MerchantTradeResponse,
@@ -267,6 +269,7 @@ __all__ = [
     "AiPlannerTransportFleetStatus",
     "AlienAssembledShipData",
     "AlienAttackResponse",
+    "AlienClassVerdictData",
     "AlienExpectedRewardsData",
     "AlienExploreButtonCandidate",
     "AlienExploreFormCandidate",

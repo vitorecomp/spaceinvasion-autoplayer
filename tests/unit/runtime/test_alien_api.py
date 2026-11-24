@@ -420,3 +420,69 @@ def test_alien_attack_missing_hole_exposes_si_diagnostics_over_api() -> None:
         assert body["result_keys"] == ["position", "planets", "my", "sun"]
         assert body["hole_container_displayed"] is False
         assert "si.galaxy=1" in body["message"] and "typeof si.result='object'" in body["message"]
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_alien_wave_setup_refused_before_probe_and_when_all_blocked() -> None:
+    from backend.core.alien_probe import apply_alien_class_verdict_to_status
+    from backend.core.alien_status import normalize_alien_status
+    from backend.runtime.bridge._alien_status import save_alien_status
+
+    with ExitStack() as stack:
+        h, server, http = _boot_alien_harness(stack)
+        assert (
+            http.post(f"{h.base_url}/command", json={"command": "plan", "refresh": True}, timeout=15.0).status_code
+            == 200
+        )
+
+        unprobed = normalize_alien_status(
+            {
+                "window": "2026-11-20 => 2026-11-26",
+                "time_left": "02:00:00:00",
+                "time_left_seconds": 172_800,
+                "wave_active": True,
+                "fleet_assembled": False,
+                "holes": [{"hole_id": 1, "galaxy": 2, "system": 378, "level_class": 1, "required_power": 500}],
+            },
+            now_ts=GOLDEN_EPOCH,
+        )
+        save_alien_status(h.bridge.ctx, unprobed, now_ts=GOLDEN_EPOCH)
+
+        views_before = len(server.page_view_log)
+        r_unprobed = http.post(
+            f"{h.base_url}/command",
+            json={"command": "alien_wave_setup", "ships": {"1": 5}, "dry_run": False},
+            timeout=15.0,
+        )
+        assert r_unprobed.status_code == 200
+        b_unprobed = r_unprobed.json()
+        assert b_unprobed["validated"] is False and b_unprobed["executed"] is False
+        assert "not probed yet" in b_unprobed["message"]
+        assert len(server.page_view_log) == views_before
+
+        blocked = apply_alien_class_verdict_to_status(
+            unprobed, level_class=1, verdict="blocked_zone", issue="incorrect attack zone!", now_ts=GOLDEN_EPOCH
+        )
+        save_alien_status(h.bridge.ctx, blocked, now_ts=GOLDEN_EPOCH)
+        r_blk = http.post(
+            f"{h.base_url}/command",
+            json={"command": "alien_wave_setup", "ships": {"1": 5}, "dry_run": True},
+            timeout=15.0,
+        )
+        assert r_blk.status_code == 200
+        b_blk = r_blk.json()
+        assert b_blk["validated"] is False and b_blk["executed"] is False
+        assert "no attackable black hole class" in b_blk["message"]
+        assert len(server.page_view_log) == views_before
+
+        ok_st = apply_alien_class_verdict_to_status(
+            unprobed, level_class=1, verdict="ok", issue=True, now_ts=GOLDEN_EPOCH
+        )
+        save_alien_status(h.bridge.ctx, ok_st, now_ts=GOLDEN_EPOCH)
+        r_ok = http.post(
+            f"{h.base_url}/command",
+            json={"command": "alien_wave_setup", "ships": {"1": 5}, "dry_run": True},
+            timeout=15.0,
+        )
+        assert r_ok.status_code == 200
+        assert r_ok.json()["validated"] is True

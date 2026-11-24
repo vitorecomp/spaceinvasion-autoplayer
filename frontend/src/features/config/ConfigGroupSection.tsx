@@ -6,16 +6,20 @@ import { SchemaSettingField } from "./SchemaSettingField";
 
 export interface RuntimeExecutionSectionProps {
   modeVal: string;
+  autonomyProfile: string;
   activeDbBackend: "postgres" | "sqlite";
   activeDbTarget: string;
   onModeChange: (mode: string) => void;
+  onApplyProfile: (profile: "safe" | "autonomous") => void;
 }
 
 export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = ({
   modeVal,
+  autonomyProfile,
   activeDbBackend,
   activeDbTarget,
   onModeChange,
+  onApplyProfile,
 }) => (
   <section className="config-group" aria-labelledby="cfg-grp-execution-mode">
     <div className="config-group-head">
@@ -61,6 +65,49 @@ export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = (
                   onClick={() => onModeChange(m.key)}
                 >
                   {m.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div className="config-item config-item-mode" id="cfg-item-autonomy-profile">
+        <div className="config-item-info">
+          <div className="config-item-head">
+            <label className="config-item-label" id="autonomy-profile-label">
+              Autonomy Profile
+            </label>
+            <code className="config-item-key tabular">autonomy_profile</code>
+            <span className="config-item-bounds tabular">safe | autonomous | custom</span>
+            <span className="nav-badge tabular" id="badge-autonomy-profile">
+              {autonomyProfile.toUpperCase()}
+            </span>
+          </div>
+          <p className="config-item-desc">
+            Apply a complete autopilot preset: Autonomous turns on AI-Planner, raiding, colonization, galaxy scanning, fleetsave, transport, IDT, and merchant automation (with alien/AZ PvP still off); Safe resets automation gates back to conservative defaults. Manual edits to any profiled setting switch the status to Custom without reverting values.
+          </p>
+        </div>
+        <div className="config-item-control">
+          <div
+            className="mode-stack config-mode-stack"
+            role="radiogroup"
+            aria-labelledby="autonomy-profile-label"
+          >
+            {(["autonomous", "safe"] as const).map((prof) => {
+              const isAct = autonomyProfile === prof;
+              return (
+                <button
+                  key={prof}
+                  type="button"
+                  id={`btn-profile-${prof}`}
+                  className={`stack-item${isAct ? " active" : ""}`}
+                  role="radio"
+                  aria-checked={isAct ? "true" : "false"}
+                  data-profile={prof}
+                  onClick={() => onApplyProfile(prof)}
+                >
+                  {prof === "autonomous" ? "Autonomous" : "Safe"}
                 </button>
               );
             })}

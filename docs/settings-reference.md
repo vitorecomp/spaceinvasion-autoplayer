@@ -10,6 +10,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 
 | Setting | Type | Default | Bounds / Choices | Summary |
 | :--- | :--- | :--- | :--- | :--- |
+| `autonomy_profile` | `enum` | `safe` | `safe` \| `autonomous` \| `custom` | Named automation capability preset ('safe', 'autonomous', or 'custom'). |
 | `planner_mode` | `enum` | `priority` | `priority` \| `ai_planner` | Active autonomous planner engine (rule-based P0-P3 vs full-horizon AI-Planner). |
 | `ai_adaptive_execution` | `bool` | `false` | `true` \| `false` | Enable Plan v2 adaptive smelting, remote lab starts, and drift re-tuning. |
 | `ai_resource_spare_pct` | `float` | `10.0` | `0.0` .. `100.0` % | Soft spare resource share allocated to Fleet Planner hulls and tech unlocks. |
@@ -20,6 +21,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 | `min_colony_fields` | `int` | `300` | `50` .. `600` fields | Minimum buildable field count required by the colony grader and COLONIZE selector. |
 | `min_free_fields_warning` | `int` | `20` | `1` .. `1000` fields | Free-field buffer below which a non-executable colony space advisory fires. |
 
+- **`autonomy_profile` (Autonomy Profile)**: Tracks whether strategy toggles follow a built-in profile ('autonomous' for full unattended play or 'safe' for conservative code defaults) or manual edits ('custom'). A fresh PostgreSQL database boots as 'autonomous'; existing stored databases without this field load as 'custom'. Switch via 'apply_profile'; manual 'update_config' changes on profiled keys flip this label to 'custom' while keeping values.
 - **`planner_mode` (Planner Mode)**: Selects between the deterministic rule-based P0–P3 heuristic pipeline (priority) and the full-horizon sequential rollout optimizer (ai_planner, auto-unlocks for live bot execution at 11/11 colonies). Legacy 'ga_nn' profiles normalize to 'priority' on load.
 - **`ai_adaptive_execution` (Adaptive AI-Planner Execution)**: Enables Plan v2 adaptive execution: per-colony Blast furnace (b2) 2:1 smelting control, immediate remote Research lab starts across colonies, in-flight ship hull ownership accounting, plan-sized transport fleet scaling up to 25% of hourly Metal and Kryptonite income, and drift-triggered background path re-tuning. Boolean toggle.
 - **`ai_resource_spare_pct` (AI-Planner Spare Resource Budget (%))**: Percentage of surplus planetary resources (after reserving the next waiting P1 AI-Planner build or research step) that Fleet Planner may spend on shipyard hulls and fleet unlock research. Accepts floats from 0.0 to 100.0.
@@ -54,6 +56,9 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 | `starbase_min_weapons_factory_level` | `int` | `13` | `1` .. `50` level | Minimum Weapons factory (b9) level built at the hub before Imperial starbase production begins. |
 | `starbase_first_squadron` | `int` | `3` | `0` .. `1000` ships | Initial Imperial starbase (s16) garrison target prioritized at P1 once r15 >= 2 and b9 >= target. |
 | `starbase_sink_enabled` | `bool` | `true` | `true` \| `false` | Build extra P2 Imperial starbases at the hub when own stock covers a full ship above next-step reserves. |
+| `starbase_colony_shipyards_enabled` | `bool` | `true` | `true` \| `false` | Allow non-hub colonies with Weapons factory >= threshold to build P2 Imperial starbases locally. |
+| `starbase_station_to_hub_enabled` | `bool` | `true` | `true` \| `false` | Automatically STATION newly built Imperial starbases from colonies to the hub. |
+| `starbase_shipyard_max_planets` | `int` | `0` | `0` .. `50` planets | Maximum number of planets allowed to expand Weapons factory to build Imperial starbases (0 = auto). |
 | `solar_cells_mode` | `enum` | `off` | `off` \| `trial` \| `all` | Control whether cost-compared orbital Solar cells (s9) replace Fusion plant upgrades. |
 | `solar_cells_trial_planet_id` | `planet_id` | `0` | `0` (auto) or colony `planet_id` | Target owned colony planet_id when solar_cells_mode is 'trial'. |
 | `solar_vs_fusion_cost_ratio` | `float` | `0.5` | `0.05` .. `5.0` | Max Spice-eq ratio vs next Fusion plant before Solar cells (s9) win. |
@@ -77,6 +82,9 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 - **`starbase_min_weapons_factory_level` (Starbase Hub Weapons Factory Level)**: Target Weapons factory (b9) level on the hub planet (and prerequisite buildings such as Development center 3) built at P1 by the Imperial starbase program. Imperial starbases require at least level 13.
 - **`starbase_first_squadron` (Imperial Starbase First Squadron)**: Number of Imperial starbases (s16) counted across docked, in-flight, and Weapons factory queued ships before leaving P1 squadron build mode. Accepts integers from 0 to 1,000.
 - **`starbase_sink_enabled` (Imperial Starbase Surplus Sink)**: After starbase_first_squadron is met, emits a P2 BUILD_SHIP s16 x1 order at the hub whenever the hub's own stock covers one Imperial starbase above the cost reserved for the hub's next build and research steps. Never requests inter-planet transports.
+- **`starbase_colony_shipyards_enabled` (Colony Starbase Shipyards)**: Enables P2 BUILD_SHIP s16 x1 orders on non-hub colonies whose Weapons factory reaches starbase_min_weapons_factory_level, and unlocks colony b9 1->13 capacity expansion under Starbase payback when empire demand (income + 3-day stock backlog) exceeds hub shipyard capacity.
+- **`starbase_station_to_hub_enabled` (Gather Colony Starbases to Hub)**: Emits P2 STATION flights carrying only Imperial starbases (s16) from colonies back to the hub once a colony has no starbase queued, at most once every 2 hours per colony. Leaves starbases_fly_missions false for raids and generic ship stationing.
+- **`starbase_shipyard_max_planets` (Max Starbase Shipyard Planets)**: When 0, additional colony shipyards are unlocked automatically whenever capacity payback justifies them against hub Microsystem accelerator (b17). Values > 0 cap total active/expanded b9 >= threshold planets.
 - **`solar_cells_mode` (Solar Cells Power Mode)**: Controls orbital Solar cells (s9) vs Fusion plant (b5) Merchant Spice-equivalent comparison (Pig iron 6 : Metal 2.5 : Kryptonite 3 : Spice 1). 'off' preserves legacy forbid_planetary_solar behavior; 'trial' enables Solar cells on solar_cells_trial_planet_id (overriding forbid_planetary_solar on that planet); 'all' enables cost-compared Solar cells across every colony. Updates take effect immediately in priority mode and trigger AI drift replanning when adaptive execution is active.
 - **`solar_cells_trial_planet_id` (Solar Cells Trial Colony)**: Selects the single owned colony planet_id allowed to use cost-compared orbital Solar cells (s9) when solar_cells_mode is 'trial' (0 leaves all colonies on legacy power policy). Takes precedence over forbid_planetary_solar on the selected colony while unselected colonies follow 'off'.
 - **`solar_vs_fusion_cost_ratio` (Solar vs Fusion Cost Ratio Threshold)**: Prefers orbital Solar cells (s9) over upgrading Fusion plant (b5) whenever the Spice-equivalent cost of cells supplying the Fusion energy delta (including Weapons factory level 1 once when b9 is 0) is at most this fraction of the Fusion upgrade cost. Accepts finite floats from 0.05 to 5.0.
@@ -223,3 +231,32 @@ Autonomous Commander tick cadence, rolling hourly DOM mutation budget, page-view
 - **`ga_mutation_rate` (Evolutionary Genome Mutation Rate)**: Per-gene mutation probability applied during evolutionary offspring reproduction to diversify build-order search and escape local optima such as warehouse or power bottlenecks. Accepts floats from 0.00 to 1.00.
 - **`planner_valuation` (AI-Planner Resource Valuation)**: Controls how the AI-Planner values resources. 'starbase' prices Metal, Kryptonite, and Spice against the 3M / 2M / 500k Imperial Starbase bottleneck (with Pig iron headroom) and blends 50% with the previous run; 'merchant' keeps static Merchant trade ratios (6:4:3:1).
 - **`payback_window_days` (AI-Planner Economy Payback Window (days))**: Rejects mines, Blast furnaces, power plants, solar cells, warehouses, and Mining/Energy research whose payback (step duration + cost / marginal hourly value) exceeds this window in days. Set to 0 to disable the payback cutoff.
+
+## Autonomy Profiles
+
+Named presets (`safe` | `autonomous`) applied via `apply_profile` (a fresh PostgreSQL database boots as `autonomous`; existing databases without `autonomy_profile` load as `custom`). Manual `update_config` edits to any profiled key switch `autonomy_profile` to `custom` while preserving values. Safety delays (`galaxy_scan_click_delay_seconds`, `home_galaxy_min_page_delay_seconds`) keep code defaults; `allow_alien_attacks`, `allow_pvp_in_az`, and `solar_cells_mode` stay off in every profile.
+
+| Setting | `safe` | `autonomous` |
+| :--- | :--- | :--- |
+| `planner_mode` | `priority` | `ai_planner` |
+| `ai_adaptive_execution` | `false` | `true` |
+| `allow_colonize` | `false` | `true` |
+| `allow_galaxy_scan` | `false` | `true` |
+| `allow_raids` | `false` | `true` |
+| `allow_transport` | `false` | `true` |
+| `allow_fleetsave` | `false` | `true` |
+| `allow_transmitter` | `false` | `true` |
+| `allow_free_building_upgrades` | `false` | `true` |
+| `allow_synth_nodes` | `false` | `true` |
+| `merchant_auto` | `false` | `true` |
+| `spy_reserved_slots_only` | `false` | `true` |
+| `forbid_planetary_solar` | `false` | `true` |
+| `max_actions_per_hour` | `60` | `2000` |
+| `action_batch_interval_seconds` | `120` | `60` |
+| `shipyard_targets` | `{'small-fighter': 12, 'small-transport': 6, 'spy-probe': 10, 'colony-ship': 1, 'recycler': 4, 'starcruiser': 6, 'phoenix': 10, 'transmitter': 6, 'battleship': 8, 'stealth-bomber': 4, 'destroyer': 4}` | `{'small-fighter': 12, 'small-transport': 6, 'spy-probe': 10, 'colony-ship': 1, 'recycler': 4, 'starcruiser': 6, 'phoenix': 10, 'transmitter': 6, 'battleship': 8, 'stealth-bomber': 0, 'destroyer': 0}` |
+| `galaxy_sweep_pages` | `100` | `20` |
+| `home_galaxy_block_interval_minutes` | `5.0` | `10.0` |
+| `strategic_sweep_min_interval_minutes` | `60` | `230` |
+| `allow_alien_attacks` | `false` | `false` |
+| `allow_pvp_in_az` | `false` | `false` |
+| `solar_cells_mode` | `off` | `off` |

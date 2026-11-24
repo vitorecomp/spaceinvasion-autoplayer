@@ -227,7 +227,7 @@ def evaluate_hole_snapshot(
     )
     raw_lvl = coerce_int(hole.get("l"), -1) if "l" in hole else -1
     hole_level: int | None = raw_lvl if raw_lvl >= 0 else None
-    hole_keys = _extract_hole_keys(snap, hole)
+    hole_keys = extract_hole_keys(snap, hole)
     details: dict[str, object] = {
         "origin_planet_id": act.planet_id,
         "origin_coords": act.planet_coords,
@@ -255,7 +255,8 @@ def _cap_diag_str(raw: object) -> str | None:
     return str(raw)[:_RAW_DIAG_JSON_MAX]
 
 
-def _extract_hole_keys(snap: Mapping[str, object], hole: Mapping[str, object] | None) -> list[str]:
+def extract_hole_keys(snap: Mapping[str, object], hole: Mapping[str, object] | None) -> list[str]:
+    """Return sorted own keys of `hole` from JS `holeKeys` or `hole` mapping."""
     raw_hk = snap.get("holeKeys")
     if isinstance(raw_hk, list):
         return sorted(str(k) for k in raw_hk)
@@ -305,7 +306,7 @@ def build_missing_hole_diagnostics(
     raw_keys = m.get("resultKeys")
     result_keys = [str(k) for k in raw_keys] if isinstance(raw_keys, list) else []
     raw_hole = m.get("hole")
-    hole_keys = _extract_hole_keys(m, raw_hole if isinstance(raw_hole, Mapping) else None)
+    hole_keys = extract_hole_keys(m, raw_hole if isinstance(raw_hole, Mapping) else None)
     hole_type = str(m.get("holeType")) if m.get("holeType") is not None else None
     si_hole_json = _cap_diag_str(m.get("siHoleJson"))
     result_hole_json = _cap_diag_str(m.get("resultHoleJson"))
@@ -372,6 +373,7 @@ __all__ = [
     "build_missing_hole_diagnostics",
     "coerce_int",
     "evaluate_hole_snapshot",
+    "extract_hole_keys",
     "format_alien_attack_spec",
     "format_dry_run_attack_message",
     "hole_snapshot_is_ready",

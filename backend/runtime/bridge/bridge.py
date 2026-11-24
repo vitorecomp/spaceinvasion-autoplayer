@@ -261,6 +261,10 @@ class ModularGameApiBridge:
         self.lifecycle.record_antibot_pause(exc)
         self.views.publish_snapshot()
 
+    def record_login_pause(self, exc: BaseException | str, *, account: str | None = None) -> None:
+        self.lifecycle.record_login_pause(exc, account=account)
+        self.views.publish_snapshot()
+
     def start_galaxy_sweep_worker(self) -> None:
         self.galaxy_sweep.start_galaxy_sweep_worker()
 

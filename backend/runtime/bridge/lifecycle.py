@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import asdict
 import logging
 import math
 import time
 
 from backend.core.alien_status import is_attack_zone_issue_text
-from backend.core.config import strategy_config_from_dict
 from backend.core.model import GameState
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._context import BridgeContext
@@ -18,13 +16,17 @@ from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     bounded_api_str,
     redact_api_payload,
-    safe_api_int,
 )
-from backend.runtime.bridge._ledgers_plan_eval import EVENT_GATE_DETECTED, record_runtime_event
+from backend.runtime.bridge._lifecycle_gates import (
+    ack_gate_notifications_locked,
+    record_gate_pause,
+    resolve_login_gate_message,
+)
 from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_adaptive_idle_buckets,
     hydrate_bot_control_and_scalars,
     hydrate_db_auxiliary_caches,
+    hydrate_strategy_config_from_db,
     hydrate_timers_and_slots,
     hydrate_transport_and_spend_ledgers,
 )
@@ -90,17 +92,7 @@ class BridgeLifecycleService:
         ctx.scanned_systems.update(db.get_galaxy_scans())
         ctx.throttle_timestamps.update(db.get_last_throttle_timestamps())
 
-        has_explicit_file = bool(ctx.config_file_explicit and ctx.config_path is not None and ctx.config_path.exists())
-        if not has_explicit_file:
-            saved_cfg = db.load_strategy_config_snapshot()
-            if isinstance(saved_cfg, Mapping) and saved_cfg:
-                try:
-                    ctx.strategy_config = strategy_config_from_dict(dict(saved_cfg))
-                except BRIDGE_RUNTIME_ERRORS:
-                    _LOGGER.warning("Ignoring invalid persisted strategy config snapshot", exc_info=True)
-        db.save_strategy_config_snapshot(asdict(ctx.strategy_config))
-        if not ctx.custom_page_limiter_injected:
-            ctx.sync_page_limiter_from_config(ctx.strategy_config)
+        hydrate_strategy_config_from_db(ctx, db)
 
         rt = db.load_runtime_state()
         if isinstance(rt, Mapping) and rt:
@@ -218,53 +210,67 @@ class BridgeLifecycleService:
         ctx = self._ctx
         if isinstance(exc, UniverseMismatchError) or is_universe_mismatch_blocked(ctx):
             return
-        already_blocked = bool(ctx.bot_control.get("captcha_blocked"))
         msg = bounded_api_str(exc, default="CAPTCHA / anti-bot challenge detected.")
         if not any(tok in msg.lower() for tok in ("captcha", "anti-bot", "antibot", "turnstile", "sicherheitspr")):
             msg = f"CAPTCHA / anti-bot challenge: {msg}" if msg else "CAPTCHA / anti-bot challenge detected."
-        ctx.bot_control["paused"] = True
-        ctx.bot_control["captcha_blocked"] = True
-        ctx.bot_control["captcha_message"] = msg
-        db = ctx.db
-        if not already_blocked and db is not None:
-            try:
-                db.create_or_bump_notification(
-                    title="CAPTCHA / Security Verification Required",
-                    message=msg,
-                    help_prompt=(
-                        "Page refreshes and automation are completely frozen so the CAPTCHA is not interrupted. "
-                        "Solve the verification check manually in Chrome (:9222), then click "
-                        "'Solved in Chrome — Resume Bot' in the UI."
-                    ),
-                    severity="error",
-                    category="captcha_gate",
-                    action_kind="SECURITY_CHECK",
-                    dedupe_key="captcha:gate",
-                )
-            except BRIDGE_RUNTIME_ERRORS:
-                _LOGGER.warning("Failed to persist CAPTCHA gate notification", exc_info=True)
-        if not already_blocked:
-            record_runtime_event(ctx, EVENT_GATE_DETECTED, message=msg)
-            self.persist_runtime_state()
+        record_gate_pause(
+            self._ctx,
+            self.persist_runtime_state,
+            flag_key="captcha_blocked",
+            msg_key="captcha_message",
+            message=msg,
+            title="CAPTCHA / Security Verification Required",
+            help_prompt=(
+                "Page refreshes and automation are completely frozen so the CAPTCHA is not interrupted. "
+                "Solve the verification check manually in Chrome (:9222), then click "
+                "'Solved in Chrome — Resume Bot' in the UI."
+            ),
+            severity="error",
+            category="captcha_gate",
+            action_kind="SECURITY_CHECK",
+            dedupe_key="captcha:gate",
+        )
+
+    def record_login_pause(self, exc: BaseException | str, *, account: str | None = None) -> None:
+        """Auto-pause automation when manual browser login / universe selection is required."""
+        ctx = self._ctx
+        if isinstance(exc, UniverseMismatchError) or is_universe_mismatch_blocked(ctx):
+            return
+        if account is not None and str(account).strip():
+            ctx.account = str(account).strip()
+        msg = resolve_login_gate_message(ctx, exc)
+        record_gate_pause(
+            ctx,
+            self.persist_runtime_state,
+            flag_key="login_blocked",
+            msg_key="login_message",
+            message=msg,
+            title="Login / Universe Selection Required",
+            help_prompt=(
+                "Page refreshes and automation are paused while awaiting manual sign-in. "
+                "Log in and join the target universe in Chrome (noVNC :7900), then click Resume."
+            ),
+            severity="error",
+            category="login_gate",
+            action_kind="LOGIN_REQUIRED",
+            dedupe_key="login:gate",
+        )
 
     def ack_captcha_notifications_locked(self) -> None:
         """Acknowledge unread CAPTCHA/anti-bot notifications after operator resume."""
-        db = self._ctx.db
-        if db is None:
-            return
-        try:
-            for item in db.get_notifications(status="unread", limit=50):
-                if not isinstance(item, Mapping):
-                    continue
-                if item.get("dedupe_key") in ("captcha:gate", "antibot:captcha_challenge") or item.get("category") in (
-                    "captcha_gate",
-                    "antibot",
-                ):
-                    nid = safe_api_int(item.get("id"), 0)
-                    if nid > 0:
-                        db.acknowledge_notification(nid)
-        except BRIDGE_RUNTIME_ERRORS:
-            _LOGGER.warning("Failed to acknowledge CAPTCHA notifications", exc_info=True)
+        ack_gate_notifications_locked(
+            self._ctx.db,
+            dedupe_keys=("captcha:gate", "antibot:captcha_challenge"),
+            categories=("captcha_gate", "antibot"),
+        )
+
+    def ack_login_notifications_locked(self) -> None:
+        """Acknowledge unread manual login / universe selection notifications after operator resume."""
+        ack_gate_notifications_locked(
+            self._ctx.db,
+            dedupe_keys=("login:gate",),
+            categories=("login_gate",),
+        )
 
     def sync_speed_bonus_alarm_locked(self, state: GameState, *, now_ts: float | None = None) -> str:
         """Raise, keep, or clear the persistent speed-bonus alarm notification from ``state``."""

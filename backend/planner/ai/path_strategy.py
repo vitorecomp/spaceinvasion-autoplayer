@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from backend.planner.ai._payback_sim import colony_passes_payback, flow_building_gain_and_energy
-from backend.planner.ai._sim_types import Blocker, PriorityKey, Proposal, SimulatorView, Vec4
-from backend.planner.ai._solar_eval import is_backfill_b5_blocked_by_solar
+from backend.planner.ai._payback_sim import colony_passes_payback
+from backend.planner.ai._sim_types import (
+    Blocker,
+    PriorityKey,
+    Proposal,
+    SimulatorView,
+    Vec4,
+)
 from backend.planner.ai._strategy_eval import (
     ColonyCacheKey,
     StrategyView,
@@ -12,18 +17,14 @@ from backend.planner.ai._strategy_eval import (
     collect_enablers,
     compute_colony_payback,
     compute_research_gain,
-    energy_steps,
     offer_step,
     planet_accelerators,
     planet_gain,
     rank_candidate,
     value_of,
 )
-from backend.planner.ai._types import (
-    PATH_ACCELERATOR_KEYS,
-    PATH_FLOW_BUILDING_KEYS,
-    PATH_NEVER,
-)
+from backend.planner.ai._strategy_scan import scan_building_chain
+from backend.planner.ai._types import PATH_NEVER
 
 
 class PathStrategy:
@@ -262,71 +263,21 @@ class PathStrategy:
         research_needs_speed = planet == sim.lab_planet and self.needs_speed[sim.research_queue]
         accelerators = planet_accelerators(sim, planet, self.values)
         for key, chain in sim.build_chains[planet].items():
-            position = sim.next_step[chain]
-            if position >= len(sim.chain_steps[chain]):
-                continue
-            step = sim.chain_steps[chain][position]
-            level = sim.level_to[step]
-            if key in PATH_FLOW_BUILDING_KEYS:
-                if is_backfill_b5_blocked_by_solar(sim, planet, key, level):
-                    continue
-                gain, extra = flow_building_gain_and_energy(sim, planet, key, level, energy_steps)
-                offer_step(
-                    sim,
-                    step,
-                    gain,
-                    urgent,
-                    entries,
-                    requests,
-                    values=self.values,
-                    income_value=self.income_value,
-                    extra_enablers=extra,
-                    bundle_planet=planet,
-                    accelerators=accelerators,
-                )
-            elif key == "b10" and sim.fleet_command_center_level is None and any(x > 0.0 for x in sim.slot_attack):
-                slot_gain: Vec4 = tuple(sim.keep[i] * sim.slot_attack[i] for i in range(4))  # type: ignore[assignment]
-                offer_step(
-                    sim,
-                    step,
-                    slot_gain,
-                    urgent,
-                    entries,
-                    requests,
-                    values=self.values,
-                    income_value=self.income_value,
-                    bundle_planet=planet,
-                    accelerators=accelerators,
-                )
-            elif key in PATH_ACCELERATOR_KEYS:
-                saves = self.speed_weight * (0.5 if key == "b17" else 1.0 / (level + 1.0))
-                speed_urgent = max(urgent, saves if needs_speed else 0.0)
-                if speed_urgent > 0.0:
-                    offer_step(
-                        sim,
-                        step,
-                        nothing,
-                        speed_urgent,
-                        entries,
-                        requests,
-                        values=self.values,
-                        income_value=self.income_value,
-                    )
-            elif key == "b8" and research_needs_speed:
-                offer_step(
-                    sim,
-                    step,
-                    nothing,
-                    max(urgent, self.speed_weight / (level + 1.0)),
-                    entries,
-                    requests,
-                    values=self.values,
-                    income_value=self.income_value,
-                )
-            elif urgent > 0.0:
-                offer_step(
-                    sim, step, nothing, urgent, entries, requests, values=self.values, income_value=self.income_value
-                )
+            scan_building_chain(
+                sim,
+                planet,
+                key,
+                chain,
+                urgent=urgent,
+                needs_speed=needs_speed,
+                research_needs_speed=research_needs_speed,
+                speed_weight=self.speed_weight,
+                values=self.values,
+                income_value=self.income_value,
+                accelerators=accelerators,
+                entries=entries,
+                requests=requests,
+            )
         for s_chain in sim.ship_chains[planet]:
             position = sim.next_step[s_chain]
             if position >= len(sim.chain_steps[s_chain]):

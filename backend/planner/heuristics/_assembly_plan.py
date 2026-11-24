@@ -44,6 +44,47 @@ from backend.planner.heuristics.fleet_missions import _plan_combat_and_raid_acti
 from backend.planner.heuristics.tutorial import _plan_tutorial_fleet_milestones
 
 
+def _append_alien_wave_actions(
+    state: GameState,
+    cfg: StrategyConfig,
+    *,
+    plan: list[PlannedAction],
+    alien_status: Mapping[str, object] | None,
+    priority_resource_need: Mapping[int, object] | None,
+    now_ts: float | None,
+) -> None:
+    alien_atk_act = alien_wave_rules.plan_alien_attack_action(
+        state,
+        cfg,
+        alien_status=alien_status,
+        now_ts=now_ts,
+    )
+    if alien_atk_act is not None:
+        plan.append(alien_atk_act)
+    alien_probe_act = alien_wave_rules.plan_alien_probe_action(
+        state,
+        cfg,
+        alien_status=alien_status,
+        now_ts=now_ts,
+    )
+    if alien_probe_act is not None:
+        plan.append(alien_probe_act)
+    alien_warship_act = alien_wave_rules.plan_alien_warship_action(
+        state,
+        cfg,
+        alien_status=alien_status,
+        existing_plan=plan,
+        priority_resource_need=priority_resource_need,
+    )
+    if alien_warship_act is not None:
+        plan[:] = [
+            a
+            for a in plan
+            if not (a.kind == "BUILD_SHIP" and a.planet_id == alien_warship_act.planet_id and a.target_id == 5)
+        ]
+        plan.append(alien_warship_act)
+
+
 def _append_post_economy_phases(
     state: GameState,
     active: PlanetState,
@@ -122,28 +163,14 @@ def _append_post_economy_phases(
             )
         )
     if include_combat:
-        alien_atk_act = alien_wave_rules.plan_alien_attack_action(
+        _append_alien_wave_actions(
             state,
             cfg,
+            plan=plan,
             alien_status=alien_status,
+            priority_resource_need=priority_resource_need,
             now_ts=now_ts,
         )
-        if alien_atk_act is not None:
-            plan.append(alien_atk_act)
-        alien_warship_act = alien_wave_rules.plan_alien_warship_action(
-            state,
-            cfg,
-            alien_status=alien_status,
-            existing_plan=plan,
-            priority_resource_need=priority_resource_need,
-        )
-        if alien_warship_act is not None:
-            plan[:] = [
-                a
-                for a in plan
-                if not (a.kind == "BUILD_SHIP" and a.planet_id == alien_warship_act.planet_id and a.target_id == 5)
-            ]
-            plan.append(alien_warship_act)
 
 
 def _append_planet_guards(

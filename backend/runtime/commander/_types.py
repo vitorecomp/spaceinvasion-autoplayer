@@ -294,6 +294,8 @@ class BotControlSnapshot:
 
     captcha_blocked: bool = False
     captcha_message: str = ""
+    login_blocked: bool = False
+    login_message: str = ""
     paused: bool = False
     galaxy_scan_blocking: bool = False
     mode_override: str | None = None

@@ -106,6 +106,11 @@ def parse_bot_control_snapshot(
         bot_ctrl.get("captcha_message"),
         "CAPTCHA / anti-bot challenge active",
     )
+    login_blocked = bool(bot_ctrl.get("login_blocked"))
+    login_message = safe_cmd_str(
+        bot_ctrl.get("login_message"),
+        "Log in / join universe in the browser, then Resume.",
+    )
     paused = bool(bot_ctrl.get("paused"))
     galaxy_blocking = _resolve_galaxy_scan_blocking(
         bot_ctrl,
@@ -136,6 +141,8 @@ def parse_bot_control_snapshot(
     return BotControlSnapshot(
         captcha_blocked=captcha_blocked,
         captcha_message=captcha_message,
+        login_blocked=login_blocked,
+        login_message=login_message,
         paused=paused,
         galaxy_scan_blocking=galaxy_blocking,
         mode_override=mode_override,

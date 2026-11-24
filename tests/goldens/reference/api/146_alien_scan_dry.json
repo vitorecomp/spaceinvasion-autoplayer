@@ -51,8 +51,10 @@
    "start_fleet_strength": null,
    "time_left": "03:17:53:07",
    "time_left_seconds": 323587,
+   "unassembled_explicit": true,
    "wave_window": "2026-11-20 => 2026-11-26"
   },
+  "alien_partial": false,
   "command": "alien_scan",
   "hole_count": 2,
   "holes": [
@@ -87,6 +89,7 @@
     "system": 125
    }
   ],
+  "holes_partial": false,
   "ok": true
  }
 }
