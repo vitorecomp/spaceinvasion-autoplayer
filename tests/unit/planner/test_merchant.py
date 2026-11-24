@@ -17,7 +17,6 @@ from backend.parsing.trade import DEFAULT_TRADE_RATES, decode_merchant_target_id
 from backend.planner.heuristics import plan_actions
 from backend.planner.merchant import (
     MERCHANT_MAX_TRADES_PER_CYCLE,
-    MERCHANT_UNBLOCK_LONG_WAIT_SECONDS,
     MERCHANT_UNBLOCK_MIN_GIVE,
     compute_merchant_bulk_metal_pig,
     plan_merchant_actions,
@@ -136,13 +135,12 @@ def test_unblock_formula_plus_one_margin_and_spare_pig_cap() -> None:
     assert "[02:381:04]" in act.reason
     assert "Fusion plant 26" in act.reason
 
-    # Cap by spare Pig iron when spare < needed: 2,000,000 total - 1,000,000 P1 need = 1,000,000 spare.
+    # Partial cover when spare Pig iron < needed (1,000,000 < 3,600,001) -> no trade (transports supply the colony).
     p_tight = _planet(101, "02:381:04", pig_iron=2_000_000, metal=100_000)
     acts_tight = plan_merchant_actions(
         _state(p_tight), cfg, existing_plan=[p1_build], merchant_status=_active_status(), now_ts=1_700_000_500.0
     )
-    assert len(acts_tight) == 1
-    assert acts_tight[0].target_level == 1_000_000
+    assert acts_tight == []
 
 
 def test_bulk_split_formula_matches_spec_numbers() -> None:
@@ -316,109 +314,105 @@ def test_p1_unblock_and_p2_bulk_caps_are_counted_separately() -> None:
     assert len(p2_acts) == MERCHANT_MAX_TRADES_PER_CYCLE == 6
 
 
-def test_unblock_below_20k_floor_dropped_unless_wait_exceeds_600s() -> None:
-    # Producing planet: Spice mine L10 covers 7 Spice in seconds (<< 600s).
-    p_prod = _planet(
+def test_unblock_full_cover_crumbs_and_20k_floor_rules() -> None:
+    cfg = StrategyConfig(merchant_auto=True, merchant_min_trade=50_000_000)
+    now = 1_700_000_500.0
+
+    # 1. Brand-new colony crumbs case: 115 Pig iron cannot cover 500 missing Metal (needs 1,201 Pig iron),
+    # even with long wait_seconds -> NO TRADE (transports supply the colony).
+    p_new = _planet(101, "02:378:04", pig_iron=115, metal=0, buildings={})
+    dev_center = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:378:04",
+        target_id=6,
+        target_name="Development center",
+        target_level=1,
+        cost=Resources(metal=500),
+        missing=Resources(metal=500),
+        wait_seconds=7200.0,
+        reason="Development center 1",
+        executable_now=False,
+    )
+    assert (
+        plan_merchant_actions(
+            _state(p_new), cfg, existing_plan=[dev_center], merchant_status=_active_status(), now_ts=now
+        )
+        == []
+    )
+
+    # 2. Full-cover small trade (< 20,000) where all other resources are already present -> TRADE EMITTED.
+    p_small_ok = _planet(101, "02:378:04", pig_iron=2_000, metal=0, buildings={})
+    acts_small_ok = plan_merchant_actions(
+        _state(p_small_ok), cfg, existing_plan=[dev_center], merchant_status=_active_status(), now_ts=now
+    )
+    assert len(acts_small_ok) == 1
+    assert acts_small_ok[0].priority == "P1"
+    assert acts_small_ok[0].target_level == 1_201
+    assert 0 < int(acts_small_ok[0].target_level or 0) < MERCHANT_UNBLOCK_MIN_GIVE
+    assert expected_trade_receive(int(acts_small_ok[0].target_level or 0), 1, 2, DEFAULT_TRADE_RATES) >= 500
+
+    # 3. Full-cover small trade (< 20,000) while another resource is still missing -> NO TRADE (wait_seconds ignored).
+    dev_two_missing = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:378:04",
+        target_id=6,
+        target_name="Development center",
+        target_level=1,
+        cost=Resources(metal=500, kryptonite=1_000),
+        missing=Resources(metal=500, kryptonite=1_000),
+        wait_seconds=7200.0,
+        reason="Development center 1",
+        executable_now=False,
+    )
+    assert (
+        plan_merchant_actions(
+            _state(p_small_ok), cfg, existing_plan=[dev_two_missing], merchant_status=_active_status(), now_ts=now
+        )
+        == []
+    )
+
+    # 4. Full-cover large trade (>= 20,000) while another resource is still missing -> TRADE EMITTED for the covered leg.
+    p_large = _planet(101, "02:381:04", pig_iron=500_000, metal=0, kryptonite=0)
+    big_two_missing = PlannedAction(
+        priority="P1",
+        kind="WAIT_RESOURCES",
+        planet_id=101,
+        planet_coords="02:381:04",
+        target_id=5,
+        target_name="Fusion plant",
+        target_level=20,
+        cost=Resources(metal=10_000, kryptonite=500_000),
+        missing=Resources(metal=10_000, kryptonite=500_000),
+        wait_seconds=60.0,
+        reason="Fusion plant 20",
+        executable_now=False,
+    )
+    acts_large = plan_merchant_actions(
+        _state(p_large), cfg, existing_plan=[big_two_missing], merchant_status=_active_status(), now_ts=now
+    )
+    assert len(acts_large) == 1
+    assert decode_merchant_target_id(acts_large[0].target_id) == (1, 2)
+    assert int(acts_large[0].target_level or 0) == 24_001
+    assert int(acts_large[0].target_level or 0) >= MERCHANT_UNBLOCK_MIN_GIVE
+
+    # 5. Storage cap prevents full cover -> NO TRADE.
+    p_capped = _planet(
         101,
         "02:381:04",
-        pig_iron=2_000_000,
-        spice=100,
-        buildings={"b1": 10, "b2": 10, "b3": 10, "b4": 10, "b5": 15},
-    )
-    cfg = StrategyConfig(merchant_auto=True, merchant_min_trade=50_000_000)
-
-    # 7 Spice needs ~43 Pig iron (< 20,000 floor); explicit short wait_seconds=120s -> DROPPED.
-    tiny_short = PlannedAction(
-        priority="P1",
-        kind="WAIT_RESOURCES",
-        planet_id=101,
-        planet_coords="02:381:04",
-        target_id=4,
-        target_name="Spice mine",
-        target_level=11,
-        cost=Resources(spice=107),
-        missing=Resources(spice=7),
-        wait_seconds=120.0,
-        reason="Spice mine 11",
-        executable_now=False,
+        pig_iron=500_000,
+        metal=9_400,
+        storage=Resources(pig_iron=1_000_000, metal=10_000, kryptonite=1_000_000, spice=1_000_000),
     )
     assert (
         plan_merchant_actions(
-            _state(p_prod), cfg, existing_plan=[tiny_short], merchant_status=_active_status(), now_ts=1_700_000_500.0
+            _state(p_capped), cfg, existing_plan=[dev_center], merchant_status=_active_status(), now_ts=now
         )
         == []
     )
-
-    # Same tiny trade with wait_seconds=None (pre-ETA) on producing planet -> computed wait << 600s -> DROPPED.
-    tiny_pre_eta = PlannedAction(
-        priority="P1",
-        kind="WAIT_RESOURCES",
-        planet_id=101,
-        planet_coords="02:381:04",
-        target_id=4,
-        target_name="Spice mine",
-        target_level=11,
-        cost=Resources(spice=107),
-        missing=Resources(spice=7),
-        wait_seconds=None,
-        reason="Spice mine 11",
-        executable_now=False,
-    )
-    assert (
-        plan_merchant_actions(
-            _state(p_prod), cfg, existing_plan=[tiny_pre_eta], merchant_status=_active_status(), now_ts=1_700_000_500.0
-        )
-        == []
-    )
-
-    # Tiny trade (< 20,000) with explicit wait_seconds > 600s -> KEPT.
-    tiny_long = PlannedAction(
-        priority="P1",
-        kind="WAIT_RESOURCES",
-        planet_id=101,
-        planet_coords="02:381:04",
-        target_id=4,
-        target_name="Spice mine",
-        target_level=11,
-        cost=Resources(spice=107),
-        missing=Resources(spice=7),
-        wait_seconds=MERCHANT_UNBLOCK_LONG_WAIT_SECONDS + 1.0,
-        reason="Spice mine 11",
-        executable_now=False,
-    )
-    kept_long = plan_merchant_actions(
-        _state(p_prod), cfg, existing_plan=[tiny_long], merchant_status=_active_status(), now_ts=1_700_000_500.0
-    )
-    assert len(kept_long) == 1
-    assert 0 < int(kept_long[0].target_level or 0) < MERCHANT_UNBLOCK_MIN_GIVE
-
-    # Tiny trade with wait_seconds=None on planet with 0 Spice production (nothing supplies it) -> KEPT.
-    p_no_spice = _planet(101, "02:381:04", pig_iron=2_000_000, buildings={"b1": 10, "b5": 10})
-    kept_no_prod = plan_merchant_actions(
-        _state(p_no_spice), cfg, existing_plan=[tiny_pre_eta], merchant_status=_active_status(), now_ts=1_700_000_500.0
-    )
-    assert len(kept_no_prod) == 1
-
-    # Trade >= 20,000 Pig iron given with short wait_seconds=60s -> KEPT (above floor).
-    big_short = PlannedAction(
-        priority="P1",
-        kind="WAIT_RESOURCES",
-        planet_id=101,
-        planet_coords="02:381:04",
-        target_id=4,
-        target_name="Spice mine",
-        target_level=11,
-        cost=Resources(spice=5_000),
-        missing=Resources(spice=4_000),
-        wait_seconds=60.0,
-        reason="Spice mine 11",
-        executable_now=False,
-    )
-    kept_big = plan_merchant_actions(
-        _state(p_prod), cfg, existing_plan=[big_short], merchant_status=_active_status(), now_ts=1_700_000_500.0
-    )
-    assert len(kept_big) == 1
-    assert int(kept_big[0].target_level or 0) >= MERCHANT_UNBLOCK_MIN_GIVE
 
 
 def test_cycle_cap_at_six_merchant_trades() -> None:
