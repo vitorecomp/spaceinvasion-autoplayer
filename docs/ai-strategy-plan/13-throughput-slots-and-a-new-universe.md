@@ -4,14 +4,18 @@
 
 ## In short
 
-- Every commander tick now rotates ready trades, transports, probes and fleet launches in after two consecutive building starts, and puts multi-million Merchant bulk swaps ahead of routine fleet launches so fast 20x-speed mine upgrades and busy fleets never starve time-limited trades.
-- Today's claimed 24-hour Merchant window (anchored to the 20:31 UTC Space Pass claim on 23 November, final sweep from 19:01 UTC on 24 November, passive expiry five minutes after 20:31 UTC) now verifies trades on the received resource, drops partial-cover crumb loops on new colonies, and by 02:00 UTC has converted 71.97 million Pig iron across 52 trades into 23.68 million Metal, 7.57 million Kryptonite and 839 Spice — cutting idle empire Pig iron from 84.2 million to 19.5 million and lifting Metal stock to 23.7 million (including five operator-triggered bulk swaps of 50.70 million Pig iron at 01:03–01:10 UTC while the bulk-priority fix was landing).
-- Fleet dispatch now scores raids, rubble harvests, supply runs and hub convoys on useful resources per round-trip slot-hour, records every launch's round-trip time and hourly yield, and caps low-yield flights per colony from recent high-value demand; by 02:00 UTC, 16 high-value launches are recorded (mean round trip 2.36 hours, median yield 610,000 resources per slot-hour, empire reserve 12 slots, low-yield cap 98 across 114 slots, with 13 high-value and 71 low-value flights in the air, down from 81 of 110 at 00:13 UTC).
-- Once Graviton technology reaches level 8 (ahead of Black hole research 2; at 02:00 UTC Warp engine 10 is 36% done and finishes around 05:38 UTC), the starbase program compares a hub Microsystem accelerator against extra colony Weapons factories 13 against a three-day stock-plus-income demand target, builds surplus Imperial starbases on qualified colonies too, and stations finished colony starbases to the hub every two hours.
-- Starting in a new universe now needs only joining the universe in the browser view and setting the universe name and database name in the environment file: the server creates and migrates a dedicated database automatically, stamps it to that universe with a hard mismatch pause guard, and boots a fresh database in full autonomous mode with five cold-start stalls removed.
-- After converting the game's PHP-style JavaScript hole arrays into plain objects, three dry checks at 23:50 UTC proved all six black holes in this wave require at least 25 million points; at 01:53 UTC, five minutes after automatic class probing went live, the bot probed classes 1 and 3 on its own, recorded both as blocked by attack zone, set the wave-skip notice for 20–26 November, and ordered zero ships.
-- No new live strategy settings were changed after switching automatic alien Warship orders off at 23:56 UTC on 23 November; Universe 31 kept its existing configuration under the custom profile label and adopted database stamp 31 automatically.
-- Open items are live readings over the next 24 hours (the 19:01–20:31 UTC Merchant close, the 24-hour payback check, and full 24-hour per-colony slot-cap readings), the starbase shipyard choice when Graviton 8 finishes, galaxy-sweep browser lock length, a one-planet Solar cell trial, and the rollout simulator's transport travel-time curve.
+- Commander ticks now pause building streaks after 2 starts so fast mine upgrades never starve waiting trades or fleets.
+- Large Merchant swaps now run ahead of routine fleet launches, verify the received resource, and block tiny colony trade loops.
+- The active Merchant window has already converted 71.97 million idle Pig iron into Metal and Kryptonite.
+- The agent ran 5 planned bulk Merchant swaps by hand while the bulk-priority fix was landing.
+- Fleet dispatch now scores missions by resources per round-trip hour and caps low-yield harvests so raids and convoys get slots.
+- Before starbase research unlocks, the bot compares a hub accelerator against colony shipyards and stations colony-built starbases to the hub.
+- Each game universe now gets its own automatically created database with a safety lock that pauses on any universe mismatch.
+- A fresh universe database starts in full autonomous mode once the player joins in the browser and sets 2 configuration lines.
+- On the alien wave, with three checked, all six black holes are class 1 or 3 and outside our attack zone.
+- Within 5 minutes of landing, the bot probed unseen black-hole classes by itself and skipped the wave with no ship orders.
+- No new live strategy settings were changed overnight, and the current universe kept all stored settings.
+- Open items are today's Merchant close, slot-cap and payback readings, the Graviton 8 shipyard choice, scan lock time, and Solar cells.
 
 ## What went live
 
