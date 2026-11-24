@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timezone
 
 from backend.core.config import StrategyConfig
 from backend.core.model import BuildingOffer, EnergyBalance, GameState, PlanetState, PlannedAction, QueueJob, Resources
@@ -146,15 +147,15 @@ def _wait_step(
     )
 
 
-def test_horizon_reserve_with_accelerator_planned_unqualified_and_zero_horizon() -> None:
+def test_horizon_reserve_time_integrated_unlock_active_upgrades_and_basis() -> None:
     hub_plain = _planet(HUB_ID, "02:380:12", name="Hub", b7=12, b8=12, b9=13, b17=0)
     st_plain = _state(hub_plain)
-    # b9=13, b17=0, speedup=20 -> 13.75/day -> 12h * 0.573 = 6.88 -> ceil = 7 starbases.
+    # b9=13, b17=0 built, r15=2, speedup=20 -> 13.75/day -> 12h * 0.573 = 6.88 -> ceil = 7 starbases.
     n_plain, resv_plain = compute_hub_horizon_reserve(st_plain, hub_plain, _cfg())
     assert n_plain == 7
     assert resv_plain == Resources(0, 21_000_000, 14_000_000, 3_500_000)
 
-    # With P1 Microsystem accelerator L1 planned on hub -> 27.5/day -> ceil(12 * 1.146) = 14 starbases.
+    # Planned-only b17 step that has NOT started in active_queues is ignored (still 7 starbases).
     planned_b17 = PlannedAction(
         priority="P1",
         kind="BUILD",
@@ -167,11 +168,108 @@ def test_horizon_reserve_with_accelerator_planned_unqualified_and_zero_horizon()
         reason="Starbase capacity: Microsystem accelerator 1/1 at hub",
         executable_now=True,
     )
-    n_accel, resv_accel = compute_hub_horizon_reserve(st_plain, hub_plain, _cfg(), existing_plan=[planned_b17])
-    assert n_accel == 14
-    assert resv_accel == Resources(0, 42_000_000, 28_000_000, 7_000_000)
+    n_plan_only, resv_plan_only = compute_hub_horizon_reserve(st_plain, hub_plain, _cfg(), existing_plan=[planned_b17])
+    assert n_plan_only == 7
+    assert resv_plan_only == Resources(0, 21_000_000, 14_000_000, 3_500_000)
 
-    # Horizon 0 -> reserve of 1 starbase.
+    # Live scenario (2026-11-24 22:54 UTC): b17=0 built, b17 L1 under construction done in 1.30h (00:12 UTC),
+    # b17 L2 planned only (ignored), Black hole research 2 running done in 4.46h, horizon 12h:
+    # (12 - 4.46) * 27.5 / 24 = 8.6395... -> ceil = 9 starbases (27M / 18M / 4.5M).
+    t_2254 = datetime(2026, 11, 24, 22, 54, 0, tzinfo=timezone.utc).timestamp()
+    hub_live = _planet(
+        HUB_ID,
+        "02:380:12",
+        name="Hub",
+        b7=12,
+        b8=12,
+        b9=13,
+        b17=0,
+        res=Resources(0, 71_700_000, 44_200_000, 14_600_000),
+    )
+    planned_l2 = PlannedAction(
+        priority="P1",
+        kind="BUILD",
+        planet_id=HUB_ID,
+        planet_coords="02:380:12",
+        target_id=17,
+        target_name="Microsystem accelerator",
+        target_level=2,
+        cost=Resources(0, 200_000, 200_000, 0),
+        reason="Starbase capacity: Microsystem accelerator 2/2 (build queue full)",
+        executable_now=False,
+    )
+    q_b17_l1 = QueueJob(
+        category="building",
+        name="Microsystem accelerator 1",
+        building_id=17,
+        target_level=1,
+        remaining_seconds=1.30 * 3600.0,
+        origin_coords="02:380:12",
+    )
+    q_r15_l2 = QueueJob(
+        category="research",
+        name="Black hole research 2",
+        target_level=2,
+        remaining_seconds=4.46 * 3600.0,
+    )
+    st_live = replace(
+        _state(hub_live, queues=(q_b17_l1, q_r15_l2), researches={"r4": 8, "r5": 8, "r6": 8, "r15": 1}),
+        timestamp=t_2254,
+    )
+    summary_live = summarize_hub_lender(st_live, _cfg(), actions=[planned_l2], now_ts=t_2254)
+    assert summary_live["reserve_starbases"] == 9
+    assert summary_live["reserve_basis"] == "unlock in 4.5 h, level 1 from 00:12"
+    assert summary_live["horizon_reserve"] == {
+        "pig_iron": 0,
+        "metal": 27_000_000,
+        "kryptonite": 18_000_000,
+        "spice": 4_500_000,
+    }
+    assert summary_live["lendable"] == {
+        "pig_iron": 0,
+        "metal": 44_495_000,  # 71.7M - 27M horizon - 200k P1 planned_l2 - 5k cushion
+        "kryptonite": 26_195_000 - 200_000,
+        "spice": 10_094_500,
+    }
+    summary_no_plan = summarize_hub_lender(st_live, _cfg(), actions=[], now_ts=t_2254)
+    assert summary_no_plan["reserve_starbases"] == 9
+    assert summary_no_plan["lendable"] == {
+        "pig_iron": 0,
+        "metal": 44_695_000,
+        "kryptonite": 26_195_000,
+        "spice": 10_094_500,
+    }
+
+    # Piecewise integration when b17=1 completes AFTER unlock inside horizon:
+    # 6h * 13.75/24 + 6h * 27.5/24 = 3.4375 + 6.875 = 10.3125 -> ceil = 11 starbases.
+    q_b17_mid = QueueJob(
+        category="building",
+        name="Microsystem accelerator 1",
+        building_id=17,
+        target_level=1,
+        remaining_seconds=6.0 * 3600.0,
+        origin_coords="02:380:12",
+    )
+    st_mid = replace(_state(hub_live, queues=(q_b17_mid,)), timestamp=t_2254)
+    n_mid, _ = compute_hub_horizon_reserve(st_mid, hub_live, _cfg(), now_ts=t_2254)
+    assert n_mid == 11
+
+    # After unlock with b17=2 built -> 12h * 55/24 = 27.5 -> ceil = 28 starbases.
+    hub_l2 = _planet(HUB_ID, "02:380:12", name="Hub", b7=12, b8=12, b9=13, b17=2)
+    n_l2, _ = compute_hub_horizon_reserve(_state(hub_l2), hub_l2, _cfg(), now_ts=t_2254)
+    assert n_l2 == 28
+
+    # Before unlock when r15=1 is NOT running -> unlock treated as now (7 starbases, horizon 0 -> 1).
+    st_no_r15_q = _state(hub_plain, researches={"r4": 8, "r5": 8, "r6": 8, "r15": 1})
+    assert compute_hub_horizon_reserve(st_no_r15_q, hub_plain, _cfg())[0] == 7
+    # When running Black hole research 2 takes >= horizon -> 0 starbases inside horizon.
+    q_r15_far = QueueJob(
+        category="research", name="Black hole research 2", target_level=2, remaining_seconds=15 * 3600.0
+    )
+    st_far_unlock = _state(hub_plain, queues=(q_r15_far,), researches={"r4": 8, "r5": 8, "r6": 8, "r15": 1})
+    assert compute_hub_horizon_reserve(st_far_unlock, hub_plain, _cfg())[0] == 0
+
+    # Horizon 0 -> reserve of 1 starbase once unlocked.
     n_zero, resv_zero = compute_hub_horizon_reserve(st_plain, hub_plain, _cfg(starbase_queue_horizon_hours=0.0))
     assert n_zero == 1
     assert resv_zero == Resources(0, 3_000_000, 2_000_000, 500_000)
@@ -205,7 +303,7 @@ def test_horizon_reserve_with_accelerator_planned_unqualified_and_zero_horizon()
 
 
 def test_live_numbers_three_waits_payback_rank_exact_sizing_and_horizon_protection() -> None:
-    # Hub holds 67.0M M, 41.4M K, 12.2M S + 2M Pig iron above its own P0/P1 need; b17 L1 planned at P1 -> 14 s16 reserved.
+    # Hub holds 67.0M M, 41.4M K, 12.2M S + 2M Pig iron above its own P0/P1 need; b17=1 built -> 14 s16 reserved.
     b17_hub = PlannedAction(
         priority="P1",
         kind="BUILD",
@@ -225,6 +323,7 @@ def test_live_numbers_three_waits_payback_rank_exact_sizing_and_horizon_protecti
         b7=12,
         b8=12,
         b9=13,
+        b17=1,
         res=Resources(2_000_000, 67_500_000, 41_900_000, 12_300_000),
         ships={"s3": 200},
     )

@@ -285,7 +285,9 @@ def plan_hub_lender_loans(
     now_ts: float | None = None,
 ) -> tuple[list[PlannedAction], set[int]]:
     """Plan prioritized `P1 TRANSPORT` hub loans and deduct used cargo/hulls from `pools`."""
-    reserve_s16, horizon_reserve = compute_hub_horizon_reserve(state, hub, cfg, existing_plan=existing_plan)
+    reserve_s16, horizon_reserve = compute_hub_horizon_reserve(
+        state, hub, cfg, existing_plan=existing_plan, now_ts=now_ts
+    )
     lendable = compute_hub_lendable_resources(hub, cfg, existing_plan=existing_plan, horizon_reserve=horizon_reserve)
     hub_ships = transport_hulls_available(hub.ships)
     pools.lend_rem.pop(hub.planet_id, None)

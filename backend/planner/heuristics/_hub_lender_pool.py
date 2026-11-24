@@ -3,26 +3,25 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-import math
-import time
 
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, is_in_flight_fleet_job
-from backend.planner._starbase_capacity import starbase_shipyard_rate_per_day
-from backend.planner._starbase_counts import (
-    WEAPONS_FACTORY_ID,
-    _PlanetProto,
-    effective_hub_buildings_and_queue,
-    select_hub_planet,
-)
-from backend.planner._starbase_horizon import cfg_starbase_horizon_hours
-from backend.planner._starbase_prices import STARBASE_RECIPE
+from backend.planner._starbase_counts import WEAPONS_FACTORY_ID, _PlanetProto, select_hub_planet
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _safe_strategy_float,
     _safe_strategy_int,
     _safe_strategy_str,
+)
+from backend.planner.heuristics._hub_lender_reserve import (
+    compute_hub_horizon_reserve as compute_hub_horizon_reserve,
+)
+from backend.planner.heuristics._hub_lender_reserve import (
+    compute_hub_horizon_reserve_details as compute_hub_horizon_reserve_details,
+)
+from backend.planner.heuristics._hub_lender_reserve import (
+    resolve_now_ts as resolve_now_ts,
 )
 from backend.planner.heuristics._transport_helpers import _collect_p01_reserved_by_planet
 
@@ -33,17 +32,6 @@ _RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
 def is_hub_loan_action(act: PlannedAction) -> bool:
     """Return True when `act` is a Hub lender `P1 TRANSPORT` action."""
     return act.kind == "TRANSPORT" and _safe_strategy_str(act.reason).startswith(HUB_LOAN_PREFIX)
-
-
-def resolve_now_ts(state: GameState | None, now_ts: float | None) -> float:
-    """Resolve current epoch seconds from `now_ts`, `state.timestamp`, or wall clock."""
-    if now_ts is not None and math.isfinite(now_ts) and now_ts > 0.0:
-        return float(now_ts)
-    if state is not None:
-        st_ts = _safe_strategy_float(getattr(state, "timestamp", 0.0), 0.0)
-        if st_ts > 0.0:
-            return st_ts
-    return time.time()
 
 
 def _res_to_dict(res: Resources) -> dict[str, int]:
@@ -67,48 +55,6 @@ def is_hub_lender_qualified(state: GameState | None, cfg: StrategyConfig) -> tup
         return hub, False
     min_wf = max(1, _safe_strategy_int(getattr(cfg, "starbase_min_weapons_factory_level", 13), 13))
     return hub, max(0, hub.building_level(WEAPONS_FACTORY_ID)) >= min_wf
-
-
-def compute_hub_horizon_reserve(
-    state: GameState,
-    hub: PlanetState,
-    cfg: StrategyConfig,
-    *,
-    existing_plan: Sequence[PlannedAction] = (),
-) -> tuple[int, Resources]:
-    """Return `(starbases_reserved, reserve_resources)` for one full starbase queue horizon on `hub`."""
-    min_wf = max(1, _safe_strategy_int(getattr(cfg, "starbase_min_weapons_factory_level", 13), 13))
-    hub_b9 = max(0, hub.building_level(WEAPONS_FACTORY_ID))
-    if not bool(getattr(cfg, "hub_lender_enabled", True)) or hub_b9 < min_wf:
-        return 0, Resources()
-
-    eff_b, _qslots = effective_hub_buildings_and_queue(state, hub)
-    eff_b9 = max(hub_b9, _safe_strategy_int(eff_b.get("b9", 0), 0))
-    eff_b17 = max(0, hub.building_level(17), _safe_strategy_int(eff_b.get("b17", 0), 0))
-    for act in existing_plan:
-        if act.planet_id != hub.planet_id or act.priority != "P1" or act.kind not in ("BUILD", "WAIT_RESOURCES"):
-            continue
-        if act.target_id == WEAPONS_FACTORY_ID and act.target_level is not None:
-            eff_b9 = max(eff_b9, int(act.target_level))
-        elif act.target_id == 17 and act.target_level is not None:
-            eff_b17 = max(eff_b17, int(act.target_level))
-
-    horizon_h = cfg_starbase_horizon_hours(cfg)
-    if horizon_h <= 0.0:
-        n_s16 = 1
-    else:
-        speedup = _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0)
-        if speedup <= 0.0:
-            speedup = 1.0
-        rate_day = starbase_shipyard_rate_per_day(min(eff_b9, 1_000_000), min(eff_b17, 60), speedup, min_wf=min_wf)
-        n_s16 = max(1, math.ceil(horizon_h * (rate_day / 24.0))) if math.isfinite(rate_day) and rate_day > 0.0 else 0
-
-    return n_s16, Resources(
-        pig_iron=0,
-        metal=n_s16 * int(STARBASE_RECIPE[1]),
-        kryptonite=n_s16 * int(STARBASE_RECIPE[2]),
-        spice=n_s16 * int(STARBASE_RECIPE[3]),
-    )
 
 
 def compute_hub_lendable_resources(
@@ -252,7 +198,6 @@ def summarize_hub_lender(
     now_ts: float | None = None,
 ) -> dict[str, object]:
     """Summarize 24h hub loans, 6h convoy churn, live lendable/horizon reserve, and waiting loans."""
-    del now_ts
     cfg = config or StrategyConfig()
     enabled = bool(getattr(cfg, "hub_lender_enabled", True))
     sent: dict[str, int] = dict.fromkeys(_RESOURCE_KEYS, 0)
@@ -270,10 +215,14 @@ def summarize_hub_lender(
 
     lendable = Resources()
     horizon_reserve = Resources()
+    reserve_starbases = 0
+    reserve_basis = "disabled" if not enabled else "unqualified"
     waiting = 0
     hub, qualified = is_hub_lender_qualified(state, cfg)
     if state is not None and hub is not None and qualified:
-        _n_s16, horizon_reserve = compute_hub_horizon_reserve(state, hub, cfg, existing_plan=actions)
+        reserve_starbases, horizon_reserve, reserve_basis = compute_hub_horizon_reserve_details(
+            state, hub, cfg, existing_plan=actions, now_ts=now_ts
+        )
         lendable = compute_hub_lendable_resources(hub, cfg, existing_plan=actions, horizon_reserve=horizon_reserve)
         waiting = sum(1 for a in actions if is_hub_loan_action(a) and not a.executable_now)
 
@@ -281,6 +230,8 @@ def summarize_hub_lender(
         "enabled": enabled,
         "lendable": _res_to_dict(lendable),
         "horizon_reserve": _res_to_dict(horizon_reserve),
+        "reserve_starbases": reserve_starbases,
+        "reserve_basis": reserve_basis,
         "flights_24h": flights_24h,
         "sent_24h": sent,
         "waiting": waiting,
