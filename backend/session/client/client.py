@@ -7,7 +7,7 @@ import logging
 import threading
 
 from backend.core.coercion import fmt_compact_int, safe_key
-from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
+from backend.core.page_purpose import RANK_PAGE_KIND, note_requested_page, page_purpose
 from backend.parsing.models import GameState
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.browser import (
@@ -248,6 +248,7 @@ class GameBrowserClient(ClientCompatMixin):
         close_or_detach_driver(self._state.driver, keep_running=self._state.detach_on_close)
 
     def ensure_in_game(self, *, priority: str = "normal") -> None:
+        note_requested_page("internalHome", overwrite=False)
         self._guards.ensure_in_game(priority=priority, refresh_planets_fn=self.read_planets_overview)
 
     def navigate_menu(self, action: str, *, priority: str = "normal") -> str:
@@ -315,6 +316,7 @@ class GameBrowserClient(ClientCompatMixin):
         )
 
     def open_messages(self, msg_type: str = "spio", *, priority: str = "interactive") -> str:
+        note_requested_page(f"internalMessages:{msg_type}")
         with page_purpose("messages", rank=RANK_PAGE_KIND):
             return self._messages.open_messages(msg_type, priority=priority)
 
@@ -374,6 +376,7 @@ class GameBrowserClient(ClientCompatMixin):
             )
 
     def page_source_safe(self) -> str:
+        note_requested_page("current_frame", overwrite=False)
         return self._frames.page_source_safe()
 
     def read_page_frames(

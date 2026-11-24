@@ -9,6 +9,7 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
+from backend.core.page_purpose import command_context
 from backend.planner import ai as ai_mod
 from backend.planner import config_optimizer as co_mod
 from backend.runtime.api.validation import ApiRequestError
@@ -69,37 +70,38 @@ def _maybe_refresh_live_state_for_ai(
             or ctx.bot_control.get("captcha_blocked")
         ):
             return
-        try:
-            with ctx.client_factory(ctx.debug_port) as client:
-                fresh_snap = state_cache.read_snapshot(
-                    client,
-                    include_buildings=True,
-                    include_research=True,
-                    include_shipyard=True,
-                    return_home=False,
-                    priority="normal",
+        with command_context("ai_planner", overwrite=False):
+            try:
+                with ctx.client_factory(ctx.debug_port) as client:
+                    fresh_snap = state_cache.read_snapshot(
+                        client,
+                        include_buildings=True,
+                        include_research=True,
+                        include_shipyard=True,
+                        return_home=False,
+                        priority="normal",
+                    )
+                    obs_active = bool(client.last_snapshot_observed_active_planet)
+                    state_cache.record_state(
+                        fresh_snap,
+                        fetched_buildings=True,
+                        fetched_research=True,
+                        fetched_shipyard=True,
+                        fetched_home=True,
+                        observed_active_planet=obs_active,
+                    )
+                    cur_url = str(client.driver.current_url or "")
+                    if cur_url:
+                        ctx.last_url = cur_url
+            except RateLimitError as exc:
+                ctx.record_server_rate_limit(exc)
+            except AntiBotChallengeError as exc:
+                if on_antibot_pause is not None:
+                    on_antibot_pause(exc)
+            except _REFRESH_ERRORS:
+                _LOGGER.warning(
+                    "Optional live state refresh before AI-Planner run failed; using cached state", exc_info=True
                 )
-                obs_active = bool(client.last_snapshot_observed_active_planet)
-                state_cache.record_state(
-                    fresh_snap,
-                    fetched_buildings=True,
-                    fetched_research=True,
-                    fetched_shipyard=True,
-                    fetched_home=True,
-                    observed_active_planet=obs_active,
-                )
-                cur_url = str(client.driver.current_url or "")
-                if cur_url:
-                    ctx.last_url = cur_url
-        except RateLimitError as exc:
-            ctx.record_server_rate_limit(exc)
-        except AntiBotChallengeError as exc:
-            if on_antibot_pause is not None:
-                on_antibot_pause(exc)
-        except _REFRESH_ERRORS:
-            _LOGGER.warning(
-                "Optional live state refresh before AI-Planner run failed; using cached state", exc_info=True
-            )
 
 
 def _sync_solar_params(target: dict[str, object], cfg: object) -> None:

@@ -9,6 +9,7 @@ from selenium.common.exceptions import ElementClickInterceptedException
 from selenium.webdriver.common.by import By
 
 from backend.core.coercion import cap_json_int, coerce_int
+from backend.core.page_purpose import note_requested_page
 from backend.parsing.galaxy import extract_galaxy_system_coords
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._galaxy_dom import GalaxyDomOps
@@ -59,6 +60,11 @@ class GalaxyNavigator:
             return ""
 
     def _load_galaxy_page(self, gal_arg: int | None, sys_arg: int | None) -> str:
+        note_requested_page(
+            f"internalGalaxy({gal_arg}:{sys_arg})"
+            if (gal_arg is not None and sys_arg is not None)
+            else "internalGalaxy"
+        )
         sid_query = self._frames.resolve_sid_query()
         if sid_query:
             p_gal_js: object = None
@@ -226,6 +232,7 @@ class GalaxyNavigator:
         """Step to `(galaxy, system)` in-place on `internalGalaxy`, prioritizing arrow clicks."""
         gal_arg = cap_json_int(max(1, min(1000, coerce_int(galaxy, 1))))
         sys_arg = cap_json_int(max(1, min(1000, coerce_int(system, 1))))
+        note_requested_page(f"internalGalaxy({gal_arg}:{sys_arg})")
         eff_arrow_max = max(1, coerce_int(max_arrow_distance, ARROW_NAV_MAX_DISTANCE))
         self._state.last_galaxy_nav_method = ""
         self._state.last_galaxy_step_clicks = 0
@@ -338,6 +345,7 @@ class GalaxyNavigator:
         """Dispatch a 2D Galaxy quick-spy (`startFleetAction=spy`) via `window.si.getData(...)`."""
         gal_arg = cap_json_int(max(1, min(1000, coerce_int(galaxy, 1))))
         sys_arg = cap_json_int(max(1, min(1000, coerce_int(system, 1))))
+        note_requested_page(f"internalGalaxy({gal_arg}:{sys_arg})")
         pos_arg = cap_json_int(max(1, min(16, coerce_int(position, 1))))
         qty_arg = cap_json_int(max(1, min(9999, coerce_int(quantity, 1))))
 

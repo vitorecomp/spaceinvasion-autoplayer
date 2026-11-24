@@ -6,12 +6,13 @@ from collections.abc import Callable, Mapping, Sequence
 import time
 
 from backend.core.model import GameState
+from backend.core.page_purpose import command_context
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
-from backend.runtime.bridge._space_pass import sync_space_pass_if_due
+from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
@@ -19,6 +20,7 @@ from backend.runtime.bridge._state_helpers import (
     merge_economy_rates_for_ctx,
     refresh_raid_targets_for_ctx,
     run_post_snapshot_syncs,
+    run_post_state_record_syncs,
     sync_observed_active_planet_for_ctx,
 )
 from backend.runtime.bridge._state_offers import (
@@ -315,11 +317,17 @@ class StateCacheService:
             ):
                 return self._serialize_enriched_state(self.refresh_cached_economy(ctx.last_state))
 
-            need_research, need_shipyard = compute_snapshot_sync_flags(
-                ctx, include_buildings=include_buildings, now=now
+            fast_resume = is_post_gate_fast_resume(ctx)
+            need_research, need_shipyard = (
+                (False, False)
+                if fast_resume
+                else compute_snapshot_sync_flags(ctx, include_buildings=include_buildings, now=now)
             )
             merged = self._fetch_live_state_locked(
-                include_buildings=include_buildings, need_research=need_research, need_shipyard=need_shipyard
+                include_buildings=include_buildings,
+                need_research=need_research,
+                need_shipyard=need_shipyard,
+                fast_resume=fast_resume,
             )
             state_resp = self._serialize_enriched_state(merged)
         if self._on_maybe_trigger_ai_drift_replan is not None:
@@ -327,64 +335,61 @@ class StateCacheService:
         return state_resp
 
     def _fetch_live_state_locked(
-        self, *, include_buildings: bool, need_research: bool, need_shipyard: bool
+        self, *, include_buildings: bool, need_research: bool, need_shipyard: bool, fast_resume: bool = False
     ) -> GameState:
         ctx = self._ctx
-        try:
-            with ctx.client_factory(ctx.debug_port) as client:
-                state = self.read_snapshot(
-                    client,
-                    include_buildings=include_buildings,
-                    include_research=need_research,
-                    include_shipyard=need_shipyard,
-                    return_home=False,
-                    priority="normal",
-                )
-                if not include_buildings:
-                    ctx.last_buildings_fetched = False
-                try:
-                    obs_active = bool(client.last_snapshot_observed_active_planet)
-                except AttributeError:
-                    obs_active = False
-                merged = self.record_state(
-                    state,
-                    fetched_buildings=include_buildings,
-                    fetched_research=need_research,
-                    fetched_shipyard=need_shipyard,
-                    fetched_home=True,
-                    observed_active_planet=obs_active,
-                )
-                if (
-                    self._on_sync_spio_if_unread is not None
-                    and self._on_sync_spio_if_unread(client, merged, "normal") > 0
-                ):
+        with command_context("get_state", overwrite=False):
+            try:
+                with ctx.client_factory(ctx.debug_port) as client:
+                    state = self.read_snapshot(
+                        client,
+                        include_buildings=include_buildings,
+                        include_research=need_research,
+                        include_shipyard=need_shipyard,
+                        return_home=False,
+                        priority="normal",
+                    )
+                    if not include_buildings:
+                        ctx.last_buildings_fetched = False
+                    try:
+                        obs_active = bool(client.last_snapshot_observed_active_planet)
+                    except AttributeError:
+                        obs_active = False
                     merged = self.record_state(
-                        merged,
+                        state,
                         fetched_buildings=include_buildings,
                         fetched_research=need_research,
                         fetched_shipyard=need_shipyard,
-                        fetched_home=False,
-                        observed_active_planet=False,
-                        update_snapshot_ts=False,
+                        fetched_home=True,
+                        observed_active_planet=obs_active,
                     )
-                sync_space_pass_if_due(ctx, client, priority="normal")
-                return merged
-        except RateLimitError as exc:
-            ctx.record_server_rate_limit(exc)
-            if ctx.log_dir is not None:
-                append_crash_debug_log(component="api_server.get_state", event="rate_limit", error=exc)
-            raise
-        except AntiBotChallengeError as exc:
-            self._lifecycle.record_antibot_pause(exc)
-            if self._on_publish_snapshot is not None:
-                self._on_publish_snapshot()
-            if ctx.log_dir is not None:
-                append_crash_debug_log(component="api_server.get_state", event="antibot_challenge", error=exc)
-            raise
-        except _STATE_FETCH_ERRORS as exc:
-            if ctx.log_dir is not None and not isinstance(exc, (ApiRequestError, GalaxyScanInProgressError)):
-                append_crash_debug_log(component="api_server.get_state", event="state_error", error=exc)
-            raise
+                    return run_post_state_record_syncs(
+                        ctx,
+                        client,
+                        merged,
+                        fast_resume=fast_resume,
+                        include_buildings=include_buildings,
+                        need_research=need_research,
+                        need_shipyard=need_shipyard,
+                        sync_spio_fn=self._on_sync_spio_if_unread,
+                        record_state_fn=self.record_state,
+                    )
+            except RateLimitError as exc:
+                ctx.record_server_rate_limit(exc)
+                if ctx.log_dir is not None:
+                    append_crash_debug_log(component="api_server.get_state", event="rate_limit", error=exc)
+                raise
+            except AntiBotChallengeError as exc:
+                self._lifecycle.record_antibot_pause(exc)
+                if self._on_publish_snapshot is not None:
+                    self._on_publish_snapshot()
+                if ctx.log_dir is not None:
+                    append_crash_debug_log(component="api_server.get_state", event="antibot_challenge", error=exc)
+                raise
+            except _STATE_FETCH_ERRORS as exc:
+                if ctx.log_dir is not None and not isinstance(exc, (ApiRequestError, GalaxyScanInProgressError)):
+                    append_crash_debug_log(component="api_server.get_state", event="state_error", error=exc)
+                raise
 
     def get_universe_research_max_locked(self, state: GameState | None = None) -> list[dict[str, object]]:
         """Return universe-wide max observed research levels merged with own levels."""

@@ -9,6 +9,7 @@ import secrets
 
 from selenium.webdriver.common.by import By
 
+from backend.core.page_purpose import note_requested_page
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
 from backend.session.client._protocols import (
@@ -368,6 +369,7 @@ def refresh_menu_frame_impl(
     priority: str = "interactive",
 ) -> MenuRefreshSnapshot:
     """Reload only the `Navi` menu frame via `location.reload()` and return before/after HTML."""
+    note_requested_page("menu_refresh")
     driver = state.driver
     with state.driver_lock:
         saved_focus = _capture_frame_focus(driver)

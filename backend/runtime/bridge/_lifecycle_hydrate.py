@@ -16,6 +16,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_float,
     safe_api_int,
 )
+from backend.runtime.bridge._lifecycle_gates import hydrate_gate_resume_state
 from backend.runtime.bridge.operator_alerts import hydrate_operator_alerts_state
 from backend.runtime.bridge.universe_guard import load_or_adopt_universe_stamp
 
@@ -41,6 +42,7 @@ def hydrate_bot_control_and_scalars(ctx: BridgeContext, rt: Mapping[str, object]
         else:
             ctx.bot_control.pop("login_blocked", None)
             ctx.bot_control.pop("login_message", None)
+    hydrate_gate_resume_state(ctx, rt)
 
     econ_ts = rt.get("economy_sync_timestamps")
     if isinstance(econ_ts, Mapping):

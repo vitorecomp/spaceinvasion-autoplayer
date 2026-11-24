@@ -418,7 +418,16 @@ def test_s6_login_pause_state_health_and_resume(pg_dsn: str, tmp_path: Path) -> 
         assert res_bc["paused"] is False
         assert "login_blocked" not in res_bc
         assert "login_message" not in res_bc
-        assert set(res_bc.keys()) == {"paused", "mode_override", "captcha_blocked", "captcha_message"}
+        assert res_bc["resuming_from_gate"] is True
+        assert set(res_bc.keys()) == {
+            "paused",
+            "mode_override",
+            "captcha_blocked",
+            "captcha_message",
+            "resuming_from_gate",
+            "resuming_started_ts",
+            "resuming_until_ts",
+        }
         assert not [
             item
             for item in bridge.ctx.db.get_notifications(status="unread", limit=10)

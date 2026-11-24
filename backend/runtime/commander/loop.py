@@ -171,6 +171,12 @@ def _poll_control_and_resolve_config(
     return snapshot, strategy_cfg, effective_live, False, None
 
 
+def _should_fetch_buildings(snapshot: BotControlSnapshot, rt_state: LoopRuntimeState, *, now_mono: float) -> bool:
+    if snapshot.resuming_from_gate and rt_state.last_full_buildings_at > 0.0:
+        return False
+    return rt_state.last_full_buildings_at <= 0.0 or (now_mono - rt_state.last_full_buildings_at) >= 60.0
+
+
 def _run_tick_cycle(
     api: CommanderApiLike,
     opts: CommanderOptions,
@@ -210,7 +216,7 @@ def _run_tick_cycle(
             return None, gate_sleep, eff_min_interval_s
 
         now_mono = monotonic_fn()
-        need_buildings = rt_state.last_full_buildings_at <= 0.0 or (now_mono - rt_state.last_full_buildings_at) >= 60.0
+        need_buildings = _should_fetch_buildings(snapshot, rt_state, now_mono=now_mono)
         eff_label = "LIVE" if effective_live else "DRY-RUN"
         effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
         state, actual_action, actual_result, next_action, outcomes = run_commander_tick(

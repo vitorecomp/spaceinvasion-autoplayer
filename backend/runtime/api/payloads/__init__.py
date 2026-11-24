@@ -59,6 +59,7 @@ from backend.runtime.api.payloads.dashboard import (
     TutorialTaskItem,
     UniverseStatusData,
 )
+from backend.runtime.api.payloads.gate import GateLedgerEventData
 from backend.runtime.api.payloads.intel import (
     ColonyAttemptCoordStats,
     ColonyAttemptItem,
@@ -218,6 +219,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     ShipLedgerPayload,
     HealthPayload,
     OperatorAlertsStatusData,
+    GateLedgerEventData,
     BotControlPayload,
     FleetAlertItem,
     TutorialTaskItem,
@@ -310,8 +312,8 @@ __all__ = [
     "GalaxyStatsItem",
     "GalaxySweepPayload",
     "GameStatePayload",
-    "OperatorAlertsStatusData",
     "GameStatisticsPayload",
+    "GateLedgerEventData",
     "HealthPayload",
     "HourlyProductionPoint",
     "LootRecycleBucket",
@@ -323,6 +325,7 @@ __all__ = [
     "NavigatePayload",
     "NotificationItem",
     "NotificationsState",
+    "OperatorAlertsStatusData",
     "PAGE_TITLES",
     "PAYLOAD_MODELS",
     "PageFrameInfo",

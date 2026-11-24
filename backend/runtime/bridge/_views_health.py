@@ -9,12 +9,14 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
+from backend.core.page_purpose import command_context
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
+from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
 from backend.runtime.bridge._space_pass import get_space_pass_mem_status, get_space_pass_status
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -88,6 +90,7 @@ def build_health_payload_lock_free(
     include_busy_if_locked: bool = True,
 ) -> dict[str, object]:
     """Build `/health` lock-free matching `140_get_health.json` keys without acquiring `ctx.lock`."""
+    sync_gate_resuming_state(ctx)
     snap = ctx.snapshot_publisher.current()
     busy = ctx.lock.locked()
     port_open = ctx.is_browser_port_open()
@@ -131,6 +134,7 @@ def probe_health_with_client_locked(
     lifecycle: BridgeLifecycleService,
 ) -> tuple[dict[str, object], bool]:
     """Probe Chrome `ensure_in_game()` under `ctx.lock` when idle and build `/health` payload."""
+    sync_gate_resuming_state(ctx)
     port_open = ctx.is_browser_port_open()
     rate_rem = ctx.page_limiter.rate_limit_remaining()
     cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
@@ -144,23 +148,24 @@ def probe_health_with_client_locked(
         elif rate_rem > 0.0 or sweep_active:
             in_game = True
         else:
-            try:
-                with ctx.client_factory(ctx.debug_port) as client:
-                    client.ensure_in_game()
+            with command_context("health", overwrite=False):
+                try:
+                    with ctx.client_factory(ctx.debug_port) as client:
+                        client.ensure_in_game()
+                        in_game = True
+                        url_now = extract_client_current_url(client)
+                        if url_now:
+                            current_url = url_now
+                            ctx.last_url = url_now
+                except RateLimitError as exc:
+                    ctx.record_server_rate_limit(exc)
                     in_game = True
-                    url_now = extract_client_current_url(client)
-                    if url_now:
-                        current_url = url_now
-                        ctx.last_url = url_now
-            except RateLimitError as exc:
-                ctx.record_server_rate_limit(exc)
-                in_game = True
-            except AntiBotChallengeError as exc:
-                lifecycle.record_antibot_pause(exc)
-                in_game = False
-                antibot_hit = True
-            except SpaceInvasionAuthError:
-                in_game = False
+                except AntiBotChallengeError as exc:
+                    lifecycle.record_antibot_pause(exc)
+                    in_game = False
+                    antibot_hit = True
+                except SpaceInvasionAuthError:
+                    in_game = False
     rate_rem = ctx.page_limiter.rate_limit_remaining()
     payload: dict[str, object] = {
         "ok": port_open,
@@ -226,6 +231,7 @@ def _resolve_throttle_cooldowns(ctx: BridgeContext, hooks: ViewHooks) -> dict[in
 
 def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> dict[str, object]:
     """Build the complete `/bot_status` payload under `ctx.state_lock` (never `ctx.lock`)."""
+    sync_gate_resuming_state(ctx)
     metal_prod = {
         str(pid): safe_api_int(rates.get("resource2", 100), 100) > 0
         for pid, rates in ctx.economy_rates.items()
@@ -292,6 +298,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
 
 def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
     """Serve `/bot_status` lock-free from snapshot/cache when `ctx.lock` is busy."""
+    sync_gate_resuming_state(ctx)
     snap = ctx.snapshot_publisher.current()
     cached: Mapping[str, object] | None = (
         snap.bot_control if (snap is not None and snap.bot_control) else ctx.last_bot_control_payload

@@ -55,6 +55,8 @@ export {
   useEspData,
   useFeedback,
   useGaCalc,
+  useGateResumeState,
+  RESUMING_FROM_GATE_MESSAGE,
   useHydrationMeta,
   useLastOptimizerSummary,
   useNotifCenterOpen,
@@ -81,3 +83,4 @@ export type {
   SectorQueuePreviewOverrides,
   UiPrefs,
 } from "./types";
+export type { GateResumeViewState } from "./selectors";

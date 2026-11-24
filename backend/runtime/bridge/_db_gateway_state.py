@@ -18,7 +18,11 @@ from backend.db.dto.serializers import (
     recent_action_to_dict,
     tutorial_progress_to_dict,
 )
-from backend.db.queries import query_last_throttle_timestamps, query_needs_loot_recycle_backfill
+from backend.db.queries import (
+    query_last_throttle_timestamps,
+    query_needs_loot_recycle_backfill,
+    query_recent_executed_action_kinds,
+)
 from backend.db.repos import (
     PlanetSnapshotInput,
     RankSnapshotInput,
@@ -325,6 +329,11 @@ class _StateGatewayMixin(_GatewayCore):
         """Return `{planet_id: last_ts}` for live executed `THROTTLE_BUILDING` actions."""
         with self._store.session() as session:
             return query_last_throttle_timestamps(session, building_id=building_id)
+
+    def get_recent_executed_action_kinds(self, *, limit: int = 5) -> list[str]:
+        """Return up to `limit` newest executed non-dry-run action kinds (newest first)."""
+        with self._store.session() as session:
+            return list(query_recent_executed_action_kinds(session, limit=limit))
 
     def record_action(
         self,

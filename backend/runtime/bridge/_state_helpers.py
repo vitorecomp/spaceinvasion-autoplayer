@@ -301,8 +301,45 @@ def run_post_snapshot_syncs(
             ctx.last_url = cur_u
     from backend.runtime.bridge._alien_status import sync_alien_status_if_due
     from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
+    from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
     from backend.runtime.bridge.merchant_status import sync_merchant_status_if_due
 
+    if is_post_gate_fast_resume(ctx):
+        return
     sync_universe_status_if_due(ctx, client, raw_snap, priority=priority)
     sync_alien_status_if_due(ctx, client, raw_snap, priority=priority)
     sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority)
+
+
+def run_post_state_record_syncs(
+    ctx: BridgeContext,
+    client: GameBrowserClient,
+    merged: GameState,
+    *,
+    fast_resume: bool,
+    include_buildings: bool,
+    need_research: bool,
+    need_shipyard: bool,
+    sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
+    record_state_fn: Callable[..., GameState],
+) -> GameState:
+    """Run unread-spio & space-pass syncs normally, or finalize fast-resume without extra page loads."""
+    if fast_resume:
+        from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume
+
+        consume_post_gate_fast_resume(ctx)
+        return merged
+    if sync_spio_fn is not None and sync_spio_fn(client, merged, "normal") > 0:
+        merged = record_state_fn(
+            merged,
+            fetched_buildings=include_buildings,
+            fetched_research=need_research,
+            fetched_shipyard=need_shipyard,
+            fetched_home=False,
+            observed_active_planet=False,
+            update_snapshot_ts=False,
+        )
+    from backend.runtime.bridge._space_pass import sync_space_pass_if_due
+
+    sync_space_pass_if_due(ctx, client, priority="normal")
+    return merged

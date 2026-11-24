@@ -13,6 +13,7 @@ from backend.runtime.api.payloads._starbases import (
     StarbaseStatusData as StarbaseStatusData,
 )
 from backend.runtime.api.payloads.alien import AlienStatusData
+from backend.runtime.api.payloads.gate import GateLedgerEventData
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.merchant import MerchantStatusData
 from backend.runtime.api.payloads.planners import FieldConflictItem, PlannerJobsStatusPayload
@@ -74,6 +75,9 @@ class BotControlPayload:
     universe_mismatch_blocked: bool = field(default=False, metadata=OPT)
     login_blocked: bool = field(default=False, metadata=OPT)
     login_message: str | None = field(default=None, metadata=OPT)
+    resuming_from_gate: bool | None = field(default=None, metadata=OPT)
+    resuming_started_ts: float | None = field(default=None, metadata=OPT)
+    resuming_until_ts: float | None = field(default=None, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     alien_status: AlienStatusData | None = field(default=None, metadata=OPT)
     merchant_status: MerchantStatusData | None = field(default=None, metadata=OPT)
@@ -311,6 +315,7 @@ class DashboardPayload:
     starbases: StarbaseStatusData = field(default_factory=StarbaseStatusData, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
+    latest_gate: GateLedgerEventData | None = field(default=None, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(
         default_factory=lambda: NotificationsState(unread_count=0, items=[]),

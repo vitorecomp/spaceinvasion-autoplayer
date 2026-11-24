@@ -1,5 +1,12 @@
 import React from "react";
+import type { GateLedgerEventData } from "../../types/api";
 import { finiteNum, fmtInt, fmtRate } from "../../utils/formatters";
+import {
+  formatGateActionKinds,
+  formatGateAge,
+  formatGateDuration,
+  normalizeGateEntry,
+} from "../../utils/gateFormat";
 
 interface ResourceTrackSpec {
   idKey: "pig" | "metal" | "kryp" | "spice";
@@ -108,6 +115,7 @@ export interface DashboardTelemetryPanelProps {
   dashAzText: string;
   dashPtsHrText: string;
   dashSpiceHrText: string;
+  latestGate?: GateLedgerEventData | null;
 }
 
 export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = ({
@@ -122,7 +130,10 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
   dashAzText,
   dashPtsHrText,
   dashSpiceHrText,
-}) => (
+  latestGate = null,
+}) => {
+  const gateEntry = normalizeGateEntry(latestGate);
+  return (
   <article className="hud-window">
     <div className="window-bar">
       <div className="window-title-group">
@@ -213,6 +224,18 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
           </span>
         </div>
       </div>
+      {gateEntry ? (
+        <div className="dash-latest-gate tabular" id="dash-latest-gate" title={gateEntry.message || undefined}>
+          <span className="dash-latest-gate-tag">LAST GATE</span>
+          <span>
+            {formatGateAge(gateEntry.ts)} · cmd {gateEntry.command_kind || "—"} · page{" "}
+            {gateEntry.requested_page || "—"} · {gateEntry.page_views_last_60s ?? 0}/60s · prev{" "}
+            {formatGateDuration(gateEntry.seconds_since_previous_gate_cleared)} · acts{" "}
+            {formatGateActionKinds(gateEntry.last_executed_action_kinds)}
+          </span>
+        </div>
+      ) : null}
     </div>
   </article>
-);
+  );
+};

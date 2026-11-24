@@ -1344,6 +1344,19 @@ export interface OperatorAlertsStatusData {
   last_error?: string | null;
 }
 
+export interface GateLedgerEventData {
+  ts?: number;
+  kind?: string;
+  source?: string;
+  message?: string;
+  command_kind?: string | null;
+  requested_page?: string | null;
+  seconds_since_previous_gate_cleared?: number | null;
+  page_views_last_60s?: number;
+  last_executed_action_kinds?: string[];
+  [key: string]: any;
+}
+
 export interface BotControlPayload {
   paused?: boolean;
   mode_override?: string | null;
@@ -1352,6 +1365,9 @@ export interface BotControlPayload {
   universe_mismatch_blocked?: boolean;
   login_blocked?: boolean;
   login_message?: string | null;
+  resuming_from_gate?: boolean | null;
+  resuming_started_ts?: number | null;
+  resuming_until_ts?: number | null;
   space_pass_status?: SpacePassStatusPayload | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
@@ -1759,6 +1775,7 @@ export interface DashboardPayload {
   starbases?: StarbaseStatusData;
   space_pass_status?: SpacePassStatusPayload | null;
   operator_alerts?: OperatorAlertsStatusData | null;
+  latest_gate?: GateLedgerEventData | null;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
   delta?: boolean;

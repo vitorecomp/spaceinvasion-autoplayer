@@ -115,6 +115,9 @@ export interface ConsoleRuntimeState {
   agHydrationTick: number;
   notifCenterOpen: boolean;
   activeHelpNotif: Record<string, any> | null;
+  resumingGateModalNotif: Record<string, any> | null;
+  resumingGateKind: "captcha" | "login" | null;
+  resumingGateUntilMs: number;
   dashboardSeq: number;
   inFlightDashboardCount: number;
   inFlightVersionCheck: boolean;
@@ -255,6 +258,11 @@ export interface ConsoleActions {
   refreshNotificationCenter: (filterOverride?: string) => Promise<void>;
   ackActiveHelpPopup: (targetStatus: "read" | "dismissed") => Promise<void>;
   closeHelpPopupOnly: () => void;
+  resumeFromGate: (opts?: {
+    isCaptchaGate?: boolean;
+    notifSnapshot?: Record<string, any> | null;
+  }) => Promise<void>;
+  clearGateResumeModal: () => void;
   toggleBlastFurnaceRate: (targetPct: number) => Promise<void>;
   syncAllInboxFolders: () => Promise<void>;
   enqueueManualCommand: (payload: Record<string, any>) => Promise<Record<string, any> | null>;

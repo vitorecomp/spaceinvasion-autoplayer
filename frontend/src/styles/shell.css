@@ -596,6 +596,12 @@
   font-size: 0.88rem;
 }
 
+.captcha-gate-banner.is-resuming {
+  background: var(--surface-cyan-deep);
+  border-color: var(--cyan);
+  color: var(--ink);
+}
+
 .captcha-gate-copy {
   display: flex;
   align-items: center;

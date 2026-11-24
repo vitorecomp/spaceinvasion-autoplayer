@@ -112,6 +112,7 @@ def parse_bot_control_snapshot(
         "Log in / join universe in the browser, then Resume.",
     )
     paused = bool(bot_ctrl.get("paused"))
+    resuming_from_gate = bool(bot_ctrl.get("resuming_from_gate"))
     galaxy_blocking = _resolve_galaxy_scan_blocking(
         bot_ctrl,
         strategy_cfg,
@@ -144,6 +145,7 @@ def parse_bot_control_snapshot(
         login_blocked=login_blocked,
         login_message=login_message,
         paused=paused,
+        resuming_from_gate=resuming_from_gate,
         galaxy_scan_blocking=galaxy_blocking,
         mode_override=mode_override,
         scanned_systems=_parse_str_float_map(bot_ctrl.get("scanned_systems")),

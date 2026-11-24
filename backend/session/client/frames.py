@@ -12,6 +12,7 @@ from selenium.common.exceptions import ElementClickInterceptedException
 from selenium.webdriver.common.by import By
 
 from backend.core.coercion import cap_json_int, coerce_int
+from backend.core.page_purpose import note_requested_page
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._frames_inspect import (
     PageFramesSnapshot,
@@ -295,6 +296,7 @@ class FrameNavigator:
         frame_id: str = "F_Hauptframe",
     ) -> str:
         """Navigate `frame_id` to `target_url` via `location.href`, recovering once on renderer timeout."""
+        note_requested_page(expected_action or target_url)
         for attempt in range(2):
             nav_token: str | None = None
             try:
@@ -323,6 +325,7 @@ class FrameNavigator:
         open_galaxy_fn: Callable[..., str] | None = None,
     ) -> str:
         """Click a navigation link in `F_Navi` and wait for `F_Hauptframe` to load."""
+        note_requested_page(action)
         if action == "internalGalaxy" and open_galaxy_fn is not None:
             return open_galaxy_fn(priority=priority)
         for attempt in range(2):
@@ -354,6 +357,7 @@ class FrameNavigator:
     def open_building_detail(self, building_id: int, *, priority: str = "interactive") -> str:
         """Open `internalDetail&type=building&id=<building_id>` in `F_Hauptframe`."""
         bid = max(1, cap_json_int(coerce_int(building_id, 1)))
+        note_requested_page(f"internalDetail:{bid}")
         self._state.pace(priority=priority)
         sid_query = self.resolve_sid_query()
         if sid_query:

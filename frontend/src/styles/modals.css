@@ -235,6 +235,28 @@
   gap: 8px;
 }
 
+.gate-ledger-card {
+  padding: 10px 12px;
+  background: var(--surface-cyan-deep);
+  border: 1px solid var(--cyan);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gate-ledger-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+}
+
+.gate-ledger-grid strong {
+  color: var(--ink);
+}
+
 /* Responsive Breakpoints (release 100vh lock on narrow viewports) */
 @media (max-width: 1520px) {
   .dash-lower-grid {

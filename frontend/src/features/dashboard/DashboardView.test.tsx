@@ -457,4 +457,36 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(container.querySelector("#rate-metal")?.textContent).toBe("-1/h");
     expect(container.querySelector("#rate-metal")?.className).toContain("is-neg");
   });
+
+  it("renders latest_gate cause summary in DashboardTelemetryPanel when present", async () => {
+    const dash = createBaseDashboard({
+      latest_gate: {
+        ts: Math.floor(Date.now() / 1000) - 90,
+        kind: "gate_detected",
+        source: "bridge",
+        message: "Turnstile check",
+        command_kind: "plan",
+        requested_page: "internalResearch",
+        seconds_since_previous_gate_cleared: 185,
+        page_views_last_60s: 11,
+        last_executed_action_kinds: ["SPY", "BUILD"],
+      },
+    });
+
+    const { container } = render(
+      <SeededConsole page="dashboard" dashboard={dash}>
+        <DashboardView />
+      </SeededConsole>
+    );
+
+    await waitFor(() => {
+      const el = container.querySelector("#dash-latest-gate") as HTMLElement;
+      expect(el).not.toBeNull();
+      expect(el.textContent).toContain("cmd plan");
+      expect(el.textContent).toContain("page internalResearch");
+      expect(el.textContent).toContain("11/60s");
+      expect(el.textContent).toContain("3m 5s");
+      expect(el.textContent).toContain("SPY → BUILD");
+    });
+  });
 });
