@@ -9,7 +9,7 @@ import logging
 import time
 
 from backend.core.model import FleetAlert, GameState, PlannedAction, QueueJob, SpeedBonusStatus, TutorialStatus
-from backend.parsing import parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
+from backend.parsing import home_origin_coords, parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
@@ -263,7 +263,8 @@ def _inspect_live_frame_meta(
                 and "bitmeup-login" not in low_h
                 and "sip-tab-universe" not in low_h
             ):
-                home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(cur_html)
+                home_orig = home_origin_coords(cur_html, ov.planets)
+                home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(cur_html, origin_coords=home_orig)
                 if home_pid is not None and home_pid in planet_ids:
                     active_pid = home_pid
                     obs_active = True

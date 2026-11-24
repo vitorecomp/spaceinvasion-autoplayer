@@ -180,7 +180,7 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (5, 1)
     if act.kind == "TRANSPORT":
         return (5, 1)
-    if act.kind == "BUILD_SHIP" and rsn_p2.startswith("Starbase program:"):
+    if act.kind == "BUILD_SHIP" and rsn_p2.startswith(("Starbase program:", "Starbase sink:")):
         return (5, 2)
     return (5, 0)
 

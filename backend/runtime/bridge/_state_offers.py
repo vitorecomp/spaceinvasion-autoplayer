@@ -9,6 +9,7 @@ import time
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, QueueJob, ResearchOffer
+from backend.core.shipyard_ledger import is_shipyard_queue_job
 from backend.planner.heuristics import _resources_from_dict
 from backend.runtime.bridge._helpers import safe_api_float
 from backend.runtime.bridge._state_raid_targets import enrich_raid_target_rows
@@ -248,7 +249,7 @@ def _stamp_and_merge_colony_building_queues(
     stamp_active = bool(active_norm_coords and (fetched_buildings or fetched_home or prev is None))
     existing_slots: set[tuple[str, int]] = set()
     for job in state.active_queues or ():
-        if job.category == "building":
+        if job.category == "building" or is_shipyard_queue_job(job):
             q_orig = normalize_coords(job.origin_coords)
             if not q_orig and stamp_active:
                 job = replace(job, origin_coords=active_norm_coords)
@@ -257,7 +258,7 @@ def _stamp_and_merge_colony_building_queues(
             elif q_orig and q_orig != job.origin_coords:
                 job = replace(job, origin_coords=q_orig)
                 changed = True
-            if q_orig:
+            if q_orig and job.category == "building":
                 slot_sig = (q_orig, int(job.queue_slot or 1))
                 if slot_sig in existing_slots:
                     changed = True

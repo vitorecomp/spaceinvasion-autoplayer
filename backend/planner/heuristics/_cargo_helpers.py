@@ -322,7 +322,7 @@ def _friendly_cargo_flights(state: GameState) -> list[tuple[object, str, str, bo
     """Return `(cargo, dest_coords, origin_coords, is_return)` for non-hostile transport/station/return flights."""
     out: list[tuple[object, str, str, bool]] = []
     for fq in getattr(state, "active_queues", None) or ():
-        if _safe_strategy_str(getattr(fq, "category", "")).lower() != "fleet":
+        if not is_in_flight_fleet_job(fq):
             continue
         cargo = getattr(fq, "cargo", None)
         if cargo is None:

@@ -67,6 +67,7 @@ from backend.parsing.models import (
 from backend.parsing.overview import (
     MenuActionLink,
     extract_menu_action_links,
+    home_origin_coords,
     parse_home_metadata,
     parse_menu_messages,
     parse_menu_status,
@@ -200,6 +201,7 @@ __all__ = [
     "extract_visible_main_text",
     "format_station_ships_spec",
     "has_game_statistics",
+    "home_origin_coords",
     "is_forbidden_space_pass_control",
     "is_non_recycle_fleet_notice_text",
     "is_non_spy_notice_text",

@@ -107,7 +107,7 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_PLAN_TRANSPORT, seq
     if text.startswith(_AI_REASON_PREFIX) and str(kind or "").upper() == "THROTTLE_BUILDING":
         return PLAN_TAG_AI_THROTTLE, seq
-    if text.startswith(("Starbase program:", "Starbase capacity:")):
+    if text.startswith(("Starbase program:", "Starbase capacity:", "Starbase sink:")):
         return PLAN_TAG_STARBASE_PROGRAM, seq
     if text.startswith("Hub convoy:") and str(kind or "").upper() == "TRANSPORT":
         return PLAN_TAG_HUB_CONVOY, seq

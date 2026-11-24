@@ -25,6 +25,7 @@ from backend.runtime.bridge._ledgers_universe import (
     get_universe_status,
     sync_program_phase_latch,
 )
+from backend.runtime.bridge._shipyard_ledger import get_shipyard_orders_mem, merge_shipyard_orders_maps
 from backend.runtime.bridge._starbase_cooldown import get_starbase_station_cooldowns
 
 
@@ -239,6 +240,9 @@ def attach_raid_stats(
             sb_cds[pid_i] = ts_f
     if sb_cds:
         base_rs["starbase_station_cooldowns"] = sb_cds
+    merged_so = merge_shipyard_orders_maps(base_rs.get("shipyard_orders"), get_shipyard_orders_mem(ctx))
+    if merged_so:
+        base_rs["shipyard_orders"] = merged_so
     pre_enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
     if sync_program_phase_latch(ctx, pre_enriched, ctx.strategy_config):
         base_rs[PROGRAM_PHASE_LATCH_META_KEY] = True

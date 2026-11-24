@@ -55,6 +55,7 @@
     "wins": 0
    },
    "per_target": {},
+   "shipyard_orders": {},
    "slot_yardstick_history": {
     "by_planet": {},
     "empire": {

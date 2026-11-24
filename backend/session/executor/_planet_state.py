@@ -14,7 +14,7 @@ from backend.core import catalog
 from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction, normalize_planet_type
 from backend.parsing.models import GameState, PlanetState, QueueJob
-from backend.parsing.overview import parse_home_metadata
+from backend.parsing.overview import home_origin_coords, parse_home_metadata
 from backend.parsing.pages import (
     parse_building_queue,
     parse_buildings_page,
@@ -292,7 +292,8 @@ def build_updated_state_impl(
 
     parsed_pid: int | None = None
     if is_home and page_html:
-        home_pid, h_speedup, h_newbie, h_queues, h_alerts = parse_home_metadata(page_html)
+        home_orig = home_origin_coords(page_html, planets, fallback_planet_id=extract_selected_planet_id(page_html))
+        home_pid, h_speedup, h_newbie, h_queues, h_alerts = parse_home_metadata(page_html, origin_coords=home_orig)
         parsed_pid = home_pid
         if h_speedup is not None:
             speedup = h_speedup

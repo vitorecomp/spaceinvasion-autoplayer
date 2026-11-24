@@ -7,7 +7,7 @@ from dataclasses import asdict, replace
 import time
 
 from backend.core.model import GameState, PlannedAction
-from backend.parsing import parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
+from backend.parsing import home_origin_coords, parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
@@ -217,7 +217,8 @@ def _handle_return_home(
         and "bitmeup-login" not in ret_html.lower()
         and "sip-tab-universe" not in ret_html.lower()
     ):
-        home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(ret_html)
+        home_orig = home_origin_coords(ret_html, after_state.planets)
+        home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(ret_html, origin_coords=home_orig)
         h_sb = parse_speed_bonus(ret_html)
         tut_home = parse_tutorial_from_home(ret_html)
         p_ids = {p.planet_id for p in after_state.planets}

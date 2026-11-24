@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core import catalog
 from backend.core.coercion import coerce_int, coerce_optional_int
-from backend.core.model import PlannedAction, Resources, normalize_planet_type
+from backend.core.model import PlannedAction, Resources
 from backend.planner._starbase_capacity import (
     STARBASE_CAPACITY_PREFIX,
     STARBASE_STOCK_BACKLOG_DAYS,
@@ -37,15 +37,22 @@ from backend.planner._starbase_counts import (
     count_planet_queued_starbases,
     count_queued_starbases,
     effective_hub_buildings_and_queue,
+    eligible_sink_shipyard_planets,
     planet_has_queued_shipyard,
     program_unlock_active,
     resolve_hub_building_step,
     resources_from_dict,
     select_hub_planet,
     starbase_counts,
-    summarize_starbases,
+    starbases_ordered_in_ledger,
 )
 from backend.planner._starbase_gather import plan_starbase_gather_actions
+from backend.planner._starbase_horizon import (
+    STARBASE_SINK_PREFIX,
+    cfg_starbase_horizon_hours,
+    compute_sink_batch_order,
+    summarize_shipyard_horizons,
+)
 
 _DEFAULT_MIN_WF: int = 13
 _DEFAULT_FIRST_SQUADRON: int = 3
@@ -228,7 +235,7 @@ def compute_planet_reserved_cost(
             totals[2] += rc_cost.kryptonite * mult
             totals[3] += rc_cost.spice * mult
             continue
-        if rsn.startswith(STARBASE_PROGRAM_PREFIX) or "[Raid cargo target]" in rsn:
+        if rsn.startswith((STARBASE_PROGRAM_PREFIX, STARBASE_SINK_PREFIX)) or "[Raid cargo target]" in rsn:
             continue
         cost = as_resources(act.cost)
         if cost.is_zero():
@@ -310,16 +317,31 @@ def _build_squadron_action(
     )
 
 
+def _max_affordable_units(above: Resources, unit_cost: Resources) -> int:
+    caps: list[int] = []
+    for avail_v, cost_v in (
+        (above.pig_iron, unit_cost.pig_iron),
+        (above.metal, unit_cost.metal),
+        (above.kryptonite, unit_cost.kryptonite),
+        (above.spice, unit_cost.spice),
+    ):
+        if cost_v > 0:
+            caps.append(max(0, avail_v) // cost_v)
+    return min(caps) if caps else 0
+
+
 def _build_planet_sink_action(
     state: _StateProto,
     planet: _PlanetProto,
     config: object | None,
     *,
     is_hub: bool,
+    min_wf: int,
     existing_plan: Sequence[PlannedAction],
     reserved_cost: object | None,
+    now_ts: float | None = None,
 ) -> PlannedAction | None:
-    if planet_has_queued_shipyard(state, planet) or not cfg_bool(config, "starbase_sink_enabled", True):
+    if not cfg_bool(config, "starbase_sink_enabled", True):
         return None
     allow_shipyard = bool(getattr(config, "allow_shipyard", True))
     allow_multi = bool(getattr(config, "allow_multi_planet", True))
@@ -337,16 +359,36 @@ def _build_planet_sink_action(
         kryptonite=max(0, res.kryptonite - reserve.kryptonite),
         spice=max(0, res.spice - reserve.spice),
     )
-    if not above.can_afford(cost):
+    payable = _max_affordable_units(above, cost)
+    if payable < 1:
         return None
-    coords = str(planet.coords or "")
-    scope = "hub" if is_hub else "colony"
-    where = f"hub [{coords}]" if is_hub else f"[{coords}]"
-    reason = (
-        f"{STARBASE_PROGRAM_PREFIX} sink: {scope} stock "
-        f"{_fmt_millions(above.metal)}/{_fmt_millions(above.kryptonite)}/{_fmt_millions(above.spice)} "
-        f"above reserve at {where}"
+    order = compute_sink_batch_order(
+        state,
+        planet,
+        config,
+        payable=payable,
+        min_wf=min_wf,
+        existing_plan=existing_plan,
+        now_ts=now_ts,
     )
+    if order is None:
+        return None
+    qty, _rate_hr, queued_h, after_h, horizon_h = order
+    coords = str(planet.coords or "")
+    if horizon_h > 0.0:
+        where_s = "hub" if is_hub else f"colony [{coords}]"
+        reason = (
+            f"{STARBASE_SINK_PREFIX} {qty} × Imperial starbase at {where_s}, "
+            f"queue {queued_h:.1f} h -> {after_h:.1f} h of {horizon_h:g} h horizon, stock pays {payable}"
+        )
+    else:
+        scope = "hub" if is_hub else "colony"
+        where = f"hub [{coords}]" if is_hub else f"[{coords}]"
+        reason = (
+            f"{STARBASE_PROGRAM_PREFIX} sink: {scope} stock "
+            f"{_fmt_millions(above.metal)}/{_fmt_millions(above.kryptonite)}/{_fmt_millions(above.spice)} "
+            f"above reserve at {where}"
+        )
     return PlannedAction(
         priority="P2",
         kind="BUILD_SHIP",
@@ -354,7 +396,7 @@ def _build_planet_sink_action(
         planet_coords=coords,
         target_id=STARBASE_SHIP_ID,
         target_name="Imperial starbase",
-        target_level=1,
+        target_level=qty,
         cost=cost,
         missing=Resources(),
         reason=reason,
@@ -362,29 +404,60 @@ def _build_planet_sink_action(
     )
 
 
-def _sink_shipyard_planets(
-    state: _StateProto,
-    hub: _PlanetProto,
-    config: object | None,
-    min_wf: int,
-) -> list[_PlanetProto]:
-    out = [hub]
-    if not cfg_bool(config, "starbase_colony_shipyards_enabled", True):
-        return out
-    hub_pid = int(hub.planet_id)
-    cols = [
-        p
-        for p in (state.planets or ())
-        if normalize_planet_type(p) == "normal"
-        and int(p.planet_id) != hub_pid
-        and max(0, coerce_int(p.building_level(WEAPONS_FACTORY_ID), 0)) >= min_wf
-    ]
-    cols.sort(key=lambda p: int(p.planet_id))
-    max_planets = cfg_int(config, "starbase_shipyard_max_planets", 0, min_val=0)
-    if max_planets > 0:
-        cols = cols[: max(0, max_planets - 1)]
-    out.extend(cols)
-    return out
+def summarize_starbases(
+    state: _StateProto | None,
+    config: object | None = None,
+    *,
+    now_ts: float | None = None,
+) -> dict[str, object]:
+    """Summarize starbase counts, hub `b9`, program `phase`, and per-shipyard queue horizon."""
+    horizon_h = round(cfg_starbase_horizon_hours(config), 2)
+    if state is None:
+        return {
+            "docked": 0,
+            "in_flight": 0,
+            "queued": 0,
+            "hub_planet_id": None,
+            "hub_b9": 0,
+            "phase": "waiting_research",
+            "horizon_hours": horizon_h,
+            "queued_hours": 0.0,
+            "shipyards": [],
+        }
+    docked, in_flight, queued = starbase_counts(state, now_ts=now_ts)
+    hub = select_hub_planet(state)
+    hub_pid = int(hub.planet_id) if hub is not None else None
+    hub_b9 = max(0, coerce_int(hub.building_level(WEAPONS_FACTORY_ID), 0)) if hub is not None else 0
+    min_wf = cfg_int(config, "starbase_min_weapons_factory_level", _DEFAULT_MIN_WF, min_val=1)
+    first_sq = cfg_int(config, "starbase_first_squadron", _DEFAULT_FIRST_SQUADRON, min_val=0)
+    r15 = max(0, coerce_int((state.researches or {}).get(BLACK_HOLE_KEY, 0), 0))
+    total = max(docked + in_flight + queued, starbases_ordered_in_ledger(state, now_ts=now_ts))
+
+    if hub is not None and hub_b9 >= min_wf and r15 >= BLACK_HOLE_REQUIRED_LEVEL:
+        phase = "sink" if total >= first_sq else "squadron"
+    elif program_unlock_active(state, config) and hub is not None and hub_b9 < min_wf:
+        phase = "factory"
+    else:
+        phase = "waiting_research"
+
+    horizon_out, total_queued_h, shipyard_rows = summarize_shipyard_horizons(
+        state,
+        config,
+        hub=hub,
+        min_wf=min_wf,
+        now_ts=now_ts,
+    )
+    return {
+        "docked": docked,
+        "in_flight": in_flight,
+        "queued": queued,
+        "hub_planet_id": hub_pid,
+        "hub_b9": hub_b9,
+        "phase": phase,
+        "horizon_hours": horizon_out,
+        "queued_hours": total_queued_h,
+        "shipyards": shipyard_rows,
+    }
 
 
 def _plan_capacity_step(
@@ -447,8 +520,8 @@ def plan_starbase_program_actions(
     if r15 < BLACK_HOLE_REQUIRED_LEVEL:
         return out
 
-    docked, in_flight, queued = starbase_counts(state)
-    total = docked + in_flight + queued
+    docked, in_flight, queued = starbase_counts(state, now_ts=now_ts)
+    total = max(docked + in_flight + queued, starbases_ordered_in_ledger(state, now_ts=now_ts))
     first_sq = cfg_int(config, "starbase_first_squadron", _DEFAULT_FIRST_SQUADRON, min_val=0)
     if total < first_sq:
         if include_squadron:
@@ -458,20 +531,23 @@ def plan_starbase_program_actions(
                 config,
                 total=total,
                 first_sq=first_sq,
-                hub_queued=planet_has_queued_shipyard(state, hub),
+                hub_queued=planet_has_queued_shipyard(state, hub, now_ts=now_ts),
             )
             if sq_act is not None:
                 out.append(sq_act)
     elif include_sink:
         hub_pid = int(hub.planet_id)
-        for p in _sink_shipyard_planets(state, hub, config, min_wf):
+        sink_context = [*existing_plan, *out]
+        for p in eligible_sink_shipyard_planets(state, hub, config, min_wf):
             sink_act = _build_planet_sink_action(
                 state,
                 p,
                 config,
                 is_hub=int(p.planet_id) == hub_pid,
-                existing_plan=existing_plan,
+                min_wf=min_wf,
+                existing_plan=sink_context,
                 reserved_cost=reserved_cost,
+                now_ts=now_ts,
             )
             if sink_act is not None:
                 out.append(sink_act)
@@ -497,6 +573,7 @@ __all__ = [
     "STARBASE_SHIP_ID",
     "STARBASE_SHIP_KEY",
     "STARBASE_SHIP_SLUG",
+    "STARBASE_SINK_PREFIX",
     "STARBASE_STOCK_BACKLOG_DAYS",
     "StarbaseCapacityChoice",
     "StarbaseCapacitySnapshot",
