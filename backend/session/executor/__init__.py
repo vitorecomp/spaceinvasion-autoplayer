@@ -28,7 +28,11 @@ from backend.session.executor._build_cancel_research import (
 from backend.session.executor._dom import find_newplanet_switch_target
 from backend.session.executor._fleet_errors import pick_send_fleet_form_css
 from backend.session.executor._fleet_radio import match_mission_radio
-from backend.session.executor._merchant import execute_merchant_trade_impl, read_merchant_page_impl
+from backend.session.executor._merchant import (
+    build_merchant_window_closed_result,
+    execute_merchant_trade_impl,
+    read_merchant_page_impl,
+)
 from backend.session.executor._merchant_dom import navi_has_merchant_entry
 from backend.session.executor._types import ExecutionResult, safe_str
 from backend.session.executor.build import BuildOps
@@ -65,6 +69,7 @@ __all__ = [
     "_extract_mission_forbidden_reason",
     "_is_unattackable_target_html",
     "_safe_str",
+    "build_merchant_window_closed_result",
     "execute_alien_attack_impl",
     "execute_alien_explore_impl",
     "execute_alien_scan_impl",

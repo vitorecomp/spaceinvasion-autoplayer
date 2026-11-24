@@ -11,7 +11,8 @@ MERCHANT_REFRESH_INTERVAL_SECONDS: float = 6.0 * 3600.0
 MERCHANT_FAILURE_COOLDOWN_SECONDS: float = 30.0 * 60.0
 MERCHANT_DURATION_SECONDS: float = 24.0 * 3600.0
 MERCHANT_SWEEP_BEFORE_END_SECONDS: float = 90.0 * 60.0
-MERCHANT_EXPIRY_GRACE_SECONDS: float = 5.0 * 60.0
+MERCHANT_CLOSE_MARGIN_SECONDS: float = 120.0
+MERCHANT_END_MENU_REFRESH_DELAY_SECONDS: float = 60.0
 MERCHANT_CLAIM_LOOKBACK_SECONDS: float = 25.0 * 3600.0
 MERCHANT_FINAL_SWEEP_OFFSET_SECONDS: float = MERCHANT_DURATION_SECONDS - MERCHANT_SWEEP_BEFORE_END_SECONDS
 MERCHANT_FINAL_SWEEP_MIN_TRADE: int = 100_000
@@ -134,6 +135,7 @@ def normalize_merchant_status(
     last_navi_check_ts, last_read_ts = _opt_ts(doc.get("last_navi_check_ts")), _opt_ts(doc.get("last_read_ts"))
     cooldown_until_ts = _opt_ts(doc.get("cooldown_until_ts"))
     expired_started_ts = _opt_ts(doc.get("expired_started_ts"))
+    end_menu_refreshed_started_ts = _opt_ts(doc.get("end_menu_refreshed_started_ts"))
     stored_claim_ts = _opt_ts(doc.get("assistant_pack_claim_ts"))
     ext_claim_ts = _opt_ts(assistant_pack_claim_ts)
     if ext_claim_ts is not None and _is_recent_claim(ext_claim_ts, now_ts=eff_now):
@@ -150,7 +152,7 @@ def normalize_merchant_status(
         explicit_started_ts=_opt_ts(doc.get("started_ts")),
         now_ts=eff_now,
     )
-    expired_by_clock = ends_ts_estimate is not None and eff_now >= (ends_ts_estimate + MERCHANT_EXPIRY_GRACE_SECONDS)
+    expired_by_clock = ends_ts_estimate is not None and eff_now >= (ends_ts_estimate - MERCHANT_CLOSE_MARGIN_SECONDS)
     if expired_by_clock and started_ts is not None:
         expired_started_ts = max(expired_started_ts, started_ts) if expired_started_ts is not None else started_ts
     still_expired = expired_by_clock or (
@@ -176,6 +178,7 @@ def normalize_merchant_status(
         "sweep_from_ts": sweep_from_ts,
         "assistant_pack_claim_ts": eff_claim_ts,
         "expired_started_ts": expired_started_ts,
+        "end_menu_refreshed_started_ts": end_menu_refreshed_started_ts,
         "last_error": last_error,
         "navi_has_merchant": navi_has,
         "last_navi_check_ts": last_navi_check_ts,
@@ -244,17 +247,54 @@ def build_merchant_eval_payload(
     }
 
 
+def _resolve_ends_ts(status: Mapping[str, object]) -> float | None:
+    ends = _opt_ts(status.get("ends_ts_estimate"))
+    if ends is not None:
+        return ends
+    started = _opt_ts(status.get("started_ts")) or _opt_ts(status.get("first_seen_ts"))
+    return round(started + MERCHANT_DURATION_SECONDS, 3) if started is not None else None
+
+
 def is_merchant_expired(status: Mapping[str, object] | None, *, now_ts: float) -> bool:
-    """Return True once `ends_ts_estimate + 5 min` has elapsed without a newer menu-confirmed claim."""
+    """Return True once `ends_ts_estimate - 120 s` has elapsed without a newer menu-confirmed claim."""
     if not isinstance(status, Mapping):
         return False
     expired_started, started = _opt_ts(status.get("expired_started_ts")), _opt_ts(status.get("started_ts"))
     if expired_started is not None and (started is None or started <= expired_started):
         return True
-    ends = _opt_ts(status.get("ends_ts_estimate"))
-    if ends is None and started is not None:
-        ends = round(started + MERCHANT_DURATION_SECONDS, 3)
-    return ends is not None and now_ts >= (ends + MERCHANT_EXPIRY_GRACE_SECONDS)
+    ends = _resolve_ends_ts(status)
+    return ends is not None and now_ts >= (ends - MERCHANT_CLOSE_MARGIN_SECONDS)
+
+
+def is_merchant_window_closed(status: Mapping[str, object] | None, *, now_ts: float) -> bool:
+    """Return True when the Merchant window is closed (`>= ends - 120 s`), expired, or absent from `F_Navi`."""
+    if not isinstance(status, Mapping):
+        return False
+    if status.get("navi_has_merchant") is False:
+        return True
+    return is_merchant_expired(status, now_ts=now_ts)
+
+
+def needs_merchant_end_menu_refresh(status: Mapping[str, object] | None, *, now_ts: float) -> bool:
+    """Return True once `ends_ts_estimate + 60 s` has passed and the one post-end `menu_refresh` has not run."""
+    if not isinstance(status, Mapping) or status.get("navi_has_merchant") is False:
+        return False
+    started = _opt_ts(status.get("started_ts")) or _opt_ts(status.get("first_seen_ts"))
+    ends = _resolve_ends_ts(status)
+    if started is None or ends is None or now_ts < (ends + MERCHANT_END_MENU_REFRESH_DELAY_SECONDS):
+        return False
+    refreshed = _opt_ts(status.get("end_menu_refreshed_started_ts"))
+    return refreshed is None or refreshed < started
+
+
+def needs_merchant_space_pass_recheck(status: Mapping[str, object] | None, *, now_ts: float) -> bool:
+    """Return True when an expired window still had `internalTrade` at `ends + 60 s` and should re-check on Space Pass."""
+    if not isinstance(status, Mapping) or status.get("navi_has_merchant") is not True:
+        return False
+    if not is_merchant_expired(status, now_ts=now_ts) or _opt_ts(status.get("end_menu_refreshed_started_ts")) is None:
+        return False
+    last_check = _opt_ts(status.get("last_navi_check_ts"))
+    return last_check is None or (now_ts - last_check) >= 60.0
 
 
 def apply_merchant_navi_observation(
@@ -287,9 +327,12 @@ def apply_merchant_menu_refresh(
     navi_has_merchant: bool,
     now_ts: float,
     assistant_pack_claim_ts: float | None = None,
+    mark_end_refreshed: bool = False,
 ) -> dict[str, object]:
     """Update `merchant_status` after a live `menu_refresh`; clears expiry only with a newer claim."""
     base = normalize_merchant_status(prev, now_ts=now_ts)
+    started_ts = _opt_ts(base.get("started_ts")) or _opt_ts(base.get("first_seen_ts"))
+    expired_started = _opt_ts(base.get("expired_started_ts"))
     updated: dict[str, object] = {
         **base,
         "navi_has_merchant": bool(navi_has_merchant),
@@ -297,9 +340,10 @@ def apply_merchant_menu_refresh(
     }
     if not navi_has_merchant:
         updated["active"] = False
+        if started_ts is not None and (mark_end_refreshed or expired_started is not None):
+            updated["end_menu_refreshed_started_ts"] = started_ts
         return normalize_merchant_status(updated, now_ts=now_ts)
 
-    expired_started = _opt_ts(base.get("expired_started_ts"))
     ext_claim = _opt_ts(assistant_pack_claim_ts)
     has_newer_claim = (
         ext_claim is not None
@@ -309,9 +353,12 @@ def apply_merchant_menu_refresh(
     if expired_started is not None:
         if not has_newer_claim:
             updated["active"] = False
+            if mark_end_refreshed and started_ts is not None:
+                updated["end_menu_refreshed_started_ts"] = started_ts
             return normalize_merchant_status(updated, now_ts=now_ts)
         updated.update(
             expired_started_ts=None,
+            end_menu_refreshed_started_ts=None,
             assistant_pack_claim_ts=ext_claim,
             started_ts=ext_claim,
             first_seen_ts=round(now_ts, 3),
@@ -415,13 +462,15 @@ def is_merchant_in_cooldown(status: Mapping[str, object] | None, *, now_ts: floa
 
 
 def is_merchant_final_sweep(status: Mapping[str, object] | None, *, now_ts: float) -> bool:
-    """Return True from `sweep_from_ts` (`ends_ts_estimate - 90 min`) onward."""
-    if not isinstance(status, Mapping):
+    """Return True inside `[sweep_from_ts, ends_ts_estimate - 120 s)` while the window is open."""
+    if not isinstance(status, Mapping) or is_merchant_window_closed(status, now_ts=now_ts):
+        return False
+    ends = _resolve_ends_ts(status)
+    if ends is not None and now_ts >= (ends - MERCHANT_CLOSE_MARGIN_SECONDS):
         return False
     sweep_from = _opt_ts(status.get("sweep_from_ts"))
     if sweep_from is not None:
         return now_ts >= sweep_from
-    ends = _opt_ts(status.get("ends_ts_estimate"))
     if ends is not None:
         return now_ts >= (ends - MERCHANT_SWEEP_BEFORE_END_SECONDS)
     started = _opt_ts(status.get("started_ts")) or _opt_ts(status.get("first_seen_ts"))
@@ -430,8 +479,9 @@ def is_merchant_final_sweep(status: Mapping[str, object] | None, *, now_ts: floa
 
 __all__ = [
     "MERCHANT_CLAIM_LOOKBACK_SECONDS",
+    "MERCHANT_CLOSE_MARGIN_SECONDS",
     "MERCHANT_DURATION_SECONDS",
-    "MERCHANT_EXPIRY_GRACE_SECONDS",
+    "MERCHANT_END_MENU_REFRESH_DELAY_SECONDS",
     "MERCHANT_FAILURE_COOLDOWN_SECONDS",
     "MERCHANT_FINAL_SWEEP_MIN_TRADE",
     "MERCHANT_FINAL_SWEEP_OFFSET_SECONDS",
@@ -450,6 +500,9 @@ __all__ = [
     "is_merchant_expired",
     "is_merchant_final_sweep",
     "is_merchant_in_cooldown",
+    "is_merchant_window_closed",
     "merchant_status_public_view",
+    "needs_merchant_end_menu_refresh",
+    "needs_merchant_space_pass_recheck",
     "normalize_merchant_status",
 ]

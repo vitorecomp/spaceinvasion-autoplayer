@@ -20,23 +20,22 @@ from backend.core.merchant_status import (
     is_merchant_expired,
     is_merchant_in_cooldown,
     merchant_status_public_view,
+    needs_merchant_end_menu_refresh,
+    needs_merchant_space_pass_recheck,
     normalize_merchant_status,
 )
 from backend.core.model import GameState
-from backend.parsing.trade import (
-    TRADE_RES_ID_TO_KEY,
-    TRADE_RES_LABELS,
-    decode_merchant_target_id,
-)
+from backend.parsing.trade import TRADE_RES_ID_TO_KEY, decode_merchant_target_id
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, safe_api_int
-from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
-from backend.session.client import GameBrowserClient, RateLimitError
-from backend.session.executor import (
-    ExecutionResult,
-    navi_has_merchant_entry,
-    read_merchant_page_impl,
+from backend.runtime.bridge._merchant_window import (
+    is_merchant_post_end_open_failure,
+    notify_merchant_trade_failure,
+    read_and_record_merchant_page,
+    run_merchant_end_menu_refresh,
 )
+from backend.session.client import GameBrowserClient
+from backend.session.executor import ExecutionResult, navi_has_merchant_entry
 
 _LOGGER = logging.getLogger(__name__)
 _MERCHANT_STATUS_BY_CTX: weakref.WeakKeyDictionary[BridgeContext, dict[str, object]] = weakref.WeakKeyDictionary()
@@ -131,11 +130,14 @@ def record_merchant_menu_refresh(
     *,
     navi_has_merchant: bool,
     now_ts: float | None = None,
+    mark_end_refreshed: bool = False,
 ) -> dict[str, object]:
     """Update `merchant_status` after `menu_refresh`; clears expiry only with a newer Assistant pack claim."""
     eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
     if not isinstance(ctx, BridgeContext):
-        return apply_merchant_menu_refresh(None, navi_has_merchant=navi_has_merchant, now_ts=eff_now)
+        return apply_merchant_menu_refresh(
+            None, navi_has_merchant=navi_has_merchant, now_ts=eff_now, mark_end_refreshed=mark_end_refreshed
+        )
     claim_ts = _lookup_assistant_pack_claim_ts(ctx, now_ts=eff_now)
     prev = get_merchant_status(ctx, now_ts=eff_now)
     updated = apply_merchant_menu_refresh(
@@ -143,6 +145,7 @@ def record_merchant_menu_refresh(
         navi_has_merchant=navi_has_merchant,
         now_ts=eff_now,
         assistant_pack_claim_ts=claim_ts,
+        mark_end_refreshed=mark_end_refreshed,
     )
     return _save_merchant_status(ctx, updated, now_ts=eff_now, assistant_pack_claim_ts=claim_ts)
 
@@ -155,45 +158,6 @@ def _extract_rates_from_details(details: Mapping[str, object]) -> dict[str, floa
             if isinstance(k, str) and not isinstance(v, bool) and isinstance(v, (int, float)) and float(v) > 0.0:
                 out[k] = float(v)
     return out
-
-
-def _notify_merchant_trade_failure(
-    ctx: BridgeContext,
-    res: ExecutionResult,
-    *,
-    from_id: int,
-    to_id: int,
-    amount: int,
-    error: str,
-) -> None:
-    if ctx.db is None:
-        return
-    from_lbl = TRADE_RES_LABELS.get(from_id, str(from_id))
-    to_lbl = TRADE_RES_LABELS.get(to_id, str(to_id))
-    try:
-        ctx.db.create_or_bump_notification(
-            title=f"Merchant trade failed ({from_lbl} -> {to_lbl})",
-            message=error,
-            help_prompt=(
-                f"Live MERCHANT_TRADE ({amount:,} {from_lbl} -> {to_lbl}) failed and paused automatic "
-                "Merchant trades for 30 minutes. Inspect internalTrade in Chrome (:9222) or acknowledge."
-            ),
-            severity="warning",
-            category="merchant",
-            action_kind="MERCHANT_TRADE",
-            planet_coords=str(res.action.planet_coords or ""),
-            target_name=f"{from_lbl} -> {to_lbl}",
-            dedupe_key="merchant_trade_failure",
-            details={
-                "planet_id": int(res.action.planet_id),
-                "from": from_id,
-                "to": to_id,
-                "amount": amount,
-                "error": error,
-            },
-        )
-    except BRIDGE_RUNTIME_ERRORS:
-        _LOGGER.warning("Failed to record Merchant failure notification", exc_info=True)
 
 
 def record_merchant_trade_outcome(
@@ -211,6 +175,13 @@ def record_merchant_trade_outcome(
     prev = get_merchant_status(ctx, now_ts=eff_now)
     details: Mapping[str, object] = res.details if isinstance(res.details, Mapping) else {}
     rates = _extract_rates_from_details(details)
+
+    if is_merchant_post_end_open_failure(prev, res, now_ts=eff_now):
+        updated_closed: dict[str, object] = {**prev, "active": False}
+        err_l = bounded_api_str(res.validation_error or res.message, default="").lower()
+        if "no such element" in err_l or "not found" in err_l:
+            updated_closed["navi_has_merchant"] = False
+        return _save_merchant_status(ctx, updated_closed, now_ts=eff_now, assistant_pack_claim_ts=claim_ts)
 
     if dry_run:
         if "key_present" not in details and "fee_detected" not in details:
@@ -251,7 +222,7 @@ def record_merchant_trade_outcome(
     )
     saved = _save_merchant_status(ctx, updated, now_ts=eff_now, assistant_pack_claim_ts=claim_ts)
     if not res.executed:
-        _notify_merchant_trade_failure(
+        notify_merchant_trade_failure(
             ctx,
             res,
             from_id=from_id,
@@ -260,57 +231,6 @@ def record_merchant_trade_outcome(
             error=err_msg,
         )
     return saved
-
-
-def _read_and_record_merchant_page(
-    ctx: BridgeContext,
-    client: GameBrowserClient,
-    obs: Mapping[str, object],
-    *,
-    eff_now: float,
-    claim_ts: float | None,
-) -> bool:
-    try:
-        parsed, _html = read_merchant_page_impl(client, priority="normal")
-    except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
-        raise
-    except BRIDGE_RUNTIME_ERRORS as exc:
-        _LOGGER.debug("Periodic Merchant page read failed: %s", exc)
-        updated_err = apply_merchant_page_read(
-            obs,
-            rates=None,
-            fee_detected=False,
-            key_present=False,
-            error=f"Merchant page read failed: {exc}",
-            now_ts=eff_now,
-            assistant_pack_claim_ts=claim_ts,
-        )
-        _save_merchant_status(ctx, updated_err, now_ts=eff_now, assistant_pack_claim_ts=claim_ts)
-        return False
-
-    if parsed is None:
-        updated_missing = apply_merchant_page_read(
-            obs,
-            rates=None,
-            fee_detected=False,
-            key_present=False,
-            error="internalTrade did not render Merchant form (#tradeForm).",
-            now_ts=eff_now,
-            assistant_pack_claim_ts=claim_ts,
-        )
-        _save_merchant_status(ctx, updated_missing, now_ts=eff_now, assistant_pack_claim_ts=claim_ts)
-        return False
-
-    updated_ok = apply_merchant_page_read(
-        obs,
-        rates=parsed.rates,
-        fee_detected=parsed.fee_detected,
-        key_present=parsed.key_present,
-        now_ts=eff_now,
-        assistant_pack_claim_ts=claim_ts,
-    )
-    _save_merchant_status(ctx, updated_ok, now_ts=eff_now, assistant_pack_claim_ts=claim_ts)
-    return True
 
 
 def sync_merchant_status_if_due(
@@ -338,8 +258,19 @@ def sync_merchant_status_if_due(
     prev_exp = raw_before.get("expired_started_ts") if isinstance(raw_before, Mapping) else None
     prev = get_merchant_status(ctx, now_ts=eff_now)
 
-    # Passive expiry after ends_ts_estimate + 5 min: stay inactive with zero page loads.
+    # Closed at ends_ts_estimate - 120 s: run one menu_refresh at ends + 60 s, zero internalTrade loads.
     if is_merchant_expired(prev, now_ts=eff_now):
+        if needs_merchant_end_menu_refresh(prev, now_ts=eff_now) and run_merchant_end_menu_refresh(
+            ctx,
+            client,
+            prev,
+            record_fn=record_merchant_menu_refresh,
+            save_fn=_save_merchant_status,
+            eff_now=eff_now,
+            claim_ts=claim_ts,
+            priority=priority,
+        ):
+            return True
         if was_active or prev_exp != prev.get("expired_started_ts"):
             _save_merchant_status(ctx, prev, now_ts=eff_now, assistant_pack_claim_ts=claim_ts)
         return False
@@ -374,7 +305,41 @@ def sync_merchant_status_if_due(
         and (eff_now - last_read_ts) < MERCHANT_REFRESH_INTERVAL_SECONDS
     ):
         return False
-    return _read_and_record_merchant_page(ctx, client, obs, eff_now=eff_now, claim_ts=claim_ts)
+    return read_and_record_merchant_page(
+        ctx,
+        client,
+        obs,
+        save_fn=_save_merchant_status,
+        eff_now=eff_now,
+        claim_ts=claim_ts,
+    )
+
+
+def recheck_merchant_after_space_pass_read(
+    ctx: BridgeContext,
+    client: GameBrowserClient | None,
+    *,
+    priority: str = "normal",
+    now_ts: float | None = None,
+) -> bool:
+    """Re-check `F_Navi` once on a daily Space Pass read when an expired window still had `internalTrade`."""
+    if client is None or ctx.bot_control.get("captcha_blocked") or ctx.rate_limit_remaining() > 0.0:
+        return False
+    eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
+    prev = get_merchant_status(ctx, now_ts=eff_now)
+    if not needs_merchant_space_pass_recheck(prev, now_ts=eff_now):
+        return False
+    claim_ts = _lookup_assistant_pack_claim_ts(ctx, now_ts=eff_now)
+    return run_merchant_end_menu_refresh(
+        ctx,
+        client,
+        prev,
+        record_fn=record_merchant_menu_refresh,
+        save_fn=_save_merchant_status,
+        eff_now=eff_now,
+        claim_ts=claim_ts,
+        priority=priority,
+    )
 
 
 __all__ = [
@@ -382,6 +347,8 @@ __all__ = [
     "get_merchant_mem_status",
     "get_merchant_public_status",
     "get_merchant_status",
+    "is_merchant_post_end_open_failure",
+    "recheck_merchant_after_space_pass_read",
     "record_merchant_menu_refresh",
     "record_merchant_navi_observation",
     "record_merchant_trade_outcome",
