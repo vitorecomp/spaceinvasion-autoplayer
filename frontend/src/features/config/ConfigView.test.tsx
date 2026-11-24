@@ -369,4 +369,79 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
       expect(container.querySelector("#badge-autonomy-profile")?.textContent?.trim()).toBe("AUTONOMOUS");
     });
   });
+
+  it("shows operator alert configured/not configured status and sends operator_alert_test on click", async () => {
+    let serverDash = createBaseDashboard({
+      operator_alerts: { configured: false, format: "json", last_sent_ts: null, last_error: null },
+    });
+
+    const { postedCommands } = installMockFetch({
+      getDashboard: () => serverDash,
+      onCommand: (body) => {
+        if (body.command === "operator_alert_test") {
+          const cfgd = Boolean(serverDash.operator_alerts?.configured);
+          if (!cfgd) {
+            return {
+              ok: true,
+              command: "operator_alert_test",
+              configured: false,
+              sent: false,
+              error: null,
+              message: "Operator alert webhook is not configured.",
+            };
+          }
+          serverDash = createBaseDashboard({
+            operator_alerts: { configured: true, format: "ntfy", last_sent_ts: 1700000100, last_error: null },
+          });
+          return {
+            ok: true,
+            command: "operator_alert_test",
+            configured: true,
+            format: "ntfy",
+            sent: true,
+            error: null,
+            message: "Test alert sent via ntfy webhook.",
+          };
+        }
+        return undefined;
+      },
+    });
+
+    const { container } = render(
+      <ConsoleProvider>
+        <AppSidebar />
+        <AppHeader />
+        <FeedbackBanner />
+        <ConfigView />
+      </ConsoleProvider>
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector("#cfg-operator-alerts-status")?.textContent).toContain("not configured");
+      expect(container.querySelector("#badge-operator-alerts")?.textContent?.trim()).toBe("NOT CONFIGURED");
+    });
+
+    const testBtn = container.querySelector("#btn-test-operator-alert") as HTMLButtonElement;
+    expect(testBtn.textContent?.trim()).toBe("Send test alert");
+    fireEvent.click(testBtn);
+
+    await waitFor(() => {
+      expect(postedCommands.some((c) => c.command === "operator_alert_test")).toBe(true);
+      expect(container.querySelector("#feedback-banner")?.textContent).toContain("not configured");
+    });
+
+    serverDash = createBaseDashboard({
+      operator_alerts: { configured: true, format: "ntfy", last_sent_ts: null, last_error: null },
+    });
+    fireEvent.click(container.querySelector("#btn-sync")!);
+    await waitFor(() => {
+      expect(container.querySelector("#cfg-operator-alerts-status")?.textContent).toContain("configured (ntfy");
+      expect(container.querySelector("#badge-operator-alerts")?.textContent?.trim()).toBe("CONFIGURED");
+    });
+
+    fireEvent.click(container.querySelector("#btn-test-operator-alert")!);
+    await waitFor(() => {
+      expect(container.querySelector("#feedback-banner")?.textContent).toContain("Test alert sent via ntfy webhook");
+    });
+  });
 });

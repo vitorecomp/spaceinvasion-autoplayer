@@ -19,6 +19,7 @@ from backend.runtime.bridge._space_pass import get_space_pass_mem_status, get_sp
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_mem_status, get_merchant_public_status
+from backend.runtime.bridge.operator_alerts import get_operator_alerts_status
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import RateLimitError
 
@@ -280,6 +281,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config),
             "alien_status": get_alien_status(ctx),
             "merchant_status": get_merchant_public_status(ctx),
+            "operator_alerts": get_operator_alerts_status(ctx),
             "novnc_url": ctx.novnc_url,
             "strategy_config": asdict(ctx.strategy_config),
         }
@@ -316,6 +318,8 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             fallback["alien_status"] = get_alien_status(ctx)
         if "merchant_status" not in fallback:
             fallback["merchant_status"] = get_merchant_mem_status(ctx)
+        if "operator_alerts" not in fallback:
+            fallback["operator_alerts"] = get_operator_alerts_status(ctx)
         return sanitize_json_dict(fallback)
     return sanitize_json_dict(
         {
@@ -338,6 +342,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "space_pass_status": get_space_pass_mem_status(ctx),
             "alien_status": get_alien_status(ctx),
             "merchant_status": get_merchant_mem_status(ctx),
+            "operator_alerts": get_operator_alerts_status(ctx),
             "galaxy_sweep": {"in_progress": sw_active, "blocking_other_actions": sw_blocking},
         }
     )

@@ -25,6 +25,7 @@ from backend.runtime.bridge._views_health import (
     probe_health_with_client_locked,
 )
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
+from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.snapshot import PublishedBridgeSnapshot, build_dashboard_delta_response
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -199,6 +200,7 @@ class DashboardViewService:
     def get_bot_control(self) -> dict[str, object]:
         """Serve `/bot_status` lock-free when busy and under `ctx.state_lock` when idle."""
         ctx = self._ctx
+        evaluate_operator_alerts(ctx)
         if ctx.lock.locked():
             return build_bot_control_busy_fallback(ctx)
         with ctx.state_lock:

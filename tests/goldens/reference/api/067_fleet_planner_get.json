@@ -111,6 +111,8 @@
    "merchant_pig_floor": 500000,
    "min_colony_fields": 300,
    "min_free_fields_warning": 20,
+   "operator_alert_idle_minutes": 60,
+   "operator_alert_repeat_minutes": 30,
    "page_view_limit_per_minute": 60,
    "payback_window_days": 14.0,
    "planet_limit_from_universe": true,

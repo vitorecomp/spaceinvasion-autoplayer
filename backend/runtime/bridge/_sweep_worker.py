@@ -11,6 +11,7 @@ import time
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, pick_due_worker_sweep_mode_locked
+from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.logs import append_crash_debug_log
 
 _LOGGER = logging.getLogger(__name__)
@@ -109,6 +110,7 @@ def run_galaxy_sweep_worker_loop(
         return
     next_idle_probe_mono = 0.0
     while not ctx.sweep_stop_event.is_set():
+        evaluate_operator_alerts(ctx)
         chosen_mode: str | None = None
         is_manual_cycle = False
         mono_now = time.monotonic()

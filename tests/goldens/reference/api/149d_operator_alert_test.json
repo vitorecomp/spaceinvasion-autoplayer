@@ -1,0 +1,27 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "operator_alert_test"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "command": "operator_alert_test",
+  "configured": false,
+  "error": null,
+  "format": "json",
+  "last_error": null,
+  "last_sent_ts": null,
+  "message": "Operator alert webhook is not configured (set SPACEINVASION_ALERT_WEBHOOK_URL).",
+  "ok": true,
+  "operator_alerts": {
+   "configured": false,
+   "format": "json",
+   "last_error": null,
+   "last_sent_ts": null
+  },
+  "sent": false
+ }
+}

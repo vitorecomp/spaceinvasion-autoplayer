@@ -20,6 +20,7 @@ from backend.runtime.bridge._ledgers_plan_eval import (
     EVENT_GATE_CLEARED,
     record_runtime_event,
 )
+from backend.runtime.bridge.operator_alerts import notify_operator_pause_state, send_operator_alert_test
 from backend.runtime.bridge.universe_guard import (
     UNIVERSE_MISMATCH_NOTIFICATION_CODE,
     get_universe_mismatch,
@@ -81,6 +82,11 @@ class NotificationsAckAllParams:
     """Parameters for acknowledging all active notifications."""
 
     status: str | None = field(default="read", metadata={"bounds": FieldBounds(strip=True)})
+
+
+@dataclass(frozen=True)
+class OperatorAlertTestParams:
+    """Parameters for sending a test webhook alert."""
 
 
 def _resolve_paused_override(params: BotControlParams) -> bool | None:
@@ -147,6 +153,8 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
             record_runtime_event(bridge.ctx, EVENT_BOT_PAUSED if paused_in else EVENT_BOT_RESUMED, source="api")
         if paused_in is False and was_gated:
             record_runtime_event(bridge.ctx, EVENT_GATE_CLEARED, source="api")
+        if paused_in is not None:
+            notify_operator_pause_state(bridge.ctx, paused=paused_in, was_gated=was_gated)
     bridge.publish_snapshot()
     return sanitize_json_dict({"ok": True, "command": "bot_control", "bot_control": ctrl_copy})
 
@@ -264,8 +272,18 @@ def _handle_notifications_ack_all(bridge: BridgeApiFacade, params: Notifications
     )
 
 
+def _handle_operator_alert_test(
+    bridge: BridgeApiFacade,
+    _params: OperatorAlertTestParams,
+) -> dict[str, object]:
+    """Send `"test alert from the SpaceInvasion bot"` to the configured operator webhook."""
+    res = send_operator_alert_test(bridge.ctx)
+    bridge.publish_snapshot()
+    return sanitize_json_dict(res)
+
+
 def register_bot_control_handlers(registry: CommandRegistry[BridgeApiFacade]) -> None:
-    """Register all 5 non-browser bot-control and notification commands."""
+    """Register all non-browser bot-control, notification, and operator-alert commands."""
     registry.command(
         "bot_control",
         needs_browser=False,
@@ -301,3 +319,10 @@ def register_bot_control_handlers(registry: CommandRegistry[BridgeApiFacade]) ->
         summary="Mark all active operator notifications as read or dismissed.",
         params=NotificationsAckAllParams,
     )(_handle_notifications_ack_all)
+    registry.command(
+        "operator_alert_test",
+        needs_browser=False,
+        mutates=False,
+        summary="Send a test alert to the configured operator webhook without blocking Chrome.",
+        params=OperatorAlertTestParams,
+    )(_handle_operator_alert_test)

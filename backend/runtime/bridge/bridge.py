@@ -21,6 +21,7 @@ from backend.runtime.bridge.galaxy_sweep import GalaxySweepService
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
+from backend.runtime.bridge.operator_alerts import wait_for_operator_alerts
 from backend.runtime.bridge.plan_assembly import PlanAssemblyService
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
@@ -193,6 +194,7 @@ class ModularGameApiBridge:
 
     def close(self) -> None:
         self.lifecycle.close()
+        wait_for_operator_alerts(self.ctx)
 
     def __enter__(self) -> ModularGameApiBridge:
         return self

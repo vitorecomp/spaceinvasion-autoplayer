@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import functools
 import itertools
 import os
@@ -12,8 +12,8 @@ from urllib.parse import parse_qs, urlparse, urlunparse
 
 _KT = TypeVar("_KT")
 
-SECRET_DICT_KEYS: frozenset[str] = frozenset("sid password passwd cookie api_key secret authorization".split())
-_SECRET_STEMS: tuple[str, ...] = tuple("password passwd cookie api_key api-key secret authorization sid".split())
+SECRET_DICT_KEYS = frozenset("sid password passwd cookie api_key secret authorization webhook_url webhook".split())
+_SECRET_STEMS = tuple("password passwd cookie api_key api-key secret authorization sid webhook_url webhook".split())
 _BENIGN_PREFIXES = frozenset("has no non without is allow require enable disable need check use missing empty".split())
 _CONFUSABLES: tuple[str, ...] = ("\u0130", "\u0131", "\u017f", "\u212a")
 _SAFE_ERRS = (TypeError, ValueError, OSError, RuntimeError, AttributeError, LookupError, OverflowError, RecursionError)
@@ -44,8 +44,8 @@ def is_secret_dict_key(key: object) -> bool:
 
 
 _PRE = r"[_-]*(?:[a-z0-9]+[_-]+)*"
-_K_ALL = rf"(?P<key>{_PRE}(?:sid|password|passwd|cookie|api_key|api-key|secret|authorization))"
-_K_KV = rf"(?P<key>{_PRE}(?:password|passwd|cookie|api_key|api-key|secret))"
+_K_ALL = rf"(?P<key>{_PRE}(?:sid|password|passwd|cookie|api_key|api-key|secret|authorization|webhook_url|webhook))"
+_K_KV = rf"(?P<key>{_PRE}(?:password|passwd|cookie|api_key|api-key|secret|webhook_url|webhook))"
 _K_AUTH, _SCHEME = rf"(?P<key>{_PRE}authorization)", r"(?:bearer|basic|token|digest)"
 _KV_SEP, _SCH_SEP = r"(?:[ \t]*[:=][ \t]*|%(?:25){0,4}3[ad])", r"(?:[ \t]+|%(?:25){0,4}20|\+)"
 _SAFE_CH, _STOP = r"[^\s&,;\"'`<>#)}\]\[]", r"%(?:25){0,4}(?:26|23|3[bce]|22|27|5[bd])"
@@ -77,24 +77,14 @@ def _dpat(p: str) -> str:
     )
 
 
+_FMT_Q = (("vq", "cq", None), ("evq2", "ecq2", None), ("evq", "ecq", None))
+_FMT_U = (("bk", "bkc", ">"), ("sb", "sbc", "]"), ("pq", "pqc", None), ("pb", "pbc", None), ("psb", "psbc", None))
+
+
 def _fmt_val(match: re.Match[str], p: str, *, quoted_only: bool = False) -> str:
-    rules: tuple[tuple[str, str, str | None], ...] = (
-        (f"{p}_vq", f"{p}_cq", None),
-        (f"{p}_evq2", f"{p}_ecq2", None),
-        (f"{p}_evq", f"{p}_ecq", None),
-    )
-    if not quoted_only:
-        rules += (
-            (f"{p}_bk", f"{p}_bkc", ">"),
-            (f"{p}_sb", f"{p}_sbc", "]"),
-            (f"{p}_pq", f"{p}_pqc", None),
-            (f"{p}_pb", f"{p}_pbc", None),
-            (f"{p}_psb", f"{p}_psbc", None),
-        )
-    for ok, ck, close_ch in rules:
-        if (tok := match.group(ok)) is not None:
-            ctok = close_ch if close_ch is not None else tok
-            return f"{tok}REDACTED{ctok if match.group(ck) is not None else ''}"
+    for ok, ck, close_ch in _FMT_Q if quoted_only else (_FMT_Q + _FMT_U):
+        if (tok := match.group(f"{p}_{ok}")) is not None:
+            return f"{tok}REDACTED{(close_ch or tok) if match.group(f'{p}_{ck}') is not None else ''}"
     return "" if quoted_only else "REDACTED"
 
 
@@ -166,10 +156,6 @@ def _sub_secret(match: re.Match[str], p: str, mode: str) -> str:
     return f"{head}{_fmt_val(match, p)}"
 
 
-def _sub_sid_kv(match: re.Match[str]) -> str:
-    return _sub_secret(match, "sid", "sid")
-
-
 _TEXT_RULES = (
     (_JSON_KV_RE, "j", "quoted"),
     (_URLENC_JSON_RE, "uj", "urlenc"),
@@ -179,19 +165,30 @@ _TEXT_RULES = (
     (_SID_RE, "sid", "sid"),
     (_KV_RE, "kv", "kv"),
 )
-_FAST_MARKER_RE = re.compile(r"sid|pass|cookie|api_key|api-key|secret|auth|bearer")
+_FAST_MARKER_RE = re.compile(r"sid|pass|cookie|api_key|api-key|secret|auth|bearer|webhook")
+_EXTRA_TEXT_SCRUBBERS: list[Callable[[str], str]] = []
+
+
+def register_text_scrubber(scrubber: Callable[[str], str]) -> None:
+    """Register an optional additional text scrubber (idempotent by function identity)."""
+    if scrubber not in _EXTRA_TEXT_SCRUBBERS:
+        _EXTRA_TEXT_SCRUBBERS.append(scrubber)
 
 
 def redact_text(text: str) -> str:
-    """Scrub session tokens, auth headers, secret KVs, HTML secret inputs, and DSN passwords."""
+    """Scrub session tokens, auth headers, webhook URLs, secret KVs, HTML secret inputs, and DSN passwords."""
     if not text or len(text) < 5:
         return text
-    low = text.lower()
-    has_dsn = "://" in text and "@" in text and "postgres" in low
+    out = text
+    for scrubber in _EXTRA_TEXT_SCRUBBERS:
+        out = scrubber(out)
+    low = out.lower()
+    has_dsn = "://" in out and "@" in out and "postgres" in low
     if not has_dsn and _FAST_MARKER_RE.search(low) is None:
-        if text.isascii() or not any(c in text for c in _CONFUSABLES):
-            return text
-    out = _DSN_RE.sub(r"\1***\2", text) if has_dsn else text
+        if out.isascii() or not any(c in out for c in _CONFUSABLES):
+            return out
+    if has_dsn:
+        out = _DSN_RE.sub(r"\1***\2", out)
     if "<input" in low:
         out = _HTML_INP_RE.sub(_sub_html_input, out)
     for regex, p, mode in _TEXT_RULES:

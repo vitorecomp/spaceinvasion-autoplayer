@@ -86,6 +86,46 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="operator_alert_repeat_minutes",
+        title="Operator Alert Gate Reminder Interval (min)",
+        group="runtime",
+        kind="int",
+        default=30,
+        min_value=0,
+        max_value=720,
+        step=5,
+        unit="min",
+        control="number",
+        bounds_label="default: 30 · 0–720 min (0 = off)",
+        summary="Minutes between reminder webhooks while an anti-bot, login, or mismatch gate persists (0 disables reminders).",
+        mechanics_help=(
+            "Interval in minutes between repeat operator webhook notifications while an active "
+            "anti-bot, login, or database universe-mismatch pause remains unresolved (when "
+            "SPACEINVASION_ALERT_WEBHOOK_URL is set). Set to 0 to disable gate reminders. Accepts "
+            "integers from 0 to 720 minutes."
+        ),
+    ),
+    SettingSpec(
+        key="operator_alert_idle_minutes",
+        title="Operator Alert Idle Watchdog (min)",
+        group="runtime",
+        kind="int",
+        default=60,
+        min_value=0,
+        max_value=1440,
+        step=5,
+        unit="min",
+        control="number",
+        bounds_label="default: 60 · 0–1440 min (0 = off)",
+        summary="Minutes with no executed action and no active gate before sending one idle webhook alert (0 disables).",
+        mechanics_help=(
+            "Sends a single operator webhook alert if no live game action has executed and no gate "
+            "has occurred for this many minutes while automation is not paused by the operator, plus "
+            "a follow-up recovery alert when an action executes again. Set to 0 to disable. Accepts "
+            "integers from 0 to 1440 minutes."
+        ),
+    ),
+    SettingSpec(
         key="space_pass_status_enabled",
         title="Daily Space Pass Status Check",
         group="runtime",

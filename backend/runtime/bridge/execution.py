@@ -36,6 +36,7 @@ from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import record_merchant_trade_outcome
+from backend.runtime.bridge.operator_alerts import notify_action_executed
 from backend.runtime.bridge.space_pass_auto import record_space_pass_claim_outcome
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import (
@@ -240,6 +241,8 @@ class ActionExecutionService:
             source=source,
             extra_details=fleet_telemetry,
         )
+        if res.executed and not dry_run:
+            notify_action_executed(ctx, action_kind=res.action.kind)
 
     def _execute_and_summarize(
         self,
