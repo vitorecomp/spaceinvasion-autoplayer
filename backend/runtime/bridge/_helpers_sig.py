@@ -29,14 +29,18 @@ def fleet_subrank(action: PlannedAction) -> int:
             return 0
         if action.kind == "SPY":
             return 1 if "(free slot)" in str(action.target_name or "").lower() else 2
-        if action.kind == "TRANSPORT":
+        if action.kind == "MERCHANT_TRADE":
             return 3
-        if action.kind == "COLONIZE":
+        if action.kind == "TRANSPORT":
             return 4
-        if action.kind == "BUILD_SHIP" and "[Raid cargo target]" in str(action.reason or ""):
+        if action.kind == "COLONIZE":
             return 5
-        return 6
+        if action.kind == "BUILD_SHIP" and "[Raid cargo target]" in str(action.reason or ""):
+            return 6
+        return 7
     if action.priority == "P2":
+        if action.kind == "MERCHANT_TRADE":
+            return -1
         if action.kind == "CLAIM_TUTORIAL":
             return 0
         if action.kind == "SPY":

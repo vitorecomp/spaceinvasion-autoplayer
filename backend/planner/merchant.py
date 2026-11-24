@@ -304,7 +304,7 @@ def _emit_bulk_trades(
             virtual_stocks[pid][to_key] += recv_amt
             actions.append(
                 PlannedAction(
-                    priority="P2",
+                    priority="P1" if final_sweep else "P2",
                     kind="MERCHANT_TRADE",
                     planet_id=pid,
                     planet_coords=planet.coords,
@@ -327,7 +327,7 @@ def plan_merchant_actions(
     merchant_status: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
-    """Emit P1 unblock (up to 6) and P2 bulk (up to 6) `MERCHANT_TRADE` actions when active."""
+    """Emit P1 unblock (up to 6) and P2 bulk (P1 during final sweep; up to 6) `MERCHANT_TRADE` actions when active."""
     if (
         not bool(cfg.merchant_auto)
         or not isinstance(merchant_status, Mapping)

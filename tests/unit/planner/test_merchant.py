@@ -211,10 +211,23 @@ def test_final_sweep_drops_min_trade_to_100k_from_sweep_from_ts() -> None:
     before_sweep = plan_merchant_actions(_state(p), cfg, merchant_status=ms, now_ts=sweep_from - 60.0)
     assert before_sweep == []
 
-    # Active at sweep_from_ts (even though only 20.5h after first_seen_ts!)
+    # Before sweep_from_ts, large eligible bulk trades stay P2.
+    p_large = _planet(101, "02:381:04", pig_iron=10_000_000, metal=100_000, kryptonite=100_000)
+    before_large = plan_merchant_actions(_state(p_large), cfg, merchant_status=ms, now_ts=sweep_from - 60.0)
+    assert len(before_large) >= 1
+    assert all(a.priority == "P2" for a in before_large)
+    assert all("final sweep" not in a.reason for a in before_large)
+
+    # Active at sweep_from_ts (even though only 20.5h after first_seen_ts!): drops min_trade to 100k AND promotes to P1.
     in_sweep = plan_merchant_actions(_state(p), cfg, merchant_status=ms, now_ts=sweep_from)
     assert len(in_sweep) >= 1
+    assert all(a.priority == "P1" for a in in_sweep)
     assert all("final sweep" in a.reason for a in in_sweep)
+
+    in_sweep_large = plan_merchant_actions(_state(p_large), cfg, merchant_status=ms, now_ts=sweep_from)
+    assert len(in_sweep_large) >= 1
+    assert all(a.priority == "P1" for a in in_sweep_large)
+    assert all("final sweep" in a.reason for a in in_sweep_large)
 
 
 def test_merchant_window_claim_vs_first_seen_fallback_and_passive_expiry() -> None:
@@ -458,6 +471,107 @@ def test_p1_merchant_unblock_ranks_before_p1_transport_in_priority_plan() -> Non
     assert p1_merch, f"Expected P1 MERCHANT_TRADE in plan: {[(a.priority, a.kind, a.target_name) for a in plan]}"
     assert p1_trans, f"Expected P1 TRANSPORT in plan: {[(a.priority, a.kind, a.target_name) for a in plan]}"
     assert p1_merch[0] < p1_trans[0]
+
+
+def test_p2_bulk_merchant_ranks_first_among_p2_and_final_sweep_promotes_to_p1() -> None:
+    claim_ts = 1_700_000_000.0
+    ms = normalize_merchant_status(_active_status(first_seen_ts=claim_ts), now_ts=claim_ts + 60.0)
+    sweep_from = claim_ts + MERCHANT_DURATION_SECONDS - MERCHANT_SWEEP_BEFORE_END_SECONDS
+    before_ts = sweep_from - 600.0
+    p1 = _planet(
+        101,
+        "02:381:04",
+        pig_iron=20_000_000,
+        metal=500_000,
+        kryptonite=500_000,
+        spice=500_000,
+        storage=Resources(pig_iron=50_000_000, metal=50_000_000, kryptonite=50_000_000, spice=50_000_000),
+        buildings={"b1": 15, "b2": 10, "b3": 10, "b4": 8, "b5": 15, "b10": 5},
+        ships={"s11": 50, "s10": 20, "s3": 100},
+    )
+    raid_target: dict[str, object] = {
+        "coords": "02:381:06",
+        "owner": "Idle06",
+        "planet_name": "Ruins",
+        "is_inactive": True,
+        "status_color": "yellow",
+        "last_scanned_ts": before_ts - 5.0,
+        "last_spied_ts": before_ts - 5.0,
+        "resources": {"pig_iron": 500_000, "metal": 500_000, "kryptonite": 500_000, "spice": 500_000},
+    }
+    spy_target: dict[str, object] = {
+        "coords": "02:381:08",
+        "owner": "Idle08",
+        "planet_name": "Dormant",
+        "is_inactive": True,
+        "status_color": "yellow",
+        "last_scanned_ts": before_ts - 5.0,
+        "last_spied_ts": 0.0,
+        "resources": {},
+    }
+    st = GameState(
+        universe_id=1,
+        user_id=1,
+        nickname="tester",
+        timestamp=before_ts,
+        speedup_factor=1.0,
+        active_planet_id=101,
+        planets=(p1,),
+        researches={"r1": 5, "r2": 5, "r3": 5, "r4": 5, "r5": 5, "r8": 5},
+        raid_targets=(raid_target, spy_target),
+    )
+    cfg = StrategyConfig(
+        merchant_auto=True,
+        merchant_pig_floor=500_000,
+        merchant_min_trade=3_000_000,
+        space_pass_auto_claim=True,
+        allow_raids=True,
+        reserved_spy_slots=0,
+    )
+    sp_status = {
+        "tasks": [
+            {
+                "period": "daily",
+                "name": "Daily harvest",
+                "done": 1,
+                "goal": 1,
+                "controls": [{"row": "free", "forbidden": False}],
+            }
+        ]
+    }
+
+    # Before sweep_from_ts: bulk trades are P2 and rank strictly before all other ready P2 actions
+    # (including SPACE_PASS_CLAIM and ATTACK).
+    plan_before = plan_actions(
+        st,
+        config=cfg,
+        merchant_status=ms,
+        space_pass_status=sp_status,
+        now_ts=before_ts,
+    )
+    ready_p2 = [a for a in plan_before if a.priority == "P2" and a.executable_now]
+    p2_merch_idx = [i for i, a in enumerate(ready_p2) if a.kind == "MERCHANT_TRADE"]
+    p2_other_idx = [i for i, a in enumerate(ready_p2) if a.kind != "MERCHANT_TRADE"]
+    p2_other_kinds = {ready_p2[i].kind for i in p2_other_idx}
+    assert p2_merch_idx, f"Expected P2 bulk MERCHANT_TRADE in plan: {[(a.priority, a.kind) for a in plan_before]}"
+    assert {"SPACE_PASS_CLAIM", "ATTACK"}.issubset(p2_other_kinds), (
+        f"Expected SPACE_PASS_CLAIM and ATTACK in ready P2, got {[(a.kind, a.target_name) for a in ready_p2]}"
+    )
+    assert max(p2_merch_idx) < min(p2_other_idx), (
+        f"P2 bulk MERCHANT_TRADE must precede all other P2 actions, got {[(a.kind, a.target_name) for a in ready_p2]}"
+    )
+
+    # At sweep_from_ts: bulk trades are promoted to P1 so they cannot starve behind P1 actions either.
+    plan_sweep = plan_actions(
+        st,
+        config=cfg,
+        merchant_status=ms,
+        space_pass_status=sp_status,
+        now_ts=sweep_from,
+    )
+    p1_bulk = [a for a in plan_sweep if a.priority == "P1" and a.kind == "MERCHANT_TRADE" and "(bulk)" in a.target_name]
+    assert len(p1_bulk) >= 1
+    assert all("final sweep" in a.reason for a in p1_bulk)
 
 
 def test_commander_payload_translates_merchant_trade() -> None:

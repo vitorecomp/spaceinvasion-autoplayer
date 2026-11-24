@@ -19,6 +19,7 @@ from backend.runtime.commander import (
     action_dedup_key,
     execute_tick_batch,
     format_tick_summary_lines,
+    hold_busy_fleet_slots,
     pick_next_ready_action,
     run_commander_tick,
 )
@@ -412,3 +413,162 @@ def test_heuristic_mode_honours_fairness_in_plan_order_and_run_tick_and_validati
         else:
             raise AssertionError(f"Expected validation rejection for {bad!r}")
     assert replace(cfg, tick_build_streak_max=2).tick_build_streak_max == 2
+
+
+def _six_p2_fleet_and_two_bulk_actions() -> tuple[list[PlannedAction], list[PlannedAction], list[PlannedAction]]:
+    builds = [_build_act(101 + (i % 4), 11 + (i // 4)) for i in range(8)]
+    p2_fleets = [
+        PlannedAction(
+            priority="P2",
+            kind="ATTACK",
+            planet_id=101,
+            planet_coords="01:100:04",
+            target_name="Raid 01:105:01",
+            reason="Raid inactive 1",
+            executable_now=True,
+        ),
+        PlannedAction(
+            priority="P2",
+            kind="RECYCLE",
+            planet_id=101,
+            planet_coords="01:100:04",
+            target_name="01:105:02",
+            reason="Recycle debris 1",
+            executable_now=True,
+        ),
+        PlannedAction(
+            priority="P2",
+            kind="TRANSPORT",
+            planet_id=102,
+            planet_coords="01:101:04",
+            target_id=104,
+            target_name="Transport -> 01:103:04",
+            cost=Resources(metal=100_000),
+            reason="Hub convoy: [10x s3]",
+            executable_now=True,
+        ),
+        PlannedAction(
+            priority="P2",
+            kind="STATION",
+            planet_id=102,
+            planet_coords="01:101:04",
+            target_id=103,
+            target_name="Station [5x s4] -> 01:102:04",
+            reason="Rebalance cargo",
+            executable_now=True,
+        ),
+        PlannedAction(
+            priority="P2",
+            kind="ATTACK",
+            planet_id=103,
+            planet_coords="01:102:04",
+            target_name="Raid 01:105:05",
+            reason="Raid inactive 2",
+            executable_now=True,
+        ),
+        PlannedAction(
+            priority="P2",
+            kind="RECYCLE",
+            planet_id=103,
+            planet_coords="01:102:04",
+            target_name="01:105:06",
+            reason="Recycle debris 2",
+            executable_now=True,
+        ),
+    ]
+    p2_bulk_trades = [
+        PlannedAction(
+            priority="P2",
+            kind="MERCHANT_TRADE",
+            planet_id=101,
+            planet_coords="01:100:04",
+            target_id=encode_merchant_target_id(1, 2),
+            target_level=15_600_000,
+            target_name="Pig iron -> Metal (bulk)",
+            reason="Merchant: 15,600,000 Pig iron -> 6,500,000 Metal at [01:100:04] (bulk 71.0%)",
+            executable_now=True,
+        ),
+        PlannedAction(
+            priority="P2",
+            kind="MERCHANT_TRADE",
+            planet_id=102,
+            planet_coords="01:101:04",
+            target_id=encode_merchant_target_id(1, 2),
+            target_level=9_200_000,
+            target_name="Pig iron -> Metal (bulk)",
+            reason="Merchant: 9,200,000 Pig iron -> 3,833,333 Metal at [01:101:04] (bulk 71.0%)",
+            executable_now=True,
+        ),
+    ]
+    return builds, p2_fleets, p2_bulk_trades
+
+
+def test_p2_bulk_merchant_trades_run_first_tick_ahead_of_six_p2_fleet_actions() -> None:
+    builds, p2_fleets, p2_bulk_trades = _six_p2_fleet_and_two_bulk_actions()
+    # Deliberately place all 6 P2 fleet actions BEFORE the 2 P2 bulk trades in the input plan.
+    ai_plan = [*builds, *p2_fleets, *p2_bulk_trades]
+    kinds_ai, _outcomes = _run_batch(ai_plan, is_ai_planner=True, streak_max=2, max_actions=10)
+    assert kinds_ai == [
+        "BUILD",
+        "BUILD",
+        "MERCHANT_TRADE",
+        "BUILD",
+        "BUILD",
+        "MERCHANT_TRADE",
+        "BUILD",
+        "BUILD",
+        "ATTACK",
+        "BUILD",
+    ]
+    assert kinds_ai.count("MERCHANT_TRADE") == 2
+
+    # Heuristic mode after busy-slot re-sort (`hold_busy_fleet_slots(..., re_sort_priority=True)`) also puts
+    # both P2 bulk trades ahead of all 6 P2 fleet actions so both run in the first tick.
+    busy_fleet_other_planet = PlannedAction(
+        priority="P2",
+        kind="ATTACK",
+        planet_id=104,
+        planet_coords="01:103:04",
+        target_name="Raid 01:105:09",
+        reason="Raid on busy planet",
+        executable_now=True,
+    )
+    resorted = hold_busy_fleet_slots(
+        [*builds, *p2_fleets, busy_fleet_other_planet, *p2_bulk_trades],
+        {104: 30.0},
+        re_sort_priority=True,
+    )
+    kinds_heur, _ = _run_batch(resorted, is_ai_planner=False, streak_max=2, max_actions=10)
+    assert kinds_heur.count("MERCHANT_TRADE") == 2
+    first_trade_idx = kinds_heur.index("MERCHANT_TRADE")
+    second_trade_idx = kinds_heur.index("MERCHANT_TRADE", first_trade_idx + 1)
+    fleet_indices = [i for i, k in enumerate(kinds_heur) if k in ("ATTACK", "RECYCLE", "TRANSPORT", "STATION")]
+    assert fleet_indices, f"Expected a P2 fleet action after both bulk trades, got {kinds_heur}"
+    assert second_trade_idx < min(fleet_indices)
+
+    # Final-sweep bulk trades promoted to P1 rank in the P1 tier ahead of P1 TRANSPORT/SPY as well.
+    p1_sweep = replace(
+        p2_bulk_trades[0],
+        priority="P1",
+        reason="Merchant: 15,600,000 Pig iron -> Metal (bulk, final sweep)",
+    )
+    p1_transport = PlannedAction(
+        priority="P1",
+        kind="TRANSPORT",
+        planet_id=102,
+        planet_coords="01:101:04",
+        target_id=104,
+        target_name="Transport -> 01:103:04",
+        cost=Resources(metal=100_000),
+        reason="Supply Colony-4",
+        executable_now=True,
+    )
+    picked_p1 = pick_next_ready_action(
+        [builds[0], builds[1], p1_transport, p1_sweep],
+        {action_dedup_key(builds[0]), action_dedup_key(builds[1])},
+        set(),
+        is_ai_planner=True,
+        build_streak=2,
+        build_streak_max=2,
+    )
+    assert picked_p1 is not None and picked_p1.kind == "MERCHANT_TRADE" and picked_p1.priority == "P1"

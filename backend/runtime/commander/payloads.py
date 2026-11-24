@@ -289,14 +289,18 @@ def _cmd_fleet_subrank(act: PlannedActionCmdLike) -> int:
             return 0
         if act.kind == "SPY":
             return 1 if "(free slot)" in safe_cmd_str(act.target_name).lower() else 2
-        if act.kind == "TRANSPORT":
+        if act.kind == "MERCHANT_TRADE":
             return 3
-        if act.kind == "COLONIZE":
+        if act.kind == "TRANSPORT":
             return 4
-        if act.kind == "BUILD_SHIP" and "[Raid cargo target]" in safe_cmd_str(act.reason):
+        if act.kind == "COLONIZE":
             return 5
-        return 6
+        if act.kind == "BUILD_SHIP" and "[Raid cargo target]" in safe_cmd_str(act.reason):
+            return 6
+        return 7
     if act.priority == "P2":
+        if act.kind == "MERCHANT_TRADE":
+            return -1
         if act.kind in ("CLAIM_TUTORIAL", "SPACE_PASS_CLAIM"):
             return 0
         if act.kind == "SPY":
