@@ -46,16 +46,19 @@ def _state(
     *planets: PlanetState,
     active_queues: tuple[QueueJob, ...] = (),
     now_ts: float = 1_700_000_500.0,
+    speedup: float = 1.0,
+    raid_stats: dict[str, object] | None = None,
 ) -> GameState:
     return GameState(
         universe_id=31,
         user_id=1,
         nickname="tester",
         timestamp=now_ts,
-        speedup_factor=1.0,
+        speedup_factor=speedup,
         active_planet_id=planets[0].planet_id if planets else 0,
         planets=tuple(planets),
         active_queues=active_queues,
+        raid_stats=dict(raid_stats or {}),
     )
 
 
@@ -544,3 +547,305 @@ def test_recipe_balance_protects_p01_needs_and_enforces_min_trade_spice_threshol
     acts_sweep = plan_merchant_actions(_state(hub_with_small_pig), cfg, merchant_status=ms, now_ts=sweep_from)
     assert any((decode_merchant_target_id(a.target_id) or (0, 0))[0] == 1 for a in acts_sweep)
     assert all(a.priority == "P1" for a in acts_sweep)
+
+
+def test_inflow_prevents_selling_metal_on_post_trade_hub_and_keeps_static_without_inflow() -> None:
+    # Live post-trade hub (#372): Metal 52.5M, K 32.2M, Spice 6.5M (reserve 2M -> 4.5M convertible),
+    # b9=13 at speedup=20.0 -> 13.75 starbases/day.
+    now = 1_700_000_500.0
+    ms = _active_status()
+    cfg = StrategyConfig(merchant_auto=True, merchant_recipe_balance=True, merchant_spice_reserve=2_000_000)
+    hub = _planet(
+        101,
+        "02:381:04",
+        pig_iron=0,
+        metal=52_500_000,
+        kryptonite=32_200_000,
+        spice=6_500_000,
+        buildings={"b8": 12, "b9": 13},
+    )
+
+    # 1. With 20M/day Spice raid inflow at the hub -> NO TRADE (must not sell Metal/K into Spice
+    #    nor drain real convertible Spice below its target).
+    raid_stats_20m: dict[str, object] = {
+        "battle_reports": [
+            {
+                "ts": now - 3600.0,
+                "won": True,
+                "origin_planet_id": 101,
+                "origin_coords": "02:381:04",
+                "spice": 20_000_000,
+            }
+        ]
+    }
+    st_with_inflow = _state(hub, now_ts=now, speedup=20.0, raid_stats=raid_stats_20m)
+    assert plan_merchant_actions(st_with_inflow, cfg, merchant_status=ms, now_ts=now) == []
+
+    # 2. Same hub with NO inflow -> static result (trades Metal -> Spice and Kryptonite -> Spice, 9.0 -> 15.3).
+    st_static = _state(hub, now_ts=now, speedup=20.0, raid_stats={})
+    static_acts = plan_merchant_actions(st_static, cfg, merchant_status=ms, now_ts=now)
+    assert len(static_acts) == 2
+    assert {decode_merchant_target_id(a.target_id) for a in static_acts} == {(2, 4), (3, 4)}
+    assert all("recipe balance: 9.0 -> 15.3 starbases payable" in a.reason for a in static_acts)
+
+
+def test_recipe_balance_never_gives_metal_or_kryptonite_for_inflow_covered_resource() -> None:
+    # Hub with 13.75/day shipyard (24h Spice share = 6.875M/day):
+    # Stock 90M Metal, 60M K, 2.5M Spice (0.5M convertible).
+    # With 10M/day Spice inflow (>= 6.875M): eff_S = 10.5M < target_S = 14.05M and M/K have real surplus,
+    # yet the shipyard inflow guard MUST forbid giving Metal or Kryptonite for Spice.
+    now = 1_700_000_500.0
+    ms = _active_status()
+    cfg = StrategyConfig(merchant_auto=True, merchant_recipe_balance=True, merchant_spice_reserve=2_000_000)
+    hub = _planet(
+        101,
+        "02:381:04",
+        pig_iron=0,
+        metal=90_000_000,
+        kryptonite=60_000_000,
+        spice=2_500_000,
+        buildings={"b8": 12, "b9": 13},
+    )
+    rs_10m: dict[str, object] = {
+        "battle_reports": [{"ts": now - 1800.0, "won": True, "origin_planet_id": 101, "spice": 10_000_000}]
+    }
+    assert (
+        plan_merchant_actions(
+            _state(hub, now_ts=now, speedup=20.0, raid_stats=rs_10m), cfg, merchant_status=ms, now_ts=now
+        )
+        == []
+    )
+
+    # When 24h Spice inflow is 4M/day (< 6.875M/day shipyard share), Metal and K CAN trade into Spice.
+    rs_4m: dict[str, object] = {
+        "battle_reports": [{"ts": now - 1800.0, "won": True, "origin_planet_id": 101, "spice": 4_000_000}]
+    }
+    acts_4m = plan_merchant_actions(
+        _state(hub, now_ts=now, speedup=20.0, raid_stats=rs_4m), cfg, merchant_status=ms, now_ts=now
+    )
+    assert acts_4m and {decode_merchant_target_id(a.target_id) for a in acts_4m} == {(2, 4), (3, 4)}
+
+    # Pig iron is NOT blocked by the Metal/Kryptonite inflow-coverage guard.
+    hub_with_pig = _planet(
+        101,
+        "02:381:04",
+        pig_iron=30_000_000,
+        metal=90_000_000,
+        kryptonite=60_000_000,
+        spice=2_500_000,
+        buildings={"b8": 12, "b9": 13},
+    )
+    acts_pig = plan_merchant_actions(
+        _state(hub_with_pig, now_ts=now, speedup=20.0, raid_stats=rs_10m), cfg, merchant_status=ms, now_ts=now
+    )
+    assert acts_pig and all((decode_merchant_target_id(a.target_id) or (0, 0))[0] == 1 for a in acts_pig)
+
+
+def test_inflow_trades_only_real_stock_waterfills_bottlenecks_and_isolates_origin_planet() -> None:
+    now = 1_700_000_500.0
+    ms = _active_status()
+    cfg = StrategyConfig(merchant_auto=True, merchant_recipe_balance=True, merchant_spice_reserve=2_000_000)
+
+    # 1. Pre-trade hub (32.3M M, 12.26M K, 20.86M S) + 20M/day Spice inflow:
+    #    real surplus Spice = 18.86M - 11.80M = 7.06M -> water-fills BOTH K and M (6.1 -> 12.9)
+    #    without ever trading future inflow (real Spice stays >= 13.8M).
+    hub = _planet(
+        101,
+        "02:381:04",
+        metal=32_300_000,
+        kryptonite=12_260_000,
+        spice=20_860_000,
+        buildings={"b8": 12, "b9": 13},
+    )
+    rs_hub: dict[str, object] = {
+        "battle_reports": [{"ts": now - 1800.0, "won": True, "origin_planet_id": 101, "spice": 20_000_000}]
+    }
+    acts = plan_merchant_actions(
+        _state(hub, now_ts=now, speedup=20.0, raid_stats=rs_hub), cfg, merchant_status=ms, now_ts=now
+    )
+    assert len(acts) == 2
+    assert [decode_merchant_target_id(a.target_id) for a in acts] == [(4, 3), (4, 2)]
+    total_spice_given = sum(int(a.target_level or 0) for a in acts)
+    assert 20_860_000 - total_spice_given >= 13_750_000  # 2M reserve + 11.8M target Spice kept in real stock
+    assert all("6.1 -> 12.9 starbases payable" in a.reason for a in acts)
+
+    # 2. Per-origin isolation: 20M Spice loot from colony 102 MUST NOT apply to post-trade hub 101,
+    #    so hub 101 still sees 0 inflow and runs its static Metal/K -> Spice trade.
+    hub_post = _planet(
+        101,
+        "02:381:04",
+        metal=52_500_000,
+        kryptonite=32_200_000,
+        spice=6_500_000,
+        buildings={"b8": 12, "b9": 13},
+    )
+    colony = _planet(102, "02:381:05", buildings={"b8": 0, "b9": 8})
+    rs_col: dict[str, object] = {
+        "battle_reports": [
+            {
+                "ts": now - 1800.0,
+                "won": True,
+                "origin_planet_id": 102,
+                "origin_coords": "02:381:05",
+                "spice": 20_000_000,
+            }
+        ]
+    }
+    acts_iso = plan_merchant_actions(
+        _state(hub_post, colony, now_ts=now, speedup=20.0, raid_stats=rs_col), cfg, merchant_status=ms, now_ts=now
+    )
+    assert {decode_merchant_target_id(a.target_id) for a in acts_iso} == {(2, 4), (3, 4)}
+
+    # 3. Unmatched battle report + yardstick by_planet weighting attributes 100% of unmatched raid loot to hub 101.
+    rs_yardstick: dict[str, object] = {
+        "battle_reports": [{"ts": now - 1800.0, "won": True, "spice": 20_000_000}],
+        "slot_yardstick_history": {
+            "by_planet": {
+                "101": {"raid_r_hi_count": 10, "hi_count_24h": 10},
+                "102": {"raid_r_hi_count": 0, "hi_count_24h": 0},
+            }
+        },
+    }
+    assert (
+        plan_merchant_actions(
+            _state(hub_post, colony, now_ts=now, speedup=20.0, raid_stats=rs_yardstick),
+            cfg,
+            merchant_status=ms,
+            now_ts=now,
+        )
+        == []
+    )
+
+
+def test_db_raid_stats_attaches_origin_planet_to_battle_reports_for_merchant_inflow(pg_dsn: str) -> None:
+    from backend.db.queries import query_raid_stats_detailed
+    from backend.db.repos import BattleReportInput
+    from backend.db.store import DatabaseStore
+
+    now = 1_700_000_500.0
+    db = DatabaseStore.from_dsn(pg_dsn)
+    try:
+        with db.session() as session:
+            # Log two executed ATTACK launches: hub 101 -> 02:380:01, colony 102 -> 02:380:02.
+            tel = db.telemetry_repo(session)
+            tel.record_action(
+                source="commander",
+                command="attack",
+                kind="ATTACK",
+                priority="P2",
+                planet_id=101,
+                planet_coords="02:381:04",
+                target_name="Raid 02:380:01",
+                reason="Hub raid",
+                executed=True,
+                dry_run=False,
+                message="Attack launched",
+                details={"origin_planet_id": 101, "flight_seconds_round_trip": 3600.0},
+                ts=now - 5400.0,
+            )
+            tel.record_action(
+                source="commander",
+                command="attack",
+                kind="ATTACK",
+                priority="P2",
+                planet_id=102,
+                planet_coords="02:381:05",
+                target_name="Raid 02:380:02",
+                reason="Colony raid",
+                executed=True,
+                dry_run=False,
+                message="Attack launched",
+                details={"origin_planet_id": 102, "flight_seconds_round_trip": 3600.0},
+                ts=now - 5400.0,
+            )
+            db.raids_repo(session).upsert_battle_reports(
+                [
+                    BattleReportInput(
+                        msg_uid="m-hub-1",
+                        target_coords="02:380:01",
+                        outcome="win",
+                        spice=20_000_000,
+                        ts=now - 3600.0,
+                    ),
+                    BattleReportInput(
+                        msg_uid="m-col-1",
+                        target_coords="02:380:02",
+                        outcome="win",
+                        metal=5_000_000,
+                        ts=now - 3500.0,
+                    ),
+                ],
+                ts=now - 3500.0,
+            )
+            rs = query_raid_stats_detailed(session, now=now, include_telemetry_summary=False)
+
+        brs = rs["battle_reports"]
+        assert isinstance(brs, list) and len(brs) == 2
+        by_spice = {int(r["spice"]): r for r in brs if isinstance(r, dict)}
+        assert by_spice[20_000_000]["origin_planet_id"] == 101
+        assert by_spice[20_000_000]["origin_coords"] == "02:381:04"
+        assert by_spice[0]["origin_planet_id"] == 102
+        assert by_spice[0]["origin_coords"] == "02:381:05"
+
+        # Feeding DB raid_stats directly into plan_merchant_actions suppresses post-trade Metal -> Spice at hub 101.
+        hub_post = _planet(
+            101,
+            "02:381:04",
+            metal=52_500_000,
+            kryptonite=32_200_000,
+            spice=6_500_000,
+            buildings={"b8": 12, "b9": 13},
+        )
+        colony = _planet(102, "02:381:05", buildings={"b8": 0, "b9": 8})
+        cfg = StrategyConfig(merchant_auto=True, merchant_recipe_balance=True, merchant_spice_reserve=2_000_000)
+        assert (
+            plan_merchant_actions(
+                _state(hub_post, colony, now_ts=now, speedup=20.0, raid_stats=dict(rs)),
+                cfg,
+                merchant_status=_active_status(),
+                now_ts=now,
+            )
+            == []
+        )
+    finally:
+        db.close()
+
+
+def test_24h_net_mine_production_inflow_shifts_recipe_balance_targets() -> None:
+    now = 1_700_000_500.0
+    ms = _active_status()
+    cfg = StrategyConfig(merchant_auto=True, merchant_recipe_balance=True, merchant_spice_reserve=2_000_000)
+
+    # Without mines, post-trade hub (52.5M M, 32.2M K, 6.5M S) buys ~3.15M Spice from Metal/K.
+    hub_no_mines = _planet(
+        101,
+        "02:381:04",
+        metal=52_500_000,
+        kryptonite=32_200_000,
+        spice=6_500_000,
+        buildings={"b8": 12, "b9": 13},
+    )
+    acts_no_mines = plan_merchant_actions(
+        _state(hub_no_mines, now_ts=now, speedup=20.0), cfg, merchant_status=ms, now_ts=now
+    )
+    spice_bought_no_mines = sum(
+        expected_trade_receive(int(a.target_level or 0), (decode_merchant_target_id(a.target_id) or (0, 0))[0], 4)
+        for a in acts_no_mines
+        if (decode_merchant_target_id(a.target_id) or (0, 0))[1] == 4
+    )
+    assert spice_bought_no_mines > 2_500_000
+
+    # With a strong Spice mine (b4=35 at speedup=20x -> multi-million 24h Spice production),
+    # 24h net production inflow alone eliminates buying Spice with Metal/K.
+    hub_high_spice_mine = _planet(
+        101,
+        "02:381:04",
+        metal=52_500_000,
+        kryptonite=32_200_000,
+        spice=6_500_000,
+        buildings={"b4": 35, "b5": 10, "b8": 12, "b9": 13},
+    )
+    acts_with_mine = plan_merchant_actions(
+        _state(hub_high_spice_mine, now_ts=now, speedup=20.0), cfg, merchant_status=ms, now_ts=now
+    )
+    assert not any((decode_merchant_target_id(a.target_id) or (0, 0))[1] == 4 for a in acts_with_mine)
