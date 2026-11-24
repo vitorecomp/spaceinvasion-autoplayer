@@ -318,6 +318,8 @@ class StrategyConfigData:
     max_actions_per_hour: int = field(default=60, metadata=OPT)
     tick_build_streak_max: int = field(default=2, metadata=OPT)
     page_view_limit_per_minute: int = field(default=60, metadata=OPT)
+    operator_alert_repeat_minutes: int = field(default=30, metadata=OPT)
+    operator_alert_idle_minutes: int = field(default=60, metadata=OPT)
     hot_planet_solar_temp_threshold: int = field(default=40, metadata=OPT)
     min_free_fields_warning: int = field(default=20, metadata=OPT)
     min_colony_fields: int = field(default=300, metadata=OPT)

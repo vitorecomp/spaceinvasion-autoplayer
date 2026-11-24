@@ -230,6 +230,25 @@ export const ConfigView: React.FC = () => {
     }
   };
 
+  const onTestOperatorAlert = async () => {
+    try {
+      const res = await apiCommand({ command: "operator_alert_test" });
+      const kind = !res.configured ? "info" : res.sent ? "ok" : "error";
+      showFeedback(
+        res.message ||
+          (!res.configured
+            ? "Operator alert webhook is not configured."
+            : res.sent
+              ? "Test alert sent."
+              : "Test alert failed."),
+        kind
+      );
+      await loadDashboard({ refresh: false, force: true });
+    } catch (err: any) {
+      showFeedback(`Test alert failed: ${err.message}`, feedbackKindForError(err));
+    }
+  };
+
   const researchRows: UniverseResearchMaxRow[] = Array.isArray(dashboard?.universe_research_max)
     ? dashboard!.universe_research_max!
     : localResearchRows || [];
@@ -358,8 +377,10 @@ export const ConfigView: React.FC = () => {
               autonomyProfile={autonomyProfile}
               activeDbBackend={activeDbBackend}
               activeDbTarget={activeDbTarget}
+              operatorAlerts={dashboard?.operator_alerts}
               onModeChange={onModeChange}
               onApplyProfile={onApplyProfile}
+              onTestOperatorAlert={onTestOperatorAlert}
             />
           ) : null}
 

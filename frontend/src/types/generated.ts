@@ -585,6 +585,8 @@ export interface StrategyConfigData {
   max_actions_per_hour?: number;
   tick_build_streak_max?: number;
   page_view_limit_per_minute?: number;
+  operator_alert_repeat_minutes?: number;
+  operator_alert_idle_minutes?: number;
   hot_planet_solar_temp_threshold?: number;
   min_free_fields_warning?: number;
   min_colony_fields?: number;
@@ -1332,6 +1334,13 @@ export interface HealthPayload {
   [key: string]: any;
 }
 
+export interface OperatorAlertsStatusData {
+  configured?: boolean;
+  format?: "json" | "ntfy" | string;
+  last_sent_ts?: number | null;
+  last_error?: string | null;
+}
+
 export interface BotControlPayload {
   paused?: boolean;
   mode_override?: string | null;
@@ -1343,6 +1352,7 @@ export interface BotControlPayload {
   space_pass_status?: SpacePassStatusPayload | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
+  operator_alerts?: OperatorAlertsStatusData | null;
   [key: string]: any;
 }
 
@@ -1731,6 +1741,7 @@ export interface DashboardPayload {
   merchant_status?: MerchantStatusData;
   starbases?: StarbaseStatusData;
   space_pass_status?: SpacePassStatusPayload | null;
+  operator_alerts?: OperatorAlertsStatusData | null;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
   delta?: boolean;
@@ -2747,6 +2758,32 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "views/min"
         },
         {
+          "key": "operator_alert_repeat_minutes",
+          "id": "cfg-operator_alert_repeat_minutes",
+          "title": "Operator Alert Gate Reminder Interval (min)",
+          "boundsLabel": "default: 30 · 0–720 min (0 = off)",
+          "description": "Interval in minutes between repeat operator webhook notifications while an active anti-bot, login, or database universe-mismatch pause remains unresolved (when SPACEINVASION_ALERT_WEBHOOK_URL is set). Set to 0 to disable gate reminders. Accepts integers from 0 to 720 minutes.",
+          "control": "number",
+          "defaultValue": 30,
+          "min": 0,
+          "max": 720,
+          "step": 5,
+          "unit": "min"
+        },
+        {
+          "key": "operator_alert_idle_minutes",
+          "id": "cfg-operator_alert_idle_minutes",
+          "title": "Operator Alert Idle Watchdog (min)",
+          "boundsLabel": "default: 60 · 0–1440 min (0 = off)",
+          "description": "Sends a single operator webhook alert if no live game action has executed and no gate has occurred for this many minutes while automation is not paused by the operator, plus a follow-up recovery alert when an action executes again. Set to 0 to disable. Accepts integers from 0 to 1440 minutes.",
+          "control": "number",
+          "defaultValue": 60,
+          "min": 0,
+          "max": 1440,
+          "step": 5,
+          "unit": "min"
+        },
+        {
           "key": "space_pass_status_enabled",
           "id": "cfg-space_pass_status_enabled",
           "title": "Daily Space Pass Status Check",
@@ -2957,6 +2994,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "max_actions_per_hour",
     "tick_build_streak_max",
     "page_view_limit_per_minute",
+    "operator_alert_repeat_minutes",
+    "operator_alert_idle_minutes",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
     "merchant_auto",
@@ -3042,6 +3081,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "max_actions_per_hour": 60,
     "tick_build_streak_max": 2,
     "page_view_limit_per_minute": 60,
+    "operator_alert_repeat_minutes": 30,
+    "operator_alert_idle_minutes": 60,
     "merchant_pig_floor": 500000,
     "merchant_min_trade": 3000000,
     "ga_population_size": 24,

@@ -13,16 +13,8 @@ from backend.planner.heuristics import summarize_hub_convoy
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import (
-    SERVER_BOOT_ID,
-    sanitize_finite_json,
-    sanitize_json_dict,
-)
-from backend.runtime.bridge._helpers_sig import (
-    compute_ui_assets_state,
-    dashboard_state_sig,
-    freeze_sig_tree,
-)
+from backend.runtime.bridge._helpers import SERVER_BOOT_ID, sanitize_finite_json, sanitize_json_dict
+from backend.runtime.bridge._helpers_sig import compute_ui_assets_state, dashboard_state_sig, freeze_sig_tree
 from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._views_cache import (
@@ -41,6 +33,7 @@ from backend.runtime.bridge._views_telemetry import (
 )
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_public_status
+from backend.runtime.bridge.operator_alerts import get_operator_alerts_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
@@ -61,6 +54,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "starbases",
     "space_pass_status",
     "merchant_status",
+    "operator_alerts",
     "galaxy_sweep",
     "universe_research_max",
     "current_hourly_production",
@@ -137,6 +131,7 @@ def _assemble_dashboard_envelope(
             "game_statistics": game_stats,
             "starbases": summarize_starbases(dash_state, ctx.strategy_config),
             "space_pass_status": get_space_pass_status(ctx),
+            "operator_alerts": get_operator_alerts_status(ctx),
             "galaxy_sweep": sw_state,
             "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
             "novnc_url": ctx.novnc_url,
@@ -186,6 +181,7 @@ def _assemble_dashboard_result(
         "game_statistics": envelope["game_statistics"],
         "starbases": envelope["starbases"],
         "space_pass_status": envelope["space_pass_status"],
+        "operator_alerts": envelope["operator_alerts"],
         "galaxy_sweep": envelope["galaxy_sweep"],
         "universe_research_max": envelope["universe_research_max"],
         "hourly_production_history": hourly_prod_hist,
@@ -384,13 +380,12 @@ def extract_snapshot_sections(
         "live_ai_unlocked": dash_payload.get("live_ai_unlocked"),
         "novnc_url": dash_payload.get("novnc_url"),
     }
-    raw_prod = dash_payload.get("hourly_production_history")
+    raw_prod, raw_loot = dash_payload.get("hourly_production_history"), dash_payload.get("loot_recycle_history")
     prod_rows: list[Mapping[str, object]] = (
         [r for r in raw_prod if isinstance(r, Mapping)]
         if isinstance(raw_prod, Sequence) and not isinstance(raw_prod, (str, bytes))
         else []
     )
-    raw_loot = dash_payload.get("loot_recycle_history")
     loot_rows: list[Mapping[str, object]] = (
         [r for r in raw_loot if isinstance(r, Mapping)]
         if isinstance(raw_loot, Sequence) and not isinstance(raw_loot, (str, bytes))

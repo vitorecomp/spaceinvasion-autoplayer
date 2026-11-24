@@ -185,6 +185,9 @@ def _latch_mismatch_gate(
     ctx.invalidate_dashboard_cache()
     if first_trip:
         _LOGGER.error("[UNIVERSE GUARD] %s", msg)
+    from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
+
+    evaluate_operator_alerts(ctx)
     return UniverseMismatchError(msg, db_universe_id=db_universe_id, browser_universe_id=browser_universe_id)
 
 

@@ -16,6 +16,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_float,
     safe_api_int,
 )
+from backend.runtime.bridge.operator_alerts import hydrate_operator_alerts_state
 from backend.runtime.bridge.universe_guard import load_or_adopt_universe_stamp
 
 _LOGGER = logging.getLogger(__name__)
@@ -295,6 +296,7 @@ def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) 
         _LOGGER.debug("Failed to load persisted universe_max_galaxies", exc_info=True)
 
     load_or_adopt_universe_stamp(ctx, db)
+    hydrate_operator_alerts_state(ctx, db)
 
 
 def hydrate_strategy_config_from_db(ctx: BridgeContext, db: RuntimeDatabaseGateway) -> None:

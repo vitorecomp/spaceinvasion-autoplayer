@@ -39,6 +39,45 @@ Services & local ports (`127.0.0.1` only):
 
 ---
 
+## Get a phone alert when the game asks for verification
+
+`game_api` can send an optional webhook whenever automation stops on verification (`captcha_gate`), login/universe selection (`login_blocked`), database universe mismatch, or when the bot goes idle with no executed actions (`operator_alert_idle_minutes`), plus reminders (`operator_alert_repeat_minutes`) and a recovery notice once resumed.
+
+- **One-way text only (scope fence):** Every alert is strictly plain one-way status text (short sentence, universe name, UTC timestamp). It **never** captures or sends screenshots/images of the challenge, **never** provides a reply/answer channel, and **never** includes clickable URLs, links, addresses, or session IDs. While a gate is open, automation makes zero browser calls (`AGENTS.md` Rule 1); open the browser view (`http://127.0.0.1:7900`) and solve the check manually, then press **Resume**.
+- **No compose edits needed:** `game_api` loads `.env` via `env_file: .env`, so setting the variables below in `.env` requires zero changes to `podman-compose.yml`.
+
+### Option A: Phone push alert via ntfy (recommended, one line)
+
+1. Install the **ntfy** app on your phone (or open `https://ntfy.sh`) and subscribe to a hard-to-guess topic name (for example `si-alerts-7f4c9a2e8b10`, because public ntfy topics have no password unless self-hosted).
+2. Set `SPACEINVASION_ALERT_WEBHOOK_URL` in `.env` (keep `SPACEINVASION_ALERT_WEBHOOK_FORMAT` unset — hosts equal to `ntfy.sh` or starting with `ntfy.` use `ntfy` automatically):
+
+```env
+SPACEINVASION_ALERT_WEBHOOK_URL=https://ntfy.sh/<your-hard-to-guess-topic>
+```
+
+3. Apply the updated `.env` to the running `game_api` container without touching `browser`, `postgres`, `commander`, or `frontend`:
+
+```bash
+podman-compose up -d --no-build --no-deps --force-recreate game_api
+```
+
+> **Warning:** Always use `--no-build --no-deps --force-recreate game_api` on a running bot. A bare `podman-compose up -d` recreates **every** container (the live `browser` session included) whenever `podman-compose.yml` changed since the containers were created (`podman-compose` 1.5.0 tears down all containers when any config hash is stale).
+
+4. Open the Console **Settings** page (`Runtime & Autopilot Execution` -> **Operator Alerts Webhook**) and click **Send test alert** to verify delivery.
+
+### Option B: Google Chat (or Slack) incoming webhook
+
+Set the incoming webhook URL in `.env` (`json` sends `{"text": "<message>"}`, and any non-`ntfy` host defaults to `json`, or set `SPACEINVASION_ALERT_WEBHOOK_FORMAT=json` explicitly):
+
+```env
+SPACEINVASION_ALERT_WEBHOOK_URL=https://chat.googleapis.com/v1/spaces/SPACE_ID/messages?key=...&token=...
+SPACEINVASION_ALERT_WEBHOOK_FORMAT=json
+```
+
+Then apply it with `podman-compose up -d --no-build --no-deps --force-recreate game_api` and click **Send test alert** on the **Settings** page. Never commit `.env` or share webhook URLs (`game_api` treats `SPACEINVASION_ALERT_WEBHOOK_URL` as a secret and scrubs it from logs, payloads, and errors).
+
+---
+
 ## 3. Starting in a New Universe
 
 Each SpaceInvasion universe gets its own PostgreSQL database inside the shared `postgres` container so planet snapshots, galaxy intel, raid ledgers, and strategy configs never mix across universes:

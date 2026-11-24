@@ -10,6 +10,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_int
 from backend.runtime.bridge._ledgers_plan_eval import EVENT_GATE_DETECTED, record_runtime_event
+from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.postgres_ctl import get_process_env
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,6 +68,7 @@ def record_gate_pause(
     if not already_blocked:
         record_runtime_event(ctx, EVENT_GATE_DETECTED, message=message)
         persist_fn()
+    evaluate_operator_alerts(ctx)
 
 
 def ack_gate_notifications_locked(

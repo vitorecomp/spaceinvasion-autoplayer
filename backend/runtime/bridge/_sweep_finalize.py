@@ -25,6 +25,7 @@ from backend.runtime.bridge._sweep_smart import (
 from backend.runtime.bridge._sweep_step import compute_next_sweep_cursor, run_sweep_pages_loop
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
+from backend.runtime.bridge.operator_alerts import notify_action_executed
 from backend.runtime.bridge.state_cache import StateCacheService
 
 
@@ -68,6 +69,7 @@ def _record_sweep_action_log(
         dry_run=False,
         message=msg_summary,
     )
+    notify_action_executed(ctx, action_kind="SCAN_GALAXY")
 
 
 def _build_sweep_state_updates(

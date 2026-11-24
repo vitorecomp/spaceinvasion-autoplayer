@@ -1,5 +1,5 @@
 import React from "react";
-import type { PlanetData } from "../../types/api";
+import type { OperatorAlertsStatusData, PlanetData } from "../../types/api";
 import type { ConfigGroupSpec } from "./configSchema";
 import { formatGalaxyCoverageText } from "./configFormHelpers";
 import { SchemaSettingField } from "./SchemaSettingField";
@@ -9,8 +9,10 @@ export interface RuntimeExecutionSectionProps {
   autonomyProfile: string;
   activeDbBackend: "postgres" | "sqlite";
   activeDbTarget: string;
+  operatorAlerts?: OperatorAlertsStatusData | null;
   onModeChange: (mode: string) => void;
   onApplyProfile: (profile: "safe" | "autonomous") => void;
+  onTestOperatorAlert?: () => void;
 }
 
 export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = ({
@@ -18,8 +20,10 @@ export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = (
   autonomyProfile,
   activeDbBackend,
   activeDbTarget,
+  operatorAlerts,
   onModeChange,
   onApplyProfile,
+  onTestOperatorAlert,
 }) => (
   <section className="config-group" aria-labelledby="cfg-grp-execution-mode">
     <div className="config-group-head">
@@ -132,6 +136,38 @@ export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = (
           <span className="nav-badge tabular" id="badge-active-db-backend">
             {activeDbBackend === "postgres" ? "POSTGRESQL · PODMAN" : "POSTGRESQL"}
           </span>
+        </div>
+      </div>
+
+      <div className="config-item config-item-mode" id="cfg-item-operator-alerts">
+        <div className="config-item-info">
+          <div className="config-item-head">
+            <span className="config-item-label">Operator Alerts Webhook</span>
+            <code className="config-item-key tabular">SPACEINVASION_ALERT_WEBHOOK_URL</code>
+            <span className="config-item-bounds tabular">
+              {operatorAlerts?.format === "ntfy" ? "ntfy" : "json"}
+            </span>
+            <span className="nav-badge tabular" id="badge-operator-alerts">
+              {operatorAlerts?.configured ? "CONFIGURED" : "NOT CONFIGURED"}
+            </span>
+          </div>
+          <p className="config-item-desc" id="cfg-operator-alerts-status">
+            {operatorAlerts?.configured
+              ? `Operator alerts: configured (${operatorAlerts.format || "json"} webhook). Notifies you out of band when verification, login, mismatch, or idle pauses stop the bot.`
+              : "Operator alerts: not configured (set SPACEINVASION_ALERT_WEBHOOK_URL in .env to enable phone/chat webhook alerts)."}
+          </p>
+        </div>
+        <div className="config-item-control">
+          {onTestOperatorAlert ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              id="btn-test-operator-alert"
+              onClick={onTestOperatorAlert}
+            >
+              Send test alert
+            </button>
+          ) : null}
         </div>
       </div>
     </div>

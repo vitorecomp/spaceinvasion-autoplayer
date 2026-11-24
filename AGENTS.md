@@ -29,7 +29,7 @@ Guide for coding agents working in `spaceinvasion-autoplayer`. Read [docs/README
 
 ## Operational Rules for Agents
 
-1. **Never bypass anti-bot or auth gates**: Never attempt to solve or click through CAPTCHAs, Turnstile, or missing 2FA codes; auto-pause automation, surface a persistent UI alert (`captcha_gate`), and wait passively (`GET /bot_status`, zero browser calls) until the operator resolves it in Chrome and clicks Resume.
+1. **Never bypass anti-bot or auth gates**: Never attempt to solve or click through CAPTCHAs, Turnstile, or missing 2FA codes; auto-pause automation, surface a persistent UI alert (`captcha_gate`), send the optional operator webhook, and wait passively (`GET /bot_status`, zero browser calls) until the operator resolves it in Chrome and clicks Resume.
 2. **Never race a running Chrome debug session**: When `game_api` is running on `127.0.0.1:8787`, never open a second Selenium client directly against Chrome port `9222`. Query or navigate through `http://127.0.0.1:8787` so the bridge lock serializes browser actions.
 3. **Never connect tests to live ports**: Tests must run hermetic (`unshare -r -n` / `podman unshare unshare -n`) against disposable Unix-socket PostgreSQL 16 (`tests/pg_harness.py`) and never touch live ports `8787`, `5433`, `9222`, `7900`, or `5173`.
 4. **Keep hot-reload safe**: Always write leaf dependencies (`core/`, `parsing/`, `db/`, `combat/`) **before** editing `planner/`, `session/`, `runtime/`, or `bin/` so `--reload` subprocesses never boot on broken imports.
