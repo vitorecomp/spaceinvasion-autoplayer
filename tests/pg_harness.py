@@ -44,6 +44,7 @@ REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 FORBIDDEN_LIVE_PORTS: frozenset[int] = frozenset({8787, 5433, 9222, 7900, 5173})
 _HERMETIC_SCRUB_ENV_KEYS: tuple[str, ...] = (
     "SPACEINVASION_DB_URL",
+    "SPACEINVASION_DB_NAME",
     "SPACEINVASION_DB_BACKEND",
     "SPACEINVASION_PG_HOST",
     "SPACEINVASION_PG_PORT",
@@ -1130,7 +1131,11 @@ class PostgresTestRedirector:
                         return redirector._orig_save_cfg(cfg, mapped, env=env)
                 return redirector._orig_save_cfg(cfg, path, env=env)
 
-            def _wrapped_load_rank_history(history_path: Any = None) -> list[dict[str, Any]]:
+            def _wrapped_load_rank_history(
+                history_path: Any = None,
+                *,
+                universe_id: int | None = None,
+            ) -> list[dict[str, Any]]:
                 if redirector._enabled and history_path is not None:
                     mapped = redirector.lookup_mapped_dsn(history_path)
                     if mapped is not None:
@@ -1146,7 +1151,7 @@ class PostgresTestRedirector:
                             return gw.get_rank_samples()
                         finally:
                             gw.close()
-                return list(redirector._orig_load_rank_history(history_path))
+                return list(redirector._orig_load_rank_history(history_path, universe_id=universe_id))
 
             def _wrapped_load_cfg_json(path: Any = None) -> Any:
                 if redirector._enabled and path is not None:

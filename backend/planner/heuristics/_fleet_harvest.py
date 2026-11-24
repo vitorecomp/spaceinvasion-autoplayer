@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
 import re
@@ -14,6 +14,7 @@ from backend.combat.flight import (
     estimate_resource_per_hour,
     format_flight_duration,
 )
+from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
@@ -25,7 +26,7 @@ from backend.planner.heuristics._common import (
     _safe_strategy_str,
 )
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
-from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
+from backend.planner.heuristics._fleet_raid_pairs import _AttackCandidate, _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_slots import _SlotReservations
 from backend.planner.heuristics._types import PlannedAction
 
@@ -62,11 +63,21 @@ def _evaluate_debris_work_items(
     cfg: StrategyConfig,
     ctx: _FleetContext,
     debris_entries: Sequence[_DebrisEntry],
+    *,
+    yardstick: SlotYardstickSnapshot | None = None,
 ) -> list[_HarvestWorkItem]:
     debris_count = len(debris_entries)
     miner_spec_rec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec_rec))
     min_recycle_rph_cfg = max(0.0, _safe_strategy_float(getattr(cfg, "recycle_min_res_per_hour", 0.0), 0.0))
+    raid_share = max(0.0, _safe_strategy_float(getattr(cfg, "harvest_floor_raid_share", 0.0), 0.0))
+    if (
+        bool(getattr(cfg, "slot_yardstick_enabled", True))
+        and raid_share > 0.0
+        and yardstick is not None
+        and yardstick.empire.raid_R_hi
+    ):
+        min_recycle_rph_cfg = max(min_recycle_rph_cfg, raid_share * yardstick.empire.raid_R_hi)
 
     items: list[_HarvestWorkItem] = []
     for entry in debris_entries:
@@ -120,11 +131,29 @@ def _evaluate_debris_work_items(
     return items
 
 
+def _has_low_headroom(
+    slots: _SlotReservations,
+    soft_low_slots: Mapping[int, int],
+    planet: PlanetState,
+    *,
+    kind: str,
+    priority: str,
+    rph: float,
+    is_priority: bool = False,
+) -> bool:
+    if not slots.is_low_value_for(planet, kind=kind, priority=priority, rph=rph, is_priority=is_priority):
+        return True
+    if planet.planet_id not in soft_low_slots:
+        return True
+    return bool(soft_low_slots[planet.planet_id] > 0)
+
+
 def _assign_recycle_item(
     cfg: StrategyConfig,
     ctx: _FleetContext,
     slots: _SlotReservations,
     soft_free_slots: dict[int, int],
+    soft_low_slots: dict[int, int],
     soft_s11: dict[int, int],
     payload: _DebrisWorkPayload,
 ) -> tuple[_HarvestSortKey, PlannedAction]:
@@ -132,8 +161,19 @@ def _assign_recycle_item(
     best_rc = min(
         payload.candidates,
         key=lambda c: (
-            0 if (c.can_exec and slots.free_harvest_slots(ctx, c.planet) > 0) else 1,
-            0 if soft_free_slots.get(c.planet.planet_id, 0) > 0 else 1,
+            0
+            if (
+                c.can_exec
+                and slots.free_harvest_slots(ctx, c.planet) > 0
+                and _has_low_headroom(slots, soft_low_slots, c.planet, kind="RECYCLE", priority="P2", rph=c.rph)
+            )
+            else 1,
+            0
+            if (
+                soft_free_slots.get(c.planet.planet_id, 0) > 0
+                and _has_low_headroom(slots, soft_low_slots, c.planet, kind="RECYCLE", priority="P2", rph=c.rph)
+            )
+            else 1,
             0 if soft_s11.get(c.planet.planet_id, 0) >= c.qty else 1,
             -c.rph,
             -c.exp_rubble,
@@ -142,9 +182,19 @@ def _assign_recycle_item(
         ),
     )
     rp = best_rc.planet
-    if best_rc.can_exec and slots.free_harvest_slots(ctx, rp) > 0:
+    if (
+        best_rc.can_exec
+        and slots.free_harvest_slots(ctx, rp) > 0
+        and _has_low_headroom(slots, soft_low_slots, rp, kind="RECYCLE", priority="P2", rph=best_rc.rph)
+    ):
         if soft_free_slots.get(rp.planet_id, 0) > 0:
             soft_free_slots[rp.planet_id] -= 1
+        if (
+            rp.planet_id in soft_low_slots
+            and slots.is_low_value_for(rp, kind="RECYCLE", priority="P2", rph=best_rc.rph)
+            and soft_low_slots[rp.planet_id] > 0
+        ):
+            soft_low_slots[rp.planet_id] -= 1
         soft_s11[rp.planet_id] = max(0, soft_s11.get(rp.planet_id, 0) - best_rc.qty)
 
     rec_dur_txt = format_flight_duration(best_rc.flight_s)
@@ -179,18 +229,62 @@ def _assign_recycle_item(
     )
 
 
+def _build_attack_gate_note(
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    best_ac: _AttackCandidate,
+    hold_for_escape_tutorial: bool,
+) -> str:
+    gates: list[str] = []
+    if best_ac.hold_tut:
+        gates.append("tutorial raid fleet already in transit")
+    if hold_for_escape_tutorial:
+        gates.append("tutorial escape flight pending")
+    if not ctx.pools.has_attack_fleet:
+        gates.append("need stationed attack/transport ships")
+    if not cfg.allow_raids:
+        gates.append("allow_raids=false in Config")
+    rec = best_ac.rec
+    if not rec.combat.safe_to_attack:
+        gates.append(rec.combat.reason)
+    if best_ac.hold_ships:
+        gates.append("its hulls fly a better raid this cycle")
+    floor = _safe_strategy_int(best_ac.hold_cargo_floor, 0)
+    if floor > 0:
+        room_txt = catalog.fmt_compact_int(fleet_cargo_capacity(best_ac.ships), grouped=True)
+        floor_txt = catalog.fmt_compact_int(floor, grouped=True)
+        gates.append(f"fleet too small for a target attacked in the last day ({room_txt} of {floor_txt} cargo room)")
+    return f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
+
+
 def _assign_attack_item(
     cfg: StrategyConfig,
     ctx: _FleetContext,
     slots: _SlotReservations,
     soft_free_slots: dict[int, int],
+    soft_low_slots: dict[int, int],
     payload: _AttackWorkPayload,
 ) -> tuple[_HarvestSortKey, PlannedAction]:
     best_ac = min(
         payload.candidates,
         key=lambda c: (
-            0 if (c.can_exec and slots.free_harvest_slots(ctx, c.planet) > 0) else 1,
-            0 if soft_free_slots.get(c.planet.planet_id, 0) > 0 else 1,
+            0
+            if (
+                c.can_exec
+                and slots.free_harvest_slots(ctx, c.planet) > 0
+                and _has_low_headroom(
+                    slots, soft_low_slots, c.planet, kind="ATTACK", priority="P2", rph=c.rph, is_priority=c.large
+                )
+            )
+            else 1,
+            0
+            if (
+                soft_free_slots.get(c.planet.planet_id, 0) > 0
+                and _has_low_headroom(
+                    slots, soft_low_slots, c.planet, kind="ATTACK", priority="P2", rph=c.rph, is_priority=c.large
+                )
+            )
+            else 1,
             -c.rph,
             -c.total_res,
             c.flight_s,
@@ -199,8 +293,21 @@ def _assign_attack_item(
     )
     ap = best_ac.planet
     rec = best_ac.rec
-    if best_ac.can_exec and slots.free_harvest_slots(ctx, ap) > 0 and soft_free_slots.get(ap.planet_id, 0) > 0:
-        soft_free_slots[ap.planet_id] -= 1
+    if (
+        best_ac.can_exec
+        and slots.free_harvest_slots(ctx, ap) > 0
+        and _has_low_headroom(
+            slots, soft_low_slots, ap, kind="ATTACK", priority="P2", rph=best_ac.rph, is_priority=best_ac.large
+        )
+    ):
+        if soft_free_slots.get(ap.planet_id, 0) > 0:
+            soft_free_slots[ap.planet_id] -= 1
+        if (
+            ap.planet_id in soft_low_slots
+            and slots.is_low_value_for(ap, kind="ATTACK", priority="P2", rph=best_ac.rph, is_priority=best_ac.large)
+            and soft_low_slots[ap.planet_id] > 0
+        ):
+            soft_low_slots[ap.planet_id] -= 1
     hold_for_escape_tutorial = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
     atk_dur_txt = format_flight_duration(best_ac.flight_s)
     atk_rph_txt = catalog.fmt_compact_int(round(best_ac.rph), grouped=True)
@@ -216,24 +323,7 @@ def _assign_attack_item(
         loot_note = f"~{loot_disp} SpEq plunder ({atk_dur_txt} RT)"
     else:
         loot_note = f"scouted inactive target ({atk_dur_txt} RT)"
-    gates: list[str] = []
-    if best_ac.hold_tut:
-        gates.append("tutorial raid fleet already in transit")
-    if hold_for_escape_tutorial:
-        gates.append("tutorial escape flight pending")
-    if not ctx.pools.has_attack_fleet:
-        gates.append("need stationed attack/transport ships")
-    if not cfg.allow_raids:
-        gates.append("allow_raids=false in Config")
-    if not rec.combat.safe_to_attack:
-        gates.append(rec.combat.reason)
-    if best_ac.hold_ships:
-        gates.append("its hulls fly a better raid this cycle")
-    if best_ac.hold_cargo_floor > 0:
-        room_txt = catalog.fmt_compact_int(fleet_cargo_capacity(best_ac.ships), grouped=True)
-        floor_txt = catalog.fmt_compact_int(best_ac.hold_cargo_floor, grouped=True)
-        gates.append(f"fleet too small for a target attacked in the last day ({room_txt} of {floor_txt} cargo room)")
-    gate_suffix = f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
+    gate_suffix = _build_attack_gate_note(cfg, ctx, best_ac, hold_for_escape_tutorial)
     fleet_note = f" {format_raid_fleet_note(best_ac.ships)}" if ctx.pools.has_attack_fleet else ""
     if best_ac.large and best_ac.can_exec:
         fleet_note += f" {LARGE_RAID_NOTE}"
@@ -265,10 +355,13 @@ def _plan_unified_harvest(
 ) -> tuple[list[tuple[_HarvestSortKey, PlannedAction]], list[tuple[_HarvestSortKey, PlannedAction]]]:
     """Evaluate and greedily assign multi-planet RECYCLE and ATTACK actions by top res/h."""
     soft_free_slots: dict[int, int] = {p.planet_id: slots.free_harvest_slots(ctx, p) for p in state.planets}
+    soft_low_slots: dict[int, int] = {
+        p.planet_id: rem_low for p in state.planets if (rem_low := slots.free_low_slots(ctx, p)) is not None
+    }
     soft_s11: dict[int, int] = {
         p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets
     }
-    work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries)
+    work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries, yardstick=slots.yardstick)
     resolved_raids = (
         list(raid_payloads) if raid_payloads is not None else plan_raid_pairs(state, cfg, ctx, attack_entries)
     )
@@ -281,7 +374,9 @@ def _plan_unified_harvest(
     scored_attacks: list[tuple[_HarvestSortKey, PlannedAction]] = []
     for item in work_items:
         if item.kind == "RECYCLE" and item.debris is not None:
-            recycle_actions.append(_assign_recycle_item(cfg, ctx, slots, soft_free_slots, soft_s11, item.debris))
+            recycle_actions.append(
+                _assign_recycle_item(cfg, ctx, slots, soft_free_slots, soft_low_slots, soft_s11, item.debris)
+            )
         elif item.attack is not None:
-            scored_attacks.append(_assign_attack_item(cfg, ctx, slots, soft_free_slots, item.attack))
+            scored_attacks.append(_assign_attack_item(cfg, ctx, slots, soft_free_slots, soft_low_slots, item.attack))
     return recycle_actions, scored_attacks

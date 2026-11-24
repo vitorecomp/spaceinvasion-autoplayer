@@ -8,6 +8,7 @@ import json
 import time
 
 from backend.combat.points import build_combat_overview, build_ranking_evolution, estimate_planet_hourly_economy
+from backend.combat.slot_yardstick import summarize_slot_yardstick
 from backend.core.model import GameState, PlannedAction
 from backend.planner.eta import build_buildings_eta
 from backend.planner.graph import build_action_graph
@@ -215,6 +216,7 @@ def resolve_cached_static_for_dashboard(
         estimate_planet_hourly_economy,
         summarize_hub_convoy,
         summarize_raid_cargo,
+        summarize_slot_yardstick,
     )
     if ctx.dash_static_cache_json is None or not safe_sig_eq(ctx.dash_static_cache_key, static_key):
         ranking = build_ranking_evolution(display_state, ctx.rank_samples) if display_state is not None else None
@@ -236,6 +238,7 @@ def resolve_cached_static_for_dashboard(
         if isinstance(combat, dict) and display_state is not None:
             combat["raid_cargo"] = summarize_raid_cargo(display_state, ctx.strategy_config, now_ts=time.time())
             combat["hub_convoy"] = summarize_hub_convoy(display_state, ctx.strategy_config, now_ts=time.time())
+            combat["slot_yardstick"] = summarize_slot_yardstick(display_state, ctx.strategy_config).to_dict()
         static_clean = sanitize_finite_json(
             {
                 "config": cfg_raw,
@@ -349,14 +352,12 @@ def build_fast_dashboard_cache_key(
             ctx.config_opt_job.get("status"),
             ctx.config_opt_job.get("run_id"),
         )
-    now_mono = time.monotonic()
-    now_wall = time.time()
-    custom_names = names.get_custom_planet_names_locked()
+    now_mono, now_wall = time.monotonic(), time.time()
     return (
         ctx.db_total_changes_token(),
         dashboard_state_sig(ctx.last_state, ctx.last_state, ctx.rank_samples),
         freeze_sig_tree(asdict(ctx.strategy_config)),
-        tuple(sorted(custom_names.items())),
+        tuple(sorted(names.get_custom_planet_names_locked().items())),
         freeze_sig_tree(dict(ctx.bot_control)),
         bool(ctx.sweep_in_progress),
         port_open,
@@ -375,11 +376,7 @@ def build_fast_dashboard_cache_key(
 
 
 def refresh_cached_dashboard_envelope(
-    ctx: BridgeContext,
-    cached_json: str,
-    *,
-    port_open: bool,
-    in_game: bool,
+    ctx: BridgeContext, cached_json: str, *, port_open: bool, in_game: bool
 ) -> dict[str, object]:
     """Return a fresh mutation-isolated copy of a memoized dashboard payload with live health/clock fields."""
     loaded = json.loads(cached_json)
@@ -388,8 +385,7 @@ def refresh_cached_dashboard_envelope(
         build_dashboard_embedded_health(ctx, port_open=port_open, in_game=in_game, current_url=ctx.last_url)
     )
     out["bot_control"] = sanitize_finite_json(dict(ctx.bot_control))
-    raw_prod = out.get("current_hourly_production")
-    if isinstance(raw_prod, Mapping):
+    if isinstance((raw_prod := out.get("current_hourly_production")), Mapping):
         now_ts = time.time()
         prod = dict(raw_prod)
         prod["minute_bucket"] = int(now_ts // 60) * 60

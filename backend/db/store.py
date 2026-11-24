@@ -12,6 +12,7 @@ from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from backend.db.bootstrap import ensure_database_exists
 from backend.db.dsn import redact_db_url
 from backend.db.dto import DbSummaryRecord, DbVerifyRecord
 from backend.db.migrations import (
@@ -277,6 +278,8 @@ class DatabaseStore:
           before running any post-baseline upgrades.
         - Otherwise runs `upgrade_database(..., target_revision="head", backup_fn=backup_fn)`.
         """
+        if self._postgres_url:
+            ensure_database_exists(self._postgres_url)
         current_rev = get_current_revision(self._db_engine)
         if current_rev is None and allow_stamp_existing:
             existing = set(inspect(self._db_engine.engine).get_table_names(schema="public"))

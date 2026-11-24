@@ -1,0 +1,359 @@
+"""Unified fleet-slot yardstick, per-colony low-value slot caps, and live telemetry snapshot."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+import math
+import statistics
+
+from backend.combat._slot_yardstick_queue import (
+    match_in_flight_classes,
+    parse_reason_rph,
+    parse_reason_rt_seconds,
+)
+from backend.core.catalog import safe_finite_float, safe_int
+from backend.core.config import StrategyConfig
+from backend.core.coords import normalize_coords
+from backend.core.model import GameState, PlanetState, normalize_planet_type
+from backend.core.redaction import redact_sensitive
+
+SLOT_YARDSTICK_MIN_HISTORY_ROWS: int = 5
+SLOT_YARDSTICK_WINDOW_SECONDS: float = 86400.0
+SLOT_YARDSTICK_HIGH_KINDS: frozenset[str] = frozenset({"ATTACK", "TRANSPORT", "STATION"})
+SLOT_YARDSTICK_VALUE_KINDS: frozenset[str] = frozenset({"ATTACK", "TRANSPORT"})
+SLOT_RESERVE_HOLD_NEEDLE: str = "slot kept for higher-yield flights"
+
+
+@dataclass(frozen=True)
+class ColonyYardstickMetrics:
+    """Computed fleet-slot yardstick metrics and active low-value cap for one colony."""
+
+    planet_id: int
+    coords: str
+    name: str
+    max_slots: int
+    reserved_spy_slots: int
+    in_flight_high: int
+    in_flight_low: int
+    L_hi: float
+    H_hi: float
+    peak_hi: int
+    low_cap: int
+    R_hi: float | None
+    raid_R_hi: float | None
+    hi_launches_24h: int
+    cap_active: bool
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize into the canonical dashboard / combat overview colony row."""
+        return {
+            "planet_id": int(self.planet_id),
+            "coords": self.coords,
+            "name": self.name,
+            "max_slots": int(self.max_slots),
+            "reserved_spy_slots": int(self.reserved_spy_slots),
+            "in_flight_high": int(self.in_flight_high),
+            "in_flight_low": int(self.in_flight_low),
+            "L_hi": round(self.L_hi, 3),
+            "H_hi": round(self.H_hi, 3),
+            "peak_hi": int(self.peak_hi),
+            "low_cap": int(self.low_cap),
+            "R_hi": round(self.R_hi, 2) if self.R_hi is not None else None,
+            "raid_R_hi": round(self.raid_R_hi, 2) if self.raid_R_hi is not None else None,
+            "hi_launches_24h": int(self.hi_launches_24h),
+            "cap_active": bool(self.cap_active),
+        }
+
+
+@dataclass(frozen=True)
+class EmpireYardstickSummary:
+    """Empire-wide sums and medians for `combat['slot_yardstick']` and `plan_eval_samples`."""
+
+    max_slots: int
+    in_flight_high: int
+    in_flight_low: int
+    L_hi: float
+    H_hi: float
+    peak_hi: int
+    low_cap: int
+    R_hi: float | None
+    raid_R_hi: float | None
+    hi_launches_24h: int
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize empire summary with exact metric keys."""
+        return {
+            "max_slots": int(self.max_slots),
+            "in_flight_high": int(self.in_flight_high),
+            "in_flight_low": int(self.in_flight_low),
+            "L_hi": round(self.L_hi, 3),
+            "H_hi": round(self.H_hi, 3),
+            "peak_hi": int(self.peak_hi),
+            "low_cap": int(self.low_cap),
+            "R_hi": round(self.R_hi, 2) if self.R_hi is not None else None,
+            "raid_R_hi": round(self.raid_R_hi, 2) if self.raid_R_hi is not None else None,
+            "hi_launches_24h": int(self.hi_launches_24h),
+        }
+
+
+@dataclass(frozen=True)
+class SlotYardstickSnapshot:
+    """Full fleet-slot yardstick evaluation for a `GameState`."""
+
+    enabled: bool
+    sigma: float
+    harvest_floor_raid_share: float
+    empire: EmpireYardstickSummary
+    colonies: dict[int, ColonyYardstickMetrics]
+
+    def colony_for(self, planet_id: int) -> ColonyYardstickMetrics | None:
+        return self.colonies.get(int(planet_id))
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize full payload for `combat['slot_yardstick']`."""
+        return {
+            "enabled": bool(self.enabled),
+            "sigma": round(self.sigma, 3),
+            "harvest_floor_raid_share": round(self.harvest_floor_raid_share, 4),
+            "empire": self.empire.to_dict(),
+            "colonies": [self.colonies[pid].to_dict() for pid in sorted(self.colonies)],
+        }
+
+
+def compute_colony_slot_cap(max_slots: int, reserved_spy_slots: int, l_hi: float, sigma: float) -> tuple[int, int]:
+    """Return `(peak_hi, low_cap)` from high-value concurrency `L_hi` and reserve `sigma`."""
+    m_slots = max(0, int(max_slots))
+    r_spy = max(0, int(reserved_spy_slots))
+    l_val = max(0.0, safe_finite_float(l_hi, 0.0))
+    sig = max(0.0, min(5.0, safe_finite_float(sigma, 2.0)))
+    peak_hi = 0 if l_val <= 0.0 else math.ceil(l_val + sig * math.sqrt(l_val))
+    return peak_hi, max(0, m_slots - r_spy - peak_hi)
+
+
+def median_or_none(values: Sequence[float]) -> float | None:
+    """Return finite positive median of `values`, or `None` when empty."""
+    clean = [float(v) for v in values if math.isfinite(v) and v > 0.0]
+    return round(float(statistics.median(clean)), 2) if clean else None
+
+
+def is_low_value_flight(
+    *,
+    kind: str,
+    priority: str,
+    rph: float,
+    r_hi: float | None,
+    is_priority: bool = False,
+) -> bool:
+    """Return True when a flight counts as low-value against `low_cap(p)`."""
+    if r_hi is None or not math.isfinite(r_hi) or r_hi <= 0.0:
+        return False
+    if is_priority or str(priority or "").upper() in ("P0", "P1"):
+        return False
+    kind_u = str(kind or "").upper()
+    if kind_u == "RECYCLE" or (str(priority or "").upper() == "P2" and kind_u in SLOT_YARDSTICK_VALUE_KINDS):
+        return safe_finite_float(rph, 0.0) < float(r_hi) - 1e-6
+    return False
+
+
+def format_slot_yardstick_hold_tag(low_cap: int, max_slots: int) -> str:
+    """Canonical hold marker when low-value slots on a colony are full."""
+    return (
+        f"[Hold: {SLOT_RESERVE_HOLD_NEEDLE} — cap {max(0, int(low_cap))} low-value of {max(0, int(max_slots))} slots]"
+    )
+
+
+def _opt_pos_float(raw: object) -> float | None:
+    if raw is None:
+        return None
+    val = safe_finite_float(raw, -1.0)
+    return val if val > 0.0 else None
+
+
+def _as_mapping(raw: object) -> Mapping[str, object]:
+    return raw if isinstance(raw, Mapping) else {}
+
+
+def _build_colony_metrics(
+    p: PlanetState,
+    *,
+    max_slots: int,
+    eff_spy: int,
+    p_hist: Mapping[str, object],
+    emp_fallback: tuple[float, float | None, float | None],
+    in_hi: int,
+    in_lo: int,
+    enabled: bool,
+    sigma: float,
+) -> ColonyYardstickMetrics:
+    emp_h_hi, emp_r_hi, emp_raid_r_hi = emp_fallback
+    p_hi_cnt = max(0, safe_int(p_hist.get("hi_count_24h", 0), 0))
+    p_rt_cnt = max(0, safe_int(p_hist.get("hi_rt_count", 0), 0))
+    p_mean_rt_h = max(0.0, safe_finite_float(p_hist.get("hi_mean_rt_h", 0.0), 0.0))
+    p_r_hi_cnt = max(0, safe_int(p_hist.get("r_hi_count", 0), 0))
+    p_r_hi = _opt_pos_float(p_hist.get("r_hi")) if p_r_hi_cnt >= SLOT_YARDSTICK_MIN_HISTORY_ROWS else None
+    p_raid_cnt = max(0, safe_int(p_hist.get("raid_r_hi_count", 0), 0))
+    p_raid_r_hi = (
+        _opt_pos_float(p_hist.get("raid_r_hi")) if p_raid_cnt >= SLOT_YARDSTICK_MIN_HISTORY_ROWS else emp_raid_r_hi
+    )
+    h_hi = p_mean_rt_h if p_rt_cnt >= SLOT_YARDSTICK_MIN_HISTORY_ROWS else emp_h_hi
+    r_hi = p_r_hi if p_r_hi is not None else emp_r_hi
+    l_hi = (p_hi_cnt / 24.0) * h_hi if (p_hi_cnt > 0 and h_hi > 0.0) else 0.0
+    cap_active = bool(enabled and r_hi is not None)
+    peak_hi, low_cap = compute_colony_slot_cap(max_slots, eff_spy, l_hi, sigma) if cap_active else (0, max_slots)
+    return ColonyYardstickMetrics(
+        planet_id=int(p.planet_id),
+        coords=normalize_coords(str(p.coords or "")) or str(p.coords or ""),
+        name=redact_sensitive(str(p.name or "")),
+        max_slots=max_slots,
+        reserved_spy_slots=eff_spy,
+        in_flight_high=in_hi,
+        in_flight_low=in_lo,
+        L_hi=l_hi,
+        H_hi=h_hi,
+        peak_hi=peak_hi,
+        low_cap=low_cap,
+        R_hi=r_hi,
+        raid_R_hi=p_raid_r_hi,
+        hi_launches_24h=p_hi_cnt,
+        cap_active=cap_active,
+    )
+
+
+def _evaluate_colonies(
+    state: GameState,
+    *,
+    by_planet: Mapping[str, object],
+    emp_fallback: tuple[float, float | None, float | None],
+    limits_map: Mapping[int, int],
+    rs_limits: Mapping[str, object],
+    reserved_spy_by_pid: Mapping[int, int] | None,
+    res_spy_cfg: int,
+    in_high_map: Mapping[int, int],
+    in_low_map: Mapping[int, int],
+    enabled: bool,
+    sigma: float,
+) -> dict[int, ColonyYardstickMetrics]:
+    colonies: dict[int, ColonyYardstickMetrics] = {}
+    for p in state.planets:
+        if normalize_planet_type(p) == "raid":
+            continue
+        pid = int(p.planet_id)
+        fallback_slots = 1 + max(0, p.building_level(10))
+        raw_limit = limits_map.get(pid, rs_limits.get(str(pid), fallback_slots))
+        max_slots = max(0, safe_int(raw_limit, fallback_slots))
+        if reserved_spy_by_pid is not None and pid in reserved_spy_by_pid:
+            eff_spy = max(0, safe_int(reserved_spy_by_pid[pid], 0))
+        else:
+            has_probes = safe_int((p.ships or {}).get("s10", 0), 0) > 0
+            eff_spy = min(res_spy_cfg, max(0, max_slots - 1)) if (res_spy_cfg > 0 and has_probes) else 0
+        p_hist = _as_mapping(by_planet.get(str(pid)) or by_planet.get(normalize_coords(str(p.coords or ""))))
+        colonies[pid] = _build_colony_metrics(
+            p,
+            max_slots=max_slots,
+            eff_spy=eff_spy,
+            p_hist=p_hist,
+            emp_fallback=emp_fallback,
+            in_hi=in_high_map.get(pid, 0),
+            in_lo=in_low_map.get(pid, 0),
+            enabled=enabled,
+            sigma=sigma,
+        )
+    return colonies
+
+
+def summarize_slot_yardstick(
+    state: GameState | None,
+    cfg: StrategyConfig | None = None,
+    *,
+    fleet_slot_limits: Mapping[int, int] | None = None,
+    reserved_spy_by_pid: Mapping[int, int] | None = None,
+    history_override: Mapping[str, object] | None = None,
+) -> SlotYardstickSnapshot:
+    """Compute per-colony and empire slot-yardstick metrics from `state` and 24h telemetry."""
+    eff_cfg = cfg or StrategyConfig()
+    enabled = bool(getattr(eff_cfg, "slot_yardstick_enabled", True))
+    sigma = max(0.0, min(5.0, safe_finite_float(getattr(eff_cfg, "slot_reserve_sigma", 2.0), 2.0)))
+    floor_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_raid_share", 0.0), 0.0))
+    if state is None or not state.planets:
+        return SlotYardstickSnapshot(
+            enabled=enabled,
+            sigma=sigma,
+            harvest_floor_raid_share=floor_share,
+            empire=EmpireYardstickSummary(0, 0, 0, 0.0, 0.0, 0, 0, None, None, 0),
+            colonies={},
+        )
+    rs = _as_mapping(getattr(state, "raid_stats", None))
+    hist = (
+        _as_mapping(history_override) if history_override is not None else _as_mapping(rs.get("slot_yardstick_history"))
+    )
+    emp = _as_mapping(hist.get("empire"))
+    emp_hi_cnt = max(0, safe_int(emp.get("hi_count_24h", 0), 0))
+    emp_h_hi = (
+        max(0.0, safe_finite_float(emp.get("hi_mean_rt_h", 0.0), 0.0))
+        if safe_int(emp.get("hi_rt_count", 0), 0) >= SLOT_YARDSTICK_MIN_HISTORY_ROWS
+        else 0.0
+    )
+    emp_r_hi = (
+        _opt_pos_float(emp.get("r_hi"))
+        if safe_int(emp.get("r_hi_count", 0), 0) >= SLOT_YARDSTICK_MIN_HISTORY_ROWS
+        else None
+    )
+    emp_raid_r_hi = (
+        _opt_pos_float(emp.get("raid_r_hi"))
+        if safe_int(emp.get("raid_r_hi_count", 0), 0) >= SLOT_YARDSTICK_MIN_HISTORY_ROWS
+        else None
+    )
+    in_high_map, in_low_map = match_in_flight_classes(state, hist.get("recent_classes"))
+    colonies = _evaluate_colonies(
+        state,
+        by_planet=_as_mapping(hist.get("by_planet")),
+        emp_fallback=(emp_h_hi, emp_r_hi, emp_raid_r_hi),
+        limits_map=fleet_slot_limits or {},
+        rs_limits=_as_mapping(rs.get("fleet_slot_limits")),
+        reserved_spy_by_pid=reserved_spy_by_pid,
+        res_spy_cfg=max(0, safe_int(getattr(eff_cfg, "reserved_spy_slots", 1), 1)),
+        in_high_map=in_high_map,
+        in_low_map=in_low_map,
+        enabled=enabled,
+        sigma=sigma,
+    )
+    rows = list(colonies.values())
+    empire = EmpireYardstickSummary(
+        max_slots=sum(r.max_slots for r in rows),
+        in_flight_high=sum(r.in_flight_high for r in rows),
+        in_flight_low=sum(r.in_flight_low for r in rows),
+        L_hi=sum(r.L_hi for r in rows),
+        H_hi=emp_h_hi,
+        peak_hi=sum(r.peak_hi for r in rows),
+        low_cap=sum(r.low_cap for r in rows),
+        R_hi=emp_r_hi,
+        raid_R_hi=emp_raid_r_hi,
+        hi_launches_24h=emp_hi_cnt or sum(r.hi_launches_24h for r in rows),
+    )
+    return SlotYardstickSnapshot(
+        enabled=enabled,
+        sigma=sigma,
+        harvest_floor_raid_share=floor_share,
+        empire=empire,
+        colonies=colonies,
+    )
+
+
+__all__ = [
+    "ColonyYardstickMetrics",
+    "EmpireYardstickSummary",
+    "SLOT_RESERVE_HOLD_NEEDLE",
+    "SLOT_YARDSTICK_HIGH_KINDS",
+    "SLOT_YARDSTICK_MIN_HISTORY_ROWS",
+    "SLOT_YARDSTICK_VALUE_KINDS",
+    "SLOT_YARDSTICK_WINDOW_SECONDS",
+    "SlotYardstickSnapshot",
+    "compute_colony_slot_cap",
+    "format_slot_yardstick_hold_tag",
+    "is_low_value_flight",
+    "median_or_none",
+    "parse_reason_rph",
+    "parse_reason_rt_seconds",
+    "summarize_slot_yardstick",
+]

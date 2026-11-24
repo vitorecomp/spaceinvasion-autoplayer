@@ -39,7 +39,32 @@ Services & local ports (`127.0.0.1` only):
 
 ---
 
-## 3. Configuration & HTTP API
+## 3. Starting in a New Universe
+
+Each SpaceInvasion universe gets its own PostgreSQL database inside the shared `postgres` container so planet snapshots, galaxy intel, raid ledgers, and strategy configs never mix across universes:
+
+1. **Join by hand in noVNC**: Open `http://127.0.0.1:7900/vnc.html?autoconnect=true&resize=scale`, log in to the BitMeUp portal, join the new universe manually, and enter the game shell so Chrome is sitting in that universe.
+2. **Set two lines in `.env`**:
+
+```env
+SPACEINVASION_UNIVERSE=SIRIUS
+SPACEINVASION_DB_NAME=spaceinvasion_u32
+```
+
+   (Leave `SPACEINVASION_DB_NAME` unset to use the default `spaceinvasion` database.)
+3. **Restart the stack**:
+
+```bash
+podman-compose up -d
+```
+
+   On startup, if the database named by `SPACEINVASION_DB_NAME` does not exist yet, `game_api` creates it automatically on the existing PostgreSQL server, runs Alembic migrations to `head`, and boots the fresh database with the `autonomous` strategy profile.
+
+**Universe-Mismatch Safety Guard**: On the first live state snapshot, each database is stamped with its numeric `universe_id` (existing unstamped databases adopt the `universe_id` of their newest snapshot rows). If the browser is ever logged in to a different universe than the active database's stamp, the bridge immediately pauses automation with zero browser actions and zero game-data writes, and raises a persistent Operator Console alert naming the required `SPACEINVASION_DB_NAME`. Automation cannot resume via the UI until you update `.env` and restart against a matching database.
+
+---
+
+## 4. Configuration & HTTP API
 
 - **Strategy Settings**: Persisted in PostgreSQL `strategy_config_store` and editable live in the Web Operator Console. See the generated [Strategy Settings Reference](./settings-reference.md) for all 50 canonical fields, bounds, and defaults.
 - **HTTP Endpoints**:
@@ -60,16 +85,16 @@ curl -s -X POST http://127.0.0.1:8787/command -H 'Content-Type: application/json
 
 ---
 
-## 4. Database Backups & Alembic Migrations
+## 5. Database Backups & Alembic Migrations
 
-- **Manual `pg_dump` backup**:
+- **Manual `pg_dump` backup** (substitute your `SPACEINVASION_DB_NAME` for `spaceinvasion` when backing up another universe):
 
 ```bash
-podman exec spaceinvasion_postgres pg_dump -U spaceinvasion -Fc spaceinvasion > data/backups/manual_$(date -u +%Y%m%dT%H%M%SZ).dump
+podman exec spaceinvasion_postgres pg_dump -U spaceinvasion -Fc "${SPACEINVASION_DB_NAME:-spaceinvasion}" > data/backups/manual_$(date -u +%Y%m%dT%H%M%SZ).dump
 ```
 
 - **Programmatic Alembic upgrades** (`backend.db.migrations.upgrade_database`) require a `backup_fn` callback (creating a pre-upgrade `pg_dump` snapshot) and append SHA-256 checksums + timings to `schema_migration_events`.
-- **Query performance inspection**:
+- **Query performance inspection** (honors `SPACEINVASION_DB_NAME` or `--db-name`):
 
 ```bash
 .venv/bin/python3 scripts/enable_pg_stats.py --report --limit 40
@@ -77,7 +102,7 @@ podman exec spaceinvasion_postgres pg_dump -U spaceinvasion -Fc spaceinvasion > 
 
 ---
 
-## 5. Quality Gates & Verification
+## 6. Quality Gates & Verification
 
 ```bash
 # Static quality gates (ruff format + lint + mypy + AST standards)

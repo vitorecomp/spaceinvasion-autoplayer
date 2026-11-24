@@ -53,9 +53,11 @@ from _validate_adaptive_sections import (  # noqa: E402
     V4_LEVELS_PER_HOUR,
     V4_METAL_SHARE_OF_CAPACITY,
     ReportMetrics,
+    append_capacity_log,
     coerce_num,
     emit,
     fmt_ts,
+    read_capacity_log,
     report_builders_and_idle,
     report_furnaces,
     report_plan_and_adherence,
@@ -138,36 +140,8 @@ def _furnace_capacity_per_hour(
     return total
 
 
-def _read_capacity_log(path: Path) -> list[tuple[float, float]]:
-    """Furnace capacity readings earlier runs left in `path` as `(time, Metal per hour)`; none if unreadable."""
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
-    out: list[tuple[float, float]] = []
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(row, dict):
-            continue
-        ts, cap = _num(row.get("ts")), _num(row.get("capacity"))
-        if ts > 0 and cap > 0:
-            out.append((ts, cap))
-    return out
-
-
-def _append_capacity_log(path: Path, ts: float, capacity: float, furnace_levels: int) -> bool:
-    """Add this run's reading to `path`; `False` when the file cannot be written."""
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as fh:
-            row = {"ts": round(ts, 1), "capacity": round(capacity, 1), "furnace_levels": furnace_levels}
-            fh.write(json.dumps(row, allow_nan=False) + "\n")
-        return True
-    except OSError:
-        return False
+_read_capacity_log = read_capacity_log
+_append_capacity_log = append_capacity_log
 
 
 def _capacity_range_at(readings: list[tuple[float, float]], ts: float) -> tuple[float, float, float]:
@@ -251,14 +225,17 @@ def _report_progress_and_capacity(
     share_low = share_est = share_high = float("nan")
     readings: list[tuple[float, float]] = []
     if capacity:
-        logged = [r for r in _read_capacity_log(capacity_log) if T_V4_LANDED <= r[0] <= now]
+        uid = int(_num(state.get("universe_id")))
+        logged = [r for r in _read_capacity_log(capacity_log, universe_id=uid) if T_V4_LANDED <= r[0] <= now]
         readings = sorted(
             r for r in (set(FURNACE_CAPACITY_READINGS) | set(logged) | {(now, float(capacity))}) if r[0] <= now
         )
         points_v4 = [(ts, metal) for ts, _busy, metal in series if ts >= T_V4_LANDED]
         if points_v4:
             share_low, share_est, share_high = _capacity_shares(points_v4, readings)
-        kept = (not no_record) and _append_capacity_log(capacity_log, now, float(capacity), furnace_levels)
+        kept = (not no_record) and _append_capacity_log(
+            capacity_log, now, float(capacity), furnace_levels, universe_id=uid
+        )
         emit(
             f"    furnace capacity: {readings[0][1]:,.0f} Metal per hour at the landing, {capacity:,.0f} now; "
             f"{len(readings)} readings since the landing ({len(logged)} from earlier runs on this machine)"

@@ -12,7 +12,7 @@ import sys
 from alembic.script import ScriptDirectory
 from sqlalchemy.exc import SQLAlchemyError
 
-from backend.db.dsn import redact_db_url, resolve_database_config
+from backend.db.dsn import redact_db_url, replace_db_name, resolve_database_config
 from backend.db.migrations.backup import NO_BACKUP, BackupOption, make_pg_dump_backup_fn
 from backend.db.migrations.runner import (
     BASELINE_REVISION,
@@ -68,6 +68,11 @@ def build_cli_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--root", type=Path, default=Path("."), help="Workspace root directory.")
     parser.add_argument("--db-url", default=None, help="Explicit PostgreSQL DSN.")
+    parser.add_argument(
+        "--db-name",
+        default=None,
+        help="Target PostgreSQL database name (overrides SPACEINVASION_DB_NAME / SPACEINVASION_PG_DB).",
+    )
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
     sub = parser.add_subparsers(dest="subcommand")
 
@@ -263,7 +268,7 @@ def main(
     cmd = str(args.subcommand or "status")
 
     resolved = resolve_database_config(explicit_db_url=args.db_url, root_dir=args.root, env=env)
-    pg_dsn = resolved.postgres_url
+    pg_dsn = replace_db_name(resolved.postgres_url, str(args.db_name)) if args.db_name else resolved.postgres_url
     disp = redact_db_url(pg_dsn)
 
     if prepare_fn is not None:

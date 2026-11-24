@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from backend.combat.points import build_combat_overview
+from backend.combat.slot_yardstick import summarize_slot_yardstick
 from backend.core.config import normalize_planner_mode
 from backend.planner.eta import build_buildings_eta
 from backend.planner.graph import build_action_graph, merge_strategy_config_overrides
@@ -214,6 +215,7 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
             if isinstance(combat, dict):
                 combat["raid_cargo"] = summarize_raid_cargo(disp_st, bridge.ctx.strategy_config)
                 combat["hub_convoy"] = summarize_hub_convoy(disp_st, bridge.ctx.strategy_config)
+                combat["slot_yardstick"] = summarize_slot_yardstick(disp_st, bridge.ctx.strategy_config).to_dict()
             return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
@@ -233,6 +235,7 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
         if isinstance(combat, dict):
             combat["raid_cargo"] = summarize_raid_cargo(disp_st, bridge.ctx.strategy_config)
             combat["hub_convoy"] = summarize_hub_convoy(disp_st, bridge.ctx.strategy_config)
+            combat["slot_yardstick"] = summarize_slot_yardstick(disp_st, bridge.ctx.strategy_config).to_dict()
         return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
     with bridge.ctx.lock:

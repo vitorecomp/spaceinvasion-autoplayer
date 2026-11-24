@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 import time
 
+from backend.combat.slot_yardstick import summarize_slot_yardstick
 from backend.core.config import normalize_planner_mode
 from backend.core.model import GameState
 from backend.planner.heuristics import summarize_hub_convoy
@@ -42,6 +43,7 @@ from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
 _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = (
     "state",
@@ -270,6 +272,7 @@ def _resolve_dashboard_derived_sections(
     combat_obj = static_val.get("combat")
     if isinstance(combat_obj, dict) and display_state is not None:
         combat_obj["hub_convoy"] = summarize_hub_convoy(display_state, ctx.strategy_config, actions=actions)
+        combat_obj["slot_yardstick"] = summarize_slot_yardstick(display_state, ctx.strategy_config).to_dict()
     planner_status = build_planner_status_for_dashboard(ctx, hooks, dash_state)
     manual_queue_pending = (
         mq_pre
@@ -310,7 +313,12 @@ def build_dashboard_payload_from_state(
         if (ctx.last_state is not None and hooks.on_attach_raid_stats is not None)
         else ctx.last_state
     )
-    if refresh and dash_state is not None and hooks.on_record_hourly_production is not None:
+    if (
+        refresh
+        and dash_state is not None
+        and hooks.on_record_hourly_production is not None
+        and not is_universe_mismatch_blocked(ctx)
+    ):
         hooks.on_record_hourly_production(dash_state)
     custom_names = names.get_custom_planet_names_locked()
     display_state = (

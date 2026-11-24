@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.combat.points import estimate_planet_hourly_economy
+from backend.combat.slot_yardstick import summarize_slot_yardstick
 from backend.core.alien_status import summarize_alien_for_plan_eval
 from backend.core.catalog import mine_production_per_hour
 from backend.core.coercion import coerce_finite_float, coerce_int
@@ -282,6 +283,7 @@ def build_plan_eval_sample(
         "fleet_actions": summarize_fleet_actions(actions),
         "raid_cargo": summarize_raid_cargo(state, config, now_ts=now_ts),
         "hub_convoy": summarize_hub_convoy(state, config, actions=actions, now_ts=now_ts),
+        "slot_yardstick": summarize_slot_yardstick(state, config, fleet_slot_limits=slot_limits).empire.to_dict(),
         "starbases": summarize_starbases(state, config),
         "alien": summarize_alien_for_plan_eval(alien_status, now_ts=now_ts),
         **_summarize_payback_for_plan_eval(plan_result),

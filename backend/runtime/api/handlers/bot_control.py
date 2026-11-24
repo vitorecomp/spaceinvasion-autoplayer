@@ -20,6 +20,12 @@ from backend.runtime.bridge._ledgers_plan_eval import (
     EVENT_GATE_CLEARED,
     record_runtime_event,
 )
+from backend.runtime.bridge.universe_guard import (
+    UNIVERSE_MISMATCH_NOTIFICATION_CODE,
+    get_universe_mismatch,
+    is_universe_mismatch_blocked,
+    merge_universe_mismatch_notifications,
+)
 
 
 class _UnsetType:
@@ -100,26 +106,42 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
         raise ApiRequestError("mode_override must be null, 'live', or 'dry-run'.", field="mode_override")
 
     with bridge.ctx.state_lock:
-        was_paused = bool(bridge.ctx.bot_control.get("paused"))
-        was_gated = bool(bridge.ctx.bot_control.get("captcha_blocked"))
-        if paused_in is not None:
-            bridge.ctx.bot_control["paused"] = paused_in
-            if paused_in:
-                bridge.ctx.sweep_wake_event.set()
-            else:
-                bridge.ctx.bot_control["captcha_blocked"] = False
-                bridge.ctx.bot_control["captcha_message"] = None
-                bridge.lifecycle.ack_captcha_notifications_locked()
-                bridge.ctx.invalidate_dashboard_cache()
-        if mode_ov is not _UNSET:
-            bridge.ctx.bot_control["mode_override"] = mode_ov
-        bridge.lifecycle.persist_runtime_state()
-        ctrl_copy = dict(bridge.ctx.bot_control)
+        mismatch_info = get_universe_mismatch(bridge.ctx)
+        if mismatch_info is not None:
+            if paused_in is False:
+                mismatch_msg = str(mismatch_info.get("message") or "Database universe mismatch active.")
+                raise ApiRequestError(
+                    f"{mismatch_msg} Automation can only resume after restarting with a matching database.",
+                    field="paused",
+                )
+            bridge.ctx.bot_control["paused"] = True
+            bridge.ctx.bot_control["captcha_blocked"] = True
+            bridge.ctx.bot_control["universe_mismatch_blocked"] = True
+            ctrl_copy = dict(bridge.ctx.bot_control)
+            was_paused = True
+            was_gated = True
+        else:
+            was_paused = bool(bridge.ctx.bot_control.get("paused"))
+            was_gated = bool(bridge.ctx.bot_control.get("captcha_blocked"))
+            if paused_in is not None:
+                bridge.ctx.bot_control["paused"] = paused_in
+                if paused_in:
+                    bridge.ctx.sweep_wake_event.set()
+                else:
+                    bridge.ctx.bot_control["captcha_blocked"] = False
+                    bridge.ctx.bot_control["captcha_message"] = None
+                    bridge.lifecycle.ack_captcha_notifications_locked()
+                    bridge.ctx.invalidate_dashboard_cache()
+            if mode_ov is not _UNSET:
+                bridge.ctx.bot_control["mode_override"] = mode_ov
+            bridge.lifecycle.persist_runtime_state()
+            ctrl_copy = dict(bridge.ctx.bot_control)
 
-    if paused_in is not None and paused_in != was_paused:
-        record_runtime_event(bridge.ctx, EVENT_BOT_PAUSED if paused_in else EVENT_BOT_RESUMED, source="api")
-    if paused_in is False and was_gated:
-        record_runtime_event(bridge.ctx, EVENT_GATE_CLEARED, source="api")
+    if mismatch_info is None:
+        if paused_in is not None and paused_in != was_paused:
+            record_runtime_event(bridge.ctx, EVENT_BOT_PAUSED if paused_in else EVENT_BOT_RESUMED, source="api")
+        if paused_in is False and was_gated:
+            record_runtime_event(bridge.ctx, EVENT_GATE_CLEARED, source="api")
     bridge.publish_snapshot()
     return sanitize_json_dict({"ok": True, "command": "bot_control", "bot_control": ctrl_copy})
 
@@ -129,10 +151,13 @@ def _handle_notifications_list(bridge: BridgeApiFacade, params: NotificationsLis
     n_status = bounded_api_str(params.status or "all", default="all").strip().lower()
     with bridge.ctx.state_lock:
         db = bridge.ctx.db
-        items: list[dict[str, object]] = (
+        raw_items: list[dict[str, object]] = (
             [dict(row) for row in db.get_notifications(status=n_status, limit=params.limit)] if db is not None else []
         )
-        unread_cnt = int(db.unread_notification_count()) if db is not None else 0
+        raw_unread = int(db.unread_notification_count()) if db is not None else 0
+        items, unread_cnt = merge_universe_mismatch_notifications(
+            bridge.ctx, raw_items, raw_unread, status=n_status, limit=params.limit
+        )
     return sanitize_json_dict(
         {
             "ok": True,
@@ -167,6 +192,15 @@ def _handle_notification_get(bridge: BridgeApiFacade, params: NotificationGetPar
 def _handle_notification_ack(bridge: BridgeApiFacade, params: NotificationAckParams) -> dict[str, object]:
     """Acknowledge, dismiss, or re-mark a single notification as unread."""
     raw_ack_nid: object = params.notification_id if params.notification_id is not None else params.notification_code
+    if (
+        isinstance(raw_ack_nid, str) and raw_ack_nid.strip().upper() == UNIVERSE_MISMATCH_NOTIFICATION_CODE
+    ) or is_universe_mismatch_blocked(bridge.ctx):
+        mismatch = get_universe_mismatch(bridge.ctx)
+        if mismatch is not None:
+            raise ApiRequestError(
+                f"{mismatch.get('message') or 'Database universe mismatch active.'} "
+                "Database writes are disabled until restart with a matching database."
+            )
     nid = (
         parse_notification_id(raw_ack_nid)
         if isinstance(raw_ack_nid, str)
@@ -207,7 +241,11 @@ def _handle_notifications_ack_all(bridge: BridgeApiFacade, params: Notifications
 
     with bridge.ctx.state_lock:
         db = bridge.ctx.db
-        changed = int(db.acknowledge_all_notifications(status=ack_st)) if db is not None else 0
+        changed = (
+            0
+            if (db is None or is_universe_mismatch_blocked(bridge.ctx))
+            else int(db.acknowledge_all_notifications(status=ack_st))
+        )
         summary = bridge.lifecycle.get_notifications_summary_locked()
 
     bridge.publish_snapshot()

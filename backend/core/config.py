@@ -145,6 +145,9 @@ class StrategyConfig:
     raid_min_loot_spice_eq: float = 1500.0
     attack_min_res_per_hour: float = 0.0
     recycle_min_res_per_hour: float = 0.0
+    slot_yardstick_enabled: bool = True
+    slot_reserve_sigma: float = 2.0
+    harvest_floor_raid_share: float = 0.0
     raid_cargo_auto: bool = True
     raid_cargo_fill_share: float = 0.5
     raid_cargo_max_transmitters: int = 600

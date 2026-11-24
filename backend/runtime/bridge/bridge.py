@@ -26,6 +26,7 @@ from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
 from backend.runtime.bridge.snapshot import PublishedBridgeSnapshot
 from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.bridge.views import DashboardViewService
 from backend.session.browser import DEFAULT_DEBUG_HOST, DEFAULT_DEBUG_PORT
 from backend.session.client import PageViewLimiter
@@ -203,6 +204,10 @@ class ModularGameApiBridge:
         """Dispatch a `POST /command` JSON payload via `CommandRegistry` with lock-aware locking."""
         raw_cmd = payload.get("command") if isinstance(payload, Mapping) else None
         cmd_norm = raw_cmd.strip().lower() if isinstance(raw_cmd, str) else ""
+        if cmd_norm and is_universe_mismatch_blocked(self.ctx) and cmd_norm != "bot_control":
+            spec = self.registry.get(cmd_norm)
+            if spec is not None and (spec.needs_browser or spec.mutates):
+                raise_if_automation_blocked(self.ctx)
         if (
             cmd_norm == "escape_flight"
             and isinstance(payload, Mapping)

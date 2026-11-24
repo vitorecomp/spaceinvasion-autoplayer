@@ -5,23 +5,34 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
+from backend.combat.slot_yardstick import (
+    SLOT_RESERVE_HOLD_NEEDLE,
+    SlotYardstickSnapshot,
+    format_slot_yardstick_hold_tag,
+    parse_reason_rph,
+    summarize_slot_yardstick,
+)
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
-from backend.core.raid_slots import keep_slots_for_large_raids
+from backend.core.raid_slots import is_priority_raid_slot_action, keep_slots_for_large_raids
 from backend.planner.heuristics._common import _safe_strategy_int
+from backend.planner.heuristics._fleet_assembly import (
+    _KEPT_RAIDS_BEYOND_CAP as _KEPT_RAIDS_BEYOND_CAP,
+)
+from backend.planner.heuristics._fleet_assembly import (
+    _assemble_fleet_output,
+)
+from backend.planner.heuristics._fleet_assembly import (
+    _keep_harvest_actions as _keep_harvest_actions,
+)
 from backend.planner.heuristics._fleet_context import _build_fleet_context, _FleetContext
 from backend.planner.heuristics._fleet_harvest import _HarvestSortKey, _plan_unified_harvest
 from backend.planner.heuristics._fleet_helper_builds import (
     _build_colony_ship_action,
     _build_designated_probe_action,
-    _ColonizeSortKey,
-    _ColonySpySortKey,
 )
 from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
-from backend.planner.heuristics._fleet_scan_plan import (
-    _next_spiral_scan_action,
-    _plan_tutorial_recycle_result,
-)
+from backend.planner.heuristics._fleet_scan_plan import _plan_tutorial_recycle_result
 from backend.planner.heuristics._fleet_slots import (
     _apply_strict_spy_slot_gating,
     _gate_colonize_tier,
@@ -30,130 +41,11 @@ from backend.planner.heuristics._fleet_slots import (
     _SlotReservations,
     _spy_demand_planet_ids,
 )
-from backend.planner.heuristics._fleet_targets import (
-    _collect_target_candidates,
-    _SpySortKey,
-)
+from backend.planner.heuristics._fleet_targets import _collect_target_candidates
 from backend.planner.heuristics._hub_convoy import plan_hub_convoys
 from backend.planner.heuristics._types import PlannedAction
 
 __all__ = ["_plan_combat_and_raid_actions"]
-
-_KEPT_RAIDS_BEYOND_CAP: int = 3
-
-
-def _keep_harvest_actions(
-    harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]], harvest_cap: int
-) -> list[PlannedAction]:
-    """Keep the first `harvest_cap` harvest actions, plus the best raids the cap would cut.
-
-    The list is sorted ready-first. With many recycling runs ahead of it, a raid that waits for a
-    slot used to vanish from the plan, so neither the operator nor the plan evaluation samples could
-    see what the cargo fleet was waiting to do.
-    """
-    kept = [act for _, act in harvest_actions[:harvest_cap]]
-    cut_raids = sorted(
-        (item for item in harvest_actions[harvest_cap:] if item[1].kind == "ATTACK"),
-        key=lambda item: item[0][1:],
-    )
-    kept.extend(act for _, act in cut_raids[:_KEPT_RAIDS_BEYOND_CAP])
-    return kept
-
-
-def _maybe_tutorial_bootstrap_scan(
-    state: GameState,
-    cfg: StrategyConfig,
-    ctx: _FleetContext,
-    spy_actions: Sequence[tuple[_SpySortKey, PlannedAction]],
-    harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]],
-) -> PlannedAction | None:
-    if (ctx.tutorial_fight_pending or ctx.tutorial_spy_pending) and not spy_actions and not harvest_actions:
-        return _next_spiral_scan_action(state, cfg, ctx)
-    return None
-
-
-def _assemble_fleet_output(
-    state: GameState,
-    cfg: StrategyConfig,
-    ctx: _FleetContext,
-    *,
-    colony_spy_actions: list[tuple[_ColonySpySortKey, PlannedAction]],
-    spy_actions: list[tuple[_SpySortKey, PlannedAction]],
-    transport_actions: list[PlannedAction],
-    colonize_actions: list[tuple[_ColonizeSortKey, PlannedAction]],
-    station_actions: list[PlannedAction],
-    colony_ship_build_act: PlannedAction | None,
-    designated_probe_build_act: PlannedAction | None,
-    harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]],
-) -> list[PlannedAction]:
-    """Assemble final ordered fleet mission actions according to tutorial, tier, and scan fallbacks."""
-    if ctx.tutorial_spy_pending and spy_actions:
-        spy_actions.sort(key=lambda item: item[0])
-        out_tut_spy = [act for _, act in spy_actions[:3]]
-        if designated_probe_build_act is not None:
-            out_tut_spy.insert(0, designated_probe_build_act)
-        if colony_ship_build_act is not None:
-            out_tut_spy.insert(0, colony_ship_build_act)
-        return out_tut_spy
-
-    tut_boot_scan = _maybe_tutorial_bootstrap_scan(state, cfg, ctx, spy_actions, harvest_actions)
-
-    if (
-        transport_actions
-        or station_actions
-        or colonize_actions
-        or colony_spy_actions
-        or colony_ship_build_act is not None
-        or harvest_actions
-    ):
-        out_actions: list[PlannedAction] = []
-        if colony_spy_actions:
-            colony_spy_actions.sort(key=lambda item: item[0])
-            out_actions.extend(act for _, act in colony_spy_actions[:2])
-        if spy_actions:
-            spy_actions.sort(key=lambda item: item[0])
-            out_actions.extend(act for _, act in spy_actions[:2])
-        if transport_actions:
-            out_actions.extend(transport_actions)
-        if colonize_actions:
-            colonize_actions.sort(key=lambda item: item[0])
-            out_actions.extend(act for _, act in colonize_actions)
-        if station_actions:
-            out_actions.extend(station_actions)
-        if colony_ship_build_act is not None:
-            out_actions.append(colony_ship_build_act)
-        if designated_probe_build_act is not None:
-            out_actions.append(designated_probe_build_act)
-        if harvest_actions:
-            harvest_actions.sort(key=lambda item: item[0])
-            harvest_cap = min(12, max(5, 3 * max(len(ctx.pools.attack_planets), len(ctx.pools.recycler_planets), 1)))
-            out_actions.extend(_keep_harvest_actions(harvest_actions, harvest_cap))
-        if tut_boot_scan is not None:
-            out_actions.append(tut_boot_scan)
-        return out_actions
-
-    if spy_actions or colony_spy_actions or designated_probe_build_act is not None:
-        out_spy_only: list[PlannedAction] = []
-        if colony_ship_build_act is not None:
-            out_spy_only.append(colony_ship_build_act)
-        if designated_probe_build_act is not None:
-            out_spy_only.append(designated_probe_build_act)
-        if colony_spy_actions:
-            colony_spy_actions.sort(key=lambda item: item[0])
-            out_spy_only.extend(act for _, act in colony_spy_actions[:3])
-        if spy_actions:
-            spy_actions.sort(key=lambda item: item[0])
-            out_spy_only.extend(act for _, act in spy_actions[:3])
-        if tut_boot_scan is not None:
-            out_spy_only.append(tut_boot_scan)
-        return out_spy_only
-
-    out_tail: list[PlannedAction] = []
-    if colony_ship_build_act is not None:
-        out_tail.append(colony_ship_build_act)
-    if tut_boot_scan is not None:
-        out_tail.append(tut_boot_scan)
-    return out_tail
 
 
 def _collect_raid_hull_reservations(raid_payloads: Sequence[_AttackWorkPayload]) -> dict[int, dict[str, int]]:
@@ -176,6 +68,7 @@ def _gate_hub_convoys(
     p1_transports: Sequence[PlannedAction],
     tr_res_by_planet: dict[int, int],
     col_res_by_planet: Mapping[int, int],
+    low_dispatched: dict[int, int] | None = None,
 ) -> list[PlannedAction]:
     if not raw_convoys:
         return []
@@ -193,6 +86,8 @@ def _gate_hub_convoys(
         slot_idx = ctx.used_slots_for(exec_p) + tr_dispatch.get(exec_p.planet_id, 0)
         rsn = act_hc.reason
         can_hc = bool(act_hc.executable_now and allow_tr)
+        hc_rph = parse_reason_rph(rsn) or 0.0
+        is_low_hc = slots.is_low_value_for(exec_p, kind="TRANSPORT", priority="P2", rph=hc_rph)
         if can_hc and slot_idx >= max_hc:
             can_hc = False
             if "in flight" not in rsn.lower():
@@ -209,13 +104,104 @@ def _gate_hub_convoys(
                 rsn += (
                     f" [Hold: Fleet slot reserved for Colony ship ({slot_idx}/{max_hc} in flight, {col_res} reserved)]"
                 )
+        elif can_hc and is_low_hc:
+            cur_ld = (low_dispatched or {}).get(exec_p.planet_id, 0)
+            rem_low = slots.free_low_slots(ctx, exec_p, dispatched_low=cur_ld)
+            if rem_low is not None and rem_low <= 0 and slots.yardstick is not None:
+                can_hc = False
+                col_m = slots.yardstick.colony_for(exec_p.planet_id)
+                low_cap_val = col_m.low_cap if col_m is not None else 0
+                if SLOT_RESERVE_HOLD_NEEDLE not in rsn.lower():
+                    rsn = f"{rsn} {format_slot_yardstick_hold_tag(low_cap_val, max_hc)}".strip()
         if can_hc:
             tr_dispatch[exec_p.planet_id] = tr_dispatch.get(exec_p.planet_id, 0) + 1
+            if is_low_hc and low_dispatched is not None:
+                low_dispatched[exec_p.planet_id] = low_dispatched.get(exec_p.planet_id, 0) + 1
         if allow_tr:
             cur_res = tr_res_by_planet.get(exec_p.planet_id, 0)
             tr_res_by_planet[exec_p.planet_id] = min(cur_res + 1, max(0, max_hc - spy_res))
         gated.append(replace(act_hc, executable_now=can_hc, reason=rsn))
     return gated
+
+
+def _gate_harvest_tier(
+    ctx: _FleetContext,
+    slots: _SlotReservations,
+    scored_attacks: Sequence[tuple[_HarvestSortKey, PlannedAction]],
+    recycle_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]],
+    low_dispatched: dict[int, int],
+) -> list[tuple[_HarvestSortKey, PlannedAction]]:
+    harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]] = []
+    for sk, act in sorted((*scored_attacks, *recycle_actions), key=lambda item: item[0]):
+        cur_low = low_dispatched.get(act.planet_id, 0)
+        g = slots.gate_non_spy_slot(ctx, act, low_dispatched=cur_low)
+        exec_p = ctx.planet_by_id.get(g.planet_id, ctx.pools.origin)
+        if g.executable_now and slots.is_low_value_for(
+            exec_p,
+            kind=g.kind,
+            priority=g.priority,
+            rph=parse_reason_rph(g.reason) or 0.0,
+            is_priority=is_priority_raid_slot_action(g),
+        ):
+            low_dispatched[g.planet_id] = cur_low + 1
+        harvest_actions.append(((0 if g.executable_now else 1, sk[1], sk[2], sk[3]), g))
+    return harvest_actions
+
+
+def _build_yardstick_base_slots(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    res_spy_cfg: int,
+    spy_only_res: bool,
+    all_spy_planet_ids: set[int],
+) -> tuple[_SlotReservations, SlotYardstickSnapshot]:
+    raw_slots = _SlotReservations(res_spy_cfg, spy_only_res, all_spy_planet_ids, {}, {}, {})
+    reserved_spy_by_pid = {p.planet_id: raw_slots.spy_res_for(ctx, p) for p in state.planets}
+    yardstick = summarize_slot_yardstick(
+        state,
+        cfg,
+        fleet_slot_limits={p.planet_id: ctx.max_slots_for(p) for p in state.planets},
+        reserved_spy_by_pid=reserved_spy_by_pid,
+    )
+    return replace(raw_slots, yardstick=yardstick), yardstick
+
+
+def _plan_convoy_tier(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    base_slots: _SlotReservations,
+    existing_plan: Sequence[PlannedAction],
+    priority_resource_need: Mapping[int, object] | None,
+    transport_actions: list[PlannedAction],
+    tr_res_by_planet: dict[int, int],
+    col_res_by_planet: Mapping[int, int],
+    raid_payloads: Sequence[_AttackWorkPayload],
+) -> dict[int, int]:
+    raid_ships_by_pid = _collect_raid_hull_reservations(raid_payloads)
+    raw_convoys = plan_hub_convoys(
+        state,
+        cfg,
+        existing_plan,
+        priority_resource_need=priority_resource_need,
+        p1_transports=transport_actions,
+        raid_ships_by_pid=raid_ships_by_pid,
+    )
+    low_dispatched: dict[int, int] = {}
+    transport_actions.extend(
+        _gate_hub_convoys(
+            cfg,
+            ctx,
+            base_slots,
+            raw_convoys,
+            transport_actions,
+            tr_res_by_planet,
+            col_res_by_planet,
+            low_dispatched=low_dispatched,
+        )
+    )
+    return low_dispatched
 
 
 def _plan_combat_and_raid_actions(
@@ -254,7 +240,7 @@ def _plan_combat_and_raid_actions(
         ctx, res_spy_cfg, spy_only_res, scanned.colony_spy_actions, scanned.spy_actions
     )
     all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
-    base_slots = _SlotReservations(res_spy_cfg, spy_only_res, all_spy_planet_ids, {}, {}, {})
+    base_slots, yardstick = _build_yardstick_base_slots(state, cfg, ctx, res_spy_cfg, spy_only_res, all_spy_planet_ids)
 
     transport_actions, tr_res_by_planet = _gate_transport_tier(
         state, cfg, ctx, base_slots, existing_plan, priority_resource_need
@@ -263,23 +249,29 @@ def _plan_combat_and_raid_actions(
         cfg, ctx, base_slots, tr_res_by_planet, scanned.colonize_actions
     )
     raid_payloads = plan_raid_pairs(state, cfg, ctx, scanned.attack_entries)
-    raid_ships_by_pid = _collect_raid_hull_reservations(raid_payloads)
-    raw_convoys = plan_hub_convoys(
+    low_dispatched = _plan_convoy_tier(
         state,
         cfg,
+        ctx,
+        base_slots,
         existing_plan,
-        priority_resource_need=priority_resource_need,
-        p1_transports=transport_actions,
-        raid_ships_by_pid=raid_ships_by_pid,
-    )
-    transport_actions.extend(
-        _gate_hub_convoys(cfg, ctx, base_slots, raw_convoys, transport_actions, tr_res_by_planet, col_res_by_planet)
+        priority_resource_need,
+        transport_actions,
+        tr_res_by_planet,
+        col_res_by_planet,
+        raid_payloads,
     )
     station_actions, st_res_by_planet = _gate_station_tier(
         state, cfg, ctx, base_slots, tr_res_by_planet, col_res_by_planet, existing_plan
     )
     slots = _SlotReservations(
-        res_spy_cfg, spy_only_res, all_spy_planet_ids, tr_res_by_planet, col_res_by_planet, st_res_by_planet
+        res_spy_cfg,
+        spy_only_res,
+        all_spy_planet_ids,
+        tr_res_by_planet,
+        col_res_by_planet,
+        st_res_by_planet,
+        yardstick=yardstick,
     )
 
     recycle_actions, scored_attacks = _plan_unified_harvest(
@@ -289,13 +281,7 @@ def _plan_combat_and_raid_actions(
     if tut_rec_result is not None:
         return tut_rec_result
 
-    harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]] = []
-    for sk, act in scored_attacks:
-        g = slots.gate_non_spy_slot(ctx, act)
-        harvest_actions.append(((0 if g.executable_now else 1, sk[1], sk[2], sk[3]), g))
-    for sk, act in recycle_actions:
-        g = slots.gate_non_spy_slot(ctx, act)
-        harvest_actions.append(((0 if g.executable_now else 1, sk[1], sk[2], sk[3]), g))
+    harvest_actions = _gate_harvest_tier(ctx, slots, scored_attacks, recycle_actions, low_dispatched)
 
     planned = _assemble_fleet_output(
         state,

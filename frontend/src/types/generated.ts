@@ -1330,6 +1330,7 @@ export interface BotControlPayload {
   mode_override?: string | null;
   captcha_blocked?: boolean;
   captcha_message?: string | null;
+  universe_mismatch_blocked?: boolean;
   space_pass_status?: SpacePassStatusPayload | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
@@ -1404,6 +1405,7 @@ export interface RaidStatsPayload {
   history?: Array<Record<string, any>>;
   battle_reports?: Array<Record<string, any>>;
   hub_convoy?: Record<string, any>;
+  slot_yardstick_history?: Record<string, any>;
   bash_blocks?: Array<Record<string, any>>;
   blocked_targets?: Record<string, Record<string, any>>;
   telemetry_summary?: Record<string, any>;
@@ -2454,6 +2456,41 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "res/h"
         },
         {
+          "key": "slot_yardstick_enabled",
+          "id": "cfg-slot_yardstick_enabled",
+          "title": "Fleet-Slot Yardstick & Reserve",
+          "boundsLabel": "default: true · boolean",
+          "description": "Uses unified value per round-trip slot-hour (res/h) across ATTACK, RECYCLE, and TRANSPORT. Computes each colony's high-value concurrency L_hi = lambda_hi * H_hi and reserve peak_hi = ceil(L_hi + sigma * sqrt(L_hi)), capping RECYCLE and below-median P2 flights at low_cap = max(0, max_slots - reserved_spy_slots - peak_hi) unless their own res/h >= R_hi. Quiet colonies and colonies without >= 5 recent rows remain uncapped. Disable for exact legacy behavior.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "slot_reserve_sigma",
+          "id": "cfg-slot_reserve_sigma",
+          "title": "Fleet-Slot Reserve Sigma",
+          "boundsLabel": "default: 2.0 · 0–5 sigma",
+          "description": "Standard-deviation multiplier used in peak_hi = ceil(L_hi + slot_reserve_sigma * sqrt(L_hi)) to reserve burst headroom on active raid and transport colonies. Higher values keep more slots open for raids and convoys; 0 reserves only mean concurrency L_hi. Accepts 0 to 5.",
+          "control": "number",
+          "defaultValue": 2.0,
+          "min": 0.0,
+          "max": 5.0,
+          "step": 0.25,
+          "unit": "sigma"
+        },
+        {
+          "key": "harvest_floor_raid_share",
+          "id": "cfg-harvest_floor_raid_share",
+          "title": "Harvest Floor (Raid Yield Share)",
+          "boundsLabel": "default: 0.0 (off) · >= 0 share",
+          "description": "When > 0, sets an effective harvest throughput floor of max(recycle_min_res_per_hour, harvest_floor_raid_share * raid_R_hi) from recent won/executed ATTACK value per slot-hour. Default 0.0 leaves uncontested harvest slots uncapped so free slots still collect rubble.",
+          "control": "number",
+          "defaultValue": 0.0,
+          "min": 0.0,
+          "max": 5.0,
+          "step": 0.05,
+          "unit": "share"
+        },
+        {
           "key": "raid_cargo_auto",
           "id": "cfg-raid_cargo_auto",
           "title": "Auto-Grow Raid Transmitter Fleet",
@@ -2836,6 +2873,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_min_loot_spice_eq",
     "attack_min_res_per_hour",
     "recycle_min_res_per_hour",
+    "slot_yardstick_enabled",
+    "slot_reserve_sigma",
+    "harvest_floor_raid_share",
     "raid_cargo_auto",
     "raid_cargo_fill_share",
     "raid_cargo_max_transmitters",
@@ -2886,6 +2926,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "spy_reserved_slots_only",
     "starbases_fly_missions",
     "allow_pvp_in_az",
+    "slot_yardstick_enabled",
     "raid_cargo_auto",
     "allow_alien_attacks",
     "alien_warship_auto",
@@ -2920,6 +2961,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "raid_min_loot_spice_eq": 1500.0,
     "attack_min_res_per_hour": 0.0,
     "recycle_min_res_per_hour": 0.0,
+    "slot_reserve_sigma": 2.0,
+    "harvest_floor_raid_share": 0.0,
     "raid_cargo_fill_share": 0.5,
     "raid_cargo_max_transmitters": 600,
     "raid_cargo_fast_payback_hours": 6.0,

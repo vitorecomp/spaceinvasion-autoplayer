@@ -27,15 +27,22 @@ from backend.runtime.bridge._exec_preflight import (
     check_recycle_live_galaxy_preflight,
     check_spy_reserved_slots_preflight,
 )
+from backend.runtime.bridge._fleet_launch_telemetry import build_fleet_launch_telemetry
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url
+from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import record_merchant_trade_outcome
 from backend.runtime.bridge.space_pass_auto import record_space_pass_claim_outcome
 from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.universe_guard import (
+    is_universe_mismatch_blocked,
+    raise_if_automation_blocked,
+    verify_or_stamp_live_universe,
+)
 from backend.session.client import GameBrowserClient
 from backend.session.executor import ActionExecutor, ExecutionResult
 
@@ -168,6 +175,11 @@ class ActionExecutionService:
                 source=source,
             )
 
+    def _assert_universe_allowed(self, state: GameState) -> None:
+        if is_universe_mismatch_blocked(self._ctx):
+            raise_if_automation_blocked(self._ctx)
+        verify_or_stamp_live_universe(self._ctx, state)
+
     def _apply_synth_outcome(self, executor: ActionExecutor, res: ExecutionResult, *, dry_run: bool) -> None:
         if res.action.kind != "SYNTH_PLACE_NODES":
             return
@@ -184,6 +196,51 @@ class ActionExecutionService:
             validation_error=res.validation_error,
         )
 
+    def _record_post_execution(
+        self,
+        cmd: str,
+        executor: ActionExecutor,
+        state: GameState,
+        res: ExecutionResult,
+        *,
+        dry_run: bool,
+        manual_queue_id: int | None,
+        source: str,
+    ) -> None:
+        ctx = self._ctx
+        self._apply_synth_outcome(executor, res, dry_run=dry_run)
+        record_alien_setup_result(ctx, res, dry_run=dry_run)
+        record_alien_attack_outcome(ctx, res, dry_run=dry_run)
+        record_merchant_trade_outcome(ctx, res, dry_run=dry_run)
+        fleet_telemetry = (
+            build_fleet_launch_telemetry(
+                ctx,
+                state,
+                res,
+                slot_limits={p.planet_id: max_fleet_slots_for_planet(ctx, p) for p in state.planets},
+            )
+            if (res.executed and not dry_run)
+            else None
+        )
+        if not dry_run:
+            apply_live_economy_and_galaxy_effects(ctx, self._intel_sync, executor, state, res)
+            apply_transmitter_and_throttle_effects(ctx, self._lifecycle, self._hooks, executor, state, res)
+            apply_fleet_and_target_block_effects(ctx, self._state_cache, self._hooks, state, res)
+            apply_raid_transport_ship_colony_effects(
+                ctx, self._state_cache, self._intel_sync, self._lifecycle, self._hooks, state, res, cmd
+            )
+        record_action_and_manual_queue(
+            ctx,
+            self._lifecycle,
+            self._hooks,
+            cmd,
+            res,
+            dry_run=dry_run,
+            manual_queue_id=manual_queue_id,
+            source=source,
+            extra_details=fleet_telemetry,
+        )
+
     def _execute_and_summarize(
         self,
         cmd: str,
@@ -198,6 +255,7 @@ class ActionExecutionService:
         source: str,
     ) -> dict[str, object]:
         ctx = self._ctx
+        self._assert_universe_allowed(state)
         planned_list = attach_action_etas(state, [action])
         planned: PlannedAction = planned_list[0] if planned_list else action
 
@@ -211,18 +269,9 @@ class ActionExecutionService:
         res: ExecutionResult | None = None
         try:
             if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
-                res = executor.execute_action(
-                    client,
-                    state,
-                    planned,
-                    active_planet_confirmed=eff_confirmed,
-                )
+                res = executor.execute_action(client, state, planned, active_planet_confirmed=eff_confirmed)
             else:
-                res = executor.execute_action(
-                    client,
-                    state,
-                    planned,
-                )
+                res = executor.execute_action(client, state, planned)
         finally:
             if res is None and not dry_run:
                 raw_pid = executor.last_observed_active_planet_id
@@ -238,24 +287,10 @@ class ActionExecutionService:
             if url_now:
                 ctx.last_url = url_now
 
-        self._apply_synth_outcome(executor, res, dry_run=dry_run)
-        record_alien_setup_result(ctx, res, dry_run=dry_run)
-        record_alien_attack_outcome(ctx, res, dry_run=dry_run)
-        record_merchant_trade_outcome(ctx, res, dry_run=dry_run)
-
-        if not dry_run:
-            apply_live_economy_and_galaxy_effects(ctx, self._intel_sync, executor, state, res)
-            apply_transmitter_and_throttle_effects(ctx, self._lifecycle, self._hooks, executor, state, res)
-            apply_fleet_and_target_block_effects(ctx, self._state_cache, self._hooks, state, res)
-            apply_raid_transport_ship_colony_effects(
-                ctx, self._state_cache, self._intel_sync, self._lifecycle, self._hooks, state, res, cmd
-            )
-
-        record_action_and_manual_queue(
-            ctx,
-            self._lifecycle,
-            self._hooks,
+        self._record_post_execution(
             cmd,
+            executor,
+            state,
             res,
             dry_run=dry_run,
             manual_queue_id=manual_queue_id,
