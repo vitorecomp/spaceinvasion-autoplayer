@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import math
 import time
 
+from backend.core._model_helpers import normalize_planet_type
 from backend.core._shipyard_ledger_parse import (
     is_shipyard_queue_job,
     parse_ordered_message_qty_ship,
@@ -237,18 +238,14 @@ def _empty_ledger_model(
     )
 
 
-def simulate_planet_shipyard_queue(
+def _simulate_planet_with_orders(
     state: object,
     planet: object,
     *,
-    now_ts: float | None = None,
+    by_pid: Mapping[int, Sequence[ShipyardOrder]],
+    by_coords: Mapping[str, Sequence[ShipyardOrder]],
+    ref_now: float,
 ) -> PlanetShipyardQueueModel:
-    """Simulate a planet's serial FIFO shipyard queue from the 72h ledger and active-page job.
-
-    Note: Level (`b9`/`b17`) or universe `speedup_factor` changes mid-queue are approximated
-    using the planet's current building levels and the state's current `speedup_factor`.
-    """
-    ref_now = _resolve_ref_now(state, now_ts)
     pid = max(0, coerce_int(getattr(planet, "planet_id", 0), 0))
     norm_c = normalize_coords(str(getattr(planet, "coords", "") or ""))
     wf_level = max(1, coerce_int(planet.building_level(9), 1)) if hasattr(planet, "building_level") else 1
@@ -256,7 +253,6 @@ def simulate_planet_shipyard_queue(
     raw_sp = coerce_finite_float(getattr(state, "speedup_factor", 1.0), 1.0)
     speedup = raw_sp if raw_sp > 0.0 else 1.0
 
-    by_pid, by_coords, _s16 = extract_shipyard_orders_by_planet(state, now_ts=ref_now)
     orders = list(by_pid.get(pid, ())) + (list(by_coords.get(norm_c, ())) if norm_c else [])
     orders.sort(key=lambda o: o.ts)
 
@@ -320,12 +316,54 @@ def simulate_planet_shipyard_queue(
     return PlanetShipyardQueueModel(pid, False, 0.0, 0.0, {})
 
 
+def simulate_planet_shipyard_queue(
+    state: object,
+    planet: object,
+    *,
+    now_ts: float | None = None,
+) -> PlanetShipyardQueueModel:
+    """Simulate a planet's serial FIFO shipyard queue from the 72h ledger and active-page job.
+
+    Note: Level (`b9`/`b17`) or universe `speedup_factor` changes mid-queue are approximated
+    using the planet's current building levels and the state's current `speedup_factor`.
+    """
+    ref_now = _resolve_ref_now(state, now_ts)
+    by_pid, by_coords, _s16 = extract_shipyard_orders_by_planet(state, now_ts=ref_now)
+    return _simulate_planet_with_orders(state, planet, by_pid=by_pid, by_coords=by_coords, ref_now=ref_now)
+
+
+def empire_shipyard_queue_models(
+    state: object,
+    *,
+    now_ts: float | None = None,
+    include_raid: bool = False,
+) -> tuple[dict[int, PlanetShipyardQueueModel], dict[int, int]]:
+    """Simulate every non-raid planet's shipyard queue and sum unfinished hulls empire-wide."""
+    ref_now = _resolve_ref_now(state, now_ts)
+    by_pid, by_coords, _s16 = extract_shipyard_orders_by_planet(state, now_ts=ref_now)
+    models: dict[int, PlanetShipyardQueueModel] = {}
+    totals: dict[int, int] = {}
+    for planet in getattr(state, "planets", ()) or ():
+        if not include_raid and normalize_planet_type(planet) == "raid":
+            continue
+        pid = max(0, coerce_int(getattr(planet, "planet_id", 0), 0))
+        if pid in models:
+            continue
+        model = _simulate_planet_with_orders(state, planet, by_pid=by_pid, by_coords=by_coords, ref_now=ref_now)
+        models[pid] = model
+        for sid, cnt in model.unfinished_by_ship.items():
+            if cnt > 0:
+                totals[sid] = totals.get(sid, 0) + cnt
+    return models, totals
+
+
 __all__ = [
     "SHIPYARD_LEDGER_WINDOW_SECONDS",
     "STARBASE_SHIP_ID",
     "TRANSMITTER_SHIP_ID",
     "PlanetShipyardQueueModel",
     "ShipyardOrder",
+    "empire_shipyard_queue_models",
     "extract_shipyard_orders_by_planet",
     "is_shipyard_queue_job",
     "parse_ordered_message_qty_ship",

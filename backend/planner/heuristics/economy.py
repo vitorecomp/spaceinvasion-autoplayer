@@ -184,6 +184,8 @@ def _plan_economy_for_planet(
     research_queue_busy: bool,
     allow_remote_build: bool,
     config: StrategyConfig,
+    *,
+    now_ts: float | None = None,
 ) -> tuple[list[tuple[float, PlannedAction]], list[PlannedAction], list[PlannedAction]]:
     """Return `(scored_mines, power_or_unlock_actions, advisories)` for one planet."""
     scored_mines, deferred_blast, blast_paused_hold, cur_b2_pct, blast_lvl = _score_planet_mines(
@@ -222,6 +224,7 @@ def _plan_economy_for_planet(
         research_queue_busy,
         allow_remote_build,
         config,
+        now_ts=now_ts,
     )
     priority_builds.extend(unlocks)
     mine_actions = _build_mine_and_deferred_actions(

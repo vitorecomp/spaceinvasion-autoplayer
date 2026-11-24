@@ -6,7 +6,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from backend.core.config import StrategyConfig
-from backend.core.model import GameState
+from backend.core.model import GameState, PlanetState
+from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner import alien_wave_rules, merchant, space_pass, starbase_program
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
@@ -41,6 +42,45 @@ def attach_action_etas(state: GameState, actions: Sequence[PlannedAction]) -> li
     return [a for a in _attach_etas_impl(state, list(actions)) if isinstance(a, PlannedAction)]
 
 
+def _append_shipyard_target_actions(
+    actions: list[PlannedAction],
+    state_for_plan: GameState,
+    active: PlanetState | None,
+    cfg: StrategyConfig,
+    *,
+    transport_demand: Mapping[str, object] | None,
+    raid_cargo_act: PlannedAction | None,
+    now_ts: float | None,
+) -> None:
+    active_pid = getattr(active, "planet_id", None)
+    planets_for_ships = list(state_for_plan.planets) if cfg.allow_multi_planet else ([active] if active else [])
+    planets_for_ships.sort(key=lambda p: 0 if p.planet_id == active_pid else 1)
+    q_models, emp_unfinished = empire_shipyard_queue_models(state_for_plan, now_ts=now_ts)
+    flights_now: Mapping[str, object] | None = None
+    infra_targets: Mapping[int, Mapping[str, int]] | None = None
+    if _adaptive_execution_enabled(cfg):
+        flights_now = _in_flight_ship_counts(state_for_plan)
+        infra_targets = compute_infra_transport_targets(
+            state_for_plan, cfg, transport_demand, in_flight_counts=flights_now, now_ts=now_ts
+        )
+    for planet in planets_for_ships:
+        target_ships = _plan_planet_shipyard_targets(
+            state_for_plan,
+            planet,
+            _ship_offer_map(planet),
+            cfg,
+            transport_demand=transport_demand if _adaptive_execution_enabled(cfg) else None,
+            in_flight_counts=flights_now,
+            infra_transport_targets=infra_targets,
+            now_ts=now_ts,
+            planet_models=q_models,
+            empire_unfinished=emp_unfinished,
+        )
+        if raid_cargo_act is not None and planet.planet_id == raid_cargo_act.planet_id:
+            target_ships = [a for a in target_ships if not (a.kind == "BUILD_SHIP" and a.target_id == 3)]
+        actions.extend(target_ships)
+
+
 def _append_alien_fleet_actions(
     actions: list[PlannedAction],
     state_for_plan: GameState,
@@ -73,6 +113,7 @@ def _append_alien_fleet_actions(
         alien_status=alien_status,
         existing_plan=existing_plan,
         priority_resource_need=priority_resource_need,
+        now_ts=now_ts,
     )
     if alien_warship_act is not None:
         actions[:] = [
@@ -131,28 +172,15 @@ def plan_fleet_and_attack_actions(
     )
     actions.extend(_plan_fleet_research_actions(state_for_plan, cfg, existing_plan=combined_context))
 
-    planets_for_ships = list(state_for_plan.planets) if cfg.allow_multi_planet else [active]
-    planets_for_ships.sort(key=lambda p: 0 if p.planet_id == active.planet_id else 1)
-    flights_now: Mapping[str, object] | None = None
-    infra_targets: Mapping[int, Mapping[str, int]] | None = None
-    if _adaptive_execution_enabled(cfg):
-        flights_now = _in_flight_ship_counts(state_for_plan)
-        infra_targets = compute_infra_transport_targets(
-            state_for_plan, cfg, transport_demand, in_flight_counts=flights_now
-        )
-    for planet in planets_for_ships:
-        target_ships = _plan_planet_shipyard_targets(
-            state_for_plan,
-            planet,
-            _ship_offer_map(planet),
-            cfg,
-            transport_demand=transport_demand if _adaptive_execution_enabled(cfg) else None,
-            in_flight_counts=flights_now,
-            infra_transport_targets=infra_targets,
-        )
-        if raid_cargo_act is not None and planet.planet_id == raid_cargo_act.planet_id:
-            target_ships = [a for a in target_ships if not (a.kind == "BUILD_SHIP" and a.target_id == 3)]
-        actions.extend(target_ships)
+    _append_shipyard_target_actions(
+        actions,
+        state_for_plan,
+        active,
+        cfg,
+        transport_demand=transport_demand,
+        raid_cargo_act=raid_cargo_act,
+        now_ts=now_ts,
+    )
     _append_alien_fleet_actions(
         actions,
         state_for_plan,

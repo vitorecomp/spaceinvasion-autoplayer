@@ -16,6 +16,7 @@ from backend.core.model import (
     count_in_flight_ships_by_planet,
     is_in_flight_fleet_job,
 )
+from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _safe_strategy_float,
@@ -232,6 +233,7 @@ def compute_infra_transport_targets(
     transport_demand: Mapping[str, object] | None,
     *,
     in_flight_counts: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
 ) -> dict[int, dict[str, int]]:
     """Plan-sized transport fleet targets (Plan v2 Step 4a + Plan v4 E4 raid allowance)."""
     if not _adaptive_enabled_cfg(config) or not isinstance(transport_demand, Mapping):
@@ -252,6 +254,7 @@ def compute_infra_transport_targets(
     empire_in_flight: Mapping[str, object] = emp_raw if isinstance(emp_raw, Mapping) else {}
     by_pid_raw = flights.get("by_planet_id")
     by_pid_flight: Mapping[object, object] = by_pid_raw if isinstance(by_pid_raw, Mapping) else {}
+    models_by_pid, emp_unfinished = empire_shipyard_queue_models(state, now_ts=now_ts)
 
     non_raid = [p for p in (getattr(state, "planets", ()) or ()) if _norm_planet_type(p) != "raid"]
     hulls: dict[str, int] = {k: 0 for k in _TRANSPORT_HULL_KEYS}
@@ -263,7 +266,12 @@ def compute_infra_transport_targets(
     for k in _TRANSPORT_HULL_KEYS:
         hulls[k] += max(0, _safe_strategy_int(empire_in_flight.get(k, 0), 0))
     current_cargo = _safe_strategy_int(fleet_cargo_capacity(hulls), 0)
-    pending_cargo = max(0, _safe_strategy_int(transport_demand.get("infra_cargo_ordered_last_hour", 0) or 0, 0))
+    queued_hulls = {k: max(0, _safe_strategy_int(emp_unfinished.get(int(k[1:]), 0), 0)) for k in _TRANSPORT_HULL_KEYS}
+    queued_cargo = _safe_strategy_int(fleet_cargo_capacity(queued_hulls), 0)
+    pending_cargo = max(
+        max(0, _safe_strategy_int(transport_demand.get("infra_cargo_ordered_last_hour", 0) or 0, 0)),
+        queued_cargo,
+    )
     raid_cargo = _safe_strategy_int(fleet_cargo_capacity(_transport_hulls_on_raids(state)), 0)
     logistics_cargo = max(0, current_cargo - raid_cargo)
     fleet_ceiling = min(
@@ -297,6 +305,7 @@ def compute_infra_transport_targets(
     n_hulls = int(math.ceil(deficit_cargo / float(per_hull)))
     base, extra = divmod(n_hulls, len(caps))
     out: dict[int, dict[str, int]] = {}
+    sid_num = int(skey[1:])
     for idx, p in enumerate(caps):
         share = base + (1 if idx < extra else 0)
         if share <= 0:
@@ -304,7 +313,9 @@ def compute_infra_transport_targets(
         parked = max(0, _safe_strategy_int((getattr(p, "ships", None) or {}).get(skey, 0), 0))
         pf_m = by_pid_flight.get(p.planet_id)
         flying = max(0, _safe_strategy_int(pf_m.get(skey, 0) if isinstance(pf_m, Mapping) else 0, 0))
-        out[p.planet_id] = {slug: parked + flying + share}
+        p_model = models_by_pid.get(p.planet_id)
+        queued_here = max(0, _safe_strategy_int(p_model.unfinished_by_ship.get(sid_num, 0) if p_model else 0, 0))
+        out[p.planet_id] = {slug: parked + flying + queued_here + share}
     return out
 
 

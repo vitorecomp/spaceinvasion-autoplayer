@@ -23,11 +23,11 @@ from backend.core.model import (
     is_undersized_fresh_colony,
 )
 from backend.core.planet_limit import resolve_effective_max_planets
+from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _safe_strategy_float,
     _safe_strategy_int,
-    _safe_strategy_str,
 )
 from backend.planner.heuristics._fleet_bash import (
     _count_qualified_colony_coords,
@@ -103,6 +103,7 @@ class _ShipPools:
     queued_s8: int
     queued_s10: int
     in_flight_s10: bool
+    designated_queued_s10: bool = False
 
 
 @dataclass(frozen=True)
@@ -211,6 +212,8 @@ def _collect_ship_pools(
     active: PlanetState,
     cfg: StrategyConfig,
     undersized_pids: set[int],
+    *,
+    now_ts: float | None = None,
 ) -> _ShipPools:
     attack_planets: list[tuple[PlanetState, dict[str, int]]] = []
     seen_atk_pids: set[int] = set()
@@ -267,13 +270,9 @@ def _collect_ship_pools(
         if cnt_s8 > 0:
             seen_s8.add(p_s8.planet_id)
             s8_pool.append((p_s8, cnt_s8))
-    ship_q_names = [
-        _safe_strategy_str(getattr(q, "name", "")).lower()
-        for q in (state.active_queues or ())
-        if _safe_strategy_str(getattr(q, "category", "")).lower() in ("ship", "shipyard")
-    ]
-    queued_s8 = sum(1 for name in ship_q_names if "colony ship" in name)
-    queued_s10 = sum(1 for name in ship_q_names if "spy probe" in name)
+    q_models, emp_unfinished = empire_shipyard_queue_models(state, now_ts=now_ts)
+    des_model = q_models.get(designated_spy_planet.planet_id) if designated_spy_planet is not None else None
+    des_queued_s10 = bool(des_model is not None and des_model.unfinished_by_ship.get(10, 0) > 0)
     in_flight_s10 = any(is_in_flight_spy_job(q) for q in (state.active_queues or ()))
     return _ShipPools(
         attack_planets=attack_planets,
@@ -292,9 +291,10 @@ def _collect_ship_pools(
         has_colony_ship=colony_planet is not None,
         s8_pool=s8_pool,
         total_stationed_s8=sum(cnt for _, cnt in s8_pool),
-        queued_s8=queued_s8,
-        queued_s10=queued_s10,
+        queued_s8=int(emp_unfinished.get(8, 0)),
+        queued_s10=int(emp_unfinished.get(10, 0)),
         in_flight_s10=in_flight_s10,
+        designated_queued_s10=des_queued_s10,
     )
 
 
@@ -335,7 +335,7 @@ def _build_fleet_context(
     needed_colonies = max(0, max_planets_cap - allocated_normal)
     open_colony_slots = max(0, needed_colonies - len(in_flight_col_coords))
 
-    pools = _collect_ship_pools(state, active, cfg, undersized_pids)
+    pools = _collect_ship_pools(state, active, cfg, undersized_pids, now_ts=ref_now)
     raid_targets = getattr(state, "raid_targets", ()) or ()
     own_coords = {normalize_coords(p.coords) for p in state.planets}
     qualified_count = _count_qualified_colony_coords(raid_targets, own_coords, min_colony_fields)

@@ -75,6 +75,7 @@ def _append_alien_wave_actions(
         alien_status=alien_status,
         existing_plan=plan,
         priority_resource_need=priority_resource_need,
+        now_ts=now_ts,
     )
     if alien_warship_act is not None:
         plan[:] = [
@@ -268,6 +269,7 @@ def _build_pre_throttle_plan(
         research_queue_busy=research_queue_busy,
         cfg=cfg,
         plan=plan,
+        now_ts=now_ts,
     )
     if (
         prog_act := research_program.plan_program_research_action(state, cfg, research_queue_busy=research_queue_busy)
