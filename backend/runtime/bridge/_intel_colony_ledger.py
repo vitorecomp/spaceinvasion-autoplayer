@@ -9,7 +9,7 @@ import time
 
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
-from backend.core.model import GameState, homeworld_planet_id, normalize_planet_type
+from backend.core.model import GameState, homeworld_planet_id, is_raid_colony_action, normalize_planet_type
 from backend.runtime.bridge._colony_refusal import (
     clear_colony_refusals_on_new_planet_for_ctx,
     evaluate_colony_refusals_for_ctx,
@@ -158,6 +158,8 @@ def record_colony_dispatch_outcome_for_ctx(
     """Append `dispatched`/`failed` (`COLONIZE`) or `deleted_undersized` (`ABANDON_COLONY`) rows."""
     act = res.action
     if act.kind not in ("COLONIZE", "ABANDON_COLONY") or ctx.db is None:
+        return
+    if act.kind == "COLONIZE" and is_raid_colony_action(act):
         return
     msg = bounded_api_str(res.message, default="")
     min_f = colony_min_fields(ctx)

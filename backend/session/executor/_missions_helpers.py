@@ -297,3 +297,91 @@ def resolve_station_ships(
             ),
         )
     return ships_to_send, None
+
+
+def _colonize_abort(action: PlannedAction, *, dry_run: bool, message: str) -> ExecutionResult:
+    return ExecutionResult(
+        executed=False,
+        dry_run=dry_run,
+        action=action,
+        message=message,
+        validated=False,
+        validation_error=message,
+    )
+
+
+def _validate_colonize_cargo(
+    state: GameState,
+    origin: PlanetState,
+    action: PlannedAction,
+    ships_to_send: Mapping[str, int],
+    *,
+    coords_s: str,
+    dry_run: bool,
+) -> tuple[Resources | None, ExecutionResult | None]:
+    raw_cost = action.cost
+    req_cargo = to_parsing_resources(raw_cost) if isinstance(raw_cost, (Resources, ModelResources)) else None
+    if req_cargo is None or req_cargo.is_zero():
+        return None, None
+    stock_checks = (
+        ("pig_iron", req_cargo.pig_iron, max(0, int(origin.resources.pig_iron))),
+        ("metal", req_cargo.metal, max(0, int(origin.resources.metal))),
+        ("kryptonite", req_cargo.kryptonite, max(0, int(origin.resources.kryptonite))),
+        ("spice", req_cargo.spice, max(0, int(origin.resources.spice))),
+    )
+    for res_key, need_amt, have_amt in stock_checks:
+        if need_amt > have_amt:
+            msg = (
+                f"Aborted: insufficient {res_key} on [{coords_s}] for colonize cargo "
+                f"({catalog.fmt_compact_int(have_amt)}/{catalog.fmt_compact_int(need_amt)})."
+            )
+            return None, _colonize_abort(action, dry_run=dry_run, message=msg)
+    miner_spec = catalog.safe_int((state.specs or {}).get("miner", 0), 0)
+    cap = fleet_cargo_capacity(ships_to_send, miner_spec_level=miner_spec)
+    total_cargo = req_cargo.pig_iron + req_cargo.metal + req_cargo.kryptonite + req_cargo.spice
+    if total_cargo > cap:
+        msg = (
+            f"Aborted: colonize cargo ({catalog.fmt_compact_int(total_cargo)}) exceeds fleet cargo capacity "
+            f"({catalog.fmt_compact_int(cap)})."
+        )
+        return None, _colonize_abort(action, dry_run=dry_run, message=msg)
+    return req_cargo, None
+
+
+def resolve_colonize_ships_and_cargo(
+    state: GameState,
+    origin: PlanetState | None,
+    action: PlannedAction,
+    *,
+    dry_run: bool,
+) -> tuple[dict[str, int], Resources | None, ExecutionResult | None]:
+    """Validate `s8: 1`, optional docked escort ships, and optional starter cargo for colonization."""
+    coords_s = safe_str(action.planet_coords)
+    avail_s8 = catalog.cap_json_int(catalog.safe_int(origin.ships.get("s8", 0), 0)) if origin is not None else 0
+    if origin is None or avail_s8 <= 0:
+        return (
+            {},
+            None,
+            _colonize_abort(
+                action, dry_run=dry_run, message=f"Aborted: no colony ship (s8) stationed on [{coords_s}]."
+            ),
+        )
+    ships_to_send: dict[str, int] = {"s8": 1}
+    escort_spec = parse_station_ships_spec(safe_str(action.target_name)) or parse_station_ships_spec(
+        safe_str(action.reason)
+    )
+    for skey, req_qty in escort_spec.items():
+        if skey in ("s8", "s9") or req_qty <= 0:
+            continue
+        avail = catalog.cap_json_int(catalog.safe_int((origin.ships or {}).get(skey, 0), 0))
+        if avail < req_qty:
+            msg = f"Aborted: insufficient {skey} stationed on [{coords_s}] ({avail}/{req_qty} requested)."
+            return {}, None, _colonize_abort(action, dry_run=dry_run, message=msg)
+        ships_to_send[skey] = req_qty
+
+    req_cargo, cargo_err = _validate_colonize_cargo(
+        state, origin, action, ships_to_send, coords_s=coords_s, dry_run=dry_run
+    )
+    if cargo_err is not None:
+        return {}, None, cargo_err
+    return ships_to_send, req_cargo, None

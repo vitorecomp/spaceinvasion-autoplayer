@@ -134,16 +134,27 @@ def test_hub_convoy_surplus_threshold_pig_iron_and_hub_self_exclusion() -> None:
     )
     below = _planet(102, "02:381:02", resources=Resources(20_000_000, 200_000, 150_000, 140_000), ships={"s3": 10})
     # Colony 102 M+K+S surplus above 100k spice floor = 200k + 150k + 40k = 390k < 400k (Pig iron ignored).
+    asteroid_col = _planet(
+        103, "02:381:03", ptype="asteroid", resources=Resources(0, 2_000_000, 2_000_000, 2_000_000), ships={"s3": 10}
+    )
     raid_col = _planet(
-        103, "02:381:03", ptype="raid", resources=Resources(0, 2_000_000, 2_000_000, 2_000_000), ships={"s3": 10}
+        105, "02:381:05", ptype="raid", resources=Resources(0, 1_000_000, 800_000, 300_000), ships={"s3": 10}
     )
     eligible = _planet(104, "02:381:04", resources=Resources(5_000_000, 600_000, 400_000, 300_000), ships={"s3": 10})
     # Eligible surplus: 0.6M Metal, 0.4M Kryptonite, 0.2M Spice (keeps 0.1M Spice floor) = 1.2M total; Pig iron = 0.
-    st = _state(hub, below, raid_col, eligible)
+    # Raid colony loot is ALSO collected by hub convoy (keeping 0.1M Spice floor), while asteroids stay skipped.
+    st = _state(hub, below, asteroid_col, raid_col, eligible)
     acts = plan_actions(st, config=_cfg(), now_ts=1_700_000_000.0)
     convoys = _convoys(acts)
-    assert len(convoys) == 1
-    hc = convoys[0]
+    assert len(convoys) == 2
+    by_pid = {c.planet_id: c for c in convoys}
+    assert 103 not in by_pid  # asteroid skipped
+    assert 105 in by_pid  # raid colony loot collected
+    assert by_pid[105].target_id == HUB_ID
+    assert by_pid[105].executable_now is True
+    assert by_pid[105].cost == Resources(pig_iron=0, metal=1_000_000, kryptonite=800_000, spice=200_000)
+
+    hc = by_pid[104]
     assert hc.priority == "P2"
     assert hc.planet_id == 104
     assert hc.target_id == HUB_ID

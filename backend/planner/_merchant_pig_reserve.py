@@ -13,7 +13,7 @@ from backend.core.catalog import building_cost
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
-from backend.core.model import GameState, PlanetState, PlannedAction, Resources
+from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.planner._merchant_inflow import res_amount
 from backend.planner.ai._end_date import filter_steps_for_end_date
 from backend.planner.ai._reconcile_helpers import _resolve_in_flight_buildings, _resolve_in_flight_research
@@ -115,11 +115,12 @@ def _p01_step_keys(p01_actions: Sequence[PlannedAction]) -> set[tuple[int, str, 
 
 
 def _select_lab_planet_id(state: GameState) -> int | None:
-    if not state.planets:
+    non_raid = [p for p in state.planets if normalize_planet_type(p) != "raid"]
+    if not non_raid:
         return None
     active_pid = int(state.active_planet_id) if state.active_planet_id is not None else 0
     best = max(
-        state.planets,
+        non_raid,
         key=lambda p: (p.building_level(8), 1 if int(p.planet_id) == active_pid else 0),
     )
     return int(best.planet_id) if best.building_level(8) >= 1 else None

@@ -18,6 +18,13 @@ from backend.core.model import (
 )
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
+from backend.runtime.api.handlers._exec_fleet_colonize import (
+    build_colonize_planned_action,
+    check_raid_colony_allowance_error,
+    parse_colonize_cargo,
+    parse_colonize_escort_ships,
+    select_colonize_origin_planet,
+)
 from backend.runtime.api.handlers._exec_fleet_helpers import (
     AbandonColonyParams,
     aborted_action_response,
@@ -57,6 +64,9 @@ class ColonizeParams:
 
     target_coords: object = None
     planet_id: object = None
+    raid_colony: bool = False
+    ships: object = None
+    cargo: object = None
     dry_run: bool = False
     inspect: bool = False
     refresh: bool = False
@@ -248,32 +258,19 @@ def _cmd_colonize(bridge: BrowserBridgeFacade, params: ColonizeParams) -> dict[s
             raise ApiRequestError("'colonize' command requires 'target_coords' formatted as GG:SSS:PP.")
         norm_target = normalize_coords(m_col.group(1))
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
-        inspect_client = session.get_client() if params.inspect else None
+        escort_ships = parse_colonize_escort_ships(params.ships)
+        cargo_res = parse_colonize_cargo(params.cargo)
         state = session.resolve_fleet_command_state(pid, is_spy=True)
-        if pid is None:
-            col_p = next(
-                (
-                    p
-                    for p in state.planets
-                    if normalize_planet_type(p) != "raid" and safe_api_int(p.ships.get("s8", 0)) > 0
-                ),
-                None,
-            ) or next((p for p in state.planets if safe_api_int(p.ships.get("s8", 0)) > 0), None)
-            planet = col_p or bridge.ctx.resolve_planet(state, None)
-        else:
-            planet = bridge.ctx.resolve_planet(state, pid)
-        planned = PlannedAction(
-            priority="P2",
-            kind="COLONIZE_INSPECT" if params.inspect else "COLONIZE",
-            planet_id=planet.planet_id,
-            planet_coords=planet.coords,
-            target_id=8,
-            target_level=1,
-            target_name=f"Colonize -> {norm_target}",
-            reason="API colonize inspect" if params.inspect else "API colonize command",
-            executable_now=True,
+        planet = select_colonize_origin_planet(bridge, state, pid, escort_ships)
+        planned = build_colonize_planned_action(
+            planet,
+            norm_target,
+            raid_colony=params.raid_colony,
+            inspect=params.inspect,
+            escort_ships=escort_ships,
+            cargo_res=cargo_res,
         )
-        if not eff_dry_run and not bridge.ctx.live_executor.allow_colonize:
+        if not params.raid_colony and not eff_dry_run and not bridge.ctx.live_executor.allow_colonize:
             return bridge.execute_and_summarize_browser(
                 "colonize", session.exec_client(planned), state, planned, dry_run=eff_dry_run
             )
@@ -286,7 +283,23 @@ def _cmd_colonize(bridge: BrowserBridgeFacade, params: ColonizeParams) -> dict[s
                 planned=replace(planned, reason="Own colony safety check", executable_now=False),
                 state=state,
             )
-        client = inspect_client if params.inspect else session.exec_client(planned)
+        if params.raid_colony:
+            allowance_err = check_raid_colony_allowance_error(bridge, state)
+            if allowance_err is not None:
+                return aborted_action_response(
+                    bridge,
+                    cmd="colonize",
+                    dry_run=eff_dry_run,
+                    validated=False,
+                    message=allowance_err,
+                    planned=replace(planned, reason="Raid-colony allowance guard", executable_now=False),
+                    state=state,
+                )
+            if not eff_dry_run and not bridge.ctx.live_executor.allow_colonize:
+                return bridge.execute_and_summarize_browser(
+                    "colonize", session.exec_client(planned), state, planned, dry_run=eff_dry_run
+                )
+        client = session.get_client() if params.inspect else session.exec_client(planned)
         return bridge.execute_and_summarize_browser(
             "colonize",
             client,
@@ -299,7 +312,12 @@ def _cmd_colonize(bridge: BrowserBridgeFacade, params: ColonizeParams) -> dict[s
     return run_browser_command(
         bridge,
         "colonize",
-        {"dry_run": eff_dry_run, "inspect": params.inspect, "refresh": params.refresh},
+        {
+            "dry_run": eff_dry_run,
+            "inspect": params.inspect,
+            "raid_colony": params.raid_colony,
+            "refresh": params.refresh,
+        },
         _run,
     )
 
