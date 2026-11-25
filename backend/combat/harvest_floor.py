@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 import math
 import re
 from typing import Protocol
@@ -17,6 +18,10 @@ from backend.core.catalog import safe_finite_float, safe_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.event_rules import resolve_rubblefields_event_state
+from backend.core.galaxy_budget import (
+    resolve_recycle_galaxy_hit_price_res,
+    should_reject_recycle_by_galaxy_hit_price,
+)
 from backend.core.model import GameState, PlanetState, extract_in_flight_recycle_coords, normalize_planet_type
 from backend.core.page_cost import (
     DEFAULT_PAGE_PRICE_RES,
@@ -185,6 +190,63 @@ def _collect_debris_targets(state: GameState, own_coords: set[str], in_flight_re
     return debris_targets
 
 
+@dataclass(frozen=True)
+class RecycleCostGate:
+    """Combined page-cost + galaxy-hit-price rejection gate for `RECYCLE`."""
+
+    page_threshold: float
+    hit_enabled: bool
+    hit_price_res: float
+    is_night: bool
+
+    def rejects(
+        self,
+        *,
+        known_debris: int,
+        exp_rubble: int,
+        is_event: bool = False,
+        is_tutorial: bool = False,
+    ) -> bool:
+        """Return True when the debris target fails either cost or galaxy-hit-price gate."""
+        return should_reject_recycle_by_page_cost(
+            known_debris=known_debris,
+            exp_rubble=exp_rubble,
+            threshold_res=self.page_threshold,
+            is_event=is_event,
+            is_tutorial=is_tutorial,
+        ) or should_reject_recycle_by_galaxy_hit_price(
+            known_debris=known_debris,
+            exp_rubble=exp_rubble,
+            hit_price_res=self.hit_price_res,
+            is_night=self.is_night,
+            is_event=is_event,
+            is_tutorial=is_tutorial,
+            enabled=self.hit_enabled,
+        )
+
+
+def extract_recycle_cost_gate(
+    state: GameState | None,
+    cfg: StrategyConfig,
+    *,
+    ref_now: float | None = None,
+) -> RecycleCostGate:
+    """Resolve `RecycleCostGate` from state/ref_now clock and `StrategyConfig`."""
+    _, _, _, page_threshold = extract_recycle_page_cost_params(state, cfg)
+    eff_now: float | None = None
+    if ref_now is not None and float(ref_now) > 0.0:
+        eff_now = float(ref_now)
+    elif state is not None and state.timestamp and float(state.timestamp) > 0.0:
+        eff_now = float(state.timestamp)
+    hit_enabled, hit_price_res, is_night = resolve_recycle_galaxy_hit_price_res(cfg, now_ts=eff_now)
+    return RecycleCostGate(
+        page_threshold=page_threshold,
+        hit_enabled=hit_enabled,
+        hit_price_res=hit_price_res,
+        is_night=is_night,
+    )
+
+
 def _eval_target_floor_vs_page_cost(
     state: GameState,
     cfg: StrategyConfig,
@@ -196,7 +258,7 @@ def _eval_target_floor_vs_page_cost(
     per_rec_cap: int,
     miner_spec: int,
     debris_count: int,
-    page_threshold: float,
+    cost_gate: RecycleCostGate,
     is_tut: bool,
 ) -> tuple[str, float, float]:
     any_valid = False
@@ -215,9 +277,7 @@ def _eval_target_floor_vs_page_cost(
         if floor > 0.0 and rph < floor - 1e-6:
             best_rej_rph = max(best_rej_rph, rph)
             continue
-        if should_reject_recycle_by_page_cost(
-            known_debris=known, exp_rubble=exp_rubble, threshold_res=page_threshold, is_event=False, is_tutorial=is_tut
-        ):
+        if cost_gate.rejects(known_debris=known, exp_rubble=exp_rubble, is_event=False, is_tutorial=is_tut):
             saw_page_rej = True
             best_page_flight_s = flight_s if best_page_flight_s <= 0.0 else min(best_page_flight_s, flight_s)
             continue
@@ -268,7 +328,8 @@ def summarize_recycle_rejections(
         per_rec_cap=per_rec_cap,
         miner_spec=miner_spec,
     )
-    _, _price_res, est_pages_rec, page_threshold = extract_recycle_page_cost_params(state, cfg)
+    _, _price_res, est_pages_rec, _page_threshold = extract_recycle_page_cost_params(state, cfg)
+    cost_gate = extract_recycle_cost_gate(state, cfg)
     is_tut = bool(getattr(state, "tutorial", None) is not None and not getattr(state.tutorial, "can_complete", False))
     floor_cnt, floor_val_day, page_cnt, pages_saved_h = 0, 0.0, 0, 0.0
 
@@ -285,7 +346,7 @@ def summarize_recycle_rejections(
             per_rec_cap=per_rec_cap,
             miner_spec=miner_spec,
             debris_count=len(debris_targets),
-            page_threshold=page_threshold,
+            cost_gate=cost_gate,
             is_tut=is_tut,
         )
         if verdict == "page_cost":
@@ -342,8 +403,10 @@ def summarize_harvest_floor_rejections(
 
 __all__ = [
     "MAX_RECYCLE_OUTBOUND_SECONDS",
+    "RecycleCostGate",
     "debris_known_amount",
     "effective_colony_harvest_floor",
+    "extract_recycle_cost_gate",
     "extract_yardstick_page_cost_meta",
     "summarize_harvest_floor_rejections",
     "summarize_recycle_rejections",

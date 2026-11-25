@@ -15,7 +15,7 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
-from backend.core.page_purpose import PAGE_LEDGER
+from backend.core.page_purpose import PAGE_LEDGER, galaxy_views_snapshot
 from backend.db.repos import PLAN_EVAL_SAMPLE_SECONDS
 from backend.planner import ai as ai_mod
 from backend.planner.plan_eval import build_plan_eval_sample
@@ -193,7 +193,11 @@ def record_plan_eval_sample(
         if isinstance(empire, dict):
             empire["runtime"] = _runtime_block(ctx, active_rec, now)
             # Pages loaded since this process started, by purpose; `runtime.boot_id` says which process.
-            empire["pages"] = {**PAGE_LEDGER.snapshot(), "galaxy_stepper_counted": True}
+            empire["pages"] = {
+                **PAGE_LEDGER.snapshot(),
+                "galaxy_stepper_counted": True,
+                "galaxy_views": galaxy_views_snapshot(),
+            }
             game_stats = get_game_stats_for_plan_eval(ctx)
             if game_stats is not None:
                 empire["game_stats"] = game_stats

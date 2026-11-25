@@ -1681,7 +1681,12 @@ class FakeSpaceInvasionServer:
                     "status_color": str(s.get("status_color") or "yellow"),
                 }
                 if s.get("has_debris"):
-                    row["rubble"] = [1000, 1000, 0, 0]
+                    raw_rub = s.get("rubble")
+                    row["rubble"] = (
+                        list(raw_rub)
+                        if isinstance(raw_rub, (list, tuple)) and len(raw_rub) == 4
+                        else [1000, 1000, 0, 0]
+                    )
                 if s.get("asteroid"):
                     row["asteroid"] = True
                 if s.get("colonize"):

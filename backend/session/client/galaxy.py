@@ -80,6 +80,7 @@ class GalaxyNavigator:
             if sys_arg is not None:
                 params.append(f"s={sys_arg}")
             target_url = self._frames.build_internal_url("&".join(params))
+            note_galaxy_views(1)
             try:
                 return self._frames.open_frame_url_with_retry(target_url, expected_action="internalGalaxy")
             except _GALAXY_LOAD_ERRORS as exc:
@@ -97,6 +98,7 @@ class GalaxyNavigator:
         self._frames.switch_frame("F_Navi")
         gal_a = self._state.driver.find_element(By.CSS_SELECTOR, 'a[onclick*="p_galaxy"]')
         self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", gal_a)
+        note_galaxy_views(1)
         try:
             gal_a.click()
         except ElementClickInterceptedException:
@@ -128,7 +130,6 @@ class GalaxyNavigator:
         gal_arg = cap_json_int(max(1, coerce_int(galaxy, 1))) if galaxy is not None else None
         sys_arg = cap_json_int(max(1, coerce_int(system, 1))) if system is not None else None
 
-        note_galaxy_views(1)
         html = self._dom.wait_galaxy_ajax_ready(self._load_galaxy_page(gal_arg, sys_arg))
         self._frames.switch_frame("F_Hauptframe")
         cur_url = self._current_frame_url()
@@ -160,7 +161,6 @@ class GalaxyNavigator:
                     priority=priority,
                 )
                 if switched is not None:
-                    note_galaxy_views(1)
                     html = self._dom.wait_galaxy_ajax_ready(switched)
                     self._dom.record_universe_bounds(html=html)
                     self._frames.switch_frame("F_Hauptframe")

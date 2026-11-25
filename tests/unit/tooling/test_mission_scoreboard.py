@@ -380,6 +380,7 @@ def test_scoreboard_cli_reads_disposable_postgres_and_prints_text_and_strict_jso
     assert d_rec["raids"]["battles_won"] == 1 and d_rec["raids"]["loot_total"] == 2_000_000
     assert d_rec["builders"]["wait_share"] == pytest.approx(1.0)
     assert d_rec["pages"]["total"] == pytest.approx(55.0)  # 45 messages + 10 galaxy stepper loads
+    assert d_rec["galaxy_views"]["has_galaxy_views_ledger"] is False
     assert d_rec["gates"]["detected"] == 1 and d_rec["gates"]["resume_to_first_action_max_s"] == pytest.approx(20.0)
     assert d_rec["slots"]["in_flight_high_mean"] == pytest.approx(14.0)
     assert d_rec["hub_logistics"]["loans"] == 1 and d_rec["hub_logistics"]["loans_cargo_total"] == 400_000
@@ -389,6 +390,7 @@ def test_scoreboard_cli_reads_disposable_postgres_and_prints_text_and_strict_jso
 
     rendered = format_scoreboard(sb)
     assert "ordered 3, finished 1, docked 1" in rendered
+    assert "galaxy hits by kind" in rendered
     assert "02:380:12 100% [pig_iron]" in rendered
     assert "cost of 1 page" in rendered
 

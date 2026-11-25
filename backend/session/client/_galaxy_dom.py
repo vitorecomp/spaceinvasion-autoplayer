@@ -9,6 +9,7 @@ from selenium.common.exceptions import ElementClickInterceptedException
 from selenium.webdriver.common.by import By
 
 from backend.core.coercion import cap_json_int, coerce_int
+from backend.core.page_purpose import note_galaxy_views
 from backend.parsing.galaxy import extract_galaxy_universe_bounds
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._galaxy_js import (
@@ -245,6 +246,7 @@ class GalaxyDomOps:
             if not form_els:
                 return None
             self._state.driver.execute_script("arguments[0].submit();", form_els[0])
+        note_galaxy_views(1)
         return self._frames.wait_frame_ready("F_Hauptframe", expected_action="internalGalaxy", nav_token=nav_token)
 
     def wait_galaxy_step_landed(

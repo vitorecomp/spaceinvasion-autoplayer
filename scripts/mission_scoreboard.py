@@ -48,6 +48,7 @@ from scripts._mission_scoreboard_metrics import (  # noqa: E402
     commander_flow_for_day,
     default_since_for_days,
     extract_manual_config_changes,
+    galaxy_views_for_period,
     gate_economics_summary,
     gates_for_period,
     hub_logistics_for_day,
@@ -158,7 +159,8 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             "(empire_json->'starbases')::text AS starbases_txt, "
             "(empire_json->'starbase_shipyards')::text AS shipyards_txt, "
             "(empire_json->'slot_yardstick')::text AS yardstick_txt, "
-            "(empire_json->'fleet')::text AS fleet_txt "
+            "(empire_json->'fleet')::text AS fleet_txt, "
+            "(empire_json->'pages'->'galaxy_views'->'by_purpose')::text AS galaxy_pages_txt "
             "FROM plan_eval_samples WHERE ts >= %s AND ts < %s ORDER BY ts, id",
             span,
         ),
@@ -349,6 +351,29 @@ def _unpack_samples(
     return bindings, pages, sb_samples, slots, colonies
 
 
+def _extract_galaxy_page_samples(empire_rows: Sequence[tuple[object, ...]]) -> list[PageSample]:
+    out: list[PageSample] = []
+    for erow in empire_rows:
+        if len(erow) > 8 and erow[8] is not None:
+            out.append((_f(erow[0], 0.0), str(erow[2] or ""), _json_float_map(erow[8])))
+    return out
+
+
+def _unpack_battles_series_loot(
+    raw: Mapping[str, Sequence[tuple[object, ...]]],
+) -> tuple[list[SeriesRow], list[LootBucketRow], list[BattleRow]]:
+    series: list[SeriesRow] = [
+        (_f(r[0], 0.0), int(_f(r[1], 0.0)), _f(r[2], 0.0), _f(r[3], 0.0), _f(r[4], 0.0), _f(r[5], 0.0))
+        for r in raw["series"]
+    ]
+    loot: list[LootBucketRow] = [(_f(r[0], 0.0), _f(r[1], 0.0), _f(r[2], 0.0)) for r in raw["loot"]]
+    battles: list[BattleRow] = [
+        (_f(r[0], 0.0), str(r[1] or ""), _f(r[2], 0.0), _f(r[3], 0.0), _f(r[4], 0.0), _f(r[5], 0.0), _f(r[6], 0.0))
+        for r in raw["battles"]
+    ]
+    return series, loot, battles
+
+
 def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -> dict[str, object]:
     """Compute the per-UTC-day mission scoreboard and rolling gate economics from one read-only pass."""
     from backend.core import catalog as game_data
@@ -358,27 +383,12 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     sb_info = game_data.SHIPS.get(game_data.SHIP_SLUG_BY_KEY.get(f"s{_STARBASE_SHIP_ID}", ""), {})
     sb_cost = _json_float_map(sb_info.get("cost"))
 
-    series: list[SeriesRow] = [
-        (_f(r[0], 0.0), int(_f(r[1], 0.0)), _f(r[2], 0.0), _f(r[3], 0.0), _f(r[4], 0.0), _f(r[5], 0.0))
-        for r in raw["series"]
-    ]
-    loot: list[LootBucketRow] = [(_f(r[0], 0.0), _f(r[1], 0.0), _f(r[2], 0.0)) for r in raw["loot"]]
-    battles: list[BattleRow] = [
-        (
-            _f(r[0], 0.0),
-            str(r[1] or ""),
-            _f(r[2], 0.0),
-            _f(r[3], 0.0),
-            _f(r[4], 0.0),
-            _f(r[5], 0.0),
-            _f(r[6], 0.0),
-        )
-        for r in raw["battles"]
-    ]
+    series, loot, battles = _unpack_battles_series_loot(raw)
     sb_orders, attack_ts, all_action_ts, non_sweep_action_ts, raid_waits, transports = _unpack_actions(raw["actions"])
     bindings, page_samples, sb_samples, slot_samples, colonies = _unpack_samples(
         raw["empire_samples"], raw["colony_samples"], raw["snapshot_starbases"], sb_cost
     )
+    galaxy_page_samples = _extract_galaxy_page_samples(raw["empire_samples"])
     gate_events: list[GateEventRow] = [(_f(r[0], 0.0), str(r[1] or "")) for r in raw["gate_events"]]
     sweep_deferred_ts = [ts for ts, kind in gate_events if kind == "sweep_deferred_tick"]
     intervals = pair_gate_intervals(gate_events, until=until)
@@ -424,6 +434,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "raids": raids_for_day(attack_ts, battles, day),
                 "builders": builder_waits_for_day(colonies, bindings, day),
                 "pages": pg,
+                "galaxy_views": galaxy_views_for_period(galaxy_page_samples, day),
                 "gates": gt,
                 "slots": slots_for_day(slot_samples, day),
                 "hub_logistics": hub_logistics_for_day(transports, day),
@@ -536,6 +547,14 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         if bool(pg.get("has_page_ledger"))
         else f"- (pre-ledger; {int(_f(pg.get('galaxy_scan_rows'), 0.0))} galaxy scan rows)"
     )
+    gv = _json_obj(rec.get("galaxy_views"))
+    gv_by_k = _json_obj(gv.get("by_kind"))
+    gv_parts = ", ".join(f"{k} {int(_f(v, 0.0)):,}" for k, v in gv_by_k.items()) or "-"
+    gv_line = (
+        f"{_num(gv.get('total'))} (non-sweep {_num(gv.get('non_sweep_total'))}): {gv_parts}"
+        if bool(gv.get("has_galaxy_views_ledger"))
+        else "-"
+    )
     per_col_raw = bld.get("per_colony")
     col_items = per_col_raw if isinstance(per_col_raw, Sequence) and not isinstance(per_col_raw, (str, bytes)) else ()
     col_bits = [
@@ -563,6 +582,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"({int(_f(bld.get('colonies_over_10pct'), 0.0))} colonies >=10%); missing {_shares(bld.get('shortfall_by_resource'))}",
         f"    top waiting colonies       {', '.join(col_bits) or 'none'}",
         f"  pages by purpose             {pg_line}",
+        f"  galaxy hits by kind          {gv_line}",
         f"  gates & hours stopped        {int(_f(gt.get('detected'), 0.0))} detected, "
         f"{int(_f(gt.get('cleared'), 0.0))} cleared, {_num(gt.get('hours_stopped'), digits=2)} h stopped "
         f"(Solved->1st act max {_num(gt.get('resume_to_first_action_max_s'), digits=0, suffix='s')}); "

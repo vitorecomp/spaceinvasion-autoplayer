@@ -626,17 +626,18 @@ class TestTier2R2(unittest.TestCase):
             self.assertIn("bash", blocked["message"].lower())
             self.assertEqual(len(attack_fleets()), 3)
 
-            # A yellow inactive player stays exempt past 3 raids. A Spacia does not: the live server refuses
-            # the fourth attack within 24 hours, so the tracker stops it before a fleet is sent.
-            for idx in range(4):
+            # A yellow inactive player stays exempt past 3 raids (run 6 raids so >48 page views trigger >=2 60s rollovers).
+            # A Spacia does not: the live server refuses the fourth attack within 24 hours, so the tracker stops it before a fleet is sent.
+            for idx in range(6):
                 ok_y = h.api.send_command({"command": "attack", "target_coords": "02:380:04", "dry_run": False})
-                ok_s = h.api.send_command({"command": "attack", "target_coords": "02:380:09", "dry_run": False})
                 self.assertTrue(ok_y["executed"], ok_y)
-                if idx < 3:
-                    self.assertTrue(ok_s["executed"], ok_s)
-                else:
-                    self.assertFalse(ok_s["executed"], ok_s)
-                    self.assertIn("bash", ok_s["message"].lower())
+                if idx < 4:
+                    ok_s = h.api.send_command({"command": "attack", "target_coords": "02:380:09", "dry_run": False})
+                    if idx < 3:
+                        self.assertTrue(ok_s["executed"], ok_s)
+                    else:
+                        self.assertFalse(ok_s["executed"], ok_s)
+                        self.assertIn("bash", ok_s["message"].lower())
 
             # Verify PageViewLimiter rolled over FakeClock cleanly across >24 views and never exceeded 24 views in any 60s window.
             # Note: 59.5s window accounts for ~1ms FakeClock pre-acquire vs post-render jitter while killing any >24/60s mutant.

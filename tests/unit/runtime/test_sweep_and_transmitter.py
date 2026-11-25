@@ -1128,7 +1128,7 @@ class TestSweepAndTransmitter(unittest.TestCase):
         _fake_dispatch_spy.__module__ = "backend.session.client"
         fake_browser.dispatch_galaxy_spy = _fake_dispatch_spy
 
-        exec_inst = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0))
+        exec_inst = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0), spy_via_galaxy_bar=True)
         probe_act = spy_acts[0]
         probe_act_08 = type(probe_act)(
             priority="P2",
