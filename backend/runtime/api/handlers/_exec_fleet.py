@@ -58,6 +58,7 @@ class ColonizeParams:
     target_coords: object = None
     planet_id: object = None
     dry_run: bool = False
+    inspect: bool = False
     refresh: bool = False
 
 
@@ -237,6 +238,8 @@ def _cmd_recycle(bridge: BrowserBridgeFacade, params: RecycleParams) -> dict[str
 
 
 def _cmd_colonize(bridge: BrowserBridgeFacade, params: ColonizeParams) -> dict[str, object]:
+    eff_dry_run = True if params.inspect else params.dry_run
+
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         if not isinstance(params.target_coords, str):
             raise ApiRequestError("'colonize' command requires 'target_coords' formatted as GG:SSS:PP.")
@@ -245,41 +248,60 @@ def _cmd_colonize(bridge: BrowserBridgeFacade, params: ColonizeParams) -> dict[s
             raise ApiRequestError("'colonize' command requires 'target_coords' formatted as GG:SSS:PP.")
         norm_target = normalize_coords(m_col.group(1))
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
+        inspect_client = session.get_client() if params.inspect else None
         state = session.resolve_fleet_command_state(pid, is_spy=True)
         if pid is None:
-            col_p = next((p for p in state.planets if safe_api_int(p.ships.get("s8", 0)) > 0), None)
+            col_p = next(
+                (
+                    p
+                    for p in state.planets
+                    if normalize_planet_type(p) != "raid" and safe_api_int(p.ships.get("s8", 0)) > 0
+                ),
+                None,
+            ) or next((p for p in state.planets if safe_api_int(p.ships.get("s8", 0)) > 0), None)
             planet = col_p or bridge.ctx.resolve_planet(state, None)
         else:
             planet = bridge.ctx.resolve_planet(state, pid)
         planned = PlannedAction(
             priority="P2",
-            kind="COLONIZE",
+            kind="COLONIZE_INSPECT" if params.inspect else "COLONIZE",
             planet_id=planet.planet_id,
             planet_coords=planet.coords,
             target_id=8,
             target_level=1,
             target_name=f"Colonize -> {norm_target}",
-            reason="API colonize command",
+            reason="API colonize inspect" if params.inspect else "API colonize command",
             executable_now=True,
         )
-        if not params.dry_run and not bridge.ctx.live_executor.allow_colonize:
+        if not eff_dry_run and not bridge.ctx.live_executor.allow_colonize:
             return bridge.execute_and_summarize_browser(
-                "colonize", session.exec_client(planned), state, planned, dry_run=params.dry_run
+                "colonize", session.exec_client(planned), state, planned, dry_run=eff_dry_run
             )
         if any(normalize_coords(p.coords) == norm_target for p in state.planets):
             return aborted_action_response(
                 bridge,
                 cmd="colonize",
-                dry_run=params.dry_run,
+                dry_run=eff_dry_run,
                 message=f"Aborted: {norm_target} is already one of your own planets.",
                 planned=replace(planned, reason="Own colony safety check", executable_now=False),
                 state=state,
             )
+        client = inspect_client if params.inspect else session.exec_client(planned)
         return bridge.execute_and_summarize_browser(
-            "colonize", session.exec_client(planned), state, planned, dry_run=params.dry_run
+            "colonize",
+            client,
+            state,
+            planned,
+            dry_run=eff_dry_run,
+            return_home=not eff_dry_run,
         )
 
-    return run_browser_command(bridge, "colonize", {"dry_run": params.dry_run, "refresh": params.refresh}, _run)
+    return run_browser_command(
+        bridge,
+        "colonize",
+        {"dry_run": eff_dry_run, "inspect": params.inspect, "refresh": params.refresh},
+        _run,
+    )
 
 
 def register_fleet_core_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:

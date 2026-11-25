@@ -351,7 +351,7 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._missions.execute_spy(client, state, act, active_planet_confirmed=active_planet_confirmed)
         elif kind == "RECYCLE":
             res = self._missions.execute_recycle(client, state, act, active_planet_confirmed=active_planet_confirmed)
-        elif kind == "COLONIZE":
+        elif kind in ("COLONIZE", "COLONIZE_INSPECT"):
             res = self._missions.execute_colonize(client, state, act, active_planet_confirmed=active_planet_confirmed)
         elif kind == "TRANSPORT":
             res = self._missions.execute_transport(client, state, act, active_planet_confirmed=active_planet_confirmed)

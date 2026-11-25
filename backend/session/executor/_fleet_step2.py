@@ -15,7 +15,7 @@ from selenium.webdriver.common.by import By
 
 from backend.core import catalog
 from backend.core.model import PlannedAction
-from backend.core.redaction import redact_sensitive, redact_text
+from backend.core.redaction import redact_sensitive
 from backend.parsing.fleet_page import parse_send_fleet_mission_block
 from backend.parsing.models import Resources
 from backend.session.client._protocols import WebElementLike
@@ -24,6 +24,7 @@ from backend.session.executor._fleet_errors import log_fleet_diag, pick_send_fle
 from backend.session.executor._fleet_radio import collect_available_mission_radio_values, match_mission_radio
 from backend.session.executor._fleet_step1 import pace_and_mark_nav
 from backend.session.executor._fleet_step2_checks import build_missing_radio_result
+from backend.session.executor._fleet_step2_controls import build_step2_inspect_details
 from backend.session.executor._fleet_step2_escape import fill_escape_step2_cargo
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult
@@ -362,23 +363,24 @@ def inspect_step2_mission_form(
     if val_err is None and not launch_btn_found:
         val_err = f"{mission_kind.title()} launch button not found on internalSendFleet."
 
-    details: dict[str, object] = {
-        "origin_planet_id": int(action.planet_id),
-        "origin_coords": coords_s,
-        "target_coords": target_coords,
-        "ships": {str(k): int(v) for k, v in ships_to_send.items() if int(v) > 0},
-        "form_css": eff_form_css,
-        "escape_radio_found": mission_radio is not None,
-        "escape_radio_selected": radio_selected,
-        "escape_radio_val": str(mission_radio.get_attribute("value") or "") if mission_radio is not None else None,
-        "escape_radio_id": str(mission_radio.get_attribute("id") or "") if mission_radio is not None else None,
-        "launch_button_found": launch_btn_found,
-        "available_missions": collect_available_mission_radio_values(eff_soup),
-        "cargo_inputs_found": _collect_cargo_input_names(eff_soup, eff_form_css),
-        "step2_block": block[0] if block is not None else None,
-        "page_text": redact_text(" ".join(eff_soup.get_text(" ", strip=True).split()))[:4000],
-        "html": redact_text(eff_html),
-    }
+    details = build_step2_inspect_details(
+        origin_planet_id=int(action.planet_id),
+        coords_s=coords_s,
+        target_coords=target_coords,
+        ships_to_send=ships_to_send,
+        eff_form_css=eff_form_css,
+        launch_btn_found=launch_btn_found,
+        available_missions=collect_available_mission_radio_values(eff_soup),
+        cargo_inputs_found=_collect_cargo_input_names(eff_soup, eff_form_css),
+        step2_block=block[0] if block is not None else None,
+        eff_html=eff_html,
+        eff_soup=eff_soup,
+        mission_kind=mission_kind,
+        mission_radio_found=mission_radio is not None,
+        radio_selected=radio_selected,
+        radio_val=str(mission_radio.get_attribute("value") or "") if mission_radio is not None else None,
+        radio_id=str(mission_radio.get_attribute("id") or "") if mission_radio is not None else None,
+    )
     msg = (
         f"[DRY-RUN] {mission_kind.title()} Step 2 ready on [{coords_s}] -> [{target_coords}] "
         f"({sum(int(v) for v in ships_to_send.values() if int(v) > 0)} ships, launch not clicked)."

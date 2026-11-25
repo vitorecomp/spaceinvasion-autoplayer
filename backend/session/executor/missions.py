@@ -207,15 +207,17 @@ class MissionRunner:
         action: PlannedAction | PlannedActionLike,
         *,
         active_planet_confirmed: bool = True,
+        inspect: bool = False,
     ) -> ExecutionResult:
         """Dispatch a single colony ship (`s8`) to settle an uninhabited planet slot."""
         act = coerce_action(action)
+        eff_dry = bool(inspect or act.kind == "COLONIZE_INSPECT" or self._ctx.dry_run)
         planet = find_origin_planet(state, act.planet_id)
         avail = catalog.cap_json_int(catalog.safe_int(planet.ships.get("s8", 0), 0)) if planet is not None else 0
         if avail <= 0:
             return ExecutionResult(
                 executed=False,
-                dry_run=False,
+                dry_run=eff_dry,
                 action=act,
                 message=f"Aborted: no colony ship (s8) stationed on [{safe_str(act.planet_coords)}].",
             )
@@ -226,6 +228,7 @@ class MissionRunner:
             ships_to_send={"s8": 1},
             mission_kind="COLONIZE",
             active_planet_confirmed=active_planet_confirmed,
+            dry_run=eff_dry,
         )
 
     def execute_transport(

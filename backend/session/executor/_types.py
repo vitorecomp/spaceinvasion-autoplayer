@@ -166,7 +166,7 @@ def format_dry_run_suffix(action: PlannedAction) -> str:
         return f" ({max(1, catalog.cap_json_int(catalog.safe_int(action.target_level, 1)))}x s10)"
     if action.kind == "RECYCLE":
         return f" ({max(1, catalog.cap_json_int(catalog.safe_int(action.target_level, 1)))}x s11)"
-    if action.kind == "COLONIZE":
+    if action.kind in ("COLONIZE", "COLONIZE_INSPECT"):
         return " (1x s8)"
     if action.kind == "TRANSPORT":
         c = action.cost
@@ -216,6 +216,7 @@ SUPPORTED_EXECUTOR_KINDS: frozenset[str] = frozenset(
         "STATION",
         "RECYCLE",
         "COLONIZE",
+        "COLONIZE_INSPECT",
         "ATTACK",
     }
 )
@@ -227,6 +228,7 @@ DRY_INSPECT_KINDS: frozenset[str] = frozenset(
         "ALIEN_ATTACK",
         "ALIEN_PROBE",
         "ESCAPE_FLIGHT",
+        "COLONIZE_INSPECT",
         "SPACE_PASS_CLAIM",
         "SPECIALIZATION_SPEND",
         "MERCHANT_TRADE",

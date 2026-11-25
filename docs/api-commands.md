@@ -295,6 +295,7 @@ Send a colony ship to settle target coordinates.
 | `target_coords` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
+| `inspect` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
 
 ## `colony_candidates`

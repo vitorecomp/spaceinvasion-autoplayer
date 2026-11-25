@@ -1,0 +1,235 @@
+"""Step 2 (`internalSendFleet`) form-control inspection and HTML secret scrubbing helpers."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import re
+
+from bs4 import BeautifulSoup
+from bs4.element import NavigableString, Tag
+
+from backend.core.redaction import is_secret_dict_key, redact_text
+
+_INPUT_TAG_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
+_NAME_OR_ID_ATTR_RE = re.compile(r"""\b(?:name|id)\s*=\s*(?:(["'])(.*?)\1|([^\s>"'/=]+))""", re.IGNORECASE)
+_VALUE_ATTR_RE = re.compile(r"""(\bvalue\s*=\s*)(["'])(.*?)(\2)""", re.IGNORECASE | re.DOTALL)
+_CONTROL_TAGS: tuple[str, ...] = ("input", "select", "textarea", "button")
+_SKIP_LABEL_PARENTS: frozenset[str] = frozenset({"option", "select", "textarea", "script", "style"})
+_CONTAINER_SCOPES: tuple[str, ...] = ("td", "th", "li", "span", "p", "dd", "tr", "div")
+
+
+def _is_secret_control_attr(attr_name: str) -> bool:
+    low = attr_name.strip().lower()
+    return bool(low) and (is_secret_dict_key(low) or low == "token" or low.endswith("_token"))
+
+
+def _scrub_secret_input_tag(match: re.Match[str]) -> str:
+    tag_html = match.group(0)
+    is_pw = bool(re.search(r"""\btype\s*=\s*(["']?)password\1""", tag_html, re.IGNORECASE))
+    is_secret_name = any(
+        _is_secret_control_attr(m.group(2) if m.group(2) is not None else (m.group(3) or ""))
+        for m in _NAME_OR_ID_ATTR_RE.finditer(tag_html)
+    )
+    if not (is_pw or is_secret_name):
+        return tag_html
+    return _VALUE_ATTR_RE.sub(lambda vm: f"{vm.group(1)}{vm.group(2)}REDACTED{vm.group(4)}", tag_html)
+
+
+def redact_step2_html(raw_html: str) -> str:
+    """Redact Step 2 URLs/tokens and secret `<input>` values without reformatting safe markup."""
+    redacted = redact_text(raw_html or "")
+    return _INPUT_TAG_RE.sub(_scrub_secret_input_tag, redacted)
+
+
+def _collapse_ws(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _non_select_text(node: Tag) -> str:
+    parts: list[str] = []
+    for desc in node.descendants:
+        if isinstance(desc, NavigableString):
+            parent_name = desc.parent.name if isinstance(desc.parent, Tag) else ""
+            if parent_name not in _SKIP_LABEL_PARENTS:
+                chunk = str(desc)
+                if chunk.strip():
+                    parts.append(chunk)
+    return _collapse_ws(" ".join(parts))
+
+
+def _is_non_hidden_control(node: Tag) -> bool:
+    if node.name != "input":
+        return True
+    return str(node.get("type") or "text").strip().lower() != "hidden"
+
+
+def _resolve_control_label(el: Tag, for_labels: Mapping[str, str], ctrl_type: str) -> str:
+    el_id = str(el.get("id") or "").strip()
+    if el_id and for_labels.get(el_id):
+        return for_labels[el_id]
+    lbl_parent = el.find_parent("label")
+    if isinstance(lbl_parent, Tag):
+        lbl_txt = _non_select_text(lbl_parent)
+        if lbl_txt:
+            return redact_text(lbl_txt)[:240]
+    if el.name == "button":
+        btn_txt = _collapse_ws(el.get_text(" ", strip=True))
+        if btn_txt:
+            return redact_text(btn_txt)[:240]
+    for attr_name in ("aria-label", "title", "placeholder"):
+        raw_attr = str(el.get(attr_name) or "").strip()
+        if raw_attr:
+            return redact_text(_collapse_ws(raw_attr))[:240]
+    if ctrl_type != "hidden":
+        for scope_name in _CONTAINER_SCOPES:
+            container = el.find_parent(scope_name)
+            if not isinstance(container, Tag):
+                continue
+            visible_ctrls = [c for c in container.find_all(_CONTROL_TAGS) if _is_non_hidden_control(c)]
+            if len(visible_ctrls) <= 1:
+                ctx_txt = _non_select_text(container)
+                if ctx_txt:
+                    return redact_text(ctx_txt)[:240]
+    return ""
+
+
+def _collect_select_options(select_tag: Tag) -> list[dict[str, object]]:
+    opts: list[dict[str, object]] = []
+    for opt in select_tag.find_all("option"):
+        raw_val = str(opt.get("value")) if opt.has_attr("value") else _collapse_ws(opt.get_text(" ", strip=True))
+        opt_txt = _collapse_ws(opt.get_text(" ", strip=True))
+        opts.append(
+            {
+                "value": redact_text(raw_val),
+                "text": redact_text(opt_txt),
+                "selected": bool(opt.has_attr("selected")),
+                "disabled": bool(opt.has_attr("disabled")),
+            }
+        )
+    return opts
+
+
+def _resolve_control_value(el: Tag, *, ctrl_type: str, is_secret: bool) -> str:
+    if is_secret:
+        return "REDACTED"
+    if el.name == "select":
+        sel_opt = next((o for o in el.find_all("option") if o.has_attr("selected")), None)
+        if isinstance(sel_opt, Tag):
+            raw = str(sel_opt.get("value")) if sel_opt.has_attr("value") else sel_opt.get_text(" ", strip=True)
+            return redact_text(_collapse_ws(raw))
+        return ""
+    if el.name == "textarea":
+        return redact_text(_collapse_ws(el.get_text(" ", strip=True)))
+    return redact_text(str(el.get("value") or ""))
+
+
+def collect_step2_form_controls(
+    eff_soup: BeautifulSoup,
+    eff_form_css: str,
+    *,
+    selected_radio_id: str = "",
+    selected_radio_val: str = "",
+    selected_radio_checked: bool = False,
+) -> list[dict[str, object]]:
+    """Collect every redacted input, radio, checkbox, select (+ options), textarea, and button on Step 2."""
+    send_form = eff_soup.select_one(eff_form_css) if eff_form_css else None
+    send_elem_ids = {id(t) for t in send_form.find_all(list(_CONTROL_TAGS))} if isinstance(send_form, Tag) else set()
+    for_labels: dict[str, str] = {}
+    for lbl in eff_soup.find_all("label"):
+        raw_for = lbl.get("for")
+        if isinstance(raw_for, str) and raw_for.strip():
+            lbl_txt = _non_select_text(lbl)
+            if lbl_txt:
+                for_labels[raw_for.strip()] = redact_text(lbl_txt)[:240]
+
+    controls: list[dict[str, object]] = []
+    for el in eff_soup.find_all(list(_CONTROL_TAGS)):
+        ctrl_type = str(el.get("type") or ("select" if el.name == "select" else el.name)).strip().lower()
+        name = str(el.get("name") or "").strip()
+        el_id = str(el.get("id") or "").strip()
+        is_secret = _is_secret_control_attr(name) or _is_secret_control_attr(el_id) or (ctrl_type == "password")
+        parent_form = el.find_parent("form")
+        form_id = str(parent_form.get("id") or "").strip() if isinstance(parent_form, Tag) else ""
+
+        entry: dict[str, object] = {
+            "tag": el.name,
+            "type": ctrl_type,
+            "name": name,
+            "id": el_id,
+            "form_id": form_id,
+            "in_send_form": id(el) in send_elem_ids,
+            "value": _resolve_control_value(el, ctrl_type=ctrl_type, is_secret=is_secret),
+            "label": _resolve_control_label(el, for_labels, ctrl_type),
+            "disabled": bool(el.has_attr("disabled")),
+            "hidden": ctrl_type == "hidden",
+        }
+        if ctrl_type in ("radio", "checkbox"):
+            raw_val = str(el.get("value") or "")
+            checked = bool(el.has_attr("checked"))
+            if ctrl_type == "radio" and (
+                (selected_radio_id and el_id == selected_radio_id)
+                or (name == "mission" and selected_radio_val and raw_val == selected_radio_val)
+            ):
+                checked = bool(selected_radio_checked)
+            entry["checked"] = checked
+        if el.name == "select":
+            entry["options"] = _collect_select_options(el)
+        controls.append(entry)
+    return controls
+
+
+def build_step2_inspect_details(
+    *,
+    origin_planet_id: int,
+    coords_s: str,
+    target_coords: str,
+    ships_to_send: Mapping[str, int],
+    eff_form_css: str,
+    launch_btn_found: bool,
+    available_missions: list[str],
+    cargo_inputs_found: Mapping[str, str],
+    step2_block: str | None,
+    eff_html: str,
+    eff_soup: BeautifulSoup,
+    mission_kind: str,
+    mission_radio_found: bool,
+    radio_selected: bool,
+    radio_val: str | None,
+    radio_id: str | None,
+) -> dict[str, object]:
+    """Assemble redacted Step 2 inspection payload preserving legacy escape keys or generic form controls."""
+    details: dict[str, object] = {
+        "origin_planet_id": int(origin_planet_id),
+        "origin_coords": coords_s,
+        "target_coords": target_coords,
+        "ships": {str(k): int(v) for k, v in ships_to_send.items() if int(v) > 0},
+        "form_css": eff_form_css,
+        "launch_button_found": launch_btn_found,
+        "available_missions": available_missions,
+        "cargo_inputs_found": dict(cargo_inputs_found),
+        "step2_block": step2_block,
+        "page_text": redact_text(" ".join(eff_soup.get_text(" ", strip=True).split()))[:4000],
+        "html": redact_step2_html(eff_html),
+    }
+    if mission_kind in ("ESCAPE", "ESCAPE_FLIGHT"):
+        details["escape_radio_found"] = mission_radio_found
+        details["escape_radio_selected"] = radio_selected
+        details["escape_radio_val"] = radio_val
+        details["escape_radio_id"] = radio_id
+        return details
+    details["mission_kind"] = mission_kind
+    details["mission_radio_found"] = mission_radio_found
+    details["mission_radio_selected"] = radio_selected
+    details["mission_radio_val"] = radio_val
+    details["mission_radio_id"] = radio_id
+    details["form_controls"] = collect_step2_form_controls(
+        eff_soup,
+        eff_form_css,
+        selected_radio_id=radio_id or "",
+        selected_radio_val=radio_val or "",
+        selected_radio_checked=radio_selected,
+    )
+    return details
+
+
+__all__ = ["build_step2_inspect_details", "collect_step2_form_controls", "redact_step2_html"]
