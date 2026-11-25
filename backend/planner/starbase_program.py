@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core import catalog
+from backend.core.account_end import extract_account_end_utc, resolve_remaining_end_hours
 from backend.core.coercion import coerce_int, coerce_optional_int
 from backend.core.model import PlannedAction, Resources
-from backend.core.ship_timing import clamp_ship_build_quantity
+from backend.core.ship_timing import clamp_ship_build_quantity, max_ship_order_quantity_before_end
 from backend.planner._starbase_capacity import (
     STARBASE_CAPACITY_PREFIX,
     STARBASE_STOCK_BACKLOG_DAYS,
@@ -52,6 +53,7 @@ from backend.planner._starbase_horizon import (
     STARBASE_SINK_PREFIX,
     cfg_starbase_horizon_hours,
     compute_sink_batch_order,
+    estimate_queued_starbases_before_end,
     summarize_shipyard_horizons,
 )
 
@@ -287,8 +289,12 @@ def _build_squadron_action(
     total: int,
     first_sq: int,
     hub_queued: bool,
+    now_ts: float | None = None,
 ) -> PlannedAction | None:
     if hub_queued:
+        return None
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    if rem_end_h is not None and rem_end_h <= 0.0:
         return None
     cost, offer_ok = _resolve_starbase_ship_offer(hub)
     hub_res = as_resources(hub.resources)
@@ -302,6 +308,18 @@ def _build_squadron_action(
     max_pack = clamp_ship_build_quantity(need, STARBASE_SHIP_ID, wf_level=b9_lvl, micro_level=b17_lvl, speedup=speedup)
     payable = _max_affordable_units(hub_res, cost)
     order_qty = min(max_pack, payable) if payable >= 1 else max_pack
+    max_fit_end = max_ship_order_quantity_before_end(
+        STARBASE_SHIP_ID,
+        wf_level=b9_lvl,
+        micro_level=b17_lvl,
+        speedup=speedup,
+        queued_hours=0.0,
+        rem_end_hours=rem_end_h,
+    )
+    if max_fit_end is not None:
+        if max_fit_end < 1:
+            return None
+        order_qty = min(order_qty, max_fit_end)
     total_cost = Resources(
         pig_iron=cost.pig_iron * order_qty,
         metal=cost.metal * order_qty,
@@ -424,14 +442,101 @@ def _build_planet_sink_action(
     )
 
 
+def _estimate_expected_starbases_at_end(
+    state: _StateProto,
+    config: object | None,
+    *,
+    docked: int,
+    in_flight: int,
+    min_wf: int,
+    rem_end_h: float | None,
+    now_ts: float | None,
+    ai_planner_summary: Mapping[str, object] | None = None,
+) -> tuple[str, float | None, int | None]:
+    end_utc = extract_account_end_utc(config)
+    if not end_utc or rem_end_h is None:
+        return "", None, None
+    hours_left = round(max(0.0, float(rem_end_h)), 2)
+    if isinstance(ai_planner_summary, Mapping):
+        ai_utc = str(ai_planner_summary.get("account_end_utc") or "").strip()
+        raw_exp = ai_planner_summary.get("expected_starbases_at_end")
+        if ai_utc == end_utc and isinstance(raw_exp, (int, float)) and not isinstance(raw_exp, bool):
+            return end_utc, hours_left, max(docked, int(raw_exp))
+    if state is None:
+        return end_utc, hours_left, 0
+    q_done, cap_left = estimate_queued_starbases_before_end(state, rem_end_h=rem_end_h, min_wf=min_wf, ref_now=now_ts)
+    from backend.planner._starbase_capacity import _FLOW_BLDGS, _MINE_BLDGS
+    from backend.planner._starbase_prices import STARBASE_RECIPE
+    from backend.planner.config_optimizer import building_level_flows, solar_cell_energy_per_unit, technology_multiplier
+
+    res_map = state.researches or {}
+    r1 = max(0, coerce_int(res_map.get("r1", 0), 0))
+    r2 = max(0, coerce_int(res_map.get("r2", 0), 0))
+    r2_mult = float(technology_multiplier("r2", r2))
+    sp_raw = getattr(state, "speedup_factor", 1.0)
+    speedup = (
+        float(sp_raw) if isinstance(sp_raw, (int, float)) and not isinstance(sp_raw, bool) and sp_raw > 0.0 else 1.0
+    )
+    stock_p = stock_m = stock_k = stock_s = 0.0
+    mined_pig_hr = b2_cap_hr = kry_hr = spice_hr = 0.0
+    for p in state.planets or ():
+        if str(getattr(p, "planet_type", "normal") or "normal").strip().lower() not in ("normal", ""):
+            continue
+        pr = as_resources(p.resources)
+        stock_p += pr.pig_iron
+        stock_m += pr.metal
+        stock_k += pr.kryptonite
+        stock_s += pr.spice
+        lvls = getattr(p, "buildings", None) or {}
+        temp = coerce_int(getattr(p, "temperature", 0), 0)
+        solar = max(0, coerce_int((getattr(p, "ships", None) or {}).get("s9", 0), 0))
+        totals = [0.0] * 8
+        for bk in _FLOW_BLDGS:
+            lvl = max(0, coerce_int(lvls.get(bk, 0), 0))
+            if lvl <= 0:
+                continue
+            flows = building_level_flows(
+                bk,
+                lvl,
+                {
+                    "speedup_factor": speedup,
+                    "planet_temperature_c": temp,
+                    "r1_mining_tech": r1 if bk in _MINE_BLDGS else 0,
+                    "r2_energy_tech": r2,
+                },
+            )
+            for pos, fv in enumerate(flows):
+                totals[pos] += float(fv)
+        if solar > 0:
+            totals[6] += float(solar) * float(solar_cell_energy_per_unit(temp)) * r2_mult
+        pwr = min(1.0, totals[6] / totals[7]) if totals[7] > 0.0 else 1.0
+        mined_pig_hr += totals[0] * pwr
+        b2_cap_hr += totals[1] * pwr
+        kry_hr += totals[2] * pwr
+        spice_hr += totals[3] * pwr - totals[5]
+    smelted_m = min(b2_cap_hr * rem_end_h, 0.5 * (stock_p + mined_pig_hr * rem_end_h))
+    proj_m = max(0.0, stock_m + smelted_m)
+    proj_k = max(0.0, stock_k + kry_hr * rem_end_h)
+    proj_s = max(0.0, stock_s + spice_hr * rem_end_h)
+    payable = min(
+        int(proj_m // float(STARBASE_RECIPE[1])),
+        int(proj_k // float(STARBASE_RECIPE[2])),
+        int(proj_s // float(STARBASE_RECIPE[3])),
+    )
+    return end_utc, hours_left, max(docked, docked + in_flight + q_done + min(cap_left, max(0, payable)))
+
+
 def summarize_starbases(
     state: _StateProto | None,
     config: object | None = None,
     *,
     now_ts: float | None = None,
+    ai_planner_summary: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Summarize starbase counts, hub `b9`, program `phase`, and per-shipyard queue horizon."""
+    """Summarize starbase counts, hub `b9`, program `phase`, queue horizon, and optional end-date forecast."""
     horizon_h = round(cfg_starbase_horizon_hours(config), 2)
+    end_utc = extract_account_end_utc(config)
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
     if state is None:
         return {
             "docked": 0,
@@ -440,9 +545,12 @@ def summarize_starbases(
             "hub_planet_id": None,
             "hub_b9": 0,
             "phase": "waiting_research",
-            "horizon_hours": horizon_h,
+            "horizon_hours": round(min(horizon_h, rem_end_h) if rem_end_h is not None else horizon_h, 2),
             "queued_hours": 0.0,
             "shipyards": [],
+            "account_end_utc": end_utc,
+            "end_hours_left": round(rem_end_h, 2) if rem_end_h is not None else None,
+            "expected_starbases_at_end": 0 if (end_utc and rem_end_h is not None) else None,
         }
     docked, in_flight, queued = starbase_counts(state, now_ts=now_ts)
     hub = select_hub_planet(state)
@@ -467,6 +575,16 @@ def summarize_starbases(
         min_wf=min_wf,
         now_ts=now_ts,
     )
+    res_end_utc, end_h_left, exp_end = _estimate_expected_starbases_at_end(
+        state,
+        config,
+        docked=docked,
+        in_flight=in_flight,
+        min_wf=min_wf,
+        rem_end_h=rem_end_h,
+        now_ts=now_ts,
+        ai_planner_summary=ai_planner_summary,
+    )
     return {
         "docked": docked,
         "in_flight": in_flight,
@@ -477,6 +595,9 @@ def summarize_starbases(
         "horizon_hours": horizon_out,
         "queued_hours": total_queued_h,
         "shipyards": shipyard_rows,
+        "account_end_utc": res_end_utc,
+        "end_hours_left": end_h_left,
+        "expected_starbases_at_end": exp_end,
     }
 
 
@@ -484,8 +605,10 @@ def _plan_capacity_step(
     state: _StateProto,
     config: object | None,
     existing_plan: Sequence[PlannedAction],
+    *,
+    now_ts: float | None = None,
 ) -> PlannedAction | None:
-    choice = select_starbase_capacity_upgrade(state, config, existing_plan=existing_plan)
+    choice = select_starbase_capacity_upgrade(state, config, existing_plan=existing_plan, now_ts=now_ts)
     if choice is None:
         return None
     target_planet = _find_planet(state, choice.planet_id)
@@ -517,6 +640,9 @@ def plan_starbase_program_actions(
     """Emit Imperial starbase program actions: factory/capacity P1, first squadron P1, multi-shipyard sink P2, gather."""
     if not program_unlock_active(state, config):
         return []
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return []
     hub = select_hub_planet(state)
     if hub is None:
         return []
@@ -529,11 +655,11 @@ def plan_starbase_program_actions(
             f_act = _build_planet_step_action(state, hub, config, WEAPONS_FACTORY_ID, min_wf)
             if f_act is not None:
                 return [f_act]
-            if (cap_act := _plan_capacity_step(state, config, existing_plan)) is not None:
+            if (cap_act := _plan_capacity_step(state, config, existing_plan, now_ts=now_ts)) is not None:
                 return [cap_act]
         return out
 
-    if include_factory and (cap_act := _plan_capacity_step(state, config, existing_plan)) is not None:
+    if include_factory and (cap_act := _plan_capacity_step(state, config, existing_plan, now_ts=now_ts)) is not None:
         out.append(cap_act)
 
     r15 = max(0, coerce_int((state.researches or {}).get(BLACK_HOLE_KEY, 0), 0))
@@ -552,13 +678,14 @@ def plan_starbase_program_actions(
                 total=total,
                 first_sq=first_sq,
                 hub_queued=planet_has_queued_shipyard(state, hub, now_ts=now_ts),
+                now_ts=now_ts,
             )
             if sq_act is not None:
                 out.append(sq_act)
     elif include_sink:
         hub_pid = int(hub.planet_id)
         sink_context = [*existing_plan, *out]
-        for p in eligible_sink_shipyard_planets(state, hub, config, min_wf):
+        for p in eligible_sink_shipyard_planets(state, hub, config, min_wf, now_ts=now_ts):
             sink_act = _build_planet_sink_action(
                 state,
                 p,

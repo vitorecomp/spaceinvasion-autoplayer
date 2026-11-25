@@ -6,15 +6,19 @@ from collections.abc import Mapping, Sequence
 import time
 from typing import Protocol, runtime_checkable
 
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import FleetAlert, PlannedAction, Resources, normalize_planet_type
+from backend.core.ship_timing import max_ship_order_quantity_before_end
+from backend.core.shipyard_ledger import simulate_planet_shipyard_queue
 from backend.planner._starbase_counts import (
     BLACK_HOLE_KEY,
     BLACK_HOLE_REQUIRED_LEVEL,
     STARBASE_GATHER_COOLDOWN_S,
     STARBASE_PROGRAM_PREFIX,
+    STARBASE_SHIP_ID,
     STARBASE_SHIP_KEY,
     WEAPONS_FACTORY_ID,
     _PlanetProto,
@@ -101,6 +105,9 @@ def plan_starbase_gather_actions(
     hub_pid = int(hub.planet_id)
     planned_station_pids = {int(a.planet_id) for a in existing_plan if a.kind == "STATION" and int(a.planet_id) > 0}
     ref_now = _resolve_now_ts(state, now_ts)
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=ref_now)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return []
     cooldowns = _cooldown_map(state, station_cooldowns)
 
     out: list[PlannedAction] = []
@@ -158,6 +165,9 @@ def idle_colony_shipyard_pids(
     if max(sum(starbase_counts(state, now_ts=now_ts)), starbases_ordered_in_ledger(state, now_ts=now_ts)) < first_sq:
         return set()
     min_wf = cfg_int(config, "starbase_min_weapons_factory_level", 13, min_val=1)
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return set()
     cols = [
         p
         for p in state.planets or ()
@@ -166,10 +176,43 @@ def idle_colony_shipyard_pids(
         and max(0, coerce_int(p.building_level(WEAPONS_FACTORY_ID), 0)) >= min_wf
     ]
     cols.sort(key=lambda p: int(p.planet_id))
+    speedup = coerce_finite_float(getattr(state, "speedup_factor", 1.0), 1.0)
+    if speedup <= 0.0:
+        speedup = 1.0
+    hub_p = next((p for p in state.planets or () if int(p.planet_id) == int(hub_pid)), None)
+    hub_runs_past_end = False
+    if rem_end_h is not None and hub_p is not None:
+        hub_q = simulate_planet_shipyard_queue(state, hub_p, now_ts=now_ts)
+        hub_fit = max_ship_order_quantity_before_end(
+            STARBASE_SHIP_ID,
+            wf_level=max(0, coerce_int(hub_p.building_level(WEAPONS_FACTORY_ID), 0)),
+            micro_level=max(0, coerce_int(hub_p.building_level(17), 0)),
+            speedup=speedup,
+            queued_hours=hub_q.queued_hours,
+            rem_end_hours=rem_end_h,
+        )
+        hub_runs_past_end = hub_fit is not None and hub_fit < 1
+    eligible_cols: list[_PlanetProto] = []
+    for p in cols:
+        if planet_has_queued_shipyard(state, p, now_ts=now_ts):
+            continue
+        if rem_end_h is not None:
+            col_q = simulate_planet_shipyard_queue(state, p, now_ts=now_ts)
+            fit = max_ship_order_quantity_before_end(
+                STARBASE_SHIP_ID,
+                wf_level=max(0, coerce_int(p.building_level(WEAPONS_FACTORY_ID), 0)),
+                micro_level=max(0, coerce_int(p.building_level(17), 0)),
+                speedup=speedup,
+                queued_hours=col_q.queued_hours,
+                rem_end_hours=rem_end_h,
+            )
+            if fit is not None and fit < 1:
+                continue
+        eligible_cols.append(p)
     max_ship = cfg_int(config, "starbase_shipyard_max_planets", 0, min_val=0)
-    if max_ship > 0:
-        cols = cols[: max(0, max_ship - 1)]
-    return {int(p.planet_id) for p in cols if not planet_has_queued_shipyard(state, p, now_ts=now_ts)}
+    if max_ship > 0 and not hub_runs_past_end:
+        eligible_cols = eligible_cols[: max(0, max_ship - 1)]
+    return {int(p.planet_id) for p in eligible_cols}
 
 
 __all__ = ["idle_colony_shipyard_pids", "plan_starbase_gather_actions"]

@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core.catalog import research_seconds
+from backend.planner.ai._end_date import remaining_discounted_hours_with_cap
 from backend.planner.ai._sim_types import PlanetOutput, RateSnapshot, SimProblemData, Vec4, int_mapping
 from backend.planner.ai._slot_sat_helpers import resolve_sat_fixed_attack_vec
 from backend.planner.ai._types import (
     PATH_ACCELERATOR_KEYS,
     PATH_FLOW_BUILDING_KEYS,
-    PATH_HOURS_PER_WEEK,
     PATH_MINE_KEYS,
     PATH_NEVER,
 )
@@ -72,15 +72,13 @@ class ProductionModel:
     def remaining_discounted_hours(self, hour: float) -> float:
         """Return discounted remaining hours from ``hour`` to the W-week reward horizon."""
         data = self._data
-        if hour >= data.horizon_hours:
-            return 0.0
-        if hour <= 0.0:
-            return data.suffix_discounted_hours[0]
-        week = int(hour // PATH_HOURS_PER_WEEK)
-        if week >= data.reward_weeks:
-            return 0.0
-        in_week = (week + 1) * PATH_HOURS_PER_WEEK - hour
-        return data.week_weights[week] * in_week + data.suffix_discounted_hours[week + 1]
+        return remaining_discounted_hours_with_cap(
+            hour,
+            horizon_hours=data.horizon_hours,
+            reward_weeks=data.reward_weeks,
+            week_weights=data.week_weights,
+            suffix_discounted_hours=data.suffix_discounted_hours,
+        )
 
     def level_flows(self, key: str, level: int, temperature: int, mining: int, energy: int) -> tuple[float, ...]:
         """Return cached hourly resource/energy flow vector for ``(key, level)``."""

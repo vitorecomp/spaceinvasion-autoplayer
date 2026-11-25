@@ -11,6 +11,7 @@
  "response": {
   "command": "apply_profile",
   "config": {
+   "account_end_utc": "",
    "action_batch_interval_seconds": 120,
    "ai_accelerator_payback_enabled": true,
    "ai_adaptive_execution": false,

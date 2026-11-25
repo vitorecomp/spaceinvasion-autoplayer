@@ -268,6 +268,9 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
         hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state is not None else dict(ctx.galaxy_sweep_mem)
     )
     manual_queue = ctx.db.get_manual_queue(status="pending", limit=200) if ctx.db is not None else []
+    ai_rec = hooks.on_get_active_ai_planner() if hooks.on_get_active_ai_planner is not None else ctx.active_ai_cache
+    raw_ai_sum = ai_rec.get("summary") if isinstance(ai_rec, Mapping) else None
+    ai_sum = raw_ai_sum if isinstance(raw_ai_sum, Mapping) else None
     payload = sanitize_json_dict(
         {
             "ok": True,
@@ -288,7 +291,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "space_pass_status": get_space_pass_status(ctx),
             "specialization": get_specialization_planner_status(ctx),
             "galaxy_sweep": sw_state,
-            "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config),
+            "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config, ai_planner_summary=ai_sum),
             "alien_status": get_alien_status(ctx),
             "merchant_status": get_merchant_public_status(ctx),
             "teleporter": get_teleporter_status(ctx),
@@ -325,7 +328,9 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
         fallback["galaxy_sweep"] = fb_sw
         if "starbases" not in fallback:
             raw_fb_st = snap.state if (snap is not None and isinstance(snap.state, GameState)) else ctx.last_state
-            fallback["starbases"] = summarize_starbases(raw_fb_st, ctx.strategy_config)
+            raw_cache_sum = ctx.active_ai_cache.get("summary") if isinstance(ctx.active_ai_cache, Mapping) else None
+            fb_ai_sum = raw_cache_sum if isinstance(raw_cache_sum, Mapping) else None
+            fallback["starbases"] = summarize_starbases(raw_fb_st, ctx.strategy_config, ai_planner_summary=fb_ai_sum)
         if "alien_status" not in fallback:
             fallback["alien_status"] = get_alien_status(ctx)
         if "merchant_status" not in fallback:

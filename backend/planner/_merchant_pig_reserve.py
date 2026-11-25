@@ -8,12 +8,14 @@ from datetime import datetime
 import math
 
 from backend.combat._points_helpers import estimate_planet_hourly_economy
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.catalog import building_cost
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.planner._merchant_inflow import res_amount
+from backend.planner.ai._end_date import filter_steps_for_end_date
 from backend.planner.ai._reconcile_helpers import _resolve_in_flight_buildings, _resolve_in_flight_research
 from backend.planner.graph.common import resolve_building_id, resolve_research_key
 
@@ -269,6 +271,10 @@ def compute_planet_pig_keep(
     floor_pig = max(0, int(cfg.merchant_pig_floor))
     base_p01 = max(0, int(p01_pig))
     keep_hours = max(0.0, coerce_finite_float(cfg.merchant_pig_keep_hours, 24.0))
+    eff_now_override = now_ts if now_ts > 0.0 else None
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=eff_now_override)
+    if rem_end_h is not None:
+        keep_hours = min(keep_hours, rem_end_h)
     if keep_hours <= 0.0:
         return PlanetPigKeep(base_p01, 0, 0, 0, floor_pig, 0)
 
@@ -276,11 +282,12 @@ def compute_planet_pig_keep(
     raw_steps = ai_plan_result.get("steps") if isinstance(ai_plan_result, Mapping) else None
     if isinstance(raw_steps, Sequence) and not isinstance(raw_steps, (str, bytes)) and len(raw_steps) > 0:
         assert isinstance(ai_plan_result, Mapping)
+        filtered_steps = filter_steps_for_end_date(state, raw_steps, cfg, now_ts=eff_now_override)
         elapsed_sec, in_flight_b, in_flight_r, lab_pid = _ai_step_scan_params(state, ai_plan_result, now_ts=now_ts)
         look = _upcoming_pig_windows_from_ai_steps(
             state,
             planet,
-            raw_steps,
+            filtered_steps,
             p01_keys=p01_keys,
             in_flight_buildings=in_flight_b,
             in_flight_research=in_flight_r,
@@ -315,24 +322,31 @@ def compute_empire_pig_lookahead_map(
 ) -> dict[int, PlanetPigLookahead]:
     """Map colony IDs to invariant Pig demand over `[window, short]` horizons (no `cur_b2_pct` coupling)."""
     keep_hours = max(0.0, coerce_finite_float(cfg.merchant_pig_keep_hours, 24.0))
+    eff_short_hours = max(0.0, float(short_hours))
+    eff_now_override = now_ts if now_ts > 0.0 else None
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=eff_now_override)
+    if rem_end_h is not None:
+        keep_hours = min(keep_hours, rem_end_h)
+        eff_short_hours = min(eff_short_hours, rem_end_h)
     raw_steps = ai_plan_result.get("steps") if isinstance(ai_plan_result, Mapping) else None
     if keep_hours <= 0.0 or not isinstance(raw_steps, Sequence) or isinstance(raw_steps, (str, bytes)) or not raw_steps:
         return {p.planet_id: PlanetPigLookahead(0, 0, 0, 0) for p in planets}
     assert isinstance(ai_plan_result, Mapping)
+    filtered_steps = filter_steps_for_end_date(state, raw_steps, cfg, now_ts=eff_now_override)
     p01_keys = _p01_step_keys([*ready_ai, *waiting_ai])
     elapsed_sec, in_flight_b, in_flight_r, lab_pid = _ai_step_scan_params(state, ai_plan_result, now_ts=now_ts)
     return {
         p.planet_id: _upcoming_pig_windows_from_ai_steps(
             state,
             p,
-            raw_steps,
+            filtered_steps,
             p01_keys=p01_keys,
             in_flight_buildings=in_flight_b,
             in_flight_research=in_flight_r,
             lab_pid=lab_pid,
             elapsed_sec=elapsed_sec,
             window_sec=keep_hours * 3600.0,
-            short_sec=max(0.0, float(short_hours)) * 3600.0,
+            short_sec=eff_short_hours * 3600.0,
         )
         for p in planets
     }

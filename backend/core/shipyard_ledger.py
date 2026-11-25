@@ -15,9 +15,10 @@ from backend.core._shipyard_ledger_parse import (
     resolve_ship_id,
     shipyard_job_belongs_to_planet,
 )
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_finite_float
 from backend.core.coords import normalize_coords
-from backend.core.ship_timing import ship_unit_build_seconds
+from backend.core.ship_timing import clamp_ship_quantity_for_end_date, ship_unit_build_seconds
 
 SHIPYARD_LEDGER_WINDOW_SECONDS: float = 72.0 * 3600.0
 STARBASE_SHIP_ID: int = 16
@@ -357,12 +358,47 @@ def empire_shipyard_queue_models(
     return models, totals
 
 
+def clamp_planet_ship_order_before_end(
+    state: object,
+    planet: object,
+    qty: int,
+    ship_key_or_id: int | str,
+    config: object | None,
+    *,
+    now_ts: float | None = None,
+) -> int:
+    """Clamp ``qty`` on ``planet`` so existing queue + order finish at/before ``account_end_utc``."""
+    wanted = max(0, int(qty))
+    if wanted <= 0:
+        return 0
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    if rem_end_h is None:
+        return wanted
+    if rem_end_h <= 0.0:
+        return 0
+    wf_level = max(1, coerce_int(planet.building_level(9), 1)) if hasattr(planet, "building_level") else 1
+    micro_level = max(0, coerce_int(planet.building_level(17), 0)) if hasattr(planet, "building_level") else 0
+    raw_sp = coerce_finite_float(getattr(state, "speedup_factor", 1.0), 1.0)
+    speedup = raw_sp if raw_sp > 0.0 else 1.0
+    q_model = simulate_planet_shipyard_queue(state, planet, now_ts=now_ts)
+    return clamp_ship_quantity_for_end_date(
+        wanted,
+        ship_key_or_id,
+        wf_level=wf_level,
+        micro_level=micro_level,
+        speedup=speedup,
+        queued_hours=q_model.queued_hours,
+        rem_end_hours=rem_end_h,
+    )
+
+
 __all__ = [
     "SHIPYARD_LEDGER_WINDOW_SECONDS",
     "STARBASE_SHIP_ID",
     "TRANSMITTER_SHIP_ID",
     "PlanetShipyardQueueModel",
     "ShipyardOrder",
+    "clamp_planet_ship_order_before_end",
     "empire_shipyard_queue_models",
     "extract_shipyard_orders_by_planet",
     "is_shipyard_queue_job",

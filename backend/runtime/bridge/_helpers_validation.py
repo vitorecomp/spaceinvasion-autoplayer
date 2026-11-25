@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import math
 
+from backend.core.account_end import normalize_account_end_utc
 from backend.core.config import normalize_planner_mode
 from backend.core.quiet_hours import normalize_quiet_hours_utc
 from backend.core.settings.schema import (
@@ -237,6 +238,13 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
             normalize_quiet_hours_utc(raw_cfg["operator_quiet_hours_utc"])
         except ValueError as exc:
             raise ApiRequestError(str(redact_api_payload(exc)), field="operator_quiet_hours_utc") from exc
+    if "account_end_utc" in raw_cfg:
+        raw_end = raw_cfg["account_end_utc"]
+        if raw_end not in (None, ""):
+            try:
+                normalize_account_end_utc(raw_end, strict=True)
+            except ValueError as exc:
+                raise ApiRequestError(str(redact_api_payload(exc)), field="account_end_utc") from exc
     for key, (lo, hi, allow_none) in _CONFIG_INT_SPECS.items():
         if key in raw_cfg:
             validate_strict_int(key, raw_cfg[key], min_val=lo, max_val=hi, allow_none=allow_none)

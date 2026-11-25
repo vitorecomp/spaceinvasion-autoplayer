@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from backend.core import catalog
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.alien_attack import choose_alien_attack_ships
 from backend.core.alien_probe import ALIEN_PROBE_MAX_PER_DAY, class_has_ok_verdict, probes_used_last_24h
 from backend.core.alien_status import (
@@ -24,6 +25,7 @@ from backend.core.model import (
     count_in_flight_fleets_for_planet,
     count_in_flight_ships_by_planet,
 )
+from backend.core.ship_timing import max_ship_order_quantity_before_end
 from backend.core.shipyard_ledger import empire_shipyard_queue_models, simulate_planet_shipyard_queue
 from backend.planner.heuristics._common import (
     _norm_planet_type,
@@ -418,7 +420,10 @@ def _build_warship_order(
     max_emblems: int,
     existing_plan: Sequence[PlannedAction],
     priority_resource_need: Mapping[int, object] | None,
+    rem_end_h: float | None = None,
 ) -> tuple[int, PlannedAction | None]:
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return 0, None
     offer = _ship_offer_map(origin).get(_WARSHIP_ID)
     info = catalog.resolve_unit("ships", _WARSHIP_SLUG) or {}
     unit_cost = (
@@ -438,6 +443,18 @@ def _build_warship_order(
         _max_affordable(surplus, unit_cost),
         _max_units_in_48h(state, origin, _WARSHIP_SLUG),
     )
+    if rem_end_h is not None:
+        sp_raw = _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0)
+        fit_end = max_ship_order_quantity_before_end(
+            _WARSHIP_ID,
+            wf_level=max(1, origin.building_level(WEAPONS_FACTORY)),
+            micro_level=max(0, origin.building_level(17)),
+            speedup=sp_raw if sp_raw > 0.0 else 1.0,
+            queued_hours=0.0,
+            rem_end_hours=rem_end_h,
+        )
+        if fit_end is not None:
+            order_qty = min(order_qty, fit_end)
     if order_qty < _MIN_WARSHIP_ORDER_QTY:
         return 0, None
     noun = "hole asks" if matching_holes == 1 else "holes ask"
@@ -526,6 +543,7 @@ def compute_alien_warship_target(
     matching_holes = len(fitting)
     max_emblems = max((e for _, e in fitting), default=0)
     missing = max(0, target - owned_s5)
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=ref_now)
     order_qty, action = (
         _build_warship_order(
             state,
@@ -536,6 +554,7 @@ def compute_alien_warship_target(
             max_emblems=max_emblems,
             existing_plan=existing_plan,
             priority_resource_need=priority_resource_need,
+            rem_end_h=rem_end_h,
         )
         if (
             bool(getattr(cfg, "alien_warship_auto", True))

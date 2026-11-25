@@ -10,6 +10,7 @@ from backend.combat.flight import (
     format_station_ships_spec,
     normalize_coords,
 )
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import (
@@ -20,13 +21,17 @@ from backend.core.model import (
 )
 from backend.planner._starbase_gather import plan_starbase_gather_actions
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
 from backend.planner.heuristics._station_rules import (
     STATION_TARGET_S11_CAP,
-    donor_keep_min_s11,
+    build_station_pools,
     has_recycler_work,
     owned_recyclers,
+    planet_combat_total,
+    planet_rec_count,
+    station_combat_keys,
     station_received_within_6h,
 )
 from backend.planner.heuristics._transport_dispatch import (
@@ -61,15 +66,6 @@ __all__ = [
     "plan_interplanet_transports",
 ]
 
-_STATION_COMBAT_KEYS_NO_STARBASE: tuple[str, ...] = ("s4", "s1", "s2", "s5", "s6", "s7", "s13", "s14", "s15")
-_STATION_COMBAT_KEYS: tuple[str, ...] = (*_STATION_COMBAT_KEYS_NO_STARBASE, "s16")
-
-
-def _station_combat_keys(cfg: StrategyConfig | None = None) -> tuple[str, ...]:
-    if cfg is not None and bool(getattr(cfg, "starbases_fly_missions", False)):
-        return _STATION_COMBAT_KEYS
-    return _STATION_COMBAT_KEYS_NO_STARBASE
-
 
 def plan_interplanet_transports(
     state: GameState,
@@ -91,10 +87,16 @@ def plan_interplanet_transports(
     """
     if not getattr(cfg, "allow_transport", False) or not getattr(cfg, "allow_multi_planet", True):
         return []
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=now_ts)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return []
     normal_planets = [p for p in (state.planets or ()) if _norm_planet_type(p) not in ("asteroid", "raid")]
     if len(normal_planets) < 2:
         return []
 
+    eff_plan = filter_plan_for_end_date(
+        existing_plan, rem_end_h=rem_end_h, teleporter_auto=bool(getattr(cfg, "teleporter_pair_auto", True))
+    )
     min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
     undersized_pids = {
         p.planet_id for p in (state.planets or ()) if is_undersized_fresh_colony(p, state, min_colony_fields)
@@ -103,11 +105,11 @@ def plan_interplanet_transports(
     fuel_reserve = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
     norm_prio_needs, norm_prio_meta = _normalize_priority_needs(priority_resource_need)
     inbound_coords = _collect_inbound_transport_coords(state)
-    p01_reserved = _collect_p01_reserved_by_planet(existing_plan)
-    plan_ctx = _build_plan_order_context(cfg, existing_plan, norm_prio_needs)
+    p01_reserved = _collect_p01_reserved_by_planet(eff_plan)
+    plan_ctx = _build_plan_order_context(cfg, eff_plan, norm_prio_needs, rem_end_h=rem_end_h)
     demands = _collect_transport_demands(
         normal_planets,
-        existing_plan,
+        eff_plan,
         inbound_coords,
         norm_prio_needs,
         norm_prio_meta,
@@ -133,7 +135,7 @@ def plan_interplanet_transports(
             cfg,
             hub_planet,
             normal_planets,
-            existing_plan,
+            eff_plan,
             pools,
             inbound_coords=inbound_coords,
             exclude_pids=undersized_pids,
@@ -158,39 +160,6 @@ def plan_interplanet_transports(
     return out_transports
 
 
-def _planet_rec_count(p: PlanetState) -> int:
-    return max(0, _safe_strategy_int((p.ships or {}).get("s11", 0), 0))
-
-
-def _planet_combat_total(p: PlanetState, combat_keys: Sequence[str] = _STATION_COMBAT_KEYS_NO_STARBASE) -> int:
-    return sum(max(0, _safe_strategy_int((p.ships or {}).get(k, 0), 0)) for k in combat_keys)
-
-
-def _build_station_pools(
-    state: GameState,
-    donors: Sequence[PlanetState],
-    combat_keys: Sequence[str] = _STATION_COMBAT_KEYS_NO_STARBASE,
-) -> tuple[dict[int, dict[str, int]], dict[int, dict[str, int]]]:
-    donor_pool: dict[int, dict[str, int]] = {
-        d.planet_id: {k: max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) for k in ("s11", *combat_keys)}
-        for d in donors
-    }
-    donor_keep_min: dict[int, dict[str, int]] = {
-        d.planet_id: {
-            "s11": donor_keep_min_s11(state, d),
-            **{
-                k: max(
-                    (2 if k in ("s1", "s2") else 3),
-                    (max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) + 1) // 2,
-                )
-                for k in combat_keys
-            },
-        }
-        for d in donors
-    }
-    return donor_pool, donor_keep_min
-
-
 def _pick_station_donor(
     state: GameState,
     dest: PlanetState,
@@ -202,7 +171,8 @@ def _pick_station_donor(
     want_rec_need: int,
     want_atk: bool,
     needy_atk_count: int,
-    combat_keys: Sequence[str] = _STATION_COMBAT_KEYS_NO_STARBASE,
+    combat_keys: Sequence[str],
+    rem_end_h: float | None = None,
 ) -> tuple[PlanetState, dict[str, int]] | None:
     """Pick the best donor hub with highest surplus ships (preferring shipyard hub & closest distance)."""
     best_donor: PlanetState | None = None
@@ -241,6 +211,8 @@ def _pick_station_donor(
             researches=state.researches,
             round_trip=False,
         )
+        if not arrives_before_end(flight_s, rem_end_h, round_trip=False):
+            continue
         score_k = (-sum(bundle.values()), 0 if d.building_level(WEAPONS_FACTORY) >= 1 else 1, flight_s)
         if best_donor is None or score_k < best_key:
             best_donor = d
@@ -297,7 +269,7 @@ def _select_station_recipients_and_donors(
     if len(eligible_planets) < 2:
         return [], [], {}
     in_flight_station_dests = extract_in_flight_station_dest_coords(state)
-    combat_keys = _station_combat_keys(cfg)
+    combat_keys = station_combat_keys(cfg)
     rec_need_by_pid: dict[int, int] = {}
     recipients: list[PlanetState] = []
     for p in eligible_planets:
@@ -311,7 +283,7 @@ def _select_station_recipients_and_donors(
             and has_recycler_work(state, p, cfg, existing_plan=existing_plan)
         )
         rec_need = max(0, STATION_TARGET_S11_CAP - owned_s11) if want_rec_p else 0
-        want_atk_p = _planet_combat_total(p, combat_keys) == 0
+        want_atk_p = planet_combat_total(p, combat_keys) == 0
         if rec_need > 0 or want_atk_p:
             rec_need_by_pid[p.planet_id] = rec_need
             recipients.append(p)
@@ -320,7 +292,7 @@ def _select_station_recipients_and_donors(
     recipients.sort(
         key=lambda p: (
             -p.building_level(FLEET_BASE),
-            owned_recyclers(state, p) + _planet_combat_total(p, combat_keys),
+            owned_recyclers(state, p) + planet_combat_total(p, combat_keys),
             p.planet_id,
         )
     )
@@ -330,7 +302,7 @@ def _select_station_recipients_and_donors(
         if max(0, _safe_strategy_int(p.resources.spice, 0)) >= 500
         and not station_received_within_6h(state, p, now_ts=now_ts)
         and (
-            _planet_rec_count(p) >= 4
+            planet_rec_count(p) >= 4
             or any(
                 max(0, _safe_strategy_int((p.ships or {}).get(k, 0), 0)) >= (4 if k in ("s1", "s2") else 6)
                 for k in combat_keys
@@ -348,9 +320,12 @@ def plan_interplanet_stationing(
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Plan bounded one-way `STATION` ship deployments without recycler ring loops."""
-    gather_actions = plan_starbase_gather_actions(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
     if not getattr(cfg, "allow_transport", False) or not getattr(cfg, "allow_multi_planet", True):
         return []
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=now_ts)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return []
+    gather_actions = plan_starbase_gather_actions(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
     if len(state.planets or ()) < 2:
         return []
     if state.tutorial is not None and not state.tutorial.can_complete:
@@ -358,7 +333,7 @@ def plan_interplanet_stationing(
     if any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())):
         return []
 
-    combat_keys = _station_combat_keys(cfg)
+    combat_keys = station_combat_keys(cfg)
     recipients, donors, rec_need_by_pid = _select_station_recipients_and_donors(
         state, cfg, existing_plan=existing_plan, now_ts=now_ts
     )
@@ -367,8 +342,8 @@ def plan_interplanet_stationing(
     if not recipients or not donors:
         return gather_actions
 
-    donor_pool, donor_keep_min = _build_station_pools(state, donors, combat_keys)
-    needy_atk_count = sum(1 for r in recipients if _planet_combat_total(r, combat_keys) == 0)
+    donor_pool, donor_keep_min = build_station_pools(state, donors, combat_keys)
+    needy_atk_count = sum(1 for r in recipients if planet_combat_total(r, combat_keys) == 0)
     out_stations: list[PlannedAction] = []
     for dest in recipients:
         if len(out_stations) >= 3:
@@ -382,9 +357,10 @@ def plan_interplanet_stationing(
             donor_pool,
             donor_keep_min,
             want_rec_need=rec_need_by_pid.get(dest.planet_id, 0),
-            want_atk=_planet_combat_total(dest, combat_keys) == 0,
+            want_atk=planet_combat_total(dest, combat_keys) == 0,
             needy_atk_count=needy_atk_count,
             combat_keys=combat_keys,
+            rem_end_h=rem_end_h,
         )
         if picked is None:
             continue

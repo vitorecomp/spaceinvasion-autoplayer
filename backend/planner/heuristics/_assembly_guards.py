@@ -24,6 +24,7 @@ from backend.core.model import (
     PlanetState,
     is_undersized_fresh_colony,
 )
+from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end
 from backend.planner.heuristics._actions import _make_build_action, _pick_best_power_building
 from backend.planner.heuristics._common import (
     _apply_queue_cap_if_full,
@@ -157,6 +158,7 @@ def select_planets_and_abandon_actions(
 
 
 def _append_asteroid_solar_guard(
+    state: GameState,
     planet: PlanetState,
     solar_base_raw: object,
     cfg: StrategyConfig,
@@ -164,6 +166,8 @@ def _append_asteroid_solar_guard(
 ) -> None:
     solar_offer = _ship_offer_map(planet).get(SOLAR_CELLS_ID)
     if planet.building_level(WEAPONS_FACTORY) < 1:
+        return
+    if clamp_planet_ship_order_before_end(state, planet, 1, SOLAR_CELLS_ID, cfg) <= 0:
         return
     solar_cost = (
         solar_offer.cost
@@ -197,6 +201,7 @@ def _append_asteroid_solar_guard(
 
 
 def _try_append_planetary_hot_solar_guard(
+    state: GameState,
     planet: PlanetState,
     *,
     solar_enabled: bool,
@@ -206,6 +211,8 @@ def _try_append_planetary_hot_solar_guard(
     plan: list[PlannedAction],
 ) -> bool:
     if solar_enabled or forbid_solar or not cfg.allow_shipyard or planet.building_level(WEAPONS_FACTORY) < 1:
+        return False
+    if clamp_planet_ship_order_before_end(state, planet, 1, SOLAR_CELLS_ID, cfg) <= 0:
         return False
     solar_offer = _ship_offer_map(planet).get(SOLAR_CELLS_ID)
     if solar_offer is None or not solar_offer.can_build:
@@ -293,13 +300,14 @@ def append_negative_energy_guard(
 
     solar_base_raw = (catalog.SHIPS.get("solar-cells") or {}).get("base_cost", {})
     if ptype_now == "asteroid":
-        _append_asteroid_solar_guard(planet, solar_base_raw, cfg, plan)
+        _append_asteroid_solar_guard(state, planet, solar_base_raw, cfg, plan)
         return
     if ptype_now == "raid":
         return
 
     forbid_solar = bool(getattr(cfg, "forbid_planetary_solar", False))
     if _try_append_planetary_hot_solar_guard(
+        state,
         planet,
         solar_enabled=solar_enabled,
         forbid_solar=forbid_solar,

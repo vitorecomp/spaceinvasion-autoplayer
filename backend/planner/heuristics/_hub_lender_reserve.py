@@ -26,6 +26,7 @@ from backend.planner._starbase_counts import (
 from backend.planner._starbase_horizon import cfg_starbase_horizon_hours
 from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._end_date import cap_hub_starbases_before_end, resolve_hub_reserve_end_horizon
 
 _BUILDER_READY_WINDOW_S: float = 600.0
 _TIMER_TEXT_RE = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
@@ -240,6 +241,19 @@ class HubReserveSnapshot:
     reserve_mode: str
 
 
+def _empty_reserve_snapshot(basis: str, reserve_mode: str) -> HubReserveSnapshot:
+    return HubReserveSnapshot(
+        cap_n=0,
+        capacity_need=Resources(),
+        binding_n=0.0,
+        inflow_lo=Resources(),
+        inflow_hi=Resources(),
+        reserve=Resources(),
+        basis=basis,
+        reserve_mode=reserve_mode,
+    )
+
+
 def compute_hub_reserve_snapshot(
     state: GameState,
     hub: PlanetState,
@@ -255,74 +269,60 @@ def compute_hub_reserve_snapshot(
     min_wf = max(1, _safe_strategy_int(getattr(cfg, "starbase_min_weapons_factory_level", 13), 13))
     built_b9 = max(0, hub.building_level(WEAPONS_FACTORY_ID))
     if not bool(getattr(cfg, "hub_lender_enabled", True)) or built_b9 < min_wf:
-        return HubReserveSnapshot(
-            cap_n=0,
-            capacity_need=Resources(),
-            binding_n=0.0,
-            inflow_lo=Resources(),
-            inflow_hi=Resources(),
-            reserve=Resources(),
-            basis="disabled" if not bool(getattr(cfg, "hub_lender_enabled", True)) else "unqualified",
-            reserve_mode=reserve_mode,
+        return _empty_reserve_snapshot(
+            "disabled" if not bool(getattr(cfg, "hub_lender_enabled", True)) else "unqualified", reserve_mode
         )
 
     ref_now = resolve_now_ts(state, now_ts)
-    horizon_h = cfg_starbase_horizon_hours(cfg)
+    base_horizon_h = cfg_starbase_horizon_hours(cfg)
+    rem_end_h, horizon_h = resolve_hub_reserve_end_horizon(state, cfg, base_horizon_h=base_horizon_h, ref_now=ref_now)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return _empty_reserve_snapshot("end_date_reached", reserve_mode)
     unlock_h = _black_hole_unlock_wait_hours(state, ref_now)
     cap_n, built_b17, events = _compute_cap_starbases(
         state, hub, min_wf=min_wf, built_b9=built_b9, horizon_h=horizon_h, unlock_h=unlock_h, ref_now=ref_now
     )
+    cap_n = cap_hub_starbases_before_end(
+        state, hub, cap_n=cap_n, built_b9=built_b9, built_b17=built_b17, rem_end_h=rem_end_h, ref_now=ref_now
+    )
     basis = _format_reserve_basis(ref_now, horizon_h, unlock_h, built_b17, events)
     capacity_need = Resources(
-        pig_iron=0,
-        metal=cap_n * int(STARBASE_RECIPE[1]),
-        kryptonite=cap_n * int(STARBASE_RECIPE[2]),
-        spice=cap_n * int(STARBASE_RECIPE[3]),
+        0, cap_n * int(STARBASE_RECIPE[1]), cap_n * int(STARBASE_RECIPE[2]), cap_n * int(STARBASE_RECIPE[3])
     )
     inflow_lo, inflow_hi = compute_hub_inflow_bounds(state, hub, horizon_h)
-    if cap_n <= 0:
-        binding_n = 0.0
-        binding_resv = Resources()
-    else:
-        avail_m = max(0, _safe_strategy_int(hub.resources.metal, 0)) + max(0, inflow_hi.metal)
-        avail_k = max(0, _safe_strategy_int(hub.resources.kryptonite, 0)) + max(0, inflow_hi.kryptonite)
-        avail_s = max(0, _safe_strategy_int(hub.resources.spice, 0)) + max(0, inflow_hi.spice)
-        best_num, best_den = int(cap_n), 1
-        for avail_r, cost_r in (
-            (avail_m, int(STARBASE_RECIPE[1])),
-            (avail_k, int(STARBASE_RECIPE[2])),
-            (avail_s, int(STARBASE_RECIPE[3])),
-        ):
-            if cost_r > 0 and avail_r * best_den < best_num * cost_r:
-                best_num, best_den = avail_r, cost_r
-        if best_num <= 0:
-            binding_n = 0.0
-            binding_resv = Resources()
-        else:
-            if best_num > best_den * 10**12:
-                binding_n = float(min(10**12, best_num // best_den))
-            else:
-                binding_n = round(best_num / best_den, 2)
-            need_m = (best_num * int(STARBASE_RECIPE[1]) + best_den - 1) // best_den
-            need_k = (best_num * int(STARBASE_RECIPE[2]) + best_den - 1) // best_den
-            need_s = (best_num * int(STARBASE_RECIPE[3]) + best_den - 1) // best_den
-            binding_resv = Resources(
-                pig_iron=0,
-                metal=max(0, need_m - max(0, inflow_lo.metal)),
-                kryptonite=max(0, need_k - max(0, inflow_lo.kryptonite)),
-                spice=max(0, need_s - max(0, inflow_lo.spice)),
-            )
+    binding_n, binding_resv = _compute_binding_reserve(hub, cap_n=cap_n, inflow_lo=inflow_lo, inflow_hi=inflow_hi)
     eff_resv = capacity_need if reserve_mode == "capacity" else binding_resv
-    return HubReserveSnapshot(
-        cap_n=cap_n,
-        capacity_need=capacity_need,
-        binding_n=round(binding_n, 2),
-        inflow_lo=inflow_lo,
-        inflow_hi=inflow_hi,
-        reserve=eff_resv,
-        basis=basis,
-        reserve_mode=reserve_mode,
+    return HubReserveSnapshot(cap_n, capacity_need, binding_n, inflow_lo, inflow_hi, eff_resv, basis, reserve_mode)
+
+
+def _compute_binding_reserve(
+    hub: PlanetState,
+    *,
+    cap_n: int,
+    inflow_lo: Resources,
+    inflow_hi: Resources,
+) -> tuple[float, Resources]:
+    if cap_n <= 0:
+        return 0.0, Resources()
+    avail_m = max(0, _safe_strategy_int(hub.resources.metal, 0)) + max(0, inflow_hi.metal)
+    avail_k = max(0, _safe_strategy_int(hub.resources.kryptonite, 0)) + max(0, inflow_hi.kryptonite)
+    avail_s = max(0, _safe_strategy_int(hub.resources.spice, 0)) + max(0, inflow_hi.spice)
+    best_num, best_den = int(cap_n), 1
+    for avail_r, cost_r in (
+        (avail_m, int(STARBASE_RECIPE[1])),
+        (avail_k, int(STARBASE_RECIPE[2])),
+        (avail_s, int(STARBASE_RECIPE[3])),
+    ):
+        if cost_r > 0 and avail_r * best_den < best_num * cost_r:
+            best_num, best_den = avail_r, cost_r
+    if best_num <= 0:
+        return 0.0, Resources()
+    binding_n = (
+        float(min(10**12, best_num // best_den)) if best_num > best_den * 10**12 else round(best_num / best_den, 2)
     )
+    needs = [(best_num * int(STARBASE_RECIPE[idx]) + best_den - 1) // best_den for idx in (1, 2, 3)]
+    lo_vals = (inflow_lo.metal, inflow_lo.kryptonite, inflow_lo.spice)
+    return round(binding_n, 2), Resources(0, *(max(0, n - max(0, lo)) for n, lo in zip(needs, lo_vals, strict=True)))
 
 
 def compute_hub_horizon_reserve_details(

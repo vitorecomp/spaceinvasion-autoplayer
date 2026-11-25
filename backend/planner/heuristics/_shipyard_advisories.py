@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from backend.core import catalog
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.model import BuildingOffer, GameState, PlanetState, ResearchOffer
 from backend.planner import research_program
@@ -48,6 +49,9 @@ def _plan_mining_tech_advisory(
 ) -> None:
     if research_program.program_blocks_other_research(state, config) or pre_colony_research_gate(state, config)[0]:
         return
+    rem_end_h = resolve_remaining_end_hours(state, config)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return
     mining_lvl = max(0, _safe_strategy_int((state.researches or {}).get("r1", 0), 0))
     r1_info = catalog.RESEARCH_BY_ID.get("r1")
     if r1_info and not catalog.missing_prerequisites(
@@ -59,6 +63,13 @@ def _plan_mining_tech_advisory(
         lvl_row = levels_raw.get(mining_lvl + 1) if isinstance(levels_raw, Mapping) else None
         r1_cost_d = lvl_row.get("cost", {}) if isinstance(lvl_row, Mapping) else {}
         r1_cost_sp = catalog.spice_equivalent(r1_cost_d)
+        if rem_end_h is not None:
+            lab_b8 = max(1, _eff_level(planet, eff_buildings, 8))
+            speedup = max(1.0, float(getattr(state, "speedup_factor", 1.0) or 1.0))
+            dur_h = research_program.research_level_hours(lab_b8, speedup, "r1", mining_lvl + 1)
+            pb_h = (r1_cost_sp / delta_r1) if (delta_r1 > 0 and r1_cost_sp > 0) else 0.0
+            if (dur_h + pb_h) > rem_end_h + 1e-6:
+                return
         if delta_r1 > 0 and r1_cost_sp > 0:
             pb = r1_cost_sp / delta_r1
             reason = (
@@ -114,6 +125,8 @@ def _plan_goal_ship_advisories(
     build_unlocks: list[PlannedAction],
     advisories: list[PlannedAction],
 ) -> None:
+    if resolve_remaining_end_hours(state, config) is not None:
+        return
     goal_ships = _FLEETER_GOAL_SHIPS if config.playstyle == "fleeter" else _DEFAULT_GOAL_SHIPS
     planned_ship_names = {a.target_name for a in advisories if a.kind in ("BUILD_SHIP", "SHIP")}
     norm_shipyard_targets = _resolve_shipyard_targets(config.shipyard_targets)

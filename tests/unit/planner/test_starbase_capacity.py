@@ -445,6 +445,9 @@ def test_ai_planner_and_telemetry_shipyards_and_config_validation() -> None:
         "horizon_hours",
         "queued_hours",
         "shipyards",
+        "account_end_utc",
+        "end_hours_left",
+        "expected_starbases_at_end",
     }
     sy = ev["empire"]["starbase_shipyards"]
     assert sy["eligible_planets"] == 1

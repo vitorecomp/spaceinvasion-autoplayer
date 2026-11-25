@@ -9,6 +9,7 @@ import time
 from typing import Protocol, runtime_checkable
 
 from backend.core import catalog
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import Resources, normalize_planet_type
 from backend.core.ship_timing import ship_unit_build_seconds
@@ -331,6 +332,7 @@ def evaluate_starbase_capacity(
     existing_plan: Sequence[object] = (),
     potential_s16_per_day: float | None = None,
     price_weights: PriceVec4 | None = None,
+    now_ts: float | None = None,
 ) -> StarbaseCapacitySnapshot:
     """Compute live empire Starbase demand vs active & planned shipyard capacity."""
     speedup = _state_speedup(state)
@@ -342,7 +344,15 @@ def evaluate_starbase_capacity(
     pot = max(0.0, float(potential_s16_per_day)) if potential_s16_per_day is not None else eff_pot
     w = price_weights if price_weights is not None else auto_w
     stock_sb, _ = empire_starbase_stock_above_reserves(state, existing_plan=existing_plan)
-    demand = pot + stock_sb / STARBASE_STOCK_BACKLOG_DAYS
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    if rem_end_h is not None:
+        if rem_end_h <= 0.0:
+            demand = 0.0
+        else:
+            backlog_d = max(1e-6, min(STARBASE_STOCK_BACKLOG_DAYS, rem_end_h / 24.0))
+            demand = pot + stock_sb / backlog_d
+    else:
+        demand = pot + stock_sb / STARBASE_STOCK_BACKLOG_DAYS
     res_map = state.researches if isinstance(state, _CapStateProto) else {}
 
     act_n = plan_n = 0
@@ -536,9 +546,13 @@ def select_starbase_capacity_upgrade(
     existing_plan: Sequence[object] = (),
     potential_s16_per_day: float | None = None,
     price_weights: PriceVec4 | None = None,
+    now_ts: float | None = None,
 ) -> StarbaseCapacityChoice | None:
     """Select cheapest payback capacity upgrade (`hub b17` or colony `b9->min_wf`) when demand > cap."""
     if not isinstance(state, _CapStateProto) or not program_unlock_active(state, config):  # type: ignore[arg-type]
+        return None
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    if rem_end_h is not None and rem_end_h <= 0.0:
         return None
     snap = evaluate_starbase_capacity(
         state,
@@ -546,6 +560,7 @@ def select_starbase_capacity_upgrade(
         existing_plan=existing_plan,
         potential_s16_per_day=potential_s16_per_day,
         price_weights=price_weights,
+        now_ts=now_ts,
     )
     if not snap.unlock_in_reach or snap.demand_per_day <= snap.planned_cap_per_day + 1e-6:
         return None
@@ -566,6 +581,8 @@ def select_starbase_capacity_upgrade(
         if isinstance(config, _CapConfigProto) and str(config.planner_valuation).strip().lower() == "starbase"
         else 0.0
     )
+    if rem_end_h is not None:
+        pb_win_h = min(pb_win_h, rem_end_h) if pb_win_h > 0.0 else rem_end_h
     r2_cur = max(0, coerce_int((state.researches or {}).get(ENERGY_TECH_KEY, 0), 0))
     lab_b8 = max(1, coerce_int(hub.building_level(8), 1))
 
@@ -607,9 +624,14 @@ def select_starbase_capacity_upgrade(
     return min(cands, key=lambda c: (round(c.payback_hours, 4), 0 if c.kind == "hub_b17" else 1, c.planet_id))
 
 
-def b17_energy_tech_target(state: object, config: object | None = None) -> int:
+def b17_energy_tech_target(
+    state: object,
+    config: object | None = None,
+    *,
+    now_ts: float | None = None,
+) -> int:
     """Return `10` when Starbase capacity picks hub `b17` and `r2 < 10`, else `0`."""
-    choice = select_starbase_capacity_upgrade(state, config)
+    choice = select_starbase_capacity_upgrade(state, config, now_ts=now_ts)
     return ENERGY_TECH_FOR_B17 if (choice is not None and choice.kind == "hub_b17" and choice.needs_r2_10) else 0
 
 

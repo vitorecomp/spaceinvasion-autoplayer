@@ -10,6 +10,7 @@ from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState
+from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _parse_gal_sys_pos,
@@ -87,6 +88,8 @@ def _build_designated_probe_action(
         target_p = candidates[0]
         is_first_probe = True
 
+    if clamp_planet_ship_order_before_end(state, target_p, 1, 10, cfg, now_ts=ctx.ref_now) <= 0:
+        return None
     s10_off = _ship_offer_map(target_p).get(10)
     s10_cost = (
         s10_off.cost
@@ -166,6 +169,8 @@ def _build_colony_ship_action(
         )
     )
     wf_col_p = wf_col_candidates[0]
+    if clamp_planet_ship_order_before_end(state, wf_col_p, 1, 8, cfg, now_ts=ctx.ref_now) <= 0:
+        return None
     unmet_s8_p = catalog.missing_prerequisites(
         "ships", "colony-ship", buildings=wf_col_p.buildings, researches=state.researches or {}
     )

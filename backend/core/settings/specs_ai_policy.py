@@ -82,4 +82,23 @@ AI_POLICY_SPECS: tuple[SettingSpec, ...] = (
     ),
 )
 
-__all__ = ["AI_POLICY_SPECS"]
+ACCOUNT_END_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        key="account_end_utc",
+        title="Account End Date (UTC)",
+        group="runtime",
+        kind="str",
+        default="",
+        control="text",
+        bounds_label="default: off · ISO UTC (YYYY-MM-DD or YYYY-MM-DDTHH:MMZ)",
+        summary="Optional universe/account end timestamp in UTC capping horizon, payback, and late builds.",
+        mechanics_help=(
+            "Optional ISO-8601 UTC date or timestamp (for example 2026-12-01 or 2026-12-01T00:00Z; empty disables). "
+            "Caps the AI-Planner horizon and clock-shrinking payback cutoff at remaining time, ensures shipyard orders "
+            "finish before the end date, pauses static shipyard quotas except payback-validated cargo and event recyclers, "
+            "and leaves Teleporter experiments (b18 pair and r14) exempt."
+        ),
+    ),
+)
+
+__all__ = ["ACCOUNT_END_SPECS", "AI_POLICY_SPECS"]

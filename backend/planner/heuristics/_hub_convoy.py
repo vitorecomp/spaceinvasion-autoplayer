@@ -13,6 +13,7 @@ from backend.combat.flight import (
     normalize_coords,
 )
 from backend.core import catalog
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, hub_convoy_hulls_available, load_hub_convoy_hulls
@@ -20,6 +21,7 @@ from backend.planner._starbase_counts import program_unlock_active, select_hub_p
 from backend.planner._starbase_gather import idle_colony_shipyard_pids
 from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
 from backend.planner.heuristics._hub_lender_pool import (
     convoy_blocked_by_hub_loan,
     hub_loan_locked_resources,
@@ -202,6 +204,7 @@ def _build_colony_convoy(
     *,
     reserve_local_starbase: bool = False,
     loan_locks: Resources | None = None,
+    rem_end_h: float | None = None,
 ) -> PlannedAction | None:
     spice_floor, min_load, fuel_resv, miner_spec = limits
     norm_orig = normalize_coords(_safe_strategy_str(planet.coords))
@@ -240,6 +243,8 @@ def _build_colony_convoy(
     flight_s = estimate_fleet_flight_seconds(
         norm_orig, norm_hub, chosen_ships, researches=state.researches, round_trip=True
     )
+    if not arrives_before_end(flight_s, rem_end_h, round_trip=True):
+        return None
     rph = flight_slot_value_per_hour(load_tot, flight_s)
     reason = _build_convoy_reason(
         load_res, load_tot, norm_orig, kept_total, build_label, spice_floor, chosen_ships, flight_s=flight_s, rph=rph
@@ -274,6 +279,9 @@ def plan_hub_convoys(
         return []
     if not bool(getattr(cfg, "allow_multi_planet", True)) or not program_unlock_active(state, cfg):
         return []
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=now_ts)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return []
     hub = select_hub_planet(state)
     norm_hub = normalize_coords(_safe_strategy_str(hub.coords)) if hub is not None else ""
     if hub is None or not norm_hub:
@@ -289,7 +297,10 @@ def plan_hub_convoys(
     loan_blocked = convoy_blocked_by_hub_loan(state, cfg, hub=hub, p1_transports=p1_transports, now_ts=now_ts)
     p1_ships_map, p1_res_map = _collect_p1_transport_commitments(p1_transports)
     raid_map = raid_ships_by_pid or {}
-    local_s16_pids = idle_colony_shipyard_pids(state, cfg, hub_pid=hub.planet_id)
+    local_s16_pids = idle_colony_shipyard_pids(state, cfg, hub_pid=hub.planet_id, now_ts=now_ts)
+    eff_plan = filter_plan_for_end_date(
+        existing_plan, rem_end_h=rem_end_h, teleporter_auto=bool(getattr(cfg, "teleporter_pair_auto", True))
+    )
     out: list[PlannedAction] = []
     for planet in state.planets or ():
         if planet.planet_id == hub.planet_id or _norm_planet_type(planet) in ("raid", "asteroid"):
@@ -302,7 +313,7 @@ def plan_hub_convoys(
             hub.planet_id,
             hub_name,
             norm_hub,
-            existing_plan,
+            eff_plan,
             priority_resource_need,
             p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
             p1_ships_map.get(planet.planet_id, {}),
@@ -310,6 +321,7 @@ def plan_hub_convoys(
             limits,
             reserve_local_starbase=planet.planet_id in local_s16_pids,
             loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
+            rem_end_h=rem_end_h,
         )
         if act is not None:
             out.append(act)
@@ -345,7 +357,7 @@ def summarize_hub_convoy(
             convoy_by_pid = {act.planet_id: act for act in actions if is_hub_convoy_action(act)}
             p1_tr = [act for act in actions if act.kind == "TRANSPORT" and not is_hub_convoy_action(act)]
             _, p1_res_map = _collect_p1_transport_commitments(p1_tr)
-            local_s16_pids = idle_colony_shipyard_pids(state, cfg, hub_pid=hub.planet_id)
+            local_s16_pids = idle_colony_shipyard_pids(state, cfg, hub_pid=hub.planet_id, now_ts=now_ts)
             loan_blocked = convoy_blocked_by_hub_loan(state, cfg, hub=hub, p1_transports=p1_tr, now_ts=now_ts)
             for planet in state.planets or ():
                 if (

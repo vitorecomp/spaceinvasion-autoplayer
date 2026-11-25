@@ -1,5 +1,9 @@
 import React from "react";
-import type { CommanderFlowData, GateLedgerEventData } from "../../types/api";
+import type {
+  CommanderFlowData,
+  GateLedgerEventData,
+  StarbaseStatusData,
+} from "../../types/api";
 import { finiteNum, fmtInt, fmtRate } from "../../utils/formatters";
 import {
   formatGateActionKinds,
@@ -118,6 +122,12 @@ export interface DashboardTelemetryPanelProps {
   dashSpiceHrText: string;
   latestGate?: GateLedgerEventData | null;
   commanderFlow?: CommanderFlowData | null;
+  starbases?: StarbaseStatusData | null;
+}
+
+function fmtEndHours(val: unknown): string {
+  const n = finiteNum(val, null);
+  return n === null ? "—" : `${n.toFixed(1)}h left`;
 }
 
 function fmtFlowRate(val: unknown): string {
@@ -149,6 +159,7 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
   dashSpiceHrText,
   latestGate = null,
   commanderFlow = null,
+  starbases = null,
 }) => {
   const gateEntry = normalizeGateEntry(latestGate);
   const flowWakeTitle = commanderFlow?.current_wake_reason || undefined;
@@ -268,6 +279,16 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
             {commanderFlow.quiet_hours_active
               ? ` · QUIET (${commanderFlow.quiet_hours_utc || "UTC"})`
               : ""}
+          </span>
+        </div>
+      ) : null}
+      {starbases?.account_end_utc ? (
+        <div className="dash-latest-gate tabular" id="dash-end-date">
+          <span className="dash-latest-gate-tag">END DATE</span>
+          <span>
+            {starbases.account_end_utc} · {fmtEndHours(starbases.end_hours_left)} ·{" "}
+            expected starbases {starbases.expected_starbases_at_end ?? "—"} (docked{" "}
+            {fmtInt(starbases.docked ?? 0)} · q {fmtInt(starbases.queued ?? 0)})
           </span>
         </div>
       ) : null}

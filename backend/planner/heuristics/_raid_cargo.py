@@ -19,6 +19,11 @@ from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
 )
+from backend.planner.heuristics._end_date import (
+    max_s3_before_end,
+    raid_cargo_end_date_budget,
+    raid_cargo_payback_clears,
+)
 from backend.planner.heuristics._raid_cargo_helpers import (
     _empire_cargo_hull_counts,
     _hub_starbase_metal_reserve,
@@ -31,7 +36,7 @@ from backend.planner.heuristics._raid_cargo_helpers import (
 from backend.planner.heuristics._raid_cargo_helpers import (
     _max_units_in_48h as _max_units_in_48h,
 )
-from backend.planner.heuristics._raid_cargo_payback import MARGINAL_PAYBACK_HOURS, evaluate_marginal_s3_need
+from backend.planner.heuristics._raid_cargo_payback import evaluate_marginal_s3_need
 from backend.planner.heuristics._types import AI_RAID_CARGO_TAG, WEAPONS_FACTORY
 
 _S3_ID, _S3_KEY, _S3_SLUG, _S3_NAME = 3, "s3", "transmitter", "Transmitter"
@@ -206,14 +211,9 @@ def _build_yard_orders(
     existing_plan: Sequence[PlannedAction],
     priority_resource_need: Mapping[int, object] | None,
     ref_now: float,
+    rem_end_h: float | None = None,
 ) -> tuple[PlannedAction, ...]:
-    if (
-        not cfg.allow_shipyard
-        or additional_needed <= 0
-        or payback_hours is None
-        or not math.isfinite(payback_hours)
-        or payback_hours > MARGINAL_PAYBACK_HOURS
-    ):
+    if not cfg.allow_shipyard or additional_needed <= 0 or not raid_cargo_payback_clears(payback_hours, rem_end_h):
         return ()
 
     orders: list[PlannedAction] = []
@@ -221,6 +221,9 @@ def _build_yard_orders(
     for yard, is_hub in idle_yards:
         if remaining <= 0:
             break
+        fit_end = max_s3_before_end(yard, state, rem_end_h, micro_id=_MICRO_SYSTEM_ID)
+        if fit_end is not None and fit_end <= 0:
+            continue
         tname, unit_cost = _resolve_unit_offer_cost(yard, _S3_ID, _S3_SLUG, _S3_NAME)
         if unit_cost.is_zero():
             continue
@@ -232,7 +235,9 @@ def _build_yard_orders(
         affordable = _max_affordable(surplus, unit_cost)
         cap_48h = _max_units_in_48h(state, yard, _S3_SLUG)
         batch_qty = min(remaining, _SMALL_ORDER_MAX_QTY, affordable, cap_48h)
-        min_qty = min(_MIN_ORDER_QTY, remaining)
+        if fit_end is not None:
+            batch_qty = min(batch_qty, fit_end)
+        min_qty = min(_MIN_ORDER_QTY, remaining) if (fit_end is None or fit_end >= _MIN_ORDER_QTY) else 1
         if batch_qty < min_qty:
             continue
         reason = (
@@ -289,7 +294,8 @@ def compute_raid_cargo_target(
     unit_cost_mk = max(0, _safe_strategy_int(unit_cost.metal, 0)) + max(0, _safe_strategy_int(unit_cost.kryptonite, 0))
 
     auto_on = bool(getattr(cfg, "raid_cargo_auto", True))
-    if not auto_on or s3_owned >= max_tx:
+    rem_end_h, eff_pb_h = raid_cargo_end_date_budget(state, cfg, ref_now)
+    if not auto_on or s3_owned >= max_tx or (rem_end_h is not None and rem_end_h <= 0.0):
         settled_extra, additional, loot_rate, payback_hours = 0, 0, 0.0, None
     else:
         settled_extra, additional, loot_rate, payback_hours = evaluate_marginal_s3_need(
@@ -305,6 +311,7 @@ def compute_raid_cargo_target(
             max_tx=max_tx,
             miner_spec=miner_spec,
             plunder_pct=plunder_pct,
+            payback_horizon_h=eff_pb_h,
         )
 
     want = 0 if (lootable_now <= 0 and settled_extra == 0) else (cargo_have + settled_extra * per_s3_cargo)
@@ -322,6 +329,7 @@ def compute_raid_cargo_target(
         existing_plan=existing_plan,
         priority_resource_need=priority_resource_need,
         ref_now=ref_now,
+        rem_end_h=rem_end_h,
     )
     primary = actions[0] if actions else None
     total_qty = sum(max(0, _safe_strategy_int(a.target_level, 0)) for a in actions)

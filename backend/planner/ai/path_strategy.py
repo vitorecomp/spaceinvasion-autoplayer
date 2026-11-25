@@ -238,7 +238,13 @@ class PathStrategy:
             if position < len(sim.chain_steps[chain]):
                 builds_left_cheap += 1
                 step = sim.chain_steps[chain][position]
-                if sim.payback_window_hours > 0.0 and sim.is_economy_step[step]:
+                if sim.payback_window_hours > 0.0 and sim.is_economy_step[step] and not sim.is_teleporter_exempt[step]:
+                    continue
+                if (
+                    sim.has_end_date
+                    and not sim.is_teleporter_exempt[step]
+                    and sim.clock + sim.duration(step) > sim.horizon_hours + 1e-9
+                ):
                     continue
                 if not sim.blockers(step):
                     entries.append(((-sim.cost_spice_eq[step], 0.0, -step), step))
@@ -301,7 +307,13 @@ class PathStrategy:
                 continue
             step = sim.chain_steps[chain][position]
             if self.rule == "cheapest":
-                if sim.payback_window_hours > 0.0 and sim.is_economy_step[step]:
+                if sim.payback_window_hours > 0.0 and sim.is_economy_step[step] and not sim.is_teleporter_exempt[step]:
+                    continue
+                if (
+                    sim.has_end_date
+                    and not sim.is_teleporter_exempt[step]
+                    and sim.clock + sim.duration(step) > sim.horizon_hours + 1e-9
+                ):
                     continue
                 if not sim.blockers(step):
                     entries.append(((-sim.cost_spice_eq[step], 0.0, -step), step))
@@ -317,7 +329,11 @@ class PathStrategy:
                     values=self.values,
                     income_value=self.income_value,
                 )
-            elif urgent > 0.0:
+            elif urgent > 0.0 and not (
+                sim.has_end_date
+                and not sim.is_teleporter_exempt[step]
+                and sim.clock + sim.duration(step) > sim.horizon_hours + 1e-9
+            ):
                 offer_step(
                     sim,
                     step,

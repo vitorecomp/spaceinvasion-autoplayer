@@ -8,6 +8,11 @@ import logging
 import math
 
 from backend.core.config import apply_autonomy_profile, strategy_config_from_dict
+from backend.core.env_seeds import (
+    CONFIG_HAND_SET_KEYS_META_KEY,
+    parse_hand_set_seed_keys,
+    resolve_env_config_seeds,
+)
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._gate_hygiene import hydrate_hygiene_runtime_payload
@@ -20,7 +25,7 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._hostile_watch import hydrate_hostile_watch_payload
 from backend.runtime.bridge._lifecycle_gates import hydrate_gate_resume_state
 from backend.runtime.bridge.operator_alerts import hydrate_operator_alerts_state
-from backend.runtime.bridge.universe_guard import load_or_adopt_universe_stamp
+from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, load_or_adopt_universe_stamp
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -320,6 +325,24 @@ def hydrate_strategy_config_from_db(ctx: BridgeContext, db: RuntimeDatabaseGatew
                 _LOGGER.warning("Ignoring invalid persisted strategy config snapshot", exc_info=True)
         elif saved_cfg is None and not ctx.config_file_explicit:
             ctx.strategy_config = apply_autonomy_profile(ctx.strategy_config, "autonomous")
+        hand_set = parse_hand_set_seed_keys(db.load_meta_json(CONFIG_HAND_SET_KEYS_META_KEY))
+        seed_res = resolve_env_config_seeds(asdict(ctx.strategy_config), hand_set_keys=hand_set)
+        if seed_res.seeded_keys:
+            ctx.strategy_config = strategy_config_from_dict(seed_res.values)
+        if seed_res.warnings and not is_universe_mismatch_blocked(ctx):
+            for warn in seed_res.warnings:
+                try:
+                    db.create_or_bump_notification(
+                        title=f"Invalid {warn.env_var} configuration",
+                        message=f"Ignoring {warn.env_var}={warn.raw_value!r} for {warn.config_key} ({warn.error_message}).",
+                        help_prompt=f"Set {warn.env_var} in .env to a valid value ({warn.format_hint}), or leave unset.",
+                        severity="warning",
+                        category="config_env_seed",
+                        target_name=warn.env_var,
+                        dedupe_key=f"env_seed:{warn.config_key}:invalid",
+                    )
+                except BRIDGE_RUNTIME_ERRORS:
+                    _LOGGER.debug("Failed to record invalid %s notification", warn.env_var, exc_info=True)
     db.save_strategy_config_snapshot(asdict(ctx.strategy_config))
     if not ctx.custom_page_limiter_injected:
         ctx.sync_page_limiter_from_config(ctx.strategy_config)

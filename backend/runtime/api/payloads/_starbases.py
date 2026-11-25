@@ -37,3 +37,6 @@ class StarbaseStatusData:
     horizon_hours: float = field(default=12.0, metadata=OPT)
     queued_hours: float = field(default=0.0, metadata=OPT)
     shipyards: list[StarbaseShipyardQueueData] = field(default_factory=list, metadata=OPT)
+    account_end_utc: str = field(default="", metadata=OPT)
+    end_hours_left: float | None = field(default=None, metadata=OPT)
+    expected_starbases_at_end: int | None = field(default=None, metadata=OPT)

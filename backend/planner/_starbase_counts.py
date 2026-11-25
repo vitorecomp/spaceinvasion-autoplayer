@@ -8,10 +8,12 @@ from typing import Protocol, runtime_checkable
 
 from backend.core import catalog
 from backend.core._inflight import count_in_flight_ships_by_planet, parse_ship_counts_text
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.model import Resources, normalize_planet_type
 from backend.core.planet_limit import should_latch_program_phase
+from backend.core.ship_timing import max_ship_order_quantity_before_end
 from backend.core.shipyard_ledger import (
     is_shipyard_queue_job,
     queue_job_ship_id_and_count,
@@ -385,14 +387,41 @@ def queue_job_building_id_lvl(job: _QueueProto) -> tuple[int | None, int | None]
     return bid, lvl
 
 
+def _planet_fits_starbase_before_end(
+    state: _StateProto,
+    planet: _PlanetProto,
+    *,
+    rem_end_h: float,
+    now_ts: float | None = None,
+) -> bool:
+    speedup = coerce_finite_float(getattr(state, "speedup_factor", 1.0), 1.0)
+    if speedup <= 0.0:
+        speedup = 1.0
+    b9 = max(0, coerce_int(planet.building_level(WEAPONS_FACTORY_ID), 0))
+    b17 = max(0, coerce_int(planet.building_level(17), 0))
+    model = simulate_planet_shipyard_queue(state, planet, now_ts=now_ts)
+    fit = max_ship_order_quantity_before_end(
+        STARBASE_SHIP_ID,
+        wf_level=b9,
+        micro_level=b17,
+        speedup=speedup,
+        queued_hours=model.queued_hours,
+        rem_end_hours=rem_end_h,
+    )
+    return fit is None or fit >= 1
+
+
 def eligible_sink_shipyard_planets(
     state: _StateProto,
     hub: _PlanetProto,
     config: object | None,
     min_wf: int,
+    *,
+    now_ts: float | None = None,
 ) -> list[_PlanetProto]:
-    """Return ordered shipyard planets (`hub` first, plus qualified colonies) up to `max_planets`."""
-    out = [hub] if max(0, coerce_int(hub.building_level(WEAPONS_FACTORY_ID), 0)) >= min_wf else []
+    """Return ordered shipyard planets (`hub` first, plus qualified colonies; overflows when hub hits end date)."""
+    hub_ok = max(0, coerce_int(hub.building_level(WEAPONS_FACTORY_ID), 0)) >= min_wf
+    out = [hub] if hub_ok else []
     if not cfg_bool(config, "starbase_colony_shipyards_enabled", True):
         return out
     hub_pid = int(hub.planet_id)
@@ -404,8 +433,16 @@ def eligible_sink_shipyard_planets(
         and max(0, coerce_int(p.building_level(WEAPONS_FACTORY_ID), 0)) >= min_wf
     ]
     cols.sort(key=lambda p: int(p.planet_id))
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    if rem_end_h is not None:
+        cols = [p for p in cols if _planet_fits_starbase_before_end(state, p, rem_end_h=rem_end_h, now_ts=now_ts)]
+    hub_runs_past_end = bool(
+        rem_end_h is not None
+        and hub_ok
+        and not _planet_fits_starbase_before_end(state, hub, rem_end_h=rem_end_h, now_ts=now_ts)
+    )
     max_planets = cfg_int(config, "starbase_shipyard_max_planets", 0, min_val=0)
-    if max_planets > 0:
+    if max_planets > 0 and not hub_runs_past_end:
         cap_cols = max(0, max_planets - 1) if out else max_planets
         cols = cols[:cap_cols]
     out.extend(cols)

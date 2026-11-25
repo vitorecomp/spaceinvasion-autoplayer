@@ -87,6 +87,9 @@ def _assemble_dashboard_envelope(
     sw_state = (
         hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state is not None else dict(ctx.galaxy_sweep_mem)
     )
+    ai_rec = hooks.on_get_active_ai_planner() if hooks.on_get_active_ai_planner is not None else ctx.active_ai_cache
+    raw_ai_sum = ai_rec.get("summary") if isinstance(ai_rec, Mapping) else None
+    ai_sum = raw_ai_sum if isinstance(raw_ai_sum, Mapping) else None
     sync_gate_resuming_state(ctx)
     return sanitize_json_dict(
         {
@@ -112,7 +115,7 @@ def _assemble_dashboard_envelope(
             "alien_status": get_alien_status(ctx),
             "merchant_status": get_merchant_public_status(ctx),
             "game_statistics": game_stats,
-            "starbases": summarize_starbases(dash_state, ctx.strategy_config),
+            "starbases": summarize_starbases(dash_state, ctx.strategy_config, ai_planner_summary=ai_sum),
             "space_pass_status": get_space_pass_status(ctx),
             "specialization": get_specialization_dashboard_status(ctx),
             "teleporter": get_teleporter_status(ctx),

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from backend.combat.flight import normalize_coords
 from backend.core import catalog
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.planner._merchant_pig_reserve import PlanetPigLookahead, compute_empire_pig_lookahead_map
@@ -210,6 +211,9 @@ def _build_surplus_lookahead_bundle(
         else {}
     )
     keep_hours = max(0.0, _safe_strategy_float(getattr(cfg, "merchant_pig_keep_hours", 24.0), 24.0)) if cfg else 24.0
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=ref_now) if cfg is not None else None
+    if rem_end_h is not None:
+        keep_hours = min(keep_hours, rem_end_h)
     speedup = max(1.0, _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0))
     covered = False
     if lookahead:

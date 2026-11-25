@@ -218,6 +218,7 @@ class StrategyConfig:
     planner_mode: str = "priority"
     planner_valuation: str = "starbase"
     payback_window_days: float = 14.0
+    account_end_utc: str = ""
     ai_resource_spare_pct: float = 10.0
     ai_adaptive_execution: bool = False
     ai_use_measured_travel_law: bool = True
@@ -310,6 +311,10 @@ def _coerce_setting_from_spec(spec: SettingSpec, raw_val: object) -> object:
                 return normalize_quiet_hours_utc(raw_val)
             except ValueError:
                 return str(spec.default)
+        if spec.key == "account_end_utc":
+            from backend.core.account_end import normalize_account_end_utc
+
+            return normalize_account_end_utc(raw_val, strict=False)
         return str(raw_val).strip() if isinstance(raw_val, str) else str(spec.default)
     if spec.kind in ("int", "planet_id"):
         default_i = int(spec.default) if isinstance(spec.default, int) else 0

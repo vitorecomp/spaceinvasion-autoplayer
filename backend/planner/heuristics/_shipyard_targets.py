@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from backend.core import catalog
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.model import (
     GameState,
@@ -27,13 +28,16 @@ from backend.planner.heuristics._cargo_helpers import (
 )
 from backend.planner.heuristics._common import (
     _norm_planet_type,
-    _resolve_shipyard_targets,
     _resources_from_dict,
     _safe_strategy_int,
     _safe_strategy_str,
 )
+from backend.planner.heuristics._end_date import (
+    clamp_shipyard_target_for_end_date,
+    resolve_end_date_shipyard_targets,
+)
 from backend.planner.heuristics._queues import queued_solar_cells_for_planet
-from backend.planner.heuristics._tutorial_tasks import _milestone_helper_ship_id
+from backend.planner.heuristics._tutorial_tasks import _tutorial_target_ship_ids
 from backend.planner.heuristics._types import (
     _SLUG_TO_SHIP_KEY,
     AI_INFRA_CARGO_TAG,
@@ -43,25 +47,6 @@ from backend.planner.heuristics._types import (
 )
 
 _IN_FLIGHT_HOLD_SHIP_IDS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 16})
-
-
-def _tutorial_target_ship_ids(state: GameState) -> set[int]:
-    """Return ship IDs explicitly requested by active incomplete tutorial tasks."""
-    tutorial_ship_ids: set[int] = set()
-    if state.tutorial and not state.tutorial.can_complete:
-        for t in state.tutorial.tasks:
-            if t.completed:
-                continue
-            t_bid = catalog.safe_optional_int(t.building_id, None)
-            if t.category == "ship" and t_bid is not None:
-                tutorial_ship_ids.add(t_bid)
-            elif t.category == "milestone":
-                h_sid = _milestone_helper_ship_id(_safe_strategy_str(t.description).lower())
-                if h_sid is not None:
-                    tutorial_ship_ids.add(h_sid)
-    return tutorial_ship_ids
-
-
 _EMPIRE_SCOPE_QUOTA_SLUGS: frozenset[str] = frozenset({"colony-ship"})
 
 
@@ -99,6 +84,7 @@ class _ShipQuotaCtx:
     detail_ok: bool
     infra_slugs: set[str]
     configured_floor: Mapping[str, int] | None
+    rem_end_h: float | None = None
 
 
 def _count_ship_quota_owned(
@@ -266,6 +252,12 @@ def _build_shipyard_target_action(
         infra_slugs=ctx.infra_slugs,
         configured_floor=ctx.configured_floor,
     )
+    if ctx.rem_end_h is not None:
+        order_qty = clamp_shipyard_target_for_end_date(
+            order_qty, sid_num, planet, state, ctx.planet_model.queued_hours, ctx.rem_end_h
+        )
+        if order_qty <= 0:
+            return None, False, sid_num
     return (
         PlannedAction(
             priority="P2",
@@ -300,6 +292,7 @@ def _plan_shipyard_target_entries(
     planet_models: Mapping[int, PlanetShipyardQueueModel] | None = None,
     empire_unfinished: Mapping[int, int] | None = None,
 ) -> list[PlannedAction]:
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
     tutorial_ship_ids = _tutorial_target_ship_ids(state)
     flying_here, empire_in_flight, detail_ok = _extract_planet_flight_info(flights, planet.planet_id, adaptive=adaptive)
     if planet_models is None or empire_unfinished is None:
@@ -320,6 +313,7 @@ def _plan_shipyard_target_entries(
         detail_ok=detail_ok,
         infra_slugs=infra_slugs,
         configured_floor=configured_floor,
+        rem_end_h=rem_end_h,
     )
     out_ships: list[PlannedAction] = []
     waiting_ships: list[tuple[float, PlannedAction]] = []
@@ -362,10 +356,11 @@ def _plan_planet_shipyard_targets(
     if planet_models is None or empire_unfinished is None:
         planet_models, empire_unfinished = empire_shipyard_queue_models(state, now_ts=now_ts)
 
-    norm_shipyard_targets = _resolve_shipyard_targets(config.shipyard_targets)
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    norm_shipyard_targets = resolve_end_date_shipyard_targets(state, config, now_ts=now_ts, rem_end_h=rem_end_h)
     configured_shipyard_floor = dict(norm_shipyard_targets)
     infra_slugs: set[str] = set()
-    if adaptive:
+    if adaptive and (rem_end_h is None or rem_end_h > 0.0):
         if infra_transport_targets is None and isinstance(transport_demand, Mapping):
             infra_transport_targets = compute_infra_transport_targets(
                 state, config, transport_demand, in_flight_counts=flights, now_ts=now_ts

@@ -98,6 +98,7 @@ class StrategyConfigData:
     ga_population_size: int = field(default=24, metadata=OPT)
     ga_generations: int = field(default=12, metadata=OPT)
     ga_mutation_rate: float = field(default=0.25, metadata=OPT)
+    account_end_utc: str = field(default="", metadata=OPT)
     starbase_program_enabled: bool = field(default=True, metadata=OPT)
     starbase_min_weapons_factory_level: int = field(default=13, metadata=OPT)
     starbase_first_squadron: int = field(default=3, metadata=OPT)

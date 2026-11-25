@@ -7,11 +7,9 @@ from collections.abc import Mapping, Sequence
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import safe_cfg_bool
+from backend.planner.ai._end_date import build_capped_horizon_suffix, is_teleporter_experiment_step
 from backend.planner.ai._payback_sim import build_sim_payback_setup
-from backend.planner.ai._problem_queues import (
-    DEFAULT_FALLBACK_TIME_FACTOR,
-    build_initial_blast_furnace,
-)
+from backend.planner.ai._problem_queues import DEFAULT_FALLBACK_TIME_FACTOR, build_initial_blast_furnace
 from backend.planner.ai._sim_production import ProductionModel, compute_sim_attack_vectors
 from backend.planner.ai._sim_types import (
     ChainIndex,
@@ -19,7 +17,6 @@ from backend.planner.ai._sim_types import (
     SimProblemData,
     Vec4,
     build_sim_cost_tables,
-    build_sim_horizon_and_rates,
     chain_key_from_object,
     int4_from_object,
     int_mapping,
@@ -32,11 +29,7 @@ from backend.planner.ai._sim_types import (
 from backend.planner.ai._slot_sat_helpers import extract_planet_slot_tables
 from backend.planner.ai._types import PATH_HOURS_PER_WEEK
 from backend.planner.ai.problem import planet_hourly_output
-from backend.planner.config_optimizer import (
-    RESOURCE_KEYS,
-    building_time_divisor,
-    shipyard_time_divisor,
-)
+from backend.planner.config_optimizer import RESOURCE_KEYS, building_time_divisor, shipyard_time_divisor
 
 
 def _index_step_chains(
@@ -96,7 +89,7 @@ def _index_step_chains(
 
 
 type _ArgsT = tuple[Vec4, Vec4, int | None, int, float, float]
-type _RatesT = tuple[tuple[float, ...], tuple[float, ...], Vec4]
+type _RatesT = tuple[tuple[float, ...], tuple[float, ...], Vec4, float]
 type _PbT = tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[Vec4], list[int], int]
 type _TrT = tuple[
     tuple[dict[str, object], ...],
@@ -128,6 +121,7 @@ def _prepare_rates_and_setup(
     payback_window_hours: float,
     starbase_prices: Vec4 | None,
     use_measured_travel_law: bool | None,
+    horizon_cap_hours: float | None = None,
 ) -> tuple[_ArgsT, _RatesT, tuple[Vec4, Vec4, Vec4], _PbT, _TrT]:
     args_t = validate_simulator_args(
         spare_percent=spare_percent,
@@ -137,8 +131,13 @@ def _prepare_rates_and_setup(
         transport_dispatch_delay_minutes=transport_dispatch_delay_minutes,
         resource_keys=RESOURCE_KEYS,
     )
-    rates_t = build_sim_horizon_and_rates(
-        args_t[3], args_t[4], PATH_HOURS_PER_WEEK, game_data.MERCHANT_RATES_IN_SPICE, RESOURCE_KEYS
+    rates_t: _RatesT = build_capped_horizon_suffix(
+        args_t[3],
+        args_t[4],
+        PATH_HOURS_PER_WEEK,
+        game_data.MERCHANT_RATES_IN_SPICE,
+        RESOURCE_KEYS,
+        horizon_cap_hours,
     )
     atk_t = compute_sim_attack_vectors(planets, attack_income, slot_attack_income, args_t[2], problem=problem)
     pb_t = build_sim_payback_setup(
@@ -184,6 +183,9 @@ def build_problem_data(
     payback_window_hours: float = 0.0,
     starbase_prices: Vec4 | None = None,
     use_measured_travel_law: bool | None = None,
+    horizon_cap_hours: float | None = None,
+    has_end_date: bool = False,
+    account_end_utc: str = "",
 ) -> SimProblemData:
     """Validate simulator arguments and extract all immutable step/planet tables from ``problem``."""
     planets, steps = list_of_mappings(problem.get("planets")), list_of_mappings(problem.get("steps"))
@@ -206,6 +208,7 @@ def build_problem_data(
         payback_window_hours=payback_window_hours,
         starbase_prices=starbase_prices,
         use_measured_travel_law=use_measured_travel_law,
+        horizon_cap_hours=horizon_cap_hours,
     )
     return _assemble_sim_problem_data(
         problem,
@@ -214,6 +217,8 @@ def build_problem_data(
         kind,
         step_planet,
         model_transport_travel=bool(model_transport_travel),
+        has_end_date=bool(has_end_date),
+        account_end_utc=str(account_end_utc or ""),
         args_t=args_t,
         rates_t=rates_t,
         atk_t=atk_t,
@@ -230,6 +235,8 @@ def _assemble_sim_problem_data(
     step_planet: list[int],
     *,
     model_transport_travel: bool,
+    has_end_date: bool,
+    account_end_utc: str,
     args_t: _ArgsT,
     rates_t: _RatesT,
     atk_t: tuple[Vec4, Vec4, Vec4],
@@ -250,7 +257,7 @@ def _assemble_sim_problem_data(
         weekly_discount=args_t[4],
         transport_dispatch_delay_minutes=args_t[5],
         dispatch_delay_hours=args_t[5] / 60.0,
-        horizon_hours=PATH_HOURS_PER_WEEK * args_t[3],
+        horizon_hours=rates_t[3],
         week_weights=rates_t[0],
         suffix_discounted_hours=rates_t[1],
         merchant_rates=rates_t[2],
@@ -305,6 +312,9 @@ def _assemble_sim_problem_data(
         accelerator_payback_enabled=safe_cfg_bool(problem.get("accelerator_payback_enabled"), False),
         step_shipyard_gain=tuple(vec4_from_object(s.get("shipyard_ledger_gain")) for s in steps),
         is_teleporter_prereq=tuple(bool(s.get("is_teleporter_prereq", False)) for s in steps),
+        is_teleporter_exempt=tuple(is_teleporter_experiment_step(s) for s in steps),
+        has_end_date=bool(has_end_date),
+        account_end_utc=str(account_end_utc or ""),
     )
 
 
@@ -349,12 +359,8 @@ def compute_final_metrics(data: SimProblemData, prod: ProductionModel) -> FinalM
         sum(out[3] for out in final_output),
         sum(out[4] for out in final_output),
     )
-    final_net_out: Vec4 = (
-        data.keep[0] * final_out_total[0],
-        data.keep[1] * final_out_total[1],
-        data.keep[2] * final_out_total[2],
-        data.keep[3] * final_out_total[3],
-    )
+    ke, fo = data.keep, final_out_total
+    final_net_out: Vec4 = (ke[0] * fo[0], ke[1] * fo[1], ke[2] * fo[2], ke[3] * fo[3])
     in_horizon = [False] * len(data.steps)
     h_need = [0.0, 0.0, 0.0, 0.0]
     for step in range(len(data.steps)):
@@ -367,10 +373,8 @@ def compute_final_metrics(data: SimProblemData, prod: ProductionModel) -> FinalM
         if step_hours <= data.horizon_hours:
             in_horizon[step] = True
             c = data.cost[step]
-            h_need[0] += c[0]
-            h_need[1] += c[1]
-            h_need[2] += c[2]
-            h_need[3] += c[3]
+            for pos in range(4):
+                h_need[pos] += c[pos]
     ceiling_hr = prod.reward_ceiling_per_hour(final_levels)
     return FinalMetrics(
         final_levels=final_levels,

@@ -714,6 +714,7 @@ export interface StrategyConfigData {
   ga_population_size?: number;
   ga_generations?: number;
   ga_mutation_rate?: number;
+  account_end_utc?: string;
   starbase_program_enabled?: boolean;
   starbase_min_weapons_factory_level?: number;
   starbase_first_squadron?: number;
@@ -1759,6 +1760,9 @@ export interface StarbaseStatusData {
   horizon_hours?: number;
   queued_hours?: number;
   shipyards?: StarbaseShipyardQueueData[];
+  account_end_utc?: string;
+  end_hours_left?: number | null;
+  expected_starbases_at_end?: number | null;
 }
 
 export interface AlienStatusHoleData {
@@ -3407,6 +3411,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "d"
         },
         {
+          "key": "account_end_utc",
+          "id": "cfg-account_end_utc",
+          "title": "Account End Date (UTC)",
+          "boundsLabel": "default: off · ISO UTC (YYYY-MM-DD or YYYY-MM-DDTHH:MMZ)",
+          "description": "Optional ISO-8601 UTC date or timestamp (for example 2026-12-01 or 2026-12-01T00:00Z; empty disables). Caps the AI-Planner horizon and clock-shrinking payback cutoff at remaining time, ensures shipyard orders finish before the end date, pauses static shipyard quotas except payback-validated cargo and event recyclers, and leaves Teleporter experiments (b18 pair and r14) exempt.",
+          "control": "text",
+          "defaultValue": ""
+        },
+        {
           "key": "ai_use_measured_travel_law",
           "id": "cfg-ai_use_measured_travel_law",
           "title": "AI-Planner Measured Travel Law",
@@ -3576,6 +3589,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_mutation_rate",
     "planner_valuation",
     "payback_window_days",
+    "account_end_utc",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
     "ai_slot_saturation_enabled",
@@ -3690,6 +3704,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "transport_dispatch_delay_minutes": 30.0
   },
   "text_defaults": {
-    "operator_quiet_hours_utc": ""
+    "operator_quiet_hours_utc": "",
+    "account_end_utc": ""
   }
 };

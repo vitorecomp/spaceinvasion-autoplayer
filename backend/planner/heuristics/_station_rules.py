@@ -31,6 +31,52 @@ _TRANSPORT_HULL_JOB_RE = re.compile(
     r"\b(\d{1,9})\s*(?:Small\s+transport|Large\s+transport|Transmitter|Recyclers?(?:\(s\))?|x\s*s(?:1|2|3|11))\b",
     re.IGNORECASE | re.ASCII,
 )
+STATION_COMBAT_KEYS_NO_STARBASE: tuple[str, ...] = ("s4", "s1", "s2", "s5", "s6", "s7", "s13", "s14", "s15")
+STATION_COMBAT_KEYS: tuple[str, ...] = (*STATION_COMBAT_KEYS_NO_STARBASE, "s16")
+
+
+def station_combat_keys(cfg: StrategyConfig | None = None) -> tuple[str, ...]:
+    """Return combat hull keys eligible for one-way ``STATION`` deployments."""
+    return (
+        STATION_COMBAT_KEYS
+        if (cfg is not None and bool(getattr(cfg, "starbases_fly_missions", False)))
+        else STATION_COMBAT_KEYS_NO_STARBASE
+    )
+
+
+def planet_rec_count(planet: PlanetState) -> int:
+    """Return docked ``s11`` Recycler count on ``planet``."""
+    return max(0, _safe_strategy_int((planet.ships or {}).get("s11", 0), 0))
+
+
+def planet_combat_total(planet: PlanetState, combat_keys: Sequence[str] = STATION_COMBAT_KEYS_NO_STARBASE) -> int:
+    """Return total docked combat ship count across ``combat_keys`` on ``planet``."""
+    return sum(max(0, _safe_strategy_int((planet.ships or {}).get(k, 0), 0)) for k in combat_keys)
+
+
+def build_station_pools(
+    state: GameState,
+    donors: Sequence[PlanetState],
+    combat_keys: Sequence[str] = STATION_COMBAT_KEYS_NO_STARBASE,
+) -> tuple[dict[int, dict[str, int]], dict[int, dict[str, int]]]:
+    """Build mutable donor ship pools and per-colony minimum retained hull counts."""
+    donor_pool = {
+        d.planet_id: {k: max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) for k in ("s11", *combat_keys)}
+        for d in donors
+    }
+    donor_keep_min = {
+        d.planet_id: {
+            "s11": donor_keep_min_s11(state, d),
+            **{
+                k: max(
+                    (2 if k in ("s1", "s2") else 3), (max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) + 1) // 2
+                )
+                for k in combat_keys
+            },
+        }
+        for d in donors
+    }
+    return donor_pool, donor_keep_min
 
 
 def _job_s11_count(name: str, detail: str) -> int:
@@ -259,14 +305,20 @@ def has_recycler_work(
 
 
 __all__ = [
+    "STATION_COMBAT_KEYS",
+    "STATION_COMBAT_KEYS_NO_STARBASE",
     "STATION_COOLDOWN_SECONDS",
     "STATION_TARGET_S11_CAP",
+    "build_station_pools",
     "donor_keep_min_s11",
     "has_debris_in_reach",
     "has_recycler_work",
     "has_stock_to_ship_without_hull",
     "inbound_station_s11",
     "owned_recyclers",
+    "planet_combat_total",
+    "planet_rec_count",
     "round_trip_inflight_s11",
+    "station_combat_keys",
     "station_received_within_6h",
 ]

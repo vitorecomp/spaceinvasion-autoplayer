@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 import math
 
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.planner.ai._end_date import effective_payback_window_hours
 from backend.planner.ai._payback import (
     PAYBACK_EXPAND_BLDG_KEYS,
     PAYBACK_GATED_KEYS,
@@ -166,9 +167,12 @@ def colony_passes_payback(sim: SimulatorView, colony_hours: float, best_rate: fl
     """Return True if a candidate colony meets the configured order-time payback window."""
     if sim.payback_window_hours <= 0.0:
         return True
-    if best_rate <= 0.0:
+    eff_w = effective_payback_window_hours(
+        sim.payback_window_hours, horizon_hours=sim.horizon_hours, clock=sim.clock, has_end_date=sim.has_end_date
+    )
+    if eff_w <= 0.0 or best_rate <= 0.0:
         return False
-    return max(0.0, float(colony_hours)) + 1.0 / best_rate <= sim.payback_window_hours
+    return max(0.0, float(colony_hours)) + 1.0 / best_rate <= eff_w
 
 
 def remaining_stopped_by_payback(sim: SimulatorView) -> bool:
@@ -187,6 +191,7 @@ def remaining_stopped_by_payback(sim: SimulatorView) -> bool:
         or sim.kind[s] == "demolish"
         or sim.is_economy_step[s]
         or sim.is_payback_extra[s]
+        or (sim.has_end_date and not sim.is_teleporter_exempt[s])
         or sim.kind[s] == "colonize"
         or (0 <= sim.step_planet[s] and sim.step_planet[s] in rejected_colonies)
         for s in range(len(sim.steps))

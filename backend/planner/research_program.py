@@ -13,9 +13,11 @@ from dataclasses import dataclass
 from typing import Protocol, TypeVar, runtime_checkable
 
 from backend.core import catalog
-from backend.core.coercion import coerce_int
+from backend.core.account_end import resolve_remaining_end_hours
+from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import PlannedAction, Resources, normalize_planet_type
 from backend.core.planet_limit import should_latch_program_phase
+from backend.core.ship_timing import ship_unit_build_seconds
 
 RESEARCH_PROGRAM_ENABLED: bool = True
 RESEARCH_PROGRAM_REASON_PREFIX: str = "Research program:"
@@ -25,6 +27,8 @@ RESEARCH_PROGRAM_TARGETS: tuple[tuple[str, int], ...] = (
     ("r15", 2),
     ("r14", 6),
 )
+# Teleporter experiment exemption: Teleportation (`r14`) stays exempt from end-date cutoff.
+TELEPORTER_EXPERIMENT_EXEMPT_RESEARCH_KEYS: frozenset[str] = frozenset({"r14"})
 
 
 class _ResourcesProto(Protocol):
@@ -152,12 +156,74 @@ def program_is_complete(researches: Mapping[str, int] | None) -> bool:
     return all(max(0, coerce_int(res_map.get(rkey, 0), 0)) >= target for rkey, target in RESEARCH_PROGRAM_TARGETS)
 
 
-def _b17_r2_target(state: _StateProto, config: object | None) -> int:
+def _b17_r2_target(state: _StateProto, config: object | None, *, now_ts: float | None = None) -> int:
     if not RESEARCH_PROGRAM_ENABLED or config is None:
         return 0
     from backend.planner._starbase_capacity import b17_energy_tech_target
 
-    return b17_energy_tech_target(state, config)
+    return b17_energy_tech_target(state, config, now_ts=now_ts)
+
+
+def research_level_hours(lab_b8: int, speedup: float, rkey: str, lvl: int) -> float:
+    """Return duration in hours for researching ``rkey`` at level ``lvl`` with Research Lab ``lab_b8``."""
+    r_info = catalog.RESEARCH_BY_ID.get(rkey) or {}
+    levels = r_info.get("levels") if isinstance(r_info, Mapping) else None
+    row = levels.get(lvl) if isinstance(levels, Mapping) else None
+    base_s = coerce_finite_float(row.get("base_time_s") if isinstance(row, Mapping) else None, 0.0)
+    if base_s <= 0.0:
+        return 0.0
+    return catalog.research_seconds(base_s, max(1, lab_b8), max(1.0, speedup)) / 3600.0
+
+
+def _research_level_hours(lab_b8: int, speedup: float, rkey: str, lvl: int) -> float:
+    return research_level_hours(lab_b8, speedup, rkey, lvl)
+
+
+def _starbase_unlock_total_hours(state: _StateProto, lab_planet: _PlanetProto, config: object | None) -> float:
+    researches = state.researches or {}
+    lab_b8 = max(1, lab_planet.building_level(8))
+    speedup = max(1.0, coerce_finite_float(getattr(state, "speedup_factor", 1.0), 1.0))
+    res_h = 0.0
+    for rk, tgt in RESEARCH_PROGRAM_TARGETS[:3]:
+        cur = max(0, coerce_int(researches.get(rk, 0), 0))
+        for lvl in range(cur + 1, tgt + 1):
+            res_h += _research_level_hours(lab_b8, speedup, rk, lvl)
+    min_wf = max(1, coerce_int(getattr(config, "starbase_min_weapons_factory_level", 13), 13))
+    normal = [p for p in (state.planets or ()) if normalize_planet_type(p.planet_type) == "normal"]
+    b17_best = max((p.building_level(17) for p in normal), default=0)
+    b9_best = max(min_wf, *(p.building_level(9) for p in normal))
+    s16_s = ship_unit_build_seconds(16, wf_level=b9_best, micro_level=b17_best, speedup=speedup)
+    s16_h = (s16_s / 3600.0) if (s16_s is not None and s16_s > 0.0) else 0.0
+    return res_h + s16_h
+
+
+def _step_allowed_under_end_date(
+    state: _StateProto,
+    lab_planet: _PlanetProto,
+    config: object | None,
+    step: ProgramResearchStep | None,
+    *,
+    root_key: str = "",
+    now_ts: float | None = None,
+) -> bool:
+    if step is None:
+        return False
+    if step.key in TELEPORTER_EXPERIMENT_EXEMPT_RESEARCH_KEYS or root_key in TELEPORTER_EXPERIMENT_EXEMPT_RESEARCH_KEYS:
+        # Teleporter experiment exemption: Teleportation (`r14`) and its prereqs never stop at end date.
+        return True
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    if rem_end_h is None:
+        return True
+    if rem_end_h <= 0.0:
+        return False
+    lab_b8 = max(1, lab_planet.building_level(8))
+    speedup = max(1.0, coerce_finite_float(getattr(state, "speedup_factor", 1.0), 1.0))
+    step_h = _research_level_hours(lab_b8, speedup, step.key, step.next_level)
+    if step_h > rem_end_h + 1e-6:
+        return False
+    if step.key in ("r6", "r13", "r15") and _starbase_unlock_total_hours(state, lab_planet, config) > rem_end_h + 1e-6:
+        return False
+    return True
 
 
 def _resolve_r2_step(state: _StateProto, lab_planet: _PlanetProto) -> ProgramResearchStep | None:
@@ -176,17 +242,25 @@ def _resolve_r2_step(state: _StateProto, lab_planet: _PlanetProto) -> ProgramRes
     )
 
 
-def program_blocks_other_research(state: _StateProto, config: object | None = None) -> bool:
+def program_blocks_other_research(
+    state: _StateProto,
+    config: object | None = None,
+    *,
+    now_ts: float | None = None,
+) -> bool:
     """Return True when the Research Program is active and has an actionable step to enforce."""
     if not program_phase_active(state, config):
         return False
     lab = select_lab_planet(state)
     if lab is None:
         return False
-    if not program_is_complete(state.researches) and select_next_program_step(state, lab) is not None:
-        return True
-    if _b17_r2_target(state, config) >= 10:
-        return _resolve_r2_step(state, lab) is not None
+    if not program_is_complete(state.researches):
+        step = select_next_program_step(state, lab, config=config, now_ts=now_ts)
+        if step is not None:
+            return True
+    if _b17_r2_target(state, config, now_ts=now_ts) >= 10:
+        r2_step = _resolve_r2_step(state, lab)
+        return _step_allowed_under_end_date(state, lab, config, r2_step, now_ts=now_ts)
     return False
 
 
@@ -330,6 +404,9 @@ def _resolve_targets_step(
     state: _StateProto,
     lab_planet: _PlanetProto,
     targets: Sequence[tuple[str, int]],
+    *,
+    config: object | None = None,
+    now_ts: float | None = None,
 ) -> ProgramResearchStep | None:
     researches = state.researches or {}
     for rkey, target_lvl in targets:
@@ -348,16 +425,25 @@ def _resolve_targets_step(
             is_prereq=False,
             visited=frozenset(),
         )
-        if step is not None:
+        if step is not None and (
+            config is None
+            or _step_allowed_under_end_date(state, lab_planet, config, step, root_key=rkey, now_ts=now_ts)
+        ):
             return step
     return None
 
 
-def select_next_program_step(state: _StateProto, lab_planet: _PlanetProto) -> ProgramResearchStep | None:
+def select_next_program_step(
+    state: _StateProto,
+    lab_planet: _PlanetProto,
+    *,
+    config: object | None = None,
+    now_ts: float | None = None,
+) -> ProgramResearchStep | None:
     """Return the next program step (including deepest missing research prereq) startable on `lab_planet`."""
     if not RESEARCH_PROGRAM_ENABLED:
         return None
-    return _resolve_targets_step(state, lab_planet, RESEARCH_PROGRAM_TARGETS)
+    return _resolve_targets_step(state, lab_planet, RESEARCH_PROGRAM_TARGETS, config=config, now_ts=now_ts)
 
 
 def _build_program_action_for_step(
@@ -411,11 +497,12 @@ def plan_program_research_action(
     *,
     research_queue_busy: bool | None = None,
     lab_planet: _PlanetProto | None = None,
+    now_ts: float | None = None,
 ) -> PlannedAction | None:
     """Build a P1 `RESEARCH` action for the next eligible program entry when no research is running."""
     if not program_phase_active(state, config):
         return None
-    need_r2_for_b17 = _b17_r2_target(state, config) >= 10
+    need_r2_for_b17 = _b17_r2_target(state, config, now_ts=now_ts) >= 10
     if program_is_complete(state.researches) and not need_r2_for_b17:
         return None
     busy = is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
@@ -426,12 +513,13 @@ def plan_program_research_action(
         return None
 
     if not need_r2_for_b17:
-        prog = select_next_program_step(state, lab)
+        prog = select_next_program_step(state, lab, config=config, now_ts=now_ts)
         return _build_program_action_for_step(state, config, lab, prog) if prog is not None else None
 
     # With hub b17 selected: keep unlock milestones (r6/r13/r15) first, run r2->10 after r15>=2 (or while lab is idle).
-    pre_step = _resolve_targets_step(state, lab, RESEARCH_PROGRAM_TARGETS[:3])
-    r2_step = _resolve_r2_step(state, lab)
+    pre_step = _resolve_targets_step(state, lab, RESEARCH_PROGRAM_TARGETS[:3], config=config, now_ts=now_ts)
+    raw_r2_step = _resolve_r2_step(state, lab)
+    r2_step = raw_r2_step if _step_allowed_under_end_date(state, lab, config, raw_r2_step, now_ts=now_ts) else None
     if pre_step is not None:
         pre_act = _build_program_action_for_step(state, config, lab, pre_step)
         if pre_act.executable_now:
@@ -443,5 +531,5 @@ def plan_program_research_action(
         return pre_act
     if r2_step is not None:
         return _build_program_action_for_step(state, config, lab, r2_step)
-    post_step = _resolve_targets_step(state, lab, RESEARCH_PROGRAM_TARGETS[3:])
+    post_step = _resolve_targets_step(state, lab, RESEARCH_PROGRAM_TARGETS[3:], config=config, now_ts=now_ts)
     return _build_program_action_for_step(state, config, lab, post_step) if post_step is not None else None

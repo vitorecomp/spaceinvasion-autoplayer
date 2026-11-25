@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core import catalog
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, ResearchOffer
 from backend.planner import research_program
@@ -12,10 +13,14 @@ from backend.planner.heuristics._common import (
     _norm_planet_type,
     _research_offer_map,
     _resolve_fleet_research_targets,
-    _resolve_shipyard_targets,
     _resources_from_dict,
     _safe_strategy_int,
     _safe_strategy_str,
+)
+from backend.planner.heuristics._end_date import (
+    filter_desired_research_for_end_date,
+    fleet_research_fits_end_date,
+    resolve_end_date_shipyard_targets,
 )
 from backend.planner.heuristics._opening_guards import pre_colony_research_gate
 from backend.planner.heuristics._queues import _active_research_increments
@@ -56,12 +61,17 @@ def _collect_shipyard_research_desires(
     config: StrategyConfig,
     non_raid_planets: Sequence[PlanetState],
     active_res_inc: Mapping[str, int],
+    *,
+    rem_end_h: float | None = None,
+    lab_b8: int = 1,
 ) -> tuple[dict[str, int], dict[str, list[str]], dict[str, bool]]:
     desired: dict[str, int] = {}
     unlock_ships: dict[str, list[str]] = {}
     unlock_b9_ready: dict[str, bool] = {}
 
     for rk, lvl in _resolve_fleet_research_targets(getattr(config, "fleet_research_targets", None)).items():
+        if not fleet_research_fits_end_date(state, rk, lvl, active_res_inc, lab_b8=lab_b8, rem_end_h=rem_end_h):
+            continue
         if lvl > desired.get(rk, 0):
             desired[rk] = lvl
 
@@ -70,7 +80,7 @@ def _collect_shipyard_research_desires(
 
     has_asteroid = any(_norm_planet_type(p) == "asteroid" for p in non_raid_planets)
     max_b9 = max((p.building_level(WEAPONS_FACTORY) for p in non_raid_planets), default=0)
-    for ship_slug, target_cnt in _resolve_shipyard_targets(config.shipyard_targets).items():
+    for ship_slug, target_cnt in resolve_end_date_shipyard_targets(state, config).items():
         if target_cnt <= 0:
             continue
         if ship_slug == "solar-cells" and bool(getattr(config, "forbid_planetary_solar", False)) and not has_asteroid:
@@ -115,6 +125,7 @@ def _expand_transitive_research_prereqs(
     desired: dict[str, int],
     unlock_ships: dict[str, list[str]],
     unlock_b9_ready: dict[str, bool],
+    exempt_rkeys: set[str] | None = None,
 ) -> None:
     for _ in range(16):
         changed = False
@@ -124,6 +135,7 @@ def _expand_transitive_research_prereqs(
             r_info = catalog.RESEARCH_BY_ID.get(rk)
             if not isinstance(r_info, Mapping):
                 continue
+            parent_exempt = exempt_rkeys is not None and rk in exempt_rkeys
             parent_ships = unlock_ships.get(rk, ())
             parent_b9_ready = bool(unlock_b9_ready.get(rk, False))
             for req in r_info.get("requirements") or ():
@@ -141,6 +153,9 @@ def _expand_transitive_research_prereqs(
                     continue
                 if dep_lvl > desired.get(dep_rk, 0):
                     desired[dep_rk] = dep_lvl
+                    changed = True
+                if parent_exempt and exempt_rkeys is not None and dep_rk not in exempt_rkeys:
+                    exempt_rkeys.add(dep_rk)
                     changed = True
                 if parent_ships and _eff_res_level(state, active_res_inc, dep_rk) < dep_lvl:
                     dep_ships = unlock_ships.setdefault(dep_rk, [])
@@ -292,8 +307,10 @@ def _plan_fleet_research_actions(
     active_res_inc = _active_research_increments(state)
     existing_research_ids, ai_p1_research_blocking = _analyze_existing_research_plan(existing_plan)
 
+    rem_end_h = resolve_remaining_end_hours(state, config)
+    lab_b8 = max(1, lab_planet.building_level(RESEARCH_LAB))
     desired, unlock_ships, unlock_b9_ready = _collect_shipyard_research_desires(
-        state, config, non_raid_planets, active_res_inc
+        state, config, non_raid_planets, active_res_inc, rem_end_h=rem_end_h, lab_b8=lab_b8
     )
     lock_active, allowed_goals = pre_colony_research_gate(state, config, active_res_inc)
     if lock_active:
@@ -303,7 +320,15 @@ def _plan_fleet_research_actions(
                 unlock_ships.setdefault(rk, []).append("Colony ship")
     if not desired:
         return []
-    _expand_transitive_research_prereqs(state, active_res_inc, desired, unlock_ships, unlock_b9_ready)
+    exempt_rkeys = set(research_program.TELEPORTER_EXPERIMENT_EXEMPT_RESEARCH_KEYS)
+    _expand_transitive_research_prereqs(
+        state, active_res_inc, desired, unlock_ships, unlock_b9_ready, exempt_rkeys=exempt_rkeys
+    )
+    desired = filter_desired_research_for_end_date(
+        state, desired, active_res_inc, exempt_rkeys=exempt_rkeys, rem_end_h=rem_end_h, lab_b8=lab_b8
+    )
+    if not desired:
+        return []
     if lock_active:
         desired = {
             rk: min(lvl, allowed_goals.get(rk, 0)) for rk, lvl in desired.items() if allowed_goals.get(rk, 0) > 0

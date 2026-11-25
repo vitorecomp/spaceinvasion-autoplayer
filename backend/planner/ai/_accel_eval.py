@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 import weakref
 
 from backend.planner._accelerator_payback import evaluate_accelerator_builder_payback
+from backend.planner.ai._end_date import effective_payback_window_hours
 from backend.planner.ai._payback import (
     empire_pig_iron_surplus_hr,
     starbase_adjusted_planet_gain,
@@ -289,7 +290,9 @@ def compute_step_accelerator_gain(
         acc_hours=acc_hours,
         acc_price=acc_price,
         price_weights=sim.price_weights,
-        window_hours=sim.payback_window_hours,
+        window_hours=effective_payback_window_hours(
+            sim.payback_window_hours, horizon_hours=sim.horizon_hours, clock=sim.clock, has_end_date=sim.has_end_date
+        ),
         share_rate_w=share_rate_w,
         stock_share_w=stock_share_w,
         shipyard_hr_vec=shipyard_hr_vec,
@@ -318,7 +321,8 @@ def offer_accelerator_step(
         if speed_urgent > 0.0:
             offer_step(sim, step, _ZERO4, speed_urgent, entries, requests, values=values, income_value=income_value)
         return
-    if sim.is_teleporter_prereq[step]:
+    if sim.is_teleporter_exempt[step]:
+        # Teleporter experiment exemption: keep Teleporter pair (b18, b17<=2) exempt from payback pruning.
         offer_step(
             sim,
             step,
