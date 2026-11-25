@@ -34,12 +34,12 @@
    "defender_power": 20452.5,
    "defender_researches": {},
    "expected_plunder": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 2400
+    "kryptonite": 600,
+    "metal": 600,
+    "pig_iron": 600,
+    "spice": 600
    },
-   "loot_spice_equivalent": 2400.0,
+   "loot_spice_equivalent": 1140.0,
    "notes": "Safety margin too low (0.60x < 1.40x required for battle luck)",
    "safe_to_attack": false,
    "safety_margin": 1.4,

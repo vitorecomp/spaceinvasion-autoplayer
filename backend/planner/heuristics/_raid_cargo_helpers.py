@@ -8,6 +8,7 @@ from fractions import Fraction
 import math
 import time
 
+from backend.combat._loot_split import weighted_resource_value
 from backend.combat.flight import normalize_coords
 from backend.combat.points import estimate_planet_hourly_economy
 from backend.combat.raid_fleet import lootable_resources
@@ -219,8 +220,13 @@ def _safe_fraction_float(num: int, den: int) -> float:
     return val if (math.isfinite(val) and val >= 0.0) else 0.0
 
 
-def _won_raid_loot_24h(state: GameState, ref_now: float) -> tuple[bool, int]:
-    """Return `(has_24h_battle_history, total_won_loot_all_4_resources)` from `state.raid_stats['battle_reports']`."""
+def _won_raid_loot_24h(
+    state: GameState,
+    ref_now: float,
+    *,
+    resource_weights: Mapping[str, float] | None = None,
+) -> tuple[bool, int]:
+    """Return `(has_24h_battle_history, total_won_loot_weighted)` from `state.raid_stats['battle_reports']`."""
     rs = getattr(state, "raid_stats", None)
     if not isinstance(rs, Mapping):
         return False, 0
@@ -231,7 +237,7 @@ def _won_raid_loot_24h(state: GameState, ref_now: float) -> tuple[bool, int]:
     cutoff = ref_now - 86_400.0
     skew_max = ref_now + 60.0
     has_history = False
-    won_loot = 0
+    won_loot_f = 0.0
     for row in raw_reports:
         if not isinstance(row, Mapping) and not hasattr(row, "ts"):
             continue
@@ -248,20 +254,18 @@ def _won_raid_loot_24h(state: GameState, ref_now: float) -> tuple[bool, int]:
             continue
         loot_obj = _report_field(row, "loot", None)
         if isinstance(loot_obj, Mapping):
-            won_loot += (
-                max(0, _safe_strategy_int(loot_obj.get("pig_iron"), 0))
-                + max(0, _safe_strategy_int(loot_obj.get("metal"), 0))
-                + max(0, _safe_strategy_int(loot_obj.get("kryptonite"), 0))
-                + max(0, _safe_strategy_int(loot_obj.get("spice"), 0))
-            )
+            won_loot_f += weighted_resource_value(loot_obj, resource_weights)
         else:
-            won_loot += (
-                max(0, _safe_strategy_int(_report_field(row, "pig_iron", 0), 0))
-                + max(0, _safe_strategy_int(_report_field(row, "metal", 0), 0))
-                + max(0, _safe_strategy_int(_report_field(row, "kryptonite", 0), 0))
-                + max(0, _safe_strategy_int(_report_field(row, "spice", 0), 0))
+            won_loot_f += weighted_resource_value(
+                (
+                    max(0, _safe_strategy_int(_report_field(row, "pig_iron", 0), 0)),
+                    max(0, _safe_strategy_int(_report_field(row, "metal", 0), 0)),
+                    max(0, _safe_strategy_int(_report_field(row, "kryptonite", 0), 0)),
+                    max(0, _safe_strategy_int(_report_field(row, "spice", 0), 0)),
+                ),
+                resource_weights,
             )
-    return has_history, won_loot
+    return has_history, int(round(won_loot_f))
 
 
 def _max_units_in_48h(state: GameState, planet: PlanetState, slug: str) -> int:

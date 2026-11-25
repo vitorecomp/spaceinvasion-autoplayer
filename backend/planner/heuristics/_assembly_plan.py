@@ -102,6 +102,7 @@ def _append_post_economy_phases(
     priority_resource_need: Mapping[int, object] | None,
     plan: list[PlannedAction],
     alien_status: Mapping[str, object] | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> None:
     if state.tutorial and state.tutorial.can_complete:
         return
@@ -134,6 +135,7 @@ def _append_post_economy_phases(
             existing_plan=plan,
             priority_resource_need=priority_resource_need,
             now_ts=now_ts,
+            resource_weights=resource_weights,
         )
         if raid_cargo_acts:
             rc_pids = {a.planet_id for a in raid_cargo_acts}
@@ -159,6 +161,7 @@ def _append_post_economy_phases(
                 now_ts=now_ts,
                 existing_plan=plan,
                 priority_resource_need=priority_resource_need,
+                resource_weights=resource_weights,
             )
         )
     if include_combat:
@@ -238,6 +241,7 @@ def _build_pre_throttle_plan(
     include_combat: bool = True,
     priority_resource_need: Mapping[int, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[list[PlannedAction], list[PlanetState]]:
     plan: list[PlannedAction] = []
     active = state.active_planet()
@@ -297,6 +301,7 @@ def _build_pre_throttle_plan(
         priority_resource_need=priority_resource_need,
         plan=plan,
         alien_status=alien_status,
+        resource_weights=resource_weights,
     )
     append_opening_table_actions(
         state,

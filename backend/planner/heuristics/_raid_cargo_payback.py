@@ -3,114 +3,41 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 import math
 
-from backend.combat.cargo import fleet_cargo_capacity
+from backend.combat._loot_split import (
+    available_loot_tuple,
+    marginal_loot_steps,
+    weighted_resource_value,
+)
+from backend.combat._loot_split import (
+    safe_int_float as _safe_int_float,
+)
+from backend.combat._loot_split import (
+    safe_rate_per_hour as _safe_rate,
+)
 from backend.combat.flight import estimate_fleet_flight_seconds
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, normalize_planet_type
-from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int
 from backend.planner.heuristics._raid_cargo_helpers import (
     _eligible_raid_target_entries,
     _safe_fraction_float,
     _won_raid_loot_24h,
 )
+from backend.planner.heuristics._raid_cargo_payback_rows import (
+    ShortfallTrip,
+)
+from backend.planner.heuristics._raid_cargo_payback_rows import (
+    shortfall_trip_from_row as _shortfall_trip_from_row,
+)
+from backend.planner.heuristics._raid_cargo_payback_rows import (
+    target_stock_map as _target_stock_map,
+)
 
 MARGINAL_PAYBACK_HOURS: float = 12.0
 _DAY_HOURS: float = 24.0
-_HULL_FILL_NUM: int = 98
-_HULL_FILL_DEN: int = 100
 _DEFAULT_COLD_RT_H: float = 4.0
 _MAX_SAFE_FLOAT: float = 1e300
-_RES_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
-
-
-def _safe_int_float(value: int) -> float:
-    if value == 0:
-        return 0.0
-    try:
-        out = float(value)
-    except OverflowError:
-        return _MAX_SAFE_FLOAT if value > 0 else -_MAX_SAFE_FLOAT
-    return out if math.isfinite(out) else (_MAX_SAFE_FLOAT if value > 0 else -_MAX_SAFE_FLOAT)
-
-
-def _safe_rate(num: int, den_hours: float) -> float:
-    if num <= 0 or den_hours <= 0.0 or not math.isfinite(den_hours):
-        return 0.0
-    raw = _safe_int_float(num) / den_hours
-    return raw if (math.isfinite(raw) and raw >= 0.0) else _MAX_SAFE_FLOAT
-
-
-@dataclass(frozen=True)
-class ShortfallTrip:
-    """Single 24h hull-limited raid shortfall event or cold-start target excess."""
-
-    shortfall: int
-    rt_hours: float
-
-
-def _parse_int_map(raw: object) -> dict[str, int]:
-    if not isinstance(raw, Mapping):
-        return {}
-    out: dict[str, int] = {}
-    for k, v in raw.items():
-        val = _safe_strategy_int(v, 0)
-        if val > 0:
-            out[str(k)] = val
-    return out
-
-
-def _extract_row_won_total(row: Mapping[str, object]) -> int | None:
-    if "won_total" in row:
-        return max(0, _safe_strategy_int(row.get("won_total"), 0))
-    won_loot = row.get("won_loot")
-    if isinstance(won_loot, Mapping):
-        return sum(max(0, _safe_strategy_int(won_loot.get(k), 0)) for k in _RES_KEYS)
-    if "won_loot" in row:
-        return max(0, _safe_strategy_int(row.get("won_loot"), 0))
-    return None
-
-
-def _shortfall_trip_from_row(
-    row: Mapping[str, object],
-    *,
-    ref_now: float,
-    miner_spec: int,
-    plunder_pct: int,
-) -> ShortfallTrip | None:
-    ts = _safe_strategy_float(row.get("ts"), 0.0)
-    if ts > 0.0 and (ts < ref_now - 86_400.0 or ts > ref_now + 60.0):
-        return None
-    rt_hours = _safe_strategy_float(row.get("rt_hours"), 0.0)
-    if rt_hours <= 0.0:
-        rt_hours = _safe_strategy_float(row.get("rt_s"), 0.0) / 3600.0
-    if rt_hours <= 0.0 or not math.isfinite(rt_hours):
-        return None
-
-    ships = _parse_int_map(row.get("ships"))
-    if ships:
-        cargo_sent = fleet_cargo_capacity(ships, miner_spec_level=miner_spec)
-    else:
-        cargo_sent = max(0, _safe_strategy_int(row.get("cargo_sent"), 0))
-
-    stock_raw = row.get("remaining_stock")
-    if isinstance(stock_raw, Mapping):
-        lootable_share = sum((max(0, _safe_strategy_int(stock_raw.get(k), 0)) * plunder_pct) // 100 for k in _RES_KEYS)
-        shortfall = max(0, lootable_share - cargo_sent)
-    elif "lootable_share" in row:
-        lootable_share = max(0, _safe_strategy_int(row.get("lootable_share"), 0))
-        shortfall = max(0, lootable_share - cargo_sent)
-    else:
-        shortfall = max(0, _safe_strategy_int(row.get("shortfall"), 0))
-
-    if shortfall <= 0:
-        return None
-    won_total = _extract_row_won_total(row)
-    if won_total is not None and cargo_sent > 0 and (won_total * _HULL_FILL_DEN) < (_HULL_FILL_NUM * cargo_sent):
-        return None
-    return ShortfallTrip(shortfall=shortfall, rt_hours=rt_hours)
 
 
 def _cold_start_trips(
@@ -119,33 +46,43 @@ def _cold_start_trips(
     *,
     ref_now: float,
     cargo_have: int,
+    plunder_pct: int,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> list[ShortfallTrip]:
     entries = _eligible_raid_target_entries(state, cfg, now_ts=ref_now)
     if not entries:
         return []
+    stocks = _target_stock_map(state)
     origins = [p for p in (getattr(state, "planets", ()) or ()) if normalize_planet_type(p) != "raid" and p.coords]
-    scored: list[tuple[float, int, float]] = []
+    scored: list[tuple[float, int, float, tuple[int, int, int, int] | None]] = []
     for norm_c, lootable in entries:
         if lootable <= 0:
             continue
+        rt_h = _DEFAULT_COLD_RT_H
         if origins:
             rt_s = min(
                 estimate_fleet_flight_seconds(p.coords, norm_c, {"s3": 1}, researches=state.researches, round_trip=True)
                 for p in origins
             )
             rt_h = max(0.05, float(rt_s) / 3600.0)
-        else:
-            rt_h = _DEFAULT_COLD_RT_H
-        scored.append((_safe_rate(lootable, rt_h), lootable, rt_h))
+        raw_res = stocks.get(norm_c)
+        avail = available_loot_tuple(raw_res, plunder_percent=plunder_pct) if raw_res is not None else None
+        rate = _safe_rate(
+            weighted_resource_value(avail, resource_weights)
+            if (avail is not None and resource_weights is not None)
+            else lootable,
+            rt_h,
+        )
+        scored.append((rate, lootable, rt_h, avail))
     scored.sort(key=lambda item: (-item[0], item[2], -item[1]))
 
     rem_cargo = max(0, cargo_have)
     trips: list[ShortfallTrip] = []
-    for _rate, lootable, rt_h in scored:
+    for _rate, lootable, rt_h, avail in scored:
         if rem_cargo >= lootable:
             rem_cargo -= lootable
             continue
-        trips.append(ShortfallTrip(shortfall=lootable - rem_cargo, rt_hours=rt_h))
+        trips.append(ShortfallTrip(shortfall=lootable - rem_cargo, rt_hours=rt_h, available=avail, base_cap=rem_cargo))
         rem_cargo = 0
     return trips
 
@@ -158,27 +95,27 @@ def extract_shortfall_trips(
     cargo_have: int,
     miner_spec: int,
     plunder_pct: int,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[list[ShortfallTrip], bool]:
     """Extract 24h hull-limited shortfall events from `raid_stats`, or cold-start target excess."""
     rs = getattr(state, "raid_stats", None)
     raw_sf = rs.get("raid_shortfalls") if isinstance(rs, Mapping) else None
-    has_history, _won_24h = _won_raid_loot_24h(state, ref_now)
-
+    has_history, _won_24h = _won_raid_loot_24h(state, ref_now, resource_weights=resource_weights)
     if isinstance(raw_sf, Sequence) and not isinstance(raw_sf, (str, bytes)):
-        trips: list[ShortfallTrip] = []
-        for row in raw_sf:
-            if not isinstance(row, Mapping):
-                continue
-            trip = _shortfall_trip_from_row(row, ref_now=ref_now, miner_spec=miner_spec, plunder_pct=plunder_pct)
-            if trip is not None:
-                trips.append(trip)
+        trips = [
+            trip
+            for row in raw_sf
+            if isinstance(row, Mapping)
+            and (trip := _shortfall_trip_from_row(row, ref_now=ref_now, miner_spec=miner_spec, plunder_pct=plunder_pct))
+            is not None
+        ]
         if trips or has_history:
             return trips, True
-        return _cold_start_trips(state, cfg, ref_now=ref_now, cargo_have=cargo_have), False
-
-    if has_history:
+    elif has_history:
         return [], True
-    return _cold_start_trips(state, cfg, ref_now=ref_now, cargo_have=cargo_have), False
+    return _cold_start_trips(
+        state, cfg, ref_now=ref_now, cargo_have=cargo_have, plunder_pct=plunder_pct, resource_weights=resource_weights
+    ), False
 
 
 def _legacy_fallback_target(
@@ -308,6 +245,35 @@ def _score_marginal_runs(
     return settled_extra, next_rph
 
 
+def _build_marginal_runs(
+    trips: Sequence[ShortfallTrip],
+    *,
+    per_s3_cargo: int,
+    headroom: int,
+    resource_weights: Mapping[str, float] | None,
+) -> list[tuple[float, float, int]]:
+    runs: list[tuple[float, float, int]] = []
+    for trip in trips:
+        if trip.available is not None and resource_weights is not None:
+            max_trip_steps = max(1, math.ceil((float(headroom) * _DAY_HOURS) / max(0.05, trip.rt_hours)))
+            for gain_s, cnt in marginal_loot_steps(
+                trip.available,
+                base_cap=trip.base_cap,
+                step_cap=per_s3_cargo,
+                max_steps=max_trip_steps,
+                resource_weights=resource_weights,
+            ):
+                runs.append((_safe_rate(gain_s, trip.rt_hours), trip.rt_hours, cnt))
+            continue
+        full_n, tail = divmod(max(0, trip.shortfall), per_s3_cargo)
+        if full_n > 0:
+            runs.append((_safe_rate(per_s3_cargo, trip.rt_hours), trip.rt_hours, full_n))
+        if tail > 0:
+            runs.append((_safe_rate(tail, trip.rt_hours), trip.rt_hours, 1))
+    runs.sort(key=lambda item: (-item[0], item[1]))
+    return runs
+
+
 def evaluate_marginal_s3_need(
     state: GameState,
     cfg: StrategyConfig,
@@ -323,18 +289,23 @@ def evaluate_marginal_s3_need(
     miner_spec: int,
     plunder_pct: int,
     payback_horizon_h: float = MARGINAL_PAYBACK_HOURS,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[int, int, float, float | None]:
     """Return `(settled_extra, additional_needed, loot_per_cargo_per_h, marginal_payback_h)` at `<= 12h`."""
     headroom = max(0, max_tx - max(0, s3_owned))
     if headroom <= 0 or per_s3_cargo <= 0:
         return 0, 0, 0.0, None
-
     trips, has_history = extract_shortfall_trips(
-        state, cfg, ref_now=ref_now, cargo_have=cargo_have, miner_spec=miner_spec, plunder_pct=plunder_pct
+        state,
+        cfg,
+        ref_now=ref_now,
+        cargo_have=cargo_have,
+        miner_spec=miner_spec,
+        plunder_pct=plunder_pct,
+        resource_weights=resource_weights,
     )
     rs = getattr(state, "raid_stats", None)
-    explicit_sf_key = isinstance(rs, Mapping) and isinstance(rs.get("raid_shortfalls"), Sequence)
-    if not trips and has_history and not explicit_sf_key:
+    if not trips and has_history and not (isinstance(rs, Mapping) and isinstance(rs.get("raid_shortfalls"), Sequence)):
         return _legacy_fallback_target(
             state,
             ref_now=ref_now,
@@ -348,16 +319,7 @@ def evaluate_marginal_s3_need(
         )
     if not trips:
         return 0, 0, 0.0, None
-
-    runs: list[tuple[float, float, int]] = []
-    for trip in trips:
-        full_n, tail = divmod(max(0, trip.shortfall), per_s3_cargo)
-        if full_n > 0:
-            runs.append((_safe_rate(per_s3_cargo, trip.rt_hours), trip.rt_hours, full_n))
-        if tail > 0:
-            runs.append((_safe_rate(tail, trip.rt_hours), trip.rt_hours, 1))
-    runs.sort(key=lambda item: (-item[0], item[1]))
-
+    runs = _build_marginal_runs(trips, per_s3_cargo=per_s3_cargo, headroom=headroom, resource_weights=resource_weights)
     min_rate_per_h = (
         (_safe_int_float(unit_cost_mk) / payback_horizon_h) if (unit_cost_mk > 0 and payback_horizon_h > 0.0) else 0.0
     )

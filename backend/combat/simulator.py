@@ -7,6 +7,11 @@ from dataclasses import dataclass, field
 import math
 from typing import Protocol
 
+from backend.combat._loot_split import (
+    available_loot_tuple,
+    compute_quarter_pass_loot,
+    weighted_resource_value,
+)
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import (
     BashTracker,
@@ -14,7 +19,7 @@ from backend.combat.flight import (
     estimate_resource_per_hour,
     parse_coords_distance,
 )
-from backend.combat.specs import BASE_PLUNDER_PERCENT, plunder_percent_for_specs
+from backend.combat.specs import plunder_percent_for_specs
 from backend.core.catalog import (
     DEFENSE_SLUG_BY_KEY,
     SHIP_SLUG_BY_KEY,
@@ -112,6 +117,8 @@ class RaidRecommendation:
     total_plunder_resources: int = 0
     flight_seconds: float = 0.0
     resources_per_hour: float = 0.0
+    weighted_loot: float = 0.0
+    weighted_resources_per_hour: float = 0.0
 
 
 def _nonneg_int(value: object) -> int:
@@ -157,39 +164,12 @@ def unit_combat_score(
     return total_power, stealth_power
 
 
-def _plunder_cap(raw_amt: object, ratio: float, plunder_percent: int | None = None) -> int:
-    amt = _nonneg_int(raw_amt)
-    if amt <= 0:
-        return 0
-    if plunder_percent is not None:
-        return (amt * max(0, min(100, _nonneg_int(plunder_percent)))) // 100
-    if ratio <= 0.0:
-        return 0
-    if ratio == 0.5:
-        return (amt * BASE_PLUNDER_PERCENT) // 100
-    try:
-        return max(0, int(amt * ratio))
-    except OverflowError:
-        return max(0, (amt * int(round(ratio * 10_000))) // 10_000)
-
-
 def _compute_expected_loot(
     resources: Resources, cap: int, plunder_ratio: float, plunder_percent: int | None = None
 ) -> Resources:
-    max_pig = _plunder_cap(resources.pig_iron, plunder_ratio, plunder_percent)
-    max_met = _plunder_cap(resources.metal, plunder_ratio, plunder_percent)
-    max_kry = _plunder_cap(resources.kryptonite, plunder_ratio, plunder_percent)
-    max_spi = _plunder_cap(resources.spice, plunder_ratio, plunder_percent)
-
-    rem = cap
-    loot_spi = min(max_spi, rem)
-    rem -= loot_spi
-    loot_met = min(max_met, rem)
-    rem -= loot_met
-    loot_kry = min(max_kry, rem)
-    rem -= loot_kry
-    loot_pig = min(max_pig, rem)
-    return Resources(pig_iron=loot_pig, metal=loot_met, kryptonite=loot_kry, spice=loot_spi)
+    avail = available_loot_tuple(resources, plunder_ratio=plunder_ratio, plunder_percent=plunder_percent)
+    pig, met, kry, spi = compute_quarter_pass_loot(avail, cap)
+    return Resources(pig_iron=pig, metal=met, kryptonite=kry, spice=spi)
 
 
 def simulate_raid_outcome(
@@ -276,6 +256,7 @@ def score_raid_target(
     allow_pvp_in_az: bool = False,
     timestamp: float | None = None,
     plunder_percent: int | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> RaidRecommendation | None:
     """Score a scanned target for safe raiding (Yellow/Spacia default; PvP opt-in)."""
     is_inactive = slot.status_color == "yellow"
@@ -303,7 +284,9 @@ def score_raid_target(
 
     dist = parse_coords_distance(origin_coords, slot.coords)
     bonus = 1.15 if (is_spacia and dist > 1020) else 1.0
-    score = (combat.loot_spice_equivalent * bonus) / max(1.0, dist / 1000.0)
+    weighted_val = weighted_resource_value(combat.expected_loot, resource_weights)
+    score_basis = weighted_val if resource_weights is not None else combat.loot_spice_equivalent
+    score = (score_basis * bonus) / max(1.0, dist / 1000.0)
     total_plunder = sum(
         max(0, int(v))
         for v in (
@@ -316,6 +299,8 @@ def score_raid_target(
     flight_s = estimate_fleet_flight_seconds(
         origin_coords, slot.coords, attacker_ships, researches=attacker_researches, round_trip=True
     )
+    rph = estimate_resource_per_hour(total_plunder, flight_s)
+    weighted_rph = rph if resource_weights is None else estimate_resource_per_hour(weighted_val, flight_s)
     return RaidRecommendation(
         target_coords=slot.coords,
         target_owner=slot.owner or report.owner,
@@ -327,7 +312,9 @@ def score_raid_target(
         is_inactive=is_inactive,
         total_plunder_resources=total_plunder,
         flight_seconds=flight_s,
-        resources_per_hour=estimate_resource_per_hour(total_plunder, flight_s),
+        resources_per_hour=rph,
+        weighted_loot=float(total_plunder) if resource_weights is None else weighted_val,
+        weighted_resources_per_hour=weighted_rph,
     )
 
 
