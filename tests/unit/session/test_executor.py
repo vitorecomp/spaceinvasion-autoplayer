@@ -457,14 +457,28 @@ class TestActionExecutor(unittest.TestCase):
             executable_now=True,
         )
 
-        bld_html = """
-        <select name="planet">
-          <option value="indexInternal.es?action=internalBuildings&newPlanet=11111" selected="selected">Home</option>
-          <option value="indexInternal.es?action=internalBuildings&newPlanet=22222">RaidColony</option>
-        </select>
-        """
         fleet_html = """
-        <form action="indexInternal.es?action=internalSendFleet">
+        <form name="fselect">
+          <select name="planet">
+            <option value="indexInternal.es?action=internalFleet&newPlanet=11111" selected="selected">Home</option>
+            <option value="indexInternal.es?action=internalFleet&newPlanet=22222">RaidColony</option>
+          </select>
+        </form>
+        <form name="fleet" action="indexInternal.es?action=internalSendFleet">
+          <select name="planet"><option value="02:380:04">Fav Target</option></select>
+          <input name="ship_4" value="0"/>
+          <input name="gal"/><input name="sun"/><input name="pla"/>
+          <input type="submit" value="Continue"/>
+        </form>
+        """
+        fleet_html_after = """
+        <form name="fselect">
+          <select name="planet">
+            <option value="indexInternal.es?action=internalFleet&newPlanet=11111">Home</option>
+            <option value="indexInternal.es?action=internalFleet&newPlanet=22222" selected="selected">RaidColony</option>
+          </select>
+        </form>
+        <form name="fleet" action="indexInternal.es?action=internalSendFleet">
           <select name="planet"><option value="02:380:04">Fav Target</option></select>
           <input name="ship_4" value="0"/>
           <input name="gal"/><input name="sun"/><input name="pla"/>
@@ -499,10 +513,10 @@ class TestActionExecutor(unittest.TestCase):
             return MagicMock()
 
         opt_11 = MagicMock()
-        opt_11.get_attribute.return_value = "indexInternal.es?action=internalBuildings&newPlanet=11111"
+        opt_11.get_attribute.return_value = "indexInternal.es?action=internalFleet&newPlanet=11111"
         opt_11.is_selected.return_value = True
         opt_22 = MagicMock()
-        opt_22.get_attribute.return_value = "indexInternal.es?action=internalBuildings&newPlanet=22222"
+        opt_22.get_attribute.return_value = "indexInternal.es?action=internalFleet&newPlanet=22222"
         opt_22.is_selected.return_value = False
         planet_switch_select.find_elements.return_value = [opt_11, opt_22]
 
@@ -513,16 +527,10 @@ class TestActionExecutor(unittest.TestCase):
             [attack_radio],
         ]
 
-        bld_html_after = """
-        <select name="planet">
-          <option value="indexInternal.es?action=internalBuildings&newPlanet=11111">Home</option>
-          <option value="indexInternal.es?action=internalBuildings&newPlanet=22222" selected="selected">RaidColony</option>
-        </select>
-        """
         client = MagicMock(spec=GameBrowserClient)
         client.driver = driver
-        client.navigate_menu.side_effect = [bld_html, fleet_html]
-        client._wait_frame_ready.side_effect = [bld_html_after, send_html, "<div>Fleet sent</div>"]
+        client.navigate_menu.side_effect = [fleet_html]
+        client._wait_frame_ready.side_effect = [fleet_html_after, send_html, "<div>Fleet sent</div>"]
         client.read_planets_overview.return_value = state
 
         ex = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0), allow_raids=True)
@@ -532,13 +540,114 @@ class TestActionExecutor(unittest.TestCase):
         self.assertTrue(res.executed)
         self.assertEqual(
             [c.args[0] for c in client.navigate_menu.call_args_list],
-            ["internalBuildings", "internalFleet"],
+            ["internalFleet"],
         )
         mock_select_cls.return_value.select_by_value.assert_called_once_with(
-            "indexInternal.es?action=internalBuildings&newPlanet=22222"
+            "indexInternal.es?action=internalFleet&newPlanet=22222"
         )
         fav_select.assert_not_called()
         s4_inp.send_keys.assert_called_once_with("3")
+
+    def test_execute_attack_falls_back_once_to_internal_buildings_when_fleet_lacks_header_switcher(self) -> None:
+        p1 = PlanetState(
+            planet_id=11111,
+            name="Home",
+            coords="02:380:12",
+            planet_type="normal",
+            temperature=31,
+            fields_used=20,
+            fields_max=230,
+            resources=Resources(5000, 5000, 5000, 2000),
+            storage=Resources(100000, 100000, 100000, 100000),
+            energy=EnergyBalance(300, 120),
+            ships={},
+        )
+        p2 = PlanetState(
+            planet_id=22222,
+            name="RaidColony",
+            coords="02:381:08",
+            planet_type="normal",
+            temperature=20,
+            fields_used=15,
+            fields_max=230,
+            resources=Resources(5000, 5000, 5000, 2000),
+            storage=Resources(100000, 100000, 100000, 100000),
+            energy=EnergyBalance(300, 120),
+            ships={"s4": 3},
+        )
+        state = GameState(31, 103603, "ventkx86", 0.0, (p1, p2), active_planet_id=11111)
+        atk_act = PlannedAction(
+            priority="P2",
+            kind="ATTACK",
+            planet_id=22222,
+            planet_coords="02:381:08",
+            target_name="02:381:04 (Sleepy)",
+            reason="Raid from colony",
+            executable_now=True,
+        )
+        bld_html = (
+            '<select name="planet">'
+            '<option value="indexInternal.es?action=internalBuildings&newPlanet=11111" selected="selected">Home</option>'
+            '<option value="indexInternal.es?action=internalBuildings&newPlanet=22222">RaidColony</option>'
+            "</select>"
+        )
+        bld_html_after = (
+            '<select name="planet">'
+            '<option value="indexInternal.es?action=internalBuildings&newPlanet=11111">Home</option>'
+            '<option value="indexInternal.es?action=internalBuildings&newPlanet=22222" selected="selected">RaidColony</option>'
+            "</select>"
+        )
+        fleet_html = (
+            '<form action="indexInternal.es?action=internalSendFleet">'
+            '<select name="planet"><option value="02:380:04">Fav Target</option></select>'
+            '<input name="ship_4" value="0"/><input name="gal"/><input name="sun"/><input name="pla"/>'
+            '<input type="submit" value="Continue"/></form>'
+        )
+        send_html = '<form action="indexInternal.es?action=internalSendFleet"><input type="radio" name="mission" value="1">Attack<input type="submit" value="Launch"/></form>'
+        planet_switch_select = MagicMock()
+        s4_inp, gal_inp, sun_inp, pla_inp = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        cont_btn, launch_btn = MagicMock(), MagicMock()
+        attack_radio = MagicMock()
+        attack_radio.get_attribute.side_effect = lambda a: {"value": "1", "id": "m1", "name": "mission"}.get(a, "")
+        attack_radio.is_selected.return_value = True
+        opt_11 = MagicMock()
+        opt_11.get_attribute.return_value = "indexInternal.es?action=internalBuildings&newPlanet=11111"
+        opt_11.is_selected.return_value = True
+        opt_22 = MagicMock()
+        opt_22.get_attribute.return_value = "indexInternal.es?action=internalBuildings&newPlanet=22222"
+        opt_22.is_selected.return_value = False
+        planet_switch_select.find_elements.return_value = [opt_11, opt_22]
+        driver = MagicMock()
+        driver.find_element.side_effect = lambda by, val: (
+            planet_switch_select
+            if (by == By.CSS_SELECTOR and 'select[name="planet"]' in val)
+            else gal_inp
+            if (by == By.NAME and val == "gal")
+            else sun_inp
+            if (by == By.NAME and val == "sun")
+            else pla_inp
+            if (by == By.NAME and val == "pla")
+            else (cont_btn if cont_btn.click.call_count == 0 else launch_btn)
+            if ("internalSendFleet" in val and "submit" in val)
+            else MagicMock()
+        )
+        driver.find_elements.side_effect = [[s4_inp], [attack_radio]]
+        client = MagicMock(spec=GameBrowserClient)
+        client.driver = driver
+        client.navigate_menu.side_effect = [fleet_html, bld_html, fleet_html]
+        client._wait_frame_ready.side_effect = [bld_html_after, send_html, "<div>Fleet sent</div>"]
+        client.read_planets_overview.return_value = state
+        ex = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0), allow_raids=True)
+        with patch("backend.session.executor.Select"):
+            res = ex.execute_action(client, state, atk_act)
+        self.assertTrue(res.executed)
+        self.assertEqual(
+            [c.args[0] for c in client.navigate_menu.call_args_list],
+            ["internalFleet", "internalBuildings", "internalFleet"],
+        )
+        notices = ex.drain_fallback_notices()
+        self.assertEqual(len(notices), 1)
+        self.assertIn("internalBuildings", notices[0])
 
     def test_execute_attack_supports_internal_send_fleet_form_ship_brackets_and_scoped_submit(self) -> None:
         base_state, _ = _make_state_and_action()
@@ -2257,31 +2366,35 @@ class TestActionExecutor(unittest.TestCase):
         self.assertEqual(ex_c.last_observed_active_planet_id, 12477)
         self.assertTrue(ex_c.last_observed_active_planet_confirmed)
 
-        # (d) Live SpaceInvasion RETRO wraps <select name="planet"> in <div style="display:none;">
-        #     so Select.select_by_value and option.click() raise ElementNotInteractableException ->
-        #     JS onchange fallback switches planets cleanly and confirms active planet ID.
+        # (d) Live SpaceInvasion RETRO wraps <form name="fselect"> in <div style="display:none;">
+        #     and exposes #planet-chooser as the visible control; hovering trigger and clicking the
+        #     chooser cell switches planets via ordinary WebDriver click with zero JS dispatch.
         from selenium.common.exceptions import ElementNotInteractableException
 
-        opt_home = MagicMock()
-        opt_home.get_attribute.return_value = "indexInternal.es?action=internalBuildings&newPlanet=12476"
-        opt_home.is_selected.return_value = True
-        opt_col = MagicMock()
-        opt_col.get_attribute.return_value = "indexInternal.es?action=internalBuildings&newPlanet=12453"
-        opt_col.is_selected.return_value = False
-        opt_col.click.side_effect = ElementNotInteractableException("hidden inside display:none")
+        cell_col = MagicMock()
+        cell_col.get_attribute.return_value = (
+            "location.href='indexInternal.es?action=internalBuildings&newPlanet=12453';"
+        )
+        cell_col.text = "[02:381:08] Colony"
+        cell_col.is_displayed.return_value = True
+        trig_d = MagicMock()
 
-        sel_hidden = MagicMock()
-        sel_hidden.tag_name = "select"
-        sel_hidden.get_dom_attribute.return_value = None
-        sel_hidden.find_elements.return_value = [opt_home, opt_col]
+        def _retro_find_elements(by, val):
+            if "planet-chooser" in str(val) and "td[onclick]" in str(val):
+                return [cell_col]
+            if "chat_background" in str(val):
+                return [trig_d]
+            return []
 
         client_retro = MagicMock(spec=GameBrowserClient)
         client_retro.driver = MagicMock()
-        client_retro.driver.find_element.return_value = sel_hidden
-        client_retro.driver.execute_script.side_effect = lambda script, *args: (
-            True if "sel.onchange" in str(script) else None
-        )
+        client_retro.driver.find_elements.side_effect = _retro_find_elements
         retro_before_html = (
+            "<table onmouseover=\"document.getElementById('planet-chooser').style.display='block';\">"
+            '<tr><td><div class="chat_background">02:380:12 Home</div></td></tr></table>'
+            '<div id="planet-chooser" style="display:none;"><table><tr>'
+            "<td onclick=\"location.href='indexInternal.es?action=internalBuildings&newPlanet=12453';\">[02:381:08] Colony</td>"
+            "</tr></table></div>"
             '<div style="display:none;"><form name="fselect"><select name="planet" '
             'onchange="location.href=this.options[this.selectedIndex].value;">'
             '<option selected="selected" value="indexInternal.es?action=internalBuildings&newPlanet=12476">Home</option>'
@@ -2297,50 +2410,57 @@ class TestActionExecutor(unittest.TestCase):
         client_retro._wait_frame_ready.return_value = retro_after_html
 
         ex_d = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0))
-        with patch("backend.session.executor.Select") as mock_sel_cls:
-            mock_sel_cls.return_value.select_by_value.side_effect = ElementNotInteractableException("hidden")
-            switched_d, updated_d = ex_d._select_planet_if_needed(
-                client_retro, 12453, html=retro_before_html, require_confirm=True
-            )
+        switched_d, updated_d = ex_d._select_planet_if_needed(
+            client_retro, 12453, html=retro_before_html, require_confirm=True
+        )
         self.assertTrue(switched_d)
         self.assertEqual(updated_d, retro_after_html)
+        cell_col.click.assert_called_once()
         client_retro._wait_frame_ready.assert_called_once()
         self.assertEqual(ex_d.last_observed_active_planet_id, 12453)
         self.assertTrue(ex_d.last_observed_active_planet_confirmed)
 
         # (e) Countdown auto-reload race on internalBuildings (12453 -> 12476):
-        #     attempt 0 hits StaleElementReferenceException OR _wait_frame_ready returns
-        #     the countdown-reloaded 12453 page; attempt 1 must stamp a FRESH nav_token
-        #     and complete the switch to 12476 cleanly.
+        #     attempt 0 _wait_frame_ready returns countdown-reloaded 12453 page -> attempt 1
+        #     stamps a FRESH nav_token and completes the switch to 12476 cleanly via #planet-chooser.
         from selenium.common.exceptions import StaleElementReferenceException
 
-        opt_12453_sel = MagicMock()
-        opt_12453_sel.get_attribute.return_value = "indexInternal.es?action=internalBuildings&newPlanet=12453"
-        opt_12453_sel.is_selected.return_value = True
-        opt_12476_unsel = MagicMock()
-        opt_12476_unsel.get_attribute.return_value = "indexInternal.es?action=internalBuildings&newPlanet=12476"
-        opt_12476_unsel.is_selected.return_value = False
-        opt_12476_unsel.click.side_effect = ElementNotInteractableException("hidden")
-        sel_race = MagicMock()
-        sel_race.tag_name = "select"
-        sel_race.get_dom_attribute.return_value = None
-        sel_race.find_elements.return_value = [opt_12476_unsel, opt_12453_sel]
+        cell_home = MagicMock()
+        cell_home.get_attribute.return_value = (
+            "location.href='indexInternal.es?action=internalBuildings&newPlanet=12476';"
+        )
+        cell_home.text = "[02:380:12] Home"
+        cell_home.is_displayed.return_value = True
+        trig_e = MagicMock()
+        retro_after_chooser = (
+            "<table onmouseover=\"document.getElementById('planet-chooser').style.display='block';\">"
+            '<tr><td><div class="chat_background">02:381:08 Colony</div></td></tr></table>'
+            '<div id="planet-chooser" style="display:none;"><table><tr>'
+            "<td onclick=\"location.href='indexInternal.es?action=internalBuildings&newPlanet=12476';\">[02:380:12] Home</td>"
+            "</tr></table></div>"
+            '<div style="display:none;"><form name="fselect"><select name="planet">'
+            '<option value="indexInternal.es?action=internalBuildings&newPlanet=12476">Home</option>'
+            '<option selected="selected" value="indexInternal.es?action=internalBuildings&newPlanet=12453">Colony</option>'
+            "</select></form></div>"
+        )
+
+        def _race_find_elements(by, val):
+            if "planet-chooser" in str(val) and "td[onclick]" in str(val):
+                return [cell_home]
+            if "chat_background" in str(val):
+                return [trig_e]
+            return []
 
         client_race = MagicMock(spec=GameBrowserClient)
         client_race.driver = MagicMock()
-        client_race.driver.find_element.return_value = sel_race
-        client_race.driver.execute_script.side_effect = lambda script, *args: (
-            True if "sel.onchange" in str(script) else None
-        )
+        client_race.driver.find_elements.side_effect = _race_find_elements
         client_race._mark_frame_navigation.side_effect = ["tok-1", "tok-2"]
-        client_race._wait_frame_ready.side_effect = [retro_after_html, retro_before_html]
+        client_race._wait_frame_ready.side_effect = [retro_after_chooser, retro_before_html]
 
         ex_e = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0))
-        with patch("backend.session.executor.Select") as mock_sel_cls_e:
-            mock_sel_cls_e.return_value.select_by_value.side_effect = ElementNotInteractableException("hidden")
-            switched_e, updated_e = ex_e._select_planet_if_needed(
-                client_race, 12476, html=retro_after_html, require_confirm=True
-            )
+        switched_e, updated_e = ex_e._select_planet_if_needed(
+            client_race, 12476, html=retro_after_chooser, require_confirm=True
+        )
         self.assertTrue(switched_e)
         self.assertEqual(updated_e, retro_before_html)
         self.assertEqual(client_race._mark_frame_navigation.call_count, 2)
@@ -2351,27 +2471,29 @@ class TestActionExecutor(unittest.TestCase):
         self.assertTrue(ex_e.last_observed_active_planet_confirmed)
 
         # (f) StaleElementReferenceException during attempt 0 also stamps a FRESH nav_token on attempt 1
+        cell_stale = MagicMock()
+        cell_stale.get_attribute.return_value = (
+            "location.href='indexInternal.es?action=internalBuildings&newPlanet=12476';"
+        )
+        cell_stale.text = "[02:380:12] Home"
+        cell_stale.is_displayed.return_value = True
+        cell_stale.click.side_effect = [StaleElementReferenceException("countdown reload"), None]
+
         client_stale_nav = MagicMock(spec=GameBrowserClient)
         client_stale_nav.driver = MagicMock()
-        client_stale_nav.driver.find_element.return_value = sel_race
-        client_stale_nav.driver.execute_script.side_effect = lambda script, *args: (
-            True if "sel.onchange" in str(script) else None
+        client_stale_nav.driver.find_elements.side_effect = lambda by, val: (
+            [cell_stale]
+            if ("planet-chooser" in str(val) and "td[onclick]" in str(val))
+            else [trig_e]
+            if "chat_background" in str(val)
+            else []
         )
         client_stale_nav._mark_frame_navigation.side_effect = ["tok-a", "tok-b"]
         client_stale_nav._wait_frame_ready.return_value = retro_before_html
         ex_f = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0))
-        with patch("backend.session.executor.Select") as mock_sel_cls_f:
-            mock_sel_cls_f.return_value.select_by_value.side_effect = [
-                StaleElementReferenceException("countdown reload"),
-                ElementNotInteractableException("hidden"),
-            ]
-            opt_12476_unsel.click.side_effect = [
-                StaleElementReferenceException("countdown reload"),
-                ElementNotInteractableException("hidden"),
-            ]
-            switched_f, _ = ex_f._select_planet_if_needed(
-                client_stale_nav, 12476, html=retro_after_html, require_confirm=True
-            )
+        switched_f, _ = ex_f._select_planet_if_needed(
+            client_stale_nav, 12476, html=retro_after_chooser, require_confirm=True
+        )
         self.assertTrue(switched_f)
         self.assertEqual(client_stale_nav._mark_frame_navigation.call_count, 2)
         self.assertEqual(client_stale_nav._wait_frame_ready.call_args.kwargs.get("nav_token"), "tok-b")

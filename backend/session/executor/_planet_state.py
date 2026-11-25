@@ -5,10 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import contextlib
 from dataclasses import replace
-import re
 from typing import Protocol, cast
-
-from bs4 import BeautifulSoup, Tag
 
 from backend.core import catalog
 from backend.core.coercion import coerce_int
@@ -25,6 +22,7 @@ from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.tutorial import parse_tutorial_from_home
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
+from backend.session.client._reader_enrich import extract_selected_planet_id as _extract_selected_planet_id
 from backend.session.executor._protocols import (
     BrowserClientLike,
     ExecutorContext,
@@ -42,7 +40,6 @@ def as_planned_action(action: ActionInput) -> PlannedAction:
     return action if isinstance(action, PlannedAction) else coerce_planned_action(action)
 
 
-_NEWPLANET_ID_RE = re.compile(r"newplanet=(\d+)", re.IGNORECASE | re.ASCII)
 _SECURITY_ERR_TOKENS: tuple[str, ...] = ("captcha", "antibot", "ratelimit", "auth")
 _OPTIONAL_CALL_ERRORS: tuple[type[BaseException], ...] = (AttributeError, *SELENIUM_NAV_ERRORS)
 
@@ -68,27 +65,8 @@ class HasSelectPlanet(Protocol):
 
 
 def extract_selected_planet_id(html: str, url: str = "") -> int | None:
-    """Extract the selected `newPlanet=<id>` from `<select name='planet'>` in non-fleet HTML."""
-    if not html or "internalfleet" in (url or "").lower() or "newplanet=" not in html.lower():
-        return None
-    soup = BeautifulSoup(html, "html.parser")
-    select_el = soup.find("select", attrs={"name": "planet"})
-    if not isinstance(select_el, Tag):
-        return None
-    for opt in select_el.find_all("option"):
-        if not isinstance(opt, Tag):
-            continue
-        val = str(opt.get("value") or "")
-        if "action=internalfleet" in val.lower():
-            return None
-        if opt.has_attr("selected"):
-            m = _NEWPLANET_ID_RE.search(val)
-            if m:
-                pid_s = m.group(1)
-                if pid_s.isascii() and pid_s.isdigit() and len(pid_s) <= 18:
-                    return int(pid_s)
-                return None
-    return None
+    """Extract the selected `newPlanet=<id>` from header planet selector controls."""
+    return _extract_selected_planet_id(html, url)
 
 
 def record_observed_planet(ctx: ExecutorContext, planet_id: int | None, *, confirmed: bool | None) -> None:

@@ -1,0 +1,305 @@
+"""Visible-UI WebDriver 2D Galaxy quick-spy dispatch (`#galaxy-bar` -> `#flight-spy`)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from typing import Protocol, cast
+
+from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.remote.webdriver import WebDriver
+from selenium.webdriver.remote.webelement import WebElement
+from selenium.webdriver.support.ui import Select
+
+from backend.core.coercion import coerce_int
+from backend.core.coords import normalize_coords
+from backend.parsing.galaxy import extract_galaxy_system_coords
+from backend.session.client._galaxy_dom import GalaxyDomOps
+from backend.session.client._galaxy_spy_poll import (
+    capture_spy_dom_snapshot,
+    first_displayed,
+    has_2d_galaxy_dom,
+    is_non_2d_galaxy_page,
+    poll_spy_dom_outcome,
+    read_visible_text,
+)
+from backend.session.client._protocols import (
+    SELENIUM_NAV_ERRORS,
+    WebDriverLike,
+    WebElementLike,
+    is_real_selenium_driver,
+)
+from backend.session.client._state import ClientSessionState
+from backend.session.client.frames import FrameNavigator
+from backend.session.client.guards import PageGuardChecker
+
+
+class _SupportsDriverExecute(Protocol):
+    def execute(self, driver_command: str, params: dict[str, object] | None = None) -> object: ...
+
+
+class StepGalaxyFn(Protocol):
+    """Callable matching `GalaxyNavigator.step_galaxy_system`."""
+
+    def __call__(
+        self,
+        *,
+        galaxy: int,
+        system: int,
+        pace: bool = True,
+        priority: str = "interactive",
+    ) -> tuple[str, int, int]: ...
+
+
+def _hover_driver_element(driver: WebDriverLike, el: WebElementLike) -> None:
+    if is_real_selenium_driver(driver) and isinstance(el, WebElement):
+        ActionChains(cast(WebDriver, driver)).move_to_element(el).perform()
+        return
+    with contextlib.suppress(AttributeError, *SELENIUM_NAV_ERRORS):
+        cast(_SupportsDriverExecute, driver).execute("moveToElement", {"element": el})
+
+
+def _type_input_native(el: WebElementLike, value: str) -> bool:
+    try:
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+            el.click()
+        el.clear()
+        el.send_keys(value)
+        cur = str(el.get_attribute("value") or "").strip()
+        if cur != value:
+            el.send_keys(f"{Keys.CONTROL}a{Keys.BACKSPACE}")
+            el.send_keys(value)
+            cur = str(el.get_attribute("value") or "").strip()
+        return cur == value
+    except SELENIUM_NAV_ERRORS:
+        return False
+
+
+def _resolve_position_planet_id(driver: WebDriverLike, pos: int) -> int | None:
+    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+        for el in driver.find_elements(By.CSS_SELECTOR, "#json-element"):
+            raw = str(el.get_attribute("value") or el.text or "").strip()
+            if not raw.startswith("{"):
+                continue
+            parsed = json.loads(raw)
+            planets = parsed.get("planets") if isinstance(parsed, dict) else None
+            if not isinstance(planets, dict):
+                continue
+            row = planets.get(str(pos))
+            if isinstance(row, dict) and coerce_int(row.get("id"), 0) > 0:
+                return int(coerce_int(row.get("id"), 0))
+            for item in planets.values():
+                if isinstance(item, dict) and coerce_int(item.get("position"), 0) == pos:
+                    pid = coerce_int(item.get("id"), 0)
+                    if pid > 0:
+                        return int(pid)
+    return None
+
+
+def _click_planet_dot(driver: WebDriverLike, pos: int) -> bool:
+    pid = _resolve_position_planet_id(driver, pos)
+    selectors: list[str] = []
+    if pid is not None:
+        selectors.extend(
+            [
+                f'.planet-hit[data-planet="{pid}"] div[onclick*="clickPlanet"]',
+                f'.planet-hit[data-planet="{pid}"]',
+            ]
+        )
+    selectors.extend([f'.planet-hit[data-pos="{pos}"]', f'.planet-hit[data-position="{pos}"]'])
+    dot_el: WebElementLike | None = None
+    for css in selectors:
+        dot_el = first_displayed(driver, css)
+        if dot_el is not None:
+            break
+    if dot_el is None:
+        return False
+    try:
+        dot_el.click()
+    except SELENIUM_NAV_ERRORS:
+        return False
+    for el in driver.find_elements(By.CSS_SELECTOR, "#fa-pla"):
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+            if coerce_int(el.get_attribute("value"), -1) == pos:
+                return True
+    return False
+
+
+def _configure_spy_controls(
+    driver: WebDriverLike,
+    *,
+    flight_spy_el: WebElementLike,
+    qty: int,
+    is_asteroid: bool,
+) -> WebElementLike | None:
+    qty_el = first_displayed(driver, "#fleet-spy")
+    if qty_el is None or not qty_el.is_enabled():
+        return None
+    if not _type_input_native(qty_el, str(qty)):
+        return None
+
+    desired_target = "1" if is_asteroid else "0"
+    target_els = driver.find_elements(By.CSS_SELECTOR, "#flight-spy-target")
+    if target_els:
+        t_el = target_els[0]
+        cur_tval = str(t_el.get_attribute("value") or "")
+        if not cur_tval:
+            with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+                cur_tval = str(Select(t_el).first_selected_option.get_attribute("value") or "")  # type: ignore[arg-type]
+        if cur_tval != desired_target:
+            _hover_driver_element(driver, flight_spy_el)
+            if not t_el.is_displayed():
+                return None
+            try:
+                Select(t_el).select_by_value(desired_target)  # type: ignore[arg-type]
+            except SELENIUM_NAV_ERRORS:
+                return None
+            if str(t_el.get_attribute("value") or "") != desired_target:
+                return None
+
+    return first_displayed(driver, "#flight-spy span.fa-search, #flight-spy [onclick*=\"startFlight('spy'\"]")
+
+
+def _ensure_2d_system_ready(
+    driver: WebDriverLike,
+    dom: GalaxyDomOps,
+    step_fn: StepGalaxyFn,
+    *,
+    galaxy: int,
+    system: int,
+    priority: str,
+) -> tuple[bool, str, int, int]:
+    cur_html = driver.page_source or ""
+    cur_url = ""
+    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+        cur_url = str(driver.execute_script("return location.href;") or "")
+    if is_non_2d_galaxy_page(cur_url, cur_html, driver):
+        return False, cur_html, galaxy, system
+    if has_2d_galaxy_dom(driver, cur_html):
+        dom.sync_galaxy_json_textarea()
+        cur_html = driver.page_source or cur_html
+        cur_g, cur_s = extract_galaxy_system_coords(cur_html, url=cur_url, default=(0, 0))
+        if (cur_g, cur_s) == (galaxy, system):
+            return True, cur_html, cur_g, cur_s
+    html, actual_g, actual_s = step_fn(galaxy=galaxy, system=system, pace=True, priority=priority)
+    return has_2d_galaxy_dom(driver, html), html, actual_g, actual_s
+
+
+def _precheck_spy_bar(
+    driver: WebDriverLike,
+    *,
+    actual_gal: int,
+    actual_sys: int,
+    position: int,
+    quantity: int,
+    is_asteroid: bool,
+    expected_origin_coords: str,
+    html: str,
+) -> tuple[WebElementLike | None, dict[str, object] | None]:
+    def _fail(msg: str) -> dict[str, object]:
+        return {
+            "supported": True,
+            "submitted": False,
+            "started": False,
+            "error": msg,
+            "html": html,
+            "galaxy": actual_gal,
+            "system": actual_sys,
+        }
+
+    if expected_origin_coords:
+        shown = normalize_coords(read_visible_text(driver, "#planet-coords"))
+        exp_norm = normalize_coords(expected_origin_coords)
+        if shown and exp_norm and shown != exp_norm:
+            return None, _fail(f"2D Galaxy active colony [{shown}] differs from requested [{exp_norm}]")
+    gal_inps = driver.find_elements(By.CSS_SELECTOR, "#fa-gal")
+    sun_inps = driver.find_elements(By.CSS_SELECTOR, "#fa-sun")
+    if (gal_inps and coerce_int(gal_inps[0].get_attribute("value"), -1) != actual_gal) or (
+        sun_inps and coerce_int(sun_inps[0].get_attribute("value"), -1) != actual_sys
+    ):
+        return None, _fail(f"Galaxy view header mismatch for {actual_gal:02d}:{actual_sys:03d}")
+    if not _click_planet_dot(driver, position):
+        return None, _fail(f"2D Galaxy planet dot [{actual_gal:02d}:{actual_sys:03d}:{position:02d}] unavailable")
+    flight_spy_el = first_displayed(driver, "#flight-spy")
+    if flight_spy_el is None:
+        return None, _fail("2D Galaxy #flight-spy bar hidden or unavailable")
+    spy_icon = _configure_spy_controls(driver, flight_spy_el=flight_spy_el, qty=quantity, is_asteroid=is_asteroid)
+    if spy_icon is None:
+        return None, _fail("2D Galaxy spy input/target/icon controls unavailable")
+    return spy_icon, None
+
+
+def dispatch_galaxy_spy_via_ui(
+    state: ClientSessionState,
+    frames: FrameNavigator,
+    guards: PageGuardChecker,
+    dom: GalaxyDomOps,
+    step_fn: StepGalaxyFn,
+    *,
+    galaxy: int,
+    system: int,
+    position: int,
+    quantity: int,
+    is_asteroid: bool,
+    priority: str,
+    expected_origin_coords: str = "",
+) -> dict[str, object]:
+    """Operate visible `#galaxy-bar` -> `#flight-spy` controls natively without injected dispatch scripts."""
+    driver = state.driver
+    frames.switch_frame("F_Hauptframe")
+    ok_2d, html, actual_gal, actual_sys = _ensure_2d_system_ready(
+        driver, dom, step_fn, galaxy=galaxy, system=system, priority=priority
+    )
+    frames.switch_frame("F_Hauptframe")
+    if not ok_2d:
+        return {
+            "supported": False,
+            "submitted": False,
+            "started": False,
+            "error": "2D Galaxy controls unavailable",
+            "html": html,
+            "galaxy": actual_gal,
+            "system": actual_sys,
+        }
+
+    dom.sync_galaxy_json_textarea()
+    spy_icon, err_dict = _precheck_spy_bar(
+        driver,
+        actual_gal=actual_gal,
+        actual_sys=actual_sys,
+        position=position,
+        quantity=quantity,
+        is_asteroid=is_asteroid,
+        expected_origin_coords=expected_origin_coords,
+        html=html,
+    )
+    if err_dict is not None or spy_icon is None:
+        return err_dict or {}
+
+    before_snap = capture_spy_dom_snapshot(driver)
+    state.pace(priority=priority)
+    frames.switch_frame("F_Hauptframe")
+    try:
+        spy_icon.click()
+    except SELENIUM_NAV_ERRORS as exc:
+        return {
+            "supported": True,
+            "submitted": False,
+            "started": False,
+            "error": str(exc),
+            "html": driver.page_source or html,
+            "galaxy": actual_gal,
+            "system": actual_sys,
+        }
+
+    outcome = poll_spy_dom_outcome(driver, guards, timeout_s=state.timeout, before=before_snap, qty=quantity)
+    frames.switch_frame("F_Hauptframe")
+    dom.sync_galaxy_json_textarea()
+    post_html = driver.page_source or html
+    guards.check_page_guards(post_html)
+    outcome["html"] = post_html
+    outcome["galaxy"] = actual_gal
+    outcome["system"] = actual_sys
+    return outcome

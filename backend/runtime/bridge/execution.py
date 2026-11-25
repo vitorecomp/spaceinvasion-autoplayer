@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict, replace
+import logging
 import time
 
 from backend.core.merchant_status import is_merchant_window_closed
@@ -264,6 +265,21 @@ class ActionExecutionService:
                 self._lifecycle.persist_runtime_state()
         if res.executed and not dry_run:
             notify_action_executed(ctx, action_kind=res.action.kind)
+        if not dry_run and isinstance(executor, ActionExecutor):
+            for notice in executor.drain_fallback_notices():
+                logging.getLogger(__name__).warning("[EXEC] %s", notice)
+                if ctx.db is not None:
+                    ctx.db.create_or_bump_notification(
+                        title=notice[:180],
+                        message=notice,
+                        severity="warning",
+                        category="execution_fallback",
+                        action_kind=res.action.kind,
+                        planet_coords=str(res.action.planet_coords or ""),
+                        target_name=str(res.action.target_name or ""),
+                        dedupe_key=f"exec_fallback:{res.action.kind}:{notice[:64]}",
+                        ts=time.time(),
+                    )
 
     def _note_tutorial_done_if_applicable(
         self,

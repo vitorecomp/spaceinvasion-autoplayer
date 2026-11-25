@@ -254,3 +254,7 @@ class ExecutorCompatMixin:
         return self._missions.execute_escape_flight(
             client, state, action, active_planet_confirmed=active_planet_confirmed
         )
+
+    def drain_fallback_notices(self) -> list[str]:
+        """Return and clear operator-visible fallback notices recorded during execution."""
+        return self._ctx.drain_fallback_notices()

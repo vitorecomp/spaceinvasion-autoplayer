@@ -197,4 +197,16 @@ def extract_internal_fleet_planet_coords(html: str) -> str:
         tag_text(soup),
         re.IGNORECASE,
     )
-    return normalize_coords(m_only.group(1)) if m_only else ""
+    if m_only:
+        return normalize_coords(m_only.group(1))
+    chooser_el = soup.select_one('table[onmouseover*="planet-chooser"] .chat_background')
+    if chooser_el is not None:
+        m_ch = re.search(r"(\d{1,2}:\d{1,3}:\d{1,2})", tag_text(chooser_el), re.ASCII)
+        if m_ch:
+            return normalize_coords(m_ch.group(1))
+    fselect_opt = soup.select_one('form[name="fselect"] select[name="planet"] option[selected]')
+    if fselect_opt is not None:
+        m_fs = re.search(r"\[\s*(\d{1,2}:\d{1,3}:\d{1,2})\s*\]", tag_text(fselect_opt), re.ASCII)
+        if m_fs:
+            return normalize_coords(m_fs.group(1))
+    return ""

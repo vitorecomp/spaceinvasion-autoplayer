@@ -161,10 +161,21 @@ class ExecutorContext:
     observed_active_planet_id: int | None = None
     observed_active_planet_confirmed: bool | None = None
     last_action_at: float = 0.0
+    fallback_notices: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.max_actions_per_hour = safe_hourly_cap(self.max_actions_per_hour, 30)
         self.max_limiter_wait = safe_optional_wait_limit(self.max_limiter_wait, 60.0)
+
+    def add_fallback_notice(self, message: str) -> None:
+        clean = str(message or "").strip()
+        if clean and clean not in self.fallback_notices:
+            self.fallback_notices.append(clean)
+
+    def drain_fallback_notices(self) -> list[str]:
+        items = list(self.fallback_notices)
+        self.fallback_notices.clear()
+        return items
 
     def reset_observed_planet(self) -> None:
         self.observed_active_planet_id = None

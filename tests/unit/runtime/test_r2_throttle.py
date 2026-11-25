@@ -2352,9 +2352,11 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
                     "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalFleet&sid=m2r4"
                 )
                 self.frames["F_Hauptframe"]["html"] = (
+                    f"<html><body>{self._switcher_html('internalFleet')}"
                     '<form action="indexInternal.es?action=internalSendFleet">'
                     '<input name="ship_4" value="0"/><input name="ship_10" value="0"/>'
                     '<input name="gal"/><input name="sun"/><input name="pla"/><input type="submit" value="Continue"/></form>'
+                    "</body></html>"
                 )
 
             def _render_fleet_step2(self) -> None:
@@ -2435,6 +2437,8 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
                     self._render_shipyard()
                 elif "internalEconomy" in href:
                     self._render_economy()
+                elif "internalFleet" in href:
+                    self._render_fleet_step1()
 
             def find_element(self, by: str, value: str):
                 if self.active_frame is None:

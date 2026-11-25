@@ -22,7 +22,7 @@ from typing import Any, Optional
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 from selenium.common.exceptions import (
     ElementClickInterceptedException,
     NoAlertPresentException,
@@ -386,6 +386,8 @@ class FakeSpaceInvasionServer:
         self.galaxy_systems: dict[tuple[int, int], list[dict[str, Any]]] = (
             galaxy_systems if galaxy_systems is not None else _default_galaxy_systems()
         )
+        self.galaxy_spy_error: Optional[str] = None
+        self.galaxy_spy_unconfirmed: bool = False
         self.spy_reports: dict[str, dict[str, Any]] = dict(spy_reports or {})
         self.spio_messages: list[str] = []
 
@@ -597,12 +599,33 @@ class FakeSpaceInvasionServer:
         if not self.include_planet_switcher:
             return ""
         sq = self.sid_query()
+        ap = self._active_planet()
         opts = []
+        rows = []
         for pid, p in self.planets.items():
             sel = ' selected="selected"' if pid == self.active_planet_id else ""
             val = f"indexInternal.es?action={action}&newPlanet={pid}" + (f"&{sq}" if sq else "")
-            opts.append(f'<option value="{val}"{sel}>{p["coords"]} {p["name"]}</option>')
-        return f'<select name="planet">{"".join(opts)}</select>'
+            opts.append(f'<option value="{val}"{sel}>[{p["coords"]}] {p["name"]}</option>')
+            rows.append(
+                f'<tr style="cursor:pointer;">'
+                f"<td onclick=\"location.href='{val}';\">[{p['coords']}] {p['name']}</td>"
+                f"</tr>"
+            )
+        chooser = (
+            '<table style="width:180px;" cellpadding="0" cellspacing="0" '
+            "onmouseover=\"document.getElementById('planet-chooser').style.display='block';\" "
+            "onmouseout=\"document.getElementById('planet-chooser').style.display='none';\">"
+            f'<tbody><tr><td><div class="ecoshadow chat_background"> {ap["coords"]} {ap["name"]} </div></td></tr>'
+            '<tr><td><div style="position:relative;">'
+            '<div style="position:absolute;z-index:99;display:none;" class="ecoshadow" id="planet-chooser">'
+            f"<table><tbody>{''.join(rows)}</tbody></table></div></div></td></tr></tbody></table>"
+        )
+        hidden_sel = (
+            '<div style="display:none;"><form name="fselect" style="display:inline">'
+            '<select name="planet" onchange="location.href=this.options[this.selectedIndex].value;">'
+            f"{''.join(opts)}</select></form></div>"
+        )
+        return f"{chooser}{hidden_sel}"
 
     def render_frame(self, frame_id: str, url: str, form_data: Optional[dict[str, Any]] = None) -> tuple[str, str]:
         with self._render_counter_lock:
@@ -733,6 +756,7 @@ class FakeSpaceInvasionServer:
             html = (
                 f"<html><body>"
                 f"<script>window.SI_TPL = window.SI_TPL || {{}}; SI_TPL.headerLoad={{planetID:{ap['planet_id']}}};</script>"
+                f"{self._planet_switcher_html('internalHome')}"
                 f"{newbie_html}<div>active factor: x{self.speedup_factor}</div>"
                 f"{alerts_html}{tut_html}{q_html}"
                 f"</body></html>"
@@ -1101,7 +1125,7 @@ class FakeSpaceInvasionServer:
         qs: dict[str, list[str]],
         sq_amp: str,
     ) -> tuple[str, str]:
-        switcher = f'<form name="fselect">{self._planet_switcher_html("internalSpacePass")}</form>'
+        switcher = self._planet_switcher_html("internalSpacePass")
         if self.space_pass is None:
             return url, f"<html><body>{switcher}<div>Screen: internalSpacePass</div></body></html>"
         if "getReward" in qs:
@@ -1143,7 +1167,7 @@ class FakeSpaceInvasionServer:
         form_data: Optional[dict[str, Any]],
         sq_amp: str,
     ) -> tuple[str, str]:
-        switcher = f'<form name="fselect">{self._planet_switcher_html("internalTrade")}</form>'
+        switcher = self._planet_switcher_html("internalTrade")
         if self.merchant is None:
             return url, f"<html><body>{switcher}<div>Screen: internalTrade</div></body></html>"
         rates = self._merchant_rates()
@@ -1614,8 +1638,124 @@ class FakeSpaceInvasionServer:
                             break
         return {"hasHole": True, "hole": copy.deepcopy(hole), "my": my_obj, "shipdata": shipdata, "issue": issue}
 
+    def _render_galaxy_2d_html(
+        self, ap: dict[str, Any], by_pos: dict[int, dict[str, Any]], gal: int, sys_num: int, sq_amp: str
+    ) -> str:
+        used_slots = len(
+            [f for f in self.launched_fleets if int(f.get("origin_planet_id", -1)) == int(ap["planet_id"])]
+        )
+        max_slots = max(1, int(ap.get("fleet_slots_max", 1 + int((ap.get("buildings") or {}).get("b10", 0)))))
+        s10_cnt = max(0, int((ap.get("ships") or {}).get("s10", 0)))
+        can_spy = used_slots < max_slots and s10_cnt > 0
+        planets_json: dict[str, dict[str, Any]] = {}
+        hits_html: list[str] = []
+        for pos in range(1, 17):
+            s = by_pos.get(pos)
+            pid_pos = gal * 100000 + sys_num * 100 + pos
+            if s:
+                row: dict[str, Any] = {
+                    "id": pid_pos,
+                    "position": pos,
+                    "uid": int(s.get("uid", 0 if s.get("status_color") == "free" else 50000 + pos)),
+                    "name": str(s.get("name") or ""),
+                    "uname": str(s.get("owner") or ""),
+                    "spacia": bool(s.get("is_spacia")),
+                    "status_color": str(s.get("status_color") or "yellow"),
+                }
+                if s.get("has_debris"):
+                    row["rubble"] = [1000, 1000, 0, 0]
+                if s.get("asteroid"):
+                    row["asteroid"] = True
+                if s.get("colonize"):
+                    row["colonize"] = s["colonize"]
+                if s.get("temperature") is not None:
+                    row["temperature"] = s["temperature"]
+            else:
+                row = {"id": pid_pos, "position": pos, "uid": 0, "name": "", "uname": "", "colonize": [150, 250, 0]}
+            planets_json[str(pos)] = row
+            occ_html = ""
+            if s:
+                sc = _html_escape(str(row.get("status_color") or "yellow"))
+                pname_esc = _html_escape(str(row.get("name") or ""))
+                uname_esc = _html_escape(str(row.get("uname") or ""))
+                name_tag = (
+                    f'<span class="spacia-planet">{pname_esc}</span>' if row.get("spacia") else f"<b>{pname_esc}</b>"
+                )
+                own_part = f" ({uname_esc})" if uname_esc else ""
+                rubble_html = (
+                    '<div class="rubble-orbit" name="rubblefield"></div>'
+                    if row.get("rubble")
+                    else '<div class="rubble-orbit" name="rubblefield" style="display:none;"></div>'
+                )
+                astro_html = f'<div name="astro" id="astro-{pos}"></div>' if row.get("asteroid") else ""
+                occ_html = f'<span data-status="{sc}">{name_tag}{own_part}</span>{rubble_html}{astro_html}'
+            hits_html.append(
+                f'<div class="planet-hit" data-planet="{pid_pos}">'
+                f'<div onclick="si.clickPlanet({pid_pos});"><div>{pos}</div>{occ_html}</div>'
+                f"</div>"
+            )
+        json_payload = json.dumps(
+            {
+                "position": {"galaxy": gal, "system": sys_num, "able": True, "galaxies": 5, "systems": 400},
+                "planets": planets_json,
+                "my": {
+                    "planet": {"id": ap["planet_id"], "coords": ap["coords"], "name": ap["name"]},
+                    "on": {"slots": {"used": used_slots, "max": max_slots}},
+                    "ships": {"spy": s10_cnt},
+                },
+            }
+        )
+        spy_disp = "display:block;" if can_spy else "display:none;"
+        slots_disp = "display:block;" if used_slots >= max_slots else "display:none;"
+        bh_html = ""
+        if (gal, sys_num) in self.alien_holes:
+            bh_html = (
+                f'<div id="hole-container" data-bh-gal="{gal}" data-bh-sys="{sys_num}">'
+                '<div class="bh-hit" onclick="si.clickBlackHole(event);">Black Hole</div>'
+                '<div id="blackhole-context"></div>'
+                '<div id="blackhole-attack" style="display:none;"></div>'
+                "</div>"
+            )
+        return (
+            "<html><body>"
+            "<script>window.SI_TPL = window.SI_TPL || {}; "
+            "SI_TPL.galaxy = {maxGalaxies: 5, maxSystem: 400};</script>"
+            f'<span id="planet-coords">{ap["coords"]}</span>'
+            f'<span id="planet-name">{ap["name"]}</span>'
+            f'<span id="planet-slots">{used_slots} / {max_slots}</span>'
+            f'<img src="img/gal_back.gif" onclick="si.navigateGalaxy(-1);" alt="-"/>'
+            f'<input type="text" id="fa-gal" value="{gal}"/>'
+            f'<img src="img/gal_forward.gif" onclick="si.navigateGalaxy(1);" alt="+"/>'
+            f'<img src="img/gal_back.gif" onclick="si.navigateSystem(-1);" alt="-"/>'
+            f'<input type="text" id="fa-sun" value="{sys_num}"/>'
+            f'<img src="img/gal_forward.gif" onclick="si.navigateSystem(1);" alt="+"/>'
+            '<input type="text" id="fa-pla" value="1"/>'
+            f'<textarea id="json-element" style="display:none;">{json_payload}</textarea>'
+            '<div id="galaxy-message" style="display:none;">'
+            '<div id="message-fleetstart" style="display:none;">Mission started successfully!</div>'
+            '<div id="message-fleetstart-2" style="display:none;">Mission started (<span id="target-coords"></span>)</div>'
+            '<div id="message-error" style="display:none;"><span id="message-error-text"></span></div>'
+            '<div id="pageview-error" style="display:none;"><span id="pageview-amount"></span></div>'
+            "</div>"
+            f'<div id="galaxy-view"><div id="galaxy-container">{bh_html}{"".join(hits_html)}</div></div>'
+            '<div id="galaxy-bar">'
+            f'<div id="flight-spy" style="{spy_disp}" onmouseover="si.overSpionage();" onmouseout="si.outSpionage();">'
+            f'<div id="flight-spy-ships">{s10_cnt}</div>'
+            '<input type="text" id="fleet-spy" value="1"/>'
+            '<span class="fas fa-search" onclick="si.startFlight(\'spy\',event);"></span>'
+            '<div id="spionage-target" style="display:none;">Target: '
+            '<select id="flight-spy-target" onclick="si.lockSpionage(this);">'
+            '<option value="0">Planet</option><option value="1">Asteroid</option>'
+            "</select></div></div>"
+            f'<div id="flight-slots" style="{slots_disp}">No free fleet slots</div>'
+            "</div>"
+            "</body></html>"
+        )
+
     def _render_galaxy_html(self, gal: int, sys_num: int, sq_amp: str) -> str:
         by_pos = {int(s["position"]): s for s in self.galaxy_systems.get((gal, sys_num), [])}
+        if self.galaxy_layout == "2d_map":
+            return self._render_galaxy_2d_html(self._active_planet(), by_pos, gal, sys_num, sq_amp)
         if self.galaxy_layout == "empty":
             by_pos = {}
         header = f'<div class="galaxy-header">Galaxy [{gal:02d}:{sys_num:03d}]</div>'
@@ -1699,32 +1839,26 @@ class FakeSpaceInvasionServer:
                 '<input type="submit" value="Continue"/></form></body></html>'
             )
 
-        # Standard SpaceInvasion dialect:
-        # 1) <select name="planet"> holds TARGET FAVOURITES inside #fav_form BEFORE the dispatch form
-        # 2) Origin switcher links use ?action=internalFleet&newPlanet=<pid> (matching REQ-UI-012 safely)
-        # 3) Dispatch form has action="...internalSendFleet...", ship[N] inputs, gal/sun/pla
-        origin_links = " ".join(
-            f'<a class="origin-planet-link" href="indexInternal.es?action=internalFleet&newPlanet={pid}{sq_amp}">{p["coords"]} {p["name"]}</a>'
-            for pid, p in self.planets.items()
+        # Standard SpaceInvasion dialect (real internalFleet.html layout):
+        # 1) Header carries #planet-chooser + hidden <form name="fselect"><select name="planet"> (newPlanet=<pid>)
+        # 2) <form name="fleet" action="...internalSendFleet..."> holds BOTH target/favourites <select name="planet">,
+        #    ship[N] inputs, and gal/sun/pla fields (and NO #planet-coords on internalFleet!)
+        header_switcher = self._planet_switcher_html("internalFleet")
+        fav_opts = '<option value="::">Your Favourites</option>' + "".join(
+            f'<option value="{p["coords"]}">Fav {p["name"]}</option>' for p in self.planets.values()
         )
-        fav_opts = (
-            "".join(f'<option value="{p["coords"]}">Fav {p["name"]}</option>' for p in self.planets.values())
-            + '<option value="02:380:04">Fav IdlePrime</option>'
-        )
-        fav_form = (
-            f'<form id="fav_form" action="indexInternal.es?action=internalFleet{sq_amp}" method="POST">'
-            f'<select name="planet">{fav_opts}</select>'
-            '<input type="submit" value="Load Favourite"/></form>'
+        planet_dest_opts = '<option value="">Please select</option>' + "".join(
+            f'<option value="{p["coords"]}">{p["name"]} [{p["coords"]}]</option>' for p in self.planets.values()
         )
         ship_inputs = "".join(
-            f'<label>{skey} (max {int(qty)}): <input type="text" name="ship[{skey[1:]}" value="0"/></label>'
-            if False
-            else f'<label>{skey} (max {int(qty)}): <input type="text" name="ship[{skey[1:]}]" value="0"/></label>'
+            f'<label>{skey} (max {int(qty)}): <input type="text" name="ship[{skey[1:]}]" value="0"/></label>'
             for skey, qty in ships.items()
             if int(qty or 0) > 0
         )
         send_form = (
-            f'<form action="indexInternal.es?action=internalSendFleet{sq_amp}" method="POST">'
+            f'<form name="fleet" action="indexInternal.es?action=internalSendFleet{sq_amp}" method="POST">'
+            f'<select name="planet">{fav_opts}</select>'
+            f'<select name="planet">{planet_dest_opts}</select>'
             f"{ship_inputs}"
             '<input type="text" name="gal" value="2"/>'
             '<input type="text" name="sun" value="380"/>'
@@ -1733,10 +1867,9 @@ class FakeSpaceInvasionServer:
             "</form>"
         )
         return (
-            f"<html><body>"
-            f'<div class="active-origin">Origin: [{ap["coords"]}] id={ap["planet_id"]}</div>'
-            f"<div class='origin-switcher'>{origin_links}</div>"
-            f"{fav_form}{send_form}</body></html>"
+            "<html><body>"
+            f"<script>window.SI_TPL = window.SI_TPL || {{}}; SI_TPL.headerLoad={{planetID:{ap['planet_id']}}};</script>"
+            f"{header_switcher}{send_form}</body></html>"
         )
 
     def _render_fleet_step2_html(self, ap: dict[str, Any], sq_amp: str) -> str:
@@ -1766,10 +1899,15 @@ class FakeSpaceInvasionServer:
             '<label><input type="radio" name="speed" value="1"/> 10%</label>'
             '<label><input type="radio" name="speed" value="10" checked="checked"/> 100%</label>'
             '<label><input type="radio" id="mission_1" name="mission" value="1"/> Attack</label>'
+            '<label><input type="radio" id="mission_2" name="mission" value="2"/> Recycle</label>'
             '<label><input type="radio" id="mission_3" name="mission" value="3"/> Transport</label>'
             '<label><input type="radio" id="mission_5" name="mission" value="5"/> Escape flight</label>'
             '<label><input type="radio" id="mission_6" name="mission" value="6"/> Spying</label>'
             f"{teleport_extra}"
+            '<input type="text" name="roheisen" value="0"/>'
+            '<input type="text" name="metall" value="0"/>'
+            '<input type="text" name="kryptonit" value="0"/>'
+            '<input type="text" name="spice" value="0"/>'
             '<input type="submit" value="Launch Fleet"/></form></body></html>'
         )
 
@@ -1877,9 +2015,10 @@ class FakeSpaceInvasionServer:
                     **({"cargo": cargo} if cargo else {}),
                 }
             )
+        step1_body = self._render_fleet_step1_html(ap, sq_amp).removeprefix("<html><body>")
         return (
             f"indexInternal.es?action=internalFleet{sq_amp}",
-            f"<html><body><div class='success'>Fleet dispatched to {target_coords} (mission={mission}).</div></body></html>",
+            f"<html><body><div class='success'>Fleet dispatched to {target_coords} (mission={mission}).</div>{step1_body}",
         )
 
     def _render_spio_messages_html(self) -> str:
@@ -2085,6 +2224,11 @@ class FakeWebElement:
             return "true" if self._tag.has_attr(name) else None
         if name == "value" and self._tag.name == "option" and val is None:
             return str(self._tag.get_text(strip=True))
+        if name == "value" and self._tag.name == "select" and val is None:
+            s_opt = self._tag.find("option", selected=True) or self._tag.find("option")
+            if s_opt is not None:
+                o_val = s_opt.get("value")
+                return str(o_val) if o_val is not None else str(s_opt.get_text(strip=True))
         if val is None:
             return None
         if isinstance(val, list):
@@ -2093,11 +2237,16 @@ class FakeWebElement:
 
     def is_displayed(self) -> bool:
         frame = self._assert_fresh()
-        el_id = str(self._tag.get("id") or "")
-        if frame is not None and el_id in frame.hidden_ids:
-            return False
-        style = str(self._tag.get("style") or "").replace(" ", "").lower()
-        return "display:none" not in style
+        node: Any = self._tag
+        while isinstance(node, Tag):
+            el_id = str(node.get("id") or "")
+            if frame is not None and el_id in frame.hidden_ids:
+                return False
+            style = str(node.get("style") or "").replace(" ", "").lower()
+            if "display:none" in style:
+                return False
+            node = node.parent
+        return True
 
     def is_enabled(self) -> bool:
         self._assert_fresh()
@@ -2240,6 +2389,8 @@ class FakeWebElement:
                         del opt.attrs["selected"]
             self._tag["selected"] = "selected"
             opt_val = str(self._tag.get("value") or "")
+            if parent_sel is not None:
+                parent_sel["value"] = opt_val
             if parent_sel is not None and parent_sel.get("name") == "planet":
                 if "newPlanet=" in opt_val:
                     self._driver._navigate_frame("F_Hauptframe", opt_val)
@@ -2297,6 +2448,31 @@ class FakeWebElement:
             return
 
         onclick_str = str(self._tag.get("onclick") or "")
+        m_loc_href = re.search(r"location\.href\s*=\s*['\"]([^'\"]+)['\"]", onclick_str)
+        if m_loc_href and self._tag.find_parent(id="planet-chooser") is not None:
+            self._driver._navigate_frame("F_Hauptframe", m_loc_href.group(1))
+            return
+
+        m_cp = re.search(r"clickPlanet\(\s*(\d+)\s*", onclick_str)
+        if frame is not None and m_cp:
+            clicked_pid = int(m_cp.group(1))
+            je = frame.soup.find(id="json-element")
+            raw_j = (je.string if je is not None and je.string is not None else je.get_text()) if je is not None else ""
+            if raw_j.strip().startswith("{"):
+                jobj = json.loads(raw_j)
+                for row in (jobj.get("planets") or {}).values():
+                    if isinstance(row, dict) and int(row.get("id", 0)) == clicked_pid:
+                        pla_inp = frame.soup.find(id="fa-pla")
+                        if pla_inp is not None:
+                            pla_inp["value"] = str(int(row.get("position", 1)))
+                        self._driver._sync_frame_dom(frame)
+                        break
+            return
+
+        if frame is not None and "startFlight('spy'" in onclick_str:
+            self._driver._handle_2d_spy_click(frame)
+            return
+
         if frame is not None and "clickBlackHole" in onclick_str:
             ctx_div = frame.soup.find(id="blackhole-context")
             if ctx_div is not None:
@@ -2573,6 +2749,7 @@ class FakeDriver:
         self._pending_abort_url: Optional[str] = None
         self.native_click_log: list[str] = []
         self.js_click_log: list[str] = []
+        self.native_hover_log: list[str] = []
         self._cached_top_source: Optional[str] = None
         self._cached_top_soup: Optional[BeautifulSoup] = None
         sq = server.sid_query()
@@ -2616,6 +2793,137 @@ class FakeDriver:
                 "</body></html>"
             )
         return self._frames[self._current_frame].html
+
+    def _sync_frame_dom(self, frame: _FrameState) -> None:
+        frame.html = str(frame.soup)
+
+    def execute(self, driver_command: str, params: Optional[dict[str, Any]] = None) -> Any:
+        if driver_command == "moveToElement" and isinstance(params, dict):
+            el = params.get("element")
+            if isinstance(el, FakeWebElement):
+                frame = el._assert_fresh()
+                cls_txt = " ".join(str(c) for c in (el._tag.get("class") or []))
+                self.native_hover_log.append(
+                    str(el._tag.get("id") or cls_txt or el._tag.get("onmouseover") or el._tag.name or "")
+                )
+                node: Any = el._tag
+                while isinstance(node, Tag) and frame is not None:
+                    omo = str(node.get("onmouseover") or "")
+                    if "planet-chooser" in omo:
+                        pc = frame.soup.find(id="planet-chooser")
+                        if pc is not None:
+                            pc["style"] = "position:absolute;z-index:99;display:block;"
+                            frame.hidden_ids.discard("planet-chooser")
+                            self._sync_frame_dom(frame)
+                    if "overSpionage" in omo:
+                        st = frame.soup.find(id="spionage-target")
+                        if st is not None:
+                            st["style"] = "display:block;"
+                            frame.hidden_ids.discard("spionage-target")
+                            self._sync_frame_dom(frame)
+                    node = node.parent
+        return None
+
+    def _handle_2d_spy_click(self, frame: _FrameState) -> None:
+        ap = self.server._active_planet()
+        g_el = frame.soup.find(id="fa-gal")
+        s_el = frame.soup.find(id="fa-sun")
+        p_el = frame.soup.find(id="fa-pla")
+        q_el = frame.soup.find(id="fleet-spy")
+        t_el = frame.soup.find(id="flight-spy-target")
+        gal = int(str(g_el.get("value") or "1")) if g_el is not None else 1
+        sys_num = int(str(s_el.get("value") or "1")) if s_el is not None else 1
+        pos = int(str(p_el.get("value") or "1")) if p_el is not None else 1
+        raw_qty = str(q_el.get("value") or "1") if q_el is not None else "1"
+        qty = max(1, int(raw_qty)) if raw_qty.isdigit() else 1
+        is_ast = False
+        if t_el is not None:
+            sel_opt = t_el.find("option", selected=True) or t_el.find("option")
+            if sel_opt is not None:
+                is_ast = str(sel_opt.get("value") or "0") == "1"
+
+        fault = self.server._record_server_view("F_Hauptframe", "internalGalaxy", frame.url)
+        if fault is not None and "page views" in fault[1].lower():
+            pv_err = frame.soup.find(id="pageview-error")
+            pv_amt = frame.soup.find(id="pageview-amount")
+            if pv_err is not None and pv_amt is not None:
+                pv_err["style"] = "display:block;"
+                frame.hidden_ids.discard("pageview-error")
+                pv_amt.string = "30"
+                self._sync_frame_dom(frame)
+            return
+
+        gm = frame.soup.find(id="galaxy-message")
+        ms1 = frame.soup.find(id="message-fleetstart")
+        ms2 = frame.soup.find(id="message-fleetstart-2")
+        me = frame.soup.find(id="message-error")
+        met = frame.soup.find(id="message-error-text")
+        for box in (ms1, ms2, me):
+            if box is not None:
+                box["style"] = "display:none;"
+                if box.get("id"):
+                    frame.hidden_ids.add(str(box["id"]))
+
+        if self.server.galaxy_spy_unconfirmed:
+            self._sync_frame_dom(frame)
+            return
+
+        max_slots = max(1, int(ap.get("fleet_slots_max", 1 + int((ap.get("buildings") or {}).get("b10", 0)))))
+        used_before = len(
+            [f for f in self.server.launched_fleets if int(f.get("origin_planet_id", -1)) == int(ap["planet_id"])]
+        )
+        avail_s10 = max(0, int((ap.get("ships") or {}).get("s10", 0)))
+        err_msg = self.server.galaxy_spy_error
+        if not err_msg and used_before >= max_slots:
+            err_msg = "No free fleet slot."
+        elif not err_msg and avail_s10 < qty:
+            err_msg = "Not enough spy probes."
+        if err_msg:
+            if gm is not None:
+                gm["style"] = "display:block;"
+                frame.hidden_ids.discard("galaxy-message")
+            if me is not None and met is not None:
+                me["style"] = "display:inline-block;"
+                frame.hidden_ids.discard("message-error")
+                met.string = err_msg
+            self._sync_frame_dom(frame)
+            return
+
+        target_coords = f"{gal:02d}:{sys_num:03d}:{pos:02d}"
+        if self.server.deduct_dispatched_ships:
+            ap.setdefault("ships", {})["s10"] = max(0, avail_s10 - qty)
+        self.server._execute_spy_mission(ap, target_coords, probe_count=qty)
+        if is_ast:
+            self.server.launched_fleets[-1]["is_asteroid"] = True
+        used_after = len(
+            [f for f in self.server.launched_fleets if int(f.get("origin_planet_id", -1)) == int(ap["planet_id"])]
+        )
+        rem_ships = max(0, avail_s10 - qty)
+        slots_el = frame.soup.find(id="planet-slots")
+        if slots_el is not None:
+            slots_el.string = f"{used_after} / {max_slots}"
+        ships_el = frame.soup.find(id="flight-spy-ships")
+        if ships_el is not None:
+            ships_el.string = str(rem_ships)
+        if used_after >= max_slots or rem_ships <= 0:
+            fs_bar = frame.soup.find(id="flight-spy")
+            if fs_bar is not None:
+                fs_bar["style"] = "display:none;"
+                frame.hidden_ids.add("flight-spy")
+        if gm is not None:
+            gm["style"] = "display:block;"
+            frame.hidden_ids.discard("galaxy-message")
+        if ms1 is not None:
+            ms1["style"] = "display:inline-block;"
+            frame.hidden_ids.discard("message-fleetstart")
+        self._sync_frame_dom(frame)
+
+    def _galaxy_2d_step_in_place(self, frame: _FrameState, gal: int, sys_num: int) -> None:
+        sq = self.server.sid_query()
+        sq_amp = f"&{sq}" if sq else ""
+        step_url = _normalize_fake_url(f"indexInternal.es?action=internalGalaxy&galaxy={gal}&system={sys_num}{sq_amp}")
+        r_url, r_html = self.server.render_frame("F_Hauptframe", step_url)
+        frame.commit_now(_normalize_fake_url(r_url), r_html)
 
     def _active_soup(self) -> BeautifulSoup:
         if self._current_frame is None:
@@ -2889,6 +3197,36 @@ class FakeDriver:
 
         if "SI_TPL.menu.sid" in text:
             return self.server.menu_sid_js_value()
+
+        if frame is not None and (
+            frame.soup.find(id="flight-spy") is not None or frame.soup.find(id="galaxy-bar") is not None
+        ):
+            cur_g_el = frame.soup.find(id="fa-gal")
+            cur_s_el = frame.soup.find(id="fa-sun")
+            cur_g = int(str(cur_g_el.get("value") or "1")) if cur_g_el is not None else 1
+            cur_s = int(str(cur_s_el.get("value") or "1")) if cur_s_el is not None else 1
+            if "window.si.navigate === 'function'" in text and "maxGalaxies" in text:
+                return {"ok": True, "maxG": 5, "maxS": 400}
+            if "window.si.navigate === 'function'" in text and "maxSystem" in text:
+                return {"ok": True, "g": cur_g, "s": cur_s, "maxS": 400, "maxG": 5, "busy": False}
+            if "window.si.result && window.si.result.position" in text and "resG" in text:
+                return {"busy": False, "animating": False, "g": cur_g, "s": cur_s, "resG": cur_g, "resS": cur_s}
+            if "window.si._getStatus" in text and "window.si.galaxy = rg" in text:
+                return {"busy": False, "g": cur_g, "s": cur_s}
+            if "window.si.result.position && window.si.result.planets" in text:
+                return True
+            if "window.si.navigate(targetG, targetS)" in text and len(args) >= 2:
+                self._galaxy_2d_step_in_place(frame, max(1, int(args[0])), max(1, int(args[1])))
+                return None
+            if ("navigateSystem" in text or "navigateGalaxy" in text) and args:
+                delta = int(args[0])
+                if "navigateSystem" in text:
+                    self._galaxy_2d_step_in_place(frame, cur_g, max(1, min(400, cur_s + delta)))
+                else:
+                    self._galaxy_2d_step_in_place(frame, max(1, min(5, cur_g + delta)), cur_s)
+                return {"clicked": "fn"}
+            if "json-element" in text and "window.si.result.planets" in text:
+                return None
 
         m_id_chk = re.search(r"document\.getElementById\(\s*['\"]([^'\"]+)['\"]\s*\)", text)
         if m_id_chk:

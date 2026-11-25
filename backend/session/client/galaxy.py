@@ -13,18 +13,12 @@ from backend.core.page_purpose import note_requested_page
 from backend.parsing.galaxy import extract_galaxy_system_coords
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._galaxy_dom import GalaxyDomOps
-from backend.session.client._galaxy_js import (
-    CHECK_SI_GETDATA_JS,
-    DISPATCH_SPY_JS,
-    POLL_SPY_OUTCOME_JS,
-    PROBE_SI_META_JS,
-)
+from backend.session.client._galaxy_js import PROBE_SI_META_JS
+from backend.session.client._galaxy_spy import dispatch_galaxy_spy_via_ui
 from backend.session.client._galaxy_step import GalaxyStepper
 from backend.session.client._protocols import (
     ARROW_NAV_MAX_DISTANCE,
     SELENIUM_NAV_ERRORS,
-    client_monotonic,
-    client_sleep,
     is_real_selenium_driver,
 )
 from backend.session.client._state import ClientSessionState
@@ -304,34 +298,6 @@ class GalaxyNavigator:
         self._state.last_galaxy_coords = (actual_gal, actual_sys)
         return html, actual_gal, actual_sys
 
-    def _poll_spy_outcome(self) -> dict[str, object]:
-        deadline = client_monotonic() + min(4.5, max(0.5, self._state.timeout * 0.4))
-        outcome: dict[str, object] = {"supported": True, "started": False, "error": ""}
-        while client_monotonic() < deadline:
-            client_sleep(0.1)
-            self._frames.switch_frame("F_Hauptframe")
-            try:
-                st = self._state.driver.execute_script(POLL_SPY_OUTCOME_JS)
-            except SELENIUM_NAV_ERRORS as exc:
-                outcome["error"] = str(exc)
-                break
-            if not isinstance(st, dict):
-                continue
-            if st.get("throttled"):
-                self._guards.check_page_guards(self._state.driver.page_source or "")
-                raise RateLimitError(
-                    "SpaceInvasion 2D Galaxy AJAX per-minute page-view throttle hit.",
-                    server_throttle=True,
-                )
-            if st.get("busy"):
-                continue
-            fs = st.get("flightStarted")
-            outcome["started"] = bool(fs)
-            outcome["flight_started"] = fs
-            outcome["error"] = str(st.get("err") or "").strip()
-            break
-        return outcome
-
     def dispatch_galaxy_spy(
         self,
         *,
@@ -341,39 +307,25 @@ class GalaxyNavigator:
         quantity: int = 1,
         is_asteroid: bool = False,
         priority: str = "interactive",
+        expected_origin_coords: str = "",
     ) -> dict[str, object]:
-        """Dispatch a 2D Galaxy quick-spy (`startFleetAction=spy`) via `window.si.getData(...)`."""
+        """Dispatch a 2D Galaxy quick-spy using only visible `#galaxy-bar` -> `#flight-spy` controls."""
         gal_arg = cap_json_int(max(1, min(1000, coerce_int(galaxy, 1))))
         sys_arg = cap_json_int(max(1, min(1000, coerce_int(system, 1))))
         note_requested_page(f"internalGalaxy({gal_arg}:{sys_arg})")
         pos_arg = cap_json_int(max(1, min(16, coerce_int(position, 1))))
         qty_arg = cap_json_int(max(1, min(9999, coerce_int(quantity, 1))))
-
-        html, actual_gal, actual_sys = self.step_galaxy_system(
-            galaxy=gal_arg, system=sys_arg, pace=True, priority=priority
+        return dispatch_galaxy_spy_via_ui(
+            self._state,
+            self._frames,
+            self._guards,
+            self._dom,
+            self.step_galaxy_system,
+            galaxy=gal_arg,
+            system=sys_arg,
+            position=pos_arg,
+            quantity=qty_arg,
+            is_asteroid=is_asteroid,
+            priority=priority,
+            expected_origin_coords=expected_origin_coords,
         )
-        self._frames.switch_frame("F_Hauptframe")
-        try:
-            has_si = bool(self._state.driver.execute_script(CHECK_SI_GETDATA_JS))
-        except SELENIUM_NAV_ERRORS:
-            has_si = False
-        if not has_si:
-            return {"supported": False, "started": False, "error": "2D Galaxy si.getData unavailable", "html": html}
-
-        self._state.pace(priority=priority)
-        self._frames.switch_frame("F_Hauptframe")
-        ta_part = "&ta=1" if is_asteroid else ""
-        param = (
-            f"&startFleet=1&fleets={qty_arg}&startFleetAction=spy&gal={gal_arg}&sun={sys_arg}&p={pos_arg}{ta_part}&m=1"
-        )
-        self._state.driver.execute_script(DISPATCH_SPY_JS, gal_arg, sys_arg, pos_arg, qty_arg, param)
-
-        outcome = self._poll_spy_outcome()
-        self._frames.switch_frame("F_Hauptframe")
-        self._dom.sync_galaxy_json_textarea()
-        post_html = self._state.driver.page_source or html
-        self._guards.check_page_guards(post_html)
-        outcome["html"] = post_html
-        outcome["galaxy"] = actual_gal
-        outcome["system"] = actual_sys
-        return outcome
