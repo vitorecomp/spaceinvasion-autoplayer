@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 import re
 from typing import Protocol, TypeVar
 
-from backend.combat.flight import normalize_coords, parse_coords_distance
+from backend.combat.flight import circular_system_distance, normalize_coords, parse_coords_distance
 from backend.core.catalog import safe_int, safe_optional_int
 
 
@@ -174,7 +174,9 @@ def grade_colony_candidate(
     norm_orig = normalize_coords(eff_origin) if eff_origin else norm_c
     m_orig = re.fullmatch(r"(\d+):(\d+):(\d+)", norm_orig, re.ASCII)
     orig_gal, orig_sys = (int(m_orig.group(1)), int(m_orig.group(2))) if m_orig else (gal, sys_num)
-    sys_dist = abs(gal - orig_gal) * 400 + abs(sys_num - orig_sys) if (gal > 0 and sys_num > 0) else 0
+    sys_dist = (
+        abs(gal - orig_gal) * 400 + circular_system_distance(sys_num, orig_sys) if (gal > 0 and sys_num > 0) else 0
+    )
 
     dist = parse_coords_distance(norm_orig or norm_c, norm_c) if norm_c else 0.0
     dist_penalty = min(5, int(max(0.0, dist - 1000.0) / 800.0))

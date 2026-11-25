@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from backend.combat.flight import circular_system_distance
 from backend.combat.scanner import select_planner_scan_system
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
@@ -40,7 +41,7 @@ def _plan_tutorial_recycle_result(
             if len(parts_b) == 2 and parts_b[0].isdigit() and parts_b[1].isdigit():
                 bg, bs = int(parts_b[0]), int(parts_b[1])
                 if 1 <= bs <= 400:
-                    dist_b = abs(r_gal - bg) * 400 + abs(r_sys - bs)
+                    dist_b = abs(r_gal - bg) * 400 + circular_system_distance(r_sys, bs)
                     unscanned_battles.append((dist_b, -b_ts, bg, bs))
     if not unscanned_battles:
         return None

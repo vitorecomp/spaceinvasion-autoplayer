@@ -336,3 +336,145 @@ def test_bridge_apply_fleet_slot_holds_parity_with_planner(tmp_path: Path) -> No
         assert all(a.executable_now for a in unheld)
     finally:
         bridge.close()
+
+
+def test_event_recycle_logs_event_slot_class_and_leaves_low_cap_for_regular_recycles(tmp_path: Path) -> None:
+    bridge = _make_bridge(tmp_path)
+    try:
+        now = time.time()
+        st = _state(now)
+        bridge.state_cache.record_state(st, fetched_home=True)
+        assert bridge.ctx.db is not None
+
+        # Seed high-value history on planet 101 so L_hi=4 -> peak_hi=8, low_cap=9-1-8=0? Wait b10=8 -> 9 slots;
+        # use L_hi=2.25 (54 launches @ 1h) -> peak_hi=ceil(2.25+2*1.5)=6 -> low_cap = 9 - 1 - 6 = 2.
+        atk_seed = PlannedAction(
+            priority="P2",
+            kind="ATTACK",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_name="02:381:09 (Spacia)",
+            reason="Spacia raid",
+            executable_now=True,
+        )
+        for idx in range(54):
+            bridge.ctx.db.record_action(
+                source="api",
+                command="attack",
+                action=atk_seed,
+                executed=True,
+                dry_run=False,
+                message=f"Seed #{idx}",
+                details={
+                    "origin_planet_id": 101,
+                    "slot_class": "high",
+                    "flight_seconds_round_trip": 3600.0,
+                    "value_per_slot_hour": 300_000.0,
+                },
+                ts=now - 3600.0 + idx,
+            )
+
+        ev_planned = PlannedAction(
+            priority="P2",
+            kind="RECYCLE",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=11,
+            target_level=2,
+            target_name="Rubble -> 02:382:05",
+            reason="Rubblefields event: Harvest ~25,000 rubble at 02:382:05 with 2 Recycler(s) (1x clear · 10h RT · 2,500 res/h)",
+            executable_now=True,
+        )
+        # Store planner action in plan_history just like Commander + /command recycle flow.
+        bridge.ctx.plan_eval.plan_history.append((now, [ev_planned]))
+        ev_cmd_act = PlannedAction(
+            priority="P2",
+            kind="RECYCLE",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=11,
+            target_level=2,
+            target_name="Rubble -> 02:382:05",
+            reason="API recycle command",
+            executable_now=True,
+        )
+        svc = ActionExecutionService(bridge.ctx, bridge.state_cache, bridge.intel_sync, bridge.lifecycle)
+        bridge.ctx.live_executor = _StubExec("Dispatched recycle (2x s11) to [02:382:05] from [02:380:12].")
+        svc.execute_and_summarize("recycle", None, st, ev_cmd_act, dry_run=False)
+
+        # When rubble_event_bypass_low_cap is disabled, the cap governs event recycles so <R_hi logs "low".
+        bridge.ctx.strategy_config = _cfg(rubble_event_bypass_low_cap=False)
+        ev_governed = PlannedAction(
+            priority="P2",
+            kind="RECYCLE",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=11,
+            target_level=2,
+            target_name="Rubble -> 02:382:06",
+            reason="Rubblefields event: Harvest ~25,000 rubble at 02:382:06 with 2 Recycler(s) (1x clear · 10h RT · 2,500 res/h)",
+            executable_now=True,
+        )
+        bridge.ctx.live_executor = _StubExec("Dispatched recycle (2x s11) to [02:382:06] from [02:380:12].")
+        svc.execute_and_summarize("recycle", None, st, ev_governed, dry_run=False)
+
+        with bridge.ctx.db._store.repositories() as repos:  # noqa: SLF001
+            sy_hist = query_raid_stats_detailed(repos.session, now=now + 10.0)["slot_yardstick_history"]
+        cls_by_target = {row["target_coords"]: row["slot_class"] for row in sy_hist["recent_classes"]}
+        assert cls_by_target["02:382:05"] == "event"
+        assert cls_by_target["02:382:06"] == "low"
+        assert sy_hist["by_planet"]["101"]["hi_count_24h"] == 54  # event never inflates L_hi!
+
+        bridge.ctx.strategy_config = _cfg(rubble_event_bypass_low_cap=True)
+        st_q = replace(
+            st,
+            active_queues=(
+                QueueJob(
+                    category="fleet",
+                    name="Recycle → [02:382:05] Debris",
+                    remaining_text="2h",
+                    remaining_seconds=7200.0,
+                    detail="Outbound · 2 Recycler",
+                    origin_coords="02:380:12",
+                ),
+                QueueJob(
+                    category="fleet",
+                    name="Recycle → [02:382:06] Debris",
+                    remaining_text="4h",
+                    remaining_seconds=14400.0,
+                    detail="Outbound · 2 Recycler",
+                    origin_coords="02:380:12",
+                ),
+                QueueJob(
+                    category="fleet",
+                    name="Transport → [02:381:04] Colony-102",
+                    remaining_text="30m",
+                    remaining_seconds=1800.0,
+                    detail="Outbound · 25 Recycler",
+                    origin_coords="02:380:12",
+                ),
+            ),
+            raid_stats={"slot_yardstick_history": sy_hist},
+        )
+        # low_cap=2: only 1 real low recycle ([02:382:06]) counts against low_cap,
+        # because [02:382:05] is "event" and Transport with 25 Recyclers is "high"!
+        reg_low = PlannedAction(
+            priority="P2",
+            kind="RECYCLE",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=11,
+            target_level=3,
+            target_name="Rubble -> 02:383:01",
+            reason="Harvest ~30,000 rubble (10h RT · 3,000 res/h)",
+            executable_now=True,
+        )
+        held = bridge.ledgers.apply_fleet_slot_holds(st_q, [reg_low], cfg=_cfg())
+        assert held[0].executable_now is True
+        dash_snap = bridge.ledgers.attach_raid_stats(st_q)
+        bridge.state_cache.record_state(dash_snap, fetched_home=True)
+        ov = bridge.handle_command({"command": "combat_overview", "refresh": False})
+        emp_ys = ov["combat"]["slot_yardstick"]["empire"]
+        assert (emp_ys["in_flight_high"], emp_ys["in_flight_low"], emp_ys["in_flight_event"]) == (1, 1, 1)
+    finally:
+        bridge.close()

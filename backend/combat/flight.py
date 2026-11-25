@@ -23,14 +23,15 @@ from backend.core.catalog import (
     safe_key,
 )
 from backend.core.coords import (
+    circular_system_distance,
+    flight_time_factor,
+    normalize_coords,
+)
+from backend.core.coords import (
     coords_distance as parse_coords_distance,
 )
 from backend.core.coords import (
     flight_distance as flight_distance_units,
-)
-from backend.core.coords import (
-    flight_time_factor,
-    normalize_coords,
 )
 
 __all__ = [
@@ -38,6 +39,8 @@ __all__ = [
     "DEFAULT_UNKNOWN_DEBRIS_RESOURCES",
     "ENGINE_RESEARCH_BY_NAME",
     "FLIGHT_SECONDS_SCALE",
+    "MAX_RAID_OUTBOUND_SECONDS",
+    "circular_system_distance",
     "estimate_attack_arrival_ts",
     "estimate_fleet_flight_seconds",
     "estimate_resource_per_hour",
@@ -63,6 +66,7 @@ DEFAULT_UNKNOWN_DEBRIS_RESOURCES: int = 25_000
 
 # One-way flight seconds are `FLIGHT_SECONDS_SCALE * flight_time_factor / sqrt(speed)`.
 FLIGHT_SECONDS_SCALE: float = 1000.0
+MAX_RAID_OUTBOUND_SECONDS: float = 86_400.0
 
 _STATION_SHIP_TOKEN_RE = re.compile(r"\b(\d{1,9})\s*x\s*(s\d{1,3})\b", re.IGNORECASE | re.ASCII)
 
@@ -373,11 +377,7 @@ class BashTracker:
         if cap is not None:
             active = self._active_attacks(key, now)
             if len(active) >= cap:
-                if cap <= 0:
-                    cap_until = active[-1][1] + BASH_WINDOW_SECONDS
-                else:
-                    expiring_idx = len(active) - cap
-                    cap_until = active[expiring_idx][1] + BASH_WINDOW_SECONDS
+                cap_until = active[-1 if cap <= 0 else (len(active) - cap)][1] + BASH_WINDOW_SECONDS
         return max(block_until, cap_until)
 
     def can_attack(

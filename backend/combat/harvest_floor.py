@@ -238,7 +238,9 @@ def extract_recycle_cost_gate(
         eff_now = float(ref_now)
     elif state is not None and state.timestamp and float(state.timestamp) > 0.0:
         eff_now = float(state.timestamp)
-    hit_enabled, hit_price_res, is_night = resolve_recycle_galaxy_hit_price_res(cfg, now_ts=eff_now)
+    hit_enabled, hit_price_res, is_night = resolve_recycle_galaxy_hit_price_res(
+        cfg, now_ts=eff_now, state_or_stats=state
+    )
     return RecycleCostGate(
         page_threshold=page_threshold,
         hit_enabled=hit_enabled,

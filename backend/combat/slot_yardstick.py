@@ -8,6 +8,7 @@ import math
 import statistics
 
 from backend.combat._slot_yardstick_queue import (
+    classify_queue_mission,
     match_in_flight_classes,
     parse_reason_rph,
     parse_reason_rt_seconds,
@@ -47,6 +48,7 @@ class ColonyYardstickMetrics:
     raid_R_hi: float | None
     hi_launches_24h: int
     cap_active: bool
+    in_flight_event: int = 0
 
     def to_dict(self) -> dict[str, object]:
         """Serialize into the canonical dashboard / combat overview colony row."""
@@ -58,6 +60,7 @@ class ColonyYardstickMetrics:
             "reserved_spy_slots": int(self.reserved_spy_slots),
             "in_flight_high": int(self.in_flight_high),
             "in_flight_low": int(self.in_flight_low),
+            "in_flight_event": int(self.in_flight_event),
             "L_hi": round(self.L_hi, 3),
             "H_hi": round(self.H_hi, 3),
             "peak_hi": int(self.peak_hi),
@@ -83,6 +86,7 @@ class EmpireYardstickSummary:
     R_hi: float | None
     raid_R_hi: float | None
     hi_launches_24h: int
+    in_flight_event: int = 0
 
     def to_dict(self) -> dict[str, object]:
         """Serialize empire summary with exact metric keys."""
@@ -90,6 +94,7 @@ class EmpireYardstickSummary:
             "max_slots": int(self.max_slots),
             "in_flight_high": int(self.in_flight_high),
             "in_flight_low": int(self.in_flight_low),
+            "in_flight_event": int(self.in_flight_event),
             "L_hi": round(self.L_hi, 3),
             "H_hi": round(self.H_hi, 3),
             "peak_hi": int(self.peak_hi),
@@ -211,6 +216,7 @@ def _build_colony_metrics(
     emp_fallback: tuple[float, float | None, float | None],
     in_hi: int,
     in_lo: int,
+    in_ev: int,
     enabled: bool,
     sigma: float,
 ) -> ColonyYardstickMetrics:
@@ -245,6 +251,7 @@ def _build_colony_metrics(
         raid_R_hi=p_raid_r_hi,
         hi_launches_24h=p_hi_cnt,
         cap_active=cap_active,
+        in_flight_event=in_ev,
     )
 
 
@@ -259,6 +266,7 @@ def _evaluate_colonies(
     res_spy_cfg: int,
     in_high_map: Mapping[int, int],
     in_low_map: Mapping[int, int],
+    in_event_map: Mapping[int, int],
     enabled: bool,
     sigma: float,
 ) -> dict[int, ColonyYardstickMetrics]:
@@ -285,6 +293,7 @@ def _evaluate_colonies(
             emp_fallback=emp_fallback,
             in_hi=in_high_map.get(pid, 0),
             in_lo=in_low_map.get(pid, 0),
+            in_ev=in_event_map.get(pid, 0),
             enabled=enabled,
             sigma=sigma,
         )
@@ -390,7 +399,7 @@ def summarize_slot_yardstick(
         if safe_int(emp.get("raid_r_hi_count", 0), 0) >= SLOT_YARDSTICK_MIN_HISTORY_ROWS
         else None
     )
-    in_high_map, in_low_map = match_in_flight_classes(state, hist.get("recent_classes"))
+    in_high_map, in_low_map, in_event_map = match_in_flight_classes(state, hist.get("recent_classes"))
     colonies = _evaluate_colonies(
         state,
         by_planet=_as_mapping(hist.get("by_planet")),
@@ -401,6 +410,7 @@ def summarize_slot_yardstick(
         res_spy_cfg=max(0, safe_int(getattr(eff_cfg, "reserved_spy_slots", 1), 1)),
         in_high_map=in_high_map,
         in_low_map=in_low_map,
+        in_event_map=in_event_map,
         enabled=enabled,
         sigma=sigma,
     )
@@ -416,6 +426,7 @@ def summarize_slot_yardstick(
         R_hi=emp_r_hi,
         raid_R_hi=emp_raid_r_hi,
         hi_launches_24h=emp_hi_cnt or sum(r.hi_launches_24h for r in rows),
+        in_flight_event=sum(r.in_flight_event for r in rows),
     )
     base_snap = SlotYardstickSnapshot(
         enabled=enabled,
@@ -462,6 +473,7 @@ __all__ = [
     "SLOT_YARDSTICK_VALUE_KINDS",
     "SLOT_YARDSTICK_WINDOW_SECONDS",
     "SlotYardstickSnapshot",
+    "classify_queue_mission",
     "compute_colony_slot_cap",
     "extract_recycle_median_rph_48h",
     "format_slot_yardstick_hold_tag",

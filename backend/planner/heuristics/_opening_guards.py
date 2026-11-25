@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 import math
+from typing import TYPE_CHECKING
 
+from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import format_flight_duration
 from backend.core import catalog
 from backend.core.config import StrategyConfig
@@ -30,6 +32,10 @@ from backend.planner.heuristics._types import (
     WEAPONS_FACTORY,
     PlannedAction,
 )
+
+if TYPE_CHECKING:
+    from backend.planner.heuristics._fleet_context import _FleetContext
+    from backend.planner.heuristics._fleet_raid_pairs import _AttackCandidate
 
 PRE_COLONY_RESEARCH_HOLD_METAL: int = 5_000
 
@@ -259,3 +265,45 @@ def build_harvest_attack_entry(
             executable_now=can_exec,
         ),
     )
+
+
+def build_attack_gate_note(
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    best_ac: _AttackCandidate,
+    hold_for_escape_tutorial: bool,
+) -> str:
+    """Format `[Hold: ...]` or `[Safe >=1.4x]` suffix for a raid candidate."""
+    rec = best_ac.rec
+    gates = [
+        msg
+        for cond, msg in (
+            (best_ac.hold_tut, "tutorial raid fleet already in transit"),
+            (hold_for_escape_tutorial, "tutorial escape flight pending"),
+            (not ctx.pools.has_attack_fleet, "need stationed attack/transport ships"),
+            (not cfg.allow_raids, "allow_raids=false in Config"),
+            (not rec.combat.safe_to_attack, rec.combat.reason),
+            (best_ac.hold_ships, "its hulls fly a better raid this cycle"),
+            (
+                getattr(best_ac, "hold_slots", False)
+                and ctx.used_slots_for(best_ac.planet) < ctx.max_slots_for(best_ac.planet),
+                "all free fleet slots on this colony fly better raids this cycle",
+            ),
+        )
+        if cond
+    ]
+    fmt = catalog.fmt_compact_int
+    if (floor := _safe_strategy_int(best_ac.hold_cargo_floor, 0)) > 0:
+        gates.append(
+            f"fleet too small for a target attacked in the last day "
+            f"({fmt(fleet_cargo_capacity(best_ac.ships), grouped=True)} of {fmt(floor, grouped=True)} cargo room)"
+        )
+    if (pc_thresh := float(getattr(best_ac, "hold_page_cost", 0.0) or 0.0)) > 0.0:
+        gates.append(
+            f"expected loot {fmt(best_ac.total_res, grouped=True)} below {fmt(round(pc_thresh), grouped=True)} page cost"
+        )
+    if (rec_floor := float(getattr(best_ac, "hold_recycle_floor", 0.0) or 0.0)) > 0.0:
+        gates.append(
+            f"yield {fmt(round(best_ac.rph), grouped=True)} below {fmt(round(rec_floor), grouped=True)} res/h recycle median (48h)"
+        )
+    return f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"

@@ -559,7 +559,7 @@ def gate_economics_summary(
 
 
 def slots_for_day(slot_rows: Sequence[SlotSampleRow], period: Period) -> dict[str, object]:
-    """Sampled slot yardstick class counts (`high` / `low` / `max_slots`) and mission breakdown."""
+    """Sampled slot yardstick class counts (`high` / `low` / `event` / `max_slots`) and mission breakdown."""
     in_day = [(ys, ms) for ts, ys, ms in slot_rows if period.holds(ts)]
     ys_rows = [ys for ys, _ in in_day if ys]
 
@@ -592,6 +592,8 @@ def slots_for_day(slot_rows: Sequence[SlotSampleRow], period: Period) -> dict[st
         "in_flight_high_peak": _peak("in_flight_high"),
         "in_flight_low_mean": _mean("in_flight_low"),
         "in_flight_low_peak": _peak("in_flight_low"),
+        "in_flight_event_mean": _mean("in_flight_event"),
+        "in_flight_event_peak": _peak("in_flight_event"),
         "low_cap_mean": _mean("low_cap"),
         "r_hi_mean": _mean("R_hi"),
         "raid_r_hi_mean": _mean("raid_R_hi"),

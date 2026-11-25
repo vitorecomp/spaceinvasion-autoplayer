@@ -18,7 +18,9 @@ from backend.core.bash_arrivals import (
     reconcile_bash_arrivals,
     resolve_battle_impact_ts,
 )
+from backend.core.config import StrategyConfig
 from backend.core.model import GameState
+from backend.core.planet_limit import resolve_effective_max_planets
 from backend.planner.heuristics._common import (
     _parse_gal_sys_pos,
     _safe_strategy_float,
@@ -251,3 +253,16 @@ def _hydrate_bash_tracker(
         if not item.is_exempt or item.target_coords in spacia:
             bash_tracker.record_attack(item.target_coords, timestamp=item.launch_ts, arrival_ts=item.arrival_ts)
     return bash_tracker, latest_battle_by_sys, stats_sources
+
+
+def _resolve_ctx_max_planets(cfg: StrategyConfig, raid_stats: object) -> int:
+    rs_map = raid_stats if isinstance(raid_stats, Mapping) else {}
+    raw_uni = rs_map.get("universe_status")
+    raw_cap = rs_map.get("refusal_cap")
+    return resolve_effective_max_planets(
+        cfg,
+        universe_status=raw_uni if isinstance(raw_uni, Mapping) else None,
+        refusal_cap=raw_cap
+        if (isinstance(raw_cap, Mapping) or (isinstance(raw_cap, int) and not isinstance(raw_cap, bool)))
+        else None,
+    )

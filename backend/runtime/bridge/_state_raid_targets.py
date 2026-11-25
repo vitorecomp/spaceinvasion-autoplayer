@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from backend.combat.target_discovery import raid_origins_and_reference_ships, rank_and_filter_raid_targets
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
+from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     bounded_api_str,
@@ -109,4 +111,55 @@ def enrich_raid_target_rows(
     return tuple(enriched)
 
 
-__all__ = ["enrich_raid_target_rows"]
+def load_ranked_raid_targets_for_ctx(
+    ctx: BridgeContext,
+    *,
+    state: GameState | None,
+    limit: int | None,
+    debris_limit: int,
+) -> tuple[dict[str, object], ...]:
+    """Load, enrich, filter (<=24h outbound), and rank raid targets by expected loot per RT hour."""
+    db = ctx.db
+    if db is None:
+        return enrich_raid_target_rows(ctx, ctx.raid_targets)
+    own_coords = [str(p.coords or "") for p in (state.planets if state is not None else ()) if p.coords]
+    allow_pvp = bool(ctx.strategy_config.allow_pvp_in_az)
+    if limit is None:
+        spy_rows = db.get_planner_raid_targets(include_light_red=allow_pvp)
+    else:
+        eff_limit = int(limit) if limit is not None else 5000
+        spy_rows = db.get_spy_targets(limit=eff_limit)
+    merged: list[dict[str, object]] = []
+    seen_coords: set[str] = set()
+    if debris_limit > 0:
+        for drow in db.get_active_debris_targets(origin_coords=own_coords, limit=debris_limit, include_own=False):
+            if not isinstance(drow, Mapping):
+                continue
+            nc = normalize_coords(str(drow.get("coords") or drow.get("target_coords") or ""))
+            if nc and nc not in seen_coords:
+                seen_coords.add(nc)
+                merged.append(dict(drow))
+    for srow in spy_rows:
+        if not isinstance(srow, Mapping):
+            continue
+        nc = normalize_coords(str(srow.get("coords") or srow.get("target_coords") or ""))
+        if nc and nc in seen_coords:
+            continue
+        if nc:
+            seen_coords.add(nc)
+        merged.append(dict(srow))
+    enriched = enrich_raid_target_rows(ctx, merged)
+    origins, ref_ships = raid_origins_and_reference_ships(state)
+    researches = state.researches if state is not None else None
+    specs = state.specs if state is not None else None
+    return rank_and_filter_raid_targets(
+        enriched,
+        origin_coords=origins,
+        raid_ships=ref_ships,
+        researches=researches,
+        specs=specs,
+        allow_pvp_in_az=allow_pvp,
+    )
+
+
+__all__ = ["enrich_raid_target_rows", "load_ranked_raid_targets_for_ctx"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from backend.combat.colonies import grade_colony_candidate
+from backend.combat.flight import circular_system_distance
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert
@@ -278,7 +279,9 @@ def _enqueue_colony_probe_candidate(
     max_spy_slots_col = ctx.max_slots_for(probe_planet)
     used_spy_col = ctx.used_slots_for(probe_planet)
     p_gal_c, p_sys_c, p_pos_c = _parse_gal_sys_pos(probe_planet.coords)
-    phys_dist_col = abs(p_gal_c - t_gal) * 20000 + abs(p_sys_c - t_sys) * 95 + abs(p_pos_c - pos) * 5
+    phys_dist_col = (
+        abs(p_gal_c - t_gal) * 20000 + circular_system_distance(p_sys_c, t_sys) * 95 + abs(p_pos_c - pos) * 5
+    )
     zone_prio = 0 if 7 <= pos <= 12 else (1 if 4 <= pos <= 6 else (2 if 13 <= pos <= 16 else 3))
     can_exec_pcol = bool(
         (cfg.allow_galaxy_scan or cfg.allow_colonize) and ctx.pools.has_probes and used_spy_col < max_spy_slots_col

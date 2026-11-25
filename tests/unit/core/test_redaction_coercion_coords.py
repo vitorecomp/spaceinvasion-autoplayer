@@ -215,3 +215,7 @@ def test_coords_normalization_parsing_variants_and_distance() -> None:
     assert coords.coords_distance("03:120:07", "03:120:07") == 1000.0
     assert coords.coords_distance("03:120:07", "03:121:07") > 1000.0
     assert coords.coords_distance("03:120:07", "04:120:07") > coords.coords_distance("03:120:07", "03:121:07")
+    assert coords.circular_system_distance(380, 8) == 28
+    assert coords.circular_system_distance(1, 400) == 1
+    assert coords.coords_distance("02:380:12", "02:008:06") == 2700.0 + 95.0 * 28
+    assert coords.flight_distance("02:380:12", "02:008:06") == 1000.0 + 175.0 * 28

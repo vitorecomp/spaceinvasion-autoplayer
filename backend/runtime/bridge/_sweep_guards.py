@@ -18,7 +18,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import post_gate_sweep_cooldown_remaining
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
-from backend.runtime.bridge._sweep_format import sweep_skip_payload
+from backend.runtime.bridge._sweep_format import check_sweep_view_price_deferral, sweep_skip_payload
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
 
 _LOGGER = logging.getLogger(__name__)
@@ -146,8 +146,9 @@ def evaluate_auto_sweep_blocked_locked(
     now_ts: float | None = None,
     has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
     has_overdue_fn: Callable[[float], bool],
+    default_max_age_minutes: int = 4320,
 ) -> tuple[bool, str, bool]:
-    """Enforce post-gate hold, quiet hours, P0/P1/raid protection, 1.5x filler floor, and anti-chaining."""
+    """Enforce post-gate hold, quiet hours, view_price deferral, P0/P1/raid protection, 1.5x floor, anti-chaining."""
     if is_manual:
         return False, "", False
     eff_now = float(now_ts) if now_ts is not None else time.time()
@@ -160,6 +161,11 @@ def evaluate_auto_sweep_blocked_locked(
         )
     if is_quiet_hours_utc(ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now):
         return True, "Deferred automatic galaxy sweep during operator quiet hours (UTC).", False
+    vp_deferred, vp_reason = check_sweep_view_price_deferral(
+        ctx, default_minutes=default_max_age_minutes, now_ts=eff_now
+    )
+    if vp_deferred:
+        return True, vp_reason, False
 
     has_ready_work = False
     if has_p0_p1_ready_fn is not None:

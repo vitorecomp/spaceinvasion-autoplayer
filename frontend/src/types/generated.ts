@@ -696,6 +696,7 @@ export interface StrategyConfigData {
   strategic_sweep_budget?: number;
   strategic_sweep_min_interval_minutes?: number;
   strategic_sweep_min_spacia?: number;
+  discovery_spies_per_hour?: number;
   galaxy_sweep_interval_seconds?: number;
   galaxy_sweep_pages?: number;
   galaxy_scan_click_delay_seconds?: number;
@@ -2671,6 +2672,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "Spacia"
         },
         {
+          "key": "discovery_spies_per_hour",
+          "id": "cfg-discovery_spies_per_hour",
+          "title": "Max Never-Spied Discovery Spies / Hour",
+          "boundsLabel": "default: 10 · 0–200 spies/h",
+          "description": "Caps new never-spied raid discovery SPY launches per rolling hour (discovery runs on the fleet-page path at 0 galaxy hits). Paused automatically during quiet hours. Set to 0 to pause autonomous discovery.",
+          "control": "number",
+          "defaultValue": 10,
+          "min": 0,
+          "max": 200,
+          "step": 1,
+          "unit": "spies/h"
+        },
+        {
           "key": "galaxy_scan_click_delay_seconds",
           "id": "cfg-galaxy_scan_click_delay_seconds",
           "title": "Time Between Galaxy Scan Clicks (s)",
@@ -3492,6 +3506,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "strategic_sweep_budget",
     "strategic_sweep_min_interval_minutes",
     "strategic_sweep_min_spacia",
+    "discovery_spies_per_hour",
     "galaxy_scan_click_delay_seconds",
     "galaxy_scan_click_jitter_seconds",
     "allow_colonize",
@@ -3637,6 +3652,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
+    "discovery_spies_per_hour": 10,
     "galaxy_scan_click_delay_seconds": 1.5,
     "galaxy_scan_click_jitter_seconds": 0.6,
     "reserved_spy_slots": 1,

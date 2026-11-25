@@ -214,3 +214,45 @@ def test_sample_carries_slot_use_per_colony_and_the_fleet_actions() -> None:
     plain = build_plan_eval_sample(_state(home, colony, queues=QUEUES), [])
     assert "limit" not in plain["colonies"][0]["slots"]
     json.dumps(sample)  # the whole sample is plain JSON
+
+
+def test_scoreboard_missions_and_yardstick_classes_agree_across_live_recycler_shapes() -> None:
+    home = _planet(801, "02:380:12", fleet_base=14, ships={"s11": 50, "s3": 20})
+    queues = (
+        _fleet("Transport → [02:381:10] #TE Planet", "Outbound · 60 Recycler, 10 Large transport", "02:380:12"),
+        _fleet("Transport → [02:381:11] Harvest Rock", "Outbound · 20 Recycler", "02:380:12"),
+        _fleet("Station → [02:381:04] Colony", "Outbound · 15 Recycler", "02:380:12"),
+        _fleet("Recycle → [02:385:09] Debris", "Outbound · 3 Recycler", "02:380:12"),
+        _fleet("Attack → [02:357:08] Spacia Planet", "Outbound · 40 Large transport, 10 Transmitter", "02:380:12"),
+    )
+    rs = {
+        "slot_yardstick_history": {
+            "empire": {"hi_count_24h": 10, "hi_rt_count": 10, "hi_mean_rt_h": 2.0, "r_hi": 200_000.0, "r_hi_count": 10},
+            "by_planet": {
+                "801": {"hi_count_24h": 10, "hi_rt_count": 10, "hi_mean_rt_h": 2.0, "r_hi": 200_000.0, "r_hi_count": 10}
+            },
+            "recent_classes": [],
+        }
+    }
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="cmdr",
+        timestamp=5000.0,
+        planets=(home,),
+        active_planet_id=801,
+        researches={"r1": 8},
+        active_queues=queues,
+        speedup_factor=20.0,
+        raid_stats=rs,
+    )
+    sample = build_plan_eval_sample(st, [], fleet_slot_limits={801: 15})
+    missions = sample["empire"]["fleet"]["missions"]
+    assert {k: v["fleets"] for k, v in missions.items()} == {
+        "transport": 2,
+        "station": 1,
+        "recycle": 1,
+        "attack": 1,
+    }
+    sy = sample["empire"]["slot_yardstick"]
+    assert (sy["in_flight_high"], sy["in_flight_low"], sy["in_flight_event"]) == (4, 1, 0)

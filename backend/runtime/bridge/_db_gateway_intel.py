@@ -16,6 +16,7 @@ from backend.db.queries import (
     query_active_debris_targets_raw,
     query_battle_debris_fallbacks,
     query_galaxy_sector_intel_detailed,
+    query_planner_raid_targets,
     query_recycle_debris_candidates,
     query_spy_targets,
     rebuild_hot_tables_sql,
@@ -113,6 +114,23 @@ class _IntelGatewayMixin(_GatewayCore):
         """Return prioritized espionage targets enriched with known debris amounts."""
         with self._store.session() as session:
             rows = query_spy_targets(session, limit=limit, include_own=include_own)
+        targets = [spy_target_to_dict(r) for r in rows]
+        self._enrich_debris(targets)
+        return targets
+
+    def get_planner_raid_targets(
+        self,
+        *,
+        include_light_red: bool = False,
+        include_free_colonies: bool = True,
+    ) -> list[dict[str, object]]:
+        """Return all eligible raid, spy, debris, and colony-slot targets without `limit=100` truncation."""
+        with self._store.session() as session:
+            rows = query_planner_raid_targets(
+                session,
+                include_light_red=include_light_red,
+                include_free_colonies=include_free_colonies,
+            )
         targets = [spy_target_to_dict(r) for r in rows]
         self._enrich_debris(targets)
         return targets

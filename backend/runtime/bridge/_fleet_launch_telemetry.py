@@ -202,7 +202,12 @@ def build_fleet_launch_telemetry(
     if kind in ("STATION", "TRANSPORT") or eff_prio in ("P0", "P1") or eff_is_prio:
         slot_cls = "high"
     elif kind == "RECYCLE":
-        slot_cls = "high" if (r_hi is not None and rph >= r_hi - 1e-6) else "low"
+        if bool(ctx.strategy_config.rubble_event_bypass_low_cap) and (
+            is_rubble_event_action(match) or is_rubble_event_action(res.action)
+        ):
+            slot_cls = "event"
+        else:
+            slot_cls = "high" if (r_hi is not None and rph >= r_hi - 1e-6) else "low"
     else:
         slot_cls = "low" if is_low_value_flight(kind=kind, priority=eff_prio, rph=rph, r_hi=r_hi) else "high"
 
