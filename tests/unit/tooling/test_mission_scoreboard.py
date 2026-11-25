@@ -13,6 +13,7 @@ from scripts._mission_scoreboard_metrics import (
     BattleRow,
     ColonySampleRow,
     ConfigHistoryRow,
+    SlotDelayRow,
     SlotSampleRow,
     StarbaseSampleRow,
     TransportRow,
@@ -22,6 +23,7 @@ from scripts._mission_scoreboard_metrics import (
     extract_manual_config_changes,
     gate_economics_summary,
     gates_for_period,
+    high_value_delayed_by_low_for_period,
     hub_logistics_for_day,
     manual_settings_for_day,
     manual_settings_streak,
@@ -467,3 +469,77 @@ def test_cli_rejects_bad_arguments_with_usage_exit_code() -> None:
     assert main(["--days", "0"]) == 2
     assert main(["--since", "not-a-timestamp"]) == 2
     assert main(["--since", "2026-11-25T00:00Z", "--until", "2026-11-24T00:00Z"]) == 2
+
+
+def test_high_value_delayed_by_low_metric_and_scoreboard_line() -> None:
+    day = Period("24h", DAY0, DAY1)
+    # Two continuous samples for the same held TRANSPORT (counts as 1 episode), one ATTACK blocked also by
+    # "fleet too small..." (ignored: not purely slot-blocked), one TRANSPORT on colony without recycles (ignored),
+    # and one STATION held on slots while 2 recycles run on origin (counts as 1 episode).
+    delay_rows: list[SlotDelayRow] = [
+        (
+            DAY0 + 300.0,
+            [
+                {
+                    "kind": "TRANSPORT",
+                    "from": "02:380:12",
+                    "to": "02:381:04",
+                    "ready": False,
+                    "holds": ["fleet slots full"],
+                },
+                {
+                    "kind": "ATTACK",
+                    "from": "02:380:12",
+                    "to": "02:357:08",
+                    "ready": False,
+                    "holds": ["fleet too small for a target attacked in the last day", "fleet slots full"],
+                },
+                {
+                    "kind": "TRANSPORT",
+                    "from": "02:381:05",
+                    "to": "02:380:12",
+                    "ready": False,
+                    "holds": ["fleet slots full"],
+                },
+            ],
+            {
+                "02:380:12": {"used": 8, "limit": 8, "missions": {"recycle": 2, "transport": 6}},
+                "02:381:05": {"used": 6, "limit": 6, "missions": {"attack": 6}},
+            },
+        ),
+        (
+            DAY0 + 600.0,
+            [
+                {
+                    "kind": "TRANSPORT",
+                    "from": "02:380:12",
+                    "to": "02:381:04",
+                    "ready": False,
+                    "holds": ["fleet slots full"],
+                },
+                {
+                    "kind": "STATION",
+                    "from": "02:382:04",
+                    "to": "02:380:12",
+                    "ready": False,
+                    "holds": ["fleet slot reserved for starbase escape"],
+                },
+            ],
+            {
+                "02:380:12": {"used": 8, "limit": 8, "missions": {"recycle": 2, "transport": 6}},
+                "02:382:04": {"used": 2, "limit": 3, "missions": {"recycle": 2}},
+            },
+        ),
+    ]
+    res = high_value_delayed_by_low_for_period(delay_rows, day)
+    assert res["samples"] == 2
+    assert res["delayed_flights"] == 2
+    assert res["delayed_unique"] == 2
+    assert res["delayed_samples"] == 3
+    assert res["by_kind"] == {"STATION": 1, "TRANSPORT": 1}
+
+    rendered = format_scoreboard({"since": DAY0, "until": DAY1, "high_value_delayed_by_low_24h": res, "days": []})
+    assert (
+        "high-value flights delayed by low-value ones (24 h)  2 (2 unique, 3 held samples; STATION 1, TRANSPORT 1)"
+        in rendered
+    )

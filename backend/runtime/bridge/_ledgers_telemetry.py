@@ -19,6 +19,7 @@ from backend.core.model import GameState, count_allocated_normal_planets
 from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY
 from backend.core.target_blocks import is_cant_be_attacked_reason, utc_hour_bounds
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
+from backend.planner.heuristics._fleet_slot_value import resolve_slot_resource_weights
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
@@ -58,7 +59,20 @@ def get_db_summary_cached(ctx: BridgeContext) -> dict[str, object] | None:
     return clean
 
 
-def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool = True) -> dict[str, object]:
+def _weights_cache_key(weights: Mapping[str, float] | None) -> tuple[tuple[str, float], ...] | None:
+    if not isinstance(weights, Mapping) or not weights:
+        return None
+    return tuple(
+        (k, round(safe_api_float(weights.get(k, 1.0), 1.0), 6)) for k in ("pig_iron", "metal", "kryptonite", "spice")
+    )
+
+
+def get_raid_stats_cached(
+    ctx: BridgeContext,
+    *,
+    include_telemetry_summary: bool = True,
+    resource_weights: Mapping[str, float] | None = None,
+) -> dict[str, object]:
     """Return cached raid stats with automatic 10-second `blocked_targets` remaining-time refresh."""
     if ctx.db is None:
         return {}
@@ -71,7 +85,8 @@ def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool
         )
         return dict(raw_rs) if isinstance(raw_rs, Mapping) else {}
     tok = ctx.db_total_changes_token()
-    rs_ckey = (tok, get_stats) if tok is not None else None
+    w_key = _weights_cache_key(resource_weights) if supports_kwarg(get_stats, "resource_weights") else None
+    rs_ckey = (tok, get_stats, w_key) if tok is not None else None
     now_wall = time.time()
     if rs_ckey is not None and ctx.raid_stats_cache_key == rs_ckey and ctx.raid_stats_cache is not None:
         stats = ctx.raid_stats_cache
@@ -111,7 +126,11 @@ def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool
                 ctx.raid_stats_cache = stats
                 ctx.raid_stats_cache_ts = now_wall
         return dict(stats)
-    stats_raw = get_stats()
+    stats_raw = (
+        get_stats(resource_weights=dict(resource_weights))
+        if (resource_weights is not None and supports_kwarg(get_stats, "resource_weights"))
+        else get_stats()
+    )
     stats_dict: dict[str, object] = dict(stats_raw) if isinstance(stats_raw, Mapping) else {}
     if rs_ckey is not None:
         ctx.raid_stats_cache_key = rs_ckey
@@ -240,7 +259,15 @@ def attach_raid_stats(
     else:
         base_rs.pop(FLEET_SLOT_LIMITS_KEY, None)
     if ctx.db is not None:
-        base_rs.update(get_raid_stats_cached(ctx, include_telemetry_summary=True))
+        seed_rs = dict(base_rs)
+        if "battle_reports" not in seed_rs and isinstance(ctx.raid_stats_cache, Mapping):
+            for rk in ("battle_reports", "recycle_reports"):
+                if rk in ctx.raid_stats_cache:
+                    seed_rs[rk] = ctx.raid_stats_cache[rk]
+        elif "battle_reports" not in seed_rs:
+            seed_rs.update(get_raid_stats_cached(ctx, include_telemetry_summary=True))
+        eff_weights = resolve_slot_resource_weights(replace(state, raid_stats=seed_rs), ctx.strategy_config)
+        base_rs.update(get_raid_stats_cached(ctx, include_telemetry_summary=True, resource_weights=eff_weights))
         base_rs["transmitter_status"] = get_transmitter_status(ctx)
         base_rs["building_upgrades"] = get_building_upgrade_status(ctx)
         base_rs["synth_status"] = get_synth_status(ctx)

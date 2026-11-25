@@ -156,6 +156,8 @@ class StrategyConfig:
     recycle_min_res_per_hour: float = 0.0
     slot_yardstick_enabled: bool = True
     slot_reserve_sigma: float = 2.0
+    slot_cap_value_enabled: bool = True
+    slot_cap_value_alpha: float = 0.25
     harvest_floor_raid_share: float = 0.0
     harvest_floor_r_hi_share: float = 0.0
     flight_page_cost_enabled: bool = True

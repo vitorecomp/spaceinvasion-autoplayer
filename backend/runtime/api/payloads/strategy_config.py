@@ -117,6 +117,8 @@ class StrategyConfigData:
     hub_lender_enabled: bool = field(default=True, metadata=OPT)
     hub_lender_convoy_cooldown_seconds: int = field(default=3600, metadata=OPT)
     hub_lender_reserve_mode: str = field(default="binding", metadata=OPT)
+    slot_cap_value_enabled: bool = field(default=True, metadata=OPT)
+    slot_cap_value_alpha: float = field(default=0.25, metadata=OPT)
     harvest_floor_r_hi_share: float = field(default=0.0, metadata=OPT)
     flight_page_cost_enabled: bool = field(default=True, metadata=OPT)
     recycle_hit_price_enabled: bool = field(default=True, metadata=OPT)

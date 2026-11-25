@@ -10,6 +10,7 @@ from backend.combat.flight import normalize_coords
 from backend.combat.simulator import CombatReport
 from backend.core import catalog
 from backend.core.config import StrategyConfig
+from backend.core.model import Resources
 from backend.core.target_blocks import (
     CANT_BE_ATTACKED_BLOCK_SECONDS,
     is_cant_be_attacked_reason,
@@ -54,6 +55,22 @@ class _TargetScanResults:
     colonize_actions: list[tuple[_ColonizeSortKey, PlannedAction]]
     debris_entries: list[_DebrisEntry]
     attack_entries: list[_AttackEntry]
+
+
+def _extract_debris_bundle(raw: Mapping[str, object]) -> Resources | None:
+    raw_deb = raw.get("debris")
+    if isinstance(raw_deb, Mapping):
+        res = _resources_from_dict(raw_deb)
+    else:
+        res = Resources(
+            max(0, _safe_strategy_int(raw.get("debris_pig_iron", 0), 0)),
+            max(0, _safe_strategy_int(raw.get("debris_metal", 0), 0)),
+            max(0, _safe_strategy_int(raw.get("debris_kryptonite", 0), 0)),
+            max(0, _safe_strategy_int(raw.get("debris_spice", 0), 0)),
+        )
+    if (res.pig_iron + res.metal + res.kryptonite + res.spice) <= 0:
+        return None
+    return res
 
 
 def _classify_occupied_target(
@@ -202,7 +219,15 @@ def _record_target_telemetry_and_debris(
         and norm_coords not in ctx.in_flight_recycle_coords
     ):
         seen_recycle_coords.add(norm_coords)
-        debris_entries.append(_DebrisEntry(norm_coords, owner, pname, extract_target_debris_resources(raw)))
+        debris_entries.append(
+            _DebrisEntry(
+                norm_coords,
+                owner,
+                pname,
+                extract_target_debris_resources(raw),
+                debris_res=_extract_debris_bundle(raw),
+            )
+        )
     return eff_blocked_until
 
 

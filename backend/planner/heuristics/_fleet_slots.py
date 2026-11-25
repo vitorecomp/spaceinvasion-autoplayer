@@ -9,9 +9,6 @@ from typing import TypeVar
 from backend.combat.slot_yardstick import (
     SLOT_RESERVE_HOLD_NEEDLE,
     SlotYardstickSnapshot,
-    format_slot_yardstick_hold_tag,
-    is_low_value_flight,
-    parse_reason_rph,
 )
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import is_rubble_event_action
@@ -21,6 +18,7 @@ from backend.core.raid_slots import is_large_raid, is_priority_raid_slot_action
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _FleetContext, _S8PoolEntry
 from backend.planner.heuristics._fleet_helper_builds import _ColonizeSortKey, _ColonySpySortKey
+from backend.planner.heuristics._fleet_slot_value import check_action_low_value_slot, is_low_value_for_planet
 from backend.planner.heuristics._fleet_targets import _SpySortKey
 from backend.planner.heuristics._types import PlannedAction
 from backend.planner.heuristics.transport_station import (
@@ -113,14 +111,16 @@ class _SlotReservations:
     def is_low_value_for(
         self, p_obj: PlanetState, *, kind: str, priority: str, rph: float, is_priority: bool = False, reason: str = ""
     ) -> bool:
-        if self.yardstick is None or not self.yardstick.enabled:
-            return False
-        if self.rubble_bypass_low_cap and reason.startswith("Rubblefields event:"):
-            return False
-        col = self.yardstick.colony_for(p_obj.planet_id)
-        if col is None or not col.cap_active:
-            return False
-        return is_low_value_flight(kind=kind, priority=priority, rph=rph, r_hi=col.R_hi, is_priority=is_priority)
+        return is_low_value_for_planet(
+            self.yardstick,
+            self.rubble_bypass_low_cap,
+            p_obj,
+            kind=kind,
+            priority=priority,
+            rph=rph,
+            is_priority=is_priority,
+            reason=reason,
+        )
 
     def gate_non_spy_slot(
         self,
@@ -129,6 +129,8 @@ class _SlotReservations:
         *,
         rph: float | None = None,
         low_dispatched: int = 0,
+        dispatched_high: int = 0,
+        dispatched_low_or_event: int = 0,
     ) -> PlannedAction:
         p_obj = ctx.planet_by_id.get(act.planet_id, ctx.pools.origin)
         eff_res = self.spy_res_for(ctx, p_obj)
@@ -156,30 +158,28 @@ class _SlotReservations:
                 if act.executable_now or rsn_slot != act.reason
                 else act
             )
-        eff_rph = rph if rph is not None else (parse_reason_rph(act.reason) or 0.0)
-        if self.is_low_value_for(
+        ok_low, hold_tag = check_action_low_value_slot(
+            ctx,
+            self.yardstick,
+            self.rubble_bypass_low_cap,
             p_obj,
-            kind=act.kind,
-            priority=act.priority,
-            rph=eff_rph,
+            act,
+            rph=rph,
             is_priority=is_priority_raid_slot_action(act)
             or (self.rubble_bypass_low_cap and is_rubble_event_action(act)),
-            reason=act.reason,
-        ):
-            rem_low = self.free_low_slots(ctx, p_obj, dispatched_low=low_dispatched)
-            if rem_low is not None and rem_low <= 0 and self.yardstick is not None:
-                col_m = self.yardstick.colony_for(p_obj.planet_id)
-                low_cap_val = col_m.low_cap if col_m is not None else 0
-                rsn_low = act.reason
-                if SLOT_RESERVE_HOLD_NEEDLE not in rsn_low.lower():
-                    rsn_low = (
-                        f"{rsn_low} {format_slot_yardstick_hold_tag(low_cap_val, ctx.max_slots_for(p_obj))}".strip()
-                    )
-                return (
-                    replace(act, executable_now=False, reason=rsn_low)
-                    if act.executable_now or rsn_low != act.reason
-                    else act
-                )
+            dispatched_high=dispatched_high,
+            dispatched_low=low_dispatched,
+            dispatched_low_or_event=dispatched_low_or_event,
+        )
+        if not ok_low and hold_tag is not None:
+            rsn_low = (
+                act.reason if SLOT_RESERVE_HOLD_NEEDLE in act.reason.lower() else f"{act.reason} {hold_tag}".strip()
+            )
+            return (
+                replace(act, executable_now=False, reason=rsn_low)
+                if act.executable_now or rsn_low != act.reason
+                else act
+            )
         return act
 
 

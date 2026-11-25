@@ -25,6 +25,10 @@ from scripts._plan_outcomes_metrics import (
     parse_utc,
     running_stats,
 )
+from scripts._scoreboard_slot_delays import (
+    SlotDelayRow,
+    high_value_delayed_by_low_for_period,
+)
 
 WAIT_RESOURCE_BY_STATE: dict[str, str] = {
     "waiting_pig_iron": "pig_iron",
@@ -763,6 +767,7 @@ __all__ = [
     "LootBucketRow",
     "ManualConfigChange",
     "RaidWaitRow",
+    "SlotDelayRow",
     "SlotSampleRow",
     "StarbaseOrderRow",
     "StarbaseSampleRow",
@@ -775,6 +780,7 @@ __all__ = [
     "galaxy_views_for_period",
     "gate_economics_summary",
     "gates_for_period",
+    "high_value_delayed_by_low_for_period",
     "hub_logistics_for_day",
     "manual_settings_for_day",
     "manual_settings_streak",

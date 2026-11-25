@@ -39,6 +39,7 @@ from scripts._mission_scoreboard_metrics import (  # noqa: E402
     GateEventRow,
     LootBucketRow,
     RaidWaitRow,
+    SlotDelayRow,
     SlotSampleRow,
     StarbaseOrderRow,
     StarbaseSampleRow,
@@ -51,6 +52,7 @@ from scripts._mission_scoreboard_metrics import (  # noqa: E402
     galaxy_views_for_period,
     gate_economics_summary,
     gates_for_period,
+    high_value_delayed_by_low_for_period,
     hub_logistics_for_day,
     manual_settings_for_day,
     manual_settings_streak,
@@ -213,6 +215,13 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
         "config_history": (
             "SELECT id, ts, config_json::text FROM config_history WHERE ts < %s ORDER BY id",
             until_only,
+        ),
+        "slot_delay_samples": (
+            "SELECT ts, (empire_json->'fleet_actions'->'list')::text, "
+            "(SELECT jsonb_object_agg(c->>'coords', c->'slots') FROM jsonb_array_elements(colonies_json) c "
+            "WHERE c ? 'coords' AND c ? 'slots')::text "
+            "FROM plan_eval_samples WHERE ts >= %s AND ts < %s ORDER BY ts, id",
+            income_span,
         ),
     }
     return {name: conn.execute(sql, params).fetchall() for name, (sql, params) in queries.items()}
@@ -404,6 +413,25 @@ def _unpack_battles_series_loot(
     return series, loot, battles
 
 
+def _extract_slot_delay_samples(raw_rows: Sequence[tuple[object, ...]]) -> list[SlotDelayRow]:
+    out: list[SlotDelayRow] = []
+    for row in raw_rows:
+        ts = _f(row[0], 0.0)
+        fa_list: list[Mapping[str, object]] = []
+        raw_fa = row[1] if len(row) > 1 else None
+        if isinstance(raw_fa, str) and raw_fa.strip():
+            try:
+                parsed_fa = json.loads(raw_fa)
+                if isinstance(parsed_fa, Sequence) and not isinstance(parsed_fa, (str, bytes)):
+                    fa_list = [x for x in parsed_fa if isinstance(x, Mapping)]
+            except ValueError:
+                fa_list = []
+        raw_cols = _json_obj(row[2] if len(row) > 2 else None)
+        slots_by_coords = {k: v for k, v in raw_cols.items() if isinstance(v, Mapping)}
+        out.append((ts, fa_list, slots_by_coords))
+    return out
+
+
 def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -> dict[str, object]:
     """Compute the per-UTC-day mission scoreboard and rolling gate economics from one read-only pass."""
     from backend.core import catalog as game_data
@@ -419,6 +447,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
         raw["empire_samples"], raw["colony_samples"], raw["snapshot_starbases"], sb_cost
     )
     galaxy_page_samples = _extract_galaxy_page_samples(raw["empire_samples"])
+    slot_delay_samples = _extract_slot_delay_samples(raw.get("slot_delay_samples", ()))
     gate_events: list[GateEventRow] = [(_f(r[0], 0.0), str(r[1] or "")) for r in raw["gate_events"]]
     sweep_deferred_ts = [ts for ts, kind in gate_events if kind == "sweep_deferred_tick"]
     intervals = pair_gate_intervals(gate_events, until=until)
@@ -429,6 +458,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     manual_changes, hydrations = extract_manual_config_changes(cfg_rows)
 
     win_inc = running_income_stats(series, loot, Period("income_window", min(lo, hi - 86_400.0), hi))
+    delayed_24h = high_value_delayed_by_low_for_period(slot_delay_samples, Period("24h", until - 86_400.0, until))
     day_out: list[dict[str, object]] = []
     for day in days:
         inc = running_income_stats(series, loot, day)
@@ -448,6 +478,8 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
             fleet_income_per_run_h=fleet_run_h,
             total_income_per_run_h=total_run_h,
         )
+        day_slots = slots_for_day(slot_samples, day)
+        day_slots["delayed_by_low"] = high_value_delayed_by_low_for_period(slot_delay_samples, day)
         day_out.append(
             {
                 "date": day.label,
@@ -466,7 +498,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "pages": pg,
                 "galaxy_views": galaxy_views_for_period(galaxy_page_samples, day),
                 "gates": gt,
-                "slots": slots_for_day(slot_samples, day),
+                "slots": day_slots,
                 "hub_logistics": hub_logistics_for_day(transports, day),
                 "commander_flow": commander_flow_for_day(
                     non_sweep_action_ts,
@@ -486,6 +518,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
         "gate_economics": gate_economics_summary(
             page_samples, gscan_ts, intervals, all_action_ts, series, loot, since=lo, until=until
         ),
+        "high_value_delayed_by_low_24h": delayed_24h,
         "manual_settings_streak": manual_settings_streak(manual_changes, until=until),
         "schema_hydrations": hydrations,
         "days": day_out,
@@ -537,6 +570,18 @@ def _format_header(scoreboard: Mapping[str, object]) -> list[str]:
         ]
     else:
         lines.append("  gate & page economics        -")
+    d24 = _json_obj(scoreboard.get("high_value_delayed_by_low_24h"))
+    if int(_f(d24.get("samples"), 0.0)) > 0:
+        bk = _json_obj(d24.get("by_kind"))
+        bk_txt = ", ".join(f"{k} {int(_f(v, 0.0))}" for k, v in bk.items()) or "none"
+        lines.append(
+            f"  high-value flights delayed by low-value ones (24 h)  "
+            f"{int(_f(d24.get('delayed_flights'), 0.0))} "
+            f"({int(_f(d24.get('delayed_unique'), 0.0))} unique, "
+            f"{int(_f(d24.get('delayed_samples'), 0.0))} held samples; {bk_txt})"
+        )
+    else:
+        lines.append("  high-value flights delayed by low-value ones (24 h)  -")
     lines.append("")
     return lines
 

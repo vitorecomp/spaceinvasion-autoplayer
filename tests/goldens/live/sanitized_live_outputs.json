@@ -111,6 +111,8 @@
     "stealth-bomber": 4,
     "transmitter": 6
    },
+   "slot_cap_value_alpha": 0.25,
+   "slot_cap_value_enabled": true,
    "slot_reserve_sigma": 2.0,
    "slot_yardstick_enabled": true,
    "solar_cells_max_per_planet": 1000,
@@ -1720,6 +1722,8 @@
     "stealth-bomber": 4,
     "transmitter": 6
    },
+   "slot_cap_value_alpha": 0.25,
+   "slot_cap_value_enabled": true,
    "slot_reserve_sigma": 2.0,
    "slot_yardstick_enabled": true,
    "solar_cells_max_per_planet": 1000,

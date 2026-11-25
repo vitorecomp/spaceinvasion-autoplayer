@@ -297,6 +297,7 @@ def query_raid_stats_detailed(
     window_seconds: float | None = None,
     now: float | None = None,
     include_telemetry_summary: bool = True,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> dict[str, object]:
     """Compute the full `get_raid_stats` payload from launch history and battle reports."""
     now_f = to_float(now, -1.0) if now is not None else -1.0
@@ -304,10 +305,7 @@ def query_raid_stats_detailed(
     norm_rows = _load_norm_raid_rows(session, window_seconds=window_seconds, now=now)
     norm_battles = load_norm_battle_samples(session, window_seconds=window_seconds, now=now)
     launches = [r.to_launch_sample() for r in norm_rows]
-    max_row_ts = max(
-        [*(r.attacked_ts for r in norm_rows), *(b.ts for b in norm_battles)],
-        default=0.0,
-    )
+    max_row_ts = max([*(r.attacked_ts for r in norm_rows), *(b.ts for b in norm_battles)], default=0.0)
     ref_ts = now_f if now_f > 0.0 else max_row_ts
 
     overall = aggregate_raid_slice_dict(launches, norm_battles, ref_ts=ref_ts)
@@ -324,8 +322,7 @@ def query_raid_stats_detailed(
 
     per_target: dict[str, dict[str, object]] = {}
     for coords in sorted(launches_by_coord.keys() | battles_by_coord.keys()):
-        t_launches = launches_by_coord.get(coords, [])
-        t_battles = battles_by_coord.get(coords, [])
+        t_launches, t_battles = launches_by_coord.get(coords, []), battles_by_coord.get(coords, [])
         t_agg = aggregate_raid_slice_dict(t_launches, t_battles, ref_ts=ref_ts)
         t_agg["last_outcome"] = t_battles[-1].outcome if t_battles else (t_launches[-1].outcome if t_launches else "")
         t_agg["last_attacked_ts"] = (
@@ -335,9 +332,7 @@ def query_raid_stats_detailed(
         t_agg["last_loot_spice_eq"] = t_battles[-1].loot_spice_eq if t_battles else 0.0
         per_target[coords] = t_agg
 
-    bash_rows = (
-        session.execute(select(BashBlock).order_by(BashBlock.blocked_ts.asc(), BashBlock.id.asc())).scalars().all()
-    )
+    bash_rows = session.execute(select(BashBlock).order_by(BashBlock.blocked_ts.asc(), BashBlock.id.asc())).scalars()
     bash_blocks = [
         {
             "id": cap_json_int(to_int(br.id, 0)),
@@ -362,7 +357,9 @@ def query_raid_stats_detailed(
         "battle_reports": _serialize_battle_reports_slice(recent_battles, battle_origins),
         "hub_convoy": _query_hub_convoy_stats_24h(session, now=active_now),
         **query_hub_lender_payloads_24h(session, now=active_now),
-        "slot_yardstick_history": query_slot_yardstick_history_24h(session, now=active_now),
+        "slot_yardstick_history": query_slot_yardstick_history_24h(
+            session, now=active_now, resource_weights=resource_weights
+        ),
         "raid_shortfalls": query_raid_shortfalls_24h(session, now=ref_ts if ref_ts > 0.0 else active_now),
         "page_cost_economics": query_page_cost_economics_7d(session, now=active_now),
         "slot_saturation": query_slot_saturation_48h(session, now=active_now),

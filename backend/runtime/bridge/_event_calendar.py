@@ -24,6 +24,7 @@ from backend.core.model import GameState, PlannedAction
 from backend.core.page_cost import default_page_cost_economics
 from backend.db.queries._rubble_event import query_rubble_event_clears_since
 from backend.planner.heuristics import summarize_hub_convoy, summarize_hub_lender, summarize_raid_cargo
+from backend.planner.heuristics._fleet_slot_value import resolve_slot_resource_weights
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
 
@@ -174,7 +175,8 @@ def attach_combat_planner_summaries(
         combat["raid_cargo"] = summarize_raid_cargo(state, cfg, now_ts=eff_now)
     combat["hub_convoy"] = summarize_hub_convoy(state, cfg, actions=actions, now_ts=eff_now)
     combat["hub_lender"] = summarize_hub_lender(state, cfg, actions=actions, now_ts=eff_now)
-    combat["slot_yardstick"] = summarize_slot_yardstick(state, cfg).to_dict()
+    r_weights = resolve_slot_resource_weights(state, cfg, now_ts=eff_now)
+    combat["slot_yardstick"] = summarize_slot_yardstick(state, cfg, resource_weights=r_weights).to_dict()
     combat["event_rubble"] = summarize_event_rubble(state, cfg, now_ts=eff_now)
 
 

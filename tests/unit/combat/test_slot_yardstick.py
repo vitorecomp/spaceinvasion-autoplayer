@@ -8,6 +8,8 @@ from backend.combat.flight import estimate_fleet_flight_seconds, flight_slot_val
 from backend.combat.slot_yardstick import (
     classify_queue_mission,
     compute_colony_slot_cap,
+    evaluate_slot_value_gate,
+    format_slot_value_gate_hold_tag,
     format_slot_yardstick_hold_tag,
     is_low_value_flight,
     summarize_slot_yardstick,
@@ -381,3 +383,183 @@ def test_live_queue_shapes_with_recyclers_classify_high_and_event_separately_fro
     assert c101 is not None
     assert (c101.in_flight_high, c101.in_flight_low, c101.in_flight_event) == (4, 1, 1)
     assert (snap.empire.in_flight_high, snap.empire.in_flight_low, snap.empire.in_flight_event) == (4, 1, 1)
+
+
+def _vg_history_for_101(
+    *,
+    surge_ge_4h: tuple[float, ...],
+    peak_ge_4h: tuple[float, ...],
+    r_hi_meq: float = 200_000.0,
+    win_h: float = 68.0,
+    h_hi: float = 2.0,
+) -> dict[str, object]:
+    return {
+        "empire": {"hi_count_24h": 12, "hi_rt_count": 12, "hi_mean_rt_h": h_hi, "r_hi": r_hi_meq, "r_hi_count": 12},
+        "by_planet": {
+            "101": {"hi_count_24h": 12, "hi_rt_count": 12, "hi_mean_rt_h": h_hi, "r_hi": r_hi_meq, "r_hi_count": 12}
+        },
+        "recent_classes": [],
+        "value_gate_72h": {
+            "window_hours": 72.0,
+            "step_seconds": 300.0,
+            "horizons_h": [4],
+            "empire": {"r_hi_meq": r_hi_meq, "r_hi_meq_count": 12, "h_hi": h_hi},
+            "by_planet": {
+                "101": {
+                    "r_hi_meq": r_hi_meq,
+                    "r_hi_meq_count": 12,
+                    "h_hi": h_hi,
+                    "surge_ge": {"4": list(surge_ge_4h)},
+                    "peak_ge": {"4": list(peak_ge_4h)},
+                    "win_h_by_hw": {"4": win_h},
+                }
+            },
+        },
+    }
+
+
+def test_evaluate_slot_value_gate_jeffreys_switch_cold_start_and_event_accounting() -> None:
+    p1 = _planet(101, "02:380:12", b10=7, ships={"s11": 20, "s10": 5})  # b10=7 -> max_slots=8, spy_res=1 -> S=7
+    queues = (
+        QueueJob(
+            category="fleet",
+            name="Attack → [02:357:08]",
+            remaining_text="30m",
+            remaining_seconds=1800.0,
+            origin_coords="02:380:12",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Recycle → [02:385:09]",
+            remaining_text="4h",
+            remaining_seconds=14_400.0,
+            origin_coords="02:380:12",
+        ),
+    )
+    # surge_ge[k] for k=0..5, peak_ge[k] for k=0..6
+    hist = _vg_history_for_101(
+        surge_ge_4h=(1.0, 0.8, 0.4, 0.1, 0.0, 0.0),
+        peak_ge_4h=(1.0, 0.9, 0.7, 0.5, 0.25, 0.05, 0.0),
+    )
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=1_700_000_000.0,
+        active_planet_id=101,
+        planets=(p1,),
+        active_queues=queues,
+        raid_stats={"slot_yardstick_history": hist},
+    )
+    # S=7, H_now=1, L_low=1, F=5 -> surge_k=F-1=4 (p_surge=0.0), L_after=2, cap_k=7-2-1=4 (p_cap=0.25) -> P_emp=0.25.
+    # N_eff = 68 / 2 = 34.0, alpha = 0.25 -> P_need = (0.25 * 34 + 0.25) / 34.25.
+    cfg = StrategyConfig(slot_yardstick_enabled=True, slot_cap_value_enabled=True, slot_cap_value_alpha=0.25)
+    snap = summarize_slot_yardstick(st, cfg)
+    dec_block = evaluate_slot_value_gate(snap, planet_id=101, r_low_meq=40_000.0, flight_rt_s=4 * 3600.0)
+    expected_p = (0.25 * 34.0 + 0.25) / (34.0 + 0.25)
+    assert dec_block.active is True
+    assert dec_block.p_emp == pytest.approx(0.25)
+    assert dec_block.n_eff == pytest.approx(34.0)
+    assert dec_block.p_need == pytest.approx(expected_p)
+    assert dec_block.r_hi_meq == pytest.approx(200_000.0)
+    assert dec_block.permitted is False
+
+    dec_ok = evaluate_slot_value_gate(snap, planet_id=101, r_low_meq=55_000.0, flight_rt_s=4 * 3600.0)
+    assert dec_ok.permitted is True
+    assert "40,000 <" in format_slot_value_gate_hold_tag(40_000.0, expected_p, 200_000.0)
+
+    # Disabling slot_cap_value_enabled leaves value_gate_table None (untouched legacy sigma mode).
+    off_snap = summarize_slot_yardstick(st, StrategyConfig(slot_yardstick_enabled=True, slot_cap_value_enabled=False))
+    assert off_snap.value_gate_table is None
+    assert evaluate_slot_value_gate(off_snap, planet_id=101, r_low_meq=1_000.0, flight_rt_s=4 * 3600.0).active is False
+
+    # Adding 2 event recycles (via recent_classes) tightens used_now (+2 -> F=3 -> surge_k=2 -> p_surge=0.4) & L_after=4 -> cap_k=2 -> p_cap=0.7!
+    hist_ev = dict(hist)
+    hist_ev["recent_classes"] = [
+        {"pid": 101, "kind": "RECYCLE", "target_coords": "02:390:01", "slot_class": "event"},
+        {"pid": 101, "kind": "RECYCLE", "target_coords": "02:390:02", "slot_class": "event"},
+    ]
+    st_ev = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=1_700_000_000.0,
+        active_planet_id=101,
+        planets=(p1,),
+        active_queues=(
+            *queues,
+            QueueJob(
+                category="fleet",
+                name="Recycle → [02:390:01]",
+                remaining_text="1h",
+                remaining_seconds=3600.0,
+                origin_coords="02:380:12",
+            ),
+            QueueJob(
+                category="fleet",
+                name="Recycle → [02:390:02]",
+                remaining_text="1h",
+                remaining_seconds=3600.0,
+                origin_coords="02:380:12",
+            ),
+        ),
+        raid_stats={"slot_yardstick_history": hist_ev},
+    )
+    snap_ev = summarize_slot_yardstick(st_ev, cfg)
+    dec_ev = evaluate_slot_value_gate(snap_ev, planet_id=101, r_low_meq=55_000.0, flight_rt_s=4 * 3600.0)
+    assert dec_ev.p_emp == pytest.approx(0.7)
+    assert dec_ev.permitted is False  # previously permitted at 55k/h, now held by tightened slack/L_after!
+
+
+def test_estimate_planned_action_value_inputs_honors_rph_weighted_and_physical_rubble() -> None:
+    from types import SimpleNamespace
+
+    from backend.combat._slot_yardstick_value import estimate_planned_action_value_inputs
+
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=1_700_000_000.0,
+        active_planet_id=101,
+        planets=(_planet(101, "02:380:12", b10=7),),
+        raid_targets=({"coords": "02:381:01", "debris": {"pig_iron": 10_000, "metal": 20_000}},),
+    )
+    weights = {"pig_iron": 0.0, "metal": 1.0, "kryptonite": 0.05, "spice": 0.02}
+
+    # Typed rph_weighted=True avoids double-weighting even when reason writes "res/h" with no deb_map.
+    weighted_atk = SimpleNamespace(
+        kind="ATTACK",
+        target_name="[02:381:01]",
+        reason="50,000 res/h, 60m RT",
+        rph_weighted=True,
+    )
+    rph_atk, rt_atk = estimate_planned_action_value_inputs(st, weighted_atk, weights)
+    assert rph_atk == pytest.approx(50_000.0)
+    assert rt_atk == pytest.approx(3600.0)
+
+    # Known debris bundle with physical `Harvest ~N rubble`: uses raw rubble + exact deb_map weights (not res/h).
+    rec_known = SimpleNamespace(
+        kind="RECYCLE",
+        planet_coords="02:380:12",
+        target_name="Debris [02:381:01]",
+        target_level=1,
+        reason="Harvest ~15,000 rubble (~10,000 res/h, 1h RT)",
+        rph_weighted=False,
+    )
+    rph_known, rt_known = estimate_planned_action_value_inputs(st, rec_known, weights)
+    assert rph_known == pytest.approx(10_000.0)  # 15k capped proportionally -> 10k Metal / 1h = 10,000 meq/h
+    assert rt_known == pytest.approx(3600.0)
+
+    # Unknown debris with physical `Harvest ~N rubble`: scales physical rubble (not pre-weighted res/h) by mean weight.
+    rec_unknown = SimpleNamespace(
+        kind="RECYCLE",
+        planet_coords="02:380:12",
+        target_name="Debris [02:399:01]",
+        target_level=1,
+        reason="Harvest ~20,000 rubble (~5,000 res/h, 1h RT)",
+        rph_weighted=False,
+    )
+    rph_unknown, rt_u = estimate_planned_action_value_inputs(st, rec_unknown, weights)
+    assert rt_u == pytest.approx(3600.0)
+    assert rph_unknown == pytest.approx(20_000.0 * ((0.0 + 1.0 + 0.05 + 0.02) / 4.0))

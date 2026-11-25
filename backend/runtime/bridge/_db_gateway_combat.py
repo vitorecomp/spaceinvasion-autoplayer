@@ -41,6 +41,7 @@ class _CombatGatewayMixin(_GatewayCore):
         window_seconds: float | None = None,
         now: float | None = None,
         include_telemetry_summary: bool = True,
+        resource_weights: Mapping[str, float] | None = None,
     ) -> dict[str, object]:
         """Compute full raid KPIs, per-target stats, bash blocks, and telemetry summary."""
         with self._store.session() as session:
@@ -49,6 +50,7 @@ class _CombatGatewayMixin(_GatewayCore):
                 window_seconds=window_seconds,
                 now=now,
                 include_telemetry_summary=include_telemetry_summary,
+                resource_weights=resource_weights,
             )
 
     def load_bash_tracker(

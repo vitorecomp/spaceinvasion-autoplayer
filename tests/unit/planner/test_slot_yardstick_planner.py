@@ -390,3 +390,236 @@ def test_optional_harvest_floor_raid_share_and_plan_eval_empire_sums() -> None:
     )
     assert sy_emp["max_slots"] == 9
     assert sy_emp["R_hi"] == 180_000.0
+
+
+def test_value_gate_planner_hold_event_tightening_and_switch_fallback() -> None:
+    # Colony 101: b10=7 (max_slots=8), S=8 (no probes). One Rubblefields event already in flight + one ready event
+    # in this cycle tighten F & L_after so a low non-event RECYCLE is held by value gate, whereas disabling
+    # slot_cap_value_enabled restores legacy sigma low_cap (which allows it since low_cap > 1).
+    p1 = _colony(101, "02:380:12", b10=7, lab=12, ships={"s11": 25})
+    p2 = _colony(102, "02:385:04", b10=8, lab=0, ships={"s11": 20})  # quiet fallback colony (no value_gate table)
+    ev_in_flight = QueueJob(
+        category="fleet",
+        name="Recycle → [02:399:01]",
+        remaining_text="2h",
+        remaining_seconds=7200.0,
+        queue_slot=1,
+        detail="Outbound · 1x s11",
+        origin_coords="02:380:12",
+    )
+    # 101 has surge_ge[k] such that with 2 event slots consumed (F=6->surge_k=5 p=0, L_after=3->cap_k=8-3-1=4 -> p_cap=0.5)
+    hist_72h = _active_history(101, l_hi=0.5, r_hi=200_000.0)
+    hist_72h["recent_classes"] = [{"pid": 101, "kind": "RECYCLE", "target_coords": "02:399:01", "slot_class": "event"}]
+    hist_72h["value_gate_72h"] = {
+        "window_hours": 72.0,
+        "step_seconds": 300.0,
+        "horizons_h": [4, 12],
+        "empire": {"r_hi_meq": 200_000.0, "r_hi_meq_count": 12, "h_hi": 2.0},
+        "by_planet": {
+            "101": {
+                "r_hi_meq": 200_000.0,
+                "r_hi_meq_count": 12,
+                "h_hi": 2.0,
+                "surge_ge": {
+                    "4": [1.0, 0.9, 0.7, 0.4, 0.2, 0.05, 0.0, 0.0],
+                    "12": [1.0, 0.9, 0.7, 0.5, 0.35, 0.1, 0.0, 0.0],
+                },
+                "peak_ge": {
+                    "4": [1.0, 0.9, 0.8, 0.65, 0.5, 0.2, 0.05, 0.0],
+                    "12": [1.0, 0.95, 0.85, 0.75, 0.6, 0.3, 0.1, 0.0],
+                },
+                "win_h_by_hw": {"4": 68.0, "12": 60.0},
+            }
+        },
+    }
+    now_ev = 1_795_950_000.0  # Nov 2026 during Rubblefields event window if calendar active
+    targets = (
+        _debris_target("02:380:13", pig=20_000, met=0),  # single-shot event candidate (1x s11)
+        _debris_target("02:180:05", pig=30_000, met=18_000),  # distant low-value non-event debris
+    )
+    st_single = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=now_ev,
+        active_planet_id=101,
+        planets=(p1,),
+        researches={"r4": 8, "r5": 8, "r6": 8, "r15": 2},
+        active_queues=(ev_in_flight,),
+        raid_targets=targets,
+        raid_stats={
+            "slot_yardstick_history": hist_72h,
+            "event_calendar": {
+                "active_event": "rubblefields",
+                "entries": [
+                    {
+                        "slug": "rubblefields",
+                        "name": "Rubblefields",
+                        "start_date": "2026-11-27",
+                        "end_date": "2026-12-03",
+                        "active": True,
+                    }
+                ],
+            },
+            "space_pass_status": {
+                "read_ts": now_ev - 60.0,
+                "tasks": [
+                    {
+                        "name": "Recycle 100 full rubblefields",
+                        "period": "27. -> 3. December",
+                        "done": 98,
+                        "goal": 100,
+                        "free_collected": False,
+                    }
+                ],
+            },
+            "rubble_event_progress": {"clears_since_space_pass_read": 0, "clears_in_window": 98},
+        },
+    )
+    acts_ev_vg = plan_actions(st_single, config=_cfg(rubble_event_bypass_low_cap=True), now_ts=now_ev)
+    recs_vg = [a for a in acts_ev_vg if a.kind == "RECYCLE"]
+    ev_act = next(a for a in recs_vg if "02:380:13" in a.target_name)
+    low_act = next(a for a in recs_vg if "02:180:05" in a.target_name)
+    assert ev_act.reason.startswith("Rubblefields event:")
+    assert ev_act.executable_now is True
+    assert low_act.executable_now is False
+    assert SLOT_RESERVE_HOLD_NEEDLE in low_act.reason.lower()
+    assert "meq/h; P_need" in low_act.reason
+
+    # Disabling slot_cap_value_enabled uses legacy sigma cap (l_hi=0.5 -> peak_hi=2 -> low_cap=6 -> launches!)
+    acts_sigma = plan_actions(st_single, config=_cfg(slot_cap_value_enabled=False), now_ts=now_ev)
+    low_sigma = next(a for a in acts_sigma if a.kind == "RECYCLE" and "02:180:05" in a.target_name)
+    assert low_sigma.executable_now is True
+
+    # With quiet colony 102 also in empire, planner spreads the low non-event RECYCLE from tightened 101 to 102!
+    st_multi = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=now_ev,
+        active_planet_id=101,
+        planets=(p1, p2),
+        researches={"r4": 8, "r5": 8, "r6": 8, "r15": 2},
+        active_queues=(ev_in_flight,),
+        raid_targets=targets,
+        raid_stats=st_single.raid_stats,
+    )
+    acts_multi = plan_actions(st_multi, config=_cfg(rubble_event_bypass_low_cap=True), now_ts=now_ev)
+    low_multi = next(a for a in acts_multi if a.kind == "RECYCLE" and "02:180:05" in a.target_name)
+    assert low_multi.planet_id == 102
+    assert low_multi.executable_now is True
+
+
+def test_plan_actions_wires_live_starbase_value_weights() -> None:
+    """When `starbase_value_enabled=True`, unlocked Starbase hub weights gate Pig-heavy debris at M_eq/h."""
+    from backend.planner.heuristics._fleet_slot_value import resolve_slot_resource_weights
+
+    now = 1_795_700_000.0
+    p1 = PlanetState(
+        planet_id=101,
+        name="Hub-101",
+        coords="02:380:12",
+        temperature=20,
+        fields_used=160,
+        fields_max=300,
+        energy=EnergyBalance(20_000, 15_000),
+        planet_type="normal",
+        buildings={"b1": 28, "b2": 26, "b3": 24, "b4": 22, "b5": 27, "b7": 12, "b8": 12, "b9": 13, "b10": 10},
+        resources=Resources(40_000_000, 100_000, 20_000_000, 10_000_000),
+        storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+        economy_rates={"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100},
+        ships={"s11": 40, "s3": 10},
+    )
+    p2 = PlanetState(
+        planet_id=102,
+        name="Colony-102",
+        coords="02:381:04",
+        temperature=20,
+        fields_used=120,
+        fields_max=300,
+        energy=EnergyBalance(20_000, 15_000),
+        planet_type="normal",
+        buildings={"b1": 28, "b2": 26, "b3": 24, "b4": 22, "b5": 27, "b7": 0, "b8": 5, "b9": 13, "b10": 10},
+        resources=Resources(40_000_000, 100_000, 20_000_000, 10_000_000),
+        storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+        economy_rates={"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100},
+        ships={"s11": 0, "s3": 0},
+    )
+    cfg_live = _cfg(max_planets=2, starbase_value_enabled=True, fleet_save_fuel_reserve_spice=500)
+    live_w = resolve_slot_resource_weights(
+        GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="Cmdr",
+            timestamp=now,
+            active_planet_id=101,
+            planets=(p1, p2),
+            researches={"r1": 15, "r2": 15, "r4": 8, "r5": 8, "r6": 8, "r15": 2},
+        ),
+        cfg_live,
+        now_ts=now,
+    )
+    assert live_w is not None
+    assert live_w["pig_iron"] == 0.0
+    assert live_w["metal"] == 1.0
+
+    # At 1 slot used on 11-slot planet (f_free=10 -> surge_k=9) and surge_ge=0.80 -> threshold ~ 0.80 * 200k = 160.5k.
+    # 540k Pig-only debris at 02:385:05 (~2.92h RT => ~185k raw res/h >= 160.5k) is 0 M_eq/h under live weights -> HELD.
+    # With starbase_value_enabled=False (neutral 1:1 weights), ~185k M_eq/h >= 160.5k -> PERMITTED.
+    hist_vg = _active_history(101, l_hi=0.5, r_hi=200_000.0)
+    hist_vg["value_gate_72h"] = {
+        "window_hours": 72.0,
+        "step_seconds": 300.0,
+        "horizons_h": [4],
+        "empire": {"r_hi_meq": 200_000.0, "r_hi_meq_count": 10, "h_hi": 4.0},
+        "by_planet": {
+            "101": {
+                "r_hi_meq": 200_000.0,
+                "r_hi_meq_count": 10,
+                "h_hi": 4.0,
+                "win_h_by_hw": {"4": 72.0},
+                "surge_ge": {"4": [0.8] * 11},
+                "peak_ge": {"4": [0.0] * 11},
+            }
+        },
+    }
+    deb_pig = {
+        "coords": "02:385:05",
+        "galaxy": 2,
+        "system": 385,
+        "planet": 5,
+        "status_color": "green",
+        "has_debris": True,
+        "debris_total": 540_000,
+        "debris": {"pig_iron": 540_000, "metal": 0, "kryptonite": 0, "spice": 0},
+        "spio_age_seconds": 10.0,
+    }
+    base_kw = {
+        "universe_id": 31,
+        "user_id": 1,
+        "nickname": "Cmdr",
+        "timestamp": now,
+        "active_planet_id": 101,
+        "planets": (p1, p2),
+        "researches": {"r1": 15, "r2": 15, "r4": 8, "r5": 8, "r6": 8, "r15": 2},
+        "active_queues": (
+            QueueJob(
+                category="fleet",
+                name="Attack → [02:380:15]",
+                remaining_text="2h",
+                remaining_seconds=7200.0,
+                origin_coords="02:380:12",
+            ),
+        ),
+        "raid_targets": (deb_pig,),
+        "raid_stats": {"slot_yardstick_history": hist_vg},
+    }
+    acts_live = plan_actions(GameState(**base_kw), config=cfg_live, now_ts=now)
+    rec_live = next(a for a in acts_live if a.kind == "RECYCLE" and "02:385:05" in a.target_name)
+    assert rec_live.executable_now is False
+    assert "(0 < " in rec_live.reason
+
+    cfg_neutral = _cfg(max_planets=2, starbase_value_enabled=False)
+    acts_neutral = plan_actions(GameState(**base_kw), config=cfg_neutral, now_ts=now)
+    rec_neutral = next(a for a in acts_neutral if a.kind == "RECYCLE" and "02:385:05" in a.target_name)
+    assert rec_neutral.executable_now is True

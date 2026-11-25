@@ -13,6 +13,16 @@ from backend.combat._slot_yardstick_queue import (
     parse_reason_rph,
     parse_reason_rt_seconds,
 )
+from backend.combat._slot_yardstick_value import (
+    SlotValueGateDecision,
+    ValueGate72hTable,
+    build_value_gate_table,
+    estimate_planned_action_value_inputs,
+    evaluate_colony_value_gate,
+    extract_scaled_resource_bundle,
+    format_slot_value_gate_hold_tag,
+    weighted_rph_from_bundle,
+)
 from backend.combat.harvest_floor import extract_yardstick_page_cost_meta, summarize_recycle_rejections
 from backend.core.catalog import safe_finite_float, safe_int
 from backend.core.config import StrategyConfig
@@ -127,6 +137,9 @@ class SlotYardstickSnapshot:
     rejected_by_floor: dict[str, int] = field(default_factory=lambda: {k: 0 for k in PAGE_COST_TRACKED_KINDS})
     rejected_by_page_cost: dict[str, int] = field(default_factory=lambda: {k: 0 for k in PAGE_COST_TRACKED_KINDS})
     pages_saved_per_hour_est: float = 0.0
+    value_gate_enabled: bool = True
+    value_gate_alpha: float = 0.25
+    value_gate_table: ValueGate72hTable | None = None
 
     def colony_for(self, planet_id: int) -> ColonyYardstickMetrics | None:
         return self.colonies.get(int(planet_id))
@@ -310,6 +323,9 @@ def _snap_with_meta(
     colonies: dict[int, ColonyYardstickMetrics],
     pc_meta: Mapping[str, object],
     rej_info: Mapping[str, object] | None = None,
+    value_gate_enabled: bool = True,
+    value_gate_alpha: float = 0.25,
+    value_gate_table: ValueGate72hTable | None = None,
 ) -> SlotYardstickSnapshot:
     rej_f = rej_info.get("rejected_by_floor") if isinstance(rej_info, Mapping) else None
     rej_p = rej_info.get("rejected_by_page_cost") if isinstance(rej_info, Mapping) else None
@@ -350,39 +366,13 @@ def _snap_with_meta(
             else {k: 0 for k in PAGE_COST_TRACKED_KINDS}
         ),
         pages_saved_per_hour_est=safe_finite_float(rej_info.get("pages_saved_per_hour_est"), 0.0) if rej_info else 0.0,
+        value_gate_enabled=value_gate_enabled,
+        value_gate_alpha=value_gate_alpha,
+        value_gate_table=value_gate_table,
     )
 
 
-def summarize_slot_yardstick(
-    state: GameState | None,
-    cfg: StrategyConfig | None = None,
-    *,
-    fleet_slot_limits: Mapping[int, int] | None = None,
-    reserved_spy_by_pid: Mapping[int, int] | None = None,
-    history_override: Mapping[str, object] | None = None,
-) -> SlotYardstickSnapshot:
-    """Compute per-colony and empire slot-yardstick metrics from `state` and 24h telemetry."""
-    eff_cfg = cfg or StrategyConfig()
-    enabled = bool(getattr(eff_cfg, "slot_yardstick_enabled", True))
-    sigma = max(0.0, min(5.0, safe_finite_float(getattr(eff_cfg, "slot_reserve_sigma", 2.0), 2.0)))
-    floor_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_raid_share", 0.0), 0.0))
-    r_hi_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_r_hi_share", 0.0), 0.0))
-    pc_meta = extract_yardstick_page_cost_meta(state, eff_cfg)
-    if state is None or not state.planets:
-        return _snap_with_meta(
-            enabled=enabled,
-            sigma=sigma,
-            floor_share=floor_share,
-            r_hi_share=r_hi_share,
-            empire=EmpireYardstickSummary(0, 0, 0, 0.0, 0.0, 0, 0, None, None, 0),
-            colonies={},
-            pc_meta=pc_meta,
-        )
-    rs = _as_mapping(getattr(state, "raid_stats", None))
-    hist = (
-        _as_mapping(history_override) if history_override is not None else _as_mapping(rs.get("slot_yardstick_history"))
-    )
-    emp = _as_mapping(hist.get("empire"))
+def _empire_fallback_stats(emp: Mapping[str, object]) -> tuple[int, float, float | None, float | None]:
     emp_hi_cnt = max(0, safe_int(emp.get("hi_count_24h", 0), 0))
     emp_h_hi = (
         max(0.0, safe_finite_float(emp.get("hi_mean_rt_h", 0.0), 0.0))
@@ -399,6 +389,45 @@ def summarize_slot_yardstick(
         if safe_int(emp.get("raid_r_hi_count", 0), 0) >= SLOT_YARDSTICK_MIN_HISTORY_ROWS
         else None
     )
+    return emp_hi_cnt, emp_h_hi, emp_r_hi, emp_raid_r_hi
+
+
+def summarize_slot_yardstick(
+    state: GameState | None,
+    cfg: StrategyConfig | None = None,
+    *,
+    fleet_slot_limits: Mapping[int, int] | None = None,
+    reserved_spy_by_pid: Mapping[int, int] | None = None,
+    history_override: Mapping[str, object] | None = None,
+    resource_weights: Mapping[str, float] | None = None,
+) -> SlotYardstickSnapshot:
+    """Compute per-colony and empire slot-yardstick metrics from `state` and 24h/72h telemetry."""
+    eff_cfg = cfg or StrategyConfig()
+    enabled = bool(getattr(eff_cfg, "slot_yardstick_enabled", True))
+    sigma = max(0.0, min(5.0, safe_finite_float(getattr(eff_cfg, "slot_reserve_sigma", 2.0), 2.0)))
+    vg_enabled = bool(getattr(eff_cfg, "slot_cap_value_enabled", True))
+    vg_alpha = max(0.0, min(5.0, safe_finite_float(getattr(eff_cfg, "slot_cap_value_alpha", 0.25), 0.25)))
+    floor_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_raid_share", 0.0), 0.0))
+    r_hi_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_r_hi_share", 0.0), 0.0))
+    pc_meta = extract_yardstick_page_cost_meta(state, eff_cfg)
+    if state is None or not state.planets:
+        return _snap_with_meta(
+            enabled=enabled,
+            sigma=sigma,
+            floor_share=floor_share,
+            r_hi_share=r_hi_share,
+            empire=EmpireYardstickSummary(0, 0, 0, 0.0, 0.0, 0, 0, None, None, 0),
+            colonies={},
+            pc_meta=pc_meta,
+            value_gate_enabled=vg_enabled,
+            value_gate_alpha=vg_alpha,
+            value_gate_table=None,
+        )
+    rs = _as_mapping(getattr(state, "raid_stats", None))
+    hist = (
+        _as_mapping(history_override) if history_override is not None else _as_mapping(rs.get("slot_yardstick_history"))
+    )
+    emp_hi_cnt, emp_h_hi, emp_r_hi, emp_raid_r_hi = _empire_fallback_stats(_as_mapping(hist.get("empire")))
     in_high_map, in_low_map, in_event_map = match_in_flight_classes(state, hist.get("recent_classes"))
     colonies = _evaluate_colonies(
         state,
@@ -428,6 +457,14 @@ def summarize_slot_yardstick(
         hi_launches_24h=emp_hi_cnt or sum(r.hi_launches_24h for r in rows),
         in_flight_event=sum(r.in_flight_event for r in rows),
     )
+    vg_table = build_value_gate_table(
+        hist,
+        state.planets,
+        enabled=enabled,
+        value_gate_enabled=vg_enabled,
+        alpha=vg_alpha,
+        resource_weights=resource_weights,
+    )
     base_snap = SlotYardstickSnapshot(
         enabled=enabled,
         sigma=sigma,
@@ -435,6 +472,9 @@ def summarize_slot_yardstick(
         harvest_floor_r_hi_share=r_hi_share,
         empire=empire,
         colonies=colonies,
+        value_gate_enabled=vg_enabled,
+        value_gate_alpha=vg_alpha,
+        value_gate_table=vg_table,
     )
     return _snap_with_meta(
         enabled=enabled,
@@ -445,6 +485,41 @@ def summarize_slot_yardstick(
         colonies=colonies,
         pc_meta=pc_meta,
         rej_info=summarize_recycle_rejections(state, eff_cfg, base_snap),
+        value_gate_enabled=vg_enabled,
+        value_gate_alpha=vg_alpha,
+        value_gate_table=vg_table,
+    )
+
+
+def evaluate_slot_value_gate(
+    snapshot: SlotYardstickSnapshot | None,
+    *,
+    planet_id: int,
+    r_low_meq: float,
+    flight_rt_s: float,
+    dispatched_high: int = 0,
+    dispatched_low_or_event: int = 0,
+    check_low_value: bool = True,
+) -> SlotValueGateDecision:
+    """Evaluate 72h surge value gate on a colony using `snapshot.value_gate_table`."""
+    if snapshot is None or not snapshot.enabled:
+        return SlotValueGateDecision(False, True, max(0.0, safe_finite_float(r_low_meq, 0.0)), None, None)
+    col_m = snapshot.colony_for(planet_id)
+    if col_m is None:
+        return SlotValueGateDecision(False, True, max(0.0, safe_finite_float(r_low_meq, 0.0)), None, None)
+    return evaluate_colony_value_gate(
+        snapshot.value_gate_table,
+        planet_id=planet_id,
+        max_slots=col_m.max_slots,
+        reserved_spy_slots=col_m.reserved_spy_slots,
+        in_flight_high=col_m.in_flight_high,
+        in_flight_low=col_m.in_flight_low,
+        in_flight_event=col_m.in_flight_event,
+        dispatched_high=dispatched_high,
+        dispatched_low_or_event=dispatched_low_or_event,
+        r_low_meq=r_low_meq,
+        flight_rt_s=flight_rt_s,
+        check_low_value=check_low_value,
     )
 
 
@@ -472,14 +547,21 @@ __all__ = [
     "SLOT_YARDSTICK_MIN_HISTORY_ROWS",
     "SLOT_YARDSTICK_VALUE_KINDS",
     "SLOT_YARDSTICK_WINDOW_SECONDS",
+    "SlotValueGateDecision",
     "SlotYardstickSnapshot",
+    "ValueGate72hTable",
     "classify_queue_mission",
     "compute_colony_slot_cap",
+    "estimate_planned_action_value_inputs",
+    "evaluate_slot_value_gate",
     "extract_recycle_median_rph_48h",
+    "extract_scaled_resource_bundle",
+    "format_slot_value_gate_hold_tag",
     "format_slot_yardstick_hold_tag",
     "is_low_value_flight",
     "median_or_none",
     "parse_reason_rph",
     "parse_reason_rt_seconds",
     "summarize_slot_yardstick",
+    "weighted_rph_from_bundle",
 ]

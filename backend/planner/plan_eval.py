@@ -20,6 +20,7 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import summarize_event_rubble
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.planner.heuristics._fleet_slot_value import resolve_slot_resource_weights
 from backend.planner.heuristics._hub_convoy import summarize_hub_convoy
 from backend.planner.heuristics._hub_lender import summarize_hub_lender
 from backend.planner.heuristics._raid_cargo import summarize_raid_cargo
@@ -302,7 +303,12 @@ def build_plan_eval_sample(
         "raid_cargo": summarize_raid_cargo(state, config, now_ts=now_ts),
         "hub_convoy": summarize_hub_convoy(state, config, actions=actions, now_ts=now_ts),
         "hub_lender": summarize_hub_lender(state, config, actions=actions, now_ts=now_ts),
-        "slot_yardstick": summarize_slot_yardstick(state, config, fleet_slot_limits=slot_limits).empire.to_dict(),
+        "slot_yardstick": summarize_slot_yardstick(
+            state,
+            config,
+            fleet_slot_limits=slot_limits,
+            resource_weights=resolve_slot_resource_weights(state, config, now_ts=now_ts),
+        ).empire.to_dict(),
         "event_rubble": summarize_event_rubble(state, config, now_ts=now_ts),
         "starbases": summarize_starbases(state, config, now_ts=now_ts),
         "starbase_shipyards": summarize_starbase_shipyards(state, config, existing_plan=actions),

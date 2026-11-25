@@ -733,6 +733,8 @@ export interface StrategyConfigData {
   hub_lender_enabled?: boolean;
   hub_lender_convoy_cooldown_seconds?: number;
   hub_lender_reserve_mode?: string;
+  slot_cap_value_enabled?: boolean;
+  slot_cap_value_alpha?: number;
   harvest_floor_r_hi_share?: number;
   flight_page_cost_enabled?: boolean;
   recycle_hit_price_enabled?: boolean;
@@ -2936,6 +2938,28 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "sigma"
         },
         {
+          "key": "slot_cap_value_enabled",
+          "id": "cfg-slot_cap_value_enabled",
+          "title": "Fleet-Slot 72h Surge Value Gate",
+          "boundsLabel": "default: true · boolean",
+          "description": "When enabled alongside slot_yardstick_enabled and at least 72h of history, permits a low-value RECYCLE of duration RT_low when its weighted rate r_low_meq >= P_need * R_hi_meq, where P_need adds Jeffreys prior alpha over 72h high-value surge and cap exceedance probabilities (m=1 slot margin). Falls back to the legacy sigma low_cap rule when disabled or during cold start (<72h).",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "slot_cap_value_alpha",
+          "id": "cfg-slot_cap_value_alpha",
+          "title": "Fleet-Slot Value Gate Jeffreys Alpha",
+          "boundsLabel": "default: 0.25 · 0–5 alpha",
+          "description": "Small-sample smoothing pseudo-count applied to 72h empirical high-value surge risk in slot_cap_value_enabled. Higher values hold more borderline low-value flights when 72h sample turnover N_eff is small; 0 disables prior smoothing. Accepts 0 to 5.",
+          "control": "number",
+          "defaultValue": 0.25,
+          "min": 0.0,
+          "max": 5.0,
+          "step": 0.05,
+          "unit": "alpha"
+        },
+        {
           "key": "harvest_floor_raid_share",
           "id": "cfg-harvest_floor_raid_share",
           "title": "Harvest Floor (Raid Yield Share)",
@@ -3663,6 +3687,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "recycle_min_res_per_hour",
     "slot_yardstick_enabled",
     "slot_reserve_sigma",
+    "slot_cap_value_enabled",
+    "slot_cap_value_alpha",
     "harvest_floor_raid_share",
     "harvest_floor_r_hi_share",
     "flight_page_cost_enabled",
@@ -3748,6 +3774,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbases_fly_missions",
     "allow_pvp_in_az",
     "slot_yardstick_enabled",
+    "slot_cap_value_enabled",
     "flight_page_cost_enabled",
     "recycle_hit_price_enabled",
     "event_calendar_enabled",
@@ -3802,6 +3829,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "attack_min_res_per_hour": 0.0,
     "recycle_min_res_per_hour": 0.0,
     "slot_reserve_sigma": 2.0,
+    "slot_cap_value_alpha": 0.25,
     "harvest_floor_raid_share": 0.0,
     "harvest_floor_r_hi_share": 0.0,
     "rubble_event_max_concurrent_slots": 0,

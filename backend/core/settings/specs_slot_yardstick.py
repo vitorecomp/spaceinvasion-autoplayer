@@ -42,6 +42,41 @@ SLOT_YARDSTICK_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="slot_cap_value_enabled",
+        title="Fleet-Slot 72h Surge Value Gate",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Gate low-value slots against 72h high-value surge probability and expected value.",
+        mechanics_help=(
+            "When enabled alongside slot_yardstick_enabled and at least 72h of history, permits a low-value "
+            "RECYCLE of duration RT_low when its weighted rate r_low_meq >= P_need * R_hi_meq, where P_need "
+            "adds Jeffreys prior alpha over 72h high-value surge and cap exceedance probabilities (m=1 slot "
+            "margin). Falls back to the legacy sigma low_cap rule when disabled or during cold start (<72h)."
+        ),
+    ),
+    SettingSpec(
+        key="slot_cap_value_alpha",
+        title="Fleet-Slot Value Gate Jeffreys Alpha",
+        group="combat",
+        kind="float",
+        default=0.25,
+        min_value=0.0,
+        max_value=5.0,
+        step=0.05,
+        unit="alpha",
+        control="number",
+        bounds_label="default: 0.25 · 0–5 alpha",
+        summary="Jeffreys smoothing prior weight alpha in P_need = min(1, (P_emp * N_eff + alpha) / (N_eff + alpha)).",
+        mechanics_help=(
+            "Small-sample smoothing pseudo-count applied to 72h empirical high-value surge risk in "
+            "slot_cap_value_enabled. Higher values hold more borderline low-value flights when 72h sample "
+            "turnover N_eff is small; 0 disables prior smoothing. Accepts 0 to 5."
+        ),
+    ),
+    SettingSpec(
         key="harvest_floor_raid_share",
         title="Harvest Floor (Raid Yield Share)",
         group="combat",
