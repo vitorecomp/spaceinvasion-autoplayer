@@ -12,8 +12,7 @@ from backend.core.model import GameState
 from backend.core.page_purpose import command_context
 from backend.planner import ai as ai_mod
 from backend.planner import config_optimizer as co_mod
-from backend.planner.ai._payback import PaybackConfigLike, extract_prev_starbase_prices, payback_settings_effective_key
-from backend.planner.ai._problem_queues import TravelLawConfigLike, travel_law_settings_effective_key
+from backend.planner.ai._runner_params import sync_ai_policy_params
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
@@ -259,18 +258,6 @@ def _run_ai_planner_worker(
             on_publish_snapshot()
 
 
-def _sync_payback_params(target: dict[str, object], cfg: object, active_ai: Mapping[str, object] | None) -> None:
-    if isinstance(cfg, PaybackConfigLike):
-        val, win = payback_settings_effective_key(cfg)
-        target["planner_valuation"] = val
-        target["payback_window_days"] = win
-    if isinstance(cfg, TravelLawConfigLike):
-        target["ai_use_measured_travel_law"] = travel_law_settings_effective_key(cfg)
-    prev_prices = extract_prev_starbase_prices(active_ai)
-    if prev_prices is not None:
-        target["prev_starbase_prices"] = prev_prices
-
-
 def resolve_ai_job_params(
     active_co: Mapping[str, object] | None,
     active_ai: Mapping[str, object] | None,
@@ -294,7 +281,7 @@ def resolve_ai_job_params(
     if isinstance(raw_ai_p, Mapping):
         base_params.update({k: v for k, v in raw_ai_p.items() if k != "warm_start_genes"})
     _sync_solar_params(base_params, cfg)
-    _sync_payback_params(base_params, cfg, active_ai)
+    sync_ai_policy_params(base_params, cfg, active_ai)
     if isinstance(params, Mapping):
         base_params.update(dict(params))
     persisted_params = {k: v for k, v in base_params.items() if k not in ("warm_start_genes", "prev_starbase_prices")}

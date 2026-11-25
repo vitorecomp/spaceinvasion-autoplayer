@@ -26,6 +26,8 @@ from backend.planner._merchant_inflow import (
 from backend.planner._merchant_pig_reserve import PlanetPigKeep, compute_planet_pig_keep
 from backend.planner._merchant_recipe import emit_recipe_balance_trades, recipe_balance_planet_ids
 from backend.planner._merchant_unblock import emit_unblock_trades
+from backend.planner._starbase_pig_value import extract_ai_pig_metal_weights, merchant_pig_hold_rates
+from backend.planner._starbase_prices import PriceVec4
 
 MERCHANT_MAX_TRADES_PER_CYCLE: int = 6
 MERCHANT_UNBLOCK_MIN_GIVE: int = 20_000
@@ -98,6 +100,50 @@ def _format_kept_tag(keep: PlanetPigKeep) -> str:
     return ""
 
 
+def _build_bulk_trade_action(
+    planet: PlanetState,
+    *,
+    to_id: int,
+    to_key: str,
+    raw_give: int,
+    pct: float,
+    sweep_tag: str,
+    keep_tag: str,
+    final_sweep: bool,
+    rates: Mapping[str, float],
+    virtual_stocks: dict[int, dict[str, int]],
+) -> PlannedAction | None:
+    if raw_give <= 0:
+        return None
+    pid = int(planet.planet_id)
+    give_pig, recv_amt = cap_give_for_storage(
+        raw_give,
+        from_id=1,
+        to_id=to_id,
+        current_stock=virtual_stocks[pid][to_key],
+        storage_cap=res_amount(planet.storage, to_key),
+        rates=rates,
+        storage_cap_ratio=MERCHANT_STORAGE_CAP_RATIO,
+    )
+    if give_pig <= 0 or recv_amt <= 0:
+        return None
+    to_label = TRADE_RES_LABELS[to_id]
+    virtual_stocks[pid]["pig_iron"] = max(0, virtual_stocks[pid]["pig_iron"] - give_pig)
+    virtual_stocks[pid][to_key] += recv_amt
+    return PlannedAction(
+        priority="P1" if final_sweep else "P2",
+        kind="MERCHANT_TRADE",
+        planet_id=pid,
+        planet_coords=planet.coords,
+        target_id=encode_merchant_target_id(1, to_id),
+        target_name=f"Pig iron -> {to_label} (bulk)",
+        target_level=give_pig,
+        cost=resources_for_key("pig_iron", give_pig),
+        reason=f"Merchant: {give_pig:,} Pig iron -> {recv_amt:,} {to_label} at [{planet.coords}] (bulk {pct:.1f}%{sweep_tag}{keep_tag})",
+        executable_now=True,
+    )
+
+
 def _emit_bulk_trades(
     state: GameState,
     planets: Sequence[PlanetState],
@@ -112,9 +158,11 @@ def _emit_bulk_trades(
     virtual_stocks: dict[int, dict[str, int]],
     final_sweep: bool,
     max_trades: int,
+    pig_weights: PriceVec4 | None = None,
 ) -> list[PlannedAction]:
     actions: list[PlannedAction] = []
-    if max_trades <= 0:
+    hold_all, hold_metal = merchant_pig_hold_rates(pig_weights, rates)
+    if max_trades <= 0 or hold_all:
         return actions
     cfg_min = max(1, int(cfg.merchant_min_trade))
     eff_min_trade = min(cfg_min, MERCHANT_FINAL_SWEEP_MIN_TRADE) if final_sweep else cfg_min
@@ -149,7 +197,11 @@ def _emit_bulk_trades(
     )
     m0 = float(m_stock) + 24.0 * max(0.0, float(hourly.get("metal_per_hr", 0.0)))
     k0 = float(k_stock) + 24.0 * max(0.0, float(hourly.get("kryptonite_per_hr", 0.0)))
-    metal_share = max(0.0, min(1.0, compute_merchant_bulk_metal_pig(m0, k0, float(total_p), rates) / float(total_p)))
+    metal_share = (
+        0.0
+        if hold_metal
+        else max(0.0, min(1.0, compute_merchant_bulk_metal_pig(m0, k0, float(total_p), rates) / float(total_p)))
+    )
     krypt_share = 1.0 - metal_share
 
     eligible.sort(key=lambda item: (-item[1], int(item[0].planet_id)))
@@ -167,36 +219,20 @@ def _emit_bulk_trades(
         for to_id, to_key, raw_give, pct in legs:
             if len(actions) >= max_trades:
                 return actions
-            if raw_give <= 0:
-                continue
-            give_pig, recv_amt = cap_give_for_storage(
-                raw_give,
-                from_id=1,
+            act = _build_bulk_trade_action(
+                planet,
                 to_id=to_id,
-                current_stock=virtual_stocks[pid][to_key],
-                storage_cap=res_amount(planet.storage, to_key),
+                to_key=to_key,
+                raw_give=raw_give,
+                pct=pct,
+                sweep_tag=sweep_tag,
+                keep_tag=keep_tag,
+                final_sweep=final_sweep,
                 rates=rates,
-                storage_cap_ratio=MERCHANT_STORAGE_CAP_RATIO,
+                virtual_stocks=virtual_stocks,
             )
-            if give_pig <= 0 or recv_amt <= 0:
-                continue
-            to_label = TRADE_RES_LABELS[to_id]
-            virtual_stocks[pid]["pig_iron"] = max(0, virtual_stocks[pid]["pig_iron"] - give_pig)
-            virtual_stocks[pid][to_key] += recv_amt
-            actions.append(
-                PlannedAction(
-                    priority="P1" if final_sweep else "P2",
-                    kind="MERCHANT_TRADE",
-                    planet_id=pid,
-                    planet_coords=planet.coords,
-                    target_id=encode_merchant_target_id(1, to_id),
-                    target_name=f"Pig iron -> {to_label} (bulk)",
-                    target_level=give_pig,
-                    cost=resources_for_key("pig_iron", give_pig),
-                    reason=f"Merchant: {give_pig:,} Pig iron -> {recv_amt:,} {to_label} at [{planet.coords}] (bulk {pct:.1f}%{sweep_tag}{keep_tag})",
-                    executable_now=True,
-                )
-            )
+            if act is not None:
+                actions.append(act)
     return actions
 
 
@@ -260,6 +296,7 @@ def plan_merchant_actions(
         unblock_min_give=MERCHANT_UNBLOCK_MIN_GIVE,
         storage_cap_ratio=MERCHANT_STORAGE_CAP_RATIO,
     )
+    pig_weights = extract_ai_pig_metal_weights(ai_plan_result, cfg)
     recipe_actions = (
         emit_recipe_balance_trades(
             state,
@@ -274,6 +311,7 @@ def plan_merchant_actions(
             final_sweep=final_sweep,
             max_trades=MERCHANT_MAX_TRADES_PER_CYCLE,
             storage_cap_ratio=MERCHANT_STORAGE_CAP_RATIO,
+            pig_weights=pig_weights,
         )
         if use_recipe
         else []
@@ -292,6 +330,7 @@ def plan_merchant_actions(
         virtual_stocks=virtual_stocks,
         final_sweep=final_sweep,
         max_trades=max(0, MERCHANT_MAX_TRADES_PER_CYCLE - len(recipe_actions)),
+        pig_weights=pig_weights,
     )
     return [*unblock_actions, *recipe_actions, *bulk_actions]
 

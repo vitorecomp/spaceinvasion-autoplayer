@@ -19,6 +19,7 @@
    "active_config": {
     "action_batch_interval_seconds": 120,
     "ai_adaptive_execution": false,
+    "ai_pig_build_value_enabled": true,
     "ai_resource_spare_pct": 10.0,
     "ai_use_measured_travel_law": true,
     "alien_warship_auto": true,
@@ -136,7 +137,8 @@
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
-    "tick_build_streak_max": 2
+    "tick_build_streak_max": 2,
+    "transport_dispatch_delay_minutes": 30.0
    },
    "changed_keys": [
     "allow_raids",
@@ -222,6 +224,7 @@
    "effective_config": {
     "action_batch_interval_seconds": 120,
     "ai_adaptive_execution": false,
+    "ai_pig_build_value_enabled": true,
     "ai_resource_spare_pct": 10.0,
     "ai_use_measured_travel_law": true,
     "alien_warship_auto": true,
@@ -339,7 +342,8 @@
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
-    "tick_build_streak_max": 2
+    "tick_build_streak_max": 2,
+    "transport_dispatch_delay_minutes": 30.0
    },
    "ga_summary": null,
    "is_dirty": true,

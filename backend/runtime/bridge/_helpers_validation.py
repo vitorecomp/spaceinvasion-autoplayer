@@ -72,6 +72,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "galaxy_scan_attack_weight": (0.0, 20.0),
     "starbase_queue_horizon_hours": (0.0, 48.0),
     "merchant_pig_keep_hours": (0.0, 168.0),
+    "transport_dispatch_delay_minutes": (0.0, 1440.0),
 }
 
 _CONFIG_BOOL_KEYS: tuple[str, ...] = (
@@ -105,6 +106,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "spy_reserved_slots_only",
     "ai_adaptive_execution",
     "ai_use_measured_travel_law",
+    "ai_pig_build_value_enabled",
     "starbase_program_enabled",
     "starbase_sink_enabled",
     "starbase_colony_shipyards_enabled",

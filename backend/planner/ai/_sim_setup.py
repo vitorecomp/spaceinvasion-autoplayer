@@ -12,7 +12,7 @@ from backend.planner.ai._problem_queues import (
     DEFAULT_FALLBACK_TIME_FACTOR,
     build_initial_blast_furnace,
 )
-from backend.planner.ai._sim_production import ProductionModel
+from backend.planner.ai._sim_production import ProductionModel, compute_sim_attack_vectors
 from backend.planner.ai._sim_types import (
     ChainIndex,
     FinalMetrics,
@@ -93,34 +93,19 @@ def _index_step_chains(
     )
 
 
-def _compute_attack_vectors(
-    planets: Sequence[Mapping[str, object]],
-    attack_income: Mapping[str, float],
-    slot_attack_income: Mapping[str, float] | None,
-    fixed_cc: int | None,
-) -> tuple[Vec4, Vec4, Vec4]:
-    def _vec(src: Mapping[str, float] | None) -> Vec4:
-        m = src or {}
-        return (
-            float(m.get("pig_iron", 0.0)),
-            float(m.get("metal", 0.0)),
-            float(m.get("kryptonite", 0.0)),
-            float(m.get("spice", 0.0)),
-        )
-
-    fixed_atk, slot_atk = _vec(attack_income), _vec(slot_attack_income)
-    start_slots = sum(
-        1 + (int_mapping(p.get("levels")).get("b10", 0) if fixed_cc is None else fixed_cc)
-        for p in planets
-        if bool(p.get("founded"))
-    )
-    attack: Vec4 = (
-        fixed_atk[0] + start_slots * slot_atk[0],
-        fixed_atk[1] + start_slots * slot_atk[1],
-        fixed_atk[2] + start_slots * slot_atk[2],
-        fixed_atk[3] + start_slots * slot_atk[3],
-    )
-    return fixed_atk, slot_atk, attack
+type _ArgsT = tuple[Vec4, Vec4, int | None, int, float, float]
+type _RatesT = tuple[tuple[float, ...], tuple[float, ...], Vec4]
+type _PbT = tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[Vec4], list[int], int]
+type _TrT = tuple[
+    tuple[dict[str, object], ...],
+    tuple[dict[str, object], ...],
+    dict[str, int],
+    float,
+    float,
+    bool,
+    dict[str, object],
+    tuple[dict[str, object], ...],
+]
 
 
 def _prepare_rates_and_setup(
@@ -141,22 +126,7 @@ def _prepare_rates_and_setup(
     payback_window_hours: float,
     starbase_prices: Vec4 | None,
     use_measured_travel_law: bool | None,
-) -> tuple[
-    tuple[Vec4, Vec4, int | None, int, float, float],
-    tuple[tuple[float, ...], tuple[float, ...], Vec4],
-    tuple[Vec4, Vec4, Vec4],
-    tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[Vec4], list[int], int],
-    tuple[
-        tuple[dict[str, object], ...],
-        tuple[dict[str, object], ...],
-        dict[str, int],
-        float,
-        float,
-        bool,
-        dict[str, object],
-        tuple[dict[str, object], ...],
-    ],
-]:
+) -> tuple[_ArgsT, _RatesT, tuple[Vec4, Vec4, Vec4], _PbT, _TrT]:
     args_t = validate_simulator_args(
         spare_percent=spare_percent,
         fleet_command_center_level=fleet_command_center_level,
@@ -168,7 +138,7 @@ def _prepare_rates_and_setup(
     rates_t = build_sim_horizon_and_rates(
         args_t[3], args_t[4], PATH_HOURS_PER_WEEK, game_data.MERCHANT_RATES_IN_SPICE, RESOURCE_KEYS
     )
-    atk_t = _compute_attack_vectors(planets, attack_income, slot_attack_income, args_t[2])
+    atk_t = compute_sim_attack_vectors(planets, attack_income, slot_attack_income, args_t[2])
     pb_t = build_sim_payback_setup(
         problem,
         steps,
@@ -206,7 +176,7 @@ def build_problem_data(
     spare_percent: Mapping[str, float] | None = None,
     reward_weeks: int = 26,
     weekly_discount: float = 0.90,
-    transport_dispatch_delay_minutes: float = 120.0,
+    transport_dispatch_delay_minutes: float = 30.0,
     model_transport_travel: bool = True,
     valuation_mode: str = "merchant",
     payback_window_hours: float = 0.0,
@@ -215,7 +185,6 @@ def build_problem_data(
 ) -> SimProblemData:
     """Validate simulator arguments and extract all immutable step/planet tables from ``problem``."""
     planets, steps = list_of_mappings(problem.get("planets")), list_of_mappings(problem.get("steps"))
-    planet_count = len(planets)
     kind = [str(s.get("kind") or "") for s in steps]
     step_planet = [coerce_int(s.get("planet"), -1) for s in steps]
     args_t, rates_t, atk_t, pb_t, tr_t = _prepare_rates_and_setup(
@@ -236,6 +205,36 @@ def build_problem_data(
         starbase_prices=starbase_prices,
         use_measured_travel_law=use_measured_travel_law,
     )
+    return _assemble_sim_problem_data(
+        problem,
+        planets,
+        steps,
+        kind,
+        step_planet,
+        model_transport_travel=bool(model_transport_travel),
+        args_t=args_t,
+        rates_t=rates_t,
+        atk_t=atk_t,
+        pb_t=pb_t,
+        tr_t=tr_t,
+    )
+
+
+def _assemble_sim_problem_data(
+    problem: Mapping[str, object],
+    planets: list[dict[str, object]],
+    steps: list[dict[str, object]],
+    kind: list[str],
+    step_planet: list[int],
+    *,
+    model_transport_travel: bool,
+    args_t: _ArgsT,
+    rates_t: _RatesT,
+    atk_t: tuple[Vec4, Vec4, Vec4],
+    pb_t: _PbT,
+    tr_t: _TrT,
+) -> SimProblemData:
+    planet_count = len(planets)
     costs, cost_floor, cost_spice_eq, base_hours = build_sim_cost_tables(steps)
     return SimProblemData(
         problem=problem,
@@ -266,8 +265,8 @@ def build_problem_data(
         queue_count=2 * planet_count + 1,
         temperature=[coerce_int(p.get("temperature_c"), 0) for p in planets],
         fields_max=[coerce_int(p.get("fields_max"), 0) for p in planets],
-        model_transport_travel_requested=bool(model_transport_travel),
-        model_transport_travel=bool(model_transport_travel) and planet_count >= 2,
+        model_transport_travel_requested=model_transport_travel,
+        model_transport_travel=model_transport_travel and planet_count >= 2,
         initial_jobs=tr_t[0],
         initial_arrivals=tr_t[1],
         initial_blast_furnace=tr_t[6],
@@ -276,6 +275,7 @@ def build_problem_data(
         fallback_distance_units=tr_t[3],
         fallback_time_factor=tr_t[4],
         use_measured_travel_law=tr_t[5],
+        pig_build_value_enabled=safe_cfg_bool(problem.get("pig_build_value_enabled"), True),
         kind=kind,
         step_planet=step_planet,
         key=[str(s.get("key") or "") for s in steps],

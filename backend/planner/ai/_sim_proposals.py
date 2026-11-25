@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from backend.planner._starbase_pig_value import pig_smelting_unprofitable
 from backend.planner.ai._sim_engine import RolloutEngine
 from backend.planner.ai._sim_production import ProductionModel
 from backend.planner.ai._sim_queries import SimMutableState
@@ -74,6 +75,13 @@ class ProposalDispatcher:
             protect_reserved=protect_reserved,
         )
 
+    def _pig_smelting_suppressed(self) -> bool:
+        return (
+            self._data.pig_build_value_enabled
+            and self._data.valuation_mode == "starbase"
+            and pig_smelting_unprofitable(self._data.price_weights)
+        )
+
     def _update_travel_smelting(self, sim: SimMutableState, reserved: int) -> None:
         if reserved < 0:
             sim.smelting = False
@@ -86,6 +94,8 @@ class ProposalDispatcher:
             sim.smelting = False
         elif sim.stock[1] + in_dst_m < res_floor_m:
             sim.smelting = True
+        elif self._pig_smelting_suppressed():
+            sim.smelting = False
         else:
             sim.smelting = sim.output[res_dst][2] > 0.0
 

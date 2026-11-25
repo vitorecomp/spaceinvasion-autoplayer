@@ -633,6 +633,8 @@ export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
   ai_use_measured_travel_law?: boolean;
+  ai_pig_build_value_enabled?: boolean;
+  transport_dispatch_delay_minutes?: number;
   autonomy_profile?: "safe" | "autonomous" | "custom" | string;
   playstyle?: "fleeter" | "hybrid" | "miner" | string;
   merchant_mode?: boolean;
@@ -3168,6 +3170,28 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "When enabled (default), AI-Planner inter-planet transport rollouts and demand estimates use the measured SpaceInvasion flight-time law (1000 * F / sqrt(speed)) with drive technologies rebuilt when Rocket/Diffusion engine finishes. Turn off to restore the legacy linear formula (10 + 4765 * dist / speed).",
           "control": "checkbox",
           "defaultValue": true
+        },
+        {
+          "key": "ai_pig_build_value_enabled",
+          "id": "cfg-ai_pig_build_value_enabled",
+          "title": "AI-Planner Pig Iron Building Valuation",
+          "boundsLabel": "default: true · Boolean toggle",
+          "description": "When enabled (default), Starbase resource pricing assigns Pig iron marginal value w_0 from the builder-hours it unblocks across colonies, driving Pig iron mine (b1) payback, adaptive Blast furnace throttling when 2*w_0 >= w_1 (unless combat.hub_lender.horizon_reserve needs Metal), and Merchant Pig iron holds. Turn off to restore headroom-only Pig pricing (w_0 = 0 at full b2 load).",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "transport_dispatch_delay_minutes",
+          "id": "cfg-transport_dispatch_delay_minutes",
+          "title": "AI-Planner Transport Dispatch Delay (min)",
+          "boundsLabel": "default: 30 · 0–1440 min",
+          "description": "Minutes of pre-dispatch queue/slot lead time added on top of coordinate travel time when scheduling inter-planet resource transfers in AI-Planner and live early pre-ships. With measured cross-system flight times accurate within ~5%, 30 minutes covers commander tick cadence, scan pauses, and normal slot contention without triggering transfers too early. Set to 120 to restore legacy lead.",
+          "control": "number",
+          "defaultValue": 30.0,
+          "min": 0.0,
+          "max": 1440.0,
+          "step": 5.0,
+          "unit": "min"
         }
       ]
     }
@@ -3280,7 +3304,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_mutation_rate",
     "planner_valuation",
     "payback_window_days",
-    "ai_use_measured_travel_law"
+    "ai_use_measured_travel_law",
+    "ai_pig_build_value_enabled",
+    "transport_dispatch_delay_minutes"
   ],
   "bool_keys": [
     "ai_adaptive_execution",
@@ -3321,7 +3347,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "space_pass_auto_claim",
     "merchant_auto",
     "merchant_recipe_balance",
-    "ai_use_measured_travel_law"
+    "ai_use_measured_travel_law",
+    "ai_pig_build_value_enabled"
   ],
   "number_defaults": {
     "max_planets": 11,
@@ -3375,6 +3402,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_population_size": 24,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,
-    "payback_window_days": 14.0
+    "payback_window_days": 14.0,
+    "transport_dispatch_delay_minutes": 30.0
   }
 };

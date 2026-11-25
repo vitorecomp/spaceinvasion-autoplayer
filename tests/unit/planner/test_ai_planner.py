@@ -142,7 +142,8 @@ class AiPlannerUnitTests(unittest.TestCase):
         d = ap.DEFAULT_AI_PLANNER_PARAMS
         self.assertEqual(d["reward_weeks"], 26)
         self.assertEqual(d["weekly_discount"], 0.90)
-        self.assertEqual(d["transport_dispatch_delay_minutes"], 120.0)
+        self.assertEqual(d["transport_dispatch_delay_minutes"], 30.0)
+        self.assertIs(d["ai_pig_build_value_enabled"], True)
         self.assertEqual(
             d["resource_spare_percent"],
             {"pig_iron": 10.0, "metal": 10.0, "kryptonite": 10.0, "spice": 10.0},

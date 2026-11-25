@@ -141,9 +141,9 @@ export function draftFromAiParams(raw: Record<string, any> | null | undefined): 
         Math.min(
           1440,
           safeFiniteNumber(
-            get("transport_dispatch_delay_minutes", "PATH_TRANSPORT_DISPATCH_DELAY_MINUTES", 120),
-            120
-          ) ?? 120
+            get("transport_dispatch_delay_minutes", "PATH_TRANSPORT_DISPATCH_DELAY_MINUTES", 30),
+            30
+          ) ?? 30
         )
       )
     ),
@@ -187,7 +187,7 @@ export function buildAiParamsPayload(draft: AiPlannerDraft): Record<string, any>
     weekly_discount: Math.max(0.05, Math.min(1.0, num(draft.weekly_discount, 0.9))),
     transport_dispatch_delay_minutes: Math.max(
       0,
-      Math.min(1440, num(draft.transport_dispatch_delay_minutes, 120))
+      Math.min(1440, num(draft.transport_dispatch_delay_minutes, 30))
     ),
     resource_spare_percent: {
       pig_iron: Math.max(0, Math.min(100, num(draft.resource_spare_percent.pig_iron, 10))),

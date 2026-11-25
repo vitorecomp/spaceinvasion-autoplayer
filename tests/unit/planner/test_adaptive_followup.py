@@ -636,6 +636,8 @@ class TestBridgeLedgersAndRealizedLoot(unittest.TestCase):
                 "planner_valuation": "starbase",
                 "payback_window_days": 14.0,
                 "ai_use_measured_travel_law": True,
+                "ai_pig_build_value_enabled": True,
+                "transport_dispatch_delay_minutes": 30.0,
             },
             "summary": {"colonies_founded": 2, "colonies_target": 2},
             "attack_telemetry": {"median_loot": {"spice_eq": 10_000.0}},  # modelled basis: no key

@@ -8,6 +8,7 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.planner._starbase_pig_value import extract_ai_pig_metal_weights, pig_smelting_unprofitable
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _resolve_storage_warn_ratio,
@@ -271,6 +272,7 @@ def plan_ai_blast_furnace_throttles(
     enable_donor_smelting: bool = False,
     enable_surplus_smelting: bool = False,
     idle_complete_pids: Iterable[int] | None = None,
+    ai_plan_result: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Strict binary (`100%` / `0%`) Blast furnace (`b2`) control for active `ai_planner` mode."""
     _ = (fleet_actions, storage_warn_ratio)
@@ -296,15 +298,14 @@ def plan_ai_blast_furnace_throttles(
     if cleared_overflow_pids is not None:
         cleared_overflow_pids.update(overflow_paused_set - {p.planet_id for p in target_planets})
 
-    speedup = _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0)
-    if speedup <= 0:
-        speedup = 1.0
+    speedup = max(1.0, _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0))
 
     ai_steps = [a for a in ai_actions if a.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH")]
     ready_ai = [a for a in ai_steps if a.executable_now]
     waiting_ai = [a for a in ai_steps if not a.executable_now and not a.missing.is_zero()]
     reserved_step = waiting_ai[0] if waiting_ai else None
 
+    pig_unprofitable = pig_smelting_unprofitable(extract_ai_pig_metal_weights(ai_plan_result, cfg))
     use_empire_pool = bool(cfg.allow_transport and cfg.allow_multi_planet) and not adaptive
     empire_ctx = (
         _build_empire_pool_context(state, normal_planets, ready_ai, reserved_step)
@@ -323,12 +324,15 @@ def plan_ai_blast_furnace_throttles(
             in_progress_research_rem_seconds=in_progress_research_rem_seconds,
             enable_donor_smelting=enable_donor_smelting,
             enable_surplus_smelting=enable_surplus_smelting,
+            cfg=cfg,
+            ai_plan_result=ai_plan_result,
+            pig_unprofitable=pig_unprofitable,
         )
         if adaptive
         else None
     )
 
-    idle_complete_set = _resolve_idle_complete_pids(cfg, idle_complete_pids)
+    idle_complete_set = frozenset() if pig_unprofitable else _resolve_idle_complete_pids(cfg, idle_complete_pids)
 
     out: list[PlannedAction] = []
     for planet in target_planets:

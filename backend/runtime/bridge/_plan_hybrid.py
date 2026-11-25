@@ -201,6 +201,7 @@ def plan_hybrid_ai_actions(
         enable_donor_smelting=bool(adaptive_on and transport_demand),
         enable_surplus_smelting=bool(adaptive_on),
         idle_complete_pids=idle_complete_pids,
+        ai_plan_result=active_plan_result,
     )
     _persist_hybrid_post_plan_state(
         ctx,

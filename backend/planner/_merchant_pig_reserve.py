@@ -285,8 +285,38 @@ def compute_planet_pig_keep(
     )
 
 
+def compute_empire_pig_keep_map(
+    state: GameState,
+    planets: Sequence[PlanetState],
+    cfg: StrategyConfig,
+    *,
+    waiting_ai: Sequence[PlannedAction],
+    ready_ai: Sequence[PlannedAction],
+    ai_plan_result: Mapping[str, object],
+    now_ts: float,
+) -> dict[int, int]:
+    """Map each colony ID to upcoming Pig iron keep required by scheduled AI steps."""
+    all_actions = [*ready_ai, *waiting_ai]
+    p01_pig_by_pid: dict[int, int] = {}
+    for act in waiting_ai:
+        p01_pig_by_pid[act.planet_id] = p01_pig_by_pid.get(act.planet_id, 0) + res_amount(act.cost, "pig_iron")
+    return {
+        p.planet_id: compute_planet_pig_keep(
+            state,
+            p,
+            cfg,
+            p01_pig=p01_pig_by_pid.get(p.planet_id, 0),
+            p01_actions=all_actions,
+            ai_plan_result=ai_plan_result,
+            now_ts=now_ts,
+        ).upcoming_keep
+        for p in planets
+    }
+
+
 __all__ = [
     "HEURISTIC_LOOKAHEAD_STEPS",
     "PlanetPigKeep",
+    "compute_empire_pig_keep_map",
     "compute_planet_pig_keep",
 ]

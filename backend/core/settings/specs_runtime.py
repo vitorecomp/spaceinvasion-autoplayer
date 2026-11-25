@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.core.settings.schema import VALID_PLANNER_VALUATIONS, SettingOption, SettingSpec
+from backend.core.settings.specs_ai_policy import AI_POLICY_SPECS
 
 RUNTIME_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -381,6 +382,7 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
             "(10 + 4765 * dist / speed)."
         ),
     ),
+    *AI_POLICY_SPECS,
 )
 
 __all__ = ["RUNTIME_SPECS"]

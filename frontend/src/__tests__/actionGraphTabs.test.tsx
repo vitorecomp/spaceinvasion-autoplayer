@@ -1045,10 +1045,10 @@ describe("ActionGraph 4-Tab Workspace", () => {
     expect(document.getElementById("ag-ai-control-panel")?.textContent).toContain("resource_spare_percent.spice");
     expect(document.getElementById("ag-ai-control-panel")?.textContent).toContain("scarcity_focus");
 
-    // Verify Fleet Dispatch Delay defaults to 120 minutes, edits cleanly, and submits with live refresh
+    // Verify Fleet Dispatch Delay defaults to 30 minutes, edits cleanly, and submits with live refresh
     const delayInput = document.getElementById("ai-param-transport_dispatch_delay_minutes") as HTMLInputElement;
     expect(delayInput).not.toBeNull();
-    expect(delayInput.value).toBe("120");
+    expect(delayInput.value).toBe("30");
     fireEvent.change(delayInput, { target: { value: "45" } });
     fireEvent.click(document.getElementById("btn-ai-run")!);
     await waitFor(() => {

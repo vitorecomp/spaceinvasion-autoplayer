@@ -13,6 +13,7 @@ STARBASE_RECIPE: PriceVec4 = (0.0, 3_000_000.0, 2_000_000.0, 500_000.0)
 STARBASE_PRICE_GAMMA: float = 3.0
 STARBASE_PRICE_BLEND: float = 0.5
 STARBASE_PIG_METAL_RATIO: float = 0.5
+STARBASE_RESERVE_GUARD_MAX_PIG_RATIO: float = 0.49
 _RESOURCE_KEYS: tuple[str, str, str, str] = ("pig_iron", "metal", "kryptonite", "spice")
 _SUPPLY_EPS: float = 1e-6
 
@@ -47,8 +48,11 @@ def compute_starbase_price_vector(
     prev_prices: object = None,
     gamma: float = STARBASE_PRICE_GAMMA,
     blend: float = STARBASE_PRICE_BLEND,
+    build_pig_value: float = 0.0,
+    hub_metal_reserve_shortfall: float = 0.0,
+    blend_zero_pig: bool = False,
 ) -> tuple[PriceVec4, dict[str, object]]:
-    """Compute bottleneck-weighted Starbase resource prices ``w = (w0, w1, w2, w3)`` with Pig headroom and blend."""
+    """Compute bottleneck-weighted Starbase resource prices ``w = (w0, w1, w2, w3)`` with Pig value and blend."""
     pig_supply_hr = max(0.0, float(mined_pig_per_hour)) + max(0.0, float(spare_pig_stock)) / 24.0
     smelt_metal_hr = min(max(0.0, float(b2_metal_cap_per_hour)), 0.5 * pig_supply_hr)
     cap_pig = 2.0 * max(0.0, float(b2_metal_cap_per_hour))
@@ -70,18 +74,22 @@ def compute_starbase_price_vector(
     tilde = tuple((1.0 / STARBASE_RECIPE[q]) * (r_vals[q - 1] ** (-gamma)) for q in (1, 2, 3))
     t_max = max(tilde)
     raw_w123 = tuple(t / max(t_max, 1e-18) for t in tilde)
-    raw_w: PriceVec4 = (
-        STARBASE_PIG_METAL_RATIO * raw_w123[0] * headroom if headroom > 0.0 else 0.0,
-        raw_w123[0],
-        raw_w123[1],
-        raw_w123[2],
-    )
+    w0_smelt = STARBASE_PIG_METAL_RATIO * raw_w123[0] * headroom if headroom > 0.0 else 0.0
+    w0_build = max(0.0, float(build_pig_value))
+    raw_w0 = max(w0_smelt, w0_build)
+    reserve_shortfall = max(0.0, float(hub_metal_reserve_shortfall))
+    if reserve_shortfall > 0.0:
+        raw_w0 = min(raw_w0, STARBASE_RESERVE_GUARD_MAX_PIG_RATIO * raw_w123[0])
+    raw_w: PriceVec4 = (raw_w0, raw_w123[0], raw_w123[1], raw_w123[2])
     prev_vec = coerce_price_vector(prev_prices)
     alpha = max(0.0, min(1.0, float(blend)))
     if prev_vec is not None and alpha < 1.0:
         b123 = tuple(alpha * raw_w[q] + (1.0 - alpha) * prev_vec[q] for q in (1, 2, 3))
         norm = max(max(b123), 1e-18)
-        b0 = (alpha * raw_w[0] + (1.0 - alpha) * prev_vec[0]) / norm if headroom > 0.0 else 0.0
+        keep_pig = headroom > 0.0 or w0_build > 0.0 or bool(blend_zero_pig)
+        b0 = (alpha * raw_w[0] + (1.0 - alpha) * prev_vec[0]) / norm if keep_pig else 0.0
+        if reserve_shortfall > 0.0:
+            b0 = min(b0, STARBASE_RESERVE_GUARD_MAX_PIG_RATIO * (b123[0] / norm))
         final_w: PriceVec4 = (b0, b123[0] / norm, b123[1] / norm, b123[2] / norm)
     else:
         final_w = raw_w
@@ -89,6 +97,8 @@ def compute_starbase_price_vector(
     meta: dict[str, object] = {
         "supply_per_hour": {rk: round(supply[i], 2) for i, rk in enumerate(_RESOURCE_KEYS)},
         "pig_headroom": round(headroom, 6),
+        "pig_build_value": round(w0_build, 6),
+        "hub_metal_reserve_shortfall": round(reserve_shortfall, 2),
         "potential_starbases_per_day": round(max(0.0, potential_per_day), 4),
         "blended_with_previous": prev_vec is not None,
     }
@@ -100,6 +110,7 @@ __all__ = [
     "STARBASE_PRICE_BLEND",
     "STARBASE_PRICE_GAMMA",
     "STARBASE_RECIPE",
+    "STARBASE_RESERVE_GUARD_MAX_PIG_RATIO",
     "PriceVec4",
     "coerce_price_vector",
     "compute_starbase_price_vector",

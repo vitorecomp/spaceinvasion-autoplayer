@@ -6,7 +6,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from backend.combat.flight import normalize_coords
+from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.planner._merchant_pig_reserve import compute_empire_pig_keep_map
 from backend.planner.eta import estimate_planet_hourly_economy
 from backend.planner.heuristics._cargo_helpers import (
     _fallback_inbound_cargo_by_planet,
@@ -42,7 +44,9 @@ class _AdaptiveEmpireContext:
     empire_pig_tight: bool = False
     empire_pig_short: bool = False
     surplus_smelting: bool = False
+    pig_unprofitable: bool = False
     pig_mined_by_pid: Mapping[int, float] = field(default_factory=dict)
+    pig_keep_by_pid: Mapping[int, int] = field(default_factory=dict)
 
 
 def _sum_action_cost(acts: Sequence[PlannedAction], key: str) -> int:
@@ -226,6 +230,8 @@ def _adaptive_colony_smelt_decision(
     empire_energy_ok: bool = True,
     surplus_smelting: bool = False,
     pig_mined_per_hour: float = 0.0,
+    pig_unprofitable: bool = False,
+    upcoming_pig_keep: int = 0,
 ) -> tuple[bool, PlannedAction | None, int, int, str | None]:
     """Per-colony furnace decision for adaptive mode: `(want_smelt, step, metal_gap, pig_gap, on_reason)`."""
     pid = planet.planet_id
@@ -236,25 +242,20 @@ def _adaptive_colony_smelt_decision(
     res_met = _safe_strategy_int(getattr(planet.resources, "metal", 0), 0)
     res_pig = _safe_strategy_int(getattr(planet.resources, "pig_iron", 0), 0)
     sto_pig = _safe_strategy_int(getattr(planet.storage, "pig_iron", 0), 0)
-    need_metal = _sum_action_cost(local_waiting, "metal")
-    need_pig = _sum_action_cost(local_waiting, "pig_iron")
+    need_metal, need_pig = _sum_action_cost(local_waiting, "metal"), _sum_action_cost(local_waiting, "pig_iron")
     have_metal = max(0, res_met - _sum_action_cost(local_ready, "metal")) + _inbound_resource_value(inbound, "metal")
-    have_pig = max(0, res_pig - _sum_action_cost(local_ready, "pig_iron")) + _inbound_resource_value(
-        inbound, "pig_iron"
-    )
+    in_pig = _inbound_resource_value(inbound, "pig_iron")
+    have_pig = max(0, res_pig - _sum_action_cost(local_ready, "pig_iron")) + in_pig
     local_metal_gap = max(0, need_metal - have_metal) if local_waiting else 0
     pig_gap = max(0, need_pig - have_pig) if local_waiting else 0
     step_lbl = active_step.target_name if active_step is not None else "next step"
+    if pig_unprofitable and pig_gap > 0:
+        return False, active_step, local_metal_gap, pig_gap, None
 
     if local_metal_gap > 0:
         if cur_b2_pct > 0:
-            return (
-                True,
-                active_step,
-                local_metal_gap,
-                pig_gap,
-                f"AI-Planner: {step_lbl} needs {local_metal_gap:,} more Metal on this colony (stay smelting)",
-            )
+            msg = f"AI-Planner: {step_lbl} needs {local_metal_gap:,} more Metal on this colony (stay smelting)"
+            return True, active_step, local_metal_gap, pig_gap, msg
         trigger_rem, trigger_smelt, trigger_lbl = _compute_local_adaptive_trigger(
             local_waiting,
             have_metal=have_metal,
@@ -281,7 +282,7 @@ def _adaptive_colony_smelt_decision(
         donor_hold=donor_hold,
         donor_gap=donor_gap,
         empire_pig_tight=empire_pig_tight,
-        empire_pig_short=empire_pig_short,
+        empire_pig_short=empire_pig_short or pig_unprofitable,
         empire_energy_ok=empire_energy_ok,
         res_pig=res_pig,
         sto_pig=sto_pig,
@@ -294,10 +295,10 @@ def _adaptive_colony_smelt_decision(
 
     surplus_reason = _adaptive_surplus_arm_reason(
         planet,
-        enabled=surplus_smelting and empire_energy_ok and not metal_is_full,
+        enabled=surplus_smelting and empire_energy_ok and not metal_is_full and not pig_unprofitable,
         furnace_on=cur_b2_pct > 0,
-        pig_blocked=empire_pig_short or (empire_pig_tight and cur_b2_pct <= 0),
-        pig_spare=max(0, res_pig - _sum_action_cost(local_ready, "pig_iron")) - need_pig,
+        pig_blocked=empire_pig_short or pig_unprofitable or (empire_pig_tight and cur_b2_pct <= 0),
+        pig_spare=max(0, res_pig - _sum_action_cost(local_ready, "pig_iron")) - need_pig - max(0, upcoming_pig_keep),
         local_b2_metal_per_hour=local_b2_metal_per_hour,
         pig_mined_per_hour=pig_mined_per_hour,
     )
@@ -328,6 +329,9 @@ def _build_adaptive_empire_context(
     in_progress_research_rem_seconds: float | None,
     enable_donor_smelting: bool,
     enable_surplus_smelting: bool = False,
+    cfg: StrategyConfig | None = None,
+    ai_plan_result: Mapping[str, object] | None = None,
+    pig_unprofitable: bool = False,
 ) -> _AdaptiveEmpireContext:
     fb_build_rem, fb_res_rem = _fallback_queue_remaining_seconds(state, ref_now)
     rem_q_map = in_progress_rem_by_planet if in_progress_rem_by_planet is not None else fb_build_rem
@@ -344,6 +348,7 @@ def _build_adaptive_empire_context(
             inbound_map=inbound_map,
             rem_q_map=rem_q_map,
             rem_research_sec=rem_research_sec,
+            pig_unprofitable=pig_unprofitable,
         )
 
     flying_cargo = [cargo for cargo, _d, _o, _r in _friendly_cargo_flights(state)]
@@ -358,6 +363,19 @@ def _build_adaptive_empire_context(
     emp_need_metal, pooled_metal = _empire_need_and_pool("metal")
     donor_gap = max(0, emp_need_metal - pooled_metal)
     emp_need_pig, pooled_pig = _empire_need_and_pool("pig_iron")
+    pig_keep_by_pid = (
+        compute_empire_pig_keep_map(
+            state,
+            normal_planets,
+            cfg,
+            waiting_ai=waiting_ai,
+            ready_ai=ready_ai,
+            ai_plan_result=ai_plan_result,
+            now_ts=ref_now,
+        )
+        if (enable_surplus_smelting and cfg is not None and ai_plan_result is not None)
+        else {}
+    )
     return _AdaptiveEmpireContext(
         inbound_map=inbound_map,
         rem_q_map=rem_q_map,
@@ -370,5 +388,7 @@ def _build_adaptive_empire_context(
         empire_pig_short=pooled_pig < emp_need_pig,
         empire_pig_tight=pooled_pig < emp_need_pig * EMPIRE_SMELT_HOLD_RATIO,
         surplus_smelting=enable_surplus_smelting,
+        pig_unprofitable=pig_unprofitable,
         pig_mined_by_pid=_pig_mined_by_planet(state, normal_planets) if enable_surplus_smelting else {},
+        pig_keep_by_pid=pig_keep_by_pid,
     )

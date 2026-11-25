@@ -211,6 +211,8 @@ class StrategyConfig:
     ai_resource_spare_pct: float = 10.0
     ai_adaptive_execution: bool = False
     ai_use_measured_travel_law: bool = True
+    ai_pig_build_value_enabled: bool = True
+    transport_dispatch_delay_minutes: float = 30.0
     ga_population_size: int = 24
     ga_generations: int = 12
     ga_mutation_rate: float = 0.25

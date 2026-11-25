@@ -46,7 +46,10 @@ def build_sim_payback_setup(
     val_mode = normalize_planner_valuation(valuation_mode, default="merchant")
     pb_hours = max(0.0, coerce_finite_float(payback_window_hours, 0.0)) if val_mode == "starbase" else 0.0
     if val_mode == "starbase":
-        price_w = coerce_price_vector(starbase_prices) or compute_problem_starbase_prices(problem)[0]
+        price_w = (
+            coerce_price_vector(starbase_prices)
+            or compute_problem_starbase_prices(problem, payback_window_hours=pb_hours)[0]
+        )
     else:
         price_w = merchant_rates
     pb_econ_bldg = [

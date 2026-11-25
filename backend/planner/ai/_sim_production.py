@@ -23,6 +23,38 @@ from backend.planner.config_optimizer import (
 )
 
 
+def compute_sim_attack_vectors(
+    planets: Sequence[Mapping[str, object]],
+    attack_income: Mapping[str, float],
+    slot_attack_income: Mapping[str, float] | None,
+    fixed_cc: int | None,
+) -> tuple[Vec4, Vec4, Vec4]:
+    """Compute fixed, per-slot, and initial-slot-scaled hourly attack-income vectors."""
+
+    def _vec(src: Mapping[str, float] | None) -> Vec4:
+        m = src or {}
+        return (
+            float(m.get("pig_iron", 0.0)),
+            float(m.get("metal", 0.0)),
+            float(m.get("kryptonite", 0.0)),
+            float(m.get("spice", 0.0)),
+        )
+
+    fixed_atk, slot_atk = _vec(attack_income), _vec(slot_attack_income)
+    start_slots = sum(
+        1 + (int_mapping(p.get("levels")).get("b10", 0) if fixed_cc is None else fixed_cc)
+        for p in planets
+        if bool(p.get("founded"))
+    )
+    attack: Vec4 = (
+        fixed_atk[0] + start_slots * slot_atk[0],
+        fixed_atk[1] + start_slots * slot_atk[1],
+        fixed_atk[2] + start_slots * slot_atk[2],
+        fixed_atk[3] + start_slots * slot_atk[3],
+    )
+    return fixed_atk, slot_atk, attack
+
+
 class ProductionModel:
     """Caches building/solar flows and evaluates empire production, loot supply, and durations."""
 
