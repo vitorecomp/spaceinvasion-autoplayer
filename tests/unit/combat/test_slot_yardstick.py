@@ -6,13 +6,21 @@ import pytest
 
 from backend.combat.flight import estimate_fleet_flight_seconds, flight_slot_value_per_hour
 from backend.combat.slot_yardstick import (
+    classify_queue_mission,
     compute_colony_slot_cap,
     format_slot_yardstick_hold_tag,
     is_low_value_flight,
     summarize_slot_yardstick,
 )
 from backend.core.config import StrategyConfig
-from backend.core.model import EnergyBalance, GameState, PlanetState, QueueJob, Resources
+from backend.core.model import (
+    EnergyBalance,
+    GameState,
+    PlanetState,
+    QueueJob,
+    Resources,
+    extract_in_flight_recycle_coords,
+)
 
 
 def _planet(
@@ -272,3 +280,104 @@ def test_in_flight_attack_never_counts_as_low_class() -> None:
     assert c101 is not None
     assert c101.in_flight_high == 1
     assert c101.in_flight_low == 1
+
+
+def test_live_queue_shapes_with_recyclers_classify_high_and_event_separately_from_low() -> None:
+    p1 = _planet(101, "02:380:12", b10=14, ships={"s11": 50, "s3": 20})
+    queues = (
+        QueueJob(
+            category="fleet",
+            name="Transport → [02:381:10] #TE Planet",
+            remaining_text="45m",
+            remaining_seconds=2700.0,
+            detail="Outbound · 60 Recycler, 10 Large transport",
+            origin_coords="02:380:12",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Station → [02:381:04] Colony",
+            remaining_text="50m",
+            remaining_seconds=3000.0,
+            detail="Outbound · 15 Recycler",
+            origin_coords="02:380:12",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Recycle → [02:385:09] Debris",
+            remaining_text="12h",
+            remaining_seconds=43_200.0,
+            detail="Outbound · 3 Recycler",
+            origin_coords="02:380:12",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Recycle → [02:386:02] Debris",
+            remaining_text="1h",
+            remaining_seconds=3600.0,
+            detail="Outbound · 2 Recycler",
+            origin_coords="02:380:12",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Attack → [02:357:08] Spacia Planet",
+            remaining_text="30m",
+            remaining_seconds=1800.0,
+            detail="Outbound · 40 Large transport, 10 Transmitter",
+            origin_coords="02:380:12",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Attack → [02:358:02] Recycle Hub",
+            remaining_text="35m",
+            remaining_seconds=2100.0,
+            detail="Outbound · 20 Large transport",
+            origin_coords="02:380:12",
+        ),
+    )
+    assert [classify_queue_mission(q) for q in queues] == [
+        "TRANSPORT",
+        "STATION",
+        "RECYCLE",
+        "RECYCLE",
+        "ATTACK",
+        "ATTACK",
+    ]
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=1_700_000_000.0,
+        active_planet_id=101,
+        planets=(p1,),
+        active_queues=queues,
+        raid_stats={
+            "slot_yardstick_history": {
+                "empire": {
+                    "hi_count_24h": 10,
+                    "hi_rt_count": 10,
+                    "hi_mean_rt_h": 2.0,
+                    "r_hi": 200_000.0,
+                    "r_hi_count": 10,
+                },
+                "by_planet": {
+                    "101": {
+                        "hi_count_24h": 10,
+                        "hi_rt_count": 10,
+                        "hi_mean_rt_h": 2.0,
+                        "r_hi": 200_000.0,
+                        "r_hi_count": 10,
+                    }
+                },
+                "recent_classes": [
+                    {"pid": 101, "kind": "RECYCLE", "target_coords": "02:385:09", "slot_class": "low"},
+                    {"pid": 101, "kind": "RECYCLE", "target_coords": "02:386:02", "slot_class": "event"},
+                ],
+            }
+        },
+    )
+    assert extract_in_flight_recycle_coords(st) == {"02:385:09", "02:386:02"}
+    snap = summarize_slot_yardstick(st, StrategyConfig(slot_yardstick_enabled=True))
+    c101 = snap.colony_for(101)
+    assert c101 is not None
+    assert (c101.in_flight_high, c101.in_flight_low, c101.in_flight_event) == (4, 1, 1)
+    assert (snap.empire.in_flight_high, snap.empire.in_flight_low, snap.empire.in_flight_event) == (4, 1, 1)

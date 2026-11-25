@@ -16,7 +16,7 @@ from backend.db.models import ActionHistory, LootRecycleHourly, PlanEvalSample
 from backend.db.queries import query_raid_stats_detailed
 from backend.planner import ai as ai_mod
 from backend.planner import config_optimizer as co_mod
-from backend.planner._slot_saturation import is_planet_slot_saturated
+from backend.planner._slot_saturation import is_planet_slot_saturated, planet_live_high_p01_in_flight
 from backend.planner.ai._runner_params import detect_ai_config_drift, slot_saturation_settings_effective_key
 from backend.planner.heuristics import plan_actions
 from backend.runtime.api.payloads.strategy_config import StrategyConfigData
@@ -574,3 +574,23 @@ def test_db_query_slot_saturation_48h_and_drift_config(tmp_path: Path) -> None:
         assert run_p["ai_slot_saturation_enabled"] is False
     finally:
         bridge.close()
+
+
+def test_slot_saturation_live_high_counts_transports_and_stations_with_recyclers() -> None:
+    now_ts = 1_700_000_000.0
+    p1 = _planet(101, "02:380:12", "Hub", b10=10)
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="SatTest",
+        timestamp=now_ts,
+        planets=(p1,),
+        active_planet_id=101,
+        active_queues=(
+            _flight_job("Transport", p1.coords, "02:381:10", now_ts + 600.0, detail="Outbound · 60 Recycler"),
+            _flight_job("Station", p1.coords, "02:381:04", now_ts + 600.0, detail="Outbound · 15 Recycler"),
+            _flight_job("Recycle", p1.coords, "02:385:09", now_ts + 600.0, detail="Outbound · 3 Recycler"),
+            _flight_job("Attack", p1.coords, "02:357:08", now_ts + 600.0, detail="Outbound · 40 Large transport"),
+        ),
+    )
+    assert planet_live_high_p01_in_flight(st, p1) == 3

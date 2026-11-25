@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from backend.combat._slot_yardstick_queue import _classify_queue_mission
 from backend.core.coercion import coerce_int
 from backend.core.coords import extract_coords_from_text, normalize_coords
-from backend.core.model import GameState, QueueJob, is_in_flight_fleet_job, normalize_planet_type
+from backend.core.model import GameState, classify_queue_mission, is_in_flight_fleet_job, normalize_planet_type
 
 _HIGH_LIVE_MISSIONS: frozenset[str] = frozenset(
     {"ATTACK", "ALIEN_ATTACK", "TRANSPORT", "STATION", "COLONIZE", "ESCAPE_FLIGHT"}
@@ -148,21 +147,6 @@ def planet_effective_slot_limit(
     return cur_slots, cur_slots + max(0, after_b10 - cur_b10)
 
 
-def _classify_saturation_mission(job: object) -> str:
-    if isinstance(job, QueueJob):
-        by_name = _classify_queue_mission(QueueJob(category=job.category, name=job.name, detail=""))
-        if by_name != "OTHER":
-            return by_name
-        return _classify_queue_mission(job)
-    fake = QueueJob(category="fleet", name=str(getattr(job, "name", "") or ""), detail="")
-    by_name = _classify_queue_mission(fake)
-    if by_name != "OTHER":
-        return by_name
-    return _classify_queue_mission(
-        QueueJob(category="fleet", name=fake.name, detail=str(getattr(job, "detail", "") or ""))
-    )
-
-
 def planet_live_high_p01_in_flight(state: object, planet: object) -> int:
     """Count live in-flight high-value / P0 / P1 fleets originating from `planet`."""
     pid, coords = _planet_id_and_coords(planet)
@@ -188,7 +172,7 @@ def planet_live_high_p01_in_flight(state: object, planet: object) -> int:
                 continue
         elif default_pid != pid:
             continue
-        mission = _classify_saturation_mission(q)
+        mission = classify_queue_mission(q)
         if mission not in _HIGH_LIVE_MISSIONS:
             continue
         if mission == "ATTACK" and recent_maps:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import dataclasses
 from dataclasses import dataclass
 import re
@@ -39,9 +40,49 @@ from backend.core.coercion import coerce_int, safe_key
 from backend.core.coords import extract_coords_from_text
 
 _COORD_TRIPLE_RE = re.compile(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", re.ASCII)
+_MISSION_PREFIX_RE = re.compile(r"^\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ -]*?)\s*(?:→|↩|->|<-|\[|\(|\d|$)")
 _SPY_QUEUE_MARKERS: tuple[str, ...] = ("spy", "spio", "espionage", "probe")
 _COLONIZE_TOKENS: tuple[str, ...] = ("coloniz", "koloni", "siedel")
 _RECYCLE_TOKENS: tuple[str, ...] = ("recycl", "rubble", "debris", "harvest", "abbau", "trümmer", "truemmer")
+
+
+def _classify_mission_text(text: str) -> str:
+    txt = text.lower()
+    if any(tok in txt for tok in _RECYCLE_TOKENS):
+        return "RECYCLE"
+    if "alien" in txt:
+        return "ALIEN_ATTACK"
+    if "attack" in txt or "angriff" in txt:
+        return "ATTACK"
+    if "transport" in txt:
+        return "TRANSPORT"
+    if "station" in txt:
+        return "STATION"
+    if any(tok in txt for tok in _SPY_QUEUE_MARKERS):
+        return "SPY"
+    if any(tok in txt for tok in _COLONIZE_TOKENS):
+        return "COLONIZE"
+    if "escape" in txt or "save" in txt:
+        return "ESCAPE_FLIGHT"
+    return "OTHER"
+
+
+def classify_queue_mission(job: QueueJob | Mapping[str, object] | None) -> str:
+    """Classify a fleet ``QueueJob`` by mission name first, falling back to ``detail`` only for ``OTHER``."""
+    if job is None:
+        return "OTHER"
+    if isinstance(job, Mapping):
+        raw_name = job.get("name")
+        raw_detail = job.get("detail")
+    else:
+        raw_name = job.name
+        raw_detail = job.detail
+    name = safe_state_str(raw_name)
+    pre_m = _MISSION_PREFIX_RE.match(name)
+    by_name = _classify_mission_text(pre_m.group(1) if pre_m is not None else name)
+    if by_name != "OTHER":
+        return by_name
+    return _classify_mission_text(safe_state_str(raw_detail))
 
 
 @dataclass(frozen=True)
@@ -87,10 +128,7 @@ def is_in_flight_fleet_job(job: QueueJob) -> bool:
 
 def is_in_flight_spy_job(job: QueueJob) -> bool:
     """Return True when an in-flight fleet ``QueueJob`` represents a SPY / espionage probe mission."""
-    if not is_in_flight_fleet_job(job):
-        return False
-    txt = f"{safe_state_str(job.name)} {safe_state_str(job.detail)}".lower()
-    return any(tok in txt for tok in _SPY_QUEUE_MARKERS)
+    return is_in_flight_fleet_job(job) and classify_queue_mission(job) == "SPY"
 
 
 def count_in_flight_fleets_for_planet(state: GameState, planet: PlanetState | None) -> int:
@@ -128,11 +166,11 @@ def extract_in_flight_colonize_coords(state: GameState) -> set[str]:
     """Return normalized ``GG:SSS:PP`` coordinates of outbound in-flight ``COLONIZE`` missions."""
     out: set[str] = set()
     for q in state.active_queues:
-        if not is_in_flight_fleet_job(q):
+        if not is_in_flight_fleet_job(q) or classify_queue_mission(q) != "COLONIZE":
             continue
         combined = f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"
         low = combined.lower()
-        if "return" in low or "rück" in low or "rueck" in low or not any(tok in low for tok in _COLONIZE_TOKENS):
+        if "return" in low or "rück" in low or "rueck" in low or "↩" in combined:
             continue
         for m in _COORD_TRIPLE_RE.finditer(combined):
             g, s, p = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -145,12 +183,9 @@ def extract_in_flight_recycle_coords(state: GameState) -> set[str]:
     """Return normalized ``GG:SSS:PP`` target coordinates of in-flight ``RECYCLE`` missions."""
     out: set[str] = set()
     for q in state.active_queues:
-        if not is_in_flight_fleet_job(q):
+        if not is_in_flight_fleet_job(q) or classify_queue_mission(q) != "RECYCLE":
             continue
         combined = f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"
-        low = combined.lower()
-        if not any(tok in low for tok in _RECYCLE_TOKENS):
-            continue
         for m in _COORD_TRIPLE_RE.finditer(combined):
             g, s, p = int(m.group(1)), int(m.group(2)), int(m.group(3))
             if 1 <= g <= 14 and 1 <= s <= 400 and 1 <= p <= 16:
@@ -244,6 +279,7 @@ __all__ = [
     "TutorialStatus",
     "TutorialTask",
     "UnitOffer",
+    "classify_queue_mission",
     "count_allocated_normal_planets",
     "count_in_flight_fleets_for_planet",
     "count_in_flight_ships_by_planet",

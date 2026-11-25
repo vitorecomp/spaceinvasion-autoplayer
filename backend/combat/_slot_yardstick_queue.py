@@ -7,14 +7,14 @@ import re
 
 from backend.core.catalog import safe_int
 from backend.core.coords import extract_coords_from_text, normalize_coords
-from backend.core.model import GameState, QueueJob, is_in_flight_fleet_job
+from backend.core.model import GameState, classify_queue_mission, is_in_flight_fleet_job
 
 _REASON_RPH_RE = re.compile(r"(\d[\d,]*)\s*res/h", re.IGNORECASE | re.ASCII)
 _REASON_RT_RE = re.compile(
     r"(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s\s*)?RT\b",
     re.IGNORECASE | re.ASCII,
 )
-_RECYCLE_MARKERS: tuple[str, ...] = ("recycl", "rubble", "debris", "harvest", "abbau", "trümmer", "truemmer")
+_classify_queue_mission = classify_queue_mission
 
 
 def parse_reason_rph(reason: object) -> float | None:
@@ -40,36 +40,19 @@ def parse_reason_rt_seconds(reason: object) -> float | None:
     return float(total) if total > 0 else None
 
 
-def _classify_queue_mission(job: QueueJob) -> str:
-    txt = f"{job.name or ''} {job.detail or ''}".lower()
-    if any(tok in txt for tok in _RECYCLE_MARKERS):
-        return "RECYCLE"
-    if "alien" in txt:
-        return "ALIEN_ATTACK"
-    if "attack" in txt or "angriff" in txt:
-        return "ATTACK"
-    if "transport" in txt:
-        return "TRANSPORT"
-    if "station" in txt:
-        return "STATION"
-    if any(tok in txt for tok in ("spy", "spio", "espionage", "probe")):
-        return "SPY"
-    if any(tok in txt for tok in ("coloniz", "koloni", "siedel")):
-        return "COLONIZE"
-    if "escape" in txt or "save" in txt:
-        return "ESCAPE_FLIGHT"
-    return "OTHER"
-
-
-def match_in_flight_classes(state: GameState, recent_classes: object) -> tuple[dict[int, int], dict[int, int]]:
-    """Return `(in_flight_high_by_pid, in_flight_low_by_pid)` across `state.planets`."""
+def match_in_flight_classes(
+    state: GameState, recent_classes: object
+) -> tuple[dict[int, int], dict[int, int], dict[int, int]]:
+    """Return `(in_flight_high_by_pid, in_flight_low_by_pid, in_flight_event_by_pid)` across `state.planets`."""
     pid_by_coords: dict[str, int] = {}
     high_by_pid: dict[int, int] = {}
     low_by_pid: dict[int, int] = {}
+    event_by_pid: dict[int, int] = {}
     for p in state.planets or ():
         pid = int(p.planet_id)
         high_by_pid[pid] = 0
         low_by_pid[pid] = 0
+        event_by_pid[pid] = 0
         norm_c = normalize_coords(str(p.coords or ""))
         if norm_c:
             pid_by_coords[norm_c] = pid
@@ -82,7 +65,7 @@ def match_in_flight_classes(state: GameState, recent_classes: object) -> tuple[d
         pid = pid_by_coords.get(extract_coords_from_text(str(job.origin_coords or "")), default_pid)
         if pid not in high_by_pid:
             continue
-        mission = _classify_queue_mission(job)
+        mission = classify_queue_mission(job)
         dest_c = extract_coords_from_text(str(job.name or ""))
         matched_class: str | None = None
         if mission in ("ATTACK", "TRANSPORT"):
@@ -97,7 +80,7 @@ def match_in_flight_classes(state: GameState, recent_classes: object) -> tuple[d
                 if dest_c and rec_target and rec_target != dest_c:
                     continue
                 cls_s = str(rec.get("slot_class") or "").lower()
-                if cls_s in ("high", "low"):
+                if cls_s in ("high", "low", "event"):
                     used_recent.add(idx)
                     matched_class = cls_s
                     break
@@ -105,9 +88,11 @@ def match_in_flight_classes(state: GameState, recent_classes: object) -> tuple[d
             matched_class = "low" if mission == "RECYCLE" else "high"
         if matched_class == "low":
             low_by_pid[pid] += 1
+        elif matched_class == "event":
+            event_by_pid[pid] += 1
         else:
             high_by_pid[pid] += 1
-    return high_by_pid, low_by_pid
+    return high_by_pid, low_by_pid, event_by_pid
 
 
-__all__ = ["match_in_flight_classes", "parse_reason_rph", "parse_reason_rt_seconds"]
+__all__ = ["classify_queue_mission", "match_in_flight_classes", "parse_reason_rph", "parse_reason_rt_seconds"]

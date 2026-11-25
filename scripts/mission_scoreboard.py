@@ -566,6 +566,12 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
     key_txt = ", ".join(str(k) for k in ms_keys) if isinstance(ms_keys, Sequence) and ms_keys else "none"
     ms_missions = _json_obj(sl.get("missions_mean"))
     mission_txt = ", ".join(f"{k} {_f(v, 0.0):.1f}" for k, v in list(ms_missions.items())[:5]) or "-"
+    ev_peak = sl.get("in_flight_event_peak")
+    ev_tail = (
+        f" / event {_num(sl.get('in_flight_event_mean'), digits=1)} (peak {ev_peak})"
+        if isinstance(ev_peak, int) and ev_peak > 0
+        else ""
+    )
 
     return [
         f"{rec.get('date')}: {start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M} UTC, "
@@ -592,7 +598,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"(peak {sl.get('in_flight_high_peak') if sl.get('in_flight_high_peak') is not None else '-'}) / "
         f"low {_num(sl.get('in_flight_low_mean'), digits=1)} "
         f"(peak {sl.get('in_flight_low_peak') if sl.get('in_flight_low_peak') is not None else '-'}, "
-        f"cap {_num(sl.get('low_cap_mean'), digits=0)}) of {_num(sl.get('max_slots_mean'), digits=0)}; "
+        f"cap {_num(sl.get('low_cap_mean'), digits=0)}){ev_tail} of {_num(sl.get('max_slots_mean'), digits=0)}; "
         f"missions {mission_txt}",
         f"  hub loans & convoys          loans {int(_f(hub.get('loans'), 0.0))} "
         f"({_num(hub.get('loans_cargo_total'), scale=1e6, digits=2, suffix='M')}, "

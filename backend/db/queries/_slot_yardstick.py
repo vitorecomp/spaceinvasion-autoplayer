@@ -129,7 +129,7 @@ def query_slot_yardstick_history_24h(session: Session, *, now: float) -> dict[st
         cls_raw = str(details.get("slot_class") or "").strip().lower()
         if kind_u in ("STATION", "TRANSPORT"):
             slot_cls = "high"
-        elif cls_raw in ("high", "low"):
+        elif cls_raw in ("high", "low", "event"):
             slot_cls = cls_raw
         else:
             slot_cls = "low" if kind_u == "RECYCLE" else "high"

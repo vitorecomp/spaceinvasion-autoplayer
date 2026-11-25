@@ -13,7 +13,15 @@ import re
 
 from backend.core.coercion import coerce_int
 from backend.core.coords import extract_coords_from_text
-from backend.core.model import GameState, PlanetState, PlannedAction, QueueJob, Resources, is_in_flight_fleet_job
+from backend.core.model import (
+    GameState,
+    PlanetState,
+    PlannedAction,
+    QueueJob,
+    Resources,
+    classify_queue_mission,
+    is_in_flight_fleet_job,
+)
 
 FLEET_ACTION_KINDS: frozenset[str] = frozenset({"ATTACK", "RECYCLE", "SPY", "TRANSPORT", "STATION", "COLONIZE"})
 FLEET_BASE_ID: int = 10
@@ -36,10 +44,14 @@ def _cargo_total(res: Resources | None) -> int:
 
 
 def mission_of(job: QueueJob) -> tuple[str, bool]:
-    """Return `(mission, returning)` of a fleet job, read from its name (`"Attack ↩ [02:358:15] ..."`)."""
+    """Return `(mission, returning)` of a fleet job via the canonical `classify_queue_mission` helper."""
     name = str(job.name or "")
-    match = _MISSION_RE.match(name)
-    mission = (match.group(1) if match else name).strip().lower().replace(" ", "_") or "unknown"
+    canonical = classify_queue_mission(job)
+    if canonical != "OTHER":
+        mission = canonical.lower()
+    else:
+        match = _MISSION_RE.match(name)
+        mission = (match.group(1) if match else name).strip().lower().replace(" ", "_") or "unknown"
     detail = str(job.detail or "")
     return mission[:32], ("↩" in name or detail.strip().lower().startswith("returning"))
 

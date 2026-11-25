@@ -16,7 +16,15 @@ from backend.db.repos._helpers import RESOURCE_KEYS, to_float, to_int
 
 _WINDOW_SECONDS: float = 48.0 * 3600.0
 _LOOKBACK_BUFFER_SECONDS: float = 12.0 * 3600.0
-_HIGH_MISSIONS: tuple[str, ...] = ("attack", "transport", "station", "escape", "colonize")
+_HIGH_MISSIONS: tuple[str, ...] = (
+    "attack",
+    "transport",
+    "station",
+    "escape",
+    "escape_flight",
+    "colonize",
+    "alien_attack",
+)
 _FLEET_KINDS: tuple[str, ...] = ("ATTACK", "RECYCLE", "TRANSPORT", "STATION", "SPY", "COLONIZE", "ESCAPE_FLIGHT")
 _MIN_MARGINAL_SAMPLES: int = 3
 

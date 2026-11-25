@@ -212,19 +212,47 @@ def test_slots_hub_logistics_and_manual_settings_separation() -> None:
     slot_rows: list[SlotSampleRow] = [
         (
             DAY0 + 60.0,
-            {"max_slots": 130.0, "in_flight_high": 12.0, "in_flight_low": 50.0, "low_cap": 70.0},
+            {
+                "max_slots": 130.0,
+                "in_flight_high": 12.0,
+                "in_flight_low": 50.0,
+                "in_flight_event": 2.0,
+                "low_cap": 70.0,
+            },
             {"recycle": 45.0, "attack": 10.0},
         ),
         (
             DAY0 + 120.0,
-            {"max_slots": 130.0, "in_flight_high": 20.0, "in_flight_low": 60.0, "low_cap": 70.0},
+            {
+                "max_slots": 130.0,
+                "in_flight_high": 20.0,
+                "in_flight_low": 60.0,
+                "in_flight_event": 4.0,
+                "low_cap": 70.0,
+            },
             {"recycle": 55.0, "attack": 14.0},
         ),
     ]
     slots = slots_for_day(slot_rows, day)
     assert slots["in_flight_high_mean"] == pytest.approx(16.0) and slots["in_flight_high_peak"] == 20
     assert slots["in_flight_low_mean"] == pytest.approx(55.0) and slots["in_flight_low_peak"] == 60
+    assert slots["in_flight_event_mean"] == pytest.approx(3.0) and slots["in_flight_event_peak"] == 4
     assert slots["missions_mean"] == {"recycle": 50.0, "attack": 12.0}
+    rendered_ev = format_scoreboard(
+        {
+            "days": [
+                {
+                    "date": "2026-11-24",
+                    "start_ts": DAY0,
+                    "end_ts": DAY1,
+                    "hours": 24.0,
+                    "running_hours": 24.0,
+                    "slots": slots,
+                }
+            ]
+        }
+    )
+    assert "event 3.0 (peak 4)" in rendered_ev
 
     transports: list[TransportRow] = [
         (DAY0 + 600.0, 1, "02:380:12", 2, "02:381:07", "loan", {"pig_iron": 500_000.0}, 1200.0),
