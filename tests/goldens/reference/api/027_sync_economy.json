@@ -765,6 +765,15 @@
      "today_day_key": "2023-11-14",
      "total_activations": 0
     },
+    "event_calendar": {
+     "active_end": null,
+     "active_event": null,
+     "active_name": null,
+     "active_start": null,
+     "entries": [],
+     "has_boost": false,
+     "unknown_rows": []
+    },
     "history": [],
     "hub_convoy": {
      "flights_24h": 0,
@@ -823,6 +832,27 @@
      "consecutive_refusals": 0,
      "pending_flights": []
     },
+    "rubble_event": {
+     "active": false,
+     "bypass_low_cap": true,
+     "calendar_enabled": true,
+     "clears_in_window": 0,
+     "clears_since_space_pass_read": 0,
+     "effective_done": 0,
+     "enabled": true,
+     "event_active": false,
+     "event_end": null,
+     "event_start": null,
+     "free_collected": false,
+     "goal": 100,
+     "max_concurrent_slots": 0,
+     "remaining": 100,
+     "space_pass_done": 0
+    },
+    "rubble_event_progress": {
+     "clears_in_window": 0,
+     "clears_since_space_pass_read": 0
+    },
     "shipyard_orders": {},
     "slot_yardstick_history": {
      "by_planet": {},
@@ -836,6 +866,17 @@
       "raid_r_hi_count": 0
      },
      "recent_classes": []
+    },
+    "space_pass_status": {
+     "attempted_claims": {},
+     "claimed_keys": [],
+     "due": true,
+     "enabled": true,
+     "read_day": "",
+     "read_ts": 0.0,
+     "runtime": null,
+     "tasks": [],
+     "today_day_key": "2023-11-14"
     },
     "starbase_station_cooldowns": {},
     "synth_status": {
@@ -1085,6 +1126,15 @@
     },
     "universe_status": {
      "day": "2023-11-14",
+     "event_calendar": {
+      "active_end": null,
+      "active_event": null,
+      "active_name": null,
+      "active_start": null,
+      "entries": [],
+      "has_boost": false,
+      "unknown_rows": []
+     },
      "planet_limit": null,
      "read_ts": 1700000000.0,
      "shop_extra": null

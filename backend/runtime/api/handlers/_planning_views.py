@@ -6,14 +6,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from backend.combat.points import build_combat_overview
-from backend.combat.slot_yardstick import summarize_slot_yardstick
 from backend.core.config import normalize_planner_mode
 from backend.planner.eta import build_buildings_eta
 from backend.planner.graph import build_action_graph, merge_strategy_config_overrides
-from backend.planner.heuristics import summarize_hub_convoy, summarize_hub_lender, summarize_raid_cargo
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
 from backend.runtime.bridge._helpers import parse_command_int, redact_api_payload, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._helpers_validation import validate_config_patch
@@ -213,10 +212,7 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
                 history=bridge.ctx.rank_samples,
             )
             if isinstance(combat, dict):
-                combat["raid_cargo"] = summarize_raid_cargo(disp_st, bridge.ctx.strategy_config)
-                combat["hub_convoy"] = summarize_hub_convoy(disp_st, bridge.ctx.strategy_config)
-                combat["hub_lender"] = summarize_hub_lender(disp_st, bridge.ctx.strategy_config)
-                combat["slot_yardstick"] = summarize_slot_yardstick(disp_st, bridge.ctx.strategy_config).to_dict()
+                attach_combat_planner_summaries(combat, disp_st, bridge.ctx.strategy_config)
             return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
@@ -234,10 +230,7 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
             history=bridge.ctx.rank_samples,
         )
         if isinstance(combat, dict):
-            combat["raid_cargo"] = summarize_raid_cargo(disp_st, bridge.ctx.strategy_config)
-            combat["hub_convoy"] = summarize_hub_convoy(disp_st, bridge.ctx.strategy_config)
-            combat["hub_lender"] = summarize_hub_lender(disp_st, bridge.ctx.strategy_config)
-            combat["slot_yardstick"] = summarize_slot_yardstick(disp_st, bridge.ctx.strategy_config).to_dict()
+            attach_combat_planner_summaries(combat, disp_st, bridge.ctx.strategy_config)
         return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
     with bridge.ctx.lock:

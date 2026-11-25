@@ -14,6 +14,7 @@ from backend.combat.slot_yardstick import (
     parse_reason_rph,
 )
 from backend.core.config import StrategyConfig
+from backend.core.event_rules import is_rubble_event_action
 from backend.core.model import GameState, PlanetState
 from backend.core.raid_slots import is_large_raid, is_priority_raid_slot_action
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
@@ -38,6 +39,7 @@ class _SlotReservations:
     col_res_by_planet: dict[int, int]
     st_res_by_planet: dict[int, int]
     yardstick: SlotYardstickSnapshot | None = None
+    rubble_bypass_low_cap: bool = False
 
     def spy_res_for(self, ctx: _FleetContext, p_obj: PlanetState) -> int:
         has_spy_demand_p = (
@@ -73,15 +75,11 @@ class _SlotReservations:
         return max(0, col.low_cap - col.in_flight_low - max(0, int(dispatched_low)))
 
     def is_low_value_for(
-        self,
-        p_obj: PlanetState,
-        *,
-        kind: str,
-        priority: str,
-        rph: float,
-        is_priority: bool = False,
+        self, p_obj: PlanetState, *, kind: str, priority: str, rph: float, is_priority: bool = False, reason: str = ""
     ) -> bool:
         if self.yardstick is None or not self.yardstick.enabled:
+            return False
+        if self.rubble_bypass_low_cap and reason.startswith("Rubblefields event:"):
             return False
         col = self.yardstick.colony_for(p_obj.planet_id)
         if col is None or not col.cap_active:
@@ -133,7 +131,9 @@ class _SlotReservations:
             kind=act.kind,
             priority=act.priority,
             rph=eff_rph,
-            is_priority=is_priority_raid_slot_action(act),
+            is_priority=is_priority_raid_slot_action(act)
+            or (self.rubble_bypass_low_cap and is_rubble_event_action(act)),
+            reason=act.reason,
         ):
             rem_low = self.free_low_slots(ctx, p_obj, dispatched_low=low_dispatched)
             if rem_low is not None and rem_low <= 0 and self.yardstick is not None:

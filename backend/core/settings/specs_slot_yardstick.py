@@ -60,6 +60,87 @@ SLOT_YARDSTICK_SPECS: tuple[SettingSpec, ...] = (
             "Default 0.0 leaves uncontested harvest slots uncapped so free slots still collect rubble."
         ),
     ),
+    SettingSpec(
+        key="harvest_floor_r_hi_share",
+        title="Harvest Floor (Colony High-Yield Share)",
+        group="combat",
+        kind="float",
+        default=0.0,
+        min_value=0.0,
+        max_value=5.0,
+        step=0.05,
+        unit="share",
+        control="number",
+        bounds_label="default: 0.0 (off) · >= 0 share",
+        summary="Optional RECYCLE res/h floor as a share of R_hi for slot-bound regimes (0 disables).",
+        mechanics_help=(
+            "For a slot-bound regime: derives a per-colony RECYCLE floor equal to harvest_floor_r_hi_share * "
+            "R_hi(colony) (falling back to empire R_hi), where R_hi is median res/h of recent ATTACK/TRANSPORT "
+            "flights. Default 0.0 (replay rejected 138/139 recycles at 0.10 under R_hi=297,847 when pages, not slots, "
+            "were scarce)."
+        ),
+    ),
+    SettingSpec(
+        key="event_calendar_enabled",
+        title="Weekly Event Calendar Dispatch",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Read weekly events from internalUniverse and expose event rules on raid_stats/dashboard.",
+        mechanics_help=(
+            "Parses the Event Rotation block during the existing daily internalUniverse read and maps "
+            "the active event week to rule overrides without extra page requests."
+        ),
+    ),
+    SettingSpec(
+        key="rubble_event_enabled",
+        title="Rubblefields Event Week Optimization",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Prioritize nearest single-flight full rubblefield clears during Rubblefields event weeks.",
+        mechanics_help=(
+            "When Rubblefields week is active and the Space Pass 'Recycle 100 full rubblefields' task is "
+            "below goal, ranks debris fields emptyable in one flight nearest-first, counts finished clears "
+            "from recycle reports, and reverts automatically once the goal is reached."
+        ),
+    ),
+    SettingSpec(
+        key="rubble_event_bypass_low_cap",
+        title="Rubblefields Event Bypasses Low Cap",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Let Space-Pass-qualifying single-shot Rubblefields clears bypass low_cap during the event.",
+        mechanics_help=(
+            "When true during an active Rubblefields week below Space Pass goal, single-flight full "
+            "rubble clears up to the remaining goal bypass the colony low-value slot cap and harvest floor."
+        ),
+    ),
+    SettingSpec(
+        key="rubble_event_max_concurrent_slots",
+        title="Rubblefields Event Max Concurrent Slots",
+        group="combat",
+        kind="int",
+        default=0,
+        min_value=0,
+        max_value=100,
+        step=1,
+        unit="slots",
+        control="number",
+        bounds_label="default: 0 (auto) · 0–100 slots",
+        summary="Maximum simultaneous single-shot Rubblefields event flights across the empire (0 = remaining goal).",
+        mechanics_help=(
+            "Caps concurrent Rubblefields event harvests across all colonies when > 0. Default 0 allows up to "
+            "the remaining Space Pass goal within free colony fleet slots."
+        ),
+    ),
 )
 
 __all__ = ["SLOT_YARDSTICK_SPECS"]

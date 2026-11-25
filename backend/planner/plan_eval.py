@@ -18,6 +18,7 @@ from backend.core.alien_status import summarize_alien_for_plan_eval
 from backend.core.catalog import mine_production_per_hour
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
+from backend.core.event_rules import summarize_event_rubble
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.planner.heuristics._hub_convoy import summarize_hub_convoy
 from backend.planner.heuristics._hub_lender import summarize_hub_lender
@@ -302,6 +303,7 @@ def build_plan_eval_sample(
         "hub_convoy": summarize_hub_convoy(state, config, actions=actions, now_ts=now_ts),
         "hub_lender": summarize_hub_lender(state, config, actions=actions, now_ts=now_ts),
         "slot_yardstick": summarize_slot_yardstick(state, config, fleet_slot_limits=slot_limits).empire.to_dict(),
+        "event_rubble": summarize_event_rubble(state, config, now_ts=now_ts),
         "starbases": summarize_starbases(state, config, now_ts=now_ts),
         "starbase_shipyards": summarize_starbase_shipyards(state, config, existing_plan=actions),
         "alien": summarize_alien_for_plan_eval(alien_status, now_ts=now_ts),
