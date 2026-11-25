@@ -55,6 +55,21 @@ def _extract_page_sample(ts: float, raw_empire: object) -> PageSample | None:
     return (float(ts), boot_id, clean)
 
 
+def _extract_gate_galaxy_views(raw_details: object) -> int:
+    det_obj: object = raw_details
+    if isinstance(raw_details, str) and raw_details.strip():
+        try:
+            det_obj = json.loads(raw_details)
+        except (ValueError, TypeError):
+            return 0
+    if isinstance(det_obj, Mapping):
+        return max(
+            0,
+            to_int(det_obj.get("galaxy_views_since_previous_gate", det_obj.get("galaxy_views_since_gate")), 0),
+        )
+    return 0
+
+
 def query_page_cost_economics_7d(session: Session, *, now: float) -> dict[str, object]:
     """Query 7-day gate downtime, page ledger, income, and mission counts for `page_cost_economics`."""
     eff_now = float(now)
@@ -85,7 +100,7 @@ def query_page_cost_economics_7d(session: Session, *, now: float) -> dict[str, o
     gscan_ts = [to_float(r[0], 0.0) for r in gscan_rows]
 
     gate_rows = session.execute(
-        select(RuntimeEvent.ts, RuntimeEvent.kind)
+        select(RuntimeEvent.ts, RuntimeEvent.kind, RuntimeEvent.details_json)
         .where(
             RuntimeEvent.kind.in_(("gate_detected", "gate_cleared")),
             RuntimeEvent.ts >= max(0.0, eff_start - _LEAD_SECONDS),
@@ -93,7 +108,16 @@ def query_page_cost_economics_7d(session: Session, *, now: float) -> dict[str, o
         )
         .order_by(RuntimeEvent.ts.asc(), RuntimeEvent.id.asc())
     ).all()
-    gate_events: list[GateEventRow] = [(to_float(r[0], 0.0), str(r[1] or "")) for r in gate_rows]
+    gate_events: list[GateEventRow] = []
+    gate_galaxy_views: dict[float, int] = {}
+    for raw_ts, raw_kind, raw_details in gate_rows:
+        ts_val = to_float(raw_ts, 0.0)
+        kind_str = str(raw_kind or "")
+        gate_events.append((ts_val, kind_str))
+        if kind_str == "gate_detected" and raw_details:
+            gv_val = _extract_gate_galaxy_views(raw_details)
+            if gv_val > 0:
+                gate_galaxy_views[ts_val] = gv_val
 
     series_rows = session.execute(
         select(HourlyProductionHistory.recorded_at)
@@ -136,6 +160,7 @@ def query_page_cost_economics_7d(session: Session, *, now: float) -> dict[str, o
         loot,
         action_counts,
         now_ts=eff_now,
+        gate_galaxy_views=gate_galaxy_views,
     )
 
 

@@ -95,6 +95,7 @@ def test_db_7d_page_cost_query_and_dashboard_combat_overview_parity(tmp_path: Pa
         harvest_floor_raid_share=0.0,
         recycle_min_res_per_hour=0.0,
         flight_page_cost_enabled=True,
+        recycle_hit_price_enabled=False,
     )
     try:
         assert bridge.ctx.db is not None

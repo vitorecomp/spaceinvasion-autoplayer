@@ -6,9 +6,11 @@ from collections.abc import Mapping
 
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
-from backend.core.model import PlannedAction
+from backend.core.model import GameState, PlannedAction
+from backend.core.page_cost import enforcement_view_price_res, should_hold_yellow_raid_by_view_price
 from backend.parsing import GalaxySlot
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._helpers import safe_api_int
 
 _PROTECTED_COLORS: frozenset[str] = frozenset({"blue", "green", "white", "purple", "dark_red"})
 
@@ -101,3 +103,81 @@ def validate_live_hostile_slot(
             "while allow_pvp_in_az is disabled."
         )
     return None
+
+
+def resolve_view_price_state_source(ctx: BridgeContext, state: GameState) -> object:
+    """Return state (when carrying `raid_stats`) or cached `raid_stats_cache` for view-price evaluation."""
+    if isinstance(state.raid_stats, Mapping) and state.raid_stats:
+        return state
+    if isinstance(ctx.raid_stats_cache, Mapping) and ctx.raid_stats_cache:
+        return ctx.raid_stats_cache
+    return state
+
+
+def check_yellow_attack_view_price_abort_msg(
+    ctx: BridgeContext,
+    state: GameState,
+    planned: PlannedAction,
+    norm_target: str,
+    *,
+    now_ts: float,
+) -> str | None:
+    """Return a hold message when a yellow player 1-hit ATTACK falls below `view_price_res(h)`."""
+    is_yellow, exp_loot = lookup_yellow_target_expected_loot(ctx, state, planned, norm_target)
+    if not is_yellow:
+        return None
+    vp_price, _ = enforcement_view_price_res(
+        resolve_view_price_state_source(ctx, state), cfg=ctx.strategy_config, now_ts=now_ts
+    )
+    if should_hold_yellow_raid_by_view_price(
+        expected_loot=exp_loot,
+        view_price_res=vp_price,
+        is_spacia=False,
+        status_color="yellow",
+        has_known_stock=(exp_loot > 0),
+    ):
+        return f"Held: yellow ATTACK [{norm_target}] skipped by view-price gate ({exp_loot:,} < {vp_price:,} res)."
+    return None
+
+
+def lookup_yellow_target_expected_loot(
+    ctx: BridgeContext,
+    state: GameState,
+    planned: PlannedAction,
+    norm_target: str,
+) -> tuple[bool, int]:
+    """Return `(is_yellow, expected_loot_res)` from cached intel or DB spy target."""
+    del planned
+    is_yellow = False
+    best_loot = 0
+    for row in (*tuple(state.raid_targets or ()), *tuple(ctx.raid_targets or ())):
+        if not isinstance(row, Mapping):
+            continue
+        if normalize_coords(str(row.get("coords") or row.get("target_coords") or "")) != norm_target:
+            continue
+        if bool(row.get("is_spacia")):
+            return False, best_loot
+        col = str(row.get("status_color") or "").strip().lower()
+        if col == "yellow":
+            is_yellow = True
+        elif col and col != "yellow":
+            return False, best_loot
+        res_map = row.get("resources")
+        if isinstance(res_map, Mapping):
+            raw_res = sum(max(0, safe_api_int(res_map.get(k), 0)) for k in ("pig_iron", "metal", "kryptonite", "spice"))
+            if raw_res > 0:
+                best_loot = max(best_loot, raw_res)
+    if (not is_yellow or best_loot <= 0) and ctx.db is not None:
+        st_row = ctx.db.get_spy_target_by_coords(norm_target)
+        if isinstance(st_row, Mapping) and not bool(st_row.get("is_spacia")):
+            col = str(st_row.get("status_color") or "").strip().lower()
+            if col == "yellow":
+                is_yellow = True
+            res_map = st_row.get("resources")
+            if isinstance(res_map, Mapping):
+                raw_res = sum(
+                    max(0, safe_api_int(res_map.get(k), 0)) for k in ("pig_iron", "metal", "kryptonite", "spice")
+                )
+                if raw_res > 0:
+                    best_loot = max(best_loot, raw_res)
+    return is_yellow, best_loot

@@ -13,6 +13,7 @@ from backend.runtime.bridge._intel_sectors import (
     max_galaxies_for_ctx,
     owned_sweep_galaxies_for_ctx,
 )
+from backend.runtime.bridge._sweep_format import scaled_sweep_max_age_seconds
 from backend.runtime.bridge._sweep_guards import (
     check_sweep_start_preconditions_impl,
     classify_ready_sweep_blocker_for_ctx,
@@ -28,16 +29,9 @@ AUTO_SWEEP_FILLER_FLOOR_MULTIPLIER: float = 1.5
 DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES: int = 4320
 
 
-def galaxy_block_max_age_seconds(ctx: BridgeContext) -> float:
-    """Return configured minimum staleness age in seconds before auto-sweeping a home system."""
-    mins = max(
-        5,
-        min(
-            10080,
-            safe_api_int(ctx.strategy_config.galaxy_block_max_age_minutes, DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES),
-        ),
-    )
-    return float(mins) * 60.0
+def galaxy_block_max_age_seconds(ctx: BridgeContext, *, now_ts: float | None = None) -> float:
+    """Return effective minimum staleness age in seconds, never shorter than configured `[5, 10080]` base."""
+    return scaled_sweep_max_age_seconds(ctx, default_minutes=DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES, now_ts=now_ts)
 
 
 def _home_galaxy_for_need(ctx: BridgeContext) -> int:
@@ -77,7 +71,7 @@ def _resolve_own_battle_debris_systems(
         return {(int(g), int(s)) for g, s in override}
     if ctx.db is None:
         return set()
-    since_ts = now_ts - galaxy_block_max_age_seconds(ctx)
+    since_ts = now_ts - galaxy_block_max_age_seconds(ctx, now_ts=now_ts)
     try:
         raw_sys = ctx.db.get_recent_own_battle_debris_systems(since_ts=since_ts)
         return {(int(g), int(s)) for g, s in raw_sys}
@@ -103,7 +97,7 @@ def select_stale_home_systems_locked(
         return []
     scanned = scanned_systems_override if scanned_systems_override is not None else get_scanned_systems_for_ctx(ctx)
     own_br_sys = _resolve_own_battle_debris_systems(ctx, now_ts=now_ts, override=own_battle_debris_systems)
-    cutoff_ts = now_ts - (galaxy_block_max_age_seconds(ctx) * max(1.0, float(age_multiplier)))
+    cutoff_ts = now_ts - (galaxy_block_max_age_seconds(ctx, now_ts=now_ts) * max(1.0, float(age_multiplier)))
     start_s = max(1, min(400, int(start_system)))
     targets: list[tuple[int, int]] = []
     for offset in range(400):
@@ -170,7 +164,7 @@ def has_overdue_strategic_sweep_locked(
     if last_strat_ts <= 0.0:
         return False
     strat_iv_s = max(300.0, float(safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)) * 60.0)
-    overdue_s = max(galaxy_block_max_age_seconds(ctx), strat_iv_s) * AUTO_SWEEP_FILLER_FLOOR_MULTIPLIER
+    overdue_s = max(galaxy_block_max_age_seconds(ctx, now_ts=now_ts), strat_iv_s) * AUTO_SWEEP_FILLER_FLOOR_MULTIPLIER
     return (now_ts - last_strat_ts) >= overdue_s
 
 
@@ -212,6 +206,7 @@ def check_auto_sweep_blocked_locked(
         has_overdue_fn=lambda ts_v: has_overdue_auto_sweep_locked(
             ctx, now_ts=ts_v, sweep_mode=sweep_mode, sw_state=sw_state
         ),
+        default_max_age_minutes=DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES,
     )
 
 

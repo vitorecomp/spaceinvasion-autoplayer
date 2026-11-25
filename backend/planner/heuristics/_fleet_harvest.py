@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
-import re
 
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import (
@@ -26,9 +25,9 @@ from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
-from backend.planner.heuristics._fleet_raid_pairs import _AttackCandidate, _AttackWorkPayload, plan_raid_pairs
+from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_slots import _SlotReservations
-from backend.planner.heuristics._opening_guards import build_harvest_attack_entry
+from backend.planner.heuristics._opening_guards import build_attack_gate_note, build_harvest_attack_entry
 from backend.planner.heuristics._rubble_event import select_rubblefields_event_choices
 from backend.planner.heuristics._types import PlannedAction
 
@@ -109,9 +108,9 @@ def _evaluate_debris_work_items(
             if (rec_flight_rp / 2.0) > MAX_RECYCLE_OUTBOUND_SECONDS + 1e-6:
                 continue
             if not ctx.tutorial_recycle_pending and rec_flight_rp > 12.0 * 3600.0:
-                rp_g_m = re.match(r"(\d{1,2}):", _safe_strategy_str(rp.coords).strip())
-                tg_m = re.match(r"(\d{1,2}):", entry.norm_coords)
-                if rp_g_m and tg_m and int(rp_g_m.group(1)) != int(tg_m.group(1)):
+                if _safe_strategy_str(rp.coords).strip().split(":", 1)[0].lstrip("0") != entry.norm_coords.split(
+                    ":", 1
+                )[0].lstrip("0"):
                     continue
             rec_rph_rp = estimate_resource_per_hour(exp_rubble_rp, rec_flight_rp)
             eff_floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
@@ -148,9 +147,56 @@ def _has_low_headroom(
         planet, kind=kind, priority=priority, rph=rph, is_priority=is_priority, reason=reason
     ):
         return True
-    if planet.planet_id not in soft_low_slots:
-        return True
-    return bool(soft_low_slots[planet.planet_id] > 0)
+    return bool(soft_low_slots.get(planet.planet_id, 1) > 0)
+
+
+def _consume_soft_harvest_slot(
+    ctx: _FleetContext,
+    slots: _SlotReservations,
+    soft_free_slots: dict[int, int],
+    soft_low_slots: dict[int, int],
+    planet: PlanetState,
+    *,
+    kind: str,
+    rph: float,
+    is_priority: bool = False,
+    reason: str = "",
+) -> bool:
+    if slots.free_harvest_slots(ctx, planet) <= 0 or not _has_low_headroom(
+        slots, soft_low_slots, planet, kind=kind, priority="P2", rph=rph, is_priority=is_priority, reason=reason
+    ):
+        return False
+    pid = planet.planet_id
+    if soft_free_slots.get(pid, 0) > 0:
+        soft_free_slots[pid] -= 1
+    if (
+        pid in soft_low_slots
+        and slots.is_low_value_for(planet, kind=kind, priority="P2", rph=rph, is_priority=is_priority, reason=reason)
+        and soft_low_slots[pid] > 0
+    ):
+        soft_low_slots[pid] -= 1
+    return True
+
+
+def _cand_slot_tiers(
+    ctx: _FleetContext,
+    slots: _SlotReservations,
+    soft_free_slots: Mapping[int, int],
+    soft_low_slots: Mapping[int, int],
+    planet: PlanetState,
+    *,
+    can_exec: bool,
+    kind: str,
+    rph: float,
+    is_priority: bool = False,
+    reason: str = "",
+) -> tuple[int, int]:
+    low_ok = _has_low_headroom(
+        slots, soft_low_slots, planet, kind=kind, priority="P2", rph=rph, is_priority=is_priority, reason=reason
+    )
+    t0 = 0 if (can_exec and slots.free_harvest_slots(ctx, planet) > 0 and low_ok) else 1
+    t1 = 0 if (soft_free_slots.get(planet.planet_id, 0) > 0 and low_ok) else 1
+    return t0, t1
 
 
 def _assign_recycle_item(
@@ -167,23 +213,17 @@ def _assign_recycle_item(
     best_rc = min(
         payload.candidates,
         key=lambda c: (
-            0
-            if (
-                c.can_exec
-                and slots.free_harvest_slots(ctx, c.planet) > 0
-                and _has_low_headroom(
-                    slots, soft_low_slots, c.planet, kind="RECYCLE", priority="P2", rph=c.rph, reason=ev_rsn
-                )
-            )
-            else 1,
-            0
-            if (
-                soft_free_slots.get(c.planet.planet_id, 0) > 0
-                and _has_low_headroom(
-                    slots, soft_low_slots, c.planet, kind="RECYCLE", priority="P2", rph=c.rph, reason=ev_rsn
-                )
-            )
-            else 1,
+            *_cand_slot_tiers(
+                ctx,
+                slots,
+                soft_free_slots,
+                soft_low_slots,
+                c.planet,
+                can_exec=c.can_exec,
+                kind="RECYCLE",
+                rph=c.rph,
+                reason=ev_rsn,
+            ),
             0 if soft_s11.get(c.planet.planet_id, 0) >= c.qty else 1,
             c.flight_s if payload.is_event else -c.rph,
             -c.rph,
@@ -192,19 +232,9 @@ def _assign_recycle_item(
         ),
     )
     rp = best_rc.planet
-    if (
-        best_rc.can_exec
-        and slots.free_harvest_slots(ctx, rp) > 0
-        and _has_low_headroom(slots, soft_low_slots, rp, kind="RECYCLE", priority="P2", rph=best_rc.rph, reason=ev_rsn)
+    if best_rc.can_exec and _consume_soft_harvest_slot(
+        ctx, slots, soft_free_slots, soft_low_slots, rp, kind="RECYCLE", rph=best_rc.rph, reason=ev_rsn
     ):
-        if soft_free_slots.get(rp.planet_id, 0) > 0:
-            soft_free_slots[rp.planet_id] -= 1
-        if (
-            rp.planet_id in soft_low_slots
-            and slots.is_low_value_for(rp, kind="RECYCLE", priority="P2", rph=best_rc.rph, reason=ev_rsn)
-            and soft_low_slots[rp.planet_id] > 0
-        ):
-            soft_low_slots[rp.planet_id] -= 1
         soft_s11[rp.planet_id] = max(0, soft_s11.get(rp.planet_id, 0) - best_rc.qty)
 
     rec_dur_txt = format_flight_duration(best_rc.flight_s)
@@ -249,46 +279,6 @@ def _assign_recycle_item(
     )
 
 
-def _build_attack_gate_note(
-    cfg: StrategyConfig,
-    ctx: _FleetContext,
-    best_ac: _AttackCandidate,
-    hold_for_escape_tutorial: bool,
-) -> str:
-    gates: list[str] = []
-    if best_ac.hold_tut:
-        gates.append("tutorial raid fleet already in transit")
-    if hold_for_escape_tutorial:
-        gates.append("tutorial escape flight pending")
-    if not ctx.pools.has_attack_fleet:
-        gates.append("need stationed attack/transport ships")
-    if not cfg.allow_raids:
-        gates.append("allow_raids=false in Config")
-    rec = best_ac.rec
-    if not rec.combat.safe_to_attack:
-        gates.append(rec.combat.reason)
-    if best_ac.hold_ships:
-        gates.append("its hulls fly a better raid this cycle")
-    if getattr(best_ac, "hold_slots", False) and ctx.used_slots_for(best_ac.planet) < ctx.max_slots_for(best_ac.planet):
-        gates.append("all free fleet slots on this colony fly better raids this cycle")
-    floor = _safe_strategy_int(best_ac.hold_cargo_floor, 0)
-    if floor > 0:
-        room_txt = catalog.fmt_compact_int(fleet_cargo_capacity(best_ac.ships), grouped=True)
-        floor_txt = catalog.fmt_compact_int(floor, grouped=True)
-        gates.append(f"fleet too small for a target attacked in the last day ({room_txt} of {floor_txt} cargo room)")
-    pc_thresh = float(getattr(best_ac, "hold_page_cost", 0.0) or 0.0)
-    if pc_thresh > 0.0:
-        loot_txt = catalog.fmt_compact_int(best_ac.total_res, grouped=True)
-        thresh_txt = catalog.fmt_compact_int(round(pc_thresh), grouped=True)
-        gates.append(f"expected loot {loot_txt} below {thresh_txt} page cost")
-    rec_floor = float(getattr(best_ac, "hold_recycle_floor", 0.0) or 0.0)
-    if rec_floor > 0.0:
-        rph_txt = catalog.fmt_compact_int(round(best_ac.rph), grouped=True)
-        med_txt = catalog.fmt_compact_int(round(rec_floor), grouped=True)
-        gates.append(f"yield {rph_txt} below {med_txt} res/h recycle median (48h)")
-    return f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
-
-
 def _assign_attack_item(
     cfg: StrategyConfig,
     ctx: _FleetContext,
@@ -300,23 +290,17 @@ def _assign_attack_item(
     best_ac = min(
         payload.candidates,
         key=lambda c: (
-            0
-            if (
-                c.can_exec
-                and slots.free_harvest_slots(ctx, c.planet) > 0
-                and _has_low_headroom(
-                    slots, soft_low_slots, c.planet, kind="ATTACK", priority="P2", rph=c.rph, is_priority=c.large
-                )
-            )
-            else 1,
-            0
-            if (
-                soft_free_slots.get(c.planet.planet_id, 0) > 0
-                and _has_low_headroom(
-                    slots, soft_low_slots, c.planet, kind="ATTACK", priority="P2", rph=c.rph, is_priority=c.large
-                )
-            )
-            else 1,
+            *_cand_slot_tiers(
+                ctx,
+                slots,
+                soft_free_slots,
+                soft_low_slots,
+                c.planet,
+                can_exec=c.can_exec,
+                kind="ATTACK",
+                rph=c.rph,
+                is_priority=c.large,
+            ),
             -c.rph,
             -c.total_res,
             c.flight_s,
@@ -325,23 +309,12 @@ def _assign_attack_item(
     )
     ap = best_ac.planet
     rec = best_ac.rec
-    if (
-        best_ac.can_exec
-        and slots.free_harvest_slots(ctx, ap) > 0
-        and _has_low_headroom(
-            slots, soft_low_slots, ap, kind="ATTACK", priority="P2", rph=best_ac.rph, is_priority=best_ac.large
+    if best_ac.can_exec:
+        _consume_soft_harvest_slot(
+            ctx, slots, soft_free_slots, soft_low_slots, ap, kind="ATTACK", rph=best_ac.rph, is_priority=best_ac.large
         )
-    ):
-        if soft_free_slots.get(ap.planet_id, 0) > 0:
-            soft_free_slots[ap.planet_id] -= 1
-        if (
-            ap.planet_id in soft_low_slots
-            and slots.is_low_value_for(ap, kind="ATTACK", priority="P2", rph=best_ac.rph, is_priority=best_ac.large)
-            and soft_low_slots[ap.planet_id] > 0
-        ):
-            soft_low_slots[ap.planet_id] -= 1
     hold_for_escape_tutorial = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
-    gate_suffix = _build_attack_gate_note(cfg, ctx, best_ac, hold_for_escape_tutorial)
+    gate_suffix = build_attack_gate_note(cfg, ctx, best_ac, hold_for_escape_tutorial)
     return build_harvest_attack_entry(
         planet=ap,
         target_label=payload.target_label,

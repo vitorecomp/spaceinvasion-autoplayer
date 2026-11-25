@@ -33,6 +33,9 @@ from backend.runtime.bridge import _exec_preflight_cache as _preflight_cache
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._exec_preflight_hostile import (
+    check_yellow_attack_view_price_abort_msg as _check_yellow_attack_view_price_abort_msg,
+)
+from backend.runtime.bridge._exec_preflight_hostile import (
     lookup_cached_target_expectation as _lookup_cached_target_expectation,
 )
 from backend.runtime.bridge._exec_preflight_hostile import (
@@ -254,12 +257,15 @@ def check_hostile_live_galaxy_preflight(
     )
     if origin_err is not None:
         return build_abort_response(ctx, cmd, planned, state, origin_err, serialize_action_fn=serialize_action_fn)
+    now_ts = time.time()
+    if planned.kind == "ATTACK" and not exp_spacia and cmd != "attack":
+        vp_abort = _check_yellow_attack_view_price_abort_msg(ctx, state, planned, norm_target, now_ts=now_ts)
+        if vp_abort is not None:
+            return build_abort_response(ctx, cmd, planned, state, vp_abort, serialize_action_fn=serialize_action_fn)
     if planned.kind == "SPY" and not bool(ctx.strategy_config.spy_via_galaxy_bar):
         return None
     if not is_real_client_method(client, "open_galaxy"):
         return None
-
-    now_ts = time.time()
     if planned.kind == "ATTACK" and exp_spacia:
         latest_spy_ts = _preflight_cache.lookup_spacia_latest_spy_ts(ctx, state, norm_target)
         if latest_spy_ts > 0.0 and 0.0 <= (now_ts - latest_spy_ts) <= SPACIA_FRESH_SPY_SKIP_SECONDS:
@@ -338,7 +344,6 @@ def check_recycle_live_galaxy_preflight(
     if cmd != "recycle" and norm_target in extract_in_flight_recycle_coords(state):
         msg = f"Aborted: Recyclers are already in transit to [{norm_target}]."
         return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
-
     now_ts = time.time()
     hit_abort = _preflight_cache.check_recycle_hit_price_abort_msg(
         ctx, state, planned, norm_target, t_gal, t_sys, now_ts=now_ts
@@ -347,7 +352,6 @@ def check_recycle_live_galaxy_preflight(
         return planned, build_abort_response(
             ctx, cmd, planned, state, hit_abort, serialize_action_fn=serialize_action_fn
         )
-
     if not is_real_client_method(client, "open_galaxy"):
         return planned, None
     cached_hit, cached_slot = _preflight_cache.lookup_cached_system_slot(

@@ -14,21 +14,6 @@ ATTACK_PREFLIGHT_CACHE_SECONDS: float = 300.0
 SPACIA_FRESH_SPY_SKIP_SECONDS: float = 1800.0
 
 
-def _safe_float(value: object, default: float = 0.0) -> float:
-    if isinstance(value, bool) or value is None:
-        return default
-    if isinstance(value, (int, float)):
-        out = float(value)
-        return out if math.isfinite(out) else default
-    if isinstance(value, str):
-        try:
-            out = float(value.strip())
-        except ValueError:
-            return default
-        return out if math.isfinite(out) else default
-    return default
-
-
 def _read_config_value(cfg: object, key: str, default: object) -> object:
     if cfg is None:
         return default
@@ -58,13 +43,18 @@ def resolve_recycle_galaxy_hit_price_res(
     cfg: object | None,
     *,
     now_ts: float | None,
+    state_or_stats: object | None = None,
 ) -> tuple[bool, float, bool]:
-    """Return `(enabled, galaxy_hit_price_res, is_night)` for non-event `RECYCLE` gating."""
-    enabled = bool(_read_config_value(cfg, "recycle_hit_price_enabled", True))
-    quiet_window = extract_operator_quiet_hours_utc(cfg)
-    is_night = is_utc_quiet_hours_active(quiet_window, now_ts=now_ts)
-    price = GALAXY_HIT_NIGHT_PRICE_RES if is_night else GALAXY_HIT_DAY_PRICE_RES
-    return enabled, (price if enabled else 0.0), is_night
+    """Return `(enabled, galaxy_hit_price_res, is_night)` via the unified UTC `view_price` gate."""
+    from backend.core._view_price import resolve_recycle_view_price_gate  # lazy import avoids cycle
+
+    if state_or_stats is None and (
+        now_ts is None or isinstance(now_ts, bool) or not math.isfinite(float(now_ts)) or float(now_ts) <= 0.0
+    ):
+        enabled = bool(_read_config_value(cfg, "recycle_hit_price_enabled", True))
+        return enabled, (GALAXY_HIT_DAY_PRICE_RES if enabled else 0.0), False
+    enabled, price, is_night = resolve_recycle_view_price_gate(state_or_stats, cfg, now_ts=now_ts)
+    return enabled, (float(price) if enabled else 0.0), is_night
 
 
 def should_reject_recycle_by_galaxy_hit_price(
@@ -78,14 +68,17 @@ def should_reject_recycle_by_galaxy_hit_price(
     enabled: bool = True,
 ) -> bool:
     """Return True when a non-event `RECYCLE` is below the day/night galaxy-hit price (or unmeasured at night)."""
-    if not enabled or is_event or is_tutorial or hit_price_res <= 0.0:
-        return False
-    known_val = _safe_float(known_debris, 0.0)
-    if known_val <= 0.0:
-        # Unmeasured debris fields hold median haul < night hit price (~150k), so defer blind hits at night.
-        return bool(is_night)
-    eff_val = _safe_float(exp_rubble, known_val) if exp_rubble is not None else known_val
-    return eff_val < float(hit_price_res) - 1e-6
+    from backend.core._view_price import should_reject_recycle_by_view_price  # lazy import avoids cycle
+
+    return should_reject_recycle_by_view_price(
+        known_debris=known_debris,
+        exp_rubble=exp_rubble,
+        view_price_res=hit_price_res,
+        is_quiet_bucket=is_night,
+        is_event=is_event,
+        is_tutorial=is_tutorial,
+        enabled=enabled,
+    )
 
 
 __all__ = [

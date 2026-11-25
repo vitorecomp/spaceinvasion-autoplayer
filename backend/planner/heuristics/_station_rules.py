@@ -11,7 +11,12 @@ from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text
 from backend.core.model import GameState, PlanetState, PlannedAction, is_in_flight_fleet_job
-from backend.core.page_cost import extract_recycle_page_cost_params, should_reject_recycle_by_page_cost
+from backend.core.page_cost import (
+    extract_recycle_page_cost_params,
+    resolve_recycle_view_price_gate,
+    should_reject_recycle_by_page_cost,
+    should_reject_recycle_by_view_price,
+)
 from backend.core.transport_hulls import transport_hulls_available
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
@@ -147,6 +152,7 @@ def has_debris_in_reach(state: GameState, planet: PlanetState, cfg: StrategyConf
             if dc:
                 in_flight_rec.add(dc)
     _en, _price, _est, threshold_res = extract_recycle_page_cost_params(state, cfg)
+    vp_en, vp_price, vp_quiet = resolve_recycle_view_price_gate(state, cfg, now_ts=resolve_now_ts(state, None))
     for raw in state.raid_targets or ():
         if not isinstance(raw, Mapping):
             continue
@@ -156,8 +162,15 @@ def has_debris_in_reach(state: GameState, planet: PlanetState, cfg: StrategyConf
         tc = normalize_coords(str(raw.get("coords") or raw.get("target_coords") or ""))
         if not tc or tc in in_flight_rec:
             continue
-        if known > 0 and should_reject_recycle_by_page_cost(
-            known_debris=known, exp_rubble=known, threshold_res=threshold_res
+        if (
+            known > 0
+            and should_reject_recycle_by_page_cost(known_debris=known, exp_rubble=known, threshold_res=threshold_res)
+        ) or should_reject_recycle_by_view_price(
+            known_debris=known,
+            exp_rubble=known if known > 0 else None,
+            view_price_res=vp_price,
+            is_quiet_bucket=vp_quiet,
+            enabled=vp_en,
         ):
             continue
         flight_s = estimate_fleet_flight_seconds(norm_p, tc, {"s11": 1}, researches=state.researches, round_trip=False)
