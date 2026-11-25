@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, literal, or_, select, union_all
+from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.orm import Session
 
+from backend.core.bash_arrivals import BASH_LAUNCH_SKEW_SECONDS, BASH_LOOKBACK_SECONDS
 from backend.db.dto import ActiveTargetBlock, BashWindowEntry, RaidStatsSummary
 from backend.db.models import BashBlock, BattleReport, RaidHistory, SpyTarget
+from backend.db.queries._bash_queries import query_reconciled_bash_snapshot
 from backend.db.queries._raid_stats_calc import (
     BattleSample,
     LaunchSample,
@@ -23,80 +25,44 @@ def query_bash_window(
     window_seconds: float = 86400.0,
     max_hits: int = 3,
 ) -> tuple[BashWindowEntry, ...]:
-    """Compute per-target 3/24h Bash tracker status and active server blocks in 1 SQL query."""
+    """Compute per-target arrival-indexed 24h Bash tracker status and active server blocks."""
     ref = round_ts(now_ts)
     eff_win = max(1.0, float(window_seconds))
     cutoff = ref - eff_win
-    skew_max = ref + 60.0
+    skew_max = ref + BASH_LAUNCH_SKEW_SECONDS
     cap_hits = max(1, int(max_hits))
 
-    hits_cte = (
-        select(
-            RaidHistory.target_coords.label("coords"),
-            func.count().label("hits"),
-            func.min(RaidHistory.attacked_ts).label("first_ts"),
-            func.max(RaidHistory.attacked_ts).label("last_ts"),
-        )
-        .where(
-            RaidHistory.is_exempt == 0,
-            RaidHistory.attacked_ts >= cutoff,
-            RaidHistory.attacked_ts <= skew_max,
-        )
-        .group_by(RaidHistory.target_coords)
-        .cte("bash_window_hits")
+    resolved, active_blocks = query_reconciled_bash_snapshot(
+        session,
+        now_ts=ref,
+        lookback_seconds=max(eff_win * 2.0, BASH_LOOKBACK_SECONDS),
+        include_blocks=True,
     )
-    blocks_cte = (
-        select(
-            SpyTarget.coords.label("coords"),
-            SpyTarget.blocked_until_ts.label("blocked_until_ts"),
-            SpyTarget.block_reason.label("block_reason"),
-        )
-        .where(
-            SpyTarget.blocked_until_ts > ref,
-            or_(SpyTarget.last_blocked_ts <= 0.0, SpyTarget.last_blocked_ts <= skew_max),
-        )
-        .cte("active_target_blocks")
-    )
-    coord_col = func.coalesce(hits_cte.c.coords, blocks_cte.c.coords).label("target_coords")
-    hits_col = func.coalesce(hits_cte.c.hits, 0).label("hits")
-    until_col = func.coalesce(blocks_cte.c.blocked_until_ts, 0.0).label("blocked_until_ts")
+    arrivals_by_coord: dict[str, list[float]] = {}
+    for item in resolved:
+        if not item.is_exempt and item.launch_ts <= skew_max and item.arrival_ts >= cutoff:
+            arrivals_by_coord.setdefault(item.target_coords, []).append(item.arrival_ts)
 
-    stmt = (
-        select(
-            coord_col,
-            hits_col,
-            hits_cte.c.first_ts,
-            hits_cte.c.last_ts,
-            until_col,
-            func.coalesce(blocks_cte.c.block_reason, "").label("block_reason"),
-        )
-        .select_from(hits_cte.outerjoin(blocks_cte, hits_cte.c.coords == blocks_cte.c.coords, full=True))
-        .order_by(
-            hits_col.desc(),
-            until_col.desc(),
-            hits_cte.c.last_ts.desc().nulls_last(),
-            coord_col.asc(),
-        )
-    )
-    rows = session.execute(stmt).all()
+    blocks_by_coord: dict[str, tuple[float, str]] = {
+        coords: (until_val, reason) for coords, until_val, reason, _hits, _last_ts in active_blocks
+    }
+
     entries: list[BashWindowEntry] = []
-    for r in rows:
-        coords = normalize_coords(str(r[0] or ""))
-        if not coords:
-            continue
-        hits = max(0, int(r[1] or 0))
-        first_ts = float(r[2]) if r[2] is not None else None
-        last_ts = float(r[3]) if r[3] is not None else None
-        b_until = float(r[4] or 0.0)
-        b_reason = str(r[5] or "")
+    for coords in arrivals_by_coord.keys() | blocks_by_coord.keys():
+        arrs = sorted(arrivals_by_coord.get(coords, ()))
+        hits = len(arrs)
+        first_ts = arrs[0] if arrs else None
+        last_ts = arrs[-1] if arrs else None
+        b_until, b_reason = blocks_by_coord.get(coords, (0.0, ""))
         rem = max(0, cap_hits - hits)
         blocked_by_hits = hits >= cap_hits
         is_blocked = blocked_by_hits or b_until > ref
         next_open: float | None = None
         if is_blocked:
             candidates: list[float] = []
-            if blocked_by_hits and first_ts is not None:
-                candidates.append(round(first_ts + eff_win, 3))
+            if blocked_by_hits and arrs:
+                exp_idx = max(0, hits - cap_hits)
+                candidates.append(round(arrs[exp_idx] + eff_win, 3))
             if b_until > ref:
                 candidates.append(round(b_until, 3))
             if candidates:
@@ -114,6 +80,14 @@ def query_bash_window(
                 next_slot_opens_ts=next_open,
             )
         )
+    entries.sort(
+        key=lambda e: (
+            -e.hits_in_window,
+            -e.blocked_until_ts,
+            -(e.last_hit_ts if e.last_hit_ts is not None else -1.0),
+            e.target_coords,
+        )
+    )
     return tuple(entries)
 
 

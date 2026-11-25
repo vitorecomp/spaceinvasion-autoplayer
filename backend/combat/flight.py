@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
-from collections.abc import Mapping
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
 import math
 import re
 import time
@@ -13,6 +13,7 @@ from backend.combat.specs import (
     BASE_SPACIA_ATTACKS_24H,
     spacia_attack_limit_for_specs,
 )
+from backend.core.bash_arrivals import BASH_LAUNCH_SKEW_SECONDS, BASH_WINDOW_SECONDS, ResolvedBashAttack
 from backend.core.catalog import (
     SHIP_SLUG_BY_KEY,
     fmt_compact_int,
@@ -37,6 +38,7 @@ __all__ = [
     "DEFAULT_UNKNOWN_DEBRIS_RESOURCES",
     "ENGINE_RESEARCH_BY_NAME",
     "FLIGHT_SECONDS_SCALE",
+    "estimate_attack_arrival_ts",
     "estimate_fleet_flight_seconds",
     "estimate_resource_per_hour",
     "fleet_effective_speed",
@@ -194,12 +196,36 @@ def format_station_ships_spec(ships: Mapping[str, int]) -> str:
     return ", ".join(parts)
 
 
-class BashTracker:
-    """Enforce SpaceInvasion's per-24h bash cap and server-enforced target blocks.
+def estimate_attack_arrival_ts(
+    origin_coords: object,
+    target_coords: object,
+    ships_or_text: Mapping[str, int] | str | None,
+    *,
+    researches: Mapping[str, object] | None = None,
+    launch_ts: float,
+) -> float | None:
+    """Estimate one-way arrival epoch seconds for a dispatched attack fleet."""
+    orig = normalize_coords(str(origin_coords or ""))
+    dest = normalize_coords(str(target_coords or ""))
+    if not orig or not dest or not math.isfinite(launch_ts) or launch_ts <= 0.0:
+        return None
+    ships: Mapping[str, int] = (
+        ships_or_text if isinstance(ships_or_text, Mapping) else parse_station_ships_spec(str(ships_or_text or ""))
+    )
+    if not ships:
+        return None
+    ow_s = estimate_fleet_flight_seconds(orig, dest, ships, researches=researches, round_trip=False)
+    return round(launch_ts + ow_s, 3) if (math.isfinite(ow_s) and ow_s > 0.0) else None
 
-    Active players are capped at 3 attacks in 24 hours; Spacia planets allow 3 plus the
-    account specialization's extra attacks (Fleeter 2/3 +1, Fleeter 4 +2, Researcher 4 +1).
-    Yellow inactive players stay exempt unless blocked by a server banner.
+
+class BashTracker:
+    """Enforce SpaceInvasion's per-24h arrival-indexed bash cap and server-enforced target blocks.
+
+    SpaceInvasion counts every attack immediately upon launch and keeps it in the rolling 24-hour
+    bash window until `arrival_ts + 24h` (including still-in-flight outbound fleets). Active players
+    are capped at 3 attacks in 24 hours; Spacia planets allow 3 plus the account specialization's
+    extra attacks (Fleeter 2/3 +1, Fleeter 4 +2, Researcher 4 +1). Yellow inactive players stay
+    exempt unless blocked by a server banner.
     """
 
     def __init__(
@@ -217,9 +243,31 @@ class BashTracker:
             if spacia_max_24h is None
             else max(0, safe_int(spacia_max_24h, BASE_SPACIA_ATTACKS_24H))
         )
-        self._history: dict[str, deque[float]] = defaultdict(deque)
+        self._history: dict[str, list[tuple[float, float]]] = defaultdict(list)
         self._blocked_until: dict[str, float] = {}
         self._block_reasons: dict[str, str] = {}
+
+    @classmethod
+    def from_reconciled(
+        cls,
+        raids: Iterable[ResolvedBashAttack],
+        blocks: Iterable[tuple[str, float, str, int, float]],
+        *,
+        ref_now: float,
+        spacia_max_24h: int | None = None,
+        specs: Mapping[str, object] | None = None,
+    ) -> BashTracker:
+        """Build a hydrated `BashTracker` from arrival-reconciled raids and active server blocks."""
+        tracker = cls(spacia_max_24h=spacia_max_24h, specs=specs)
+        skew_max = ref_now + BASH_LAUNCH_SKEW_SECONDS
+        cutoff = ref_now - BASH_WINDOW_SECONDS
+        for item in raids:
+            if not item.is_exempt and item.launch_ts <= skew_max and item.arrival_ts >= cutoff:
+                tracker.record_attack(item.target_coords, timestamp=item.launch_ts, arrival_ts=item.arrival_ts)
+        for coords, until_val, reason, _hits, last_b_ts in blocks:
+            if not (last_b_ts > 0.0 and last_b_ts > skew_max) and until_val > ref_now:
+                tracker.record_block(coords, until_val, reason=reason)
+        return tracker
 
     @staticmethod
     def _norm_coords(target_coords: str) -> str:
@@ -232,17 +280,34 @@ class BashTracker:
         ts = safe_finite_float(timestamp, -1.0)
         return ts if ts >= 0.0 else time.time()
 
-    def _prune(self, coords: str, now: float) -> None:
-        dq = self._history[coords]
-        cutoff = now - 86400.0
-        while dq and dq[0] < cutoff:
-            dq.popleft()
+    def _active_attacks(self, coords: str, now: float) -> list[tuple[float, float]]:
+        cutoff = now - BASH_WINDOW_SECONDS
+        skew_max = now + BASH_LAUNCH_SKEW_SECONDS
+        return [
+            (launch_ts, arrival_ts)
+            for launch_ts, arrival_ts in self._history.get(coords, ())
+            if launch_ts <= skew_max and arrival_ts >= cutoff
+        ]
 
-    def record_attack(self, target_coords: str, *, timestamp: float | None = None) -> None:
-        now = self._resolve_ts(timestamp)
+    def record_attack(
+        self,
+        target_coords: str,
+        *,
+        timestamp: float | None = None,
+        arrival_ts: float | None = None,
+    ) -> None:
+        launch_ts = self._resolve_ts(timestamp)
         key = self._norm_coords(target_coords)
-        self._prune(key, now)
-        self._history[key].append(now)
+        if not key:
+            return
+        eff_arrival = launch_ts
+        if arrival_ts is not None:
+            arr_f = safe_finite_float(arrival_ts, -1.0)
+            if arr_f > launch_ts:
+                eff_arrival = arr_f
+        entries = self._history[key]
+        entries.append((launch_ts, eff_arrival))
+        entries.sort(key=lambda item: (item[1], item[0]))
 
     def record_block(self, target_coords: str, blocked_until_ts: float, *, reason: str = "") -> None:
         key = self._norm_coords(target_coords)
@@ -275,8 +340,45 @@ class BashTracker:
     def attacks_last_24h(self, target_coords: str, *, timestamp: float | None = None) -> int:
         now = self._resolve_ts(timestamp)
         key = self._norm_coords(target_coords)
-        self._prune(key, now)
-        return len(self._history[key])
+        return len(self._active_attacks(key, now))
+
+    def _cap_for_target(
+        self,
+        *,
+        is_inactive: bool = False,
+        is_spacia: bool = False,
+        in_declared_war: bool = False,
+    ) -> int | None:
+        if is_spacia:
+            return self.spacia_max_24h
+        if is_inactive:
+            return None
+        return self.war_max_24h if in_declared_war else self.max_active_attacks_24h
+
+    def next_slot_opens_ts(
+        self,
+        target_coords: str,
+        *,
+        is_inactive: bool = False,
+        is_spacia: bool = False,
+        in_declared_war: bool = False,
+        timestamp: float | None = None,
+    ) -> float:
+        """Return epoch timestamp when the next attack slot opens (or `0.0` if attackable now)."""
+        now = self._resolve_ts(timestamp)
+        key = self._norm_coords(target_coords)
+        block_until = self.blocked_until(key, timestamp=now)
+        cap = self._cap_for_target(is_inactive=is_inactive, is_spacia=is_spacia, in_declared_war=in_declared_war)
+        cap_until = 0.0
+        if cap is not None:
+            active = self._active_attacks(key, now)
+            if len(active) >= cap:
+                if cap <= 0:
+                    cap_until = active[-1][1] + BASH_WINDOW_SECONDS
+                else:
+                    expiring_idx = len(active) - cap
+                    cap_until = active[expiring_idx][1] + BASH_WINDOW_SECONDS
+        return max(block_until, cap_until)
 
     def can_attack(
         self,
@@ -289,9 +391,7 @@ class BashTracker:
     ) -> bool:
         if self.blocked_until(target_coords, timestamp=timestamp) > 0.0:
             return False
-        if is_spacia:
-            return self.attacks_last_24h(target_coords, timestamp=timestamp) < self.spacia_max_24h
-        if is_inactive:
+        cap = self._cap_for_target(is_inactive=is_inactive, is_spacia=is_spacia, in_declared_war=in_declared_war)
+        if cap is None:
             return True
-        cap = self.war_max_24h if in_declared_war else self.max_active_attacks_24h
         return self.attacks_last_24h(target_coords, timestamp=timestamp) < cap

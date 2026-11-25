@@ -24,6 +24,7 @@ from backend.core.page_purpose import (
     current_page_purpose,
     note_page_views,
     page_purpose,
+    total_galaxy_views,
 )
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.bridge import GameApiBridge
@@ -192,6 +193,7 @@ def test_the_plan_evaluation_sample_carries_the_ledger(tmp_path: Path) -> None:
     )
     try:
         assert bridge.ctx.db is not None
+        before_gv = total_galaxy_views()
         with page_purpose("spy", rank=RANK_ACTION):
             note_page_views(5)
         state = GameState(
@@ -206,10 +208,13 @@ def test_the_plan_evaluation_sample_carries_the_ledger(tmp_path: Path) -> None:
         empire = bridge.ctx.db.get_plan_eval_samples()[0]["empire"]
         assert isinstance(empire, dict)
         pages = empire["pages"]
-        assert set(pages) == {"total", "by_purpose", "galaxy_stepper_counted"}
+        assert set(pages) == {"total", "by_purpose", "galaxy_stepper_counted", "galaxy_views"}
         assert pages["galaxy_stepper_counted"] is True
         assert pages["by_purpose"]["spy"] >= 5
         assert pages["total"] == sum(pages["by_purpose"].values()) >= 5
+        assert isinstance(pages["galaxy_views"], dict)
+        assert pages["galaxy_views"]["total"] == before_gv
+        assert pages["galaxy_views"]["total"] == sum(pages["galaxy_views"]["by_purpose"].values())
         assert "boot_id" in empire["runtime"]  # says which process the running totals belong to
     finally:
         bridge.close()

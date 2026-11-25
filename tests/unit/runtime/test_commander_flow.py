@@ -759,6 +759,7 @@ def test_quiet_hours_galaxy_budget_guard_blocks_recycle_preflight_but_allows_rai
                 "config": {
                     "operator_quiet_hours_utc": "03:00-07:00",
                     "quiet_hours_galaxy_hit_budget": 10,
+                    "recycle_hit_price_enabled": False,
                 },
             }
         )

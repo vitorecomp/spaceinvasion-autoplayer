@@ -258,3 +258,19 @@ class ExecutorCompatMixin:
     def drain_fallback_notices(self) -> list[str]:
         """Return and clear operator-visible fallback notices recorded during execution."""
         return self._ctx.drain_fallback_notices()
+
+    @property
+    def starbases_fly_missions(self) -> bool:
+        return self._ctx.starbases_fly_missions
+
+    @starbases_fly_missions.setter
+    def starbases_fly_missions(self, value: bool) -> None:
+        self._ctx.starbases_fly_missions = bool(value)
+
+    @property
+    def spy_via_galaxy_bar(self) -> bool:
+        return self._ctx.spy_via_galaxy_bar
+
+    @spy_via_galaxy_bar.setter
+    def spy_via_galaxy_bar(self, value: bool) -> None:
+        self._ctx.spy_via_galaxy_bar = bool(value)

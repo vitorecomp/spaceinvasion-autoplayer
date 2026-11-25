@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from backend.db.queries._bash_queries import query_reconciled_raids_for_bash
 from backend.db.queries._commander_flow_queries import (
     EVENT_SWEEP_DEFERRED_TICK,
     query_commander_flow_metrics,
@@ -112,6 +113,7 @@ __all__ = [
     "query_recent_executed_action_kinds",
     "query_recent_own_battle_debris_systems",
     "query_recent_raids_for_bash",
+    "query_reconciled_raids_for_bash",
     "query_recycle_debris_candidates",
     "query_ship_ledger",
     "query_spy_research_observations",

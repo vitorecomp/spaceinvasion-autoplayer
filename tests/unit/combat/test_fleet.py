@@ -984,7 +984,7 @@ class TestFleetAndCombat(unittest.TestCase):
         reason, cooldown_s, is_bash = blk
         self.assertIn("bash protection", reason.lower())
         self.assertTrue(is_bash)
-        self.assertAlmostEqual(cooldown_s, 16 * 3600 + 31 * 60 + 50 + 30.0, places=1)
+        self.assertAlmostEqual(cooldown_s, 16 * 3600 + 31 * 60 + 50 + 3.0, places=1)
 
         # Benign Transport (forbidden) on yellow inactives must NOT block ATTACK, SPY, or RECYCLE
         benign_inactive_html = """

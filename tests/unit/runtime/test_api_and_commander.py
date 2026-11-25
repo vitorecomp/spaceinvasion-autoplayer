@@ -7936,7 +7936,10 @@ class TestApiAndCommander(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             cfg_path = tmp_path / "config.json"
-            cfg_path.write_text('{"allow_raids": true, "allow_galaxy_scan": true}', encoding="utf-8")
+            cfg_path.write_text(
+                '{"allow_raids": true, "allow_galaxy_scan": true, "spy_via_galaxy_bar": true}',
+                encoding="utf-8",
+            )
             db_path = tmp_path / "backend.db"
 
             base_st = _sample_state()

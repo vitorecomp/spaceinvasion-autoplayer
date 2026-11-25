@@ -422,7 +422,8 @@ def test_bonus_preflight_refreshes_all_16_slots_and_aborts_on_owner_or_protectio
         assert slot_9["has_debris"] is True
         assert bridge.ctx.galaxy_debris_amounts["03:120:09"]["pig_iron"] == 15000
 
-        # 2. Target enters vacation mode (blue) -> autonomous SPY aborts before touching internalFleet
+        # 2. Target enters vacation mode (blue) -> explicit 2D SPY (spy_via_galaxy_bar=True) aborts before fleet UI
+        bridge.handle_command({"command": "update_config", "config": {"spy_via_galaxy_bar": True}})
         live_system_planets["4"] = {"pla": 4, "uid": 99, "name": "SharkColony", "uname": "ActiveShark", "vacation": 1}
         spy_vac = PlannedAction(
             priority="P2",

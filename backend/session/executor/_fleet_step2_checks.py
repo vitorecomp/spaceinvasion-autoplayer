@@ -12,7 +12,7 @@ from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.core.redaction import redact_sensitive
-from backend.parsing.fleet_page import parse_send_fleet_mission_block
+from backend.parsing.fleet_page import parse_bash_reset_seconds, parse_send_fleet_mission_block
 from backend.parsing.models import GameState, QueueJob, Resources
 from backend.session.client._protocols import WebElementLike
 from backend.session.executor._fleet_errors import (
@@ -100,12 +100,13 @@ def check_step1_response_blocks(
                 "page_text": " ".join(send_soup.get_text(" ", strip=True).split())[:800],
             },
         )
+        reset_cd = parse_bash_reset_seconds(send_html) if is_step1_prot_err else None
         return ExecutionResult(
             executed=False,
             dry_run=False,
             action=action,
             message=f"Aborted: fleet step 1 rejected by server ({step1_err}).",
-            target_cooldown_seconds=21600.0 if is_step1_prot_err else None,
+            target_cooldown_seconds=(reset_cd if reset_cd is not None else 21600.0) if is_step1_prot_err else None,
             target_block_reason=step1_err if is_step1_prot_err else None,
             target_is_bash_block=("bash" in step1_err.lower()),
             validated=False,
@@ -162,12 +163,13 @@ def build_missing_radio_result(
             f"Target cannot be {verb_unavail} on internalSendFleet "
             f"({mission_kind} mission unavailable; {avail_hint}{uninhab_hint})"
         )
+        reset_cd = parse_bash_reset_seconds(send_html)
         return ExecutionResult(
             executed=False,
             dry_run=False,
             action=action,
             message=f"Aborted: {inline_forb}." if inline_forb else f"Aborted: {blk_msg}.",
-            target_cooldown_seconds=6 * 3600.0,
+            target_cooldown_seconds=reset_cd if reset_cd is not None else 6 * 3600.0,
             target_block_reason=blk_msg,
             target_is_bash_block=("bash" in blk_msg.lower()),
             validated=False,
@@ -235,12 +237,13 @@ def check_confirm_response_blocks(
                 "server_err": server_err,
             },
         )
+        reset_cd2 = parse_bash_reset_seconds(confirm_html) if is_prot_err2 else None
         return ExecutionResult(
             executed=False,
             dry_run=False,
             action=action,
             message=f"Aborted: fleet launch rejected by server ({server_err}).",
-            target_cooldown_seconds=21600.0 if is_prot_err2 else None,
+            target_cooldown_seconds=(reset_cd2 if reset_cd2 is not None else 21600.0) if is_prot_err2 else None,
             target_block_reason=server_err if is_prot_err2 else None,
             target_is_bash_block=("bash" in server_err.lower()),
             validated=False,

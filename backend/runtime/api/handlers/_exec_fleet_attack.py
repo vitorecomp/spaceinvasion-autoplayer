@@ -70,9 +70,16 @@ def _check_attack_bash_and_cooldown(
     spacia_limit = spacia_attack_limit_for_specs(state.specs)
     limit_24h = spacia_limit if is_spacia else BASE_ACTIVE_ATTACKS_24H
     if ctx.db is not None:
-        bash = ctx.db.load_bash_tracker(spacia_max_24h=spacia_limit)
-        if not bash.can_attack(norm_target, is_inactive=is_inactive, is_spacia=is_spacia):
-            until_cd = bash.blocked_until(norm_target)
+        own_coords = {normalize_coords(p.coords) for p in state.planets if p.coords}
+        bash = ctx.db.load_bash_tracker(
+            spacia_max_24h=spacia_limit,
+            active_queues=state.active_queues,
+            own_coords=own_coords,
+        )
+        if not bash.can_attack(norm_target, is_inactive=is_inactive, is_spacia=is_spacia, timestamp=now_s):
+            until_cd = bash.next_slot_opens_ts(
+                norm_target, is_inactive=is_inactive, is_spacia=is_spacia, timestamp=now_s
+            )
             rem_cd = max(0.0, until_cd - now_s) if until_cd > 0.0 else 0.0
             cd_note = f" ({rem_cd:.0f}s cooldown remaining)" if rem_cd > 0.0 else ""
             return aborted_action_response(

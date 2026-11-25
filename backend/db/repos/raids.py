@@ -9,6 +9,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from backend.core.bash_arrivals import BASH_RESET_SKEW_BUFFER_SECONDS
 from backend.db.dto import BashBlockRecord, BattleReportRecord, RaidHistoryRecord
 from backend.db.models import BashBlock, BattleReport, GalaxySlot, RaidHistory, SpyTarget
 from backend.db.repos._helpers import (
@@ -31,6 +32,37 @@ from backend.db.repos._raid_helpers import (
 )
 
 
+def _resolve_block_insert_defaults(
+    session: Session,
+    norm_c: str,
+    is_spacia_hint: int,
+) -> tuple[str, str, str, int, int, int]:
+    gs_row = session.execute(
+        select(
+            GalaxySlot.owner,
+            GalaxySlot.planet_name,
+            GalaxySlot.status_color,
+            GalaxySlot.is_inactive,
+            GalaxySlot.is_spacia,
+            GalaxySlot.has_debris,
+        )
+        .where(GalaxySlot.coords == norm_c)
+        .limit(1)
+    ).first()
+    if gs_row is not None:
+        return (
+            sanitize_text(gs_row[0] or ""),
+            sanitize_text(gs_row[1] or ""),
+            sanitize_text(gs_row[2] or "free") or "free",
+            1 if bool(gs_row[3]) else 0,
+            1 if (bool(gs_row[4]) or is_spacia_hint) else 0,
+            1 if bool(gs_row[5]) else 0,
+        )
+    if is_spacia_hint:
+        return ("Spacia", "Spacia", "purple", 1, 1, 0)
+    return ("", "", "free", 0, 0, 0)
+
+
 class RaidsRepository:
     """Append-only raid, bash-block, and battle-report persistence."""
 
@@ -42,6 +74,7 @@ class RaidsRepository:
         target_coords: str,
         *,
         attacked_ts: float | None = None,
+        arrival_ts: float | None = None,
         is_exempt: bool = False,
         outcome: str = "",
         loot: Mapping[str, object] | None = None,
@@ -50,13 +83,15 @@ class RaidsRepository:
         """Append a raid row and clear any expired target block in bounded O(1) SQL."""
         ts_val = round_ts(attacked_ts)
         norm_c = normalize_coords(target_coords)
-        norm_loot = normalize_loot_dict(loot) if loot else {}
+        payload: dict[str, object] = dict(normalize_loot_dict(loot)) if loot else {}
+        if arrival_ts is not None and math.isfinite(arrival_ts) and float(arrival_ts) > ts_val:
+            payload["arrival_ts"] = round(float(arrival_ts), 3)
         row = RaidHistory(
             target_coords=norm_c,
             attacked_ts=ts_val,
             is_exempt=1 if is_exempt else 0,
             outcome=sanitize_text(outcome),
-            loot_json=dumps_json(norm_loot),
+            loot_json=dumps_json(payload),
         )
         self._session.add(row)
         self._session.flush()
@@ -91,41 +126,16 @@ class RaidsRepository:
         now_val = round_ts(blocked_ts)
         until_val = round_ts(blocked_until_ts)
         if until_val <= now_val:
-            until_val = round(now_val + 60.0, 3)
+            until_val = round(now_val + BASH_RESET_SKEW_BUFFER_SECONDS, 3)
         cooldown_s = round(max(0.0, until_val - now_val), 3)
         clean_reason = sanitize_text(reason, 400)
+        has_exact_reset = bool(is_bash) and (
+            "reset in" in clean_reason.lower() or "zurücksetzen in" in clean_reason.lower()
+        )
         is_spacia_hint = 1 if "spacia" in clean_reason.lower() else 0
-
-        gs_row = self._session.execute(
-            select(
-                GalaxySlot.owner,
-                GalaxySlot.planet_name,
-                GalaxySlot.status_color,
-                GalaxySlot.is_inactive,
-                GalaxySlot.is_spacia,
-                GalaxySlot.has_debris,
-            )
-            .where(GalaxySlot.coords == norm_c)
-            .limit(1)
-        ).first()
-        if gs_row is not None:
-            ins_owner = sanitize_text(gs_row[0] or "")
-            ins_pname = sanitize_text(gs_row[1] or "")
-            ins_color = sanitize_text(gs_row[2] or "free") or "free"
-            ins_inactive = 1 if bool(gs_row[3]) else 0
-            ins_spacia = 1 if (bool(gs_row[4]) or is_spacia_hint) else 0
-            ins_debris = 1 if bool(gs_row[5]) else 0
-        elif is_spacia_hint:
-            ins_owner, ins_pname, ins_color, ins_inactive, ins_spacia, ins_debris = (
-                "Spacia",
-                "Spacia",
-                "purple",
-                1,
-                1,
-                0,
-            )
-        else:
-            ins_owner, ins_pname, ins_color, ins_inactive, ins_spacia, ins_debris = ("", "", "free", 0, 0, 0)
+        ins_owner, ins_pname, ins_color, ins_inactive, ins_spacia, ins_debris = _resolve_block_insert_defaults(
+            self._session, norm_c, is_spacia_hint
+        )
 
         st_stmt = pg_insert(SpyTarget).values(
             coords=norm_c,
@@ -145,7 +155,11 @@ class RaidsRepository:
             st_stmt.on_conflict_do_update(
                 index_elements=[SpyTarget.coords],
                 set_={
-                    "blocked_until_ts": func.greatest(SpyTarget.blocked_until_ts, st_stmt.excluded.blocked_until_ts),
+                    "blocked_until_ts": (
+                        st_stmt.excluded.blocked_until_ts
+                        if has_exact_reset
+                        else func.greatest(SpyTarget.blocked_until_ts, st_stmt.excluded.blocked_until_ts)
+                    ),
                     "block_reason": case(
                         (st_stmt.excluded.block_reason != "", st_stmt.excluded.block_reason),
                         else_=SpyTarget.block_reason,

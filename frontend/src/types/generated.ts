@@ -707,6 +707,7 @@ export interface StrategyConfigData {
   galaxy_scan_attack_weight?: number;
   reserved_spy_slots?: number;
   spy_reserved_slots_only?: boolean;
+  spy_via_galaxy_bar?: boolean;
   spy_dispatch_planet_id?: number;
   ai_resource_spare_pct?: number;
   ga_population_size?: number;
@@ -726,6 +727,7 @@ export interface StrategyConfigData {
   hub_lender_reserve_mode?: string;
   harvest_floor_r_hi_share?: number;
   flight_page_cost_enabled?: boolean;
+  recycle_hit_price_enabled?: boolean;
   event_calendar_enabled?: boolean;
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
@@ -2702,6 +2704,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "Probes non-discarded free slots (Prime Mid-Orbit 7–12 first) until qualified 300+-field candidates cover max_planets minus allocated colonies, then launches stationed Colony ships (s8) on verified 300+-field candidates when 1 + b10 fleet slots permit. Boolean toggle.",
           "control": "checkbox",
           "defaultValue": false
+        },
+        {
+          "key": "spy_via_galaxy_bar",
+          "id": "cfg-spy_via_galaxy_bar",
+          "title": "Spy via 2D Galaxy Bar (#flight-spy)",
+          "boundsLabel": "default: false · boolean",
+          "description": "Disabled by default to eliminate internalGalaxy page hits during SPY dispatches: probes go directly through internalFleet using in-place #planet-chooser switching (0 galaxy hits). Enable only to restore 2D Galaxy #galaxy-bar -> #flight-spy dispatching.",
+          "control": "checkbox",
+          "defaultValue": false
         }
       ]
     },
@@ -2887,6 +2898,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "title": "Flight Page-Cost Guard (Recycles)",
           "boundsLabel": "default: true · boolean",
           "description": "Prices 1 browser page from rolling 7-day anti-bot gate downtime * fleet income / pages per gate (clamped 1,500–12,000 res/page; 4,000 default when < 3 gates) and multiplies by rolling measured pages per RECYCLE flight. Rejects known-amount non-event debris hauls worth less than that page cost; leaves Rubblefields event clears, unknown-amount debris, P0 escapes, ATTACK, TRANSPORT, and SPY untouched.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "recycle_hit_price_enabled",
+          "id": "cfg-recycle_hit_price_enabled",
+          "title": "Galaxy-Hit Price Gate (Day/Night Recycles)",
+          "boundsLabel": "default: true · boolean",
+          "description": "Enforces the per-hit internalGalaxy cost threshold on non-event RECYCLE dispatches (~4,000 resources during normal hours, rising to ~150,000 resources inside operator_quiet_hours_utc where blind/unmeasured debris is also deferred because median debris haul is below the night price). Leaves Rubblefields event clears and P0 escapes untouched.",
           "control": "checkbox",
           "defaultValue": true
         },
@@ -3475,6 +3495,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "galaxy_scan_click_delay_seconds",
     "galaxy_scan_click_jitter_seconds",
     "allow_colonize",
+    "spy_via_galaxy_bar",
     "galaxy_sweep_pages",
     "galaxy_sweep_interval_seconds",
     "galaxy_scan_explore_first",
@@ -3498,6 +3519,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "harvest_floor_raid_share",
     "harvest_floor_r_hi_share",
     "flight_page_cost_enabled",
+    "recycle_hit_price_enabled",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
@@ -3566,6 +3588,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_galaxy_scan",
     "galaxy_scan_block_other_actions",
     "allow_colonize",
+    "spy_via_galaxy_bar",
     "allow_raids",
     "allow_transport",
     "spy_reserved_slots_only",
@@ -3573,6 +3596,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_pvp_in_az",
     "slot_yardstick_enabled",
     "flight_page_cost_enabled",
+    "recycle_hit_price_enabled",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",

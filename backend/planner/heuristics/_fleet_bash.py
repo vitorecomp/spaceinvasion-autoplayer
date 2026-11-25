@@ -8,6 +8,16 @@ import re
 from backend.combat.flight import BashTracker, normalize_coords
 from backend.combat.specs import spacia_attack_limit_for_specs
 from backend.core import catalog
+from backend.core.bash_arrivals import (
+    BASH_LAUNCH_SKEW_SECONDS,
+    BASH_LOOKBACK_SECONDS,
+    BASH_WINDOW_SECONDS,
+    BashRaidInput,
+    extract_outbound_attack_finishes,
+    infer_battle_tz_offset_seconds,
+    reconcile_bash_arrivals,
+    resolve_battle_impact_ts,
+)
 from backend.core.model import GameState
 from backend.planner.heuristics._common import (
     _parse_gal_sys_pos,
@@ -109,12 +119,49 @@ def _record_bash_blocks_from_source(
                 )
 
 
+def _collect_battle_impacts_from_sources(
+    stats_sources: Sequence[Mapping[str, object]],
+    *,
+    lookback_cutoff: float,
+) -> list[tuple[str, float]]:
+    raw_rows: list[tuple[str, str, float]] = []
+    seen_keys: set[tuple[str, str, float]] = set()
+    for rs_src in stats_sources:
+        raw_brs = rs_src.get("battle_reports")
+        if not isinstance(raw_brs, Sequence) or isinstance(raw_brs, (str, bytes)):
+            continue
+        for brow in raw_brs:
+            if not isinstance(brow, Mapping):
+                continue
+            coords = normalize_coords(catalog.safe_key(brow.get("target_coords") or brow.get("coords") or "").strip())
+            if not coords:
+                continue
+            dt_txt = _safe_strategy_str(brow.get("msg_date_text"))
+            read_ts = _safe_strategy_float(brow.get("ts"), 0.0)
+            if read_ts <= 0.0 and not dt_txt:
+                continue
+            dedup = (coords, dt_txt, round(read_ts, 3))
+            if dedup in seen_keys:
+                continue
+            seen_keys.add(dedup)
+            raw_rows.append((coords, dt_txt, read_ts))
+    if not raw_rows:
+        return []
+    tz_offset = infer_battle_tz_offset_seconds([(dt_txt, read_ts) for _, dt_txt, read_ts in raw_rows])
+    impacts: list[tuple[str, float]] = []
+    for coords, dt_txt, read_ts in raw_rows:
+        impact = resolve_battle_impact_ts(dt_txt, read_ts, tz_offset)
+        if impact > 0.0 and impact >= lookback_cutoff:
+            impacts.append((coords, impact))
+    return impacts
+
+
 def _hydrate_bash_tracker(
     state: GameState,
     raid_stats: Mapping[str, object] | None,
     ref_now: float,
 ) -> tuple[BashTracker, dict[str, float], list[Mapping[str, object]]]:
-    """Hydrate `BashTracker` and `latest_battle_by_sys` from state and external `raid_stats`."""
+    """Hydrate `BashTracker` (arrival-indexed 24h window) and `latest_battle_by_sys` from state & `raid_stats`."""
     bash_tracker = BashTracker(spacia_max_24h=spacia_attack_limit_for_specs(getattr(state, "specs", None)))
     latest_battle_by_sys: dict[str, float] = {}
     stats_sources: list[Mapping[str, object]] = []
@@ -123,14 +170,16 @@ def _hydrate_bash_tracker(
         stats_sources.append(state_rs)
     if isinstance(raid_stats, Mapping) and raid_stats is not state_rs:
         stats_sources.append(raid_stats)
-    hist_entries: list[tuple[float, int, str, bool]] = []
+    raid_inputs: list[BashRaidInput] = []
     seen_hist_keys: set[tuple[str, float]] = set()
-    skew_max = (ref_now + 60.0) if ref_now > 0.0 else float("inf")
-    max_until_ts = (ref_now + 86400.0 * 2.0) if ref_now > 0.0 else float("inf")
+    skew_max = (ref_now + BASH_LAUNCH_SKEW_SECONDS) if ref_now > 0.0 else float("inf")
+    lookback_cutoff = (ref_now - BASH_LOOKBACK_SECONDS) if ref_now > 0.0 else 0.0
+    max_until_ts = (ref_now + BASH_WINDOW_SECONDS * 2.0) if ref_now > 0.0 else float("inf")
+    row_seq = 0
     for rs_src in stats_sources:
         raw_hist = rs_src.get("history")
         if isinstance(raw_hist, Sequence) and not isinstance(raw_hist, (str, bytes)):
-            for idx_h, hrow in enumerate(raw_hist):
+            for hrow in raw_hist:
                 if not isinstance(hrow, Mapping):
                     continue
                 raw_hc = catalog.safe_key(hrow.get("target_coords") or hrow.get("coords") or "").strip()
@@ -152,10 +201,42 @@ def _hydrate_bash_tracker(
                 if dedup_k in seen_hist_keys:
                     continue
                 seen_hist_keys.add(dedup_k)
-                if (ref_now - 86400.0) <= hts <= skew_max:
-                    hist_entries.append((min(hts, ref_now), idx_h, norm_hc, bool(hrow.get("is_exempt", False))))
+                if lookback_cutoff <= hts <= skew_max:
+                    raw_arr = (
+                        hrow.get("arrival_ts")
+                        if hrow.get("arrival_ts") is not None
+                        else hrow.get("expected_arrival_ts")
+                    )
+                    arr_f = _safe_strategy_float(raw_arr, 0.0)
+                    stored_arr = arr_f if arr_f > hts else None
+                    raid_inputs.append(
+                        BashRaidInput(
+                            target_coords=norm_hc,
+                            launch_ts=min(hts, ref_now) if ref_now > 0.0 else hts,
+                            is_exempt=bool(hrow.get("is_exempt", False)),
+                            stored_arrival_ts=stored_arr,
+                            row_index=row_seq,
+                        )
+                    )
+                    row_seq += 1
         _record_bash_blocks_from_source(rs_src, bash_tracker, ref_now, skew_max, max_until_ts)
-    hist_entries.sort(key=lambda item: (item[0], item[1]))
+
+    own_coords = {
+        normalize_coords(p.coords) for p in (getattr(state, "planets", None) or ()) if getattr(p, "coords", None)
+    }
+    battle_impacts = _collect_battle_impacts_from_sources(stats_sources, lookback_cutoff=lookback_cutoff)
+    outbound_finishes = extract_outbound_attack_finishes(
+        getattr(state, "active_queues", None),
+        now_ts=ref_now,
+        own_coords=own_coords,
+    )
+    resolved = reconcile_bash_arrivals(
+        raid_inputs,
+        battle_impacts,
+        outbound_finishes=outbound_finishes,
+        ref_now=ref_now,
+        include_unmatched_outbound=True,
+    )
     # A raid on a Spacia counts toward its 24-hour attack limit even when its row says exempt:
     # rows written before 2026-11-21 marked every Spacia raid exempt.
     spacia = {
@@ -163,7 +244,10 @@ def _hydrate_bash_tracker(
         for row in (getattr(state, "raid_targets", None) or ())
         if isinstance(row, Mapping) and row.get("is_spacia")
     }
-    for hts, _, norm_hc, is_ex in hist_entries:
-        if not is_ex or norm_hc in spacia:
-            bash_tracker.record_attack(norm_hc, timestamp=hts)
+    window_cutoff = (ref_now - BASH_WINDOW_SECONDS) if ref_now > 0.0 else 0.0
+    for item in resolved:
+        if item.arrival_ts < window_cutoff:
+            continue
+        if not item.is_exempt or item.target_coords in spacia:
+            bash_tracker.record_attack(item.target_coords, timestamp=item.launch_ts, arrival_ts=item.arrival_ts)
     return bash_tracker, latest_battle_by_sys, stats_sources

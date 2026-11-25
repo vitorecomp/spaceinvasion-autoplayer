@@ -82,11 +82,19 @@ def _server_planets() -> dict[int, dict[str, object]]:
     }
 
 
-def _make_client_and_exec(*, srv: FakeSpaceInvasionServer) -> tuple[FakeDriver, GameBrowserClient, ActionExecutor]:
+def _make_client_and_exec(
+    *, srv: FakeSpaceInvasionServer, spy_via_galaxy_bar: bool = False
+) -> tuple[FakeDriver, GameBrowserClient, ActionExecutor]:
     drv = FakeDriver(srv)
     lim = PageViewLimiter(min_delay_range=(0.0, 0.0), max_views_per_minute=120, reserved_interactive_views=12)
     client = GameBrowserClient(drv, page_limiter=lim, min_nav_delay=(0.0, 0.0), timeout=1.0)
-    ex = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0), allow_raids=True, allow_transport=True)
+    ex = ActionExecutor(
+        dry_run=False,
+        action_delay_range=(0.0, 0.0),
+        allow_raids=True,
+        allow_transport=True,
+        spy_via_galaxy_bar=spy_via_galaxy_bar,
+    )
     return drv, client, ex
 
 
@@ -173,7 +181,7 @@ class TestPageCut2Behavior(unittest.TestCase):
         srv = FakeSpaceInvasionServer(
             planets=_server_planets(), active_planet_id=12476, galaxy_layout="2d_map", fleet_form_dialect="standard"
         )
-        drv, client, ex = _make_client_and_exec(srv=srv)
+        drv, client, ex = _make_client_and_exec(srv=srv, spy_via_galaxy_bar=True)
         st = _two_colony_state(active_pid=12476)
 
         # Same-colony Asteroid SPY with custom probe count=3 -> no F_planets reload, local s10 deducted
@@ -229,7 +237,7 @@ class TestPageCut2Behavior(unittest.TestCase):
             planets=_server_planets(), active_planet_id=12476, galaxy_layout="2d_map", fleet_form_dialect="standard"
         )
         srv.galaxy_spy_unconfirmed = True
-        _, client, ex = _make_client_and_exec(srv=srv)
+        _, client, ex = _make_client_and_exec(srv=srv, spy_via_galaxy_bar=True)
         st = _two_colony_state(active_pid=12476)
         act = PlannedAction(
             priority="P1",
@@ -252,7 +260,7 @@ class TestPageCut2Behavior(unittest.TestCase):
         srv = FakeSpaceInvasionServer(
             planets=_server_planets(), active_planet_id=12476, galaxy_layout="2d_map", fleet_form_dialect="standard"
         )
-        drv, client, ex = _make_client_and_exec(srv=srv)
+        drv, client, ex = _make_client_and_exec(srv=srv, spy_via_galaxy_bar=True)
         st = _two_colony_state(active_pid=12476)
         # Force click on span.fa-search to fail on pre-click lookup by making dot click return missing #fa-pla
         orig_find = drv.find_elements
@@ -282,3 +290,31 @@ class TestPageCut2Behavior(unittest.TestCase):
         notices = ex.drain_fallback_notices()
         self.assertEqual(len(notices), 1)
         self.assertIn("internalFleet", notices[0])
+
+    def test_default_spy_routes_via_internal_fleet_with_zero_galaxy_views_and_planet_chooser(self) -> None:
+        srv = FakeSpaceInvasionServer(
+            planets=_server_planets(), active_planet_id=12476, galaxy_layout="2d_map", fleet_form_dialect="standard"
+        )
+        drv, client, ex = _make_client_and_exec(srv=srv, spy_via_galaxy_bar=False)
+        st = _two_colony_state(active_pid=12476)
+        act = PlannedAction(
+            priority="P1",
+            kind="SPY",
+            planet_id=12477,
+            planet_coords="02:381:07",
+            target_id=10,
+            target_level=2,
+            target_name="02:380:04 (SleepyOne)",
+            reason="Default SPY without internalGalaxy",
+            executable_now=True,
+        )
+        views_before = len(srv.page_view_log)
+        res = ex.execute_action(client, st, act, active_planet_confirmed=True)
+        self.assertTrue(res.executed, res.message)
+        self.assertEqual(srv.launched_fleets[-1]["origin_planet_id"], 12477)
+        self.assertEqual(srv.launched_fleets[-1]["mission"], "6")
+        self.assertEqual(srv.launched_fleets[-1]["ships"], {"s10": 2})
+        delta = srv.page_view_log[views_before:]
+        self.assertEqual([v for v in delta if v["action"] == "internalGalaxy"], [])
+        self.assertEqual([v for v in delta if v["action"] == "internalBuildings"], [])
+        self.assertTrue(any("newPlanet=12477" in c for c in drv.native_click_log))

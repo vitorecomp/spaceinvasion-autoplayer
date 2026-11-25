@@ -256,6 +256,21 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="spy_via_galaxy_bar",
+        title="Spy via 2D Galaxy Bar (#flight-spy)",
+        group="galaxy",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · boolean",
+        summary="Route SPY probes through 2D internalGalaxy quick-spy instead of direct internalFleet dispatch.",
+        mechanics_help=(
+            "Disabled by default to eliminate internalGalaxy page hits during SPY dispatches: probes go directly "
+            "through internalFleet using in-place #planet-chooser switching (0 galaxy hits). Enable only to restore "
+            "2D Galaxy #galaxy-bar -> #flight-spy dispatching."
+        ),
+    ),
+    SettingSpec(
         key="galaxy_sweep_pages",
         title="Legacy Galaxy Sweep Pages per Cycle",
         group="galaxy",

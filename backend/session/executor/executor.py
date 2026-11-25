@@ -62,6 +62,7 @@ class ActionExecutor(ExecutorCompatMixin):
         allow_free_building_upgrades: bool = False,
         allow_synth_nodes: bool = False,
         starbases_fly_missions: bool = False,
+        spy_via_galaxy_bar: bool = False,
         page_limiter: PageViewLimiter | None = None,
         max_limiter_wait: float | None = None,
         clock: Callable[[], float] = _exec_monotonic,
@@ -74,6 +75,7 @@ class ActionExecutor(ExecutorCompatMixin):
             enforce_hourly_cap=enforce_hourly_cap,
             action_delay_range=action_delay_range,
             starbases_fly_missions=starbases_fly_missions,
+            spy_via_galaxy_bar=spy_via_galaxy_bar,
             page_limiter=page_limiter,
             max_limiter_wait=max_limiter_wait,
             clock=clock,
@@ -175,14 +177,6 @@ class ActionExecutor(ExecutorCompatMixin):
     @dry_run.setter
     def dry_run(self, value: bool) -> None:
         self._ctx.dry_run = bool(value)
-
-    @property
-    def starbases_fly_missions(self) -> bool:
-        return self._ctx.starbases_fly_missions
-
-    @starbases_fly_missions.setter
-    def starbases_fly_missions(self, value: bool) -> None:
-        self._ctx.starbases_fly_missions = bool(value)
 
     @property
     def max_actions_per_hour(self) -> int:

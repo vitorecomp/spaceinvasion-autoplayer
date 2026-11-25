@@ -12,6 +12,11 @@ import time
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
+from backend.core.galaxy_budget import (
+    ATTACK_PREFLIGHT_CACHE_SECONDS,
+    RECYCLE_PREFLIGHT_CACHE_SECONDS,
+    SPACIA_FRESH_SPY_SKIP_SECONDS,
+)
 from backend.core.hostile_alerts import effective_non_escape_slots, planet_has_docked_starbases
 from backend.core.model import (
     GameState,
@@ -24,6 +29,7 @@ from backend.core.model import (
 )
 from backend.core.redaction import redact_text
 from backend.parsing import GalaxySlot, parse_galaxy_system_html
+from backend.runtime.bridge import _exec_preflight_cache as _preflight_cache
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._exec_preflight_hostile import (
@@ -231,7 +237,7 @@ def check_hostile_live_galaxy_preflight(
     *,
     serialize_action_fn: SerializeActionFn,
 ) -> dict[str, object] | None:
-    """Refresh all 16 system slots in live `internalGalaxy` and validate SPY/ATTACK target state."""
+    """Refresh/reuse 16 system slots in `internalGalaxy` when needed and validate SPY/ATTACK target state."""
     if planned.kind not in ("SPY", "ATTACK") or client is None:
         return None
     tname = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
@@ -240,8 +246,6 @@ def check_hostile_live_galaxy_preflight(
     if coords_tuple is None or "free slot" in tname.lower() or "free slot" in reason.lower():
         return None
     t_gal, t_sys, _t_pos, norm_target = coords_tuple
-    if not is_real_client_method(client, "open_galaxy"):
-        return None
     exp_spacia, exp_owner, known_occ = _lookup_cached_target_expectation(ctx, planned, t_gal, t_sys, norm_target)
     if cmd in ("attack", "spy") and not exp_spacia:
         return None
@@ -250,6 +254,16 @@ def check_hostile_live_galaxy_preflight(
     )
     if origin_err is not None:
         return build_abort_response(ctx, cmd, planned, state, origin_err, serialize_action_fn=serialize_action_fn)
+    if planned.kind == "SPY" and not bool(ctx.strategy_config.spy_via_galaxy_bar):
+        return None
+    if not is_real_client_method(client, "open_galaxy"):
+        return None
+
+    now_ts = time.time()
+    if planned.kind == "ATTACK" and exp_spacia:
+        latest_spy_ts = _preflight_cache.lookup_spacia_latest_spy_ts(ctx, state, norm_target)
+        if latest_spy_ts > 0.0 and 0.0 <= (now_ts - latest_spy_ts) <= SPACIA_FRESH_SPY_SKIP_SECONDS:
+            return None
 
     if planned.kind == "SPY" and (
         len(state.planets) > 1 or not ctx.active_planet_confirmed or state.active_planet_id != planned.planet_id
@@ -263,7 +277,22 @@ def check_hostile_live_galaxy_preflight(
         except _PREFLIGHT_SWITCH_ERRORS:
             pass
 
-    has_live_slots, live_slot = _fetch_live_galaxy_slot(intel_sync, client, t_gal, t_sys, norm_target)
+    if planned.kind == "ATTACK":
+        cached_hit, cached_slot = _preflight_cache.lookup_cached_system_slot(
+            ctx,
+            t_gal,
+            t_sys,
+            norm_target,
+            max_age_seconds=ATTACK_PREFLIGHT_CACHE_SECONDS,
+            now_ts=now_ts,
+        )
+        if cached_hit:
+            has_live_slots, live_slot = True, cached_slot
+        else:
+            has_live_slots, live_slot = _fetch_live_galaxy_slot(intel_sync, client, t_gal, t_sys, norm_target)
+    else:
+        has_live_slots, live_slot = _fetch_live_galaxy_slot(intel_sync, client, t_gal, t_sys, norm_target)
+
     abort_msg = _validate_live_hostile_slot(
         ctx,
         cmd,
@@ -296,7 +325,7 @@ def check_recycle_live_galaxy_preflight(
     *,
     serialize_action_fn: SerializeActionFn,
 ) -> tuple[PlannedAction, dict[str, object] | None]:
-    """Verify recycler availability, no duplicate wave, live debris presence, and refresh all 16 slots."""
+    """Verify recycler availability, hit-price gate, 30m system reuse, live debris presence, and trim count."""
     if planned.kind != "RECYCLE" or client is None:
         return planned, None
     rec_err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s11")
@@ -309,15 +338,38 @@ def check_recycle_live_galaxy_preflight(
     if cmd != "recycle" and norm_target in extract_in_flight_recycle_coords(state):
         msg = f"Aborted: Recyclers are already in transit to [{norm_target}]."
         return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
+
+    now_ts = time.time()
+    hit_abort = _preflight_cache.check_recycle_hit_price_abort_msg(
+        ctx, state, planned, norm_target, t_gal, t_sys, now_ts=now_ts
+    )
+    if hit_abort is not None:
+        return planned, build_abort_response(
+            ctx, cmd, planned, state, hit_abort, serialize_action_fn=serialize_action_fn
+        )
+
     if not is_real_client_method(client, "open_galaxy"):
         return planned, None
-    qh_blocked, qh_msg = is_quiet_hours_optional_galaxy_hit_blocked(
-        ctx, prev_cleared_ts=get_last_gate_cleared_ts(ctx), now_ts=time.time()
+    cached_hit, cached_slot = _preflight_cache.lookup_cached_system_slot(
+        ctx,
+        t_gal,
+        t_sys,
+        norm_target,
+        max_age_seconds=RECYCLE_PREFLIGHT_CACHE_SECONDS,
+        now_ts=now_ts,
     )
-    if qh_blocked:
-        _LOGGER.info("%s", redact_text(f"[API] {qh_msg}"))
-        return planned, build_abort_response(ctx, cmd, planned, state, qh_msg, serialize_action_fn=serialize_action_fn)
-    _, live_slot = _fetch_live_galaxy_slot(intel_sync, client, t_gal, t_sys, norm_target)
+    if cached_hit:
+        live_slot = cached_slot
+    else:
+        qh_blocked, qh_msg = is_quiet_hours_optional_galaxy_hit_blocked(
+            ctx, prev_cleared_ts=get_last_gate_cleared_ts(ctx), now_ts=now_ts
+        )
+        if qh_blocked:
+            _LOGGER.info("%s", redact_text(f"[API] {qh_msg}"))
+            return planned, build_abort_response(
+                ctx, cmd, planned, state, qh_msg, serialize_action_fn=serialize_action_fn
+            )
+        _, live_slot = _fetch_live_galaxy_slot(intel_sync, client, t_gal, t_sys, norm_target)
     if live_slot is None:
         msg = f"Aborted: live galaxy view could not confirm debris at [{norm_target}] before dispatch."
         return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
@@ -330,13 +382,7 @@ def check_recycle_live_galaxy_preflight(
         msg = f"Aborted: live galaxy check confirmed [{norm_target}] is clean (no debris field); cleared stale debris flag."
         return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
     if cmd != "recycle":
-        debris_vals = (
-            live_slot.debris_pig_iron,
-            live_slot.debris_metal,
-            live_slot.debris_kryptonite,
-            live_slot.debris_spice,
-        )
-        live_tot = sum(max(0, safe_api_int(v, 0)) for v in debris_vals)
+        live_tot = _preflight_cache.debris_total_from_slot(live_slot)
         if live_tot > 0:
             miner_lvl = safe_api_int((state.specs or {}).get("miner", 0), 0)
             per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_lvl))

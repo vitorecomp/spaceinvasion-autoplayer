@@ -16,7 +16,7 @@ from backend.db.dsn import (
 )
 from backend.db.session import DEFAULT_MAX_OVERFLOW, DEFAULT_POOL_SIZE
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
-from backend.runtime.bridge._helpers import REPO_ROOT_DIR, safe_hourly_budget
+from backend.runtime.bridge._helpers import REPO_ROOT_DIR, safe_hourly_budget, safe_limiter_wait
 from backend.runtime.postgres_ctl import (
     ensure_postgres_container_ready,
     get_podman_postgres_status,
@@ -271,6 +271,26 @@ def resolve_initial_strategy_config(
     return StrategyConfig()
 
 
+def resolve_novnc_url(novnc_url: str | None, debug_host: str) -> str | None:
+    """Resolve optional noVNC viewer URL for container or remote Chrome sessions."""
+    cleaned = (novnc_url or "").strip()
+    if cleaned:
+        return cleaned
+    if is_container_runtime() or debug_host not in ("127.0.0.1", "localhost", "::1"):
+        return "http://127.0.0.1:7900/vnc.html?autoconnect=true&resize=scale"
+    return None
+
+
+def resolve_executor_max_limiter_wait(raw: float | None, max_wait: float) -> float | None:
+    """Resolve executor limiter wait cap relative to bridge `max_wait`."""
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        val = safe_limiter_wait(raw, max_wait)
+        return val if val != 8.0 else max_wait
+    return max_wait
+
+
 def build_action_executors(
     cfg: StrategyConfig,
     *,
@@ -284,37 +304,26 @@ def build_action_executors(
         max_actions_per_hour_override if max_actions_per_hour_override is not None else cfg.max_actions_per_hour
     )
     budget = safe_hourly_budget(raw_budget, 60)
-    live_exec = ActionExecutor(
-        dry_run=False,
-        max_actions_per_hour=budget,
-        enforce_hourly_cap=enforce_hourly,
-        allow_fleetsave=cfg.allow_fleetsave,
-        allow_raids=cfg.allow_raids,
-        allow_colonize=cfg.allow_colonize,
-        allow_transport=cfg.allow_transport,
-        allow_transmitter=cfg.allow_transmitter,
-        allow_free_building_upgrades=cfg.allow_free_building_upgrades,
-        allow_synth_nodes=cfg.allow_synth_nodes,
-        starbases_fly_missions=cfg.starbases_fly_missions,
-        page_limiter=page_limiter,
-        max_limiter_wait=executor_max_limiter_wait,
-    )
-    dry_exec = ActionExecutor(
-        dry_run=True,
-        max_actions_per_hour=budget,
-        enforce_hourly_cap=enforce_hourly,
-        allow_fleetsave=cfg.allow_fleetsave,
-        allow_raids=cfg.allow_raids,
-        allow_colonize=cfg.allow_colonize,
-        allow_transport=cfg.allow_transport,
-        allow_transmitter=cfg.allow_transmitter,
-        allow_free_building_upgrades=cfg.allow_free_building_upgrades,
-        allow_synth_nodes=cfg.allow_synth_nodes,
-        starbases_fly_missions=cfg.starbases_fly_missions,
-        page_limiter=page_limiter,
-        max_limiter_wait=executor_max_limiter_wait,
-    )
-    return live_exec, dry_exec
+
+    def _make(dry: bool) -> ActionExecutor:
+        return ActionExecutor(
+            dry_run=dry,
+            max_actions_per_hour=budget,
+            enforce_hourly_cap=enforce_hourly,
+            allow_fleetsave=cfg.allow_fleetsave,
+            allow_raids=cfg.allow_raids,
+            allow_colonize=cfg.allow_colonize,
+            allow_transport=cfg.allow_transport,
+            allow_transmitter=cfg.allow_transmitter,
+            allow_free_building_upgrades=cfg.allow_free_building_upgrades,
+            allow_synth_nodes=cfg.allow_synth_nodes,
+            starbases_fly_missions=cfg.starbases_fly_missions,
+            spy_via_galaxy_bar=cfg.spy_via_galaxy_bar,
+            page_limiter=page_limiter,
+            max_limiter_wait=executor_max_limiter_wait,
+        )
+
+    return _make(False), _make(True)
 
 
 def build_db_backend_status_dict(

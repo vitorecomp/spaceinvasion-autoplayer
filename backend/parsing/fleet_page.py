@@ -7,6 +7,7 @@ import re
 
 from bs4 import BeautifulSoup
 
+from backend.core.bash_arrivals import BASH_RESET_SKEW_BUFFER_SECONDS
 from backend.core.coercion import coerce_int, fmt_compact_int, safe_key
 from backend.core.coords import normalize_coords
 from backend.parsing._common import collapse_ws, tag_text
@@ -105,6 +106,18 @@ def format_station_ships_spec(ships: Mapping[str, int]) -> str:
     return ", ".join(parts)
 
 
+def parse_bash_reset_seconds(text: str) -> float | None:
+    """Parse `Reset in HH:MM:SS` into exact server reset seconds plus a tiny clock-skew guard."""
+    if not text:
+        return None
+    m_reset = _BASH_RESET_TIMER_RE.search(text)
+    if m_reset is None:
+        return None
+    hh, mm, ss = int(m_reset.group(1)), int(m_reset.group(2)), int(m_reset.group(3))
+    raw_s = float(hh * 3600 + mm * 60 + ss)
+    return min(7 * 86400.0, raw_s + BASH_RESET_SKEW_BUFFER_SECONDS)
+
+
 def parse_send_fleet_mission_block(
     html: str,
     mission_kind: str,
@@ -139,11 +152,10 @@ def parse_send_fleet_mission_block(
 
     full_match = collapse_ws(m_forb.group(0)).strip()
     m_reset = _BASH_RESET_TIMER_RE.search(joined_lines)
-    reset_seconds: float | None = None
+    reset_seconds = parse_bash_reset_seconds(joined_lines)
     reset_label = ""
     if m_reset is not None:
         hh, mm, ss = int(m_reset.group(1)), int(m_reset.group(2)), int(m_reset.group(3))
-        reset_seconds = float(hh * 3600 + mm * 60 + ss) + 30.0
         reset_label = f"{hh:02d}:{mm:02d}:{ss:02d}"
 
     low_match = full_match.lower()
@@ -155,7 +167,7 @@ def parse_send_fleet_mission_block(
         or ("attack-bash-regulations" in low_page and m_reset is not None)
     )
     if reset_seconds is not None and reset_seconds > 0.0:
-        cooldown_s = min(7 * 86400.0, max(60.0, reset_seconds))
+        cooldown_s = reset_seconds
     elif is_bash:
         cooldown_s = 86400.0
     elif any(tok in low_match for tok in _PROTECTION_COOLDOWN_TOKENS):

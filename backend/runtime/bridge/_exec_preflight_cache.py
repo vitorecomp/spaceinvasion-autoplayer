@@ -1,0 +1,233 @@
+"""Preflight system-scan cache, fresh-spy lookup, and debris estimation helpers."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+import time
+
+from backend.core import catalog as game_data
+from backend.core.coords import normalize_coords, parse_coords
+from backend.core.event_rules import RUBBLE_EVENT_PREFIX
+from backend.core.galaxy_budget import (
+    resolve_recycle_galaxy_hit_price_res,
+    should_reject_recycle_by_galaxy_hit_price,
+)
+from backend.core.model import GameState, PlannedAction
+from backend.parsing import GalaxySlot
+from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+
+
+def _debris_total_from_mapping(row: Mapping[str, object]) -> int:
+    raw_deb = row.get("debris")
+    if isinstance(raw_deb, Mapping):
+        tot = sum(max(0, safe_api_int(raw_deb.get(k), 0)) for k in ("pig_iron", "metal", "kryptonite", "spice"))
+        if tot > 0:
+            return tot
+    tot_field = safe_api_int(row.get("debris_total"), 0)
+    if tot_field > 0:
+        return tot_field
+    prefixed = sum(
+        max(0, safe_api_int(row.get(k), 0))
+        for k in ("debris_pig_iron", "debris_metal", "debris_kryptonite", "debris_spice")
+    )
+    if prefixed > 0:
+        return prefixed
+    return sum(max(0, safe_api_int(row.get(k), 0)) for k in ("pig_iron", "metal", "kryptonite", "spice"))
+
+
+def debris_total_from_slot(slot: GalaxySlot) -> int:
+    """Return total known debris resources summed across all four types on `slot`."""
+    return (
+        max(0, int(slot.debris_pig_iron))
+        + max(0, int(slot.debris_metal))
+        + max(0, int(slot.debris_kryptonite))
+        + max(0, int(slot.debris_spice))
+    )
+
+
+def lookup_known_debris_total(
+    ctx: BridgeContext,
+    state: GameState,
+    norm_target: str,
+    t_gal: int,
+    t_sys: int,
+) -> int:
+    """Return known total debris resources for `norm_target` across runtime caches, DB state, or `0` if unknown."""
+    amt_map = ctx.galaxy_debris_amounts.get(norm_target)
+    if isinstance(amt_map, Mapping):
+        tot = _debris_total_from_mapping(amt_map)
+        if tot > 0:
+            return tot
+    cached = ctx.preflight_galaxy_system_cache.get((int(t_gal), int(t_sys)))
+    if cached is not None:
+        for slot in cached[1]:
+            if normalize_coords(slot.coords) == norm_target and slot.has_debris:
+                tot = debris_total_from_slot(slot)
+                if tot > 0:
+                    return tot
+    for row in (*tuple(state.raid_targets or ()), *tuple(ctx.raid_targets or ())):
+        if not isinstance(row, Mapping):
+            continue
+        rc = normalize_coords(str(row.get("coords") or row.get("target_coords") or ""))
+        if rc != norm_target:
+            continue
+        tot = _debris_total_from_mapping(row)
+        if tot > 0:
+            return tot
+    return 0
+
+
+def lookup_spacia_latest_spy_ts(ctx: BridgeContext, state: GameState, norm_target: str) -> float:
+    """Return newest known spy-report epoch seconds for `norm_target`, or `0.0` when unspied."""
+    best_ts = 0.0
+    for row in (*tuple(state.raid_targets or ()), *tuple(ctx.raid_targets or ())):
+        if not isinstance(row, Mapping):
+            continue
+        rc = normalize_coords(str(row.get("coords") or row.get("target_coords") or ""))
+        if rc != norm_target:
+            continue
+        best_ts = max(best_ts, safe_api_float(row.get("last_spied_ts"), 0.0), safe_api_float(row.get("spy_ts"), 0.0))
+    if ctx.db is not None:
+        st_row = ctx.db.get_spy_target_by_coords(norm_target)
+        if isinstance(st_row, Mapping):
+            best_ts = max(best_ts, safe_api_float(st_row.get("last_spied_ts"), 0.0))
+        for rep in ctx.db.get_spy_reports(target_coords=norm_target, limit=3):
+            if isinstance(rep, Mapping):
+                best_ts = max(best_ts, safe_api_float(rep.get("ts"), 0.0))
+    return best_ts
+
+
+def _slot_from_db_row(ctx: BridgeContext, row: Mapping[str, object]) -> GalaxySlot:
+    coords = normalize_coords(str(row.get("coords") or ""))
+    amt_map = ctx.galaxy_debris_amounts.get(coords) if coords else None
+    d_pig = max(0, safe_api_int(amt_map.get("pig_iron"), 0)) if isinstance(amt_map, Mapping) else 0
+    d_met = max(0, safe_api_int(amt_map.get("metal"), 0)) if isinstance(amt_map, Mapping) else 0
+    d_kry = max(0, safe_api_int(amt_map.get("kryptonite"), 0)) if isinstance(amt_map, Mapping) else 0
+    d_spi = max(0, safe_api_int(amt_map.get("spice"), 0)) if isinstance(amt_map, Mapping) else 0
+    return GalaxySlot(
+        coords=coords or str(row.get("coords") or ""),
+        position=safe_api_int(row.get("position"), 1),
+        name=str(row.get("planet_name") or ""),
+        owner=str(row.get("owner") or ""),
+        status_color=str(row.get("status_color") or "free"),
+        has_debris=bool(row.get("has_debris")),
+        is_spacia=bool(row.get("is_spacia")),
+        debris_pig_iron=d_pig,
+        debris_metal=d_met,
+        debris_kryptonite=d_kry,
+        debris_spice=d_spi,
+    )
+
+
+def lookup_cached_system_slot(
+    ctx: BridgeContext,
+    t_gal: int,
+    t_sys: int,
+    norm_target: str,
+    *,
+    max_age_seconds: float,
+    now_ts: float,
+) -> tuple[bool, GalaxySlot | None]:
+    """Return `(cache_hit, slot)` for `(t_gal, t_sys)` when scanned within `max_age_seconds`."""
+    key = (int(t_gal), int(t_sys))
+    entry = ctx.preflight_galaxy_system_cache.get(key)
+    if entry is not None:
+        scan_ts, slots = entry
+        if slots and 0.0 <= (now_ts - float(scan_ts)) <= max_age_seconds:
+            return True, next((s for s in slots if normalize_coords(s.coords) == norm_target), None)
+
+    if ctx.db is not None:
+        rows = ctx.db.get_galaxy_slots(galaxy=key[0], system=key[1], limit=20)
+        if rows:
+            max_ts = max((safe_api_float(r.get("last_scanned_ts"), 0.0) for r in rows), default=0.0)
+            if max_ts > 0.0 and 0.0 <= (now_ts - max_ts) <= max_age_seconds:
+                cached_slots = tuple(_slot_from_db_row(ctx, r) for r in rows)
+                matched = next((s for s in cached_slots if normalize_coords(s.coords) == norm_target), None)
+                if matched is not None or len(cached_slots) >= 16:
+                    ctx.preflight_galaxy_system_cache[key] = (max_ts, cached_slots)
+                    return True, matched
+    return False, None
+
+
+def check_recycle_hit_price_abort_msg(
+    ctx: BridgeContext,
+    state: GameState,
+    planned: PlannedAction,
+    norm_target: str,
+    t_gal: int,
+    t_sys: int,
+    *,
+    now_ts: float,
+) -> str | None:
+    """Return a hold message when non-event/non-tutorial RECYCLE falls below the galaxy-hit price gate."""
+    hit_enabled, hit_price_res, is_night = resolve_recycle_galaxy_hit_price_res(ctx.strategy_config, now_ts=now_ts)
+    is_event_recycle = game_data.safe_key(planned.reason).startswith(RUBBLE_EVENT_PREFIX)
+    is_tut_recycle = bool(state.tutorial is not None and not state.tutorial.can_complete)
+    known_debris = lookup_known_debris_total(ctx, state, norm_target, t_gal, t_sys)
+    if not should_reject_recycle_by_galaxy_hit_price(
+        known_debris=known_debris,
+        exp_rubble=None,
+        hit_price_res=hit_price_res,
+        is_night=is_night,
+        is_event=is_event_recycle,
+        is_tutorial=is_tut_recycle,
+        enabled=hit_enabled,
+    ):
+        return None
+    mode_label = "night quiet-hours" if is_night else "day"
+    detail = (
+        "unmeasured debris held at night (median < 150,000)"
+        if known_debris <= 0
+        else f"{known_debris:,} < {round(hit_price_res):,} res"
+    )
+    return f"Held: RECYCLE [{norm_target}] skipped by {mode_label} galaxy-hit price gate ({detail})."
+
+
+def cache_single_system_slots(
+    ctx: BridgeContext, gal_slots: Sequence[GalaxySlot], *, now_ts: float | None = None
+) -> None:
+    """Populate `preflight_galaxy_system_cache` when `gal_slots` represents a single complete system."""
+    sys_pairs: set[tuple[int, int]] = set()
+    for slot in gal_slots:
+        parsed = parse_coords(slot.coords)
+        if parsed is not None:
+            sys_pairs.add(parsed.sector())
+    if len(sys_pairs) == 1:
+        ts_val = round(float(now_ts) if now_ts is not None else time.time(), 3)
+        ctx.preflight_galaxy_system_cache[next(iter(sys_pairs))] = (ts_val, tuple(gal_slots))
+
+
+def lookup_attack_target_row(ctx: BridgeContext, t_coords: str) -> Mapping[str, object]:
+    """Return known target metadata mapping for `t_coords` across cache and DB."""
+    target_row: Mapping[str, object] | None = next(
+        (
+            r
+            for r in (ctx.raid_targets or ())
+            if normalize_coords(str(r.get("coords") or r.get("target_coords") or "")) == t_coords
+        ),
+        None,
+    )
+    if target_row is None and ctx.db is not None:
+        target_row = ctx.db.get_spy_target_by_coords(t_coords)
+    if target_row is None and ctx.db is not None:
+        target_row = next(
+            (
+                r
+                for r in ctx.db.get_spy_targets(limit=200)
+                if normalize_coords(str(r.get("coords") or r.get("target_coords") or "")) == t_coords
+            ),
+            None,
+        )
+    return target_row or {}
+
+
+__all__ = [
+    "cache_single_system_slots",
+    "check_recycle_hit_price_abort_msg",
+    "debris_total_from_slot",
+    "lookup_attack_target_row",
+    "lookup_cached_system_slot",
+    "lookup_known_debris_total",
+    "lookup_spacia_latest_spy_ts",
+]
