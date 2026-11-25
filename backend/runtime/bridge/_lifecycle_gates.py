@@ -17,6 +17,7 @@ from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._gate_hygiene import (
     arm_post_gate_hygiene,
     clear_post_gate_deferred_syncs,
+    compute_galaxy_views_since_gate,
     compute_pages_last_hour,
     compute_pages_since_previous_gate,
 )
@@ -249,6 +250,7 @@ def build_gate_detected_details(ctx: BridgeContext, *, now_ts: float | None = No
     pv_60 = max(0, safe_api_int(ctx.page_limiter.views_last_60s(), 0))
     pv_hour = compute_pages_last_hour(ctx)
     pages_since_prev = compute_pages_since_previous_gate(ctx, prev_cleared_ts=prev_cleared)
+    gal_views_since_prev = compute_galaxy_views_since_gate(ctx, prev_cleared_ts=prev_cleared)
 
     recent_kinds: list[str] = []
     if ctx.db is not None:
@@ -266,6 +268,7 @@ def build_gate_detected_details(ctx: BridgeContext, *, now_ts: float | None = No
         "page_views_last_60s": pv_60,
         "pages_last_hour": pv_hour,
         "pages_since_previous_gate": pages_since_prev,
+        "galaxy_views_since_gate": gal_views_since_prev,
         "last_executed_action_kinds": recent_kinds[:5],
     }
 

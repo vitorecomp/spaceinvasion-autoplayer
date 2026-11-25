@@ -24,6 +24,7 @@ class GateLedgerEventData:
     page_views_last_60s: int = field(default=0, metadata=OPT)
     pages_last_hour: int | None = field(default=None, metadata=OPT)
     pages_since_previous_gate: int | None = field(default=None, metadata=OPT)
+    galaxy_views_since_gate: int | None = field(default=None, metadata=OPT)
     last_executed_action_kinds: list[str] = field(default_factory=list, metadata=OPT)
 
 

@@ -493,4 +493,43 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(el.textContent).toContain("SPY → BUILD");
     });
   });
+
+  it("renders commander_flow telemetry strip in DashboardTelemetryPanel when present", async () => {
+    const dash = createBaseDashboard({
+      commander_flow: {
+        actions_per_hour: 42.5,
+        raids_per_hour: 6.2,
+        actions_24h: 850,
+        raids_24h: 124,
+        running_hours_24h: 20.0,
+        raid_wait_median_minutes: 1.8,
+        raid_wait_p90_minutes: 6.4,
+        raid_wait_samples: 18,
+        sweep_deferred_ticks_24h: 2,
+        galaxy_views_since_gate: 137,
+        current_wake_seconds: 30,
+        current_wake_reason: "high-value batch (ATTACK: [02:378:15])",
+        quiet_hours_active: true,
+        quiet_hours_utc: "03:00-07:00",
+      },
+    });
+
+    const { container } = render(
+      <SeededConsole page="dashboard" dashboard={dash}>
+        <DashboardView />
+      </SeededConsole>
+    );
+
+    await waitFor(() => {
+      const el = container.querySelector("#dash-commander-flow") as HTMLElement;
+      expect(el).not.toBeNull();
+      expect(el.textContent).toContain("42.5 acts/h");
+      expect(el.textContent).toContain("6.2 raids/h");
+      expect(el.textContent).toContain("1.8m/6.4m (p90)");
+      expect(el.textContent).toContain("sweep-def 2");
+      expect(el.textContent).toContain("gal views 137");
+      expect(el.textContent).toContain("wake 30s");
+      expect(el.textContent).toContain("QUIET (03:00-07:00)");
+    });
+  });
 });

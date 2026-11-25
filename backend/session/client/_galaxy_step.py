@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from backend.core.coercion import coerce_int
+from backend.core.page_purpose import note_galaxy_views
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._galaxy_dom import GalaxyDomOps
 from backend.session.client._galaxy_js import (
@@ -98,6 +99,7 @@ class GalaxyStepper:
             if self._dom.click_system_arrow(step_dir) == "none":
                 return False, None
             self._state.last_galaxy_step_clicks += 1
+            note_galaxy_views(1)
             if not pace:
                 self._state.page_limiter.record_view(1)
             step_ok, _ = self._dom.wait_galaxy_step_landed(
@@ -134,6 +136,7 @@ class GalaxyStepper:
             return False, None
         prior_clicks = self._state.last_galaxy_step_clicks
         self._state.last_galaxy_step_clicks += 1
+        note_galaxy_views(1)
         if not pace or prior_clicks > 0:
             self._state.page_limiter.record_view(1)
         gal_ok, gal_coords = self._dom.wait_galaxy_step_landed(
@@ -162,6 +165,7 @@ class GalaxyStepper:
         self._state.driver.execute_script(TRIGGER_SI_NAV_JS, eff_gal, sys_arg)
         prior_clicks = self._state.last_galaxy_step_clicks
         self._state.last_galaxy_step_clicks += 1
+        note_galaxy_views(1)
         if not pace or prior_clicks > 0:
             self._state.page_limiter.record_view(1)
         landed, landed_coords = self._dom.wait_galaxy_step_landed(

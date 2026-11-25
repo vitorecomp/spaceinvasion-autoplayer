@@ -5,7 +5,13 @@ import {
   type SettingOptionPayload,
 } from "../../types/generated";
 
-export type ConfigControlKind = "select" | "number" | "text-seed" | "checkbox" | "planet-select";
+export type ConfigControlKind =
+  | "select"
+  | "number"
+  | "text"
+  | "text-seed"
+  | "checkbox"
+  | "planet-select";
 
 export type SelectOptionSpec = SettingOptionPayload;
 
@@ -36,6 +42,7 @@ function toConfigItemSpec(raw: SettingItemSchemaPayload): ConfigItemSpec {
   const control = (
     raw.control === "select" ||
     raw.control === "number" ||
+    raw.control === "text" ||
     raw.control === "checkbox" ||
     raw.control === "planet-select" ||
     raw.control === "text-seed"
@@ -120,4 +127,8 @@ export const CONFIG_BOOL_KEYS: string[] = [...GENERATED_SETTINGS_SCHEMA.bool_key
 
 export const CONFIG_NUMBER_DEFAULTS: Record<string, number> = {
   ...GENERATED_SETTINGS_SCHEMA.number_defaults,
+};
+
+export const CONFIG_TEXT_DEFAULTS: Record<string, string> = {
+  ...(GENERATED_SETTINGS_SCHEMA.text_defaults ?? {}),
 };

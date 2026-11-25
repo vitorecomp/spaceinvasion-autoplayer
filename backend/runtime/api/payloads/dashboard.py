@@ -293,6 +293,26 @@ class UniverseStatusData:
 
 
 @dataclass(frozen=True)
+class CommanderFlowData:
+    """Rolling 24h Commander throughput, raid ready-to-launch wait, sweep deferral, and live wake telemetry."""
+
+    actions_per_hour: float = field(default=0.0, metadata=OPT)
+    raids_per_hour: float = field(default=0.0, metadata=OPT)
+    actions_24h: int = field(default=0, metadata=OPT)
+    raids_24h: int = field(default=0, metadata=OPT)
+    running_hours_24h: float = field(default=0.0, metadata=OPT)
+    raid_wait_median_minutes: float | None = field(default=None, metadata=OPT)
+    raid_wait_p90_minutes: float | None = field(default=None, metadata=OPT)
+    raid_wait_samples: int = field(default=0, metadata=OPT)
+    sweep_deferred_ticks_24h: int = field(default=0, metadata=OPT)
+    galaxy_views_since_gate: int = field(default=0, metadata=OPT)
+    current_wake_seconds: float | None = field(default=None, metadata=OPT)
+    current_wake_reason: str = field(default="", metadata=OPT)
+    quiet_hours_active: bool = field(default=False, metadata=OPT)
+    quiet_hours_utc: str = field(default="", metadata=OPT)
+
+
+@dataclass(frozen=True)
 class DashboardPayload:
     """Primary `/dashboard` aggregate envelope served to the Operator Console."""
 
@@ -327,6 +347,7 @@ class DashboardPayload:
     buildings_eta: JsonDict | None = field(default=None, metadata=OPT)
     planet_economies: dict[str, JsonDict] | None = field(default=None, metadata=OPT)
     furnace_toggles_24h: dict[str, int] = field(default_factory=dict, metadata=OPT)
+    commander_flow: CommanderFlowData | None = field(default=None, metadata=OPT)
     combat: JsonDict | None = field(default=None, metadata=OPT)
     ranking: JsonDict | None = field(default=None, metadata=OPT)
     action_graph: JsonDict | None = field(default=None, metadata=OPT)

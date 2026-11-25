@@ -38,6 +38,7 @@ from backend.runtime.api.payloads.alien import (
 )
 from backend.runtime.api.payloads.dashboard import (
     BotControlPayload,
+    CommanderFlowData,
     ConfigOptimizerGoalsPayload,
     DashboardPayload,
     DbBackendPayload,
@@ -195,6 +196,7 @@ __all__ = [
     "ColonyAttemptCoordStats",
     "ColonyAttemptItem",
     "ColonyAttemptsSummary",
+    "CommanderFlowData",
     "ConfigOptimizerActiveRun",
     "ConfigOptimizerGetPayload",
     "ConfigOptimizerGoalsPayload",

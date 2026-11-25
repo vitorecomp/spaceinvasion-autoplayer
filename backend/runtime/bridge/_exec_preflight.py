@@ -32,8 +32,10 @@ from backend.runtime.bridge._exec_preflight_hostile import (
 from backend.runtime.bridge._exec_preflight_hostile import (
     validate_live_hostile_slot as _validate_live_hostile_slot,
 )
+from backend.runtime.bridge._gate_page_floor import is_quiet_hours_optional_galaxy_hit_blocked
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_messages import is_real_client_method
+from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.auth import AntiBotChallengeError
@@ -309,6 +311,12 @@ def check_recycle_live_galaxy_preflight(
         return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
     if not is_real_client_method(client, "open_galaxy"):
         return planned, None
+    qh_blocked, qh_msg = is_quiet_hours_optional_galaxy_hit_blocked(
+        ctx, prev_cleared_ts=get_last_gate_cleared_ts(ctx), now_ts=time.time()
+    )
+    if qh_blocked:
+        _LOGGER.info("%s", redact_text(f"[API] {qh_msg}"))
+        return planned, build_abort_response(ctx, cmd, planned, state, qh_msg, serialize_action_fn=serialize_action_fn)
     _, live_slot = _fetch_live_galaxy_slot(intel_sync, client, t_gal, t_sys, norm_target)
     if live_slot is None:
         msg = f"Aborted: live galaxy view could not confirm debris at [{norm_target}] before dispatch."

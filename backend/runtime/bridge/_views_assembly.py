@@ -10,6 +10,7 @@ from backend.core.config import normalize_planner_mode
 from backend.core.model import GameState
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._alien_status import get_alien_status
+from backend.runtime.bridge._commander_flow import get_commander_flow_summary
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
 from backend.runtime.bridge._helpers import SERVER_BOOT_ID, sanitize_finite_json, sanitize_json_dict
@@ -46,8 +47,8 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
         "transmitter_status building_upgrades synth_status universe_status game_statistics "
         "starbases space_pass_status specialization merchant_status teleporter operator_alerts latest_gate "
         "galaxy_sweep universe_research_max current_hourly_production loot_recycle_summary "
-        "optimizer_summary config_optimizer_goals buildings_eta planet_economies furnace_toggles_24h combat "
-        "ranking db_summary planner_status custom_planet_names"
+        "optimizer_summary config_optimizer_goals buildings_eta planet_economies furnace_toggles_24h "
+        "commander_flow combat ranking db_summary planner_status custom_planet_names"
     ).split()
 )
 
@@ -180,6 +181,7 @@ def _assemble_dashboard_result(
         "specialization": envelope["specialization"],
         "teleporter": envelope["teleporter"],
         "operator_alerts": envelope["operator_alerts"],
+        "commander_flow": get_commander_flow_summary(ctx),
         "latest_gate": get_latest_gate_event(ctx),
         "galaxy_sweep": envelope["galaxy_sweep"],
         "universe_research_max": envelope["universe_research_max"],

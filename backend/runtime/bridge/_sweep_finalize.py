@@ -7,6 +7,7 @@ import random
 import time
 
 from backend.core.model import PlannedAction, count_allocated_normal_planets
+from backend.runtime.bridge._commander_flow import note_auto_sweep_completed_for_ctx
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
@@ -166,6 +167,8 @@ def finalize_live_sweep(
             aborted_reason=aborted_reason,
         )
         updated_sw = save_state_fn(updates, ts=now_done)
+        if not batch.is_manual_run and counters.pages_scanned > 0:
+            note_auto_sweep_completed_for_ctx(ctx, now_ts=now_done)
         if counters.pages_scanned > 0:
             state_cache.refresh_raid_targets_locked(limit=250)
             refresh_smart_sweep_summary_for_ctx(ctx, updated_sw, now_ts=now_done, force=True)

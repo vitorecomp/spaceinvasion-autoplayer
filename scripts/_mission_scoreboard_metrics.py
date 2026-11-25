@@ -53,6 +53,7 @@ SlotSampleRow = tuple[float, Mapping[str, float], Mapping[str, float]]
 TransportRow = tuple[float, int, str, int, str, str, Mapping[str, float], float]
 ConfigHistoryRow = tuple[int, float, Mapping[str, object]]
 ManualConfigChange = tuple[float, dict[str, tuple[object, object]]]
+RaidWaitRow = tuple[float, float]
 
 
 def default_since_for_days(until: float, days: int) -> float:
@@ -660,6 +661,37 @@ def manual_settings_streak(
     }
 
 
+def commander_flow_for_day(
+    action_ts: Sequence[float],
+    attack_ts: Sequence[float],
+    raid_waits: Sequence[RaidWaitRow],
+    sweep_deferred_ts: Sequence[float],
+    period: Period,
+    *,
+    running_hours: float,
+) -> dict[str, object]:
+    """Per-day Commander throughput, raid ready-to-launch wait (median/p90), and sweep-deferred ticks."""
+    actions = sum(1 for ts in action_ts if period.holds(ts))
+    raids = sum(1 for ts in attack_ts if period.holds(ts))
+    waits_min = sorted(w_s / 60.0 for ts, w_s in raid_waits if period.holds(ts) and math.isfinite(w_s) and w_s >= 0.0)
+    med_min = float(statistics.median(waits_min)) if waits_min else float("nan")
+    p90_min = (
+        waits_min[min(len(waits_min) - 1, max(0, math.ceil(0.9 * len(waits_min)) - 1))] if waits_min else float("nan")
+    )
+    deferred = sum(1 for ts in sweep_deferred_ts if period.holds(ts))
+    has_run = math.isfinite(running_hours) and running_hours > 0.0
+    return {
+        "actions": actions,
+        "raids": raids,
+        "actions_per_hour": actions / running_hours if has_run else float("nan"),
+        "raids_per_hour": raids / running_hours if has_run else float("nan"),
+        "raid_wait_median_minutes": med_min,
+        "raid_wait_p90_minutes": p90_min,
+        "raid_wait_samples": len(waits_min),
+        "sweep_deferred_ticks": deferred,
+    }
+
+
 __all__ = [
     "CHURN_RETURN_WINDOW_SECONDS",
     "DEFAULT_MANUAL_SETTINGS_BASELINE_UTC",
@@ -671,12 +703,14 @@ __all__ = [
     "GateInterval",
     "LootBucketRow",
     "ManualConfigChange",
+    "RaidWaitRow",
     "SlotSampleRow",
     "StarbaseOrderRow",
     "StarbaseSampleRow",
     "TransportRow",
     "build_utc_days",
     "builder_waits_for_day",
+    "commander_flow_for_day",
     "default_since_for_days",
     "extract_manual_config_changes",
     "gate_economics_summary",

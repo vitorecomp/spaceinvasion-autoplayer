@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import math
 
 from backend.core.config import normalize_planner_mode
+from backend.core.quiet_hours import normalize_quiet_hours_utc
 from backend.core.settings.schema import (
     VALID_AUTONOMY_PROFILES,
     VALID_HUB_LENDER_RESERVE_MODES,
@@ -24,12 +25,13 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "page_view_limit_per_minute": (6, 600, False),
     "operator_alert_repeat_minutes": (0, 720, False),
     "operator_alert_idle_minutes": (0, 1440, False),
+    "quiet_hours_galaxy_hit_budget": (0, 2000, False),
     "min_free_fields_warning": (1, 1000, False),
     "min_colony_fields": (50, 600, False),
     "max_planets": (1, 50, False),
     "home_galaxy_sweeps_per_day": (0, 24, False),
     "home_galaxy_block_size": (1, 400, False),
-    "galaxy_block_max_age_minutes": (5, 1440, False),
+    "galaxy_block_max_age_minutes": (5, 10080, False),
     "strategic_sweep_budget": (0, 400, False),
     "strategic_sweep_min_interval_minutes": (5, 1440, False),
     "strategic_sweep_min_spacia": (1, 16, False),
@@ -227,6 +229,11 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
             raise ApiRequestError(
                 f"Unsupported hub_lender_reserve_mode {norm_rm!r}; expected one of {VALID_HUB_LENDER_RESERVE_MODES}."
             )
+    if "operator_quiet_hours_utc" in raw_cfg:
+        try:
+            normalize_quiet_hours_utc(raw_cfg["operator_quiet_hours_utc"])
+        except ValueError as exc:
+            raise ApiRequestError(str(redact_api_payload(exc)), field="operator_quiet_hours_utc") from exc
     for key, (lo, hi, allow_none) in _CONFIG_INT_SPECS.items():
         if key in raw_cfg:
             validate_strict_int(key, raw_cfg[key], min_val=lo, max_val=hi, allow_none=allow_none)

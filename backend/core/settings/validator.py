@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import math
+import re
 from types import MappingProxyType
 
 from backend.core.settings.schema import (
@@ -171,6 +172,40 @@ def normalize_planner_mode(value: object, *, strict: bool = False) -> str:
     return "priority"
 
 
+_QUIET_HOURS_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$", re.ASCII)
+
+
+def _normalize_quiet_hours_setting(raw: object) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise SettingsValidationError(
+            "operator_quiet_hours_utc",
+            "Config field 'operator_quiet_hours_utc' must be a string ('HH:MM-HH:MM' UTC or empty).",
+        )
+    txt = raw.strip()
+    if not txt:
+        return ""
+    match = _QUIET_HOURS_RE.fullmatch(txt)
+    if match is None:
+        raise SettingsValidationError(
+            "operator_quiet_hours_utc",
+            "Config field 'operator_quiet_hours_utc' must be 'HH:MM-HH:MM' UTC (e.g. '02:00-07:00') or empty.",
+        )
+    sh, sm, eh, em = (int(match.group(i)) for i in (1, 2, 3, 4))
+    if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+        raise SettingsValidationError(
+            "operator_quiet_hours_utc",
+            "Config field 'operator_quiet_hours_utc' hours must be 00–23 and minutes 00–59.",
+        )
+    if (sh * 60 + sm) == (eh * 60 + em):
+        raise SettingsValidationError(
+            "operator_quiet_hours_utc",
+            "Config field 'operator_quiet_hours_utc' start and end times cannot be identical.",
+        )
+    return f"{sh:02d}:{sm:02d}-{eh:02d}:{em:02d}"
+
+
 def _validate_single_setting(spec: SettingSpec, raw: object, *, strict_bools: bool) -> object:
     if spec.kind == "bool":
         return _parse_bool_value(spec.key, raw, strict_bools=strict_bools)
@@ -200,6 +235,14 @@ def _validate_single_setting(spec: SettingSpec, raw: object, *, strict_bools: bo
                 f"Unsupported {spec.key} {norm!r}; expected one of {spec.enum_values}.",
             )
         return norm
+    if spec.kind == "str":
+        if spec.key == "operator_quiet_hours_utc":
+            return _normalize_quiet_hours_setting(raw)
+        if raw is None:
+            return ""
+        if not isinstance(raw, str):
+            raise SettingsValidationError(spec.key, f"Config field {spec.key!r} must be a string.")
+        return raw.strip()
     return _parse_int_map(spec, raw)
 
 

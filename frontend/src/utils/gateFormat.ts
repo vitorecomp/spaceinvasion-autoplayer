@@ -39,6 +39,9 @@ export function formatGatePagesSummary(gate: GateLedgerEventData): string {
   if (gate.pages_since_previous_gate != null) {
     parts.push(`${formatGateCount(gate.pages_since_previous_gate)} since prev gate`);
   }
+  if (gate.galaxy_views_since_gate != null) {
+    parts.push(`${formatGateCount(gate.galaxy_views_since_gate)} gal views`);
+  }
   return parts.join(" · ");
 }
 

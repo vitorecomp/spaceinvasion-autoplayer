@@ -154,6 +154,8 @@ def summarize_and_log_tick(
     log_dir: Path | None,
     logger: logging.Logger = LOGGER,
     jitter_fn: Callable[[float, float], float] = random.uniform,
+    quiet_hours_active: bool = False,
+    on_wake_computed: Callable[[float, str], None] | None = None,
 ) -> float | None:
     """Emit structured summary log lines, compute next wakeup sleep, and append tick logs."""
     headline, actual_line, next_line = format_tick_summary_lines(
@@ -178,11 +180,14 @@ def summarize_and_log_tick(
             min_interval_s=eff_min_interval_s,
             max_idle_s=eff_max_idle_s,
             fleet_slot_cooldowns=fleet_slot_cooldowns,
+            quiet_hours_active=quiet_hours_active,
         )
         jitter_s = jitter_fn(0.5, 2.5) if wake_s >= 5.0 else 0.0
         loop_sleep = wake_s + jitter_s
         if loop_sleep >= 5.0:
             logger.info("  Wake:   in %.0fs (%s)", loop_sleep, redact_sensitive(wake_reason))
+        if on_wake_computed is not None:
+            on_wake_computed(loop_sleep, str(redact_sensitive(wake_reason)))
 
     if log_dir is not None:
         append_tick_logs(

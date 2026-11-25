@@ -10,6 +10,7 @@ from backend.core.model import GameState, PlannedAction
 from backend.planner.graph import build_action_graph
 from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
 from backend.runtime.bridge._alien_status import get_alien_status
+from backend.runtime.bridge._commander_flow import observe_planned_raids_for_ctx
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
@@ -194,6 +195,7 @@ class PlanAssemblyService:
                 )
             if persist_auto:
                 self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
+                observe_planned_raids_for_ctx(self._ctx, actions)
             return actions, None
 
         now_wall = time.time()
@@ -225,6 +227,7 @@ class PlanAssemblyService:
             )
         if persist_auto:
             self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
+            observe_planned_raids_for_ctx(self._ctx, actions)
         return actions, None
 
     def plan_with_context(

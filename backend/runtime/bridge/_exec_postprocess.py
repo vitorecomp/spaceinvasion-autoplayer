@@ -11,6 +11,7 @@ from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.planner.heuristics import AI_ALIEN_FLEET_TAG, AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG
+from backend.runtime.bridge._commander_flow import merge_raid_wait_extra_details
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_cooldown_s
@@ -355,10 +356,17 @@ def record_action_and_manual_queue(
     record_shipyard_order_if_executed(ctx, res, dry_run=dry_run)
     if ctx.db is None:
         return
+    merged_extra = merge_raid_wait_extra_details(
+        ctx,
+        res.action,
+        executed=res.executed,
+        dry_run=dry_run,
+        extra_details=merge_build_ship_extra_details(res, extra_details, dry_run=dry_run),
+    )
     details = safe_action_details(
         ctx,
         res.action,
-        extra_details=merge_build_ship_extra_details(res, extra_details, dry_run=dry_run),
+        extra_details=merged_extra,
         redacted_inspection=redact_api_payload(res.details) if res.details is not None else None,
     )
     ctx.db.record_action(

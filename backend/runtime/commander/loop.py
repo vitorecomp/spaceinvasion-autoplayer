@@ -14,13 +14,14 @@ import time
 
 import requests
 
-from backend.core.config import StrategyConfig, load_strategy_config, strategy_config_from_dict
-from backend.core.redaction import format_clean_error
+from backend.core.config import StrategyConfig, load_strategy_config
+from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.commander._loop_recovery import (
-    evaluate_control_gates,
-    fetch_bot_control,
     handle_api_tick_error,
     handle_unexpected_tick_error,
+    maybe_report_sweep_gate_deferral,
+    poll_control_and_resolve_config,
+    report_commander_telemetry_safe,
 )
 from backend.runtime.commander._types import (
     LOOP_BOUNDARY_ERRORS,
@@ -29,17 +30,13 @@ from backend.runtime.commander._types import (
     CommanderOptions,
     LoopRuntimeState,
 )
-from backend.runtime.commander.errors import (
-    is_connection_refused_error,
-    safe_cmd_int,
-    safe_finite_float,
-)
+from backend.runtime.commander.errors import safe_finite_float
 from backend.runtime.commander.executor import run_commander_tick
 from backend.runtime.commander.summary import (
     next_full_buildings_at_after_tick,
     summarize_and_log_tick,
 )
-from backend.runtime.commander.wakeup import parse_bot_control_snapshot
+from backend.runtime.commander.wakeup import resolve_wake_bounds
 from backend.runtime.commander_client import GameApiClient, GameApiError
 from backend.runtime.reloader import (
     current_python_cmd,
@@ -136,45 +133,70 @@ def parse_commander_options(argv: Sequence[str] | None = None) -> CommanderOptio
     )
 
 
-def _poll_control_and_resolve_config(
-    api: CommanderApiLike,
-    opts: CommanderOptions,
-    strategy_cfg: StrategyConfig,
-    rt_state: LoopRuntimeState,
-    *,
-    run_loop: bool,
-    effective_live: bool,
-    eff_min_interval_s: float,
-    logger: logging.Logger,
-    sleep_fn: Callable[[float], None],
-    monotonic_fn: Callable[[], float],
-) -> tuple[BotControlSnapshot, StrategyConfig, bool, bool, float | None]:
-    snapshot = BotControlSnapshot()
-    try:
-        bot_ctrl = fetch_bot_control(api, run_loop=run_loop, sleep_fn=sleep_fn, monotonic_fn=monotonic_fn)
-        snapshot = parse_bot_control_snapshot(bot_ctrl, strategy_cfg, run_loop=run_loop, effective_live=effective_live)
-        paused_via_ui, gate_sleep = evaluate_control_gates(
-            snapshot, rt_state, run_loop=run_loop, eff_min_interval_s=eff_min_interval_s, logger=logger
-        )
-        if paused_via_ui:
-            return snapshot, strategy_cfg, effective_live, True, gate_sleep
-        if snapshot.mode_override in ("live", "dry-run"):
-            effective_live = snapshot.mode_override == "live"
-        if opts.config is None and snapshot.strategy_config_raw is not None:
-            try:
-                strategy_cfg = strategy_config_from_dict(dict(snapshot.strategy_config_raw))
-            except (TypeError, ValueError, KeyError) as cfg_exc:
-                logger.debug("Ignored invalid remote strategy_config: %s", format_clean_error(cfg_exc))
-    except (requests.RequestException, GameApiError) as bc_outer_exc:
-        if run_loop and is_connection_refused_error(bc_outer_exc):
-            raise
-    return snapshot, strategy_cfg, effective_live, False, None
-
-
 def _should_fetch_buildings(snapshot: BotControlSnapshot, rt_state: LoopRuntimeState, *, now_mono: float) -> bool:
     if snapshot.resuming_from_gate and rt_state.last_full_buildings_at > 0.0:
         return False
     return rt_state.last_full_buildings_at <= 0.0 or (now_mono - rt_state.last_full_buildings_at) >= 600.0
+
+
+def _execute_and_summarize_tick(
+    api: CommanderApiLike,
+    opts: CommanderOptions,
+    rt_state: LoopRuntimeState,
+    snapshot: BotControlSnapshot,
+    strategy_cfg: StrategyConfig,
+    *,
+    effective_live: bool,
+    run_loop: bool,
+    eff_min_interval_s: float,
+    eff_max_idle_s: float,
+    logger: logging.Logger,
+    jitter_fn: Callable[[float, float], float],
+    monotonic_fn: Callable[[], float],
+) -> float | None:
+    need_buildings = _should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
+    effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
+    state, actual_action, actual_result, next_action, outcomes = run_commander_tick(
+        api,
+        live=effective_live,
+        max_actions=effective_max_actions,
+        config=strategy_cfg,
+        include_buildings=need_buildings,
+        scanned_systems=snapshot.scanned_systems,
+        throttle_cooldowns=snapshot.throttle_cooldowns,
+        economy_sync_timestamps=snapshot.economy_sync_timestamps,
+        fleet_slot_cooldowns=snapshot.fleet_slot_cooldowns,
+        manual_queue=snapshot.manual_queue,
+        transmitter_status=snapshot.transmitter_status,
+        building_upgrades=snapshot.building_upgrades,
+        synth_status=snapshot.synth_status,
+        alien_status=snapshot.alien_status,
+        merchant_status=snapshot.merchant_status,
+        space_pass_status=snapshot.space_pass_status,
+        specialization_status=snapshot.specialization_status,
+        logger=logger,
+    )
+    rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
+        rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn()
+    )
+    return summarize_and_log_tick(
+        tick=rt_state.tick,
+        mode_label="LIVE" if effective_live else "DRY-RUN",
+        state=state,
+        actual_action=actual_action,
+        actual_result=actual_result,
+        next_action=next_action,
+        outcomes=outcomes,
+        run_loop=run_loop,
+        eff_min_interval_s=eff_min_interval_s,
+        eff_max_idle_s=eff_max_idle_s,
+        fleet_slot_cooldowns=snapshot.fleet_slot_cooldowns,
+        log_dir=opts.log_dir,
+        logger=logger,
+        jitter_fn=jitter_fn,
+        quiet_hours_active=is_quiet_hours_utc(strategy_cfg.operator_quiet_hours_utc),
+        on_wake_computed=lambda ws, wr: report_commander_telemetry_safe(api, wake_seconds=ws, wake_reason=wr),
+    )
 
 
 def _run_tick_cycle(
@@ -195,12 +217,10 @@ def _run_tick_cycle(
     eff_min_interval_s = cli_interval_s if has_cli_interval else 120.0
     try:
         strategy_cfg = config_loader(opts.config)
-        cfg_batch_s = max(5.0, min(86400.0, float(safe_cmd_int(strategy_cfg.action_batch_interval_seconds, 120))))
-        eff_min_interval_s = cli_interval_s if has_cli_interval else cfg_batch_s
-        eff_max_idle_s = (
-            eff_min_interval_s if (has_cli_interval and cli_interval_s < 5.0) else max(eff_min_interval_s, 900.0)
+        eff_min_interval_s, eff_max_idle_s = resolve_wake_bounds(
+            strategy_cfg, has_cli_interval=has_cli_interval, cli_interval_s=cli_interval_s
         )
-        snapshot, strategy_cfg, effective_live, paused_via_ui, gate_sleep = _poll_control_and_resolve_config(
+        snapshot, strategy_cfg, effective_live, paused_via_ui, gate_sleep = poll_control_and_resolve_config(
             api,
             opts,
             strategy_cfg,
@@ -213,48 +233,24 @@ def _run_tick_cycle(
             monotonic_fn=monotonic_fn,
         )
         if paused_via_ui:
+            maybe_report_sweep_gate_deferral(api, snapshot, run_loop=run_loop, gate_sleep=gate_sleep)
             return None, gate_sleep, eff_min_interval_s
-
-        need_buildings = _should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
-        effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
-        state, actual_action, actual_result, next_action, outcomes = run_commander_tick(
+        eff_min_interval_s, eff_max_idle_s = resolve_wake_bounds(
+            strategy_cfg, has_cli_interval=has_cli_interval, cli_interval_s=cli_interval_s
+        )
+        loop_sleep = _execute_and_summarize_tick(
             api,
-            live=effective_live,
-            max_actions=effective_max_actions,
-            config=strategy_cfg,
-            include_buildings=need_buildings,
-            scanned_systems=snapshot.scanned_systems,
-            throttle_cooldowns=snapshot.throttle_cooldowns,
-            economy_sync_timestamps=snapshot.economy_sync_timestamps,
-            fleet_slot_cooldowns=snapshot.fleet_slot_cooldowns,
-            manual_queue=snapshot.manual_queue,
-            transmitter_status=snapshot.transmitter_status,
-            building_upgrades=snapshot.building_upgrades,
-            synth_status=snapshot.synth_status,
-            alien_status=snapshot.alien_status,
-            merchant_status=snapshot.merchant_status,
-            space_pass_status=snapshot.space_pass_status,
-            specialization_status=snapshot.specialization_status,
-            logger=logger,
-        )
-        rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
-            rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn()
-        )
-        loop_sleep = summarize_and_log_tick(
-            tick=rt_state.tick,
-            mode_label="LIVE" if effective_live else "DRY-RUN",
-            state=state,
-            actual_action=actual_action,
-            actual_result=actual_result,
-            next_action=next_action,
-            outcomes=outcomes,
+            opts,
+            rt_state,
+            snapshot,
+            strategy_cfg,
+            effective_live=effective_live,
             run_loop=run_loop,
             eff_min_interval_s=eff_min_interval_s,
             eff_max_idle_s=eff_max_idle_s,
-            fleet_slot_cooldowns=snapshot.fleet_slot_cooldowns,
-            log_dir=opts.log_dir,
             logger=logger,
             jitter_fn=jitter_fn,
+            monotonic_fn=monotonic_fn,
         )
         return None, loop_sleep, eff_min_interval_s
     except (requests.RequestException, GameApiError) as exc:

@@ -506,24 +506,33 @@ def _six_p2_fleet_and_two_bulk_actions() -> tuple[list[PlannedAction], list[Plan
 def test_p2_bulk_merchant_trades_run_first_tick_ahead_of_six_p2_fleet_actions() -> None:
     builds, p2_fleets, p2_bulk_trades = _six_p2_fleet_and_two_bulk_actions()
     # Deliberately place all 6 P2 fleet actions BEFORE the 2 P2 bulk trades in the input plan.
+    # Ready P2 ATTACK raids launch first (reserved raid slot + Tier 2), while P2 bulk MERCHANT_TRADE
+    # still outranks all non-raid P2 fleet fillers (RECYCLE / TRANSPORT / STATION).
     ai_plan = [*builds, *p2_fleets, *p2_bulk_trades]
     kinds_ai, _outcomes = _run_batch(ai_plan, is_ai_planner=True, streak_max=2, max_actions=10)
     assert kinds_ai == [
         "BUILD",
         "BUILD",
-        "MERCHANT_TRADE",
-        "BUILD",
-        "BUILD",
-        "MERCHANT_TRADE",
+        "ATTACK",
         "BUILD",
         "BUILD",
         "ATTACK",
         "BUILD",
+        "BUILD",
+        "MERCHANT_TRADE",
+        "BUILD",
     ]
-    assert kinds_ai.count("MERCHANT_TRADE") == 2
+    assert all(k not in kinds_ai for k in ("RECYCLE", "TRANSPORT", "STATION"))
 
-    # Heuristic mode after busy-slot re-sort (`hold_busy_fleet_slots(..., re_sort_priority=True)`) also puts
-    # both P2 bulk trades ahead of all 6 P2 fleet actions so both run in the first tick.
+    # Without ready ATTACK raids, both P2 bulk trades run in the first tick ahead of non-raid P2 fleets.
+    non_raid_fleets = [a for a in p2_fleets if a.kind != "ATTACK"]
+    kinds_no_raid, _ = _run_batch(
+        [*builds, *non_raid_fleets, *p2_bulk_trades], is_ai_planner=True, streak_max=2, max_actions=10
+    )
+    assert kinds_no_raid.count("MERCHANT_TRADE") == 2
+
+    # Heuristic mode after busy-slot re-sort (`hold_busy_fleet_slots(..., re_sort_priority=True)`) reserves
+    # slot 2 for the ready ATTACK raid and still puts both P2 bulk trades ahead of non-raid P2 fleets.
     busy_fleet_other_planet = PlannedAction(
         priority="P2",
         kind="ATTACK",
@@ -540,11 +549,8 @@ def test_p2_bulk_merchant_trades_run_first_tick_ahead_of_six_p2_fleet_actions() 
     )
     kinds_heur, _ = _run_batch(resorted, is_ai_planner=False, streak_max=2, max_actions=10)
     assert kinds_heur.count("MERCHANT_TRADE") == 2
-    first_trade_idx = kinds_heur.index("MERCHANT_TRADE")
-    second_trade_idx = kinds_heur.index("MERCHANT_TRADE", first_trade_idx + 1)
-    fleet_indices = [i for i, k in enumerate(kinds_heur) if k in ("ATTACK", "RECYCLE", "TRANSPORT", "STATION")]
-    assert fleet_indices, f"Expected a P2 fleet action after both bulk trades, got {kinds_heur}"
-    assert second_trade_idx < min(fleet_indices)
+    assert kinds_heur[2] == "ATTACK"
+    assert all(k not in kinds_heur for k in ("RECYCLE", "TRANSPORT", "STATION"))
 
     # Final-sweep bulk trades promoted to P1 rank in the P1 tier ahead of P1 TRANSPORT/SPY as well.
     p1_sweep = replace(

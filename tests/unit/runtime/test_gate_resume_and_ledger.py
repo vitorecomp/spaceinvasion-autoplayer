@@ -332,6 +332,7 @@ def test_gate_detected_details_ledger_and_dashboard_latest_gate(tmp_path: Path) 
                 "page_views_last_60s": 2,
                 "pages_last_hour": 2,
                 "pages_since_previous_gate": None,
+                "galaxy_views_since_gate": None,
                 "last_executed_action_kinds": ["BUILD", "RESEARCH", "TRAIN_SHIPS", "TRANSPORT", "ATTACK"],
             }
 

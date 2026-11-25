@@ -25,7 +25,7 @@ class SettingItemSchemaPayload:
     title: str
     boundsLabel: str
     description: str
-    control: Literal["select", "number", "checkbox", "planet-select", "map"] | str
+    control: Literal["select", "number", "text", "checkbox", "planet-select", "map"] | str
     defaultValue: str | float | bool | dict[str, int] | None
     options: list[SettingOptionPayload] = field(default_factory=list, metadata=OPT)
     min: float = field(default=0.0, metadata=OPT)
@@ -56,5 +56,6 @@ class SettingsSchemaPayload:
     all_keys: list[str]
     bool_keys: list[str]
     number_defaults: dict[str, float]
+    text_defaults: dict[str, str] = field(default_factory=dict, metadata=OPT)
     autonomy_profiles: list[str] = field(default_factory=list, metadata=OPT)
     appliable_profiles: list[str] = field(default_factory=list, metadata=OPT)

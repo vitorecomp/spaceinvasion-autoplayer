@@ -24,6 +24,8 @@ def _format_default(spec: SettingSpec) -> str:
         return "`true`" if val else "`false`"
     if isinstance(val, dict):
         return "`{}`" if not val else f"`{len(val)} entries`"
+    if isinstance(val, str) and not val:
+        return '`""` (off)'
     return f"`{val}`"
 
 
@@ -43,6 +45,8 @@ def _format_bounds(spec: SettingSpec) -> str:
         return "`true` \\| `false`"
     if spec.kind == "planet_id":
         return "`0` (auto) or colony `planet_id`"
+    if spec.kind == "str":
+        return f"`{spec.bounds_label}`" if spec.bounds_label else "string"
     if spec.min_value is not None and spec.max_value is not None:
         unit_suffix = f" {spec.unit}" if spec.unit else ""
         return f"`{spec.min_value}` .. `{spec.max_value}`{unit_suffix}"
@@ -74,9 +78,12 @@ def export_frontend_settings_schema() -> dict[str, object]:
     visible_specs = [spec for spec in ALL_SETTING_SPECS if spec.show_in_config_page]
     bool_keys = [spec.key for spec in visible_specs if spec.control == "checkbox"]
     number_defaults: dict[str, float | int] = {}
+    text_defaults: dict[str, str] = {}
     for spec in visible_specs:
         if spec.control == "number" and isinstance(spec.default, (int, float)) and not isinstance(spec.default, bool):
             number_defaults[spec.key] = spec.default
+        elif spec.control == "text" and isinstance(spec.default, str):
+            text_defaults[spec.key] = spec.default
 
     return {
         "schema_version": 1,
@@ -88,6 +95,7 @@ def export_frontend_settings_schema() -> dict[str, object]:
         "all_keys": [spec.key for spec in ALL_SETTING_SPECS],
         "bool_keys": bool_keys,
         "number_defaults": number_defaults,
+        "text_defaults": text_defaults,
     }
 
 
