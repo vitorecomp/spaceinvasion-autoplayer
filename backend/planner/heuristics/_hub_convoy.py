@@ -14,17 +14,20 @@ from backend.combat.flight import (
 )
 from backend.core import catalog
 from backend.core.config import StrategyConfig
-from backend.core.model import GameState, PlanetState, PlannedAction, Resources, is_in_flight_fleet_job
+from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, hub_convoy_hulls_available, load_hub_convoy_hulls
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner._starbase_gather import idle_colony_shipyard_pids
 from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
-from backend.planner.heuristics._hub_lender_pool import convoy_blocked_by_hub_loan
+from backend.planner.heuristics._hub_lender_pool import (
+    convoy_blocked_by_hub_loan,
+    hub_loan_locked_resources,
+    in_flight_convoy_origins,
+)
 from backend.planner.heuristics._raid_cargo import _planet_next_build_reserve
 
 HUB_CONVOY_PREFIX: str = "Hub convoy:"
-_COORDS_TRIPLE_RE = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
 _SHIP_TOKEN_RE = re.compile(r"\b(\d{1,9})\s*x\s*(s\d{1,3})\b", re.IGNORECASE | re.ASCII)
 _RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
 _ALLOWED_HULL_KEYS: frozenset[str] = frozenset({"s1", "s2", "s3", "s11"})
@@ -82,29 +85,6 @@ def _planet_next_build_label(
     return ""
 
 
-def _in_flight_convoy_origins(state: GameState, norm_hub: str) -> set[str]:
-    active = state.active_planet()
-    active_coords = normalize_coords(_safe_strategy_str(active.coords)) if active is not None else ""
-    origins: set[str] = set()
-    for job in state.active_queues or ():
-        if not is_in_flight_fleet_job(job):
-            continue
-        q_name = _safe_strategy_str(getattr(job, "name", ""))
-        q_det = _safe_strategy_str(getattr(job, "detail", "")).lower()
-        if "return" in q_det or "↩" in q_name:
-            continue
-        q_comb_low = f"{q_name} {q_det}".lower()
-        if "transport" not in q_comb_low and "hub convoy" not in q_comb_low:
-            continue
-        m_dest = _COORDS_TRIPLE_RE.search(q_name) or _COORDS_TRIPLE_RE.search(q_det)
-        if m_dest is None or normalize_coords(m_dest.group(1)) != norm_hub:
-            continue
-        orig_c = normalize_coords(_safe_strategy_str(getattr(job, "origin_coords", ""))) or active_coords
-        if orig_c:
-            origins.add(orig_c)
-    return origins
-
-
 def _collect_p1_transport_commitments(
     p1_transports: Sequence[PlannedAction],
 ) -> tuple[dict[int, dict[str, int]], dict[int, list[int]]]:
@@ -148,12 +128,14 @@ def _colony_surplus_and_reserve(
     spice_floor: int,
     *,
     reserve_local_starbase: bool = False,
+    loan_locks: Resources | None = None,
 ) -> tuple[int, int, int, int, str]:
     resv = _planet_next_build_reserve(planet, existing_plan, priority_resource_need)
     label = _planet_next_build_label(planet, existing_plan, priority_resource_need)
-    resv_m = max(0, resv.metal)
-    resv_k = max(0, resv.kryptonite)
-    resv_s = max(0, resv.spice)
+    locks = loan_locks or Resources()
+    resv_m = max(0, resv.metal) + max(0, locks.metal)
+    resv_k = max(0, resv.kryptonite) + max(0, locks.kryptonite)
+    resv_s = max(0, resv.spice) + max(0, locks.spice)
     if reserve_local_starbase:
         resv_m += int(STARBASE_RECIPE[1])
         resv_k += int(STARBASE_RECIPE[2])
@@ -162,11 +144,13 @@ def _colony_surplus_and_reserve(
     avail_m = max(0, _safe_strategy_int(planet.resources.metal, 0)) - max(0, p1_res_used[1])
     avail_k = max(0, _safe_strategy_int(planet.resources.kryptonite, 0)) - max(0, p1_res_used[2])
     avail_s = max(0, _safe_strategy_int(planet.resources.spice, 0)) - max(0, p1_res_used[3])
-    surp_m = max(0, avail_m - resv_m)
-    surp_k = max(0, avail_k - resv_k)
-    surp_s = max(0, avail_s - resv_s - spice_floor)
-    kept_total = resv_m + resv_k + resv_s + spice_floor
-    return surp_m, surp_k, surp_s, kept_total, label
+    return (
+        max(0, avail_m - resv_m),
+        max(0, avail_k - resv_k),
+        max(0, avail_s - resv_s - spice_floor),
+        resv_m + resv_k + resv_s + spice_floor,
+        label,
+    )
 
 
 def _build_convoy_reason(
@@ -181,13 +165,11 @@ def _build_convoy_reason(
     flight_s: float = 0.0,
     rph: float = 0.0,
 ) -> str:
-    parts: list[str] = []
-    if load_res.metal > 0:
-        parts.append(f"{_fmt_convoy_amt(load_res.metal)} Metal")
-    if load_res.kryptonite > 0:
-        parts.append(f"{_fmt_convoy_amt(load_res.kryptonite)} Kryptonite")
-    if load_res.spice > 0:
-        parts.append(f"{_fmt_convoy_amt(load_res.spice)} Spice")
+    parts = [
+        f"{_fmt_convoy_amt(v)} {lbl}"
+        for k, lbl in (("metal", "Metal"), ("kryptonite", "Kryptonite"), ("spice", "Spice"))
+        if (v := getattr(load_res, k)) > 0
+    ]
     keep_note = (
         f", keeps {_fmt_convoy_amt(kept_total)} for {build_label}"
         if build_label
@@ -219,6 +201,7 @@ def _build_colony_convoy(
     limits: tuple[int, int, int, int],
     *,
     reserve_local_starbase: bool = False,
+    loan_locks: Resources | None = None,
 ) -> PlannedAction | None:
     spice_floor, min_load, fuel_resv, miner_spec = limits
     norm_orig = normalize_coords(_safe_strategy_str(planet.coords))
@@ -231,6 +214,7 @@ def _build_colony_convoy(
         p1_res_used,
         spice_floor,
         reserve_local_starbase=reserve_local_starbase,
+        loan_locks=loan_locks,
     )
     if surp_m + surp_k + surp_s < max(1, min_load):
         return None
@@ -301,7 +285,7 @@ def plan_hub_convoys(
         _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0),
     )
     hub_name = _safe_strategy_str(getattr(hub, "name", "Hub")) or "Hub"
-    inflight_origins = _in_flight_convoy_origins(state, norm_hub)
+    inflight_origins = in_flight_convoy_origins(state, norm_hub)
     loan_blocked = convoy_blocked_by_hub_loan(state, cfg, hub=hub, p1_transports=p1_transports, now_ts=now_ts)
     p1_ships_map, p1_res_map = _collect_p1_transport_commitments(p1_transports)
     raid_map = raid_ships_by_pid or {}
@@ -325,6 +309,7 @@ def plan_hub_convoys(
             raid_map.get(planet.planet_id, {}),
             limits,
             reserve_local_starbase=planet.planet_id in local_s16_pids,
+            loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
         )
         if act is not None:
             out.append(act)
@@ -376,6 +361,7 @@ def summarize_hub_convoy(
                     p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
                     spice_floor,
                     reserve_local_starbase=planet.planet_id in local_s16_pids,
+                    loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_tr),
                 )
                 surp_tot = surp_m + surp_k + surp_s
                 if surp_tot < min_load:

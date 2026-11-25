@@ -19,7 +19,6 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, transport_hulls_available
 from backend.planner._starbase_capacity import STARBASE_CAPACITY_PREFIX
-from backend.planner._starbase_counts import is_active_construction_status, job_on_planet
 from backend.planner.eta import compute_action_eta
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_str
 from backend.planner.heuristics._hub_lender_pool import (
@@ -35,6 +34,10 @@ from backend.planner.heuristics._hub_lender_pool import (
     hub_loan_cooldown_active as hub_loan_cooldown_active,
 )
 from backend.planner.heuristics._hub_lender_pool import (
+    hub_loan_min_cargo_by_page_cost,
+    resolve_now_ts,
+)
+from backend.planner.heuristics._hub_lender_pool import (
     in_flight_hub_loan_dests as in_flight_hub_loan_dests,
 )
 from backend.planner.heuristics._hub_lender_pool import (
@@ -44,15 +47,12 @@ from backend.planner.heuristics._hub_lender_pool import (
     is_hub_loan_action as is_hub_loan_action,
 )
 from backend.planner.heuristics._hub_lender_pool import (
-    resolve_now_ts,
-)
-from backend.planner.heuristics._hub_lender_pool import (
     summarize_hub_lender as summarize_hub_lender,
 )
+from backend.planner.heuristics._hub_lender_reserve import _builder_ready_within
 from backend.planner.heuristics._transport_helpers import _DonorPools
 
 _LOAN_BUFFER_MULT: float = 1.03
-_BUILDER_READY_WINDOW_S: float = 600.0
 _PAYBACK_DAYS_RE = re.compile(r"\(payback\s+([0-9]+(?:\.[0-9]+)?)d\)", re.IGNORECASE | re.ASCII)
 _RES_DISPLAY: tuple[tuple[str, str], ...] = (
     ("pig_iron", "Pig iron"),
@@ -84,40 +84,6 @@ def _fmt_loan_amt(value: int) -> str:
     if val >= 1_000:
         return f"{val / 1_000.0:.1f}k"
     return str(val)
-
-
-def _builder_ready_within(
-    state: GameState,
-    dest: PlanetState,
-    existing_plan: Sequence[PlannedAction],
-    ref_now: float,
-) -> bool:
-    for act in existing_plan:
-        if act.planet_id == dest.planet_id and act.priority in ("P0", "P1") and act.kind == "BUILD":
-            if act.executable_now:
-                return False
-    seen_finite_job = False
-    for job in state.active_queues or ():
-        if _safe_strategy_str(getattr(job, "category", "")).strip().lower() != "building":
-            continue
-        if not job_on_planet(state, dest, job):
-            continue
-        rem = getattr(job, "remaining_seconds", None)
-        rem_s: float | None
-        if rem is not None and math.isfinite(float(rem)):
-            rem_s = max(0.0, float(rem))
-        else:
-            fin = _safe_strategy_float(getattr(job, "finish_ts", 0.0), 0.0)
-            rem_s = max(0.0, fin - ref_now) if fin > 0.0 else None
-        if rem_s is None or rem_s > _BUILDER_READY_WINDOW_S:
-            return False
-        seen_finite_job = True
-    is_active = state.active_planet_id is None or dest.planet_id == state.active_planet_id
-    if is_active and not seen_finite_job:
-        for off in dest.building_offers or ():
-            if is_active_construction_status(getattr(off, "status_text", "")):
-                return False
-    return True
 
 
 def _eligible_colony_step(
@@ -186,13 +152,18 @@ def _evaluate_lender_candidate(
     found: tuple[PlannedAction, bool, float | None, str],
     *,
     miner_spec: int,
+    min_page_cargo: int = 0,
 ) -> _LenderCandidate | None:
     step, is_cap, pb_days, step_label = found
     want = _loan_want(step.missing)
     dest_free = _dest_free_storage(dest, step)
     cargo_c = pack_transport_cargo(want, lendable, dest_free, max_cap)
     cargo_tot = cargo_c.pig_iron + cargo_c.metal + cargo_c.kryptonite + cargo_c.spice
-    if cargo_tot <= 0 or (cargo_tot < 500 and cargo_tot < step.missing.total()):
+    if (
+        cargo_tot <= 0
+        or (min_page_cargo > 0 and cargo_tot < min_page_cargo)
+        or (cargo_tot < 500 and cargo_tot < step.missing.total())
+    ):
         return None
     ships_c = select_transport_ships(hub_ships, cargo_tot, miner_spec_level=miner_spec)
     if not ships_c:
@@ -271,6 +242,63 @@ def _format_loan_action(
     )
 
 
+def _collect_sorted_lender_candidates(
+    state: GameState,
+    cfg: StrategyConfig,
+    hub: PlanetState,
+    normal_planets: Sequence[PlanetState],
+    existing_plan: Sequence[PlannedAction],
+    lendable: Resources,
+    hub_ships: Mapping[str, int],
+    *,
+    inbound_coords: set[str],
+    exclude_pids: set[int] | frozenset[int],
+    miner_spec: int,
+    min_page_cargo: int,
+    now_ts: float | None,
+) -> list[_LenderCandidate]:
+    max_cap = fleet_cargo_capacity(hub_ships, miner_spec_level=miner_spec)
+    max_pb = max(0.0, _safe_strategy_float(getattr(cfg, "payback_window_days", 14.0), 14.0))
+    ref_now = resolve_now_ts(state, now_ts)
+    candidates: list[_LenderCandidate] = []
+    for dest in normal_planets:
+        if dest.planet_id == hub.planet_id or dest.planet_id in exclude_pids:
+            continue
+        norm_dest = normalize_coords(dest.coords)
+        if (
+            not norm_dest
+            or norm_dest in inbound_coords
+            or not _builder_ready_within(state, dest, existing_plan, ref_now)
+        ):
+            continue
+        found = _eligible_colony_step(dest, existing_plan, max_payback_days=max_pb)
+        if found is None:
+            continue
+        cand = _evaluate_lender_candidate(
+            state,
+            hub,
+            dest,
+            lendable,
+            hub_ships,
+            max_cap,
+            found,
+            miner_spec=miner_spec,
+            min_page_cargo=min_page_cargo,
+        )
+        if cand is not None:
+            candidates.append(cand)
+    candidates.sort(
+        key=lambda c: (
+            0 if c.is_capacity else 1,
+            c.payback_days if c.payback_days is not None else float("inf"),
+            -(c.saved_hours / max(1, c.cargo_tot)),
+            -c.cargo_tot,
+            c.dest.planet_id,
+        )
+    )
+    return candidates
+
+
 def plan_hub_lender_loans(
     state: GameState,
     cfg: StrategyConfig,
@@ -288,7 +316,10 @@ def plan_hub_lender_loans(
     reserve_s16, horizon_reserve = compute_hub_horizon_reserve(
         state, hub, cfg, existing_plan=existing_plan, now_ts=now_ts
     )
-    lendable = compute_hub_lendable_resources(hub, cfg, existing_plan=existing_plan, horizon_reserve=horizon_reserve)
+    lendable = compute_hub_lendable_resources(
+        hub, cfg, existing_plan=existing_plan, horizon_reserve=horizon_reserve, state=state, now_ts=now_ts
+    )
+    min_page_cargo = hub_loan_min_cargo_by_page_cost(state, cfg)
     hub_ships = transport_hulls_available(hub.ships)
     pools.lend_rem.pop(hub.planet_id, None)
     if hub_ships and not lendable.is_zero():
@@ -299,36 +330,19 @@ def plan_hub_lender_loans(
         pools.surplus_rem.pop(hub.planet_id, None)
         return [], set()
 
-    max_cap = fleet_cargo_capacity(hub_ships, miner_spec_level=miner_spec)
-    max_pb = max(0.0, _safe_strategy_float(getattr(cfg, "payback_window_days", 14.0), 14.0))
-    ref_now = resolve_now_ts(state, now_ts)
-    candidates: list[_LenderCandidate] = []
-    for dest in normal_planets:
-        if dest.planet_id == hub.planet_id or dest.planet_id in exclude_pids:
-            continue
-        norm_dest = normalize_coords(dest.coords)
-        if (
-            not norm_dest
-            or norm_dest in inbound_coords
-            or not _builder_ready_within(state, dest, existing_plan, ref_now)
-        ):
-            continue
-        found = _eligible_colony_step(dest, existing_plan, max_payback_days=max_pb)
-        if found is not None:
-            cand = _evaluate_lender_candidate(
-                state, hub, dest, lendable, hub_ships, max_cap, found, miner_spec=miner_spec
-            )
-            if cand is not None:
-                candidates.append(cand)
-
-    candidates.sort(
-        key=lambda c: (
-            0 if c.is_capacity else 1,
-            c.payback_days if c.payback_days is not None else float("inf"),
-            -(c.saved_hours / max(1, c.cargo_tot)),
-            -c.cargo_tot,
-            c.dest.planet_id,
-        )
+    candidates = _collect_sorted_lender_candidates(
+        state,
+        cfg,
+        hub,
+        normal_planets,
+        existing_plan,
+        lendable,
+        hub_ships,
+        inbound_coords=inbound_coords,
+        exclude_pids=exclude_pids,
+        miner_spec=miner_spec,
+        min_page_cargo=min_page_cargo,
+        now_ts=now_ts,
     )
     loans: list[PlannedAction] = []
     served_pids: set[int] = set()
@@ -340,7 +354,11 @@ def plan_hub_lender_loans(
             break
         cargo = pack_transport_cargo(cand.want, Resources(*rem_surp), cand.dest_free, rem_cap)
         cargo_tot = cargo.total()
-        if cargo_tot <= 0 or (cargo_tot < 500 and cargo_tot < cand.step.missing.total()):
+        if (
+            cargo_tot <= 0
+            or (min_page_cargo > 0 and cargo_tot < min_page_cargo)
+            or (cargo_tot < 500 and cargo_tot < cand.step.missing.total())
+        ):
             continue
         chosen_ships = select_transport_ships(rem_ships, cargo_tot, miner_spec_level=miner_spec)
         if not chosen_ships:

@@ -187,6 +187,7 @@
    "hub_convoy_spice_floor": 100000,
    "hub_lender_convoy_cooldown_seconds": 3600,
    "hub_lender_enabled": true,
+   "hub_lender_reserve_mode": "binding",
    "max_actions_per_hour": 60,
    "max_planets": 3,
    "merchant_auto": false,

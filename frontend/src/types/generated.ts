@@ -720,6 +720,7 @@ export interface StrategyConfigData {
   starbases_fly_missions?: boolean;
   hub_lender_enabled?: boolean;
   hub_lender_convoy_cooldown_seconds?: number;
+  hub_lender_reserve_mode?: string;
   harvest_floor_r_hi_share?: number;
   flight_page_cost_enabled?: boolean;
   event_calendar_enabled?: boolean;
@@ -3029,6 +3030,25 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "s"
         },
         {
+          "key": "hub_lender_reserve_mode",
+          "id": "cfg-hub_lender_reserve_mode",
+          "title": "Hub Lender Reserve Mode",
+          "boundsLabel": "default: binding · binding | capacity",
+          "description": "'binding' computes reachable starbases n = min(cap, min_r((stock_r + inflow_hi_r) / cost_r)) from measured 24h/48h hub arrivals and reserves max(0, n * cost_r - inflow_lo_r), freeing non-bottleneck stock (such as Kryptonite and Spice) for colony builds. 'capacity' reserves full cap * cost_r regardless of inflows or binding bottleneck.",
+          "control": "select",
+          "defaultValue": "binding",
+          "options": [
+            {
+              "value": "binding",
+              "label": "binding — Bottleneck & Inflow Reserve (default)"
+            },
+            {
+              "value": "capacity",
+              "label": "capacity — Full Shipyard Capacity Reserve"
+            }
+          ]
+        },
+        {
           "key": "allow_fleetsave",
           "id": "cfg-allow_fleetsave",
           "title": "P0 Automatic Hostile Escape Flight (SAVE)",
@@ -3427,6 +3447,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hub_convoy_min_load",
     "hub_lender_enabled",
     "hub_lender_convoy_cooldown_seconds",
+    "hub_lender_reserve_mode",
     "teleporter_pair_auto",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",

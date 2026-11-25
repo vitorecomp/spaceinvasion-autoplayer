@@ -25,6 +25,13 @@ from backend.planner.heuristics._common import (
 )
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
+from backend.planner.heuristics._station_rules import (
+    STATION_TARGET_S11_CAP,
+    donor_keep_min_s11,
+    has_recycler_work,
+    owned_recyclers,
+    station_received_within_6h,
+)
 from backend.planner.heuristics._transport_dispatch import (
     _format_transport_action,
     _plan_pass1_trips,
@@ -163,6 +170,7 @@ def _planet_combat_total(p: PlanetState, combat_keys: Sequence[str] = _STATION_C
 
 
 def _build_station_pools(
+    state: GameState,
     donors: Sequence[PlanetState],
     combat_keys: Sequence[str] = _STATION_COMBAT_KEYS_NO_STARBASE,
 ) -> tuple[dict[int, dict[str, int]], dict[int, dict[str, int]]]:
@@ -172,7 +180,7 @@ def _build_station_pools(
     }
     donor_keep_min: dict[int, dict[str, int]] = {
         d.planet_id: {
-            "s11": max(2, _planet_rec_count(d) // 3) if _planet_rec_count(d) >= 4 else _planet_rec_count(d),
+            "s11": donor_keep_min_s11(state, d),
             **{
                 k: max(
                     (2 if k in ("s1", "s2") else 3),
@@ -194,9 +202,8 @@ def _pick_station_donor(
     donor_pool: Mapping[int, Mapping[str, int]],
     donor_keep_min: Mapping[int, Mapping[str, int]],
     *,
-    want_rec: bool,
+    want_rec_need: int,
     want_atk: bool,
-    needy_rec_count: int,
     needy_atk_count: int,
     combat_keys: Sequence[str] = _STATION_COMBAT_KEYS_NO_STARBASE,
 ) -> tuple[PlanetState, dict[str, int]] | None:
@@ -210,15 +217,11 @@ def _pick_station_donor(
         pool = donor_pool[d.planet_id]
         keep = donor_keep_min[d.planet_id]
         bundle: dict[str, int] = {}
-        if want_rec:
+        if want_rec_need > 0:
             surplus_rec = max(0, pool.get("s11", 0) - keep.get("s11", 2))
-            if surplus_rec >= 2:
-                rec_share = min(
-                    surplus_rec,
-                    max(2, pool.get("s11", 0) // max(2, 1 + max(1, needy_rec_count))),
-                )
-                if rec_share >= 2:
-                    bundle["s11"] = rec_share
+            rec_share = min(surplus_rec, want_rec_need)
+            if rec_share >= 2:
+                bundle["s11"] = rec_share
         if want_atk:
             for k in combat_keys:
                 cur_k = pool.get(k, 0)
@@ -285,30 +288,42 @@ def _format_station_action(
 def _select_station_recipients_and_donors(
     state: GameState,
     cfg: StrategyConfig,
-) -> tuple[list[PlanetState], list[PlanetState]]:
+    *,
+    existing_plan: Sequence[PlannedAction] = (),
+    now_ts: float | None = None,
+) -> tuple[list[PlanetState], list[PlanetState], dict[int, int]]:
     min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
     undersized_pids = {p.planet_id for p in state.planets if is_undersized_fresh_colony(p, state, min_colony_fields)}
     eligible_planets = [
         p for p in state.planets if _norm_planet_type(p) != "raid" and p.planet_id not in undersized_pids
     ]
     if len(eligible_planets) < 2:
-        return [], []
+        return [], [], {}
     in_flight_station_dests = extract_in_flight_station_dest_coords(state)
     combat_keys = _station_combat_keys(cfg)
-    recipients = [
-        p
-        for p in eligible_planets
-        if (norm_p := normalize_coords(p.coords))
-        and norm_p not in in_flight_station_dests
-        and p.building_level(FLEET_BASE) >= 1
-        and (_planet_rec_count(p) < 2 or _planet_combat_total(p, combat_keys) == 0)
-    ]
+    rec_need_by_pid: dict[int, int] = {}
+    recipients: list[PlanetState] = []
+    for p in eligible_planets:
+        norm_p = normalize_coords(p.coords)
+        if not norm_p or norm_p in in_flight_station_dests or p.building_level(FLEET_BASE) < 1:
+            continue
+        owned_s11 = owned_recyclers(state, p)
+        want_rec_p = (
+            owned_s11 < 2
+            and not station_received_within_6h(state, p, now_ts=now_ts)
+            and has_recycler_work(state, p, cfg, existing_plan=existing_plan)
+        )
+        rec_need = max(0, STATION_TARGET_S11_CAP - owned_s11) if want_rec_p else 0
+        want_atk_p = _planet_combat_total(p, combat_keys) == 0
+        if rec_need > 0 or want_atk_p:
+            rec_need_by_pid[p.planet_id] = rec_need
+            recipients.append(p)
     if not recipients:
-        return [], []
+        return [], [], {}
     recipients.sort(
         key=lambda p: (
             -p.building_level(FLEET_BASE),
-            _planet_rec_count(p) + _planet_combat_total(p, combat_keys),
+            owned_recyclers(state, p) + _planet_combat_total(p, combat_keys),
             p.planet_id,
         )
     )
@@ -316,6 +331,7 @@ def _select_station_recipients_and_donors(
         p
         for p in eligible_planets
         if max(0, _safe_strategy_int(p.resources.spice, 0)) >= 500
+        and not station_received_within_6h(state, p, now_ts=now_ts)
         and (
             _planet_rec_count(p) >= 4
             or any(
@@ -324,7 +340,7 @@ def _select_station_recipients_and_donors(
             )
         )
     ]
-    return recipients, donors
+    return recipients, donors, rec_need_by_pid
 
 
 def plan_interplanet_stationing(
@@ -334,13 +350,7 @@ def plan_interplanet_stationing(
     *,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
-    """Plan one-way `STATION` ship deployments from centralized shipyard hubs to colonies with `Fleet base` (`b10 >= 1`).
-
-    Allows initial `Weapons factory` (`b9`) production to stay centralized on a hub planet while
-    deploying Recyclers (`s11`) and raid/combat ships (`s4`, `s1`, `s2`, `s5`, `s6`, `s7`, `s13`–`s16`)
-    in one-way trips to other owned colonies so each colony utilizes its independent per-planet
-    `Fleet base` (`b10`) slots for parallel `ATTACK` and `RECYCLE` missions.
-    """
+    """Plan bounded one-way `STATION` ship deployments without recycler ring loops."""
     gather_actions = plan_starbase_gather_actions(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
     if not getattr(cfg, "allow_transport", False) or not getattr(cfg, "allow_multi_planet", True):
         return []
@@ -352,14 +362,15 @@ def plan_interplanet_stationing(
         return []
 
     combat_keys = _station_combat_keys(cfg)
-    recipients, donors = _select_station_recipients_and_donors(state, cfg)
+    recipients, donors, rec_need_by_pid = _select_station_recipients_and_donors(
+        state, cfg, existing_plan=existing_plan, now_ts=now_ts
+    )
     gather_pids = {a.planet_id for a in gather_actions}
     donors = [d for d in donors if d.planet_id not in gather_pids]
     if not recipients or not donors:
         return gather_actions
 
-    donor_pool, donor_keep_min = _build_station_pools(donors, combat_keys)
-    needy_rec_count = sum(1 for r in recipients if _planet_rec_count(r) < 2)
+    donor_pool, donor_keep_min = _build_station_pools(state, donors, combat_keys)
     needy_atk_count = sum(1 for r in recipients if _planet_combat_total(r, combat_keys) == 0)
     out_stations: list[PlannedAction] = []
     for dest in recipients:
@@ -373,9 +384,8 @@ def plan_interplanet_stationing(
             donors,
             donor_pool,
             donor_keep_min,
-            want_rec=_planet_rec_count(dest) < 2,
+            want_rec_need=rec_need_by_pid.get(dest.planet_id, 0),
             want_atk=_planet_combat_total(dest, combat_keys) == 0,
-            needy_rec_count=needy_rec_count,
             needy_atk_count=needy_atk_count,
             combat_keys=combat_keys,
         )
@@ -384,8 +394,6 @@ def plan_interplanet_stationing(
         best_donor, best_bundle = picked
         for skey, qty in best_bundle.items():
             donor_pool[best_donor.planet_id][skey] = max(0, donor_pool[best_donor.planet_id].get(skey, 0) - qty)
-        if "s11" in best_bundle:
-            needy_rec_count = max(0, needy_rec_count - 1)
         if any(k in best_bundle for k in combat_keys):
             needy_atk_count = max(0, needy_atk_count - 1)
         out_stations.append(_format_station_action(state, best_donor, dest, norm_dest, best_bundle))

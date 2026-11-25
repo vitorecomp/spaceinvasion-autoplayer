@@ -6,11 +6,10 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 from backend.core.config import StrategyConfig
-from backend.core.model import BuildingOffer, EnergyBalance, GameState, PlanetState, PlannedAction, QueueJob, Resources
+from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, QueueJob, Resources
 from backend.core.raid_slots import LARGE_RAID_HOLD_MARKER, LARGE_RAID_NOTE, keep_slots_for_large_raids
 from backend.planner.heuristics import (
     FLEET_SLOT_LIMITS_KEY,
-    plan_actions,
     plan_fleet_and_attack_actions,
     summarize_hub_lender,
 )
@@ -151,9 +150,21 @@ def test_horizon_reserve_time_integrated_unlock_active_upgrades_and_basis() -> N
     hub_plain = _planet(HUB_ID, "02:380:12", name="Hub", b7=12, b8=12, b9=13, b17=0)
     st_plain = _state(hub_plain)
     # b9=13, b17=0 built, r15=2, speedup=20 -> 13.75/day -> 12h * 0.573 = 6.88 -> ceil = 7 starbases.
-    n_plain, resv_plain = compute_hub_horizon_reserve(st_plain, hub_plain, _cfg())
+    cap_cfg = _cfg(hub_lender_reserve_mode="capacity")
+    n_plain, resv_plain = compute_hub_horizon_reserve(st_plain, hub_plain, cap_cfg)
     assert n_plain == 7
     assert resv_plain == Resources(0, 21_000_000, 14_000_000, 3_500_000)
+    # In default 'binding' mode with zero stock and zero inflow, binding_n=0 -> reserve=0 while capacity_need keeps 7.
+    n_bind, resv_bind = compute_hub_horizon_reserve(st_plain, hub_plain, _cfg())
+    assert n_bind == 7 and resv_bind == Resources()
+    snap_bind = summarize_hub_lender(st_plain, _cfg())
+    assert snap_bind["binding_n"] == 0.0
+    assert snap_bind["capacity_need"] == {
+        "pig_iron": 0,
+        "metal": 21_000_000,
+        "kryptonite": 14_000_000,
+        "spice": 3_500_000,
+    }
 
     # Planned-only b17 step that has NOT started in active_queues is ignored (still 7 starbases).
     planned_b17 = PlannedAction(
@@ -168,7 +179,7 @@ def test_horizon_reserve_time_integrated_unlock_active_upgrades_and_basis() -> N
         reason="Starbase capacity: Microsystem accelerator 1/1 at hub",
         executable_now=True,
     )
-    n_plan_only, resv_plan_only = compute_hub_horizon_reserve(st_plain, hub_plain, _cfg(), existing_plan=[planned_b17])
+    n_plan_only, resv_plan_only = compute_hub_horizon_reserve(st_plain, hub_plain, cap_cfg, existing_plan=[planned_b17])
     assert n_plan_only == 7
     assert resv_plan_only == Resources(0, 21_000_000, 14_000_000, 3_500_000)
 
@@ -269,10 +280,14 @@ def test_horizon_reserve_time_integrated_unlock_active_upgrades_and_basis() -> N
     st_far_unlock = _state(hub_plain, queues=(q_r15_far,), researches={"r4": 8, "r5": 8, "r6": 8, "r15": 1})
     assert compute_hub_horizon_reserve(st_far_unlock, hub_plain, _cfg())[0] == 0
 
-    # Horizon 0 -> reserve of 1 starbase once unlocked.
-    n_zero, resv_zero = compute_hub_horizon_reserve(st_plain, hub_plain, _cfg(starbase_queue_horizon_hours=0.0))
-    assert n_zero == 1
-    assert resv_zero == Resources(0, 3_000_000, 2_000_000, 500_000)
+    # Horizon 0 -> reserve of 1 starbase once unlocked (capacity mode when stock=0).
+    n_zero, resv_zero = compute_hub_horizon_reserve(st_plain, hub_plain, cap_cfg)
+    n_zero_0, resv_zero_0 = compute_hub_horizon_reserve(
+        st_plain, hub_plain, replace(cap_cfg, starbase_queue_horizon_hours=0.0)
+    )
+    assert n_zero == 7
+    assert n_zero_0 == 1
+    assert resv_zero_0 == Resources(0, 3_000_000, 2_000_000, 500_000)
 
     # Unqualified hub shipyard (b9=8 < 13) -> reserve 0 and hub acts as normal donor.
     hub_unqual = _planet(
@@ -394,12 +409,22 @@ def test_live_numbers_three_waits_payback_rank_exact_sizing_and_horizon_protecti
     assert classify_plan_reason(loans[1].kind, loans[1].reason) == (PLAN_TAG_HUB_LENDER, None)
     assert PLAN_TAG_HUB_LENDER in PLAN_TAGS
 
-    # Stock at or below horizon reserve (<= 42M M / 28M K / 7M S) -> no Metal/Kry/Spice loan; Pig iron still lends.
-    hub_tight = replace(hub, resources=Resources(2_000_000, 41_000_000, 28_000_000, 7_000_000))
+    # Balanced tight stock (13x M/K/S = 39M / 26M / 6.5M) -> reserve == stock in binding mode, no M/K/S loan;
+    # in capacity mode (41M / 28M / 7M <= 42M / 28M / 7M) -> also no M/K/S loan; Pig iron still lends.
+    hub_tight_bal = replace(hub, resources=Resources(2_000_000, 39_000_000, 26_000_000, 6_500_000))
     acts_tight = plan_fleet_and_attack_actions(
-        _state(hub_tight, col_fus), config=cfg, existing_plan=[b17_hub, step_fus], now_ts=NOW
+        _state(hub_tight_bal, col_fus), config=cfg, existing_plan=[b17_hub, step_fus], now_ts=NOW
     )
     assert not any(is_hub_loan_action(a) for a in acts_tight)
+
+    hub_tight_cap = replace(hub, resources=Resources(2_000_000, 41_000_000, 28_000_000, 7_000_000))
+    acts_tight_cap = plan_fleet_and_attack_actions(
+        _state(hub_tight_cap, col_fus),
+        config=replace(cfg, hub_lender_reserve_mode="capacity"),
+        existing_plan=[b17_hub, step_fus],
+        now_ts=NOW,
+    )
+    assert not any(is_hub_loan_action(a) for a in acts_tight_cap)
 
     pig_step = _wait_step(
         102,
@@ -412,7 +437,7 @@ def test_live_numbers_three_waits_payback_rank_exact_sizing_and_horizon_protecti
         reason="AI-Planner #5: build Pig iron mine L20 (payback 1.5d)",
     )
     acts_pig = plan_fleet_and_attack_actions(
-        _state(hub_tight, col_fus), config=cfg, existing_plan=[b17_hub, pig_step], now_ts=NOW
+        _state(hub_tight_bal, col_fus), config=cfg, existing_plan=[b17_hub, pig_step], now_ts=NOW
     )
     pig_loans = [a for a in acts_pig if is_hub_loan_action(a)]
     assert len(pig_loans) == 1 and pig_loans[0].cost == Resources(515_000, 0, 0, 0)
@@ -663,3 +688,116 @@ def test_hub_full_slots_emits_held_loan_and_large_raid_never_holds_p1_loan() -> 
     )
     kept = keep_slots_for_large_raids([loan_10, p2_convoy, large], {HUB_ID: 10}, {HUB_ID: 11})
     assert kept[0].executable_now is True and kept[1].executable_now is False
+
+
+def test_binding_inflow_reserve_listed_s16_page_cost_and_per_resource_lock() -> None:
+    # Live-like Metal-bound hub (b17=2 -> cap=28, stock 1.28M M / 17.06M K / 25.00M S) with 24h vs 48h inflows.
+    inflow_stats = {
+        "hub_lender_inflow": {
+            "loot_by_origin_24h": {
+                "101": {"pig_iron": 18_800_000, "metal": 72_000_000, "kryptonite": 79_500_000, "spice": 46_700_000}
+            },
+            "convoy_arrivals_24h": {
+                "101": {"pig_iron": 0, "metal": 38_000_000, "kryptonite": 8_880_000, "spice": 13_280_000}
+            },
+            "loot_by_origin_48h": {
+                "101": {"pig_iron": 26_450_000, "metal": 90_470_000, "kryptonite": 98_290_000, "spice": 62_870_000}
+            },
+            "convoy_arrivals_48h": {
+                "101": {"pig_iron": 4_990_000, "metal": 48_760_000, "kryptonite": 10_450_000, "spice": 16_760_000}
+            },
+        },
+        "page_cost_economics": {
+            "page_price_res": 4000,
+            "est_pages": {"TRANSPORT": 5.6},
+        },
+    }
+    hub = _planet(
+        HUB_ID,
+        "02:380:12",
+        name="Hub",
+        b7=12,
+        b8=12,
+        b9=13,
+        b17=2,
+        res=Resources(6_000_000, 1_280_000, 17_060_000, 25_000_000),
+        ships={"s3": 200},
+    )
+    col = _planet(102, "02:380:06", b1=10, b2=10, b3=16, b4=10, res=Resources(0, 800_000, 0, 300_000), ships={"s3": 20})
+    st = _state(hub, col, researches={"r4": 8, "r5": 8, "r6": 8, "r15": 8}, raid_stats=inflow_stats)
+    cfg = _cfg(ai_adaptive_execution=True)
+
+    summary = summarize_hub_lender(st, cfg, now_ts=NOW)
+    assert summary["reserve_mode"] == "binding"
+    assert summary["reserve_starbases"] == 28
+    assert summary["capacity_need"]["metal"] == 84_000_000
+    assert 18.0 < float(summary["binding_n"]) < 19.5  # uses higher 24h inflow (~55M M / 12h) for n
+    # binding_n = (1.28M + 55M) / 3M = 18.76; inflow_lo_K = (98.29M + 10.45M) / 4 = 27.185M -> reserve_K = 10.335M.
+    assert summary["horizon_reserve"]["kryptonite"] == 10_335_000
+    assert summary["lendable"]["kryptonite"] == 6_720_000  # 17.06M - 10.335M - 5k cushion freed while Metal binds!
+
+    # Listed executable P2 BUILD_SHIP s16 order at hub must be deducted before lending.
+    s16_p2 = PlannedAction(
+        priority="P2",
+        kind="BUILD_SHIP",
+        planet_id=HUB_ID,
+        planet_coords="02:380:12",
+        target_id=16,
+        target_name="Imperial starbase",
+        target_level=2,
+        cost=Resources(0, 3_000_000, 2_000_000, 500_000),
+        reason="Starbase sink: 2 x Imperial starbase at hub",
+        executable_now=True,
+    )
+    lend_after_sb = compute_hub_lendable_resources(
+        hub,
+        cfg,
+        existing_plan=[s16_p2],
+        horizon_reserve=compute_hub_horizon_reserve(st, hub, cfg, existing_plan=[s16_p2], now_ts=NOW)[1],
+        state=st,
+        now_ts=NOW,
+    )
+    assert lend_after_sb.kryptonite == 2_720_000  # 6.72M lendable - 2 * 2M s16
+
+    # Page-cost floor: 5.6 * 4000 = 22,400 -> 15k loan skipped, 30k loan allowed.
+    tiny_wait = _wait_step(
+        102,
+        "02:380:06",
+        5,
+        "Fusion plant",
+        20,
+        cost=Resources(0, 0, 15_000, 0),
+        missing=Resources(0, 0, 15_000, 0),
+        reason="AI-Planner #1: build Fusion plant L20 (payback 1.0d)",
+    )
+    ok_wait = _wait_step(
+        102,
+        "02:380:06",
+        5,
+        "Fusion plant",
+        28,
+        cost=Resources(0, 0, 2_000_000, 0),
+        missing=Resources(0, 0, 2_000_000, 0),
+        reason="AI-Planner #2: build Fusion plant L28 (payback 2.0d)",
+    )
+    acts_tiny = plan_fleet_and_attack_actions(st, config=cfg, existing_plan=[tiny_wait], now_ts=NOW)
+    assert not any(is_hub_loan_action(a) for a in acts_tiny)
+    acts_ok = plan_fleet_and_attack_actions(st, config=cfg, existing_plan=[ok_wait], now_ts=NOW)
+    assert any(is_hub_loan_action(a) and a.cost.kryptonite >= 2_000_000 for a in acts_ok)
+
+    # Per-resource 6h hold: after 1h cooldown expired, Metal still convoys while 6h-locked Kryptonite stays on colony.
+    col_locked = _planet(102, "02:380:06", res=Resources(0, 800_000, 1_500_000, 300_000), ships={"s3": 20})
+    st_lock = _state(
+        hub,
+        col_locked,
+        researches={"r4": 8, "r5": 8, "r6": 8, "r15": 8},
+        raid_stats={
+            "hub_lender_cooldowns": {"102": NOW - 4000.0},
+            "hub_lender_resource_locks": {"102": {"pig_iron": 0, "metal": 0, "kryptonite": 1_500_000, "spice": 0}},
+        },
+    )
+    acts_conv = plan_fleet_and_attack_actions(st_lock, config=cfg, existing_plan=[], now_ts=NOW)
+    convoys = [a for a in acts_conv if is_hub_convoy_action(a)]
+    assert len(convoys) == 1
+    assert convoys[0].cost.metal == 800_000
+    assert convoys[0].cost.kryptonite == 0
