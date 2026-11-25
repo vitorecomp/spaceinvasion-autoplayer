@@ -461,8 +461,8 @@ class StarbaseProgramTests(unittest.TestCase):
             raid_cargo_fast_payback_hours=0.5,
         )
 
-        # Squadron phase (P1 BUILD_SHIP s16): Band 2 raid-cargo reserves s16 cost -> blocked when hub barely covers s16,
-        # while Band 1 fast-payback raid-cargo (0.8 h <= 6 h) promotes to P1, ignores hub reserve, and ranks before s16.
+        # Squadron phase (P1 BUILD_SHIP s16): hub starbase Metal and listed P1 s16 cost are strictly
+        # protected even when raid cargo payback <= 12h.
         hub_sq = replace(
             _hub(b9=13, res=Resources(0, 3_050_000, 2_050_000, 500_000)),
             buildings={"b1": 15, "b2": 15, "b3": 15, "b4": 10, "b7": 3, "b8": 10, "b9": 13, "b10": 8},
@@ -473,15 +473,22 @@ class StarbaseProgramTests(unittest.TestCase):
         )
         sq_acts = starbase_program.plan_starbase_program_actions(st_sq, cfg_band2)
         self.assertEqual(len(sq_acts), 1)
-        self.assertEqual(compute_raid_cargo_target(st_sq, cfg_band2, existing_plan=sq_acts).action, None)
-        rc_p1 = compute_raid_cargo_target(st_sq, cfg, existing_plan=sq_acts).action
-        self.assertIsNotNone(rc_p1)
-        assert rc_p1 is not None
-        self.assertEqual(rc_p1.priority, "P1")
-        self.assertEqual([a.target_id for a in dedupe_and_sort_hybrid_actions(st_sq, [sq_acts[0], rc_p1])], [3, 16])
+        self.assertIsNone(compute_raid_cargo_target(st_sq, cfg_band2, existing_plan=sq_acts).action)
+        self.assertIsNone(compute_raid_cargo_target(st_sq, cfg, existing_plan=sq_acts).action)
 
-        # Sink phase: hub holds s16 + next BUILD reserve (3.2M M / 2.2M K / 600k S), less than s3+s16+build.
-        # In Band 2, sink ignores P2 "[Raid cargo target]" in its own reserve, and raid-cargo ranks BEFORE sink in both modes.
+        # With surplus Metal/Kryp above P1 s16 (3M M / 2M K / 500k S), P2 small order <= 10 builds without touching s16.
+        hub_surplus = replace(hub_sq, resources=Resources(0, 3_400_000, 2_400_000, 500_000))
+        st_surplus = replace(st_sq, planets=(hub_surplus,))
+        rc_surplus = compute_raid_cargo_target(st_surplus, cfg, existing_plan=sq_acts).action
+        self.assertIsNotNone(rc_surplus)
+        assert rc_surplus is not None
+        self.assertEqual((rc_surplus.priority, rc_surplus.target_level), ("P2", 10))
+        self.assertEqual(
+            [a.target_id for a in dedupe_and_sort_hybrid_actions(st_surplus, [sq_acts[0], rc_surplus])], [16, 3]
+        )
+
+        # Sink phase: hub holds s16 + next BUILD reserve (3.2M M / 2.2M K / 600k S), leaving 200k M surplus (8 s3)
+        # while strictly protecting 3.0M M for the hub starbase order.
         hub_sink = replace(
             _hub(b9=13, res=Resources(200_000, 3_200_000, 2_200_000, 600_000), ships={"s16": 3}),
             buildings={"b1": 15, "b2": 15, "b3": 15, "b4": 10, "b7": 3, "b8": 10, "b9": 13, "b10": 8},
@@ -530,11 +537,17 @@ class StarbaseProgramTests(unittest.TestCase):
         hybrid_sorted = dedupe_and_sort_hybrid_actions(st_sink, [sink_with_rc[0], rc_act])
         self.assertEqual([a.target_id for a in hybrid_sorted], [3, 16])
 
-        # Conversely, a Band-1 P1 "[Raid cargo target]" DOES reserve its total cost from P2 Starbase sink.
+        # Tight Metal-bound hub (3.1M M < 3M s16 + 125k 5x s3): hub starbase Metal is protected -> no s3 order.
+        hub_metal_tight = replace(hub_sink, resources=Resources(0, 3_100_000, 3_000_000, 600_000))
+        st_metal_tight = replace(st_sink, planets=(hub_metal_tight,))
+        self.assertIsNone(compute_raid_cargo_target(st_metal_tight, cfg).action)
+
+        # Conversely, a P1 BUILD_SHIP step in existing_plan still reserves its cost from P2 Starbase sink.
+        p1_rc = replace(rc_surplus, priority="P1")
         sink_blocked_by_p1 = starbase_program.plan_starbase_program_actions(
             st_sink,
             cfg,
-            existing_plan=(rc_p1,),
+            existing_plan=(p1_rc,),
             include_factory=False,
             include_squadron=False,
             include_sink=True,

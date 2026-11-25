@@ -46,6 +46,9 @@ from backend.planner.heuristics._cargo_helpers import (
     plan_raid_cargo_action as plan_raid_cargo_action,
 )
 from backend.planner.heuristics._cargo_helpers import (
+    plan_raid_cargo_actions as plan_raid_cargo_actions,
+)
+from backend.planner.heuristics._cargo_helpers import (
     summarize_raid_cargo as summarize_raid_cargo,
 )
 from backend.planner.heuristics._common import (
@@ -358,8 +361,9 @@ __all__ = [
     "plan_interplanet_transports",
     "plan_p1_metal_resume_throttle",
     "plan_planet_shipyard_targets",
-    "planet_next_build_reserve",
     "plan_raid_cargo_action",
+    "plan_raid_cargo_actions",
+    "planet_next_build_reserve",
     "plan_tutorial_actions",
     "plan_tutorial_fleet_milestones",
     "plan_unlock_and_advisory_actions",

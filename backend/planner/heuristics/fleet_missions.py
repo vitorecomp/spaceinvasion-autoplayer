@@ -251,7 +251,8 @@ def _plan_combat_and_raid_actions(
     colonize_actions, col_res_by_planet = _gate_colonize_tier(
         cfg, ctx, base_slots, tr_res_by_planet, scanned.colonize_actions
     )
-    raid_payloads = plan_raid_pairs(state, cfg, ctx, scanned.attack_entries)
+    raid_slots = replace(base_slots, tr_res_by_planet=tr_res_by_planet, col_res_by_planet=col_res_by_planet)
+    raid_payloads = plan_raid_pairs(state, cfg, ctx, scanned.attack_entries, slots=raid_slots)
     low_dispatched = _plan_convoy_tier(
         state,
         cfg,

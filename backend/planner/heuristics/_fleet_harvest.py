@@ -273,6 +273,8 @@ def _build_attack_gate_note(
         gates.append(rec.combat.reason)
     if best_ac.hold_ships:
         gates.append("its hulls fly a better raid this cycle")
+    if getattr(best_ac, "hold_slots", False) and ctx.used_slots_for(best_ac.planet) < ctx.max_slots_for(best_ac.planet):
+        gates.append("all free fleet slots on this colony fly better raids this cycle")
     floor = _safe_strategy_int(best_ac.hold_cargo_floor, 0)
     if floor > 0:
         room_txt = catalog.fmt_compact_int(fleet_cargo_capacity(best_ac.ships), grouped=True)
@@ -380,7 +382,9 @@ def _plan_unified_harvest(
     soft_s11 = {p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets}
     work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries, yardstick=slots.yardstick)
     resolved_raids = (
-        list(raid_payloads) if raid_payloads is not None else plan_raid_pairs(state, cfg, ctx, attack_entries)
+        list(raid_payloads)
+        if raid_payloads is not None
+        else plan_raid_pairs(state, cfg, ctx, attack_entries, slots=slots)
     )
     work_items.extend(_HarvestWorkItem(-p.candidates[0].rph, "ATTACK", attack=p) for p in resolved_raids)
     work_items.sort(key=lambda item: (item.neg_best_rph, item.kind))

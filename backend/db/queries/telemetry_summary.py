@@ -14,6 +14,7 @@ from backend.core.catalog import cap_json_int
 from backend.db.models import ActionHistory, BashBlock, GalaxyScan, RaidHistory, SpyReportRecord, SpyTarget
 from backend.db.queries._hub_lender import query_hub_lender_payloads_24h
 from backend.db.queries._page_cost import query_page_cost_economics_7d
+from backend.db.queries._raid_shortfalls import query_raid_shortfalls_24h
 from backend.db.queries._raid_stats_calc import (
     BattleSample,
     LaunchSample,
@@ -378,6 +379,7 @@ def query_raid_stats_detailed(
         "hub_convoy": _query_hub_convoy_stats_24h(session, now=active_now),
         **query_hub_lender_payloads_24h(session, now=active_now),
         "slot_yardstick_history": query_slot_yardstick_history_24h(session, now=active_now),
+        "raid_shortfalls": query_raid_shortfalls_24h(session, now=ref_ts if ref_ts > 0.0 else active_now),
         "page_cost_economics": query_page_cost_economics_7d(session, now=active_now),
         "slot_saturation": query_slot_saturation_48h(session, now=active_now),
         "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),
