@@ -219,7 +219,7 @@ class ProposalDispatcher:
             for planet in range(count)
         ]
         top_slots = self._prod.fleet_slots_of(top_levels, [True] * count)
-        top_attack = self._prod.gross_attack_of(top_slots)
+        top_attack = self._prod.gross_attack_for(top_levels, [True] * count, top_slots)
         ceiling = [0.0, 0.0, 0.0, 0.0]
         for planet in range(count):
             flows = {

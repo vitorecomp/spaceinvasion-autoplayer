@@ -634,6 +634,7 @@ export interface StrategyConfigData {
   ai_adaptive_execution?: boolean;
   ai_use_measured_travel_law?: boolean;
   ai_pig_build_value_enabled?: boolean;
+  ai_slot_saturation_enabled?: boolean;
   transport_dispatch_delay_minutes?: number;
   autonomy_profile?: "safe" | "autonomous" | "custom" | string;
   playstyle?: "fleeter" | "hybrid" | "miner" | string;
@@ -3311,6 +3312,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "ai_slot_saturation_enabled",
+          "id": "cfg-ai_slot_saturation_enabled",
+          "title": "AI-Planner Fleet Slot Saturation Gate",
+          "boundsLabel": "default: true · Boolean toggle",
+          "description": "When enabled (default), base attack income stays fixed at realized loot rather than scaling linearly with sum(1 + b10). Colonies only earn measured marginal recycle/low-tier slot yield (+1 slot capped) when 24–48h high-value + P0/P1 concurrency reached their slot cap; Fleet base upgrades above P0/P1 or colony-opening needs are payback-gated in AI-Planner, live fill, Priority unlock rules, and Config Optimizer targets. Turn off to restore proportional per-slot attack income.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "transport_dispatch_delay_minutes",
           "id": "cfg-transport_dispatch_delay_minutes",
           "title": "AI-Planner Transport Dispatch Delay (min)",
@@ -3440,6 +3450,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "payback_window_days",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
+    "ai_slot_saturation_enabled",
     "transport_dispatch_delay_minutes"
   ],
   "bool_keys": [
@@ -3485,7 +3496,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "merchant_auto",
     "merchant_recipe_balance",
     "ai_use_measured_travel_law",
-    "ai_pig_build_value_enabled"
+    "ai_pig_build_value_enabled",
+    "ai_slot_saturation_enabled"
   ],
   "number_defaults": {
     "max_planets": 11,

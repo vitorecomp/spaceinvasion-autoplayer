@@ -541,6 +541,7 @@ def test_config_drift_keys_and_sync_payback_params(tmp_path: Path) -> None:
             "meta_parameters": {
                 **base_meta,
                 "ai_pig_build_value_enabled": True,
+                "ai_slot_saturation_enabled": True,
                 "transport_dispatch_delay_minutes": 30.0,
             },
         }

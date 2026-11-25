@@ -238,7 +238,7 @@ export const DEFAULT_CONFIG_OPTIMIZER_DRAFT: ConfigOptimizerDraft = {
     b6: "0",
     b7: "12",
     b8: "0",
-    b10: "5",
+    b10: "1",
     b11: "0",
     b12: "0",
     b13: "0",

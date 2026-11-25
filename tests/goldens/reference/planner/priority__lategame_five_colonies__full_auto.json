@@ -1541,76 +1541,6 @@
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=10&sid=goldensid0001#10",
-   "cost": {
-    "kryptonite": 32000,
-    "metal": 128000,
-    "pig_iron": 0,
-    "spice": 51200
-   },
-   "duration_seconds": 1896.29,
-   "duration_text": "31m 36s",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P3",
-   "reason": "Increase Fleet base to L7 (7 -> 8 per-planet concurrent fleet flights)",
-   "target_id": 10,
-   "target_level": 7,
-   "target_name": "Fleet base",
-   "total_eta": "32m",
-   "total_hours": 0.526748,
-   "total_seconds": 1896.29,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=10&sid=goldensid0001#10",
-   "cost": {
-    "kryptonite": 4000,
-    "metal": 16000,
-    "pig_iron": 0,
-    "spice": 6400
-   },
-   "duration_seconds": 323.24,
-   "duration_text": "5m 23s",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:124:09",
-   "planet_id": 20004,
-   "priority": "P3",
-   "reason": "Increase Fleet base to L4 (4 -> 5 per-planet concurrent fleet flights)",
-   "target_id": 10,
-   "target_level": 4,
-   "target_name": "Fleet base",
-   "total_eta": "5m",
-   "total_hours": 0.089788,
-   "total_seconds": 323.24,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": null,
    "cost": {
     "kryptonite": 15000,
@@ -1649,7 +1579,7 @@
  "summary": {
   "by_kind": {
    "ATTACK": 1,
-   "BUILD": 17,
+   "BUILD": 15,
    "BUILD_SHIP": 14,
    "RESEARCH": 1,
    "SHIP": 1,
@@ -1660,16 +1590,16 @@
   },
   "by_planet_id": {
    "20001": 18,
-   "20002": 12,
+   "20002": 11,
    "20003": 8,
-   "20004": 9
+   "20004": 8
   },
   "by_priority": {
    "P1": 4,
    "P2": 39,
-   "P3": 4
+   "P3": 2
   },
-  "executable_now": 24,
+  "executable_now": 22,
   "first_executable": {
    "kind": "TRANSPORT",
    "planet_id": 20002,
@@ -1677,6 +1607,6 @@
    "target_level": null,
    "target_name": "Transport -> 03:120:07 (Golden Prime)"
   },
-  "total": 47
+  "total": 45
  }
 }

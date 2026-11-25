@@ -4,6 +4,7 @@
   "ai_adaptive_execution": false,
   "ai_pig_build_value_enabled": true,
   "ai_resource_spare_pct": 10.0,
+  "ai_slot_saturation_enabled": true,
   "ai_use_measured_travel_law": true,
   "alien_warship_auto": true,
   "alien_warship_max": 150,
@@ -287,17 +288,6 @@
    ]
   },
   {
-   "id": "edge_act_9_act_45",
-   "label": "Colony build queue (03:124:09)",
-   "primary_type": "queue_order",
-   "source": "act_9",
-   "target": "act_45",
-   "types": [
-    "queue_order",
-    "execution_order"
-   ]
-  },
-  {
    "id": "edge_act_10_act_14",
    "label": "Colony build queue (03:120:07)",
    "primary_type": "queue_order",
@@ -410,16 +400,6 @@
    "target": "act_34",
    "types": [
     "queue_order"
-   ]
-  },
-  {
-   "id": "edge_act_16_act_44",
-   "label": "Dispatch sequence #17 -> #23",
-   "primary_type": "execution_order",
-   "source": "act_16",
-   "target": "act_44",
-   "types": [
-    "execution_order"
    ]
   },
   {
@@ -596,16 +576,6 @@
    ]
   },
   {
-   "id": "edge_act_28_act_44",
-   "label": "Colony build queue (03:120:11)",
-   "primary_type": "queue_order",
-   "source": "act_28",
-   "target": "act_44",
-   "types": [
-    "queue_order"
-   ]
-  },
-  {
    "id": "edge_act_31_act_32",
    "label": "Weapons factory queue (03:120:07)",
    "primary_type": "queue_order",
@@ -691,6 +661,7 @@
   "ai_adaptive_execution": false,
   "ai_pig_build_value_enabled": true,
   "ai_resource_spare_pct": 10.0,
+  "ai_slot_saturation_enabled": true,
   "ai_use_measured_travel_law": true,
   "alien_warship_auto": true,
   "alien_warship_max": 150,
@@ -848,7 +819,7 @@
    "fields_used": 163,
    "id": "lane:planet:20002",
    "label": "Golden Forge [03:120:11]",
-   "node_count": 12,
+   "node_count": 11,
    "planet_id": 20002,
    "planet_type": "normal",
    "scope": "planet"
@@ -872,7 +843,7 @@
    "fields_used": 102,
    "id": "lane:planet:20004",
    "label": "Golden Reach [03:124:09]",
-   "node_count": 9,
+   "node_count": 8,
    "planet_id": 20004,
    "planet_type": "normal",
    "scope": "planet"
@@ -1286,7 +1257,7 @@
     "spice": 0
    },
    "order_index": 9,
-   "out_degree": 1,
+   "out_degree": 0,
    "planet_coords": "03:124:09",
    "planet_id": 20004,
    "planet_name": "Golden Reach",
@@ -1573,7 +1544,7 @@
     "spice": 0
    },
    "order_index": 16,
-   "out_degree": 2,
+   "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
@@ -2065,7 +2036,7 @@
     "spice": 0
    },
    "order_index": 28,
-   "out_degree": 1,
+   "out_degree": 0,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
@@ -2699,88 +2670,6 @@
   {
    "category": "economy",
    "cost": {
-    "kryptonite": 32000,
-    "metal": 128000,
-    "pig_iron": 0,
-    "spice": 51200
-   },
-   "duration_seconds": 1896.29,
-   "duration_text": "31m 36s",
-   "eta_bottleneck": null,
-   "exec_rank": 22,
-   "executable_now": true,
-   "ga_step": null,
-   "id": "act_44",
-   "in_degree": 2,
-   "kind": "BUILD",
-   "lane_id": "lane:planet:20002",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "order_index": 44,
-   "out_degree": 0,
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "planet_name": "Golden Forge",
-   "priority": "P3",
-   "reason": "Increase Fleet base to L7 (7 -> 8 per-planet concurrent fleet flights)",
-   "status": "ready",
-   "target_id": 10,
-   "target_level": 7,
-   "target_name": "Fleet base",
-   "topological_layer": 7,
-   "total_eta": "32m",
-   "total_seconds": 1896.29,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
-   "category": "economy",
-   "cost": {
-    "kryptonite": 4000,
-    "metal": 16000,
-    "pig_iron": 0,
-    "spice": 6400
-   },
-   "duration_seconds": 323.24,
-   "duration_text": "5m 23s",
-   "eta_bottleneck": null,
-   "exec_rank": 23,
-   "executable_now": true,
-   "ga_step": null,
-   "id": "act_45",
-   "in_degree": 1,
-   "kind": "BUILD",
-   "lane_id": "lane:planet:20004",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "order_index": 45,
-   "out_degree": 0,
-   "planet_coords": "03:124:09",
-   "planet_id": 20004,
-   "planet_name": "Golden Reach",
-   "priority": "P3",
-   "reason": "Increase Fleet base to L4 (4 -> 5 per-planet concurrent fleet flights)",
-   "status": "ready",
-   "target_id": 10,
-   "target_level": 4,
-   "target_name": "Fleet base",
-   "topological_layer": 5,
-   "total_eta": "5m",
-   "total_seconds": 323.24,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
-   "category": "economy",
-   "cost": {
     "kryptonite": 15000,
     "metal": 20000,
     "pig_iron": 10000,
@@ -2792,7 +2681,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_46",
+   "id": "act_44",
    "in_degree": 0,
    "kind": "SHIP",
    "lane_id": "lane:planet:20001",
@@ -2802,7 +2691,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 46,
+   "order_index": 44,
    "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -2827,11 +2716,11 @@
   "active_lane_count": 5,
   "blocked_count": 5,
   "by_edge_type": {
-   "execution_order": 5,
+   "execution_order": 4,
    "loot_feed": 2,
    "prerequisite": 1,
    "priority_gate": 4,
-   "queue_order": 33,
+   "queue_order": 31,
    "resource_feed": 5,
    "storage_cap": 3,
    "throttle_control": 1
@@ -2840,7 +2729,7 @@
    "P0": 0,
    "P1": 4,
    "P2": 39,
-   "P3": 4
+   "P3": 2
   },
   "critical_path_eta": "77d 0h",
   "critical_path_seconds": 6656013.0,
@@ -2848,9 +2737,9 @@
   "max_layer": 10,
   "primary_bottleneck": "metal",
   "queued_count": 10,
-  "ready_count": 24,
-  "total_edges": 54,
-  "total_nodes": 47,
+  "ready_count": 22,
+  "total_edges": 51,
+  "total_nodes": 45,
   "waiting_count": 8
  }
 }

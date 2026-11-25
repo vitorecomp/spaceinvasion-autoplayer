@@ -144,6 +144,7 @@ class AiPlannerUnitTests(unittest.TestCase):
         self.assertEqual(d["weekly_discount"], 0.90)
         self.assertEqual(d["transport_dispatch_delay_minutes"], 30.0)
         self.assertIs(d["ai_pig_build_value_enabled"], True)
+        self.assertIs(d["ai_slot_saturation_enabled"], True)
         self.assertEqual(
             d["resource_spare_percent"],
             {"pig_iron": 10.0, "metal": 10.0, "kryptonite": 10.0, "spice": 10.0},
@@ -549,7 +550,12 @@ class AiPlannerUnitTests(unittest.TestCase):
             constrained_state,
             constrained_target,
             attack_telemetry=rich_tel,
-            params={"reward_weeks": 3, "ga_generations": 0, "pad_generic_colonies": False},
+            params={
+                "reward_weeks": 3,
+                "ga_generations": 0,
+                "pad_generic_colonies": False,
+                "ai_slot_saturation_enabled": False,
+            },
         )
         plan_no_raids = ap.run_ai_planner(
             constrained_state,

@@ -233,8 +233,8 @@ const MISC_BUILDING_DETAIL: Record<string, { defaultVal: number; desc: string }>
     desc: "Fixed minimum Research lab (b8) level across all colonies (slot 1 also receives L12 by default via misc_building_levels_by_slot). The planet with the highest b8 automatically sizes its warehouses to pay for the costliest planned research.",
   },
   b10: {
-    defaultVal: 5,
-    desc: "Fixed minimum Fleet base (b10) level per planet. Each planet gets 1 + b10 concurrent fleet slots (raids, espionage, transport, recycling), directly scaling fleet throughput and AI-Planner attack slots.",
+    defaultVal: 1,
+    desc: "Fixed minimum Fleet base (b10) level per planet (1 = 2 fleet slots, preserving colony-ship opening). When AI slot saturation is active, unsaturated colonies are capped at their built/reserved floor and saturated planets advance at most +1 level.",
   },
   b11: {
     defaultVal: 0,

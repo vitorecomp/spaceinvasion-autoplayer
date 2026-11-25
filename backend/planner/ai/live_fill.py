@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import PlannedAction, Resources
+from backend.planner._slot_saturation import is_planet_slot_saturated, is_slot_saturation_enabled
 from backend.planner.ai._fill_helpers import (
     AI_FILL_NEVER_HOURS,
     AI_FILL_POOL_LEAD_HOURS,
@@ -78,6 +79,7 @@ def _evaluate_fill_step(
     rates_fn: Callable[[PlanetLike], list[float]],
     patience: float,
     research_rem_h: float,
+    slot_saturation_enabled: bool = True,
 ) -> PlannedAction | None:
     if str(step.get("kind") or "").strip().upper() != "BUILD":
         return None
@@ -95,10 +97,15 @@ def _evaluate_fill_step(
     if top is None or pid in filled or not b_info or bid == int(top.target_id or -1):
         return None
     live_level = planet.building_level(bid)
-    if max(live_level, in_flight_buildings.get(pid, {}).get(entity_key, 0)) >= target_level:
+    in_prog_lvl = in_flight_buildings.get(pid, {}).get(entity_key, 0)
+    if max(live_level, in_prog_lvl) >= target_level:
         return None
     if target_level != live_level + 1:
         return None
+    if bid == 10 and slot_saturation_enabled:
+        sat, cur_slots, _peak = is_planet_slot_saturated(state, planet)
+        if not ((cur_slots <= 0 or live_level < 1) or (sat and in_prog_lvl <= live_level)):
+            return None
     resolved = resolve_fill_offer_cost(state, planet, bid, target_level)
     if resolved is None:
         return None
@@ -188,6 +195,7 @@ def plan_live_fill_actions(
 
     out: list[PlannedAction] = []
     filled: set[int] = set()
+    slot_sat_enabled = is_slot_saturation_enabled(config, plan_result.get("meta_parameters"))
     for step in steps:
         if len(filled) >= len(waiting):
             break
@@ -211,6 +219,7 @@ def plan_live_fill_actions(
             rates_fn=rates_fn,
             patience=patience,
             research_rem_h=research_rem_h,
+            slot_saturation_enabled=slot_sat_enabled,
         )
         if fill_action is not None:
             out.append(fill_action)

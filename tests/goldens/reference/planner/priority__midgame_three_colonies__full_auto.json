@@ -211,41 +211,6 @@
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=10&sid=goldensid0001#10",
-   "cost": {
-    "kryptonite": 2000,
-    "metal": 8000,
-    "pig_iron": 0,
-    "spice": 3200
-   },
-   "duration_seconds": 296.3,
-   "duration_text": "4m 56s",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P2",
-   "reason": "Increase Fleet base to L3 (3 -> 4 per-planet concurrent fleet flights)",
-   "target_id": 10,
-   "target_level": 3,
-   "target_name": "Fleet base",
-   "total_eta": "5m",
-   "total_hours": 0.082306,
-   "total_seconds": 296.3,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=2&sid=goldensid0001#2",
    "cost": {
     "kryptonite": 25,
@@ -946,41 +911,6 @@
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=10&sid=goldensid0001#10",
-   "cost": {
-    "kryptonite": 8000,
-    "metal": 32000,
-    "pig_iron": 0,
-    "spice": 12800
-   },
-   "duration_seconds": 790.13,
-   "duration_text": "13m 10s",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P3",
-   "reason": "Increase Fleet base to L5 (5 -> 6 per-planet concurrent fleet flights)",
-   "target_id": 10,
-   "target_level": 5,
-   "target_name": "Fleet base",
-   "total_eta": "13m",
-   "total_hours": 0.219481,
-   "total_seconds": 790.13,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": null,
    "cost": {
     "kryptonite": 8000,
@@ -1090,7 +1020,7 @@
   "by_kind": {
    "ALERT_HOSTILE": 1,
    "ATTACK": 1,
-   "BUILD": 14,
+   "BUILD": 12,
    "BUILD_SHIP": 6,
    "ESCAPE_FLIGHT": 1,
    "RECYCLE": 1,
@@ -1100,17 +1030,17 @@
    "WAIT_RESOURCES": 2
   },
   "by_planet_id": {
-   "20001": 16,
-   "20002": 11,
+   "20001": 15,
+   "20002": 10,
    "20003": 4
   },
   "by_priority": {
    "P0": 2,
    "P1": 3,
-   "P2": 22,
-   "P3": 4
+   "P2": 21,
+   "P3": 3
   },
-  "executable_now": 24,
+  "executable_now": 22,
   "first_executable": {
    "kind": "ESCAPE_FLIGHT",
    "planet_id": 20001,
@@ -1118,6 +1048,6 @@
    "target_level": null,
    "target_name": "Save -> 03:120:11"
   },
-  "total": 31
+  "total": 29
  }
 }

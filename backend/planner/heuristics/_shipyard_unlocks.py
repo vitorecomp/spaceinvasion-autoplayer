@@ -16,6 +16,7 @@ from backend.core.model import (
     count_in_flight_fleets_for_planet,
 )
 from backend.planner import research_program
+from backend.planner._slot_saturation import evaluate_heuristic_fleet_base_upgrade, is_slot_saturation_enabled
 from backend.planner.heuristics._actions import _make_build_action, _make_research_action
 from backend.planner.heuristics._cargo_helpers import _adaptive_execution_enabled, _in_flight_ship_counts
 from backend.planner.heuristics._common import (
@@ -195,33 +196,22 @@ def _plan_fleet_base_upgrade(
     ):
         return
 
-    slots_saturated = in_flight_here >= (1 + fb)
-    is_fleeter = ctx.config.playstyle == "fleeter"
-    target_fb = 0
-    if slots_saturated:
-        target_fb = max(fb + 1, in_flight_here + 1)
-    elif mission_ships >= 1 or in_flight_here > 0:
-        target_fb = min(15, max(4 if is_fleeter else 2, dev // 2 + (3 if is_fleeter else 1)))
-    elif staging_colony_ready:
-        target_fb = min(15, max(3 if is_fleeter else 2, dev // 2 + (2 if is_fleeter else 1)))
-    elif wf >= 1 and is_fleeter and min(pig, kryp) >= 8:
-        target_fb = min(15, max(2, dev // 2 + 2))
-    if fb >= target_fb:
+    target_fb, _slots_saturated, fb_prio, fb_reason = evaluate_heuristic_fleet_base_upgrade(
+        ctx.state,
+        ctx.planet,
+        fb=fb,
+        dev=dev,
+        pig=pig,
+        kryp=kryp,
+        wf=wf,
+        mission_ships=mission_ships,
+        in_flight_here=in_flight_here,
+        staging_colony_ready=staging_colony_ready,
+        is_fleeter=(ctx.config.playstyle == "fleeter"),
+        slot_saturation_enabled=is_slot_saturation_enabled(ctx.config),
+    )
+    if fb >= target_fb or not fb_prio:
         return
-
-    fb_prio = "P2" if (slots_saturated or fb < 3 or in_flight_here >= max(1, fb)) else "P3"
-    if slots_saturated:
-        fb_reason = (
-            f"Expand Fleet base to L{fb + 1} (+1 per-planet concurrent flight slot: "
-            f"{1 + fb} -> {2 + fb} flights; {in_flight_here}/{1 + fb} currently in transit)"
-        )
-    elif wf == 0 and mission_ships == 0:
-        fb_reason = (
-            f"Build Fleet base L{fb + 1} ({1 + fb} -> {2 + fb} independent per-planet flight slots "
-            f"for stationed raids & recyclers — no Weapons factory required)"
-        )
-    else:
-        fb_reason = f"Increase Fleet base to L{fb + 1} ({1 + fb} -> {2 + fb} per-planet concurrent fleet flights)"
     fb_act = _make_build_action(
         fb_prio,
         ctx.planet,

@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.catalog import research_seconds
 from backend.planner.ai._sim_types import PlanetOutput, RateSnapshot, SimProblemData, Vec4, int_mapping
+from backend.planner.ai._slot_sat_helpers import resolve_sat_fixed_attack_vec
 from backend.planner.ai._types import (
     PATH_ACCELERATOR_KEYS,
     PATH_FLOW_BUILDING_KEYS,
@@ -28,6 +29,7 @@ def compute_sim_attack_vectors(
     attack_income: Mapping[str, float],
     slot_attack_income: Mapping[str, float] | None,
     fixed_cc: int | None,
+    problem: Mapping[str, object] | None = None,
 ) -> tuple[Vec4, Vec4, Vec4]:
     """Compute fixed, per-slot, and initial-slot-scaled hourly attack-income vectors."""
 
@@ -46,6 +48,9 @@ def compute_sim_attack_vectors(
         for p in planets
         if bool(p.get("founded"))
     )
+    if isinstance(problem, Mapping) and problem.get("planet_slot_attack") is not None and fixed_cc is None:
+        fixed_atk = resolve_sat_fixed_attack_vec(problem, fixed_atk, slot_atk, start_slots)
+        return fixed_atk, slot_atk, fixed_atk
     attack: Vec4 = (
         fixed_atk[0] + start_slots * slot_atk[0],
         fixed_atk[1] + start_slots * slot_atk[1],
@@ -155,6 +160,37 @@ class ProductionModel:
             fixed_a[3] + slots * slot_a[3],
         )
 
+    def gross_attack_for(
+        self,
+        levels_list: Sequence[Mapping[str, int]],
+        founded: Sequence[bool],
+        slots: int | None = None,
+    ) -> Vec4:
+        """Compute gross hourly raid income using per-planet marginal caps when enabled."""
+        data = self._data
+        if data.planet_slot_attack is None or data.fleet_command_center_level is not None:
+            active_slots = self.fleet_slots_of(levels_list, founded) if slots is None else int(slots)
+            return self.gross_attack_of(active_slots)
+        t0, t1, t2, t3 = data.fixed_attack
+        p_atk = data.planet_slot_attack
+        p_max = data.planet_slot_max_b10
+        p_init = data.planet_slot_init_b10
+        n = min(data.planet_count, len(levels_list), len(founded), len(p_atk))
+        for idx in range(n):
+            if not founded[idx]:
+                continue
+            cur_b = max(0, int(levels_list[idx].get("b10", 0)))
+            init_b = max(0, p_init[idx]) if idx < len(p_init) else cur_b
+            max_b = max(init_b, p_max[idx]) if (p_max is not None and idx < len(p_max)) else init_b
+            extra = max(0, min(cur_b, max_b) - init_b)
+            if extra > 0:
+                pv = p_atk[idx]
+                t0 += extra * pv[0]
+                t1 += extra * pv[1]
+                t2 += extra * pv[2]
+                t3 += extra * pv[3]
+        return (t0, t1, t2, t3)
+
     def supply_of(
         self,
         outputs: Sequence[tuple[float, ...]],
@@ -163,8 +199,7 @@ class ProductionModel:
         slots: int | None = None,
     ) -> Vec4:
         """Compute net hourly resource supply (mines + attack income after spare diversion)."""
-        active_slots = self.fleet_slots_of(levels_list, founded) if slots is None else int(slots)
-        gross = list(self.gross_attack_of(active_slots))
+        gross = list(self.gross_attack_for(levels_list, founded, slots))
         for output, is_founded in zip(outputs, founded, strict=False):
             if is_founded:
                 gross[0] += output[0]
@@ -227,7 +262,7 @@ class ProductionModel:
                 kry += out[3]
                 spice += out[4]
         fleet_slots = self.fleet_slots_of(levels, founded)
-        attack = self.gross_attack_of(fleet_slots)
+        attack = self.gross_attack_for(levels, founded, fleet_slots)
         k0, k1, k2, k3 = data.keep
         a0, a1, a2, a3 = attack
         supply: Vec4 = (k0 * (mined + a0), k1 * (metal + a1), k2 * (kry + a2), k3 * (spice + a3))

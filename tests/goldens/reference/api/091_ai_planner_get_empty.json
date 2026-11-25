@@ -160,6 +160,7 @@
   },
   "default_params": {
    "ai_pig_build_value_enabled": true,
+   "ai_slot_saturation_enabled": true,
    "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,
@@ -382,6 +383,7 @@
   "max_planets": 3,
   "meta_parameters": {
    "ai_pig_build_value_enabled": true,
+   "ai_slot_saturation_enabled": true,
    "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,

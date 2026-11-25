@@ -22,6 +22,7 @@ from backend.db.queries._raid_stats_calc import (
     load_norm_battle_samples,
 )
 from backend.db.queries._shipyard_ledger import query_shipyard_orders_72h
+from backend.db.queries._slot_saturation import query_slot_saturation_48h
 from backend.db.queries._slot_yardstick import query_slot_yardstick_history_24h
 from backend.db.queries._telemetry_summary_parts import (
     summarize_actions,
@@ -378,6 +379,7 @@ def query_raid_stats_detailed(
         **query_hub_lender_payloads_24h(session, now=active_now),
         "slot_yardstick_history": query_slot_yardstick_history_24h(session, now=active_now),
         "page_cost_economics": query_page_cost_economics_7d(session, now=active_now),
+        "slot_saturation": query_slot_saturation_48h(session, now=active_now),
         "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),
         "starbase_station_cooldowns": _query_starbase_station_cooldowns(session, now=active_now),
         "bash_blocks": bash_blocks,
