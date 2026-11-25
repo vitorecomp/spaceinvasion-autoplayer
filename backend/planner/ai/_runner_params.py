@@ -10,6 +10,10 @@ from backend.core.catalog import MERCHANT_RATES_IN_SPICE, SolarSettings, resolve
 from backend.core.catalog.solar_power import solar_settings_effective_key
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import safe_cfg_bool
+from backend.planner._accelerator_payback import (
+    AcceleratorPaybackConfigLike,
+    accelerator_payback_settings_effective_key,
+)
 from backend.planner.ai._payback import (
     DEFAULT_PAYBACK_WINDOW_DAYS,
     PaybackConfigLike,
@@ -80,6 +84,7 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
     merged["ai_use_measured_travel_law"] = safe_cfg_bool(merged.get("ai_use_measured_travel_law"), True)
     merged["ai_pig_build_value_enabled"] = safe_cfg_bool(merged.get("ai_pig_build_value_enabled"), True)
     merged["ai_slot_saturation_enabled"] = safe_cfg_bool(merged.get("ai_slot_saturation_enabled"), True)
+    merged["ai_accelerator_payback_enabled"] = safe_cfg_bool(merged.get("ai_accelerator_payback_enabled"), True)
     merged["planner_valuation"] = normalize_planner_valuation(merged.get("planner_valuation"))
     merged["payback_window_days"] = min(
         365.0, max(0.0, coerce_finite_float(merged.get("payback_window_days"), DEFAULT_PAYBACK_WINDOW_DAYS))
@@ -228,6 +233,8 @@ def sync_ai_policy_params(target: dict[str, object], cfg: object, active_ai: Map
         target["transport_dispatch_delay_minutes"] = dispatch_delay_settings_effective_key(cfg)
     if isinstance(cfg, SlotSaturationConfigLike):
         target["ai_slot_saturation_enabled"] = slot_saturation_settings_effective_key(cfg)
+    if isinstance(cfg, AcceleratorPaybackConfigLike):
+        target["ai_accelerator_payback_enabled"] = accelerator_payback_settings_effective_key(cfg)
     prev_prices = extract_prev_starbase_prices(active_ai)
     if prev_prices is not None:
         target["prev_starbase_prices"] = prev_prices
@@ -272,4 +279,6 @@ def detect_ai_config_drift(eff_cfg: object, meta_p: object) -> str | None:
         return "dispatch_delay_config_changed"
     if slot_saturation_settings_effective_key(eff_cfg) != slot_saturation_settings_effective_key(meta_p):
         return "slot_saturation_config_changed"
+    if accelerator_payback_settings_effective_key(eff_cfg) != accelerator_payback_settings_effective_key(meta_p):
+        return "accelerator_payback_config_changed"
     return None

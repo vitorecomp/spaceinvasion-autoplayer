@@ -162,7 +162,7 @@ def _build_yardstick_base_slots(
     yardstick = summarize_slot_yardstick(
         state,
         cfg,
-        fleet_slot_limits={p.planet_id: ctx.max_slots_for(p) for p in state.planets},
+        fleet_slot_limits={p.planet_id: ctx.physical_max_slots_for(p) for p in state.planets},
         reserved_spy_by_pid=reserved_spy_by_pid,
     )
     rubble_bypass = bool(getattr(cfg, "rubble_event_bypass_low_cap", True))

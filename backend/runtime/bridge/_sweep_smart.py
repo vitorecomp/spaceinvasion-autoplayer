@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 import re
 import time
 
-from backend.combat.cargo import plan_escape_flight
 from backend.combat.scanner import select_smart_galaxy_scan_batch
 from backend.core.model import GameState, count_allocated_normal_planets
 from backend.runtime.bridge._context import BridgeContext
@@ -19,6 +18,7 @@ from backend.runtime.bridge._intel_sectors import (
     sweep_target_galaxies_for_ctx,
 )
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
+from backend.runtime.bridge._plan_helpers import has_urgent_p0_escape_flight
 from backend.runtime.logs import append_crash_debug_log
 
 SMART_SWEEP_SUMMARY_TTL_S: float = 60.0
@@ -44,33 +44,7 @@ _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
 
 def has_urgent_p0_escape_flight_for_ctx(ctx: BridgeContext) -> tuple[bool, str]:
     """Return `(True, reason)` when an urgent hostile P0 Escape Flight must preempt sweeps."""
-    if not bool(ctx.strategy_config.allow_fleetsave):
-        return False, ""
-    st = ctx.last_state
-    if st is not None and any(bool(fa.hostile) for fa in (st.fleet_alerts or ())):
-        active = st.active_planet()
-        if active is not None:
-            other_coords = next((p.coords for p in st.planets if p.planet_id != active.planet_id), active.coords)
-            escape = plan_escape_flight(
-                active,
-                target_coords=other_coords,
-                fuel_reserve_spice=ctx.strategy_config.fleet_save_fuel_reserve_spice,
-            )
-            if escape.feasible:
-                return True, "Preempted galaxy scan for P0 hostile Escape Flight."
-    if ctx.db is not None:
-        try:
-            pending = ctx.db.get_manual_queue(status="pending", limit=50)
-        except BRIDGE_RUNTIME_ERRORS:
-            pending = []
-        for item in pending or ():
-            if (
-                isinstance(item, Mapping)
-                and str(item.get("priority") or "").strip().upper() == "P0"
-                and str(item.get("kind") or "").strip().upper() == "ESCAPE_FLIGHT"
-            ):
-                return True, "Preempted galaxy scan for pinned P0 Escape Flight."
-    return False, ""
+    return has_urgent_p0_escape_flight(ctx)
 
 
 def contiguous_sweep_targets(

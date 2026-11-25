@@ -48,8 +48,44 @@
   "command": "escape_flight",
   "dry_run": true,
   "executed": false,
+  "html": "<html><body><form id=\"fav_form\" action=\"indexInternal.es?action=internalFleet&sid=REDACTED\" method=\"POST\"><input type=\"submit\" value=\"Save Fav\"/></form><form id=\"send_fleet_form\" action=\"indexInternal.es?action=internalSendFleet&step=launch&sid=REDACTED\" method=\"POST\"><label><input type=\"radio\" name=\"speed\" value=\"1\"/> 10%</label><label><input type=\"radio\" name=\"speed\" value=\"10\" checked=\"checked\"/> 100%</label><label><input type=\"radio\" id=\"mission_1\" name=\"mission\" value=\"1\"/> Attack</label><label><input type=\"radio\" id=\"mission_2\" name=\"mission\" value=\"2\"/> Recycle</label><label><input type=\"radio\" id=\"mission_3\" name=\"mission\" value=\"3\"/> Transport</label><label><input type=\"radio\" id=\"mission_5\" name=\"mission\" value=\"5\"/> Escape flight</label><label><input type=\"radio\" id=\"mission_6\" name=\"mission\" value=\"6\"/> Spying</label><input type=\"text\" name=\"roheisen\" value=\"0\"/><input type=\"text\" name=\"metall\" value=\"0\"/><input type=\"text\" name=\"kryptonit\" value=\"0\"/><input type=\"text\" name=\"spice\" value=\"0\"/><input type=\"submit\" value=\"Launch Fleet\"/></form></body></html>",
+  "inspection": {
+   "available_missions": [
+    "1",
+    "2",
+    "3",
+    "5",
+    "6"
+   ],
+   "cargo_inputs_found": {
+    "kryptonite": "kryptonit",
+    "metal": "metall",
+    "pig_iron": "roheisen",
+    "spice": "spice"
+   },
+   "escape_radio_found": true,
+   "escape_radio_id": "mission_5",
+   "escape_radio_selected": true,
+   "escape_radio_val": "5",
+   "form_css": "form[action*=\"internalSendFleet\"]",
+   "html": "<html><body><form id=\"fav_form\" action=\"indexInternal.es?action=internalFleet&sid=REDACTED\" method=\"POST\"><input type=\"submit\" value=\"Save Fav\"/></form><form id=\"send_fleet_form\" action=\"indexInternal.es?action=internalSendFleet&step=launch&sid=REDACTED\" method=\"POST\"><label><input type=\"radio\" name=\"speed\" value=\"1\"/> 10%</label><label><input type=\"radio\" name=\"speed\" value=\"10\" checked=\"checked\"/> 100%</label><label><input type=\"radio\" id=\"mission_1\" name=\"mission\" value=\"1\"/> Attack</label><label><input type=\"radio\" id=\"mission_2\" name=\"mission\" value=\"2\"/> Recycle</label><label><input type=\"radio\" id=\"mission_3\" name=\"mission\" value=\"3\"/> Transport</label><label><input type=\"radio\" id=\"mission_5\" name=\"mission\" value=\"5\"/> Escape flight</label><label><input type=\"radio\" id=\"mission_6\" name=\"mission\" value=\"6\"/> Spying</label><input type=\"text\" name=\"roheisen\" value=\"0\"/><input type=\"text\" name=\"metall\" value=\"0\"/><input type=\"text\" name=\"kryptonit\" value=\"0\"/><input type=\"text\" name=\"spice\" value=\"0\"/><input type=\"submit\" value=\"Launch Fleet\"/></form></body></html>",
+   "launch_button_found": true,
+   "origin_coords": "03:120:07",
+   "origin_planet_id": 20001,
+   "page_text": "10% 100% Attack Recycle Transport Escape flight Spying",
+   "ships": {
+    "s1": 12,
+    "s10": 8,
+    "s11": 3,
+    "s2": 4,
+    "s4": 30,
+    "s5": 6
+   },
+   "step2_block": null,
+   "target_coords": "03:120:08"
+  },
   "manual_queue": [],
-  "message": "[DRY-RUN] Would execute ESCAPE_FLIGHT: Save -> 03:120:08 on [03:120:07].",
+  "message": "[DRY-RUN] Escape Step 2 ready on [03:120:07] -> [03:120:08] (63 ships, launch not clicked).",
   "next_action": {
    "action_href": null,
    "cost": {
@@ -91,6 +127,9 @@
    "unread_count": 0
   },
   "ok": true,
+  "origin_coords": "03:120:07",
+  "origin_planet_id": 20001,
+  "page_text": "10% 100% Attack Recycle Transport Escape flight Spying",
   "validated": true,
   "validation_error": null
  }

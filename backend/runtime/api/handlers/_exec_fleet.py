@@ -8,6 +8,7 @@ import time
 
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
+from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -86,7 +87,7 @@ def _validate_live_spy_target(
 ) -> tuple[dict[str, object] | None, PlannedAction]:
     ctx = bridge.ctx
     if ctx.strategy_config.spy_reserved_slots_only:
-        max_spy_sl = bridge.max_fleet_slots_for_planet_locked(planet)
+        max_spy_sl = effective_non_escape_slots(bridge.max_fleet_slots_for_planet_locked(planet), planet)
         spy_cap = min(max_spy_sl, max(0, safe_api_int(ctx.strategy_config.reserved_spy_slots, 1)))
         spy_used = count_in_flight_spy_fleets_for_planet(state, planet)
         if spy_used >= spy_cap:

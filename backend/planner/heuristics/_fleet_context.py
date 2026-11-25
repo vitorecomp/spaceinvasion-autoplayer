@@ -9,6 +9,7 @@ import time
 from backend.combat.flight import BashTracker, normalize_coords
 from backend.combat.simulator import CombatReport
 from backend.core.config import StrategyConfig
+from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -159,9 +160,13 @@ class _FleetContext:
     def tutorial_colonize_pending(self) -> bool:
         return self.tut_colonize is not None
 
-    def max_slots_for(self, p_obj: PlanetState) -> int:
-        """Fleet slots of the colony: what the game reported, else Fleet base level + 1."""
+    def physical_max_slots_for(self, p_obj: PlanetState) -> int:
+        """Physical fleet slots of the colony: what the game reported, else Fleet base level + 1."""
         return self.slot_limit_by_pid.get(p_obj.planet_id, default_fleet_slot_limit(p_obj))
+
+    def max_slots_for(self, p_obj: PlanetState) -> int:
+        """Non-escape fleet slots for planning, reserving 1 slot whenever starbases are docked."""
+        return effective_non_escape_slots(self.physical_max_slots_for(p_obj), p_obj)
 
     def used_slots_for(self, p_obj: PlanetState) -> int:
         return self.used_slots_by_pid.get(p_obj.planet_id, count_in_flight_fleets_for_planet(self.state, p_obj))
@@ -207,6 +212,26 @@ def _select_probe_planet(
     return None, probe_planet, probe_planet is not None, False
 
 
+def _iter_eligible_planets(state: GameState, active: PlanetState, undersized_pids: set[int]) -> list[PlanetState]:
+    seen: set[int] = set()
+    eligible: list[PlanetState] = []
+    for candidate in (active, *state.planets):
+        pid = candidate.planet_id
+        if (
+            pid in seen
+            or _norm_planet_type(candidate) == "raid"
+            or (pid in undersized_pids and pid != active.planet_id)
+        ):
+            continue
+        seen.add(pid)
+        eligible.append(candidate)
+    return eligible
+
+
+def _has_s8(planet: PlanetState) -> bool:
+    return _norm_planet_type(planet) != "raid" and _safe_strategy_int(planet.ships.get("s8", 0), 0) > 0
+
+
 def _collect_ship_pools(
     state: GameState,
     active: PlanetState,
@@ -215,61 +240,22 @@ def _collect_ship_pools(
     *,
     now_ts: float | None = None,
 ) -> _ShipPools:
-    attack_planets: list[tuple[PlanetState, dict[str, int]]] = []
-    seen_atk_pids: set[int] = set()
+    eligible = _iter_eligible_planets(state, active, undersized_pids)
     allow_starbases = bool(getattr(cfg, "starbases_fly_missions", False))
-    for candidate in [active, *state.planets]:
-        if (
-            candidate.planet_id in seen_atk_pids
-            or _norm_planet_type(candidate) == "raid"
-            or (candidate.planet_id in undersized_pids and candidate.planet_id != active.planet_id)
-        ):
-            continue
-        cand_ships = _planet_attack_ships(candidate, allow_starbases=allow_starbases)
-        if cand_ships:
-            seen_atk_pids.add(candidate.planet_id)
-            attack_planets.append((candidate, cand_ships))
+    attack_planets = [(c, s) for c in eligible if (s := _planet_attack_ships(c, allow_starbases=allow_starbases))]
     origin, attack_ships = attack_planets[0] if attack_planets else (active, {})
     designated_spy_planet, probe_planet, has_probes, designated_missing_probes = _select_probe_planet(
         state, active, cfg
     )
-
-    recycler_planets: list[PlanetState] = []
-    seen_rec_pids: set[int] = set()
-    for candidate in [active, *state.planets]:
-        if (
-            candidate.planet_id in seen_rec_pids
-            or _norm_planet_type(candidate) == "raid"
-            or (candidate.planet_id in undersized_pids and candidate.planet_id != active.planet_id)
-        ):
-            continue
-        if _safe_strategy_int(candidate.ships.get("s11", 0), 0) > 0:
-            seen_rec_pids.add(candidate.planet_id)
-            recycler_planets.append(candidate)
-
-    colony_planet = (
-        active
-        if _norm_planet_type(active) != "raid" and _safe_strategy_int(active.ships.get("s8", 0), 0) > 0
-        else next(
-            (
-                p
-                for p in state.planets
-                if _norm_planet_type(p) != "raid" and _safe_strategy_int(p.ships.get("s8", 0), 0) > 0
-            ),
-            None,
-        )
-    )
+    recycler_planets = [c for c in eligible if _safe_strategy_int(c.ships.get("s11", 0), 0) > 0]
+    colony_planet = active if _has_s8(active) else next((p for p in state.planets if _has_s8(p)), None)
     s8_pool: list[tuple[PlanetState, int]] = []
     seen_s8: set[int] = set()
     for p_s8 in ([colony_planet] if colony_planet is not None else []) + list(state.planets):
-        if p_s8 is None or _norm_planet_type(p_s8) == "raid" or p_s8.planet_id in undersized_pids:
+        if p_s8 is None or p_s8.planet_id in undersized_pids or p_s8.planet_id in seen_s8 or not _has_s8(p_s8):
             continue
-        if p_s8.planet_id in seen_s8:
-            continue
-        cnt_s8 = max(0, _safe_strategy_int(p_s8.ships.get("s8", 0), 0))
-        if cnt_s8 > 0:
-            seen_s8.add(p_s8.planet_id)
-            s8_pool.append((p_s8, cnt_s8))
+        seen_s8.add(p_s8.planet_id)
+        s8_pool.append((p_s8, max(0, _safe_strategy_int(p_s8.ships.get("s8", 0), 0))))
     q_models, emp_unfinished = empire_shipyard_queue_models(state, now_ts=now_ts)
     des_model = q_models.get(designated_spy_planet.planet_id) if designated_spy_planet is not None else None
     des_queued_s10 = bool(des_model is not None and des_model.unfinished_by_ship.get(10, 0) > 0)

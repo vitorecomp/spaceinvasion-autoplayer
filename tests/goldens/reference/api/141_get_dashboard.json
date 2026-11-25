@@ -8,6 +8,7 @@
   "action_graph": {
    "active_config": {
     "action_batch_interval_seconds": 120,
+    "ai_accelerator_payback_enabled": true,
     "ai_adaptive_execution": false,
     "ai_pig_build_value_enabled": true,
     "ai_resource_spare_pct": 10.0,
@@ -460,6 +461,7 @@
    ],
    "effective_config": {
     "action_batch_interval_seconds": 120,
+    "ai_accelerator_payback_enabled": true,
     "ai_adaptive_execution": false,
     "ai_pig_build_value_enabled": true,
     "ai_resource_spare_pct": 10.0,
@@ -6551,6 +6553,7 @@
   },
   "config": {
    "action_batch_interval_seconds": 120,
+   "ai_accelerator_payback_enabled": true,
    "ai_adaptive_execution": false,
    "ai_pig_build_value_enabled": true,
    "ai_resource_spare_pct": 10.0,
@@ -6939,7 +6942,7 @@
      "executed": 0,
      "id": 27,
      "kind": "ESCAPE_FLIGHT",
-     "message": "[DRY-RUN] Would execute ESCAPE_FLIGHT: Save -> 03:120:08 on [03:120:07].",
+     "message": "[DRY-RUN] Escape Step 2 ready on [03:120:07] -> [03:120:08] (63 ships, launch not clicked).",
      "planet_coords": "03:120:07",
      "priority": "P2",
      "source": "api",
@@ -6953,7 +6956,7 @@
      "executed": 0,
      "id": 26,
      "kind": "ESCAPE_FLIGHT",
-     "message": "[DRY-RUN] Would execute ESCAPE_FLIGHT: Save -> 03:120:11 on [03:120:07].",
+     "message": "[DRY-RUN] Escape Step 2 ready on [03:120:07] -> [03:120:11] (63 ships, launch not clicked).",
      "planet_coords": "03:120:07",
      "priority": "P0",
      "source": "api",
@@ -7531,7 +7534,7 @@
    "novnc_url": null,
    "ok": true,
    "page_view_limit_per_minute": 24,
-   "page_views_last_60s": 16,
+   "page_views_last_60s": 20,
    "rate_limit_hits": 0,
    "rate_limited": false,
    "remaining_hourly_actions": 58,
@@ -9443,9 +9446,20 @@
    "active_queues": [],
    "fleet_alerts": [
     {
+     "arrival_ts": null,
+     "attacker": "",
+     "attacker_id": null,
      "hostile": true,
      "mission": "ATTACK",
-     "summary": "Hostile attack fleet approaching [03:120:07]"
+     "origin_coords": "",
+     "origin_name": "",
+     "remaining_seconds": null,
+     "row_id": null,
+     "ships_detail": "",
+     "source": "dom",
+     "summary": "Hostile attack fleet approaching [03:120:07]",
+     "target_coords": "03:120:07",
+     "target_name": ""
     }
    ],
    "newbie_protection": false,
@@ -10202,6 +10216,9 @@
      "unknown_rows": []
     },
     "history": [],
+    "hostile_watch_first_rem_by_key": {
+     "ATTACK||03:120:07": 0.0
+    },
     "hub_convoy": {
      "flights_24h": 0,
      "sent_24h": {
@@ -10400,9 +10417,11 @@
       "r_hi": null,
       "r_hi_count": 0,
       "raid_r_hi": null,
-      "raid_r_hi_count": 0
+      "raid_r_hi_count": 0,
+      "recycle_median_rph_48h": null
      },
-     "recent_classes": []
+     "recent_classes": [],
+     "recycle_median_rph_48h": null
     },
     "space_pass_status": {
      "attempted_claims": {},

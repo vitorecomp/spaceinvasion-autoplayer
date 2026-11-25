@@ -119,7 +119,7 @@ def _ai_tick_rank(
 ) -> tuple[int, int, int, int]:
     pr = _PRIO_RANK.get(str(act.priority or "").upper(), 9)
     if pr == 0:
-        return (0, 0 if act.kind == "ALERT_HOSTILE" else 1, 0, 0)
+        return (0, 0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2), 0, 0)
     is_manual = 0 if act.manual_queue_id is not None else 1
     if pr == 1:
         if act.kind == "THROTTLE_BUILDING":

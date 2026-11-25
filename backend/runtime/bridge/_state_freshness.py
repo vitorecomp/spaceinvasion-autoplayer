@@ -9,12 +9,24 @@ import threading
 import time
 from weakref import WeakKeyDictionary
 
+from backend.core.hostile_alerts import empire_has_starbases, is_hostile_attack_alert
+from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 
 PLANET_REFRESH_COOLDOWN_SECONDS: float = 600.0
 HOME_REFRESH_COOLDOWN_SECONDS: float = 600.0
-HOME_ALERT_REFRESH_SECONDS: float = 15.0
+HOME_STARBASE_REFRESH_COOLDOWN_SECONDS: float = 300.0
+HOME_ALERT_REFRESH_SECONDS: float = 30.0
+
+
+def home_refresh_cooldown_seconds(state: GameState | None) -> float:
+    """Return normal ``internalHome`` cooldown (30s during attack alert, 5 min with starbases, else 10 min)."""
+    if state is not None and any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())):
+        return HOME_ALERT_REFRESH_SECONDS
+    if empire_has_starbases(state):
+        return HOME_STARBASE_REFRESH_COOLDOWN_SECONDS
+    return HOME_REFRESH_COOLDOWN_SECONDS
 
 
 @dataclass
@@ -110,19 +122,20 @@ def should_fetch_home_page(
     now_mono: float,
     now_wall: float | None = None,
 ) -> bool:
-    """Return False when cached `internalHome` is fresh (<10 min) with no hostile alert or finished queue."""
+    """Return False when cached `internalHome` is fresh (30s alert, 5m starbases, 10m normal)."""
     st = ctx.last_state
     if st is None or ctx.last_snapshot_at < 0.0 or not ctx.last_home_fetched or ctx.last_home_at is None:
         return True
     age = now_mono - ctx.last_home_at
-    if any(bool(fa.hostile) for fa in (st.fleet_alerts or ())):
+    if any(is_hostile_attack_alert(fa) for fa in (st.fleet_alerts or ())):
         return age > HOME_ALERT_REFRESH_SECONDS
     wall = time.time() if now_wall is None else float(now_wall)
     for job in st.active_queues or ():
         fin = job.finish_ts
         if isinstance(fin, (int, float)) and not isinstance(fin, bool) and fin > 0.0 and fin <= wall:
             return True
-    return age >= HOME_REFRESH_COOLDOWN_SECONDS
+    cooldown = HOME_STARBASE_REFRESH_COOLDOWN_SECONDS if empire_has_starbases(st) else HOME_REFRESH_COOLDOWN_SECONDS
+    return age >= cooldown
 
 
 def serialize_state_freshness(
@@ -170,8 +183,10 @@ def hydrate_state_freshness(
 __all__ = [
     "HOME_ALERT_REFRESH_SECONDS",
     "HOME_REFRESH_COOLDOWN_SECONDS",
+    "HOME_STARBASE_REFRESH_COOLDOWN_SECONDS",
     "PLANET_REFRESH_COOLDOWN_SECONDS",
     "clear_planet_page_freshness",
+    "home_refresh_cooldown_seconds",
     "hydrate_state_freshness",
     "is_planet_page_fresh",
     "note_planet_page_seen",

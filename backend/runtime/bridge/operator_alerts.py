@@ -9,11 +9,17 @@ import threading
 import time
 import weakref
 
-from backend.core.model import SpeedBonusStatus
-from backend.core.redaction import redact_text
+from backend.core.model import GameState, SpeedBonusStatus
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_int
+from backend.runtime.bridge._operator_alerts_dispatch import dispatch_operator_alert_message
+from backend.runtime.bridge._operator_alerts_hostile import (
+    collect_hostile_fleet_alert_updates,
+    format_gate_last_look_line,
+    hydrate_hostile_alert_state,
+    step_hostile_fleet_alerts,
+)
 from backend.runtime.bridge._operator_alerts_speed_bonus import (
     SPEED_BONUS_AT_RISK_REPEAT_SECONDS,
     collect_speed_bonus_alert_updates,
@@ -35,7 +41,7 @@ from backend.runtime.bridge._operator_alerts_text import (
     step_unblocked_or_idle,
 )
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
-from backend.runtime.webhook_sender import WEBHOOK_SEND_ERRORS, load_alert_webhook_config, send_webhook_sync
+from backend.runtime.webhook_sender import load_alert_webhook_config
 
 _LOGGER = logging.getLogger(__name__)
 OPERATOR_ALERTS_META_KEY: str = "operator_alerts_state"
@@ -80,44 +86,9 @@ def _dispatch_message(
     message: str,
     sync_override: bool = False,
 ) -> tuple[bool, str | None]:
-    clean_title = redact_text(bounded_api_str(title, default="SpaceInvasion bot alert"))[:120]
-    clean_msg = redact_text(bounded_api_str(message, default=""))[:1000]
-    sender = rt.sender
-
-    def _run_delivery() -> tuple[bool, str | None]:
-        ok = False
-        err_cls: str | None = None
-        try:
-            if sender is not None:
-                res = sender(url=url, fmt=fmt, message=clean_msg, title=clean_title, timeout=5.0)
-                ok = bool(res[0])
-                raw_err = res[1]
-                err_cls = str(raw_err).strip()[:64] if (not ok and raw_err) else (None if ok else "WebhookError")
-            else:
-                ok, err_cls = send_webhook_sync(url=url, fmt=fmt, message=clean_msg, title=clean_title, timeout=5.0)
-        except WEBHOOK_SEND_ERRORS as exc:
-            ok = False
-            err_cls = type(exc).__name__
-        done_ts = round(_now_ts(rt), 3)
-        with rt.lock:
-            if ok:
-                rt.last_sent_ts = done_ts
-                rt.last_error = None
-            else:
-                rt.last_error = err_cls or "WebhookError"
-                _LOGGER.warning("Operator webhook delivery failed (%s)", rt.last_error)
-        ctx.invalidate_dashboard_cache()
-        return ok, (None if ok else (err_cls or "WebhookError"))
-
-    if sync_override or rt.sync_dispatch:
-        return _run_delivery()
-
-    thread = threading.Thread(target=_run_delivery, name="si-operator-alert", daemon=True)
-    with rt.lock:
-        rt.inflight = [t for t in rt.inflight if t.is_alive()]
-        rt.inflight.append(thread)
-    thread.start()
-    return True, None
+    return dispatch_operator_alert_message(
+        ctx, rt, now_ts_fn=_now_ts, url=url, fmt=fmt, title=title, message=message, sync_override=sync_override
+    )
 
 
 def bind_operator_alert_hooks(
@@ -167,6 +138,7 @@ def hydrate_operator_alerts_state(ctx: BridgeContext, db: RuntimeDatabaseGateway
     sb_alert = normalize_persisted_speed_bonus_alert(raw.get("speed_bonus_alert"))
     with rt.lock:
         apply_persisted_alert_state(rt, raw, speed_bonus_alert=sb_alert)
+        hydrate_hostile_alert_state(ctx, rt, raw)
 
 
 def get_operator_alerts_status(ctx: BridgeContext) -> dict[str, object]:
@@ -193,12 +165,15 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
     utc_str = format_alert_utc_time(eff_now)
     speed_bonus = ctx.last_state.speed_bonus if ctx.last_state is not None else None
     gate_sb_line = format_gate_speed_bonus_line(speed_bonus, now_ts=eff_now) if cur_block is not None else None
+    gate_last_look_line = format_gate_last_look_line(ctx.last_home_check_ts) if cur_block is not None else None
 
     outgoing: list[tuple[str, str]] = []
     persist_snapshot: dict[str, object] | None = None
     skip_db_persist = cur_block is not None and cur_block[0] == "universe_mismatch"
 
     with rt.lock:
+        if ctx.last_home_check_ts is not None:
+            rt.last_home_check_ts = round(float(ctx.last_home_check_ts), 3)
         if rt.last_activity_ts <= 0.0 or (
             eff_now < rt.last_activity_ts and rt.active_block is None and not rt.idle_alerted
         ):
@@ -216,6 +191,7 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
                 utc_str=utc_str,
                 outgoing=outgoing,
                 speed_bonus_line=gate_sb_line,
+                last_look_line=gate_last_look_line,
             )
         else:
             state_changed = step_unblocked_or_idle(
@@ -239,6 +215,18 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
             outgoing=outgoing,
         ):
             state_changed = True
+        if step_hostile_fleet_alerts(
+            ctx,
+            rt,
+            state=ctx.last_state,
+            configured=configured,
+            repeat_min=repeat_min,
+            eff_now=eff_now,
+            uni_label=uni_label,
+            utc_str=utc_str,
+            outgoing=outgoing,
+        ):
+            state_changed = True
         if state_changed and not skip_db_persist and (configured or rt.has_persisted_state):
             persist_snapshot = serialize_alert_runtime_state(rt)
             rt.has_persisted_state = True
@@ -250,24 +238,43 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
     return len(outgoing)
 
 
-def notify_speed_bonus_state(
+def _dispatch_scoped_updates(
     ctx: BridgeContext,
+    collect_fn: Callable[[AlertRuntimeState, float], tuple[dict[str, object] | None, list[tuple[str, str]]]],
     *,
-    speed_bonus: SpeedBonusStatus | None,
     now_ts: float | None = None,
 ) -> int:
-    """Evaluate only the speed-bonus phone alert state machine on fresh state snapshots."""
     url, fmt = load_alert_webhook_config()
     if not url:
         return 0
     rt = _get_rt(ctx)
     eff_now = _now_ts(rt, now_ts)
-    persist_snapshot, outgoing = collect_speed_bonus_alert_updates(ctx, rt, speed_bonus=speed_bonus, eff_now=eff_now)
+    persist_snapshot, outgoing = collect_fn(rt, eff_now)
     if persist_snapshot is not None:
         _persist_alerts_state(ctx, persist_snapshot, ts=eff_now)
     for title, msg in outgoing:
         _dispatch_message(ctx, rt, url=url, fmt=fmt, title=title, message=msg)
     return len(outgoing)
+
+
+def notify_speed_bonus_state(
+    ctx: BridgeContext, *, speed_bonus: SpeedBonusStatus | None, now_ts: float | None = None
+) -> int:
+    """Evaluate only the speed-bonus phone alert state machine on fresh state snapshots."""
+    return _dispatch_scoped_updates(
+        ctx,
+        lambda rt, eff_now: collect_speed_bonus_alert_updates(ctx, rt, speed_bonus=speed_bonus, eff_now=eff_now),
+        now_ts=now_ts,
+    )
+
+
+def notify_hostile_fleet_alerts(ctx: BridgeContext, *, state: GameState | None, now_ts: float | None = None) -> int:
+    """Evaluate hostile enemy fleet alerts on newly observed states and dispatch webhook messages."""
+    return _dispatch_scoped_updates(
+        ctx,
+        lambda rt, eff_now: collect_hostile_fleet_alert_updates(ctx, rt, state=state, eff_now=eff_now),
+        now_ts=now_ts,
+    )
 
 
 def notify_action_executed(ctx: BridgeContext, *, action_kind: str, now_ts: float | None = None) -> bool:
@@ -381,6 +388,7 @@ __all__ = [
     "get_operator_alerts_status",
     "hydrate_operator_alerts_state",
     "notify_action_executed",
+    "notify_hostile_fleet_alerts",
     "notify_operator_pause_state",
     "notify_speed_bonus_state",
     "send_operator_alert_test",

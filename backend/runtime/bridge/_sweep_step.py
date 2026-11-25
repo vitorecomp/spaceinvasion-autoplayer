@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager, ExitStack, nullcontext
 import random
 import time
 
 from backend.combat.scanner import serpentine_coord_at, serpentine_index_of
 from backend.core.coords import ARROW_NAV_MAX_DISTANCE
-from backend.core.model import count_allocated_normal_planets
+from backend.core.model import GameState, count_allocated_normal_planets
 from backend.core.page_purpose import command_context
 from backend.parsing import extract_galaxy_system_coords, parse_galaxy_system_html
 from backend.runtime.bridge._context import BridgeContext
@@ -18,9 +17,9 @@ from backend.runtime.bridge._intel_messages import extract_client_current_url, i
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._sweep_format import compute_inter_page_wait
-from backend.runtime.bridge._sweep_need import check_auto_sweep_blocked_locked
 from backend.runtime.bridge._sweep_plan import SweepBatchPlan, SweepRunCounters
 from backend.runtime.bridge._sweep_smart import update_live_smart_summary_for_sector
+from backend.runtime.bridge._sweep_step_guards import SweepClientHolder, check_pre_step_abort_locked
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -200,28 +199,6 @@ def compute_next_sweep_cursor(
     return max(1, min(max_g, int(cur_gal))), max(1, min(400, int(cur_sys)))
 
 
-class _SweepClientHolder:
-    """Reuses a single attached `GameBrowserClient` across exclusive-mode sweep pages."""
-
-    def __init__(self, ctx: BridgeContext) -> None:
-        self._ctx = ctx
-        self._stack = ExitStack()
-        self.client: GameBrowserClient | None = None
-
-    def acquire_locked(self) -> AbstractContextManager[GameBrowserClient]:
-        if not bool(self._ctx.strategy_config.galaxy_scan_block_other_actions):
-            self.close()
-            return self._ctx.client_factory(self._ctx.debug_port)
-        if self.client is None:
-            self.client = self._stack.enter_context(self._ctx.client_factory(self._ctx.debug_port))
-        return nullcontext(self.client)
-
-    def close(self) -> None:
-        self.client = None
-        self._stack.close()
-        self._stack = ExitStack()
-
-
 def execute_single_sweep_step(
     ctx: BridgeContext,
     intel_sync: IntelSyncService,
@@ -229,7 +206,7 @@ def execute_single_sweep_step(
     batch: SweepBatchPlan,
     counters: SweepRunCounters,
     *,
-    client_holder: _SweepClientHolder | None = None,
+    client_holder: SweepClientHolder | None = None,
     step_idx: int,
     cur_gal: int,
     cur_sys: int,
@@ -239,26 +216,26 @@ def execute_single_sweep_step(
     has_p0_escape_fn: Callable[[], tuple[bool, str]],
     has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
     on_publish_snapshot: Callable[[], None] | None,
+    record_state_fn: Callable[..., GameState] | None = None,
 ) -> str | None:
     """Acquire `ctx.lock`, check abort invariants, fetch one sector page, and record slots."""
     eff_toggle = (not is_manual) if enforce_scan_toggle is None else enforce_scan_toggle
     with ctx.lock:
-        if ctx.sweep_preempt_event.is_set():
-            return str(ctx.sweep_preempt_reason or "Preempted by P0 emergency Escape Flight.")
-        p0_urg, p0_rsn = has_p0_escape_fn()
-        if p0_urg:
-            return p0_rsn
-        blocked_auto, auto_rsn, _ = check_auto_sweep_blocked_locked(
-            ctx, is_manual=is_manual, has_p0_p1_ready_fn=has_p0_p1_ready_fn, sweep_mode=batch.sweep_mode or None
+        pre_abort = check_pre_step_abort_locked(
+            ctx,
+            lifecycle,
+            client_holder=client_holder,
+            record_state_fn=record_state_fn,
+            priority=priority,
+            is_manual=is_manual,
+            eff_toggle=eff_toggle,
+            sweep_mode=batch.sweep_mode,
+            has_p0_escape_fn=has_p0_escape_fn,
+            has_p0_p1_ready_fn=has_p0_p1_ready_fn,
+            on_publish_snapshot=on_publish_snapshot,
         )
-        if blocked_auto:
-            return auto_rsn
-        if ctx.bot_control.get("captcha_blocked"):
-            return str(ctx.bot_control.get("captcha_message") or "CAPTCHA active")
-        if ctx.bot_control.get("paused") and priority != "interactive":
-            return "Bot paused via operator UI."
-        if eff_toggle and not bool(ctx.strategy_config.allow_galaxy_scan):
-            return "Galaxy scans suspended via operator UI."
+        if pre_abort is not None:
+            return pre_abort
         ctx.raise_if_rate_limited()
         collect_colonies = bool(count_allocated_normal_planets(ctx.last_state) < effective_max_planets(ctx))
 
@@ -332,6 +309,7 @@ def run_sweep_pages_loop(
     has_p0_escape_fn: Callable[[], tuple[bool, str]],
     has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
     on_publish_snapshot: Callable[[], None] | None,
+    record_state_fn: Callable[..., GameState] | None = None,
 ) -> str | None:
     """Iterate planned sweep targets with randomized pacing, XHR throttling, and abort guards."""
     eff_toggle = (not is_manual) if enforce_scan_toggle is None else enforce_scan_toggle
@@ -339,7 +317,7 @@ def run_sweep_pages_loop(
     hi_d = max(lo_d, float(max(delay_range[0], delay_range[1]))) if delay_range is not None else 0.0
     has_pacing = (delay_range is None) or (hi_d > 0.0)
     prev_step_mono: float | None = None
-    holder = _SweepClientHolder(ctx)
+    holder = SweepClientHolder(ctx)
     try:
         for step_idx, (cur_gal, cur_sys) in enumerate(batch.sweep_targets):
             if ctx.sweep_stop_event.is_set():
@@ -391,6 +369,7 @@ def run_sweep_pages_loop(
                 has_p0_escape_fn=has_p0_escape_fn,
                 has_p0_p1_ready_fn=has_p0_p1_ready_fn,
                 on_publish_snapshot=on_publish_snapshot,
+                record_state_fn=record_state_fn,
             )
             if abort is not None:
                 return abort

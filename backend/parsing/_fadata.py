@@ -11,6 +11,20 @@ from backend.core.coercion import coerce_bounded_int, parse_game_int
 from backend.core.coords import normalize_coord_triple
 from backend.core.model import QueueJob, Resources
 from backend.parsing._common import collapse_ws, format_hms_seconds, tag_text
+from backend.parsing._fadata_alerts import (
+    build_tutorial_escape_capture as build_tutorial_escape_capture,
+)
+from backend.parsing._fadata_alerts import (
+    extract_fadata_array_literal,
+    split_js_top_items,
+    unescape_js_string,
+)
+from backend.parsing._fadata_alerts import (
+    extract_fadata_raw_js as extract_fadata_raw_js,
+)
+from backend.parsing._fadata_alerts import (
+    parse_home_fadata_alerts as parse_home_fadata_alerts,
+)
 
 _FADATA_BLOCK_RE = re.compile(r"\bvar\s+faData\s*=\s*(\[.*?\])\s*;", re.DOTALL)
 _FADATA_MISSION_LABELS: dict[str, str] = {
@@ -122,16 +136,16 @@ def _parse_fadata_cargo(tt_cargo_html: str) -> Resources | None:
 
 
 def _unescape_js_string(raw: str) -> str:
-    return raw.replace(r"\/", "/").replace(r"\"", '"').replace(r"\'", "'").replace(r"\n", "\n").replace(r"\t", " ")
+    return unescape_js_string(raw)
 
 
 def _extract_fadata_entries(html: str) -> list[_FaDataEntry]:
-    match = _FADATA_BLOCK_RE.search(html or "")
-    if not match:
+    arr_lit = extract_fadata_array_literal(html or "")
+    if not arr_lit:
         return []
     entries: list[_FaDataEntry] = []
-    for sec in re.split(r'\{\s*"title"\s*:\s*', match.group(1))[1:]:
-        m_title = re.match(r'"([^"]+)"', sec)
+    for sec in split_js_top_items(arr_lit):
+        m_title = re.search(r"""["']title["']\s*:\s*["']([^"']+)["']""", sec)
         sec_title = (m_title.group(1) if m_title else "").strip().lower()
         if not any(tok in sec_title for tok in ("own fleet", "returning", "eigene", "rückkehr", "rueckkehr")):
             continue

@@ -558,6 +558,7 @@ def test_db_query_slot_saturation_48h_and_drift_config(tmp_path: Path) -> None:
             "ai_use_measured_travel_law": True,
             "ai_pig_build_value_enabled": True,
             "transport_dispatch_delay_minutes": 30.0,
+            "ai_accelerator_payback_enabled": True,
         }
         assert detect_ai_config_drift(cfg_default, legacy_meta) == "slot_saturation_config_changed"
         assert detect_ai_config_drift(cfg_off, legacy_meta) is None

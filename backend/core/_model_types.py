@@ -228,6 +228,17 @@ class FleetAlert:
     mission: str
     hostile: bool
     summary: str
+    target_coords: str = ""
+    target_name: str = ""
+    origin_coords: str = ""
+    origin_name: str = ""
+    attacker: str = ""
+    attacker_id: int | None = None
+    remaining_seconds: float | None = None
+    arrival_ts: float | None = None
+    ships_detail: str = ""
+    row_id: int | None = None
+    source: str = ""
 
 
 @dataclass(frozen=True)

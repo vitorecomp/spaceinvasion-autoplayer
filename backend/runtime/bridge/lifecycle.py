@@ -14,6 +14,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._gate_hygiene import build_hygiene_runtime_payload, has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
+from backend.runtime.bridge._hostile_watch import serialize_hostile_watch_payload
 from backend.runtime.bridge._lifecycle_gates import (
     ack_gate_notifications_locked,
     get_last_gate_cleared_ts,
@@ -193,6 +194,7 @@ class BridgeLifecycleService:
             "auto_handoff_last_ts": _pos_wall(ctx.auto_handoff_last_ts),
             "auto_handoff_consecutive_failures": max(0, int(ctx.auto_handoff_consecutive_failures)),
             "last_gate_cleared_ts": get_last_gate_cleared_ts(ctx),
+            **serialize_hostile_watch_payload(ctx),
             **build_hygiene_runtime_payload(ctx, now_wall=now_wall, now_mono=now_mono),
         }
         if isinstance(ctx.ai_planner_latched, bool):

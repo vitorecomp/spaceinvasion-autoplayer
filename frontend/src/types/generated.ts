@@ -635,6 +635,7 @@ export interface StrategyConfigData {
   ai_use_measured_travel_law?: boolean;
   ai_pig_build_value_enabled?: boolean;
   ai_slot_saturation_enabled?: boolean;
+  ai_accelerator_payback_enabled?: boolean;
   transport_dispatch_delay_minutes?: number;
   autonomy_profile?: "safe" | "autonomous" | "custom" | string;
   playstyle?: "fleeter" | "hybrid" | "miner" | string;
@@ -1483,6 +1484,19 @@ export interface BotControlPayload {
 
 export interface FleetAlertItem {
   hostile?: boolean;
+  mission?: string;
+  raw_text?: string;
+  target_coords?: string;
+  target_name?: string;
+  origin_coords?: string;
+  origin_name?: string;
+  attacker?: string;
+  attacker_id?: number | null;
+  remaining_seconds?: number | null;
+  arrival_ts?: number | null;
+  ships_detail?: string;
+  row_id?: number | null;
+  source?: string;
   [key: string]: any;
 }
 
@@ -3342,6 +3356,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "ai_accelerator_payback_enabled",
+          "id": "cfg-ai_accelerator_payback_enabled",
+          "title": "AI-Planner Accelerator (b17/b7) Payback Gate",
+          "boundsLabel": "default: true · Boolean toggle",
+          "description": "When enabled (default) in Starbase payback mode, Microsystem accelerator (b17) and Development center (b7) upgrades are admitted only when measured value within the payback window meets cost: (a) shipyard throughput gain only where the 72h order ledger + queue binds and demand exceeds planned capacity (b17), plus (b) causal builder-hours saved times accelerated hourly output across viable steps under queue and per-planet funding pacing. Also expands eligible b17=0..1 colonies toward L2 while each level passes, while keeping Starbase capacity and Teleporter pair (b17=2) prerequisites exempt. Turn off to restore legacy speed_weight prioritization.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "transport_dispatch_delay_minutes",
           "id": "cfg-transport_dispatch_delay_minutes",
           "title": "AI-Planner Transport Dispatch Delay (min)",
@@ -3473,6 +3496,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
     "ai_slot_saturation_enabled",
+    "ai_accelerator_payback_enabled",
     "transport_dispatch_delay_minutes"
   ],
   "bool_keys": [
@@ -3519,7 +3543,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "merchant_recipe_balance",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
-    "ai_slot_saturation_enabled"
+    "ai_slot_saturation_enabled",
+    "ai_accelerator_payback_enabled"
   ],
   "number_defaults": {
     "max_planets": 11,

@@ -151,6 +151,7 @@ class SolarBridgeConfigTests(unittest.TestCase):
                 "ai_use_measured_travel_law": True,
                 "ai_pig_build_value_enabled": True,
                 "ai_slot_saturation_enabled": True,
+                "ai_accelerator_payback_enabled": True,
                 "transport_dispatch_delay_minutes": 30.0,
             }
         }

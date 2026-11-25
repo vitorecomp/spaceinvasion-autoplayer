@@ -309,12 +309,13 @@ def test_state_header_reuse_and_ten_minute_planet_and_home_freshness(tmp_path: P
             bridge.handle_command({"command": "plan", "dry_run": True, "refresh": True})
             assert snap_calls[-1] == (True, True)
 
-            # Hostile alert refreshes internalHome after >15s without waiting 10 minutes
+            # Hostile attack alert refreshes internalHome after >30s without waiting 10 minutes
             bridge.ctx.last_state = replace(
                 cast(GameState, bridge.ctx.last_state),
                 fleet_alerts=(FleetAlert(mission="ATTACK", hostile=True, summary="Attack incoming at 02:380:12"),),
             )
-            assert should_fetch_home_page(bridge.ctx, now_mono=mono[0] + 20.0) is True
+            assert should_fetch_home_page(bridge.ctx, now_mono=mono[0] + 20.0) is False
+            assert should_fetch_home_page(bridge.ctx, now_mono=mono[0] + 31.0) is True
 
             # Non-hostile state waits full 600s
             bridge.ctx.last_state = replace(cast(GameState, bridge.ctx.last_state), fleet_alerts=())

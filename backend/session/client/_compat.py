@@ -24,6 +24,14 @@ class ClientCompatMixin:
         return self._state.last_message_ui_warnings
 
     @property
+    def last_tutorial_escape_capture(self) -> dict[str, object] | None:
+        return self._state.last_tutorial_escape_capture
+
+    @last_tutorial_escape_capture.setter
+    def last_tutorial_escape_capture(self, value: dict[str, object] | None) -> None:
+        self._state.last_tutorial_escape_capture = value
+
+    @property
     def main_window_handle(self) -> str:
         return self._state.main_window_handle
 

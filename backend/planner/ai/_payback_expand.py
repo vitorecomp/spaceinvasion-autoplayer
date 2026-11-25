@@ -9,6 +9,7 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.planner._starbase_capacity import capacity_unlock_in_reach, select_starbase_capacity_upgrade
 from backend.planner._starbase_prices import STARBASE_RECIPE
+from backend.planner.ai._accel_setup import expand_b17_candidate, tag_accelerator_metadata
 from backend.planner.ai._payback import (
     PAYBACK_EXPAND_BLDG_KEYS,
     PAYBACK_EXPAND_MINE_ENERGY_KEYS,
@@ -36,9 +37,11 @@ def _expand_planet_candidates(
     *,
     pay_idx: int,
     res_base: Mapping[str, int],
+    research_now: Mapping[str, int],
     research_target: Mapping[str, int],
     in_prog_b_max: Mapping[tuple[int, str], int],
     max_extra_bldg: int,
+    expand_accelerators: bool = False,
 ) -> None:
     lvls = int_mapping(p.get("levels"))
     orig_tgt = int_mapping(p.get("target_levels"))
@@ -52,7 +55,8 @@ def _expand_planet_candidates(
     )
     inprog_keys = {bk for p_i, bk in in_prog_b_max if p_i == idx}
     inprog_extra = sum(max(0, in_prog_b_max.get((idx, k), 0) - lvls.get(k, 0)) for k in set(lvls) | inprog_keys)
-    has_free_field = coerce_int(p.get("fields_max"), 0) - sum(lvls.values()) - inprog_extra - non_econ_res > 0
+    free_fields = coerce_int(p.get("fields_max"), 0) - sum(lvls.values()) - inprog_extra - non_econ_res
+    has_free_field = free_fields > 0
     if not has_free_field and not p.get("is_placeholder", False):
         p["target_levels"] = tgt
         return
@@ -88,6 +92,22 @@ def _expand_planet_candidates(
                 max_wh_needed[pos] = max(max_wh_needed[pos], warehouse_level_for(float(c[rkey])))
         if expanded_lvl > cur_base:
             tgt[bk] = expanded_lvl
+
+    if expand_accelerators:
+        expand_b17_candidate(
+            idx,
+            p,
+            tgt,
+            max_wh_needed,
+            lvls=lvls,
+            orig_tgt=orig_tgt,
+            demo_floors=demo_floors,
+            in_prog_b_max=in_prog_b_max,
+            research_now=research_now,
+            research_target=research_target,
+            free_fields=free_fields,
+            max_extra_bldg=max_extra_bldg,
+        )
 
     for pos, whk in enumerate(WAREHOUSE_KEYS):
         if whk in demo_floors or (whk in orig_tgt and orig_tgt[whk] < lvls.get(whk, 0)):
@@ -179,8 +199,9 @@ def expand_payback_candidates(
     in_prog_r_max: Mapping[str, int],
     max_extra_bldg: int = PAYBACK_MAX_EXTRA_BLDG_LEVELS,
     max_extra_res: int = PAYBACK_MAX_EXTRA_RES_LEVELS,
+    expand_accelerators: bool = False,
 ) -> dict[str, int]:
-    """Expand economy targets (`b1..b5`, `b11..b14`, `r1`, `r2`) and return original CO research targets."""
+    """Expand economy targets (`b1..b5`, `b11..b14`, `r1`, `r2`, and colony `b17<=2`) and return original CO research targets."""
     orig_research_target = dict(research_target)
     pay_idx = next((i for i, p in enumerate(problem_planets) if p.get("pays_for_research")), 0)
     lab_targets = int_mapping(problem_planets[lab_planet].get("target_levels")) if lab_planet >= 0 else {}
@@ -196,9 +217,11 @@ def expand_payback_candidates(
             p,
             pay_idx=pay_idx,
             res_base=res_base,
+            research_now=research_now,
             research_target=research_target,
             in_prog_b_max=in_prog_b_max,
             max_extra_bldg=max_extra_bldg,
+            expand_accelerators=expand_accelerators,
         )
     return orig_research_target
 
@@ -333,4 +356,9 @@ def tag_payback_extra_steps(
             s["is_payback_extra"] = True
 
 
-__all__ = ["expand_payback_candidates", "expand_starbase_capacity_target", "tag_payback_extra_steps"]
+__all__ = [
+    "expand_payback_candidates",
+    "expand_starbase_capacity_target",
+    "tag_accelerator_metadata",
+    "tag_payback_extra_steps",
+]

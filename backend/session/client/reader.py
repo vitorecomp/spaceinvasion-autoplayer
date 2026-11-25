@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+import time
 from typing import cast
 
 from selenium.common.exceptions import NoSuchElementException
@@ -14,6 +15,7 @@ from backend.parsing._header import parse_header_unread_counts
 from backend.parsing.account_pages import parse_daily_login_bonus
 from backend.parsing.models import FleetAlert, GameState, PlanetState, QueueJob, SpeedBonusStatus, TutorialStatus
 from backend.parsing.overview import (
+    build_tutorial_escape_capture,
     home_origin_coords,
     parse_home_metadata,
     parse_menu_status,
@@ -260,11 +262,19 @@ class StateSnapshotReader:
         if home_html:
             tutorial = parse_tutorial_from_home(home_html)
             orig_c = home_origin_coords(home_html, planets)
-            active_pid, speedup, newbie, queues, alerts = parse_home_metadata(home_html, origin_coords=orig_c)
+            active_pid, speedup, newbie, queues, alerts = parse_home_metadata(
+                home_html,
+                origin_coords=orig_c,
+                now_ts=time.time(),
+            )
             speed_bonus = parse_speed_bonus(home_html)
             self._state.last_home_daily_bonus_present = bool(parse_daily_login_bonus(home_html).get("present", False))
+            self._state.last_tutorial_escape_capture = build_tutorial_escape_capture(
+                home_html, tutorial, origin_coords=orig_c
+            )
             return tutorial, active_pid, speedup, speed_bonus, newbie, queues, alerts
         self._state.last_home_daily_bonus_present = None
+        self._state.last_tutorial_escape_capture = None
         return None, extract_selected_planet_id(raw_main_html, main_url), None, None, False, (), ()
 
     def _enrich_economy_step(

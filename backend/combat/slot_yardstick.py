@@ -16,6 +16,7 @@ from backend.combat.harvest_floor import extract_yardstick_page_cost_meta, summa
 from backend.core.catalog import safe_finite_float, safe_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import GameState, PlanetState, normalize_planet_type
 from backend.core.page_cost import DEFAULT_PAGE_PRICE_RES, PAGE_COST_TRACKED_KINDS
 from backend.core.redaction import redact_sensitive
@@ -268,7 +269,8 @@ def _evaluate_colonies(
         pid = int(p.planet_id)
         fallback_slots = 1 + max(0, p.building_level(10))
         raw_limit = limits_map.get(pid, rs_limits.get(str(pid), fallback_slots))
-        max_slots = max(0, safe_int(raw_limit, fallback_slots))
+        physical_slots = max(0, safe_int(raw_limit, fallback_slots))
+        max_slots = effective_non_escape_slots(physical_slots, p)
         if reserved_spy_by_pid is not None and pid in reserved_spy_by_pid:
             eff_spy = max(0, safe_int(reserved_spy_by_pid[pid], 0))
         else:
@@ -435,6 +437,22 @@ def summarize_slot_yardstick(
     )
 
 
+def extract_recycle_median_rph_48h(state_or_stats: object) -> float:
+    """Return rolling 48h median `RECYCLE` `res/h` from `raid_stats`, or `0.0` when unavailable."""
+    rs = _as_mapping(getattr(state_or_stats, "raid_stats", state_or_stats))
+    hist = _as_mapping(rs.get("slot_yardstick_history"))
+    emp = _as_mapping(hist.get("empire"))
+    for raw in (
+        rs.get("recycle_median_rph_48h"),
+        hist.get("recycle_median_rph_48h"),
+        emp.get("recycle_median_rph_48h"),
+    ):
+        val = safe_finite_float(raw, 0.0)
+        if val > 0.0:
+            return val
+    return 0.0
+
+
 __all__ = [
     "ColonyYardstickMetrics",
     "EmpireYardstickSummary",
@@ -445,6 +463,7 @@ __all__ = [
     "SLOT_YARDSTICK_WINDOW_SECONDS",
     "SlotYardstickSnapshot",
     "compute_colony_slot_cap",
+    "extract_recycle_median_rph_48h",
     "format_slot_yardstick_hold_tag",
     "is_low_value_flight",
     "median_or_none",

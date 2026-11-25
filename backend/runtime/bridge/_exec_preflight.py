@@ -12,6 +12,7 @@ import time
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
+from backend.core.hostile_alerts import effective_non_escape_slots, planet_has_docked_starbases
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -129,7 +130,7 @@ def check_spy_reserved_slots_preflight(
     )
     if spy_planet is None:
         return None
-    max_spy_sl = max_fleet_slots_for_planet(ctx, spy_planet)
+    max_spy_sl = effective_non_escape_slots(max_fleet_slots_for_planet(ctx, spy_planet), spy_planet)
     spy_cap = min(max_spy_sl, max(0, safe_api_int(ctx.strategy_config.reserved_spy_slots, 1)))
     spy_used = count_in_flight_spy_fleets_for_planet(state, spy_planet)
     if spy_used < spy_cap:
@@ -160,10 +161,13 @@ def _check_origin_ships_and_slots(
         return f"Aborted: no {_SHIP_MISSING_LABELS[ship_key]} stationed on [{origin.coords}]."
     if ship_key == "attack" and sum(max(0, safe_api_int(origin.ships.get(k, 0), 0)) for k in _ATTACK_SHIP_KEYS) <= 0:
         return f"Aborted: no stationed combat or transport ships on [{origin.coords}]."
-    max_sl = max_fleet_slots_for_planet(ctx, origin)
+    phys_sl = max_fleet_slots_for_planet(ctx, origin)
+    max_sl = phys_sl if planned.kind == "ESCAPE_FLIGHT" else effective_non_escape_slots(phys_sl, origin)
     used_sl = count_in_flight_fleets_for_planet(state, origin)
     cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
     if used_sl >= max_sl or cd_rem > 0.0:
+        if max_sl < phys_sl and cd_rem <= 0.0:
+            return f"Aborted: fleet slot reserved for starbase escape on [{origin.coords}] ({used_sl}/{phys_sl} in flight)."
         return f"Aborted: no free fleet slot on [{origin.coords}] ({used_sl}/{max_sl} in flight)."
     return None
 
@@ -197,12 +201,17 @@ def check_fleet_origin_slots_preflight(
     *,
     serialize_action_fn: SerializeActionFn,
 ) -> dict[str, object] | None:
-    """Verify origin ship & fleet-slot capacity before internalFleet for COLONIZE/TRANSPORT/STATION."""
+    """Verify origin ship & fleet-slot capacity (plus starbase escape slot guard) before dispatch."""
     cfg = ctx.strategy_config
     is_tr = planned.kind in ("TRANSPORT", "STATION") and cfg.allow_transport
-    if not (is_tr or (planned.kind == "COLONIZE" and cfg.allow_colonize)):
+    is_col = planned.kind == "COLONIZE" and cfg.allow_colonize
+    origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
+    starbase_other = planned.kind in ("SPY", "ATTACK", "RECYCLE", "ALIEN_ATTACK") and planet_has_docked_starbases(
+        origin
+    )
+    if not (is_tr or is_col or starbase_other):
         return None
-    err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s8" if planned.kind == "COLONIZE" else None)
+    err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s8" if is_col else None)
     return (
         build_abort_response(ctx, cmd, planned, state, err, serialize_action_fn=serialize_action_fn)
         if err is not None

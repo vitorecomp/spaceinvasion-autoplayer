@@ -7,12 +7,12 @@ from dataclasses import asdict, replace
 import time
 
 from backend.core.model import GameState, PlannedAction
-from backend.parsing import home_origin_coords, parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._hostile_watch import apply_home_html_refresh
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._state_freshness import note_planet_page_seen
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -20,7 +20,7 @@ from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.specialization import get_specialization_dashboard_status
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.teleporter_status import get_teleporter_status
-from backend.session.client import GameBrowserClient, is_server_rate_limit_html
+from backend.session.client import GameBrowserClient
 from backend.session.executor import ExecutionResult
 
 _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
@@ -214,37 +214,17 @@ def _handle_return_home(
     after_state: GameState,
 ) -> GameState:
     ret_html = call_with_optional_priority(client.navigate_menu, "internalHome", priority="interactive")
-    if (
-        isinstance(ret_html, str)
-        and ret_html
-        and not is_server_rate_limit_html(ret_html)
-        and "bitmeup-login" not in ret_html.lower()
-        and "sip-tab-universe" not in ret_html.lower()
-    ):
-        home_orig = home_origin_coords(ret_html, after_state.planets)
-        home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(ret_html, origin_coords=home_orig)
-        h_sb = parse_speed_bonus(ret_html)
-        tut_home = parse_tutorial_from_home(ret_html)
-        p_ids = {p.planet_id for p in after_state.planets}
-        updated = replace(
-            after_state,
-            tutorial=tut_home if tut_home is not None else after_state.tutorial,
-            active_queues=h_q,
-            fleet_alerts=h_al,
-            newbie_protection=bool(h_newbie),
-            speedup_factor=h_spd if h_spd is not None else after_state.speedup_factor,
-            speed_bonus=h_sb if h_sb is not None else after_state.speed_bonus,
-            active_planet_id=(
-                home_pid if (home_pid is not None and home_pid in p_ids) else after_state.active_planet_id
-            ),
-        )
-        return state_cache.record_state(
-            updated,
-            fetched_buildings=ctx.last_buildings_fetched,
-            fetched_home=True,
-            observed_active_planet=(home_pid is not None and home_pid in p_ids),
-        )
-    return after_state
+    try:
+        tut_cap: object = client.last_tutorial_escape_capture
+    except AttributeError:
+        tut_cap = None
+    return apply_home_html_refresh(
+        ctx,
+        state_cache.record_state,
+        after_state,
+        ret_html,
+        tutorial_capture=tut_cap,
+    )
 
 
 def refresh_after_state_and_plan(
@@ -305,6 +285,7 @@ def refresh_after_state_and_plan(
         obs_flag = False
         track_obs = (not dry_run) or res.action.kind in (
             "CANCEL_RESEARCH",
+            "ESCAPE_FLIGHT",
             "SPACE_PASS_CLAIM",
             "MERCHANT_TRADE",
             "TELEPORTER_INSPECT",

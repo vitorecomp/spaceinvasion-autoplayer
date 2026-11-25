@@ -14,6 +14,7 @@ from backend.planner.heuristics._fleet_targets import _SpySortKey
 from backend.planner.heuristics._types import PlannedAction
 
 _KEPT_RAIDS_BEYOND_CAP: int = 3
+_KEPT_LOW_YIELD_RAIDS_BEYOND_CAP: int = 2
 
 
 def _keep_harvest_actions(
@@ -26,6 +27,14 @@ def _keep_harvest_actions(
         key=lambda item: item[0][1:],
     )
     kept.extend(act for _, act in cut_raids[:_KEPT_RAIDS_BEYOND_CAP])
+    kept_ids = {id(act) for act in kept}
+    low_yield_cut = [
+        act
+        for _, act in cut_raids
+        if id(act) not in kept_ids
+        and ("page cost" in str(act.reason or "") or "recycle median" in str(act.reason or ""))
+    ]
+    kept.extend(low_yield_cut[:_KEPT_LOW_YIELD_RAIDS_BEYOND_CAP])
     return kept
 
 

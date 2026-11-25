@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from bs4 import BeautifulSoup
 from selenium.common.exceptions import (
     ElementNotInteractableException,
@@ -13,12 +15,13 @@ from selenium.webdriver.common.by import By
 
 from backend.core import catalog
 from backend.core.model import PlannedAction
-from backend.core.redaction import redact_sensitive
+from backend.core.redaction import redact_sensitive, redact_text
+from backend.parsing.fleet_page import parse_send_fleet_mission_block
 from backend.parsing.models import Resources
 from backend.session.client._protocols import WebElementLike
 from backend.session.executor._dom import safe_click, set_text_input_value
 from backend.session.executor._fleet_errors import log_fleet_diag, pick_send_fleet_form_css
-from backend.session.executor._fleet_radio import match_mission_radio
+from backend.session.executor._fleet_radio import collect_available_mission_radio_values, match_mission_radio
 from backend.session.executor._fleet_step1 import pace_and_mark_nav
 from backend.session.executor._fleet_step2_checks import build_missing_radio_result
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
@@ -291,3 +294,95 @@ def submit_step2_launch(
             )
             return None, ExecutionResult(False, False, action, msg)
     return nav_token2, None
+
+
+def _collect_cargo_input_names(eff_soup: BeautifulSoup, eff_form_css: str) -> dict[str, str]:
+    cargo_inputs: dict[str, str] = {}
+    for res_key, candidates in _TRANSPORT_INPUT_CANDIDATES.items():
+        for cand in candidates:
+            if eff_soup.select_one(f'{eff_form_css} input[name="{cand}"]') is not None:
+                cargo_inputs[res_key] = cand
+                break
+    return cargo_inputs
+
+
+def inspect_step2_mission_form(
+    client: BrowserClientLike,
+    *,
+    action: PlannedAction,
+    send_html: str,
+    send_soup: BeautifulSoup,
+    form_css: str,
+    mission_kind: str,
+    ships_to_send: Mapping[str, int],
+    coords_s: str,
+    target_coords: str,
+) -> ExecutionResult:
+    """Walk Step 2 (`internalSendFleet`), select mission radio without launching, and return redacted HTML."""
+    client._switch_frame("F_Hauptframe")
+    try:
+        radios = list(client.driver.find_elements(By.CSS_SELECTOR, f'{form_css} input[type="radio"]'))
+    except WebDriverException:
+        radios = []
+    mission_radio = match_mission_radio(send_soup, form_css, radios, mission_kind)
+    radio_selected = False
+    if mission_radio is not None:
+        try:
+            if not mission_radio.is_selected():
+                safe_click(client, mission_radio)
+            radio_selected = bool(mission_radio.is_selected())
+        except WebDriverException:
+            radio_selected = False
+    try:
+        live_html = str(client.driver.page_source or "")
+    except WebDriverException:
+        live_html = ""
+    eff_html = live_html if live_html.strip() else send_html
+    eff_soup = BeautifulSoup(eff_html or "", "html.parser")
+    eff_form_css = pick_send_fleet_form_css(eff_soup) or form_css
+    eff_launch_css = build_launch_css(eff_form_css)
+    try:
+        launch_btn_found = bool(list(client.driver.find_elements(By.CSS_SELECTOR, eff_launch_css)))
+    except WebDriverException:
+        launch_btn_found = eff_soup.select_one(eff_launch_css) is not None
+
+    block = parse_send_fleet_mission_block(eff_html, mission_kind)
+    val_ok = (mission_radio is not None) and launch_btn_found and (block is None)
+    val_err: str | None = block[0] if block is not None else None
+    if val_err is None and mission_radio is None:
+        val_err = f"{mission_kind.title()} mission radio not found on internalSendFleet."
+    if val_err is None and not launch_btn_found:
+        val_err = f"{mission_kind.title()} launch button not found on internalSendFleet."
+
+    details: dict[str, object] = {
+        "origin_planet_id": int(action.planet_id),
+        "origin_coords": coords_s,
+        "target_coords": target_coords,
+        "ships": {str(k): int(v) for k, v in ships_to_send.items() if int(v) > 0},
+        "form_css": eff_form_css,
+        "escape_radio_found": mission_radio is not None,
+        "escape_radio_selected": radio_selected,
+        "escape_radio_val": str(mission_radio.get_attribute("value") or "") if mission_radio is not None else None,
+        "escape_radio_id": str(mission_radio.get_attribute("id") or "") if mission_radio is not None else None,
+        "launch_button_found": launch_btn_found,
+        "available_missions": collect_available_mission_radio_values(eff_soup),
+        "cargo_inputs_found": _collect_cargo_input_names(eff_soup, eff_form_css),
+        "step2_block": block[0] if block is not None else None,
+        "page_text": redact_text(" ".join(eff_soup.get_text(" ", strip=True).split()))[:4000],
+        "html": redact_text(eff_html),
+    }
+    msg = (
+        f"[DRY-RUN] {mission_kind.title()} Step 2 ready on [{coords_s}] -> [{target_coords}] "
+        f"({sum(int(v) for v in ships_to_send.values() if int(v) > 0)} ships, launch not clicked)."
+        if val_ok
+        else f"[DRY-RUN] {mission_kind.title()} Step 2 incomplete on [{coords_s}] -> [{target_coords}]: {val_err}"
+    )
+    return ExecutionResult(
+        executed=False,
+        dry_run=True,
+        action=action,
+        message=msg,
+        validated=val_ok,
+        validation_error=val_err,
+        details=details,
+    )

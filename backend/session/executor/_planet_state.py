@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import contextlib
 from dataclasses import replace
+import time
 from typing import Protocol, cast
 
 from backend.core import catalog
@@ -284,7 +285,11 @@ def build_updated_state_impl(
     parsed_pid: int | None = None
     if is_home and page_html:
         home_orig = home_origin_coords(page_html, planets, fallback_planet_id=extract_selected_planet_id(page_html))
-        home_pid, h_speedup, h_newbie, h_queues, h_alerts = parse_home_metadata(page_html, origin_coords=home_orig)
+        home_pid, h_speedup, h_newbie, h_queues, h_alerts = parse_home_metadata(
+            page_html,
+            origin_coords=home_orig,
+            now_ts=time.time(),
+        )
         parsed_pid = home_pid
         if h_speedup is not None:
             speedup = h_speedup

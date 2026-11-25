@@ -337,6 +337,7 @@ def run_ai_planner(
         use_measured_travel_law=use_measured_travel,
         pig_build_value_enabled=safe_cfg_bool(cfg.get("ai_pig_build_value_enabled"), True),
         slot_saturation_enabled=sat_enabled,
+        accelerator_payback_enabled=safe_cfg_bool(cfg.get("ai_accelerator_payback_enabled"), True),
         attack_telemetry=telemetry,
         fixed_income=income_meta[0],
         slot_income=income_meta[1],
