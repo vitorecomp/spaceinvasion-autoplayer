@@ -3,85 +3,29 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable
-import math
+from collections.abc import Callable, Sequence
 import random
-import re
 import threading
 import time
 
+from backend.core._limiter_coercion import (
+    DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
+    PAGE_VIEW_HOUR_WINDOW_SECONDS,
+    RateLimitError,
+    _parse_optional_float,
+    _safe_bounded_float,
+    _safe_clamp_cooldown,
+    _safe_clamped_int,
+    decode_seeded_hour_buckets,
+    is_server_rate_limit_html,
+    serialize_hour_view_buckets,
+)
 from backend.core.page_purpose import note_page_views
 
 DEFAULT_MIN_NAV_DELAY: tuple[float, float] = (0.9, 1.8)
 DEFAULT_MAX_VIEWS_PER_MINUTE: int = 24
 DEFAULT_RESERVED_INTERACTIVE_VIEWS: int = 6
-DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS: float = 45.0
 PAGE_VIEW_WINDOW_SECONDS: float = 60.0
-
-_EMPTY_PAGEVIEW_MODAL_RE = re.compile(
-    r"made\s+more\s+than\s*<span\b[^>]*\bid=[\"']?pageview-amount[\"']?[^>]*>"
-    r"(?:\s|&nbsp;|&#160;|0|-)*</span>\s*page\s+views",
-    re.IGNORECASE,
-)
-
-
-def _parse_optional_float(val: object) -> float | None:
-    if isinstance(val, bool) or not isinstance(val, (int, float, str, bytes, bytearray)):
-        return None
-    if isinstance(val, (int, float)):
-        parsed = float(val)
-        return parsed if math.isfinite(parsed) else None
-    s = (bytes(val).decode("utf-8", errors="replace") if isinstance(val, (bytes, bytearray)) else val).strip()
-    if not s or not s.isascii():
-        return None
-    try:
-        parsed = float(s)
-    except ValueError:
-        return None
-    return parsed if math.isfinite(parsed) else None
-
-
-def _safe_bounded_float(val: object, default: float, *, min_val: float = 0.05, max_val: float = 300.0) -> float:
-    base = min_val if not math.isfinite(default) else max(min_val, min(max_val, float(default)))
-    parsed = _parse_optional_float(val)
-    return base if parsed is None else max(min_val, min(max_val, parsed))
-
-
-def _safe_clamp_cooldown(val: object, default: float) -> float:
-    safe_def = default if (math.isfinite(default) and default > 0.0) else DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS
-    return _safe_bounded_float(val, safe_def, min_val=1.0, max_val=3600.0)
-
-
-def _safe_clamped_int(val: object, default: int, *, min_val: int, max_val: int) -> int:
-    safe_def = max(min_val, min(max_val, default))
-    if isinstance(val, int) and not isinstance(val, bool):
-        return max(min_val, min(max_val, val))
-    parsed = _parse_optional_float(val)
-    return safe_def if parsed is None else max(min_val, min(max_val, int(parsed)))
-
-
-class RateLimitError(RuntimeError):
-    """Raised when SpaceInvasion's per-minute page-view throttle or local budget triggers."""
-
-    def __init__(
-        self,
-        message: str = "SpaceInvasion per-minute page-view throttle hit; waiting before next read.",
-        *,
-        retry_after: float = DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,
-        server_throttle: bool = True,
-    ) -> None:
-        super().__init__(message)
-        self.retry_after = _safe_clamp_cooldown(retry_after, DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS)
-        self.server_throttle = bool(server_throttle)
-        self.recorded_limiter_id: int | None = None
-
-    @property
-    def _recorded_limiter_id(self) -> int | None:
-        return self.recorded_limiter_id
-
-    @_recorded_limiter_id.setter
-    def _recorded_limiter_id(self, value: int | None) -> None:
-        self.recorded_limiter_id = value
 
 
 class PageViewLimiter:
@@ -118,6 +62,9 @@ class PageViewLimiter:
         self._lock = threading.Lock()
         self._recovery_cond = threading.Condition(self._lock)
         self._views: deque[float] = deque()
+        self._hour_views: deque[tuple[float, int]] = deque()
+        self._hour_views_total: int = 0
+        self._total_views: int = 0
         self._last_view_at: float | None = None
         self._rate_limit_until: float = 0.0
         self._rate_limit_hits: int = 0
@@ -159,6 +106,15 @@ class PageViewLimiter:
         cutoff = now - self.window_seconds
         while self._views and self._views[0] <= cutoff:
             self._views.popleft()
+        hour_cutoff = now - PAGE_VIEW_HOUR_WINDOW_SECONDS
+        while self._hour_views and self._hour_views[0][0] <= hour_cutoff:
+            _, dropped = self._hour_views.popleft()
+            self._hour_views_total = max(0, self._hour_views_total - dropped)
+
+    def _record_hour_locked(self, now: float, n: int) -> None:
+        self._hour_views.append((now, n))
+        self._hour_views_total += n
+        self._total_views += n
 
     def _effective_cap(self, priority: str) -> int:
         if str(priority or "normal").strip().lower() == "interactive":
@@ -183,6 +139,36 @@ class PageViewLimiter:
             self._prune_locked(self._clock())
             return len(self._views)
 
+    def views_last_hour(self) -> int:
+        with self._lock:
+            self._prune_locked(self._clock())
+            return int(self._hour_views_total)
+
+    def total_views(self) -> int:
+        with self._lock:
+            return int(self._total_views)
+
+    def hour_view_buckets(self, *, now_wall: float | None = None) -> list[list[int]]:
+        """Serialize rolling 3600s views into minute-bucketed `[epoch_sec, count]` pairs."""
+        wall = time.time() if now_wall is None else float(now_wall)
+        with self._lock:
+            now = self._clock()
+            self._prune_locked(now)
+            return serialize_hour_view_buckets(tuple(self._hour_views), now_mono=now, now_wall=wall)
+
+    def seed_hour_view_buckets(self, buckets: Sequence[Sequence[int]], *, now_wall: float | None = None) -> None:
+        """Restore persisted rolling-hour buckets without altering `_views` (60s) or `_total_views`."""
+        wall = time.time() if now_wall is None else float(now_wall)
+        with self._lock:
+            now = self._clock()
+            self._prune_locked(now)
+            seeded = decode_seeded_hour_buckets(buckets, now_mono=now, now_wall=wall)
+            if not seeded:
+                return
+            merged = sorted((*seeded, *self._hour_views), key=lambda item: item[0])
+            self._hour_views = deque(merged)
+            self._hour_views_total = sum(cnt for _, cnt in merged)
+
     def available_budget(self, priority: str = "normal") -> int:
         with self._lock:
             self._prune_locked(self._clock())
@@ -194,6 +180,7 @@ class PageViewLimiter:
             now = self._clock()
             self._prune_locked(now)
             self._views.extend([now] * n)
+            self._record_hour_locked(now, n)
             if self._last_view_at is None or now > self._last_view_at:
                 self._last_view_at = now
         note_page_views(n)
@@ -341,6 +328,7 @@ class PageViewLimiter:
                 if wait_s <= 0.0:
                     if record:
                         self._views.extend([now] * n)
+                        self._record_hour_locked(now, n)
                         self._last_view_at = now
                         note_page_views(n)
                     return waited_total
@@ -371,6 +359,8 @@ class PageViewLimiter:
     def reset(self) -> None:
         with self._recovery_cond:
             self._views.clear()
+            self._hour_views.clear()
+            self._hour_views_total, self._total_views = 0, 0
             self._last_view_at, self._rate_limit_until, self._rate_limit_hits = None, 0.0, 0
             self._throttle_recovery_pending, self._throttle_recovery_in_flight = False, False
             self._throttle_recovery_token += 1
@@ -389,12 +379,20 @@ def reset_default_page_view_limiter() -> None:
     _DEFAULT_PAGE_VIEW_LIMITER.reset()
 
 
-def is_server_rate_limit_html(html: str) -> bool:
-    """Return `True` only on active server page-view throttle HTML, ignoring empty AJAX modal templates."""
-    if not isinstance(html, str) or not html:
-        return False
-    low = html.lower()
-    if "made more than" not in low or "page views" not in low:
-        return False
-    cleaned = _EMPTY_PAGEVIEW_MODAL_RE.sub("", html).lower()
-    return "made more than" in cleaned and "page views" in cleaned
+__all__ = [
+    "DEFAULT_MAX_VIEWS_PER_MINUTE",
+    "DEFAULT_MIN_NAV_DELAY",
+    "DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS",
+    "DEFAULT_RESERVED_INTERACTIVE_VIEWS",
+    "PAGE_VIEW_HOUR_WINDOW_SECONDS",
+    "PAGE_VIEW_WINDOW_SECONDS",
+    "PageViewLimiter",
+    "RateLimitError",
+    "_parse_optional_float",
+    "_safe_bounded_float",
+    "_safe_clamp_cooldown",
+    "_safe_clamped_int",
+    "get_default_page_view_limiter",
+    "is_server_rate_limit_html",
+    "reset_default_page_view_limiter",
+]

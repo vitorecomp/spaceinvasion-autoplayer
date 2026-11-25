@@ -8,6 +8,8 @@ import time
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from backend.core.config import StrategyConfig, save_strategy_config
 from backend.core.model import (
     EnergyBalance,
@@ -155,12 +157,17 @@ def test_resolve_effective_max_planets_matrix() -> None:
     )
 
 
-def test_daily_universe_visit_once_per_berlin_day_preserves_research_and_dashboard(tmp_path: Path) -> None:
+def test_daily_universe_visit_once_per_berlin_day_preserves_research_and_dashboard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     cfg_path = tmp_path / "config.json"
     save_strategy_config(StrategyConfig(max_planets=11, planet_limit_from_universe=True), cfg_path)
     day1_2330 = datetime(2026, 11, 23, 23, 30, 0, tzinfo=_BERLIN).timestamp()
     day1_2355 = datetime(2026, 11, 23, 23, 55, 0, tzinfo=_BERLIN).timestamp()
     day2_0005 = datetime(2026, 11, 24, 0, 5, 0, tzinfo=_BERLIN).timestamp()
+    clock_now = [day1_2330]
+    monkeypatch.setattr(time, "time", lambda: clock_now[0])
 
     fake_client = MagicMock()
     fake_client.navigate_menu.return_value = _LIVE_UNIVERSE_HTML
@@ -199,10 +206,12 @@ def test_daily_universe_visit_once_per_berlin_day_preserves_research_and_dashboa
         assert dash["universe_status"] == uni
 
         # Second check on the same Europe/Berlin day skips navigation.
+        clock_now[0] = day1_2355
         assert sync_universe_status_if_due(bridge.ctx, fake_client, state, priority="normal", now_ts=day1_2355) is False
         assert fake_client.navigate_menu.call_count == 1
 
         # After Europe/Berlin midnight -> visits once again on the new day.
+        clock_now[0] = day2_0005
         assert sync_universe_status_if_due(bridge.ctx, fake_client, state, priority="normal", now_ts=day2_0005) is True
         assert fake_client.navigate_menu.call_count == 2
         assert get_universe_status(bridge.ctx)["day"] == "2026-11-24"
@@ -210,6 +219,7 @@ def test_daily_universe_visit_once_per_berlin_day_preserves_research_and_dashboa
         # With planet_limit_from_universe disabled, day 3 does not visit and setting wins.
         bridge.ctx.strategy_config = StrategyConfig(max_planets=11, planet_limit_from_universe=False)
         day3 = day2_0005 + 86400.0
+        clock_now[0] = day3
         assert sync_universe_status_if_due(bridge.ctx, fake_client, state, priority="normal", now_ts=day3) is False
         assert fake_client.navigate_menu.call_count == 2
         assert effective_max_planets(bridge.ctx, now_ts=day3) == 11
@@ -217,13 +227,18 @@ def test_daily_universe_visit_once_per_berlin_day_preserves_research_and_dashboa
         bridge.close()
 
 
-def test_refusal_cap_after_two_consecutive_refusals_clears_on_new_colony_and_expires(tmp_path: Path) -> None:
+def test_refusal_cap_after_two_consecutive_refusals_clears_on_new_colony_and_expires(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     cfg_path = tmp_path / "config.json"
     save_strategy_config(
         StrategyConfig(max_planets=11, planet_limit_from_universe=True, allow_colonize=True, allow_shipyard=True),
         cfg_path,
     )
     t0 = 1_795_000_000.0
+    clock_now = [t0]
+    monkeypatch.setattr(time, "time", lambda: clock_now[0])
     bridge = GameApiBridge(
         client_factory=lambda _p: MagicMock(),
         config_path=cfg_path,
@@ -237,6 +252,7 @@ def test_refusal_cap_after_two_consecutive_refusals_clears_on_new_colony_and_exp
         assert effective_max_planets(bridge.ctx, now_ts=t0) == 14
 
         # Below max_planets setting (10 < 11): failed colonization does NOT increment refusal count.
+        clock_now[0] = t0 + 1000.0
         st_10_fly = _empire_state(
             10,
             timestamp=t0,
@@ -270,6 +286,7 @@ def test_refusal_cap_after_two_consecutive_refusals_clears_on_new_colony_and_exp
             origin_coords="02:380:01",
             now_ts=t0 + 1000.0,
         )
+        clock_now[0] = t0 + 1010.0
         st_11_fly1 = _empire_state(
             11,
             timestamp=t0 + 1010.0,
@@ -279,8 +296,10 @@ def test_refusal_cap_after_two_consecutive_refusals_clears_on_new_colony_and_exp
         )
         assert evaluate_colony_refusals_for_ctx(bridge.ctx, st_11_fly1, now_ts=t0 + 1010.0) == 0
         # Gone at +500s (<= 10 min grace): NOT refused yet.
+        clock_now[0] = t0 + 1800.0
         assert evaluate_colony_refusals_for_ctx(bridge.ctx, st_11, now_ts=t0 + 1800.0) == 0
         # Gone at +601s after arrival: 1st refusal recorded, cap still 14, no notification.
+        clock_now[0] = t0 + 1901.0
         assert evaluate_colony_refusals_for_ctx(bridge.ctx, st_11, now_ts=t0 + 1901.0) == 1
         assert get_colony_refusal_state(bridge.ctx, now_ts=t0 + 1901.0)["consecutive_refusals"] == 1
         assert effective_max_planets(bridge.ctx, now_ts=t0 + 1901.0) == 14
@@ -288,6 +307,7 @@ def test_refusal_cap_after_two_consecutive_refusals_clears_on_new_colony_and_exp
         assert len(bridge.ctx.db.get_notifications()) == 0
 
         # A new colony appearing clears the consecutive refusal count back to 0.
+        clock_now[0] = t0 + 2000.0
         st_12 = _empire_state(12, timestamp=t0 + 2000.0)
         bridge.intel_sync.record_new_colonies_locked(st_11, st_12)
         assert get_colony_refusal_state(bridge.ctx, now_ts=t0 + 2000.0)["consecutive_refusals"] == 0
@@ -295,12 +315,14 @@ def test_refusal_cap_after_two_consecutive_refusals_clears_on_new_colony_and_exp
         # Now two consecutive refusals at 12 normal planets set cap = 12 for 7 days and raise 1 notification.
         for idx, tc in enumerate(("02:383:04", "02:384:05"), start=1):
             arr = t0 + 3000.0 * idx
+            clock_now[0] = arr - 100.0
             fly_st = _empire_state(
                 12,
                 timestamp=arr - 100.0,
                 queues=(QueueJob(category="fleet", name=f"Colonize → {tc}", detail="Outbound · 2m", finish_ts=arr),),
             )
             assert evaluate_colony_refusals_for_ctx(bridge.ctx, fly_st, now_ts=arr - 100.0) == 0
+            clock_now[0] = arr + 605.0
             assert (
                 evaluate_colony_refusals_for_ctx(
                     bridge.ctx, _empire_state(12, timestamp=arr + 605.0), now_ts=arr + 605.0
@@ -308,10 +330,11 @@ def test_refusal_cap_after_two_consecutive_refusals_clears_on_new_colony_and_exp
                 == 1
             )
 
-        ref_st = get_colony_refusal_state(bridge.ctx, now_ts=t0 + 7000.0)
+        clock_now[0] = t0 + 7000.0
+        ref_st = get_colony_refusal_state(bridge.ctx, now_ts=clock_now[0])
         assert ref_st["consecutive_refusals"] == 2
         assert ref_st["cap_planets"] == 12
-        assert effective_max_planets(bridge.ctx, now_ts=t0 + 7000.0) == 12
+        assert effective_max_planets(bridge.ctx, now_ts=clock_now[0]) == 12
 
         notifs = bridge.ctx.db.get_notifications()
         assert len(notifs) == 1
@@ -319,19 +342,22 @@ def test_refusal_cap_after_two_consecutive_refusals_clears_on_new_colony_and_exp
         assert bridge.ctx.db.get_colony_attempts_summary()["failed_count"] >= 3
 
         # Fleet planner with 12 owned normal planets respects cap=12 and does not demand extra colony ships.
-        enriched = bridge.ledgers.attach_raid_stats(_empire_state(12, timestamp=t0 + 7000.0, ships_on_hw={"s8": 0}))
-        actions = plan_actions(enriched, config=bridge.ctx.strategy_config)
+        enriched = bridge.ledgers.attach_raid_stats(_empire_state(12, timestamp=clock_now[0], ships_on_hw={"s8": 0}))
+        actions = plan_actions(enriched, config=bridge.ctx.strategy_config, now_ts=clock_now[0])
         assert not any(a.kind == "BUILD_SHIP" and "colony" in a.target_name.lower() for a in actions)
 
         # After 7 days, the cap expires and effective limit returns to 14.
         after_7d = t0 + 6605.0 + COLONY_REFUSAL_CAP_TTL_S + 10.0
+        clock_now[0] = after_7d
         assert effective_max_planets(bridge.ctx, now_ts=after_7d) == 14
-        assert time.time() > 0
     finally:
         bridge.close()
 
 
-def test_all_max_planets_readers_honor_effective_limit(tmp_path: Path) -> None:
+def test_all_max_planets_readers_honor_effective_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from backend.runtime.bridge._intel_colonies import build_colony_candidates_payload
     from backend.runtime.bridge._ledgers_universe import record_universe_status
     from backend.runtime.bridge._planner_jobs_telemetry import evaluate_ai_planner_gate
@@ -342,6 +368,8 @@ def test_all_max_planets_readers_honor_effective_limit(tmp_path: Path) -> None:
         StrategyConfig(max_planets=11, planet_limit_from_universe=True, planner_mode="ai_planner", allow_colonize=True),
         cfg_path,
     )
+    t0 = 1_795_000_000.0
+    monkeypatch.setattr(time, "time", lambda: t0)
     bridge = GameApiBridge(
         client_factory=lambda _p: MagicMock(),
         config_path=cfg_path,
@@ -349,7 +377,6 @@ def test_all_max_planets_readers_honor_effective_limit(tmp_path: Path) -> None:
         log_dir=None,
     )
     try:
-        t0 = 1_795_000_000.0
         record_universe_status(bridge.ctx, planet_limit=14, shop_extra=3, ts=t0)
         st_11 = _empire_state(11, timestamp=t0)
         bridge.state_cache.record_state(st_11, fetched_buildings=True, fetched_research=True)
@@ -364,7 +391,7 @@ def test_all_max_planets_readers_honor_effective_limit(tmp_path: Path) -> None:
         assert cands["needed_colonies"] == 3
 
         enriched = bridge.ledgers.attach_raid_stats(st_11)
-        acts_14 = plan_actions(enriched, config=bridge.ctx.strategy_config)
+        acts_14 = plan_actions(enriched, config=bridge.ctx.strategy_config, now_ts=t0)
         assert isinstance(acts_14, list)
 
         bridge.ctx.strategy_config = StrategyConfig(

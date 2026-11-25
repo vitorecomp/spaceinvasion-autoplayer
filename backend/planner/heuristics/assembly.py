@@ -8,7 +8,7 @@ from dataclasses import replace
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
-from backend.planner import alien_wave_rules, merchant, space_pass, specialization, starbase_program
+from backend.planner import alien_wave_rules, merchant, space_pass, specialization, starbase_program, teleporter_program
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
@@ -282,6 +282,7 @@ def plan_actions(
     if not planets_to_check:
         return attach_action_etas(state, plan)
 
+    plan.extend(teleporter_program.plan_teleporter_pair_actions(state_for_plan, cfg, existing_plan=plan))
     plan.extend(
         starbase_program.plan_starbase_program_actions(
             state_for_plan,
@@ -312,19 +313,12 @@ def plan_actions(
 
     plan.extend(
         merchant.plan_merchant_actions(
-            state_for_plan,
-            cfg,
-            existing_plan=plan,
-            merchant_status=merchant_status,
-            now_ts=now_ts,
+            state_for_plan, cfg, existing_plan=plan, merchant_status=merchant_status, now_ts=now_ts
         )
     )
     plan.extend(
         space_pass.plan_space_pass_claim_actions(
-            state_for_plan,
-            cfg,
-            space_pass_status=space_pass_status,
-            now_ts=now_ts,
+            state_for_plan, cfg, space_pass_status=space_pass_status, now_ts=now_ts
         )
     )
 

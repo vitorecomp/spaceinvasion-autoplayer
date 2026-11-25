@@ -1,0 +1,172 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "teleporter_inspect",
+   "dry_run": true,
+   "planet_id": 20001
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "TELEPORTER_INSPECT",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P2",
+   "reason": "Operator teleporter_inspect [03:120:07] (activate=False)",
+   "target_id": 0,
+   "target_level": 0,
+   "target_name": "Teleporter inspect [03:120:07]",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "command": "teleporter_inspect",
+  "dry_run": true,
+  "executed": false,
+  "html": "<body><div>Screen: internalDetail</div></body>",
+  "inspection": {
+   "activated": false,
+   "activation_refusal_reason": "Refused: Teleporter (b18) is not built on this planet.",
+   "buildings_html": "<html><body><select name=\"planet\"><option value=\"indexInternal.es?action=internalBuildings&newPlanet=20001&sid=REDACTED\" selected=\"selected\">03:120:07 Golden Prime</option><option value=\"indexInternal.es?action=internalBuildings&newPlanet=20002&sid=REDACTED\">03:120:11 Golden Forge</option><option value=\"indexInternal.es?action=internalBuildings&newPlanet=20003&sid=REDACTED\">03:121:04 Golden Outpost</option></select><table class=\"ecoshadow\"><tr><td>Construction queue ( 0 Elements )</td></tr></table><div class=\"ecoshadow build-card b-1\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=1&sid=REDACTED\">Pig iron mine</a> Required: 16.550 Pig iron 0 Metal 5.305 Kryptonite 0 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=1&sid=REDACTED\">Build level 14</a></div><div class=\"ecoshadow build-card b-2\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=2&sid=REDACTED\">Blast furnace</a> Required: 3.061 Pig iron 0 Metal 1.021 Kryptonite 0 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=2&sid=REDACTED\">Build level 10</a></div><div class=\"ecoshadow build-card b-3\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=3&sid=REDACTED\">Kryptonite mine</a> Required: 5.547 Pig iron 0 Metal 3.390 Kryptonite 0 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=3&sid=REDACTED\">Build level 11</a></div><div class=\"ecoshadow build-card b-4\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=4&sid=REDACTED\">Spice mine</a> Required: 0 Pig iron 5.947 Metal 2.163 Kryptonite 0 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=4&sid=REDACTED\">Build level 9</a></div><div class=\"ecoshadow build-card b-5\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=5&sid=REDACTED\">Fusion plant</a> Required: 16.975 Pig iron 0 Metal 7.427 Kryptonite 0 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=5&sid=REDACTED\">Build level 14</a></div><div class=\"ecoshadow build-card b-6\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=6&sid=REDACTED\">Thermosolar plant</a> Required: 0 Pig iron 120 Metal 25 Kryptonite 80 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=6&sid=REDACTED\">Build level 1</a></div><div class=\"ecoshadow build-card b-7\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=7&sid=REDACTED\">Development center</a> Required: 0 Pig iron 153.600 Metal 76.800 Kryptonite 51.200 Spice <span>Not enough resources</span></div><div class=\"ecoshadow build-card b-8\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=8&sid=REDACTED\">Research lab</a> Required: 0 Pig iron 102.400 Metal 0 Kryptonite 38.400 Spice <span>Not enough resources</span></div><div class=\"ecoshadow build-card b-9\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=9&sid=REDACTED\">Weapons factory</a> Required: 9.600 Pig iron 6.400 Metal 0 Kryptonite 11.200 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=9&sid=REDACTED\">Build level 6</a></div><div class=\"ecoshadow build-card b-10\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=10&sid=REDACTED\">Fleet base</a> Required: 0 Pig iron 32.000 Metal 8.000 Kryptonite 12.800 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=10&sid=REDACTED\">Build level 5</a></div><div class=\"ecoshadow build-card b-11\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=11&sid=REDACTED\">Pig iron warehouse</a> Required: 2.000 Pig iron 800 Metal 0 Kryptonite 0 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=11&sid=REDACTED\">Build level 1</a></div><div class=\"ecoshadow build-card b-12\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=12&sid=REDACTED\">Metal warehouse</a> Required: 2.000 Pig iron 800 Metal 0 Kryptonite 0 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=12&sid=REDACTED\">Build level 1</a></div><div class=\"ecoshadow build-card b-13\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=13&sid=REDACTED\">Kryptonite warehouse</a> Required: 2.000 Pig iron 800 Metal 0 Kryptonite 0 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=13&sid=REDACTED\">Build level 1</a></div><div class=\"ecoshadow build-card b-14\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=14&sid=REDACTED\">Spice warehouse</a> Required: 2.000 Pig iron 800 Metal 0 Kryptonite 0 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=14&sid=REDACTED\">Build level 1</a></div><div class=\"ecoshadow build-card b-15\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=15&sid=REDACTED\">Particle cannon</a> Required: 50.000 Pig iron 30.000 Metal 40.000 Kryptonite 6.000 Spice <span>Prerequisites unmet</span></div><div class=\"ecoshadow build-card b-16\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=16&sid=REDACTED\">Particle shield</a> Required: 15.000 Pig iron 10.000 Metal 12.000 Kryptonite 5.000 Spice <span>Prerequisites unmet</span></div><div class=\"ecoshadow build-card b-17\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=17&sid=REDACTED\">Microsystem accelerator</a> Required: 0 Pig iron 500.000 Metal 1.000.000 Kryptonite 250.000 Spice <span>Prerequisites unmet</span></div><div class=\"ecoshadow build-card b-18\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=18&sid=REDACTED\">Teleporter</a> Required: 100.000 Pig iron 140.000 Metal 150.000 Kryptonite 50.000 Spice <span>Prerequisites unmet</span></div><div class=\"ecoshadow build-card b-19\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=19&sid=REDACTED\">Galaxy scanner</a> Required: 10.000 Pig iron 40.000 Metal 20.000 Kryptonite 8.000 Spice <a class=\"bau\" href=\"indexInternal.es?action=internalBuildItem&buildingID=19&sid=REDACTED\">Build level 1</a></div><div class=\"ecoshadow build-card b-20\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=20&sid=REDACTED\">Tunnel system</a> Required: 0 Pig iron 1.000.000 Metal 200.000 Kryptonite 500.000 Spice <span>Not enough resources</span></div><div class=\"ecoshadow build-card b-21\"><a href=\"indexInternal.es?action=internalDetail&type=building&id=21&sid=REDACTED\">Quantum Array</a> Required: 0 Pig iron 2.000.000 Metal 0 Kryptonite 25.000 Spice <span>Prerequisites unmet</span></div></body></html>",
+   "candidates": [],
+   "charge_rate_text": null,
+   "coords": "03:120:07",
+   "economy_html": "",
+   "free_activation_candidate": null,
+   "html": "<body><div>Screen: internalDetail</div></body>",
+   "level": 0,
+   "name": "Golden Prime",
+   "page_text": "Screen: internalDetail",
+   "particles_current": null,
+   "particles_max": null,
+   "planet_id": 20001,
+   "portal_active": null,
+   "portal_countdown_seconds": null,
+   "portal_countdown_text": null,
+   "surplus_energy": null,
+   "teleporter_observations": {
+    "20001": {
+     "charge_rate_text": null,
+     "coords": "03:120:07",
+     "level": 0,
+     "name": "Golden Prime",
+     "observed_ts": 1700000120.0,
+     "particles_current": null,
+     "particles_max": null,
+     "planet_id": 20001,
+     "portal_active": null,
+     "portal_countdown_seconds": null,
+     "portal_countdown_text": null,
+     "surplus_energy": null,
+     "urplasma_detected": false
+    }
+   },
+   "urplasma_detected": false
+  },
+  "manual_queue": [],
+  "message": "Inspected Teleporter L0 on [03:120:07] (particles=None).",
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": false,
+   "kind": "ALERT_HOSTILE",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P0",
+   "reason": "Hostile fleet detected: Hostile attack fleet approaching [03:120:07]",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "Escape flight / Fleet Save",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "page_text": "Screen: internalDetail",
+  "teleporter": {
+   "activation_particles": 50000,
+   "active_count": 0,
+   "due_planet_ids": [],
+   "planets": {
+    "20001": {
+     "charge_rate_text": null,
+     "coords": "03:120:07",
+     "hours_to_50k": null,
+     "last_jump_particles_after": null,
+     "last_jump_particles_before": null,
+     "last_jump_ts": null,
+     "level": 0,
+     "name": "Golden Prime",
+     "particles_current": null,
+     "particles_max": null,
+     "particles_per_hour": null,
+     "particles_prev": null,
+     "particles_prev_ts": null,
+     "planet_id": 20001,
+     "portal_active": null,
+     "portal_countdown_seconds": null,
+     "portal_countdown_text": null,
+     "read_day": "2023-11-14",
+     "read_ts": 1700000120.0,
+     "surplus_energy": null,
+     "urplasma_detected": false
+    }
+   },
+   "ready_count": 0,
+   "today_day_key": "2023-11-14",
+   "total_built": 1
+  },
+  "validated": true,
+  "validation_error": null
+ }
+}

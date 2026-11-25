@@ -16,6 +16,7 @@ from backend.runtime.commander._executor_plan import (
     TickPlanContext,
     action_dedup_key,
     decode_matching_state,
+    idle_shipyard_planet_ids,
     next_build_streak,
     pick_next_ready_action,
     should_refresh_buildings_for_wait,
@@ -39,6 +40,12 @@ from backend.runtime.logs import pick_next_action
 LOGGER = logging.getLogger("backend.runtime.commander")
 
 _RecomputeFn = Callable[[GameStateCmdLike, Sequence[Mapping[str, object]] | None], list[PlannedAction]]
+type _BatchResult = tuple[
+    GameStateCmdLike, list[PlannedAction], PlannedAction | None, dict[str, object] | None, list[dict[str, object]], bool
+]
+type _TickResult = tuple[
+    GameStateCmdLike, PlannedAction | None, dict[str, object] | None, PlannedAction | None, list[dict[str, object]]
+]
 
 
 def _send_action_command(
@@ -131,14 +138,7 @@ def execute_tick_batch(
     active_fsc: dict[int, float],
     recompute: _RecomputeFn,
     on_telemetry: Callable[[Mapping[str, object]], None] | None = None,
-) -> tuple[
-    GameStateCmdLike,
-    list[PlannedAction],
-    PlannedAction | None,
-    dict[str, object] | None,
-    list[dict[str, object]],
-    bool,
-]:
+) -> _BatchResult:
     outcomes: list[dict[str, object]] = []
     actual_action: PlannedAction | None = None
     actual_result: dict[str, object] | None = None
@@ -148,6 +148,7 @@ def execute_tick_batch(
     streak_max = max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2)))
     attempted_keys: set[ActionDedupKey] = set()
     built_planets: set[int] = set()
+    ordered_shipyards: set[int] = set()
     allow_parallel = bool(live and max_actions > 1 and cfg.allow_multi_planet)
     parallel_cap = max_actions + max(0, len(state.planets))
 
@@ -163,6 +164,7 @@ def execute_tick_batch(
             only_parallel_builds=only_parallel,
             build_streak=build_streak,
             build_streak_max=streak_max,
+            idle_shipyard_pids=idle_shipyard_planet_ids(state) - ordered_shipyards if is_ai_planner else frozenset(),
         )
         if ready is None:
             break
@@ -198,6 +200,8 @@ def execute_tick_batch(
         after_live = True
         if ready.kind in PARALLEL_BUILD_KINDS and (pid_built := safe_cmd_int(ready.planet_id, 0)) > 0:
             built_planets.add(pid_built)
+        elif ready.kind == "BUILD_SHIP" and (pid_ship := safe_cmd_int(ready.planet_id, 0)) > 0:
+            ordered_shipyards.add(pid_ship)
         need_refresh = acted < max_actions or (
             allow_parallel
             and acted < parallel_cap
@@ -247,13 +251,7 @@ def run_commander_tick(
     space_pass_status: Mapping[str, object] | None = None,
     specialization_status: Mapping[str, object] | None = None,
     logger: logging.Logger = LOGGER,
-) -> tuple[
-    GameStateCmdLike,
-    PlannedAction | None,
-    dict[str, object] | None,
-    PlannedAction | None,
-    list[dict[str, object]],
-]:
+) -> _TickResult:
     """Fetch state via HTTP, compute planned actions, and dispatch ready commands."""
     cfg = config or StrategyConfig()
     fetched = api.get_state(include_buildings=include_buildings)

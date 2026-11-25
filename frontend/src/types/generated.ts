@@ -687,6 +687,7 @@ export interface StrategyConfigData {
   home_galaxy_min_page_delay_seconds?: number;
   home_galaxy_block_size?: number;
   home_galaxy_block_interval_minutes?: number;
+  galaxy_block_max_age_minutes?: number;
   strategic_sweep_budget?: number;
   strategic_sweep_min_interval_minutes?: number;
   strategic_sweep_min_spacia?: number;
@@ -718,10 +719,12 @@ export interface StrategyConfigData {
   hub_lender_enabled?: boolean;
   hub_lender_convoy_cooldown_seconds?: number;
   harvest_floor_r_hi_share?: number;
+  flight_page_cost_enabled?: boolean;
   event_calendar_enabled?: boolean;
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
   rubble_event_max_concurrent_slots?: number;
+  teleporter_pair_auto?: boolean;
   shipyard_targets?: Record<string, number>;
   fleet_research_targets?: Record<string, number>;
   [key: string]: any;
@@ -1449,6 +1452,8 @@ export interface GateLedgerEventData {
   requested_page?: string | null;
   seconds_since_previous_gate_cleared?: number | null;
   page_views_last_60s?: number;
+  pages_last_hour?: number | null;
+  pages_since_previous_gate?: number | null;
   last_executed_action_kinds?: string[];
   [key: string]: any;
 }
@@ -1468,6 +1473,7 @@ export interface BotControlPayload {
   specialization?: SpecializationStatusData | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
+  teleporter?: TeleporterStatusData | null;
   operator_alerts?: OperatorAlertsStatusData | null;
   [key: string]: any;
 }
@@ -1819,6 +1825,88 @@ export interface MerchantTradeResponse {
   [key: string]: any;
 }
 
+export interface TeleporterCandidateData {
+  kind?: string;
+  index?: number;
+  text?: string;
+  href?: string | null;
+  onclick?: string | null;
+  form_id?: string | null;
+  action?: string | null;
+  input_names?: string[];
+  urplasma_risk?: boolean;
+  activation_like?: boolean;
+}
+
+export interface TeleporterPlanetStatusData {
+  planet_id?: number;
+  coords?: string;
+  name?: string;
+  level?: number;
+  particles_current?: number | null;
+  particles_max?: number | null;
+  particles_prev?: number | null;
+  particles_prev_ts?: number | null;
+  particles_per_hour?: number | null;
+  hours_to_50k?: number | null;
+  portal_active?: boolean | null;
+  portal_countdown_seconds?: number | null;
+  portal_countdown_text?: string | null;
+  charge_rate_text?: string | null;
+  surplus_energy?: number | null;
+  urplasma_detected?: boolean;
+  read_ts?: number;
+  read_day?: string;
+  last_jump_ts?: number | null;
+  last_jump_particles_before?: number | null;
+  last_jump_particles_after?: number | null;
+  [key: string]: any;
+}
+
+export interface TeleporterStatusData {
+  today_day_key?: string;
+  activation_particles?: number;
+  due_planet_ids?: number[];
+  planets?: Record<string, TeleporterPlanetStatusData>;
+  total_built?: number;
+  ready_count?: number;
+  active_count?: number;
+  [key: string]: any;
+}
+
+export interface TeleporterInspectResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  dry_run: boolean;
+  message: string;
+  validated?: boolean;
+  validation_error?: string | null;
+  teleporter?: TeleporterStatusData;
+  inspection?: Record<string, any> | null;
+  html?: string;
+  page_text?: string;
+  [key: string]: any;
+}
+
+export interface TeleporterJumpResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  dry_run: boolean;
+  message: string;
+  validated?: boolean;
+  validation_error?: string | null;
+  teleporter?: TeleporterStatusData;
+  inspection?: Record<string, any> | null;
+  from_particles_before?: number | null;
+  from_particles_after?: number | null;
+  to_particles_before?: number | null;
+  to_particles_after?: number | null;
+  cargo_moved?: Record<string, any> | null;
+  [key: string]: any;
+}
+
 export interface UniverseStatusData {
   day?: string;
   planet_limit?: number | null;
@@ -1873,6 +1961,7 @@ export interface DashboardPayload {
   starbases?: StarbaseStatusData;
   space_pass_status?: SpacePassStatusPayload | null;
   specialization?: SpecializationStatusData | null;
+  teleporter?: TeleporterStatusData;
   operator_alerts?: OperatorAlertsStatusData | null;
   latest_gate?: GateLedgerEventData | null;
   universe_research_max?: UniverseResearchMaxRow[];
@@ -2390,6 +2479,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 100000,
           "step": 50,
           "unit": "cells"
+        },
+        {
+          "key": "teleporter_pair_auto",
+          "id": "cfg-teleporter_pair_auto",
+          "title": "Auto Teleporter Pair (L1)",
+          "boundsLabel": "default: true · boolean",
+          "description": "When enabled, once Teleportation (r14) >= 6 and at least two normal planets have Microsystem accelerator (b17) >= 2 and a free building field, builds Teleporter (b18) level 1 at P2 on the hub and on the first such colony from local stock above P0/P1 needs (no payback cutoff). Never builds more than this one pair or upgrades above level 1.",
+          "control": "checkbox",
+          "defaultValue": true
         }
       ]
     },
@@ -2467,6 +2565,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "min": 0.0,
           "max": 1440.0,
           "step": 1.0,
+          "unit": "min"
+        },
+        {
+          "key": "galaxy_block_max_age_minutes",
+          "id": "cfg-galaxy_block_max_age_minutes",
+          "title": "Galaxy System Max Age Before Refresh (min)",
+          "boundsLabel": "default: 60 · 5–1440 min",
+          "description": "Need-based staleness threshold for automatic Home Galaxy sweeps: a solar system is swept only when its last scan reading is missing or older than galaxy_block_max_age_minutes, capped at 10 systems per tick and deferred while a P0 or P1 action is ready (unless a previously scanned block is older than 2x galaxy_block_max_age_minutes, which sweeps up to 10 overdue systems per tick without ever preempting P0 or the 10-minute post-gate cooldown). Accepts integers from 5 to 1440 minutes.",
+          "control": "number",
+          "defaultValue": 60,
+          "min": 5,
+          "max": 1440,
+          "step": 5,
           "unit": "min"
         },
         {
@@ -2720,6 +2831,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 5.0,
           "step": 0.05,
           "unit": "share"
+        },
+        {
+          "key": "flight_page_cost_enabled",
+          "id": "cfg-flight_page_cost_enabled",
+          "title": "Flight Page-Cost Guard (Recycles)",
+          "boundsLabel": "default: true · boolean",
+          "description": "Prices 1 browser page from rolling 7-day anti-bot gate downtime * fleet income / pages per gate (clamped 1,500–12,000 res/page; 4,000 default when < 3 gates) and multiplies by rolling measured pages per RECYCLE flight. Rejects known-amount non-event debris hauls worth less than that page cost; leaves Rubblefields event clears, unknown-amount debris, P0 escapes, ATTACK, TRANSPORT, and SPY untouched.",
+          "control": "checkbox",
+          "defaultValue": true
         },
         {
           "key": "event_calendar_enabled",
@@ -3239,6 +3359,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "home_galaxy_min_page_delay_seconds",
     "home_galaxy_block_size",
     "home_galaxy_block_interval_minutes",
+    "galaxy_block_max_age_minutes",
     "strategic_sweep_budget",
     "strategic_sweep_min_interval_minutes",
     "strategic_sweep_min_spacia",
@@ -3267,6 +3388,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "slot_reserve_sigma",
     "harvest_floor_raid_share",
     "harvest_floor_r_hi_share",
+    "flight_page_cost_enabled",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
@@ -3283,6 +3405,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hub_convoy_min_load",
     "hub_lender_enabled",
     "hub_lender_convoy_cooldown_seconds",
+    "teleporter_pair_auto",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
@@ -3334,6 +3457,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbases_fly_missions",
     "allow_pvp_in_az",
     "slot_yardstick_enabled",
+    "flight_page_cost_enabled",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
@@ -3342,6 +3466,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "alien_warship_auto",
     "hub_convoy_enabled",
     "hub_lender_enabled",
+    "teleporter_pair_auto",
     "allow_fleetsave",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
@@ -3367,6 +3492,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "home_galaxy_min_page_delay_seconds": 0.15,
     "home_galaxy_block_size": 50,
     "home_galaxy_block_interval_minutes": 5.0,
+    "galaxy_block_max_age_minutes": 60,
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,

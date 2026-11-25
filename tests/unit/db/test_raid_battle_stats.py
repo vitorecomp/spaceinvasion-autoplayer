@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import time
+
+import pytest
+
 from backend.db.queries import (
     query_full_history_summary,
     query_galaxy_sector_intel_detailed,
@@ -167,8 +171,12 @@ def test_raid_stats_count_battles_won_lost_pending_and_manual_battles(
     assert full_hist["attacks"] == 15 and full_hist["battles"] == 17 and full_hist["attack_wins"] == 4
 
 
-def test_enrich_raid_targets_and_sector_intel_never_treat_launches_as_wins(pg_dsn: str) -> None:
+def test_enrich_raid_targets_and_sector_intel_never_treat_launches_as_wins(
+    pg_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Verify bridge target enrichment, sector intel, and AI telemetry never count launches as wins."""
+    monkeypatch.setattr(time, "time", lambda: T0 + 300.0)
     gw = RuntimeDatabaseGateway.from_dsn(pg_dsn, pool_size=2, max_overflow=0, ensure_ready=True)
     try:
         for coords in ("02:380:04", "02:380:05", "02:380:06", "02:380:09"):

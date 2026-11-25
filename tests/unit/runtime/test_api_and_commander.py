@@ -4346,8 +4346,8 @@ class TestApiAndCommander(unittest.TestCase):
             fake_client = MagicMock()
             fake_client.__enter__.return_value = fake_client
             fake_client.read_full_snapshot.return_value = st_unread
-            # First call ("spio") has no reports; fallback call ("") reads main inbox!
-            fake_client.open_messages.side_effect = ["<html>empty spio tab</html>", inbox_html]
+            # Banner-only unread count (`total=13`, no `spio` counter) reads main inbox directly without blind spio tab load
+            fake_client.open_messages.side_effect = [inbox_html]
 
             bridge = GameApiBridge(
                 debug_port=9222,
@@ -4374,9 +4374,9 @@ class TestApiAndCommander(unittest.TestCase):
                 )
                 bridge.ctx.raid_targets = bridge.state_cache.enrich_raid_targets(bridge._db.get_spy_targets(limit=100))
 
-                # GET /state automatically reads unread spy reports from main inbox once and deduplicates
+                # GET /state automatically reads unread spy reports from main inbox once without blind spio fetch
                 state_dict = bridge.get_state(include_buildings=True)
-                self.assertEqual(fake_client.open_messages.call_count, 2)
+                self.assertEqual(fake_client.open_messages.call_count, 1)
                 spied_row = bridge._db.get_spy_target_by_coords("02:381:05")
                 self.assertIsNotNone(spied_row)
                 assert spied_row is not None
@@ -4440,7 +4440,7 @@ class TestApiAndCommander(unittest.TestCase):
                 # Force snapshot cache expiry with unchanged unread total=13 -> zero extra open_messages calls
                 bridge.ctx.last_snapshot_at = 0.0
                 bridge.get_state(include_buildings=False)
-                self.assertEqual(fake_client.open_messages.call_count, 2)
+                self.assertEqual(fake_client.open_messages.call_count, 1)
 
                 # update_config validates and persists action_batch_interval_seconds
                 upd = bridge.handle_command(

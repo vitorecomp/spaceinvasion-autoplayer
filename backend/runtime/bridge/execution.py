@@ -45,6 +45,7 @@ from backend.runtime.bridge.space_pass_auto import record_space_pass_claim_outco
 from backend.runtime.bridge.specialization import note_specialization_tutorial_completed
 from backend.runtime.bridge.specialization_alerts import record_specialization_outcome
 from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.teleporter_status import record_teleporter_execution_outcome
 from backend.runtime.bridge.universe_guard import (
     is_universe_mismatch_blocked,
     raise_if_automation_blocked,
@@ -348,6 +349,7 @@ class ActionExecutionService:
         )
         record_space_pass_claim_outcome(ctx, client, res, dry_run=dry_run)
         record_specialization_outcome(ctx, res, dry_run=dry_run, state=state)
+        record_teleporter_execution_outcome(ctx, res)
         after_state, after_plan = refresh_after_state_and_plan(
             ctx,
             self._state_cache,

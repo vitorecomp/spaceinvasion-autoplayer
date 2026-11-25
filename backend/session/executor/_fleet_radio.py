@@ -29,11 +29,18 @@ _MISSION_WANT_TOKENS: dict[str, tuple[str, ...]] = {
     "COLONIZE": ("colonize", "colonisation", "colonization", "kolonisier", "colony", "siedel"),
     "TRANSPORT": ("transport", "transportier", "liefer"),
     "STATION": ("station", "stationier", "deploy", "verleg"),
+    "TELEPORT": ("teleport", "teleportier", "teleporter", "jump", "sprung", "wormhole", "wurmloch"),
 }
 _DEFAULT_SPY_TOKENS: tuple[str, ...] = ("spy", "spio", "spionier", "espionage")
 _OTHER_ATTACK_MISSIONS: tuple[str, ...] = (
     "transport",
     "transportier",
+    "teleport",
+    "teleportier",
+    "teleporter",
+    "wormhole",
+    "wurmloch",
+    "sprung",
     "station",
     "stationier",
     "spy",

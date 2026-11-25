@@ -255,16 +255,38 @@ def test_post_gate_fast_resume_skips_slow_auxiliary_syncs_once_and_recovers_on_e
             assert spio_mock.call_count == 0
             assert is_post_gate_fast_resume(bridge.ctx) is False
 
-            # Expire snapshot cache; next normal get_state restores full syncs
+            # Following ticks drain the 4 skipped post-gate syncs strictly one per tick:
+            # research -> shipyard -> merchant -> space_pass.
             bridge.ctx.last_snapshot_at = -1e9
             bridge.ctx.last_home_at = None
             bridge.get_state(include_buildings=True)
-            assert calls[-1] == (True, True, True)
-            assert m_uni.call_count == 1
-            assert m_alien.call_count == 1
+            assert calls[-1] == (True, True, False)
+            assert m_merch.call_count == 0
+            assert m_sp.call_count == 0
+
+            bridge.ctx.last_snapshot_at = -1e9
+            bridge.ctx.last_home_at = None
+            bridge.get_state(include_buildings=True)
+            assert calls[-1] == (True, False, True)
+            assert m_merch.call_count == 0
+            assert m_sp.call_count == 0
+
+            bridge.ctx.last_snapshot_at = -1e9
+            bridge.ctx.last_home_at = None
+            bridge.get_state(include_buildings=True)
+            assert calls[-1] == (True, False, False)
+            assert m_merch.call_count == 1
+            assert m_sp.call_count == 0
+
+            bridge.ctx.last_snapshot_at = -1e9
+            bridge.ctx.last_home_at = None
+            bridge.get_state(include_buildings=True)
+            assert calls[-1] == (True, False, False)
             assert m_merch.call_count == 1
             assert m_sp.call_count == 1
-            assert spio_mock.call_count == 1
+            assert m_uni.call_count >= 1
+            assert m_alien.call_count >= 1
+            assert spio_mock.call_count >= 1
     finally:
         bridge.close()
 
@@ -305,6 +327,8 @@ def test_gate_detected_details_ledger_and_dashboard_latest_gate(tmp_path: Path) 
                 "requested_page": "internalBuildings",
                 "seconds_since_previous_gate_cleared": None,
                 "page_views_last_60s": 2,
+                "pages_last_hour": 2,
+                "pages_since_previous_gate": None,
                 "last_executed_action_kinds": ["BUILD", "RESEARCH", "TRAIN_SHIPS", "TRANSPORT", "ATTACK"],
             }
 
@@ -314,10 +338,12 @@ def test_gate_detected_details_ledger_and_dashboard_latest_gate(tmp_path: Path) 
             assert lg1["requested_page"] == "internalBuildings"
             assert lg1["seconds_since_previous_gate_cleared"] is None
             assert lg1["page_views_last_60s"] == 2
+            assert lg1["pages_last_hour"] == 2
+            assert lg1["pages_since_previous_gate"] is None
             assert lg1["last_executed_action_kinds"] == ["BUILD", "RESEARCH", "TRAIN_SHIPS", "TRANSPORT", "ATTACK"]
             assert "SECRET123" not in str(lg1["message"])
 
-            # Clear gate, restart bridge, verify seconds_since_previous_gate_cleared persists across restart
+            # Clear gate, restart bridge, verify gate intervals and page counters persist across restart
             fake_now[0] += 45.0
             bridge.handle_command({"command": "bot_control", "paused": False, "captcha_solved": True})
             bridge.close()
@@ -330,6 +356,7 @@ def test_gate_detected_details_ledger_and_dashboard_latest_gate(tmp_path: Path) 
                 assert cast(dict[str, object], delta0["latest_gate"])["command_kind"] == "tick_once"
 
                 fake_now[0] += 120.0
+                bridge2.ctx.page_limiter.record_view(3)
                 with command_context("galaxy_sweep"):
                     note_requested_page("internalGalaxy(2:15)")
                     note_requested_page("internalGalaxy")  # must not drop (2:15)
@@ -342,10 +369,14 @@ def test_gate_detected_details_ledger_and_dashboard_latest_gate(tmp_path: Path) 
                 assert det2["command_kind"] == "galaxy_sweep"
                 assert det2["requested_page"] == "internalGalaxy(2:15)"
                 assert det2["seconds_since_previous_gate_cleared"] == 120.0
+                assert det2["pages_since_previous_gate"] == 3
+                assert det2["pages_last_hour"] == 5
                 lg2 = cast(dict[str, object], bridge2.dashboard(refresh=False)["latest_gate"])
                 assert lg2["command_kind"] == "galaxy_sweep"
                 assert lg2["requested_page"] == "internalGalaxy(2:15)"
                 assert lg2["seconds_since_previous_gate_cleared"] == 120.0
+                assert lg2["pages_since_previous_gate"] == 3
+                assert lg2["pages_last_hour"] == 5
             finally:
                 bridge2.close()
         finally:

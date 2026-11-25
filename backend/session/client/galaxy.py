@@ -279,11 +279,11 @@ class GalaxyNavigator:
             and abs(eff_gal - cur_g) == 1
         ):
             landed, landed_coords = self._stepper.step_via_galaxy_arrow(
-                cur_g=cur_g, cur_s=cur_s, eff_gal=eff_gal, sys_arg=sys_arg, max_gal=max_gal
+                cur_g=cur_g, cur_s=cur_s, eff_gal=eff_gal, sys_arg=sys_arg, max_gal=max_gal, pace=pace
             )
         if not landed:
             landed, landed_coords = self._stepper.step_via_si_navigate(
-                cur_g=cur_g, cur_s=cur_s, eff_gal=eff_gal, sys_arg=sys_arg, max_gal=max_gal
+                cur_g=cur_g, cur_s=cur_s, eff_gal=eff_gal, sys_arg=sys_arg, max_gal=max_gal, pace=pace
             )
         if not landed and _allow_full_load:
             self._state.last_galaxy_nav_method = "full_load"

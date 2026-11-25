@@ -175,7 +175,9 @@ def _seed_active_window(bridge: GameApiBridge) -> None:
 def test_post_end_open_failure_and_refusal_raise_no_alert_and_no_cooldown(
     tmp_path: Path,
     pg_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(time, "time", lambda: SWEEP_FAIL_TS)
     bridge = GameApiBridge(db_url=pg_dsn, log_dir=tmp_path)
     try:
         assert bridge.ctx.db is not None
@@ -208,6 +210,8 @@ def test_post_end_open_failure_and_refusal_raise_no_alert_and_no_cooldown(
         bridge.close()
 
     # 2. Mid-window genuine trade failure (before ends - 120 s, page opened) STILL alerts + sets cooldown.
+    mid_ts = CLAIM_TS + 7200.0
+    monkeypatch.setattr(time, "time", lambda: mid_ts)
     bridge_mid = GameApiBridge(db_url=pg_dsn, log_dir=tmp_path)
     try:
         assert bridge_mid.ctx.db is not None
@@ -218,7 +222,6 @@ def test_post_end_open_failure_and_refusal_raise_no_alert_and_no_cooldown(
     bridge_mid2 = GameApiBridge(db_url=pg_dsn, log_dir=tmp_path)
     try:
         assert bridge_mid2.ctx.db is not None
-        mid_ts = CLAIM_TS + 7200.0
         live_fail = ExecutionResult(
             executed=False,
             dry_run=False,

@@ -6,6 +6,7 @@ Never imports ``combat``, ``db``, ``planner``, ``session``, or ``runtime``.
 
 from __future__ import annotations
 
+from backend.parsing._header import parse_header_resources, parse_header_unread_counts
 from backend.parsing._universe_events import parse_universe_events
 from backend.parsing.account_pages import (
     parse_daily_login_bonus,
@@ -127,6 +128,13 @@ from backend.parsing.synth import (
     SynthState,
     parse_synth_page,
 )
+from backend.parsing.teleporter import (
+    TeleporterCandidate,
+    TeleporterPageData,
+    parse_teleporter_detail,
+    teleporter_candidate_to_dict,
+    teleporter_page_to_dict,
+)
 from backend.parsing.trade import (
     DEFAULT_TRADE_RATES,
     TRADE_RES_ID_TO_KEY,
@@ -184,6 +192,8 @@ __all__ = [
     "SynthPoints",
     "SynthSkill",
     "SynthState",
+    "TeleporterCandidate",
+    "TeleporterPageData",
     "TRADE_RES_ID_TO_KEY",
     "TRADE_RES_KEYS",
     "TRADE_RES_KEY_TO_ID",
@@ -221,6 +231,8 @@ __all__ = [
     "parse_economy_rates",
     "parse_galaxy_system_html",
     "parse_game_statistics",
+    "parse_header_resources",
+    "parse_header_unread_counts",
     "parse_home_metadata",
     "parse_inbox_messages_html",
     "parse_internal_fleet_slot_status",
@@ -239,6 +251,7 @@ __all__ = [
     "parse_spy_report_html",
     "parse_station_ships_spec",
     "parse_synth_page",
+    "parse_teleporter_detail",
     "parse_ticker_rates",
     "parse_trade_page",
     "parse_trade_resource_id",
@@ -251,5 +264,7 @@ __all__ = [
     "parse_unread_banner_count",
     "space_pass_control_to_dict",
     "space_pass_task_to_dict",
+    "teleporter_candidate_to_dict",
+    "teleporter_page_to_dict",
     "trade_page_to_dict",
 ]

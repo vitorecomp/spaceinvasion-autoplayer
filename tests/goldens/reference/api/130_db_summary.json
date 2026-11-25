@@ -31,13 +31,13 @@
     "galaxy_slot_history": 48,
     "galaxy_slots": 48,
     "game_messages": 1,
-    "hourly_production_history": 3,
+    "hourly_production_history": 2,
     "latest_state_hot": 1,
     "loot_recycle_hourly": 0,
     "manual_queue": 2,
     "manual_queue_events": 5,
-    "plan_eval_samples": 2,
-    "planet_snapshots": 8,
+    "plan_eval_samples": 1,
+    "planet_snapshots": 5,
     "raid_history": 0,
     "rank_snapshots": 2,
     "recycle_reports": 0,
@@ -83,7 +83,7 @@
      "source": "api",
      "target_level": null,
      "target_name": "Save -> 03:120:08",
-     "ts": 1700000120.0
+     "ts": 1700000060.0
     },
     {
      "command": "tick_once",
@@ -97,7 +97,7 @@
      "source": "api",
      "target_level": null,
      "target_name": "Save -> 03:120:11",
-     "ts": 1700000120.0
+     "ts": 1700000060.0
     },
     {
      "command": "tick_once",
@@ -469,10 +469,10 @@
      "galaxy_scan_history": 3,
      "galaxy_slot_history": 48,
      "game_messages": 1,
-     "hourly_production_history": 3,
+     "hourly_production_history": 2,
      "manual_queue_events": 5,
-     "plan_eval_samples": 2,
-     "planet_snapshots": 8,
+     "plan_eval_samples": 1,
+     "planet_snapshots": 5,
      "raid_history": 0,
      "rank_snapshots": 2,
      "recycle_reports": 0,
@@ -482,7 +482,7 @@
      "state_snapshots": 1,
      "universe_research_max_history": 0
     },
-    "history_total_rows": 114,
+    "history_total_rows": 109,
     "hot": [
      "meta",
      "latest_state_hot",

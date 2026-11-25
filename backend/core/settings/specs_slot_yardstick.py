@@ -81,6 +81,22 @@ SLOT_YARDSTICK_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="flight_page_cost_enabled",
+        title="Flight Page-Cost Guard (Recycles)",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Skip non-event known-amount RECYCLE fields worth less than measured pages * page_price_res.",
+        mechanics_help=(
+            "Prices 1 browser page from rolling 7-day anti-bot gate downtime * fleet income / pages per gate "
+            "(clamped 1,500–12,000 res/page; 4,000 default when < 3 gates) and multiplies by rolling measured pages "
+            "per RECYCLE flight. Rejects known-amount non-event debris hauls worth less than that page cost; "
+            "leaves Rubblefields event clears, unknown-amount debris, P0 escapes, ATTACK, TRANSPORT, and SPY untouched."
+        ),
+    ),
+    SettingSpec(
         key="event_calendar_enabled",
         title="Weekly Event Calendar Dispatch",
         group="combat",

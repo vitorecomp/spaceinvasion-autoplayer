@@ -385,7 +385,7 @@ def test_commander_loop_captcha_passive_wait_reconnect_and_rate_limit(tmp_path: 
     assert api_cap.bot_ctrl_calls == 2
     assert api_cap.get_state_calls == []
     assert api_cap.commands_sent == []
-    assert sleeps == [10.0]
+    assert sleeps == [5.0]
     assert api_cap.closed
 
     api_login = _FakeApi(
@@ -403,7 +403,7 @@ def test_commander_loop_captcha_passive_wait_reconnect_and_rate_limit(tmp_path: 
         sleep_fn=sleeps_login.append,
         monotonic_fn=lambda: 100.0,
     )
-    assert rc_login == 0 and sleeps_login == [10.0]
+    assert rc_login == 0 and sleeps_login == [5.0]
 
     # When resuming_from_gate is active and commander already read buildings earlier,
     # the first post-gate loop tick requests get_state(include_buildings=False).

@@ -13,6 +13,7 @@ from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, saniti
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
 from backend.runtime.bridge._sweep_finalize import run_galaxy_sweep_workflow
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, resolve_ctx_home_galaxy
+from backend.runtime.bridge._sweep_need import has_ready_p0_or_p1_action_for_ctx
 from backend.runtime.bridge._sweep_smart import (
     has_urgent_p0_escape_flight_for_ctx,
     merge_smart_sweep_summary_for_ctx,
@@ -44,17 +45,21 @@ class GalaxySweepService:
         self._intel_sync = intel_sync
         self._lifecycle = lifecycle
         self._on_has_urgent_p0_escape: Callable[[], tuple[bool, str]] | None = None
+        self._on_has_ready_p0_or_p1: Callable[[], tuple[bool, str]] | None = None
         self._on_publish_snapshot: Callable[[], None] | None = None
 
     def bind_hooks(
         self,
         *,
         on_has_urgent_p0_escape: Callable[[], tuple[bool, str]] | None = None,
+        on_has_ready_p0_or_p1: Callable[[], tuple[bool, str]] | None = None,
         on_publish_snapshot: Callable[[], None] | None = None,
     ) -> None:
         """Bind optional post-construction collaborator callbacks explicitly."""
         if on_has_urgent_p0_escape is not None:
             self._on_has_urgent_p0_escape = on_has_urgent_p0_escape
+        if on_has_ready_p0_or_p1 is not None:
+            self._on_has_ready_p0_or_p1 = on_has_ready_p0_or_p1
         if on_publish_snapshot is not None:
             self._on_publish_snapshot = on_publish_snapshot
 
@@ -72,6 +77,12 @@ class GalaxySweepService:
         if self._on_has_urgent_p0_escape is not None:
             return self._on_has_urgent_p0_escape()
         return has_urgent_p0_escape_flight_for_ctx(self._ctx)
+
+    def has_ready_p0_or_p1_action_locked(self) -> tuple[bool, str]:
+        """Return `(True, reason)` when any executable P0 or P1 action must defer automatic sweeps."""
+        if self._on_has_ready_p0_or_p1 is not None:
+            return self._on_has_ready_p0_or_p1()
+        return has_ready_p0_or_p1_action_for_ctx(self._ctx)
 
     def sweep_views_last_60s(self) -> int:
         """Return the number of galaxy sweep XHR steps recorded within the last 60 seconds."""
@@ -342,6 +353,7 @@ class GalaxySweepService:
             save_state_fn=lambda upd, ts: self.save_galaxy_sweep_state_locked(upd, ts=ts),
             sweep_views_fn=self.sweep_views_last_60s,
             has_p0_escape_fn=self.has_urgent_p0_escape_flight_locked,
+            has_p0_p1_ready_fn=self.has_ready_p0_or_p1_action_locked,
             on_publish_snapshot=self._on_publish_snapshot,
         )
 
@@ -350,6 +362,7 @@ class GalaxySweepService:
             self._ctx,
             get_state_fn=self.get_galaxy_sweep_state_locked,
             has_p0_escape_fn=self.has_urgent_p0_escape_flight_locked,
+            has_p0_p1_ready_fn=self.has_ready_p0_or_p1_action_locked,
             run_sweep_fn=self.run_galaxy_sweep,
         )
 

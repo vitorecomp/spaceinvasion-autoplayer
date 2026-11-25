@@ -13,11 +13,12 @@ from backend.core.model import count_allocated_normal_planets
 from backend.core.page_purpose import command_context
 from backend.parsing import extract_galaxy_system_coords, parse_galaxy_system_html
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import safe_api_float
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url, is_real_client_method
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
+from backend.runtime.bridge._sweep_format import compute_inter_page_wait
+from backend.runtime.bridge._sweep_need import check_auto_sweep_blocked_locked
 from backend.runtime.bridge._sweep_plan import SweepBatchPlan, SweepRunCounters
 from backend.runtime.bridge._sweep_smart import update_live_smart_summary_for_sector
 from backend.runtime.bridge.intel_sync import IntelSyncService
@@ -111,7 +112,7 @@ def wait_sweep_pacing(
     ctx: BridgeContext,
     duration_s: float,
     *,
-    is_manual: bool,
+    enforce_scan_toggle: bool,
     priority: str,
 ) -> bool:
     """Sleep for `duration_s` while waking immediately on stop, preemption, pause, or disable."""
@@ -123,7 +124,7 @@ def wait_sweep_pacing(
         or ctx.sweep_preempt_event.is_set()
         or bool(ctx.bot_control.get("captcha_blocked"))
         or (bool(ctx.bot_control.get("paused")) and priority != "interactive")
-        or (not is_manual and not bool(ctx.strategy_config.allow_galaxy_scan))
+        or (enforce_scan_toggle and not bool(ctx.strategy_config.allow_galaxy_scan))
     ):
         return True
     stop_ev = ctx.sweep_stop_event
@@ -140,7 +141,7 @@ def wait_for_xhr_budget(
     prev_coords: tuple[int, int] | None,
     cur_gal: int,
     cur_sys: int,
-    is_manual: bool,
+    enforce_scan_toggle: bool,
     priority: str,
     pure_arrows: bool = False,
     sweep_views_fn: Callable[[], int],
@@ -158,16 +159,16 @@ def wait_for_xhr_budget(
             ctx.sweep_preempt_event.is_set()
             or bool(ctx.bot_control.get("captcha_blocked"))
             or (bool(ctx.bot_control.get("paused")) and priority != "interactive")
-            or (not is_manual and not bool(ctx.strategy_config.allow_galaxy_scan))
+            or (enforce_scan_toggle and not bool(ctx.strategy_config.allow_galaxy_scan))
         ):
             break
         rem_rl = ctx.rate_limit_remaining()
-        total_60s = ctx.page_limiter.views_last_60s() + sweep_views_fn()
+        total_60s = max(ctx.page_limiter.views_last_60s(), sweep_views_fn())
         sweep_cap = max(6, int(ctx.page_limiter.max_views_per_minute))
         if rem_rl <= 0.0 and (pure_arrows or (total_60s + needed_xhr) <= sweep_cap):
             break
         sleep_s = max(1.0, min(5.0, rem_rl if rem_rl > 0.0 else random.uniform(1.1, 2.2)))
-        if wait_sweep_pacing(ctx, sleep_s, is_manual=is_manual, priority=priority):
+        if wait_sweep_pacing(ctx, sleep_s, enforce_scan_toggle=enforce_scan_toggle, priority=priority):
             break
 
 
@@ -234,26 +235,32 @@ def execute_single_sweep_step(
     cur_sys: int,
     priority: str,
     is_manual: bool,
+    enforce_scan_toggle: bool | None = None,
     has_p0_escape_fn: Callable[[], tuple[bool, str]],
+    has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
     on_publish_snapshot: Callable[[], None] | None,
 ) -> str | None:
     """Acquire `ctx.lock`, check abort invariants, fetch one sector page, and record slots."""
+    eff_toggle = (not is_manual) if enforce_scan_toggle is None else enforce_scan_toggle
     with ctx.lock:
         if ctx.sweep_preempt_event.is_set():
             return str(ctx.sweep_preempt_reason or "Preempted by P0 emergency Escape Flight.")
         p0_urg, p0_rsn = has_p0_escape_fn()
         if p0_urg:
             return p0_rsn
+        blocked_auto, auto_rsn, _ = check_auto_sweep_blocked_locked(
+            ctx, is_manual=is_manual, has_p0_p1_ready_fn=has_p0_p1_ready_fn, sweep_mode=batch.sweep_mode or None
+        )
+        if blocked_auto:
+            return auto_rsn
         if ctx.bot_control.get("captcha_blocked"):
             return str(ctx.bot_control.get("captcha_message") or "CAPTCHA active")
         if ctx.bot_control.get("paused") and priority != "interactive":
             return "Bot paused via operator UI."
-        if not is_manual and not bool(ctx.strategy_config.allow_galaxy_scan):
+        if eff_toggle and not bool(ctx.strategy_config.allow_galaxy_scan):
             return "Galaxy scans suspended via operator UI."
         ctx.raise_if_rate_limited()
-        allocated_now = count_allocated_normal_planets(ctx.last_state)
-        max_cap = effective_max_planets(ctx)
-        collect_colonies = bool(allocated_now < max_cap)
+        collect_colonies = bool(count_allocated_normal_planets(ctx.last_state) < effective_max_planets(ctx))
 
         def _on_inter(inter_html: str, ig: int, isys: int) -> None:
             record_sweep_page_locked(
@@ -310,26 +317,6 @@ def execute_single_sweep_step(
     return None
 
 
-def _compute_inter_page_wait(
-    ctx: BridgeContext,
-    batch: SweepBatchPlan,
-    *,
-    delay_range: tuple[float, float] | None,
-    lo_d: float,
-    hi_d: float,
-    prev_step_mono: float | None,
-) -> float:
-    if delay_range is not None:
-        return random.uniform(lo_d, hi_d)
-    if batch.pure_arrows or batch.sweep_mode == "home":
-        min_d = max(0.0, min(60.0, safe_api_float(ctx.strategy_config.home_galaxy_min_page_delay_seconds, 0.15)))
-        elapsed = (time.monotonic() - prev_step_mono) if prev_step_mono is not None else min_d
-        return max(0.0, min_d - elapsed)
-    base_d = max(0.2, min(60.0, safe_api_float(ctx.strategy_config.galaxy_scan_click_delay_seconds, 1.5)))
-    jit = max(0.0, min(30.0, safe_api_float(ctx.strategy_config.galaxy_scan_click_jitter_seconds, 0.6)))
-    return max(0.2, base_d + (random.uniform(-jit, jit) if jit > 0.0 else 0.0))
-
-
 def run_sweep_pages_loop(
     ctx: BridgeContext,
     intel_sync: IntelSyncService,
@@ -340,11 +327,14 @@ def run_sweep_pages_loop(
     delay_range: tuple[float, float] | None,
     priority: str,
     is_manual: bool,
+    enforce_scan_toggle: bool | None = None,
     sweep_views_fn: Callable[[], int],
     has_p0_escape_fn: Callable[[], tuple[bool, str]],
+    has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
     on_publish_snapshot: Callable[[], None] | None,
 ) -> str | None:
     """Iterate planned sweep targets with randomized pacing, XHR throttling, and abort guards."""
+    eff_toggle = (not is_manual) if enforce_scan_toggle is None else enforce_scan_toggle
     lo_d = max(0.0, float(min(delay_range[0], delay_range[1]))) if delay_range is not None else 0.0
     hi_d = max(lo_d, float(max(delay_range[0], delay_range[1]))) if delay_range is not None else 0.0
     has_pacing = (delay_range is None) or (hi_d > 0.0)
@@ -356,13 +346,21 @@ def run_sweep_pages_loop(
                 return "Sweep stopped on shutdown."
             if ctx.sweep_preempt_event.is_set():
                 return str(ctx.sweep_preempt_reason or "Preempted by P0 emergency Escape Flight.")
-            if not is_manual and not bool(ctx.strategy_config.allow_galaxy_scan):
+            if eff_toggle and not bool(ctx.strategy_config.allow_galaxy_scan):
                 return "Galaxy scans suspended via operator UI."
             if step_idx > 0 and has_pacing:
-                wait_jitter = _compute_inter_page_wait(
-                    ctx, batch, delay_range=delay_range, lo_d=lo_d, hi_d=hi_d, prev_step_mono=prev_step_mono
+                wait_jitter = compute_inter_page_wait(
+                    ctx,
+                    pure_arrows=batch.pure_arrows,
+                    sweep_mode=batch.sweep_mode,
+                    delay_range=delay_range,
+                    lo_d=lo_d,
+                    hi_d=hi_d,
+                    prev_step_mono=prev_step_mono,
                 )
-                if wait_jitter > 0.0 and wait_sweep_pacing(ctx, wait_jitter, is_manual=is_manual, priority=priority):
+                if wait_jitter > 0.0 and wait_sweep_pacing(
+                    ctx, wait_jitter, enforce_scan_toggle=eff_toggle, priority=priority
+                ):
                     if ctx.sweep_stop_event.is_set():
                         return "Sweep stopped on shutdown."
             if has_pacing:
@@ -371,7 +369,7 @@ def run_sweep_pages_loop(
                     prev_coords=counters.prev_browser_coords,
                     cur_gal=cur_gal,
                     cur_sys=cur_sys,
-                    is_manual=is_manual,
+                    enforce_scan_toggle=eff_toggle,
                     priority=priority,
                     pure_arrows=batch.pure_arrows,
                     sweep_views_fn=sweep_views_fn,
@@ -389,7 +387,9 @@ def run_sweep_pages_loop(
                 cur_sys=cur_sys,
                 priority=priority,
                 is_manual=is_manual,
+                enforce_scan_toggle=eff_toggle,
                 has_p0_escape_fn=has_p0_escape_fn,
+                has_p0_p1_ready_fn=has_p0_p1_ready_fn,
                 on_publish_snapshot=on_publish_snapshot,
             )
             if abort is not None:

@@ -1,0 +1,142 @@
+"""Rolling 7-day PostgreSQL query feeding `compute_page_cost_economics`."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import json
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from backend.core.page_cost import (
+    PAGE_COST_TRACKED_KINDS,
+    PAGE_COST_WINDOW_SECONDS,
+    GateEventRow,
+    LootBucketRow,
+    PageSample,
+    compute_page_cost_economics,
+    default_page_cost_economics,
+)
+from backend.db.models import (
+    ActionHistory,
+    GalaxyScanHistory,
+    HourlyProductionHistory,
+    LootRecycleHourly,
+    PlanEvalSample,
+    RuntimeEvent,
+)
+from backend.db.repos._helpers import to_float, to_int
+
+_LEAD_SECONDS: float = 7_200.0
+
+
+def _extract_page_sample(ts: float, raw_empire: object) -> PageSample | None:
+    obj: object = raw_empire
+    if isinstance(raw_empire, str) and raw_empire.strip():
+        try:
+            obj = json.loads(raw_empire)
+        except (ValueError, TypeError):
+            return None
+    if not isinstance(obj, Mapping):
+        return None
+    rt = obj.get("runtime")
+    boot_id = str(rt.get("boot_id") or "") if isinstance(rt, Mapping) else ""
+    pages = obj.get("pages")
+    by_p = pages.get("by_purpose") if isinstance(pages, Mapping) else None
+    if not isinstance(by_p, Mapping) or not by_p:
+        return None
+    clean: dict[str, float] = {}
+    for k, v in by_p.items():
+        fv = to_float(v, 0.0)
+        if fv > 0.0:
+            clean[str(k)] = fv
+    if not clean:
+        return None
+    return (float(ts), boot_id, clean)
+
+
+def query_page_cost_economics_7d(session: Session, *, now: float) -> dict[str, object]:
+    """Query 7-day gate downtime, page ledger, income, and mission counts for `page_cost_economics`."""
+    eff_now = float(now)
+    win_start = max(0.0, eff_now - PAGE_COST_WINDOW_SECONDS)
+    lead_start = max(0.0, win_start - _LEAD_SECONDS)
+
+    raw_samples = session.execute(
+        select(PlanEvalSample.ts, PlanEvalSample.empire_json)
+        .where(PlanEvalSample.ts >= lead_start, PlanEvalSample.ts <= eff_now + 60.0)
+        .order_by(PlanEvalSample.ts.asc(), PlanEvalSample.id.asc())
+    ).all()
+    page_samples: list[PageSample] = []
+    for ts_v, emp_raw in raw_samples:
+        ps = _extract_page_sample(to_float(ts_v, 0.0), emp_raw)
+        if ps is not None:
+            page_samples.append(ps)
+
+    valid_ts = [s[0] for s in page_samples if win_start <= s[0] < eff_now]
+    if not valid_ts:
+        return default_page_cost_economics()
+    eff_start = valid_ts[0]
+
+    gscan_rows = session.execute(
+        select(GalaxyScanHistory.ts)
+        .where(GalaxyScanHistory.ts >= eff_start, GalaxyScanHistory.ts <= eff_now + 60.0)
+        .order_by(GalaxyScanHistory.ts.asc(), GalaxyScanHistory.id.asc())
+    ).all()
+    gscan_ts = [to_float(r[0], 0.0) for r in gscan_rows]
+
+    gate_rows = session.execute(
+        select(RuntimeEvent.ts, RuntimeEvent.kind)
+        .where(
+            RuntimeEvent.kind.in_(("gate_detected", "gate_cleared")),
+            RuntimeEvent.ts >= max(0.0, eff_start - _LEAD_SECONDS),
+            RuntimeEvent.ts <= eff_now + 60.0,
+        )
+        .order_by(RuntimeEvent.ts.asc(), RuntimeEvent.id.asc())
+    ).all()
+    gate_events: list[GateEventRow] = [(to_float(r[0], 0.0), str(r[1] or "")) for r in gate_rows]
+
+    series_rows = session.execute(
+        select(HourlyProductionHistory.recorded_at)
+        .where(
+            HourlyProductionHistory.recorded_at >= max(0.0, eff_start - _LEAD_SECONDS),
+            HourlyProductionHistory.recorded_at <= eff_now + 60.0,
+        )
+        .order_by(HourlyProductionHistory.minute_bucket.asc())
+    ).all()
+    series_ts = [to_float(r[0], 0.0) for r in series_rows]
+
+    loot_rows = session.execute(
+        select(LootRecycleHourly.hour_bucket, LootRecycleHourly.stolen_total, LootRecycleHourly.recycled_total)
+        .where(
+            LootRecycleHourly.hour_bucket >= int(max(0.0, eff_start - 3600.0)),
+            LootRecycleHourly.hour_bucket <= int(eff_now + 3600.0),
+        )
+        .order_by(LootRecycleHourly.hour_bucket.asc())
+    ).all()
+    loot: list[LootBucketRow] = [(to_float(r[0], 0.0), to_float(r[1], 0.0), to_float(r[2], 0.0)) for r in loot_rows]
+
+    act_rows = session.execute(
+        select(ActionHistory.kind, func.count(ActionHistory.id))
+        .where(
+            ActionHistory.executed == 1,
+            ActionHistory.dry_run == 0,
+            ActionHistory.kind.in_(PAGE_COST_TRACKED_KINDS),
+            ActionHistory.ts >= eff_start,
+            ActionHistory.ts <= eff_now + 60.0,
+        )
+        .group_by(ActionHistory.kind)
+    ).all()
+    action_counts = {str(r[0] or "").upper(): max(0, to_int(r[1], 0)) for r in act_rows}
+
+    return compute_page_cost_economics(
+        page_samples,
+        gscan_ts,
+        gate_events,
+        series_ts,
+        loot,
+        action_counts,
+        now_ts=eff_now,
+    )
+
+
+__all__ = ["query_page_cost_economics_7d"]

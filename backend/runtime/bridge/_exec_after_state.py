@@ -13,11 +13,14 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._message_hygiene import note_attack_dispatched_for_messages
 from backend.runtime.bridge._space_pass import get_space_pass_status
+from backend.runtime.bridge._state_freshness import note_planet_page_seen
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.specialization import get_specialization_dashboard_status
 from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.teleporter_status import get_teleporter_status
 from backend.session.client import GameBrowserClient, is_server_rate_limit_html
 from backend.session.executor import ExecutionResult
 
@@ -30,7 +33,8 @@ _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
         "planned_power planned_capacity expected_rewards invisible_attack last_alien_flight_error "
         "att si_galaxy si_sun result_type has_result has_position has_start_time result_galaxy "
         "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls "
-        "probe verdict"
+        "probe verdict page_text from_particles_before from_particles_after "
+        "to_particles_before to_particles_after cargo_moved"
     ).split()
 )
 
@@ -259,6 +263,15 @@ def refresh_after_state_and_plan(
     after_state: GameState | None = None
     res_updated = res.updated_state
     valid_obs_pid, obs_conf_bool = _extract_valid_observed_planet(res)
+    if res.executed and not dry_run:
+        note_planet_page_seen(ctx, res.action.planet_id)
+        if state.tutorial is not None and not state.tutorial.can_complete and res.action.kind != "CLAIM_TUTORIAL":
+            ctx.last_home_at = None
+        if res.action.kind == "SPY":
+            ctx.pending_spy_sync = True
+            ctx.last_spy_dispatched_at = time.monotonic()
+        elif res.action.kind in ("ATTACK", "ALIEN_ATTACK"):
+            note_attack_dispatched_for_messages(ctx)
 
     if res.executed and res.action.kind in (
         "SCAN_GALAXY",
@@ -293,7 +306,13 @@ def refresh_after_state_and_plan(
     else:
         state_to_record = res_updated if (not dry_run and isinstance(res_updated, GameState)) else state
         obs_flag = False
-        track_obs = (not dry_run) or res.action.kind in ("CANCEL_RESEARCH", "SPACE_PASS_CLAIM", "MERCHANT_TRADE")
+        track_obs = (not dry_run) or res.action.kind in (
+            "CANCEL_RESEARCH",
+            "SPACE_PASS_CLAIM",
+            "MERCHANT_TRADE",
+            "TELEPORTER_INSPECT",
+            "TELEPORTER_JUMP",
+        )
         if track_obs and obs_conf_bool is True:
             obs_flag = True
             if (
@@ -370,6 +389,8 @@ def build_execution_summary(
             summary["merchant_status"] = get_merchant_public_status(ctx)
     if res.action.kind == "SPECIALIZATION_SPEND":
         summary["specialization"] = get_specialization_dashboard_status(ctx)
+    if res.action.kind in ("TELEPORTER_INSPECT", "TELEPORTER_JUMP"):
+        summary["teleporter"] = get_teleporter_status(ctx)
     if after_state is not None:
         enriched = hooks.on_attach_raid_stats(after_state) if hooks.on_attach_raid_stats is not None else after_state
         summary["state"] = sanitize_finite_json(asdict(enriched))

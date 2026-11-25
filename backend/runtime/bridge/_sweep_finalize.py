@@ -10,7 +10,13 @@ from backend.core.model import PlannedAction, count_allocated_normal_planets
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
-from backend.runtime.bridge._sweep_modes import apply_mode_sweep_completion_updates, resolve_ctx_home_galaxy
+from backend.runtime.bridge._sweep_format import sweep_skip_payload
+from backend.runtime.bridge._sweep_modes import (
+    apply_mode_sweep_completion_updates,
+    normalize_sweep_mode,
+    resolve_ctx_home_galaxy,
+)
+from backend.runtime.bridge._sweep_need import check_sweep_start_preconditions
 from backend.runtime.bridge._sweep_plan import (
     SweepBatchPlan,
     SweepRunCounters,
@@ -125,6 +131,7 @@ def _build_sweep_state_updates(
         sweep_started_ts=sweep_started_ts,
         now_done=now_done,
         aborted_reason=aborted_reason,
+        next_cursor_sys=cur_sys,
     )
     return updates
 
@@ -214,41 +221,6 @@ def finalize_live_sweep(
     return sanitize_json_dict(payload)
 
 
-def _sweep_skip_payload(dry_run: bool, message: str, sw: dict[str, object], **extra: object) -> dict[str, object]:
-    return sanitize_json_dict(
-        {
-            "ok": True,
-            "command": "galaxy_sweep",
-            "executed": False,
-            "dry_run": dry_run,
-            "message": message,
-            "galaxy_sweep": sw,
-            **extra,
-        }
-    )
-
-
-def _check_sweep_start_preconditions(
-    ctx: BridgeContext,
-    *,
-    dry_run: bool,
-    get_state_fn: Callable[..., dict[str, object]],
-    has_p0_escape_fn: Callable[[], tuple[bool, str]],
-) -> dict[str, object] | None:
-    with ctx.lock:
-        if ctx.bot_control.get("captcha_blocked"):
-            return _sweep_skip_payload(
-                dry_run,
-                "Paused for CAPTCHA — confirm solved in UI before sweeping galaxy.",
-                get_state_fn(),
-                captcha_blocked=True,
-            )
-        p0_urg, p0_rsn = has_p0_escape_fn() if not dry_run else (False, "")
-        if p0_urg:
-            return _sweep_skip_payload(False, p0_rsn, get_state_fn(), preempted=True)
-    return None
-
-
 def _init_sweep_batch_locked(
     ctx: BridgeContext,
     *,
@@ -262,6 +234,7 @@ def _init_sweep_batch_locked(
     sweep_started_ts: float,
     get_state_fn: Callable[..., dict[str, object]],
     save_state_fn: Callable[[Mapping[str, object], float | None], dict[str, object]],
+    has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
 ) -> SweepBatchPlan:
     with ctx.lock:
         ctx.sweep_preempt_event.clear()
@@ -272,12 +245,16 @@ def _init_sweep_batch_locked(
             ctx.sweep_is_manual = is_manual
             ctx.sweep_done_event.clear()
         sw_state = get_state_fn(now_ts=sweep_started_ts, include_smart=False)
+        overdue_only = (
+            (not is_manual) and (not dry_run) and has_p0_p1_ready_fn is not None and bool(has_p0_p1_ready_fn()[0])
+        )
         batch = prepare_sweep_batch_locked(
             ctx,
             sw_state,
             mode=mode,
             reset_cursor=reset_cursor,
             is_manual=is_manual,
+            overdue_only=overdue_only,
             pages=pages,
             galaxy=galaxy,
             start_system=start_system,
@@ -327,21 +304,31 @@ def run_galaxy_sweep_workflow(
     save_state_fn: Callable[[Mapping[str, object], float | None], dict[str, object]],
     sweep_views_fn: Callable[[], int],
     has_p0_escape_fn: Callable[[], tuple[bool, str]],
+    has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
     on_publish_snapshot: Callable[[], None] | None,
 ) -> dict[str, object]:
     """Execute one complete dry-run or live galaxy sweep batch safely."""
-    early = _check_sweep_start_preconditions(
-        ctx, dry_run=dry_run, get_state_fn=get_state_fn, has_p0_escape_fn=has_p0_escape_fn
+    enforce_scan_toggle = (automatic or bool(ctx.strategy_config.allow_galaxy_scan)) and priority != "interactive"
+    is_manual = bool(manual) if manual is not None else (not bool(automatic))
+    eff_mode = normalize_sweep_mode(mode) or (
+        "home" if (pages is None and galaxy is None and start_system is None) else None
+    )
+    early = check_sweep_start_preconditions(
+        ctx,
+        dry_run=dry_run,
+        is_manual=is_manual,
+        sweep_mode=eff_mode,
+        get_state_fn=get_state_fn,
+        has_p0_escape_fn=has_p0_escape_fn,
+        has_p0_p1_ready_fn=has_p0_p1_ready_fn,
     )
     if early is not None:
         return early
     if not ctx.sweep_run_lock.acquire(blocking=False):
         with ctx.lock:
             cur_st = get_state_fn()
-        return _sweep_skip_payload(dry_run, "Galaxy sweep is already in progress.", cur_st, in_progress=True)
+        return sweep_skip_payload(dry_run, "Galaxy sweep is already in progress.", cur_st, in_progress=True)
     sweep_started_ts = round(time.time(), 3)
-    enforce_scan_toggle = (automatic or bool(ctx.strategy_config.allow_galaxy_scan)) and priority != "interactive"
-    is_manual = bool(manual) if manual is not None else (not enforce_scan_toggle)
     try:
         batch = _init_sweep_batch_locked(
             ctx,
@@ -355,6 +342,7 @@ def run_galaxy_sweep_workflow(
             sweep_started_ts=sweep_started_ts,
             get_state_fn=get_state_fn,
             save_state_fn=save_state_fn,
+            has_p0_p1_ready_fn=has_p0_p1_ready_fn,
         )
         if dry_run:
             with ctx.lock:
@@ -370,8 +358,10 @@ def run_galaxy_sweep_workflow(
                 delay_range=delay_range,
                 priority=priority,
                 is_manual=is_manual,
+                enforce_scan_toggle=enforce_scan_toggle,
                 sweep_views_fn=sweep_views_fn,
                 has_p0_escape_fn=has_p0_escape_fn,
+                has_p0_p1_ready_fn=has_p0_p1_ready_fn,
                 on_publish_snapshot=on_publish_snapshot,
             )
             if batch.sweep_targets

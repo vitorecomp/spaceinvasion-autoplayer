@@ -200,6 +200,8 @@ SUPPORTED_EXECUTOR_KINDS: frozenset[str] = frozenset(
         "SPACE_PASS_CLAIM",
         "SPECIALIZATION_SPEND",
         "MERCHANT_TRADE",
+        "TELEPORTER_INSPECT",
+        "TELEPORTER_JUMP",
         "RESEARCH",
         "CANCEL_RESEARCH",
         "ALIEN_WAVE_SETUP",
@@ -217,17 +219,6 @@ SUPPORTED_EXECUTOR_KINDS: frozenset[str] = frozenset(
         "ATTACK",
     }
 )
-TARGET_ID_REQUIRED_KINDS: frozenset[str] = frozenset(
-    {
-        "BUILD",
-        "DEMOLISH_BUILDING",
-        "RESEARCH",
-        "CANCEL_RESEARCH",
-        "BUILD_SHIP",
-        "THROTTLE_BUILDING",
-        "ACTIVATE_BUILDING_UPGRADE",
-    }
-)
 DRY_INSPECT_KINDS: frozenset[str] = frozenset(
     {
         "CANCEL_RESEARCH",
@@ -238,5 +229,18 @@ DRY_INSPECT_KINDS: frozenset[str] = frozenset(
         "SPACE_PASS_CLAIM",
         "SPECIALIZATION_SPEND",
         "MERCHANT_TRADE",
+        "TELEPORTER_INSPECT",
+        "TELEPORTER_JUMP",
+    }
+)
+TARGET_ID_REQUIRED_KINDS: frozenset[str] = frozenset(
+    {
+        "BUILD",
+        "DEMOLISH_BUILDING",
+        "RESEARCH",
+        "CANCEL_RESEARCH",
+        "BUILD_SHIP",
+        "THROTTLE_BUILDING",
+        "ACTIVATE_BUILDING_UPGRADE",
     }
 )

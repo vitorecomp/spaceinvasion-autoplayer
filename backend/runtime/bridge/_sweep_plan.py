@@ -200,6 +200,7 @@ def _prepare_explicit_mode_batch(
     start_system: int | None,
     reset_cursor: bool,
     is_manual: bool,
+    overdue_only: bool = False,
     sweep_started_ts: float,
     allocated_normal: int,
 ) -> SweepBatchPlan:
@@ -221,6 +222,8 @@ def _prepare_explicit_mode_batch(
         start_system=start_system,
         reset_cursor=reset_cursor,
         sweep_started_ts=sweep_started_ts,
+        is_manual=is_manual,
+        overdue_only=overdue_only,
     )
     cur_gal, cur_sys = targets[0] if targets else (owned_gals[0], 1)
     known_keys, scan_gal_set = _scan_scope_sets(ctx, summary, owned_gals)
@@ -254,6 +257,7 @@ def prepare_sweep_batch_locked(
     mode: str | None = None,
     reset_cursor: bool = False,
     is_manual: bool = False,
+    overdue_only: bool = False,
     pages: int | None,
     galaxy: int | None,
     start_system: int | None,
@@ -274,6 +278,7 @@ def prepare_sweep_batch_locked(
             start_system=start_system,
             reset_cursor=reset_cursor,
             is_manual=is_manual,
+            overdue_only=overdue_only,
             sweep_started_ts=sweep_started_ts,
             allocated_normal=allocated_normal,
         )

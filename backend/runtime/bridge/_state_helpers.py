@@ -11,9 +11,44 @@ from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._gate_hygiene import (
+    PostGateSyncPermit,
+    build_post_gate_sync_eligibility,
+    consume_post_gate_tick_sync,
+    has_post_gate_deferred_syncs,
+    is_post_gate_sync_allowed,
+    plan_post_gate_tick_sync,
+)
 from backend.runtime.bridge._helpers import safe_api_int
+from backend.runtime.bridge._state_freshness import (
+    PLANET_REFRESH_COOLDOWN_SECONDS,
+    should_fetch_home_page,
+    should_fetch_planet_buildings,
+)
 from backend.runtime.bridge._state_offers import enrich_raid_target_rows
 from backend.session.client import GameBrowserClient
+
+
+def resolve_state_read_plan(
+    ctx: BridgeContext,
+    *,
+    include_buildings: bool,
+    now: float,
+) -> tuple[bool, bool, bool, bool, bool, PostGateSyncPermit]:
+    """Resolve `(eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit)`."""
+    from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
+
+    fast_resume = is_post_gate_fast_resume(ctx)
+    eff_buildings = should_fetch_planet_buildings(ctx, include_buildings=include_buildings, now_mono=now)
+    eff_home = should_fetch_home_page(ctx, now_mono=now)
+    if fast_resume:
+        return eff_buildings, eff_home, False, False, True, PostGateSyncPermit()
+    if has_post_gate_deferred_syncs(ctx):
+        permit = plan_post_gate_tick_sync(ctx, eligible_syncs=build_post_gate_sync_eligibility(ctx))
+        p_res, p_ship = permit.allowed_sync == "research", permit.allowed_sync == "shipyard"
+        return eff_buildings, eff_home, p_res, p_ship, False, permit
+    need_res, need_ship = compute_snapshot_sync_flags(ctx, include_buildings=include_buildings, now=now)
+    return eff_buildings, eff_home, need_res, need_ship, False, PostGateSyncPermit()
 
 
 def compute_snapshot_sync_flags(ctx: BridgeContext, *, include_buildings: bool, now: float) -> tuple[bool, bool]:
@@ -23,12 +58,12 @@ def compute_snapshot_sync_flags(ctx: BridgeContext, *, include_buildings: bool, 
     last_active = ctx.last_state.active_planet() if ctx.last_state is not None else None
     has_cached_ships = bool(last_active is not None and last_active.ship_offers)
     eff_res_ttl = (
-        max(BridgeConstants.RESEARCH_SYNC_TTL_S, batch_iv * 3.0)
+        max(PLANET_REFRESH_COOLDOWN_SECONDS, BridgeConstants.RESEARCH_SYNC_TTL_S, batch_iv * 3.0)
         if has_cached_res
         else BridgeConstants.RESEARCH_SYNC_TTL_S
     )
     eff_ship_ttl = (
-        max(BridgeConstants.SHIPYARD_SYNC_TTL_S, batch_iv * 3.0)
+        max(PLANET_REFRESH_COOLDOWN_SECONDS, BridgeConstants.SHIPYARD_SYNC_TTL_S, batch_iv * 3.0)
         if has_cached_ships
         else BridgeConstants.SHIPYARD_SYNC_TTL_S
     )
@@ -296,23 +331,24 @@ def run_post_snapshot_syncs(
 ) -> None:
     """Record last seen browser URL and run throttled normal-priority universe and alien syncs."""
     try:
-        drv = client.driver
-    except AttributeError:
-        drv = None
-    if drv is not None:
-        cur_u = str(drv.current_url or "")
-        if cur_u:
+        if (drv := client.driver) is not None and (cur_u := str(drv.current_url or "")):
             ctx.last_url = cur_u
+    except AttributeError:
+        pass
     from backend.runtime.bridge._alien_status import sync_alien_status_if_due
     from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
     from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
     from backend.runtime.bridge.merchant_status import sync_merchant_status_if_due
+    from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
 
     if is_post_gate_fast_resume(ctx):
         return
     sync_universe_status_if_due(ctx, client, raw_snap, priority=priority)
     sync_alien_status_if_due(ctx, client, raw_snap, priority=priority)
-    sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority)
+    if is_post_gate_sync_allowed("merchant"):
+        sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority)
+    if is_post_gate_sync_allowed("teleporter"):
+        sync_teleporter_status_if_due(ctx, client, raw_snap, priority=priority)
 
 
 def run_post_state_record_syncs(
@@ -326,12 +362,16 @@ def run_post_state_record_syncs(
     need_shipyard: bool,
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
     record_state_fn: Callable[..., GameState],
+    post_gate_permit: PostGateSyncPermit | None = None,
+    persist_runtime_fn: Callable[[], None] | None = None,
 ) -> GameState:
     """Run unread-spio & space-pass syncs normally, or finalize fast-resume without extra page loads."""
     if fast_resume:
         from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume
 
         consume_post_gate_fast_resume(ctx)
+        if persist_runtime_fn is not None:
+            persist_runtime_fn()
         return merged
     if sync_spio_fn is not None and sync_spio_fn(client, merged, "normal") > 0:
         merged = record_state_fn(
@@ -346,6 +386,11 @@ def run_post_state_record_syncs(
     from backend.runtime.bridge._space_pass import sync_space_pass_if_due
     from backend.runtime.bridge.specialization import sync_specialization_if_due
 
-    sync_space_pass_if_due(ctx, client, priority="normal")
+    if is_post_gate_sync_allowed("space_pass"):
+        sync_space_pass_if_due(ctx, client, priority="normal")
     sync_specialization_if_due(ctx, client, merged, priority="normal")
+    if post_gate_permit is not None and post_gate_permit.active:
+        consume_post_gate_tick_sync(ctx, post_gate_permit)
+        if persist_runtime_fn is not None:
+            persist_runtime_fn()
     return merged

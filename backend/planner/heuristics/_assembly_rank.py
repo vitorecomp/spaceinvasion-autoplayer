@@ -184,6 +184,8 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
     if act.kind == "STATION":
         return (4, 5)
     rsn_p2 = _safe_strategy_str(act.reason)
+    if act.kind == "BUILD" and rsn_p2.startswith("Teleporter experiment:"):
+        return (4, 9)
     if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn_p2:
         return (5, 1)
     if act.kind == "TRANSPORT":

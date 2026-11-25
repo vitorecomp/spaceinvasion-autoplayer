@@ -94,6 +94,22 @@ CONVOY_SPECS: tuple[SettingSpec, ...] = (
             "seconds. Set to 0 to disable the post-landing cooldown while keeping in-flight protection."
         ),
     ),
+    SettingSpec(
+        key="teleporter_pair_auto",
+        title="Auto Teleporter Pair (L1)",
+        group="economy",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Build one level-1 Teleporter (b18) pair on hub + first eligible colony once Teleportation >= 6.",
+        mechanics_help=(
+            "When enabled, once Teleportation (r14) >= 6 and at least two normal planets have Microsystem "
+            "accelerator (b17) >= 2 and a free building field, builds Teleporter (b18) level 1 at P2 on the "
+            "hub and on the first such colony from local stock above P0/P1 needs (no payback cutoff). Never "
+            "builds more than this one pair or upgrades above level 1."
+        ),
+    ),
 )
 
 __all__ = ["CONVOY_SPECS"]

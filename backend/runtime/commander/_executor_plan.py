@@ -23,6 +23,7 @@ from backend.core.model import (
 from backend.core.model import (
     game_state_from_dict as model_game_state_from_dict,
 )
+from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner.heuristics import (
     _count_planet_building_queues,
     merge_manual_queue_actions,
@@ -105,7 +106,17 @@ def action_dedup_key(act: PlannedActionCmdLike) -> ActionDedupKey:
     )
 
 
-def _ai_tick_rank(act: PlannedActionCmdLike, built_pids: set[int]) -> tuple[int, int, int, int]:
+def idle_shipyard_planet_ids(state: GameStateCmdLike) -> frozenset[int]:
+    """Return planet IDs whose Weapons Factory is idle by the 72h shipyard order ledger."""
+    models, _ = empire_shipyard_queue_models(state)
+    return frozenset(pid for pid, model in models.items() if pid > 0 and not model.is_busy)
+
+
+def _ai_tick_rank(
+    act: PlannedActionCmdLike,
+    built_pids: set[int],
+    idle_shipyard_pids: frozenset[int] = frozenset(),
+) -> tuple[int, int, int, int]:
     pr = _PRIO_RANK.get(str(act.priority or "").upper(), 9)
     if pr == 0:
         return (0, 0 if act.kind == "ALERT_HOSTILE" else 1, 0, 0)
@@ -125,6 +136,8 @@ def _ai_tick_rank(act: PlannedActionCmdLike, built_pids: set[int]) -> tuple[int,
             return (1, is_manual, 1, 1 if pid_v in built_pids else 0)
         if act.kind == "RESEARCH":
             return (1, is_manual, 1, 1)
+        if act.kind == "BUILD_SHIP":
+            return (1, is_manual, 1, 2)
         if act.kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0)
         if act.kind == "TRANSPORT":
@@ -132,8 +145,11 @@ def _ai_tick_rank(act: PlannedActionCmdLike, built_pids: set[int]) -> tuple[int,
         if act.kind == "SPY":
             return (1, is_manual, 4, 0)
         return (1, is_manual, 5, 0)
-    if pr == 2 and act.kind == "MERCHANT_TRADE":
-        return (2, is_manual, -1, 0)
+    if pr == 2:
+        if act.kind == "BUILD_SHIP" and safe_cmd_int(act.planet_id, 0) in idle_shipyard_pids:
+            return (2, is_manual, -2, 0)
+        if act.kind == "MERCHANT_TRADE":
+            return (2, is_manual, -1, 0)
     return (pr, is_manual, 0, 0)
 
 
@@ -153,6 +169,7 @@ def pick_next_ready_action(
     only_parallel_builds: bool = False,
     build_streak: int = 0,
     build_streak_max: int = 0,
+    idle_shipyard_pids: frozenset[int] = frozenset(),
 ) -> PlannedAction | None:
     """Select the next executable, unattempted action for the current tick."""
     candidates = [a for a in cur_actions if a.executable_now and action_dedup_key(a) not in attempted]
@@ -173,7 +190,7 @@ def pick_next_ready_action(
         return (
             p0_candidates[0]
             if not is_ai_planner
-            else min(p0_candidates, key=lambda act: _ai_tick_rank(act, built_pids))
+            else min(p0_candidates, key=lambda act: _ai_tick_rank(act, built_pids, idle_shipyard_pids))
         )
     pool = candidates
     if build_streak_max > 0 and build_streak >= build_streak_max:
@@ -182,7 +199,7 @@ def pick_next_ready_action(
             pool = non_builds
     if not is_ai_planner:
         return pool[0]
-    return min(pool, key=lambda act: _ai_tick_rank(act, built_pids))
+    return min(pool, key=lambda act: _ai_tick_rank(act, built_pids, idle_shipyard_pids))
 
 
 def sync_active_planet_economy(
@@ -363,25 +380,20 @@ class TickPlanContext:
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
-        def _as_map(val: object) -> dict[str, object] | None:
-            return {str(k): v for k, v in val.items()} if isinstance(val, Mapping) else None
+        def _keep(key: str, cur: Mapping[str, object] | None) -> Mapping[str, object] | None:
+            val = res_dict.get(key)
+            return {str(k): v for k, v in val.items()} if isinstance(val, Mapping) else cur
 
-        if (m := _as_map(res_dict.get("transmitter_status"))) is not None:
-            self.transmitter_status = m
-        if (m := _as_map(res_dict.get("building_upgrades"))) is not None:
-            self.building_upgrades = m
-        if (m := _as_map(res_dict.get("synth_status"))) is not None:
-            self.synth_status = m
-        if (m := _as_map(res_dict.get("alien_status"))) is not None:
-            self.alien_status = m
+        self.transmitter_status = _keep("transmitter_status", self.transmitter_status)
+        self.building_upgrades = _keep("building_upgrades", self.building_upgrades)
+        self.synth_status = _keep("synth_status", self.synth_status)
+        if isinstance(raw_alien := res_dict.get("alien_status"), Mapping):
+            self.alien_status = {str(k): v for k, v in raw_alien.items()}
         else:
             raw_st = res_dict.get("state")
             st_rs = raw_st.get("raid_stats") if isinstance(raw_st, Mapping) else None
-            if (m := _as_map(st_rs.get("alien_status") if isinstance(st_rs, Mapping) else None)) is not None:
-                self.alien_status = m
-        if (m := _as_map(res_dict.get("merchant_status"))) is not None:
-            self.merchant_status = m
-        if (m := _as_map(res_dict.get("space_pass_status"))) is not None:
-            self.space_pass_status = m
-        if (m := _as_map(res_dict.get("specialization"))) is not None:
-            self.specialization_status = m
+            if isinstance(st_al := st_rs.get("alien_status") if isinstance(st_rs, Mapping) else None, Mapping):
+                self.alien_status = {str(k): v for k, v in st_al.items()}
+        self.merchant_status = _keep("merchant_status", self.merchant_status)
+        self.space_pass_status = _keep("space_pass_status", self.space_pass_status)
+        self.specialization_status = _keep("specialization", self.specialization_status)

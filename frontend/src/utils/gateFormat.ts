@@ -1,5 +1,6 @@
 import { safeFiniteNumber } from "../api/httpClient";
 import type { GateLedgerEventData } from "../types/api";
+import { fmtInt } from "./formatters";
 
 export function formatGateAge(tsVal: unknown): string {
   const ts = safeFiniteNumber(tsVal, 0) ?? 0;
@@ -21,6 +22,24 @@ export function formatGateDuration(secondsVal: unknown): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   return `${h}h ${m}m`;
+}
+
+export function formatGateCount(countVal: unknown): string {
+  if (countVal == null) return "—";
+  const num = safeFiniteNumber(countVal, null);
+  if (num === null || num < 0) return "—";
+  return fmtInt(Math.round(num));
+}
+
+export function formatGatePagesSummary(gate: GateLedgerEventData): string {
+  const parts: string[] = [`${formatGateCount(gate.page_views_last_60s ?? 0)}/60s`];
+  if (gate.pages_last_hour != null) {
+    parts.push(`${formatGateCount(gate.pages_last_hour)}/h`);
+  }
+  if (gate.pages_since_previous_gate != null) {
+    parts.push(`${formatGateCount(gate.pages_since_previous_gate)} since prev gate`);
+  }
+  return parts.join(" · ");
 }
 
 export function formatGateActionKinds(kinds: unknown): string {

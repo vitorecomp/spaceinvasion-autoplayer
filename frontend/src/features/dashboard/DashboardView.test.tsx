@@ -469,6 +469,8 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
         requested_page: "internalResearch",
         seconds_since_previous_gate_cleared: 185,
         page_views_last_60s: 11,
+        pages_last_hour: 180,
+        pages_since_previous_gate: 2450,
         last_executed_action_kinds: ["SPY", "BUILD"],
       },
     });
@@ -485,6 +487,8 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(el.textContent).toContain("cmd plan");
       expect(el.textContent).toContain("page internalResearch");
       expect(el.textContent).toContain("11/60s");
+      expect(el.textContent).toContain("180/h");
+      expect(el.textContent).toContain("2,450 since prev gate");
       expect(el.textContent).toContain("3m 5s");
       expect(el.textContent).toContain("SPY → BUILD");
     });

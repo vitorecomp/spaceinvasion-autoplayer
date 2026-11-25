@@ -157,6 +157,7 @@ class StrategyConfig:
     slot_reserve_sigma: float = 2.0
     harvest_floor_raid_share: float = 0.0
     harvest_floor_r_hi_share: float = 0.0
+    flight_page_cost_enabled: bool = True
     event_calendar_enabled: bool = True
     rubble_event_enabled: bool = True
     rubble_event_bypass_low_cap: bool = True
@@ -189,6 +190,7 @@ class StrategyConfig:
     home_galaxy_min_page_delay_seconds: float = 0.15
     home_galaxy_block_size: int = 50
     home_galaxy_block_interval_minutes: float = 5.0
+    galaxy_block_max_age_minutes: int = 60
     strategic_sweep_budget: int = 50
     strategic_sweep_min_interval_minutes: int = 60
     strategic_sweep_min_spacia: int = 2
@@ -225,6 +227,7 @@ class StrategyConfig:
     starbase_shipyard_max_planets: int = 0
     starbase_queue_horizon_hours: float = 12.0
     starbases_fly_missions: bool = False
+    teleporter_pair_auto: bool = True
     shipyard_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_SHIPYARD_TARGETS))
     fleet_research_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_FLEET_RESEARCH_TARGETS))
 

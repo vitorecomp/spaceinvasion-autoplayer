@@ -36,10 +36,12 @@
     "event_calendar_enabled": true,
     "fleet_research_targets": {},
     "fleet_save_fuel_reserve_spice": 500,
+    "flight_page_cost_enabled": true,
     "forbid_planetary_solar": false,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,
     "ga_population_size": 24,
+    "galaxy_block_max_age_minutes": 60,
     "galaxy_scan_all_galaxies": false,
     "galaxy_scan_attack_weight": 3.0,
     "galaxy_scan_block_other_actions": true,
@@ -127,6 +129,7 @@
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
+    "teleporter_pair_auto": true,
     "tick_build_streak_max": 2,
     "transport_dispatch_delay_minutes": 30.0
    },
@@ -513,10 +516,12 @@
     "event_calendar_enabled": true,
     "fleet_research_targets": {},
     "fleet_save_fuel_reserve_spice": 500,
+    "flight_page_cost_enabled": true,
     "forbid_planetary_solar": false,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,
     "ga_population_size": 24,
+    "galaxy_block_max_age_minutes": 60,
     "galaxy_scan_all_galaxies": false,
     "galaxy_scan_attack_weight": 3.0,
     "galaxy_scan_block_other_actions": true,
@@ -604,6 +609,7 @@
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
+    "teleporter_pair_auto": true,
     "tick_build_streak_max": 2,
     "transport_dispatch_delay_minutes": 30.0
    },
@@ -6600,11 +6606,36 @@
      "raid_R_hi": null
     },
     "enabled": true,
+    "est_pages": {
+     "ATTACK": null,
+     "RECYCLE": null,
+     "SPY": null,
+     "TRANSPORT": null
+    },
+    "gates_used": 0,
     "harvest_floor_r_hi_share": 0.0,
     "harvest_floor_raid_share": 0.0,
     "harvest_floor_rejected_count": 0,
     "harvest_floor_rejected_value_per_day": 0,
-    "sigma": 2.0
+    "median_stop_hours": null,
+    "page_cost_enabled": true,
+    "page_price_res": 4000,
+    "pages_saved_per_hour_est": 0.0,
+    "recycle_page_cost_threshold_res": 0,
+    "rejected_by_floor": {
+     "ATTACK": 0,
+     "RECYCLE": 0,
+     "SPY": 0,
+     "TRANSPORT": 0
+    },
+    "rejected_by_page_cost": {
+     "ATTACK": 0,
+     "RECYCLE": 0,
+     "SPY": 0,
+     "TRANSPORT": 0
+    },
+    "sigma": 2.0,
+    "using_default_page_price": true
    },
    "stationed_defense_power": 52200.0,
    "stationed_fleet_power": 116696.0,
@@ -6641,10 +6672,12 @@
    "event_calendar_enabled": true,
    "fleet_research_targets": {},
    "fleet_save_fuel_reserve_spice": 500,
+   "flight_page_cost_enabled": true,
    "forbid_planetary_solar": false,
    "ga_generations": 12,
    "ga_mutation_rate": 0.25,
    "ga_population_size": 24,
+   "galaxy_block_max_age_minutes": 60,
    "galaxy_scan_all_galaxies": false,
    "galaxy_scan_attack_weight": 3.0,
    "galaxy_scan_block_other_actions": true,
@@ -6732,6 +6765,7 @@
    "strategic_sweep_budget": 50,
    "strategic_sweep_min_interval_minutes": 60,
    "strategic_sweep_min_spacia": 2,
+   "teleporter_pair_auto": true,
    "tick_build_streak_max": 2,
    "transport_dispatch_delay_minutes": 30.0
   },
@@ -6916,10 +6950,10 @@
    "active_builders": 0,
    "kryptonite_per_hour": 3490.6,
    "metal_per_hour": 1908.0,
-   "minute_bucket": 1700000100,
+   "minute_bucket": 1700000040,
    "pig_iron_per_hour": 8794.1,
    "planet_count": 3,
-   "recorded_at": 1700000120.0,
+   "recorded_at": 1700000060.0,
    "speq_per_hour": 4319.1,
    "spice_per_hour": 926.7,
    "total_per_hour": 15119.4
@@ -6949,13 +6983,13 @@
     "galaxy_slot_history": 48,
     "galaxy_slots": 48,
     "game_messages": 1,
-    "hourly_production_history": 3,
+    "hourly_production_history": 2,
     "latest_state_hot": 1,
     "loot_recycle_hourly": 0,
     "manual_queue": 2,
     "manual_queue_events": 5,
-    "plan_eval_samples": 2,
-    "planet_snapshots": 8,
+    "plan_eval_samples": 1,
+    "planet_snapshots": 5,
     "raid_history": 0,
     "rank_snapshots": 2,
     "recycle_reports": 0,
@@ -7001,7 +7035,7 @@
      "source": "api",
      "target_level": null,
      "target_name": "Save -> 03:120:08",
-     "ts": 1700000120.0
+     "ts": 1700000060.0
     },
     {
      "command": "tick_once",
@@ -7015,7 +7049,7 @@
      "source": "api",
      "target_level": null,
      "target_name": "Save -> 03:120:11",
-     "ts": 1700000120.0
+     "ts": 1700000060.0
     },
     {
      "command": "tick_once",
@@ -7387,10 +7421,10 @@
      "galaxy_scan_history": 3,
      "galaxy_slot_history": 48,
      "game_messages": 1,
-     "hourly_production_history": 3,
+     "hourly_production_history": 2,
      "manual_queue_events": 5,
-     "plan_eval_samples": 2,
-     "planet_snapshots": 8,
+     "plan_eval_samples": 1,
+     "planet_snapshots": 5,
      "raid_history": 0,
      "rank_snapshots": 2,
      "recycle_reports": 0,
@@ -7400,7 +7434,7 @@
      "state_snapshots": 1,
      "universe_research_max_history": 0
     },
-    "history_total_rows": 114,
+    "history_total_rows": 109,
     "hot": [
      "meta",
      "latest_state_hot",
@@ -7586,7 +7620,7 @@
    "novnc_url": null,
    "ok": true,
    "page_view_limit_per_minute": 24,
-   "page_views_last_60s": 5,
+   "page_views_last_60s": 16,
    "rate_limit_hits": 0,
    "rate_limited": false,
    "remaining_hourly_actions": 58,
@@ -7614,18 +7648,6 @@
     "pig_iron_per_hour": 8794.1,
     "planet_count": 3,
     "recorded_at": 1700000060.0,
-    "speq_per_hour": 4319.1,
-    "spice_per_hour": 926.7,
-    "total_per_hour": 15119.4
-   },
-   {
-    "active_builders": 0,
-    "kryptonite_per_hour": 3490.6,
-    "metal_per_hour": 1908.0,
-    "minute_bucket": 1700000100,
-    "pig_iron_per_hour": 8794.1,
-    "planet_count": 3,
-    "recorded_at": 1700000120.0,
     "speq_per_hour": 4319.1,
     "spice_per_hour": 926.7,
     "total_per_hour": 15119.4
@@ -10386,6 +10408,34 @@
      "total_loot_spice_eq": 0.0,
      "wins": 0
     },
+    "page_cost_economics": {
+     "est_pages": {
+      "ATTACK": null,
+      "RECYCLE": null,
+      "SPY": null,
+      "TRANSPORT": null
+     },
+     "fleet_res_per_run_hour": 0.0,
+     "gates_used": 0,
+     "median_stop_hours": null,
+     "page_price_res": 4000,
+     "pages_per_gate": null,
+     "raw_page_price_res": null,
+     "sample_flights": {
+      "ATTACK": 0,
+      "RECYCLE": 0,
+      "SPY": 1,
+      "TRANSPORT": 0
+     },
+     "sample_pages": {
+      "ATTACK": 0.0,
+      "RECYCLE": 0.0,
+      "SPY": 0.0,
+      "TRANSPORT": 0.0
+     },
+     "using_default_price": true,
+     "window_days": 7
+    },
     "per_target": {},
     "program_phase_latched": true,
     "refusal_cap": {
@@ -10573,7 +10623,7 @@
      "economy_trend": 0.82,
      "galaxy_scans_count": 3,
      "planet_snapshots": {
-      "count": 8,
+      "count": 5,
       "distinct_planets": 3,
       "first_ts": 1700000000.0,
       "latest_by_planet": {
@@ -10638,7 +10688,7 @@
         "ships_total": 0
        }
       },
-      "latest_ts": 1700000120.0,
+      "latest_ts": 1700000000.0,
       "trend": {
        "building_levels_delta": 1,
        "fields_used_delta": 1,
@@ -10652,7 +10702,7 @@
        "resources_spice_eq_delta": -2997.833
       }
      },
-     "planet_snapshots_count": 8,
+     "planet_snapshots_count": 5,
      "points_delta": 7.3,
      "points_trend": 7.3,
      "pts_per_hr": 7.1,
@@ -11345,7 +11395,7 @@
    },
    "speed_bonus": null,
    "speedup_factor": 4.0,
-   "timestamp": 1700000120.0,
+   "timestamp": 1700000060.0,
    "tutorial": null,
    "universe_id": 31,
    "unread_messages": {
@@ -11371,6 +11421,15 @@
    "today_day_key": "2023-11-14",
    "total_placements": 0,
    "used": null
+  },
+  "teleporter": {
+   "activation_particles": 50000,
+   "active_count": 0,
+   "due_planet_ids": [],
+   "planets": {},
+   "ready_count": 0,
+   "today_day_key": "2023-11-14",
+   "total_built": 0
   },
   "transmitter_status": {
    "activations_today": 0,

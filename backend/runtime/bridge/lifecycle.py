@@ -12,6 +12,7 @@ from backend.core.model import GameState
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._gate_hygiene import build_hygiene_runtime_payload, has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
 from backend.runtime.bridge._lifecycle_gates import (
     ack_gate_notifications_locked,
@@ -143,6 +144,9 @@ class BridgeLifecycleService:
         if self._prune_ledgers_fn is not None:
             self._prune_ledgers_fn(now_wall)
 
+        def _pos_wall(val: float) -> float:
+            return round(float(val), 3) if (math.isfinite(val) and val > 0.0) else 0.0
+
         serialized_buckets: dict[str, dict[str, object]] = {
             str(bk): dict(ctx.adaptive_idle_buckets[bk]) for bk in sorted(ctx.adaptive_idle_buckets.keys())
         }
@@ -174,11 +178,7 @@ class BridgeLifecycleService:
             "delivered_transport_events": [dict(e) for e in ctx.delivered_transport_events],
             "infra_transport_spend_ledger": [dict(e) for e in ctx.infra_transport_spend_ledger],
             "spare_ship_spend_ledger": [dict(e) for e in ctx.spare_ship_spend_ledger],
-            "infra_transport_last_spend_ts": (
-                round(float(ctx.infra_transport_last_spend_ts), 3)
-                if math.isfinite(ctx.infra_transport_last_spend_ts) and ctx.infra_transport_last_spend_ts > 0.0
-                else 0.0
-            ),
+            "infra_transport_last_spend_ts": _pos_wall(ctx.infra_transport_last_spend_ts),
             "transport_realized_utilization": round(
                 min(
                     BridgeConstants.TRANSPORT_UTIL_MAX,
@@ -186,19 +186,12 @@ class BridgeLifecycleService:
                 ),
                 4,
             ),
-            "last_auto_ai_replan_ts": (
-                round(float(ctx.last_auto_ai_replan_ts), 3)
-                if math.isfinite(ctx.last_auto_ai_replan_ts) and ctx.last_auto_ai_replan_ts > 0.0
-                else 0.0
-            ),
+            "last_auto_ai_replan_ts": _pos_wall(ctx.last_auto_ai_replan_ts),
             "last_auto_ai_replan_reason": str(ctx.last_auto_ai_replan_reason or "")[:128],
-            "auto_handoff_last_ts": (
-                round(float(ctx.auto_handoff_last_ts), 3)
-                if math.isfinite(ctx.auto_handoff_last_ts) and ctx.auto_handoff_last_ts > 0.0
-                else 0.0
-            ),
+            "auto_handoff_last_ts": _pos_wall(ctx.auto_handoff_last_ts),
             "auto_handoff_consecutive_failures": max(0, int(ctx.auto_handoff_consecutive_failures)),
             "last_gate_cleared_ts": get_last_gate_cleared_ts(ctx),
+            **build_hygiene_runtime_payload(ctx, now_wall=now_wall, now_mono=now_mono),
         }
         if isinstance(ctx.ai_planner_latched, bool):
             payload["ai_planner_latched"] = bool(ctx.ai_planner_latched)
@@ -386,7 +379,7 @@ class BridgeLifecycleService:
             return None
 
     def close(self) -> None:
-        """Stop background sweep/planner workers and close the database idempotently."""
+        """Stop background sweep/planner workers, flush page counters, and close DB idempotently."""
         ctx = self._ctx
         with ctx.planner_jobs_lock:
             ctx.planner_closed = True
@@ -394,6 +387,11 @@ class BridgeLifecycleService:
             self._stop_sweep_fn()
         with ctx.lock:
             if not ctx.db_closed:
+                if ctx.db is not None and (ctx.page_limiter.total_views() > 0 or has_post_gate_deferred_syncs(ctx)):
+                    try:
+                        self.persist_runtime_state()
+                    except BRIDGE_RUNTIME_ERRORS:
+                        _LOGGER.debug("Failed to flush runtime state on bridge close", exc_info=True)
                 ctx.db_closed = True
                 if ctx.db is not None:
                     ctx.db.close()

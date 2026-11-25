@@ -11,6 +11,7 @@ import time
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, pick_due_worker_sweep_mode_locked
+from backend.runtime.bridge._sweep_need import check_auto_sweep_blocked_locked
 from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.logs import append_crash_debug_log
 
@@ -118,6 +119,7 @@ def run_galaxy_sweep_worker_loop(
     *,
     get_state_fn: Callable[..., dict[str, object]],
     has_p0_escape_fn: Callable[[], tuple[bool, str]],
+    has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
     run_sweep_fn: Callable[..., dict[str, object]],
 ) -> None:
     """Periodic daemon loop triggering Type 1 (`home`) and Type 2 (`strategic`) sweeps when due."""
@@ -138,6 +140,19 @@ def run_galaxy_sweep_worker_loop(
                 manual_home = bool(sw.get("home_manual_active"))
                 manual_uni = bool(sw.get("universe_manual_active"))
                 tut_scan_hold = _tutorial_fleet_scan_pending(ctx) and not (manual_home or manual_uni)
+                auto_blocked, _, _ = check_auto_sweep_blocked_locked(
+                    ctx,
+                    is_manual=manual_home or manual_uni,
+                    now_ts=now_ts,
+                    has_p0_p1_ready_fn=has_p0_p1_ready_fn,
+                    sw_state=sw,
+                )
+                p1_overdue_only = (
+                    (not (manual_home or manual_uni))
+                    and (not auto_blocked)
+                    and has_p0_p1_ready_fn is not None
+                    and has_p0_p1_ready_fn()[0]
+                )
                 scan_permitted = (
                     (bool(ctx.strategy_config.allow_galaxy_scan) and not tut_scan_hold) or manual_home or manual_uni
                 )
@@ -147,11 +162,14 @@ def run_galaxy_sweep_worker_loop(
                     and not bool(ctx.bot_control.get("captcha_blocked"))
                     and ctx.bot_control.get("mode_override") != "dry-run"
                     and not p0_urg
+                    and not auto_blocked
                     and cmd_idle_ok
                     and ctx.rate_limit_remaining() <= 0.0
                     and ctx.is_browser_port_open()
                 ):
-                    chosen_mode = pick_due_worker_sweep_mode_locked(ctx, sw, now_ts=now_ts)
+                    chosen_mode = pick_due_worker_sweep_mode_locked(
+                        ctx, sw, now_ts=now_ts, overdue_only=p1_overdue_only
+                    )
                     if chosen_mode is not None:
                         is_manual_cycle = (chosen_mode == "home" and manual_home) or (
                             chosen_mode == "universe" and manual_uni

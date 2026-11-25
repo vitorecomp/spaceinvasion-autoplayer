@@ -134,10 +134,11 @@ def _wire_execution_and_views(
             return []
         return ledgers.build_building_resource_requests_locked(state, actions, early_needs)
 
-    def _on_has_urgent_p0() -> tuple[bool, str]:
-        return plan_assembly.has_urgent_p0_escape_flight_locked()
-
-    galaxy_sweep.bind_hooks(on_has_urgent_p0_escape=_on_has_urgent_p0, on_publish_snapshot=publish_void)
+    galaxy_sweep.bind_hooks(
+        on_has_urgent_p0_escape=plan_assembly.has_urgent_p0_escape_flight_locked,
+        on_has_ready_p0_or_p1=plan_assembly.has_ready_p0_or_p1_action_locked,
+        on_publish_snapshot=publish_void,
+    )
     execution.bind_hooks(
         on_plan_with_context=plan_assembly.plan_with_context,
         on_serialize_action=plan_assembly.serialize_action,
@@ -182,7 +183,7 @@ def _wire_execution_and_views(
         on_get_synth_status=ledgers.get_synth_status_locked,
         on_get_galaxy_sweep_state=galaxy_sweep.get_galaxy_sweep_state_locked,
         on_is_galaxy_scan_blocking=galaxy_sweep.is_galaxy_scan_blocking_locked,
-        on_has_urgent_p0_escape=_on_has_urgent_p0,
+        on_has_urgent_p0_escape=plan_assembly.has_urgent_p0_escape_flight_locked,
         on_get_scanned_systems=ledgers.get_scanned_systems,
         on_get_throttle_cooldowns=ledgers.get_throttle_cooldowns,
         on_get_fleet_slot_cooldowns=ledgers.get_fleet_slot_cooldowns,

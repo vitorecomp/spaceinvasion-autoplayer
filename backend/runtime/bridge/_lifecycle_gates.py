@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 import logging
-import math
 import threading
 import time
 from weakref import WeakKeyDictionary
@@ -15,6 +14,18 @@ from backend.core.page_purpose import current_command_kind, current_requested_pa
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
+from backend.runtime.bridge._gate_hygiene import (
+    arm_post_gate_hygiene,
+    clear_post_gate_deferred_syncs,
+    compute_pages_last_hour,
+    compute_pages_since_previous_gate,
+)
+from backend.runtime.bridge._gate_hygiene import (
+    format_gate_ledger_entry as _format_gate_ledger_entry,
+)
+from backend.runtime.bridge._gate_hygiene import (
+    normalize_recent_action_kinds as _normalize_recent_action_kinds,
+)
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     bounded_api_str,
@@ -57,51 +68,6 @@ def _gate_rt(ctx: BridgeContext) -> _GateResumeRuntime:
         return rt
 
 
-def _normalize_recent_action_kinds(raw: object) -> list[str]:
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        return []
-    out: list[str] = []
-    for item in raw:
-        txt = bounded_api_str(item, default="").strip().upper()
-        if txt:
-            out.append(txt[:64])
-        if len(out) >= 5:
-            break
-    return out
-
-
-def _format_gate_ledger_entry(
-    *,
-    ts: float,
-    kind: str,
-    source: str,
-    message: str,
-    details: Mapping[str, object] | None,
-) -> dict[str, object]:
-    det = details if isinstance(details, Mapping) else {}
-    raw_cmd = det.get("command_kind")
-    cmd_val = bounded_api_str(raw_cmd, default="").strip() if isinstance(raw_cmd, str) else ""
-    raw_page = det.get("requested_page")
-    page_val = redact_text(bounded_api_str(raw_page, default="").strip()) if isinstance(raw_page, str) else ""
-    raw_since = det.get("seconds_since_previous_gate_cleared")
-    since_val: float | None = None
-    if isinstance(raw_since, (int, float)) and not isinstance(raw_since, bool) and math.isfinite(float(raw_since)):
-        since_val = round(max(0.0, float(raw_since)), 3)
-    pv_val = max(0, safe_api_int(det.get("page_views_last_60s"), 0))
-    kinds = _normalize_recent_action_kinds(det.get("last_executed_action_kinds"))
-    return {
-        "ts": round(max(0.0, safe_api_float(ts, 0.0)), 3),
-        "kind": bounded_api_str(kind, default=EVENT_GATE_DETECTED) or EVENT_GATE_DETECTED,
-        "source": bounded_api_str(source, default="bridge") or "bridge",
-        "message": redact_text(bounded_api_str(message, default="")),
-        "command_kind": cmd_val or None,
-        "requested_page": page_val or None,
-        "seconds_since_previous_gate_cleared": since_val,
-        "page_views_last_60s": pv_val,
-        "last_executed_action_kinds": kinds,
-    }
-
-
 def _copy_gate_entry(entry: Mapping[str, object] | None) -> dict[str, object] | None:
     if entry is None:
         return None
@@ -134,22 +100,32 @@ def mark_gate_resuming(ctx: BridgeContext, *, now_ts: float | None = None) -> No
     ctx.bot_control["resuming_from_gate"] = True
     ctx.bot_control["resuming_started_ts"] = started
     ctx.bot_control["resuming_until_ts"] = until
+    ctx.bot_control.pop("post_gate_fast_resume_done", None)
     rt = _gate_rt(ctx)
     with _GATE_RT_LOCK:
         rt.post_gate_fast_resume = True
         rt.last_gate_cleared_ts = started
+    arm_post_gate_hygiene(ctx)
 
 
-def clear_gate_resuming(ctx: BridgeContext, *, clear_fast_resume: bool = False) -> bool:
+def clear_gate_resuming(
+    ctx: BridgeContext,
+    *,
+    clear_fast_resume: bool = False,
+    clear_deferred_syncs: bool = False,
+) -> bool:
     """Clear post-gate resuming flags on `ctx.bot_control`; return True if previously active."""
     was = bool(ctx.bot_control.get("resuming_from_gate"))
     ctx.bot_control.pop("resuming_from_gate", None)
     ctx.bot_control.pop("resuming_started_ts", None)
     ctx.bot_control.pop("resuming_until_ts", None)
+    ctx.bot_control.pop("post_gate_fast_resume_done", None)
     if clear_fast_resume:
         rt = _gate_rt(ctx)
         with _GATE_RT_LOCK:
             rt.post_gate_fast_resume = False
+    if clear_deferred_syncs:
+        clear_post_gate_deferred_syncs(ctx)
     return was
 
 
@@ -191,9 +167,12 @@ def hydrate_gate_resume_state(
             if started > 0.0:
                 ctx.bot_control["resuming_started_ts"] = round(started, 3)
             ctx.bot_control["resuming_until_ts"] = round(until, 3)
+            fast_done = bool(bc.get("post_gate_fast_resume_done"))
+            if fast_done:
+                ctx.bot_control["post_gate_fast_resume_done"] = True
             rt = _gate_rt(ctx)
             with _GATE_RT_LOCK:
-                rt.post_gate_fast_resume = True
+                rt.post_gate_fast_resume = not fast_done
             return
     clear_gate_resuming(ctx, clear_fast_resume=True)
 
@@ -208,6 +187,8 @@ def is_post_gate_fast_resume(ctx: BridgeContext) -> bool:
 
 def consume_post_gate_fast_resume(ctx: BridgeContext) -> bool:
     """Consume and clear the one-shot post-gate fast-resume flag after state capture succeeds."""
+    if ctx.bot_control.get("resuming_from_gate"):
+        ctx.bot_control["post_gate_fast_resume_done"] = True
     rt = _gate_rt(ctx)
     with _GATE_RT_LOCK:
         was = bool(rt.post_gate_fast_resume)
@@ -248,6 +229,8 @@ def build_gate_detected_details(ctx: BridgeContext, *, now_ts: float | None = No
 
     since_cleared = round(max(0.0, now - prev_cleared), 3) if prev_cleared > 0.0 else None
     pv_60 = max(0, safe_api_int(ctx.page_limiter.views_last_60s(), 0))
+    pv_hour = compute_pages_last_hour(ctx)
+    pages_since_prev = compute_pages_since_previous_gate(ctx, prev_cleared_ts=prev_cleared)
 
     recent_kinds: list[str] = []
     if ctx.db is not None:
@@ -263,6 +246,8 @@ def build_gate_detected_details(ctx: BridgeContext, *, now_ts: float | None = No
         "requested_page": req_page,
         "seconds_since_previous_gate_cleared": since_cleared,
         "page_views_last_60s": pv_60,
+        "pages_last_hour": pv_hour,
+        "pages_since_previous_gate": pages_since_prev,
         "last_executed_action_kinds": recent_kinds[:5],
     }
 
@@ -347,7 +332,7 @@ def record_gate_pause(
             _LOGGER.warning("Failed to persist %s notification", category, exc_info=True)
     if not already_blocked:
         now_ts = time.time()
-        clear_gate_resuming(ctx, clear_fast_resume=True)
+        clear_gate_resuming(ctx, clear_fast_resume=True, clear_deferred_syncs=True)
         details = build_gate_detected_details(ctx, now_ts=now_ts)
         record_runtime_event(ctx, EVENT_GATE_DETECTED, message=message, details=details)
         entry = _format_gate_ledger_entry(

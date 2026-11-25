@@ -54,6 +54,44 @@ def should_refresh_buildings_after_tick(
     return False
 
 
+def research_invalidated_buildings_after_tick(
+    state: GameStateCmdLike,
+    effective_live: bool,
+    outcomes: Sequence[Mapping[str, object]],
+) -> bool:
+    """Return True when a live RESEARCH cleared active-planet building offers so the next tick must refresh them."""
+    if not effective_live:
+        return False
+    active_p = state.active_planet()
+    if active_p is None or active_p.building_offers:
+        return False
+    for item in outcomes:
+        if not isinstance(item, Mapping) or not bool(item.get("executed")):
+            continue
+        act = item.get("action")
+        if isinstance(act, Mapping) and safe_cmd_str(act.get("kind")).upper() == "RESEARCH":
+            return True
+        if safe_cmd_str(item.get("command")).lower() == "research":
+            return True
+    return False
+
+
+def next_full_buildings_at_after_tick(
+    current_ts: float,
+    state: GameStateCmdLike,
+    need_buildings: bool,
+    effective_live: bool,
+    outcomes: Sequence[Mapping[str, object]],
+    now_mono: float,
+) -> float:
+    """Return updated `last_full_buildings_at` (0.0 if live RESEARCH cleared active building offers)."""
+    if research_invalidated_buildings_after_tick(state, effective_live, outcomes):
+        return 0.0
+    if should_refresh_buildings_after_tick(need_buildings, effective_live, outcomes):
+        return now_mono
+    return current_ts
+
+
 def format_metal_production_tag(planet: PlanetCmdLike | None) -> str:
     """Format the ``| MetalProd=ON/OFF(X%)`` tag for normal planets with a Blast Furnace."""
     if (

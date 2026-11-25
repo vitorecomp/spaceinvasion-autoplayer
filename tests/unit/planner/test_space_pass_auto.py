@@ -67,11 +67,12 @@ def _task(
 
 
 def test_space_pass_auto_claim_defaults_true_and_respects_config_toggle() -> None:
+    now_t = _berlin_ts(2026, 11, 23, 12, 0)
     cfg_default = StrategyConfig()
     assert cfg_default.space_pass_auto_claim is True
     status = {"today_day_key": "2026-11-23", "tasks": [_task("Daily Pack")], "claimed_keys": [], "attempted_claims": {}}
 
-    acts = plan_space_pass_claim_actions(_state(), cfg_default, space_pass_status=status)
+    acts = plan_space_pass_claim_actions(_state(), cfg_default, space_pass_status=status, now_ts=now_t)
     assert len(acts) == 1
     assert acts[0].priority == "P2"
     assert acts[0].kind == "SPACE_PASS_CLAIM"
@@ -81,7 +82,7 @@ def test_space_pass_auto_claim_defaults_true_and_respects_config_toggle() -> Non
     assert "Assistant pack (24h)" in acts[0].reason
 
     cfg_off = StrategyConfig(space_pass_auto_claim=False)
-    assert plan_space_pass_claim_actions(_state(), cfg_off, space_pass_status=status) == []
+    assert plan_space_pass_claim_actions(_state(), cfg_off, space_pass_status=status, now_ts=now_t) == []
 
 
 def test_space_pass_auto_claim_guards_controls_progress_and_collected_flags() -> None:
@@ -111,7 +112,9 @@ def test_space_pass_auto_claim_guards_controls_progress_and_collected_flags() ->
             _task("ReadyValid", done=100, goal=100, free_rewards=["1x Assistant pack (24h)"]),
         ],
     }
-    acts = plan_space_pass_claim_actions(_state(), StrategyConfig(), space_pass_status=status)
+    acts = plan_space_pass_claim_actions(
+        _state(), StrategyConfig(), space_pass_status=status, now_ts=_berlin_ts(2026, 11, 23, 12, 0)
+    )
     assert [a.target_name for a in acts] == ["ReadyValid"]
 
 

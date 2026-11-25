@@ -542,8 +542,8 @@ class TestTier4Workflows(unittest.TestCase):
             self.assertNotIn("internalBuildings", scan_actions)
             self.assertNotIn("internalHome", scan_actions)
 
-            # Force server throttle hit -> Commander tick 1 backs off full >=45s; UI keeps Chrome ONLINE with warn banner
-            clock.advance(10.0)
+            # Force server throttle hit -> Commander tick 1 backs off full >=45s (advance past 10m F_Hauptframe freshness)
+            clock.advance(605.0)
             srv.force_rate_limit_remaining = 1
             rc = commander.main(
                 [

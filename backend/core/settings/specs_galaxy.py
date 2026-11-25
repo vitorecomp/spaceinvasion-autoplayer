@@ -121,6 +121,29 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="galaxy_block_max_age_minutes",
+        title="Galaxy System Max Age Before Refresh (min)",
+        group="galaxy",
+        kind="int",
+        default=60,
+        min_value=5,
+        max_value=1440,
+        step=5,
+        unit="min",
+        control="number",
+        bounds_label="default: 60 · 5–1440 min",
+        summary="Minimum reading age in minutes before an automatic Home Galaxy sweep refreshes a system.",
+        mechanics_help=(
+            "Need-based staleness threshold for automatic Home Galaxy sweeps: a solar system is "
+            "swept only when its last scan reading is missing or older than "
+            "galaxy_block_max_age_minutes, capped at 10 systems per tick and deferred while a P0 "
+            "or P1 action is ready (unless a previously scanned block is older than 2x "
+            "galaxy_block_max_age_minutes, which sweeps up to 10 overdue systems per tick "
+            "without ever preempting P0 or the 10-minute post-gate cooldown). Accepts integers "
+            "from 5 to 1440 minutes."
+        ),
+    ),
+    SettingSpec(
         key="strategic_sweep_budget",
         title="Strategic Sector Sweep Budget (Systems / Run)",
         group="galaxy",

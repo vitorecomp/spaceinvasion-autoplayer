@@ -24,6 +24,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "max_planets": (1, 50, False),
     "home_galaxy_sweeps_per_day": (0, 24, False),
     "home_galaxy_block_size": (1, 400, False),
+    "galaxy_block_max_age_minutes": (5, 1440, False),
     "strategic_sweep_budget": (0, 400, False),
     "strategic_sweep_min_interval_minutes": (5, 1440, False),
     "strategic_sweep_min_spacia": (1, 16, False),
@@ -115,9 +116,11 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "hub_convoy_enabled",
     "hub_lender_enabled",
     "slot_yardstick_enabled",
+    "flight_page_cost_enabled",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
+    "teleporter_pair_auto",
 )
 
 

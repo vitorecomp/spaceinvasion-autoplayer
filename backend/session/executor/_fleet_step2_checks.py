@@ -31,6 +31,7 @@ _MISSION_LABEL_MAP: dict[str, str] = {
     "COLONIZE": "Colonize",
     "TRANSPORT": "Transport",
     "STATION": "Station",
+    "TELEPORT": "Teleport",
     "ATTACK": "Attack",
 }
 
@@ -41,6 +42,7 @@ _MISSION_VERB_MAP: dict[str, str] = {
     "COLONIZE": "colonization fleet",
     "TRANSPORT": "inter-planet transport",
     "STATION": "one-way fleet stationing",
+    "TELEPORT": "teleporter jump",
 }
 
 
@@ -284,8 +286,8 @@ def build_dispatch_success_result(
             queue_slot=1,
             detail=f"Outbound · {ship_desc}"[:160],
             origin_coords=norm_orig_c,
-            cargo=cargo_resources if mission_kind == "TRANSPORT" else None,
-            expected_cargo=cargo_resources if mission_kind == "TRANSPORT" else None,
+            cargo=cargo_resources if mission_kind in ("TRANSPORT", "TELEPORT") else None,
+            expected_cargo=cargo_resources if mission_kind in ("TRANSPORT", "TELEPORT") else None,
         )
         updated_state = replace(
             updated_state,

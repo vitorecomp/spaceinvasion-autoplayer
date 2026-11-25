@@ -242,9 +242,15 @@ def sync_merchant_status_if_due(
     now_ts: float | None = None,
 ) -> bool:
     """Inspect `F_Navi` (zero page loads); if active & not expired & 6h elapsed, refresh once."""
+    from backend.runtime.bridge._gate_hygiene import is_post_gate_sync_allowed
     from backend.runtime.bridge._intel_messages import is_real_client_method
 
-    if priority != "normal" or ctx.bot_control.get("captcha_blocked") or ctx.rate_limit_remaining() > 0.0:
+    if (
+        priority != "normal"
+        or ctx.bot_control.get("captcha_blocked")
+        or ctx.rate_limit_remaining() > 0.0
+        or not is_post_gate_sync_allowed("merchant")
+    ):
         return False
     if client is None or not is_real_client_method(client, "navigate_menu"):
         return False
