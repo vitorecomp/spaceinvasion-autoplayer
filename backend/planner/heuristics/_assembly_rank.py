@@ -87,11 +87,15 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 4)
         if act.kind == "ALIEN_ATTACK":
             return (0, 5)
-        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
+        if act.kind == "ATTACK":
             return (0, 6)
-        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 10:
+        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
             return (0, 7)
-        if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in _safe_strategy_str(act.reason):
+        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 10:
+            return (0, 8)
+        if act.kind == "BUILD_SHIP" and (
+            AI_RAID_CARGO_TAG in _safe_strategy_str(act.reason) or act.target_id in (1, 4)
+        ):
             return (0, 8)
         if act.kind == "SCAN_GALAXY":
             return (0, 9)
@@ -115,7 +119,7 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
         if act.kind in ("ATTACK", "RECYCLE"):
             return (5, 0)
         if act.kind == "RESEARCH":
-            return (5, 5)
+            return (5, 4 if act.target_id in (3, 4) else 5)
         return (6, 0)
     return (0, 0)
 
@@ -135,6 +139,8 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         if act.kind == "COLONIZE":
             return (0, 5)
         if act.kind == "ALIEN_ATTACK":
+            return (0, 5)
+        if act.kind == "ATTACK":
             return (0, 6)
         if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
             return (0, 7)
@@ -149,8 +155,6 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 8)
         if act.kind == "SCAN_GALAXY":
             return (0, 9)
-        if "negative energy" in _safe_strategy_str(act.reason).lower():
-            return (1, 0)
         if "negative energy" in _safe_strategy_str(act.reason).lower():
             return (1, 0)
         rsn_s = _safe_strategy_str(act.reason)
@@ -186,6 +190,8 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (5, 1)
     if act.kind == "BUILD_SHIP" and rsn_p2.startswith(("Starbase program:", "Starbase sink:")):
         return (5, 2)
+    if act.kind == "RESEARCH":
+        return (5, -1 if act.target_id in (3, 4) else 0)
     return (5, 0)
 
 
@@ -306,7 +312,6 @@ def plan_tutorial_or_economy(
 
     if tutorial_actions:
         plan.extend(tutorial_actions)
-        return tutorial_actions
     if state.tutorial and state.tutorial.can_complete:
         return tutorial_actions
 

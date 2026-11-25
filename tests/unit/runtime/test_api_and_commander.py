@@ -1467,7 +1467,7 @@ class TestApiAndCommander(unittest.TestCase):
                 1000.0,
                 (p_own,),
                 active_planet_id=101,
-                researches={"r1": 1, "r2": 4, "r4": 2},
+                researches={"r1": 1, "r2": 4, "r3": 2, "r4": 2},
             )
             fake_client = MagicMock()
             fake_client.__enter__.return_value = fake_client
@@ -1547,12 +1547,25 @@ class TestApiAndCommander(unittest.TestCase):
                     None,
                     active=False,
                 )
-                bridge.ctx.last_state = replace(st0, research_offers=(r2_active, r1_busy, r11_locked))
+                r4_busy = ResearchOffer(
+                    4,
+                    "r4",
+                    "Rocket engine",
+                    2,
+                    3,
+                    Resources(2000, 1000, 500, 0),
+                    False,
+                    "Research queue busy",
+                    None,
+                    active=False,
+                )
+                bridge.ctx.last_state = replace(st0, research_offers=(r2_active, r1_busy, r11_locked, r4_busy))
                 merged = bridge.state_cache.merge_cached_offers(replace(st0, research_offers=(), active_queues=()))
                 by_rid = {o.research_id: o for o in merged.research_offers}
                 self.assertFalse(by_rid[2].active)
                 self.assertTrue(by_rid[2].can_research)
                 self.assertTrue(by_rid[1].can_research)
+                self.assertTrue(by_rid[4].can_research)
                 self.assertFalse(by_rid[11].can_research)
                 self.assertTrue(
                     bridge.plan_assembly.find_research_action(merged, 2, 101, allow_live_verify=True).executable_now
@@ -1561,7 +1574,9 @@ class TestApiAndCommander(unittest.TestCase):
                     any(a.kind == "RESEARCH" and a.executable_now for a in plan_actions(bridge.ctx.last_state))
                 )
                 acts_after_cancel = plan_actions(merged)
-                self.assertTrue(any(a.kind == "RESEARCH" and a.executable_now for a in acts_after_cancel))
+                self.assertTrue(
+                    any(a.kind == "RESEARCH" and a.executable_now and a.target_id == 4 for a in acts_after_cancel)
+                )
 
                 # GAP-01 & GAP-03: Attack target ranked past top-100 _raid_targets still blocked via DB lookup,
                 # corrupt DB JSON fields do not crash attack, and externally canceled zero-cost ResearchOffer
@@ -4474,12 +4489,14 @@ class TestApiAndCommander(unittest.TestCase):
                 st_after_1 = dict(state_dict)
                 st_after_1["planets"] = [dict(state_dict["planets"][0])]
                 st_after_1["planets"][0]["buildings"] = {"b1": 3, "b3": 2, "b5": 4}
+                st_after_1["planets"][0]["energy"] = {"produced": 120, "used": 38, "net": 82}
                 st_after_1["planets"][0]["building_offers"] = [
                     o for o in state_dict["planets"][0]["building_offers"] if o["building_id"] != 5
                 ]
                 st_after_2 = dict(state_dict)
                 st_after_2["planets"] = [dict(state_dict["planets"][0])]
                 st_after_2["planets"][0]["buildings"] = {"b1": 4, "b3": 2, "b5": 4}
+                st_after_2["planets"][0]["energy"] = {"produced": 120, "used": 47, "net": 73}
                 st_after_2["planets"][0]["building_offers"] = []
                 mock_api = MagicMock()
                 mock_api.get_state.return_value = base
@@ -6843,21 +6860,21 @@ class TestApiAndCommander(unittest.TestCase):
                 self.assertIn("4x s4", res_dry["action"]["target_name"])
                 self.assertNotIn("s9", res_dry["action"]["target_name"])
 
-                # Live station delegates to _live_executor when allow_transport=True
+                # Live station delegates to _live_executor when allow_transport=True (origin 102 has 0/3 used slots; 101 is 2/2 full)
                 def _ok_st(_c, _s, act, **_kw):
                     return ExecutionResult(
                         action=act,
                         executed=True,
                         validated=True,
                         dry_run=False,
-                        message="Dispatched Station to 02:380:08",
+                        message="Dispatched Station to 02:380:12",
                     )
 
                 with (
                     patch("backend.session.browser.is_debug_port_open", return_value=True),
                     patch.object(bridge._live_executor, "execute_action", side_effect=_ok_st),
                 ):
-                    res_live = bridge.handle_command(
+                    res_full = bridge.handle_command(
                         {
                             "command": "station",
                             "planet_id": 101,
@@ -6866,6 +6883,17 @@ class TestApiAndCommander(unittest.TestCase):
                             "dry_run": False,
                         }
                     )
+                    res_live = bridge.handle_command(
+                        {
+                            "command": "station",
+                            "planet_id": 102,
+                            "dest_planet_id": 101,
+                            "ships_spec": "5x s11, 4x s4",
+                            "dry_run": False,
+                        }
+                    )
+                self.assertFalse(res_full["executed"])
+                self.assertIn("no free fleet slot", res_full["message"].lower())
                 self.assertTrue(res_live["ok"])
                 self.assertTrue(res_live["executed"])
 

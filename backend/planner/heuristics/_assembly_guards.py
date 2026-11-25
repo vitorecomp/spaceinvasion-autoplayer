@@ -215,14 +215,14 @@ def append_negative_energy_guard(
 ) -> None:
     """Emit P1 negative-energy recovery (Solar cells on solar-enabled/asteroids/full hot planets; power building otherwise)."""
     live_net = _safe_strategy_int(planet.energy.net, 0)
-    if live_net >= 0:
-        return
     is_active = planet.planet_id == state.active_planet_id
     proj_net = (
         projected_net
         if projected_net is not None
         else _effective_building_levels_and_energy(state, planet, is_active_planet=is_active)[1]
     )
+    if live_net >= 0 and proj_net >= 0:
+        return
     queued_s9 = queued_solar_cells_for_planet(state, planet, is_active_planet=is_active)
     if queued_s9 > 0 and proj_net >= 0:
         return
@@ -238,7 +238,7 @@ def append_negative_energy_guard(
             offers=offers,
             ship_offers=_ship_offer_map(planet),
             eff_buildings=eff_buildings,
-            energy_needed=float(max(-live_net, -proj_net)),
+            energy_needed=float(max(0, -live_net, -proj_net)),
             queue_full=queue_full,
             allow_remote_build=allow_remote,
             config=cfg,

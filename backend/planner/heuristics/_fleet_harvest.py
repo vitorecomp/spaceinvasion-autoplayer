@@ -20,8 +20,6 @@ from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
-from backend.core.raid_ships import format_raid_fleet_note
-from backend.core.raid_slots import LARGE_RAID_NOTE
 from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
@@ -29,6 +27,7 @@ from backend.planner.heuristics._common import (
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
 from backend.planner.heuristics._fleet_raid_pairs import _AttackCandidate, _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_slots import _SlotReservations
+from backend.planner.heuristics._opening_guards import build_harvest_attack_entry
 from backend.planner.heuristics._rubble_event import select_rubblefields_event_choices
 from backend.planner.heuristics._types import PlannedAction
 
@@ -327,37 +326,24 @@ def _assign_attack_item(
         ):
             soft_low_slots[ap.planet_id] -= 1
     hold_for_escape_tutorial = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
-    atk_dur_txt = format_flight_duration(best_ac.flight_s)
-    atk_rph_txt = catalog.fmt_compact_int(round(best_ac.rph), grouped=True)
-    atk_res_txt = catalog.fmt_compact_int(best_ac.total_res, grouped=True)
-    if best_ac.total_res > 0:
-        loot_note = f"~{atk_res_txt} res ({atk_dur_txt} RT · {atk_rph_txt} res/h)"
-    elif rec.loot_spice_equivalent > 0:
-        loot_disp = (
-            catalog.fmt_compact_int(round(rec.loot_spice_equivalent), grouped=True)
-            if math.isfinite(rec.loot_spice_equivalent)
-            else "INF"
-        )
-        loot_note = f"~{loot_disp} SpEq plunder ({atk_dur_txt} RT)"
-    else:
-        loot_note = f"scouted inactive target ({atk_dur_txt} RT)"
     gate_suffix = _build_attack_gate_note(cfg, ctx, best_ac, hold_for_escape_tutorial)
-    fleet_note = f" {format_raid_fleet_note(best_ac.ships)}" if ctx.pools.has_attack_fleet else ""
-    if best_ac.large and best_ac.can_exec:
-        fleet_note += f" {LARGE_RAID_NOTE}"
-    tut_prefix = "Tutorial fight: " if ctx.tutorial_fight_pending else ""
-    ratio_disp: float | str = rec.combat.power_ratio if rec.combat.power_ratio != float("inf") else "INF"
-    return (
-        (0 if best_ac.can_exec else 1, -best_ac.rph, -best_ac.total_res, best_ac.flight_s),
-        PlannedAction(
-            priority="P2",
-            kind="ATTACK",
-            planet_id=ap.planet_id,
-            planet_coords=_safe_strategy_str(ap.coords),
-            target_name=payload.target_label,
-            reason=f"{tut_prefix}{payload.tag} raid {loot_note} (ratio {ratio_disp}x){gate_suffix}{fleet_note}",
-            executable_now=best_ac.can_exec,
-        ),
+    return build_harvest_attack_entry(
+        planet=ap,
+        target_label=payload.target_label,
+        tag=payload.tag,
+        ships=best_ac.ships,
+        total_res=best_ac.total_res,
+        rph=best_ac.rph,
+        flight_s=best_ac.flight_s,
+        can_exec=best_ac.can_exec,
+        undefended=best_ac.undefended,
+        large=best_ac.large,
+        loot_spice_eq=rec.loot_spice_equivalent,
+        power_ratio=rec.combat.power_ratio,
+        safe_to_attack=rec.combat.safe_to_attack,
+        tutorial_fight_pending=ctx.tutorial_fight_pending,
+        has_attack_fleet=ctx.pools.has_attack_fleet,
+        gate_suffix=gate_suffix,
     )
 
 

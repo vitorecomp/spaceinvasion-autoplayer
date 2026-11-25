@@ -185,6 +185,8 @@ def _check_origin_ships_and_slots(
     origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
     if origin is None:
         return None
+    if ship_key == "s8" and safe_api_int(origin.ships.get("s8", 0), 0) <= 0:
+        return f"Aborted: no Colony ship (s8) stationed on [{origin.coords}]."
     if ship_key == "s10" and safe_api_int(origin.ships.get("s10", 0), 0) <= 0:
         return f"Aborted: no spy probes (s10) stationed on [{origin.coords}]."
     if ship_key == "s11" and safe_api_int(origin.ships.get("s11", 0), 0) <= 0:
@@ -196,6 +198,25 @@ def _check_origin_ships_and_slots(
     cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
     if used_sl >= max_sl or cd_rem > 0.0:
         return f"Aborted: no free fleet slot on [{origin.coords}] ({used_sl}/{max_sl} in flight)."
+    return None
+
+
+def check_fleet_origin_slots_preflight(
+    ctx: BridgeContext,
+    cmd: str,
+    state: GameState,
+    planned: PlannedAction,
+    *,
+    serialize_action_fn: SerializeActionFn,
+) -> dict[str, object] | None:
+    """Verify origin ship & fleet-slot capacity before internalFleet for COLONIZE/TRANSPORT/STATION."""
+    cfg = ctx.strategy_config
+    is_tr = planned.kind in ("TRANSPORT", "STATION") and cfg.allow_transport
+    if not (is_tr or (planned.kind == "COLONIZE" and cfg.allow_colonize)):
+        return None
+    err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s8" if planned.kind == "COLONIZE" else None)
+    if err is not None:
+        return build_abort_response(ctx, cmd, planned, state, err, serialize_action_fn=serialize_action_fn)
     return None
 
 

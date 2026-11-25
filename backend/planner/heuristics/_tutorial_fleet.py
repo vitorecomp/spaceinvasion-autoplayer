@@ -25,6 +25,7 @@ from backend.planner.heuristics._common import (
     _safe_strategy_str,
     _ship_offer_map,
 )
+from backend.planner.heuristics._opening_guards import has_docked_or_queued_attack_ship
 from backend.planner.heuristics._queues import (
     _count_planet_building_queues,
     _eff_level,
@@ -133,12 +134,13 @@ def _emit_tutorial_ship_and_prereqs(
     fallback_ship_name: str,
     *,
     hold_in_flight: bool = False,
-) -> None:
+    ship_priority: str = "P2",
+) -> bool:
     if not ctx.non_raid_candidates:
-        return
+        return False
     slug, best_tuple = _select_tutorial_ship_candidate(ctx, sid_num, fallback_ship_name, hold_in_flight=hold_in_flight)
     if best_tuple is None:
-        return
+        return False
     cand, offer, missing_b, _, ship_name, cost, can_exec = best_tuple
     if slug:
         is_cand_active = cand.planet_id == ctx.active.planet_id
@@ -191,7 +193,7 @@ def _emit_tutorial_ship_and_prereqs(
         reason += f" (requires {first_req['name']} {cur_s}/{req_s})"
     out.append(
         PlannedAction(
-            priority="P2",
+            priority=ship_priority,
             kind="BUILD_SHIP",
             planet_id=cand.planet_id,
             planet_coords=_safe_strategy_str(cand.coords),
@@ -204,6 +206,7 @@ def _emit_tutorial_ship_and_prereqs(
             executable_now=can_exec,
         )
     )
+    return can_exec
 
 
 def _handle_escape_milestone(
@@ -286,6 +289,28 @@ def _handle_helper_ship_milestone(
     return False
 
 
+def _handle_fight_milestone(
+    ctx: _MilestoneContext,
+    out: list[PlannedAction],
+    desc_s: str,
+    *,
+    own_fleet_in_flight: bool,
+) -> None:
+    if own_fleet_in_flight or has_docked_or_queued_attack_ship(ctx.state, ctx.non_raid_candidates):
+        return
+    if any(a.kind == "BUILD_SHIP" and a.executable_now and a.target_id in (1, 4) for a in out):
+        return
+    _emit_tutorial_ship_and_prereqs(
+        ctx,
+        out,
+        4,
+        1,
+        f"Tutorial {ctx.tut_step_s}/{ctx.tut_total_s}: build first Small fighter for {desc_s}",
+        "Small fighter",
+        ship_priority="P1",
+    )
+
+
 def _plan_tutorial_fleet_milestones(
     state: GameState,
     active: PlanetState,
@@ -329,6 +354,7 @@ def _plan_tutorial_fleet_milestones(
     active_coords_s = _safe_strategy_str(active.coords)
     own_fleet_in_flight = any(is_in_flight_fleet_job(q) for q in state.active_queues)
 
+    has_attack_hull = has_docked_or_queued_attack_ship(ctx.state, ctx.non_raid_candidates)
     for task in tut.tasks:
         if task.completed:
             continue
@@ -336,6 +362,7 @@ def _plan_tutorial_fleet_milestones(
         if task.category == "ship" and sid is not None and sid > 0:
             t_cur = _safe_strategy_int(task.current, 0)
             t_tgt = _safe_strategy_int(task.target, 0)
+            prio = "P1" if (sid == 10 or (not has_attack_hull and sid in (1, 4))) else "P2"
             _emit_tutorial_ship_and_prereqs(
                 ctx,
                 out,
@@ -343,11 +370,13 @@ def _plan_tutorial_fleet_milestones(
                 max(1, t_tgt - t_cur),
                 f"Tutorial {tut_step_s}/{tut_total_s}: {_safe_strategy_str(task.description)}",
                 _safe_strategy_str(task.building_name),
+                ship_priority=prio,
             )
         elif task.category == "milestone":
             desc_s = _safe_strategy_str(task.description)
             desc_l = desc_s.lower()
             if any(word in desc_l for word in ("fight", "attack", "combat", "battle")):
+                _handle_fight_milestone(ctx, out, desc_s, own_fleet_in_flight=own_fleet_in_flight)
                 continue
             if any(word in desc_l for word in ("escape flight", "escape", "flucht", "fleetsave")):
                 if _handle_escape_milestone(ctx, out, desc_s, own_fleet_in_flight=own_fleet_in_flight):
