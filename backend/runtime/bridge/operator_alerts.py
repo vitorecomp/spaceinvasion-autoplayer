@@ -9,17 +9,26 @@ import threading
 import time
 import weakref
 
+from backend.core.model import SpeedBonusStatus
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
-from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, safe_api_int
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_int
+from backend.runtime.bridge._operator_alerts_speed_bonus import (
+    SPEED_BONUS_AT_RISK_REPEAT_SECONDS,
+    collect_speed_bonus_alert_updates,
+    format_gate_speed_bonus_line,
+    normalize_persisted_speed_bonus_alert,
+    step_speed_bonus_alert,
+)
 from backend.runtime.bridge._operator_alerts_text import (
     AlertRuntimeState,
     OperatorAlertSenderFn,
+    apply_persisted_alert_state,
+    build_operator_alert_test_response,
     current_active_alert_block,
     format_alert_duration_hm,
     format_alert_utc_time,
-    normalize_persisted_block,
     resolve_alert_universe_label,
     serialize_alert_runtime_state,
     step_active_block,
@@ -155,20 +164,9 @@ def hydrate_operator_alerts_state(ctx: BridgeContext, db: RuntimeDatabaseGateway
         return
     if not isinstance(raw, Mapping):
         return
+    sb_alert = normalize_persisted_speed_bonus_alert(raw.get("speed_bonus_alert"))
     with rt.lock:
-        rt.active_block = normalize_persisted_block(raw.get("active_block"))
-        saved_act = safe_api_float(raw.get("last_activity_ts"), 0.0)
-        if saved_act > 0.0:
-            rt.last_activity_ts = saved_act
-            rt.last_persist_activity_ts = saved_act
-        rt.idle_alerted = bool(raw.get("idle_alerted", False))
-        rt.idle_started_ts = max(0.0, safe_api_float(raw.get("idle_started_ts"), 0.0))
-        saved_sent = safe_api_float(raw.get("last_sent_ts"), 0.0)
-        rt.last_sent_ts = round(saved_sent, 3) if saved_sent > 0.0 else None
-        raw_err = raw.get("last_error")
-        rt.last_error = bounded_api_str(raw_err, default="")[:64] if raw_err else None
-        rt.hydrated = True
-        rt.has_persisted_state = True
+        apply_persisted_alert_state(rt, raw, speed_bonus_alert=sb_alert)
 
 
 def get_operator_alerts_status(ctx: BridgeContext) -> dict[str, object]:
@@ -193,6 +191,8 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
     idle_min = max(0, safe_api_int(ctx.strategy_config.operator_alert_idle_minutes, 60))
     uni_label = resolve_alert_universe_label(ctx)
     utc_str = format_alert_utc_time(eff_now)
+    speed_bonus = ctx.last_state.speed_bonus if ctx.last_state is not None else None
+    gate_sb_line = format_gate_speed_bonus_line(speed_bonus, now_ts=eff_now) if cur_block is not None else None
 
     outgoing: list[tuple[str, str]] = []
     persist_snapshot: dict[str, object] | None = None
@@ -215,6 +215,7 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
                 uni_label=uni_label,
                 utc_str=utc_str,
                 outgoing=outgoing,
+                speed_bonus_line=gate_sb_line,
             )
         else:
             state_changed = step_unblocked_or_idle(
@@ -227,10 +228,41 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
                 utc_str=utc_str,
                 outgoing=outgoing,
             )
+        if step_speed_bonus_alert(
+            rt,
+            speed_bonus=speed_bonus,
+            configured=configured,
+            repeat_min=repeat_min,
+            eff_now=eff_now,
+            uni_label=uni_label,
+            utc_str=utc_str,
+            outgoing=outgoing,
+        ):
+            state_changed = True
         if state_changed and not skip_db_persist and (configured or rt.has_persisted_state):
             persist_snapshot = serialize_alert_runtime_state(rt)
             rt.has_persisted_state = True
 
+    if persist_snapshot is not None:
+        _persist_alerts_state(ctx, persist_snapshot, ts=eff_now)
+    for title, msg in outgoing:
+        _dispatch_message(ctx, rt, url=url, fmt=fmt, title=title, message=msg)
+    return len(outgoing)
+
+
+def notify_speed_bonus_state(
+    ctx: BridgeContext,
+    *,
+    speed_bonus: SpeedBonusStatus | None,
+    now_ts: float | None = None,
+) -> int:
+    """Evaluate only the speed-bonus phone alert state machine on fresh state snapshots."""
+    url, fmt = load_alert_webhook_config()
+    if not url:
+        return 0
+    rt = _get_rt(ctx)
+    eff_now = _now_ts(rt, now_ts)
+    persist_snapshot, outgoing = collect_speed_bonus_alert_updates(ctx, rt, speed_bonus=speed_bonus, eff_now=eff_now)
     if persist_snapshot is not None:
         _persist_alerts_state(ctx, persist_snapshot, ts=eff_now)
     for title, msg in outgoing:
@@ -316,19 +348,14 @@ def send_operator_alert_test(ctx: BridgeContext) -> dict[str, object]:
     url, fmt = load_alert_webhook_config()
     rt = _get_rt(ctx)
     if not url:
-        status = get_operator_alerts_status(ctx)
-        return {
-            "ok": True,
-            "command": "operator_alert_test",
-            "configured": False,
-            "format": fmt,
-            "sent": False,
-            "error": None,
-            "last_sent_ts": status["last_sent_ts"],
-            "last_error": status["last_error"],
-            "operator_alerts": status,
-            "message": "Operator alert webhook is not configured (set SPACEINVASION_ALERT_WEBHOOK_URL).",
-        }
+        return build_operator_alert_test_response(
+            configured=False,
+            fmt=fmt,
+            sent=False,
+            error=None,
+            status=get_operator_alerts_status(ctx),
+            message="Operator alert webhook is not configured (set SPACEINVASION_ALERT_WEBHOOK_URL).",
+        )
     ok, err_cls = _dispatch_message(
         ctx,
         rt,
@@ -338,31 +365,24 @@ def send_operator_alert_test(ctx: BridgeContext) -> dict[str, object]:
         message="test alert from the SpaceInvasion bot",
         sync_override=True,
     )
-    status = get_operator_alerts_status(ctx)
     msg = f"Test alert sent via {fmt} webhook." if ok else f"Test alert failed ({err_cls or 'WebhookError'})."
-    return {
-        "ok": True,
-        "command": "operator_alert_test",
-        "configured": True,
-        "format": fmt,
-        "sent": bool(ok),
-        "error": err_cls,
-        "last_sent_ts": status["last_sent_ts"],
-        "last_error": status["last_error"],
-        "operator_alerts": status,
-        "message": msg,
-    }
+    return build_operator_alert_test_response(
+        configured=True, fmt=fmt, sent=bool(ok), error=err_cls, status=get_operator_alerts_status(ctx), message=msg
+    )
 
 
 __all__ = [
     "OPERATOR_ALERTS_META_KEY",
+    "SPEED_BONUS_AT_RISK_REPEAT_SECONDS",
     "OperatorAlertSenderFn",
     "bind_operator_alert_hooks",
     "evaluate_operator_alerts",
+    "format_gate_speed_bonus_line",
     "get_operator_alerts_status",
     "hydrate_operator_alerts_state",
     "notify_action_executed",
     "notify_operator_pause_state",
+    "notify_speed_bonus_state",
     "send_operator_alert_test",
     "wait_for_operator_alerts",
 ]
