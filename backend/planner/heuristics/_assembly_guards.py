@@ -3,10 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import math
+import time
 
 from backend.combat.cargo import plan_escape_flight
 from backend.core import catalog
 from backend.core.config import StrategyConfig
+from backend.core.hostile_alerts import (
+    alert_remaining_seconds,
+    is_hostile_attack_alert,
+    pick_escape_destination,
+    plan_ready_escape_targets,
+    planet_has_docked_starbases,
+    resolve_alert_target_planets,
+    resolve_starbase_hub_planet_id,
+)
 from backend.core.model import (
     BuildingOffer,
     GameState,
@@ -38,42 +49,71 @@ def append_hostile_escape_actions(
     active: PlanetState,
     cfg: StrategyConfig,
     actions: list[PlannedAction],
+    *,
+    now_ts: float | None = None,
 ) -> None:
-    """Append P0 `ALERT_HOSTILE` + feasible `ESCAPE_FLIGHT` actions for incoming hostile alerts."""
-    active_coords_s = _safe_strategy_str(active.coords)
-    for alert in state.fleet_alerts:
-        if not alert.hostile:
+    """Append P0 `ALERT_HOSTILE` + hub-first `ESCAPE_FLIGHT` actions for incoming hostile attacks."""
+    del active  # Threats are resolved per destination planet (all starbase planets + empire on unknown dest).
+    eff_now = (
+        float(now_ts)
+        if now_ts is not None and not isinstance(now_ts, bool) and math.isfinite(now_ts) and now_ts > 0.0
+        else (float(state.timestamp) if math.isfinite(state.timestamp) and state.timestamp > 0.0 else time.time())
+    )
+    hub_id = resolve_starbase_hub_planet_id(state)
+    attack_alerts = [a for a in (state.fleet_alerts or ()) if is_hostile_attack_alert(a)]
+    if not attack_alerts:
+        return
+    for alert in attack_alerts:
+        targets = resolve_alert_target_planets(state, alert, hub_planet_id=hub_id)
+        alert_planet = targets[0] if targets else state.active_planet()
+        if alert_planet is None:
             continue
         actions.append(
             PlannedAction(
                 priority="P0",
                 kind="ALERT_HOSTILE",
-                planet_id=active.planet_id,
-                planet_coords=active_coords_s,
+                planet_id=alert_planet.planet_id,
+                planet_coords=_safe_strategy_str(alert_planet.coords),
                 target_name="Escape flight / Fleet Save",
                 reason=f"Hostile fleet detected: {_safe_strategy_str(alert.summary)}",
                 executable_now=False,
             )
         )
-        other_coords = next((p.coords for p in state.planets if p.planet_id != active.planet_id), active.coords)
+
+    plan_targets, _ = plan_ready_escape_targets(state, now_ts=eff_now)
+    for target_planet, primary_alert, launch_now in plan_targets:
+        dest_coords = pick_escape_destination(state, target_planet)
         escape = plan_escape_flight(
-            active,
-            target_coords=other_coords,
+            target_planet,
+            target_coords=dest_coords,
             fuel_reserve_spice=cfg.fleet_save_fuel_reserve_spice,
         )
-        if escape.feasible:
-            actions.append(
-                PlannedAction(
-                    priority="P0",
-                    kind="ESCAPE_FLIGHT",
-                    planet_id=active.planet_id,
-                    planet_coords=active_coords_s,
-                    target_name=f"Save -> {_safe_strategy_str(escape.target_coords)}",
-                    cost=escape.cargo,
-                    reason=_safe_strategy_str(escape.reason),
-                    executable_now=cfg.allow_fleetsave,
-                )
+        if not escape.feasible:
+            continue
+        rem_s = alert_remaining_seconds(primary_alert, now_ts=eff_now)
+        if launch_now:
+            rsn = _safe_strategy_str(escape.reason)
+            can_exec = bool(cfg.allow_fleetsave)
+        else:
+            rem_min = max(1, int(round((rem_s or 0.0) / 60.0)))
+            prefix = "Hub " if planet_has_docked_starbases(target_planet) else ""
+            rsn = (
+                f"{prefix}Escape scheduled at arrival minus 20 min "
+                f"({rem_min} min to impact; watching): {_safe_strategy_str(escape.reason)}"
             )
+            can_exec = False
+        actions.append(
+            PlannedAction(
+                priority="P0",
+                kind="ESCAPE_FLIGHT",
+                planet_id=target_planet.planet_id,
+                planet_coords=_safe_strategy_str(target_planet.coords),
+                target_name=f"Save -> {_safe_strategy_str(escape.target_coords)}",
+                cost=escape.cargo,
+                reason=rsn,
+                executable_now=can_exec,
+            )
+        )
 
 
 def select_planets_and_abandon_actions(

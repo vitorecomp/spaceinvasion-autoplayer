@@ -348,8 +348,8 @@ def run_galaxy_sweep_workflow(
             with ctx.lock:
                 return build_dry_run_sweep_payload(batch, get_state_fn(now_ts=sweep_started_ts, include_smart=False))
         counters = SweepRunCounters(prev_browser_coords=ctx.last_galaxy_browser_coords)
-        aborted_reason = (
-            run_sweep_pages_loop(
+        if batch.sweep_targets:
+            aborted_reason = run_sweep_pages_loop(
                 ctx,
                 intel_sync,
                 lifecycle,
@@ -363,10 +363,10 @@ def run_galaxy_sweep_workflow(
                 has_p0_escape_fn=has_p0_escape_fn,
                 has_p0_p1_ready_fn=has_p0_p1_ready_fn,
                 on_publish_snapshot=on_publish_snapshot,
+                record_state_fn=state_cache.record_state,
             )
-            if batch.sweep_targets
-            else None
-        )
+        else:
+            aborted_reason = None
         return finalize_live_sweep(
             ctx,
             state_cache,

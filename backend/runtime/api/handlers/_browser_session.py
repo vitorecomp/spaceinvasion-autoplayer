@@ -264,7 +264,11 @@ def _inspect_live_frame_meta(
                 and "sip-tab-universe" not in low_h
             ):
                 home_orig = home_origin_coords(cur_html, ov.planets)
-                home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(cur_html, origin_coords=home_orig)
+                home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(
+                    cur_html,
+                    origin_coords=home_orig,
+                    now_ts=time.time(),
+                )
                 if home_pid is not None and home_pid in planet_ids:
                     active_pid = home_pid
                     obs_active = True

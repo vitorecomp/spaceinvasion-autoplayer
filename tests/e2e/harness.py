@@ -354,6 +354,9 @@ class FakeSpaceInvasionServer:
         self.include_planet_switcher: bool = bool(include_planet_switcher)
         self.tutorial: Optional[dict[str, Any]] = tutorial
         self.hostile_alerts: list[str] = list(hostile_alerts or [])
+        self.enemy_fadata_rows: list[str] = []
+        self.own_fadata_rows: list[str] = []
+        self.raw_fadata_js: Optional[str] = None
         self.unread_messages: dict[str, int] = dict(unread_messages or {"total": 0, "spio": 0})
         self.alien_fleet_assembled: bool = False
         self.alien_holes: dict[tuple[int, int], dict[str, Any]] = {
@@ -753,9 +756,24 @@ class FakeSpaceInvasionServer:
                 rr_name = str(rr.get("name") or f"Research {rr.get('research_id', 1)}")
                 rr_lvl = int(rr.get("level", 1))
                 q_html += f'<div id="sp-own-research">{rr_name} (Level {rr_lvl})</div>'
+            fa_script = ""
+            if isinstance(self.raw_fadata_js, str) and self.raw_fadata_js.strip():
+                fa_script = f"<script>{self.raw_fadata_js}</script>"
+            elif self.own_fadata_rows or self.enemy_fadata_rows:
+                fa_sections: list[str] = []
+                if self.own_fadata_rows:
+                    fa_sections.append(
+                        f'{{"title":"Own fleet","type":"own","rows":[{", ".join(self.own_fadata_rows)}]}}'
+                    )
+                if self.enemy_fadata_rows:
+                    fa_sections.append(
+                        f'{{"title":"Enemy fleet","type":"enemy","rows":[{", ".join(self.enemy_fadata_rows)}]}}'
+                    )
+                fa_script = f"<script>var faData = [{', '.join(fa_sections)}];</script>"
             html = (
                 f"<html><body>"
                 f"<script>window.SI_TPL = window.SI_TPL || {{}}; SI_TPL.headerLoad={{planetID:{ap['planet_id']}}};</script>"
+                f"{fa_script}"
                 f"{self._planet_switcher_html('internalHome')}"
                 f"{newbie_html}<div>active factor: x{self.speedup_factor}</div>"
                 f"{alerts_html}{tut_html}{q_html}"

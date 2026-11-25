@@ -317,10 +317,16 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
             planet_coords=planet.coords,
             target_name=f"Save -> {t_coords}",
             reason=esc_reason,
-            executable_now=bool(bridge.ctx.strategy_config.allow_fleetsave),
+            executable_now=bool(params.dry_run or bridge.ctx.strategy_config.allow_fleetsave),
         )
+        live_client = session.get_client() if params.dry_run else session.exec_client(planned)
         return bridge.execute_and_summarize_browser(
-            "escape_flight", session.exec_client(planned), state, planned, dry_run=params.dry_run, return_home=True
+            "escape_flight",
+            live_client,
+            state,
+            planned,
+            dry_run=params.dry_run,
+            return_home=not params.dry_run,
         )
 
     return run_browser_command(bridge, "escape_flight", {"dry_run": params.dry_run, "refresh": params.refresh}, _run)

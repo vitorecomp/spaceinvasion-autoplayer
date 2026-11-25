@@ -8,6 +8,7 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.hostile_alerts import HOSTILE_WATCH_META_KEY
 from backend.core.model import GameState, count_allocated_normal_planets
 from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
@@ -246,6 +247,10 @@ def attach_raid_stats(
     merged_so = merge_shipyard_orders_maps(base_rs.get("shipyard_orders"), get_shipyard_orders_mem(ctx))
     if merged_so:
         base_rs["shipyard_orders"] = merged_so
+    if ctx.hostile_watch_first_rem:
+        base_rs[HOSTILE_WATCH_META_KEY] = dict(ctx.hostile_watch_first_rem)
+    else:
+        base_rs.pop(HOSTILE_WATCH_META_KEY, None)
     pre_enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
     if sync_program_phase_latch(ctx, pre_enriched, ctx.strategy_config):
         base_rs[PROGRAM_PHASE_LATCH_META_KEY] = True

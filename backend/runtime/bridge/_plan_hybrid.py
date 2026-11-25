@@ -16,6 +16,7 @@ from backend.planner.heuristics import (
     plan_fleet_and_attack_actions,
     select_planets_and_abandon_actions,
 )
+from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
 from backend.planner.merchant import plan_merchant_actions
 from backend.planner.space_pass import plan_space_pass_claim_actions
 from backend.planner.specialization import plan_specialization_action
@@ -230,7 +231,16 @@ def _finalize_hybrid_plan(
     throttle_actions: Sequence[PlannedAction],
 ) -> list[PlannedAction]:
     now_wall = time.time()
-    pre = [*ai_actions, *_plan_hybrid_abandon_actions(enriched_state, cfg), *fleet_actions, *throttle_actions]
+    hostile_acts: list[PlannedAction] = []
+    if (act_planet := enriched_state.active_planet()) is not None:
+        append_hostile_escape_actions(enriched_state, act_planet, cfg, hostile_acts, now_ts=now_wall)
+    pre = [
+        *hostile_acts,
+        *ai_actions,
+        *_plan_hybrid_abandon_actions(enriched_state, cfg),
+        *fleet_actions,
+        *throttle_actions,
+    ]
     pre.extend(plan_teleporter_pair_actions(enriched_state, cfg, existing_plan=pre))
     m_acts = plan_merchant_actions(
         enriched_state,

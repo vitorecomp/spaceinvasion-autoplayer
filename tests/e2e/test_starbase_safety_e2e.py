@@ -1,0 +1,316 @@
+"""Fake-game E2E tests for ``starbase-safety-1``: hub escape during sweep with 13/14 slots, enemy SPY, dry Step 2, 5m cadence & gate."""
+
+from __future__ import annotations
+
+from datetime import datetime
+import json
+import os
+import threading
+import unittest
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+import psycopg
+
+from backend.core.config import StrategyConfig
+from backend.runtime.bridge.operator_alerts import bind_operator_alert_hooks
+from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer
+
+_FAKE_NTFY_URL = "https://ntfy.sh/si-starbase-e2e-secret-554433"
+_BERLIN = ZoneInfo("Europe/Berlin")
+
+
+def _two_planet_starbase_server(clock: FakeClock) -> FakeSpaceInvasionServer:
+    planets = {
+        101: {
+            "planet_id": 101,
+            "name": "StarHub",
+            "coords": "02:380:12",
+            "planet_type": "normal",
+            "temperature": 20,
+            "fields_max": 250,
+            "resources": [50_000, 40_000, 30_000, 80_000],
+            "storage": [500_000, 500_000, 500_000, 500_000],
+            "energy": {"produced": 500, "used": 200},
+            "buildings": {"b1": 5, "b5": 7, "b8": 10, "b9": 5, "b10": 13},
+            "ships": {"s16": 27, "s3": 10, "s1": 20, "s10": 5, "s11": 2},
+            "defense": {},
+            "economy_rates": {"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100},
+            "building_queue": [],
+        },
+        102: {
+            "planet_id": 102,
+            "name": "ColonyAlpha",
+            "coords": "02:380:13",
+            "planet_type": "normal",
+            "temperature": 25,
+            "fields_max": 250,
+            "resources": [10_000, 10_000, 10_000, 10_000],
+            "storage": [500_000, 500_000, 500_000, 500_000],
+            "energy": {"produced": 300, "used": 100},
+            "buildings": {"b1": 4, "b5": 5, "b8": 2, "b9": 2, "b10": 4},
+            "ships": {"s1": 5},
+            "defense": {},
+            "economy_rates": {"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100},
+            "building_queue": [],
+        },
+    }
+    srv = FakeSpaceInvasionServer(
+        clock=clock,
+        planets=planets,
+        active_planet_id=102,
+        tutorial=None,
+        newbie_protection=False,
+        deduct_dispatched_ships=True,
+    )
+    srv.own_fadata_rows = [
+        json.dumps(
+            {
+                "id": 7000 + i,
+                "t": 1800,
+                "a": "ATTACK",
+                "start": "[02:380:12] StarHub",
+                "dest": f"[02:381:{i:02d}] Target",
+                "tt": "10x Small Transporter",
+            }
+        )
+        for i in range(1, 14)
+    ]
+    return srv
+
+
+class StarbaseSafetyE2ETests(unittest.TestCase):
+    def test_e2e_starbase_hub_escape_during_sweep_with_13_of_14_slots_used(self) -> None:
+        clock = FakeClock(initial=datetime(2026, 11, 25, 12, 0, 0, tzinfo=_BERLIN).timestamp())
+        srv = _two_planet_starbase_server(clock)
+        phone_calls: list[dict[str, object]] = []
+
+        def _sender(**kwargs: object) -> tuple[bool, str | None]:
+            phone_calls.append(dict(kwargs))
+            return True, None
+
+        cfg = StrategyConfig(
+            allow_fleetsave=True,
+            allow_raids=True,
+            allow_galaxy_scan=True,
+            fleet_save_fuel_reserve_spice=1500,
+            operator_alert_repeat_minutes=30,
+            operator_alert_idle_minutes=0,
+        )
+        env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
+        with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
+            assert h.bridge is not None
+            bind_operator_alert_hooks(h.bridge.ctx, sender=_sender, clock=clock.time, sync_dispatch=True)
+            # Initial state read from ColonyAlpha (102): confirms 13/14 slots on StarHub (101) with 27x s16.
+            h.api.get_state(include_buildings=False)
+
+            # Non-escape attack from StarHub at 13/14 slots is rejected to protect the 14th escape slot.
+            blk_atk = h.api.send_command(
+                {
+                    "command": "attack",
+                    "planet_id": 101,
+                    "target_coords": "02:381:05",
+                    "dry_run": False,
+                }
+            )
+            self.assertFalse(blk_atk.get("executed"))
+            self.assertIn("reserved for starbase escape", str(blk_atk.get("message", "")).lower())
+
+            # Inject enemy ATTACK faData row for StarHub while ColonyAlpha is active, then start a sweep.
+            srv.enemy_fadata_rows = [
+                json.dumps(
+                    {
+                        "id": 9101,
+                        "t": 2700,
+                        "a": "ATTACK",
+                        "start": "[02:390:04] Warbase",
+                        "dest": "[02:380:12] StarHub",
+                        "user": [42, "RaiderOne"],
+                        "tt": "50x Battleship<br/>100x Small Fighter",
+                    }
+                )
+            ]
+            # Start a sweep; force home stale past 5-min window so the running sweep checks internalHome
+            # once on schedule and immediately detects + preempts for P0 escape!
+            h.bridge.ctx.last_home_at = (h.bridge.ctx.last_home_at or 0.0) - 301.0
+            sw_start = h.api.send_command(
+                {
+                    "command": "galaxy_sweep",
+                    "action": "start",
+                    "mode": "home",
+                    "galaxy": 2,
+                    "system": 380,
+                    "pages": 12,
+                    "dry_run": False,
+                }
+            )
+            self.assertTrue(sw_start.get("ok"))
+            deadline = threading.Event()
+            for _ in range(100):
+                if not h.bridge.ctx.sweep_in_progress and h.bridge.ctx.sweep_done_event.is_set():
+                    break
+                deadline.wait(0.05)
+
+            self.assertFalse(h.bridge.ctx.sweep_in_progress)
+            self.assertEqual(len(phone_calls), 1)
+            msg = str(phone_calls[0]["message"])
+            self.assertIn("RaiderOne", msg)
+            self.assertIn("StarHub [02:380:12]", msg)
+            self.assertIn("Europe/Berlin", msg)
+            self.assertIn("ATTACK", msg)
+            self.assertIn("50x Battleship", msg)
+
+            # Execute commander tick -> switches from ColonyAlpha (102) -> StarHub (101) and evacuates 27x s16.
+            tick = h.api.send_command({"command": "tick_once", "dry_run": False})
+            self.assertTrue(tick.get("executed"))
+            self.assertEqual(tick["action"]["kind"], "ESCAPE_FLIGHT")
+            self.assertEqual(tick["action"]["planet_id"], 101)
+            self.assertEqual(len(srv.launched_fleets), 1)
+            launch = srv.launched_fleets[0]
+            self.assertEqual(launch["origin_planet_id"], 101)
+            self.assertEqual(launch["target_coords"], "02:380:13")
+            self.assertEqual(launch["mission"], "5")
+            self.assertEqual(launch["ships"].get("s16"), 27)
+
+    def test_e2e_enemy_spy_no_escape_unparsable_dest_dry_step2_and_tutorial_capture(self) -> None:
+        clock = FakeClock(initial=datetime(2026, 11, 25, 12, 0, 0, tzinfo=_BERLIN).timestamp())
+        srv = _two_planet_starbase_server(clock)
+        phone_calls: list[dict[str, object]] = []
+
+        def _sender(**kwargs: object) -> tuple[bool, str | None]:
+            phone_calls.append(dict(kwargs))
+            return True, None
+
+        # 1. Tutorial open escape step captures redacted internalHome + var faData into PostgreSQL.
+        srv.tutorial = {
+            "step": 9,
+            "total_steps": 11,
+            "displayed": True,
+            "tasks": [{"description": "Perform an Escape flight to protect your fleet (0/1)"}],
+            "reward_text": "1000 Spice",
+            "can_complete": False,
+        }
+        srv.enemy_fadata_rows = [
+            json.dumps(
+                {
+                    "id": 9201,
+                    "t": 300,
+                    "a": "SPIONAGE",
+                    "start": "[02:391:08] Eye",
+                    "dest": "[02:380:12] StarHub",
+                    "user": [88, "ScoutFox"],
+                    "tt": "3x Spy probe",
+                }
+            )
+        ]
+        cfg = StrategyConfig(
+            allow_fleetsave=True,
+            operator_alert_repeat_minutes=15,
+            operator_alert_idle_minutes=0,
+        )
+        env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
+        with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
+            assert h.bridge is not None and h.bridge.ctx.db is not None
+            bind_operator_alert_hooks(h.bridge.ctx, sender=_sender, clock=clock.time, sync_dispatch=True)
+            h.api.get_state(include_buildings=False)
+
+            # Tutorial capture persisted & redacted cleanly.
+            pg_url = str(h.bridge.ctx.resolved_postgres_url or "")
+            self.assertTrue(pg_url)
+            with psycopg.connect(pg_url, autocommit=True) as conn:
+                row = conn.execute("SELECT value FROM meta WHERE key = 'tutorial_escape_capture'").fetchone()
+                ev_cnt = conn.execute(
+                    "SELECT COUNT(*) FROM runtime_events WHERE kind = 'tutorial_escape_capture'"
+                ).fetchone()
+            self.assertIsNotNone(row)
+            cap_data = json.loads(str(row[0]))
+            self.assertIn("var faData", str(cap_data.get("fadata_js", "")))
+            self.assertNotIn("fake-sid", str(cap_data.get("home_html", "")))
+            self.assertGreaterEqual(int(ev_cnt[0]), 1)
+
+            # Enemy SPY alerted once, does NOT plan ESCAPE_FLIGHT, and repeats within 6h are suppressed.
+            self.assertEqual(len(phone_calls), 1)
+            self.assertIn("ScoutFox", str(phone_calls[0]["message"]))
+            plan_spy = h.api.send_command({"command": "plan", "refresh": False})["actions"]
+            self.assertFalse(any(a["kind"] == "ESCAPE_FLIGHT" for a in plan_spy))
+
+            clock.advance(60 * 60.0)
+            h.bridge.get_bot_control()
+            self.assertEqual(len(phone_calls), 1)
+
+            # escape_flight dry_run=True walks Step 1 -> Step 2 without launching and returns redacted HTML.
+            dry_res = h.api.send_command(
+                {
+                    "command": "escape_flight",
+                    "planet_id": 101,
+                    "target_coords": "02:380:13",
+                    "dry_run": True,
+                }
+            )
+            self.assertTrue(dry_res.get("ok"))
+            self.assertFalse(dry_res.get("executed"))
+            self.assertTrue(dry_res.get("validated"))
+            self.assertEqual(len(srv.launched_fleets), 0)
+            self.assertIn("mission_5", str(dry_res.get("html", "")))
+            self.assertIn("sid=REDACTED", str(dry_res.get("html", "")))
+            self.assertTrue(dry_res["inspection"]["escape_radio_selected"])
+            self.assertTrue(dry_res["inspection"]["launch_button_found"])
+
+            # Unparsable destination enemy row -> escapes StarHub (101) first, then ColonyAlpha (102).
+            srv.enemy_fadata_rows.append('{"id": 9202, "weird": "unparsable_enemy_marker"}')
+            clock.advance(310.0)
+            plan_unk = h.api.send_command({"command": "plan", "refresh": True})["actions"]
+            esc_pids = [a["planet_id"] for a in plan_unk if a["kind"] == "ESCAPE_FLIGHT" and a["executable_now"]]
+            self.assertEqual(esc_pids, [101, 102])
+
+    def test_e2e_starbase_5min_cadence_no_extra_pages_open_gate_zero_reads_and_last_look(self) -> None:
+        clock = FakeClock(initial=datetime(2026, 11, 25, 12, 0, 0, tzinfo=_BERLIN).timestamp())
+        srv = _two_planet_starbase_server(clock)
+        phone_calls: list[dict[str, object]] = []
+
+        def _sender(**kwargs: object) -> tuple[bool, str | None]:
+            phone_calls.append(dict(kwargs))
+            return True, None
+
+        cfg = StrategyConfig(
+            allow_fleetsave=True,
+            operator_alert_repeat_minutes=30,
+            operator_alert_idle_minutes=0,
+        )
+        env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
+        with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
+            assert h.bridge is not None
+            bind_operator_alert_hooks(h.bridge.ctx, sender=_sender, clock=clock.time, sync_dispatch=True)
+            h.api.get_state(include_buildings=False)
+            home_reads_1 = sum(1 for v in srv.page_view_log if v["action"] == "internalHome")
+            expected_clk = datetime.fromtimestamp(clock.time(), tz=_BERLIN).strftime("%Y-%m-%d %H:%M:%S Europe/Berlin")
+
+            # Without enemy rows, +240s stays strictly below 5m cadence -> zero extra internalHome reads.
+            clock.advance(240.0)
+            h.api.get_state(include_buildings=False)
+            home_reads_2 = sum(1 for v in srv.page_view_log if v["action"] == "internalHome")
+            self.assertEqual(home_reads_2, home_reads_1)
+
+            # At +305s (5m cadence) -> reads internalHome once.
+            clock.advance(65.0)
+            expected_clk = datetime.fromtimestamp(clock.time(), tz=_BERLIN).strftime("%Y-%m-%d %H:%M:%S Europe/Berlin")
+            h.api.get_state(include_buildings=False)
+            home_reads_3 = sum(1 for v in srv.page_view_log if v["action"] == "internalHome")
+            self.assertEqual(home_reads_3, home_reads_1 + 1)
+
+            # Open CAPTCHA gate -> advancing across 35 min does zero page views and appends Berlin Last look.
+            srv.inject_antibot = "Verification required"
+            views_before_gate = len(srv.page_view_log)
+            clock.advance(310.0)
+            with self.assertRaises(Exception):
+                h.api.get_state(include_buildings=False)
+            # Only the single read that hit the gate could run; once blocked, ZERO browser reads happen.
+            views_when_blocked = len(srv.page_view_log)
+            self.assertLessEqual(views_when_blocked, views_before_gate + 1)
+
+            clock.advance(31 * 60.0)
+            h.bridge.get_bot_control()
+            self.assertEqual(len(srv.page_view_log), views_when_blocked)
+            rem_msgs = [str(c["message"]) for c in phone_calls if "Reminder:" in str(c["message"])]
+            self.assertGreaterEqual(len(rem_msgs), 1)
+            self.assertIn(f"Last look for attacks: {expected_clk}", rem_msgs[-1])

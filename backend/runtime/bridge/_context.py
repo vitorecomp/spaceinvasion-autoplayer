@@ -129,6 +129,10 @@ class BridgeContext:
         self.last_buildings_fetched: bool = False
         self.last_home_fetched: bool = False
         self.last_home_at: float | None = None
+        self.last_home_check_ts: float | None = None
+        self.hostile_watch_first_rem: dict[str, float] = {}
+        self.last_tutorial_escape_capture: dict[str, object] | None = None
+        self.last_tutorial_escape_capture_sig: str = ""
         self.last_recorded_state_obj: GameState | None = None
         self.active_planet_confirmed: bool = False
         self.last_research_sync_at: float = 0.0

@@ -12,9 +12,20 @@
   "active_planet_id": 20001,
   "fleet_alerts": [
    {
+    "arrival_ts": null,
+    "attacker": "",
+    "attacker_id": null,
     "hostile": true,
     "mission": "ATTACK",
-    "summary": "Hostile attack fleet approaching [03:120:07]"
+    "origin_coords": "",
+    "origin_name": "",
+    "remaining_seconds": null,
+    "row_id": null,
+    "ships_detail": "",
+    "source": "dom",
+    "summary": "Hostile attack fleet approaching [03:120:07]",
+    "target_coords": "03:120:07",
+    "target_name": ""
    }
   ],
   "newbie_protection": true,

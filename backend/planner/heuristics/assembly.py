@@ -148,7 +148,7 @@ def plan_fleet_and_attack_actions(
         return []
 
     actions: list[PlannedAction] = []
-    append_hostile_escape_actions(state_for_plan, active, cfg, actions)
+    append_hostile_escape_actions(state_for_plan, active, cfg, actions, now_ts=now_ts)
     raid_cargo_act = plan_raid_cargo_action(
         state_for_plan,
         cfg,

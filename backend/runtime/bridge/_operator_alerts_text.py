@@ -42,6 +42,9 @@ class AlertRuntimeState:
     lock: threading.Lock = field(default_factory=threading.Lock)
     active_block: dict[str, object] | None = None
     speed_bonus_alert: dict[str, object] | None = None
+    hostile_alerts: dict[str, dict[str, object]] = field(default_factory=dict)
+    spy_alert_sent_ts: dict[str, float] = field(default_factory=dict)
+    last_home_check_ts: float | None = None
     last_activity_ts: float = 0.0
     last_persist_activity_ts: float = 0.0
     idle_alerted: bool = False
@@ -124,6 +127,7 @@ def build_block_alert_text(
     dur_str: str = "",
     detail: str = "",
     speed_bonus_line: str | None = None,
+    last_look_line: str | None = None,
 ) -> tuple[str, str]:
     """Return `(title, body)` for block detection, reminder, or recovery alerts."""
     suffix = f"({uni_label}, {utc_str})"
@@ -145,7 +149,8 @@ def build_block_alert_text(
             body = f"Reminder: SpaceInvasion bot paused for {dur_str} due to universe mismatch ({info}). Fix SPACEINVASION_DB_NAME and restart. {suffix}"
         else:
             body = f"Reminder: SpaceInvasion bot paused for {dur_str} awaiting verification. Open the browser view, solve it, press Resume. {suffix}"
-        return ("SpaceInvasion bot paused (reminder)", _with_extra_line(body, speed_bonus_line))
+        body = _with_extra_line(_with_extra_line(body, speed_bonus_line), last_look_line)
+        return ("SpaceInvasion bot paused (reminder)", body)
     if kind == "login_blocked":
         body = f"SpaceInvasion bot paused: browser login or universe selection is required. Open the browser view, log in, press Resume. {suffix}"
     elif kind == "universe_mismatch":
@@ -205,6 +210,9 @@ def serialize_alert_runtime_state(rt: AlertRuntimeState) -> dict[str, object]:
     return {
         "active_block": dict(rt.active_block) if rt.active_block is not None else None,
         "speed_bonus_alert": dict(rt.speed_bonus_alert) if rt.speed_bonus_alert is not None else None,
+        "hostile_alerts": {str(k): dict(v) for k, v in rt.hostile_alerts.items()},
+        "spy_alert_sent_ts": {str(k): round(float(v), 3) for k, v in rt.spy_alert_sent_ts.items()},
+        "last_home_check_ts": round(float(rt.last_home_check_ts), 3) if rt.last_home_check_ts is not None else None,
         "last_activity_ts": round(rt.last_activity_ts, 3) if rt.last_activity_ts > 0.0 else 0.0,
         "idle_alerted": bool(rt.idle_alerted),
         "idle_started_ts": round(rt.idle_started_ts, 3) if rt.idle_started_ts > 0.0 else 0.0,
@@ -225,6 +233,7 @@ def step_active_block(
     utc_str: str,
     outgoing: list[tuple[str, str]],
     speed_bonus_line: str | None = None,
+    last_look_line: str | None = None,
 ) -> bool:
     """Advance active-block detection / reminder state under `rt.lock`."""
     state_changed = False
@@ -280,6 +289,7 @@ def step_active_block(
                     dur_str=format_alert_duration_hm(eff_now - started_ts),
                     detail=str(prev.get("detail") or detail),
                     speed_bonus_line=speed_bonus_line,
+                    last_look_line=last_look_line,
                 )
             )
             return True

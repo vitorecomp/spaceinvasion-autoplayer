@@ -24,7 +24,7 @@ from backend.session.executor._fleet_step1 import (
     ensure_fleet_origin_planet,
     submit_step1_form,
 )
-from backend.session.executor._fleet_step2 import submit_step2_launch
+from backend.session.executor._fleet_step2 import inspect_step2_mission_form, submit_step2_launch
 from backend.session.executor._fleet_step2_checks import (
     build_dispatch_success_result,
     check_confirm_response_blocks,
@@ -94,6 +94,7 @@ class FleetMissionDispatcher:
         t_sys: int,
         t_pos: int,
         cargo: Resources | None,
+        dry_run: bool = False,
     ) -> ExecutionResult:
         send_html = client._wait_frame_ready("F_Hauptframe", expected_action="internalSendFleet", nav_token=nav_token1)
         send_soup = BeautifulSoup(send_html or "", "html.parser")
@@ -109,6 +110,18 @@ class FleetMissionDispatcher:
             return step1_block_res
 
         form_css = pick_send_fleet_form_css(send_soup)
+        if dry_run:
+            return inspect_step2_mission_form(
+                client,
+                action=act,
+                send_html=send_html,
+                send_soup=send_soup,
+                form_css=form_css,
+                mission_kind=mission_kind,
+                ships_to_send=ships_to_send,
+                coords_s=coords_s,
+                target_coords=f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}",
+            )
         nav_token2, step2_abort = submit_step2_launch(
             self._ctx,
             client,
@@ -167,6 +180,7 @@ class FleetMissionDispatcher:
         mission_kind: str,
         active_planet_confirmed: bool = True,
         cargo_resources: Resources | ModelResources | None = None,
+        dry_run: bool = False,
     ) -> ExecutionResult:
         """Dispatch a fleet mission through `internalFleet` Step 1 and `internalSendFleet` Step 2."""
         act = coerce_action(action)
@@ -231,6 +245,7 @@ class FleetMissionDispatcher:
             t_sys=t_sys,
             t_pos=t_pos,
             cargo=cargo,
+            dry_run=dry_run,
         )
 
 

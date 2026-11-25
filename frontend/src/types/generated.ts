@@ -1483,6 +1483,19 @@ export interface BotControlPayload {
 
 export interface FleetAlertItem {
   hostile?: boolean;
+  mission?: string;
+  raw_text?: string;
+  target_coords?: string;
+  target_name?: string;
+  origin_coords?: string;
+  origin_name?: string;
+  attacker?: string;
+  attacker_id?: number | null;
+  remaining_seconds?: number | null;
+  arrival_ts?: number | null;
+  ships_detail?: string;
+  row_id?: number | null;
+  source?: string;
   [key: string]: any;
 }
 

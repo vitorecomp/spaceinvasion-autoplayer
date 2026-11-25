@@ -6,6 +6,18 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 from backend.runtime.api.payloads._meta import OPT, JsonDict
+from backend.runtime.api.payloads._settings_schema import (
+    SettingGroupSchemaPayload as SettingGroupSchemaPayload,
+)
+from backend.runtime.api.payloads._settings_schema import (
+    SettingItemSchemaPayload as SettingItemSchemaPayload,
+)
+from backend.runtime.api.payloads._settings_schema import (
+    SettingOptionPayload as SettingOptionPayload,
+)
+from backend.runtime.api.payloads._settings_schema import (
+    SettingsSchemaPayload as SettingsSchemaPayload,
+)
 from backend.runtime.api.payloads._starbases import (
     StarbaseShipyardQueueData as StarbaseShipyardQueueData,
 )
@@ -95,6 +107,19 @@ class FleetAlertItem:
     _ts_open_record: ClassVar[bool] = True
 
     hostile: bool = field(default=False, metadata=OPT)
+    mission: str = field(default="ATTACK", metadata=OPT)
+    raw_text: str = field(default="", metadata=OPT)
+    target_coords: str = field(default="", metadata=OPT)
+    target_name: str = field(default="", metadata=OPT)
+    origin_coords: str = field(default="", metadata=OPT)
+    origin_name: str = field(default="", metadata=OPT)
+    attacker: str = field(default="", metadata=OPT)
+    attacker_id: int | None = field(default=None, metadata=OPT)
+    remaining_seconds: float | None = field(default=None, metadata=OPT)
+    arrival_ts: float | None = field(default=None, metadata=OPT)
+    ships_detail: str = field(default="", metadata=OPT)
+    row_id: int | None = field(default=None, metadata=OPT)
+    source: str = field(default="", metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -339,55 +364,3 @@ class DashboardPayload:
     latest_minute_bucket: int | None = field(default=None, metadata=OPT)
     latest_loot_hour: int | None = field(default=None, metadata=OPT)
     ui_meta: JsonDict | None = field(default=None, metadata=OPT)
-
-
-@dataclass(frozen=True)
-class SettingOptionPayload:
-    """Exported select-option metadata for a single enum setting."""
-
-    value: str
-    label: str
-
-
-@dataclass(frozen=True)
-class SettingItemSchemaPayload:
-    """Exported Console `ConfigItemSpec` metadata for a single setting."""
-
-    key: str
-    id: str
-    title: str
-    boundsLabel: str
-    description: str
-    control: Literal["select", "number", "checkbox", "planet-select", "map"] | str
-    defaultValue: str | float | bool | dict[str, int] | None
-    options: list[SettingOptionPayload] = field(default_factory=list, metadata=OPT)
-    min: float = field(default=0.0, metadata=OPT)
-    max: float = field(default=0.0, metadata=OPT)
-    step: float = field(default=1.0, metadata=OPT)
-    unit: str = field(default="", metadata=OPT)
-
-
-@dataclass(frozen=True)
-class SettingGroupSchemaPayload:
-    """Exported Console `ConfigGroupSpec` metadata."""
-
-    id: str
-    headingId: str
-    title: str
-    subtitle: str
-    items: list[SettingItemSchemaPayload]
-
-
-@dataclass(frozen=True)
-class SettingsSchemaPayload:
-    """Canonical Python-exported settings schema envelope."""
-
-    schema_version: int
-    planner_modes: list[str]
-    removed_keys: list[str]
-    groups: list[SettingGroupSchemaPayload]
-    all_keys: list[str]
-    bool_keys: list[str]
-    number_defaults: dict[str, float]
-    autonomy_profiles: list[str] = field(default_factory=list, metadata=OPT)
-    appliable_profiles: list[str] = field(default_factory=list, metadata=OPT)

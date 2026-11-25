@@ -226,6 +226,7 @@ DRY_INSPECT_KINDS: frozenset[str] = frozenset(
         "SYNTH_PLACE_NODES",
         "ALIEN_ATTACK",
         "ALIEN_PROBE",
+        "ESCAPE_FLIGHT",
         "SPACE_PASS_CLAIM",
         "SPECIALIZATION_SPEND",
         "MERCHANT_TRADE",

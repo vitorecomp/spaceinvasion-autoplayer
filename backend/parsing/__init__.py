@@ -68,6 +68,8 @@ from backend.parsing.models import (
 )
 from backend.parsing.overview import (
     MenuActionLink,
+    build_tutorial_escape_capture,
+    extract_fadata_raw_js,
     extract_menu_action_links,
     home_origin_coords,
     parse_home_metadata,
@@ -202,11 +204,13 @@ __all__ = [
     "TutorialStatus",
     "TutorialTask",
     "UnitOffer",
+    "build_tutorial_escape_capture",
     "decode_merchant_target_id",
     "empty_game_statistics",
     "encode_merchant_target_id",
     "expected_trade_receive",
     "extract_economy_page_text",
+    "extract_fadata_raw_js",
     "extract_galaxy_coords_from_html",
     "extract_galaxy_system_coords",
     "extract_galaxy_universe_bounds",

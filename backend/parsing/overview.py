@@ -33,6 +33,7 @@ from backend.core.model import (
     normalize_planet_type,
 )
 from backend.parsing._common import (
+    SPY_BRACKETED_COORDS_RE,
     attr_opt_str,
     clean_queue_item_name,
     format_hms_seconds,
@@ -40,7 +41,16 @@ from backend.parsing._common import (
     safe_text,
     tag_text,
 )
-from backend.parsing._fadata import parse_home_fadata_fleets
+from backend.parsing._fadata import (
+    build_tutorial_escape_capture as build_tutorial_escape_capture,
+)
+from backend.parsing._fadata import (
+    extract_fadata_raw_js as extract_fadata_raw_js,
+)
+from backend.parsing._fadata import (
+    parse_home_fadata_alerts,
+    parse_home_fadata_fleets,
+)
 
 _MENU_POINTS_RANK_RE = re.compile(
     r"\b(?:Points|Punkte|Pontos)\s*[:\-]?\s*([\d.]+)(?:\s*(?:#|Rank|Platz|Pos)\s*[:\-]?\s*([\d.]+))?",
@@ -254,7 +264,7 @@ def parse_home_metadata(
             )
             break
 
-    alerts: list[FleetAlert] = []
+    alerts: list[FleetAlert] = parse_home_fadata_alerts(html, ref_now=ref_now)
     for tag in soup.select('[class*="attack"], [id*="attack"]'):
         msg = tag_text(tag)
         if (
@@ -262,7 +272,27 @@ def parse_home_metadata(
             and "no attacks can be launched on you" not in msg.lower()
             and "beware of the attacks" not in msg.lower()
         ):
-            alerts.append(FleetAlert(mission="ATTACK", hostile=True, summary=msg[:200]))
+            t_coords = normalize_coord_triple(msg, strict_bounds=False)
+            msg_for_time = SPY_BRACKETED_COORDS_RE.sub(" ", msg)
+            if t_coords:
+                msg_for_time = re.sub(
+                    rf"(?<!\d){':'.join(str(int(p)) if len(p) > 1 else p for p in t_coords.split(':'))}(?!\d)",
+                    " ",
+                    re.sub(rf"(?<!\d){re.escape(t_coords)}(?!\d)", " ", msg_for_time),
+                )
+            rem_s = parse_hms_seconds(msg_for_time)
+            arr_ts = round(ref_now + rem_s, 3) if (rem_s is not None and ref_now > 0.0) else None
+            alerts.append(
+                FleetAlert(
+                    mission="ATTACK",
+                    hostile=True,
+                    summary=msg[:200],
+                    target_coords=t_coords,
+                    remaining_seconds=rem_s,
+                    arrival_ts=arr_ts,
+                    source="dom",
+                )
+            )
     return active_planet_id, speedup, newbie, tuple(queues), tuple(alerts)
 
 

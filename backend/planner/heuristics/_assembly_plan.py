@@ -247,7 +247,7 @@ def _build_pre_throttle_plan(
     if active is None:
         return plan, []
 
-    append_hostile_escape_actions(state, active, cfg, plan)
+    append_hostile_escape_actions(state, active, cfg, plan, now_ts=now_ts)
     queued_counts = _queued_building_counts(state, active, is_active_planet=True)
     active_queue_full = _count_planet_building_queues(state, active, is_active_planet=True) >= _max_build_slots(
         active, state

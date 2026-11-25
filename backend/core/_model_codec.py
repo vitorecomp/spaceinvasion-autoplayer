@@ -188,6 +188,17 @@ def _queues_and_offers_from_mapping(
             mission=safe_state_str(a.get("mission") or ""),
             hostile=bool(a.get("hostile", False)),
             summary=safe_state_str(a.get("summary") or ""),
+            target_coords=extract_coords_from_text(safe_state_str(a.get("target_coords") or "")),
+            target_name=safe_state_str(a.get("target_name") or ""),
+            origin_coords=extract_coords_from_text(safe_state_str(a.get("origin_coords") or "")),
+            origin_name=safe_state_str(a.get("origin_name") or ""),
+            attacker=safe_state_str(a.get("attacker") or ""),
+            attacker_id=coerce_optional_int(a.get("attacker_id"), None),
+            remaining_seconds=coerce_optional_finite_float(a.get("remaining_seconds"), None),
+            arrival_ts=coerce_optional_finite_float(a.get("arrival_ts"), None),
+            ships_detail=safe_state_str(a.get("ships_detail") or ""),
+            row_id=coerce_optional_int(a.get("row_id"), None),
+            source=safe_state_str(a.get("source") or ""),
         )
         for a in safe_sequence(data.get("fleet_alerts"))
         if isinstance(a, Mapping)

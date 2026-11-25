@@ -91,6 +91,7 @@ class MissionRunner:
             ships_to_send=ships_to_send,
             mission_kind="ESCAPE",
             active_planet_confirmed=active_planet_confirmed,
+            dry_run=bool(self._ctx.dry_run),
         )
 
     def execute_attack(

@@ -6,11 +6,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 import logging
 import math
+import time
 
 from backend.combat.cargo import plan_escape_flight
 from backend.core import catalog as game_data
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.core.raid_slots import is_large_raid
 from backend.planner import ai as ai_mod
@@ -257,7 +259,7 @@ def serialize_planned_action(
 def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
     """Return intra-priority ordering tuple for hybrid AI-Planner + fleet/throttle plans."""
     if act.priority == "P0":
-        return (0 if act.kind == "ALERT_HOSTILE" else 1, 0)
+        return (0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2), 0)
     if act.priority == "P1":
         if act.kind == "THROTTLE_BUILDING":
             rsn_l = str(act.reason or "").lower()
@@ -347,17 +349,23 @@ def has_urgent_p0_escape_flight(ctx: BridgeContext) -> tuple[bool, str]:
     if not ctx.strategy_config.allow_fleetsave:
         return False, ""
     st = ctx.last_state
-    if st is not None and any(bool(fa.hostile) for fa in st.fleet_alerts):
-        active = st.active_planet()
-        if active is not None:
-            other_coords = next((p.coords for p in st.planets if p.planet_id != active.planet_id), active.coords)
+    if st is not None:
+        targets, _ = plan_ready_escape_targets(
+            st,
+            now_ts=time.time(),
+            first_seen_map=ctx.hostile_watch_first_rem,
+        )
+        for planet, _alert, launch_now in targets:
+            if not launch_now:
+                continue
+            other_coords = pick_escape_destination(st, planet, prefer_hub=False)
             escape = plan_escape_flight(
-                active,
+                planet,
                 target_coords=other_coords,
                 fuel_reserve_spice=ctx.strategy_config.fleet_save_fuel_reserve_spice,
             )
             if escape.feasible:
-                return True, "Preempted galaxy scan for P0 hostile Escape Flight."
+                return True, f"Preempted galaxy scan for P0 hostile Escape Flight on [{planet.coords}]."
     if ctx.db is not None:
         try:
             pending = ctx.db.get_manual_queue(status="pending", limit=50)

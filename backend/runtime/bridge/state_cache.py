@@ -13,11 +13,12 @@ from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit, post_gate_sync_scope
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
-from backend.runtime.bridge._state_freshness import (
-    HOME_REFRESH_COOLDOWN_SECONDS,
-    note_planet_page_seen,
-    should_fetch_home_page,
+from backend.runtime.bridge._hostile_watch import (
+    maybe_record_client_tutorial_capture,
+    record_hostile_watch_and_alerts,
+    update_home_freshness_after_record,
 )
+from backend.runtime.bridge._state_freshness import should_fetch_home_page
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
@@ -138,6 +139,10 @@ class StateCacheService:
             bu_seen = None
         if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
             self._on_note_building_upgrades(bu_seen)
+        try:
+            maybe_record_client_tutorial_capture(self._ctx, client.last_tutorial_escape_capture)
+        except AttributeError:
+            pass
         run_post_snapshot_syncs(self._ctx, client, raw_snap, priority=priority)
         return raw_snap
 
@@ -232,21 +237,17 @@ class StateCacheService:
             observed_active_planet=observed_active_planet,
         )
         now = time.monotonic()
-        if fetched_home:
-            ctx.last_home_fetched = True
-            ctx.last_home_at = now
-        elif update_snapshot_ts and (
-            prev is None
-            or not ctx.last_home_fetched
-            or ctx.last_home_at is None
-            or (now - ctx.last_home_at) > HOME_REFRESH_COOLDOWN_SECONDS
-        ):
-            ctx.last_home_fetched = False
-        if fetched_buildings or fetched_shipyard or fetched_home:
-            note_planet_page_seen(ctx, state.active_planet_id, now_mono=now)
-        if observed_active_planet or len(state.planets) <= 1:
-            ctx.active_planet_confirmed = True
-
+        update_home_freshness_after_record(
+            ctx,
+            state,
+            prev=prev,
+            now_mono=now,
+            fetched_buildings=fetched_buildings,
+            fetched_shipyard=fetched_shipyard,
+            fetched_home=fetched_home,
+            observed_active_planet=observed_active_planet,
+            update_snapshot_ts=update_snapshot_ts,
+        )
         merged = self.merge_economy_rates(self.merge_cached_offers(state))
         if self._on_capture_outbound_transports is not None:
             self._on_capture_outbound_transports(merged)
@@ -254,9 +255,9 @@ class StateCacheService:
             self._on_record_hourly_production(merged)
         if self._on_record_new_colonies is not None:
             self._on_record_new_colonies(prev, merged)
+        now_wall = time.time()
         if self._on_record_adaptive_idle_if_due is not None:
-            self._on_record_adaptive_idle_if_due(merged, time.time())
-
+            self._on_record_adaptive_idle_if_due(merged, now_wall)
         commit_recorded_state_metadata(
             ctx,
             prev,
@@ -269,6 +270,7 @@ class StateCacheService:
             persist_runtime_fn=self._lifecycle.persist_runtime_state,
         )
         self._lifecycle.sync_speed_bonus_alarm_locked(merged)
+        record_hostile_watch_and_alerts(ctx, merged, fetched_home=fetched_home, now_ts=now_wall)
         ctx.snapshot_dirty = True
         return merged
 
@@ -296,12 +298,8 @@ class StateCacheService:
                     return self._serialize_enriched_state(
                         self.refresh_cached_economy(ctx.last_state), sweep_in_progress=True
                     )
-                busy_msg = (
-                    self._on_galaxy_scan_busy_msg()
-                    if self._on_galaxy_scan_busy_msg is not None
-                    else "Galaxy scan in progress."
-                )
-                raise GalaxyScanInProgressError(busy_msg)
+                busy_fn = self._on_galaxy_scan_busy_msg
+                raise GalaxyScanInProgressError(busy_fn() if busy_fn is not None else "Galaxy scan in progress.")
             if ctx.last_state is None:
                 ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
             now = time.monotonic()

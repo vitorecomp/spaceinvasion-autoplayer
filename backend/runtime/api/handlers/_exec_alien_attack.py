@@ -8,6 +8,7 @@ import time
 from typing import Protocol, runtime_checkable
 
 from backend.core.alien_attack import pick_alien_origin_planet
+from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import GameState, PlanetState, PlannedAction, count_in_flight_fleets_for_planet
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
@@ -70,7 +71,7 @@ def _free_fleet_slots_by_pid(bridge: BrowserBridgeFacade, state: GameState) -> d
         pid = int(planet.planet_id or 0)
         if pid <= 0:
             continue
-        max_sl = bridge.max_fleet_slots_for_planet_locked(planet)
+        max_sl = effective_non_escape_slots(bridge.max_fleet_slots_for_planet_locked(planet), planet)
         used_sl = count_in_flight_fleets_for_planet(state, planet)
         cd_rem = float(bridge.ctx.fleet_slot_cooldown_until.get(pid, 0.0)) - now_mono
         out[pid] = 0 if cd_rem > 0.0 else max(0, max_sl - used_sl)

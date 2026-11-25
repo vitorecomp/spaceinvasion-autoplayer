@@ -15,6 +15,7 @@ from backend.combat.slot_yardstick import (
 )
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import is_rubble_event_action
+from backend.core.hostile_alerts import escape_reserved_slots_for_planet
 from backend.core.model import GameState, PlanetState
 from backend.core.raid_slots import is_large_raid, is_priority_raid_slot_action
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
@@ -28,6 +29,41 @@ from backend.planner.heuristics.transport_station import (
 )
 
 _KT = TypeVar("_KT", _SpySortKey, _ColonySpySortKey)
+
+
+def _append_slot_full_or_escape_hold(rsn: str, ctx: _FleetContext, p_obj: PlanetState, used_slots: int) -> str:
+    phys_max = ctx.physical_max_slots_for(p_obj)
+    if escape_reserved_slots_for_planet(p_obj) > 0 and used_slots < phys_max:
+        if "reserved for starbase escape" in rsn.lower():
+            return rsn
+        return f"{rsn} [Hold: Fleet slot reserved for starbase Escape ({used_slots}/{phys_max} in flight, 1 reserved)]"
+    if "in flight" not in rsn.lower() and "in transit" not in rsn.lower():
+        return f"{rsn} [Hold: Fleet slots full ({used_slots}/{phys_max} in flight)]"
+    return rsn
+
+
+def _apply_tier_slot_holds(
+    can_go: bool,
+    rsn: str,
+    ctx: _FleetContext,
+    p_obj: PlanetState,
+    dispatched_here: int,
+    tiers: Sequence[tuple[str, str, int]],
+) -> tuple[bool, str]:
+    if not can_go:
+        return False, rsn
+    slot_idx = ctx.used_slots_for(p_obj) + dispatched_here
+    max_c = ctx.max_slots_for(p_obj)
+    if slot_idx >= max_c:
+        return False, _append_slot_full_or_escape_hold(rsn, ctx, p_obj, slot_idx)
+    cum = 0
+    for marker, label, res_n in tiers:
+        cum += max(0, res_n)
+        if res_n > 0 and slot_idx >= max_c - cum:
+            if marker not in rsn.lower():
+                rsn += f" [Hold: Fleet slot reserved for {label} ({slot_idx}/{max_c} in flight, {res_n} reserved)]"
+            return False, rsn
+    return True, rsn
 
 
 @dataclass(frozen=True)
@@ -95,36 +131,31 @@ class _SlotReservations:
         low_dispatched: int = 0,
     ) -> PlannedAction:
         p_obj = ctx.planet_by_id.get(act.planet_id, ctx.pools.origin)
-        max_p_slots = ctx.max_slots_for(p_obj)
-        used_p_slots = ctx.used_slots_for(p_obj)
-        if used_p_slots >= max_p_slots:
-            rsn = act.reason
-            if "in flight" not in rsn.lower() and "in transit" not in rsn.lower():
-                rsn = f"{rsn} [Hold: Fleet slots full ({used_p_slots}/{max_p_slots} in flight)]"
-            return replace(act, executable_now=False, reason=rsn) if act.executable_now or rsn != act.reason else act
         eff_res = self.spy_res_for(ctx, p_obj)
         tr_res = self.tr_res_by_planet.get(p_obj.planet_id, 0)
         col_res = self.col_res_by_planet.get(p_obj.planet_id, 0)
         st_res = self.st_res_by_planet.get(p_obj.planet_id, 0)
         if is_large_raid(act):
             eff_res = tr_res = st_res = 0  # first in line: only a colony ship keeps a slot from it
-        checks = (
-            (eff_res, max_p_slots - eff_res, "reserved for spy", "Spy probes"),
-            (tr_res, max_p_slots - eff_res - tr_res, "reserved for transport", "Transport"),
-            (col_res, max_p_slots - eff_res - tr_res - col_res, "reserved for colony", "Colony ship"),
-            (st_res, max_p_slots - eff_res - tr_res - col_res - st_res, "reserved for station", "Station deployment"),
+        slot_ok, rsn_slot = _apply_tier_slot_holds(
+            True,
+            act.reason,
+            ctx,
+            p_obj,
+            0,
+            (
+                ("reserved for spy", "Spy probes", eff_res),
+                ("reserved for transport", "Transport", tr_res),
+                ("reserved for colony", "Colony ship", col_res),
+                ("reserved for station", "Station deployment", st_res),
+            ),
         )
-        for res_cnt, threshold, needle, label in checks:
-            if res_cnt > 0 and used_p_slots >= threshold:
-                rsn = act.reason
-                if needle not in rsn.lower():
-                    rsn = (
-                        f"{rsn} [Hold: Fleet slot reserved for {label} "
-                        f"({used_p_slots}/{max_p_slots} in flight, {res_cnt} reserved)]"
-                    )
-                return (
-                    replace(act, executable_now=False, reason=rsn) if act.executable_now or rsn != act.reason else act
-                )
+        if not slot_ok:
+            return (
+                replace(act, executable_now=False, reason=rsn_slot)
+                if act.executable_now or rsn_slot != act.reason
+                else act
+            )
         eff_rph = rph if rph is not None else (parse_reason_rph(act.reason) or 0.0)
         if self.is_low_value_for(
             p_obj,
@@ -141,7 +172,9 @@ class _SlotReservations:
                 low_cap_val = col_m.low_cap if col_m is not None else 0
                 rsn_low = act.reason
                 if SLOT_RESERVE_HOLD_NEEDLE not in rsn_low.lower():
-                    rsn_low = f"{rsn_low} {format_slot_yardstick_hold_tag(low_cap_val, max_p_slots)}".strip()
+                    rsn_low = (
+                        f"{rsn_low} {format_slot_yardstick_hold_tag(low_cap_val, ctx.max_slots_for(p_obj))}".strip()
+                    )
                 return (
                     replace(act, executable_now=False, reason=rsn_low)
                     if act.executable_now or rsn_low != act.reason
@@ -226,19 +259,14 @@ def _gate_transport_tier(
     tr_count_by_planet: dict[int, int] = {}
     for act_t in raw_transports:
         exec_p_t = ctx.planet_by_id.get(act_t.planet_id, ctx.pools.origin)
-        max_t = ctx.max_slots_for(exec_p_t)
-        spy_res_t = slots.spy_res_for(ctx, exec_p_t)
-        slot_idx_t = ctx.used_slots_for(exec_p_t) + tr_dispatch_by_pid.get(exec_p_t.planet_id, 0)
-        rsn_t = act_t.reason
-        can_t = bool(act_t.executable_now and getattr(cfg, "allow_transport", False))
-        if can_t and slot_idx_t >= max_t:
-            can_t = False
-            if "in flight" not in rsn_t.lower():
-                rsn_t += f" [Hold: Fleet slots full ({slot_idx_t}/{max_t} in flight)]"
-        elif can_t and spy_res_t > 0 and slot_idx_t >= max_t - spy_res_t:
-            can_t = False
-            if "reserved for spy" not in rsn_t.lower():
-                rsn_t += f" [Hold: Fleet slot reserved for Spy probes ({slot_idx_t}/{max_t} in flight, {spy_res_t} reserved)]"
+        can_t, rsn_t = _apply_tier_slot_holds(
+            bool(act_t.executable_now and getattr(cfg, "allow_transport", False)),
+            act_t.reason,
+            ctx,
+            exec_p_t,
+            tr_dispatch_by_pid.get(exec_p_t.planet_id, 0),
+            (("reserved for spy", "Spy probes", slots.spy_res_for(ctx, exec_p_t)),),
+        )
         if can_t:
             tr_dispatch_by_pid[exec_p_t.planet_id] = tr_dispatch_by_pid.get(exec_p_t.planet_id, 0) + 1
         if getattr(cfg, "allow_transport", False):
@@ -288,28 +316,17 @@ def _gate_colonize_tier(
             act_c = replace(act_c, planet_id=exec_p.planet_id, planet_coords=_safe_strategy_str(exec_p.coords))
         else:
             exec_p = ctx.planet_by_id.get(act_c.planet_id, ctx.pools.origin)
-        max_c = ctx.max_slots_for(exec_p)
-        spy_res_c = slots.spy_res_for(ctx, exec_p)
-        tr_res_c = tr_res_by_planet.get(exec_p.planet_id, 0)
-        slot_idx = ctx.used_slots_for(exec_p) + col_dispatch_by_pid.get(exec_p.planet_id, 0)
-        rsn_c = act_c.reason
-        can_c = bool(act_c.executable_now and assign is not None)
-        if can_c and slot_idx >= max_c:
-            can_c = False
-            if "in flight" not in rsn_c.lower():
-                rsn_c += f" [Hold: Fleet slots full ({slot_idx}/{max_c} in flight)]"
-        elif can_c and spy_res_c > 0 and slot_idx >= max_c - spy_res_c:
-            can_c = False
-            if "reserved for spy" not in rsn_c.lower():
-                rsn_c += (
-                    f" [Hold: Fleet slot reserved for Spy probes ({slot_idx}/{max_c} in flight, {spy_res_c} reserved)]"
-                )
-        elif can_c and tr_res_c > 0 and slot_idx >= max_c - spy_res_c - tr_res_c:
-            can_c = False
-            if "reserved for transport" not in rsn_c.lower():
-                rsn_c += (
-                    f" [Hold: Fleet slot reserved for Transport ({slot_idx}/{max_c} in flight, {tr_res_c} reserved)]"
-                )
+        can_c, rsn_c = _apply_tier_slot_holds(
+            bool(act_c.executable_now and assign is not None),
+            act_c.reason,
+            ctx,
+            exec_p,
+            col_dispatch_by_pid.get(exec_p.planet_id, 0),
+            (
+                ("reserved for spy", "Spy probes", slots.spy_res_for(ctx, exec_p)),
+                ("reserved for transport", "Transport", tr_res_by_planet.get(exec_p.planet_id, 0)),
+            ),
+        )
         if n_col_dispatch > 1:
             rsn_c += f" [Parallel colony {len(selected) + 1}/{n_col_dispatch}]"
         if can_c:
@@ -326,16 +343,10 @@ def _gate_colonize_tier(
     col_res_by_planet: dict[int, int] = {}
     for pid_c, n_c in col_count_by_planet.items():
         p_c = ctx.planet_by_id.get(pid_c)
-        if p_c is None:
-            continue
-        s8_here = max(0, _safe_strategy_int(p_c.ships.get("s8", 0), 0))
-        tr_res_here = tr_res_by_planet.get(pid_c, 0)
-        col_res_by_planet[pid_c] = min(
-            n_c,
-            ctx.open_colony_slots,
-            s8_here,
-            max(0, ctx.max_slots_for(p_c) - slots.spy_res_for(ctx, p_c) - tr_res_here),
-        )
+        if p_c is not None:
+            s8_here = max(0, _safe_strategy_int(p_c.ships.get("s8", 0), 0))
+            avail_c = max(0, ctx.max_slots_for(p_c) - slots.spy_res_for(ctx, p_c) - tr_res_by_planet.get(pid_c, 0))
+            col_res_by_planet[pid_c] = min(n_c, ctx.open_colony_slots, s8_here, avail_c)
     return selected, col_res_by_planet
 
 
@@ -354,29 +365,18 @@ def _gate_station_tier(
     st_count_by_planet: dict[int, int] = {}
     for act_st in raw_stations:
         exec_p_st = ctx.planet_by_id.get(act_st.planet_id, ctx.pools.origin)
-        max_st = ctx.max_slots_for(exec_p_st)
-        spy_res_st = slots.spy_res_for(ctx, exec_p_st)
-        tr_res_st = tr_res_by_planet.get(exec_p_st.planet_id, 0)
-        col_res_st = col_res_by_planet.get(exec_p_st.planet_id, 0)
-        slot_idx_st = ctx.used_slots_for(exec_p_st) + st_dispatch_by_pid.get(exec_p_st.planet_id, 0)
-        rsn_st = act_st.reason
-        can_st = bool(act_st.executable_now and getattr(cfg, "allow_transport", False))
-        if can_st and slot_idx_st >= max_st:
-            can_st = False
-            if "in flight" not in rsn_st.lower():
-                rsn_st += f" [Hold: Fleet slots full ({slot_idx_st}/{max_st} in flight)]"
-        elif can_st and spy_res_st > 0 and slot_idx_st >= max_st - spy_res_st:
-            can_st = False
-            if "reserved for spy" not in rsn_st.lower():
-                rsn_st += f" [Hold: Fleet slot reserved for Spy probes ({slot_idx_st}/{max_st} in flight, {spy_res_st} reserved)]"
-        elif can_st and tr_res_st > 0 and slot_idx_st >= max_st - spy_res_st - tr_res_st:
-            can_st = False
-            if "reserved for transport" not in rsn_st.lower():
-                rsn_st += f" [Hold: Fleet slot reserved for Transport ({slot_idx_st}/{max_st} in flight, {tr_res_st} reserved)]"
-        elif can_st and col_res_st > 0 and slot_idx_st >= max_st - spy_res_st - tr_res_st - col_res_st:
-            can_st = False
-            if "reserved for colony" not in rsn_st.lower():
-                rsn_st += f" [Hold: Fleet slot reserved for Colony ship ({slot_idx_st}/{max_st} in flight, {col_res_st} reserved)]"
+        can_st, rsn_st = _apply_tier_slot_holds(
+            bool(act_st.executable_now and getattr(cfg, "allow_transport", False)),
+            act_st.reason,
+            ctx,
+            exec_p_st,
+            st_dispatch_by_pid.get(exec_p_st.planet_id, 0),
+            (
+                ("reserved for spy", "Spy probes", slots.spy_res_for(ctx, exec_p_st)),
+                ("reserved for transport", "Transport", tr_res_by_planet.get(exec_p_st.planet_id, 0)),
+                ("reserved for colony", "Colony ship", col_res_by_planet.get(exec_p_st.planet_id, 0)),
+            ),
+        )
         if can_st:
             st_dispatch_by_pid[exec_p_st.planet_id] = st_dispatch_by_pid.get(exec_p_st.planet_id, 0) + 1
         if getattr(cfg, "allow_transport", False):
@@ -387,14 +387,11 @@ def _gate_station_tier(
     for pid_st, n_st in st_count_by_planet.items():
         p_st = ctx.planet_by_id.get(pid_st)
         if p_st is not None:
-            st_res_by_planet[pid_st] = min(
-                n_st,
-                max(
-                    0,
-                    ctx.max_slots_for(p_st)
-                    - slots.spy_res_for(ctx, p_st)
-                    - tr_res_by_planet.get(pid_st, 0)
-                    - col_res_by_planet.get(pid_st, 0),
-                ),
+            avail_st = (
+                ctx.max_slots_for(p_st)
+                - slots.spy_res_for(ctx, p_st)
+                - tr_res_by_planet.get(pid_st, 0)
+                - col_res_by_planet.get(pid_st, 0)
             )
+            st_res_by_planet[pid_st] = min(n_st, max(0, avail_st))
     return station_actions, st_res_by_planet
