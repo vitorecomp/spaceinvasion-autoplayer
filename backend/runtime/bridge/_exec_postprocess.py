@@ -20,6 +20,7 @@ from backend.runtime.bridge._ledgers_plan_eval import safe_action_details
 from backend.runtime.bridge._shipyard_ledger import merge_build_ship_extra_details, record_shipyard_order_if_executed
 from backend.runtime.bridge._starbase_cooldown import record_starbase_gather_cooldown_if_executed
 from backend.runtime.bridge.intel_sync import IntelSyncService
+from backend.runtime.bridge.ledgers import record_throttle_execution
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.executor import ActionExecutor, ExecutionResult
@@ -154,25 +155,15 @@ def apply_transmitter_and_throttle_effects(
             )
 
     if res.executed and res.action.kind == "THROTTLE_BUILDING":
-        pid_i = game_data.cap_json_int(safe_api_int(res.action.planet_id, 0))
-        now_wall = time.time()
-        ctx.throttle_timestamps[pid_i] = now_wall
-        if pid_i > 0 and safe_api_int(res.action.target_id, 0) == 2:
-            pct_set = safe_api_int(res.action.target_level, 0)
-            rsn_th = bounded_api_str(res.action.reason, default="").lower()
-            p_th = next((p for p in (state.planets or ()) if p.planet_id == pid_i), None)
-            live_overflow = False
-            if p_th is not None:
-                sto_m = safe_api_int(p_th.storage.metal, 0)
-                res_m = safe_api_int(p_th.resources.metal, 0)
-                sto_p = safe_api_int(p_th.storage.pig_iron, 0)
-                res_p = safe_api_int(p_th.resources.pig_iron, 0)
-                live_overflow = sto_m > 0 and res_m >= sto_m and (sto_p <= 0 or res_p < sto_p)
-            if pct_set == 0 and ("metal storage full" in rsn_th or live_overflow):
-                ctx.metal_overflow_paused_planets[pid_i] = now_wall
-                lifecycle.persist_runtime_state()
-            elif ctx.metal_overflow_paused_planets.pop(pid_i, None) is not None:
-                lifecycle.persist_runtime_state()
+        record_throttle_execution(
+            ctx,
+            lifecycle.persist_runtime_state,
+            state,
+            planet_id=res.action.planet_id,
+            target_id=res.action.target_id,
+            target_level=res.action.target_level,
+            reason=res.action.reason,
+        )
 
 
 def _record_observed_fleet_slots_fallback(

@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+import time
 
+from backend.core import catalog as game_data
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
+from backend.planner.heuristics import is_emergency_throttle_reason
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._helpers import bounded_api_str, safe_api_float, safe_api_int
 import backend.runtime.bridge._ledgers_adaptive as _adaptive
 import backend.runtime.bridge._ledgers_budgets as _budgets
 import backend.runtime.bridge._ledgers_fleet as _fleet
@@ -43,6 +47,27 @@ class LedgerTelemetryService(_LedgersTxBuMixin, _LedgerGameStatsMixin, _SynthLed
             if self._ctx.db is not None
             else dict(self._ctx.throttle_timestamps)
         )
+
+    def get_throttle_events(self) -> dict[int, dict[str, object]]:
+        merged: dict[int, dict[str, object]] = (
+            dict(self._ctx.db.get_last_throttle_events()) if self._ctx.db is not None else {}
+        )
+        for pid, mem_ev in self._ctx.throttle_events.items():
+            cur = merged.get(pid)
+            if cur is None or safe_api_float(mem_ev.get("ts"), 0.0) >= safe_api_float(cur.get("ts"), 0.0):
+                merged[pid] = dict(mem_ev)
+        return merged
+
+    def get_furnace_toggles_24h(self, *, now_ts: float | None = None) -> dict[int, int]:
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        if self._ctx.db is not None:
+            return dict(self._ctx.db.get_furnace_toggles_24h(now_ts=eff_now))
+        cutoff = eff_now - 86_400.0
+        return {
+            pid: sum(1 for ts_v in tss if ts_v >= cutoff)
+            for pid, tss in self._ctx.furnace_toggles_history.items()
+            if any(ts_v >= cutoff for ts_v in tss)
+        }
 
     def get_fleet_slot_cooldowns(self) -> dict[str, float]:
         return _fleet.get_fleet_slot_cooldowns(self._ctx)
@@ -328,3 +353,47 @@ class LedgerTelemetryService(_LedgersTxBuMixin, _LedgerGameStatsMixin, _SynthLed
 
     def attach_raid_stats(self, state: GameState) -> GameState:
         return _tel.attach_raid_stats(self._ctx, state, on_persist_runtime_state=self._on_persist_runtime_state)
+
+
+def record_throttle_execution(
+    ctx: BridgeContext,
+    on_persist_runtime_state: Callable[[], None],
+    state: GameState,
+    *,
+    planet_id: object,
+    target_id: object,
+    target_level: object,
+    reason: object,
+) -> None:
+    """Update throttle cooldowns, emergency metadata, and 24h toggle history after live execution."""
+    pid_i = game_data.cap_json_int(safe_api_int(planet_id, 0))
+    now_wall = time.time()
+    ctx.throttle_timestamps[pid_i] = now_wall
+    if pid_i <= 0 or safe_api_int(target_id, 0) != 2:
+        return
+    pct_set = safe_api_int(target_level, 0)
+    rsn_raw = bounded_api_str(reason, default="")
+    p_th = next((p for p in (state.planets or ()) if p.planet_id == pid_i), None)
+    live_overflow = bool(
+        p_th is not None
+        and safe_api_int(p_th.storage.metal, 0) > 0
+        and safe_api_int(p_th.resources.metal, 0) >= safe_api_int(p_th.storage.metal, 0)
+        and (
+            safe_api_int(p_th.storage.pig_iron, 0) <= 0
+            or safe_api_int(p_th.resources.pig_iron, 0) < safe_api_int(p_th.storage.pig_iron, 0)
+        )
+    )
+    ctx.throttle_events[pid_i] = {
+        "ts": now_wall,
+        "target_pct": pct_set,
+        "reason": rsn_raw,
+        "emergency": bool(live_overflow or is_emergency_throttle_reason(rsn_raw)),
+    }
+    hist = [t for t in ctx.furnace_toggles_history.get(pid_i, []) if t >= now_wall - 86_400.0]
+    hist.append(now_wall)
+    ctx.furnace_toggles_history[pid_i] = hist
+    if pct_set == 0 and ("metal storage full" in rsn_raw.lower() or live_overflow):
+        ctx.metal_overflow_paused_planets[pid_i] = now_wall
+        on_persist_runtime_state()
+    elif ctx.metal_overflow_paused_planets.pop(pid_i, None) is not None:
+        on_persist_runtime_state()

@@ -18,6 +18,7 @@ export interface DashboardColonyPanelProps {
   constructingPlanetIds: ReadonlySet<number>;
   planetMetaText: string;
   b2Pct: number;
+  furnaceToggles24h?: Record<string, number>;
   colonyCountTag: string;
   matrixAccountLine: string;
   activeQueues: QueueJobData[];
@@ -33,6 +34,7 @@ export const DashboardColonyPanel: React.FC<DashboardColonyPanelProps> = ({
   constructingPlanetIds,
   planetMetaText,
   b2Pct,
+  furnaceToggles24h,
   colonyCountTag,
   matrixAccountLine,
   activeQueues,
@@ -92,6 +94,15 @@ export const DashboardColonyPanel: React.FC<DashboardColonyPanelProps> = ({
           <span className="module-meta tabular" id="econ-bf-status">
             {b2Pct === 0 ? "B2: 0%" : `B2: ${b2Pct}%`}
           </span>
+          {furnaceToggles24h !== undefined ? (
+            <span
+              className="module-meta tabular"
+              id="b2-toggles-24h"
+              title="Executed live Blast furnace toggles in the last 24h"
+            >
+              {`24h toggles: ${chosenId != null ? (furnaceToggles24h[String(chosenId)] ?? 0) : Object.values(furnaceToggles24h).reduce((a, b) => a + b, 0)}`}
+            </span>
+          ) : null}
           <button
             type="button"
             className={b2Pct === 0 ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm"}

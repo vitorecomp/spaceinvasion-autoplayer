@@ -74,6 +74,7 @@ class DashboardViewService:
         on_has_urgent_p0_escape: Callable[[], tuple[bool, str]] | None = None,
         on_get_scanned_systems: Callable[[], dict[str, float]] | None = None,
         on_get_throttle_cooldowns: Callable[[], dict[int, float]] | None = None,
+        on_get_furnace_toggles_24h: Callable[[], dict[int, int]] | None = None,
         on_get_fleet_slot_cooldowns: Callable[[], dict[str, float]] | None = None,
         on_get_hourly_production_history: Callable[..., list[dict[str, object]]] | None = None,
         on_get_loot_recycle_hourly: Callable[..., dict[str, object]] | None = None,
@@ -117,6 +118,8 @@ class DashboardViewService:
             self._hooks.on_get_scanned_systems = on_get_scanned_systems
         if on_get_throttle_cooldowns is not None:
             self._hooks.on_get_throttle_cooldowns = on_get_throttle_cooldowns
+        if on_get_furnace_toggles_24h is not None:
+            self._hooks.on_get_furnace_toggles_24h = on_get_furnace_toggles_24h
         if on_get_fleet_slot_cooldowns is not None:
             self._hooks.on_get_fleet_slot_cooldowns = on_get_fleet_slot_cooldowns
         if on_get_hourly_production_history is not None:
@@ -367,13 +370,8 @@ class DashboardViewService:
                 )
             self.publish_snapshot(dashboard_payload=result)
             if sweep_blocking:
-                result = {
-                    **result,
-                    "sweep_deferred_refresh": True,
-                    "sweep_message": (
-                        "Galaxy scan in progress — wait for scan to finish, or Pause / disable Galaxy Scan first."
-                    ),
-                }
+                sweep_msg = "Galaxy scan in progress — wait for scan to finish, or Pause / disable Galaxy Scan first."
+                result = {**result, "sweep_deferred_refresh": True, "sweep_message": sweep_msg}
         if self._hooks.on_maybe_trigger_ai_drift_replan is not None:
             self._hooks.on_maybe_trigger_ai_drift_replan()
         return result

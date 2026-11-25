@@ -85,19 +85,30 @@ def _step_pig_cost(step: Mapping[str, object], *, kind: str, bid: int | None, ta
     return 0
 
 
-def _p01_step_keys(p01_actions: Sequence[PlannedAction]) -> set[tuple[str, int, int]]:
-    keys: set[tuple[str, int, int]] = set()
+@dataclass(frozen=True)
+class PlanetPigLookahead:
+    """Invariant Pig iron demand from planned steps over horizon and near-term windows."""
+
+    window_pig: int
+    short_pig: int
+    window_steps: int
+    short_steps: int
+
+
+def _p01_step_keys(p01_actions: Sequence[PlannedAction]) -> set[tuple[int, str, int, int]]:
+    keys: set[tuple[int, str, int, int]] = set()
     for act in p01_actions:
         tid = int(act.target_id) if act.target_id is not None else 0
         tlvl = int(act.target_level) if act.target_level is not None else 0
         if tid <= 0 or tlvl <= 0:
             continue
+        pid = int(act.planet_id)
         if act.kind in ("BUILD", "WAIT_RESOURCES"):
-            keys.add(("BUILD", tid, tlvl))
+            keys.add((pid, "BUILD", tid, tlvl))
         elif act.kind == "RESEARCH":
-            keys.add(("RESEARCH", tid, tlvl))
+            keys.add((0, "RESEARCH", tid, tlvl))
         elif act.kind == "BUILD_SHIP":
-            keys.add(("SHIPS", tid, tlvl))
+            keys.add((pid, "SHIPS", tid, tlvl))
     return keys
 
 
@@ -131,23 +142,26 @@ def _step_matches_planet(step: Mapping[str, object], planet: PlanetState, *, lab
     return False
 
 
-def _upcoming_pig_from_ai_steps(
+def _upcoming_pig_windows_from_ai_steps(
     state: GameState,
     planet: PlanetState,
     steps: Sequence[object],
     *,
-    p01_keys: set[tuple[str, int, int]],
+    p01_keys: set[tuple[int, str, int, int]],
     in_flight_buildings: Mapping[int, Mapping[str, int]],
     in_flight_research: Mapping[str, int],
     lab_pid: int | None,
     elapsed_sec: float,
     window_sec: float,
-) -> tuple[int, int]:
+    short_sec: float = 0.0,
+) -> PlanetPigLookahead:
     pid = int(planet.planet_id)
     in_flight_b = in_flight_buildings.get(pid, {})
     researches = state.researches if isinstance(state.researches, Mapping) else {}
     total_pig = 0
+    short_pig = 0
     counted = 0
+    short_counted = 0
     for raw_step in steps:
         if not isinstance(raw_step, Mapping) or bool(raw_step.get("completed")):
             continue
@@ -169,7 +183,7 @@ def _upcoming_pig_from_ai_steps(
             if bid is not None and target_level > 0:
                 if planet.building_level(bid) >= target_level or in_flight_b.get(f"b{bid}", 0) >= target_level:
                     continue
-                if ("BUILD", bid, target_level) in p01_keys:
+                if (pid, "BUILD", bid, target_level) in p01_keys:
                     continue
         elif kind == "RESEARCH":
             rkey = resolve_research_key(entity_key, entity_name)
@@ -177,25 +191,28 @@ def _upcoming_pig_from_ai_steps(
                 rid = int(rkey[1:]) if rkey[1:].isdigit() else 0
                 if researches.get(rkey, 0) >= target_level or in_flight_research.get(rkey, 0) >= target_level:
                     continue
-                if rid > 0 and ("RESEARCH", rid, target_level) in p01_keys:
+                if rid > 0 and (0, "RESEARCH", rid, target_level) in p01_keys:
                     continue
         elif kind == "SHIPS":
             sid = int(entity_key[1:]) if entity_key.startswith("s") and entity_key[1:].isdigit() else 0
-            if sid > 0 and target_level > 0 and ("SHIPS", sid, target_level) in p01_keys:
+            if sid > 0 and target_level > 0 and (pid, "SHIPS", sid, target_level) in p01_keys:
                 continue
 
         pig_cost = _step_pig_cost(raw_step, kind=kind, bid=bid, target_level=target_level)
         if pig_cost > 0:
             total_pig += pig_cost
             counted += 1
-    return total_pig, counted
+            if short_sec > 0.0 and rel_start <= short_sec + 1e-6:
+                short_pig += pig_cost
+                short_counted += 1
+    return PlanetPigLookahead(total_pig, short_pig, counted, short_counted)
 
 
 def _upcoming_pig_from_heuristic_plan(
     planet: PlanetState,
     existing_plan: Sequence[PlannedAction],
     *,
-    p01_keys: set[tuple[str, int, int]],
+    p01_keys: set[tuple[int, str, int, int]],
     max_steps: int = HEURISTIC_LOOKAHEAD_STEPS,
 ) -> tuple[int, int]:
     pid = int(planet.planet_id)
@@ -205,8 +222,8 @@ def _upcoming_pig_from_heuristic_plan(
             continue
         tid = int(act.target_id) if act.target_id is not None else 0
         tlvl = int(act.target_level) if act.target_level is not None else 0
-        kgrp = "RESEARCH" if act.kind == "RESEARCH" else "BUILD"
-        if tid > 0 and tlvl > 0 and (kgrp, tid, tlvl) in p01_keys:
+        key = (0, "RESEARCH", tid, tlvl) if act.kind == "RESEARCH" else (pid, "BUILD", tid, tlvl)
+        if tid > 0 and tlvl > 0 and key in p01_keys:
             continue
         candidates.append((_PRIO_ORDER.get(act.priority, 9), idx, act))
     candidates.sort(key=lambda row: (row[0], row[1]))
@@ -217,6 +234,24 @@ def _upcoming_pig_from_heuristic_plan(
         total_pig += pig_cost
         counted += 1
     return total_pig, counted
+
+
+def _ai_step_scan_params(
+    state: GameState,
+    ai_plan_result: Mapping[str, object],
+    *,
+    now_ts: float,
+) -> tuple[float, Mapping[int, Mapping[str, int]], Mapping[str, int], int | None]:
+    plan_ts = _extract_plan_ts(ai_plan_result)
+    eff_now = now_ts if now_ts > 0.0 else coerce_finite_float(state.timestamp, 0.0)
+    elapsed_sec = (
+        eff_now - plan_ts
+        if (plan_ts > 0.0 and eff_now > 0.0 and 0.0 <= (eff_now - plan_ts) <= _MAX_PLAN_ELAPSED_SECONDS)
+        else 0.0
+    )
+    in_flight_b, _ = _resolve_in_flight_buildings(state)
+    in_flight_r, _ = _resolve_in_flight_research(state)
+    return elapsed_sec, in_flight_b, in_flight_r, _select_lab_planet_id(state)
 
 
 def compute_planet_pig_keep(
@@ -241,32 +276,21 @@ def compute_planet_pig_keep(
     raw_steps = ai_plan_result.get("steps") if isinstance(ai_plan_result, Mapping) else None
     if isinstance(raw_steps, Sequence) and not isinstance(raw_steps, (str, bytes)) and len(raw_steps) > 0:
         assert isinstance(ai_plan_result, Mapping)
-        plan_ts = _extract_plan_ts(ai_plan_result)
-        eff_now = now_ts if now_ts > 0.0 else coerce_finite_float(state.timestamp, 0.0)
-        elapsed_sec = (
-            eff_now - plan_ts
-            if (plan_ts > 0.0 and eff_now > 0.0 and 0.0 <= (eff_now - plan_ts) <= _MAX_PLAN_ELAPSED_SECONDS)
-            else 0.0
-        )
-        in_flight_b, _ = _resolve_in_flight_buildings(state)
-        in_flight_r, _ = _resolve_in_flight_research(state)
-        upcoming_pig, counted = _upcoming_pig_from_ai_steps(
+        elapsed_sec, in_flight_b, in_flight_r, lab_pid = _ai_step_scan_params(state, ai_plan_result, now_ts=now_ts)
+        look = _upcoming_pig_windows_from_ai_steps(
             state,
             planet,
             raw_steps,
             p01_keys=p01_keys,
             in_flight_buildings=in_flight_b,
             in_flight_research=in_flight_r,
-            lab_pid=_select_lab_planet_id(state),
+            lab_pid=lab_pid,
             elapsed_sec=elapsed_sec,
             window_sec=keep_hours * 3600.0,
         )
+        upcoming_pig, counted = look.window_pig, look.window_steps
     else:
-        upcoming_pig, counted = _upcoming_pig_from_heuristic_plan(
-            planet,
-            existing_plan,
-            p01_keys=p01_keys,
-        )
+        upcoming_pig, counted = _upcoming_pig_from_heuristic_plan(planet, existing_plan, p01_keys=p01_keys)
 
     if upcoming_pig <= 0:
         return PlanetPigKeep(base_p01, 0, 0, 0, floor_pig, counted)
@@ -275,14 +299,43 @@ def compute_planet_pig_keep(
     pig_hr = coerce_finite_float(econ.get("pig_iron_per_hr"), 0.0)
     net_income_f = max(0.0, pig_hr * keep_hours)
     upcoming_keep = max(0, math.ceil(float(upcoming_pig) - net_income_f))
-    return PlanetPigKeep(
-        p01_pig=base_p01,
-        upcoming_pig=upcoming_pig,
-        net_pig_income=round(net_income_f),
-        upcoming_keep=upcoming_keep,
-        floor_pig=floor_pig,
-        steps_counted=counted,
-    )
+    return PlanetPigKeep(base_p01, upcoming_pig, round(net_income_f), upcoming_keep, floor_pig, counted)
+
+
+def compute_empire_pig_lookahead_map(
+    state: GameState,
+    planets: Sequence[PlanetState],
+    cfg: StrategyConfig,
+    *,
+    waiting_ai: Sequence[PlannedAction],
+    ready_ai: Sequence[PlannedAction],
+    ai_plan_result: Mapping[str, object] | None,
+    now_ts: float,
+    short_hours: float = 2.0,
+) -> dict[int, PlanetPigLookahead]:
+    """Map colony IDs to invariant Pig demand over `[window, short]` horizons (no `cur_b2_pct` coupling)."""
+    keep_hours = max(0.0, coerce_finite_float(cfg.merchant_pig_keep_hours, 24.0))
+    raw_steps = ai_plan_result.get("steps") if isinstance(ai_plan_result, Mapping) else None
+    if keep_hours <= 0.0 or not isinstance(raw_steps, Sequence) or isinstance(raw_steps, (str, bytes)) or not raw_steps:
+        return {p.planet_id: PlanetPigLookahead(0, 0, 0, 0) for p in planets}
+    assert isinstance(ai_plan_result, Mapping)
+    p01_keys = _p01_step_keys([*ready_ai, *waiting_ai])
+    elapsed_sec, in_flight_b, in_flight_r, lab_pid = _ai_step_scan_params(state, ai_plan_result, now_ts=now_ts)
+    return {
+        p.planet_id: _upcoming_pig_windows_from_ai_steps(
+            state,
+            p,
+            raw_steps,
+            p01_keys=p01_keys,
+            in_flight_buildings=in_flight_b,
+            in_flight_research=in_flight_r,
+            lab_pid=lab_pid,
+            elapsed_sec=elapsed_sec,
+            window_sec=keep_hours * 3600.0,
+            short_sec=max(0.0, float(short_hours)) * 3600.0,
+        )
+        for p in planets
+    }
 
 
 def compute_empire_pig_keep_map(
@@ -317,6 +370,8 @@ def compute_empire_pig_keep_map(
 __all__ = [
     "HEURISTIC_LOOKAHEAD_STEPS",
     "PlanetPigKeep",
+    "PlanetPigLookahead",
     "compute_empire_pig_keep_map",
+    "compute_empire_pig_lookahead_map",
     "compute_planet_pig_keep",
 ]

@@ -11,17 +11,13 @@ from backend.combat.points import estimate_account_points
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, game_state_from_dict, normalize_planet_type
+from backend.db import queries as _dbq
 from backend.db.dto.serializers import (
     hourly_production_to_dict,
     loot_recycle_window_to_dict,
     rank_sample_to_dict,
     recent_action_to_dict,
     tutorial_progress_to_dict,
-)
-from backend.db.queries import (
-    query_last_throttle_timestamps,
-    query_needs_loot_recycle_backfill,
-    query_recent_executed_action_kinds,
 )
 from backend.db.repos import (
     PlanetSnapshotInput,
@@ -320,7 +316,7 @@ class _StateGatewayMixin(_GatewayCore):
     def get_loot_recycle_hourly(self, *, hours: int = 24, now_ts: float | None = None) -> dict[str, object]:
         """Return continuous chronological hourly loot + recycle series and KPI summary."""
         with self._store.repositories() as repos:
-            if query_needs_loot_recycle_backfill(repos.session):
+            if _dbq.query_needs_loot_recycle_backfill(repos.session):
                 repos.telemetry.refresh_loot_recycle_hourly(ts=now_ts)
             history, summary = repos.telemetry.get_loot_recycle_hourly(hours=hours, now_ts=now_ts)
         return loot_recycle_window_to_dict(history, summary)
@@ -328,12 +324,27 @@ class _StateGatewayMixin(_GatewayCore):
     def get_last_throttle_timestamps(self, *, building_id: int = 2) -> dict[int, float]:
         """Return `{planet_id: last_ts}` for live executed `THROTTLE_BUILDING` actions."""
         with self._store.session() as session:
-            return query_last_throttle_timestamps(session, building_id=building_id)
+            return _dbq.query_last_throttle_timestamps(session, building_id=building_id)
+
+    def get_last_throttle_events(self, *, building_id: int = 2) -> dict[int, dict[str, object]]:
+        """Return `{planet_id: {'ts', 'target_pct', 'reason'}}` for newest executed live throttle."""
+        with self._store.session() as session:
+            return _dbq.query_last_throttle_events(session, building_id=building_id)
+
+    def get_furnace_toggles_24h(
+        self, *, now_ts: float | None = None, window_seconds: float = 86_400.0, building_id: int = 2
+    ) -> dict[int, int]:
+        """Return `{planet_id: count}` of executed live Blast furnace toggles within `window_seconds`."""
+        eff_now = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
+        with self._store.session() as session:
+            return _dbq.query_furnace_toggles_24h(
+                session, since_ts=eff_now - max(0.0, float(window_seconds)), building_id=building_id
+            )
 
     def get_recent_executed_action_kinds(self, *, limit: int = 5) -> list[str]:
         """Return up to `limit` newest executed non-dry-run action kinds (newest first)."""
         with self._store.session() as session:
-            return list(query_recent_executed_action_kinds(session, limit=limit))
+            return list(_dbq.query_recent_executed_action_kinds(session, limit=limit))
 
     def record_action(
         self,
@@ -355,19 +366,24 @@ class _StateGatewayMixin(_GatewayCore):
             act_map = {str(k): v for k, v in action.items()}
         else:
             act_map = {}
+
+        def _s(k: str) -> str | None:
+            return _clean_str(act_map[k]) if act_map.get(k) is not None else None
+
+        def _i(k: str) -> int | None:
+            return _safe_int(act_map[k]) if act_map.get(k) is not None else None
+
         with self._store.repositories() as repos:
             repos.telemetry.record_action(
                 source=source,
                 command=command,
-                priority=_clean_str(act_map["priority"]) if act_map.get("priority") is not None else None,
+                priority=_s("priority"),
                 kind=_clean_str(act_map.get("kind")) or _clean_str(command).upper(),
-                planet_id=_safe_int(act_map["planet_id"]) if act_map.get("planet_id") is not None else None,
-                planet_coords=_clean_str(act_map["planet_coords"])
-                if act_map.get("planet_coords") is not None
-                else None,
-                target_id=_safe_int(act_map["target_id"]) if act_map.get("target_id") is not None else None,
-                target_name=_clean_str(act_map["target_name"]) if act_map.get("target_name") is not None else None,
-                target_level=_safe_int(act_map["target_level"]) if act_map.get("target_level") is not None else None,
+                planet_id=_i("planet_id"),
+                planet_coords=_s("planet_coords"),
+                target_id=_i("target_id"),
+                target_name=_s("target_name"),
+                target_level=_i("target_level"),
                 executed=executed,
                 dry_run=dry_run,
                 reason=_clean_str(act_map.get("reason")),

@@ -301,6 +301,7 @@ class DashboardPayload:
     manual_queue: list[JsonDict] = field(default_factory=list, metadata=OPT)
     buildings_eta: JsonDict | None = field(default=None, metadata=OPT)
     planet_economies: dict[str, JsonDict] | None = field(default=None, metadata=OPT)
+    furnace_toggles_24h: dict[str, int] = field(default_factory=dict, metadata=OPT)
     combat: JsonDict | None = field(default=None, metadata=OPT)
     ranking: JsonDict | None = field(default=None, metadata=OPT)
     action_graph: JsonDict | None = field(default=None, metadata=OPT)

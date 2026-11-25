@@ -101,6 +101,7 @@ function compactDashboard(
       : dash.manual_queue,
     galaxy_sweep: dash.galaxy_sweep,
     planet_economies: dash.planet_economies,
+    furnace_toggles_24h: dash.furnace_toggles_24h,
     optimizer_summary: dash.optimizer_summary,
   };
   if (dash.current_hourly_production !== undefined) {

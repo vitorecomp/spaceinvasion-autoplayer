@@ -4229,9 +4229,10 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertEqual(acts_full[0].priority, "P1")
         self.assertIn("Metal storage full", acts_full[0].reason)
 
-        # 6b. Overflow auto-resume hysteresis:
+        # 6b. Overflow auto-resume hysteresis + 1h post-emergency lock:
         #     - Tracked overflow-paused at 96% Metal -> hold at 0% (no flapping)
-        #     - Tracked overflow-paused at 94% Metal (<95%) + AI wants ON -> auto-resume 100% bypassing 60s cooldown!
+        #     - Tracked overflow-paused at 94% Metal (<95%) within 1h -> CANNOT flip back inside 3600s!
+        #     - Once >= 3600s elapsed at 94% Metal + AI wants ON -> auto-resume 100%!
         #     - Tracked overflow-paused at 94% Metal (<95%) + AI wants OFF -> stay 0% & add planet to cleared_overflow_pids!
         p_metal_96_off = replace(
             p_metal_off,
@@ -4259,6 +4260,22 @@ class TestStrategyPlanner(unittest.TestCase):
             resources=Resources(pig_iron=50_000, metal=470_000, kryptonite=10_000, spice=10_000),
             storage=Resources(500_000, 500_000, 500_000, 500_000),
         )
+        cleared_94_locked: set[int] = set()
+        self.assertEqual(
+            plan_ai_blast_furnace_throttles(
+                replace(st_resume, planets=(p_krypt, p_metal_94_off)),
+                ai_huge_metal,
+                [],
+                cfg,
+                throttle_cooldowns={902: 4990.0},
+                now_ts=5000.0,
+                metal_overflow_paused={902},
+                cleared_overflow_pids=cleared_94_locked,
+            ),
+            [],
+        )
+        self.assertEqual(cleared_94_locked, set())
+
         cleared_94_on: set[int] = set()
         acts_auto_resume = plan_ai_blast_furnace_throttles(
             replace(st_resume, planets=(p_krypt, p_metal_94_off)),
@@ -4266,7 +4283,7 @@ class TestStrategyPlanner(unittest.TestCase):
             [],
             cfg,
             throttle_cooldowns={902: 4990.0},
-            now_ts=5000.0,
+            now_ts=8595.0,
             metal_overflow_paused={902},
             cleared_overflow_pids=cleared_94_on,
         )
@@ -4315,7 +4332,7 @@ class TestStrategyPlanner(unittest.TestCase):
             [],
         )
 
-        # 9. Respects 60s anti-flap cooldown on normal AI-Planner switches (not 300s),
+        # 9. Respects 60m (3600s) cooldown on AI-Planner switches,
         #    merchant_mode, and auto_throttle_blast_furnace=False (master toggle)
         self.assertEqual(
             plan_ai_blast_furnace_throttles(
@@ -4323,11 +4340,11 @@ class TestStrategyPlanner(unittest.TestCase):
             ),
             [],
         )
-        acts_after_60s = plan_ai_blast_furnace_throttles(
-            st_resume, ai_need_metal, [], cfg, throttle_cooldowns={902: 4930.0}, now_ts=5000.0
+        acts_after_1h = plan_ai_blast_furnace_throttles(
+            st_resume, ai_need_metal, [], cfg, throttle_cooldowns={902: 4960.0}, now_ts=8565.0
         )
-        self.assertEqual(len(acts_after_60s), 1)
-        self.assertEqual(acts_after_60s[0].target_level, 100)
+        self.assertEqual(len(acts_after_1h), 1)
+        self.assertEqual(acts_after_1h[0].target_level, 100)
         self.assertEqual(
             plan_ai_blast_furnace_throttles(
                 st_full, ai_huge_metal, [], replace(cfg, auto_throttle_blast_furnace=False), now_ts=5000.0
@@ -5319,14 +5336,26 @@ class TestAdaptiveBlastFurnace(unittest.TestCase):
         acts = self.plan(_state((full,)), ai, [], self.cfg, now_ts=5000.0)
         self.assertEqual([(a.target_level, a.priority) for a in acts], [(0, "P1")])
         self.assertIn("Metal storage full", acts[0].reason)
-        # Paused + Metal < 95% + colony still short -> immediate resume, bypassing cooldown.
+        # Paused + Metal < 95% within 1h -> locked; after >= 3600s -> auto-resumes to 100%.
         drained = _colony(901, "02:380:04", metal=100_000, b2_pct=0)
+        self.assertEqual(
+            self.plan(
+                _state((drained,)),
+                ai,
+                [],
+                self.cfg,
+                now_ts=5000.0,
+                metal_overflow_paused=(901,),
+                throttle_cooldowns={901: 4990.0},
+            ),
+            [],
+        )
         acts_res = self.plan(
             _state((drained,)),
             ai,
             [],
             self.cfg,
-            now_ts=5000.0,
+            now_ts=8600.0,
             metal_overflow_paused=(901,),
             throttle_cooldowns={901: 4990.0},
         )

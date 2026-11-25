@@ -1945,6 +1945,7 @@ export interface DashboardPayload {
   manual_queue?: Array<Record<string, any>>;
   buildings_eta?: Record<string, any> | null;
   planet_economies?: Record<string, Record<string, any>> | null;
+  furnace_toggles_24h?: Record<string, number>;
   combat?: Record<string, any> | null;
   ranking?: Record<string, any> | null;
   action_graph?: Record<string, any> | null;

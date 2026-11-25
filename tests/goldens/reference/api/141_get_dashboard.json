@@ -7395,6 +7395,7 @@
   },
   "effective_planner_mode": "priority",
   "fallback_reason": "",
+  "furnace_toggles_24h": {},
   "galaxy_sweep": {
    "active_sweep_mode": "",
    "blocking_other_actions": false,
@@ -9135,6 +9136,7 @@
    "20001": {
     "blast_furnace_pct": 100,
     "blast_furnace_pig_used_per_hr": 2656.0,
+    "furnace_toggles_24h": 0,
     "kryptonite_per_hr": 2138.4,
     "metal_per_hr": 1328.0,
     "pig_iron_gross_per_hr": 8290.1,
@@ -9154,6 +9156,7 @@
    "20002": {
     "blast_furnace_pct": 100,
     "blast_furnace_pig_used_per_hr": 1160.0,
+    "furnace_toggles_24h": 0,
     "kryptonite_per_hr": 985.0,
     "metal_per_hr": 580.0,
     "pig_iron_gross_per_hr": 3278.9,
@@ -9173,6 +9176,7 @@
    "20003": {
     "blast_furnace_pct": 100,
     "blast_furnace_pig_used_per_hr": 0.0,
+    "furnace_toggles_24h": 0,
     "kryptonite_per_hr": 367.2,
     "metal_per_hr": 0.0,
     "pig_iron_gross_per_hr": 1041.1,
