@@ -37,7 +37,9 @@ from backend.core.model import (
 )
 from backend.db.config_store import save_strategy_config
 from backend.parsing import build_tutorial_escape_capture, parse_home_metadata
+from backend.planner._starbase_gather import plan_starbase_gather_actions
 from backend.planner.heuristics import plan_actions
+from backend.planner.heuristics.transport_station import plan_interplanet_stationing
 from backend.runtime.bridge import GameApiBridge
 from backend.runtime.bridge._state_freshness import home_refresh_cooldown_seconds
 from backend.runtime.bridge.operator_alerts import (
@@ -659,3 +661,121 @@ def test_harmless_enemy_missions_phone_alert_only_no_escape_and_unknown_attacks(
                 assert "HOSTILE UNKNOWN_RAID" in str(calls[3]["title"])
         finally:
             bridge.close()
+
+
+def test_alert_attr_gather_colony_ship_and_stationing_with_real_fleet_alerts() -> None:
+    now_ts = 1_795_000_000.0
+    hub = PlanetState(
+        planet_id=501,
+        name="StarHub",
+        coords="02:380:12",
+        planet_type="normal",
+        temperature=20,
+        fields_used=40,
+        fields_max=250,
+        resources=Resources(200_000, 200_000, 200_000, 100_000),
+        storage=Resources(5_000_000, 5_000_000, 5_000_000, 5_000_000),
+        energy=EnergyBalance(500, 200),
+        buildings={"b1": 5, "b5": 5, "b8": 10, "b9": 13, "b10": 10},
+        ships={"s1": 20, "s3": 10, "s10": 5, "s16": 5},
+        defense={},
+    )
+    col = PlanetState(
+        planet_id=502,
+        name="ColOne",
+        coords="02:380:13",
+        planet_type="normal",
+        temperature=25,
+        fields_used=40,
+        fields_max=250,
+        resources=Resources(200_000, 200_000, 200_000, 100_000),
+        storage=Resources(5_000_000, 5_000_000, 5_000_000, 5_000_000),
+        energy=EnergyBalance(500, 200),
+        buildings={"b1": 5, "b5": 5, "b8": 2, "b9": 2, "b10": 4},
+        ships={"s1": 10, "s4": 8, "s16": 2},
+        defense={},
+    )
+    base_state = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Hero",
+        active_planet_id=501,
+        planets=(hub, col),
+        researches={"r15": 2, "r4": 8},
+        fleet_alerts=(),
+        timestamp=now_ts,
+    )
+    cfg_gather = StrategyConfig(
+        allow_transport=True,
+        allow_multi_planet=True,
+        allow_fleetsave=True,
+        starbase_program_enabled=True,
+        starbase_station_to_hub_enabled=True,
+        max_planets=2,
+    )
+    cfg_colonize = StrategyConfig(
+        allow_transport=True,
+        allow_multi_planet=True,
+        allow_colonize=True,
+        allow_shipyard=True,
+        allow_fleetsave=True,
+        shipyard_targets={},
+        max_planets=4,
+    )
+    fadata_attack = FleetAlert(
+        mission="ATTACK",
+        hostile=True,
+        target_coords="02:380:12",
+        summary="Enemy Attack -> [02:380:12]",
+        remaining_seconds=600.0,
+        row_id=9501,
+        source="fadata",
+    )
+    harmless_spy = FleetAlert(
+        mission="SPY",
+        hostile=False,
+        target_coords="02:380:12",
+        summary="Enemy Spy -> [02:380:12]",
+        remaining_seconds=300.0,
+        row_id=9502,
+        source="fadata",
+    )
+    home_hostile = FleetAlert(
+        mission="Attack",
+        hostile=True,
+        target_coords="02:380:12",
+        summary="Hostile fleet inbound on 02:380:12",
+        source="home",
+    )
+
+    # Harmless SPY does NOT block starbase gathering, s8 colony-ship builds, or interplanet stationing.
+    st_spy = replace(base_state, fleet_alerts=(harmless_spy,))
+    assert len(plan_starbase_gather_actions(st_spy, cfg_gather, now_ts=now_ts)) == 1
+    assert any(
+        a.kind == "STATION" and a.planet_id == 502
+        for a in plan_interplanet_stationing(st_spy, cfg_gather, now_ts=now_ts)
+    )
+    spy_acts = plan_actions(st_spy, config=cfg_colonize, now_ts=now_ts)
+    assert any(a.kind == "BUILD_SHIP" and a.target_id == 8 for a in spy_acts)
+
+    # Real ATTACK (faData) and hostile=True (home) block all three without AttributeError.
+    for atk_alert in (fadata_attack, home_hostile):
+        st_atk = replace(base_state, fleet_alerts=(atk_alert,))
+        assert plan_starbase_gather_actions(st_atk, cfg_gather, now_ts=now_ts) == []
+        assert plan_interplanet_stationing(st_atk, cfg_gather, now_ts=now_ts) == []
+        atk_acts = plan_actions(st_atk, config=cfg_colonize, now_ts=now_ts)
+        assert not any(a.kind == "BUILD_SHIP" and a.target_id == 8 for a in atk_acts)
+
+
+def test_hygiene_no_fleet_alert_is_hostile_attribute_access_in_backend() -> None:
+    import re
+
+    backend_dir = Path(__file__).resolve().parents[3] / "backend"
+    bad_hits: list[str] = []
+    attr_re = re.compile(r"\.\s*is_hostile\b")
+    str_re = re.compile(r"""["']is_hostile["']""")
+    for py_path in sorted(backend_dir.rglob("*.py")):
+        src = py_path.read_text(encoding="utf-8")
+        if attr_re.search(src) or str_re.search(src):
+            bad_hits.append(str(py_path.relative_to(backend_dir.parent)))
+    assert bad_hits == []

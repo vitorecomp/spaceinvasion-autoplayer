@@ -141,41 +141,6 @@
    "wait_seconds": 0.0
   },
   {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 15000,
-    "metal": 20000,
-    "pig_iron": 10000,
-    "spice": 8000
-   },
-   "duration_seconds": 640.0,
-   "duration_text": "10m 40s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P1",
-   "reason": "Build Colony ship (s8) to colonize a 300+ field planet [Hold: Prerequisites unmet (Rocket engine L8)]",
-   "target_id": 8,
-   "target_level": 1,
-   "target_name": "Colony ship",
-   "total_eta": "11m",
-   "total_hours": 0.177778,
-   "total_seconds": 640.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=8&sid=goldensid0001#8",
    "cost": {
     "kryptonite": 0,
@@ -633,6 +598,41 @@
   {
    "action_href": null,
    "cost": {
+    "kryptonite": 15000,
+    "metal": 20000,
+    "pig_iron": 10000,
+    "spice": 8000
+   },
+   "duration_seconds": 640.0,
+   "duration_text": "10m 40s",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "BUILD_SHIP",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P2",
+   "reason": "Fleet build target (0/1 Colony ship)",
+   "target_id": 8,
+   "target_level": 1,
+   "target_name": "Colony ship",
+   "total_eta": "11m",
+   "total_hours": 0.177778,
+   "total_seconds": 640.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
+   "action_href": null,
+   "cost": {
     "kryptonite": 5000,
     "metal": 10000,
     "pig_iron": 2000,
@@ -1036,11 +1036,11 @@
   },
   "by_priority": {
    "P0": 2,
-   "P1": 3,
-   "P2": 21,
+   "P1": 2,
+   "P2": 22,
    "P3": 3
   },
-  "executable_now": 22,
+  "executable_now": 23,
   "first_executable": {
    "kind": "ESCAPE_FLIGHT",
    "planet_id": 20001,

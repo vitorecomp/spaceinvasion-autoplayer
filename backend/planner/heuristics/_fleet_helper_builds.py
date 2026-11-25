@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from backend.combat.colonies import grade_colony_candidate
 from backend.core import catalog
 from backend.core.config import StrategyConfig
+from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState
 from backend.planner.heuristics._common import (
     _norm_planet_type,
@@ -121,7 +122,7 @@ def _build_colony_ship_action(
     ctx: _FleetContext,
 ) -> PlannedAction | None:
     """Build Colony ships (s8) up to parallel colonization slot capacity when open slots remain."""
-    has_hostile_alert = any(bool(getattr(fa, "is_hostile", False)) for fa in (state.fleet_alerts or ()))
+    has_hostile_alert = any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ()))
     if not (ctx.want_colonize and cfg.allow_colonize and not has_hostile_alert):
         return None
     wf_col_candidates = [

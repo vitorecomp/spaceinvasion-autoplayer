@@ -387,3 +387,82 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             rem_msgs = [str(c["message"]) for c in phone_calls if "Reminder:" in str(c["message"])]
             self.assertGreaterEqual(len(rem_msgs), 1)
             self.assertIn(f"Last look for attacks: {expected_clk}", rem_msgs[-1])
+
+    def test_e2e_starbase_program_fleet_alert_200_plan_dashboard_and_tick(self) -> None:
+        import urllib.request
+
+        clock = FakeClock(initial=datetime(2026, 11, 25, 12, 0, 0, tzinfo=_BERLIN).timestamp())
+        srv = _two_planet_starbase_server(clock)
+        srv.researches["r15"] = 2
+        srv.planets[102]["ships"] = {"s1": 5, "s16": 2}
+        srv.own_fadata_rows = []
+        srv.enemy_fadata_rows = [
+            json.dumps(
+                {
+                    "id": 9601,
+                    "t": 300,
+                    "a": "SPY",
+                    "start": "[02:392:05] SpyPeer",
+                    "dest": "[02:380:12] StarHub",
+                    "user": [88, "ScoutPeer"],
+                    "tt": "2x Spy probe",
+                }
+            )
+        ]
+        cfg = StrategyConfig(
+            allow_fleetsave=True,
+            allow_transport=True,
+            allow_multi_planet=True,
+            starbase_program_enabled=True,
+            starbase_station_to_hub_enabled=True,
+            max_planets=2,
+        )
+        with E2ETestHarness(server=srv, config=cfg) as h:
+
+            def _http_post_cmd(payload: dict[str, object]) -> tuple[int, dict[str, object]]:
+                req = urllib.request.Request(
+                    f"{h.base_url}/command",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return int(resp.status), json.loads(resp.read().decode("utf-8"))
+
+            def _http_get_dash() -> tuple[int, dict[str, object]]:
+                with urllib.request.urlopen(f"{h.base_url}/dashboard?refresh=0", timeout=15) as resp:
+                    return int(resp.status), json.loads(resp.read().decode("utf-8"))
+
+            # 1. Harmless SPY: plan, dashboard, tick return HTTP 200; starbase gather works; zero escape launched.
+            h.api.get_state(include_buildings=False)
+            st_p, d_p = _http_post_cmd({"command": "plan", "refresh": False})
+            st_d, _ = _http_get_dash()
+            st_t, d_t = _http_post_cmd({"command": "tick_once", "dry_run": False})
+            self.assertEqual((st_p, st_d, st_t), (200, 200, 200))
+            self.assertFalse(any(a["kind"] == "ESCAPE_FLIGHT" for a in d_p["actions"]))
+            self.assertTrue(any(a["kind"] == "STATION" and a["planet_id"] == 102 for a in d_p["actions"]))
+            self.assertNotEqual((d_t.get("action") or {}).get("kind"), "ESCAPE_FLIGHT")
+
+            # 2. Inbound ATTACK with starbase program active + hub starbases: HTTP 200 across plan/dashboard/tick + escape.
+            srv.launched_fleets.clear()
+            srv.enemy_fadata_rows = [
+                json.dumps(
+                    {
+                        "id": 9602,
+                        "t": 300,
+                        "a": "ATTACK",
+                        "start": "[02:392:09] HostileFoe",
+                        "dest": "[02:380:12] StarHub",
+                        "user": [91, "AttackerOne"],
+                        "tt": "40x Battleship",
+                    }
+                )
+            ]
+            clock.advance(310.0)
+            st_p2, d_p2 = _http_post_cmd({"command": "plan", "refresh": True})
+            st_d2, _ = _http_get_dash()
+            st_t2, d_t2 = _http_post_cmd({"command": "tick_once", "dry_run": False})
+            self.assertEqual((st_p2, st_d2, st_t2), (200, 200, 200))
+            self.assertTrue(any(a["kind"] == "ESCAPE_FLIGHT" and a["executable_now"] for a in d_p2["actions"]))
+            self.assertEqual((d_t2.get("action") or {}).get("kind"), "ESCAPE_FLIGHT")
+            self.assertTrue(any(f.get("mission") == "5" for f in srv.launched_fleets))

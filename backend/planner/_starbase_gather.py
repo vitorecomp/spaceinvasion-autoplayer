@@ -8,7 +8,8 @@ from typing import Protocol, runtime_checkable
 
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import normalize_coords
-from backend.core.model import PlannedAction, Resources, normalize_planet_type
+from backend.core.hostile_alerts import is_hostile_attack_alert
+from backend.core.model import FleetAlert, PlannedAction, Resources, normalize_planet_type
 from backend.planner._starbase_counts import (
     BLACK_HOLE_KEY,
     BLACK_HOLE_REQUIRED_LEVEL,
@@ -32,13 +33,8 @@ from backend.planner._starbase_counts import (
 
 
 @runtime_checkable
-class _GatherAlertProto(Protocol):
-    is_hostile: bool
-
-
-@runtime_checkable
-class _GatherAlertStateProto(Protocol):
-    fleet_alerts: Sequence[_GatherAlertProto]
+class _FleetAlertsStateProto(Protocol):
+    fleet_alerts: Sequence[FleetAlert]
 
 
 @runtime_checkable
@@ -91,7 +87,9 @@ def plan_starbase_gather_actions(
     r15 = max(0, coerce_int((state.researches or {}).get(BLACK_HOLE_KEY, 0), 0))
     if r15 < BLACK_HOLE_REQUIRED_LEVEL:
         return []
-    if isinstance(state, _GatherAlertStateProto) and any(bool(fa.is_hostile) for fa in (state.fleet_alerts or ())):
+    if isinstance(state, _FleetAlertsStateProto) and any(
+        is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())
+    ):
         return []
     hub = select_hub_planet(state)
     if hub is None:
