@@ -383,6 +383,39 @@ def test_scoreboard_cli_reads_disposable_postgres_and_prints_text_and_strict_jso
     assert payload["gate_economics"]["gates_detected"] == 1
 
 
+def test_per_day_gate_loss_uses_window_income_instead_of_partial_day_loot_spike() -> None:
+    class _FakeCursor:
+        def __init__(self, rows: list[tuple[object, ...]]) -> None:
+            self._rows = rows
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return self._rows
+
+    class _FakeConn:
+        def execute(self, query: str, _params: object = None) -> _FakeCursor:
+            if "FROM hourly_production_history" in query:
+                # 24 running hours on DAY0 + 1 running hour on DAY1 = 25 running hours total at 4M mines/h.
+                rows: list[tuple[object, ...]] = [
+                    (DAY0 + 180.0 * i, 10, 1_000_000.0, 1_000_000.0, 1_000_000.0, 1_000_000.0) for i in range(481)
+                ] + [(DAY1 + 180.0 * i, 10, 1_000_000.0, 1_000_000.0, 1_000_000.0, 1_000_000.0) for i in range(21)]
+                return _FakeCursor(rows)
+            if "FROM loot_recycle_hourly" in query:
+                # 50M loot lands in the first hour of DAY1 from raids launched before midnight (2M/run h over 25h).
+                return _FakeCursor([(DAY1, 50_000_000.0, 0.0)])
+            if "FROM runtime_events" in query:
+                return _FakeCursor([(DAY1 + HOUR, "gate_detected"), (DAY1 + 3.0 * HOUR, "gate_cleared")])
+            return _FakeCursor([])
+
+    until = DAY1 + 3.0 * HOUR
+    days = build_utc_days(DAY0, until)
+    sb = build_scoreboard(_FakeConn(), days, until=until)
+    day1_gates = sb["days"][1]["gates"]  # type: ignore[index]
+    assert day1_gates["hours_stopped"] == pytest.approx(2.0)
+    # Window fleet income = 50M / 25 running h = 2M/h -> 2.0h stop loses 4M (NOT 50M/1h * 2h = 100M).
+    assert day1_gates["resources_lost_fleet"] == pytest.approx(4_000_000.0)
+    assert day1_gates["resources_lost_total"] == pytest.approx(12_000_000.0)
+
+
 def test_cli_rejects_bad_arguments_with_usage_exit_code() -> None:
     assert main(["--days", "0"]) == 2
     assert main(["--since", "not-a-timestamp"]) == 2
