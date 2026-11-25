@@ -102,6 +102,8 @@ class IntelSyncService:
         now_ts = round(time.time(), 3)
         skey = f"{int(galaxy):02d}:{int(system):03d}"
         self._ctx.scanned_systems[skey] = now_ts
+        if slots:
+            self._ctx.preflight_galaxy_system_cache[(int(galaxy), int(system))] = (now_ts, tuple(slots))
         if self._ctx.db is not None:
             self._ctx.db.record_galaxy_scan(int(galaxy), int(system), slots, ts=now_ts)
 

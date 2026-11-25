@@ -152,6 +152,7 @@ class ExecutorContext:
     enforce_hourly_cap: bool = True
     action_delay_range: tuple[float, float] = (0.4, 0.9)
     starbases_fly_missions: bool = False
+    spy_via_galaxy_bar: bool = False
     page_limiter: PageViewLimiter | None = None
     max_limiter_wait: float | None = None
     clock: Callable[[], float] = _exec_monotonic

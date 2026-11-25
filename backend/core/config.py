@@ -159,6 +159,7 @@ class StrategyConfig:
     harvest_floor_raid_share: float = 0.0
     harvest_floor_r_hi_share: float = 0.0
     flight_page_cost_enabled: bool = True
+    recycle_hit_price_enabled: bool = True
     event_calendar_enabled: bool = True
     rubble_event_enabled: bool = True
     rubble_event_bypass_low_cap: bool = True
@@ -211,6 +212,7 @@ class StrategyConfig:
     galaxy_scan_attack_weight: float = 3.0
     reserved_spy_slots: int = 1
     spy_reserved_slots_only: bool = False
+    spy_via_galaxy_bar: bool = False
     spy_dispatch_planet_id: int = 0
     planner_mode: str = "priority"
     planner_valuation: str = "starbase"

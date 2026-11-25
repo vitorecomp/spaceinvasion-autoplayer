@@ -297,14 +297,15 @@ class GameBrowserClient(ClientCompatMixin):
         is_asteroid: bool = False,
         priority: str = "interactive",
     ) -> dict[str, object]:
-        return self._galaxy.dispatch_galaxy_spy(
-            galaxy=galaxy,
-            system=system,
-            position=position,
-            quantity=quantity,
-            is_asteroid=is_asteroid,
-            priority=priority,
-        )
+        with page_purpose("galaxy", rank=RANK_PAGE_KIND):
+            return self._galaxy.dispatch_galaxy_spy(
+                galaxy=galaxy,
+                system=system,
+                position=position,
+                quantity=quantity,
+                is_asteroid=is_asteroid,
+                priority=priority,
+            )
 
     def open_messages(self, msg_type: str = "spio", *, priority: str = "interactive") -> str:
         note_requested_page(f"internalMessages:{msg_type}")

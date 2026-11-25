@@ -14,13 +14,16 @@ from backend.combat.flight import (
     estimate_resource_per_hour,
     format_flight_duration,
 )
-from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS, effective_colony_harvest_floor
+from backend.combat.harvest_floor import (
+    MAX_RECYCLE_OUTBOUND_SECONDS,
+    effective_colony_harvest_floor,
+    extract_recycle_cost_gate,
+)
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
-from backend.core.page_cost import extract_recycle_page_cost_params, should_reject_recycle_by_page_cost
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
 from backend.planner.heuristics._fleet_raid_pairs import _AttackCandidate, _AttackWorkPayload, plan_raid_pairs
@@ -72,7 +75,7 @@ def _evaluate_debris_work_items(
     ev_choices, ev_anchor = select_rubblefields_event_choices(
         state, cfg, ctx, debris_entries, yardstick=yardstick, per_rec_cap=per_rec_cap, miner_spec=miner_spec_rec
     )
-    _, _, _, page_threshold = extract_recycle_page_cost_params(state, cfg)
+    cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now)
 
     items: list[_HarvestWorkItem] = []
     for entry in debris_entries:
@@ -98,11 +101,8 @@ def _evaluate_debris_work_items(
                     1, min(avail_s11_rp, max(2, math.ceil(DEFAULT_UNKNOWN_DEBRIS_RESOURCES / per_rec_cap)))
                 )
             rec_cap_rp = fleet_cargo_capacity({"s11": rec_qty_rp}, miner_spec_level=miner_spec_rec)
-            exp_rubble_rp = (
-                min(entry.known_debris, rec_cap_rp)
-                if entry.known_debris > 0
-                else min(rec_cap_rp, DEFAULT_UNKNOWN_DEBRIS_RESOURCES)
-            )
+            known_d_rp = entry.known_debris if entry.known_debris > 0 else DEFAULT_UNKNOWN_DEBRIS_RESOURCES
+            exp_rubble_rp = min(rec_cap_rp, known_d_rp)
             rec_flight_rp = estimate_fleet_flight_seconds(
                 rp.coords, entry.norm_coords, {"s11": rec_qty_rp}, researches=state.researches, round_trip=True
             )
@@ -117,12 +117,8 @@ def _evaluate_debris_work_items(
             eff_floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
             if not ctx.tutorial_recycle_pending and eff_floor > 0.0 and rec_rph_rp < eff_floor - 1e-6:
                 continue
-            if should_reject_recycle_by_page_cost(
-                known_debris=entry.known_debris,
-                exp_rubble=exp_rubble_rp,
-                threshold_res=page_threshold,
-                is_event=False,
-                is_tutorial=ctx.tutorial_recycle_pending,
+            if cost_gate.rejects(
+                known_debris=entry.known_debris, exp_rubble=exp_rubble_rp, is_tutorial=ctx.tutorial_recycle_pending
             ):
                 continue
             hold_rec_rp = bool(ctx.tutorial_recycle_pending and has_in_flight_fleet_from_planet(state, rp))

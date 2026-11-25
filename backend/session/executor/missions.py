@@ -146,20 +146,21 @@ class MissionRunner:
                 message=f"Aborted: no spy probes (s10) stationed on [{safe_str(act.planet_coords)}].",
             )
         probe_count = min(avail, max(1, catalog.cap_json_int(catalog.safe_int(act.target_level, 1))))
-        q_res, q_slots = try_quick_galaxy_spy(
-            self._ctx,
-            client,
-            state,
-            act,
-            probe_count=probe_count,
-            active_planet_confirmed=active_planet_confirmed,
-            navigate_and_select_fn=self._navigate_and_select_fn,
-            build_updated_state_fn=self._build_updated_state_fn,
-        )
-        if q_slots is not None:
-            self.last_galaxy_slots = q_slots
-        if q_res is not None:
-            return q_res
+        if bool(self._ctx.spy_via_galaxy_bar):
+            q_res, q_slots = try_quick_galaxy_spy(
+                self._ctx,
+                client,
+                state,
+                act,
+                probe_count=probe_count,
+                active_planet_confirmed=active_planet_confirmed,
+                navigate_and_select_fn=self._navigate_and_select_fn,
+                build_updated_state_fn=self._build_updated_state_fn,
+            )
+            if q_slots is not None:
+                self.last_galaxy_slots = q_slots
+            if q_res is not None:
+                return q_res
         return self._dispatcher.dispatch_fleet_mission(
             client,
             state,

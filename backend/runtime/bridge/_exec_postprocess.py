@@ -15,6 +15,7 @@ from backend.runtime.bridge._commander_flow import merge_raid_wait_extra_details
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_cooldown_s
+from backend.runtime.bridge._exec_preflight_cache import cache_single_system_slots, lookup_attack_target_row
 from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
 from backend.runtime.bridge._ledgers_plan_eval import safe_action_details
@@ -81,6 +82,8 @@ def apply_live_economy_and_galaxy_effects(
     if gal_slots:
         intel_sync.persist_galaxy_slots(gal_slots)
         executor.last_galaxy_slots = []
+        if res.action.kind != "SCAN_GALAXY":
+            cache_single_system_slots(ctx, gal_slots)
     if res.executed and res.action.kind == "SCAN_GALAXY":
         msg_txt = f"{bounded_api_str(res.message, default='')} {bounded_api_str(res.action.target_name, default='')}"
         m_sys = _GAL_SYS_RE.search(msg_txt)
@@ -221,13 +224,12 @@ def apply_fleet_and_target_block_effects(
     f_coords = normalize_coords(m_fcoords.group(1)) if m_fcoords else ""
     if f_coords and res.target_cooldown_seconds is not None:
         cd_s = safe_api_float(res.target_cooldown_seconds, 0.0)
+        b_reason = bounded_api_str(
+            res.target_block_reason or res.message, default="Mission blocked by server protection"
+        )
         if cd_s > 0.0:
             now_wall = time.time()
             until_ts = round(now_wall + cd_s, 3)
-            b_reason = bounded_api_str(
-                res.target_block_reason or res.message,
-                default="Mission blocked by server protection",
-            )
             ctx.target_blocks[f_coords] = (until_ts, b_reason)
             if ctx.db is not None:
                 ctx.db.record_target_block(
@@ -273,26 +275,7 @@ def apply_raid_transport_ship_colony_effects(
         m_coords = _COORDS_3_RE.search(tname_s)
         t_coords = normalize_coords(m_coords.group(1) if m_coords else tname_s)
         reason_l = f"{tname_s} {reason_s}".lower()
-        target_row: Mapping[str, object] | None = next(
-            (
-                r
-                for r in (ctx.raid_targets or ())
-                if normalize_coords(str(r.get("coords") or r.get("target_coords") or "")) == t_coords
-            ),
-            None,
-        )
-        if target_row is None:
-            target_row = ctx.db.get_spy_target_by_coords(t_coords)
-        if target_row is None:
-            target_row = next(
-                (
-                    r
-                    for r in ctx.db.get_spy_targets(limit=200)
-                    if normalize_coords(str(r.get("coords") or r.get("target_coords") or "")) == t_coords
-                ),
-                None,
-            )
-        row: Mapping[str, object] = target_row or {}
+        row = lookup_attack_target_row(ctx, t_coords)
         is_spacia = bool(row.get("is_spacia")) or "spacia" in reason_l
         is_inactive = bool(
             row.get("is_inactive")

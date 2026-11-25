@@ -365,6 +365,52 @@ def pages_with_galaxy_for_period(
     }
 
 
+_SWEEP_GALAXY_PURPOSES: frozenset[str] = frozenset(
+    {"galaxy", "scan_galaxy", "galaxy_sweep", "auto_sweep", "manual_sweep", "sweep"}
+)
+
+
+def normalize_galaxy_view_kind(purpose: str) -> str:
+    """Bucket a raw `page_purpose` label into `sweep`, `recycle`, `attack`, `spy`, `alien`, or `other`."""
+    low = str(purpose or "").strip().lower()
+    if low in _SWEEP_GALAXY_PURPOSES:
+        return "sweep"
+    if low in ("recycle", "attack", "spy"):
+        return low
+    if low.startswith("alien"):
+        return "alien"
+    return "other"
+
+
+def galaxy_views_for_period(
+    galaxy_page_samples: Sequence[PageSample],
+    period: Period,
+) -> dict[str, object]:
+    """Per-UTC-day `internalGalaxy` hits broken down by normalized caller kind + non-sweep total."""
+    has_ledger = any(period.holds(ts) for ts, _, _ in galaxy_page_samples)
+    if not has_ledger:
+        return {
+            "has_galaxy_views_ledger": False,
+            "total": float("nan"),
+            "non_sweep_total": float("nan"),
+            "by_kind": {},
+        }
+    raw_by_p = pages_by_purpose(galaxy_page_samples, period)
+    by_kind: dict[str, float] = {}
+    for raw_k, cnt in raw_by_p.items():
+        bucket = normalize_galaxy_view_kind(raw_k)
+        by_kind[bucket] = by_kind.get(bucket, 0.0) + float(cnt)
+    ordered = dict(sorted(by_kind.items(), key=lambda item: (-item[1], item[0])))
+    total = sum(ordered.values())
+    non_sweep = total - ordered.get("sweep", 0.0)
+    return {
+        "has_galaxy_views_ledger": True,
+        "total": total,
+        "non_sweep_total": non_sweep,
+        "by_kind": ordered,
+    }
+
+
 def pair_gate_intervals(events: Sequence[GateEventRow], *, until: float) -> list[GateInterval]:
     """Pair chronological `gate_detected` / `gate_cleared` events into `[t_det, t_end)` intervals."""
     intervals: list[GateInterval] = []
@@ -713,11 +759,13 @@ __all__ = [
     "commander_flow_for_day",
     "default_since_for_days",
     "extract_manual_config_changes",
+    "galaxy_views_for_period",
     "gate_economics_summary",
     "gates_for_period",
     "hub_logistics_for_day",
     "manual_settings_for_day",
     "manual_settings_streak",
+    "normalize_galaxy_view_kind",
     "pages_with_galaxy_for_period",
     "pair_gate_intervals",
     "parse_utc",

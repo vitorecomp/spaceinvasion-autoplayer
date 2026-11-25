@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 
 from backend.core.config import StrategyConfig
+from backend.core.page_purpose import PAGE_LEDGER
 from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer
 
 
@@ -94,6 +95,7 @@ def _spy_reports() -> dict[str, dict[str, object]]:
 
 class TestPageCut2E2E(unittest.TestCase):
     def test_e2e_mission_matrix_pages_per_flight_and_zero_failures(self) -> None:
+        self.addCleanup(PAGE_LEDGER.reset)
         clock = FakeClock()
         srv = FakeSpaceInvasionServer(
             clock=clock,
@@ -104,7 +106,12 @@ class TestPageCut2E2E(unittest.TestCase):
             spy_reports=_spy_reports(),
             deduct_dispatched_ships=True,
         )
-        cfg = StrategyConfig(allow_raids=True, allow_transport=True)
+        cfg = StrategyConfig(
+            allow_raids=True,
+            allow_transport=True,
+            spy_via_galaxy_bar=True,
+            recycle_hit_price_enabled=False,
+        )
         with E2ETestHarness(server=srv, config=cfg) as h:
             h.api.get_state(include_buildings=True)
             srv.page_view_log.clear()
@@ -203,6 +210,7 @@ class TestPageCut2E2E(unittest.TestCase):
             )
 
     def test_e2e_unconfirmed_2d_spy_persists_notice_without_resend(self) -> None:
+        self.addCleanup(PAGE_LEDGER.reset)
         srv = FakeSpaceInvasionServer(
             planets=_multi_colony_planets(),
             active_planet_id=12476,
@@ -210,7 +218,7 @@ class TestPageCut2E2E(unittest.TestCase):
             fleet_form_dialect="standard",
         )
         srv.galaxy_spy_unconfirmed = True
-        with E2ETestHarness(server=srv) as h:
+        with E2ETestHarness(server=srv, config=StrategyConfig(spy_via_galaxy_bar=True)) as h:
             h.api.get_state(include_buildings=True)
             res = h.api.send_command(
                 {"command": "spy", "target_coords": "02:380:04", "planet_id": 12476, "dry_run": False}

@@ -13,6 +13,7 @@ import weakref
 from backend.core import catalog as game_data
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction
+from backend.parsing.models import GalaxySlot
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context_init import (
     BridgeConstants,
@@ -25,7 +26,9 @@ from backend.runtime.bridge._context_init import (
     default_transmitter_state,
     new_idle_planner_job,
     open_bridge_database,
+    resolve_executor_max_limiter_wait,
     resolve_initial_strategy_config,
+    resolve_novnc_url,
 )
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
@@ -37,7 +40,6 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._plan_eval_state import PlanEvalRuntime
 from backend.runtime.bridge.snapshot import SnapshotPublisher
-from backend.runtime.postgres_ctl import is_container_runtime
 from backend.session import browser as browser_mod
 from backend.session.browser import DEFAULT_DEBUG_HOST, DEFAULT_DEBUG_PORT
 from backend.session.client import GameBrowserClient, PageViewLimiter, RateLimitError
@@ -71,12 +73,7 @@ class BridgeContext:
     ) -> None:
         self.debug_port = safe_debug_port(debug_port, DEFAULT_DEBUG_PORT)
         self.debug_host = str(debug_host or DEFAULT_DEBUG_HOST).strip() or "127.0.0.1"
-        cleaned_novnc = (novnc_url or "").strip()
-        self.novnc_url: str | None = cleaned_novnc or (
-            "http://127.0.0.1:7900/vnc.html?autoconnect=true&resize=scale"
-            if (is_container_runtime() or self.debug_host not in ("127.0.0.1", "localhost", "::1"))
-            else None
-        )
+        self.novnc_url: str | None = resolve_novnc_url(novnc_url, self.debug_host)
         self.env_file = env_file
         self.account = account
         self.config_file_explicit = config_path is not None
@@ -100,13 +97,9 @@ class BridgeContext:
         if not self.custom_page_limiter_injected:
             self.sync_page_limiter_from_config(self.strategy_config)
         self.max_limiter_wait = safe_limiter_wait(max_limiter_wait, 8.0)
-        if executor_max_limiter_wait is None:
-            self.executor_max_limiter_wait: float | None = None
-        elif isinstance(executor_max_limiter_wait, (int, float)) and not isinstance(executor_max_limiter_wait, bool):
-            val = safe_limiter_wait(executor_max_limiter_wait, self.max_limiter_wait)
-            self.executor_max_limiter_wait = val if val != 8.0 else self.max_limiter_wait
-        else:
-            self.executor_max_limiter_wait = self.max_limiter_wait
+        self.executor_max_limiter_wait: float | None = resolve_executor_max_limiter_wait(
+            executor_max_limiter_wait, self.max_limiter_wait
+        )
 
         self.db_closed = False
         self.db, self.db_selection_source, self.resolved_postgres_url = open_bridge_database(
@@ -146,6 +139,7 @@ class BridgeContext:
         self.economy_rates: dict[int, dict[str, int]] = {}
         self.economy_sync_timestamps: dict[int, float] = {}
         self.scanned_systems: dict[str, float] = {}
+        self.preflight_galaxy_system_cache: dict[tuple[int, int], tuple[float, tuple[GalaxySlot, ...]]] = {}
         self.throttle_timestamps: dict[int, float] = {}
         self.throttle_events: dict[int, dict[str, object]] = {}
         self.furnace_toggles_history: dict[int, list[float]] = {}
@@ -292,6 +286,7 @@ class BridgeContext:
             executor.allow_free_building_upgrades = cfg.allow_free_building_upgrades
             executor.allow_synth_nodes = cfg.allow_synth_nodes
             executor.starbases_fly_missions = cfg.starbases_fly_missions
+            executor.spy_via_galaxy_bar = cfg.spy_via_galaxy_bar
             if self.max_actions_per_hour_override is None:
                 executor.max_actions_per_hour = safe_hourly_budget(cfg.max_actions_per_hour, 60)
 

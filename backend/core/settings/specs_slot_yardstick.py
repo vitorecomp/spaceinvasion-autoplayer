@@ -97,6 +97,22 @@ SLOT_YARDSTICK_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="recycle_hit_price_enabled",
+        title="Galaxy-Hit Price Gate (Day/Night Recycles)",
+        group="combat",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · boolean",
+        summary="Hold non-event RECYCLE below the day (4,000 res) or quiet-night (150,000 res) galaxy-hit price.",
+        mechanics_help=(
+            "Enforces the per-hit internalGalaxy cost threshold on non-event RECYCLE dispatches (~4,000 resources "
+            "during normal hours, rising to ~150,000 resources inside operator_quiet_hours_utc where blind/unmeasured "
+            "debris is also deferred because median debris haul is below the night price). Leaves Rubblefields event "
+            "clears and P0 escapes untouched."
+        ),
+    ),
+    SettingSpec(
         key="event_calendar_enabled",
         title="Weekly Event Calendar Dispatch",
         group="combat",
