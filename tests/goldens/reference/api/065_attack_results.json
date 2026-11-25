@@ -37,6 +37,13 @@
     }
    },
    "hub_lender_cooldowns": {},
+   "hub_lender_inflow": {
+    "convoy_arrivals_24h": {},
+    "convoy_arrivals_48h": {},
+    "loot_by_origin_24h": {},
+    "loot_by_origin_48h": {}
+   },
+   "hub_lender_resource_locks": {},
    "overall": {
     "attack_losses": 0,
     "attack_success_rate": 0.0,
@@ -184,6 +191,8 @@
     "recent_classes": []
    },
    "starbase_station_cooldowns": {},
+   "station_s11_peak_48h": {},
+   "station_s11_received_6h": {},
    "telemetry_summary": {
     "action_count": 22,
     "action_history": {

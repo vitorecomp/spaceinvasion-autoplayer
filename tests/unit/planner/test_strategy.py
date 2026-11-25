@@ -1228,7 +1228,6 @@ class TestStrategyPlanner(unittest.TestCase):
 
     def test_r11_research_offer_map_bytes_huge_and_tuple_offers_b8_asteroid(self) -> None:
         import json
-        import backend.planner.heuristics as strat
 
         ast_p = PlanetState(
             planet_id=204,
@@ -1289,7 +1288,6 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertIn("not permitted on asteroid", forged_act.reason)
 
     def test_r12_priority_raid_colony_blocks_tutorial_research_ships_and_huge_reward_text(self) -> None:
-        from backend.planner import heuristics as strat
 
         class _RaiseFspath:
             def __fspath__(self) -> str:
@@ -3464,6 +3462,7 @@ class TestStrategyPlanner(unittest.TestCase):
             planets=(hub, col_ready, col_nob10, col_raid, col_under),
             active_planet_id=301,
             researches={"r1": 5, "r2": 6, "r3": 4, "r4": 4, "r5": 4},
+            raid_targets=({"coords": "02:380:15", "has_debris": True, "debris_metal": 50_000},),
         )
         cfg_st = StrategyConfig(allow_transport=True, allow_multi_planet=True, min_colony_fields=300)
         station_acts = plan_interplanet_stationing(st_station, cfg_st)
@@ -3476,6 +3475,7 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertIn("02:380:08", st_act.target_name)
         spec_ships = parse_station_ships_spec(st_act.target_name)
         self.assertGreaterEqual(spec_ships.get("s11", 0), 2)
+        self.assertLessEqual(spec_ships.get("s11", 0), 4)
         self.assertGreaterEqual(spec_ships.get("s4", 0), 3)
         self.assertNotIn("s9", spec_ships)
         # Hub keeps meaningful reserve (never drains all Recyclers or Fighters)

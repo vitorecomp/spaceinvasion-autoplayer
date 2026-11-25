@@ -186,12 +186,14 @@ def test_db_churn_returned_within_6h_dashboard_plan_eval_and_config_validation(t
 
         with bridge.ctx.db._store.repositories() as repos:  # noqa: SLF001
             detailed = query_raid_stats_detailed(repos.session, now=now)
+        # Loan 1 lent Kryptonite while convoy sent Metal -> disjoint resources -> returned_within_6h stays 0.
         assert detailed["hub_lender"] == {
             "flights_24h": 2,
             "sent_24h": {"pig_iron": 0, "metal": 400_000, "kryptonite": 1_225_700, "spice": 0},
-            "returned_within_6h": 1,
+            "returned_within_6h": 0,
         }
         assert "102" in detailed["hub_lender_cooldowns"]
+        assert detailed["hub_lender_resource_locks"]["102"]["kryptonite"] == 1_225_700
 
         bridge.ctx.raid_stats_cache = None
         bridge.ctx.dash_static_cache_json = None
@@ -199,23 +201,32 @@ def test_db_churn_returned_within_6h_dashboard_plan_eval_and_config_validation(t
         hl_dash = dash["combat"]["hub_lender"]
         assert hl_dash["enabled"] is True
         assert hl_dash["flights_24h"] == 2
-        assert hl_dash["returned_within_6h"] == 1
+        assert hl_dash["returned_within_6h"] == 0
         assert hl_dash["sent_24h"]["kryptonite"] == 1_225_700
+        # Loan 1 lent Kryptonite while convoy sent Metal -> disjoint resources -> returned_within_6h stays 0.
+        # That 500k Metal hub convoy in the last 24h/48h gives inflow_lo_M = 500k / 48 * 12 = 125_000 -> reserve_M = 41_875_000.
         assert hl_dash["horizon_reserve"] == {
+            "pig_iron": 0,
+            "metal": 41_875_000,
+            "kryptonite": 28_000_000,
+            "spice": 7_000_000,
+        }
+        assert hl_dash["capacity_need"] == {
             "pig_iron": 0,
             "metal": 42_000_000,
             "kryptonite": 28_000_000,
             "spice": 7_000_000,
         }
+        assert hl_dash["binding_n"] == 14.0
         assert hl_dash["reserve_starbases"] == 14
         assert hl_dash["reserve_basis"] == "level 1 built, 12 h"
         assert (
-            hl_dash["lendable"]["metal"] == 15_994_200
-        )  # 67M - 42M horizon - 9M s16 squadron (3x) - 800 res - 5k cushion
+            hl_dash["lendable"]["metal"] == 16_119_200
+        )  # 67M - 41.875M horizon (125k inflow_lo) - 9M s16 squadron (3x) - 800 res - 5k cushion
 
         ov = bridge.handle_command({"command": "combat_overview", "refresh": False})
         assert ov["combat"]["hub_lender"]["flights_24h"] == 2
-        assert ov["combat"]["hub_lender"]["returned_within_6h"] == 1
+        assert ov["combat"]["hub_lender"]["returned_within_6h"] == 0
         assert ov["combat"]["hub_lender"]["reserve_starbases"] == 14
         assert ov["combat"]["hub_lender"]["reserve_basis"] == "level 1 built, 12 h"
 
@@ -235,12 +246,154 @@ def test_db_churn_returned_within_6h_dashboard_plan_eval_and_config_validation(t
         assert samples
         empire = samples[-1]["empire"]
         assert empire["hub_lender"]["flights_24h"] == 2
-        assert empire["hub_lender"]["returned_within_6h"] == 1
-        assert empire["hub_lender"]["horizon_reserve"]["metal"] == 42_000_000
+        assert empire["hub_lender"]["returned_within_6h"] == 0
+        assert empire["hub_lender"]["horizon_reserve"]["metal"] == 41_875_000
 
+        bridge.handle_command({"command": "update_config", "config": {"hub_lender_reserve_mode": "capacity"}})
+        assert bridge.ctx.strategy_config.hub_lender_reserve_mode == "capacity"
+        with pytest.raises(Exception, match="hub_lender_reserve_mode"):
+            bridge.handle_command({"command": "update_config", "config": {"hub_lender_reserve_mode": "invalid"}})
         bridge.handle_command({"command": "update_config", "config": {"hub_lender_enabled": False}})
         assert bridge.ctx.strategy_config.hub_lender_enabled is False
         with pytest.raises(Exception, match="hub_lender_convoy_cooldown_seconds"):
             bridge.handle_command({"command": "update_config", "config": {"hub_lender_convoy_cooldown_seconds": -1}})
+    finally:
+        bridge.close()
+
+
+def test_db_same_resource_churn_inflows_and_station_telemetry(tmp_path: Path) -> None:
+    now = time.time()
+    bridge = _make_bridge(tmp_path)
+    try:
+        st = _runtime_state(now)
+        bridge.state_cache.record_state(st, fetched_home=True)
+        assert bridge.ctx.db is not None
+
+        # Same-resource Kryptonite loan followed by Kryptonite convoy within 6h -> returned_within_6h == 1.
+        bridge.ctx.db.record_action(
+            source="commander",
+            command="transport",
+            action=PlannedAction(
+                priority="P1",
+                kind="TRANSPORT",
+                planet_id=101,
+                planet_coords="02:380:12",
+                target_id=102,
+                target_name="Transport -> 02:380:06 (Colony-102)",
+                cost=Resources(0, 0, 1_000_000, 0),
+                reason="Hub loan: 1.00M Kryptonite to [02:380:06] for Fusion 28 [4x s3]",
+                executable_now=True,
+            ),
+            executed=True,
+            dry_run=False,
+            message="OK",
+            details={
+                "cost": {"pig_iron": 0, "metal": 0, "kryptonite": 1_000_000, "spice": 0},
+                "flight_seconds_round_trip": 7200.0,
+                "plan": {"tag": "hub_lender"},
+            },
+            ts=now - 5.0 * 3600.0,
+        )
+        bridge.ctx.db.record_action(
+            source="commander",
+            command="transport",
+            action=PlannedAction(
+                priority="P2",
+                kind="TRANSPORT",
+                planet_id=102,
+                planet_coords="02:380:06",
+                target_id=101,
+                target_name="Transport -> 02:380:12 (Hub)",
+                cost=Resources(0, 200_000, 300_000, 0),
+                reason="Hub convoy: 0.5M (0.2M Metal, 0.3M Kryptonite) from [02:380:06]",
+                executable_now=True,
+            ),
+            executed=True,
+            dry_run=False,
+            message="OK",
+            details={
+                "cost": {"pig_iron": 0, "metal": 200_000, "kryptonite": 300_000, "spice": 0},
+                "flight_seconds_round_trip": 7200.0,
+                "plan": {"tag": "hub_convoy"},
+            },
+            ts=now - 1.0 * 3600.0,
+        )
+
+        # Two overlapping s11 RECYCLE flights from 101 -> peak_48h == 15; one s11 STATION to 102 and one s16 gather to 101.
+        for offset_h, qty in ((4.0, 10), (3.0, 5)):
+            bridge.ctx.db.record_action(
+                source="commander",
+                command="recycle",
+                action=PlannedAction(
+                    priority="P2",
+                    kind="RECYCLE",
+                    planet_id=101,
+                    planet_coords="02:380:12",
+                    target_id=11,
+                    target_name="Rubble -> 02:380:20",
+                    reason=f"Harvest ~50,000 rubble at 02:380:20 with {qty} Recycler(s)",
+                    executable_now=True,
+                ),
+                executed=True,
+                dry_run=False,
+                message="OK",
+                details={
+                    "flight_seconds_round_trip": 7200.0,
+                    "plan": {"reason": f"Harvest ~50,000 rubble at 02:380:20 with {qty} Recycler(s)"},
+                },
+                ts=now - offset_h * 3600.0,
+            )
+        bridge.ctx.db.record_action(
+            source="commander",
+            command="station",
+            action=PlannedAction(
+                priority="P2",
+                kind="STATION",
+                planet_id=101,
+                planet_coords="02:380:12",
+                target_id=102,
+                target_name="Station -> 02:380:06 (Colony-102) [4x s11]",
+                reason="One-way deploy 4x s11 to Colony-102 [02:380:06]",
+                executable_now=True,
+            ),
+            executed=True,
+            dry_run=False,
+            message="OK",
+            details={
+                "flight_seconds_round_trip": 1800.0,
+                "plan": {"reason": "One-way deploy 4x s11 to Colony-102 [02:380:06]"},
+            },
+            ts=now - 2.0 * 3600.0,
+        )
+        bridge.ctx.db.record_action(
+            source="commander",
+            command="station",
+            action=PlannedAction(
+                priority="P2",
+                kind="STATION",
+                planet_id=102,
+                planet_coords="02:380:06",
+                target_id=101,
+                target_name="Station -> 02:380:12 (Hub) [1x s16]",
+                reason="Starbase program: Gather 1x s16 to hub [02:380:12]",
+                executable_now=True,
+            ),
+            executed=True,
+            dry_run=False,
+            message="OK",
+            details={
+                "flight_seconds_round_trip": 1800.0,
+                "plan": {"reason": "Starbase program: Gather 1x s16 to hub [02:380:12]"},
+            },
+            ts=now - 1.0 * 3600.0,
+        )
+
+        with bridge.ctx.db._store.repositories() as repos:  # noqa: SLF001
+            detailed = query_raid_stats_detailed(repos.session, now=now)
+        assert detailed["hub_lender"]["returned_within_6h"] == 1
+        assert detailed["hub_lender_inflow"]["convoy_arrivals_24h"]["101"]["kryptonite"] == 300_000
+        assert detailed["station_s11_peak_48h"]["101"] == 15
+        assert "102" in detailed["station_s11_received_6h"]
+        assert "101" not in detailed["station_s11_received_6h"]  # s16 gather ignored
     finally:
         bridge.close()

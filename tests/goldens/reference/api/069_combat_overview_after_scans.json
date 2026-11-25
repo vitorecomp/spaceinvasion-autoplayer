@@ -274,9 +274,22 @@
     "waiting_colonies": 0
    },
    "hub_lender": {
+    "binding_n": 0.0,
+    "capacity_need": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
     "enabled": true,
     "flights_24h": 0,
     "horizon_reserve": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "inflow_horizon": {
      "kryptonite": 0,
      "metal": 0,
      "pig_iron": 0,
@@ -289,6 +302,7 @@
      "spice": 0
     },
     "reserve_basis": "unqualified",
+    "reserve_mode": "binding",
     "reserve_starbases": 0,
     "returned_within_6h": 0,
     "sent_24h": {

@@ -174,6 +174,7 @@ class StrategyConfig:
     hub_convoy_min_load: int = 400_000
     hub_lender_enabled: bool = True
     hub_lender_convoy_cooldown_seconds: int = 3600
+    hub_lender_reserve_mode: str = "binding"
     fleet_save_fuel_reserve_spice: int = 500
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60
