@@ -44,6 +44,7 @@ class AlertRuntimeState:
     speed_bonus_alert: dict[str, object] | None = None
     hostile_alerts: dict[str, dict[str, object]] = field(default_factory=dict)
     spy_alert_sent_ts: dict[str, float] = field(default_factory=dict)
+    special_event_alerted: dict[str, float] = field(default_factory=dict)
     last_home_check_ts: float | None = None
     last_activity_ts: float = 0.0
     last_persist_activity_ts: float = 0.0
@@ -212,6 +213,7 @@ def serialize_alert_runtime_state(rt: AlertRuntimeState) -> dict[str, object]:
         "speed_bonus_alert": dict(rt.speed_bonus_alert) if rt.speed_bonus_alert is not None else None,
         "hostile_alerts": {str(k): dict(v) for k, v in rt.hostile_alerts.items()},
         "spy_alert_sent_ts": {str(k): round(float(v), 3) for k, v in rt.spy_alert_sent_ts.items()},
+        "special_event_alerted": {str(k): round(float(v), 3) for k, v in rt.special_event_alerted.items()},
         "last_home_check_ts": round(float(rt.last_home_check_ts), 3) if rt.last_home_check_ts is not None else None,
         "last_activity_ts": round(rt.last_activity_ts, 3) if rt.last_activity_ts > 0.0 else 0.0,
         "idle_alerted": bool(rt.idle_alerted),

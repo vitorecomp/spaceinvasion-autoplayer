@@ -23,6 +23,37 @@
   font-size: 0.86rem;
 }
 
+.special-events-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 8px 12px;
+  background: var(--amber-surface);
+  border: 1px solid var(--amber);
+}
+
+.special-events-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.86rem;
+  color: var(--amber-bright);
+}
+
+.special-events-badge {
+  border-color: var(--amber);
+  color: var(--amber-bright);
+}
+
+.special-events-note {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
 .dashboard-view {
   overflow-y: auto;
 }
