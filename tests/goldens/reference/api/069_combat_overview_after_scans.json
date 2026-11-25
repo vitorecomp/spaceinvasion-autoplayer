@@ -236,6 +236,31 @@
     "total_capacity": 269448,
     "total_cargo": 268948
    },
+   "event_rubble": {
+    "active_end": null,
+    "active_event": null,
+    "active_name": null,
+    "active_start": null,
+    "has_boost": false,
+    "rubblefields": {
+     "active": false,
+     "bypass_low_cap": true,
+     "calendar_enabled": true,
+     "clears_in_window": 0,
+     "clears_since_space_pass_read": 0,
+     "effective_done": 0,
+     "enabled": true,
+     "event_active": false,
+     "event_end": null,
+     "event_start": null,
+     "free_collected": false,
+     "goal": 100,
+     "max_concurrent_slots": 0,
+     "remaining": 100,
+     "space_pass_done": 0
+    },
+    "rule_summary": ""
+   },
    "fleet_base_level": 4,
    "galaxy_scanner_level": 0,
    "hub_convoy": {
@@ -840,7 +865,10 @@
      "raid_R_hi": null
     },
     "enabled": true,
+    "harvest_floor_r_hi_share": 0.0,
     "harvest_floor_raid_share": 0.0,
+    "harvest_floor_rejected_count": 0,
+    "harvest_floor_rejected_value_per_day": 0,
     "sigma": 2.0
    },
    "stationed_defense_power": 52200.0,

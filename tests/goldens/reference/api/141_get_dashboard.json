@@ -32,6 +32,7 @@
     "autonomy_profile": "safe",
     "blast_pig_iron_max_share": 0.7,
     "combat_safety_margin": 1.4,
+    "event_calendar_enabled": true,
     "fleet_research_targets": {},
     "fleet_save_fuel_reserve_spice": 500,
     "forbid_planetary_solar": false,
@@ -48,6 +49,7 @@
     "galaxy_scan_refresh_pct": 0,
     "galaxy_sweep_interval_seconds": 270,
     "galaxy_sweep_pages": 100,
+    "harvest_floor_r_hi_share": 0.0,
     "harvest_floor_raid_share": 0.0,
     "home_galaxy_block_interval_minutes": 5.0,
     "home_galaxy_block_size": 50,
@@ -85,6 +87,9 @@
     "raid_min_loot_spice_eq": 2500.0,
     "recycle_min_res_per_hour": 0.0,
     "reserved_spy_slots": 2,
+    "rubble_event_bypass_low_cap": true,
+    "rubble_event_enabled": true,
+    "rubble_event_max_concurrent_slots": 0,
     "shipyard_targets": {
      "battleship": 8,
      "colony-ship": 1,
@@ -502,6 +507,7 @@
     "autonomy_profile": "safe",
     "blast_pig_iron_max_share": 0.7,
     "combat_safety_margin": 1.4,
+    "event_calendar_enabled": true,
     "fleet_research_targets": {},
     "fleet_save_fuel_reserve_spice": 500,
     "forbid_planetary_solar": false,
@@ -518,6 +524,7 @@
     "galaxy_scan_refresh_pct": 0,
     "galaxy_sweep_interval_seconds": 270,
     "galaxy_sweep_pages": 100,
+    "harvest_floor_r_hi_share": 0.0,
     "harvest_floor_raid_share": 0.0,
     "home_galaxy_block_interval_minutes": 5.0,
     "home_galaxy_block_size": 50,
@@ -555,6 +562,9 @@
     "raid_min_loot_spice_eq": 2500.0,
     "recycle_min_res_per_hour": 0.0,
     "reserved_spy_slots": 2,
+    "rubble_event_bypass_low_cap": true,
+    "rubble_event_enabled": true,
+    "rubble_event_max_concurrent_slots": 0,
     "shipyard_targets": {
      "battleship": 8,
      "colony-ship": 1,
@@ -5957,6 +5967,31 @@
     "total_capacity": 269448,
     "total_cargo": 268948
    },
+   "event_rubble": {
+    "active_end": null,
+    "active_event": null,
+    "active_name": null,
+    "active_start": null,
+    "has_boost": false,
+    "rubblefields": {
+     "active": false,
+     "bypass_low_cap": true,
+     "calendar_enabled": true,
+     "clears_in_window": 0,
+     "clears_since_space_pass_read": 0,
+     "effective_done": 0,
+     "enabled": true,
+     "event_active": false,
+     "event_end": null,
+     "event_start": null,
+     "free_collected": false,
+     "goal": 100,
+     "max_concurrent_slots": 0,
+     "remaining": 100,
+     "space_pass_done": 0
+    },
+    "rule_summary": ""
+   },
    "fleet_base_level": 4,
    "galaxy_scanner_level": 0,
    "hub_convoy": {
@@ -6561,7 +6596,10 @@
      "raid_R_hi": null
     },
     "enabled": true,
+    "harvest_floor_r_hi_share": 0.0,
     "harvest_floor_raid_share": 0.0,
+    "harvest_floor_rejected_count": 0,
+    "harvest_floor_rejected_value_per_day": 0,
     "sigma": 2.0
    },
    "stationed_defense_power": 52200.0,
@@ -6595,6 +6633,7 @@
    "autonomy_profile": "safe",
    "blast_pig_iron_max_share": 0.7,
    "combat_safety_margin": 1.4,
+   "event_calendar_enabled": true,
    "fleet_research_targets": {},
    "fleet_save_fuel_reserve_spice": 500,
    "forbid_planetary_solar": false,
@@ -6611,6 +6650,7 @@
    "galaxy_scan_refresh_pct": 0,
    "galaxy_sweep_interval_seconds": 270,
    "galaxy_sweep_pages": 100,
+   "harvest_floor_r_hi_share": 0.0,
    "harvest_floor_raid_share": 0.0,
    "home_galaxy_block_interval_minutes": 5.0,
    "home_galaxy_block_size": 50,
@@ -6648,6 +6688,9 @@
    "raid_min_loot_spice_eq": 2500.0,
    "recycle_min_res_per_hour": 0.0,
    "reserved_spy_slots": 2,
+   "rubble_event_bypass_low_cap": true,
+   "rubble_event_enabled": true,
+   "rubble_event_max_concurrent_slots": 0,
    "shipyard_targets": {
     "battleship": 8,
     "colony-ship": 1,
@@ -10267,6 +10310,15 @@
      "today_day_key": "2023-11-14",
      "total_activations": 0
     },
+    "event_calendar": {
+     "active_end": null,
+     "active_event": null,
+     "active_name": null,
+     "active_start": null,
+     "entries": [],
+     "has_boost": false,
+     "unknown_rows": []
+    },
     "history": [],
     "hub_convoy": {
      "flights_24h": 0,
@@ -10325,6 +10377,27 @@
      "consecutive_refusals": 0,
      "pending_flights": []
     },
+    "rubble_event": {
+     "active": false,
+     "bypass_low_cap": true,
+     "calendar_enabled": true,
+     "clears_in_window": 0,
+     "clears_since_space_pass_read": 0,
+     "effective_done": 0,
+     "enabled": true,
+     "event_active": false,
+     "event_end": null,
+     "event_start": null,
+     "free_collected": false,
+     "goal": 100,
+     "max_concurrent_slots": 0,
+     "remaining": 100,
+     "space_pass_done": 0
+    },
+    "rubble_event_progress": {
+     "clears_in_window": 0,
+     "clears_since_space_pass_read": 0
+    },
     "shipyard_orders": {},
     "slot_yardstick_history": {
      "by_planet": {},
@@ -10338,6 +10411,17 @@
       "raid_r_hi_count": 0
      },
      "recent_classes": []
+    },
+    "space_pass_status": {
+     "attempted_claims": {},
+     "claimed_keys": [],
+     "due": true,
+     "enabled": true,
+     "read_day": "",
+     "read_ts": 0.0,
+     "runtime": null,
+     "tasks": [],
+     "today_day_key": "2023-11-14"
     },
     "starbase_station_cooldowns": {},
     "synth_status": {
@@ -10662,6 +10746,15 @@
     },
     "universe_status": {
      "day": "2023-11-14",
+     "event_calendar": {
+      "active_end": null,
+      "active_event": null,
+      "active_name": null,
+      "active_start": null,
+      "entries": [],
+      "has_boost": false,
+      "unknown_rows": []
+     },
      "planet_limit": null,
      "read_ts": 1700000000.0,
      "shop_extra": null
@@ -11523,6 +11616,15 @@
   ],
   "universe_status": {
    "day": "2023-11-14",
+   "event_calendar": {
+    "active_end": null,
+    "active_event": null,
+    "active_name": null,
+    "active_start": null,
+    "entries": [],
+    "has_boost": false,
+    "unknown_rows": []
+   },
    "planet_limit": null,
    "read_ts": 1700000000.0,
    "shop_extra": null

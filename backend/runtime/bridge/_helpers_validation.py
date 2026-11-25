@@ -45,6 +45,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "starbase_first_squadron": (0, 1000, False),
     "starbase_shipyard_max_planets": (0, 50, False),
     "solar_cells_max_per_planet": (0, 100_000, False),
+    "rubble_event_max_concurrent_slots": (0, 100, False),
 }
 
 _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
@@ -60,6 +61,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "recycle_min_res_per_hour": (0.0, 1e12),
     "slot_reserve_sigma": (0.0, 5.0),
     "harvest_floor_raid_share": (0.0, 5.0),
+    "harvest_floor_r_hi_share": (0.0, 5.0),
     "raid_cargo_fill_share": (0.05, 1.0),
     "raid_cargo_fast_payback_hours": (0.0, 336.0),
     "home_galaxy_min_page_delay_seconds": (0.0, 60.0),
@@ -111,6 +113,9 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "hub_convoy_enabled",
     "hub_lender_enabled",
     "slot_yardstick_enabled",
+    "event_calendar_enabled",
+    "rubble_event_enabled",
+    "rubble_event_bypass_low_cap",
 )
 
 

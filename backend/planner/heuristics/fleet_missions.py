@@ -142,6 +142,7 @@ def _gate_harvest_tier(
             priority=g.priority,
             rph=parse_reason_rph(g.reason) or 0.0,
             is_priority=is_priority_raid_slot_action(g),
+            reason=g.reason,
         ):
             low_dispatched[g.planet_id] = cur_low + 1
         harvest_actions.append(((0 if g.executable_now else 1, sk[1], sk[2], sk[3]), g))
@@ -164,7 +165,8 @@ def _build_yardstick_base_slots(
         fleet_slot_limits={p.planet_id: ctx.max_slots_for(p) for p in state.planets},
         reserved_spy_by_pid=reserved_spy_by_pid,
     )
-    return replace(raw_slots, yardstick=yardstick), yardstick
+    rubble_bypass = bool(getattr(cfg, "rubble_event_bypass_low_cap", True))
+    return replace(raw_slots, yardstick=yardstick, rubble_bypass_low_cap=rubble_bypass), yardstick
 
 
 def _plan_convoy_tier(
@@ -273,6 +275,7 @@ def _plan_combat_and_raid_actions(
         col_res_by_planet,
         st_res_by_planet,
         yardstick=yardstick,
+        rubble_bypass_low_cap=base_slots.rubble_bypass_low_cap,
     )
 
     recycle_actions, scored_attacks = _plan_unified_harvest(

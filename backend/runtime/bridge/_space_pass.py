@@ -16,6 +16,7 @@ from backend.parsing.space_pass import SpacePassData, parse_space_pass, space_pa
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._db_gateway_common import _clean_str, server_day_key
+from backend.runtime.bridge._event_calendar import is_rubble_space_pass_recheck_due, mark_rubble_goal_recheck_done
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.session.auth import AntiBotChallengeError
@@ -23,10 +24,10 @@ from backend.session.client import GameBrowserClient, RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
 
-SPACE_PASS_META_KEY: str = "space_pass_status"
-SPACE_PASS_MIN_INTERVAL_SECONDS: float = 6.0 * 3600.0
-SPACE_PASS_NOTIF_CATEGORY: str = "space_pass"
-_MAX_CLAIMED_KEYS: int = 200
+SPACE_PASS_META_KEY = "space_pass_status"
+SPACE_PASS_MIN_INTERVAL_SECONDS = 6.0 * 3600.0
+SPACE_PASS_NOTIF_CATEGORY = "space_pass"
+_MAX_CLAIMED_KEYS = 200
 _SPACE_PASS_MEM: WeakKeyDictionary[BridgeContext, dict[str, object]] = WeakKeyDictionary()
 
 
@@ -187,17 +188,14 @@ def _load_raw_meta(ctx: BridgeContext) -> Mapping[str, object]:
 def get_space_pass_mem_status(ctx: BridgeContext) -> dict[str, object]:
     """Return lock-free Space Pass status from the in-memory mirror without touching DB."""
     return build_space_pass_status(
-        _SPACE_PASS_MEM.get(ctx, {}),
-        enabled=bool(ctx.strategy_config.space_pass_status_enabled),
+        _SPACE_PASS_MEM.get(ctx, {}), enabled=bool(ctx.strategy_config.space_pass_status_enabled)
     )
 
 
 def get_space_pass_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
     """Return normalized Space Pass status for `/dashboard`, `/bot_status`, and due checks."""
     return build_space_pass_status(
-        _load_raw_meta(ctx),
-        enabled=bool(ctx.strategy_config.space_pass_status_enabled),
-        now_ts=now_ts,
+        _load_raw_meta(ctx), enabled=bool(ctx.strategy_config.space_pass_status_enabled), now_ts=now_ts
     )
 
 
@@ -361,7 +359,9 @@ def sync_space_pass_if_due(
     if not ctx.strategy_config.space_pass_status_enabled or ctx.rate_limit_remaining() > 0.0:
         return False
     eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
-    if not is_space_pass_status_due(_load_raw_meta(ctx), enabled=True, now_ts=eff_now):
+    raw_meta = _load_raw_meta(ctx)
+    rubble_due, goal_key = is_rubble_space_pass_recheck_due(ctx, raw_meta, now_ts=eff_now)
+    if not is_space_pass_status_due(raw_meta, enabled=True, now_ts=eff_now) and not rubble_due:
         return False
     if not _menu_has_space_pass_link(client):
         return False
@@ -375,6 +375,8 @@ def sync_space_pass_if_due(
         _LOGGER.debug("Periodic internalSpacePass status read failed", exc_info=True)
         return False
     record_space_pass_observed(ctx, parse_space_pass(html), ts=eff_now)
+    if goal_key:
+        mark_rubble_goal_recheck_done(ctx, goal_key, ts=eff_now)
     from backend.runtime.bridge.merchant_status import recheck_merchant_after_space_pass_read
 
     recheck_merchant_after_space_pass_read(ctx, client, priority=priority, now_ts=eff_now)

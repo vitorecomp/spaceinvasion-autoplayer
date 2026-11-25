@@ -156,6 +156,11 @@ class StrategyConfig:
     slot_yardstick_enabled: bool = True
     slot_reserve_sigma: float = 2.0
     harvest_floor_raid_share: float = 0.0
+    harvest_floor_r_hi_share: float = 0.0
+    event_calendar_enabled: bool = True
+    rubble_event_enabled: bool = True
+    rubble_event_bypass_low_cap: bool = True
+    rubble_event_max_concurrent_slots: int = 0
     raid_cargo_auto: bool = True
     raid_cargo_fill_share: float = 0.5
     raid_cargo_max_transmitters: int = 600
