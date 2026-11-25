@@ -317,6 +317,9 @@ def builder_waits_for_day(
     }
 
 
+PAGE_CUT_1_STEPPER_COUNTED_TS: float = parse_utc("2026-11-25T06:46:47Z")
+
+
 def pages_with_galaxy_for_period(
     page_samples: Sequence[PageSample],
     gscan_ts: Sequence[float],
@@ -324,7 +327,7 @@ def pages_with_galaxy_for_period(
     *,
     running_hours: float,
 ) -> dict[str, object]:
-    """Pages by purpose inside `period`, folding uncounted `GalaxyStepper` system loads into `galaxy`."""
+    """Pages by purpose inside `period`, folding pre-`page-cut-1` uncounted stepper loads into `galaxy`."""
     has_ledger = any(period.holds(ts) for ts, _, _ in page_samples)
     ledger = pages_by_purpose(page_samples, period)
     gscan_rows = sum(1 for ts in gscan_ts if period.holds(ts))
@@ -340,8 +343,11 @@ def pages_with_galaxy_for_period(
             "by_purpose": {},
         }
     by_purpose = dict(ledger)
-    ledger_galaxy = by_purpose.get("galaxy", 0.0) + by_purpose.get("scan_galaxy", 0.0)
-    stepper_added = max(0.0, float(gscan_rows) - ledger_galaxy)
+    uncounted_gscan = sum(1 for ts in gscan_ts if period.holds(ts) and ts < PAGE_CUT_1_STEPPER_COUNTED_TS)
+    ledger_galaxy = (
+        by_purpose.get("galaxy", 0.0) + by_purpose.get("scan_galaxy", 0.0) + by_purpose.get("galaxy_sweep", 0.0)
+    )
+    stepper_added = max(0.0, float(uncounted_gscan) - ledger_galaxy)
     if stepper_added > 0.0:
         by_purpose["galaxy"] = by_purpose.get("galaxy", 0.0) + stepper_added
     ordered = dict(sorted(by_purpose.items(), key=lambda item: (-item[1], item[0])))

@@ -636,7 +636,7 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
         acts_band = plan_actions(st_band, config=StrategyConfig(auto_throttle_blast_furnace=True))
         self.assertFalse(any(a.kind == "THROTTLE_BUILDING" for a in acts_band))
 
-        # 300s per-planet cooldown suppresses immediate flip-flop when energy is positive
+        # 60m (3600s) per-planet cooldown suppresses flip-flop inside the hour when energy is positive
         p_resume_ok = PlanetState(
             planet_id=12476,
             name="Colony",
@@ -656,16 +656,16 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
             st_cd,
             config=StrategyConfig(auto_throttle_blast_furnace=True),
             throttle_cooldowns={12476: 1000.0},
-            now_ts=1100.0,
+            now_ts=1305.0,
         )
         self.assertFalse(any(a.kind == "THROTTLE_BUILDING" for a in suppressed))
-        allowed_after_300 = plan_actions(
+        allowed_after_1h = plan_actions(
             st_cd,
             config=StrategyConfig(auto_throttle_blast_furnace=True),
             throttle_cooldowns={12476: 1000.0},
-            now_ts=1305.0,
+            now_ts=4605.0,
         )
-        self.assertTrue(any(a.kind == "THROTTLE_BUILDING" and a.target_level == 100 for a in allowed_after_300))
+        self.assertTrue(any(a.kind == "THROTTLE_BUILDING" and a.target_level == 100 for a in allowed_after_1h))
 
     def test_normal_budget_exhaustion_preserves_interactive_headroom_and_commander_backoff(self) -> None:
         now = [200.0]

@@ -28,6 +28,8 @@ class ClientSessionState:
     last_snapshot_observed_active_planet: bool = True
     last_home_daily_bonus_present: bool | None = None
     last_building_upgrades: dict[int, dict[str, object]] | None = None
+    last_message_ui_warnings: tuple[str, ...] = ()
+    main_window_handle: str = ""
     driver_lock: threading.RLock = field(default_factory=threading.RLock)
     dom_healthy_epoch: int = 0
     reset_frame_on_close: bool = True

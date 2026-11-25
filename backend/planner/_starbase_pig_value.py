@@ -24,7 +24,7 @@ _MINE_DIRECT_KEYS: tuple[tuple[str, int, int], ...] = (("b2", 1, 1), ("b3", 2, 2
 
 
 def compute_hub_metal_reserve_shortfall(state: object, starbase_config: object | None = None) -> float:
-    """Return ``max(0, combat.hub_lender.horizon_reserve.metal - hub.metal)`` when hub lender qualifies."""
+    """Return ``max(0, capacity_need.metal - hub.metal - inflow_horizon.metal)`` when hub lender qualifies."""
     if not isinstance(state, GameState):
         return 0.0
     from backend.planner.heuristics._hub_lender_pool import is_hub_lender_qualified, summarize_hub_lender
@@ -34,10 +34,12 @@ def compute_hub_metal_reserve_shortfall(state: object, starbase_config: object |
     if hub is None or not qualified:
         return 0.0
     summary = summarize_hub_lender(state, cfg)
-    raw_res = summary.get("horizon_reserve")
-    reserve_metal = coerce_finite_float(raw_res.get("metal") if isinstance(raw_res, Mapping) else 0.0, 0.0)
+    raw_cap = summary.get("capacity_need") or summary.get("horizon_reserve")
+    cap_metal = coerce_finite_float(raw_cap.get("metal") if isinstance(raw_cap, Mapping) else 0.0, 0.0)
+    raw_inflow = summary.get("inflow_horizon")
+    inflow_metal = coerce_finite_float(raw_inflow.get("metal") if isinstance(raw_inflow, Mapping) else 0.0, 0.0)
     hub_metal = float(max(0, coerce_int(getattr(getattr(hub, "resources", None), "metal", 0), 0)))
-    return max(0.0, reserve_metal - hub_metal)
+    return max(0.0, cap_metal - hub_metal - inflow_metal)
 
 
 def extract_ai_pig_metal_weights(ai_plan_result: object, config: object | None = None) -> PriceVec4 | None:

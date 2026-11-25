@@ -541,6 +541,7 @@ def test_config_drift_keys_and_sync_payback_params(tmp_path: Path) -> None:
             "meta_parameters": {
                 **base_meta,
                 "ai_pig_build_value_enabled": True,
+                "ai_slot_saturation_enabled": True,
                 "transport_dispatch_delay_minutes": 30.0,
             },
         }
@@ -559,3 +560,78 @@ def test_config_drift_keys_and_sync_payback_params(tmp_path: Path) -> None:
         assert (run_p["ai_pig_build_value_enabled"], run_p["transport_dispatch_delay_minutes"]) == (False, 120.0)
     finally:
         bridge.close()
+
+
+def test_hub_metal_shortfall_reads_capacity_need_under_binding_mode() -> None:
+    st = lategame_five_colonies()
+    cols = [p for p in st.planets if p.planet_type == "normal"]
+    hub = replace(
+        cols[0],
+        buildings={**cols[0].buildings, "b9": 13, "b17": 2},
+        resources=Resources(pig_iron=6_000_000, metal=1_280_000, kryptonite=17_060_000, spice=25_000_000),
+    )
+    st_bind = replace(
+        st,
+        planets=(hub, *cols[1:]),
+        speedup_factor=20.0,
+        researches={**st.researches, "r15": 8},
+        raid_stats={
+            "hub_lender_inflow": {
+                "loot_by_origin_48h": {
+                    str(hub.planet_id): {
+                        "pig_iron": 0,
+                        "metal": 40_000_000,
+                        "kryptonite": 40_000_000,
+                        "spice": 20_000_000,
+                    }
+                },
+                "convoy_arrivals_48h": {
+                    str(hub.planet_id): {
+                        "pig_iron": 0,
+                        "metal": 40_000_000,
+                        "kryptonite": 10_000_000,
+                        "spice": 10_000_000,
+                    }
+                },
+            }
+        },
+    )
+    cfg_bind = StrategyConfig(hub_lender_enabled=True, hub_lender_reserve_mode="binding")
+    from backend.planner.heuristics._hub_lender_pool import summarize_hub_lender
+
+    summary = summarize_hub_lender(st_bind, cfg_bind)
+    # In binding mode with 24h=0 and 48h=20M/12h, inflow_hi=20M, inflow_lo=0 -> reserve.metal=21.28M (> stock),
+    # while capacity_need.metal stays 84M and shortfall is unaffected (neither silenced nor distorted).
+    assert summary["horizon_reserve"]["metal"] == 21_280_000
+    assert summary["capacity_need"]["metal"] == 84_000_000
+    assert summary["inflow_horizon"]["metal"] == 0
+    shortfall_no24 = compute_hub_metal_reserve_shortfall(st_bind, cfg_bind)
+    assert shortfall_no24 == 84_000_000 - 1_280_000
+
+    # With both 24h and 48h inflows present, shortfall subtracts inflow_horizon.metal (= min(24h,48h) scaled to 12h).
+    st_both = replace(
+        st_bind,
+        raid_stats={
+            "hub_lender_inflow": {
+                **st_bind.raid_stats["hub_lender_inflow"],
+                "loot_by_origin_24h": {
+                    str(hub.planet_id): {
+                        "pig_iron": 0,
+                        "metal": 30_000_000,
+                        "kryptonite": 20_000_000,
+                        "spice": 10_000_000,
+                    }
+                },
+                "convoy_arrivals_24h": {
+                    str(hub.planet_id): {
+                        "pig_iron": 0,
+                        "metal": 20_000_000,
+                        "kryptonite": 5_000_000,
+                        "spice": 5_000_000,
+                    }
+                },
+            }
+        },
+    )
+    # 48h rate = 80M/48h -> 20M/12h; 24h rate = 50M/24h -> 25M/12h; lo = 20M -> shortfall = 84M - 1.28M - 20M.
+    assert compute_hub_metal_reserve_shortfall(st_both, cfg_bind) == 84_000_000 - 1_280_000 - 20_000_000

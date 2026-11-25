@@ -263,6 +263,16 @@ def _compute_won_loot_24h_per_hour(
     return {r: round(totals[r] / 24.0, 4) for r in RESOURCE_KEYS}
 
 
+def _extract_slot_saturation_payload(state: GameStateLike | None) -> dict[str, object] | None:
+    if isinstance(state, _RaidStatsStateLike):
+        rs = state.raid_stats
+        if isinstance(rs, Mapping):
+            raw_ss = rs.get("slot_saturation")
+            if isinstance(raw_ss, Mapping):
+                return dict(raw_ss)
+    return None
+
+
 def compute_attack_telemetry(
     raid_rows: Sequence[Mapping[str, object]],
     message_rows: Sequence[Mapping[str, object]] | None = None,
@@ -343,6 +353,8 @@ def compute_attack_telemetry(
             "modelled_hourly_loot": {k: round(v, 2) for k, v in modelled_hourly_loot.items()},
         }
 
+    slot_sat_payload = _extract_slot_saturation_payload(state)
+
     return {
         "source": source,
         "sample_count": int(sample_count),
@@ -358,5 +370,6 @@ def compute_attack_telemetry(
         "income_per_slot_per_hour": {r: round(income_per_slot_per_hour[r], 2) for r in RESOURCE_KEYS},
         "hourly_loot": {k: round(v, 2) for k, v in hourly_loot.items()},
         "won_loot_24h_per_hour": _compute_won_loot_24h_per_hour(battle_rows, state=state, now_ts=now_ts),
+        **({"slot_saturation": slot_sat_payload} if slot_sat_payload is not None else {}),
         **realized_extra,
     }

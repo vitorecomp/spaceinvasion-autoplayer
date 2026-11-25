@@ -205,6 +205,8 @@ def _classify_and_parse_inbox_block(
         bsum_el=soup.select_one("[data-bsum]"),
         battle_json_el=soup.select_one("[data-battle-json]"),
     )
+    if category in ("fleet_return", "fleet_transport"):
+        body_complete = True
 
     clean_text = redact_text(inner_body if inner_body else text)[:8000]
     clean_html = redact_text(block_html)[:16000]

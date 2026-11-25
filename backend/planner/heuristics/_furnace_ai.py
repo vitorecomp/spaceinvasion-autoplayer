@@ -8,19 +8,17 @@ from dataclasses import dataclass
 import math
 
 from backend.core import catalog
+from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, is_in_flight_fleet_job
-from backend.planner.heuristics._common import (
-    _safe_strategy_float,
-    _safe_strategy_int,
-    _safe_strategy_str,
-)
+from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._furnace_ai_adaptive import (
     _adaptive_colony_smelt_decision,
     _AdaptiveEmpireContext,
-    _sum_action_cost,
+    _build_adaptive_empire_context,
 )
+from backend.planner.heuristics._furnace_decision import decide_planet_blast_furnace
+from backend.planner.heuristics._furnace_surplus import _sum_action_cost
 from backend.planner.heuristics._types import (
-    AI_THROTTLE_COOLDOWN_SECONDS,
     BLAST_FURNACE,
     METAL_OVERFLOW_RESUME_PCT,
     PlannedAction,
@@ -46,30 +44,23 @@ def _build_empire_pool_context(
     empire_metal_stock = sum(max(0, _safe_strategy_int(getattr(p.resources, "metal", 0), 0)) for p in normal_planets)
     empire_pig_stock = sum(max(0, _safe_strategy_int(getattr(p.resources, "pig_iron", 0), 0)) for p in normal_planets)
     for fq in getattr(state, "active_queues", None) or ():
-        if not is_in_flight_fleet_job(fq):
-            continue
-        cargo = getattr(fq, "cargo", None)
-        if cargo is None:
+        if not is_in_flight_fleet_job(fq) or getattr(fq, "cargo", None) is None:
             continue
         fq_txt = (
-            f"{_safe_strategy_str(getattr(fq, 'name', ''))} {_safe_strategy_str(getattr(fq, 'detail', ''))}"
-        ).lower()
+            f"{_safe_strategy_str(getattr(fq, 'name', ''))} {_safe_strategy_str(getattr(fq, 'detail', ''))}".lower()
+        )
         if "hostile" in fq_txt or "enemy" in fq_txt:
             continue
         if any(tok in fq_txt for tok in ("transport", "station", "return")):
-            empire_metal_stock += max(0, _safe_strategy_int(getattr(cargo, "metal", 0), 0))
-            empire_pig_stock += max(0, _safe_strategy_int(getattr(cargo, "pig_iron", 0), 0))
+            empire_metal_stock += max(0, _safe_strategy_int(getattr(fq.cargo, "metal", 0), 0))
+            empire_pig_stock += max(0, _safe_strategy_int(getattr(fq.cargo, "pig_iron", 0), 0))
 
     avail_empire_metal = max(0, empire_metal_stock - _sum_action_cost(ready_ai, "metal"))
     avail_empire_pig = max(0, empire_pig_stock - _sum_action_cost(ready_ai, "pig_iron"))
     if reserved_step is None:
         return _EmpirePoolContext()
-    reserved_metal_gap = max(
-        0, max(0, _safe_strategy_int(getattr(reserved_step.cost, "metal", 0), 0)) - avail_empire_metal
-    )
-    reserved_pig_gap = max(
-        0, max(0, _safe_strategy_int(getattr(reserved_step.cost, "pig_iron", 0), 0)) - avail_empire_pig
-    )
+    reserved_metal_gap = max(0, max(0, _safe_strategy_int(reserved_step.cost.metal, 0)) - avail_empire_metal)
+    reserved_pig_gap = max(0, max(0, _safe_strategy_int(reserved_step.cost.pig_iron, 0)) - avail_empire_pig)
     return _EmpirePoolContext(
         reserved_step=reserved_step,
         reserved_metal_gap=reserved_metal_gap,
@@ -97,19 +88,19 @@ def _resolve_colony_smelt_intent(
     bf_pig_used_full: float,
     idle_complete: bool = False,
     prod_ratio: float = 1.0,
-) -> tuple[bool, PlannedAction | None, int, int, str | None, str]:
+) -> tuple[bool, PlannedAction | None, int, int, str | None, str, bool]:
+    extra_energy = int(math.ceil(catalog.mine_energy_needed(BLAST_FURNACE, b2_lvl) * (100 - cur_b2_pct) / 100.0))
     if idle_complete and not metal_is_full:
-        extra_energy = int(math.ceil(catalog.mine_energy_needed(BLAST_FURNACE, b2_lvl) * (100 - cur_b2_pct) / 100.0))
         energy_ok = (e_prod <= 0 and e_used <= 0) or (e_prod - e_used) >= extra_energy
         ready_pig = _sum_action_cost([a for a in ready_ai if a.planet_id == planet.planet_id], "pig_iron")
-        avail_pig = max(0, res_pig - ready_pig)
-        if energy_ok and (avail_pig > 0 or (planet.building_level(1) > 0 and prod_ratio > 0.0)):
-            return True, None, 0, 0, "AI-Planner idle_complete: smelting for the hub", ""
+        if energy_ok and (max(0, res_pig - ready_pig) > 0 or (planet.building_level(1) > 0 and prod_ratio > 0.0)):
+            return True, None, 0, 0, "AI-Planner idle_complete: smelting for the hub", "", False
 
     if adaptive and adaptive_ctx is not None:
-        extra_energy = int(math.ceil(catalog.mine_energy_needed(BLAST_FURNACE, b2_lvl) * (100 - cur_b2_pct) / 100.0))
         empire_energy_ok = (e_prod <= 0 and e_used <= 0) or (e_prod - e_used) >= extra_energy
-        want_smelt, active_step, metal_gap, pig_gap, on_reason = _adaptive_colony_smelt_decision(
+        proj_e = adaptive_ctx.projected_energy_net_by_pid.get(planet.planet_id)
+        projected_energy_ok = proj_e is not None and proj_e > (e_prod - e_used) and proj_e >= extra_energy
+        want_smelt, active_step, metal_gap, pig_gap, decision_reason, p01_blocked = _adaptive_colony_smelt_decision(
             planet,
             waiting_ai=waiting_ai,
             ready_ai=ready_ai,
@@ -125,179 +116,98 @@ def _resolve_colony_smelt_intent(
             empire_pig_tight=adaptive_ctx.empire_pig_tight,
             empire_pig_short=adaptive_ctx.empire_pig_short,
             empire_energy_ok=empire_energy_ok,
+            projected_energy_ok=projected_energy_ok,
             surplus_smelting=adaptive_ctx.surplus_smelting,
             pig_mined_per_hour=adaptive_ctx.pig_mined_by_pid.get(planet.planet_id, 0.0),
             pig_unprofitable=adaptive_ctx.pig_unprofitable,
-            upcoming_pig_keep=adaptive_ctx.pig_keep_by_pid.get(planet.planet_id, 0),
+            lookahead=adaptive_ctx.pig_lookahead_by_pid.get(planet.planet_id),
+            empire_horizon_covered=adaptive_ctx.empire_horizon_covered,
+            lookahead_hours=adaptive_ctx.lookahead_hours,
         )
-        return want_smelt, active_step, metal_gap, pig_gap, on_reason, ""
+        return want_smelt, active_step, metal_gap, pig_gap, decision_reason, "", p01_blocked
 
     if use_empire_pool:
-        return (
-            empire_ctx.empire_wants_smelt,
-            empire_ctx.reserved_step,
-            empire_ctx.reserved_metal_gap,
-            empire_ctx.reserved_pig_gap,
-            None,
-            "empire ",
+        step = empire_ctx.reserved_step
+        want = empire_ctx.empire_wants_smelt
+        p01_blk = bool(
+            step is not None
+            and step.priority in ("P0", "P1")
+            and ((want and empire_ctx.reserved_metal_gap > 0) or (not want and empire_ctx.reserved_pig_gap > 0))
         )
+        return want, step, empire_ctx.reserved_metal_gap, empire_ctx.reserved_pig_gap, None, "empire ", p01_blk
 
     local_waiting_ai = [a for a in waiting_ai if a.planet_id == planet.planet_id]
     local_ready_ai = [a for a in ready_ai if a.planet_id == planet.planet_id]
     active_step = local_waiting_ai[0] if local_waiting_ai else None
     if active_step is None:
-        return False, None, 0, 0, None, ""
+        return False, None, 0, 0, None, "", False
     avail_local_metal = max(0, res_met - _sum_action_cost(local_ready_ai, "metal"))
     avail_local_pig = max(0, res_pig - _sum_action_cost(local_ready_ai, "pig_iron"))
-    metal_gap = max(0, max(0, _safe_strategy_int(getattr(active_step.cost, "metal", 0), 0)) - avail_local_metal)
-    pig_gap = max(0, max(0, _safe_strategy_int(getattr(active_step.cost, "pig_iron", 0), 0)) - avail_local_pig)
-    return metal_gap > 0, active_step, metal_gap, pig_gap, None, ""
+    metal_gap = max(0, max(0, _safe_strategy_int(active_step.cost.metal, 0)) - avail_local_metal)
+    pig_gap = max(0, max(0, _safe_strategy_int(active_step.cost.pig_iron, 0)) - avail_local_pig)
+    p01_blk = bool(active_step.priority in ("P0", "P1") and (metal_gap > 0 or pig_gap > 0))
+    return metal_gap > 0, active_step, metal_gap, pig_gap, None, "", p01_blk
 
 
-def _resolve_overflow_throttle(
-    planet: PlanetState,
+def _format_binary_ai_intent(
     *,
     cur_b2_pct: int,
-    was_overflow_paused: bool,
-    metal_full_with_pig_space: bool,
-    metal_has_resume_space: bool,
-    metal_cap_pct: float,
-    bf_pig_used_full: float,
-    want_smelt: bool,
-    step_lbl: str,
-    metal_gap: int,
-    scope_lbl: str,
-    cleared_overflow_pids: set[int] | None,
-    on_reason: str | None = None,
-) -> tuple[bool, PlannedAction | None]:
-    """Handle Metal >= 100% overflow pause & `< 95%` resume hysteresis; returns `(handled, action)`."""
-    coords = _safe_strategy_str(planet.coords)
-    if metal_full_with_pig_space:
-        if cur_b2_pct > 0:
-            return True, PlannedAction(
-                priority="P1",
-                kind="THROTTLE_BUILDING",
-                planet_id=planet.planet_id,
-                planet_coords=coords,
-                target_id=BLAST_FURNACE,
-                target_name="Blast furnace 0%",
-                target_level=0,
-                reason=(
-                    f"Metal storage full ({metal_cap_pct * 100:.0f}%) while Pig iron has free capacity — "
-                    f"pause Blast furnace ({cur_b2_pct}% -> 0%) until Metal drops below "
-                    f"{METAL_OVERFLOW_RESUME_PCT}% (saves +{bf_pig_used_full:.0f} Pig iron/h)"
-                ),
-                executable_now=True,
-            )
-        return True, None
-
-    if not was_overflow_paused:
-        return False, None
-    if cur_b2_pct > 0:
-        if cleared_overflow_pids is not None:
-            cleared_overflow_pids.add(planet.planet_id)
-        return False, None
-    if not metal_has_resume_space:
-        return True, None
-    if want_smelt:
-        detail = (
-            on_reason if (on_reason and metal_gap <= 0) else f"{step_lbl} needs {metal_gap:,} more {scope_lbl}Metal"
-        )
-        return True, PlannedAction(
-            priority="P1",
-            kind="THROTTLE_BUILDING",
-            planet_id=planet.planet_id,
-            planet_coords=coords,
-            target_id=BLAST_FURNACE,
-            target_name="Blast furnace 100%",
-            target_level=100,
-            reason=(
-                f"Metal overflow cleared ({metal_cap_pct * 100:.0f}% < {METAL_OVERFLOW_RESUME_PCT}%) — "
-                f"auto-resume Blast furnace (0% -> 100%) for AI-Planner ({detail})"
-            ),
-            executable_now=True,
-        )
-    if cleared_overflow_pids is not None:
-        cleared_overflow_pids.add(planet.planet_id)
-    return True, None
-
-
-def _emit_binary_ai_throttle(
-    planet: PlanetState,
-    *,
-    cur_b2_pct: int,
-    metal_is_full: bool,
     bf_pig_used_full: float,
     want_smelt: bool,
     active_step: PlannedAction | None,
     step_lbl: str,
     metal_gap: int,
     pig_gap: int,
-    on_reason: str | None,
+    intent_reason: str | None,
     scope_lbl: str,
-) -> PlannedAction | None:
-    """Emit strict binary (`100%` / `0%`) AI-Planner Blast furnace throttle when state differs."""
-    coords = _safe_strategy_str(planet.coords)
+) -> tuple[int, str, str | None]:
     if want_smelt:
-        if metal_is_full or cur_b2_pct >= 100:
-            return None
         verb = "enable" if cur_b2_pct == 0 else "set"
         reason = (
-            f"{on_reason} — {verb} Blast furnace ({cur_b2_pct}% -> 100%)"
-            if on_reason
+            f"{intent_reason} — {verb} Blast furnace ({cur_b2_pct}% -> 100%)"
+            if intent_reason
             else (
                 f"AI-Planner: {step_lbl} needs {metal_gap:,} more {scope_lbl}Metal — "
                 f"{verb} Blast furnace ({cur_b2_pct}% -> 100%)"
             )
         )
-        return PlannedAction(
-            priority="P1",
-            kind="THROTTLE_BUILDING",
-            planet_id=planet.planet_id,
-            planet_coords=coords,
-            target_id=BLAST_FURNACE,
-            target_name="Blast furnace 100%",
-            target_level=100,
-            reason=reason,
-            executable_now=True,
-        )
+        return 100, "P1", reason
 
     if cur_b2_pct == 0:
-        return None
+        return 0, "P2", None
+    if intent_reason:
+        prio = "P1" if (pig_gap > 0 or "needs " in intent_reason or "waits for" in intent_reason) else "P2"
+        return 0, prio, f"{intent_reason} ({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
     if active_step is not None:
         if pig_gap > 0:
-            prio = "P1"
             why_m = (
                 f"waits for {pig_gap:,} Pig iron while 2*w0 >= w1"
                 if metal_gap > 0
                 else f"already has enough {scope_lbl}Metal and needs {pig_gap:,} more Pig iron"
             )
-            reason = (
-                f"AI-Planner: {active_step.target_name} {why_m} — disable Blast furnace "
-                f"({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
+            return (
+                0,
+                "P1",
+                (
+                    f"AI-Planner: {active_step.target_name} {why_m} — disable Blast furnace "
+                    f"({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
+                ),
             )
-        else:
-            prio = "P2"
-            reason = (
+        return (
+            0,
+            "P2",
+            (
                 f"AI-Planner: {active_step.target_name} already has enough {scope_lbl}Metal — "
                 f"disable Blast furnace ({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
-            )
-    else:
-        prio = "P2"
-        reason = (
+            ),
+        )
+    return (
+        0,
+        "P2",
+        (
             f"AI-Planner: no waiting step requires Metal (idle) — disable Blast furnace "
             f"({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
-        )
-    return PlannedAction(
-        priority=prio,
-        kind="THROTTLE_BUILDING",
-        planet_id=planet.planet_id,
-        planet_coords=coords,
-        target_id=BLAST_FURNACE,
-        target_name="Blast furnace 0%",
-        target_level=0,
-        reason=reason,
-        executable_now=True,
+        ),
     )
 
 
@@ -307,6 +217,7 @@ def _plan_single_colony_ai_throttle(
     speedup: float,
     ref_now: float,
     cooldown_map: Mapping[int, float],
+    events_map: Mapping[int, object] | None,
     overflow_paused_set: set[int],
     cleared_overflow_pids: set[int] | None,
     adaptive: bool,
@@ -340,7 +251,7 @@ def _plan_single_colony_ai_throttle(
     prod_ratio = catalog.safe_big_ratio(e_prod, e_used, cap=1.0) if (e_used > 0 and e_prod < e_used) else 1.0
     bf_pig_used_full = catalog.blast_furnace_pig_iron_used(b2_lvl) * speedup * prod_ratio
 
-    want_smelt, active_step, metal_gap, pig_gap, on_reason, scope_lbl = _resolve_colony_smelt_intent(
+    want_smelt, active_step, metal_gap, pig_gap, intent_reason, scope_lbl, p01_blocked = _resolve_colony_smelt_intent(
         planet,
         adaptive=adaptive,
         use_empire_pool=use_empire_pool,
@@ -360,40 +271,116 @@ def _plan_single_colony_ai_throttle(
         prod_ratio=prod_ratio,
     )
     step_lbl = active_step.target_name if active_step is not None else "next step"
-
-    handled, overflow_act = _resolve_overflow_throttle(
-        planet,
+    target_pct, prio, reason = _format_binary_ai_intent(
         cur_b2_pct=cur_b2_pct,
-        was_overflow_paused=was_overflow_paused,
-        metal_full_with_pig_space=metal_full_with_pig_space,
-        metal_has_resume_space=metal_has_resume_space,
-        metal_cap_pct=metal_cap_pct,
-        bf_pig_used_full=bf_pig_used_full,
-        want_smelt=want_smelt,
-        step_lbl=step_lbl,
-        metal_gap=metal_gap,
-        scope_lbl=scope_lbl,
-        cleared_overflow_pids=cleared_overflow_pids,
-        on_reason=on_reason,
-    )
-    if handled:
-        return overflow_act
-
-    raw_last = cooldown_map.get(planet.planet_id)
-    last_t_val = _safe_strategy_float(raw_last, -1.0) if raw_last is not None else None
-    if last_t_val is not None and last_t_val >= 0.0 and (ref_now - last_t_val) < AI_THROTTLE_COOLDOWN_SECONDS:
-        return None
-
-    return _emit_binary_ai_throttle(
-        planet,
-        cur_b2_pct=cur_b2_pct,
-        metal_is_full=metal_is_full,
         bf_pig_used_full=bf_pig_used_full,
         want_smelt=want_smelt,
         active_step=active_step,
         step_lbl=step_lbl,
         metal_gap=metal_gap,
         pig_gap=pig_gap,
-        on_reason=on_reason,
+        intent_reason=intent_reason,
         scope_lbl=scope_lbl,
     )
+    detail = (
+        intent_reason if (intent_reason and metal_gap <= 0) else f"{step_lbl} needs {metal_gap:,} more {scope_lbl}Metal"
+    )
+    overflow_resume_reason = (
+        f"Metal overflow cleared ({metal_cap_pct * 100:.0f}% < {METAL_OVERFLOW_RESUME_PCT}%) — "
+        f"auto-resume Blast furnace (0% -> 100%) for AI-Planner ({detail})"
+    )
+    decision = decide_planet_blast_furnace(
+        planet,
+        cur_b2_pct=cur_b2_pct,
+        want_target_pct=target_pct,
+        want_priority=prio,
+        want_reason=reason,
+        metal_full_with_pig_space=metal_full_with_pig_space,
+        metal_has_resume_space=metal_has_resume_space,
+        was_overflow_paused=was_overflow_paused,
+        metal_cap_pct=metal_cap_pct,
+        bf_pig_used_full=bf_pig_used_full,
+        ref_now=ref_now,
+        cooldown_map=cooldown_map,
+        events_map=events_map,
+        p01_blocked_now_emergency=p01_blocked,
+        overflow_resume_reason=overflow_resume_reason,
+    )
+    if decision.clear_overflow_flag and cleared_overflow_pids is not None:
+        cleared_overflow_pids.add(planet.planet_id)
+    return decision.action
+
+
+def _run_ai_colony_throttles(
+    state: GameState,
+    normal_planets: Sequence[PlanetState],
+    target_planets: Sequence[PlanetState],
+    ai_actions: Sequence[PlannedAction],
+    cfg: StrategyConfig,
+    *,
+    ref_now: float,
+    cooldown_map: Mapping[int, float],
+    events_map: Mapping[int, object] | None,
+    overflow_paused_set: set[int],
+    cleared_overflow_pids: set[int] | None,
+    inbound_cargo_by_planet: Mapping[int, object] | None,
+    in_progress_rem_by_planet: Mapping[int, float] | None,
+    in_progress_research_rem_seconds: float | None,
+    enable_donor_smelting: bool,
+    enable_surplus_smelting: bool,
+    idle_complete_set: AbstractSet[int],
+    ai_plan_result: Mapping[str, object] | None,
+    pig_unprofitable: bool,
+) -> list[PlannedAction]:
+    adaptive = bool(getattr(cfg, "ai_adaptive_execution", False))
+    speedup = max(1.0, _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0))
+    ai_steps = [a for a in ai_actions if a.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH")]
+    ready_ai = [a for a in ai_steps if a.executable_now]
+    waiting_ai = [a for a in ai_steps if not a.executable_now and not a.missing.is_zero()]
+    use_empire_pool = bool(cfg.allow_transport and cfg.allow_multi_planet) and not adaptive
+    empire_ctx = _build_empire_pool_context(
+        state,
+        normal_planets if use_empire_pool else (),
+        ready_ai if use_empire_pool else (),
+        (waiting_ai[0] if waiting_ai else None) if use_empire_pool else None,
+    )
+    adaptive_ctx = (
+        _build_adaptive_empire_context(
+            state,
+            normal_planets,
+            waiting_ai,
+            ready_ai,
+            ref_now,
+            inbound_cargo_by_planet=inbound_cargo_by_planet,
+            in_progress_rem_by_planet=in_progress_rem_by_planet,
+            in_progress_research_rem_seconds=in_progress_research_rem_seconds,
+            enable_donor_smelting=enable_donor_smelting,
+            enable_surplus_smelting=enable_surplus_smelting,
+            cfg=cfg,
+            ai_plan_result=ai_plan_result,
+            pig_unprofitable=pig_unprofitable,
+        )
+        if adaptive
+        else None
+    )
+    out: list[PlannedAction] = []
+    for planet in target_planets:
+        act = _plan_single_colony_ai_throttle(
+            planet,
+            speedup=speedup,
+            ref_now=ref_now,
+            cooldown_map=cooldown_map,
+            events_map=events_map,
+            overflow_paused_set=overflow_paused_set,
+            cleared_overflow_pids=cleared_overflow_pids,
+            adaptive=adaptive,
+            use_empire_pool=use_empire_pool,
+            empire_ctx=empire_ctx,
+            adaptive_ctx=adaptive_ctx,
+            waiting_ai=waiting_ai,
+            ready_ai=ready_ai,
+            idle_complete_pids=idle_complete_set,
+        )
+        if act is not None:
+            out.append(act)
+    return out

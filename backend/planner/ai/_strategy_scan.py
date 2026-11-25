@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from backend.planner.ai._payback_sim import flow_building_gain_and_energy
 from backend.planner.ai._sim_types import PriorityKey, Proposal, SimulatorView, Vec4
+from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
 from backend.planner.ai._solar_eval import is_backfill_b5_blocked_by_solar
 from backend.planner.ai._strategy_eval import AcceleratorOption, energy_steps, offer_step
 from backend.planner.ai._types import PATH_ACCELERATOR_KEYS, PATH_FLOW_BUILDING_KEYS
@@ -67,20 +68,31 @@ def scan_building_chain(
             bundle_planet=planet,
             accelerators=accelerators,
         )
-    elif key == "b10" and sim.fleet_command_center_level is None and any(x > 0.0 for x in sim.slot_attack):
-        slot_gain: Vec4 = tuple(sim.keep[i] * sim.slot_attack[i] for i in range(4))  # type: ignore[assignment]
-        offer_step(
-            sim,
-            step,
-            slot_gain,
-            urgent,
-            entries,
-            requests,
-            values=values,
-            income_value=income_value,
-            bundle_planet=planet,
-            accelerators=accelerators,
+    elif key == "b10" and sim.fleet_command_center_level is None:
+        raw_gain = b10_slot_gain_vec(
+            sim.problem,
+            planet,
+            sim.levels[planet].get("b10", 0),
+            level,
+            slot_attack=sim.slot_attack,
+            fixed_cc=sim.fleet_command_center_level,
         )
+        if any(x > 0.0 for x in raw_gain):
+            slot_gain: Vec4 = tuple(sim.keep[i] * raw_gain[i] for i in range(4))  # type: ignore[assignment]
+            offer_step(
+                sim,
+                step,
+                slot_gain,
+                urgent,
+                entries,
+                requests,
+                values=values,
+                income_value=income_value,
+                bundle_planet=planet,
+                accelerators=accelerators,
+            )
+        elif urgent > 0.0:
+            offer_step(sim, step, nothing, urgent, entries, requests, values=values, income_value=income_value)
     elif key in PATH_ACCELERATOR_KEYS:
         saves = speed_weight * (0.5 if key == "b17" else 1.0 / (level + 1.0))
         speed_urgent = max(urgent, saves if needs_speed else 0.0)

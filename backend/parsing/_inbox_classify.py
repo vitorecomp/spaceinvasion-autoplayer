@@ -95,6 +95,13 @@ _SPY_MARKERS = (*_SPY_HEADER_TOKENS, "uninhabited", "unbewohnt")
 _RESOURCE_WORDS = ("pig iron", "roheisen", "metal", "metall", "kryptonite", "kryptonit", "spice")
 
 
+_DATE_TIME_COORD_RE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}\b|\b\d{2}\.\d{2}\.\d{4}\b|\b\d{1,2}:\d{2}(?::\d{2})?\b|\[\s*\d{1,2}\s*:\s*\d{1,3}\s*:\s*\d{1,2}\s*\]",
+    re.ASCII,
+)
+_MSG_ROW_LINK_PARAM_RE = re.compile(r"[?&](?:read|deleteid|announceid|del)=", re.IGNORECASE | re.ASCII)
+
+
 def _parse_folder_counts(txt: str, primary_txt: str = "") -> tuple[int, int]:
     m_slash = re.search(r"(\d[\d.]*)\s*/\s*(\d[\d.]*)", primary_txt or txt, re.ASCII)
     if not m_slash and primary_txt:
@@ -105,7 +112,8 @@ def _parse_folder_counts(txt: str, primary_txt: str = "") -> tuple[int, int]:
     if m_par:
         unread = parse_game_int(m_par.group(1))
         return unread, unread
-    nums = [parse_game_int(m.group(1)) for m in re.finditer(r"\b(\d[\d.]*)\b", txt, re.ASCII)]
+    cleaned_txt = _DATE_TIME_COORD_RE.sub(" ", txt)
+    nums = [parse_game_int(m.group(1)) for m in re.finditer(r"\b(\d[\d.]*)\b", cleaned_txt, re.ASCII)]
     if len(nums) >= 2:
         return nums[0], nums[1]
     if len(nums) == 1:
@@ -122,7 +130,8 @@ def extract_message_folder_links(html: str) -> list[tuple[str, str, int, int]]:
         if not isinstance(anchor, Tag):
             continue
         href = attr_str(anchor, "href").strip()
-        if "action=internalmessages" not in href.lower():
+        href_low = href.lower()
+        if "action=internalmessages" not in href_low or _MSG_ROW_LINK_PARAM_RE.search(href_low):
             continue
         m_type = re.search(r"[?&](?:type|cat|category)=([a-zA-Z0-9_-]+)", href)
         if not m_type:
@@ -140,6 +149,8 @@ def extract_message_folder_links(html: str) -> list[tuple[str, str, int, int]]:
             continue
         m_url = re.search(r"['\"]([^'\"]*action=internalMessages[^'\"]*)['\"]", oc, re.IGNORECASE)
         href = m_url.group(1).strip() if m_url else oc
+        if _MSG_ROW_LINK_PARAM_RE.search(href):
+            continue
         m_type = re.search(r"[?&](?:type|cat|category)=([a-zA-Z0-9_-]+)", href, re.IGNORECASE)
         if not m_type:
             continue

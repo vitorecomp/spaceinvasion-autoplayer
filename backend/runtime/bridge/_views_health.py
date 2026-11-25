@@ -47,6 +47,7 @@ class ViewHooks:
     on_has_urgent_p0_escape: Callable[[], tuple[bool, str]] | None = None
     on_get_scanned_systems: Callable[[], dict[str, float]] | None = None
     on_get_throttle_cooldowns: Callable[[], dict[int, float]] | None = None
+    on_get_furnace_toggles_24h: Callable[[], dict[int, int]] | None = None
     on_get_fleet_slot_cooldowns: Callable[[], dict[str, float]] | None = None
     on_get_hourly_production_history: Callable[..., list[dict[str, object]]] | None = None
     on_get_loot_recycle_hourly: Callable[..., dict[str, object]] | None = None

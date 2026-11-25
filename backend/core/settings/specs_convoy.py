@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backend.core.settings.schema import SettingSpec
+from backend.core.settings.schema import VALID_HUB_LENDER_RESERVE_MODES, SettingOption, SettingSpec
 
 CONVOY_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -92,6 +92,27 @@ CONVOY_SPECS: tuple[SettingSpec, ...] = (
             "Prevents P2 hub convoys from hauling lent resources back to the hub while a colony has an "
             "inbound hub loan, a P1 hub loan planned this tick, or received a hub loan within this many "
             "seconds. Set to 0 to disable the post-landing cooldown while keeping in-flight protection."
+        ),
+    ),
+    SettingSpec(
+        key="hub_lender_reserve_mode",
+        title="Hub Lender Reserve Mode",
+        group="combat",
+        kind="enum",
+        default="binding",
+        enum_values=VALID_HUB_LENDER_RESERVE_MODES,
+        enum_options=(
+            SettingOption(value="binding", label="binding — Bottleneck & Inflow Reserve (default)"),
+            SettingOption(value="capacity", label="capacity — Full Shipyard Capacity Reserve"),
+        ),
+        control="select",
+        bounds_label="default: binding · binding | capacity",
+        summary="Whether hub lending reserves resources for inflow-reachable starbases (binding) or full capacity.",
+        mechanics_help=(
+            "'binding' computes reachable starbases n = min(cap, min_r((stock_r + inflow_hi_r) / cost_r)) "
+            "from measured 24h/48h hub arrivals and reserves max(0, n * cost_r - inflow_lo_r), freeing "
+            "non-bottleneck stock (such as Kryptonite and Spice) for colony builds. 'capacity' reserves full "
+            "cap * cost_r regardless of inflows or binding bottleneck."
         ),
     ),
     SettingSpec(

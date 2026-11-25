@@ -1,44 +1,50 @@
-"""Inbox navigation, collapsed report expansion, and persisted message deletion (`MessageInboxOps`)."""
+"""Inbox navigation, pure-WebDriver report reading, and batched deletion (`MessageInboxOps`)."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 import logging
 import re
-from typing import Protocol, runtime_checkable
-
-from selenium.common.exceptions import ElementClickInterceptedException
-from selenium.webdriver.common.by import By
 
 from backend.core.coercion import coerce_int
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
-from backend.session.client._guards_diag import SupportsScriptTimeout
-from backend.session.client._messages_js import (
-    CLICK_COLLAPSED_TRIGGERS_JS,
-    EXEC_DELETE_JS,
-    EXPAND_MESSAGES_ASYNC_JS,
-    PROBE_DELETE_MODE_JS,
+from backend.session.client._messages_delete import delete_messages_webdriver
+from backend.session.client._messages_dom import (
+    click_with_scroll_retry,
+    close_stray_popup_windows,
+    ensure_main_window_focused,
+    first_visible_element,
+    read_battle_hover,
+    read_inpage_message_link,
+    read_report_popup,
+    resolve_main_window_handle,
 )
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike, client_sleep
+from backend.session.client._messages_plan import (
+    MessageExpandTask,
+    merge_captured_bodies_into_list_html,
+    plan_message_expansions,
+)
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
+from backend.session.client.guards import PageGuardChecker
 from backend.session.limiter import RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
-_DELETE_WAIT_FALLBACK_ERRORS: tuple[type[BaseException], ...] = (SpaceInvasionAuthError,) + SELENIUM_NAV_ERRORS
-
-
-@runtime_checkable
-class _SupportsAsyncScript(Protocol):
-    def execute_async_script(self, script: str, *args: object) -> object: ...
 
 
 class MessageInboxOps:
-    """Manages SpaceInvasion `internalMessages` folder opening, report expansion, and deletion."""
+    """Manages SpaceInvasion `internalMessages` folder opening, pure-WebDriver reading, and deletion."""
 
-    def __init__(self, state: ClientSessionState, frames: FrameNavigator) -> None:
+    def __init__(
+        self,
+        state: ClientSessionState,
+        frames: FrameNavigator,
+        guards: PageGuardChecker | None = None,
+    ) -> None:
         self._state = state
         self._frames = frames
+        self._guards = guards if guards is not None else PageGuardChecker(state)
 
     def _open_messages_via_menu_click(self, clean_type: str) -> str:
         nav_token = self._frames.mark_frame_navigation("F_Hauptframe")
@@ -51,22 +57,14 @@ class MessageInboxOps:
             if (clean_type and clean_type.lower() != "all")
             else ('a[href*="action=internalMessages"]',)
         )
-        link: WebElementLike | None = None
-        for css in selectors:
-            try:
-                els = self._state.driver.find_elements(By.CSS_SELECTOR, css)
-                if els:
-                    link = els[0]
-                    break
-            except SELENIUM_NAV_ERRORS as exc:
-                _LOGGER.debug("Message menu selector %s failed: %s", css, exc)
-        if link is None:
-            link = self._state.driver.find_element(By.CSS_SELECTOR, 'a[href*="action=internalMessages"]')
-        self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
-        try:
-            link.click()
-        except ElementClickInterceptedException:
-            self._state.driver.execute_script("arguments[0].click();", link)
+        ok, warn = click_with_scroll_retry(
+            self._state.driver,
+            lambda: first_visible_element(self._state.driver, *selectors),
+            label=f"messages:menu:{clean_type or 'all'}",
+        )
+        if not ok:
+            self._state.last_message_ui_warnings = (warn,)
+            raise RuntimeError(warn)
         return self._frames.wait_frame_ready("F_Hauptframe", expected_action="internalMessages", nav_token=nav_token)
 
     def _select_message_subtype_if_needed(self, clean_type: str, html: str) -> str:
@@ -77,22 +75,21 @@ class MessageInboxOps:
             cur_loc = str(self._state.driver.execute_script("return String(location.href || '');") or "")
             if f"type={clean_type}" in cur_loc:
                 return html
-            sub_el: WebElementLike | None = None
-            for sub_css in (
+            sub_selectors = (
                 f'[onclick*="action=internalMessages"][onclick*="type={clean_type}"]',
                 f'a[href*="action=internalMessages"][href*="type={clean_type}"]',
-            ):
-                els = self._state.driver.find_elements(By.CSS_SELECTOR, sub_css)
-                if els:
-                    sub_el = els[0]
-                    break
-            if sub_el is None:
+            )
+            if first_visible_element(self._state.driver, *sub_selectors) is None:
                 return html
             sub_tok = self._frames.mark_frame_navigation("F_Hauptframe")
-            try:
-                sub_el.click()
-            except ElementClickInterceptedException:
-                self._state.driver.execute_script("arguments[0].click();", sub_el)
+            ok, warn = click_with_scroll_retry(
+                self._state.driver,
+                lambda: first_visible_element(self._state.driver, *sub_selectors),
+                label=f"messages:subtype:{clean_type}",
+            )
+            if not ok:
+                self._state.last_message_ui_warnings = (warn,)
+                return html
             return self._frames.wait_frame_ready("F_Hauptframe", expected_action="internalMessages", nav_token=sub_tok)
         except (RateLimitError, SpaceInvasionAuthError):
             raise
@@ -102,9 +99,12 @@ class MessageInboxOps:
 
     def open_messages(self, msg_type: str = "spio", *, priority: str = "interactive") -> str:
         """Open `internalMessages` (e.g. `type=spio` espionage reports or main inbox) in `F_Hauptframe`."""
+        self._state.last_message_ui_warnings = ()
         raw_type = str(msg_type) if msg_type is not None else "spio"
         clean_type = re.sub(r"[^a-zA-Z0-9_-]", "", raw_type.strip())
         self._state.pace(priority=priority)
+        with self._state.driver_lock:
+            ensure_main_window_focused(self._state)
         sid_query = self._frames.resolve_sid_query()
         if sid_query:
             q_str = (
@@ -112,103 +112,94 @@ class MessageInboxOps:
                 if (clean_type and clean_type.lower() != "all")
                 else f"action=internalMessages&{sid_query}"
             )
-            return self._frames.open_frame_url_with_retry(
+            html = self._frames.open_frame_url_with_retry(
                 self._frames.build_internal_url(q_str),
                 expected_action="internalMessages",
             )
+            resolve_main_window_handle(self._state)
+            return html
         html = self._open_messages_via_menu_click(clean_type)
-        return self._select_message_subtype_if_needed(clean_type, html)
+        out = self._select_message_subtype_if_needed(clean_type, html)
+        resolve_main_window_handle(self._state)
+        return out
 
-    def _compute_expand_fetch_cap(self, max_fetches: int) -> int:
-        cap_fetches = max(1, min(25, coerce_int(max_fetches, 12)))
+    def _compute_expand_read_cap(self, max_fetches: int) -> int:
+        cap = max(1, min(25, coerce_int(max_fetches, 12)))
         try:
             avail = max(1, self._state.page_limiter.available_budget("normal") - 2)
-            return max(1, min(cap_fetches, avail))
+            return max(1, min(cap, avail))
         except SELENIUM_NAV_ERRORS:
-            return cap_fetches
+            return cap
 
-    def _run_async_message_fetches(self, sid_query: str, cap_fetches: int) -> tuple[int, int]:
-        driver = self._state.driver
-        if not isinstance(driver, _SupportsAsyncScript):
-            return 0, 0
-        if isinstance(driver, SupportsScriptTimeout):
-            try:
-                driver.set_script_timeout(30.0)
-            except SELENIUM_NAV_ERRORS as exc:
-                _LOGGER.debug("set_script_timeout(30) skipped: %s", exc)
-        try:
-            ares = driver.execute_async_script(EXPAND_MESSAGES_ASYNC_JS, sid_query, cap_fetches)
-        except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("Async message expansion skipped: %s", exc)
-            return 0, 0
-        if isinstance(ares, dict):
-            return coerce_int(ares.get("expanded"), 0), coerce_int(ares.get("fetches"), 0)
-        return 0, 0
+    def _execute_expand_task(self, task: MessageExpandTask, *, priority: str) -> tuple[str, str]:
+        if task.kind in ("spio_popup", "battle_popup"):
+            return read_report_popup(self._state, self._frames, self._guards, task=task, priority=priority)
+        if task.kind == "battle_hover":
+            return read_battle_hover(self._state, self._frames, self._guards, task=task, priority=priority)
+        if task.kind == "read_link":
+            return read_inpage_message_link(self._state, self._frames, task=task, priority=priority)
+        return "", ""
 
-    def expand_collapsed_messages_on_page(self, *, max_fetches: int = 12) -> str | None:
-        """Expand collapsed AJAX/sub-report message rows on `internalMessages` (`spio`, `battle`, `fleet`, etc.)."""
-        sid_query = ""
-        try:
-            sid_query = self._frames.resolve_sid_query()
-        except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("SID lookup before message expansion failed: %s", exc)
-        cap_fetches = self._compute_expand_fetch_cap(max_fetches)
-
-        expanded = 0
-        fetches = 0
+    def expand_collapsed_messages_on_page(
+        self,
+        *,
+        max_fetches: int = 12,
+        folder_type: str = "",
+        known_server_msg_ids: Collection[str] = (),
+        priority: str = "normal",
+    ) -> str | None:
+        """Read unpersisted collapsed messages via ordinary WebDriver clicks/hovers (zero injected fetch)."""
+        self._state.last_message_ui_warnings = ()
+        warnings: list[str] = []
         with self._state.driver_lock:
             try:
+                main_handle = resolve_main_window_handle(self._state)
+                stray_closed = close_stray_popup_windows(self._state, self._frames, main_handle=main_handle)
+                if stray_closed > 0:
+                    msg = f"messages: closed {stray_closed} stray popup window(s) before read"
+                    warnings.append(msg)
+                    _LOGGER.warning("%s", msg)
                 self._frames.switch_frame("F_Hauptframe")
-                res = self._state.driver.execute_script(CLICK_COLLAPSED_TRIGGERS_JS)
-                if isinstance(res, int) and not isinstance(res, bool) and res > 0:
-                    expanded += res
+                list_html = str(self._state.driver.page_source or "")
             except SELENIUM_NAV_ERRORS:
+                if warnings:
+                    self._state.last_message_ui_warnings = tuple(warnings)
                 return None
-            async_exp, async_fetches = self._run_async_message_fetches(sid_query, cap_fetches)
-            expanded += async_exp
-            fetches += async_fetches
 
-        if fetches > 0:
-            try:
-                self._state.page_limiter.record_view(fetches)
-            except SELENIUM_NAV_ERRORS as exc:
-                _LOGGER.debug("Recording message expand views failed: %s", exc)
-
-        if expanded <= 0:
+        cap_reads = self._compute_expand_read_cap(max_fetches)
+        tasks = plan_message_expansions(
+            list_html,
+            folder_type=folder_type,
+            known_server_msg_ids=known_server_msg_ids,
+            max_reads=cap_reads,
+        )
+        if not tasks:
+            if warnings:
+                self._state.last_message_ui_warnings = tuple(warnings)
             return None
-        if fetches <= 0:
-            client_sleep(0.25)
-        with self._state.driver_lock:
-            try:
-                self._frames.switch_frame("F_Hauptframe")
-                return str(self._state.driver.page_source or "")
-            except SELENIUM_NAV_ERRORS:
-                return None
 
-    def _probe_delete_mode(self, clean_ids: list[str], all_on_page_persisted: bool) -> tuple[str, str]:
-        current_html = ""
-        with self._state.driver_lock:
+        captured: dict[str, str] = {}
+        for task in tasks:
             try:
-                self._frames.switch_frame("F_Hauptframe")
-                current_html = str(self._state.driver.page_source or "")
-                res_mode = self._state.driver.execute_script(
-                    PROBE_DELETE_MODE_JS, clean_ids, bool(all_on_page_persisted)
-                )
-                return (res_mode if isinstance(res_mode, str) else ""), current_html
-            except SELENIUM_NAV_ERRORS:
-                return "", current_html
+                payload, warn = self._execute_expand_task(task, priority=priority)
+            except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
+                raise
+            except SELENIUM_NAV_ERRORS as exc:
+                payload, warn = "", f"messages:{task.kind}:{task.server_msg_id}: {type(exc).__name__}"
+            if payload:
+                if task.server_msg_id:
+                    captured[task.server_msg_id] = payload
+                if task.target_id and task.target_id not in captured:
+                    captured[task.target_id] = payload
+            elif warn:
+                warnings.append(warn)
+                _LOGGER.warning("Message UI control skipped for next read: %s", warn)
 
-    def _trigger_delete_action(self, clean_ids: list[str], all_on_page_persisted: bool, mode_found: str) -> bool:
-        with self._state.driver_lock:
-            try:
-                self._frames.switch_frame("F_Hauptframe")
-                return bool(
-                    self._state.driver.execute_script(
-                        EXEC_DELETE_JS, clean_ids, bool(all_on_page_persisted), mode_found
-                    )
-                )
-            except SELENIUM_NAV_ERRORS:
-                return False
+        if warnings:
+            self._state.last_message_ui_warnings = tuple(warnings)
+        if not captured:
+            return None
+        return merge_captured_bodies_into_list_html(list_html, captured)
 
     def delete_messages_on_current_page(
         self,
@@ -217,32 +208,15 @@ class MessageInboxOps:
         all_on_page_persisted: bool = False,
         priority: str = "normal",
     ) -> tuple[bool, str]:
-        """Delete already-persisted messages on `internalMessages` inside `F_Hauptframe`."""
-        clean_ids = [
-            str(mid).strip() for mid in (server_msg_ids or ()) if str(mid).strip() and str(mid).strip().isascii()
-        ]
-        if not clean_ids and not all_on_page_persisted:
-            return (False, "")
-
-        mode_found, current_html = self._probe_delete_mode(clean_ids, all_on_page_persisted)
-        if not mode_found:
-            return (False, current_html)
-
-        self._state.pace(priority=priority)
-        nav_token = self._frames.mark_frame_navigation("F_Hauptframe")
-        if not self._trigger_delete_action(clean_ids, all_on_page_persisted, mode_found):
-            return (False, current_html)
-        try:
-            new_html = self._frames.wait_frame_ready(
-                "F_Hauptframe", expected_action="internalMessages", nav_token=nav_token
-            )
-            return (True, new_html)
-        except (RateLimitError, AntiBotChallengeError):
-            raise
-        except _DELETE_WAIT_FALLBACK_ERRORS:
-            with self._state.driver_lock:
-                try:
-                    self._frames.switch_frame("F_Hauptframe")
-                    return (True, str(self._state.driver.page_source or ""))
-                except SELENIUM_NAV_ERRORS:
-                    return (True, current_html)
+        """Delete persisted messages via ordinary WebDriver checkbox/dropdown/submit interaction."""
+        deleted, post_html, warnings = delete_messages_webdriver(
+            self._state,
+            self._frames,
+            server_msg_ids=server_msg_ids,
+            all_on_page_persisted=all_on_page_persisted,
+            priority=priority,
+        )
+        if warnings:
+            self._state.last_message_ui_warnings = (*self._state.last_message_ui_warnings, *warnings)
+            _LOGGER.warning("Message delete UI control skipped for next read: %s", "; ".join(warnings))
+        return (deleted, post_html)

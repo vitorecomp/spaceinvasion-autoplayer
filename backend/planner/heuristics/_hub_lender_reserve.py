@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
 import re
@@ -11,6 +12,7 @@ import time
 from backend.core import catalog
 from backend.core.coercion import coerce_optional_finite_float, coerce_optional_int
 from backend.core.config import StrategyConfig
+from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.planner._starbase_capacity import starbase_shipyard_rate_per_day
 from backend.planner._starbase_counts import (
@@ -25,6 +27,7 @@ from backend.planner._starbase_horizon import cfg_starbase_horizon_hours
 from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
 
+_BUILDER_READY_WINDOW_S: float = 600.0
 _TIMER_TEXT_RE = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
 _TRAILING_LEVEL_RE = re.compile(r"(?:^|\s)(?:level|lvl|l)?\s*(\d{1,3})\s*$", re.IGNORECASE | re.ASCII)
 
@@ -147,36 +150,65 @@ def _format_reserve_basis(
     return ", ".join(parts)
 
 
-def compute_hub_horizon_reserve_details(
+def _lookup_planet_res_bucket(table: object, pid_key: str, coord_key: str) -> Mapping[str, object]:
+    if not isinstance(table, Mapping):
+        return {}
+    if pid_key and isinstance(raw := table.get(pid_key), Mapping):
+        return raw
+    if coord_key and isinstance(raw_c := table.get(coord_key), Mapping):
+        return raw_c
+    return {}
+
+
+def compute_hub_inflow_bounds(
     state: GameState,
     hub: PlanetState,
-    cfg: StrategyConfig,
-    *,
-    existing_plan: Sequence[PlannedAction] = (),
-    now_ts: float | None = None,
-) -> tuple[int, Resources, str]:
-    """Integrate hub starbase consumption over `starbase_queue_horizon_hours` and return `(count, resources, basis)`."""
-    del existing_plan  # Planned steps that have not started do not raise the reserve.
-    if not bool(getattr(cfg, "hub_lender_enabled", True)):
-        return 0, Resources(), "disabled"
-    min_wf = max(1, _safe_strategy_int(getattr(cfg, "starbase_min_weapons_factory_level", 13), 13))
-    built_b9 = max(0, hub.building_level(WEAPONS_FACTORY_ID))
-    if built_b9 < min_wf:
-        return 0, Resources(), "unqualified"
+    horizon_h: float,
+) -> tuple[Resources, Resources]:
+    """Return `(inflow_lo, inflow_hi)` over `horizon_h` from measured 24h and 48h hub arrivals."""
+    if horizon_h <= 0.0:
+        return Resources(), Resources()
+    rs = getattr(state, "raid_stats", None)
+    raw_inflow = rs.get("hub_lender_inflow") if isinstance(rs, Mapping) else None
+    if not isinstance(raw_inflow, Mapping):
+        return Resources(), Resources()
+    pid_key = str(int(hub.planet_id)) if int(hub.planet_id) > 0 else ""
+    coord_key = normalize_coords(_safe_strategy_str(hub.coords))
 
-    ref_now = resolve_now_ts(state, now_ts)
-    horizon_h = cfg_starbase_horizon_hours(cfg)
-    unlock_h = _black_hole_unlock_wait_hours(state, ref_now)
+    l24 = _lookup_planet_res_bucket(raw_inflow.get("loot_by_origin_24h"), pid_key, coord_key)
+    l48 = _lookup_planet_res_bucket(raw_inflow.get("loot_by_origin_48h"), pid_key, coord_key)
+    c24 = _lookup_planet_res_bucket(raw_inflow.get("convoy_arrivals_24h"), pid_key, coord_key)
+    c48 = _lookup_planet_res_bucket(raw_inflow.get("convoy_arrivals_48h"), pid_key, coord_key)
+
+    lo_vals: list[int] = []
+    hi_vals: list[int] = []
+    for rk in ("pig_iron", "metal", "kryptonite", "spice"):
+        r24 = (max(0, _safe_strategy_int(l24.get(rk), 0)) + max(0, _safe_strategy_int(c24.get(rk), 0))) / 24.0
+        r48 = (max(0, _safe_strategy_int(l48.get(rk), 0)) + max(0, _safe_strategy_int(c48.get(rk), 0))) / 48.0
+        lo_vals.append(max(0, math.floor(min(r24, r48) * horizon_h)))
+        hi_vals.append(max(0, math.ceil(max(r24, r48) * horizon_h)))
+    return Resources(*lo_vals), Resources(*hi_vals)
+
+
+def _compute_cap_starbases(
+    state: GameState,
+    hub: PlanetState,
+    *,
+    min_wf: int,
+    built_b9: int,
+    horizon_h: float,
+    unlock_h: float,
+    ref_now: float,
+) -> tuple[int, int, list[tuple[float, int, int]]]:
     events = _hub_under_construction_events(state, hub, ref_now)
     built_b17 = max(0, hub.building_level(17))
     speedup = _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0)
     if speedup <= 0.0:
         speedup = 1.0
-
     if horizon_h <= 0.0:
-        n_s16 = 0 if unlock_h > 1e-9 else 1
+        cap_n = 0 if unlock_h > 1e-9 else 1
     elif unlock_h >= horizon_h - 1e-9:
-        n_s16 = 0
+        cap_n = 0
     else:
         t_start = max(0.0, unlock_h)
         pts = sorted({t_start, horizon_h} | {dh for dh, _b, _l in events if t_start < dh < horizon_h})
@@ -190,16 +222,120 @@ def compute_hub_horizon_reserve_details(
             if math.isfinite(rate_day) and rate_day > 0.0:
                 consumed += (t1 - t0) * (rate_day / 24.0)
         raw_ceil = max(0, math.ceil(consumed - 1e-9))
-        n_s16 = max(1, raw_ceil) if unlock_h <= 1e-9 else raw_ceil
+        cap_n = max(1, raw_ceil) if unlock_h <= 1e-9 else raw_ceil
+    return cap_n, built_b17, events
 
-    basis = _format_reserve_basis(ref_now, horizon_h, unlock_h, built_b17, events)
-    resv = Resources(
-        pig_iron=0,
-        metal=n_s16 * int(STARBASE_RECIPE[1]),
-        kryptonite=n_s16 * int(STARBASE_RECIPE[2]),
-        spice=n_s16 * int(STARBASE_RECIPE[3]),
+
+@dataclass(frozen=True)
+class HubReserveSnapshot:
+    """Typed reserve breakdown exported by `compute_hub_reserve_snapshot`."""
+
+    cap_n: int
+    capacity_need: Resources
+    binding_n: float
+    inflow_lo: Resources
+    inflow_hi: Resources
+    reserve: Resources
+    basis: str
+    reserve_mode: str
+
+
+def compute_hub_reserve_snapshot(
+    state: GameState,
+    hub: PlanetState,
+    cfg: StrategyConfig,
+    *,
+    existing_plan: Sequence[PlannedAction] = (),
+    now_ts: float | None = None,
+) -> HubReserveSnapshot:
+    """Compute capacity need, conservative inflow bounds, binding starbases, and effective reserve."""
+    del existing_plan  # Planned steps that have not started do not raise the reserve.
+    mode_raw = _safe_strategy_str(getattr(cfg, "hub_lender_reserve_mode", "binding")).strip().lower()
+    reserve_mode = mode_raw if mode_raw in ("binding", "capacity") else "binding"
+    min_wf = max(1, _safe_strategy_int(getattr(cfg, "starbase_min_weapons_factory_level", 13), 13))
+    built_b9 = max(0, hub.building_level(WEAPONS_FACTORY_ID))
+    if not bool(getattr(cfg, "hub_lender_enabled", True)) or built_b9 < min_wf:
+        return HubReserveSnapshot(
+            cap_n=0,
+            capacity_need=Resources(),
+            binding_n=0.0,
+            inflow_lo=Resources(),
+            inflow_hi=Resources(),
+            reserve=Resources(),
+            basis="disabled" if not bool(getattr(cfg, "hub_lender_enabled", True)) else "unqualified",
+            reserve_mode=reserve_mode,
+        )
+
+    ref_now = resolve_now_ts(state, now_ts)
+    horizon_h = cfg_starbase_horizon_hours(cfg)
+    unlock_h = _black_hole_unlock_wait_hours(state, ref_now)
+    cap_n, built_b17, events = _compute_cap_starbases(
+        state, hub, min_wf=min_wf, built_b9=built_b9, horizon_h=horizon_h, unlock_h=unlock_h, ref_now=ref_now
     )
-    return n_s16, resv, basis
+    basis = _format_reserve_basis(ref_now, horizon_h, unlock_h, built_b17, events)
+    capacity_need = Resources(
+        pig_iron=0,
+        metal=cap_n * int(STARBASE_RECIPE[1]),
+        kryptonite=cap_n * int(STARBASE_RECIPE[2]),
+        spice=cap_n * int(STARBASE_RECIPE[3]),
+    )
+    inflow_lo, inflow_hi = compute_hub_inflow_bounds(state, hub, horizon_h)
+    if cap_n <= 0:
+        binding_n = 0.0
+        binding_resv = Resources()
+    else:
+        avail_m = max(0, _safe_strategy_int(hub.resources.metal, 0)) + max(0, inflow_hi.metal)
+        avail_k = max(0, _safe_strategy_int(hub.resources.kryptonite, 0)) + max(0, inflow_hi.kryptonite)
+        avail_s = max(0, _safe_strategy_int(hub.resources.spice, 0)) + max(0, inflow_hi.spice)
+        best_num, best_den = int(cap_n), 1
+        for avail_r, cost_r in (
+            (avail_m, int(STARBASE_RECIPE[1])),
+            (avail_k, int(STARBASE_RECIPE[2])),
+            (avail_s, int(STARBASE_RECIPE[3])),
+        ):
+            if cost_r > 0 and avail_r * best_den < best_num * cost_r:
+                best_num, best_den = avail_r, cost_r
+        if best_num <= 0:
+            binding_n = 0.0
+            binding_resv = Resources()
+        else:
+            if best_num > best_den * 10**12:
+                binding_n = float(min(10**12, best_num // best_den))
+            else:
+                binding_n = round(best_num / best_den, 2)
+            need_m = (best_num * int(STARBASE_RECIPE[1]) + best_den - 1) // best_den
+            need_k = (best_num * int(STARBASE_RECIPE[2]) + best_den - 1) // best_den
+            need_s = (best_num * int(STARBASE_RECIPE[3]) + best_den - 1) // best_den
+            binding_resv = Resources(
+                pig_iron=0,
+                metal=max(0, need_m - max(0, inflow_lo.metal)),
+                kryptonite=max(0, need_k - max(0, inflow_lo.kryptonite)),
+                spice=max(0, need_s - max(0, inflow_lo.spice)),
+            )
+    eff_resv = capacity_need if reserve_mode == "capacity" else binding_resv
+    return HubReserveSnapshot(
+        cap_n=cap_n,
+        capacity_need=capacity_need,
+        binding_n=round(binding_n, 2),
+        inflow_lo=inflow_lo,
+        inflow_hi=inflow_hi,
+        reserve=eff_resv,
+        basis=basis,
+        reserve_mode=reserve_mode,
+    )
+
+
+def compute_hub_horizon_reserve_details(
+    state: GameState,
+    hub: PlanetState,
+    cfg: StrategyConfig,
+    *,
+    existing_plan: Sequence[PlannedAction] = (),
+    now_ts: float | None = None,
+) -> tuple[int, Resources, str]:
+    """Return `(cap_starbases, reserve_resources, basis)` respecting `hub_lender_reserve_mode`."""
+    snap = compute_hub_reserve_snapshot(state, hub, cfg, existing_plan=existing_plan, now_ts=now_ts)
+    return snap.cap_n, snap.reserve, snap.basis
 
 
 def compute_hub_horizon_reserve(
@@ -217,8 +353,45 @@ def compute_hub_horizon_reserve(
     return n_s16, resv
 
 
+def _builder_ready_within(
+    state: GameState,
+    dest: PlanetState,
+    existing_plan: Sequence[PlannedAction],
+    ref_now: float,
+) -> bool:
+    for act in existing_plan:
+        if act.planet_id == dest.planet_id and act.priority in ("P0", "P1") and act.kind == "BUILD":
+            if act.executable_now:
+                return False
+    seen_finite_job = False
+    for job in state.active_queues or ():
+        if _safe_strategy_str(getattr(job, "category", "")).strip().lower() != "building":
+            continue
+        if not job_on_planet(state, dest, job):
+            continue
+        rem = getattr(job, "remaining_seconds", None)
+        if rem is not None and math.isfinite(float(rem)):
+            rem_s: float | None = max(0.0, float(rem))
+        else:
+            fin = _safe_strategy_float(getattr(job, "finish_ts", 0.0), 0.0)
+            rem_s = max(0.0, fin - ref_now) if fin > 0.0 else None
+        if rem_s is None or rem_s > _BUILDER_READY_WINDOW_S:
+            return False
+        seen_finite_job = True
+    is_active = state.active_planet_id is None or dest.planet_id == state.active_planet_id
+    if is_active and not seen_finite_job:
+        for off in dest.building_offers or ():
+            if is_active_construction_status(getattr(off, "status_text", "")):
+                return False
+    return True
+
+
 __all__ = [
+    "HubReserveSnapshot",
+    "_builder_ready_within",
     "compute_hub_horizon_reserve",
     "compute_hub_horizon_reserve_details",
+    "compute_hub_inflow_bounds",
+    "compute_hub_reserve_snapshot",
     "resolve_now_ts",
 ]

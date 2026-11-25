@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 import logging
-import threading
 
 from backend.core.coercion import fmt_compact_int, safe_key
 from backend.core.page_purpose import RANK_PAGE_KIND, note_requested_page, page_purpose
@@ -84,7 +83,7 @@ class GameBrowserClient(ClientCompatMixin):
         self._guards = PageGuardChecker(self._state)
         self._frames = FrameNavigator(self._state, self._guards)
         self._galaxy = GalaxyNavigator(self._state, self._frames, self._guards)
-        self._messages = MessageInboxOps(self._state, self._frames)
+        self._messages = MessageInboxOps(self._state, self._frames, self._guards)
         self._reader = StateSnapshotReader(self._state, self._frames, self._guards)
 
     @property
@@ -190,14 +189,6 @@ class GameBrowserClient(ClientCompatMixin):
     @last_building_upgrades.setter
     def last_building_upgrades(self, value: dict[int, dict[str, object]] | None) -> None:
         self._state.last_building_upgrades = value
-
-    @property
-    def _driver_lock(self) -> threading.RLock:
-        return self._state.driver_lock
-
-    @_driver_lock.setter
-    def _driver_lock(self, value: threading.RLock) -> None:
-        self._state.driver_lock = value
 
     @property
     def _dom_healthy_epoch(self) -> int:
@@ -327,9 +318,21 @@ class GameBrowserClient(ClientCompatMixin):
         with page_purpose("alien", rank=RANK_PAGE_KIND):
             return open_alien_page_impl(self._state, self._frames, action, priority=priority)
 
-    def expand_collapsed_messages_on_page(self, *, max_fetches: int = 12) -> str | None:
+    def expand_collapsed_messages_on_page(
+        self,
+        *,
+        max_fetches: int = 12,
+        folder_type: str = "",
+        known_server_msg_ids: Collection[str] = (),
+        priority: str = "normal",
+    ) -> str | None:
         with page_purpose("messages", rank=RANK_PAGE_KIND):
-            return self._messages.expand_collapsed_messages_on_page(max_fetches=max_fetches)
+            return self._messages.expand_collapsed_messages_on_page(
+                max_fetches=max_fetches,
+                folder_type=folder_type,
+                known_server_msg_ids=known_server_msg_ids,
+                priority=priority,
+            )
 
     def delete_messages_on_current_page(
         self,
@@ -340,9 +343,7 @@ class GameBrowserClient(ClientCompatMixin):
     ) -> tuple[bool, str]:
         with page_purpose("messages", rank=RANK_PAGE_KIND):
             return self._messages.delete_messages_on_current_page(
-                server_msg_ids,
-                all_on_page_persisted=all_on_page_persisted,
-                priority=priority,
+                server_msg_ids, all_on_page_persisted=all_on_page_persisted, priority=priority
             )
 
     def read_planets_overview(self, *, refresh: bool = False, priority: str = "normal") -> GameState:

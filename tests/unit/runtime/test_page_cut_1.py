@@ -214,7 +214,7 @@ def test_header_parsers_and_message_unread_only_cooldown_and_urgent_exceptions(t
             bridge.get_state(include_buildings=False)
             assert opened_folders == ["fleet", "spio"]
 
-            # 4) Pending ATTACK decision + unread battle > 0 reads battle immediately without piggybacking fleet/spio
+            # 4) Battle reads on unread (first read immediate), then enforces 5-min cooldown even after ATTACK
             mono[0] += 20.0
             note_attack_dispatched_for_messages(bridge.ctx, now_mono=mono[0] - 10.0)
             current_unread["battle"] = 1
@@ -223,12 +223,18 @@ def test_header_parsers_and_message_unread_only_cooldown_and_urgent_exceptions(t
             bridge.get_state(include_buildings=False)
             assert opened_folders == ["fleet", "spio", "battle"]
 
-            # 5) After 5 minutes (300s) from fleet's last read, fleet becomes due again (spio/battle still <300s or 0)
+            # 5) 5 min later: fleet (60m default without Rubblefields) stays skipped; battle opens only on new unread
             mono[0] = 1301.0
             current_unread["spio"] = 0
             current_unread["battle"] = 0
             current_unread["fleet"] = 2
             current_unread["total"] = 2
+            bridge.ctx.last_snapshot_at = -1e9
+            bridge.get_state(include_buildings=False)
+            assert opened_folders == ["fleet", "spio", "battle"]
+
+            # 6) After 60 minutes (3600s) from fleet's last read, fleet becomes due again
+            mono[0] = 4601.0
             bridge.ctx.last_snapshot_at = -1e9
             bridge.get_state(include_buildings=False)
             assert opened_folders == ["fleet", "spio", "battle", "fleet"]
@@ -605,14 +611,15 @@ def test_post_gate_ten_min_sweep_hold_staggered_sync_restart_and_5s_poll(tmp_pat
             bridge.handle_command({"command": "bot_control", "paused": False, "captcha_solved": True})
 
             # 1) No automatic sweep during the 10-minute post-gate hold
-            fake_wall[0] += 120.0
+            fake_wall[0] += 60.0
             held = bridge.galaxy_sweep.run_galaxy_sweep(mode="home", dry_run=False, automatic=True, manual=False)
             assert held["executed"] is False
             assert held["post_gate_cooldown"] is True
 
-            # 2) Fast-resume tick skips all 4; next tick runs research ONLY; then restart bridge
+            # 2) Fast-resume tick skips all 4 and stays armed until action or 120s cap; after cap next tick runs research ONLY
             bridge.get_state(include_buildings=True)
             assert calls[-1] == (True, False, False)
+            fake_wall[0] += 61.0  # past 120s fast-resume cap
             bridge.ctx.last_snapshot_at = -1e9
             bridge.ctx.last_home_at = None
             bridge.get_state(include_buildings=True)
@@ -657,7 +664,7 @@ def test_post_gate_ten_min_sweep_hold_staggered_sync_restart_and_5s_poll(tmp_pat
     mono_lim[0] += 1801.0
     assert lim.views_last_hour() == 3
 
-    # 5) Gate poll stays at 5.0s even with a large commander interval
+    # 5) Gate poll stays at 1.5s even with a large commander interval
     sleeps: list[float] = []
 
     class _GateApi:
@@ -679,7 +686,7 @@ def test_post_gate_ten_min_sweep_hold_staggered_sync_restart_and_5s_poll(tmp_pat
         sleep_fn=sleeps.append,
         monotonic_fn=lambda: 100.0,
     )
-    assert rc == 0 and sleeps == [5.0]
+    assert rc == 0 and sleeps == [1.5]
 
 
 def test_p1_starbase_and_p2_idle_shipyard_build_ship_pick_order() -> None:

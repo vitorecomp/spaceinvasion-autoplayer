@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from backend.db.queries._furnace_queries import (
+    query_furnace_toggles_24h,
+    query_last_throttle_events,
+    query_last_throttle_timestamps,
+)
 from backend.db.queries.colonies import (
     ColonyAttemptCoordSummary,
     ColonyAttemptsSummary,
@@ -25,7 +30,6 @@ from backend.db.queries.gateway_reads import (
     query_active_debris_targets_raw,
     query_battle_debris_fallbacks,
     query_executed_transport_actions,
-    query_last_throttle_timestamps,
     query_latest_assistant_pack_claim_ts,
     query_latest_own_researches_and_nick,
     query_latest_runtime_event,
@@ -83,9 +87,11 @@ __all__ = [
     "query_db_verify",
     "query_executed_transport_actions",
     "query_full_history_summary",
+    "query_furnace_toggles_24h",
     "query_galaxy_coverage",
     "query_galaxy_sector_intel",
     "query_galaxy_sector_intel_detailed",
+    "query_last_throttle_events",
     "query_last_throttle_timestamps",
     "query_latest_assistant_pack_claim_ts",
     "query_latest_own_researches_and_nick",

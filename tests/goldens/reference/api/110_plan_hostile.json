@@ -302,42 +302,6 @@
    {
     "action_href": null,
     "cost": {
-     "kryptonite": 2000,
-     "metal": 8000,
-     "pig_iron": 0,
-     "spice": 3200
-    },
-    "duration_seconds": 370.38,
-    "duration_text": "6m 10s",
-    "eta_bottleneck": null,
-    "executable_now": true,
-    "kind": "BUILD",
-    "manual_queue_id": null,
-    "manual_sort_rank": null,
-    "missing": {
-     "kryptonite": 0,
-     "metal": 0,
-     "pig_iron": 0,
-     "spice": 0
-    },
-    "planet_coords": "03:120:11",
-    "planet_id": 20002,
-    "planet_name": "Golden Forge",
-    "priority": "P2",
-    "reason": "Increase Fleet base to L3 (3 -> 4 per-planet concurrent fleet flights)",
-    "target_id": 10,
-    "target_level": 3,
-    "target_name": "Fleet base",
-    "total_eta": "6m",
-    "total_hours": 0.102882,
-    "total_seconds": 370.38,
-    "wait_eta": "Ready",
-    "wait_hours": 0.0,
-    "wait_seconds": 0.0
-   },
-   {
-    "action_href": null,
-    "cost": {
      "kryptonite": 25,
      "metal": 0,
      "pig_iron": 75,
@@ -1159,42 +1123,6 @@
     "total_eta": "1m",
     "total_hours": 0.006944,
     "total_seconds": 25.0,
-    "wait_eta": "Ready",
-    "wait_hours": 0.0,
-    "wait_seconds": 0.0
-   },
-   {
-    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=10&sid=REDACTED",
-    "cost": {
-     "kryptonite": 8000,
-     "metal": 32000,
-     "pig_iron": 0,
-     "spice": 12800
-    },
-    "duration_seconds": 987.67,
-    "duration_text": "16m 28s",
-    "eta_bottleneck": null,
-    "executable_now": true,
-    "kind": "BUILD",
-    "manual_queue_id": null,
-    "manual_sort_rank": null,
-    "missing": {
-     "kryptonite": 0,
-     "metal": 0,
-     "pig_iron": 0,
-     "spice": 0
-    },
-    "planet_coords": "03:120:07",
-    "planet_id": 20001,
-    "planet_name": "Golden Prime",
-    "priority": "P3",
-    "reason": "Increase Fleet base to L5 (5 -> 6 per-planet concurrent fleet flights)",
-    "target_id": 10,
-    "target_level": 5,
-    "target_name": "Fleet base",
-    "total_eta": "16m",
-    "total_hours": 0.274352,
-    "total_seconds": 987.67,
     "wait_eta": "Ready",
     "wait_hours": 0.0,
     "wait_seconds": 0.0

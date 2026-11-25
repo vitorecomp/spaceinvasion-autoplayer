@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import math
 
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, is_in_flight_fleet_job
-from backend.planner._starbase_counts import WEAPONS_FACTORY_ID, _PlanetProto, select_hub_planet
+from backend.core.page_cost import DEFAULT_PAGE_PRICE_RES, extract_page_cost_economics
+from backend.planner._starbase_counts import STARBASE_SHIP_ID, WEAPONS_FACTORY_ID, _PlanetProto, select_hub_planet
+from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _safe_strategy_float,
@@ -21,9 +24,11 @@ from backend.planner.heuristics._hub_lender_reserve import (
     compute_hub_horizon_reserve_details as compute_hub_horizon_reserve_details,
 )
 from backend.planner.heuristics._hub_lender_reserve import (
-    resolve_now_ts as resolve_now_ts,
+    compute_hub_reserve_snapshot,
+    resolve_now_ts,
 )
 from backend.planner.heuristics._transport_helpers import _collect_p01_reserved_by_planet
+from backend.planner.starbase_program import plan_starbase_program_actions, program_unlock_active
 
 HUB_LOAN_PREFIX: str = "Hub loan:"
 _RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
@@ -57,20 +62,65 @@ def is_hub_lender_qualified(state: GameState | None, cfg: StrategyConfig) -> tup
     return hub, max(0, hub.building_level(WEAPONS_FACTORY_ID)) >= min_wf
 
 
+def _reserve_listed_hub_starbase_orders(
+    hub: PlanetState,
+    cfg: StrategyConfig,
+    existing_plan: Sequence[PlannedAction],
+    resv: list[int],
+    *,
+    state: GameState | None = None,
+    now_ts: float | None = None,
+) -> None:
+    hub_s16_in_plan = [
+        act
+        for act in existing_plan
+        if act.planet_id == hub.planet_id and act.kind == "BUILD_SHIP" and act.target_id == STARBASE_SHIP_ID
+    ]
+    orders = hub_s16_in_plan
+    if not orders and state is not None and program_unlock_active(state, cfg):
+        orders = [
+            act
+            for act in plan_starbase_program_actions(
+                state,
+                cfg,
+                existing_plan=existing_plan,
+                include_factory=False,
+                include_squadron=False,
+                include_sink=True,
+                now_ts=now_ts,
+            )
+            if act.planet_id == hub.planet_id and act.kind == "BUILD_SHIP" and act.target_id == STARBASE_SHIP_ID
+        ]
+    for act in orders:
+        if not act.executable_now:
+            continue
+        if act in hub_s16_in_plan and act.priority in ("P0", "P1"):
+            continue  # Already reserved by `_collect_p01_reserved_by_planet`.
+        qty = max(1, _safe_strategy_int(act.target_level, 1))
+        resv[1] += qty * max(0, _safe_strategy_int(act.cost.metal, int(STARBASE_RECIPE[1])) or int(STARBASE_RECIPE[1]))
+        resv[2] += qty * max(
+            0, _safe_strategy_int(act.cost.kryptonite, int(STARBASE_RECIPE[2])) or int(STARBASE_RECIPE[2])
+        )
+        resv[3] += qty * max(0, _safe_strategy_int(act.cost.spice, int(STARBASE_RECIPE[3])) or int(STARBASE_RECIPE[3]))
+
+
 def compute_hub_lendable_resources(
     hub: PlanetState,
     cfg: StrategyConfig,
     *,
     existing_plan: Sequence[PlannedAction] = (),
     horizon_reserve: Resources | None = None,
+    state: GameState | None = None,
+    now_ts: float | None = None,
 ) -> Resources:
-    """Return `stock - P0/P1 needs - horizon_reserve - cushion - fuel` across all 4 resources."""
+    """Return `stock - P0/P1 needs - listed s16 orders - horizon_reserve - cushion - fuel` across all 4 resources."""
     filtered_plan = [
         act
         for act in existing_plan
         if not (act.kind == "RESEARCH" and "running" in _safe_strategy_str(act.reason).lower())
     ]
-    resv = _collect_p01_reserved_by_planet(filtered_plan).get(hub.planet_id, [0, 0, 0, 0])
+    resv = list(_collect_p01_reserved_by_planet(filtered_plan).get(hub.planet_id, [0, 0, 0, 0]))
+    _reserve_listed_hub_starbase_orders(hub, cfg, existing_plan, resv, state=state, now_ts=now_ts)
     h_resv = horizon_reserve or Resources()
     h_vals = (max(0, h_resv.pig_iron), max(0, h_resv.metal), max(0, h_resv.kryptonite), max(0, h_resv.spice))
     cur_vals = (
@@ -93,6 +143,76 @@ def compute_hub_lendable_resources(
         extra = fuel_reserve if idx == 3 else 0
         lend.append(max(0, cur_vals[idx] - resv[idx] - h_vals[idx] - cushion - extra))
     return Resources(*lend)
+
+
+def hub_loan_locked_resources(
+    state: GameState,
+    planet: PlanetState,
+    *,
+    hub_id: int,
+    p1_transports: Sequence[PlannedAction] = (),
+) -> Resources:
+    """Return per-resource amounts lent to `planet` in the last 6h (or planned now) to exclude from Hub convoy."""
+    vals = [0, 0, 0, 0]
+    rs = getattr(state, "raid_stats", None)
+    raw_locks = rs.get("hub_lender_resource_locks") if isinstance(rs, Mapping) else None
+    norm_c = normalize_coords(_safe_strategy_str(planet.coords))
+    if isinstance(raw_locks, Mapping):
+        bucket = raw_locks.get(str(planet.planet_id))
+        if not isinstance(bucket, Mapping) and norm_c:
+            bucket = raw_locks.get(norm_c)
+        if isinstance(bucket, Mapping):
+            for idx, rk in enumerate(_RESOURCE_KEYS):
+                vals[idx] += max(0, _safe_strategy_int(bucket.get(rk), 0))
+    for act in p1_transports:
+        if not is_hub_loan_action(act) or act.planet_id != hub_id:
+            continue
+        t_c = normalize_coords(extract_coords_from_text(_safe_strategy_str(act.target_name)))
+        if act.target_id == planet.planet_id or (norm_c and t_c == norm_c):
+            vals[0] += max(0, int(act.cost.pig_iron))
+            vals[1] += max(0, int(act.cost.metal))
+            vals[2] += max(0, int(act.cost.kryptonite))
+            vals[3] += max(0, int(act.cost.spice))
+    return Resources(*vals)
+
+
+def hub_loan_min_cargo_by_page_cost(state: GameState, cfg: StrategyConfig) -> int:
+    """Return minimum loan cargo resource sum required by `est_pages['TRANSPORT'] * page_price_res`."""
+    if not bool(getattr(cfg, "flight_page_cost_enabled", True)):
+        return 0
+    econ = extract_page_cost_economics(state)
+    price = max(0.0, _safe_strategy_float(econ.get("page_price_res"), DEFAULT_PAGE_PRICE_RES))
+    raw_est = econ.get("est_pages")
+    est_tr = _safe_strategy_float(raw_est.get("TRANSPORT") if isinstance(raw_est, Mapping) else None, 0.0)
+    if est_tr <= 0.0 or price <= 0.0:
+        return 0
+    return max(0, math.ceil(est_tr * price))
+
+
+def in_flight_convoy_origins(state: GameState, norm_hub: str) -> set[str]:
+    """Return normalized origin coords of outbound `TRANSPORT` flights heading to `norm_hub`."""
+    if not norm_hub:
+        return set()
+    active = state.active_planet()
+    active_c = normalize_coords(_safe_strategy_str(active.coords)) if active is not None else ""
+    origins: set[str] = set()
+    for job in state.active_queues or ():
+        if not is_in_flight_fleet_job(job):
+            continue
+        q_name = _safe_strategy_str(getattr(job, "name", ""))
+        q_det = _safe_strategy_str(getattr(job, "detail", "")).lower()
+        if "return" in q_det or "↩" in q_name or "rück" in q_det or "rueck" in q_det:
+            continue
+        q_comb = f"{q_name} {q_det}".lower()
+        if "transport" not in q_comb and "hub convoy" not in q_comb:
+            continue
+        dest_c = normalize_coords(extract_coords_from_text(q_name) or extract_coords_from_text(q_det))
+        if dest_c != norm_hub:
+            continue
+        orig_c = normalize_coords(_safe_strategy_str(getattr(job, "origin_coords", ""))) or active_c
+        if orig_c:
+            origins.add(orig_c)
+    return origins
 
 
 def in_flight_hub_loan_dests(state: GameState, norm_hub: str) -> set[str]:
@@ -215,21 +335,36 @@ def summarize_hub_lender(
 
     lendable = Resources()
     horizon_reserve = Resources()
+    capacity_need = Resources()
+    inflow_horizon = Resources()
     reserve_starbases = 0
+    binding_n = 0.0
+    reserve_mode = _safe_strategy_str(getattr(cfg, "hub_lender_reserve_mode", "binding")).strip().lower() or "binding"
     reserve_basis = "disabled" if not enabled else "unqualified"
     waiting = 0
     hub, qualified = is_hub_lender_qualified(state, cfg)
     if state is not None and hub is not None and qualified:
-        reserve_starbases, horizon_reserve, reserve_basis = compute_hub_horizon_reserve_details(
-            state, hub, cfg, existing_plan=actions, now_ts=now_ts
+        snap = compute_hub_reserve_snapshot(state, hub, cfg, existing_plan=actions, now_ts=now_ts)
+        reserve_starbases = snap.cap_n
+        horizon_reserve = snap.reserve
+        capacity_need = snap.capacity_need
+        inflow_horizon = snap.inflow_lo
+        binding_n = snap.binding_n
+        reserve_basis = snap.basis
+        reserve_mode = snap.reserve_mode
+        lendable = compute_hub_lendable_resources(
+            hub, cfg, existing_plan=actions, horizon_reserve=horizon_reserve, state=state, now_ts=now_ts
         )
-        lendable = compute_hub_lendable_resources(hub, cfg, existing_plan=actions, horizon_reserve=horizon_reserve)
         waiting = sum(1 for a in actions if is_hub_loan_action(a) and not a.executable_now)
 
     return {
         "enabled": enabled,
+        "reserve_mode": reserve_mode,
         "lendable": _res_to_dict(lendable),
         "horizon_reserve": _res_to_dict(horizon_reserve),
+        "capacity_need": _res_to_dict(capacity_need),
+        "binding_n": binding_n,
+        "inflow_horizon": _res_to_dict(inflow_horizon),
         "reserve_starbases": reserve_starbases,
         "reserve_basis": reserve_basis,
         "flights_24h": flights_24h,
@@ -245,6 +380,9 @@ __all__ = [
     "compute_hub_lendable_resources",
     "convoy_blocked_by_hub_loan",
     "hub_loan_cooldown_active",
+    "hub_loan_locked_resources",
+    "hub_loan_min_cargo_by_page_cost",
+    "in_flight_convoy_origins",
     "in_flight_hub_loan_dests",
     "is_hub_lender_qualified",
     "is_hub_loan_action",

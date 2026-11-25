@@ -634,6 +634,7 @@ export interface StrategyConfigData {
   ai_adaptive_execution?: boolean;
   ai_use_measured_travel_law?: boolean;
   ai_pig_build_value_enabled?: boolean;
+  ai_slot_saturation_enabled?: boolean;
   transport_dispatch_delay_minutes?: number;
   autonomy_profile?: "safe" | "autonomous" | "custom" | string;
   playstyle?: "fleeter" | "hybrid" | "miner" | string;
@@ -719,6 +720,7 @@ export interface StrategyConfigData {
   starbases_fly_missions?: boolean;
   hub_lender_enabled?: boolean;
   hub_lender_convoy_cooldown_seconds?: number;
+  hub_lender_reserve_mode?: string;
   harvest_floor_r_hi_share?: number;
   flight_page_cost_enabled?: boolean;
   event_calendar_enabled?: boolean;
@@ -1944,6 +1946,7 @@ export interface DashboardPayload {
   manual_queue?: Array<Record<string, any>>;
   buildings_eta?: Record<string, any> | null;
   planet_economies?: Record<string, Record<string, any>> | null;
+  furnace_toggles_24h?: Record<string, number>;
   combat?: Record<string, any> | null;
   ranking?: Record<string, any> | null;
   action_graph?: Record<string, any> | null;
@@ -2799,7 +2802,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-slot_yardstick_enabled",
           "title": "Fleet-Slot Yardstick & Reserve",
           "boundsLabel": "default: true · boolean",
-          "description": "Uses unified value per round-trip slot-hour (res/h) across ATTACK, RECYCLE, and TRANSPORT. Computes each colony's high-value concurrency L_hi = lambda_hi * H_hi and reserve peak_hi = ceil(L_hi + sigma * sqrt(L_hi)), capping RECYCLE and below-median P2 flights at low_cap = max(0, max_slots - reserved_spy_slots - peak_hi) unless their own res/h >= R_hi. Quiet colonies and colonies without >= 5 recent rows remain uncapped. Disable for exact legacy behavior.",
+          "description": "Uses unified value per round-trip slot-hour (res/h) across ATTACK, RECYCLE, and TRANSPORT. Computes each colony's high-value concurrency L_hi = lambda_hi * H_hi and reserve peak_hi = ceil(L_hi + sigma * sqrt(L_hi)), capping below-median RECYCLE flights at low_cap = max(0, max_slots - reserved_spy_slots - peak_hi) unless their own res/h >= R_hi. Quiet colonies and colonies without >= 5 recent rows remain uncapped. Disable for exact legacy behavior.",
           "control": "checkbox",
           "defaultValue": true
         },
@@ -3025,6 +3028,25 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 86400,
           "step": 300,
           "unit": "s"
+        },
+        {
+          "key": "hub_lender_reserve_mode",
+          "id": "cfg-hub_lender_reserve_mode",
+          "title": "Hub Lender Reserve Mode",
+          "boundsLabel": "default: binding · binding | capacity",
+          "description": "'binding' computes reachable starbases n = min(cap, min_r((stock_r + inflow_hi_r) / cost_r)) from measured 24h/48h hub arrivals and reserves max(0, n * cost_r - inflow_lo_r), freeing non-bottleneck stock (such as Kryptonite and Spice) for colony builds. 'capacity' reserves full cap * cost_r regardless of inflows or binding bottleneck.",
+          "control": "select",
+          "defaultValue": "binding",
+          "options": [
+            {
+              "value": "binding",
+              "label": "binding — Bottleneck & Inflow Reserve (default)"
+            },
+            {
+              "value": "capacity",
+              "label": "capacity — Full Shipyard Capacity Reserve"
+            }
+          ]
         },
         {
           "key": "allow_fleetsave",
@@ -3311,6 +3333,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "ai_slot_saturation_enabled",
+          "id": "cfg-ai_slot_saturation_enabled",
+          "title": "AI-Planner Fleet Slot Saturation Gate",
+          "boundsLabel": "default: true · Boolean toggle",
+          "description": "When enabled (default), base attack income stays fixed at realized loot rather than scaling linearly with sum(1 + b10). Colonies only earn measured marginal recycle/low-tier slot yield (+1 slot capped) when 24–48h high-value + P0/P1 concurrency reached their slot cap; Fleet base upgrades above P0/P1 or colony-opening needs are payback-gated in AI-Planner, live fill, Priority unlock rules, and Config Optimizer targets. Turn off to restore proportional per-slot attack income.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "transport_dispatch_delay_minutes",
           "id": "cfg-transport_dispatch_delay_minutes",
           "title": "AI-Planner Transport Dispatch Delay (min)",
@@ -3416,6 +3447,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hub_convoy_min_load",
     "hub_lender_enabled",
     "hub_lender_convoy_cooldown_seconds",
+    "hub_lender_reserve_mode",
     "teleporter_pair_auto",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
@@ -3440,6 +3472,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "payback_window_days",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
+    "ai_slot_saturation_enabled",
     "transport_dispatch_delay_minutes"
   ],
   "bool_keys": [
@@ -3485,7 +3518,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "merchant_auto",
     "merchant_recipe_balance",
     "ai_use_measured_travel_law",
-    "ai_pig_build_value_enabled"
+    "ai_pig_build_value_enabled",
+    "ai_slot_saturation_enabled"
   ],
   "number_defaults": {
     "max_planets": 11,

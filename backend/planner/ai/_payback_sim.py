@@ -25,6 +25,7 @@ from backend.planner.ai._sim_types import (
     int_mapping,
     vec4_from_object,
 )
+from backend.planner.ai._slot_sat_helpers import build_payback_is_econ_flags
 from backend.planner.ai._types import PATH_MINE_KEYS
 from backend.planner.ai.problem import planet_hourly_output
 
@@ -56,9 +57,9 @@ def build_sim_payback_setup(
         k_i == "build" and s_k in PAYBACK_EXPAND_BLDG_KEYS for k_i, s_k in zip(kind, step_keys, strict=True)
     ]
     cap_gain = [vec4_from_object(s.get("starbase_capacity_gain")) for s in steps]
-    is_econ = [
-        s_k in PAYBACK_GATED_KEYS or any(x > 0.0 for x in cg) for s_k, cg in zip(step_keys, cap_gain, strict=True)
-    ]
+    is_econ = build_payback_is_econ_flags(
+        problem, steps, step_planet, step_keys, cap_gain, PAYBACK_GATED_KEYS, planet_count
+    )
     is_extra = [bool(s.get("is_payback_extra", False)) for s in steps]
     non_econ_res = [0] * planet_count
     if pb_hours > 0.0:

@@ -186,6 +186,7 @@ def _wire_execution_and_views(
         on_has_urgent_p0_escape=plan_assembly.has_urgent_p0_escape_flight_locked,
         on_get_scanned_systems=ledgers.get_scanned_systems,
         on_get_throttle_cooldowns=ledgers.get_throttle_cooldowns,
+        on_get_furnace_toggles_24h=ledgers.get_furnace_toggles_24h,
         on_get_fleet_slot_cooldowns=ledgers.get_fleet_slot_cooldowns,
         on_get_hourly_production_history=ledgers.get_hourly_production_history_locked,
         on_get_loot_recycle_hourly=ledgers.get_loot_recycle_hourly_locked,

@@ -8524,13 +8524,20 @@ class TestApiAndCommander(unittest.TestCase):
                 )
                 self.assertIn(852, bridge2.ctx.metal_overflow_paused_planets)
 
-                # 94% Metal (<95%) while AI wants ON (and still inside 60s cooldown!) -> immediate auto-resume 100%!
+                # 94% Metal (<95%) while AI wants ON within 60m -> cannot flip back within the hour!
                 p_metal_94 = dc_replace(
                     p_metal_96,
                     resources=Resources(pig_iron=50_000, metal=94_000, kryptonite=10_000, spice=10_000),
                 )
                 _seed2(dc_replace(base_st, planets=(p_krypt_huge, p_metal_94)))
-                resp_94_on = bridge2.handle_command({"command": "plan", "refresh": False})
+                resp_94_locked = bridge2.handle_command({"command": "plan", "refresh": False})
+                self.assertEqual([a for a in resp_94_locked["actions"] if a["kind"] == "THROTTLE_BUILDING"], [])
+                self.assertIn(852, bridge2.ctx.metal_overflow_paused_planets)
+
+                # Once > 60m (3660s) has elapsed after the overflow pause -> auto-resumes 100%!
+                pause_ts = float(bridge2.ctx.throttle_timestamps[852])
+                with patch("time.time", return_value=pause_ts + 3660.0):
+                    resp_94_on = bridge2.handle_command({"command": "plan", "refresh": False})
                 th_94_on = [a for a in resp_94_on["actions"] if a["kind"] == "THROTTLE_BUILDING"]
                 self.assertEqual(len(th_94_on), 1)
                 self.assertEqual(th_94_on[0]["target_level"], 100)
@@ -10379,6 +10386,7 @@ class TestApiAndCommander(unittest.TestCase):
                 "payback_window_days": 14.0,
                 "ai_use_measured_travel_law": True,
                 "ai_pig_build_value_enabled": True,
+                "ai_slot_saturation_enabled": True,
                 "transport_dispatch_delay_minutes": 30.0,
             },
             "summary": {"colonies_founded": 2, "colonies_target": 2},

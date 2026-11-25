@@ -165,6 +165,16 @@ class _CombatGatewayMixin(_GatewayCore):
             )
         return [game_message_to_dict(r) for r in rows]
 
+    def get_known_complete_server_msg_ids(
+        self,
+        *,
+        folder_type: str | None = None,
+        limit: int = 500,
+    ) -> frozenset[str]:
+        """Return server message IDs already persisted with full content so undeleted rows are not re-opened."""
+        with self._store.repositories() as repos:
+            return repos.messages.list_complete_server_msg_ids(folder_type=folder_type, limit=limit)
+
     def record_game_messages(
         self,
         messages: Sequence[InboxMessage],
@@ -383,11 +393,7 @@ class _CombatGatewayMixin(_GatewayCore):
         """Return chronological Built / Lost / Settled ship events and per-hull totals."""
         with self._store.session() as session:
             return query_ship_ledger(
-                session,
-                own_nickname=own_nickname,
-                owned_ships_by_key=owned_ships_by_key,
-                limit=limit,
-                now_ts=now_ts,
+                session, own_nickname=own_nickname, owned_ships_by_key=owned_ships_by_key, limit=limit, now_ts=now_ts
             )
 
 

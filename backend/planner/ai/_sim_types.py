@@ -201,6 +201,9 @@ class SimProblemData:
     initial_non_econ_reserved_fields: list[int]
     required_target_step_count: int
     chains: ChainIndex
+    planet_slot_attack: tuple[Vec4, ...] | None = None
+    planet_slot_max_b10: tuple[int, ...] | None = None
+    planet_slot_init_b10: tuple[int, ...] = ()
 
 
 @dataclass(slots=True)

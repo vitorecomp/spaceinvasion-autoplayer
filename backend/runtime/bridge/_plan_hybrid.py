@@ -160,23 +160,20 @@ def plan_hybrid_ai_actions(
         adaptive_execution=adaptive_on,
         config=cfg,
     )
-    fleet_actions = [
-        a
-        for a in plan_fleet_and_attack_actions(
-            enriched_state,
-            config=cfg,
-            scanned_systems=ledgers.get_scanned_systems(),
-            transmitter_status=ledgers.get_transmitter_status_locked(),
-            building_upgrades=ledgers.get_building_upgrade_status_locked(),
-            synth_status=ledgers.get_synth_status_locked(),
-            alien_status=ledgers.get_alien_status_locked(),
-            existing_plan=ai_actions,
-            priority_resource_need=merged_priority_needs,
-            spare_budget=spare_budget,
-            transport_demand=transport_demand,
-        )
-        if a.kind != "DEMOLISH_BUILDING"
-    ]
+    raw_fleet = plan_fleet_and_attack_actions(
+        enriched_state,
+        config=cfg,
+        scanned_systems=ledgers.get_scanned_systems(),
+        transmitter_status=ledgers.get_transmitter_status_locked(),
+        building_upgrades=ledgers.get_building_upgrade_status_locked(),
+        synth_status=ledgers.get_synth_status_locked(),
+        alien_status=ledgers.get_alien_status_locked(),
+        existing_plan=ai_actions,
+        priority_resource_need=merged_priority_needs,
+        spare_budget=spare_budget,
+        transport_demand=transport_demand,
+    )
+    fleet_actions = [a for a in raw_fleet if a.kind != "DEMOLISH_BUILDING"]
     hold_program_steps_for_p1_raid_cargo(enriched_state, ai_actions, fleet_actions)
     cleared_overflow_pids: set[int] = set()
     idle_complete_pids = _idle_complete_pids_for_starbase(
@@ -193,6 +190,7 @@ def plan_hybrid_ai_actions(
         fleet_actions,
         cfg,
         throttle_cooldowns=ledgers.get_throttle_cooldowns(),
+        throttle_events=ledgers.get_throttle_events(),
         storage_warn_ratio=cfg.storage_warn_ratio,
         metal_overflow_paused=tuple(ctx.metal_overflow_paused_planets.keys()),
         cleared_overflow_pids=cleared_overflow_pids,

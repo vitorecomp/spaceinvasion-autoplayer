@@ -9,6 +9,7 @@ from typing import Protocol, runtime_checkable
 
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.model import normalize_planet_type
+from backend.planner._slot_saturation import is_slot_saturation_enabled
 from backend.planner.config_optimizer._protocols import (
     PlanetLike,
     as_int_dict,
@@ -185,6 +186,8 @@ def _build_production_model(
         planet_specializations=as_str_dict(cfg["planet_specializations"]),
         allow_demolition=bool(cfg["allow_demolition"]),
         planet_names=as_str_dict(cfg["planet_names"]),
+        slot_saturation_state=state,
+        slot_saturation_enabled=is_slot_saturation_enabled(cfg),
     )
     _apply_manual_planet_pins(planet_plans, as_mapping(cfg.get("manual_planet_configs")), opt_max)
     annotate_planet_plans_solar_config(

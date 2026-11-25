@@ -7,6 +7,7 @@ import math
 
 from backend.core.coercion import coerce_int
 from backend.core.model import normalize_planet_type
+from backend.planner._slot_saturation import clamp_config_opt_b10_target
 from backend.planner.config_optimizer._protocols import PlanetLike, as_float_dict, as_int_dict, as_str_dict
 from backend.planner.config_optimizer.catalog_math import (
     catalog_top_level,
@@ -193,6 +194,29 @@ def _compute_fleet_and_upgrade_capacity(
     return stationed, fleet_missing, capacity_needed, capacity_needed_for, fleet_cost_spice_eq
 
 
+def _clamp_misc_b10_for_planet(
+    misc_levels: Mapping[str, int],
+    built: Mapping[str, int],
+    reserved: Mapping[str, int],
+    planet: PlanetLike,
+    is_placeholder: bool,
+    sat_state: object | None,
+    sat_enabled: bool,
+) -> dict[str, int]:
+    eff_misc = dict(misc_levels)
+    if sat_enabled and "b10" in eff_misc:
+        eff_misc["b10"] = clamp_config_opt_b10_target(
+            sat_state,
+            planet,
+            int(eff_misc["b10"]),
+            built_b10=built.get("b10", 0),
+            reserved_b10=reserved.get("b10", 0),
+            is_placeholder=is_placeholder,
+            slot_saturation_enabled=True,
+        )
+    return eff_misc
+
+
 def build_planet_plan(
     *,
     slot_index: int,
@@ -209,19 +233,24 @@ def build_planet_plan(
     allow_demolition: bool = False,
     display_name: str | None = None,
     game_name: str | None = None,
+    slot_saturation_state: object | None = None,
+    slot_saturation_enabled: bool = False,
 ) -> dict[str, object]:
     """Fixed part, built/reserved floors, specialization lock, and search range of one planet."""
     all_keys = (*misc_levels, *optimized_max_levels)
     built = {key: max(0, coerce_int(planet.buildings.get(key, 0), 0)) for key in all_keys}
     reserved = {key: max(0, coerce_int(reserved_floors.get(key, 0), 0)) for key in all_keys}
     reserved_nonzero = {key: lvl for key, lvl in reserved.items() if lvl > 0}
+    eff_misc = _clamp_misc_b10_for_planet(
+        misc_levels, built, reserved, planet, is_placeholder, slot_saturation_state, slot_saturation_enabled
+    )
     locked_spec = normalize_planet_specialization(specialization)
     allowed_for_spec = SPECIALIZATION_ALLOWED_BUILDINGS.get(locked_spec)
     fixed_levels, required = _compute_fixed_and_required(
         built,
         reserved,
         optimized_max_levels,
-        misc_levels,
+        eff_misc,
         min_fleet,
         min_weapons_factory_level=min_weapons_factory_level,
         allow_demolition=allow_demolition,
@@ -305,6 +334,8 @@ def build_planet_plans(
     planet_specializations: Mapping[str, str] | None = None,
     allow_demolition: bool = False,
     planet_names: Mapping[str, str] | None = None,
+    slot_saturation_state: object | None = None,
+    slot_saturation_enabled: bool = False,
 ) -> list[dict[str, object]]:
     """Build per-planet plans for every normal planet in the roster."""
     plans: list[dict[str, object]] = []
@@ -336,6 +367,8 @@ def build_planet_plans(
                 allow_demolition=(False if is_placeholder else bool(allow_demolition)),
                 display_name=resolved_name,
                 game_name=resolved_game_name,
+                slot_saturation_state=slot_saturation_state,
+                slot_saturation_enabled=slot_saturation_enabled,
             )
         )
     if not plans:

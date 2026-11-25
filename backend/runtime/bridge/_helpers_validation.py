@@ -6,7 +6,12 @@ from collections.abc import Mapping
 import math
 
 from backend.core.config import normalize_planner_mode
-from backend.core.settings.schema import VALID_AUTONOMY_PROFILES, VALID_PLANNER_VALUATIONS, VALID_SOLAR_CELLS_MODES
+from backend.core.settings.schema import (
+    VALID_AUTONOMY_PROFILES,
+    VALID_HUB_LENDER_RESERVE_MODES,
+    VALID_PLANNER_VALUATIONS,
+    VALID_SOLAR_CELLS_MODES,
+)
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import parse_command_int, redact_api_payload, validate_strict_int
 
@@ -109,6 +114,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "ai_adaptive_execution",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
+    "ai_slot_saturation_enabled",
     "starbase_program_enabled",
     "starbase_sink_enabled",
     "starbase_colony_shipyards_enabled",
@@ -210,6 +216,15 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
         if norm_pv not in VALID_PLANNER_VALUATIONS:
             raise ApiRequestError(
                 f"Unsupported planner_valuation {norm_pv!r}; expected one of {VALID_PLANNER_VALUATIONS}."
+            )
+    if "hub_lender_reserve_mode" in raw_cfg:
+        raw_rm = raw_cfg["hub_lender_reserve_mode"]
+        if not isinstance(raw_rm, str) or not raw_rm.strip():
+            raise ApiRequestError("'hub_lender_reserve_mode' must be a non-empty string ('binding' or 'capacity').")
+        norm_rm = raw_rm.strip().lower()
+        if norm_rm not in VALID_HUB_LENDER_RESERVE_MODES:
+            raise ApiRequestError(
+                f"Unsupported hub_lender_reserve_mode {norm_rm!r}; expected one of {VALID_HUB_LENDER_RESERVE_MODES}."
             )
     for key, (lo, hi, allow_none) in _CONFIG_INT_SPECS.items():
         if key in raw_cfg:

@@ -46,7 +46,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
         "transmitter_status building_upgrades synth_status universe_status game_statistics "
         "starbases space_pass_status specialization merchant_status teleporter operator_alerts latest_gate "
         "galaxy_sweep universe_research_max current_hourly_production loot_recycle_summary "
-        "optimizer_summary config_optimizer_goals buildings_eta planet_economies combat "
+        "optimizer_summary config_optimizer_goals buildings_eta planet_economies furnace_toggles_24h combat "
         "ranking db_summary planner_status custom_planet_names"
     ).split()
 )
@@ -137,6 +137,18 @@ def _assemble_dashboard_result(
 ) -> dict[str, object]:
     ui_assets_clean = sanitize_json_dict(compute_ui_assets_state())
     co_goals_raw = hooks.on_get_co_building_goals() if hooks.on_get_co_building_goals is not None else None
+    toggles_raw = hooks.on_get_furnace_toggles_24h() if hooks.on_get_furnace_toggles_24h is not None else {}
+    toggles_24h = {str(int(k)): max(0, int(v)) for k, v in sorted(toggles_raw.items()) if int(k) > 0 and int(v) > 0}
+    raw_econ = static_val.get("planet_economies", {})
+    planet_economies = (
+        {
+            str(pid_k): {**dict(econ_v), "furnace_toggles_24h": toggles_24h.get(str(pid_k), 0)}
+            for pid_k, econ_v in raw_econ.items()
+            if isinstance(econ_v, Mapping)
+        }
+        if isinstance(raw_econ, Mapping)
+        else {}
+    )
     return {
         "ok": envelope["ok"],
         "server_boot_id": envelope["server_boot_id"],
@@ -178,7 +190,8 @@ def _assemble_dashboard_result(
         "optimizer_summary": envelope["optimizer_summary"],
         "config_optimizer_goals": sanitize_finite_json(co_goals_raw),
         "buildings_eta": static_val.get("buildings_eta"),
-        "planet_economies": static_val.get("planet_economies", {}),
+        "planet_economies": planet_economies,
+        "furnace_toggles_24h": toggles_24h,
         "combat": static_val.get("combat"),
         "ranking": static_val.get("ranking"),
         "db_summary": db_summary_clean,

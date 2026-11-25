@@ -78,6 +78,18 @@ from backend.planner.heuristics._common import (
 from backend.planner.heuristics._fleet_slot_limits import (
     FLEET_SLOT_LIMITS_KEY as FLEET_SLOT_LIMITS_KEY,
 )
+from backend.planner.heuristics._furnace_decision import (
+    FurnaceDecision as FurnaceDecision,
+)
+from backend.planner.heuristics._furnace_decision import (
+    FurnaceThrottleEvent as FurnaceThrottleEvent,
+)
+from backend.planner.heuristics._furnace_decision import (
+    decide_planet_blast_furnace as decide_planet_blast_furnace,
+)
+from backend.planner.heuristics._furnace_decision import (
+    is_emergency_throttle_reason as is_emergency_throttle_reason,
+)
 from backend.planner.heuristics._hub_convoy import (
     summarize_hub_convoy as summarize_hub_convoy,
 )
@@ -151,6 +163,9 @@ from backend.planner.heuristics._types import (
     FLEET_BASE as FLEET_BASE,
 )
 from backend.planner.heuristics._types import (
+    FURNACE_SHORT_LOOKAHEAD_HOURS as FURNACE_SHORT_LOOKAHEAD_HOURS,
+)
+from backend.planner.heuristics._types import (
     FUSION_PLANT as FUSION_PLANT,
 )
 from backend.planner.heuristics._types import (
@@ -220,6 +235,9 @@ from backend.planner.heuristics._types import (
     THERMOSOLAR_PLANT as THERMOSOLAR_PLANT,
 )
 from backend.planner.heuristics._types import (
+    THROTTLE_COOLDOWN_SECONDS as THROTTLE_COOLDOWN_SECONDS,
+)
+from backend.planner.heuristics._types import (
     WEAPONS_FACTORY as WEAPONS_FACTORY,
 )
 from backend.planner.heuristics._types import (
@@ -279,7 +297,10 @@ __all__ = [
     "EMPIRE_SMELT_MIN_SPARE_PIG",
     "FLEET_BASE",
     "FLEET_SLOT_LIMITS_KEY",
+    "FURNACE_SHORT_LOOKAHEAD_HOURS",
     "FUSION_PLANT",
+    "FurnaceDecision",
+    "FurnaceThrottleEvent",
     "INFRA_TRANSPORT_FLEET_CAP_RATIO",
     "INFRA_TRANSPORT_INCOME_SHARE",
     "INFRA_TRANSPORT_MAX_BATCH",
@@ -304,6 +325,7 @@ __all__ = [
     "SURPLUS_SMELT_START_HOURS",
     "SURPLUS_SMELT_STOP_HOURS",
     "THERMOSOLAR_PLANT",
+    "THROTTLE_COOLDOWN_SECONDS",
     "WEAPONS_FACTORY",
     "PlannedAction",
     "append_opening_table_actions",
@@ -312,11 +334,13 @@ __all__ = [
     "compute_raid_cargo_target",
     "compute_spare_ship_budget",
     "count_planet_building_queues",
+    "decide_planet_blast_furnace",
     "effective_building_levels_and_energy",
     "filter_shipyard_actions_by_spare_budget",
     "hold_program_steps_for_p1_raid_cargo",
     "in_flight_ship_counts",
     "is_building_allowed_on_planet",
+    "is_emergency_throttle_reason",
     "make_build_action",
     "make_research_action",
     "max_build_slots",

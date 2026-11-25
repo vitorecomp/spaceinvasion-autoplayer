@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import datetime as dt
 import math
 import statistics
 
@@ -15,6 +16,7 @@ MIN_GATES_FOR_PAGE_PRICE: int = 3
 MIN_FLIGHTS_FOR_EST_PAGES: int = 3
 PAGE_COST_WINDOW_SECONDS: float = 7.0 * 86_400.0
 STOP_GAP_SECONDS: float = 300.0
+PAGE_CUT_1_STEPPER_COUNTED_TS: float = dt.datetime(2026, 11, 25, 6, 46, 47, tzinfo=dt.timezone.utc).timestamp()
 PAGE_COST_TRACKED_KINDS: tuple[str, ...] = ("RECYCLE", "ATTACK", "TRANSPORT", "SPY")
 PAGE_COST_GATED_KINDS: frozenset[str] = frozenset({"RECYCLE"})
 
@@ -70,9 +72,9 @@ def _total_pages_with_stepper(
     end: float,
 ) -> tuple[dict[str, float], float]:
     ledger = _pages_by_purpose_in_window(samples, start, end)
-    gscan_rows = sum(1 for ts in gscan_ts if start <= ts < end)
-    ledger_galaxy = ledger.get("galaxy", 0.0) + ledger.get("scan_galaxy", 0.0)
-    stepper_added = max(0.0, float(gscan_rows) - ledger_galaxy)
+    uncounted_gscan = sum(1 for ts in gscan_ts if start <= ts < end and ts < PAGE_CUT_1_STEPPER_COUNTED_TS)
+    ledger_galaxy = ledger.get("galaxy", 0.0) + ledger.get("scan_galaxy", 0.0) + ledger.get("galaxy_sweep", 0.0)
+    stepper_added = max(0.0, float(uncounted_gscan) - ledger_galaxy)
     return ledger, sum(ledger.values()) + stepper_added
 
 

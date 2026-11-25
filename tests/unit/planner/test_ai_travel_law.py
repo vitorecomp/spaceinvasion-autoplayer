@@ -382,6 +382,7 @@ def test_drift_key_param_sync_and_live_early_needs(tmp_path: Path) -> None:
                     "planner_valuation": "starbase",
                     "payback_window_days": 14.0,
                     "ai_pig_build_value_enabled": True,
+                    "ai_slot_saturation_enabled": True,
                     "transport_dispatch_delay_minutes": 30.0,
                 },
                 "attack_telemetry": {"median_loot": {"spice_eq": 0.0}},

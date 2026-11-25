@@ -12,6 +12,7 @@ import numpy as np
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.model import normalize_planet_type
+from backend.planner._slot_saturation import is_slot_saturation_enabled
 from backend.planner.config_optimizer._model_plans import build_planet_plans, plan_research_levels
 from backend.planner.config_optimizer._params_norm import _json_ready, _normalize_params
 from backend.planner.config_optimizer._protocols import (
@@ -380,6 +381,8 @@ def _prepare_override_setup(
         planet_specializations=as_str_dict(cfg.get("planet_specializations")),
         allow_demolition=bool(cfg["allow_demolition"]),
         planet_names=as_str_dict(cfg.get("planet_names")),
+        slot_saturation_state=state,
+        slot_saturation_enabled=is_slot_saturation_enabled(cfg),
     )
     return _OverrideSetup(
         cfg, len(owned_normal), own, uni_max, planned_rows, planned_lvls, speedup, account_ctx, planet_plans

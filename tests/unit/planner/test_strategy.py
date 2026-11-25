@@ -1228,7 +1228,6 @@ class TestStrategyPlanner(unittest.TestCase):
 
     def test_r11_research_offer_map_bytes_huge_and_tuple_offers_b8_asteroid(self) -> None:
         import json
-        import backend.planner.heuristics as strat
 
         ast_p = PlanetState(
             planet_id=204,
@@ -1289,7 +1288,6 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertIn("not permitted on asteroid", forged_act.reason)
 
     def test_r12_priority_raid_colony_blocks_tutorial_research_ships_and_huge_reward_text(self) -> None:
-        from backend.planner import heuristics as strat
 
         class _RaiseFspath:
             def __fspath__(self) -> str:
@@ -2473,13 +2471,29 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertEqual(throt.target_level, 0)
         self.assertTrue(throt.executable_now)
 
-        # 2. Fleet base (b10) scales at P2 when concurrent flight slots (1 + b10 = 2) are saturated by 2 active flights
-        prio_acts = plan_actions(st_full, config=cfg, now_ts=4000.0)
+        # 2. Fleet base (b10) scales at P2 when concurrent flight slots (1 + b10 = 2) are saturated by high-value flights
+        # (Low-value Recycle + Spy alone only triggers when legacy ai_slot_saturation_enabled=False).
+        prio_low = plan_actions(st_full, config=cfg, now_ts=4000.0)
+        self.assertIsNone(
+            next((a for a in prio_low if a.target_id == 10 and a.kind in ("BUILD", "WAIT_RESOURCES")), None)
+        )
+        st_high = replace(
+            st_full,
+            active_queues=(
+                QueueJob("fleet", "Attack [02:380:05]", 1, "00:12:00"),
+                QueueJob("fleet", "Transport [02:381:12]", 1, "00:02:10"),
+            ),
+        )
+        prio_acts = plan_actions(st_high, config=cfg, now_ts=4000.0)
         fb_act = next((a for a in prio_acts if a.target_id == 10 and a.kind in ("BUILD", "WAIT_RESOURCES")), None)
         self.assertIsNotNone(fb_act)
         assert fb_act is not None
         self.assertEqual((fb_act.priority, fb_act.target_level, fb_act.executable_now), ("P2", 2, True))
         self.assertIn("concurrent flight slot", fb_act.reason)
+        prio_legacy = plan_actions(st_full, config=replace(cfg, ai_slot_saturation_enabled=False), now_ts=4000.0)
+        self.assertIsNotNone(
+            next((a for a in prio_legacy if a.target_id == 10 and a.kind in ("BUILD", "WAIT_RESOURCES")), None)
+        )
 
         # 3. Once paused (0%) while Metal remains full, Blast furnace NEVER resumes to 100%
         p_paused = replace(p_met_full, economy_rates={"resource1": 100, "resource2": 0})
@@ -3448,6 +3462,7 @@ class TestStrategyPlanner(unittest.TestCase):
             planets=(hub, col_ready, col_nob10, col_raid, col_under),
             active_planet_id=301,
             researches={"r1": 5, "r2": 6, "r3": 4, "r4": 4, "r5": 4},
+            raid_targets=({"coords": "02:380:15", "has_debris": True, "debris_metal": 50_000},),
         )
         cfg_st = StrategyConfig(allow_transport=True, allow_multi_planet=True, min_colony_fields=300)
         station_acts = plan_interplanet_stationing(st_station, cfg_st)
@@ -3460,6 +3475,7 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertIn("02:380:08", st_act.target_name)
         spec_ships = parse_station_ships_spec(st_act.target_name)
         self.assertGreaterEqual(spec_ships.get("s11", 0), 2)
+        self.assertLessEqual(spec_ships.get("s11", 0), 4)
         self.assertGreaterEqual(spec_ships.get("s4", 0), 3)
         self.assertNotIn("s9", spec_ships)
         # Hub keeps meaningful reserve (never drains all Recyclers or Fighters)
@@ -4213,9 +4229,10 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertEqual(acts_full[0].priority, "P1")
         self.assertIn("Metal storage full", acts_full[0].reason)
 
-        # 6b. Overflow auto-resume hysteresis:
+        # 6b. Overflow auto-resume hysteresis + 1h post-emergency lock:
         #     - Tracked overflow-paused at 96% Metal -> hold at 0% (no flapping)
-        #     - Tracked overflow-paused at 94% Metal (<95%) + AI wants ON -> auto-resume 100% bypassing 60s cooldown!
+        #     - Tracked overflow-paused at 94% Metal (<95%) within 1h -> CANNOT flip back inside 3600s!
+        #     - Once >= 3600s elapsed at 94% Metal + AI wants ON -> auto-resume 100%!
         #     - Tracked overflow-paused at 94% Metal (<95%) + AI wants OFF -> stay 0% & add planet to cleared_overflow_pids!
         p_metal_96_off = replace(
             p_metal_off,
@@ -4243,6 +4260,22 @@ class TestStrategyPlanner(unittest.TestCase):
             resources=Resources(pig_iron=50_000, metal=470_000, kryptonite=10_000, spice=10_000),
             storage=Resources(500_000, 500_000, 500_000, 500_000),
         )
+        cleared_94_locked: set[int] = set()
+        self.assertEqual(
+            plan_ai_blast_furnace_throttles(
+                replace(st_resume, planets=(p_krypt, p_metal_94_off)),
+                ai_huge_metal,
+                [],
+                cfg,
+                throttle_cooldowns={902: 4990.0},
+                now_ts=5000.0,
+                metal_overflow_paused={902},
+                cleared_overflow_pids=cleared_94_locked,
+            ),
+            [],
+        )
+        self.assertEqual(cleared_94_locked, set())
+
         cleared_94_on: set[int] = set()
         acts_auto_resume = plan_ai_blast_furnace_throttles(
             replace(st_resume, planets=(p_krypt, p_metal_94_off)),
@@ -4250,7 +4283,7 @@ class TestStrategyPlanner(unittest.TestCase):
             [],
             cfg,
             throttle_cooldowns={902: 4990.0},
-            now_ts=5000.0,
+            now_ts=8595.0,
             metal_overflow_paused={902},
             cleared_overflow_pids=cleared_94_on,
         )
@@ -4299,7 +4332,7 @@ class TestStrategyPlanner(unittest.TestCase):
             [],
         )
 
-        # 9. Respects 60s anti-flap cooldown on normal AI-Planner switches (not 300s),
+        # 9. Respects 60m (3600s) cooldown on AI-Planner switches,
         #    merchant_mode, and auto_throttle_blast_furnace=False (master toggle)
         self.assertEqual(
             plan_ai_blast_furnace_throttles(
@@ -4307,11 +4340,11 @@ class TestStrategyPlanner(unittest.TestCase):
             ),
             [],
         )
-        acts_after_60s = plan_ai_blast_furnace_throttles(
-            st_resume, ai_need_metal, [], cfg, throttle_cooldowns={902: 4930.0}, now_ts=5000.0
+        acts_after_1h = plan_ai_blast_furnace_throttles(
+            st_resume, ai_need_metal, [], cfg, throttle_cooldowns={902: 4960.0}, now_ts=8565.0
         )
-        self.assertEqual(len(acts_after_60s), 1)
-        self.assertEqual(acts_after_60s[0].target_level, 100)
+        self.assertEqual(len(acts_after_1h), 1)
+        self.assertEqual(acts_after_1h[0].target_level, 100)
         self.assertEqual(
             plan_ai_blast_furnace_throttles(
                 st_full, ai_huge_metal, [], replace(cfg, auto_throttle_blast_furnace=False), now_ts=5000.0
@@ -5303,14 +5336,26 @@ class TestAdaptiveBlastFurnace(unittest.TestCase):
         acts = self.plan(_state((full,)), ai, [], self.cfg, now_ts=5000.0)
         self.assertEqual([(a.target_level, a.priority) for a in acts], [(0, "P1")])
         self.assertIn("Metal storage full", acts[0].reason)
-        # Paused + Metal < 95% + colony still short -> immediate resume, bypassing cooldown.
+        # Paused + Metal < 95% within 1h -> locked; after >= 3600s -> auto-resumes to 100%.
         drained = _colony(901, "02:380:04", metal=100_000, b2_pct=0)
+        self.assertEqual(
+            self.plan(
+                _state((drained,)),
+                ai,
+                [],
+                self.cfg,
+                now_ts=5000.0,
+                metal_overflow_paused=(901,),
+                throttle_cooldowns={901: 4990.0},
+            ),
+            [],
+        )
         acts_res = self.plan(
             _state((drained,)),
             ai,
             [],
             self.cfg,
-            now_ts=5000.0,
+            now_ts=8600.0,
             metal_overflow_paused=(901,),
             throttle_cooldowns={901: 4990.0},
         )

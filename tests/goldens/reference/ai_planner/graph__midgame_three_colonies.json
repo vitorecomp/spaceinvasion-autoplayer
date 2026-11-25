@@ -153,186 +153,177 @@
    ]
   },
   {
-   "id": "edge_ai_13_ai_16",
-   "label": "Supplies energy for Blast furnace L10",
-   "primary_type": "energy_support",
-   "source": "ai_13",
-   "target": "ai_16",
-   "types": [
-    "energy_support"
-   ]
-  },
-  {
-   "id": "edge_ai_13_ai_20",
+   "id": "edge_ai_13_ai_29",
    "label": "Supplies energy for Kryptonite mine L5",
    "primary_type": "energy_support",
    "source": "ai_13",
-   "target": "ai_20",
+   "target": "ai_29",
    "types": [
     "energy_support"
    ]
   },
   {
-   "id": "edge_ai_13_ai_34",
+   "id": "edge_ai_13_ai_31",
+   "label": "Supplies energy for Kryptonite mine L6",
+   "primary_type": "energy_support",
+   "source": "ai_13",
+   "target": "ai_31",
+   "types": [
+    "energy_support"
+   ]
+  },
+  {
+   "id": "edge_ai_13_ai_32",
    "label": "Fusion plant L7 -> L8",
    "primary_type": "level_chain",
    "source": "ai_13",
-   "target": "ai_34",
-   "types": [
-    "level_chain"
-   ]
-  },
-  {
-   "id": "edge_ai_14_ai_16",
-   "label": "Blast furnace L9 -> L10",
-   "primary_type": "level_chain",
-   "source": "ai_14",
-   "target": "ai_16",
-   "types": [
-    "level_chain",
-    "queue_order"
-   ]
-  },
-  {
-   "id": "edge_ai_15_ai_17",
-   "label": "Colony build queue (03:120:11)",
-   "primary_type": "queue_order",
-   "source": "ai_15",
-   "target": "ai_17",
-   "types": [
-    "queue_order"
-   ]
-  },
-  {
-   "id": "edge_ai_15_ai_18",
-   "label": "Blast furnace L12 -> L13",
-   "primary_type": "level_chain",
-   "source": "ai_15",
-   "target": "ai_18",
-   "types": [
-    "level_chain"
-   ]
-  },
-  {
-   "id": "edge_ai_16_ai_20",
-   "label": "Colony build queue (03:121:04)",
-   "primary_type": "queue_order",
-   "source": "ai_16",
-   "target": "ai_20",
-   "types": [
-    "queue_order"
-   ]
-  },
-  {
-   "id": "edge_ai_17_ai_18",
-   "label": "Supplies energy for Blast furnace L13",
-   "primary_type": "energy_support",
-   "source": "ai_17",
-   "target": "ai_18",
-   "types": [
-    "energy_support",
-    "queue_order"
-   ]
-  },
-  {
-   "id": "edge_ai_17_ai_19",
-   "label": "Supplies energy for Blast furnace L14",
-   "primary_type": "energy_support",
-   "source": "ai_17",
-   "target": "ai_19",
-   "types": [
-    "energy_support"
-   ]
-  },
-  {
-   "id": "edge_ai_17_ai_29",
-   "label": "Supplies energy for Kryptonite mine L9",
-   "primary_type": "energy_support",
-   "source": "ai_17",
-   "target": "ai_29",
-   "types": [
-    "energy_support"
-   ]
-  },
-  {
-   "id": "edge_ai_17_ai_32",
-   "label": "Supplies energy for Kryptonite mine L10",
-   "primary_type": "energy_support",
-   "source": "ai_17",
    "target": "ai_32",
    "types": [
-    "energy_support"
-   ]
-  },
-  {
-   "id": "edge_ai_17_ai_35",
-   "label": "Fusion plant L12 -> L13",
-   "primary_type": "level_chain",
-   "source": "ai_17",
-   "target": "ai_35",
-   "types": [
     "level_chain"
    ]
   },
   {
-   "id": "edge_ai_18_ai_19",
-   "label": "Blast furnace L13 -> L14",
-   "primary_type": "level_chain",
-   "source": "ai_18",
-   "target": "ai_19",
-   "types": [
-    "level_chain",
-    "queue_order"
-   ]
-  },
-  {
-   "id": "edge_ai_19_ai_29",
-   "label": "Colony build queue (03:120:11)",
+   "id": "edge_ai_14_ai_29",
+   "label": "Colony build queue (03:121:04)",
    "primary_type": "queue_order",
-   "source": "ai_19",
+   "source": "ai_14",
    "target": "ai_29",
    "types": [
     "queue_order"
    ]
   },
   {
-   "id": "edge_ai_19_ai_37",
+   "id": "edge_ai_14_ai_39",
    "label": "Boosts Metal output for Spice mine",
    "primary_type": "resource_feed",
-   "source": "ai_19",
-   "target": "ai_37",
-   "types": [
-    "resource_feed"
-   ]
-  },
-  {
-   "id": "edge_ai_19_ai_39",
-   "label": "Boosts Metal output for Spice mine",
-   "primary_type": "resource_feed",
-   "source": "ai_19",
+   "source": "ai_14",
    "target": "ai_39",
    "types": [
     "resource_feed"
    ]
   },
   {
-   "id": "edge_ai_20_ai_34",
-   "label": "Colony build queue (03:121:04)",
+   "id": "edge_ai_15_ai_16",
+   "label": "Colony build queue (03:120:11)",
    "primary_type": "queue_order",
-   "source": "ai_20",
-   "target": "ai_34",
+   "source": "ai_15",
+   "target": "ai_16",
    "types": [
     "queue_order"
    ]
   },
   {
-   "id": "edge_ai_20_ai_36",
-   "label": "Kryptonite mine L5 -> L6",
+   "id": "edge_ai_15_ai_17",
+   "label": "Blast furnace L12 -> L13",
    "primary_type": "level_chain",
-   "source": "ai_20",
-   "target": "ai_36",
+   "source": "ai_15",
+   "target": "ai_17",
    "types": [
     "level_chain"
+   ]
+  },
+  {
+   "id": "edge_ai_16_ai_17",
+   "label": "Supplies energy for Blast furnace L13",
+   "primary_type": "energy_support",
+   "source": "ai_16",
+   "target": "ai_17",
+   "types": [
+    "energy_support",
+    "queue_order"
+   ]
+  },
+  {
+   "id": "edge_ai_16_ai_18",
+   "label": "Supplies energy for Blast furnace L14",
+   "primary_type": "energy_support",
+   "source": "ai_16",
+   "target": "ai_18",
+   "types": [
+    "energy_support"
+   ]
+  },
+  {
+   "id": "edge_ai_16_ai_19",
+   "label": "Supplies energy for Spice mine L7",
+   "primary_type": "energy_support",
+   "source": "ai_16",
+   "target": "ai_19",
+   "types": [
+    "energy_support"
+   ]
+  },
+  {
+   "id": "edge_ai_16_ai_20",
+   "label": "Supplies energy for Spice mine L8",
+   "primary_type": "energy_support",
+   "source": "ai_16",
+   "target": "ai_20",
+   "types": [
+    "energy_support"
+   ]
+  },
+  {
+   "id": "edge_ai_16_ai_35",
+   "label": "Fusion plant L12 -> L13",
+   "primary_type": "level_chain",
+   "source": "ai_16",
+   "target": "ai_35",
+   "types": [
+    "level_chain"
+   ]
+  },
+  {
+   "id": "edge_ai_17_ai_18",
+   "label": "Blast furnace L13 -> L14",
+   "primary_type": "level_chain",
+   "source": "ai_17",
+   "target": "ai_18",
+   "types": [
+    "level_chain",
+    "queue_order"
+   ]
+  },
+  {
+   "id": "edge_ai_18_ai_19",
+   "label": "Boosts Metal output for Spice mine",
+   "primary_type": "resource_feed",
+   "source": "ai_18",
+   "target": "ai_19",
+   "types": [
+    "resource_feed",
+    "queue_order"
+   ]
+  },
+  {
+   "id": "edge_ai_18_ai_20",
+   "label": "Boosts Metal output for Spice mine",
+   "primary_type": "resource_feed",
+   "source": "ai_18",
+   "target": "ai_20",
+   "types": [
+    "resource_feed"
+   ]
+  },
+  {
+   "id": "edge_ai_19_ai_20",
+   "label": "Spice mine L7 -> L8",
+   "primary_type": "level_chain",
+   "source": "ai_19",
+   "target": "ai_20",
+   "types": [
+    "level_chain",
+    "queue_order"
+   ]
+  },
+  {
+   "id": "edge_ai_20_ai_35",
+   "label": "Colony build queue (03:120:11)",
+   "primary_type": "queue_order",
+   "source": "ai_20",
+   "target": "ai_35",
+   "types": [
+    "queue_order"
    ]
   },
   {
@@ -390,21 +381,21 @@
    ]
   },
   {
-   "id": "edge_ai_25_ai_31",
-   "label": "Boosts Metal output for Spice mine",
-   "primary_type": "resource_feed",
-   "source": "ai_25",
-   "target": "ai_31",
-   "types": [
-    "resource_feed"
-   ]
-  },
-  {
    "id": "edge_ai_25_ai_33",
    "label": "Boosts Metal output for Spice mine",
    "primary_type": "resource_feed",
    "source": "ai_25",
    "target": "ai_33",
+   "types": [
+    "resource_feed"
+   ]
+  },
+  {
+   "id": "edge_ai_25_ai_34",
+   "label": "Boosts Metal output for Spice mine",
+   "primary_type": "resource_feed",
+   "source": "ai_25",
+   "target": "ai_34",
    "types": [
     "resource_feed"
    ]
@@ -453,42 +444,42 @@
    ]
   },
   {
-   "id": "edge_ai_28_ai_31",
+   "id": "edge_ai_28_ai_33",
    "label": "Colony build queue (03:120:07)",
    "primary_type": "queue_order",
    "source": "ai_28",
-   "target": "ai_31",
+   "target": "ai_33",
    "types": [
     "queue_order"
    ]
   },
   {
-   "id": "edge_ai_29_ai_32",
-   "label": "Kryptonite mine L9 -> L10",
+   "id": "edge_ai_29_ai_31",
+   "label": "Kryptonite mine L5 -> L6",
    "primary_type": "level_chain",
    "source": "ai_29",
-   "target": "ai_32",
+   "target": "ai_31",
    "types": [
     "level_chain",
     "queue_order"
    ]
   },
   {
-   "id": "edge_ai_30_ai_32",
+   "id": "edge_ai_30_ai_31",
    "label": "Mining technology (+2%/lvl) boosts Pig iron for Kryptonite mine",
    "primary_type": "resource_feed",
    "source": "ai_30",
-   "target": "ai_32",
+   "target": "ai_31",
    "types": [
     "resource_feed"
    ]
   },
   {
-   "id": "edge_ai_30_ai_34",
+   "id": "edge_ai_30_ai_32",
    "label": "Mining technology (+2%/lvl) boosts Pig iron for Fusion plant",
    "primary_type": "resource_feed",
    "source": "ai_30",
-   "target": "ai_34",
+   "target": "ai_32",
    "types": [
     "resource_feed"
    ]
@@ -514,6 +505,16 @@
    ]
   },
   {
+   "id": "edge_ai_30_ai_37",
+   "label": "Mining technology (+2%/lvl) boosts Pig iron for Kryptonite mine",
+   "primary_type": "resource_feed",
+   "source": "ai_30",
+   "target": "ai_37",
+   "types": [
+    "resource_feed"
+   ]
+  },
+  {
    "id": "edge_ai_30_ai_38",
    "label": "Mining technology (+2%/lvl) boosts Pig iron for Kryptonite mine",
    "primary_type": "resource_feed",
@@ -534,31 +535,30 @@
    ]
   },
   {
-   "id": "edge_ai_31_ai_33",
-   "label": "Spice mine L10 -> L11",
+   "id": "edge_ai_31_ai_32",
+   "label": "Colony build queue (03:121:04)",
+   "primary_type": "queue_order",
+   "source": "ai_31",
+   "target": "ai_32",
+   "types": [
+    "queue_order"
+   ]
+  },
+  {
+   "id": "edge_ai_31_ai_36",
+   "label": "Kryptonite mine L6 -> L7",
    "primary_type": "level_chain",
    "source": "ai_31",
-   "target": "ai_33",
+   "target": "ai_36",
    "types": [
-    "level_chain",
-    "queue_order"
+    "level_chain"
    ]
   },
   {
-   "id": "edge_ai_32_ai_35",
-   "label": "Colony build queue (03:120:11)",
-   "primary_type": "queue_order",
-   "source": "ai_32",
-   "target": "ai_35",
-   "types": [
-    "queue_order"
-   ]
-  },
-  {
-   "id": "edge_ai_34_ai_36",
-   "label": "Supplies energy for Kryptonite mine L6",
+   "id": "edge_ai_32_ai_36",
+   "label": "Supplies energy for Kryptonite mine L7",
    "primary_type": "energy_support",
-   "source": "ai_34",
+   "source": "ai_32",
    "target": "ai_36",
    "types": [
     "energy_support",
@@ -566,28 +566,39 @@
    ]
   },
   {
-   "id": "edge_ai_34_ai_38",
-   "label": "Supplies energy for Kryptonite mine L7",
+   "id": "edge_ai_32_ai_38",
+   "label": "Supplies energy for Kryptonite mine L8",
    "primary_type": "energy_support",
-   "source": "ai_34",
+   "source": "ai_32",
    "target": "ai_38",
    "types": [
     "energy_support"
    ]
   },
   {
-   "id": "edge_ai_34_ai_40",
-   "label": "Supplies energy for Kryptonite mine L8",
+   "id": "edge_ai_32_ai_39",
+   "label": "Supplies energy for Spice mine L3",
    "primary_type": "energy_support",
-   "source": "ai_34",
-   "target": "ai_40",
+   "source": "ai_32",
+   "target": "ai_39",
    "types": [
     "energy_support"
    ]
   },
   {
+   "id": "edge_ai_33_ai_34",
+   "label": "Spice mine L10 -> L11",
+   "primary_type": "level_chain",
+   "source": "ai_33",
+   "target": "ai_34",
+   "types": [
+    "level_chain",
+    "queue_order"
+   ]
+  },
+  {
    "id": "edge_ai_35_ai_37",
-   "label": "Supplies energy for Spice mine L7",
+   "label": "Supplies energy for Kryptonite mine L9",
    "primary_type": "energy_support",
    "source": "ai_35",
    "target": "ai_37",
@@ -597,18 +608,18 @@
    ]
   },
   {
-   "id": "edge_ai_35_ai_39",
-   "label": "Supplies energy for Spice mine L8",
+   "id": "edge_ai_35_ai_40",
+   "label": "Supplies energy for Kryptonite mine L10",
    "primary_type": "energy_support",
    "source": "ai_35",
-   "target": "ai_39",
+   "target": "ai_40",
    "types": [
     "energy_support"
    ]
   },
   {
    "id": "edge_ai_36_ai_38",
-   "label": "Kryptonite mine L6 -> L7",
+   "label": "Kryptonite mine L7 -> L8",
    "primary_type": "level_chain",
    "source": "ai_36",
    "target": "ai_38",
@@ -618,24 +629,23 @@
    ]
   },
   {
-   "id": "edge_ai_37_ai_39",
-   "label": "Spice mine L7 -> L8",
+   "id": "edge_ai_37_ai_40",
+   "label": "Kryptonite mine L9 -> L10",
    "primary_type": "level_chain",
    "source": "ai_37",
-   "target": "ai_39",
+   "target": "ai_40",
    "types": [
     "level_chain",
     "queue_order"
    ]
   },
   {
-   "id": "edge_ai_38_ai_40",
-   "label": "Kryptonite mine L7 -> L8",
-   "primary_type": "level_chain",
+   "id": "edge_ai_38_ai_39",
+   "label": "Colony build queue (03:121:04)",
+   "primary_type": "queue_order",
    "source": "ai_38",
-   "target": "ai_40",
+   "target": "ai_39",
    "types": [
-    "level_chain",
     "queue_order"
    ]
   }
@@ -1381,7 +1391,7 @@
    },
    "needs_transport": false,
    "order_index": 13,
-   "out_degree": 1,
+   "out_degree": 2,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
    "planet_name": "Golden Outpost",
@@ -1457,57 +1467,6 @@
    "week": 1
   },
   {
-   "category": "economy",
-   "completed": false,
-   "cost": {
-    "kryptonite": 1021,
-    "metal": 0,
-    "pig_iron": 3061,
-    "spice": 0
-   },
-   "duration_seconds": 245.67,
-   "duration_text": "4m 6s",
-   "entity_key": "b2",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "id": "ai_16",
-   "in_degree": 2,
-   "kind": "BUILD",
-   "lane_id": "lane:planet:20003",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "needs_transport": false,
-   "order_index": 15,
-   "out_degree": 1,
-   "planet_coords": "03:121:04",
-   "planet_id": 20003,
-   "planet_name": "Golden Outpost",
-   "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #16 \u00b7 Start 9m 14s \u00b7 Build 4m 6s",
-   "status": "queued",
-   "step_seq": 16,
-   "target_id": 2,
-   "target_level": 10,
-   "target_name": "Blast furnace",
-   "topological_layer": 10,
-   "total_eta": "13m 20s",
-   "total_seconds": 799.6,
-   "transport_dispatch_delay_sec": 0.0,
-   "transport_lead_sec": 0.0,
-   "transport_request_at_sec": null,
-   "transport_request_text": "",
-   "transport_sources": [],
-   "transport_travel_sec": 0.0,
-   "wait_eta": "9m 14s",
-   "wait_seconds": 553.93,
-   "week": 1
-  },
-  {
    "category": "energy",
    "completed": false,
    "cost": {
@@ -1522,7 +1481,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "ai_17",
+   "id": "ai_16",
    "in_degree": 1,
    "kind": "BUILD",
    "lane_id": "lane:planet:20002",
@@ -1533,15 +1492,15 @@
     "spice": 0
    },
    "needs_transport": false,
-   "order_index": 16,
+   "order_index": 15,
    "out_degree": 5,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #17 \u00b7 Start 12m 4s \u00b7 Build 5m 27s",
+   "reason": "Week 1 \u00b7 Step #16 \u00b7 Start 12m 4s \u00b7 Build 5m 27s",
    "status": "queued",
-   "step_seq": 17,
+   "step_seq": 16,
    "target_id": 5,
    "target_level": 12,
    "target_name": "Fusion plant",
@@ -1573,7 +1532,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "ai_18",
+   "id": "ai_17",
    "in_degree": 2,
    "kind": "BUILD",
    "lane_id": "lane:planet:20002",
@@ -1584,15 +1543,15 @@
     "spice": 0
    },
    "needs_transport": false,
-   "order_index": 17,
+   "order_index": 16,
    "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #18 \u00b7 Start 17m 31s \u00b7 Build 7m 3s",
+   "reason": "Week 1 \u00b7 Step #17 \u00b7 Start 17m 31s \u00b7 Build 7m 3s",
    "status": "queued",
-   "step_seq": 18,
+   "step_seq": 17,
    "target_id": 2,
    "target_level": 13,
    "target_name": "Blast furnace",
@@ -1624,7 +1583,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "ai_19",
+   "id": "ai_18",
    "in_degree": 2,
    "kind": "BUILD",
    "lane_id": "lane:planet:20002",
@@ -1635,15 +1594,15 @@
     "spice": 0
    },
    "needs_transport": false,
-   "order_index": 18,
-   "out_degree": 3,
+   "order_index": 17,
+   "out_degree": 2,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #19 \u00b7 Start 24m 34s \u00b7 Build 10m 39s",
+   "reason": "Week 1 \u00b7 Step #18 \u00b7 Start 24m 34s \u00b7 Build 10m 39s",
    "status": "queued",
-   "step_seq": 19,
+   "step_seq": 18,
    "target_id": 2,
    "target_level": 14,
    "target_name": "Blast furnace",
@@ -1664,21 +1623,72 @@
    "category": "economy",
    "completed": false,
    "cost": {
-    "kryptonite": 286,
-    "metal": 0,
-    "pig_iron": 468,
+    "kryptonite": 949,
+    "metal": 2608,
+    "pig_iron": 0,
     "spice": 0
    },
-   "duration_seconds": 47.2,
-   "duration_text": "47s",
-   "entity_key": "b3",
+   "duration_seconds": 107.6,
+   "duration_text": "1m 48s",
+   "entity_key": "b4",
+   "eta_bottleneck": null,
+   "exec_rank": null,
+   "executable_now": false,
+   "id": "ai_19",
+   "in_degree": 2,
+   "kind": "BUILD",
+   "lane_id": "lane:planet:20002",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "needs_transport": false,
+   "order_index": 18,
+   "out_degree": 1,
+   "planet_coords": "03:120:11",
+   "planet_id": 20002,
+   "planet_name": "Golden Forge",
+   "priority": "P2",
+   "reason": "Week 1 \u00b7 Step #19 \u00b7 Start 35m 12s \u00b7 Build 1m 48s",
+   "status": "queued",
+   "step_seq": 19,
+   "target_id": 4,
+   "target_level": 7,
+   "target_name": "Spice mine",
+   "topological_layer": 8,
+   "total_eta": "37m 0s",
+   "total_seconds": 2220.1,
+   "transport_dispatch_delay_sec": 0.0,
+   "transport_lead_sec": 0.0,
+   "transport_request_at_sec": null,
+   "transport_request_text": "",
+   "transport_sources": [],
+   "transport_travel_sec": 0.0,
+   "wait_eta": "35m 12s",
+   "wait_seconds": 2112.5,
+   "week": 1
+  },
+  {
+   "category": "economy",
+   "completed": false,
+   "cost": {
+    "kryptonite": 1432,
+    "metal": 3938,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 162.43,
+   "duration_text": "2m 42s",
+   "entity_key": "b4",
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
    "id": "ai_20",
-   "in_degree": 2,
+   "in_degree": 3,
    "kind": "BUILD",
-   "lane_id": "lane:planet:20003",
+   "lane_id": "lane:planet:20002",
    "missing": {
     "kryptonite": 0,
     "metal": 0,
@@ -1687,28 +1697,28 @@
    },
    "needs_transport": false,
    "order_index": 19,
-   "out_degree": 2,
-   "planet_coords": "03:121:04",
-   "planet_id": 20003,
-   "planet_name": "Golden Outpost",
+   "out_degree": 1,
+   "planet_coords": "03:120:11",
+   "planet_id": 20002,
+   "planet_name": "Golden Forge",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #20 \u00b7 Start 27m 34s \u00b7 Build 47s",
+   "reason": "Week 1 \u00b7 Step #20 \u00b7 Start 37m 0s \u00b7 Build 2m 42s",
    "status": "queued",
    "step_seq": 20,
-   "target_id": 3,
-   "target_level": 5,
-   "target_name": "Kryptonite mine",
-   "topological_layer": 11,
-   "total_eta": "28m 21s",
-   "total_seconds": 1700.8,
+   "target_id": 4,
+   "target_level": 8,
+   "target_name": "Spice mine",
+   "topological_layer": 9,
+   "total_eta": "39m 43s",
+   "total_seconds": 2382.53,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
    "transport_request_text": "",
    "transport_sources": [],
    "transport_travel_sec": 0.0,
-   "wait_eta": "27m 34s",
-   "wait_seconds": 1653.6,
+   "wait_eta": "37m 0s",
+   "wait_seconds": 2220.1,
    "week": 1
   },
   {
@@ -2123,13 +2133,13 @@
    "category": "economy",
    "completed": false,
    "cost": {
-    "kryptonite": 1487,
+    "kryptonite": 286,
     "metal": 0,
-    "pig_iron": 2433,
+    "pig_iron": 468,
     "spice": 0
    },
-   "duration_seconds": 122.67,
-   "duration_text": "2m 3s",
+   "duration_seconds": 47.2,
+   "duration_text": "47s",
    "entity_key": "b3",
    "eta_bottleneck": null,
    "exec_rank": null,
@@ -2137,7 +2147,7 @@
    "id": "ai_29",
    "in_degree": 3,
    "kind": "BUILD",
-   "lane_id": "lane:planet:20002",
+   "lane_id": "lane:planet:20003",
    "missing": {
     "kryptonite": 0,
     "metal": 0,
@@ -2147,19 +2157,19 @@
    "needs_transport": false,
    "order_index": 28,
    "out_degree": 1,
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "planet_name": "Golden Forge",
+   "planet_coords": "03:121:04",
+   "planet_id": 20003,
+   "planet_name": "Golden Outpost",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #29 \u00b7 Start 1h 25m \u00b7 Build 2m 3s",
+   "reason": "Week 1 \u00b7 Step #29 \u00b7 Start 1h 25m \u00b7 Build 47s",
    "status": "queued",
    "step_seq": 29,
    "target_id": 3,
-   "target_level": 9,
+   "target_level": 5,
    "target_name": "Kryptonite mine",
-   "topological_layer": 8,
-   "total_eta": "1h 27m",
-   "total_seconds": 5275.04,
+   "topological_layer": 10,
+   "total_eta": "1h 26m",
+   "total_seconds": 5199.57,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
@@ -2197,7 +2207,7 @@
    },
    "needs_transport": false,
    "order_index": 29,
-   "out_degree": 6,
+   "out_degree": 7,
    "planet_coords": "account",
    "planet_id": 0,
    "planet_name": "Account",
@@ -2225,21 +2235,21 @@
    "category": "economy",
    "completed": false,
    "cost": {
-    "kryptonite": 3265,
-    "metal": 8979,
-    "pig_iron": 0,
+    "kryptonite": 432,
+    "metal": 0,
+    "pig_iron": 707,
     "spice": 0
    },
-   "duration_seconds": 246.89,
-   "duration_text": "4m 7s",
-   "entity_key": "b4",
+   "duration_seconds": 71.27,
+   "duration_text": "1m 11s",
+   "entity_key": "b3",
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
    "id": "ai_31",
-   "in_degree": 2,
+   "in_degree": 3,
    "kind": "BUILD",
-   "lane_id": "lane:planet:20001",
+   "lane_id": "lane:planet:20003",
    "missing": {
     "kryptonite": 0,
     "metal": 0,
@@ -2248,130 +2258,28 @@
    },
    "needs_transport": false,
    "order_index": 30,
-   "out_degree": 1,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
+   "out_degree": 2,
+   "planet_coords": "03:121:04",
+   "planet_id": 20003,
+   "planet_name": "Golden Outpost",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #31 \u00b7 Start 1h 27m \u00b7 Build 4m 7s",
+   "reason": "Week 1 \u00b7 Step #31 \u00b7 Start 1h 26m \u00b7 Build 1m 11s",
    "status": "queued",
    "step_seq": 31,
-   "target_id": 4,
-   "target_level": 10,
-   "target_name": "Spice mine",
-   "topological_layer": 7,
-   "total_eta": "1h 31m",
-   "total_seconds": 5504.49,
-   "transport_dispatch_delay_sec": 0.0,
-   "transport_lead_sec": 0.0,
-   "transport_request_at_sec": null,
-   "transport_request_text": "",
-   "transport_sources": [],
-   "transport_travel_sec": 0.0,
-   "wait_eta": "1h 27m",
-   "wait_seconds": 5257.6,
-   "week": 1
-  },
-  {
-   "category": "economy",
-   "completed": false,
-   "cost": {
-    "kryptonite": 2245,
-    "metal": 0,
-    "pig_iron": 3674,
-    "spice": 0
-   },
-   "duration_seconds": 185.2,
-   "duration_text": "3m 5s",
-   "entity_key": "b3",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "id": "ai_32",
-   "in_degree": 3,
-   "kind": "BUILD",
-   "lane_id": "lane:planet:20002",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "needs_transport": false,
-   "order_index": 31,
-   "out_degree": 1,
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "planet_name": "Golden Forge",
-   "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #32 \u00b7 Start 1h 27m \u00b7 Build 3m 5s",
-   "status": "queued",
-   "step_seq": 32,
    "target_id": 3,
-   "target_level": 10,
+   "target_level": 6,
    "target_name": "Kryptonite mine",
-   "topological_layer": 9,
-   "total_eta": "1h 31m",
-   "total_seconds": 5460.24,
+   "topological_layer": 11,
+   "total_eta": "1h 27m",
+   "total_seconds": 5270.84,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
    "transport_request_text": "",
    "transport_sources": [],
    "transport_travel_sec": 0.0,
-   "wait_eta": "1h 27m",
-   "wait_seconds": 5275.04,
-   "week": 1
-  },
-  {
-   "category": "economy",
-   "completed": false,
-   "cost": {
-    "kryptonite": 4931,
-    "metal": 13558,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 372.82,
-   "duration_text": "6m 13s",
-   "entity_key": "b4",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "id": "ai_33",
-   "in_degree": 2,
-   "kind": "BUILD",
-   "lane_id": "lane:planet:20001",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "needs_transport": false,
-   "order_index": 32,
-   "out_degree": 0,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
-   "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #33 \u00b7 Start 1h 31m \u00b7 Build 6m 13s",
-   "status": "queued",
-   "step_seq": 33,
-   "target_id": 4,
-   "target_level": 11,
-   "target_name": "Spice mine",
-   "topological_layer": 8,
-   "total_eta": "1h 37m",
-   "total_seconds": 5877.31,
-   "transport_dispatch_delay_sec": 0.0,
-   "transport_lead_sec": 0.0,
-   "transport_request_at_sec": null,
-   "transport_request_text": "",
-   "transport_sources": [],
-   "transport_travel_sec": 0.0,
-   "wait_eta": "1h 31m",
-   "wait_seconds": 5504.49,
+   "wait_eta": "1h 26m",
+   "wait_seconds": 5199.57,
    "week": 1
   },
   {
@@ -2389,7 +2297,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "ai_34",
+   "id": "ai_32",
    "in_degree": 3,
    "kind": "BUILD",
    "lane_id": "lane:planet:20003",
@@ -2400,29 +2308,131 @@
     "spice": 0
    },
    "needs_transport": false,
-   "order_index": 33,
+   "order_index": 31,
    "out_degree": 3,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
    "planet_name": "Golden Outpost",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #34 \u00b7 Start 1h 40m \u00b7 Build 2m 6s",
+   "reason": "Week 1 \u00b7 Step #32 \u00b7 Start 1h 27m \u00b7 Build 2m 6s",
    "status": "queued",
-   "step_seq": 34,
+   "step_seq": 32,
    "target_id": 5,
    "target_level": 8,
    "target_name": "Fusion plant",
    "topological_layer": 12,
-   "total_eta": "1h 42m",
-   "total_seconds": 6164.61,
+   "total_eta": "1h 29m",
+   "total_seconds": 5396.84,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
    "transport_request_text": "",
    "transport_sources": [],
    "transport_travel_sec": 0.0,
-   "wait_eta": "1h 40m",
-   "wait_seconds": 6038.61,
+   "wait_eta": "1h 27m",
+   "wait_seconds": 5270.84,
+   "week": 1
+  },
+  {
+   "category": "economy",
+   "completed": false,
+   "cost": {
+    "kryptonite": 3265,
+    "metal": 8979,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 246.89,
+   "duration_text": "4m 7s",
+   "entity_key": "b4",
+   "eta_bottleneck": null,
+   "exec_rank": null,
+   "executable_now": false,
+   "id": "ai_33",
+   "in_degree": 2,
+   "kind": "BUILD",
+   "lane_id": "lane:planet:20001",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "needs_transport": false,
+   "order_index": 32,
+   "out_degree": 1,
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P2",
+   "reason": "Week 1 \u00b7 Step #33 \u00b7 Start 1h 29m \u00b7 Build 4m 7s",
+   "status": "queued",
+   "step_seq": 33,
+   "target_id": 4,
+   "target_level": 10,
+   "target_name": "Spice mine",
+   "topological_layer": 7,
+   "total_eta": "1h 34m",
+   "total_seconds": 5643.73,
+   "transport_dispatch_delay_sec": 0.0,
+   "transport_lead_sec": 0.0,
+   "transport_request_at_sec": null,
+   "transport_request_text": "",
+   "transport_sources": [],
+   "transport_travel_sec": 0.0,
+   "wait_eta": "1h 29m",
+   "wait_seconds": 5396.84,
+   "week": 1
+  },
+  {
+   "category": "economy",
+   "completed": false,
+   "cost": {
+    "kryptonite": 4931,
+    "metal": 13558,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 372.82,
+   "duration_text": "6m 13s",
+   "entity_key": "b4",
+   "eta_bottleneck": null,
+   "exec_rank": null,
+   "executable_now": false,
+   "id": "ai_34",
+   "in_degree": 2,
+   "kind": "BUILD",
+   "lane_id": "lane:planet:20001",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "needs_transport": false,
+   "order_index": 33,
+   "out_degree": 0,
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P2",
+   "reason": "Week 1 \u00b7 Step #34 \u00b7 Start 1h 34m \u00b7 Build 6m 13s",
+   "status": "queued",
+   "step_seq": 34,
+   "target_id": 4,
+   "target_level": 11,
+   "target_name": "Spice mine",
+   "topological_layer": 8,
+   "total_eta": "1h 40m",
+   "total_seconds": 6016.55,
+   "transport_dispatch_delay_sec": 0.0,
+   "transport_lead_sec": 0.0,
+   "transport_request_at_sec": null,
+   "transport_request_text": "",
+   "transport_sources": [],
+   "transport_travel_sec": 0.0,
+   "wait_eta": "1h 34m",
+   "wait_seconds": 5643.73,
    "week": 1
   },
   {
@@ -2450,132 +2460,30 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "needs_transport": false,
+   "needs_transport": true,
    "order_index": 34,
    "out_degree": 2,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #35 \u00b7 Start 1h 57m \u00b7 Build 8m 14s",
+   "reason": "Week 1 \u00b7 Step #35 \u00b7 Start 2h 34m \u00b7 Build 8m 14s \u00b7 Ship at 1h 25m",
    "status": "queued",
    "step_seq": 35,
    "target_id": 5,
    "target_level": 13,
    "target_name": "Fusion plant",
    "topological_layer": 10,
-   "total_eta": "2h 5m",
-   "total_seconds": 7551.61,
-   "transport_dispatch_delay_sec": 0.0,
-   "transport_lead_sec": 0.0,
-   "transport_request_at_sec": null,
-   "transport_request_text": "",
+   "total_eta": "2h 42m",
+   "total_seconds": 9761.39,
+   "transport_dispatch_delay_sec": 1800.0,
+   "transport_lead_sec": 4114.55,
+   "transport_request_at_sec": 5152.37,
+   "transport_request_text": "1h 25m",
    "transport_sources": [],
-   "transport_travel_sec": 0.0,
-   "wait_eta": "1h 57m",
-   "wait_seconds": 7057.14,
-   "week": 1
-  },
-  {
-   "category": "economy",
-   "completed": false,
-   "cost": {
-    "kryptonite": 432,
-    "metal": 0,
-    "pig_iron": 707,
-    "spice": 0
-   },
-   "duration_seconds": 71.27,
-   "duration_text": "1m 11s",
-   "entity_key": "b3",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "id": "ai_36",
-   "in_degree": 3,
-   "kind": "BUILD",
-   "lane_id": "lane:planet:20003",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "needs_transport": false,
-   "order_index": 35,
-   "out_degree": 1,
-   "planet_coords": "03:121:04",
-   "planet_id": 20003,
-   "planet_name": "Golden Outpost",
-   "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #36 \u00b7 Start 2h 15m \u00b7 Build 1m 11s",
-   "status": "queued",
-   "step_seq": 36,
-   "target_id": 3,
-   "target_level": 6,
-   "target_name": "Kryptonite mine",
-   "topological_layer": 13,
-   "total_eta": "2h 17m",
-   "total_seconds": 8223.5,
-   "transport_dispatch_delay_sec": 0.0,
-   "transport_lead_sec": 0.0,
-   "transport_request_at_sec": null,
-   "transport_request_text": "",
-   "transport_sources": [],
-   "transport_travel_sec": 0.0,
-   "wait_eta": "2h 15m",
-   "wait_seconds": 8152.23,
-   "week": 1
-  },
-  {
-   "category": "economy",
-   "completed": false,
-   "cost": {
-    "kryptonite": 949,
-    "metal": 2608,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 107.6,
-   "duration_text": "1m 48s",
-   "entity_key": "b4",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "id": "ai_37",
-   "in_degree": 2,
-   "kind": "BUILD",
-   "lane_id": "lane:planet:20002",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "needs_transport": false,
-   "order_index": 36,
-   "out_degree": 1,
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "planet_name": "Golden Forge",
-   "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #37 \u00b7 Start 2h 17m \u00b7 Build 1m 48s",
-   "status": "queued",
-   "step_seq": 37,
-   "target_id": 4,
-   "target_level": 7,
-   "target_name": "Spice mine",
-   "topological_layer": 11,
-   "total_eta": "2h 18m",
-   "total_seconds": 8331.1,
-   "transport_dispatch_delay_sec": 0.0,
-   "transport_lead_sec": 0.0,
-   "transport_request_at_sec": null,
-   "transport_request_text": "",
-   "transport_sources": [],
-   "transport_travel_sec": 0.0,
-   "wait_eta": "2h 17m",
-   "wait_seconds": 8223.5,
+   "transport_travel_sec": 2314.55,
+   "wait_eta": "2h 34m",
+   "wait_seconds": 9266.92,
    "week": 1
   },
   {
@@ -2593,7 +2501,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "ai_38",
+   "id": "ai_36",
    "in_degree": 3,
    "kind": "BUILD",
    "lane_id": "lane:planet:20003",
@@ -2603,49 +2511,49 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "needs_transport": false,
-   "order_index": 37,
+   "needs_transport": true,
+   "order_index": 35,
    "out_degree": 1,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
    "planet_name": "Golden Outpost",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #38 \u00b7 Start 3h 8m \u00b7 Build 1m 48s",
+   "reason": "Week 1 \u00b7 Step #36 \u00b7 Start 3h 5m \u00b7 Build 1m 48s \u00b7 Ship at 1h 29m",
    "status": "queued",
-   "step_seq": 38,
+   "step_seq": 36,
    "target_id": 3,
    "target_level": 7,
    "target_name": "Kryptonite mine",
-   "topological_layer": 14,
-   "total_eta": "3h 10m",
-   "total_seconds": 11422.25,
-   "transport_dispatch_delay_sec": 0.0,
-   "transport_lead_sec": 0.0,
-   "transport_request_at_sec": null,
-   "transport_request_text": "",
+   "topological_layer": 13,
+   "total_eta": "3h 7m",
+   "total_seconds": 11239.18,
+   "transport_dispatch_delay_sec": 1800.0,
+   "transport_lead_sec": 5734.74,
+   "transport_request_at_sec": 5396.84,
+   "transport_request_text": "1h 29m",
    "transport_sources": [],
-   "transport_travel_sec": 0.0,
-   "wait_eta": "3h 8m",
-   "wait_seconds": 11314.65,
+   "transport_travel_sec": 3934.74,
+   "wait_eta": "3h 5m",
+   "wait_seconds": 11131.58,
    "week": 1
   },
   {
    "category": "economy",
    "completed": false,
    "cost": {
-    "kryptonite": 1432,
-    "metal": 3938,
-    "pig_iron": 0,
+    "kryptonite": 1487,
+    "metal": 0,
+    "pig_iron": 2433,
     "spice": 0
    },
-   "duration_seconds": 162.43,
-   "duration_text": "2m 42s",
-   "entity_key": "b4",
+   "duration_seconds": 122.67,
+   "duration_text": "2m 3s",
+   "entity_key": "b3",
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "ai_39",
-   "in_degree": 3,
+   "id": "ai_37",
+   "in_degree": 2,
    "kind": "BUILD",
    "lane_id": "lane:planet:20002",
    "missing": {
@@ -2654,30 +2562,30 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "needs_transport": false,
-   "order_index": 38,
-   "out_degree": 0,
+   "needs_transport": true,
+   "order_index": 36,
+   "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #39 \u00b7 Start 3h 10m \u00b7 Build 2m 42s",
+   "reason": "Week 1 \u00b7 Step #37 \u00b7 Start 3h 51m \u00b7 Build 2m 3s \u00b7 Ship at 24m 34s",
    "status": "queued",
-   "step_seq": 39,
-   "target_id": 4,
-   "target_level": 8,
-   "target_name": "Spice mine",
-   "topological_layer": 12,
-   "total_eta": "3h 13m",
-   "total_seconds": 11584.68,
-   "transport_dispatch_delay_sec": 0.0,
-   "transport_lead_sec": 0.0,
-   "transport_request_at_sec": null,
-   "transport_request_text": "",
+   "step_seq": 37,
+   "target_id": 3,
+   "target_level": 9,
+   "target_name": "Kryptonite mine",
+   "topological_layer": 11,
+   "total_eta": "3h 53m",
+   "total_seconds": 13998.61,
+   "transport_dispatch_delay_sec": 1800.0,
+   "transport_lead_sec": 4114.55,
+   "transport_request_at_sec": 1473.97,
+   "transport_request_text": "24m 34s",
    "transport_sources": [],
-   "transport_travel_sec": 0.0,
-   "wait_eta": "3h 10m",
-   "wait_seconds": 11422.25,
+   "transport_travel_sec": 2314.55,
+   "wait_eta": "3h 51m",
+   "wait_seconds": 13875.94,
    "week": 1
   },
   {
@@ -2695,7 +2603,58 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "ai_40",
+   "id": "ai_38",
+   "in_degree": 3,
+   "kind": "BUILD",
+   "lane_id": "lane:planet:20003",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "needs_transport": true,
+   "order_index": 37,
+   "out_degree": 1,
+   "planet_coords": "03:121:04",
+   "planet_id": 20003,
+   "planet_name": "Golden Outpost",
+   "priority": "P2",
+   "reason": "Week 1 \u00b7 Step #38 \u00b7 Start 4h 42m \u00b7 Build 2m 42s \u00b7 Ship at 3h 07m",
+   "status": "queued",
+   "step_seq": 38,
+   "target_id": 3,
+   "target_level": 8,
+   "target_name": "Kryptonite mine",
+   "topological_layer": 14,
+   "total_eta": "4h 45m",
+   "total_seconds": 17136.39,
+   "transport_dispatch_delay_sec": 1800.0,
+   "transport_lead_sec": 5734.74,
+   "transport_request_at_sec": 11239.18,
+   "transport_request_text": "3h 07m",
+   "transport_sources": [],
+   "transport_travel_sec": 3934.74,
+   "wait_eta": "4h 42m",
+   "wait_seconds": 16973.92,
+   "week": 1
+  },
+  {
+   "category": "economy",
+   "completed": false,
+   "cost": {
+    "kryptonite": 183,
+    "metal": 502,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 41.47,
+   "duration_text": "41s",
+   "entity_key": "b4",
+   "eta_bottleneck": null,
+   "exec_rank": null,
+   "executable_now": false,
+   "id": "ai_39",
    "in_degree": 3,
    "kind": "BUILD",
    "lane_id": "lane:planet:20003",
@@ -2706,29 +2665,80 @@
     "spice": 0
    },
    "needs_transport": false,
-   "order_index": 39,
+   "order_index": 38,
    "out_degree": 0,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
    "planet_name": "Golden Outpost",
    "priority": "P2",
-   "reason": "Week 1 \u00b7 Step #40 \u00b7 Start 4h 28m \u00b7 Build 2m 42s",
+   "reason": "Week 1 \u00b7 Step #39 \u00b7 Start 4h 45m \u00b7 Build 41s",
    "status": "queued",
-   "step_seq": 40,
-   "target_id": 3,
-   "target_level": 8,
-   "target_name": "Kryptonite mine",
+   "step_seq": 39,
+   "target_id": 4,
+   "target_level": 3,
+   "target_name": "Spice mine",
    "topological_layer": 15,
-   "total_eta": "4h 30m",
-   "total_seconds": 16251.87,
+   "total_eta": "4h 46m",
+   "total_seconds": 17177.85,
    "transport_dispatch_delay_sec": 0.0,
    "transport_lead_sec": 0.0,
    "transport_request_at_sec": null,
    "transport_request_text": "",
    "transport_sources": [],
    "transport_travel_sec": 0.0,
-   "wait_eta": "4h 28m",
-   "wait_seconds": 16089.4,
+   "wait_eta": "4h 45m",
+   "wait_seconds": 17136.38,
+   "week": 1
+  },
+  {
+   "category": "economy",
+   "completed": false,
+   "cost": {
+    "kryptonite": 2245,
+    "metal": 0,
+    "pig_iron": 3674,
+    "spice": 0
+   },
+   "duration_seconds": 185.2,
+   "duration_text": "3m 5s",
+   "entity_key": "b3",
+   "eta_bottleneck": null,
+   "exec_rank": null,
+   "executable_now": false,
+   "id": "ai_40",
+   "in_degree": 3,
+   "kind": "BUILD",
+   "lane_id": "lane:planet:20002",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "needs_transport": true,
+   "order_index": 39,
+   "out_degree": 0,
+   "planet_coords": "03:120:11",
+   "planet_id": 20002,
+   "planet_name": "Golden Forge",
+   "priority": "P2",
+   "reason": "Week 1 \u00b7 Step #40 \u00b7 Start 5h 1m \u00b7 Build 3m 5s \u00b7 Ship at 3h 53m",
+   "status": "queued",
+   "step_seq": 40,
+   "target_id": 3,
+   "target_level": 10,
+   "target_name": "Kryptonite mine",
+   "topological_layer": 12,
+   "total_eta": "5h 4m",
+   "total_seconds": 18298.35,
+   "transport_dispatch_delay_sec": 1800.0,
+   "transport_lead_sec": 4114.55,
+   "transport_request_at_sec": 13998.6,
+   "transport_request_text": "3h 53m",
+   "transport_sources": [],
+   "transport_travel_sec": 2314.55,
+   "wait_eta": "5h 1m",
+   "wait_seconds": 18113.15,
    "week": 1
   }
  ],
@@ -2742,9 +2752,9 @@
   "blocked_count": 0,
   "by_edge_type": {
    "energy_support": 12,
-   "level_chain": 29,
+   "level_chain": 28,
    "queue_order": 8,
-   "resource_feed": 12
+   "resource_feed": 14
   },
   "by_priority": {
    "P0": 0,
@@ -2754,22 +2764,22 @@
   },
   "completed_in_window": 0,
   "completed_steps": 0,
-  "critical_path_eta": "4h 30m",
-  "critical_path_seconds": 16251.87,
-  "filtered_steps": 121,
+  "critical_path_eta": "5h 4m",
+  "critical_path_seconds": 18298.35,
+  "filtered_steps": 118,
   "lane_count": 4,
   "max_layer": 15,
   "planet_filter": null,
   "queued_count": 36,
   "ready_count": 4,
-  "remaining_steps": 121,
-  "total_edges": 61,
+  "remaining_steps": 118,
+  "total_edges": 62,
   "total_nodes": 40,
-  "total_plan_steps": 121,
+  "total_plan_steps": 118,
   "waiting_count": 0,
   "week_filter": null,
   "window_size": 40,
-  "window_span_eta": "4h 30m",
-  "window_span_seconds": 16251.87
+  "window_span_eta": "5h 4m",
+  "window_span_seconds": 18298.35
  }
 }

@@ -297,7 +297,8 @@ class TestTier4Workflows(unittest.TestCase):
                 f"Hysteresis failed; resumed b2=100% while Pig still bottleneck: {plan3}",
             )
 
-            # Phase 4: Reserves recover & Metal becomes P1 bottleneck (zero metal, plenty pig) -> resumes b2=100%
+            # Phase 4: Reserves recover & Metal becomes P1 bottleneck after 60m cooldown -> resumes b2=100%
+            clock.advance(3300.0)
             srv.planets[12476]["buildings"] = {"b1": 12, "b2": 6, "b3": 4, "b4": 4, "b5": 11, "b7": 2}
             srv.planets[12476]["resources"] = [80000, 0, 50000, 50000]
             h.api.send_command({"command": "navigate", "action": "internalHome", "return_home": False})
