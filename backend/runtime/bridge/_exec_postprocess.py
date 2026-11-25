@@ -15,7 +15,8 @@ from backend.runtime.bridge._commander_flow import merge_raid_wait_extra_details
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_cooldown_s
-from backend.runtime.bridge._exec_preflight_cache import cache_single_system_slots, lookup_attack_target_row
+from backend.runtime.bridge._exec_preflight_cache import cache_single_system_slots
+from backend.runtime.bridge._exec_raid_record import record_executed_attack_raid
 from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
 from backend.runtime.bridge._ledgers_plan_eval import safe_action_details
@@ -269,23 +270,7 @@ def apply_raid_transport_ship_colony_effects(
     cmd: str,
 ) -> None:
     """Record raids, transport dispatches, AI ship budget spends, and colony outcomes."""
-    if res.executed and res.action.kind == "ATTACK" and ctx.db is not None:
-        tname_s = game_data.safe_key(res.action.target_name) if res.action.target_name is not None else ""
-        reason_s = game_data.safe_key(res.action.reason) if res.action.reason is not None else ""
-        m_coords = _COORDS_3_RE.search(tname_s)
-        t_coords = normalize_coords(m_coords.group(1) if m_coords else tname_s)
-        reason_l = f"{tname_s} {reason_s}".lower()
-        row = lookup_attack_target_row(ctx, t_coords)
-        is_spacia = bool(row.get("is_spacia")) or "spacia" in reason_l
-        is_inactive = bool(
-            row.get("is_inactive")
-            or game_data.safe_key(row.get("status_color") or "").lower() == "yellow"
-            or "inactive" in reason_l
-            or "yellow" in reason_l
-        )
-        # A raid on a Spacia counts toward its 24-hour attack limit; one on an inactive player does not.
-        ctx.db.record_raid(t_coords, is_exempt=is_inactive and not is_spacia, outcome=res.message)
-        state_cache.refresh_raid_targets_locked(limit=100, state_override=state)
+    record_executed_attack_raid(ctx, state_cache, state, res)
 
     if res.executed and res.action.kind == "TRANSPORT" and hooks.on_record_transport_dispatch is not None:
         orig_tr = normalize_coords(str(res.action.planet_coords or ""))

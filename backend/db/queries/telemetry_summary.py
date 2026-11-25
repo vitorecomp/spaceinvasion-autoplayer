@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
 from backend.db.models import ActionHistory, BashBlock, GalaxyScan, RaidHistory, SpyReportRecord, SpyTarget
+from backend.db.queries._bash_queries import resolve_recent_raid_arrivals_by_id
 from backend.db.queries._hub_lender import query_hub_lender_payloads_24h
 from backend.db.queries._page_cost import query_page_cost_economics_7d
 from backend.db.queries._raid_shortfalls import query_raid_shortfalls_24h
@@ -60,8 +61,8 @@ class _NormRaidRow:
             outcome=self.outcome,
         )
 
-    def to_dict(self) -> dict[str, object]:
-        return {
+    def to_dict(self, *, arrival_ts: float | None = None) -> dict[str, object]:
+        row: dict[str, object] = {
             "id": self.row_id,
             "target_coords": self.target_coords,
             "attacked_ts": self.attacked_ts,
@@ -71,6 +72,9 @@ class _NormRaidRow:
             "loot_spice_eq": self.loot_spice_eq,
             "won": self.won,
         }
+        if arrival_ts is not None and arrival_ts > self.attacked_ts:
+            row["arrival_ts"] = arrival_ts
+        return row
 
 
 def _load_norm_raid_rows(
@@ -371,10 +375,11 @@ def query_raid_stats_detailed(
     blocked_targets = _query_blocked_targets(session, active_now)
     recent_battles = norm_battles[-500:]
     battle_origins = attach_battle_report_origins(session, recent_battles)
+    arr_by_id = resolve_recent_raid_arrivals_by_id(session, now_ts=ref_ts if ref_ts > 0.0 else active_now)
     return {
         "overall": overall,
         "per_target": per_target,
-        "history": [r.to_dict() for r in norm_rows],
+        "history": [r.to_dict(arrival_ts=arr_by_id.get(r.row_id)) for r in norm_rows],
         "battle_reports": _serialize_battle_reports_slice(recent_battles, battle_origins),
         "hub_convoy": _query_hub_convoy_stats_24h(session, now=active_now),
         **query_hub_lender_payloads_24h(session, now=active_now),

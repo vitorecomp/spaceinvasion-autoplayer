@@ -658,8 +658,13 @@ class TestTier2R2(unittest.TestCase):
                 )
             self.assertLessEqual(h.api.health()["page_views_last_60s"], 24)
 
-            # Advance clock past 24h -> active 02:380:06 unblocks
+            # SpaceInvasion counts the 24h bash window from arrival (launch + one-way flight time), not launch:
+            # at launch + 24h01s the oldest arrival (~37.5m flight) is still in-window; past arrival + 24h it opens.
             clock.advance(86401.0)
+            still_blocked = h.api.send_command({"command": "attack", "target_coords": "02:380:06", "dry_run": False})
+            self.assertFalse(still_blocked["executed"], still_blocked)
+            self.assertIn("bash", still_blocked["message"].lower())
+            clock.advance(3600.0)
             unblocked = h.api.send_command({"command": "attack", "target_coords": "02:380:06", "dry_run": False})
             self.assertTrue(unblocked["executed"], unblocked)
             all_auto_ts = [v["ts"] for v in srv.page_view_log[initial_views:]]

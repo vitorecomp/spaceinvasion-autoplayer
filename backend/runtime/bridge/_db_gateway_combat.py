@@ -7,6 +7,7 @@ import time
 
 from backend.combat.colonies import grade_colony_candidate
 from backend.combat.flight import BashTracker
+from backend.core.bash_arrivals import extract_outbound_attack_finishes
 from backend.core.catalog import cap_json_int
 from backend.core.coords import normalize_coords
 from backend.db.dto.serializers import (
@@ -21,7 +22,7 @@ from backend.db.queries import (
     query_colony_attempts_summary,
     query_colony_candidates,
     query_raid_stats_detailed,
-    query_recent_raids_for_bash,
+    query_reconciled_raids_for_bash,
     query_ship_ledger,
     query_target_raid_risks,
 )
@@ -56,23 +57,16 @@ class _CombatGatewayMixin(_GatewayCore):
         now: float | None = None,
         spacia_max_24h: int | None = None,
         specs: Mapping[str, object] | None = None,
+        active_queues: Sequence[object] | None = None,
+        own_coords: set[str] | frozenset[str] = frozenset(),
     ) -> BashTracker:
-        """Load 24h non-exempt raids and active target cooldown blocks into a `BashTracker`."""
+        """Load 48h arrival-reconciled raids and active target cooldown blocks into a `BashTracker`."""
         ref = _safe_float(now, time.time()) if now is not None else time.time()
-        cutoff, skew_max = ref - 24 * 3600, ref + 60.0
+        outbound = extract_outbound_attack_finishes(active_queues, now_ts=ref, own_coords=own_coords)
         with self._store.session() as session:
-            raids = query_recent_raids_for_bash(session, cutoff_ts=cutoff)
+            raids = query_reconciled_raids_for_bash(session, now_ts=ref, outbound_finishes=outbound)
             blocks = query_active_blocked_targets(session, now_ts=ref)
-        tracker = BashTracker(spacia_max_24h=spacia_max_24h, specs=specs)
-        for coords, ts_val, is_exempt in raids:
-            if not is_exempt and cutoff <= ts_val <= skew_max:
-                tracker.record_attack(coords, timestamp=ts_val)
-        for coords, until_val, reason, _hits, last_b_ts in blocks:
-            if last_b_ts > 0.0 and last_b_ts > skew_max:
-                continue
-            if until_val > ref:
-                tracker.record_block(coords, until_val, reason=reason)
-        return tracker
+        return BashTracker.from_reconciled(raids, blocks, ref_now=ref, spacia_max_24h=spacia_max_24h, specs=specs)
 
     def get_target_raid_risks(self) -> dict[str, TargetRaidRisk]:
         """Map each target whose last battle was lost, or whose last spy report hides its defence, to those facts."""
@@ -84,6 +78,7 @@ class _CombatGatewayMixin(_GatewayCore):
         target_coords: str,
         *,
         attacked_ts: float | None = None,
+        arrival_ts: float | None = None,
         is_exempt: bool = False,
         outcome: str = "",
         loot: Mapping[str, object] | None = None,
@@ -91,7 +86,12 @@ class _CombatGatewayMixin(_GatewayCore):
         """Append one raid row and clear expired target block cooldowns."""
         with self._store.repositories() as repos:
             repos.raids.record_raid(
-                target_coords, attacked_ts=attacked_ts, is_exempt=is_exempt, outcome=outcome, loot=loot
+                target_coords,
+                attacked_ts=attacked_ts,
+                arrival_ts=arrival_ts,
+                is_exempt=is_exempt,
+                outcome=outcome,
+                loot=loot,
             )
         self._bump_change()
 
@@ -109,11 +109,7 @@ class _CombatGatewayMixin(_GatewayCore):
         eff_ts = blocked_ts if blocked_ts is not None else ts
         with self._store.repositories() as repos:
             repos.raids.record_target_block(
-                target_coords,
-                blocked_until_ts=blocked_until_ts,
-                reason=reason,
-                is_bash=is_bash,
-                blocked_ts=eff_ts,
+                target_coords, blocked_until_ts=blocked_until_ts, reason=reason, is_bash=is_bash, blocked_ts=eff_ts
             )
         self._bump_change()
 
@@ -368,12 +364,10 @@ class _CombatGatewayMixin(_GatewayCore):
                     "kept_count": cap_json_int(item.kept_count),
                     "failed_count": cap_json_int(item.failed_count),
                     "last_event_type": item.last_event_type,
-                    "last_fields_rolled": cap_json_int(item.last_fields_rolled)
-                    if item.last_fields_rolled is not None
-                    else None,
-                    "last_temperature": cap_json_int(item.last_temperature)
-                    if item.last_temperature is not None
-                    else None,
+                    "last_fields_rolled": None
+                    if item.last_fields_rolled is None
+                    else cap_json_int(item.last_fields_rolled),
+                    "last_temperature": None if item.last_temperature is None else cap_json_int(item.last_temperature),
                     "last_origin_coords": item.last_origin_coords,
                     "last_status_message": item.last_status_message,
                     "last_ts": item.last_ts,
