@@ -135,6 +135,21 @@ def test_pages_fold_uncounted_galaxy_stepper_loads_without_double_counting_once_
     pre_ledger = pages_with_galaxy_for_period([], gscans, day, running_hours=2.0)
     assert pre_ledger["has_page_ledger"] is False and math.isnan(float(pre_ledger["total"]))  # type: ignore[arg-type]
 
+    # Post-page-cut-1 (>= 2026-11-25T06:46:47Z): every stepper click is already counted in PAGE_LEDGER
+    # (under `spy`, `galaxy_sweep`, or `galaxy`), so legacy `gscan_rows - ledger_galaxy` must add 0.
+    post_start = parse_utc("2026-11-25T07:00:00Z")
+    post_end = parse_utc("2026-11-25T10:00:00Z")
+    post_win = Period("post_pc1", post_start, post_end)
+    post_samples: list[PageSample] = [
+        (post_start - 60.0, "b2", {"messages": 10.0, "spy": 5.0, "galaxy_sweep": 2.0}),
+        (post_start + 3600.0, "b2", {"messages": 25.0, "spy": 85.0, "galaxy_sweep": 42.0}),
+    ]
+    post_gscans = [post_start + 60.0 + i for i in range(120)]
+    post_res = pages_with_galaxy_for_period(post_samples, post_gscans, post_win, running_hours=1.0)
+    assert post_res["galaxy_stepper_added"] == 0.0
+    assert post_res["total"] == pytest.approx(135.0)
+    assert post_res["ledger_total"] == pytest.approx(135.0)
+
 
 def test_gates_clip_across_midnight_and_compute_page_resource_cost() -> None:
     events = [

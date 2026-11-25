@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
+import time
 
 from backend.combat.cargo import plan_escape_flight
 from backend.core.config import StrategyConfig, normalize_planner_mode
@@ -35,7 +36,7 @@ from backend.runtime.bridge._helpers import (
     parse_command_int,
     sanitize_json_dict,
 )
-from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume, is_post_gate_fast_resume
+from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
 from backend.runtime.bridge._state_freshness import should_fetch_home_page, should_fetch_planet_buildings
 from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
@@ -121,18 +122,40 @@ def _cmd_ensure_session(bridge: BrowserBridgeFacade, _params: EnsureSessionParam
 def _cmd_plan(bridge: BrowserBridgeFacade, params: PlanParams) -> dict[str, object]:
     req_mode = parse_planner_mode_override(params.planner_mode)
     override_cfg = replace(bridge.ctx.strategy_config, planner_mode=req_mode) if req_mode is not None else None
-    if params.refresh is False and bridge.ctx.last_state is not None:
-        fast_state = bridge.state_cache.refresh_cached_economy(bridge.ctx.last_state)
-        return _build_plan_response(bridge, fast_state, override_cfg=override_cfg, serialize_with_state=False)
+    if params.refresh is False:
+        with bridge.ctx.state_lock:
+            cached = bridge.ctx.last_state
+            if cached is None:
+                empty_state = GameState(
+                    universe_id=0,
+                    user_id=0,
+                    nickname="",
+                    timestamp=time.time(),
+                    planets=(),
+                    active_planet_id=None,
+                    researches={},
+                )
+                return _build_plan_response(bridge, empty_state, override_cfg=override_cfg, serialize_with_state=False)
+            fast_state = bridge.state_cache.refresh_cached_economy(cached)
+            return _build_plan_response(bridge, fast_state, override_cfg=override_cfg, serialize_with_state=False)
 
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
         fast_resume = is_post_gate_fast_resume(bridge.ctx)
+        planets_only = fast_resume and not session.force_refresh and can_use_fast_resume_planets_only(bridge.ctx)
         eff_inc_b = (
-            True
-            if session.force_refresh
-            else should_fetch_planet_buildings(bridge.ctx, include_buildings=True, now_mono=session.now_mono)
+            False
+            if planets_only
+            else (
+                True
+                if session.force_refresh
+                else should_fetch_planet_buildings(bridge.ctx, include_buildings=True, now_mono=session.now_mono)
+            )
         )
-        eff_inc_h = True if session.force_refresh else should_fetch_home_page(bridge.ctx, now_mono=session.now_mono)
+        eff_inc_h = (
+            False
+            if planets_only
+            else (True if session.force_refresh else should_fetch_home_page(bridge.ctx, now_mono=session.now_mono))
+        )
         state = session.cached_or_fetch(
             include_buildings=eff_inc_b,
             include_research=False,
@@ -140,10 +163,9 @@ def _cmd_plan(bridge: BrowserBridgeFacade, params: PlanParams) -> dict[str, obje
             include_home=eff_inc_h,
             priority="normal",
         )
-        if fast_resume:
-            consume_post_gate_fast_resume(bridge.ctx)
-        elif (
-            bridge.sync_spio_if_unread_ex(
+        if (
+            not fast_resume
+            and bridge.sync_spio_if_unread_ex(
                 None,
                 state,
                 priority="normal",
@@ -201,8 +223,13 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
             if (not fast_resume and has_post_gate_deferred_syncs(ctx))
             else PostGateSyncPermit()
         )
-        eff_inc_b = should_fetch_planet_buildings(ctx, include_buildings=True, now_mono=session.now_mono)
-        eff_inc_h = should_fetch_home_page(ctx, now_mono=session.now_mono)
+        planets_only = fast_resume and can_use_fast_resume_planets_only(ctx)
+        eff_inc_b = (
+            False
+            if planets_only
+            else should_fetch_planet_buildings(ctx, include_buildings=True, now_mono=session.now_mono)
+        )
+        eff_inc_h = False if planets_only else should_fetch_home_page(ctx, now_mono=session.now_mono)
         client = session.get_client()
         inc_r = (
             False
@@ -235,10 +262,7 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
                 fetched_home=eff_inc_h,
                 observed_active_planet=bool(client.last_snapshot_observed_active_planet),
             )
-            if fast_resume:
-                consume_post_gate_fast_resume(ctx)
-                bridge.lifecycle.persist_runtime_state()
-            else:
+            if not fast_resume:
                 if bridge.sync_spio_if_unread(client, state, priority="normal") > 0:
                     state = bridge.state_cache.record_state(
                         state,
@@ -303,6 +327,7 @@ def register_planning_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -
     registry.command(
         "plan",
         needs_browser=True,
+        needs_browser_fn=lambda p: p.refresh is not False,
         mutates=False,
         summary="Compute prioritized next actions for the active planner mode.",
         params=PlanParams,

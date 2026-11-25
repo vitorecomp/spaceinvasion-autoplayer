@@ -21,6 +21,7 @@ from backend.runtime.bridge._ledgers_plan_eval import EVENT_GATE_CLEARED, EVENT_
 from backend.runtime.bridge._lifecycle_gates import (
     GATE_RESUMING_TIMEOUT_SECONDS,
     is_post_gate_fast_resume,
+    note_executed_action_for_gate_ledger,
 )
 from backend.session.auth import AntiBotChallengeError
 from backend.session.executor import ExecutionResult
@@ -246,6 +247,7 @@ def test_post_gate_fast_resume_skips_slow_auxiliary_syncs_once_and_recovers_on_e
             assert is_post_gate_fast_resume(bridge.ctx) is True
 
             # First successful state read uses fast resume: skips research/shipyard & aux syncs
+            # and stays armed until the first executed action (so dashboard/state reads don't burn it)
             bridge.get_state(include_buildings=True)
             assert calls[-1] == (True, False, False)
             assert m_uni.call_count == 0
@@ -253,10 +255,11 @@ def test_post_gate_fast_resume_skips_slow_auxiliary_syncs_once_and_recovers_on_e
             assert m_merch.call_count == 0
             assert m_sp.call_count == 0
             assert spio_mock.call_count == 0
-            assert is_post_gate_fast_resume(bridge.ctx) is False
+            assert is_post_gate_fast_resume(bridge.ctx) is True
 
-            # Following ticks drain the 4 skipped post-gate syncs strictly one per tick:
-            # research -> shipyard -> merchant -> space_pass.
+            # First executed action clears fast-resume; following ticks drain the 4 deferred syncs 1 per tick
+            note_executed_action_for_gate_ledger(bridge.ctx, "BUILD")
+            assert is_post_gate_fast_resume(bridge.ctx) is False
             bridge.ctx.last_snapshot_at = -1e9
             bridge.ctx.last_home_at = None
             bridge.get_state(include_buildings=True)

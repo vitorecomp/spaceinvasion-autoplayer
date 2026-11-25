@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.galaxy import GalaxyNavigator
@@ -16,6 +18,26 @@ class ClientCompatMixin:
     _guards: PageGuardChecker
     _frames: FrameNavigator
     _galaxy: GalaxyNavigator
+
+    @property
+    def last_message_ui_warnings(self) -> tuple[str, ...]:
+        return self._state.last_message_ui_warnings
+
+    @property
+    def main_window_handle(self) -> str:
+        return self._state.main_window_handle
+
+    @main_window_handle.setter
+    def main_window_handle(self, value: str) -> None:
+        self._state.main_window_handle = str(value or "")
+
+    @property
+    def _driver_lock(self) -> threading.RLock:
+        return self._state.driver_lock
+
+    @_driver_lock.setter
+    def _driver_lock(self, value: threading.RLock) -> None:
+        self._state.driver_lock = value
 
     def _pace(self, *, priority: str = "normal", cost: int = 1) -> float:
         return self._state.pace(priority=priority, cost=cost)

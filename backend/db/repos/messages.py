@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 import math
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import Select, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from backend.db.dto import GameMessageRecord, RecycleHarvestSummary, RecycleReportRecord
-from backend.db.models import GameMessage, RecycleReport
+from backend.db.models import BattleReport, GameMessage, RecycleReport, SpyReportRecord
 from backend.db.repos._helpers import (
     affected_rows,
     clamp_limit,
@@ -178,6 +178,58 @@ class MessagesRepository:
             .all()
         )
         return tuple(msg_to_dto(r) for r in rows if not FRACTION_ONLY_RE.fullmatch(r.body_text.strip()))
+
+    def list_complete_server_msg_ids(
+        self,
+        *,
+        folder_type: str | None = None,
+        limit: int = 500,
+    ) -> frozenset[str]:
+        """Return server_msg_ids whose full body/report is already stored in PostgreSQL."""
+        lim = clamp_limit(limit, 500, max_limit=2000)
+        f_low = sanitize_text(folder_type or "", 32).strip().lower()
+        ids: set[str] = set()
+
+        def _collect(stmt: Select[str]) -> None:
+            for val in self._session.execute(stmt).scalars().all():
+                s = str(val or "").strip()
+                if s:
+                    ids.add(s)
+
+        gm_stmt = select(GameMessage.server_msg_id).where(GameMessage.server_msg_id != "")
+        if f_low and f_low != "inbox":
+            gm_stmt = gm_stmt.where(GameMessage.folder_type == f_low)
+        gm_stmt = gm_stmt.where(
+            or_(
+                GameMessage.deleted_in_game == 1,
+                GameMessage.category.in_(("fleet_return", "fleet_transport")),
+                func.length(GameMessage.body_text) >= 120,
+            )
+        )
+        _collect(gm_stmt.order_by(GameMessage.ingested_ts.desc(), GameMessage.id.desc()).limit(lim))
+
+        if f_low in ("", "spio", "inbox"):
+            _collect(
+                select(SpyReportRecord.server_msg_id)
+                .where(SpyReportRecord.server_msg_id != "")
+                .order_by(SpyReportRecord.ts.desc(), SpyReportRecord.id.desc())
+                .limit(lim)
+            )
+        if f_low in ("", "battle", "inbox"):
+            _collect(
+                select(BattleReport.server_msg_id)
+                .where(BattleReport.server_msg_id != "")
+                .order_by(BattleReport.ts.desc(), BattleReport.id.desc())
+                .limit(lim)
+            )
+        if f_low in ("", "fleet", "inbox"):
+            _collect(
+                select(RecycleReport.server_msg_id)
+                .where(RecycleReport.server_msg_id != "")
+                .order_by(RecycleReport.ts.desc(), RecycleReport.id.desc())
+                .limit(lim)
+            )
+        return frozenset(ids)
 
     def list_recycle_reports(
         self,
