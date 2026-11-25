@@ -84,8 +84,8 @@ def test_is_low_value_flight_classification_and_override() -> None:
     assert is_low_value_flight(kind="RECYCLE", priority="P2", rph=150_000.0, r_hi=150_000.0) is False
     assert is_low_value_flight(kind="RECYCLE", priority="P2", rph=220_000.0, r_hi=150_000.0) is False
 
-    # P2 ATTACK below R_hi is low-value; >= R_hi is high-value.
-    assert is_low_value_flight(kind="ATTACK", priority="P2", rph=80_000.0, r_hi=150_000.0) is True
+    # ATTACK is never low-value regardless of rph vs R_hi.
+    assert is_low_value_flight(kind="ATTACK", priority="P2", rph=80_000.0, r_hi=150_000.0) is False
     assert is_low_value_flight(kind="ATTACK", priority="P2", rph=180_000.0, r_hi=150_000.0) is False
 
     # Own-planet TRANSPORT flights (hub convoy, supply, loan) are never low-value regardless of rph vs R_hi.
@@ -215,3 +215,60 @@ def test_summarize_slot_yardstick_history_fallback_and_legacy_switch() -> None:
     assert no_hist_snap.colony_for(101).R_hi is None
     assert no_hist_snap.colony_for(101).cap_active is False
     assert no_hist_snap.colony_for(101).low_cap == 9
+
+
+def test_in_flight_attack_never_counts_as_low_class() -> None:
+    p1 = _planet(101, "02:380:12", b10=13, ships={"s11": 20})
+    queues = (
+        QueueJob(
+            category="fleet",
+            name="Attack → [02:357:08]",
+            remaining_text="2h",
+            remaining_seconds=7200.0,
+            origin_coords="02:380:12",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Recycle → [02:360:05]",
+            remaining_text="2h",
+            remaining_seconds=7200.0,
+            origin_coords="02:380:12",
+        ),
+    )
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=1_700_000_000.0,
+        active_planet_id=101,
+        planets=(p1,),
+        active_queues=queues,
+        raid_stats={
+            "slot_yardstick_history": {
+                "empire": {
+                    "hi_count_24h": 10,
+                    "hi_rt_count": 10,
+                    "hi_mean_rt_h": 2.0,
+                    "r_hi": 200_000.0,
+                    "r_hi_count": 10,
+                },
+                "by_planet": {
+                    "101": {
+                        "hi_count_24h": 10,
+                        "hi_rt_count": 10,
+                        "hi_mean_rt_h": 2.0,
+                        "r_hi": 200_000.0,
+                        "r_hi_count": 10,
+                    }
+                },
+                "recent_classes": [
+                    {"pid": 101, "kind": "ATTACK", "target_coords": "02:357:08", "slot_class": "low"},
+                    {"pid": 101, "kind": "RECYCLE", "target_coords": "02:360:05", "slot_class": "low"},
+                ],
+            }
+        },
+    )
+    c101 = summarize_slot_yardstick(st, StrategyConfig(slot_yardstick_enabled=True)).colony_for(101)
+    assert c101 is not None
+    assert c101.in_flight_high == 1
+    assert c101.in_flight_low == 1
