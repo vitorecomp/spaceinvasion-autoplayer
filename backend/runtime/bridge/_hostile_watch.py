@@ -13,7 +13,7 @@ import time
 from backend.core.hostile_alerts import (
     alert_remaining_seconds,
     alert_watch_key,
-    is_enemy_spy_alert,
+    is_harmless_enemy_alert,
     is_hostile_attack_alert,
 )
 from backend.core.model import GameState
@@ -207,7 +207,9 @@ def record_hostile_watch_and_alerts(
 ) -> None:
     """Record watch-window state and dispatch hostile fleet phone alerts."""
     sync_hostile_watch_state(ctx, state, fetched_home=fetched_home, now_ts=now_ts)
-    if not (fetched_home or any((bool(fa.hostile) or is_enemy_spy_alert(fa)) for fa in (state.fleet_alerts or ()))):
+    if not (
+        fetched_home or any((bool(fa.hostile) or is_harmless_enemy_alert(fa)) for fa in (state.fleet_alerts or ()))
+    ):
         return
     try:
         notify_hostile_fleet_alerts(ctx, state=state)

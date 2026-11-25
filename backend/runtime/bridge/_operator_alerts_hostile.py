@@ -11,6 +11,7 @@ from backend.core.hostile_alerts import (
     alert_remaining_seconds,
     alert_watch_key,
     is_enemy_spy_alert,
+    is_harmless_enemy_alert,
     normalize_alert_mission,
 )
 from backend.core.model import FleetAlert, GameState, PlanetState
@@ -142,7 +143,7 @@ def build_hostile_fleet_alert_text(
     uni_label: str,
     utc_str: str,
 ) -> tuple[str, str]:
-    """Build operator phone-alert `(title, body)` for one enemy ``ATTACK`` or ``SPY`` row."""
+    """Build operator phone-alert `(title, body)` for one enemy ``ATTACK``, ``SPY``, or harmless non-attack row."""
     mission = normalize_alert_mission(alert.mission)
     attacker = redact_text(str(alert.attacker or "").strip())[:48]
     if not attacker:
@@ -164,6 +165,14 @@ def build_hostile_fleet_alert_text(
         return title, body
 
     prefix = "Reminder: enemy" if phase == "reminder" else "Enemy"
+    if is_harmless_enemy_alert(alert):
+        title = f"SpaceInvasion enemy {mission} detected" + (" (reminder)" if phase == "reminder" else "")
+        body = (
+            f"{prefix} {mission} by {who_txt} targeting {planet_txt} — arrival {arrival_txt}, "
+            f"ships: {ships_txt}. No escape dispatched. ({uni_label}, {utc_str})"
+        )
+        return title, body
+
     title = f"HOSTILE {mission} on SpaceInvasion" + (" (reminder)" if phase == "reminder" else "")
     body = (
         f"{prefix} {mission} by {who_txt} targeting {planet_txt} — arrival {arrival_txt}, "
@@ -173,7 +182,7 @@ def build_hostile_fleet_alert_text(
 
 
 def _is_alert_relevant_enemy(alert: FleetAlert) -> bool:
-    return bool(alert.hostile) or is_enemy_spy_alert(alert) or str(alert.source or "").strip().lower() == "fadata"
+    return bool(alert.hostile) or is_harmless_enemy_alert(alert) or str(alert.source or "").strip().lower() == "fadata"
 
 
 def step_hostile_fleet_alerts(

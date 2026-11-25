@@ -18,6 +18,8 @@ from backend.core.hostile_alerts import (
     HOSTILE_WATCH_META_KEY,
     effective_non_escape_slots,
     escape_reserved_slots_for_planet,
+    is_harmless_enemy_alert,
+    is_hostile_attack_alert,
     plan_ready_escape_targets,
     resolve_starbase_hub_planet_id,
     should_launch_escape_now,
@@ -37,6 +39,7 @@ from backend.db.config_store import save_strategy_config
 from backend.parsing import build_tutorial_escape_capture, parse_home_metadata
 from backend.planner.heuristics import plan_actions
 from backend.runtime.bridge import GameApiBridge
+from backend.runtime.bridge._state_freshness import home_refresh_cooldown_seconds
 from backend.runtime.bridge.operator_alerts import (
     bind_operator_alert_hooks,
     evaluate_operator_alerts,
@@ -572,5 +575,87 @@ def test_task_f_slot_reservation_with_starbases_and_task_g_tutorial_capture() ->
             assert bridge.ctx.db is not None
             with psycopg.connect(dsn, autocommit=True) as conn:
                 assert conn.execute("SELECT value FROM meta WHERE key='tutorial_escape_capture'").fetchone() is None
+        finally:
+            bridge.close()
+
+
+def test_harmless_enemy_missions_phone_alert_only_no_escape_and_unknown_attacks() -> None:
+    now_ts = 1_795_000_000.0
+    hub = _planet(401, "StarHub", "02:380:12", b8=10, b10=13, s16=27)
+    col = _planet(402, "Col", "02:380:13", b8=2, b10=4, s16=0)
+    harmless_html = (
+        "<script>var faData = ["
+        '{"title":"Enemy","type":"enemy","rows":['
+        '{"id":801,"t":600,"a":"RECYCLE","start":"[02:390:01] A","dest":"[02:380:12] StarHub","user":[10,"RecGuy"],"tt":"5x Recycler"},'
+        '{"id":802,"t":900,"a":"TRANSPORT","start":"[02:390:02] B","dest":"[02:380:12] StarHub","user":[11,"TrnGuy"],"tt":"2x Small transport"},'
+        '{"id":803,"t":1200,"a":"STATION","start":"[02:390:03] C","dest":"[02:380:12] StarHub","user":[12,"StGuy"],"tt":"1x Large transport"}'
+        "]}"
+        "];</script>"
+    )
+    _pid, _spd, _nb, _qs, alerts = parse_home_metadata(harmless_html, origin_coords="02:380:12", now_ts=now_ts)
+    assert len(alerts) == 3
+    assert [a.mission for a in alerts] == ["RECYCLE", "TRANSPORT", "STATION"]
+    assert all(not a.hostile for a in alerts)
+    assert all(is_harmless_enemy_alert(a) for a in alerts)
+    assert not any(is_hostile_attack_alert(a) for a in alerts)
+
+    st_harmless = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Hero",
+        active_planet_id=401,
+        planets=(hub, col),
+        researches={},
+        fleet_alerts=tuple(alerts),
+        timestamp=now_ts,
+    )
+    assert home_refresh_cooldown_seconds(st_harmless) == 300.0
+    plan_harmless = plan_actions(st_harmless, config=StrategyConfig(allow_fleetsave=True), now_ts=now_ts)
+    assert not any(a.kind in ("ALERT_HOSTILE", "ESCAPE_FLIGHT") for a in plan_harmless)
+
+    harness = get_shared_pg_harness()
+    dsn = harness.create_database(prefix="sb_harmless", from_template=True)
+    calls: list[dict[str, object]] = []
+
+    def _sender(**kwargs: object) -> tuple[bool, str | None]:
+        calls.append(dict(kwargs))
+        return True, None
+
+    with tempfile.TemporaryDirectory(prefix="si_sb_harm_") as td:
+        bridge = _new_bridge(dsn, Path(td), cfg=StrategyConfig(allow_fleetsave=True))
+        try:
+            env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
+            with patch.dict(os.environ, env, clear=False):
+                bind_operator_alert_hooks(bridge.ctx, sender=_sender, clock=lambda: now_ts, sync_dispatch=True)
+                bridge.state_cache.record_state(st_harmless, fetched_home=True)
+                assert len(calls) == 3
+                titles = [str(c["title"]) for c in calls]
+                bodies = [str(c["message"]) for c in calls]
+                assert all("hostile" not in t.lower() for t in titles)
+                assert all("No escape dispatched." in b for b in bodies)
+                for expected_m in ("RECYCLE", "TRANSPORT", "STATION"):
+                    assert any(expected_m in b for b in bodies)
+
+                # Unknown enemy mission still parses as hostile attack and triggers escape + rapid polling.
+                unk_html = (
+                    "<script>var faData = ["
+                    '{"title":"Enemy","type":"enemy","rows":['
+                    '{"id":804,"t":600,"a":"UNKNOWN_RAID","start":"[02:390:04] D","dest":"[02:380:12] StarHub","user":[13,"UnkGuy"],"tt":"10x Battleship"}'
+                    "]}"
+                    "];</script>"
+                )
+                _pid2, _spd2, _nb2, _qs2, unk_alerts = parse_home_metadata(
+                    unk_html, origin_coords="02:380:12", now_ts=now_ts + 10.0
+                )
+                assert len(unk_alerts) == 1
+                assert unk_alerts[0].hostile is True
+                assert is_hostile_attack_alert(unk_alerts[0]) is True
+                st_unk = replace(st_harmless, fleet_alerts=tuple(unk_alerts), timestamp=now_ts + 10.0)
+                assert home_refresh_cooldown_seconds(st_unk) == 30.0
+                unk_plan = plan_actions(st_unk, config=StrategyConfig(allow_fleetsave=True), now_ts=now_ts + 10.0)
+                assert any(a.kind == "ESCAPE_FLIGHT" and a.executable_now for a in unk_plan)
+                bridge.state_cache.record_state(st_unk, fetched_home=True)
+                assert len(calls) == 4
+                assert "HOSTILE UNKNOWN_RAID" in str(calls[3]["title"])
         finally:
             bridge.close()

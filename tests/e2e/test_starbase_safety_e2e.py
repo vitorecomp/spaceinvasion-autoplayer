@@ -171,6 +171,79 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             self.assertEqual(launch["target_coords"], "02:380:13")
             self.assertEqual(launch["mission"], "5")
             self.assertEqual(launch["ships"].get("s16"), 27)
+            self.assertEqual(
+                launch.get("cargo"),
+                {"pig_iron": 50_000, "metal": 40_000, "kryptonite": 30_000, "spice": 79_500},
+            )
+
+    def test_e2e_harmless_recycle_transport_station_phone_only_unknown_escapes_and_cargo_priority(self) -> None:
+        clock = FakeClock(initial=datetime(2026, 11, 25, 12, 0, 0, tzinfo=_BERLIN).timestamp())
+        srv = _two_planet_starbase_server(clock)
+        # Set constrained fleet capacity (1x s1 + 1x s16) and large stocks so Metal->Kryp->Spice->Pig priority shows.
+        srv.planets[101]["ships"] = {"s16": 1, "s1": 1}
+        srv.planets[101]["resources"] = [2_000_000, 1_500_000, 2_500_000, 1_500_000]
+        srv.own_fadata_rows = []
+        phone_calls: list[dict[str, object]] = []
+
+        def _sender(**kwargs: object) -> tuple[bool, str | None]:
+            phone_calls.append(dict(kwargs))
+            return True, None
+
+        srv.enemy_fadata_rows = [
+            json.dumps(
+                {
+                    "id": 9401 + idx,
+                    "t": 300 + idx * 60,
+                    "a": mission,
+                    "start": "[02:392:05] Visitor",
+                    "dest": "[02:380:12] StarHub",
+                    "user": [99 + idx, f"Peer{mission}"],
+                    "tt": "1x Small transport",
+                }
+            )
+            for idx, mission in enumerate(("RECYCLE", "TRANSPORT", "STATION"))
+        ]
+        cfg = StrategyConfig(allow_fleetsave=True, operator_alert_repeat_minutes=30, operator_alert_idle_minutes=0)
+        env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
+        with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
+            assert h.bridge is not None
+            bind_operator_alert_hooks(h.bridge.ctx, sender=_sender, clock=clock.time, sync_dispatch=True)
+            h.api.get_state(include_buildings=False)
+
+            self.assertEqual(len(phone_calls), 3)
+            for call, m in zip(phone_calls, ("RECYCLE", "TRANSPORT", "STATION"), strict=True):
+                self.assertNotIn("HOSTILE", str(call["title"]))
+                self.assertIn(m, str(call["message"]))
+                self.assertIn("No escape dispatched.", str(call["message"]))
+
+            plan_harmless = h.api.send_command({"command": "plan", "refresh": False})["actions"]
+            self.assertFalse(any(a["kind"] in ("ALERT_HOSTILE", "ESCAPE_FLIGHT") for a in plan_harmless))
+
+            # Unknown mission -> counts as attack -> alerts phone + escapes loading Metal first, then Kryptonite.
+            srv.enemy_fadata_rows.append(
+                json.dumps(
+                    {
+                        "id": 9499,
+                        "t": 300,
+                        "a": "RAIDX",
+                        "start": "[02:392:09] UnknownFoe",
+                        "dest": "[02:380:12] StarHub",
+                        "user": [150, "UnkAttacker"],
+                        "tt": "5x Battleship",
+                    }
+                )
+            )
+            clock.advance(310.0)
+            tick = h.api.send_command({"command": "tick_once", "dry_run": False})
+            self.assertTrue(tick.get("executed"))
+            self.assertEqual(tick["action"]["kind"], "ESCAPE_FLIGHT")
+            self.assertEqual(len(srv.launched_fleets), 1)
+            cargo = srv.launched_fleets[0].get("cargo", {})
+            self.assertEqual(cargo.get("metal"), 1_500_000)
+            self.assertEqual(cargo.get("kryptonite"), 2_005_500)
+            self.assertEqual(cargo.get("spice", 0), 0)
+            self.assertEqual(cargo.get("pig_iron", 0), 0)
+            self.assertTrue(any("HOSTILE RAIDX" in str(c["title"]) for c in phone_calls))
 
     def test_e2e_enemy_spy_no_escape_unparsable_dest_dry_step2_and_tutorial_capture(self) -> None:
         clock = FakeClock(initial=datetime(2026, 11, 25, 12, 0, 0, tzinfo=_BERLIN).timestamp())

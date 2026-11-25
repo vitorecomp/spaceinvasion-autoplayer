@@ -30,6 +30,7 @@ from backend.session.executor._fleet_step2_checks import (
     check_confirm_response_blocks,
     check_step1_response_blocks,
 )
+from backend.session.executor._fleet_step2_escape import resolve_escape_step2_cargo
 from backend.session.executor._planet_state import read_overview_from_action_page
 from backend.session.executor._protocols import (
     BrowserClientLike,
@@ -122,6 +123,13 @@ class FleetMissionDispatcher:
                 coords_s=coords_s,
                 target_coords=f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}",
             )
+        eff_cargo = (
+            resolve_escape_step2_cargo(
+                state, act, send_html=send_html, send_soup=send_soup, form_css=form_css, ships_to_send=ships_to_send
+            )
+            if mission_kind == "ESCAPE"
+            else cargo
+        )
         nav_token2, step2_abort = submit_step2_launch(
             self._ctx,
             client,
@@ -131,7 +139,7 @@ class FleetMissionDispatcher:
             form_css=form_css,
             mission_kind=mission_kind,
             tname_s=tname_s,
-            cargo_resources=cargo,
+            cargo_resources=eff_cargo,
         )
         if step2_abort is not None:
             return step2_abort
@@ -166,7 +174,7 @@ class FleetMissionDispatcher:
             t_sys=t_sys,
             t_pos=t_pos,
             coords_s=coords_s,
-            cargo_resources=cargo,
+            cargo_resources=eff_cargo,
             slot_status=slot_status,
         )
 

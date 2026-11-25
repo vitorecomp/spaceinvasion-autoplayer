@@ -3857,6 +3857,125 @@ class TestActionExecutor(unittest.TestCase):
             r_save.click.assert_called_once()
             launch_el.click.assert_called_once()
 
+    def test_escape_flight_step2_fills_live_cargo_priority_order_and_fuel_headroom(self) -> None:
+        step1_esc_html = (
+            '<html><body><form name="fleet" action="indexInternal.es?action=internalSendFleet" method="POST">'
+            '<input type="text" name="ship_1" value="0"/>'
+            '<input type="text" name="ship_16" value="0"/>'
+            '<input type="text" name="gal" value="2"/><input type="text" name="sun" value="380"/><input type="text" name="pla" value="8"/>'
+            '<input type="submit" value="Continue"/></form></body></html>'
+        )
+
+        def _mk_inp(init_val: str = "0") -> MagicMock:
+            el = MagicMock()
+            el.value = init_val
+
+            def _sk(v: str) -> None:
+                el.value = v
+
+            def _clear() -> None:
+                el.value = ""
+
+            el.send_keys.side_effect = _sk
+            el.clear.side_effect = _clear
+            el.get_attribute.side_effect = lambda k: el.value if k == "value" else ""
+            return el
+
+        for cap_val, exp_cargo in (
+            (25_000_000, {"fleet_met": "18265986", "fleet_kry": "6725847", "fleet_spi": "0", "fleet_roh": "0"}),
+            (
+                119_797_780,
+                {"fleet_met": "18265986", "fleet_kry": "29596183", "fleet_spi": "37463408", "fleet_roh": "610358"},
+            ),
+        ):
+            step2_real_html = (
+                "<html><body>"
+                '<div id="roheisen">610.358</div><div id="metall">18.265.986</div>'
+                '<div id="kryptonit">29.596.183</div><div id="spice">37.471.575</div>'
+                '<form id="fleet" action="indexInternal.es?action=internalSendFleetFinish" method="POST">'
+                f'<input type="hidden" name="capacity" value="{cap_val}"/>'
+                '<input type="radio" name="todo" value="TRANSPORT"/>'
+                '<input type="radio" name="todo" value="SAVE"/>'
+                '<input type="text" name="fleet_roh" value="0"/>'
+                '<input type="text" name="fleet_met" value="0"/>'
+                '<input type="text" name="fleet_kry" value="0"/>'
+                '<input type="text" name="fleet_spi" value="0"/>'
+                '<input id="goButton" class="fleet-start-button" type="button" value="LAUNCH"/>'
+                "</form>"
+                f'<script>SI_TPL.sendFleet={{"fuel":8167,"capacity":{cap_val}}};</script>'
+                "</body></html>"
+            )
+            s1_el, s16_el = _mk_inp(), _mk_inp()
+            gal_el, sun_el, pla_el = _mk_inp(), _mk_inp(), _mk_inp()
+            cont_el, launch_el = MagicMock(), MagicMock()
+            cargo_els = {}
+            for fn in ("fleet_roh", "fleet_met", "fleet_kry", "fleet_spi"):
+                cel = _mk_inp("0")
+                cel.get_attribute.side_effect = lambda k, _cel=cel, _fn=fn: (
+                    _fn if k == "name" else (_cel.value if k == "value" else "")
+                )
+                cargo_els[fn] = cel
+            r_trn, r_save = MagicMock(), MagicMock()
+            r_trn.get_attribute.side_effect = lambda k: {"name": "todo", "value": "TRANSPORT", "id": ""}.get(k, "")
+            r_trn.is_selected.return_value = False
+            r_save.get_attribute.side_effect = lambda k: {"name": "todo", "value": "SAVE", "id": ""}.get(k, "")
+            r_save.is_selected.return_value = False
+
+            drv = MagicMock()
+            by_name_els = {"ship_1": [s1_el], "ship_16": [s16_el]}
+            by_name_el = {"gal": gal_el, "sun": sun_el, "pla": pla_el}
+
+            def _find_elements(
+                by: str,
+                sel: str,
+                _by_name: dict[str, list[MagicMock]] = by_name_els,
+                _c_els: dict[str, MagicMock] = cargo_els,
+                _r_trn: MagicMock = r_trn,
+                _r_save: MagicMock = r_save,
+            ) -> list[MagicMock]:
+                if by == "name":
+                    return _by_name.get(sel, [])
+                if 'type="radio"' in sel:
+                    return [_r_trn, _r_save]
+                return [_c_els["fleet_roh"], _c_els["fleet_met"], _c_els["fleet_kry"], _c_els["fleet_spi"]]
+
+            drv.find_elements.side_effect = _find_elements
+            drv.find_element.side_effect = lambda by, sel, _bn=by_name_el, _lb=launch_el, _cb=cont_el: (
+                _bn[sel] if by == "name" else (_lb if "goButton" in sel else _cb)
+            )
+            planet = PlanetState(
+                planet_id=12476,
+                name="Hub",
+                coords="02:380:12",
+                planet_type="normal",
+                temperature=20,
+                fields_used=50,
+                fields_max=250,
+                resources=Resources(pig_iron=1, metal=2, kryptonite=3, spice=4),
+                storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+                energy=EnergyBalance(500, 200),
+                ships={"s1": 10, "s16": 20},
+            )
+            st = GameState(31, 103603, "u", 1000.0, (planet,), active_planet_id=12476)
+            cli = MagicMock(spec=GameBrowserClient)
+            cli.driver = drv
+            cli.navigate_menu.return_value = step1_esc_html
+            cli._wait_frame_ready.side_effect = [step2_real_html, "<html><body>Dispatched</body></html>"]
+            cli.read_planets_overview.return_value = st
+
+            ex = ActionExecutor(dry_run=False, allow_fleetsave=True, action_delay_range=(0.0, 0.0))
+            res = ex.execute_action(
+                cli,
+                st,
+                PlannedAction(
+                    "P0", "ESCAPE_FLIGHT", 12476, "02:380:12", "Save -> 02:380:08", "Escape", executable_now=True
+                ),
+            )
+            self.assertTrue(res.executed, msg=res.message)
+            for fn, expected in exp_cargo.items():
+                self.assertEqual(cargo_els[fn].value, expected, msg=f"cap={cap_val} field={fn}")
+            launch_el.click.assert_called_once()
+
     def test_attackzone_forbidden_and_missing_step2_mission_radios_return_6h_target_cooldown(self) -> None:
         from dataclasses import replace as dc_replace
         from backend.session import executor as ex_mod

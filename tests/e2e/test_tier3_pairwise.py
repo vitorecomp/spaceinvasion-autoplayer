@@ -710,8 +710,11 @@ class TestTier3Pairwise(unittest.TestCase):
             self.assertFalse(esc["executable_now"])
             self.assertEqual(esc["wait_eta"], "Ready")
             self.assertEqual(esc["duration_text"], "Instant")
-            # Cargo prioritizes Spice -> Metal -> Kryptonite -> Pig iron and respects fuel reserve
-            self.assertEqual(esc["cost"]["spice"], 20000 - 1500)
+            # Cargo prioritizes Metal -> Kryptonite -> Spice -> Pig iron and respects fuel reserve
+            self.assertEqual(esc["cost"]["metal"], 24000 - 1500)
+            self.assertEqual(esc["cost"]["kryptonite"], 0)
+            self.assertEqual(esc["cost"]["spice"], 0)
+            self.assertEqual(esc["cost"]["pig_iron"], 0)
 
             h.api.send_command({"command": "update_config", "config": {"allow_fleetsave": True}})
             plan_on = h.api.send_command({"command": "plan"})["actions"]

@@ -130,7 +130,7 @@ class TestCombatInvariants(unittest.TestCase):
 
     def test_escape_flight_packing_priority_and_hostile_p0_dispatch_semantics(self) -> None:
         # Stationary Solar cells (s9) must be excluded from mobile Escape flights by default,
-        # and cargo packs in value-density order: Spice (minus fuel reserve) -> Metal -> Kryptonite -> Pig iron.
+        # and cargo packs in priority order: Metal -> Kryptonite -> Spice -> Pig iron.
         planet = _make_planet(
             planet_id=101,
             coords="02:380:12",
@@ -142,11 +142,11 @@ class TestCombatInvariants(unittest.TestCase):
         self.assertEqual(plan.ships, {"s1": 1})
         self.assertNotIn("s9", plan.ships)
         rem = plan.total_capacity - plan.fuel_reserved_spice
-        self.assertGreater(rem, 1_000 + 4_000)
-        self.assertLess(rem, 1_000 + 4_000 + 3_000)
-        self.assertEqual(plan.cargo.spice, 1_000)
+        self.assertGreater(rem, 4_000)
+        self.assertLess(rem, 4_000 + 3_000)
         self.assertEqual(plan.cargo.metal, 4_000)
-        self.assertEqual(plan.cargo.kryptonite, rem - 5_000)
+        self.assertEqual(plan.cargo.kryptonite, rem - 4_000)
+        self.assertEqual(plan.cargo.spice, 0)
         self.assertEqual(plan.cargo.pig_iron, 0)
 
         # Without mobile cargo ships (only stationary s9), Escape flight is not feasible.

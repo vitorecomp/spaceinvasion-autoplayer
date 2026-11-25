@@ -643,7 +643,10 @@ class TestTier4Workflows(unittest.TestCase):
             self.assertEqual(esc["wait_eta"], "Ready")
             self.assertEqual(esc["duration_text"], "Instant")
             self.assertFalse(esc["executable_now"])
-            self.assertEqual(esc["cost"]["spice"], 20000 - 1500)
+            self.assertEqual(esc["cost"]["metal"], 22500)
+            self.assertEqual(esc["cost"]["kryptonite"], 0)
+            self.assertEqual(esc["cost"]["spice"], 0)
+            self.assertEqual(esc["cost"]["pig_iron"], 0)
 
             dash_hostile = h.get_dashboard(refresh=0)
             hostile_alerts = [a for a in dash_hostile["state"].get("fleet_alerts", []) if a.get("hostile")]

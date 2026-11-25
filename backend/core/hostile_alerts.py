@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 import math
 import re
 
-from backend.core._model_types import FleetAlert, GameState, PlanetState
+from backend.core._model_types import FleetAlert, GameState, PlanetState, Resources
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 
@@ -15,6 +15,10 @@ ESCAPE_IMMEDIATE_WINDOW_SECONDS: float = 3600.0
 ESCAPE_DEFERRED_LEAD_SECONDS: float = 1200.0
 HOSTILE_WATCH_META_KEY: str = "hostile_watch_first_rem_by_key"
 _SPY_MISSIONS: frozenset[str] = frozenset({"SPY", "SPIONAGE", "SPIO", "SPYING"})
+_RECYCLE_MISSIONS: frozenset[str] = frozenset({"RECYCLE", "RECYCLING", "RECY"})
+_TRANSPORT_MISSIONS: frozenset[str] = frozenset({"TRANSPORT", "TRAN"})
+_STATION_MISSIONS: frozenset[str] = frozenset({"STATION", "STATIONING", "STAT"})
+HARMLESS_ENEMY_MISSIONS: frozenset[str] = frozenset({"SPY", "RECYCLE", "TRANSPORT", "STATION"})
 _BRACKETED_COORD_RE: re.Pattern[str] = re.compile(r"\[(\d{1,2}:\d{1,3}:\d{1,2})\]", re.ASCII)
 
 
@@ -23,6 +27,12 @@ def normalize_alert_mission(raw_mission: object) -> str:
     raw_u = str(raw_mission or "").strip().upper()
     if raw_u in _SPY_MISSIONS:
         return "SPY"
+    if raw_u in _RECYCLE_MISSIONS:
+        return "RECYCLE"
+    if raw_u in _TRANSPORT_MISSIONS:
+        return "TRANSPORT"
+    if raw_u in _STATION_MISSIONS:
+        return "STATION"
     return raw_u or "ATTACK"
 
 
@@ -31,9 +41,14 @@ def is_enemy_spy_alert(alert: FleetAlert) -> bool:
     return normalize_alert_mission(alert.mission) == "SPY"
 
 
+def is_harmless_enemy_alert(alert: FleetAlert) -> bool:
+    """Return True when ``alert`` is a harmless non-attack enemy mission (`SPY`/`RECYCLE`/`TRANSPORT`/`STATION`)."""
+    return normalize_alert_mission(alert.mission) in HARMLESS_ENEMY_MISSIONS
+
+
 def is_hostile_attack_alert(alert: FleetAlert) -> bool:
-    """Return True when ``alert`` represents an incoming non-spy hostile fleet."""
-    if is_enemy_spy_alert(alert):
+    """Return True when ``alert`` represents an incoming non-harmless hostile fleet (unknown counts as attack)."""
+    if is_harmless_enemy_alert(alert):
         return False
     return bool(alert.hostile) or str(alert.source or "").strip().lower() == "fadata"
 
@@ -225,3 +240,37 @@ def pick_escape_destination(state: GameState, origin: PlanetState, *, prefer_hub
         if hub_match is not None:
             return str(hub_match.coords or "")
     return str(others[0].coords or origin.coords or "")
+
+
+def pack_escape_cargo(
+    resources: Resources,
+    capacity: int,
+    *,
+    fuel_reserve_spice: int = 500,
+) -> Resources:
+    """Pack escape-flight cargo up to ``capacity`` while keeping fuel Spice headroom.
+
+    Loads in priority order: Metal -> Kryptonite -> Spice -> Pig iron.
+    """
+    cap = max(0, coerce_int(capacity, 0))
+    fuel_reserve = max(0, coerce_int(fuel_reserve_spice, 0))
+    res_metal = max(0, coerce_int(resources.metal, 0))
+    res_kryp = max(0, coerce_int(resources.kryptonite, 0))
+    res_spice = max(0, coerce_int(resources.spice, 0))
+    res_pig = max(0, coerce_int(resources.pig_iron, 0))
+    avail_spice = max(0, res_spice - fuel_reserve)
+
+    rem = max(0, cap - fuel_reserve)
+    take_metal = min(res_metal, rem)
+    rem -= take_metal
+    take_kryp = min(res_kryp, rem)
+    rem -= take_kryp
+    take_spice = min(avail_spice, rem)
+    rem -= take_spice
+    take_pig = min(res_pig, rem)
+    return Resources(
+        pig_iron=take_pig,
+        metal=take_metal,
+        kryptonite=take_kryp,
+        spice=take_spice,
+    )

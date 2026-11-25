@@ -48,10 +48,10 @@ class TestFleetAndCombat(unittest.TestCase):
         plan = plan_escape_flight(planet, target_coords="02:380:13", fuel_reserve_spice=500)
         self.assertTrue(plan.feasible)
         self.assertEqual(plan.ships, {"s1": 3})
-        # Available capacity after 500 fuel reserve = 17,500 -> 4,500 Spice + 10,000 Metal + 3,000 Kryp + 0 Pig
-        self.assertEqual(plan.cargo.spice, 4500)
+        # Available capacity after 500 fuel reserve = 17,500 -> 10,000 Metal + 7,500 Kryp + 0 Spice + 0 Pig
         self.assertEqual(plan.cargo.metal, 10000)
-        self.assertEqual(plan.cargo.kryptonite, 3000)
+        self.assertEqual(plan.cargo.kryptonite, 7500)
+        self.assertEqual(plan.cargo.spice, 0)
         self.assertEqual(plan.cargo.pig_iron, 0)
 
     def test_simulate_raid_checks_margin_and_stealth_bomber_first_strike(self) -> None:
