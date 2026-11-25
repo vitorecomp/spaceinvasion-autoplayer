@@ -33,7 +33,7 @@ _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
         "att si_galaxy si_sun result_type has_result has_position has_start_time result_galaxy "
         "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls "
         "probe verdict page_text from_particles_before from_particles_after "
-        "to_particles_before to_particles_after cargo_moved"
+        "to_particles_before to_particles_after cargo_moved form_controls"
     ).split()
 )
 
@@ -286,6 +286,7 @@ def refresh_after_state_and_plan(
         track_obs = (not dry_run) or res.action.kind in (
             "CANCEL_RESEARCH",
             "ESCAPE_FLIGHT",
+            "COLONIZE_INSPECT",
             "SPACE_PASS_CLAIM",
             "MERCHANT_TRADE",
             "TELEPORTER_INSPECT",

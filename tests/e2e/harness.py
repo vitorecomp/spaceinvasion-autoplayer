@@ -386,6 +386,7 @@ class FakeSpaceInvasionServer:
         self.alien_forbidden_start_marker: Optional[str] = None
         self.teleporter_pages: dict[int, dict[str, Any]] = {}
         self.enable_teleport_mission: bool = False
+        self.colonize_step2_extra_html: str = ""
         self.galaxy_systems: dict[tuple[int, int], list[dict[str, Any]]] = (
             galaxy_systems if galaxy_systems is not None else _default_galaxy_systems()
         )
@@ -1926,7 +1927,7 @@ class FakeSpaceInvasionServer:
             '<label><input type="radio" id="mission_3" name="mission" value="3"/> Transport</label>'
             '<label><input type="radio" id="mission_5" name="mission" value="5"/> Escape flight</label>'
             '<label><input type="radio" id="mission_6" name="mission" value="6"/> Spying</label>'
-            f"{teleport_extra}"
+            f"{teleport_extra}{self.colonize_step2_extra_html}"
             '<input type="text" name="roheisen" value="0"/>'
             '<input type="text" name="metall" value="0"/>'
             '<input type="text" name="kryptonit" value="0"/>'

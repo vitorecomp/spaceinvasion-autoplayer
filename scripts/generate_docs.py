@@ -38,7 +38,7 @@ build|1|1|BuildParams|Queue or start a building upgrade on the specified planet.
 build_ship|1|1|BuildShipParams|Commission ships in the planet's Weapons Factory.|ship_id~object~No~`None`~—;quantity~object~No~`1`~—;planet_id~object~No~`None`~—;dry_run~bool~No~`False`~—;refresh~bool~No~`False`~—
 buildings_eta|0|0|PlanetViewParams|Compute building upgrade ETAs and Config Optimizer goals for a planet.|planet_id~object~No~`None`~—;refresh~bool~No~`False`~—
 claim_tutorial|1|1|ClaimTutorialParams|Claim a completed SpaceInvasion tutorial step reward.|dry_run~bool~No~`False`~—;refresh~bool~No~`False`~—
-colonize|1|1|ColonizeParams|Send a colony ship to settle target coordinates.|target_coords~object~No~`None`~—;planet_id~object~No~`None`~—;dry_run~bool~No~`False`~—;refresh~bool~No~`False`~—
+colonize|1|1|ColonizeParams|Send a colony ship to settle target coordinates.|target_coords~object~No~`None`~—;planet_id~object~No~`None`~—;dry_run~bool~No~`False`~—;inspect~bool~No~`False`~—;refresh~bool~No~`False`~—
 colony_candidates|0|0|ColonyCandidatesParams|List graded uninhabited colony candidates and colonization attempt stats.|limit~int~No~`200`~min=1, max=1000;include_discarded~bool~No~`False`~—;min_fields~int | None~No~`None`~min=50, max=600
 combat_overview|0|0|PlanetViewParams|Summarize planet fleet/defense combat strength and raid targets.|planet_id~object~No~`None`~—;refresh~bool~No~`False`~—
 config|0|0|ConfigParams|Return the active StrategyConfig snapshot.|

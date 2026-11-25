@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 import re
 
 from bs4 import BeautifulSoup
@@ -63,6 +64,13 @@ def to_parsing_resources(res: Resources | ModelResources | None) -> Resources | 
     )
 
 
+def _has_step2_form(soup: BeautifulSoup) -> bool:
+    return (
+        soup.select_one('input[type="radio"]') is not None
+        or soup.select_one('form[action*="internalSendFleetFinish"]') is not None
+    )
+
+
 class FleetMissionDispatcher:
     """Executes the two-step SpaceInvasion fleet dispatch flow with explicit collaborator injection."""
 
@@ -107,11 +115,8 @@ class FleetMissionDispatcher:
             tname_s=tname_s,
             ships_to_send=ships_to_send,
         )
-        if step1_block_res is not None:
-            return step1_block_res
-
         form_css = pick_send_fleet_form_css(send_soup)
-        if dry_run:
+        if dry_run and (step1_block_res is None or _has_step2_form(send_soup)):
             return inspect_step2_mission_form(
                 client,
                 action=act,
@@ -123,6 +128,8 @@ class FleetMissionDispatcher:
                 coords_s=coords_s,
                 target_coords=f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}",
             )
+        if step1_block_res is not None:
+            return replace(step1_block_res, dry_run=dry_run) if dry_run else step1_block_res
         eff_cargo = (
             resolve_escape_step2_cargo(
                 state, act, send_html=send_html, send_soup=send_soup, form_css=form_css, ships_to_send=ships_to_send
