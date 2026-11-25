@@ -27,6 +27,7 @@ from backend.planner.ai._sim_types import (
     mapping_or_empty,
     reqs_from_object,
     validate_simulator_args,
+    vec4_from_object,
 )
 from backend.planner.ai._slot_sat_helpers import extract_planet_slot_tables
 from backend.planner.ai._types import PATH_HOURS_PER_WEEK
@@ -301,6 +302,9 @@ def _assemble_sim_problem_data(
         planet_slot_attack=psa,
         planet_slot_max_b10=psmax,
         planet_slot_init_b10=psinit,
+        accelerator_payback_enabled=safe_cfg_bool(problem.get("accelerator_payback_enabled"), False),
+        step_shipyard_gain=tuple(vec4_from_object(s.get("shipyard_ledger_gain")) for s in steps),
+        is_teleporter_prereq=tuple(bool(s.get("is_teleporter_prereq", False)) for s in steps),
     )
 
 

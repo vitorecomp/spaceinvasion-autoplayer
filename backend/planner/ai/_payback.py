@@ -168,11 +168,12 @@ def starbase_adjusted_planet_gain(
     raw_gain: Vec4,
     before_totals: Sequence[float],
     after_totals: Sequence[float],
+    pig_surplus: float | None = None,
 ) -> Vec4:
     """Fix ``b1``/``b2`` marginal Metal valuation under empire Pig iron surplus/stock in Starbase mode."""
     if sim.valuation_mode != "starbase" or not sim.founded[planet]:
         return raw_gain
-    surplus = empire_pig_iron_surplus_hr(sim)
+    surplus = empire_pig_iron_surplus_hr(sim) if pig_surplus is None else float(pig_surplus)
     if surplus <= 0.0 and sim.price_weights[0] > 0.0:
         return raw_gain
     pwr0 = min(1.0, before_totals[6] / before_totals[7]) if before_totals[7] > 0.0 else 1.0

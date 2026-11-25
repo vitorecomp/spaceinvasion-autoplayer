@@ -129,12 +129,14 @@ DEFAULT_CONFIG_OPTIMIZER_PARAMS: dict[str, object] = {
     "preserve_previous_specializations": True,
     "specialization_switch_threshold_pct": 0.5,
     "ai_slot_saturation_enabled": True,
+    "ai_accelerator_payback_enabled": True,
 }
 
 MAX_PLANET_NAME_LENGTH = 48
 
 _UPPER_PARAM_ALIASES: dict[str, str] = {
     "AI_SLOT_SATURATION_ENABLED": "ai_slot_saturation_enabled",
+    "AI_ACCELERATOR_PAYBACK_ENABLED": "ai_accelerator_payback_enabled",
     "TARGET_SHIP_KEY": "target_ship_key",
     "PRODUCTION_MONTH_DAYS": "production_month_days",
     "RESEARCH_PERCENT_OF_UNIVERSE_MAX": "research_percent_of_universe_max",

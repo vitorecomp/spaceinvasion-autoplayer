@@ -93,6 +93,9 @@ class EmpirePathSimulator:
         self.is_economy_step = data.is_economy_step
         self.is_payback_extra = data.is_payback_extra
         self.step_capacity_gain = data.step_capacity_gain
+        self.accelerator_payback_enabled = data.accelerator_payback_enabled
+        self.step_shipyard_gain = data.step_shipyard_gain
+        self.is_teleporter_prereq = data.is_teleporter_prereq
         self._required_target_step_count = data.required_target_step_count
         self.problem = data.problem
         self.planets = data.planets
@@ -332,19 +335,13 @@ class EmpirePathSimulator:
         for _ in range(self.queue_count + 2):
             if not self._dispatcher.start_proposals(self, self.strategy.proposals(self, forced=False)):
                 break
-        if (
-            self.reserved < 0
-            and not self.heap
-            and not self._transport.transit_heap
-            and self.unstarted_targets > 0
-            and (self.payback_window_hours <= 0.0 or self.unstarted_required_targets > 0 or self.clock == 0.0)
-        ):
-            allow_forced = (
+        if self.reserved < 0 and not self.heap and not self._transport.transit_heap and self.unstarted_targets > 0:
+            gated_ok = self.payback_window_hours <= 0.0 or self.unstarted_required_targets > 0 or self.clock == 0.0
+            if gated_ok and (
                 self.clock == 0.0
                 or self.run_limit_hours == PATH_NEVER
                 or self._queries.full_horizon_hours(self) <= self.run_limit_hours
-            )
-            if allow_forced:
+            ):
                 for _ in range(self.queue_count + 2):
                     if not self._dispatcher.start_proposals(self, self.strategy.proposals(self, forced=True)):
                         break
@@ -391,10 +388,7 @@ class EmpirePathSimulator:
             events += 1
             if events > event_limit:
                 raise RuntimeError(f"Path simulation did not finish within {event_limit} events")
-            self._engine.advance(
-                self,
-                max(0.0, elapsed),
-                ends_a_step=(elapsed == until_done and bool(self.heap)),
-                ends_a_transit=(elapsed == until_transit and bool(self._transport.transit_heap)),
-            )
+            ends_step = elapsed == until_done and bool(self.heap)
+            ends_tr = elapsed == until_transit and bool(self._transport.transit_heap)
+            self._engine.advance(self, max(0.0, elapsed), ends_a_step=ends_step, ends_a_transit=ends_tr)
         return self._dispatcher.build_run_result(self, status, events)

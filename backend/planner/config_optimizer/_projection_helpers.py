@@ -9,6 +9,7 @@ from typing import Protocol, runtime_checkable
 from backend.core import catalog as game_data
 from backend.core.catalog import SHIP_SLUG_BY_KEY, research_seconds
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.config import safe_cfg_bool
 from backend.planner.config_optimizer._overrides_helpers import StateInput
 from backend.planner.config_optimizer._protocols import as_mapping
 from backend.planner.config_optimizer.catalog_math import (
@@ -81,6 +82,7 @@ class _ProjectionConfig:
     r_base_times: dict[str, dict[int, float]]
     b_prereqs_map: dict[str, dict[str, int]]
     b_r_prereqs_map: dict[str, dict[str, int]]
+    accelerator_payback_enabled: bool = True
 
 
 @dataclass
@@ -283,4 +285,5 @@ def _build_projection_config(
             for bk in all_bkeys
         },
         b_r_prereqs_map={bk: research_requirements([bk]) for bk in all_bkeys},
+        accelerator_payback_enabled=safe_cfg_bool(meta_params.get("ai_accelerator_payback_enabled"), True),
     )

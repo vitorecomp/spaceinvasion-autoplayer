@@ -204,6 +204,9 @@ class SimProblemData:
     planet_slot_attack: tuple[Vec4, ...] | None = None
     planet_slot_max_b10: tuple[int, ...] | None = None
     planet_slot_init_b10: tuple[int, ...] = ()
+    accelerator_payback_enabled: bool = False
+    step_shipyard_gain: tuple[Vec4, ...] = ()
+    is_teleporter_prereq: tuple[bool, ...] = ()
 
 
 @dataclass(slots=True)
@@ -267,6 +270,9 @@ class SimulatorView(Protocol):
     is_economy_step: list[bool]
     is_payback_extra: list[bool]
     step_capacity_gain: list[Vec4]
+    accelerator_payback_enabled: bool
+    step_shipyard_gain: tuple[Vec4, ...]
+    is_teleporter_prereq: tuple[bool, ...]
     payback_rejected: dict[int, float | None]
     step_offer_payback_days: dict[int, float | None]
     step_enabler_payback_days: dict[int, float | None]
@@ -293,6 +299,10 @@ class SimulatorView(Protocol):
     supply: Vec4
     supply_version: int
     final_supply: Vec4
+    speedup: float
+    smelting: bool
+    rate_on: Vec4
+    rate_off: Vec4
     suffix_discounted_hours: tuple[float, ...]
     clock: float
     run_limit_hours: float
@@ -374,18 +384,7 @@ def build_sim_cost_tables(
 ) -> tuple[list[Vec4], list[Vec4], list[float], list[float]]:
     """Extract step costs, tolerance floors, spice-eq costs, and base durations."""
     costs = [vec4_from_object(s.get("cost")) for s in steps]
-    floors: list[Vec4] = [
-        (
-            c[0] - (1e-9 * c[0] + 1e-6),
-            c[1] - (1e-9 * c[1] + 1e-6),
-            c[2] - (1e-9 * c[2] + 1e-6),
-            c[3] - (1e-9 * c[3] + 1e-6),
-        )
-        for c in costs
-    ]
-    return (
-        costs,
-        floors,
-        [coerce_finite_float(s.get("cost_spice_eq"), 0.0) for s in steps],
-        [coerce_finite_float(s.get("base_hours"), 0.0) for s in steps],
-    )
+    floors: list[Vec4] = [tuple(x - (1e-9 * x + 1e-6) for x in c) for c in costs]  # type: ignore[misc]
+    sp_costs = [coerce_finite_float(s.get("cost_spice_eq"), 0.0) for s in steps]
+    base_h = [coerce_finite_float(s.get("base_hours"), 0.0) for s in steps]
+    return costs, floors, sp_costs, base_h
