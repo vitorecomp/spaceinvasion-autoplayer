@@ -43,6 +43,15 @@ _COORD_TRIPLE_RE = re.compile(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", re.ASCII)
 _MISSION_PREFIX_RE = re.compile(r"^\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ -]*?)\s*(?:→|↩|->|<-|\[|\(|\d|$)")
 _SPY_QUEUE_MARKERS: tuple[str, ...] = ("spy", "spio", "espionage", "probe")
 _COLONIZE_TOKENS: tuple[str, ...] = ("coloniz", "koloni", "siedel")
+_RAID_COLONIZE_MARKERS: tuple[str, ...] = (
+    "colonize-rk",
+    "colonize_rk",
+    "raid-colony",
+    "raid colony",
+    "raidkolonie",
+    "raid-kolonie",
+    "[rk]",
+)
 _RECYCLE_TOKENS: tuple[str, ...] = ("recycl", "rubble", "debris", "harvest", "abbau", "trümmer", "truemmer")
 
 
@@ -162,11 +171,47 @@ def has_in_flight_fleet_from_planet(state: GameState, planet: PlanetState | None
     return count_in_flight_fleets_for_planet(state, planet) > 0
 
 
-def extract_in_flight_colonize_coords(state: GameState) -> set[str]:
-    """Return normalized ``GG:SSS:PP`` coordinates of outbound in-flight ``COLONIZE`` missions."""
+def is_raid_colony_action(action: PlannedAction | None) -> bool:
+    """Return True when ``action`` targets a ``COLONIZE-RK`` raid colony rather than a normal colony."""
+    if action is None or action.kind not in ("COLONIZE", "COLONIZE_INSPECT"):
+        return False
+    combined = f"{safe_state_str(action.target_name)} {safe_state_str(action.reason)}".lower()
+    return any(tok in combined for tok in _RAID_COLONIZE_MARKERS)
+
+
+def is_in_flight_raid_colonize_job(job: QueueJob) -> bool:
+    """Return True when an outbound in-flight fleet ``QueueJob`` is founding a raid colony."""
+    if not is_in_flight_fleet_job(job):
+        return False
+    combined = f"{safe_state_str(job.name)} {safe_state_str(job.detail)}".lower()
+    if "return" in combined or "rück" in combined or "rueck" in combined or "↩" in combined:
+        return False
+    return any(tok in combined for tok in _RAID_COLONIZE_MARKERS)
+
+
+def extract_in_flight_raid_colonize_coords(state: GameState) -> set[str]:
+    """Return normalized ``GG:SSS:PP`` coordinates of outbound in-flight ``COLONIZE-RK`` missions."""
     out: set[str] = set()
     for q in state.active_queues:
-        if not is_in_flight_fleet_job(q) or classify_queue_mission(q) != "COLONIZE":
+        if not is_in_flight_raid_colonize_job(q):
+            continue
+        combined = f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"
+        for m in _COORD_TRIPLE_RE.finditer(combined):
+            g, s, p = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            if 1 <= g <= 14 and 1 <= s <= 400 and 1 <= p <= 16:
+                out.add(f"{g:02d}:{s:03d}:{p:02d}")
+    return out
+
+
+def extract_in_flight_colonize_coords(state: GameState) -> set[str]:
+    """Return normalized ``GG:SSS:PP`` coordinates of outbound in-flight normal ``COLONIZE`` missions."""
+    out: set[str] = set()
+    for q in state.active_queues:
+        if (
+            not is_in_flight_fleet_job(q)
+            or is_in_flight_raid_colonize_job(q)
+            or classify_queue_mission(q) != "COLONIZE"
+        ):
             continue
         combined = f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"
         low = combined.lower()
@@ -299,6 +344,7 @@ __all__ = [
     "count_in_flight_ships_by_planet",
     "count_in_flight_spy_fleets_for_planet",
     "extract_in_flight_colonize_coords",
+    "extract_in_flight_raid_colonize_coords",
     "extract_in_flight_recycle_coords",
     "extract_in_flight_spy_coords",
     "extract_in_flight_station_dest_coords",
@@ -309,7 +355,9 @@ __all__ = [
     "is_asteroid_planet",
     "is_building_allowed_on_planet_type",
     "is_in_flight_fleet_job",
+    "is_in_flight_raid_colonize_job",
     "is_in_flight_spy_job",
+    "is_raid_colony_action",
     "is_raid_planet",
     "is_undersized_fresh_colony",
     "normalize_planet_type",

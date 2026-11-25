@@ -9,8 +9,8 @@ import math
 import os
 
 from backend.core import catalog
-from backend.core.model import PlannedAction
-from backend.parsing import parse_station_ships_spec
+from backend.core.model import PlannedAction, is_raid_colony_action
+from backend.parsing import format_station_ships_spec, parse_station_ships_spec
 from backend.parsing.models import GameState
 from backend.session.client._protocols import call_with_optional_priority
 
@@ -167,7 +167,24 @@ def format_dry_run_suffix(action: PlannedAction) -> str:
     if action.kind == "RECYCLE":
         return f" ({max(1, catalog.cap_json_int(catalog.safe_int(action.target_level, 1)))}x s11)"
     if action.kind in ("COLONIZE", "COLONIZE_INSPECT"):
-        return " (1x s8)"
+        escorts = {
+            k: v
+            for k, v in (
+                parse_station_ships_spec(safe_str(action.target_name))
+                or parse_station_ships_spec(safe_str(action.reason))
+            ).items()
+            if k not in ("s8", "s9") and v > 0
+        }
+        c_col = action.cost
+        c_col_tot = c_col.pig_iron + c_col.metal + c_col.kryptonite + c_col.spice
+        is_rk = is_raid_colony_action(action)
+        if not escorts and c_col_tot <= 0 and not is_rk:
+            return " (1x s8)"
+        ship_txt = format_station_ships_spec({"s8": 1, **escorts})
+        parts = [*(["Raid-Colony"] if is_rk else []), ship_txt]
+        if c_col_tot > 0:
+            parts.append(f"{catalog.fmt_compact_int(c_col_tot, grouped=True)} res")
+        return f" ({'; '.join(parts)})"
     if action.kind == "TRANSPORT":
         c = action.cost
         c_tot = c.pig_iron + c.metal + c.kryptonite + c.spice

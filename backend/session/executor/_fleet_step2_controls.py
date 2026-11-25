@@ -129,7 +129,9 @@ def collect_step2_form_controls(
     *,
     selected_radio_id: str = "",
     selected_radio_val: str = "",
+    selected_radio_name: str = "",
     selected_radio_checked: bool = False,
+    filled_input_values: Mapping[str, str] | None = None,
 ) -> list[dict[str, object]]:
     """Collect every redacted input, radio, checkbox, select (+ options), textarea, and button on Step 2."""
     send_form = eff_soup.select_one(eff_form_css) if eff_form_css else None
@@ -142,6 +144,7 @@ def collect_step2_form_controls(
             if lbl_txt:
                 for_labels[raw_for.strip()] = redact_text(lbl_txt)[:240]
 
+    filled_map = filled_input_values if isinstance(filled_input_values, Mapping) else {}
     controls: list[dict[str, object]] = []
     for el in eff_soup.find_all(list(_CONTROL_TAGS)):
         ctrl_type = str(el.get("type") or ("select" if el.name == "select" else el.name)).strip().lower()
@@ -151,6 +154,13 @@ def collect_step2_form_controls(
         parent_form = el.find_parent("form")
         form_id = str(parent_form.get("id") or "").strip() if isinstance(parent_form, Tag) else ""
 
+        ctrl_val = _resolve_control_value(el, ctrl_type=ctrl_type, is_secret=is_secret)
+        if not is_secret and ctrl_type in ("text", "number", "input"):
+            if name and name in filled_map:
+                ctrl_val = redact_text(str(filled_map[name]))
+            elif el_id and el_id in filled_map:
+                ctrl_val = redact_text(str(filled_map[el_id]))
+
         entry: dict[str, object] = {
             "tag": el.name,
             "type": ctrl_type,
@@ -158,7 +168,7 @@ def collect_step2_form_controls(
             "id": el_id,
             "form_id": form_id,
             "in_send_form": id(el) in send_elem_ids,
-            "value": _resolve_control_value(el, ctrl_type=ctrl_type, is_secret=is_secret),
+            "value": ctrl_val,
             "label": _resolve_control_label(el, for_labels, ctrl_type),
             "disabled": bool(el.has_attr("disabled")),
             "hidden": ctrl_type == "hidden",
@@ -166,11 +176,16 @@ def collect_step2_form_controls(
         if ctrl_type in ("radio", "checkbox"):
             raw_val = str(el.get("value") or "")
             checked = bool(el.has_attr("checked"))
-            if ctrl_type == "radio" and (
-                (selected_radio_id and el_id == selected_radio_id)
-                or (name == "mission" and selected_radio_val and raw_val == selected_radio_val)
-            ):
-                checked = bool(selected_radio_checked)
+            if ctrl_type == "radio":
+                name_matches = (selected_radio_name and name == selected_radio_name) or (
+                    not selected_radio_name and name in ("mission", "todo")
+                )
+                if (selected_radio_id and el_id == selected_radio_id) or (
+                    name_matches and selected_radio_val and raw_val == selected_radio_val
+                ):
+                    checked = bool(selected_radio_checked)
+                elif selected_radio_checked and name_matches and selected_radio_val and raw_val != selected_radio_val:
+                    checked = False
             entry["checked"] = checked
         if el.name == "select":
             entry["options"] = _collect_select_options(el)
@@ -199,6 +214,9 @@ def build_step2_inspect_details(
     speed_pct: int | None = None,
     speed_selected: bool | None = None,
     speed_options: Sequence[int] | None = None,
+    radio_name: str | None = None,
+    cargo_requested: Mapping[str, int] | None = None,
+    filled_cargo: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """Assemble redacted Step 2 inspection payload preserving legacy escape keys or generic form controls."""
     details: dict[str, object] = {
@@ -220,6 +238,10 @@ def build_step2_inspect_details(
         details["speed_selected"] = bool(speed_selected)
     if speed_options is not None:
         details["speed_options"] = [int(x) for x in speed_options]
+    if cargo_requested is not None:
+        details["cargo"] = {str(k): int(v) for k, v in cargo_requested.items()}
+    if filled_cargo is not None:
+        details["filled_cargo"] = {str(k): redact_text(str(v)) for k, v in filled_cargo.items()}
     if mission_kind in ("ESCAPE", "ESCAPE_FLIGHT"):
         details["escape_radio_found"] = mission_radio_found
         details["escape_radio_selected"] = radio_selected
@@ -231,12 +253,16 @@ def build_step2_inspect_details(
     details["mission_radio_selected"] = radio_selected
     details["mission_radio_val"] = radio_val
     details["mission_radio_id"] = radio_id
+    if radio_name:
+        details["mission_radio_name"] = radio_name
     details["form_controls"] = collect_step2_form_controls(
         eff_soup,
         eff_form_css,
         selected_radio_id=radio_id or "",
         selected_radio_val=radio_val or "",
+        selected_radio_name=radio_name or "",
         selected_radio_checked=radio_selected,
+        filled_input_values=filled_cargo,
     )
     return details
 

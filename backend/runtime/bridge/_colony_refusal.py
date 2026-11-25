@@ -8,7 +8,12 @@ import re
 import time
 
 from backend.core.coords import normalize_coords
-from backend.core.model import GameState, is_in_flight_fleet_job, normalize_planet_type
+from backend.core.model import (
+    GameState,
+    is_in_flight_fleet_job,
+    is_in_flight_raid_colonize_job,
+    normalize_planet_type,
+)
 from backend.core.planet_limit import (
     COLONY_REFUSAL_CAP_TTL_S,
     COLONY_REFUSAL_GRACE_S,
@@ -112,10 +117,10 @@ def get_colony_refusal_state(ctx: BridgeContext, *, now_ts: float | None = None)
 
 
 def _extract_outbound_colonize_jobs(state: GameState) -> dict[str, tuple[float, str]]:
-    """Return `{target_coords: (arrival_ts, origin_coords)}` for outbound Colonize flights."""
+    """Return `{target_coords: (arrival_ts, origin_coords)}` for outbound normal Colonize flights."""
     out: dict[str, tuple[float, str]] = {}
     for job in state.active_queues or ():
-        if not is_in_flight_fleet_job(job):
+        if not is_in_flight_fleet_job(job) or is_in_flight_raid_colonize_job(job):
             continue
         name = str(job.name or "").strip()
         detail = str(job.detail or "").strip()

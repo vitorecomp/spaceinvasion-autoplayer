@@ -286,14 +286,14 @@ def plan_tutorial_or_economy(
     tutorial_actions: list[PlannedAction] = []
     if state.tutorial and not state.tutorial.can_complete:
         for tut_planet in planets_to_check:
+            if _norm_planet_type(tut_planet) == "raid":
+                continue
             is_tut_active = tut_planet.planet_id == active.planet_id
             if is_tut_active:
                 t_offers, t_eff, t_proj_net = active_offers, active_eff, active_proj_net
                 t_q_counts: Mapping[int, int] = queued_counts
                 t_q_full, t_r_offers = active_queue_full, research_offers
             else:
-                if _norm_planet_type(tut_planet) == "raid":
-                    continue
                 t_offers = _offer_map(tut_planet)
                 t_eff, t_proj_net = _effective_building_levels_and_energy(state, tut_planet, is_active_planet=False)
                 t_q_counts = _queued_building_counts(state, tut_planet, is_active_planet=False)

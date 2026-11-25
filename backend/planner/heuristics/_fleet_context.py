@@ -229,12 +229,7 @@ def _iter_eligible_planets(
     eligible: list[PlanetState] = []
     for candidate in (active, *state.planets):
         pid = candidate.planet_id
-        if (
-            pid in seen
-            or _norm_planet_type(candidate) == "raid"
-            or pid in locked_pids
-            or (pid in undersized_pids and pid != active.planet_id)
-        ):
+        if pid in seen or pid in locked_pids or (pid in undersized_pids and pid != active.planet_id):
             continue
         seen.add(pid)
         eligible.append(candidate)
@@ -254,14 +249,21 @@ def _collect_ship_pools(
     now_ts: float | None = None,
 ) -> _ShipPools:
     locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=now_ts)
-    eligible = _iter_eligible_planets(state, active, undersized_pids, locked_pids)
+    attack_eligible = _iter_eligible_planets(state, active, undersized_pids, locked_pids)
+    non_raid_eligible = [c for c in attack_eligible if _norm_planet_type(c) != "raid"]
     allow_starbases = bool(getattr(cfg, "starbases_fly_missions", False))
-    attack_planets = [(c, s) for c in eligible if (s := _planet_attack_ships(c, allow_starbases=allow_starbases))]
-    origin, attack_ships = attack_planets[0] if attack_planets else (active, {})
+    attack_planets = [
+        (c, s) for c in attack_eligible if (s := _planet_attack_ships(c, allow_starbases=allow_starbases))
+    ]
+    non_raid_atk = next(((c, s) for c, s in attack_planets if _norm_planet_type(c) != "raid"), None)
+    fallback_origin = (
+        (non_raid_eligible[0], {}) if non_raid_eligible else (attack_planets[0] if attack_planets else (active, {}))
+    )
+    origin, attack_ships = non_raid_atk if non_raid_atk is not None else fallback_origin
     designated_spy_planet, probe_planet, has_probes, designated_missing_probes = _select_probe_planet(
         state, active, cfg, locked_pids=locked_pids
     )
-    recycler_planets = [c for c in eligible if _safe_strategy_int(c.ships.get("s11", 0), 0) > 0]
+    recycler_planets = [c for c in non_raid_eligible if _safe_strategy_int(c.ships.get("s11", 0), 0) > 0]
     s8_cands = [p for p in (active, *state.planets) if p.planet_id not in locked_pids and _has_s8(p)]
     colony_planet = s8_cands[0] if s8_cands else None
     s8_pool: list[tuple[PlanetState, int]] = []

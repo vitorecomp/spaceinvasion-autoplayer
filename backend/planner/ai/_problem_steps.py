@@ -11,6 +11,7 @@ from backend.core.catalog import SHIP_SLUG_BY_KEY
 from backend.core.coercion import coerce_int
 from backend.core.coords import flight_distance as _flight_distance_units
 from backend.core.coords import flight_time_factor as _flight_time_factor
+from backend.core.model import normalize_planet_type
 from backend.planner.ai._problem_queues import DEFAULT_FALLBACK_TIME_FACTOR, estimate_interplanet_transport_seconds
 from backend.planner.ai._solar_ai import add_solar_ship_steps
 from backend.planner.ai._types import GameStateLike, PlanetLike, is_valid_coords, resources_tuple
@@ -351,6 +352,8 @@ def aggregate_start_stock(
     stock = [0.0, 0.0, 0.0, 0.0]
     extra = [0.0, 0.0, 0.0, 0.0]
     for planet in state.planets:
+        if normalize_planet_type(planet) == "raid":
+            continue
         is_bound = int(planet.planet_id) in used_ids
         r_tup = resources_tuple(planet.resources)
         for pos in range(4):

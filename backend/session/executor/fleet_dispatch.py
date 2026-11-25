@@ -25,13 +25,14 @@ from backend.session.executor._fleet_step1 import (
     ensure_fleet_origin_planet,
     submit_step1_form,
 )
-from backend.session.executor._fleet_step2 import inspect_step2_mission_form, submit_step2_launch
+from backend.session.executor._fleet_step2 import submit_step2_launch
 from backend.session.executor._fleet_step2_checks import (
     build_dispatch_success_result,
     check_confirm_response_blocks,
     check_step1_response_blocks,
 )
 from backend.session.executor._fleet_step2_escape import resolve_escape_step2_cargo
+from backend.session.executor._fleet_step2_inspect import inspect_step2_mission_form
 from backend.session.executor._planet_state import read_overview_from_action_page
 from backend.session.executor._protocols import (
     BrowserClientLike,
@@ -129,6 +130,7 @@ class FleetMissionDispatcher:
                 ships_to_send=ships_to_send,
                 coords_s=coords_s,
                 target_coords=f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}",
+                cargo_resources=cargo,
                 speed_pct=speed_pct,
             )
         if step1_block_res is not None:
