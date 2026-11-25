@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import Integer, Select, and_, case, cast, func, literal, not_, select, union_all
+from sqlalchemy import Integer, Select, and_, case, cast, func, literal, not_, or_, select, union_all
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from backend.db.dto import SpyTargetRecord
-from backend.db.models import SpyTarget
+from backend.db.models import ActionHistory, SpyTarget
+from backend.db.queries._hub_lender_inflows import parse_json_mapping
 from backend.db.repos._helpers import clamp_limit, normalize_coords, parse_coords_gsp, to_float, to_int
 from backend.db.repos.intel import spy_target_to_dto
 
@@ -190,7 +191,7 @@ def query_active_debris_targets(
         dist_terms: list[ColumnElement[int]] = [
             case((g_col == og, 0), else_=1_000_000)
             + func.abs(g_col - og) * 100_000
-            + func.abs(s_col - osys) * 100
+            + func.least(func.abs(s_col - osys), func.greatest(0, 400 - func.abs(s_col - osys))) * 100
             + func.abs(p_col - opos)
             for og, osys, opos in parsed_origins
         ]
@@ -212,4 +213,89 @@ def query_active_debris_targets(
     return tuple(spy_target_to_dto(r) for r in rows)
 
 
-__all__ = ["query_active_debris_targets", "query_spy_targets"]
+def query_planner_raid_targets(
+    session: Session,
+    *,
+    include_light_red: bool = False,
+    include_free_colonies: bool = True,
+    free_limit: int = 200,
+) -> tuple[SpyTargetRecord, ...]:
+    """Load all eligible raid/spy targets across all galaxies without `limit=100`, plus bounded free colony slots."""
+    preds: list[ColumnElement[bool]] = [
+        SpyTarget.is_inactive == 1,
+        SpyTarget.is_spacia == 1,
+        SpyTarget.status_color == "yellow",
+        SpyTarget.last_spied_ts > 0.0,
+    ]
+    if include_light_red:
+        preds.append(SpyTarget.status_color == "light_red")
+    if include_free_colonies:
+        preds.append(and_(SpyTarget.status_color == "free", SpyTarget.uninhabited_fields.is_not(None)))
+    stmt = (
+        select(SpyTarget)
+        .where(SpyTarget.merged_into == "", SpyTarget.is_own_planet == 0, or_(*preds))
+        .order_by(SpyTarget.coords.asc())
+    )
+    rows = list(session.execute(stmt).scalars().all())
+    if include_free_colonies and free_limit > 0:
+        seen = {str(r.coords or "") for r in rows}
+        free_stmt = (
+            select(SpyTarget)
+            .where(
+                SpyTarget.merged_into == "",
+                SpyTarget.is_own_planet == 0,
+                SpyTarget.status_color == "free",
+                SpyTarget.colonize_max_fields.is_not(None),
+            )
+            .order_by(
+                SpyTarget.uninhabited_fields.desc().nulls_last(),
+                SpyTarget.colonize_max_fields.desc().nulls_last(),
+                SpyTarget.last_scanned_ts.desc(),
+                SpyTarget.coords.asc(),
+            )
+            .limit(max(1, int(free_limit)))
+        )
+        for fr in session.execute(free_stmt).scalars().all():
+            if str(fr.coords or "") not in seen:
+                rows.append(fr)
+    return tuple(spy_target_to_dto(r) for r in rows)
+
+
+def query_spy_budget_24h(session: Session, *, now: float) -> dict[str, int]:
+    """Return trailing-24h executed raid `SPY` launch counts and trailing-1h discovery spy launches."""
+    ref = max(0.0, float(now))
+    since_24h = max(0.0, ref - 86_400.0)
+    since_1h = max(0.0, ref - 3600.0)
+    rows = session.execute(
+        select(ActionHistory.ts, ActionHistory.reason, ActionHistory.details_json).where(
+            ActionHistory.kind == "SPY",
+            ActionHistory.executed == 1,
+            ActionHistory.dry_run == 0,
+            ActionHistory.ts >= since_24h,
+        )
+    ).all()
+    unspied = 0
+    respy = 0
+    discovery_spies_1h = 0
+    for raw_ts, raw_rsn, raw_det in rows:
+        det = parse_json_mapping(raw_det)
+        plan_obj = det.get("plan")
+        plan_rsn = str(plan_obj.get("reason") or "") if isinstance(plan_obj, dict) else ""
+        comb = f"{plan_rsn} {raw_rsn or ''}".lower()
+        if "free slot" in comb or "colony" in comb:
+            continue
+        if "stale" in comb:
+            respy += 1
+        elif "before raiding" in comb or "tutorial spy" in comb:
+            unspied += 1
+            if float(raw_ts or 0.0) >= since_1h:
+                discovery_spies_1h += 1
+    return {"unspied": unspied, "respy": respy, "discovery_spies_1h": discovery_spies_1h}
+
+
+__all__ = [
+    "query_active_debris_targets",
+    "query_planner_raid_targets",
+    "query_spy_budget_24h",
+    "query_spy_targets",
+]

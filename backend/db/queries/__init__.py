@@ -46,7 +46,12 @@ from backend.db.queries.gateway_reads import (
     query_recycle_debris_candidates,
     query_spy_research_observations,
 )
-from backend.db.queries.intel import query_active_debris_targets, query_spy_targets
+from backend.db.queries.intel import (
+    query_active_debris_targets,
+    query_planner_raid_targets,
+    query_spy_budget_24h,
+    query_spy_targets,
+)
 from backend.db.queries.raid_risk import TargetRaidRisk, query_target_raid_risks
 from backend.db.queries.raids import query_bash_window, query_raid_stats
 from backend.db.queries.ship_ledger import build_empty_ship_ledger, query_ship_ledger
@@ -108,6 +113,7 @@ __all__ = [
     "query_latest_runtime_event",
     "query_needs_loot_recycle_backfill",
     "query_newest_snapshot_universe",
+    "query_planner_raid_targets",
     "query_raid_stats",
     "query_raid_stats_detailed",
     "query_recent_executed_action_kinds",
@@ -116,6 +122,7 @@ __all__ = [
     "query_reconciled_raids_for_bash",
     "query_recycle_debris_candidates",
     "query_ship_ledger",
+    "query_spy_budget_24h",
     "query_spy_research_observations",
     "query_spy_targets",
     "query_target_raid_risks",

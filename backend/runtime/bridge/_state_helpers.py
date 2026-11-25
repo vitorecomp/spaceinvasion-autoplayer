@@ -7,7 +7,6 @@ from dataclasses import replace
 
 from backend.combat.points import record_rank_snapshot
 from backend.core import catalog as game_data
-from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
@@ -26,6 +25,7 @@ from backend.runtime.bridge._state_freshness import (
     should_fetch_planet_buildings,
 )
 from backend.runtime.bridge._state_offers import enrich_raid_target_rows
+from backend.runtime.bridge._state_raid_targets import load_ranked_raid_targets_for_ctx
 from backend.session.client import GameBrowserClient
 
 
@@ -114,11 +114,11 @@ def compute_snapshot_sync_flags(ctx: BridgeContext, *, include_buildings: bool, 
 def refresh_raid_targets_for_ctx(
     ctx: BridgeContext,
     *,
-    limit: int = 100,
-    debris_limit: int = 60,
+    limit: int | None = None,
+    debris_limit: int = 200,
     state_override: GameState | None = None,
 ) -> tuple[dict[str, object], ...]:
-    """Merge top spy targets with proximity-ranked active debris fields."""
+    """Load, enrich, and rank all reachable raid/spy/debris/colony targets without `limit=100`."""
     db = ctx.db
     if db is None:
         ctx.raid_targets = enrich_raid_target_rows(ctx, ctx.raid_targets)
@@ -126,34 +126,29 @@ def refresh_raid_targets_for_ctx(
     st = state_override if state_override is not None else ctx.last_state
     own_coords = [str(p.coords or "") for p in (st.planets if st is not None else ()) if p.coords]
     tok = ctx.db_total_changes_token()
+    allow_pvp = bool(ctx.strategy_config.allow_pvp_in_az)
+    res_sig = tuple(sorted((k, safe_api_int(v)) for k, v in (st.researches or {}).items())) if st else ()
     rt_ckey = (
-        (tok, int(limit), int(debris_limit), tuple(own_coords), tuple(sorted(ctx.target_blocks.items())))
+        (
+            tok,
+            limit,
+            int(debris_limit),
+            allow_pvp,
+            tuple(own_coords),
+            res_sig,
+            tuple(sorted(ctx.target_blocks.items())),
+        )
         if tok is not None
         else None
     )
     if rt_ckey is not None and ctx.raid_targets_cache_key == rt_ckey:
         return ctx.raid_targets
-    spy_rows = db.get_spy_targets(limit=limit)
-    merged: list[dict[str, object]] = []
-    seen_coords: set[str] = set()
-    if debris_limit > 0:
-        for drow in db.get_active_debris_targets(origin_coords=own_coords, limit=debris_limit, include_own=False):
-            if not isinstance(drow, Mapping):
-                continue
-            nc = normalize_coords(str(drow.get("coords") or drow.get("target_coords") or ""))
-            if nc and nc not in seen_coords:
-                seen_coords.add(nc)
-                merged.append(dict(drow))
-    for srow in spy_rows:
-        if not isinstance(srow, Mapping):
-            continue
-        nc = normalize_coords(str(srow.get("coords") or srow.get("target_coords") or ""))
-        if nc and nc in seen_coords:
-            continue
-        if nc:
-            seen_coords.add(nc)
-        merged.append(dict(srow))
-    ctx.raid_targets = enrich_raid_target_rows(ctx, merged)
+    ctx.raid_targets = load_ranked_raid_targets_for_ctx(
+        ctx,
+        state=st,
+        limit=limit,
+        debris_limit=debris_limit,
+    )
     ctx.raid_targets_cache_key = rt_ckey
     return ctx.raid_targets
 
@@ -233,7 +228,7 @@ def merge_economy_rates_for_ctx(ctx: BridgeContext, state: GameState) -> GameSta
         else:
             updated_planets.append(planet)
     if ctx.db is not None:
-        refresh_raid_targets_for_ctx(ctx, limit=100, state_override=state)
+        refresh_raid_targets_for_ctx(ctx, state_override=state)
     out_state = replace(state, planets=tuple(updated_planets)) if changed else state
     if ctx.raid_targets and out_state.raid_targets != ctx.raid_targets:
         out_state = replace(out_state, raid_targets=ctx.raid_targets)

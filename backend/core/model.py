@@ -173,6 +173,20 @@ def extract_in_flight_station_dest_coords(state: GameState) -> set[str]:
     return out
 
 
+def extract_in_flight_spy_coords(state: GameState) -> set[str]:
+    """Return normalized ``GG:SSS:PP`` target coordinates of in-flight ``SPY`` probe missions."""
+    out: set[str] = set()
+    for q in state.active_queues:
+        if not is_in_flight_spy_job(q):
+            continue
+        combined = f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"
+        for m in _COORD_TRIPLE_RE.finditer(combined):
+            g, s, p = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            if 1 <= g <= 14 and 1 <= s <= 400 and 1 <= p <= 16:
+                out.add(f"{g:02d}:{s:03d}:{p:02d}")
+    return out
+
+
 def homeworld_planet_id(state: GameState) -> int | None:
     """Return the Pos. 1 Homeworld ``planet_id`` (first normal planet in ``state.planets``)."""
     for p in state.planets:
@@ -250,6 +264,7 @@ __all__ = [
     "count_in_flight_spy_fleets_for_planet",
     "extract_in_flight_colonize_coords",
     "extract_in_flight_recycle_coords",
+    "extract_in_flight_spy_coords",
     "extract_in_flight_station_dest_coords",
     "game_state_from_dict",
     "game_state_to_dict",

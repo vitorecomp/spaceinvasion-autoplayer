@@ -193,6 +193,11 @@
     "recent_classes": [],
     "recycle_median_rph_48h": null
    },
+   "spy_budget_24h": {
+    "discovery_spies_1h": 1,
+    "respy": 0,
+    "unspied": 1
+   },
    "starbase_station_cooldowns": {},
    "station_s11_peak_48h": {},
    "station_s11_received_6h": {},

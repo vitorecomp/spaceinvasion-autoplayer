@@ -19,11 +19,11 @@ from backend.core.model import (
     count_in_flight_spy_fleets_for_planet,
     extract_in_flight_colonize_coords,
     extract_in_flight_recycle_coords,
+    extract_in_flight_spy_coords,
     is_in_flight_fleet_job,
     is_in_flight_spy_job,
     is_undersized_fresh_colony,
 )
-from backend.core.planet_limit import resolve_effective_max_planets
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner.heuristics._common import (
     _norm_planet_type,
@@ -34,6 +34,7 @@ from backend.planner.heuristics._fleet_bash import (
     _count_qualified_colony_coords,
     _hydrate_bash_tracker,
     _parse_scanned_systems,
+    _resolve_ctx_max_planets,
 )
 from backend.planner.heuristics._fleet_slot_limits import default_fleet_slot_limit, fleet_slot_limits
 from backend.planner.heuristics._fleet_target_stock import _OwnRaid, own_raids_by_target
@@ -120,6 +121,7 @@ class _FleetContext:
     undersized_pids: set[int]
     in_flight_col_coords: set[str]
     in_flight_recycle_coords: set[str]
+    in_flight_spy_coords: set[str]
     needed_colonies: int
     open_colony_slots: int
     qualified_candidates_count: int
@@ -301,16 +303,7 @@ def _build_fleet_context(
     tut_recycle = _tutorial_recycle_task(state)
     tut_colonize = _tutorial_colonize_task(state)
 
-    rs_map = state.raid_stats if isinstance(state.raid_stats, Mapping) else {}
-    raw_uni = rs_map.get("universe_status")
-    raw_cap = rs_map.get("refusal_cap")
-    max_planets_cap = resolve_effective_max_planets(
-        cfg,
-        universe_status=raw_uni if isinstance(raw_uni, Mapping) else None,
-        refusal_cap=raw_cap
-        if (isinstance(raw_cap, Mapping) or (isinstance(raw_cap, int) and not isinstance(raw_cap, bool)))
-        else None,
-    )
+    max_planets_cap = _resolve_ctx_max_planets(cfg, state.raid_stats)
     min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
     undersized_colonies = [p for p in state.planets if is_undersized_fresh_colony(p, state, min_colony_fields)]
     undersized_pids = {p.planet_id for p in undersized_colonies}
@@ -318,6 +311,7 @@ def _build_fleet_context(
     allocated_normal = max(1, raw_allocated_normal - len(undersized_colonies)) if raw_allocated_normal > 0 else 0
     in_flight_col_coords = extract_in_flight_colonize_coords(state)
     in_flight_recycle_coords = extract_in_flight_recycle_coords(state)
+    in_flight_spy_coords = extract_in_flight_spy_coords(state)
     needed_colonies = max(0, max_planets_cap - allocated_normal)
     open_colony_slots = max(0, needed_colonies - len(in_flight_col_coords))
 
@@ -363,6 +357,7 @@ def _build_fleet_context(
         undersized_pids=undersized_pids,
         in_flight_col_coords=in_flight_col_coords,
         in_flight_recycle_coords=in_flight_recycle_coords,
+        in_flight_spy_coords=in_flight_spy_coords,
         needed_colonies=needed_colonies,
         open_colony_slots=open_colony_slots,
         qualified_candidates_count=qualified_count,

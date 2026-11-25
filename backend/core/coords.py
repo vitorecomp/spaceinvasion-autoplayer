@@ -220,8 +220,28 @@ def _extract_three_parts(raw: object) -> list[int]:
     return [min(999_999, int(tok[:9])) for tok in _ASCII_DIGITS_RE.findall(text)[:3]]
 
 
+FLIGHT_FACTOR_PER_GALAXY: float = 1500.0
+FLIGHT_FACTOR_SYSTEM_BASE: float = 240.0
+FLIGHT_FACTOR_PER_SYSTEM: float = 15.0
+FLIGHT_FACTOR_SAME_SYSTEM: float = 150.0
+FLIGHT_FACTOR_SAME_PLANET: float = 75.0
+FLIGHT_SYSTEMS_PER_GALAXY: int = 400
+
+
+def circular_system_distance(
+    sys_a: int,
+    sys_b: int,
+    *,
+    systems_per_galaxy: int = FLIGHT_SYSTEMS_PER_GALAXY,
+) -> int:
+    """Return shortest circular system distance around a wrapping galaxy."""
+    n_sys = max(1, int(systems_per_galaxy))
+    ds = abs(int(sys_a) - int(sys_b))
+    return min(ds, max(0, n_sys - ds))
+
+
 def coords_distance(a: object, b: object) -> float:
-    """Compute raid-scoring coordinate distance matching legacy ``_parse_coords_distance``."""
+    """Compute circular raid-scoring coordinate distance around the 400-system galaxy."""
     pa = _extract_three_parts(a)
     pb = _extract_three_parts(b)
     if len(pa) < 3 or len(pb) < 3:
@@ -229,12 +249,12 @@ def coords_distance(a: object, b: object) -> float:
     if pa[0] != pb[0]:
         return 20_000.0 * abs(pa[0] - pb[0])
     if pa[1] != pb[1]:
-        return 2700.0 + 95.0 * abs(pa[1] - pb[1])
+        return 2700.0 + 95.0 * circular_system_distance(pa[1], pb[1])
     return 1000.0 + 5.0 * abs(pa[2] - pb[2])
 
 
 def flight_distance(origin: object, target: object) -> float:
-    """Return the distance units of the AI-Planner's travel-time assumption between two planets.
+    """Return circular distance units of the AI-Planner's travel-time assumption between two planets.
 
     These units do not give real flight times: ``flight_time_factor`` holds the measured law. They
     remain because the AI-Planner sizes the plan's cargo fleet from them.
@@ -246,21 +266,13 @@ def flight_distance(origin: object, target: object) -> float:
     dg = abs(pa[0] - pb[0])
     if dg > 0:
         return 20_000.0 * dg
-    ds = abs(pa[1] - pb[1])
+    ds = circular_system_distance(pa[1], pb[1])
     if ds > 0:
         return 1000.0 + 175.0 * ds
     dp = abs(pa[2] - pb[2])
     if dp > 0:
         return 1000.0 + 5.0 * dp
     return 500.0
-
-
-FLIGHT_FACTOR_PER_GALAXY: float = 1500.0
-FLIGHT_FACTOR_SYSTEM_BASE: float = 240.0
-FLIGHT_FACTOR_PER_SYSTEM: float = 15.0
-FLIGHT_FACTOR_SAME_SYSTEM: float = 150.0
-FLIGHT_FACTOR_SAME_PLANET: float = 75.0
-FLIGHT_SYSTEMS_PER_GALAXY: int = 400
 
 
 def flight_time_factor(origin: object, target: object) -> float:
@@ -289,7 +301,7 @@ def flight_time_factor(origin: object, target: object) -> float:
         return FLIGHT_FACTOR_PER_GALAXY * galaxies
     systems = abs(pa[1] - pb[1])
     if systems > 0:
-        short_way = min(systems, max(0, FLIGHT_SYSTEMS_PER_GALAXY - systems))
+        short_way = circular_system_distance(pa[1], pb[1])
         return FLIGHT_FACTOR_SYSTEM_BASE + FLIGHT_FACTOR_PER_SYSTEM * max(1, short_way)
     return FLIGHT_FACTOR_SAME_SYSTEM if pa[2] != pb[2] else FLIGHT_FACTOR_SAME_PLANET
 

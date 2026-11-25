@@ -169,11 +169,11 @@ class StateCacheService:
     def refresh_raid_targets_locked(
         self,
         *,
-        limit: int = 100,
-        debris_limit: int = 60,
+        limit: int | None = None,
+        debris_limit: int = 200,
         state_override: GameState | None = None,
     ) -> tuple[dict[str, object], ...]:
-        """Merge top spy targets with proximity-ranked active debris fields."""
+        """Load, enrich, and rank reachable raid/spy/debris/colony targets."""
         return refresh_raid_targets_for_ctx(
             self._ctx, limit=limit, debris_limit=debris_limit, state_override=state_override
         )
