@@ -1929,11 +1929,42 @@ export interface TeleporterJumpResponse {
   [key: string]: any;
 }
 
+export interface EventCalendarEntryData {
+  slug?: string;
+  name?: string;
+  start_date?: string | null;
+  end_date?: string | null;
+  active?: boolean;
+  boost?: boolean;
+}
+
+export interface SpecialEventItem {
+  key?: string;
+  name?: string;
+  start_date?: string | null;
+  end_date?: string | null;
+  dates_text?: string;
+  active?: boolean;
+  boost?: boolean;
+}
+
+export interface EventCalendarData {
+  active_event?: string | null;
+  active_name?: string | null;
+  active_start?: string | null;
+  active_end?: string | null;
+  has_boost?: boolean;
+  entries?: EventCalendarEntryData[];
+  unknown_rows?: string[];
+  special_events?: SpecialEventItem[];
+}
+
 export interface UniverseStatusData {
   day?: string;
   planet_limit?: number | null;
   shop_extra?: number | null;
   read_ts?: number;
+  event_calendar?: EventCalendarData | null;
 }
 
 export interface CommanderFlowData {
@@ -2089,7 +2120,7 @@ export interface NavigatePayload {
   ok?: boolean;
   command?: string;
   action?: string;
-  allowed_by?: "allowlist" | "menu";
+  allowed_by?: "allowlist" | "menu" | "tool_link";
   html_bytes?: number;
   scanned_targets?: number | null;
   galaxy?: number | null;

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import threading
 
+from backend.session.client._frames_linked import open_linked_page_impl
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.galaxy import GalaxyNavigator
@@ -130,6 +132,24 @@ class ClientCompatMixin:
 
     def _finalize_galaxy_arrow_click(self, res: object, *, fallback_js: str, step_dir: int) -> str:
         return self._galaxy._dom._finalize_arrow_click(res, fallback_js=fallback_js, step_dir=step_dir)
+
+    def open_linked_page(
+        self,
+        parent_action: str,
+        action: str,
+        *,
+        priority: str = "interactive",
+        link_validator: Callable[[str], None] | None = None,
+    ) -> str:
+        """Open `action` by clicking its visible link on `parent_action` via ordinary WebDriver click."""
+        return open_linked_page_impl(
+            self._state,
+            self._frames,
+            parent_action=parent_action,
+            target_action=action,
+            priority=priority,
+            link_validator=link_validator,
+        )
 
     @staticmethod
     def extract_selected_planet_id(html: str, url: str = "") -> int | None:
