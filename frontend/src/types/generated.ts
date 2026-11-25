@@ -576,6 +576,7 @@ export interface StrategyConfigData {
   merchant_min_trade?: number;
   merchant_recipe_balance?: boolean;
   merchant_spice_reserve?: number;
+  merchant_pig_keep_hours?: number;
   forbid_planetary_solar?: boolean;
   storage_warn_ratio?: number;
   blast_pig_iron_max_share?: number;
@@ -2932,6 +2933,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "Spice"
         },
         {
+          "key": "merchant_pig_keep_hours",
+          "id": "cfg-merchant_pig_keep_hours",
+          "title": "Merchant Pig Iron Lookahead Keep",
+          "boundsLabel": "default: 24 · 0–168 h",
+          "description": "Before selling colony Pig iron in bulk (including during the final sweep), keeps the Pig iron required by planned steps starting within this horizon beyond the planet's net-of-smelting Pig iron output over the same hours (AI plan per-planet steps, or the next two listed steps in heuristic mode). Set 0 to keep only the current P0/P1 step plus merchant_pig_floor. Accepts 0–168 hours.",
+          "control": "number",
+          "defaultValue": 24.0,
+          "min": 0.0,
+          "max": 168.0,
+          "step": 1.0,
+          "unit": "h"
+        },
+        {
           "key": "ga_population_size",
           "id": "cfg-ga_population_size",
           "title": "Evolutionary Population Size",
@@ -3110,6 +3124,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "merchant_min_trade",
     "merchant_recipe_balance",
     "merchant_spice_reserve",
+    "merchant_pig_keep_hours",
     "ga_population_size",
     "ga_generations",
     "ga_mutation_rate",
@@ -3201,6 +3216,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "merchant_pig_floor": 500000,
     "merchant_min_trade": 3000000,
     "merchant_spice_reserve": 2000000,
+    "merchant_pig_keep_hours": 24.0,
     "ga_population_size": 24,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,

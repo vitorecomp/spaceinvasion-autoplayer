@@ -37,12 +37,7 @@ def _build_adaptive_inputs(
     enriched_state: GameState,
     active_plan_result: Mapping[str, object],
     adaptive_on: bool,
-) -> tuple[
-    dict[int, Resources] | None,
-    dict[int, float] | None,
-    float | None,
-    dict[str, object] | None,
-]:
+) -> tuple[dict[int, Resources] | None, dict[int, float] | None, float | None, dict[str, object] | None]:
     if not adaptive_on:
         return None, None, None, None
     inbound_cargo = dict(ai_mod.compute_inbound_friendly_cargo_by_planet(enriched_state))
@@ -218,12 +213,15 @@ def plan_hybrid_ai_actions(
         record_conflicts=record_conflicts,
         on_persist_runtime_state=on_persist_runtime_state,
     )
-    return _finalize_hybrid_plan(ctx, enriched_state, cfg, ai_actions, fleet_actions, throttle_actions)
+    return _finalize_hybrid_plan(
+        ctx, enriched_state, active_plan_result, cfg, ai_actions, fleet_actions, throttle_actions
+    )
 
 
 def _finalize_hybrid_plan(
     ctx: BridgeContext,
     enriched_state: GameState,
+    active_plan_result: Mapping[str, object],
     cfg: StrategyConfig,
     ai_actions: Sequence[PlannedAction],
     fleet_actions: Sequence[PlannedAction],
@@ -236,6 +234,7 @@ def _finalize_hybrid_plan(
         cfg,
         existing_plan=pre,
         merchant_status=get_merchant_status(ctx, now_ts=now_wall),
+        ai_plan_result=active_plan_result,
         now_ts=now_wall,
     )
     sp_acts = plan_space_pass_claim_actions(

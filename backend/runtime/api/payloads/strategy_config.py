@@ -45,6 +45,7 @@ class StrategyConfigData:
     merchant_min_trade: int = field(default=3_000_000, metadata=OPT)
     merchant_recipe_balance: bool = field(default=True, metadata=OPT)
     merchant_spice_reserve: int = field(default=2_000_000, metadata=OPT)
+    merchant_pig_keep_hours: float = field(default=24.0, metadata=OPT)
     forbid_planetary_solar: bool = field(default=False, metadata=OPT)
     storage_warn_ratio: float = field(default=0.85, metadata=OPT)
     blast_pig_iron_max_share: float = field(default=0.70, metadata=OPT)

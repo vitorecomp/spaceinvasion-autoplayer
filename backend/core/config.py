@@ -141,6 +141,7 @@ class StrategyConfig:
     merchant_min_trade: int = 3_000_000
     merchant_recipe_balance: bool = True
     merchant_spice_reserve: int = 2_000_000
+    merchant_pig_keep_hours: float = 24.0
     forbid_planetary_solar: bool = False
     solar_cells_mode: str = "off"
     solar_cells_trial_planet_id: int = 0

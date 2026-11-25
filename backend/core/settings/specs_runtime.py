@@ -250,6 +250,27 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="merchant_pig_keep_hours",
+        title="Merchant Pig Iron Lookahead Keep",
+        group="runtime",
+        kind="float",
+        default=24.0,
+        min_value=0.0,
+        max_value=168.0,
+        step=1.0,
+        unit="h",
+        control="number",
+        bounds_label="default: 24 · 0–168 h",
+        summary="Hours of upcoming planned Pig iron needs kept per colony (net of smelting) during bulk trades.",
+        mechanics_help=(
+            "Before selling colony Pig iron in bulk (including during the final sweep), keeps the "
+            "Pig iron required by planned steps starting within this horizon beyond the planet's "
+            "net-of-smelting Pig iron output over the same hours (AI plan per-planet steps, or the "
+            "next two listed steps in heuristic mode). Set 0 to keep only the current P0/P1 step "
+            "plus merchant_pig_floor. Accepts 0–168 hours."
+        ),
+    ),
+    SettingSpec(
         key="ga_population_size",
         title="Evolutionary Population Size",
         group="runtime",
