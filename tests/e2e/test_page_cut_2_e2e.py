@@ -175,6 +175,12 @@ class TestPageCut2E2E(unittest.TestCase):
             self.assertLessEqual(tr_views / len(tr_cmds), 4.6)
 
             # 4) Cross-colony RECYCLE sequence (with live galaxy debris preflight; post-launch F_planets owned by page-cut-1)
+            h.bridge.ctx.galaxy_debris_amounts.update(
+                {
+                    "02:380:09": {"pig_iron": 5_000, "metal": 0, "kryptonite": 0, "spice": 0},
+                    "02:382:07": {"pig_iron": 5_000, "metal": 0, "kryptonite": 0, "spice": 0},
+                }
+            )
             rec_cmds = [
                 {
                     "command": "recycle",

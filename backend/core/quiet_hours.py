@@ -9,7 +9,8 @@ import time
 _QUIET_WINDOW_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$", re.ASCII)
 
 
-def _parse_quiet_window_minutes(raw: object) -> tuple[int, int] | None:
+def parse_quiet_window_minutes(raw: object) -> tuple[int, int] | None:
+    """Parse `'HH:MM-HH:MM'` UTC window into `(start_minute, end_minute)` or None when empty."""
     if raw is None:
         return None
     if not isinstance(raw, str):
@@ -32,30 +33,43 @@ def _parse_quiet_window_minutes(raw: object) -> tuple[int, int] | None:
     return start_m, end_m
 
 
+_parse_quiet_window_minutes = parse_quiet_window_minutes
+
+
 def normalize_quiet_hours_utc(raw: object) -> str:
     """Validate and canonicalize an `'HH:MM-HH:MM'` UTC quiet-hours window (or `''` for off)."""
-    parsed = _parse_quiet_window_minutes(raw)
+    parsed = parse_quiet_window_minutes(raw)
     if parsed is None:
         return ""
     start_m, end_m = parsed
     return f"{start_m // 60:02d}:{start_m % 60:02d}-{end_m // 60:02d}:{end_m % 60:02d}"
 
 
-def is_quiet_hours_utc(window: object, *, now_ts: float | None = None) -> bool:
-    """Return True iff UTC wall clock `now_ts` falls inside `[start, end)` of `window`."""
+def minute_in_quiet_window(minute_utc: int, window: object) -> bool:
+    """Return True iff minute-of-day (`0..1439` UTC) falls inside `[start, end)` of `window`."""
     try:
-        parsed = _parse_quiet_window_minutes(window)
+        parsed = parse_quiet_window_minutes(window)
     except ValueError:
         return False
     if parsed is None:
         return False
     start_m, end_m = parsed
-    eff_ts = float(now_ts) if now_ts is not None else time.time()
-    utc_dt = dt.datetime.fromtimestamp(eff_ts, tz=dt.timezone.utc)
-    cur_m = utc_dt.hour * 60 + utc_dt.minute
+    cur_m = int(minute_utc) % 1440
     if start_m < end_m:
         return start_m <= cur_m < end_m
     return cur_m >= start_m or cur_m < end_m
 
 
-__all__ = ["is_quiet_hours_utc", "normalize_quiet_hours_utc"]
+def is_quiet_hours_utc(window: object, *, now_ts: float | None = None) -> bool:
+    """Return True iff UTC wall clock `now_ts` falls inside `[start, end)` of `window`."""
+    eff_ts = float(now_ts) if now_ts is not None else time.time()
+    utc_dt = dt.datetime.fromtimestamp(eff_ts, tz=dt.timezone.utc)
+    return minute_in_quiet_window(utc_dt.hour * 60 + utc_dt.minute, window)
+
+
+__all__ = [
+    "is_quiet_hours_utc",
+    "minute_in_quiet_window",
+    "normalize_quiet_hours_utc",
+    "parse_quiet_window_minutes",
+]

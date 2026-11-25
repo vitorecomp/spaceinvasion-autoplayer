@@ -7,8 +7,9 @@ import random
 import re
 import time
 
+from backend.core.page_cost import evaluate_sweep_view_price_cadence, should_defer_sweep_by_view_price
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import safe_api_float, sanitize_json_dict
+from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
 
@@ -115,10 +116,63 @@ def compute_inter_page_wait(
     return max(0.2, base_d + (random.uniform(-jit, jit) if jit > 0.0 else 0.0))
 
 
+def sweep_view_price_source(ctx: BridgeContext) -> object | None:
+    """Return `BridgeContext` state (when carrying `raid_stats`) or cached `raid_stats_cache`."""
+    if ctx.last_state is not None and isinstance(ctx.last_state.raid_stats, Mapping) and ctx.last_state.raid_stats:
+        return ctx.last_state
+    if isinstance(ctx.raid_stats_cache, Mapping) and ctx.raid_stats_cache:
+        return ctx.raid_stats_cache
+    return ctx.last_state
+
+
+def base_galaxy_block_max_age_minutes(ctx: BridgeContext, default_minutes: int = 4320) -> int:
+    """Clamp configured `galaxy_block_max_age_minutes` inside `[5, 10080]`."""
+    return max(5, min(10080, safe_api_int(ctx.strategy_config.galaxy_block_max_age_minutes, default_minutes)))
+
+
+def scaled_sweep_max_age_seconds(
+    ctx: BridgeContext,
+    *,
+    default_minutes: int = 4320,
+    now_ts: float | None = None,
+) -> float:
+    """Return effective sweep staleness threshold in seconds, scaled dynamically by `view_price_res(h)`."""
+    base_mins = base_galaxy_block_max_age_minutes(ctx, default_minutes=default_minutes)
+    cadence = evaluate_sweep_view_price_cadence(
+        sweep_view_price_source(ctx),
+        ctx.strategy_config,
+        block_systems=400,
+        base_max_age_minutes=base_mins,
+        now_ts=now_ts,
+    )
+    eff_mins = max(base_mins, safe_api_int(cadence.get("scaled_max_age_minutes"), base_mins))
+    return float(eff_mins) * 60.0
+
+
+def check_sweep_view_price_deferral(
+    ctx: BridgeContext,
+    *,
+    default_minutes: int = 4320,
+    now_ts: float | None = None,
+) -> tuple[bool, str]:
+    """Return `(True, reason)` when `400 * view_price_res(h)` exceeds expected newly discovered loot."""
+    return should_defer_sweep_by_view_price(
+        sweep_view_price_source(ctx),
+        ctx.strategy_config,
+        block_systems=400,
+        base_max_age_minutes=base_galaxy_block_max_age_minutes(ctx, default_minutes=default_minutes),
+        now_ts=now_ts,
+    )
+
+
 __all__ = [
+    "base_galaxy_block_max_age_minutes",
+    "check_sweep_view_price_deferral",
     "compute_inter_page_wait",
     "count_scanned_in_galaxy",
     "make_coverage_plan",
     "make_sample_targets",
+    "scaled_sweep_max_age_seconds",
     "sweep_skip_payload",
+    "sweep_view_price_source",
 ]

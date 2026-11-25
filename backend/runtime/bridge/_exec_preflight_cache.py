@@ -15,6 +15,7 @@ from backend.core.galaxy_budget import (
 from backend.core.model import GameState, PlannedAction
 from backend.parsing import GalaxySlot
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._exec_preflight_hostile import resolve_view_price_state_source
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 
 
@@ -161,7 +162,10 @@ def check_recycle_hit_price_abort_msg(
     now_ts: float,
 ) -> str | None:
     """Return a hold message when non-event/non-tutorial RECYCLE falls below the galaxy-hit price gate."""
-    hit_enabled, hit_price_res, is_night = resolve_recycle_galaxy_hit_price_res(ctx.strategy_config, now_ts=now_ts)
+    vp_src = resolve_view_price_state_source(ctx, state)
+    hit_enabled, hit_price_res, is_night = resolve_recycle_galaxy_hit_price_res(
+        ctx.strategy_config, now_ts=now_ts, state_or_stats=vp_src
+    )
     is_event_recycle = game_data.safe_key(planned.reason).startswith(RUBBLE_EVENT_PREFIX)
     is_tut_recycle = bool(state.tutorial is not None and not state.tutorial.can_complete)
     known_debris = lookup_known_debris_total(ctx, state, norm_target, t_gal, t_sys)
@@ -176,10 +180,11 @@ def check_recycle_hit_price_abort_msg(
     ):
         return None
     mode_label = "night quiet-hours" if is_night else "day"
+    price_i = round(hit_price_res)
     detail = (
-        "unmeasured debris held at night (median < 150,000)"
+        f"unmeasured debris held at night (view-price: {price_i:,} res)"
         if known_debris <= 0
-        else f"{known_debris:,} < {round(hit_price_res):,} res"
+        else f"view-price: {known_debris:,} < {price_i:,} res"
     )
     return f"Held: RECYCLE [{norm_target}] skipped by {mode_label} galaxy-hit price gate ({detail})."
 

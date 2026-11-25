@@ -831,6 +831,8 @@
      "wins": 0
     },
     "page_cost_economics": {
+     "day_stop_hours": 0.15,
+     "day_view_price_res": 4000,
      "est_pages": {
       "ATTACK": null,
       "RECYCLE": null,
@@ -838,10 +840,14 @@
       "TRANSPORT": null
      },
      "fleet_res_per_run_hour": null,
+     "gate_stops": [],
      "gates_used": 0,
      "median_stop_hours": null,
+     "night_stop_hours": 6.0,
+     "night_view_price_res": 150000,
      "page_price_res": 4000,
      "pages_per_gate": null,
+     "quiet_bucket_window_utc": "00:00-08:00",
      "raw_page_price_res": null,
      "sample_flights": {
       "ATTACK": 0,
@@ -856,6 +862,8 @@
       "TRANSPORT": 0.0
      },
      "using_default_price": true,
+     "using_default_view_price": true,
+     "views_per_check": 500.0,
      "window_days": 7
     },
     "per_target": {},

@@ -19,7 +19,11 @@ from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
-from backend.core.page_cost import extract_attack_page_cost_params, should_hold_attack_by_page_cost
+from backend.core.page_cost import (
+    enforcement_view_price_res,
+    extract_attack_page_cost_params,
+    should_hold_attack_candidate,
+)
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS, raid_hulls_docked
 from backend.planner.heuristics._cargo_helpers import _in_flight_ship_counts
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int
@@ -66,6 +70,7 @@ class _RaidRules:
     capped_floor: int
     page_cost_threshold: float = 0.0
     recycle_floor_48h: float = 0.0
+    view_price_res: int = 3_500
 
 
 def _raid_cargo_room(state: GameState, ctx: _FleetContext) -> int:
@@ -91,6 +96,7 @@ def _raid_rules(cfg: StrategyConfig, state: GameState, ctx: _FleetContext) -> _R
         capped_floor=capped_target_cargo_floor(_raid_cargo_room(state, ctx)),
         page_cost_threshold=pc_thresh,
         recycle_floor_48h=extract_recycle_median_rph_48h(state),
+        view_price_res=enforcement_view_price_res(state, cfg=cfg, now_ts=ctx.ref_now)[0],
     )
 
 
@@ -109,15 +115,14 @@ def _low_yield_hold_candidate(
 ) -> _AttackCandidate | None:
     if tutorial_fight_pending or entry.res.is_zero():
         return None
-    page_hold = (
-        rules.page_cost_threshold
-        if should_hold_attack_by_page_cost(
-            expected_loot=total_res,
-            threshold_res=rules.page_cost_threshold,
-            has_known_stock=True,
-            is_tutorial=False,
-        )
-        else 0.0
+    page_hold = should_hold_attack_candidate(
+        expected_loot=total_res,
+        page_threshold=rules.page_cost_threshold,
+        view_price_res=rules.view_price_res,
+        is_spacia=entry.slot.is_spacia,
+        status_color=entry.slot.status_color,
+        has_known_stock=True,
+        is_tutorial=False,
     )
     rec_hold = (
         rules.recycle_floor_48h
@@ -305,14 +310,7 @@ def plan_raid_pairs(
     *,
     slots: _SlotReservations | None = None,
 ) -> list[_AttackWorkPayload]:
-    """Choose the origin and the hulls of every raid by yield, counting docked hulls and free slots once.
-
-    Pairs are taken best resources per hour first across origins that have both docked hulls and free
-    fleet slots. A raid takes only the hulls that pay (`select_raid_fleet`), they leave the origin's pool,
-    and one slot is consumed from that origin before the remaining targets are scored again, spreading
-    raids across every colony with docked cargo and open slots. Targets left over when no free-slot origin
-    can serve them stay in the plan on hold.
-    """
+    """Choose the origin and hulls of every raid by yield, counting docked hulls and slots once."""
     has_fleet = ctx.pools.has_attack_fleet
     origins = ctx.pools.attack_planets if has_fleet else [(ctx.pools.origin, {"s1": 1})]
     planet_of = {planet.planet_id: planet for planet, _ships in origins}

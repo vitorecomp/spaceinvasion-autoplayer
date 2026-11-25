@@ -7,6 +7,43 @@ import datetime as dt
 import math
 import statistics
 
+from backend.core._view_price import (
+    DEFAULT_AWAKE_STOP_HOURS,
+    DEFAULT_DAY_VIEW_PRICE_RES,
+    DEFAULT_NIGHT_VIEW_PRICE_RES,
+    DEFAULT_QUIET_HOURS_UTC,
+    DEFAULT_QUIET_STOP_HOURS,
+    DEFAULT_SWEEP_BLOCK_SYSTEMS,
+    DEFAULT_SWEEP_EXPECTED_NEW_LOOT_RES,
+    DEFAULT_VIEWS_PER_CHECK,
+    MAX_VIEW_PRICE_RES,
+    MIN_BUCKET_STOPS_FOR_VIEW_PRICE,
+    MIN_VIEW_PRICE_RES,
+    MIN_VIEWS_PER_CHECK,
+    SWEEP_MAX_COST_TO_LOOT_RATIO,
+    SWEEP_NEW_LOOT_SHARE,
+    UNMEASURED_DEBRIS_HIGH_COST_RES,
+    compute_view_price_metrics,
+    effective_quiet_window_utc,
+    enforcement_view_price_res,
+    evaluate_sweep_view_price_cadence,
+    extract_view_price_economics,
+    is_quiet_bucket_active,
+    is_timestamp_in_quiet_window,
+    minute_in_quiet_window,
+    normalize_quiet_hours_utc,
+    parse_quiet_window_minutes,
+    partition_gate_stop_hours,
+    resolve_recycle_view_price_gate,
+    safe_normalize_quiet_hours_utc,
+    should_defer_sweep_by_view_price,
+    should_hold_attack_candidate,
+    should_hold_yellow_raid_by_view_price,
+    should_reject_recycle_by_view_price,
+    should_reject_recycle_candidate,
+    should_skip_discovery_probe_by_view_price,
+    view_price_res_for_hour,
+)
 from backend.core.coercion import coerce_finite_float, coerce_int
 
 DEFAULT_PAGE_PRICE_RES: float = 4_000.0
@@ -41,6 +78,14 @@ def default_page_cost_economics() -> dict[str, object]:
         "raw_page_price_res": None,
         "page_price_res": int(DEFAULT_PAGE_PRICE_RES),
         "using_default_price": True,
+        "views_per_check": round(DEFAULT_VIEWS_PER_CHECK, 1),
+        "day_stop_hours": DEFAULT_AWAKE_STOP_HOURS,
+        "night_stop_hours": DEFAULT_QUIET_STOP_HOURS,
+        "day_view_price_res": int(DEFAULT_DAY_VIEW_PRICE_RES),
+        "night_view_price_res": int(DEFAULT_NIGHT_VIEW_PRICE_RES),
+        "using_default_view_price": True,
+        "quiet_bucket_window_utc": DEFAULT_QUIET_HOURS_UTC,
+        "gate_stops": [],
         "est_pages": {kind: None for kind in PAGE_COST_TRACKED_KINDS},
         "sample_flights": {kind: 0 for kind in PAGE_COST_TRACKED_KINDS},
         "sample_pages": {kind: 0.0 for kind in PAGE_COST_TRACKED_KINDS},
@@ -113,6 +158,95 @@ def _overlap_loot_sum(loot: Sequence[LootBucketRow], start: float, end: float) -
     return total
 
 
+def _galaxy_views_in_span(
+    samples: Sequence[PageSample],
+    gscan_ts: Sequence[float],
+    start: float,
+    end: float,
+) -> float:
+    ledger = _pages_by_purpose_in_window(samples, start, end)
+    ledger_galaxy = ledger.get("galaxy", 0.0) + ledger.get("scan_galaxy", 0.0) + ledger.get("galaxy_sweep", 0.0)
+    gscan_cnt = float(sum(1 for ts in gscan_ts if start <= ts <= end))
+    return max(ledger_galaxy, gscan_cnt)
+
+
+def _collect_resolved_gate_stops(
+    intervals: Sequence[GateInterval],
+    *,
+    eff_start: float,
+    until: float,
+) -> tuple[list[float], list[dict[str, object]]]:
+    durations_h: list[float] = []
+    stops: list[dict[str, object]] = []
+    for t_det, t_end, is_clr in intervals:
+        if is_clr and eff_start <= t_det < until and t_end > t_det:
+            stop_h = max(0.0, t_end - t_det) / 3600.0
+            durations_h.append(stop_h)
+            det_dt = dt.datetime.fromtimestamp(float(t_det), tz=dt.timezone.utc)
+            stops.append(
+                {
+                    "det_ts": round(float(t_det), 1),
+                    "hour_utc": det_dt.hour,
+                    "minute_utc": det_dt.hour * 60 + det_dt.minute,
+                    "stop_hours": round(stop_h, 4),
+                }
+            )
+    return durations_h, stops
+
+
+def _collect_inter_gate_spans(
+    intervals: Sequence[GateInterval],
+    page_samples: Sequence[PageSample],
+    gscan_ts: Sequence[float],
+    gate_galaxy_views: Mapping[float, int] | None,
+    *,
+    eff_start: float,
+    until: float,
+) -> tuple[list[float], list[float]]:
+    span_pages: list[float] = []
+    span_galaxy_views: list[float] = []
+    seen_det_ts: set[float] = set()
+    gviews_map = gate_galaxy_views or {}
+    for prev_iv, cur_iv in zip(intervals, intervals[1:], strict=False):
+        if prev_iv[2] and prev_iv[1] >= eff_start and eff_start <= cur_iv[0] < until and cur_iv[0] > prev_iv[1]:
+            _, sp_tot = _total_pages_with_stepper(page_samples, gscan_ts, prev_iv[1], cur_iv[0])
+            if sp_tot > 0.0:
+                span_pages.append(sp_tot)
+            explicit_gv = coerce_int(gviews_map.get(cur_iv[0]), 0)
+            gv_span = (
+                float(explicit_gv)
+                if explicit_gv > 0
+                else _galaxy_views_in_span(page_samples, gscan_ts, prev_iv[1], cur_iv[0])
+            )
+            if gv_span > 0.0:
+                span_galaxy_views.append(gv_span)
+                seen_det_ts.add(cur_iv[0])
+    for t_det, _t_end, is_clr in intervals:
+        if is_clr and eff_start <= t_det < until and t_det not in seen_det_ts:
+            explicit_gv = coerce_int(gviews_map.get(t_det), 0)
+            if explicit_gv > 0:
+                span_galaxy_views.append(float(explicit_gv))
+    return span_pages, span_galaxy_views
+
+
+def _compute_kind_page_estimates(
+    action_counts_by_kind: Mapping[str, int],
+    ledger_by_purpose: Mapping[str, float],
+) -> tuple[dict[str, float | None], dict[str, int], dict[str, float]]:
+    est_pages: dict[str, float | None] = {}
+    sample_flights: dict[str, int] = {}
+    sample_pages: dict[str, float] = {}
+    for kind in PAGE_COST_TRACKED_KINDS:
+        flights_n = max(0, coerce_int(action_counts_by_kind.get(kind, 0), 0))
+        pages_n = max(0.0, float(ledger_by_purpose.get(kind.lower(), 0.0)))
+        sample_flights[kind] = flights_n
+        sample_pages[kind] = round(pages_n, 1)
+        est_pages[kind] = (
+            round(pages_n / flights_n, 2) if (flights_n >= MIN_FLIGHTS_FOR_EST_PAGES and pages_n > 0.0) else None
+        )
+    return est_pages, sample_flights, sample_pages
+
+
 def compute_page_cost_economics(
     page_samples: Sequence[PageSample],
     gscan_ts: Sequence[float],
@@ -122,8 +256,10 @@ def compute_page_cost_economics(
     action_counts_by_kind: Mapping[str, int],
     *,
     now_ts: float,
+    quiet_hours_utc: str = "",
+    gate_galaxy_views: Mapping[float, int] | None = None,
 ) -> dict[str, object]:
-    """Compute rolling 7-day gate page price and measured pages per flight by mission kind."""
+    """Compute rolling 7-day gate page price, UTC day/night view prices, and pages per flight."""
     out = default_page_cost_economics()
     until = float(now_ts)
     win_start = until - PAGE_COST_WINDOW_SECONDS
@@ -140,20 +276,22 @@ def compute_page_cost_economics(
     fleet_h = (fleet_res_total / running_h) if running_h > 0.0 else None
 
     intervals = _pair_gate_intervals(gate_events, until=until)
-    gate_durations_h = [
-        max(0.0, t_end - t_det) / 3600.0
-        for t_det, t_end, is_clr in intervals
-        if is_clr and eff_start <= t_det < until and t_end > t_det
-    ]
+    gate_durations_h, gate_stops = _collect_resolved_gate_stops(intervals, eff_start=eff_start, until=until)
     gates_used = len(gate_durations_h)
     med_stop_h = float(statistics.median(gate_durations_h)) if gate_durations_h else None
 
-    span_pages: list[float] = []
-    for prev_iv, cur_iv in zip(intervals, intervals[1:], strict=False):
-        if prev_iv[2] and prev_iv[1] >= eff_start and eff_start <= cur_iv[0] < until and cur_iv[0] > prev_iv[1]:
-            _, sp_tot = _total_pages_with_stepper(page_samples, gscan_ts, prev_iv[1], cur_iv[0])
-            if sp_tot > 0.0:
-                span_pages.append(sp_tot)
+    span_pages, span_galaxy_views = _collect_inter_gate_spans(
+        intervals, page_samples, gscan_ts, gate_galaxy_views, eff_start=eff_start, until=until
+    )
+    views_per_check = (
+        max(MIN_VIEWS_PER_CHECK, float(statistics.median(span_galaxy_views)))
+        if (gates_used >= MIN_GATES_FOR_PAGE_PRICE and len(span_galaxy_views) >= 2)
+        else DEFAULT_VIEWS_PER_CHECK
+    )
+    view_metrics = compute_view_price_metrics(
+        gate_stops, views_per_check, fleet_h, gates_used, quiet_window=quiet_hours_utc
+    )
+
     span_ppg = (sum(span_pages) / len(span_pages)) if span_pages else None
     win_ppg = (pages_total / gates_used) if (gates_used > 0 and pages_total > 0.0) else None
     ref_ppg = span_ppg if (span_ppg is not None and span_ppg > 0.0) else win_ppg
@@ -172,24 +310,11 @@ def compute_page_cost_economics(
         if math.isfinite(cand_price) and cand_price > 0.0:
             raw_price = cand_price
 
-    if raw_price is not None:
-        eff_price = max(MIN_PAGE_PRICE_RES, min(MAX_PAGE_PRICE_RES, raw_price))
-        using_default = False
-    else:
-        eff_price = DEFAULT_PAGE_PRICE_RES
-        using_default = True
-
-    est_pages: dict[str, float | None] = {}
-    sample_flights: dict[str, int] = {}
-    sample_pages: dict[str, float] = {}
-    for kind in PAGE_COST_TRACKED_KINDS:
-        flights_n = max(0, coerce_int(action_counts_by_kind.get(kind, 0), 0))
-        pages_n = max(0.0, float(ledger_by_purpose.get(kind.lower(), 0.0)))
-        sample_flights[kind] = flights_n
-        sample_pages[kind] = round(pages_n, 1)
-        est_pages[kind] = (
-            round(pages_n / flights_n, 2) if (flights_n >= MIN_FLIGHTS_FOR_EST_PAGES and pages_n > 0.0) else None
-        )
+    eff_price = (
+        max(MIN_PAGE_PRICE_RES, min(MAX_PAGE_PRICE_RES, raw_price)) if raw_price is not None else DEFAULT_PAGE_PRICE_RES
+    )
+    using_default = raw_price is None
+    est_pages, sample_flights, sample_pages = _compute_kind_page_estimates(action_counts_by_kind, ledger_by_purpose)
 
     out.update(
         {
@@ -200,6 +325,7 @@ def compute_page_cost_economics(
             "raw_page_price_res": round(raw_price, 1) if raw_price is not None else None,
             "page_price_res": int(round(eff_price)),
             "using_default_price": using_default,
+            **view_metrics,
             "est_pages": est_pages,
             "sample_flights": sample_flights,
             "sample_pages": sample_pages,
@@ -240,6 +366,9 @@ def extract_page_cost_economics(state_or_stats: object) -> dict[str, object]:
 
     sf_raw = raw.get("sample_flights")
     sp_raw = raw.get("sample_pages")
+    vp = extract_view_price_economics(raw)
+    raw_stops = raw.get("gate_stops")
+    gate_stops = [dict(row) for row in raw_stops if isinstance(row, Mapping)] if isinstance(raw_stops, Sequence) else []
     return {
         "window_days": max(1, coerce_int(raw.get("window_days", 7), 7)),
         "gates_used": gates_used,
@@ -249,6 +378,14 @@ def extract_page_cost_economics(state_or_stats: object) -> dict[str, object]:
         "raw_page_price_res": round(raw_p, 1) if raw_p > 0.0 else None,
         "page_price_res": int(round(price)),
         "using_default_price": using_default,
+        "views_per_check": vp["views_per_check"],
+        "day_stop_hours": vp["day_stop_hours"],
+        "night_stop_hours": vp["night_stop_hours"],
+        "day_view_price_res": vp["day_view_price_res"],
+        "night_view_price_res": vp["night_view_price_res"],
+        "using_default_view_price": vp["using_default_view_price"],
+        "quiet_bucket_window_utc": vp["quiet_bucket_window_utc"],
+        "gate_stops": gate_stops,
         "est_pages": est_map,
         "sample_flights": dict(sf_raw) if isinstance(sf_raw, Mapping) else base["sample_flights"],
         "sample_pages": dict(sp_raw) if isinstance(sp_raw, Mapping) else base["sample_pages"],
@@ -316,19 +453,54 @@ def should_hold_attack_by_page_cost(
 
 
 __all__ = [
+    "DEFAULT_AWAKE_STOP_HOURS",
+    "DEFAULT_DAY_VIEW_PRICE_RES",
+    "DEFAULT_NIGHT_VIEW_PRICE_RES",
     "DEFAULT_PAGE_PRICE_RES",
+    "DEFAULT_QUIET_HOURS_UTC",
+    "DEFAULT_QUIET_STOP_HOURS",
+    "DEFAULT_SWEEP_BLOCK_SYSTEMS",
+    "DEFAULT_SWEEP_EXPECTED_NEW_LOOT_RES",
+    "DEFAULT_VIEWS_PER_CHECK",
     "MAX_PAGE_PRICE_RES",
+    "MAX_VIEW_PRICE_RES",
+    "MIN_BUCKET_STOPS_FOR_VIEW_PRICE",
     "MIN_FLIGHTS_FOR_EST_PAGES",
     "MIN_GATES_FOR_PAGE_PRICE",
     "MIN_PAGE_PRICE_RES",
+    "MIN_VIEWS_PER_CHECK",
+    "MIN_VIEW_PRICE_RES",
     "PAGE_COST_GATED_KINDS",
     "PAGE_COST_TRACKED_KINDS",
     "PAGE_COST_WINDOW_SECONDS",
+    "SWEEP_MAX_COST_TO_LOOT_RATIO",
+    "SWEEP_NEW_LOOT_SHARE",
+    "UNMEASURED_DEBRIS_HIGH_COST_RES",
     "compute_page_cost_economics",
+    "compute_view_price_metrics",
     "default_page_cost_economics",
+    "effective_quiet_window_utc",
+    "enforcement_view_price_res",
+    "evaluate_sweep_view_price_cadence",
     "extract_attack_page_cost_params",
     "extract_page_cost_economics",
     "extract_recycle_page_cost_params",
+    "extract_view_price_economics",
+    "is_quiet_bucket_active",
+    "is_timestamp_in_quiet_window",
+    "minute_in_quiet_window",
+    "normalize_quiet_hours_utc",
+    "parse_quiet_window_minutes",
+    "partition_gate_stop_hours",
+    "resolve_recycle_view_price_gate",
+    "safe_normalize_quiet_hours_utc",
+    "should_defer_sweep_by_view_price",
     "should_hold_attack_by_page_cost",
+    "should_hold_attack_candidate",
+    "should_hold_yellow_raid_by_view_price",
     "should_reject_recycle_by_page_cost",
+    "should_reject_recycle_by_view_price",
+    "should_reject_recycle_candidate",
+    "should_skip_discovery_probe_by_view_price",
+    "view_price_res_for_hour",
 ]
