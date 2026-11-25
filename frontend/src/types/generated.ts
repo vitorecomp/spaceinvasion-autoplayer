@@ -2801,7 +2801,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-slot_yardstick_enabled",
           "title": "Fleet-Slot Yardstick & Reserve",
           "boundsLabel": "default: true · boolean",
-          "description": "Uses unified value per round-trip slot-hour (res/h) across ATTACK, RECYCLE, and TRANSPORT. Computes each colony's high-value concurrency L_hi = lambda_hi * H_hi and reserve peak_hi = ceil(L_hi + sigma * sqrt(L_hi)), capping RECYCLE and below-median P2 flights at low_cap = max(0, max_slots - reserved_spy_slots - peak_hi) unless their own res/h >= R_hi. Quiet colonies and colonies without >= 5 recent rows remain uncapped. Disable for exact legacy behavior.",
+          "description": "Uses unified value per round-trip slot-hour (res/h) across ATTACK, RECYCLE, and TRANSPORT. Computes each colony's high-value concurrency L_hi = lambda_hi * H_hi and reserve peak_hi = ceil(L_hi + sigma * sqrt(L_hi)), capping below-median RECYCLE flights at low_cap = max(0, max_slots - reserved_spy_slots - peak_hi) unless their own res/h >= R_hi. Quiet colonies and colonies without >= 5 recent rows remain uncapped. Disable for exact legacy behavior.",
           "control": "checkbox",
           "defaultValue": true
         },

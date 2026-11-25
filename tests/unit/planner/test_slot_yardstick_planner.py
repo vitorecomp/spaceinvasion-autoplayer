@@ -232,13 +232,13 @@ def test_low_value_p2_attack_capped_while_hub_convoy_is_high_value() -> None:
     assert convoys[0].executable_now is True
     assert "res/h)" in convoys[0].reason
 
-    # Weak P2 raid (< 200k R_hi) hits low_cap=0 on colony 102 and is held.
+    # P2 raid (< 200k R_hi) is never low-value: launches even with low_cap=0.
     assert len(attacks) == 1
-    assert attacks[0].executable_now is False
-    assert SLOT_RESERVE_HOLD_NEEDLE in attacks[0].reason.lower()
+    assert attacks[0].executable_now is True
+    assert SLOT_RESERVE_HOLD_NEEDLE not in attacks[0].reason.lower()
 
 
-def test_colony_full_of_recycles_at_low_cap_still_launches_low_rph_hub_convoy_while_capping_p2_attack() -> None:
+def test_colony_full_of_recycles_at_low_cap_still_launches_low_rph_hub_convoy_and_p2_attack() -> None:
     hub = _colony(
         101,
         "02:380:12",
@@ -302,8 +302,57 @@ def test_colony_full_of_recycles_at_low_cap_still_launches_low_rph_hub_convoy_wh
     assert convoys[0].executable_now is True
     assert SLOT_RESERVE_HOLD_NEEDLE not in convoys[0].reason.lower()
     assert len(attacks) == 1
-    assert attacks[0].executable_now is False
-    assert SLOT_RESERVE_HOLD_NEEDLE in attacks[0].reason.lower()
+    assert attacks[0].executable_now is True
+    assert SLOT_RESERVE_HOLD_NEEDLE not in attacks[0].reason.lower()
+
+
+def test_hub_low_cap_zero_releases_below_median_attacks_while_holding_recycle() -> None:
+    # Mirrors live hub #PP (02:380:12): 14 slots, low_cap=0 (high R_hi=800k), 1 RECYCLE < R_hi still held,
+    # while P2 ATTACKs < R_hi launch unblocked.
+    hub = _colony(
+        101,
+        "02:380:12",
+        b10=13,
+        lab=12,
+        ships={"s3": 50, "s11": 20, "s10": 5},
+        resources=Resources(0, 5_000_000, 5_000_000, 5_000_000),
+    )
+    targets = (
+        {
+            "coords": "02:357:08",
+            "owner": "Spacia",
+            "planet_name": "Spacia Planet",
+            "status_color": "yellow",
+            "is_inactive": True,
+            "is_spacia": True,
+            "has_debris": False,
+            "has_spy_intel": True,
+            "resources": {"pig_iron": 1_500_000, "metal": 1_500_000, "kryptonite": 1_500_000, "spice": 1_000_000},
+            "fleet": {},
+            "defense": {},
+        },
+        _debris_target("02:360:05", pig=30_000, met=18_000),
+    )
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=1_700_000_000.0,
+        active_planet_id=101,
+        planets=(hub,),
+        researches={"r4": 8, "r5": 8, "r6": 10},
+        raid_targets=targets,
+        raid_stats={"slot_yardstick_history": _active_history(101, l_hi=9.0, r_hi=800_000.0, raid_r_hi=900_000.0)},
+    )
+    acts = plan_actions(st, config=_cfg(), now_ts=1_700_000_000.0)
+    atks = [a for a in acts if a.kind == "ATTACK"]
+    recs = [a for a in acts if a.kind == "RECYCLE"]
+    assert len(atks) == 1
+    assert atks[0].executable_now is True
+    assert SLOT_RESERVE_HOLD_NEEDLE not in atks[0].reason.lower()
+    assert len(recs) == 1
+    assert recs[0].executable_now is False
+    assert SLOT_RESERVE_HOLD_NEEDLE in recs[0].reason.lower()
 
 
 def test_optional_harvest_floor_raid_share_and_plan_eval_empire_sums() -> None:
