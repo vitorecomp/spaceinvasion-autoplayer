@@ -5,6 +5,9 @@ from __future__ import annotations
 import html as html_lib
 import json
 from pathlib import Path
+import time
+
+import pytest
 
 from backend.core.model import PlannedAction, Resources, game_state_from_dict
 from backend.db.queries import build_empty_ship_ledger
@@ -57,14 +60,16 @@ def test_empty_ship_ledger_helper_preserves_stationed_counts() -> None:
 def test_ship_ledger_command_correlates_builds_overlapping_dispatches_debris_and_colonizations(
     pg_dsn: str,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    t0 = 1_795_000_000.0
+    monkeypatch.setattr(time, "time", lambda: t0)
     bridge = ModularGameApiBridge(
         db_url=pg_dsn,
         db_backend="postgres",
         log_dir=tmp_path / "logs",
     )
     try:
-        t0 = 1_795_000_000.0
         bridge.ctx.last_state = game_state_from_dict(
             {
                 "universe_id": 31,

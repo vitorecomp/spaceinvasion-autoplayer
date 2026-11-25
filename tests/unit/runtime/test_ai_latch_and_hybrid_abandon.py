@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+import time
 from unittest.mock import MagicMock
+
+import pytest
 
 from backend.core.config import StrategyConfig, save_strategy_config
 from backend.core.model import (
@@ -104,7 +107,11 @@ def _seed_active_ai_plan(bridge: GameApiBridge, *, target_pid: int = 1000, targe
     )
 
 
-def test_ai_planner_latch_set_at_11_and_kept_when_limit_rises_to_14(tmp_path: Path) -> None:
+def test_ai_planner_latch_set_at_11_and_kept_when_limit_rises_to_14(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: 1_795_000_100.0)
     cfg_path = tmp_path / "config.json"
     db_path = tmp_path / "state" / "backend.db"
     save_strategy_config(
@@ -160,7 +167,11 @@ def test_ai_planner_latch_set_at_11_and_kept_when_limit_rises_to_14(tmp_path: Pa
         bridge2.close()
 
 
-def test_ai_planner_latch_initial_value_when_absent_on_first_start(tmp_path: Path) -> None:
+def test_ai_planner_latch_initial_value_when_absent_on_first_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: 1_795_000_000.0)
     # Case A: active AI plan + owned >= setting max_planets (11) -> initial latch True even if universe says 14
     cfg_a = tmp_path / "cfg_a.json"
     save_strategy_config(
@@ -286,7 +297,11 @@ def test_commander_asks_api_without_counting_and_respects_effective_planner_mode
     assert actual_prio is None or actual_prio.target_name != "Should Not Be Used"
 
 
-def test_hybrid_plans_abandon_before_transports_and_skips_bootstrap_transport(tmp_path: Path) -> None:
+def test_hybrid_plans_abandon_before_transports_and_skips_bootstrap_transport(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: 1_795_000_000.0)
     cfg = StrategyConfig(
         planner_mode="ai_planner",
         max_planets=2,
@@ -342,6 +357,7 @@ def test_hybrid_plans_abandon_before_transports_and_skips_bootstrap_transport(tm
         config=StrategyConfig(
             planner_mode="priority", max_planets=2, min_colony_fields=300, allow_colonize=True, allow_transport=True
         ),
+        now_ts=1_795_000_000.0,
     )
     assert any(a.kind == "ABANDON_COLONY" and a.planet_id == 1001 for a in prio_acts)
     assert not any(a.kind == "TRANSPORT" and "02:380:02" in a.target_name for a in prio_acts)

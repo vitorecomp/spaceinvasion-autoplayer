@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import tempfile
+import time
 from unittest.mock import MagicMock
+
+import pytest
 
 from backend.core.model import (
     EnergyBalance,
@@ -160,7 +163,10 @@ def test_speed_bonus_alarm_db_lifecycle_raise_dedupe_escalate_and_clear() -> Non
             db.close()
 
 
-def test_bridge_carries_speed_bonus_in_state_snapshots_dashboard_and_partial_polls() -> None:
+def test_bridge_carries_speed_bonus_in_state_snapshots_dashboard_and_partial_polls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: _DEADLINE_TS - 7200.0)
     with tempfile.TemporaryDirectory(prefix="si_sb_bridge_") as td:
         td_path = Path(td)
         bridge = GameApiBridge(
@@ -171,7 +177,7 @@ def test_bridge_carries_speed_bonus_in_state_snapshots_dashboard_and_partial_pol
             ensure_session_fn=lambda: None,
         )
         try:
-            sb = _make_sb(active=True, points_left=1_908, active_until_ts=9_999_999_999.0)
+            sb = _make_sb(active=True, points_left=1_908, active_until_ts=_DEADLINE_TS + 8 * 3600.0)
             st_home = _make_state(sb)
             bridge.state_cache.record_state(st_home, fetched_home=True, observed_active_planet=True)
 
@@ -202,7 +208,7 @@ def test_bridge_carries_speed_bonus_in_state_snapshots_dashboard_and_partial_pol
             assert dash_alarm["notifications"]["items"][0]["category"] == SPEED_BONUS_ALARM_CATEGORY
 
             bridge.state_cache.record_state(
-                _make_state(_make_sb(active=True, points_left=0, active_until_ts=9_999_999_999.0)),
+                _make_state(_make_sb(active=True, points_left=0, active_until_ts=_DEADLINE_TS + 8 * 3600.0)),
                 fetched_home=True,
                 observed_active_planet=True,
             )

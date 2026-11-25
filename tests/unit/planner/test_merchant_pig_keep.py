@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
+
+import pytest
 
 from backend.combat._points_helpers import estimate_planet_hourly_economy
 from backend.core.catalog import building_cost
@@ -367,7 +370,9 @@ def test_heuristic_mode_uses_next_two_listed_steps_and_negative_net_pig_clamps_t
 def test_hybrid_ai_plan_assembly_passes_active_ai_steps_to_merchant_bulk(
     tmp_path: Path,
     pg_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(time, "time", lambda: BASE_TS)
     col = _colony(pig_iron=16_000_000, kryptonite=1_000_000)
     st = _state(col)
     cfg = StrategyConfig(
@@ -390,7 +395,7 @@ def test_hybrid_ai_plan_assembly_passes_active_ai_steps_to_merchant_bulk(
         assert bridge.ctx.db is not None
         from backend.runtime.bridge.merchant_status import record_merchant_navi_observation
 
-        record_merchant_navi_observation(bridge.ctx, navi_has_merchant=True)
+        record_merchant_navi_observation(bridge.ctx, navi_has_merchant=True, now_ts=BASE_TS)
         ai_res = _ai_plan_steps(include_current=True)
         actions = bridge.plan_assembly.plan_hybrid_ai_actions_locked(st, ai_res, cfg)
         merch = [a for a in actions if a.kind == "MERCHANT_TRADE"]

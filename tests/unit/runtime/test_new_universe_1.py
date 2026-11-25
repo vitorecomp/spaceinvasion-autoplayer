@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
+import time
 from unittest.mock import patch
 
 import pytest
@@ -208,7 +209,9 @@ def test_s1_research_and_starbase_program_use_effective_planet_limit(
     pg_dsn: str,
     pg_harness: DisposablePostgresServer,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(time, "time", lambda: 1_795_400_000.0)
     planets13 = tuple(_make_planet(100 + i, f"02:{100 + i}:05", wf=2) for i in range(13))
     planets9 = tuple(_make_planet(200 + i, f"02:{200 + i}:05", wf=2) for i in range(9))
     planets11 = tuple(_make_planet(300 + i, f"02:{300 + i}:05", wf=2) for i in range(11))
