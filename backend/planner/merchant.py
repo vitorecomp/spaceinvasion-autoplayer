@@ -23,6 +23,7 @@ from backend.planner._merchant_inflow import (
     res_amount,
     resources_for_key,
 )
+from backend.planner._merchant_pig_reserve import PlanetPigKeep, compute_planet_pig_keep
 from backend.planner._merchant_recipe import emit_recipe_balance_trades, recipe_balance_planet_ids
 from backend.planner._merchant_unblock import emit_unblock_trades
 
@@ -89,12 +90,24 @@ def _collect_p01_needs(
     return p01_needs, p01_actions_by_pid
 
 
+def _format_kept_tag(keep: PlanetPigKeep) -> str:
+    if keep.upcoming_keep > 0:
+        return f", kept {keep.total_kept:,} Pig iron ({keep.planned_kept:,} planned + {keep.floor_pig:,} floor)"
+    if keep.total_kept > 0:
+        return f", kept {keep.total_kept:,} Pig iron"
+    return ""
+
+
 def _emit_bulk_trades(
     state: GameState,
     planets: Sequence[PlanetState],
     cfg: StrategyConfig,
     *,
     p01_needs: Mapping[int, Mapping[str, int]],
+    p01_actions_by_pid: Mapping[int, Sequence[PlannedAction]],
+    existing_plan: Sequence[PlannedAction],
+    ai_plan_result: Mapping[str, object] | None,
+    now_ts: float,
     rates: Mapping[str, float],
     virtual_stocks: dict[int, dict[str, int]],
     final_sweep: bool,
@@ -103,22 +116,26 @@ def _emit_bulk_trades(
     actions: list[PlannedAction] = []
     if max_trades <= 0:
         return actions
-    pig_floor, cfg_min = max(0, int(cfg.merchant_pig_floor)), max(1, int(cfg.merchant_min_trade))
+    cfg_min = max(1, int(cfg.merchant_min_trade))
     eff_min_trade = min(cfg_min, MERCHANT_FINAL_SWEEP_MIN_TRADE) if final_sweep else cfg_min
 
-    eligible = [
-        (planet, spare)
-        for planet in planets
-        if (
-            spare := max(
-                0,
-                virtual_stocks.get(int(planet.planet_id), {}).get("pig_iron", 0)
-                - (p01_needs.get(int(planet.planet_id), {}).get("pig_iron", 0) + pig_floor),
-            )
+    eligible: list[tuple[PlanetState, int, PlanetPigKeep]] = []
+    for planet in planets:
+        pid = int(planet.planet_id)
+        keep = compute_planet_pig_keep(
+            state,
+            planet,
+            cfg,
+            p01_pig=p01_needs.get(pid, {}).get("pig_iron", 0),
+            p01_actions=p01_actions_by_pid.get(pid, ()),
+            existing_plan=existing_plan,
+            ai_plan_result=ai_plan_result,
+            now_ts=now_ts,
         )
-        >= eff_min_trade
-    ]
-    total_p = sum(spare for _, spare in eligible)
+        spare = max(0, virtual_stocks.get(pid, {}).get("pig_iron", 0) - keep.total_kept)
+        if spare >= eff_min_trade:
+            eligible.append((planet, spare, keep))
+    total_p = sum(spare for _, spare, _ in eligible)
     if total_p <= 0:
         return actions
 
@@ -137,10 +154,11 @@ def _emit_bulk_trades(
 
     eligible.sort(key=lambda item: (-item[1], int(item[0].planet_id)))
     sweep_tag = ", final sweep" if final_sweep else ""
-    for planet, spare in eligible:
+    for planet, spare, keep in eligible:
         if len(actions) >= max_trades:
             return actions
         pid = int(planet.planet_id)
+        keep_tag = _format_kept_tag(keep)
         pig_to_metal = round(spare * metal_share)
         legs = (
             (2, "metal", pig_to_metal, metal_share * 100.0),
@@ -175,7 +193,7 @@ def _emit_bulk_trades(
                     target_name=f"Pig iron -> {to_label} (bulk)",
                     target_level=give_pig,
                     cost=resources_for_key("pig_iron", give_pig),
-                    reason=f"Merchant: {give_pig:,} Pig iron -> {recv_amt:,} {to_label} at [{planet.coords}] (bulk {pct:.1f}%{sweep_tag})",
+                    reason=f"Merchant: {give_pig:,} Pig iron -> {recv_amt:,} {to_label} at [{planet.coords}] (bulk {pct:.1f}%{sweep_tag}{keep_tag})",
                     executable_now=True,
                 )
             )
@@ -188,6 +206,7 @@ def plan_merchant_actions(
     *,
     existing_plan: Sequence[PlannedAction] = (),
     merchant_status: Mapping[str, object] | None = None,
+    ai_plan_result: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Emit P1 unblock (up to 6) and hub recipe-balance / colony bulk (up to 6) `MERCHANT_TRADE` actions."""
@@ -265,6 +284,10 @@ def plan_merchant_actions(
         colony_planets,
         cfg,
         p01_needs=p01_needs,
+        p01_actions_by_pid=p01_actions_by_pid,
+        existing_plan=existing_plan,
+        ai_plan_result=ai_plan_result,
+        now_ts=eff_now,
         rates=rates,
         virtual_stocks=virtual_stocks,
         final_sweep=final_sweep,
