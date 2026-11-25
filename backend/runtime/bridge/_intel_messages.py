@@ -17,12 +17,19 @@ from backend.runtime.bridge._helpers import (
     safe_api_float,
     safe_api_int,
 )
-from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._intel_messages_ops import (
+    delete_persisted_messages_on_page,
+    expand_messages_html,
+    raise_message_ui_warning_notice,
+    record_session_main_window_handle,
+    sync_session_main_window_handle,
+)
 from backend.runtime.bridge.state_cache import StateCacheService
-from backend.session.auth import AntiBotChallengeError
-from backend.session.client import GameBrowserClient, RateLimitError
+from backend.session.client import GameBrowserClient
 
 _LOGGER = logging.getLogger(__name__)
+
+
 _NON_SPY_FALLBACK_CATEGORIES: frozenset[str] = frozenset(
     {
         "fleet_return",
@@ -164,20 +171,6 @@ def persist_spy_reports_for_ctx(
     return len(filtered)
 
 
-def _expand_messages_html(client: GameBrowserClient | None, html: str) -> str:
-    if client is None or not is_real_client_method(client, "expand_collapsed_messages_on_page"):
-        return html
-    try:
-        expanded = client.expand_collapsed_messages_on_page()
-        if isinstance(expanded, str) and expanded.strip():
-            return expanded
-    except (RateLimitError, AntiBotChallengeError):
-        raise
-    except BRIDGE_RUNTIME_ERRORS:
-        _LOGGER.debug("Failed to expand collapsed messages on page", exc_info=True)
-    return html
-
-
 def _extract_page_spy_reports(
     html: str,
     messages: Sequence[InboxMessage],
@@ -274,62 +267,6 @@ def _process_newly_inserted_side_effects(
         state_cache.refresh_raid_targets_locked(limit=100)
 
 
-def _delete_persisted_messages_on_page(
-    ctx: BridgeContext,
-    client: GameBrowserClient | None,
-    html: str,
-    messages: Sequence[InboxMessage],
-    persisted_uids: Sequence[str],
-    *,
-    priority: str,
-    delete_after_persist: bool,
-) -> tuple[bool, str]:
-    complete_msgs = [m for m in messages if bool(m.body_complete)]
-    all_complete = len(complete_msgs) == len(messages)
-    can_delete = (
-        delete_after_persist
-        and bool(complete_msgs)
-        and (
-            ctx.db is None
-            or (all_complete and len(persisted_uids) == len(messages))
-            or (not all_complete and len(persisted_uids) >= len(complete_msgs))
-        )
-        and client is not None
-        and is_real_client_method(client, "delete_messages_on_current_page")
-    )
-    if not can_delete or client is None:
-        return False, html
-    server_ids = [m.server_msg_id for m in complete_msgs if m.server_msg_id]
-    if not all_complete and not server_ids:
-        return False, html
-    deleted = False
-    post_html = html
-    try:
-        raw_res = call_with_optional_priority(
-            client.delete_messages_on_current_page,
-            server_ids,
-            all_on_page_persisted=all_complete,
-            priority=priority,
-        )
-        if isinstance(raw_res, tuple) and len(raw_res) == 2:
-            deleted = bool(raw_res[0])
-            if isinstance(raw_res[1], str) and raw_res[1]:
-                post_html = raw_res[1]
-    except (RateLimitError, AntiBotChallengeError):
-        raise
-    except BRIDGE_RUNTIME_ERRORS:
-        _LOGGER.debug("Failed to delete messages on page", exc_info=True)
-        deleted = False
-    if deleted and ctx.db is not None and persisted_uids:
-        if all_complete:
-            ctx.db.mark_game_messages_deleted(persisted_uids)
-        else:
-            complete_uids = [m.msg_uid for m in complete_msgs if m.msg_uid]
-            if complete_uids:
-                ctx.db.mark_game_messages_deleted(complete_uids)
-    return deleted, post_html
-
-
 def ingest_page_messages_for_ctx(
     ctx: BridgeContext,
     state_cache: StateCacheService,
@@ -341,13 +278,30 @@ def ingest_page_messages_for_ctx(
     priority: str = "normal",
     always_persist_spy: bool = False,
     delete_after_persist: bool = True,
+    force_delete: bool = False,
+    now_mono: float | None = None,
     on_transport_delivery_fn: Callable[[InboxMessage], None] | None = None,
 ) -> tuple[list[SpyReport], int, bool, str]:
-    """Parse, persist, trigger side-effects, and optionally delete inbox messages on one page."""
+    """Parse, persist, trigger side-effects, and batch-delete persisted inbox messages on one page."""
     if not isinstance(html, str) or not html.strip():
         return ([], 0, False, "")
     excl = own_coords if own_coords is not None else own_planet_coords_for_ctx(ctx)
-    eff_html = _expand_messages_html(client, html)
+    known_ids: frozenset[str] = frozenset()
+    if ctx.db is not None:
+        try:
+            known_ids = ctx.db.get_known_complete_server_msg_ids(folder_type=folder_type or None)
+        except BRIDGE_RUNTIME_ERRORS:
+            _LOGGER.debug("Failed to query known complete server_msg_ids", exc_info=True)
+    sync_session_main_window_handle(ctx, client)
+    eff_html = expand_messages_html(
+        client,
+        html,
+        is_real_method_fn=is_real_client_method,
+        folder_type=folder_type,
+        known_server_msg_ids=known_ids,
+        priority=priority,
+    )
+    record_session_main_window_handle(ctx, client)
     messages = parse_inbox_messages_html(eff_html, folder_type=folder_type, exclude_coords=excl)
     page_spy_reports = _extract_page_spy_reports(eff_html, messages, folder_type=folder_type, excl=excl)
 
@@ -373,14 +327,20 @@ def ingest_page_messages_for_ctx(
         excl=excl,
         on_transport_delivery_fn=on_transport_delivery_fn,
     )
-    deleted, post_html = _delete_persisted_messages_on_page(
+    deleted, post_html = delete_persisted_messages_on_page(
         ctx,
         client,
         eff_html,
         messages,
         persisted_uids,
+        is_real_method_fn=is_real_client_method,
+        folder_type=folder_type,
+        known_ids=known_ids,
         priority=priority,
         delete_after_persist=delete_after_persist,
+        force_delete=force_delete,
+        now_mono=now_mono,
     )
+    raise_message_ui_warning_notice(ctx, client, folder_type=folder_type)
     ingested_count = max(len(reports_to_persist), len(newly_inserted))
     return (page_spy_reports, ingested_count, deleted, post_html)

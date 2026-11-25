@@ -43,6 +43,7 @@ from backend.runtime.postgres_ctl import get_process_env
 _LOGGER = logging.getLogger(__name__)
 
 GATE_RESUMING_TIMEOUT_SECONDS: float = 300.0
+POST_GATE_FAST_RESUME_MAX_SECONDS: float = 120.0
 GATE_RESUMING_MESSAGE: str = "Resuming — the bot first reads the game again; the first action follows in about a minute"
 
 
@@ -105,7 +106,7 @@ def mark_gate_resuming(ctx: BridgeContext, *, now_ts: float | None = None) -> No
     with _GATE_RT_LOCK:
         rt.post_gate_fast_resume = True
         rt.last_gate_cleared_ts = started
-    arm_post_gate_hygiene(ctx)
+    arm_post_gate_hygiene(ctx, cleared_ts=started)
 
 
 def clear_gate_resuming(
@@ -177,12 +178,29 @@ def hydrate_gate_resume_state(
     clear_gate_resuming(ctx, clear_fast_resume=True)
 
 
-def is_post_gate_fast_resume(ctx: BridgeContext) -> bool:
-    """Return True only for the first live state snapshot after clearing a gate."""
-    sync_gate_resuming_state(ctx)
+def can_use_fast_resume_planets_only(ctx: BridgeContext) -> bool:
+    """Return True when cached planets/queues exist so fast-resume can read `F_planets` only."""
+    st = ctx.last_state
+    if st is None or not st.planets or st.active_planet_id is None or st.active_planet_id <= 0:
+        return False
+    return st.active_planet() is not None and not any(a.hostile for a in (st.fleet_alerts or ()))
+
+
+def is_post_gate_fast_resume(ctx: BridgeContext, *, now_ts: float | None = None) -> bool:
+    """Return True after clearing a gate until the first action executes or 120s elapses."""
+    now = time.time() if now_ts is None else float(now_ts)
+    sync_gate_resuming_state(ctx, now_ts=now)
     rt = _gate_rt(ctx)
     with _GATE_RT_LOCK:
-        return bool(rt.post_gate_fast_resume)
+        if not rt.post_gate_fast_resume:
+            return False
+        started = safe_api_float(ctx.bot_control.get("resuming_started_ts"), 0.0)
+        if started > 0.0 and (now - started) >= POST_GATE_FAST_RESUME_MAX_SECONDS:
+            rt.post_gate_fast_resume = False
+            if ctx.bot_control.get("resuming_from_gate"):
+                ctx.bot_control["post_gate_fast_resume_done"] = True
+            return False
+        return True
 
 
 def consume_post_gate_fast_resume(ctx: BridgeContext) -> bool:

@@ -1,0 +1,696 @@
+"""Pure Selenium WebDriver message reading, hover overlay, batched delete, and year-2026 parser tests."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+import json
+
+from bs4 import BeautifulSoup, Tag
+from selenium.common.exceptions import ElementClickInterceptedException, NoSuchWindowException
+from selenium.webdriver.common.by import By
+
+from backend.parsing import (
+    extract_message_folder_links,
+    parse_header_unread_counts,
+    parse_inbox_messages_html,
+)
+from backend.session.client import GameBrowserClient
+from backend.session.limiter import PageViewLimiter
+
+
+class _FakeOption:
+    def __init__(self, value: str, text: str, parent: _FakeWebElement) -> None:
+        self._value = value
+        self.text = text
+        self._parent = parent
+        self._selected = False
+
+    def get_attribute(self, name: str) -> str | None:
+        if name == "value":
+            return self._value
+        return None
+
+    def is_selected(self) -> bool:
+        return self._selected
+
+    def is_enabled(self) -> bool:
+        return True
+
+    def is_displayed(self) -> bool:
+        return True
+
+    def click(self) -> None:
+        self._parent.select_option_value(self._value)
+
+
+class _FakeWebElement:
+    def __init__(
+        self,
+        tag_name: str,
+        *,
+        attrs: dict[str, str] | None = None,
+        text: str = "",
+        outer_html: str = "",
+        displayed: bool = True,
+        enabled: bool = True,
+        selected: bool = False,
+        on_click: Callable[[_FakeWebElement], None] | None = None,
+        children: Sequence[_FakeWebElement] = (),
+        options: Sequence[tuple[str, str]] = (),
+    ) -> None:
+        self.tag_name = tag_name
+        self._attrs = dict(attrs or {})
+        self.text = text
+        self._outer_html = outer_html
+        self._displayed = displayed
+        self._enabled = enabled
+        self._selected = selected
+        self._on_click = on_click
+        self.children: list[_FakeWebElement] = list(children)
+        self.options: list[_FakeOption] = [_FakeOption(v, t, self) for v, t in options]
+        self.selected_value: str = self.options[0].get_attribute("value") or "" if self.options else ""
+        self.click_count: int = 0
+
+    def select_option_value(self, value: str) -> None:
+        self.selected_value = value
+        for opt in self.options:
+            opt._selected = opt.get_attribute("value") == value
+
+    def get_attribute(self, name: str) -> str | None:
+        if name == "outerHTML":
+            return self._outer_html
+        if name == "multiple":
+            return None
+        if name == "value" and self.tag_name == "select":
+            return self.selected_value
+        return self._attrs.get(name)
+
+    def get_dom_attribute(self, name: str) -> str | None:
+        return self.get_attribute(name)
+
+    def is_displayed(self) -> bool:
+        return self._displayed
+
+    def is_enabled(self) -> bool:
+        return self._enabled
+
+    def is_selected(self) -> bool:
+        return self._selected
+
+    def click(self) -> None:
+        self.click_count += 1
+        if self._on_click is not None:
+            self._on_click(self)
+            return
+        if self._attrs.get("type") == "checkbox":
+            self._selected = not self._selected
+
+    def clear(self) -> None:
+        return None
+
+    def send_keys(self, _value: str) -> None:
+        return None
+
+    def find_element(self, by: str, value: str) -> _FakeWebElement:
+        els = self.find_elements(by, value)
+        if not els:
+            raise KeyError(f"Element not found: {by}={value}")
+        return els[0]
+
+    def find_elements(self, by: str, value: str) -> list[_FakeWebElement]:
+        if by == By.TAG_NAME and value == "option":
+            return self.options  # type: ignore[return-value]
+        if (by == By.XPATH and "option" in value) or (by == By.CSS_SELECTOR and "option[" in value):
+            for opt in self.options:
+                ov = opt.get_attribute("value") or ""
+                if f'"{ov}"' in value or f"'{ov}'" in value:
+                    return [opt]  # type: ignore[list-item]
+            return []
+        return _match_elements(self.children, by, value)
+
+
+def _elem_matches_part(el: _FakeWebElement, part: str) -> bool:
+    p = part.strip()
+    if not p:
+        return False
+    if p == "body":
+        return el.tag_name == "body"
+    if p == "th":
+        return el.tag_name == "th"
+    if p == "select":
+        return el.tag_name == "select"
+    if p == "button":
+        return el.tag_name == "button"
+    if p == "form":
+        return el.tag_name == "form"
+    if p.startswith("#"):
+        return (el.get_attribute("id") or "") == p[1:]
+    if p == "input#check":
+        return el.tag_name == "input" and (el.get_attribute("id") or "") == "check"
+    if p == 'form[name="messages"] input#check':
+        return el.tag_name == "input" and (el.get_attribute("id") or "") == "check"
+    if p.startswith('form[name="'):
+        target = p.split('"')[1]
+        return el.tag_name == "form" and (el.get_attribute("name") or "") == target
+    if p.startswith('select[name="'):
+        target = p.split('"')[1]
+        return el.tag_name == "select" and (el.get_attribute("name") or "") == target
+    if p.startswith('input[type="checkbox"][name="'):
+        target = p.split('name="')[1].split('"')[0]
+        return (
+            el.tag_name == "input"
+            and (el.get_attribute("type") or "") == "checkbox"
+            and (el.get_attribute("name") or "") == target
+        )
+    if p == 'input[type="checkbox"]':
+        return el.tag_name == "input" and (el.get_attribute("type") or "") == "checkbox"
+    if p == 'input[name^="check_"]':
+        return el.tag_name == "input" and (el.get_attribute("name") or "").startswith("check_")
+    if p == 'input[name="check"]':
+        return el.tag_name == "input" and (el.get_attribute("name") or "") == "check"
+    if p == 'input[type="submit"]':
+        return el.tag_name == "input" and (el.get_attribute("type") or "") == "submit"
+    if p == 'button[type="submit"]':
+        return el.tag_name == "button" and (el.get_attribute("type") or "") == "submit"
+    if p.startswith('[data-bsum="'):
+        target = p.split('"')[1]
+        return (el.get_attribute("data-bsum") or "") == target
+    if "[onclick*=" in p:
+        oc = el.get_attribute("onclick") or ""
+        tokens = [seg.split('"')[0] for seg in p.split('[onclick*="')[1:]]
+        return all(tok in oc for tok in tokens)
+    if 'a[href*="' in p:
+        if el.tag_name != "a":
+            return False
+        href = el.get_attribute("href") or ""
+        tokens = [seg.split('"')[0] for seg in p.split('[href*="')[1:]]
+        return all(tok in href for tok in tokens)
+    return False
+
+
+def _match_elements(pool: Sequence[_FakeWebElement], by: str, selector: str) -> list[_FakeWebElement]:
+    if by == By.TAG_NAME:
+        return [e for e in pool if e.tag_name == selector]
+    if by == By.ID:
+        return [e for e in pool if (e.get_attribute("id") or "") == selector]
+    parts = [s.strip() for s in selector.split(",") if s.strip()]
+    out: list[_FakeWebElement] = []
+    for part in parts:
+        for el in pool:
+            if _elem_matches_part(el, part) and el not in out:
+                out.append(el)
+    return out
+
+
+class _FakeSwitchTo:
+    def __init__(self, driver: _FakeMessageDriver) -> None:
+        self._driver = driver
+
+    @property
+    def alert(self) -> object:
+        raise RuntimeError("no alert")
+
+    def default_content(self) -> None:
+        self._driver.active_frame = ""
+
+    def frame(self, frame_el: object) -> None:
+        self._driver.active_frame = str(getattr(frame_el, "_attrs", {}).get("id", "F_Hauptframe"))
+
+    def window(self, handle: str) -> None:
+        if handle in self._driver.fail_switch_handles:
+            raise NoSuchWindowException(f"popup {handle} vanished")
+        self._driver.current_window_handle = handle
+
+
+class _FakeMessageDriver:
+    def __init__(self, initial_html: str) -> None:
+        self.current_window_handle: str = "win-main"
+        self._window_html: dict[str, str] = {"win-main": initial_html}
+        self._window_order: list[str] = ["win-main"]
+        self.closed_handles: list[str] = []
+        self.fail_switch_handles: set[str] = set()
+        self.elements: list[_FakeWebElement] = []
+        self.active_frame: str = "F_Hauptframe"
+        self.scripts: list[str] = []
+        self.hovered: list[_FakeWebElement] = []
+        self.on_hover: Callable[[_FakeWebElement], None] | None = None
+        self.switch_to = _FakeSwitchTo(self)
+        self._frames = {
+            "F_Hauptframe": _FakeWebElement("iframe", attrs={"id": "F_Hauptframe"}),
+            "F_Navi": _FakeWebElement("iframe", attrs={"id": "F_Navi"}),
+        }
+        self._nav_token: str | None = None
+        self.current_href: str = "https://uni.test/indexInternal.es?action=internalMessages&type=spio"
+
+    @property
+    def current_url(self) -> str:
+        return self.current_href
+
+    @property
+    def page_source(self) -> str:
+        return self._window_html.get(self.current_window_handle, "")
+
+    @property
+    def window_handles(self) -> list[str]:
+        return list(self._window_order)
+
+    def open_popup(self, handle: str, html: str) -> None:
+        self._window_html[handle] = html
+        if handle not in self._window_order:
+            self._window_order.append(handle)
+
+    def set_main_html(self, html: str, *, clear_nav_token: bool = True) -> None:
+        self._window_html["win-main"] = html
+        if clear_nav_token:
+            self._nav_token = None
+
+    def close(self) -> None:
+        cur = self.current_window_handle
+        self.closed_handles.append(cur)
+        if cur in self._window_order:
+            self._window_order.remove(cur)
+            self._window_html.pop(cur, None)
+
+    def find_element(self, by: str, value: str) -> _FakeWebElement:
+        if by == By.ID and value in self._frames:
+            return self._frames[value]
+        found = self.find_elements(by, value)
+        if not found:
+            raise KeyError(f"Element not found: {by}={value}")
+        return found[0]
+
+    def find_elements(self, by: str, value: str) -> list[_FakeWebElement]:
+        return _match_elements(self.elements, by, value)
+
+    def execute_script(self, script: str, *args: object) -> object:
+        self.scripts.append(script)
+        if "window.__siNavToken = arguments[0]" in script:
+            self._nav_token = str(args[0]) if args else None
+            return None
+        if "ready: String(document.readyState" in script:
+            return {"ready": "complete", "href": self.current_href, "token": self._nav_token}
+        if "document.readyState" in script:
+            return "complete"
+        if "location.href" in script:
+            return self.current_href
+        return None
+
+    def execute(self, driver_command: str, params: dict[str, object] | None = None) -> object:
+        if driver_command == "moveToElement" and params and isinstance(params.get("element"), _FakeWebElement):
+            el = params["element"]
+            assert isinstance(el, _FakeWebElement)
+            self.hovered.append(el)
+            if self.on_hover is not None:
+                self.on_hover(el)
+        return None
+
+
+def _make_client(driver: _FakeMessageDriver) -> GameBrowserClient:
+    limiter = PageViewLimiter(max_views_per_minute=200, min_delay_range=(0.0, 0.0), sleeper=lambda _s: None)
+    return GameBrowserClient(
+        driver,  # type: ignore[arg-type]
+        detach_on_close=True,
+        min_nav_delay=(0.0, 0.0),
+        timeout=2.0,
+        page_limiter=limiter,
+    )
+
+
+def _assert_no_injected_requests_or_clicks(scripts: Sequence[str]) -> None:
+    for sc in scripts:
+        low = sc.lower()
+        assert "window.fetch" not in low
+        assert ".submit(" not in low
+        assert ".click(" not in low
+        assert "dispatchevent" not in low
+
+
+def test_pure_webdriver_spio_popup_battle_hover_and_fleet_read_without_injected_scripts() -> None:
+    # 1) Spy report folder: clicks ONLY unpersisted #501 popup, skips DB-known #502
+    spio_list_html = """
+    <html><body><form name="messages"><table>
+      <tr><td><input type="checkbox" name="check_501" value="1"></td><td>2026-11-25 10:00:00</td>
+          <td>System</td><td><a href="#" onclick="showSpionageReport(501);">Espionage report [02:380:09]</a></td></tr>
+      <tr><td><input type="checkbox" name="check_502" value="1"></td><td>2026-11-25 10:01:00</td>
+          <td>System</td><td><a href="#" onclick="showSpionageReport(502);">Espionage report [02:380:10]</a></td></tr>
+    </table></form></body></html>
+    """
+    spy_payload = json.dumps(
+        {
+            "info": {"type": "spy-report"},
+            "planet": {
+                "coords": "02:380:09",
+                "name": "Spacia",
+                "owner": "Spacia",
+                "resources": {"roheisen": 120000, "metall": 85000, "kryptonit": 45000, "spice": 15000},
+                "ships": {},
+                "defense": {},
+            },
+        }
+    )
+    spio_popup_html = (
+        f"<html><body><div>Espionage report on Spacia [02:380:09] (Player: Spacia) "
+        f"Pig iron: 120.000 Metal: 85.000 Kryptonite: 45.000 Spice: 15.000</div>"
+        f'<div id="json-element">{spy_payload}</div></body></html>'
+    )
+    drv_spio = _FakeMessageDriver(spio_list_html)
+    spio_501 = _FakeWebElement(
+        "a",
+        attrs={"onclick": "showSpionageReport(501);"},
+        on_click=lambda _el: drv_spio.open_popup("win-spio-501", spio_popup_html),
+    )
+    spio_502 = _FakeWebElement(
+        "a",
+        attrs={"onclick": "showSpionageReport(502);"},
+        on_click=lambda _el: drv_spio.open_popup("win-spio-502", "<html>should-not-open</html>"),
+    )
+    drv_spio.elements = [spio_501, spio_502]
+    client_spio = _make_client(drv_spio)
+
+    merged_spio = client_spio.expand_collapsed_messages_on_page(
+        folder_type="spio",
+        known_server_msg_ids={"502"},
+    )
+    assert merged_spio is not None
+    assert spio_501.click_count == 1
+    assert spio_502.click_count == 0
+    assert drv_spio.window_handles == ["win-main"]
+    assert client_spio.last_message_ui_warnings == ()
+    _assert_no_injected_requests_or_clicks(drv_spio.scripts)
+
+    parsed_spio = parse_inbox_messages_html(merged_spio, folder_type="spio")
+    m501 = next(m for m in parsed_spio if m.server_msg_id == "501")
+    assert m501.body_complete is True
+    assert m501.spy_report is not None
+    assert m501.spy_report.resources.pig_iron == 120_000
+    assert m501.spy_report.resources.metal == 85_000
+
+    # 2) Battle folder: hover [data-bsum="601"] reads #battle-overlay, and #602 falls back to popup click
+    battle_list_html = """
+    <html><body><form name="messages"><table>
+      <tr><td><input type="checkbox" name="check_601" value="1"></td><td>2026-11-25 10:05:00</td>
+          <td data-bsum="601"><a href="#" onclick="showBattleReport(601);">Battle report [02:380:09]</a></td></tr>
+      <tr><td><input type="checkbox" name="check_602" value="1"></td><td>2026-11-25 10:06:00</td>
+          <td data-bsum="602"><a href="#" onclick="showBattleReport(602);">Battle report [02:380:11]</a></td></tr>
+    </table></form></body></html>
+    """
+    overlay_601_html = """
+    <div id="battle-overlay" class="bsum">
+      <div class="bsum__head"><span>Attacker wins</span><span class="bsum__rounds">Battle over 2 rounds</span></div>
+      <div class="bsum__side--a"><span class="bsum__name">Commander</span><span class="bsum__lost"><b>1.500</b></span></div>
+      <div class="bsum__side--d"><span class="bsum__name">Spacia</span><span class="bsum__lost"><b>42.000</b></span></div>
+      <div class="bsum__row bsum__row--loot"><span class="bsum__k">Loot</span>
+        <span class="bsum__res"><img alt="Pig iron"><b>50.000</b></span>
+        <span class="bsum__res"><img alt="Metal"><b>30.000</b></span>
+        <span class="bsum__res"><img alt="Kryptonite"><b>10.000</b></span>
+        <span class="bsum__res"><img alt="Spice"><b>5.000</b></span>
+        <span class="bsum__res bsum__res--spice"><b>15.500</b></span>
+      </div>
+      <div class="bsum__row"><span class="bsum__k">Debris field</span>
+        <span class="bsum__res"><img alt="Pig iron"><b>12.000</b></span>
+        <span class="bsum__res"><img alt="Metal"><b>8.000</b></span>
+      </div>
+    </div>
+    """
+    popup_602_html = (
+        "<html><body><div>Battle report [02:380:11] Defender wins Battle over 3 rounds "
+        "Attacker: Commander Defender: Pirate Plundered Pig iron: 0 Metal: 0</div></body></html>"
+    )
+    drv_bat = _FakeMessageDriver(battle_list_html)
+    drv_bat.current_href = "https://uni.test/indexInternal.es?action=internalMessages&type=battle"
+    overlay_el = _FakeWebElement("div", attrs={"id": "battle-overlay"}, outer_html=overlay_601_html, displayed=False)
+    cell_601 = _FakeWebElement("td", attrs={"data-bsum": "601"})
+    cell_602 = _FakeWebElement("td", attrs={"data-bsum": "602"})
+    link_602 = _FakeWebElement(
+        "a",
+        attrs={"onclick": "showBattleReport(602);"},
+        on_click=lambda _el: drv_bat.open_popup("win-bat-602", popup_602_html),
+    )
+    th_neutral = _FakeWebElement("th")
+
+    def _on_hover(el: _FakeWebElement) -> None:
+        overlay_el._displayed = el is cell_601
+
+    drv_bat.on_hover = _on_hover
+    drv_bat.elements = [th_neutral, cell_601, cell_602, link_602, overlay_el]
+    client_bat = _make_client(drv_bat)
+
+    merged_bat = client_bat.expand_collapsed_messages_on_page(folder_type="battle")
+    assert merged_bat is not None
+    assert link_602.click_count == 1
+    assert client_bat.last_message_ui_warnings == ()
+    _assert_no_injected_requests_or_clicks(drv_bat.scripts)
+
+    parsed_bat = parse_inbox_messages_html(merged_bat, folder_type="battle")
+    b601 = next(m for m in parsed_bat if m.server_msg_id == "601")
+    assert b601.category == "battle_report" and b601.body_complete is True
+    assert b601.parsed_data["outcome"] == "win"
+    assert b601.parsed_data["rounds"] == 2
+    assert b601.parsed_data["loot"] == {"pig_iron": 50_000, "metal": 30_000, "kryptonite": 10_000, "spice": 5_000}
+    assert b601.parsed_data["debris"] == {"pig_iron": 12_000, "metal": 8_000}
+    assert b601.parsed_data["has_debris"] is True
+    b602 = next(m for m in parsed_bat if m.server_msg_id == "602")
+    assert b602.category == "battle_report" and b602.parsed_data["outcome"] == "loss"
+
+    # 3) Fleet folder: NEVER opens fleet_return / fleet_transport; clicks ONLY recycle_report
+    fleet_list_html = """
+    <html><body><form name="messages"><table>
+      <tr><td><input type="checkbox" name="check_701" value="1"></td><td>2026-11-25 10:10:00</td>
+          <td>System</td><td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=701">Fleet return [02:380:12]</a></td></tr>
+      <tr><td><input type="checkbox" name="check_702" value="1"></td><td>2026-11-25 10:11:00</td>
+          <td>System</td><td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=702">Recycling report [02:380:09]</a></td></tr>
+      <tr><td><input type="checkbox" name="check_703" value="1"></td><td>2026-11-25 10:12:00</td>
+          <td>System</td><td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=703">Transport [02:380:14]</a></td></tr>
+    </table></form></body></html>
+    """
+    read_702_html = (
+        "<html><body><div class='nachricht'>Your 4 recyclers harvested 18.000 Pig iron and 11.000 Metal "
+        "from space rubble [02:380:09].</div></body></html>"
+    )
+    drv_flt = _FakeMessageDriver(fleet_list_html)
+    drv_flt.current_href = "https://uni.test/indexInternal.es?action=internalMessages&type=fleet"
+    link_701 = _FakeWebElement("a", attrs={"href": "indexInternal.es?action=internalMessages&type=fleet&read=701"})
+    link_702 = _FakeWebElement(
+        "a",
+        attrs={"href": "indexInternal.es?action=internalMessages&type=fleet&read=702"},
+        on_click=lambda _el: drv_flt.set_main_html(read_702_html),
+    )
+    link_703 = _FakeWebElement("a", attrs={"href": "indexInternal.es?action=internalMessages&type=fleet&read=703"})
+    drv_flt.elements = [link_701, link_702, link_703]
+    client_flt = _make_client(drv_flt)
+
+    merged_flt = client_flt.expand_collapsed_messages_on_page(folder_type="fleet")
+    assert merged_flt is not None
+    assert link_701.click_count == 0
+    assert link_703.click_count == 0
+    assert link_702.click_count == 1
+    _assert_no_injected_requests_or_clicks(drv_flt.scripts)
+
+    parsed_flt = parse_inbox_messages_html(merged_flt, folder_type="fleet")
+    by_id = {m.server_msg_id: m for m in parsed_flt}
+    assert by_id["701"].category == "fleet_return" and by_id["701"].body_complete is True
+    assert by_id["703"].category == "fleet_transport" and by_id["703"].body_complete is True
+    assert by_id["702"].category == "recycle_report" and by_id["702"].body_complete is True
+
+
+def test_unclickable_control_retries_once_leaves_message_and_records_warning_no_js_fallback() -> None:
+    list_html = """
+    <html><body><form name="messages"><table>
+      <tr><td><input type="checkbox" name="check_801" value="1"></td><td>2026-11-25 11:00:00</td>
+          <td><a href="#" onclick="showSpionageReport(801);">Espionage report [02:380:09]</a></td></tr>
+    </table></form></body></html>
+    """
+    drv = _FakeMessageDriver(list_html)
+
+    def _always_intercepted(_el: _FakeWebElement) -> None:
+        raise ElementClickInterceptedException("banner covering link")
+
+    blocked_link = _FakeWebElement("a", attrs={"onclick": "showSpionageReport(801);"}, on_click=_always_intercepted)
+    drv.elements = [blocked_link]
+    client = _make_client(drv)
+
+    out = client.expand_collapsed_messages_on_page(folder_type="spio")
+    assert out is None
+    assert blocked_link.click_count == 2  # initial attempt + exactly 1 retry
+    assert len(client.last_message_ui_warnings) == 1
+    assert "801" in client.last_message_ui_warnings[0]
+    _assert_no_injected_requests_or_clicks(drv.scripts)
+
+
+def test_pure_webdriver_batched_delete_select_all_and_partial_without_form_submit_js() -> None:
+    list_html = """
+    <html><body><form name="messages">
+      <input type="checkbox" id="check" name="check" value="Check" onclick="AllMessages(this.form);">
+      <input type="checkbox" name="check_501" value="1">
+      <input type="checkbox" name="check_502" value="1">
+      <input type="checkbox" name="check_503" value="1">
+      <select name="todo"><option value="READ">Read</option><option value="DELETED">Delete</option><option value="ALLDELETED">Delete all</option></select>
+      <input type="submit" value="Proceed">
+    </form></body></html>
+    """
+
+    def _build_delete_driver(*, fail_submit: bool = False) -> tuple[_FakeMessageDriver, dict[str, _FakeWebElement]]:
+        drv = _FakeMessageDriver(list_html)
+        cb_all = _FakeWebElement("input", attrs={"type": "checkbox", "id": "check", "name": "check"})
+        cb_501 = _FakeWebElement("input", attrs={"type": "checkbox", "name": "check_501", "value": "1"})
+        cb_502 = _FakeWebElement("input", attrs={"type": "checkbox", "name": "check_502", "value": "1"})
+        cb_503 = _FakeWebElement("input", attrs={"type": "checkbox", "name": "check_503", "value": "1"})
+        sel_todo = _FakeWebElement(
+            "select",
+            attrs={"name": "todo"},
+            options=[("READ", "Mark read"), ("DELETED", "Delete"), ("ALLDELETED", "Delete all")],
+        )
+
+        def _on_submit(_el: _FakeWebElement) -> None:
+            if fail_submit:
+                raise ElementClickInterceptedException("submit covered")
+            drv.set_main_html("<html><body><form name='messages'>Empty</form></body></html>")
+
+        btn_sub = _FakeWebElement("input", attrs={"type": "submit", "value": "Proceed"}, on_click=_on_submit)
+        form = _FakeWebElement(
+            "form",
+            attrs={"name": "messages"},
+            children=[cb_all, cb_501, cb_502, cb_503, sel_todo, btn_sub],
+        )
+        drv.elements = [form, cb_all, cb_501, cb_502, cb_503, sel_todo, btn_sub]
+        return drv, {
+            "all": cb_all,
+            "501": cb_501,
+            "502": cb_502,
+            "503": cb_503,
+            "todo": sel_todo,
+            "submit": btn_sub,
+        }
+
+    # 1) all_on_page_persisted=True uses select-all #check + DELETED (never ALLDELETED) + ordinary submit click
+    drv_all, w_all = _build_delete_driver()
+    ok_all, _ = _make_client(drv_all).delete_messages_on_current_page(["501", "502", "503"], all_on_page_persisted=True)
+    assert ok_all is True
+    assert w_all["all"].is_selected() is True
+    assert w_all["todo"].selected_value == "DELETED"
+    assert w_all["submit"].click_count == 1
+    _assert_no_injected_requests_or_clicks(drv_all.scripts)
+
+    # 2) Partial delete selects ONLY specified checkboxes
+    drv_part, w_part = _build_delete_driver()
+    ok_part, _ = _make_client(drv_part).delete_messages_on_current_page(["501", "503"], all_on_page_persisted=False)
+    assert ok_part is True
+    assert w_part["all"].is_selected() is False
+    assert w_part["501"].is_selected() is True
+    assert w_part["502"].is_selected() is False
+    assert w_part["503"].is_selected() is True
+    assert w_part["todo"].selected_value == "DELETED"
+    assert w_part["submit"].click_count == 1
+    _assert_no_injected_requests_or_clicks(drv_part.scripts)
+
+    # 3) Unclickable submit retries once, aborts cleanly with warning, ZERO form.submit() fallback
+    drv_fail, w_fail = _build_delete_driver(fail_submit=True)
+    client_fail = _make_client(drv_fail)
+    ok_fail, _ = client_fail.delete_messages_on_current_page(["501"], all_on_page_persisted=False)
+    assert ok_fail is False
+    assert w_fail["submit"].click_count == 2
+    assert len(client_fail.last_message_ui_warnings) == 1
+    _assert_no_injected_requests_or_clicks(drv_fail.scripts)
+
+
+def test_year_2026_date_in_message_row_never_parsed_as_unread_folder_count() -> None:
+    live_fleet_page_html = """
+    <html><body>
+      <div id="msg.info.container"><table>
+        <tr><td><a href="indexInternal.es?action=internalMessages&amp;type=spio">Spying</a></td><td id="msg-spio"> 0 / 2 </td></tr>
+        <tr><td><a href="indexInternal.es?action=internalMessages&amp;type=battle">Battle</a></td><td id="msg-battle"> 1 / 4 </td></tr>
+        <tr><td><a href="indexInternal.es?action=internalMessages&amp;type=fleet">Fleets</a></td><td id="msg-fleet"> 0 / 3 </td></tr>
+      </table></div>
+      <form name="messages"><table>
+        <tr class="hover-ui">
+          <td><input type="checkbox" name="check_9901" value="1"></td>
+          <td>2026-11-25 11:25:38</td>
+          <td>System</td>
+          <td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=9901">Fleet return [02:380:12]</a></td>
+          <td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;deleteID=9901">X</a></td>
+        </tr>
+      </table></form>
+    </body></html>
+    """
+    links = {ft: (unread, total) for ft, _href, unread, total in extract_message_folder_links(live_fleet_page_html)}
+    assert links["fleet"] == (0, 3)
+    assert links["battle"] == (1, 4)
+    assert links["spio"] == (0, 2)
+    counts = parse_header_unread_counts(live_fleet_page_html)
+    assert counts["fleet"] == 0
+    assert counts["battle"] == 1
+    assert counts["spio"] == 0
+    # Ensure BeautifulSoup sanity on row HTML (no stray unused import)
+    assert isinstance(BeautifulSoup(live_fleet_page_html, "html.parser").find("form"), Tag)
+
+
+def test_popup_switch_failure_never_closes_main_window_and_sweeps_stray_popups() -> None:
+    # 1) Spy popup vanishes right before switch_to.window(popup): main window MUST NOT close, frames restored
+    spio_html = """
+    <html><body><form name="messages"><table>
+      <tr><td><input type="checkbox" name="check_901" value="1"></td><td>2026-11-25 12:00:00</td>
+          <td><a href="#" onclick="showSpionageReport(901);">Espionage report [02:380:09]</a></td></tr>
+    </table></form></body></html>
+    """
+    drv = _FakeMessageDriver(spio_html)
+    drv.fail_switch_handles.add("win-vanished-901")
+    link_901 = _FakeWebElement(
+        "a",
+        attrs={"onclick": "showSpionageReport(901);"},
+        on_click=lambda _el: drv.open_popup("win-vanished-901", "<html>gone</html>"),
+    )
+    drv.elements = [link_901]
+    client = _make_client(drv)
+
+    out = client.expand_collapsed_messages_on_page(folder_type="spio")
+    assert out is None
+    assert drv.closed_handles == []
+    assert "win-main" in drv.window_handles
+    assert drv.current_window_handle == "win-main"
+    assert drv.active_frame == "F_Hauptframe"
+    assert client.main_window_handle == "win-main"
+    assert len(client.last_message_ui_warnings) == 1
+    assert "NoSuchWindowException" in client.last_message_ui_warnings[0]
+
+    # 2) Battle popup fallback also guards main window when switch_to.window raises
+    bat_html = """
+    <html><body><form name="messages"><table>
+      <tr><td><input type="checkbox" name="check_902" value="1"></td><td>2026-11-25 12:01:00</td>
+          <td data-bsum="902"><a href="#" onclick="showBattleReport(902);">Battle report [02:380:09]</a></td></tr>
+    </table></form></body></html>
+    """
+    drv_bat = _FakeMessageDriver(bat_html)
+    drv_bat.fail_switch_handles.add("win-vanished-902")
+    cell_902 = _FakeWebElement("td", attrs={"data-bsum": "902"})
+    link_902 = _FakeWebElement(
+        "a",
+        attrs={"onclick": "showBattleReport(902);"},
+        on_click=lambda _el: drv_bat.open_popup("win-vanished-902", "<html>gone</html>"),
+    )
+    drv_bat.elements = [cell_902, link_902]
+    client_bat = _make_client(drv_bat)
+
+    out_bat = client_bat.expand_collapsed_messages_on_page(folder_type="battle")
+    assert out_bat is None
+    assert drv_bat.closed_handles == []
+    assert "win-main" in drv_bat.window_handles
+    assert drv_bat.current_window_handle == "win-main"
+    assert drv_bat.active_frame == "F_Hauptframe"
+
+    # 3) Late stray popups (even if focus moved to one!) are closed at the start of the next read,
+    #    using the pinned main handle ("win-main"), NEVER closing "win-main", and counted in warnings
+    drv_stray = _FakeMessageDriver("<html><body><form name='messages'><table></table></form></body></html>")
+    client_stray = _make_client(drv_stray)
+    client_stray.main_window_handle = "win-main"
+    drv_stray.open_popup("win-late-1", "<html>late1</html>")
+    drv_stray.open_popup("win-late-2", "<html>late2</html>")
+    drv_stray.open_popup("win-late-vanished", "<html>vanished</html>")
+    drv_stray.fail_switch_handles.add("win-late-vanished")
+    drv_stray.current_window_handle = "win-late-1"  # focus drifted onto stray popup!
+
+    client_stray.expand_collapsed_messages_on_page(folder_type="spio")
+    assert sorted(drv_stray.closed_handles) == ["win-late-1", "win-late-2"]
+    assert "win-main" in drv_stray.window_handles
+    assert drv_stray.current_window_handle == "win-main"
+    assert drv_stray.active_frame == "F_Hauptframe"
+    assert any("closed 2 stray popup" in w for w in client_stray.last_message_ui_warnings)

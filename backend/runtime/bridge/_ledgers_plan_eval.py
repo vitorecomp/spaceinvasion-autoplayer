@@ -193,7 +193,7 @@ def record_plan_eval_sample(
         if isinstance(empire, dict):
             empire["runtime"] = _runtime_block(ctx, active_rec, now)
             # Pages loaded since this process started, by purpose; `runtime.boot_id` says which process.
-            empire["pages"] = PAGE_LEDGER.snapshot()
+            empire["pages"] = {**PAGE_LEDGER.snapshot(), "galaxy_stepper_counted": True}
             game_stats = get_game_stats_for_plan_eval(ctx)
             if game_stats is not None:
                 empire["game_stats"] = game_stats
