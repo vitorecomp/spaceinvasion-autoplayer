@@ -16,20 +16,19 @@ from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
 )
-from backend.planner.heuristics._furnace_ai import (
-    _build_empire_pool_context,
-    _plan_single_colony_ai_throttle,
-)
+from backend.planner.heuristics._furnace_ai import _run_ai_colony_throttles
 from backend.planner.heuristics._furnace_ai_adaptive import (
     _adaptive_colony_smelt_decision,
-    _build_adaptive_empire_context,
     _fallback_queue_remaining_seconds,
 )
+from backend.planner.heuristics._furnace_decision import decide_planet_blast_furnace
 from backend.planner.heuristics._furnace_heuristic import (
     PreThrottlePlanFn,
     _build_furnace_snapshot,
     _build_post_throttle_state,
     _extract_furnace_demand_signals,
+    _FurnaceDemandSignals,
+    _FurnaceSnapshot,
     _plan_active_furnace_pause,
     _run_pre_throttle_plan,
 )
@@ -47,6 +46,7 @@ from backend.planner.heuristics._types import (
     METAL_OVERFLOW_RESUME_PCT,
     SOLAR_CELLS_ID,
     THERMOSOLAR_PLANT,
+    THROTTLE_COOLDOWN_SECONDS,
     PlannedAction,
 )
 
@@ -58,6 +58,7 @@ __all__ = [
     "EMPIRE_SMELT_MIN_SPARE_PIG",
     "METAL_OVERFLOW_PAUSE_PCT",
     "METAL_OVERFLOW_RESUME_PCT",
+    "THROTTLE_COOLDOWN_SECONDS",
     "_adaptive_colony_smelt_decision",
     "_fallback_queue_remaining_seconds",
     "_plan_blast_furnace_throttle",
@@ -166,38 +167,23 @@ def plan_p1_metal_resume_throttle(
     )
 
 
-def _plan_blast_furnace_throttle(
+def _heuristic_candidate_with_bounce(
     state: GameState,
     planet: PlanetState,
     existing_plan: list[PlannedAction],
     cfg: StrategyConfig,
     *,
-    last_throttle_ts: float | None = None,
-    now_ts: float | None = None,
-    storage_warn_ratio: float | None = None,
-    _check_bounce: bool = True,
-    pre_throttle_plan_fn: PreThrottlePlanFn | None = None,
-) -> PlannedAction | None:
-    """Pause Blast furnace (`0%`) to stop 2:1 Pig iron drain when Iron-starved, or resume (`100%`)."""
-    if _norm_planet_type(planet) in ("asteroid", "raid"):
-        return None
-    b2_lvl = planet.building_level(BLAST_FURNACE)
-    if b2_lvl <= 0:
-        return None
-
-    warn_ratio = _resolve_storage_warn_ratio(cfg, storage_warn_ratio)
-    snap = _build_furnace_snapshot(state, planet, b2_lvl, warn_ratio=warn_ratio)
-    ref_now = _safe_strategy_float(now_ts, time.time()) if now_ts is not None else time.time()
-    last_t_val = _safe_strategy_float(last_throttle_ts, -1.0) if last_throttle_ts is not None else None
-    if last_t_val is not None and last_t_val >= 0.0 and (ref_now - last_t_val) < 300.0:
-        if not ((snap.e_net < 0 or snap.metal_full_with_pig_space) and snap.cur_b2_pct > 0):
-            return None
-
-    sig = _extract_furnace_demand_signals(planet, existing_plan, snap)
-    p1_metal_need, p1_metal_act = p1_metal_shortfall(planet, sig.p_acts)
+    snap: _FurnaceSnapshot,
+    sig: _FurnaceDemandSignals,
+    p1_metal_need: int,
+    p1_metal_act: PlannedAction | None,
+    now_ts: float | None,
+    warn_ratio: float,
+    check_bounce: bool,
+    pre_throttle_plan_fn: PreThrottlePlanFn | None,
+) -> tuple[PlannedAction | None, bool]:
     candidate: PlannedAction | None = None
     p1_resume_override = False
-
     if snap.cur_b2_pct > 0:
         candidate = _plan_active_furnace_pause(
             planet,
@@ -225,27 +211,94 @@ def _plan_blast_furnace_throttle(
                 metal_starved_with_positive_pig=sig.metal_starved_with_positive_pig,
             )
 
-    if candidate is not None and _check_bounce and not p1_resume_override:
+    if candidate is not None and check_bounce and not p1_resume_override and not snap.metal_full_with_pig_space:
         post_state, post_planet = _build_post_throttle_state(state, planet, snap, candidate)
         post_plan = _run_pre_throttle_plan(
             post_state, warn_ratio=warn_ratio, cfg=cfg, pre_throttle_plan_fn=pre_throttle_plan_fn
         )
-        if post_plan is not None:
-            bounce = _plan_blast_furnace_throttle(
+        if (
+            post_plan is not None
+            and _plan_blast_furnace_throttle(
                 post_state,
                 post_planet,
                 post_plan,
                 cfg,
-                last_throttle_ts=None,
                 now_ts=now_ts,
                 storage_warn_ratio=warn_ratio,
                 _check_bounce=False,
                 pre_throttle_plan_fn=pre_throttle_plan_fn,
             )
-            if bounce is not None:
-                return None
+            is not None
+        ):
+            candidate = None
+    return candidate, p1_resume_override
 
-    return candidate
+
+def _plan_blast_furnace_throttle(
+    state: GameState,
+    planet: PlanetState,
+    existing_plan: list[PlannedAction],
+    cfg: StrategyConfig,
+    *,
+    last_throttle_ts: float | None = None,
+    now_ts: float | None = None,
+    storage_warn_ratio: float | None = None,
+    _check_bounce: bool = True,
+    pre_throttle_plan_fn: PreThrottlePlanFn | None = None,
+    throttle_events: Mapping[int, object] | None = None,
+) -> PlannedAction | None:
+    """Pause Blast furnace (`0%`) to stop 2:1 Pig iron drain when Iron-starved, or resume (`100%`)."""
+    if _norm_planet_type(planet) in ("asteroid", "raid") or (b2_lvl := planet.building_level(BLAST_FURNACE)) <= 0:
+        return None
+    warn_ratio = _resolve_storage_warn_ratio(cfg, storage_warn_ratio)
+    snap = _build_furnace_snapshot(state, planet, b2_lvl, warn_ratio=warn_ratio)
+    ref_now = _safe_strategy_float(now_ts, time.time()) if now_ts is not None else time.time()
+    cooldown_map = (
+        {planet.planet_id: _safe_strategy_float(last_throttle_ts, -1.0)} if last_throttle_ts is not None else {}
+    )
+    sig = _extract_furnace_demand_signals(planet, existing_plan, snap)
+    p1_metal_need, p1_metal_act = p1_metal_shortfall(planet, sig.p_acts)
+    candidate, p1_resume_override = _heuristic_candidate_with_bounce(
+        state,
+        planet,
+        existing_plan,
+        cfg,
+        snap=snap,
+        sig=sig,
+        p1_metal_need=p1_metal_need,
+        p1_metal_act=p1_metal_act,
+        now_ts=now_ts,
+        warn_ratio=warn_ratio,
+        check_bounce=_check_bounce,
+        pre_throttle_plan_fn=pre_throttle_plan_fn,
+    )
+    neg_e_emg = bool(
+        snap.e_net < 0 and snap.cur_b2_pct > 0 and candidate is not None and (candidate.target_level or 0) == 0
+    )
+    want_pct = _safe_strategy_int(candidate.target_level, 0) if candidate is not None else snap.cur_b2_pct
+    want_prio = candidate.priority if candidate is not None else "P2"
+    want_reason: str | None = candidate.reason if candidate is not None else None
+    p01_blk_emg = bool(
+        p1_resume_override
+        or (snap.cur_b2_pct > 0 and candidate is not None and sig.top_needs_pig_only and not sig.top_pig_storage_capped)
+    )
+    return decide_planet_blast_furnace(
+        planet,
+        cur_b2_pct=snap.cur_b2_pct,
+        want_target_pct=want_pct,
+        want_priority=want_prio,
+        want_reason=want_reason,
+        metal_full_with_pig_space=snap.metal_full_with_pig_space,
+        metal_has_resume_space=True,
+        was_overflow_paused=False,
+        metal_cap_pct=snap.metal_cap_pct,
+        bf_pig_used_full=snap.bf_pig_used_full,
+        ref_now=ref_now,
+        cooldown_map=cooldown_map,
+        events_map=throttle_events,
+        negative_energy_emergency=neg_e_emg,
+        p01_blocked_now_emergency=p01_blk_emg,
+    ).action
 
 
 def _resolve_idle_complete_pids(cfg: StrategyConfig, idle_complete_pids: Iterable[int] | None) -> AbstractSet[int]:
@@ -273,16 +326,12 @@ def plan_ai_blast_furnace_throttles(
     enable_surplus_smelting: bool = False,
     idle_complete_pids: Iterable[int] | None = None,
     ai_plan_result: Mapping[str, object] | None = None,
+    throttle_events: Mapping[int, object] | None = None,
 ) -> list[PlannedAction]:
     """Strict binary (`100%` / `0%`) Blast furnace (`b2`) control for active `ai_planner` mode."""
     _ = (fleet_actions, storage_warn_ratio)
-    adaptive = bool(getattr(cfg, "ai_adaptive_execution", False))
-    if not cfg.auto_throttle_blast_furnace or cfg.merchant_mode:
+    if not cfg.auto_throttle_blast_furnace or cfg.merchant_mode or (active := state.active_planet()) is None:
         return []
-    active = state.active_planet()
-    if active is None:
-        return []
-
     normal_planets = [p for p in (state.planets or ()) if _norm_planet_type(p) == "normal"]
     target_planets = (
         normal_planets if cfg.allow_multi_planet else ([active] if _norm_planet_type(active) == "normal" else [])
@@ -291,66 +340,30 @@ def plan_ai_blast_furnace_throttles(
         return []
 
     ref_now = _safe_strategy_float(now_ts, time.time()) if now_ts is not None else time.time()
-    cooldown_map = throttle_cooldowns or {}
     overflow_paused_set = {
         pid_v for raw_pid in (metal_overflow_paused or ()) if (pid_v := _safe_strategy_int(raw_pid, 0)) > 0
     }
     if cleared_overflow_pids is not None:
         cleared_overflow_pids.update(overflow_paused_set - {p.planet_id for p in target_planets})
-
-    speedup = max(1.0, _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0))
-
-    ai_steps = [a for a in ai_actions if a.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH")]
-    ready_ai = [a for a in ai_steps if a.executable_now]
-    waiting_ai = [a for a in ai_steps if not a.executable_now and not a.missing.is_zero()]
-    reserved_step = waiting_ai[0] if waiting_ai else None
-
     pig_unprofitable = pig_smelting_unprofitable(extract_ai_pig_metal_weights(ai_plan_result, cfg))
-    use_empire_pool = bool(cfg.allow_transport and cfg.allow_multi_planet) and not adaptive
-    empire_ctx = (
-        _build_empire_pool_context(state, normal_planets, ready_ai, reserved_step)
-        if use_empire_pool
-        else _build_empire_pool_context(state, (), (), None)
-    )
-    adaptive_ctx = (
-        _build_adaptive_empire_context(
-            state,
-            normal_planets,
-            waiting_ai,
-            ready_ai,
-            ref_now,
-            inbound_cargo_by_planet=inbound_cargo_by_planet,
-            in_progress_rem_by_planet=in_progress_rem_by_planet,
-            in_progress_research_rem_seconds=in_progress_research_rem_seconds,
-            enable_donor_smelting=enable_donor_smelting,
-            enable_surplus_smelting=enable_surplus_smelting,
-            cfg=cfg,
-            ai_plan_result=ai_plan_result,
-            pig_unprofitable=pig_unprofitable,
-        )
-        if adaptive
-        else None
-    )
-
     idle_complete_set = frozenset() if pig_unprofitable else _resolve_idle_complete_pids(cfg, idle_complete_pids)
-
-    out: list[PlannedAction] = []
-    for planet in target_planets:
-        act = _plan_single_colony_ai_throttle(
-            planet,
-            speedup=speedup,
-            ref_now=ref_now,
-            cooldown_map=cooldown_map,
-            overflow_paused_set=overflow_paused_set,
-            cleared_overflow_pids=cleared_overflow_pids,
-            adaptive=adaptive,
-            use_empire_pool=use_empire_pool,
-            empire_ctx=empire_ctx,
-            adaptive_ctx=adaptive_ctx,
-            waiting_ai=waiting_ai,
-            ready_ai=ready_ai,
-            idle_complete_pids=idle_complete_set,
-        )
-        if act is not None:
-            out.append(act)
-    return out
+    return _run_ai_colony_throttles(
+        state,
+        normal_planets,
+        target_planets,
+        ai_actions,
+        cfg,
+        ref_now=ref_now,
+        cooldown_map=throttle_cooldowns or {},
+        events_map=throttle_events,
+        overflow_paused_set=overflow_paused_set,
+        cleared_overflow_pids=cleared_overflow_pids,
+        inbound_cargo_by_planet=inbound_cargo_by_planet,
+        in_progress_rem_by_planet=in_progress_rem_by_planet,
+        in_progress_research_rem_seconds=in_progress_research_rem_seconds,
+        enable_donor_smelting=enable_donor_smelting,
+        enable_surplus_smelting=enable_surplus_smelting,
+        idle_complete_set=idle_complete_set,
+        ai_plan_result=ai_plan_result,
+        pig_unprofitable=pig_unprofitable,
+    )

@@ -129,7 +129,7 @@
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "priority": "P1",
-   "reason": "AI-Planner #27: research Mining technology L5 (payback 1.4d) (research slot busy)",
+   "reason": "AI-Planner #27: research Mining technology L5 (payback 1.3d) (research slot busy)",
    "target_id": 1,
    "target_level": 5,
    "target_name": "Mining technology",

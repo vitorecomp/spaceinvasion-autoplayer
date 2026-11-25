@@ -499,6 +499,7 @@ export const DashboardView: React.FC = () => {
           constructingPlanetIds={constructingPlanetIds}
           planetMetaText={planetMetaText}
           b2Pct={b2Pct}
+          furnaceToggles24h={dashboard?.furnace_toggles_24h}
           colonyCountTag={colonyCountTag}
           matrixAccountLine={matrixAccountLine}
           activeQueues={activeQueues}

@@ -243,6 +243,7 @@ def plan_actions(
     config: StrategyConfig | None = None,
     scanned_systems: Mapping[str, float] | None = None,
     throttle_cooldowns: Mapping[int, float] | None = None,
+    throttle_events: Mapping[int, object] | None = None,
     now_ts: float | None = None,
     raid_stats: Mapping[str, object] | None = None,
     transmitter_status: Mapping[str, object] | None = None,
@@ -307,6 +308,7 @@ def plan_actions(
                 now_ts=now_ts,
                 storage_warn_ratio=warn_ratio,
                 pre_throttle_plan_fn=_build_pre_throttle_plan,
+                throttle_events=throttle_events,
             )
             if throttle_act is not None:
                 plan.append(throttle_act)

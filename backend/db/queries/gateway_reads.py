@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
@@ -21,38 +21,8 @@ from backend.db.models import (
     SpyReportRecord,
     SpyTarget,
 )
-from backend.db.repos._helpers import (
-    clamp_int64,
-    clamp_limit,
-    loads_json_dict,
-    normalize_coords,
-    sanitize_text,
-    to_float,
-    to_int,
-)
+from backend.db.repos._helpers import clamp_limit, loads_json_dict, normalize_coords, sanitize_text, to_float, to_int
 from backend.db.repos.intel import spy_target_to_dto
-
-
-def query_last_throttle_timestamps(session: Session, *, building_id: int = 2) -> dict[int, float]:
-    """Return `{planet_id: max_ts}` for executed live `THROTTLE_BUILDING` actions."""
-    bid = clamp_int64(to_int(building_id, 2))
-    rows = session.execute(
-        select(ActionHistory.planet_id, func.max(ActionHistory.ts))
-        .where(
-            ActionHistory.kind == "THROTTLE_BUILDING",
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.planet_id.is_not(None),
-            (ActionHistory.target_id == bid) | ActionHistory.target_id.is_(None),
-        )
-        .group_by(ActionHistory.planet_id)
-    ).all()
-    out: dict[int, float] = {}
-    for row in rows:
-        pid = cap_json_int(to_int(row[0], 0))
-        if pid > 0:
-            out[pid] = to_float(row[1], 0.0)
-    return out
 
 
 def query_executed_transport_actions(
@@ -365,7 +335,6 @@ __all__ = [
     "query_active_debris_targets_raw",
     "query_battle_debris_fallbacks",
     "query_executed_transport_actions",
-    "query_last_throttle_timestamps",
     "query_latest_assistant_pack_claim_ts",
     "query_latest_own_researches_and_nick",
     "query_latest_runtime_event",

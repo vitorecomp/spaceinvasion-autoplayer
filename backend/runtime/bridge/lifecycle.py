@@ -91,6 +91,7 @@ class BridgeLifecycleService:
         ctx.economy_rates.update(db.get_all_economy_rates())
         ctx.scanned_systems.update(db.get_galaxy_scans())
         ctx.throttle_timestamps.update(db.get_last_throttle_timestamps())
+        ctx.throttle_events.update(db.get_last_throttle_events())
 
         hydrate_strategy_config_from_db(ctx, db)
 

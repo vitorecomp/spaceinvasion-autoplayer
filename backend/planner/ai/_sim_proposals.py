@@ -83,6 +83,39 @@ class ProposalDispatcher:
         )
 
     def _update_travel_smelting(self, sim: SimMutableState, reserved: int) -> None:
+        if (
+            self._data.valuation_mode == "starbase"
+            and self._data.pig_build_value_enabled
+            and not pig_smelting_unprofitable(self._data.price_weights)
+        ):
+            # In Metal-bound starbase valuation (w_1 > 2*w_0), keep furnaces ON while idle Pig
+            # lasts unless the reserved step waits on Pig (not Metal-blocked) with depleted Pig,
+            # and apply Pig-buffer hysteresis on resume to prevent micro-flip-flops.
+            burn_1h = max(0.0, sim.rate_off[0] - sim.rate_on[0])
+            res_floor_p = self._data.cost_floor[reserved][0] if reserved >= 0 else 0.0
+            pig_short = False
+            metal_short = False
+            if reserved >= 0:
+                res_dst = self._data.pay_planet[reserved]
+                res_floor_m = self._data.cost_floor[reserved][1]
+                in_dst_p = self._transport.in_transit_to[res_dst][0]
+                in_dst_m = self._transport.in_transit_to[res_dst][1]
+                pig_short = (sim.planet_stock[res_dst][0] + in_dst_p) < res_floor_p
+                metal_short = (sim.planet_stock[res_dst][1] + in_dst_m) < res_floor_m
+                if pig_short and (not metal_short or sim.rate_on[0] <= 0.0):
+                    if sim.stock[0] < (res_floor_p + 0.5 * burn_1h) or sim.rate_on[0] <= 0.0:
+                        sim.smelting = False
+                        return
+            has_b2 = any(sim.founded[p] and sim.output[p][2] > 0.0 for p in range(self._data.planet_count))
+            if not has_b2:
+                sim.smelting = False
+                return
+            if sim.smelting:
+                sim.smelting = sim.stock[0] > 1.0 or sim.rate_on[0] > 0.0
+            else:
+                need_metal = reserved >= 0 and metal_short and (not pig_short or sim.rate_on[0] > 0.0)
+                sim.smelting = need_metal or (sim.stock[0] >= res_floor_p + 4.0 * burn_1h)
+            return
         if reserved < 0:
             sim.smelting = False
             return

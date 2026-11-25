@@ -143,6 +143,8 @@ class BridgeContext:
         self.economy_sync_timestamps: dict[int, float] = {}
         self.scanned_systems: dict[str, float] = {}
         self.throttle_timestamps: dict[int, float] = {}
+        self.throttle_events: dict[int, dict[str, object]] = {}
+        self.furnace_toggles_history: dict[int, list[float]] = {}
         self.metal_overflow_paused_planets: dict[int, float] = {}
         self.fleet_slot_cooldown_until: dict[int, float] = {}
         self.observed_fleet_slots_by_pid: dict[int, tuple[int, int]] = {}
@@ -257,15 +259,10 @@ class BridgeContext:
             )
 
         def _default_ensure_session() -> None:
-            if self.debug_host == "127.0.0.1":
-                ensure_debug_browser_ready(debug_port=self.debug_port, env_file=self.env_file, account=self.account)
-            else:
-                ensure_debug_browser_ready(
-                    debug_port=self.debug_port,
-                    debug_host=self.debug_host,
-                    env_file=self.env_file,
-                    account=self.account,
-                )
+            kw: dict[str, object] = {"debug_port": self.debug_port, "env_file": self.env_file, "account": self.account}
+            if self.debug_host != "127.0.0.1":
+                kw["debug_host"] = self.debug_host
+            ensure_debug_browser_ready(**kw)  # type: ignore[arg-type]
 
         self.client_factory: ClientFactory = client_factory or _default_client_factory
         self.ensure_session_fn: Callable[[], None] = ensure_session_fn or _default_ensure_session
@@ -388,13 +385,11 @@ class BridgeContext:
     @staticmethod
     def resolve_planet(state: GameState, planet_id: int | None) -> PlanetState:
         """Resolve a target `PlanetState` by ID or active planet, raising `ApiRequestError` if absent."""
-        planet = (
-            state.active_planet()
-            if planet_id is None
-            else next((p for p in state.planets if p.planet_id == planet_id), None)
-        )
-        if planet is None:
-            raise ApiRequestError(
-                f"Planet {game_data.fmt_compact_int(planet_id) if planet_id is not None else 'None'} not found in state."
-            )
-        return planet
+        if planet_id is None:
+            planet = state.active_planet()
+        else:
+            planet = next((p for p in state.planets if p.planet_id == planet_id), None)
+        if planet is not None:
+            return planet
+        label = "None" if planet_id is None else game_data.fmt_compact_int(planet_id)
+        raise ApiRequestError(f"Planet {label} not found in state.")

@@ -394,7 +394,7 @@ class TestTier2R2(unittest.TestCase):
             self.assertIn("12476", {str(k): v for k, v in h.api.get_bot_control()["throttle_cooldowns"].items()})
 
             # Tick 2 (+60s): Pig iron recovers & Metal depleted with Metal-needing mines (b1=12) so strategy
-            # WOULD immediately resume 100% if cooldown were ignored — 300s hysteresis MUST keep resource2 at 0%
+            # WOULD immediately resume 100% if cooldown were ignored — 3600s hysteresis MUST keep resource2 at 0%
             clock.advance(60.0)
             srv.planets[12476]["buildings"] = {"b1": 12, "b2": 6, "b3": 4, "b4": 4, "b5": 11, "b7": 2}
             srv.planets[12476]["resources"] = [80_000, 0, 50_000, 50_000]
@@ -414,7 +414,7 @@ class TestTier2R2(unittest.TestCase):
             self.assertEqual(
                 srv.planets[12476]["economy_rates"]["resource2"],
                 0,
-                "Blast furnace flipped back to 100% inside 300s hysteresis cooldown!",
+                "Blast furnace flipped back to 100% inside 3600s hysteresis cooldown!",
             )
             db = GameDatabase(h.db_path)
             try:
@@ -425,8 +425,8 @@ class TestTier2R2(unittest.TestCase):
                 db.close()
             self.assertEqual(len(throttles_2), 1)
 
-            # Tick 3 (+250s, total +310s past 300s cooldown): MUST resume Blast furnace to 100%
-            clock.advance(250.0)
+            # Tick 3 (+3600s, total +3660s past 3600s cooldown): MUST resume Blast furnace to 100%
+            clock.advance(3600.0)
             rc3 = commander.main(
                 [
                     "--api-url",
