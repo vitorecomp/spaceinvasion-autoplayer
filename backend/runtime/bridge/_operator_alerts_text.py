@@ -41,6 +41,7 @@ class AlertRuntimeState:
 
     lock: threading.Lock = field(default_factory=threading.Lock)
     active_block: dict[str, object] | None = None
+    speed_bonus_alert: dict[str, object] | None = None
     last_activity_ts: float = 0.0
     last_persist_activity_ts: float = 0.0
     idle_alerted: bool = False
@@ -109,6 +110,11 @@ def current_active_alert_block(ctx: BridgeContext) -> tuple[str, str] | None:
     return None
 
 
+def _with_extra_line(body: str, extra_line: str | None) -> str:
+    clean = str(extra_line or "").strip()
+    return f"{body}\n{clean}" if clean else body
+
+
 def build_block_alert_text(
     kind: str,
     phase: str,
@@ -117,6 +123,7 @@ def build_block_alert_text(
     utc_str: str,
     dur_str: str = "",
     detail: str = "",
+    speed_bonus_line: str | None = None,
 ) -> tuple[str, str]:
     """Return `(title, body)` for block detection, reminder, or recovery alerts."""
     suffix = f"({uni_label}, {utc_str})"
@@ -132,35 +139,21 @@ def build_block_alert_text(
         )
     if phase == "reminder":
         if kind == "login_blocked":
-            return (
-                "SpaceInvasion bot paused (reminder)",
-                f"Reminder: SpaceInvasion bot paused for {dur_str} awaiting login. Open the browser view, log in, press Resume. {suffix}",
-            )
-        if kind == "universe_mismatch":
+            body = f"Reminder: SpaceInvasion bot paused for {dur_str} awaiting login. Open the browser view, log in, press Resume. {suffix}"
+        elif kind == "universe_mismatch":
             info = detail or "database universe mismatch"
-            return (
-                "SpaceInvasion bot paused (reminder)",
-                f"Reminder: SpaceInvasion bot paused for {dur_str} due to universe mismatch ({info}). Fix SPACEINVASION_DB_NAME and restart. {suffix}",
-            )
-        return (
-            "SpaceInvasion bot paused (reminder)",
-            f"Reminder: SpaceInvasion bot paused for {dur_str} awaiting verification. Open the browser view, solve it, press Resume. {suffix}",
-        )
+            body = f"Reminder: SpaceInvasion bot paused for {dur_str} due to universe mismatch ({info}). Fix SPACEINVASION_DB_NAME and restart. {suffix}"
+        else:
+            body = f"Reminder: SpaceInvasion bot paused for {dur_str} awaiting verification. Open the browser view, solve it, press Resume. {suffix}"
+        return ("SpaceInvasion bot paused (reminder)", _with_extra_line(body, speed_bonus_line))
     if kind == "login_blocked":
-        return (
-            "SpaceInvasion bot paused",
-            f"SpaceInvasion bot paused: browser login or universe selection is required. Open the browser view, log in, press Resume. {suffix}",
-        )
-    if kind == "universe_mismatch":
+        body = f"SpaceInvasion bot paused: browser login or universe selection is required. Open the browser view, log in, press Resume. {suffix}"
+    elif kind == "universe_mismatch":
         info = detail or "database universe mismatch"
-        return (
-            "SpaceInvasion bot paused",
-            f"SpaceInvasion bot paused: database universe mismatch ({info}). Update SPACEINVASION_DB_NAME and restart. {suffix}",
-        )
-    return (
-        "SpaceInvasion bot paused",
-        f"SpaceInvasion bot paused: the game asks for verification. Open the browser view, solve it, press Resume. {suffix}",
-    )
+        body = f"SpaceInvasion bot paused: database universe mismatch ({info}). Update SPACEINVASION_DB_NAME and restart. {suffix}"
+    else:
+        body = f"SpaceInvasion bot paused: the game asks for verification. Open the browser view, solve it, press Resume. {suffix}"
+    return ("SpaceInvasion bot paused", _with_extra_line(body, speed_bonus_line))
 
 
 def normalize_persisted_block(raw: object) -> dict[str, object] | None:
@@ -184,10 +177,34 @@ def normalize_persisted_block(raw: object) -> dict[str, object] | None:
     }
 
 
+def apply_persisted_alert_state(
+    rt: AlertRuntimeState,
+    raw: Mapping[str, object],
+    *,
+    speed_bonus_alert: dict[str, object] | None,
+) -> None:
+    """Restore persisted fields into `rt` under `rt.lock`."""
+    rt.active_block = normalize_persisted_block(raw.get("active_block"))
+    rt.speed_bonus_alert = speed_bonus_alert
+    saved_act = safe_api_float(raw.get("last_activity_ts"), 0.0)
+    if saved_act > 0.0:
+        rt.last_activity_ts = saved_act
+        rt.last_persist_activity_ts = saved_act
+    rt.idle_alerted = bool(raw.get("idle_alerted", False))
+    rt.idle_started_ts = max(0.0, safe_api_float(raw.get("idle_started_ts"), 0.0))
+    saved_sent = safe_api_float(raw.get("last_sent_ts"), 0.0)
+    rt.last_sent_ts = round(saved_sent, 3) if saved_sent > 0.0 else None
+    raw_err = raw.get("last_error")
+    rt.last_error = bounded_api_str(raw_err, default="")[:64] if raw_err else None
+    rt.hydrated = True
+    rt.has_persisted_state = True
+
+
 def serialize_alert_runtime_state(rt: AlertRuntimeState) -> dict[str, object]:
     """Serialize non-secret alert state for PostgreSQL `meta['operator_alerts_state']`."""
     return {
         "active_block": dict(rt.active_block) if rt.active_block is not None else None,
+        "speed_bonus_alert": dict(rt.speed_bonus_alert) if rt.speed_bonus_alert is not None else None,
         "last_activity_ts": round(rt.last_activity_ts, 3) if rt.last_activity_ts > 0.0 else 0.0,
         "idle_alerted": bool(rt.idle_alerted),
         "idle_started_ts": round(rt.idle_started_ts, 3) if rt.idle_started_ts > 0.0 else 0.0,
@@ -207,6 +224,7 @@ def step_active_block(
     uni_label: str,
     utc_str: str,
     outgoing: list[tuple[str, str]],
+    speed_bonus_line: str | None = None,
 ) -> bool:
     """Advance active-block detection / reminder state under `rt.lock`."""
     state_changed = False
@@ -236,7 +254,16 @@ def step_active_block(
             "reminders_sent": 0,
             "detail": detail,
         }
-        outgoing.append(build_block_alert_text(kind, "detected", uni_label=uni_label, utc_str=utc_str, detail=detail))
+        outgoing.append(
+            build_block_alert_text(
+                kind,
+                "detected",
+                uni_label=uni_label,
+                utc_str=utc_str,
+                detail=detail,
+                speed_bonus_line=speed_bonus_line,
+            )
+        )
         return True
     if prev is not None and configured and repeat_min > 0:
         started_ts = safe_api_float(prev.get("started_ts"), eff_now)
@@ -252,6 +279,7 @@ def step_active_block(
                     utc_str=utc_str,
                     dur_str=format_alert_duration_hm(eff_now - started_ts),
                     detail=str(prev.get("detail") or detail),
+                    speed_bonus_line=speed_bonus_line,
                 )
             )
             return True
@@ -314,11 +342,37 @@ def step_unblocked_or_idle(
     return False
 
 
+def build_operator_alert_test_response(
+    *,
+    configured: bool,
+    fmt: str,
+    sent: bool,
+    error: str | None,
+    status: dict[str, object],
+    message: str,
+) -> dict[str, object]:
+    """Assemble the public `operator_alert_test` JSON command response."""
+    return {
+        "ok": True,
+        "command": "operator_alert_test",
+        "configured": configured,
+        "format": fmt,
+        "sent": sent,
+        "error": error,
+        "last_sent_ts": status["last_sent_ts"],
+        "last_error": status["last_error"],
+        "operator_alerts": status,
+        "message": message,
+    }
+
+
 __all__ = [
     "BLOCK_KINDS",
     "AlertRuntimeState",
     "OperatorAlertSenderFn",
+    "apply_persisted_alert_state",
     "build_block_alert_text",
+    "build_operator_alert_test_response",
     "current_active_alert_block",
     "format_alert_duration_hm",
     "format_alert_utc_time",

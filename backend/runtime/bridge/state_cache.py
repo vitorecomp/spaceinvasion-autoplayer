@@ -257,7 +257,6 @@ class StateCacheService:
         if self._on_record_adaptive_idle_if_due is not None:
             self._on_record_adaptive_idle_if_due(merged, time.time())
 
-        self._lifecycle.sync_speed_bonus_alarm_locked(merged)
         commit_recorded_state_metadata(
             ctx,
             prev,
@@ -269,6 +268,7 @@ class StateCacheService:
             update_snapshot_ts=update_snapshot_ts,
             persist_runtime_fn=self._lifecycle.persist_runtime_state,
         )
+        self._lifecycle.sync_speed_bonus_alarm_locked(merged)
         ctx.snapshot_dirty = True
         return merged
 

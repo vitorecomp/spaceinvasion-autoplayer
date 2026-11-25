@@ -30,6 +30,7 @@ from backend.runtime.bridge._lifecycle_hydrate import (
 )
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
 from backend.runtime.bridge.merchant_status import get_merchant_status, is_merchant_post_end_open_failure
+from backend.runtime.bridge.operator_alerts import notify_speed_bonus_state
 from backend.runtime.bridge.universe_guard import (
     UniverseMismatchError,
     is_universe_mismatch_blocked,
@@ -258,16 +259,14 @@ class BridgeLifecycleService:
 
     def ack_login_notifications_locked(self) -> None:
         """Acknowledge unread manual login / universe selection notifications after operator resume."""
-        ack_gate_notifications_locked(
-            self._ctx.db,
-            dedupe_keys=("login:gate",),
-            categories=("login_gate",),
-        )
+        ack_gate_notifications_locked(self._ctx.db, dedupe_keys=("login:gate",), categories=("login_gate",))
 
     def sync_speed_bonus_alarm_locked(self, state: GameState, *, now_ts: float | None = None) -> str:
         """Raise, keep, or clear the persistent speed-bonus alarm notification from ``state``."""
         try:
-            return sync_speed_bonus_alarm_for_db(self._ctx.db, state.speed_bonus, now_ts=now_ts)
+            res = sync_speed_bonus_alarm_for_db(self._ctx.db, state.speed_bonus, now_ts=now_ts)
+            notify_speed_bonus_state(self._ctx, speed_bonus=state.speed_bonus, now_ts=now_ts)
+            return res
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.warning("Failed to sync speed bonus alarm notification", exc_info=True)
             return "noop"

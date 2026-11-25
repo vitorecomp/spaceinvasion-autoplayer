@@ -88,15 +88,19 @@ def _make_state(speed_bonus: SpeedBonusStatus | None, *, timestamp: float = _DEA
 def test_evaluate_speed_bonus_alarm_conditions() -> None:
     assert evaluate_speed_bonus_alarm(None, now_ts=_DEADLINE_TS - 3600.0) == ("unknown", None)
 
-    # Exactly 6 hours left is still healthy (trigger is strictly less than 6 hours).
+    # Exactly 8 hours left is still healthy (trigger is strictly less than 8 hours).
     sb_active = _make_sb(active=True, points_left=1_908)
-    assert evaluate_speed_bonus_alarm(sb_active, now_ts=_DEADLINE_TS - 6 * 3600.0) == ("healthy", None)
+    assert evaluate_speed_bonus_alarm(sb_active, now_ts=_DEADLINE_TS - 8 * 3600.0) == ("healthy", None)
 
-    # Less than 6 hours left, but 0 points missing -> healthy.
+    # 7 hours left (inside the widened 8-hour risk window) triggers at_risk.
+    disp_7h, alarm_7h = evaluate_speed_bonus_alarm(sb_active, now_ts=_DEADLINE_TS - 7 * 3600.0)
+    assert disp_7h == "alarm" and alarm_7h is not None and alarm_7h.reason == "at_risk"
+
+    # Less than 8 hours left, but 0 points missing -> healthy.
     sb_goal_met = _make_sb(active=True, points_left=0)
     assert evaluate_speed_bonus_alarm(sb_goal_met, now_ts=_DEADLINE_TS - 3600.0) == ("healthy", None)
 
-    # Less than 6 hours left and points still missing -> at_risk warning with numbers.
+    # Less than 8 hours left and points still missing -> at_risk warning with numbers.
     disp, alarm = evaluate_speed_bonus_alarm(sb_active, now_ts=_DEADLINE_TS - (3 * 3600.0 + 20 * 60.0))
     assert disp == "alarm" and alarm is not None
     assert alarm.reason == "at_risk"
@@ -127,7 +131,7 @@ def test_speed_bonus_alarm_db_lifecycle_raise_dedupe_escalate_and_clear() -> Non
             assert sync_speed_bonus_alarm_for_db(db, sb_healthy, now_ts=_DEADLINE_TS - 8 * 3600.0) == "noop"
             assert db.unread_notification_count() == 0
 
-            # Under 6 hours remaining with missing points raises one persistent notification.
+            # Under 8 hours remaining with missing points raises one persistent notification.
             t_risk = _DEADLINE_TS - 4 * 3600.0
             assert sync_speed_bonus_alarm_for_db(db, sb_healthy, now_ts=t_risk) == "raised"
             active_notifs = db.get_notifications(status="active", limit=20)
