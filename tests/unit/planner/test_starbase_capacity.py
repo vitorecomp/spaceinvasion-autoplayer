@@ -311,7 +311,13 @@ def test_gather_station_2h_cooldown_queue_gate_and_db_persistence(tmp_path: Path
     hub = _mk_planet(1, "1:1:1", b8=12, b9=13, mines=1, res=Resources(0, 0, 0, 0), ships={"s16": 2})
     col1 = _mk_planet(2, "1:2:1", b9=13, mines=1, res=Resources(0, 0, 0, 5_000), ships={"s16": 3, "s11": 2})
     col2 = _mk_planet(3, "1:3:1", b9=13, mines=1, res=Resources(0, 0, 0, 5_000), ships={"s16": 2})
-    cfg = StrategyConfig(max_planets=3, allow_transport=True, allow_multi_planet=True, starbases_fly_missions=False)
+    cfg = StrategyConfig(
+        max_planets=3,
+        allow_transport=True,
+        allow_multi_planet=True,
+        starbases_fly_missions=False,
+        starbase_standing_save_enabled=False,
+    )
     res_done = {"r6": 10, "r13": 10, "r15": 2, "r14": 6}
 
     st = _mk_state(
@@ -438,6 +444,7 @@ def test_ai_planner_and_telemetry_shipyards_and_config_validation() -> None:
     assert set(ev["empire"]["starbases"]) == {
         "docked",
         "in_flight",
+        "owned",
         "queued",
         "hub_planet_id",
         "hub_b9",
@@ -661,6 +668,7 @@ def test_shipyard_ledger_horizon_squadron_legacy_reanchor_and_empty_visible() ->
         allow_transport=True,
         allow_multi_planet=True,
         starbase_queue_horizon_hours=12.0,
+        starbase_standing_save_enabled=False,
     )
 
     # 1. 7 starbases ordered at hub -> later ticks with colony active & NO active_queues job suppress until < horizon/2.

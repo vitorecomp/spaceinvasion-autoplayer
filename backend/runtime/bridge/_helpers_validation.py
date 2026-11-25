@@ -54,6 +54,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "starbase_min_weapons_factory_level": (1, 50, False),
     "starbase_first_squadron": (0, 1000, False),
     "starbase_shipyard_max_planets": (0, 50, False),
+    "starbase_save_min_docked": (1, 1000, False),
     "solar_cells_max_per_planet": (0, 100_000, False),
     "rubble_event_max_concurrent_slots": (0, 100, False),
 }
@@ -81,6 +82,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "galaxy_scan_near_weight": (0.0, 20.0),
     "galaxy_scan_attack_weight": (0.0, 20.0),
     "starbase_queue_horizon_hours": (0.0, 48.0),
+    "starbase_save_round_trip_hours": (1.0, 48.0),
     "merchant_pig_keep_hours": (0.0, 168.0),
     "transport_dispatch_delay_minutes": (0.0, 1440.0),
 }
@@ -127,6 +129,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "starbase_colony_shipyards_enabled",
     "starbase_station_to_hub_enabled",
     "starbases_fly_missions",
+    "starbase_standing_save_enabled",
     "hub_convoy_enabled",
     "hub_lender_enabled",
     "slot_yardstick_enabled",

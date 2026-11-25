@@ -28,6 +28,7 @@ class StarbaseStatusData:
 
     docked: int = field(default=0, metadata=OPT)
     in_flight: int = field(default=0, metadata=OPT)
+    owned: int = field(default=0, metadata=OPT)
     queued: int = field(default=0, metadata=OPT)
     hub_planet_id: int | None = field(default=None, metadata=OPT)
     hub_b9: int = field(default=0, metadata=OPT)

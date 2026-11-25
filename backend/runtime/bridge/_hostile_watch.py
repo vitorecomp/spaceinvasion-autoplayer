@@ -242,10 +242,33 @@ def record_hostile_watch_and_alerts(
         _LOGGER.warning("Failed to sync hostile fleet phone alerts", exc_info=True)
 
 
+def read_client_snapshot_meta(client: object) -> tuple[bool | None, object, object, bool]:
+    """Read optional client snapshot metadata without `getattr` (handles minimal test doubles)."""
+    try:
+        bonus_seen = client.last_home_daily_bonus_present  # type: ignore[attr-defined]
+    except AttributeError:
+        bonus_seen = None
+    try:
+        bu_seen = client.last_building_upgrades  # type: ignore[attr-defined]
+    except AttributeError:
+        bu_seen = None
+    try:
+        tut_cap = client.last_tutorial_escape_capture  # type: ignore[attr-defined]
+    except AttributeError:
+        tut_cap = None
+    try:
+        obs_active = bool(client.last_snapshot_observed_active_planet)  # type: ignore[attr-defined]
+    except AttributeError:
+        obs_active = False
+    return (bonus_seen if isinstance(bonus_seen, bool) else None), bu_seen, tut_cap, obs_active
+
+
 __all__ = [
     "apply_home_html_refresh",
     "hydrate_hostile_watch_payload",
     "maybe_record_client_tutorial_capture",
+    "read_client_snapshot_flags",
+    "read_client_snapshot_meta",
     "record_hostile_watch_and_alerts",
     "record_tutorial_escape_capture",
     "serialize_hostile_watch_payload",

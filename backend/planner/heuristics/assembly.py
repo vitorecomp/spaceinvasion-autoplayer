@@ -9,6 +9,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner import alien_wave_rules, merchant, space_pass, specialization, starbase_program, teleporter_program
+from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import (
@@ -153,6 +154,14 @@ def plan_fleet_and_attack_actions(
 
     actions: list[PlannedAction] = []
     append_hostile_escape_actions(state_for_plan, active, cfg, actions, now_ts=now_ts)
+    actions.extend(
+        plan_standing_starbase_save_actions(
+            state_for_plan,
+            cfg,
+            existing_plan=[*existing_plan, *actions],
+            now_ts=now_ts,
+        )
+    )
     raid_cargo_acts = plan_raid_cargo_actions(
         state_for_plan,
         cfg,

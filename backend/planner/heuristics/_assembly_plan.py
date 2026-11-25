@@ -7,6 +7,8 @@ from collections.abc import Mapping, Sequence
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.planner import alien_wave_rules, research_program, starbase_program
+from backend.planner._spy_safety_research import plan_spy_safety_research_action
+from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner.heuristics._assembly_guards import (
     append_hostile_escape_actions,
     append_negative_energy_guard,
@@ -245,6 +247,7 @@ def _build_pre_throttle_plan(
         return plan, []
 
     append_hostile_escape_actions(state, active, cfg, plan, now_ts=now_ts)
+    plan.extend(plan_standing_starbase_save_actions(state, cfg, existing_plan=plan, now_ts=now_ts))
     queued_counts = _queued_building_counts(state, active, is_active_planet=True)
     active_queue_full = _count_planet_building_queues(state, active, is_active_planet=True) >= _max_build_slots(
         active, state
@@ -273,6 +276,12 @@ def _build_pre_throttle_plan(
         prog_act := research_program.plan_program_research_action(state, cfg, research_queue_busy=research_queue_busy)
     ) is not None:
         plan.append(prog_act)
+    elif not research_queue_busy:
+        if (
+            spy_res_act := plan_spy_safety_research_action(state, cfg, research_queue_busy=research_queue_busy)
+        ) is not None:
+            plan[:] = [a for a in plan if a.kind != "RESEARCH"]
+            plan.append(spy_res_act)
     plan.extend(
         starbase_program.plan_starbase_program_actions(
             state,

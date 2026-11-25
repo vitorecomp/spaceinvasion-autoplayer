@@ -203,7 +203,12 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             )
             for idx, mission in enumerate(("RECYCLE", "TRANSPORT", "STATION"))
         ]
-        cfg = StrategyConfig(allow_fleetsave=True, operator_alert_repeat_minutes=30, operator_alert_idle_minutes=0)
+        cfg = StrategyConfig(
+            allow_fleetsave=True,
+            starbase_standing_save_enabled=False,
+            operator_alert_repeat_minutes=30,
+            operator_alert_idle_minutes=0,
+        )
         env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
         with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
             assert h.bridge is not None
@@ -278,6 +283,7 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
         ]
         cfg = StrategyConfig(
             allow_fleetsave=True,
+            starbase_standing_save_enabled=False,
             operator_alert_repeat_minutes=15,
             operator_alert_idle_minutes=0,
         )
@@ -415,6 +421,7 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             allow_multi_planet=True,
             starbase_program_enabled=True,
             starbase_station_to_hub_enabled=True,
+            starbase_standing_save_enabled=False,
             max_planets=2,
         )
         with E2ETestHarness(server=srv, config=cfg) as h:

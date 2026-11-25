@@ -387,6 +387,8 @@ class FakeSpaceInvasionServer:
         self.teleporter_pages: dict[int, dict[str, Any]] = {}
         self.enable_teleport_mission: bool = False
         self.colonize_step2_extra_html: str = ""
+        self.fleet_step2_speed_select: bool = False
+        self.research_requires_lab: bool = False
         self.galaxy_systems: dict[tuple[int, int], list[dict[str, Any]]] = (
             galaxy_systems if galaxy_systems is not None else _default_galaxy_systems()
         )
@@ -1462,6 +1464,8 @@ class FakeSpaceInvasionServer:
         switcher = self._planet_switcher_html("internalResearch")
         res = ap["resources"]
         cards: list[str] = []
+        if self.research_requires_lab and int((ap.get("buildings") or {}).get("b8", 0)) < 1:
+            return "", f"<html><body>{switcher}<div>Research lab required on this planet.</div></body></html>"
         if self.research_offers is not None:
             for o in self.research_offers:
                 rid = int(o["research_id"])
@@ -1922,14 +1926,24 @@ class FakeSpaceInvasionServer:
                 '<input type="text" name="res3" value="0"/>'
                 '<input type="text" name="res4" value="0"/>'
             )
-        # Standard dialect includes decoy #fav_form + speed radio value="1" before mission radios!
+        if self.fleet_step2_speed_select:
+            speed_opts = "".join(
+                f'<option value="{pct}"' + (' selected="selected"' if pct == 100 else "") + f">{pct}%</option>"
+                for pct in range(100, 0, -10)
+            )
+            speed_ctrl_html = f'<select name="speed" onchange="updateFlightSpeed(this);">{speed_opts}</select>'
+        else:
+            # Standard dialect includes decoy #fav_form + speed radio value="1" before mission radios!
+            speed_ctrl_html = (
+                '<label><input type="radio" name="speed" value="1"/> 10%</label>'
+                '<label><input type="radio" name="speed" value="10" checked="checked"/> 100%</label>'
+            )
         return (
             "<html><body>"
             f'<form id="fav_form" action="indexInternal.es?action=internalFleet{sq_amp}" method="POST">'
             '<input type="submit" value="Save Fav"/></form>'
             f'<form id="send_fleet_form" action="indexInternal.es?action=internalSendFleet&step=launch{sq_amp}" method="POST">'
-            '<label><input type="radio" name="speed" value="1"/> 10%</label>'
-            '<label><input type="radio" name="speed" value="10" checked="checked"/> 100%</label>'
+            f"{speed_ctrl_html}"
             '<label><input type="radio" id="mission_1" name="mission" value="1"/> Attack</label>'
             '<label><input type="radio" id="mission_2" name="mission" value="2"/> Recycle</label>'
             '<label><input type="radio" id="mission_3" name="mission" value="3"/> Transport</label>'
@@ -2051,6 +2065,7 @@ class FakeSpaceInvasionServer:
                     for idx, rk in enumerate(("pig_iron", "metal", "kryptonite", "spice")):
                         amt = min(int(ap["resources"][idx]), int(cargo.get(rk, 0)))
                         ap["resources"][idx] -= amt
+            raw_speed = form_data.get("speed")
             self.launched_fleets.append(
                 {
                     "ts": self.clock.time(),
@@ -2059,6 +2074,7 @@ class FakeSpaceInvasionServer:
                     "target_coords": target_coords,
                     "mission": mission,
                     "ships": ships_sent,
+                    **({"speed": str(raw_speed)} if (self.fleet_step2_speed_select and raw_speed is not None) else {}),
                     **({"cargo": cargo} if cargo else {}),
                 }
             )

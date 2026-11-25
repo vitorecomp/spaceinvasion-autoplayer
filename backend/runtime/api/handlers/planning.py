@@ -39,7 +39,11 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
-from backend.runtime.bridge._state_freshness import should_fetch_home_page, should_fetch_planet_buildings
+from backend.runtime.bridge._state_freshness import (
+    should_fetch_home_page,
+    should_fetch_planet_buildings,
+    should_fetch_safety_research,
+)
 from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import RateLimitError
@@ -157,12 +161,14 @@ def _cmd_plan(bridge: BrowserBridgeFacade, params: PlanParams) -> dict[str, obje
             if planets_only
             else (True if session.force_refresh else should_fetch_home_page(bridge.ctx, now_mono=session.now_mono))
         )
+        safety_lab_pid = None if planets_only else should_fetch_safety_research(bridge.ctx, now_mono=session.now_mono)
         state = session.cached_or_fetch(
             include_buildings=eff_inc_b,
-            include_research=False,
+            include_research=safety_lab_pid is not None,
             include_shipyard=False,
             include_home=eff_inc_h,
             priority="normal",
+            research_planet_id=safety_lab_pid,
         )
         if (
             not fast_resume

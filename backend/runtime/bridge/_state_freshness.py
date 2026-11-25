@@ -16,6 +16,8 @@ from backend.core.hostile_alerts import (
     is_hostile_attack_alert,
 )
 from backend.core.model import GameState
+from backend.planner import research_program
+from backend.planner._spy_safety_research import spy_safety_research_needed
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
@@ -157,6 +159,23 @@ def should_fetch_home_page(
     return age >= cooldown
 
 
+def should_fetch_safety_research(ctx: BridgeContext, *, now_mono: float) -> int | None:
+    """Return lab `planet_id` when idle lab needs `internalResearch` for Spy safety research (<=1/10m)."""
+    st = ctx.last_state
+    if st is None or not ctx.strategy_config.allow_research or st.research_offers:
+        return None
+    if any(q.category == "research" for q in (st.active_queues or ())):
+        return None
+    if not spy_safety_research_needed(st):
+        return None
+    lab = research_program.select_lab_planet(st)
+    if lab is None or lab.building_level(8) < 3:
+        return None
+    if ctx.last_research_sync_at > 0.0 and (now_mono - ctx.last_research_sync_at) < PLANET_REFRESH_COOLDOWN_SECONDS:
+        return None
+    return int(lab.planet_id)
+
+
 def serialize_state_freshness(
     ctx: BridgeContext,
     *,
@@ -213,4 +232,5 @@ __all__ = [
     "serialize_state_freshness",
     "should_fetch_home_page",
     "should_fetch_planet_buildings",
+    "should_fetch_safety_research",
 ]

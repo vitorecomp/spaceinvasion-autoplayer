@@ -8,6 +8,7 @@ from backend.core.coercion import coerce_int
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
 from backend.core.model import FleetAlert, GameState, PlannedAction
+from backend.core.standing_save import is_standing_save_action
 from backend.runtime.commander._types import GameStateCmdLike
 
 LOCKED_FLEET_KINDS: frozenset[str] = frozenset(
@@ -55,7 +56,7 @@ def filter_hostile_locked_candidates(
             if nc := normalize_coords(str(act.planet_coords or "")):
                 eff_coords.add(nc)
     for act in candidates:
-        if act.kind == "ESCAPE_FLIGHT":
+        if act.kind == "ESCAPE_FLIGHT" and not is_standing_save_action(act):
             if (pid := coerce_int(act.planet_id, 0)) > 0:
                 eff_pids.add(pid)
             if nc := normalize_coords(str(act.planet_coords or "")):

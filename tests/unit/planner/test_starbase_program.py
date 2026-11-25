@@ -396,6 +396,7 @@ class StarbaseProgramTests(unittest.TestCase):
             {
                 "docked": 1,
                 "in_flight": 1,
+                "owned": 2,
                 "queued": 1,
                 "hub_planet_id": 101,
                 "hub_b9": 13,

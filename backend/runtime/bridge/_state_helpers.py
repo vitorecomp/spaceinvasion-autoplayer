@@ -23,6 +23,7 @@ from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
     should_fetch_home_page,
     should_fetch_planet_buildings,
+    should_fetch_safety_research,
 )
 from backend.runtime.bridge._state_offers import enrich_raid_target_rows
 from backend.runtime.bridge._state_raid_targets import load_ranked_raid_targets_for_ctx
@@ -108,6 +109,8 @@ def compute_snapshot_sync_flags(ctx: BridgeContext, *, include_buildings: bool, 
             and ctx.last_research_sync_sig != (cur_b8, cur_res_sig, cur_res_busy)
         ):
             need_research = True
+    if not need_research and should_fetch_safety_research(ctx, now_mono=now) is not None:
+        need_research = True
     return need_research, need_shipyard
 
 

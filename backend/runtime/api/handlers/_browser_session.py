@@ -93,6 +93,7 @@ class BrowserCommandSession:
         include_shipyard: bool,
         include_home: bool = True,
         priority: str = "interactive",
+        research_planet_id: int | None = None,
     ) -> GameState:
         """Return a fresh cached `GameState` or read a live browser snapshot."""
         ctx = self._bridge.ctx
@@ -125,6 +126,7 @@ class BrowserCommandSession:
             include_home=include_home,
             return_home=False,
             priority=priority,
+            research_planet_id=research_planet_id,
         )
         obs_active, obs_home = read_client_snapshot_flags(live_client)
         return sc.record_state(

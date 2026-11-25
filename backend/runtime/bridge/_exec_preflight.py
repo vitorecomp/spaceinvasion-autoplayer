@@ -28,6 +28,7 @@ from backend.core.model import (
     is_in_flight_fleet_job,
 )
 from backend.core.redaction import redact_text
+from backend.core.standing_save import is_standing_save_action
 from backend.parsing import GalaxySlot, parse_galaxy_system_html
 from backend.runtime.bridge import _exec_preflight_cache as _preflight_cache
 from backend.runtime.bridge._context import BridgeContext
@@ -173,7 +174,8 @@ def _check_origin_ships_and_slots(
     if ship_key == "attack" and sum(max(0, safe_api_int(origin.ships.get(k, 0), 0)) for k in _ATTACK_SHIP_KEYS) <= 0:
         return f"Aborted: no stationed combat or transport ships on [{origin.coords}]."
     phys_sl = max_fleet_slots_for_planet(ctx, origin)
-    max_sl = phys_sl if planned.kind == "ESCAPE_FLIGHT" else effective_non_escape_slots(phys_sl, origin)
+    is_p0_esc = planned.kind == "ESCAPE_FLIGHT" and not is_standing_save_action(planned)
+    max_sl = phys_sl if is_p0_esc else effective_non_escape_slots(phys_sl, origin)
     used_sl = count_in_flight_fleets_for_planet(state, origin)
     cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
     if used_sl >= max_sl or cd_rem > 0.0:
@@ -217,9 +219,9 @@ def check_fleet_origin_slots_preflight(
     is_tr = planned.kind in ("TRANSPORT", "STATION") and cfg.allow_transport
     is_col = planned.kind == "COLONIZE" and cfg.allow_colonize
     origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
-    starbase_other = planned.kind in ("SPY", "ATTACK", "RECYCLE", "ALIEN_ATTACK") and planet_has_docked_starbases(
-        origin
-    )
+    starbase_other = (
+        planned.kind in ("SPY", "ATTACK", "RECYCLE", "ALIEN_ATTACK") and planet_has_docked_starbases(origin)
+    ) or is_standing_save_action(planned)
     if not (is_tr or is_col or starbase_other):
         return None
     err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s8" if is_col else None)

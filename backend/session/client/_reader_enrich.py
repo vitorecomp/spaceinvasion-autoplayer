@@ -6,6 +6,9 @@ from dataclasses import replace
 import re
 
 from bs4 import BeautifulSoup, Tag
+from selenium.common.exceptions import WebDriverException
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import Select
 
 from backend.core.model import normalize_planet_type
 from backend.parsing.models import GameState, PlanetState, QueueJob, ResearchOffer, TutorialStatus
@@ -201,6 +204,59 @@ def enrich_economy(
     return active_pid, active_idx
 
 
+def _pick_research_lab_planet(
+    planets: list[PlanetState],
+    active_p: PlanetState | None,
+    research_planet_id: int | None,
+) -> PlanetState | None:
+    if research_planet_id is not None:
+        matched = next((p for p in planets if int(p.planet_id) == int(research_planet_id)), None)
+        if matched is not None and matched.building_level(8) >= 1 and normalize_planet_type(matched) != "raid":
+            return matched
+        labs = [p for p in planets if normalize_planet_type(p) != "raid" and p.building_level(8) >= 1]
+        return max(labs, key=lambda p: (p.building_level(8), -int(p.planet_id))) if labs else None
+    if active_p is not None and active_p.building_level(8) >= 1 and normalize_planet_type(active_p) != "raid":
+        return active_p
+    return None
+
+
+def _switch_research_header_planet(frames: FrameNavigator, target_pid: int, *, priority: str) -> str | None:
+    """Switch active planet on `internalResearch` via header `<select name="planet">` `newPlanet=<id>`."""
+    target_re = re.compile(rf"newplanet={int(target_pid)}(?!\d)", re.IGNORECASE | re.ASCII)
+    try:
+        frames.switch_frame("F_Hauptframe")
+        selects = list(
+            frames._state.driver.find_elements(
+                By.CSS_SELECTOR, 'form[name="fselect"] select[name="planet"], select[name="planet"]'
+            )
+        )
+        for sel_el in selects:
+            opts = list(sel_el.find_elements(By.TAG_NAME, "option"))
+            chosen_val: str | None = None
+            chosen_opt = None
+            for opt in opts:
+                ov = str(opt.get_attribute("value") or "")
+                if target_re.search(ov):
+                    chosen_val = ov
+                    chosen_opt = opt
+                    break
+            if chosen_opt is None:
+                continue
+            frames._state.pace(priority=priority)
+            nav_token = frames.mark_frame_navigation("F_Hauptframe")
+            if chosen_val is not None:
+                try:
+                    Select(sel_el).select_by_value(chosen_val)  # type: ignore[arg-type]
+                except WebDriverException:
+                    chosen_opt.click()
+            else:
+                chosen_opt.click()
+            return frames.wait_frame_ready("F_Hauptframe", expected_action="internalResearch", nav_token=nav_token)
+    except WebDriverException:
+        return None
+    return None
+
+
 def enrich_research(
     frames: FrameNavigator,
     state: GameState,
@@ -211,16 +267,30 @@ def enrich_research(
     priority: str,
     merged_queues: list[QueueJob],
     tutorial: TutorialStatus | None,
+    research_planet_id: int | None = None,
 ) -> tuple[tuple[ResearchOffer, ...], int | None, int | None, list[QueueJob]]:
-    """Fetch `internalResearch` cards when Research Lab exists and slot is idle or needed by tutorial."""
+    """Fetch `internalResearch` cards on the lab planet when slot is idle or needed by tutorial."""
     active_p = planets[active_idx] if active_idx is not None else None
     research_busy = any(q.category == "research" for q in merged_queues)
     tut_needs_research = bool(tutorial and any(t.category == "research" and not t.completed for t in tutorial.tasks))
-    if active_p is None or active_p.building_level(8) < 1 or (research_busy and not tut_needs_research):
+    if research_busy and not tut_needs_research:
+        return state.research_offers, active_pid, active_idx, merged_queues
+    lab_p = _pick_research_lab_planet(planets, active_p, research_planet_id)
+    if lab_p is None:
         return state.research_offers, active_pid, active_idx, merged_queues
 
     r_html = frames.navigate_menu("internalResearch", priority=priority)
-    active_pid, active_idx = resolve_planet_idx(planets, active_pid, r_html, "internalResearch", active_idx)
+    sel_pid = extract_selected_planet_id(r_html, "internalResearch")
+    if sel_pid is not None:
+        active_pid = sel_pid
+        active_idx = next((i for i, p in enumerate(planets) if p.planet_id == sel_pid), active_idx)
+    if research_planet_id is not None and active_pid != lab_p.planet_id:
+        switched_html = _switch_research_header_planet(frames, lab_p.planet_id, priority=priority)
+        if switched_html:
+            r_html = switched_html
+            new_pid = extract_selected_planet_id(r_html, "internalResearch") or lab_p.planet_id
+            active_pid = new_pid
+            active_idx = next((i for i, p in enumerate(planets) if p.planet_id == new_pid), active_idx)
     research_offers = parse_research_page(r_html, state.researches)
     active_res = [o for o in research_offers if o.active]
     if active_res:

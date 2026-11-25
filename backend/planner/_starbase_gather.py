@@ -84,6 +84,8 @@ def plan_starbase_gather_actions(
     """Emit P2 `STATION` gather actions moving finished `s16` starbases from colonies to the hub."""
     if not program_unlock_active(state, config):
         return []
+    if cfg_bool(config, "starbase_standing_save_enabled", True):
+        return []
     if not cfg_bool(config, "starbase_station_to_hub_enabled", True):
         return []
     if not cfg_bool(config, "allow_transport", False) or not cfg_bool(config, "allow_multi_planet", True):

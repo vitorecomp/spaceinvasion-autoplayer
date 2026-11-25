@@ -238,11 +238,21 @@ def _finalize_hybrid_plan(
     hostile_acts: list[PlannedAction] = []
     if (act_planet := enriched_state.active_planet()) is not None:
         append_hostile_escape_actions(enriched_state, act_planet, cfg, hostile_acts, now_ts=now_wall)
+    p0_esc_pids = {int(a.planet_id) for a in hostile_acts if a.kind == "ESCAPE_FLIGHT" and a.priority == "P0"}
+    eff_fleet = (
+        [
+            a
+            for a in fleet_actions
+            if not (a.kind == "ESCAPE_FLIGHT" and a.priority != "P0" and int(a.planet_id) in p0_esc_pids)
+        ]
+        if p0_esc_pids
+        else list(fleet_actions)
+    )
     pre = [
         *hostile_acts,
         *ai_actions,
         *_plan_hybrid_abandon_actions(enriched_state, cfg),
-        *fleet_actions,
+        *eff_fleet,
         *throttle_actions,
     ]
     pre.extend(plan_teleporter_pair_actions(enriched_state, cfg, existing_plan=pre))

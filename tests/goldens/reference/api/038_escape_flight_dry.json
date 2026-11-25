@@ -81,11 +81,16 @@
     "s4": 30,
     "s5": 6
    },
+   "speed_options": [
+    100,
+    10
+   ],
+   "speed_pct": 100,
    "step2_block": null,
    "target_coords": "03:120:08"
   },
   "manual_queue": [],
-  "message": "[DRY-RUN] Escape Step 2 ready on [03:120:07] -> [03:120:08] (63 ships, launch not clicked).",
+  "message": "[DRY-RUN] Escape Step 2 ready on [03:120:07] -> [03:120:08] (63 ships, speed 100%, launch not clicked).",
   "next_action": {
    "action_href": null,
    "cost": {

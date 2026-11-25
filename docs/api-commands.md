@@ -439,6 +439,9 @@ Dispatch an invisible Escape Flight to save fleet and resources.
 | `target_coords` | `object` | No | `None` | — |
 | `target_name` | `object` | No | `None` | — |
 | `reason` | `object` | No | `None` | — |
+| `ships` | `object` | No | `None` | — |
+| `speed_pct` | `object` | No | `None` | — |
+| `pack_cargo` | `bool` | No | `True` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
 

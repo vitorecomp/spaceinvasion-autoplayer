@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import re
 
 from bs4 import BeautifulSoup
@@ -196,6 +196,9 @@ def build_step2_inspect_details(
     radio_selected: bool,
     radio_val: str | None,
     radio_id: str | None,
+    speed_pct: int | None = None,
+    speed_selected: bool | None = None,
+    speed_options: Sequence[int] | None = None,
 ) -> dict[str, object]:
     """Assemble redacted Step 2 inspection payload preserving legacy escape keys or generic form controls."""
     details: dict[str, object] = {
@@ -211,6 +214,12 @@ def build_step2_inspect_details(
         "page_text": redact_text(" ".join(eff_soup.get_text(" ", strip=True).split()))[:4000],
         "html": redact_step2_html(eff_html),
     }
+    if speed_pct is not None:
+        details["speed_pct"] = int(speed_pct)
+    if speed_selected is not None:
+        details["speed_selected"] = bool(speed_selected)
+    if speed_options is not None:
+        details["speed_options"] = [int(x) for x in speed_options]
     if mission_kind in ("ESCAPE", "ESCAPE_FLIGHT"):
         details["escape_radio_found"] = mission_radio_found
         details["escape_radio_selected"] = radio_selected
@@ -232,4 +241,24 @@ def build_step2_inspect_details(
     return details
 
 
-__all__ = ["build_step2_inspect_details", "collect_step2_form_controls", "redact_step2_html"]
+def collect_cargo_input_names(
+    eff_soup: BeautifulSoup,
+    eff_form_css: str,
+    input_candidates: Mapping[str, tuple[str, ...]],
+) -> dict[str, str]:
+    """Return `{resource_key: input_name}` for cargo text inputs present in the Step 2 form."""
+    cargo_inputs: dict[str, str] = {}
+    for res_key, candidates in input_candidates.items():
+        for cand in candidates:
+            if eff_soup.select_one(f'{eff_form_css} input[name="{cand}"]') is not None:
+                cargo_inputs[res_key] = cand
+                break
+    return cargo_inputs
+
+
+__all__ = [
+    "build_step2_inspect_details",
+    "collect_cargo_input_names",
+    "collect_step2_form_controls",
+    "redact_step2_html",
+]

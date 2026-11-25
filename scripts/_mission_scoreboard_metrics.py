@@ -130,6 +130,7 @@ def starbases_for_day(
     finished = 0
     prev_owned: int | None = None
     docked_start: int | None = None
+    owned_start: int | None = None
     last_sample: StarbaseSampleRow | None = None
     for row in samples:
         ts, docked, in_flight, _queued, _phase, _idle = row
@@ -139,6 +140,9 @@ def starbases_for_day(
         if period.holds(ts):
             if docked_start is None:
                 docked_start = last_sample[1] if last_sample is not None else int(docked)
+                owned_start = (
+                    (max(0, int(last_sample[1])) + max(0, int(last_sample[2]))) if last_sample is not None else owned
+                )
             if prev_owned is not None and owned > prev_owned:
                 finished += owned - prev_owned
         prev_owned = owned
@@ -158,17 +162,24 @@ def starbases_for_day(
             "docked_start": None,
             "docked_end": None,
             "in_flight_end": None,
+            "owned_start": None,
+            "owned_end": None,
             "queued_end": None,
             "phase_end": None,
             "idle_funded_hours": idle_s / 3600.0,
         }
+    docked_end = int(last_sample[1])
+    in_flight_end = int(last_sample[2])
+    owned_end = max(0, docked_end) + max(0, in_flight_end)
     return {
         "ordered": ordered,
         "order_actions": len(day_orders),
         "finished": finished,
-        "docked_start": docked_start if docked_start is not None else int(last_sample[1]),
-        "docked_end": int(last_sample[1]),
-        "in_flight_end": int(last_sample[2]),
+        "docked_start": docked_start if docked_start is not None else docked_end,
+        "docked_end": docked_end,
+        "in_flight_end": in_flight_end,
+        "owned_start": owned_start if owned_start is not None else owned_end,
+        "owned_end": owned_end,
         "queued_end": int(last_sample[3]),
         "phase_end": last_sample[4] or None,
         "idle_funded_hours": idle_s / 3600.0,

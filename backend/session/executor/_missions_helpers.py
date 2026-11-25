@@ -10,6 +10,7 @@ from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
 from backend.core.raid_ships import raid_hulls_to_send
+from backend.core.standing_save import parse_escape_ships_note
 from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_hulls_available
 from backend.parsing.fleet_page import parse_station_ships_spec
 from backend.parsing.models import GameState, PlanetState, Resources
@@ -42,8 +43,13 @@ def find_origin_planet(state: GameState, planet_id: int) -> PlanetState | None:
     return next((p for p in state.planets if p.planet_id == planet_id), None) or state.active_planet()
 
 
-def select_escape_ships(planet: PlanetState | None, action: PlannedAction) -> dict[str, int]:
-    """Select all stationed mobile ships (or 1 ship for tutorial escape) in preferred order."""
+def select_escape_ships(
+    planet: PlanetState | None,
+    action: PlannedAction,
+    *,
+    wanted: Mapping[str, int] | None = None,
+) -> dict[str, int]:
+    """Select requested escape subset (or all stationed mobile ships, or 1 ship for tutorial escape)."""
     stationed: dict[str, int] = {}
     if planet is not None:
         for k in _ESCAPE_PREFERRED_ORDER:
@@ -60,6 +66,21 @@ def select_escape_ships(planet: PlanetState | None, action: PlannedAction) -> di
                     stationed[sk] = qty
     if not stationed:
         return {}
+    eff_wanted = wanted if wanted is not None else parse_escape_ships_note(action.reason)
+    if eff_wanted:
+        subset: dict[str, int] = {}
+        for k in _ESCAPE_PREFERRED_ORDER:
+            req_q = catalog.cap_json_int(catalog.safe_int(eff_wanted.get(k, 0), 0))
+            if req_q > 0 and stationed.get(k, 0) > 0:
+                subset[k] = min(stationed[k], req_q)
+        for raw_k, raw_v in eff_wanted.items():
+            sk = safe_str(raw_k).strip().lower()
+            if sk == "s9" or sk in subset:
+                continue
+            req_q = catalog.cap_json_int(catalog.safe_int(raw_v, 0))
+            if req_q > 0 and stationed.get(sk, 0) > 0:
+                subset[sk] = min(stationed[sk], req_q)
+        return subset
     if "tutorial" in safe_str(action.reason).lower():
         return {next(iter(stationed)): 1}
     return dict(stationed)

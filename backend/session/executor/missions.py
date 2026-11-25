@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 
 from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.core.raid_ships import parse_raid_fleet_note
+from backend.core.standing_save import (
+    is_standing_save_reason,
+    normalize_speed_pct,
+    parse_escape_ships_note,
+    parse_escape_speed_note,
+)
 from backend.parsing.models import GalaxySlot, GameState
 from backend.session.executor._fleet_step1 import (
     BuildUpdatedStateFn,
@@ -72,11 +79,15 @@ class MissionRunner:
         action: PlannedAction | PlannedActionLike,
         *,
         active_planet_confirmed: bool = True,
+        ships: Mapping[str, int] | None = None,
+        speed_pct: int | None = None,
+        pack_cargo: bool | None = None,
     ) -> ExecutionResult:
-        """Dispatch an `ESCAPE` fleetsave flight (all mobile ships, or 1 ship for tutorial)."""
+        """Dispatch an `ESCAPE` fleetsave flight (requested ship subset or all mobile hulls, optional speed)."""
         act = coerce_action(action)
         planet = find_origin_planet(state, act.planet_id)
-        ships_to_send = select_escape_ships(planet, act)
+        wanted = ships if ships is not None else (parse_escape_ships_note(act.reason) or None)
+        ships_to_send = select_escape_ships(planet, act, wanted=wanted)
         if not ships_to_send:
             return ExecutionResult(
                 executed=False,
@@ -84,6 +95,8 @@ class MissionRunner:
                 action=act,
                 message=f"Aborted: no stationed mobile ships on [{safe_str(act.planet_coords)}].",
             )
+        eff_speed = normalize_speed_pct(speed_pct) if speed_pct is not None else parse_escape_speed_note(act.reason)
+        eff_pack = bool(pack_cargo) if pack_cargo is not None else (not is_standing_save_reason(act.reason))
         return self._dispatcher.dispatch_fleet_mission(
             client,
             state,
@@ -92,6 +105,8 @@ class MissionRunner:
             mission_kind="ESCAPE",
             active_planet_confirmed=active_planet_confirmed,
             dry_run=bool(self._ctx.dry_run),
+            speed_pct=eff_speed,
+            pack_escape_cargo=eff_pack,
         )
 
     def execute_attack(

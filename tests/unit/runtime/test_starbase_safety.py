@@ -458,7 +458,7 @@ def test_task_d_timing_window_hub_first_and_unparsable_destination() -> None:
     esc_pids = [a.planet_id for a in plan if a.kind == "ESCAPE_FLIGHT" and a.executable_now]
     assert esc_pids == [203, 202, 201]
 
-    # 4. Enemy SPY alone produces ZERO escape actions.
+    # 4. Enemy SPY alone produces ZERO P0 hostile escape actions (and ZERO escapes when standing save is off).
     st_spy = replace(
         st,
         fleet_alerts=(
@@ -466,7 +466,11 @@ def test_task_d_timing_window_hub_first_and_unparsable_destination() -> None:
         ),
     )
     spy_plan = plan_actions(st_spy, config=StrategyConfig(allow_fleetsave=True), now_ts=now_ts)
-    assert not any(a.kind in ("ALERT_HOSTILE", "ESCAPE_FLIGHT") for a in spy_plan)
+    assert not any(a.kind == "ALERT_HOSTILE" or (a.kind == "ESCAPE_FLIGHT" and a.priority == "P0") for a in spy_plan)
+    spy_plan_no_standing = plan_actions(
+        st_spy, config=StrategyConfig(allow_fleetsave=True, starbase_standing_save_enabled=False), now_ts=now_ts
+    )
+    assert not any(a.kind in ("ALERT_HOSTILE", "ESCAPE_FLIGHT") for a in spy_plan_no_standing)
 
 
 def test_task_f_slot_reservation_with_starbases_and_task_g_tutorial_capture() -> None:
@@ -613,8 +617,16 @@ def test_harmless_enemy_missions_phone_alert_only_no_escape_and_unknown_attacks(
         timestamp=now_ts,
     )
     assert home_refresh_cooldown_seconds(st_harmless) == 300.0
-    plan_harmless = plan_actions(st_harmless, config=StrategyConfig(allow_fleetsave=True), now_ts=now_ts)
+    plan_harmless = plan_actions(
+        st_harmless,
+        config=StrategyConfig(allow_fleetsave=True, starbase_standing_save_enabled=False),
+        now_ts=now_ts,
+    )
     assert not any(a.kind in ("ALERT_HOSTILE", "ESCAPE_FLIGHT") for a in plan_harmless)
+    plan_harmless_standing = plan_actions(st_harmless, config=StrategyConfig(allow_fleetsave=True), now_ts=now_ts)
+    assert not any(
+        a.kind == "ALERT_HOSTILE" or (a.kind == "ESCAPE_FLIGHT" and a.priority == "P0") for a in plan_harmless_standing
+    )
 
     harness = get_shared_pg_harness()
     dsn = harness.create_database(prefix="sb_harmless", from_template=True)
@@ -712,7 +724,17 @@ def test_alert_attr_gather_colony_ship_and_stationing_with_real_fleet_alerts() -
         allow_fleetsave=True,
         starbase_program_enabled=True,
         starbase_station_to_hub_enabled=True,
+        starbase_standing_save_enabled=False,
         max_planets=2,
+    )
+    # With standing save enabled (default), colony-built starbases save in place instead of gathering via STATION.
+    assert (
+        plan_starbase_gather_actions(
+            base_state,
+            replace(cfg_gather, starbase_standing_save_enabled=True),
+            now_ts=now_ts,
+        )
+        == []
     )
     cfg_colonize = StrategyConfig(
         allow_transport=True,

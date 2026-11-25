@@ -8,6 +8,7 @@ import re
 from typing import TypeVar
 
 from backend.core.model import PlannedAction, Resources
+from backend.core.standing_save import is_standing_save_reason, parse_escape_ships_note, parse_escape_speed_note
 from backend.parsing.trade import decode_merchant_target_id
 from backend.runtime.commander._types import FLEET_ACTION_KINDS, PlannedActionCmdLike
 from backend.runtime.commander.errors import (
@@ -194,13 +195,23 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
     coords_or_name = coord_m.group(1) if coord_m else t_name
 
     if action.kind == "ESCAPE_FLIGHT":
-        return {
+        rsn_s = safe_cmd_str(action.reason)
+        esc_payload: dict[str, object] = {
             "command": "escape_flight",
             "planet_id": pid,
             "target_coords": coord_m.group(1) if coord_m else None,
-            "reason": safe_cmd_str(action.reason),
+            "reason": rsn_s,
             "dry_run": dry_run,
         }
+        esc_ships = parse_escape_ships_note(rsn_s)
+        if esc_ships:
+            esc_payload["ships"] = esc_ships
+        esc_speed = parse_escape_speed_note(rsn_s)
+        if esc_speed is not None:
+            esc_payload["speed_pct"] = esc_speed
+        if is_standing_save_reason(rsn_s):
+            esc_payload["pack_cargo"] = False
+        return esc_payload
     if action.kind == "SCAN_GALAXY":
         p_coords = safe_cmd_str(action.planet_coords)
         gs_m = _GAL_SYS_RE.search(t_name) or _GAL_SYS_RE.search(p_coords)

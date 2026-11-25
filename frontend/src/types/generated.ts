@@ -725,6 +725,9 @@ export interface StrategyConfigData {
   starbase_shipyard_max_planets?: number;
   starbase_queue_horizon_hours?: number;
   starbases_fly_missions?: boolean;
+  starbase_standing_save_enabled?: boolean;
+  starbase_save_round_trip_hours?: number;
+  starbase_save_min_docked?: number;
   hub_lender_enabled?: boolean;
   hub_lender_convoy_cooldown_seconds?: number;
   hub_lender_reserve_mode?: string;
@@ -1754,6 +1757,7 @@ export interface StarbaseShipyardQueueData {
 export interface StarbaseStatusData {
   docked?: number;
   in_flight?: number;
+  owned?: number;
   queued?: number;
   hub_planet_id?: number | null;
   hub_b9?: number;
@@ -3144,6 +3148,41 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 1000000000000,
           "step": 50,
           "unit": "Spice"
+        },
+        {
+          "key": "starbase_standing_save_enabled",
+          "id": "cfg-starbase_standing_save_enabled",
+          "title": "Standing Imperial Starbase SAVE Flights",
+          "boundsLabel": "default: true · boolean",
+          "description": "Whenever Imperial starbases (s16) are docked on any planet and no emergency SAVE is being prepared there, emits a P1 ESCAPE_FLIGHT carrying only the docked s16 hulls (no other ships, fuel only with no cargo) to the nearest other own planet at the visible speed step (100%..10%) whose round trip best matches starbase_save_round_trip_hours (or clears operator_quiet_hours_utc end). Uses a normal fleet slot so the reserved escape slot stays open for P0 emergency escape, and suppresses one-way colony-to-hub STATION gathers so colony-built starbases save in place. Active when the account owns >= 1 starbase. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "starbase_save_round_trip_hours",
+          "id": "cfg-starbase_save_round_trip_hours",
+          "title": "Standing Starbase SAVE Target Round Trip (h)",
+          "boundsLabel": "default: 8.0 · 1.0–48.0 h",
+          "description": "Preferred round-trip duration in hours when selecting the visible speed step (100%..10%) for a standing starbase SAVE flight to the nearest own planet. During operator_quiet_hours_utc, the speed step is slowed enough to return after the quiet window ends (capped by the 10% step). Accepts 1.0 to 48.0.",
+          "control": "number",
+          "defaultValue": 8.0,
+          "min": 1.0,
+          "max": 48.0,
+          "step": 0.5,
+          "unit": "h"
+        },
+        {
+          "key": "starbase_save_min_docked",
+          "id": "cfg-starbase_save_min_docked",
+          "title": "Standing Starbase SAVE Min Docked Batch",
+          "boundsLabel": "default: 1 · 1–1000 ships",
+          "description": "Minimum number of docked Imperial starbases (s16) required on a planet to dispatch a standalone standing SAVE flight (default 1 launches newly delivered or returned starbases immediately; higher values hold newly delivered hulls until they meet the threshold or join the returning wave). Accepts integers 1 to 1000.",
+          "control": "number",
+          "defaultValue": 1,
+          "min": 1,
+          "max": 1000,
+          "step": 1,
+          "unit": "ships"
         }
       ]
     },
@@ -3578,6 +3617,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "teleporter_pair_auto",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
+    "starbase_standing_save_enabled",
+    "starbase_save_round_trip_hours",
+    "starbase_save_min_docked",
     "action_batch_interval_seconds",
     "max_actions_per_hour",
     "tick_build_streak_max",
@@ -3647,6 +3689,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hub_lender_enabled",
     "teleporter_pair_auto",
     "allow_fleetsave",
+    "starbase_standing_save_enabled",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
     "merchant_auto",
@@ -3698,6 +3741,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hub_convoy_min_load": 400000,
     "hub_lender_convoy_cooldown_seconds": 3600,
     "fleet_save_fuel_reserve_spice": 500,
+    "starbase_save_round_trip_hours": 8.0,
+    "starbase_save_min_docked": 1,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,
     "tick_build_streak_max": 2,

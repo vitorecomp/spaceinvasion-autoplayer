@@ -304,6 +304,7 @@ class StateSnapshotReader:
         return_home: bool = True,
         priority: str = "normal",
         ensure_in_game_fn: Callable[..., object] | None = None,
+        research_planet_id: int | None = None,
     ) -> GameState:
         """Collect an empire snapshot across `F_planets`, `F_Navi`, and `F_Hauptframe`."""
         if ensure_in_game_fn is not None:
@@ -359,6 +360,7 @@ class StateSnapshotReader:
                 priority=priority,
                 merged_queues=merged_queues,
                 tutorial=tutorial,
+                research_planet_id=research_planet_id,
             )
         if include_shipyard:
             active_pid, active_idx = enrich_shipyard(self._frames, planets, active_pid, active_idx, priority=priority)
