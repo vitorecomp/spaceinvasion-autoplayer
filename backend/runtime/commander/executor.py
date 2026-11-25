@@ -13,8 +13,8 @@ from backend.core.model import PlannedAction
 from backend.core.redaction import format_clean_error, redact_sensitive
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
+    TickPlanContext,
     action_dedup_key,
-    compute_tick_actions,
     decode_matching_state,
     next_build_streak,
     pick_next_ready_action,
@@ -92,7 +92,14 @@ def _handle_failed_execution(
         return state, recompute(state, cur_mq)
     if any(
         isinstance(res_dict.get(k), Mapping)
-        for k in ("building_upgrades", "transmitter_status", "alien_status", "merchant_status", "space_pass_status")
+        for k in (
+            "building_upgrades",
+            "transmitter_status",
+            "alien_status",
+            "merchant_status",
+            "space_pass_status",
+            "specialization",
+        )
     ):
         return state, recompute(state, cur_mq)
     return state, actions
@@ -207,83 +214,17 @@ def execute_tick_batch(
 
 
 _execute_tick_batch = execute_tick_batch
+_TickPlanContext = TickPlanContext
 
 
-class _TickPlanContext:
-    """Mutable per-tick planner status and recomputation wrapper."""
-
-    def __init__(
-        self,
-        api: CommanderApiLike,
-        *,
-        cfg: StrategyConfig,
-        is_ai_planner: bool,
-        active_fsc: dict[int, float],
-        scanned_systems: Mapping[str, float] | None,
-        throttle_cooldowns: Mapping[int, float] | None,
-        transmitter_status: Mapping[str, object] | None,
-        building_upgrades: Mapping[str, object] | None,
-        synth_status: Mapping[str, object] | None = None,
-        alien_status: Mapping[str, object] | None = None,
-        merchant_status: Mapping[str, object] | None = None,
-        space_pass_status: Mapping[str, object] | None = None,
-    ) -> None:
-        self._api = api
-        self._cfg = cfg
-        self._is_ai_planner = is_ai_planner
-        self._active_fsc = active_fsc
-        self._scanned_systems = scanned_systems
-        self._throttle_cooldowns = throttle_cooldowns
-        self.tm_status: Mapping[str, object] | None = transmitter_status
-        self.bu_status: Mapping[str, object] | None = building_upgrades
-        self.synth_status: Mapping[str, object] | None = synth_status
-        self.alien_status: Mapping[str, object] | None = alien_status
-        self.merchant_status: Mapping[str, object] | None = merchant_status
-        self.space_pass_status: Mapping[str, object] | None = space_pass_status
-
-    def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
-        return compute_tick_actions(
-            self._api,
-            st,
-            mq,
-            cfg=self._cfg,
-            is_ai_planner=self._is_ai_planner,
-            active_fsc=self._active_fsc,
-            scanned_systems=self._scanned_systems,
-            throttle_cooldowns=self._throttle_cooldowns,
-            transmitter_status=self.tm_status,
-            building_upgrades=self.bu_status,
-            synth_status=self.synth_status,
-            alien_status=self.alien_status,
-            merchant_status=self.merchant_status,
-            space_pass_status=self.space_pass_status,
-        )
-
-    def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
-        raw_tm = res_dict.get("transmitter_status")
-        if isinstance(raw_tm, Mapping):
-            self.tm_status = {str(k): v for k, v in raw_tm.items()}
-        raw_bu = res_dict.get("building_upgrades")
-        if isinstance(raw_bu, Mapping):
-            self.bu_status = {str(k): v for k, v in raw_bu.items()}
-        raw_synth = res_dict.get("synth_status")
-        if isinstance(raw_synth, Mapping):
-            self.synth_status = {str(k): v for k, v in raw_synth.items()}
-        raw_alien = res_dict.get("alien_status")
-        if isinstance(raw_alien, Mapping):
-            self.alien_status = {str(k): v for k, v in raw_alien.items()}
-        else:
-            raw_st = res_dict.get("state")
-            st_rs = raw_st.get("raid_stats") if isinstance(raw_st, Mapping) else None
-            st_alien = st_rs.get("alien_status") if isinstance(st_rs, Mapping) else None
-            if isinstance(st_alien, Mapping):
-                self.alien_status = {str(k): v for k, v in st_alien.items()}
-        raw_merchant = res_dict.get("merchant_status")
-        if isinstance(raw_merchant, Mapping):
-            self.merchant_status = {str(k): v for k, v in raw_merchant.items()}
-        raw_sp = res_dict.get("space_pass_status")
-        if isinstance(raw_sp, Mapping):
-            self.space_pass_status = {str(k): v for k, v in raw_sp.items()}
+def _build_waiting_result(action: PlannedAction, *, live: bool) -> dict[str, object]:
+    return {
+        "ok": True,
+        "executed": False,
+        "dry_run": not live,
+        "message": redact_sensitive(f"Waiting: {safe_cmd_str(action.target_name)} ({safe_cmd_str(action.reason)})"),
+        "action": redact_sensitive(asdict(action)),
+    }
 
 
 def run_commander_tick(
@@ -304,6 +245,7 @@ def run_commander_tick(
     alien_status: Mapping[str, object] | None = None,
     merchant_status: Mapping[str, object] | None = None,
     space_pass_status: Mapping[str, object] | None = None,
+    specialization_status: Mapping[str, object] | None = None,
     logger: logging.Logger = LOGGER,
 ) -> tuple[
     GameStateCmdLike,
@@ -337,6 +279,7 @@ def run_commander_tick(
         alien_status=alien_status,
         merchant_status=merchant_status,
         space_pass_status=space_pass_status,
+        specialization_status=specialization_status,
     )
     actions = plan_ctx.recompute(state, manual_queue)
     if (
@@ -369,15 +312,7 @@ def run_commander_tick(
 
     if actual_action is None and actions:
         actual_action = actions[0]
-        actual_result = {
-            "ok": True,
-            "executed": False,
-            "dry_run": not live,
-            "message": redact_sensitive(
-                f"Waiting: {safe_cmd_str(actual_action.target_name)} ({safe_cmd_str(actual_action.reason)})"
-            ),
-            "action": redact_sensitive(asdict(actual_action)),
-        }
+        actual_result = _build_waiting_result(actual_action, live=live)
         outcomes.append(actual_result)
 
     next_action = pick_next_action(actions, actual_action, after_live_execution=after_live)

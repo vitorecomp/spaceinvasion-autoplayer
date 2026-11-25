@@ -16,6 +16,7 @@ from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_public_status
+from backend.runtime.bridge.specialization import get_specialization_dashboard_status
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.client import GameBrowserClient, is_server_rate_limit_html
 from backend.session.executor import ExecutionResult
@@ -259,7 +260,13 @@ def refresh_after_state_and_plan(
     res_updated = res.updated_state
     valid_obs_pid, obs_conf_bool = _extract_valid_observed_planet(res)
 
-    if res.executed and res.action.kind in ("SCAN_GALAXY", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES", "ALIEN_ATTACK"):
+    if res.executed and res.action.kind in (
+        "SCAN_GALAXY",
+        "ALIEN_WAVE_SETUP",
+        "SYNTH_PLACE_NODES",
+        "ALIEN_ATTACK",
+        "SPECIALIZATION_SPEND",
+    ):
         after_state = state_cache.record_state(
             state,
             fetched_buildings=ctx.last_buildings_fetched,
@@ -361,6 +368,8 @@ def build_execution_summary(
         summary["space_pass_status"] = get_space_pass_status(ctx)
         if res.executed:
             summary["merchant_status"] = get_merchant_public_status(ctx)
+    if res.action.kind == "SPECIALIZATION_SPEND":
+        summary["specialization"] = get_specialization_dashboard_status(ctx)
     if after_state is not None:
         enriched = hooks.on_attach_raid_stats(after_state) if hooks.on_attach_raid_stats is not None else after_state
         summary["state"] = sanitize_finite_json(asdict(enriched))

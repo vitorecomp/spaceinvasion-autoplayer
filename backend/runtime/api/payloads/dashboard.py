@@ -18,6 +18,7 @@ from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.merchant import MerchantStatusData
 from backend.runtime.api.payloads.planners import FieldConflictItem, PlannerJobsStatusPayload
 from backend.runtime.api.payloads.space_pass import SpacePassStatusPayload
+from backend.runtime.api.payloads.specialization import SpecializationStatusData
 from backend.runtime.api.payloads.state import (
     BuildingResourceRequestItem,
     HourlyProductionPoint,
@@ -79,6 +80,7 @@ class BotControlPayload:
     resuming_started_ts: float | None = field(default=None, metadata=OPT)
     resuming_until_ts: float | None = field(default=None, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
+    specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
     alien_status: AlienStatusData | None = field(default=None, metadata=OPT)
     merchant_status: MerchantStatusData | None = field(default=None, metadata=OPT)
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
@@ -314,6 +316,7 @@ class DashboardPayload:
     merchant_status: MerchantStatusData = field(default_factory=MerchantStatusData, metadata=OPT)
     starbases: StarbaseStatusData = field(default_factory=StarbaseStatusData, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
+    specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
     latest_gate: GateLedgerEventData | None = field(default=None, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)

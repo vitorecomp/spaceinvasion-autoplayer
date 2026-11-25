@@ -8,7 +8,7 @@ import time
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
 from backend.planner.graph import build_action_graph
-from backend.planner.heuristics import plan_actions
+from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import sanitize_json_dict
@@ -21,7 +21,6 @@ from backend.runtime.bridge._plan_helpers import (
     serialize_planned_action,
 )
 from backend.runtime.bridge._plan_hybrid import (
-    apply_manual_queue_to_plan,
     plan_hybrid_ai_actions,
     record_manual_queue_metal_review,
     review_queue_metal_status,
@@ -32,6 +31,35 @@ from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
+from backend.runtime.bridge.specialization import get_specialization_planner_status
+
+
+def apply_manual_queue_to_plan(
+    ctx: BridgeContext,
+    state: GameState,
+    actions: list[PlannedAction],
+    *,
+    cfg: StrategyConfig,
+    persist_auto_satisfied: bool = True,
+    reconcile_metal_production: bool = True,
+) -> list[PlannedAction]:
+    """Merge pending manual queue items into `actions` and auto-complete satisfied entries."""
+    if ctx.db is None:
+        return actions
+    pending_mq = ctx.db.get_manual_queue(status="pending", limit=200)
+    if not pending_mq:
+        return actions
+    merged, auto_done_ids = merge_manual_queue_actions(
+        state,
+        actions,
+        pending_mq,
+        config=cfg,
+        reconcile_metal_production=reconcile_metal_production,
+    )
+    if persist_auto_satisfied:
+        for qid in auto_done_ids:
+            ctx.db.complete_manual_queue_item(qid, message="Auto-satisfied by current empire state")
+    return merged
 
 
 class PlanAssemblyService:
@@ -180,6 +208,7 @@ class PlanAssemblyService:
             alien_status=get_alien_status(self._ctx),
             merchant_status=get_merchant_status(self._ctx, now_ts=now_wall),
             space_pass_status=get_space_pass_status(self._ctx, now_ts=now_wall),
+            specialization_status=get_specialization_planner_status(self._ctx, now_ts=now_wall),
         )
         actions = self._ledgers.apply_fleet_slot_cooldowns(actions, re_sort_priority=True)
         actions = self._ledgers.apply_fleet_slot_holds(enriched_state, actions, cfg=cfg, re_sort_priority=True)

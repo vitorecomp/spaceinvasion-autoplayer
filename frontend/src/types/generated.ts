@@ -544,6 +544,91 @@ export interface SpacePassClaimResponse {
   [key: string]: any;
 }
 
+export interface SpecializationTiersData {
+  miner?: number;
+  fleeter?: number;
+  researcher?: number;
+  alien?: number;
+}
+
+export interface SpecializationStatusData {
+  configured?: string[];
+  tiers?: SpecializationTiersData;
+  free_points?: number;
+  last_read_ts?: number | null;
+  last_result?: string | null;
+  [key: string]: any;
+}
+
+export interface SpecializationCandidatePayload {
+  index?: number;
+  doc_index?: number;
+  path?: string;
+  tier_hint?: number | null;
+  tag?: string;
+  text?: string;
+  href?: string | null;
+  onclick?: string | null;
+  form_action?: string | null;
+  denied?: boolean;
+  deny_reason?: string | null;
+  [key: string]: any;
+}
+
+export interface SpecializationPathSummaryPayload {
+  path?: string;
+  title?: string;
+  tier?: number;
+  candidates?: SpecializationCandidatePayload[];
+  denied_candidates?: SpecializationCandidatePayload[];
+  [key: string]: any;
+}
+
+export interface SpecializationStatusResponse {
+  ok: boolean;
+  command: string;
+  enabled?: boolean;
+  invalid_env_tokens?: string[];
+  specialization?: SpecializationStatusData;
+  earned_milestones?: number;
+  total_milestones?: number;
+  recommended_path?: string | null;
+  reset_countdown_text?: string | null;
+  paths?: Record<string, SpecializationPathSummaryPayload>;
+  message?: string;
+  [key: string]: any;
+}
+
+export interface SpecializationSpendResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  validated: boolean;
+  validation_error?: string | null;
+  dry_run?: boolean;
+  message?: string;
+  action?: PlannedActionData | null;
+  next_action?: PlannedActionData | null;
+  specialization?: SpecializationStatusData | null;
+  target_path?: string | null;
+  tiers?: SpecializationTiersData | null;
+  free_points?: number;
+  before_tier?: number | null;
+  after_tier?: number | null;
+  before_free_points?: number | null;
+  after_free_points?: number | null;
+  candidates?: SpecializationCandidatePayload[];
+  denied_candidates?: SpecializationCandidatePayload[];
+  candidate_count?: number;
+  selected_candidate_index?: number | null;
+  clicked_candidate?: SpecializationCandidatePayload | null;
+  confirm_handled?: string | null;
+  confirm_text?: string | null;
+  verification_failed?: boolean;
+  inspection?: Record<string, any> | null;
+  [key: string]: any;
+}
+
 export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
@@ -1373,6 +1458,7 @@ export interface BotControlPayload {
   resuming_started_ts?: number | null;
   resuming_until_ts?: number | null;
   space_pass_status?: SpacePassStatusPayload | null;
+  specialization?: SpecializationStatusData | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
   operator_alerts?: OperatorAlertsStatusData | null;
@@ -1779,6 +1865,7 @@ export interface DashboardPayload {
   merchant_status?: MerchantStatusData;
   starbases?: StarbaseStatusData;
   space_pass_status?: SpacePassStatusPayload | null;
+  specialization?: SpecializationStatusData | null;
   operator_alerts?: OperatorAlertsStatusData | null;
   latest_gate?: GateLedgerEventData | null;
   universe_research_max?: UniverseResearchMaxRow[];

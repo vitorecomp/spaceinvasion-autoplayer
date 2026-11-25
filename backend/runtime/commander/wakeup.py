@@ -136,6 +136,8 @@ def parse_bot_control_snapshot(
     merchant_status = {str(k): v for k, v in raw_merchant.items()} if isinstance(raw_merchant, Mapping) else None
     raw_sp = bot_ctrl.get("space_pass_status")
     space_pass_status = {str(k): v for k, v in raw_sp.items()} if isinstance(raw_sp, Mapping) else None
+    raw_spec = bot_ctrl.get("specialization")
+    specialization_status = {str(k): v for k, v in raw_spec.items()} if isinstance(raw_spec, Mapping) else None
     raw_scfg = bot_ctrl.get("strategy_config")
     strategy_config_raw = raw_scfg if isinstance(raw_scfg, Mapping) else None
 
@@ -159,6 +161,7 @@ def parse_bot_control_snapshot(
         alien_status=alien_status,
         merchant_status=merchant_status,
         space_pass_status=space_pass_status,
+        specialization_status=specialization_status,
         strategy_config_raw=strategy_config_raw,
     )
 

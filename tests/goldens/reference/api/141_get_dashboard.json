@@ -9500,6 +9500,18 @@
    "tasks": [],
    "today_day_key": "2023-11-14"
   },
+  "specialization": {
+   "configured": [],
+   "free_points": 0,
+   "last_read_ts": null,
+   "last_result": null,
+   "tiers": {
+    "alien": 0,
+    "fleeter": 0,
+    "miner": 0,
+    "researcher": 0
+   }
+  },
   "starbases": {
    "docked": 0,
    "horizon_hours": 12.0,

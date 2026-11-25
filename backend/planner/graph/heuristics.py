@@ -42,6 +42,17 @@ from backend.planner.graph.common import (
     slot_key_for_action,
 )
 
+_GLOBAL_ACTION_KINDS: frozenset[str] = frozenset(
+    {
+        "RESEARCH",
+        "CLAIM_TUTORIAL",
+        "ACTIVATE_TRANSMITTER",
+        "ACTIVATE_BUILDING_UPGRADE",
+        "SYNTH_PLACE_NODES",
+        "SPECIALIZATION_SPEND",
+    }
+)
+
 
 def _build_single_heuristic_node(
     idx: int,
@@ -85,15 +96,7 @@ def _build_single_heuristic_node(
         if kind in ("BUILD_SHIP", "SPY", "RECYCLE", "COLONIZE")
         else (None, None)
     )
-    lane_id = (
-        "lane:global"
-        if (
-            kind
-            in ("RESEARCH", "CLAIM_TUTORIAL", "ACTIVATE_TRANSMITTER", "ACTIVATE_BUILDING_UPGRADE", "SYNTH_PLACE_NODES")
-            or pid <= 0
-        )
-        else f"lane:planet:{pid}"
-    )
+    lane_id = "lane:global" if (kind in _GLOBAL_ACTION_KINDS or pid <= 0) else f"lane:planet:{pid}"
 
     unit_reqs: list[object] = []
     if kind in ("BUILD", "WAIT_RESOURCES") and bid is not None and bid in BUILDING_BY_ID:
@@ -322,14 +325,7 @@ def build_action_graph(
             a
             for a in raw_list
             if clean_int(getattr(a, "planet_id", 0), 0) in (0, clean_pfilter)
-            or clean_str(getattr(a, "kind", "")).upper()
-            in (
-                "RESEARCH",
-                "CLAIM_TUTORIAL",
-                "ACTIVATE_TRANSMITTER",
-                "ACTIVATE_BUILDING_UPGRADE",
-                "SYNTH_PLACE_NODES",
-            )
+            or clean_str(getattr(a, "kind", "")).upper() in _GLOBAL_ACTION_KINDS
         ]
     if state is not None and raw_list:
         needs_eta = any(

@@ -211,8 +211,13 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
                     observed_active_planet=False,
                     update_snapshot_ts=False,
                 )
-            if not params.dry_run and sync_space_pass_if_due(ctx, client, priority="normal"):
-                bridge.publish_snapshot()
+            if not params.dry_run:
+                from backend.runtime.bridge.specialization import sync_specialization_if_due
+
+                sp_read = sync_space_pass_if_due(ctx, client, priority="normal")
+                spec_read = sync_specialization_if_due(ctx, client, state, priority="normal")
+                if sp_read or spec_read:
+                    bridge.publish_snapshot()
         actions = bridge.plan_with_context(state)
         ready = next((a for a in actions if a.executable_now), None)
         if ready is None:
