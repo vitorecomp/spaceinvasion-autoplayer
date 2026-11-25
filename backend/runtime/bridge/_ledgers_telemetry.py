@@ -13,6 +13,7 @@ from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._ledgers_building_upgrades import get_building_upgrade_status
@@ -26,6 +27,7 @@ from backend.runtime.bridge._ledgers_universe import (
     sync_program_phase_latch,
 )
 from backend.runtime.bridge._shipyard_ledger import get_shipyard_orders_mem, merge_shipyard_orders_maps
+from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._starbase_cooldown import get_starbase_station_cooldowns
 
 
@@ -226,6 +228,7 @@ def attach_raid_stats(
         if ctx.strategy_config.allow_synth_nodes:
             base_rs["synth_status"] = get_synth_status(ctx)
     base_rs["universe_status"] = get_universe_status(ctx)
+    attach_event_rubble_stats(ctx, base_rs, space_pass_status=get_space_pass_status(ctx))
     base_rs["refusal_cap"] = get_colony_refusal_state(ctx)
     sb_cds: dict[int, float] = {}
     raw_sb_cds = base_rs.get("starbase_station_cooldowns")

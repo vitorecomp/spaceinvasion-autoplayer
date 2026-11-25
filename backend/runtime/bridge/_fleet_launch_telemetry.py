@@ -23,6 +23,7 @@ from backend.combat.slot_yardstick import (
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
+from backend.core.event_rules import is_rubble_event_action
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.raid_slots import is_priority_raid_slot_action
 from backend.parsing import parse_station_ships_spec
@@ -266,7 +267,8 @@ def apply_yardstick_low_cap_hold(
             priority=act.priority,
             rph=rph,
             r_hi=col_m.R_hi,
-            is_priority=is_priority_raid_slot_action(act),
+            is_priority=is_priority_raid_slot_action(act)
+            or (bool(cfg.rubble_event_bypass_low_cap) and is_rubble_event_action(act)),
         )
         if not is_low:
             out.append(act)

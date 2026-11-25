@@ -14,20 +14,22 @@ from backend.combat.flight import (
     estimate_resource_per_hour,
     format_flight_duration,
 )
+from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS, effective_colony_harvest_floor
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core import catalog
 from backend.core.config import StrategyConfig
+from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
 from backend.core.raid_ships import format_raid_fleet_note
 from backend.core.raid_slots import LARGE_RAID_NOTE
 from backend.planner.heuristics._common import (
-    _safe_strategy_float,
     _safe_strategy_int,
     _safe_strategy_str,
 )
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
 from backend.planner.heuristics._fleet_raid_pairs import _AttackCandidate, _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_slots import _SlotReservations
+from backend.planner.heuristics._rubble_event import select_rubblefields_event_choices
 from backend.planner.heuristics._types import PlannedAction
 
 _HarvestSortKey = tuple[int, float, int, float]
@@ -48,6 +50,7 @@ class _RecycleCandidate:
 class _DebrisWorkPayload:
     entry: _DebrisEntry
     candidates: list[_RecycleCandidate]
+    is_event: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,18 +72,21 @@ def _evaluate_debris_work_items(
     debris_count = len(debris_entries)
     miner_spec_rec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec_rec))
-    min_recycle_rph_cfg = max(0.0, _safe_strategy_float(getattr(cfg, "recycle_min_res_per_hour", 0.0), 0.0))
-    raid_share = max(0.0, _safe_strategy_float(getattr(cfg, "harvest_floor_raid_share", 0.0), 0.0))
-    if (
-        bool(getattr(cfg, "slot_yardstick_enabled", True))
-        and raid_share > 0.0
-        and yardstick is not None
-        and yardstick.empire.raid_R_hi
-    ):
-        min_recycle_rph_cfg = max(min_recycle_rph_cfg, raid_share * yardstick.empire.raid_R_hi)
+    ev_choices, ev_anchor = select_rubblefields_event_choices(
+        state, cfg, ctx, debris_entries, yardstick=yardstick, per_rec_cap=per_rec_cap, miner_spec=miner_spec_rec
+    )
 
     items: list[_HarvestWorkItem] = []
     for entry in debris_entries:
+        ev_sel = ev_choices.get(entry.norm_coords)
+        if ev_sel is not None:
+            cands = [
+                _RecycleCandidate(c.planet, c.qty, c.exp_rubble, c.flight_s, c.rph, c.can_exec, False)
+                for c in ev_sel.candidates
+            ]
+            sort_rph = max(ev_sel.candidates[0].rph, ev_anchor - ev_sel.nearest_flight_s * 1e-3)
+            items.append(_HarvestWorkItem(-sort_rph, "RECYCLE", debris=_DebrisWorkPayload(entry, cands, is_event=True)))
+            continue
         rec_cands: list[_RecycleCandidate] = []
         best_rph_d = -1.0
         for rp in ctx.pools.recycler_planets:
@@ -91,8 +97,7 @@ def _evaluate_debris_work_items(
                 rec_qty_rp = max(1, min(avail_s11_rp, math.ceil(entry.known_debris / per_rec_cap)))
             else:
                 rec_qty_rp = max(
-                    1,
-                    min(avail_s11_rp, max(2, math.ceil(DEFAULT_UNKNOWN_DEBRIS_RESOURCES / per_rec_cap))),
+                    1, min(avail_s11_rp, max(2, math.ceil(DEFAULT_UNKNOWN_DEBRIS_RESOURCES / per_rec_cap)))
                 )
             rec_cap_rp = fleet_cargo_capacity({"s11": rec_qty_rp}, miner_spec_level=miner_spec_rec)
             exp_rubble_rp = (
@@ -101,23 +106,18 @@ def _evaluate_debris_work_items(
                 else min(rec_cap_rp, DEFAULT_UNKNOWN_DEBRIS_RESOURCES)
             )
             rec_flight_rp = estimate_fleet_flight_seconds(
-                rp.coords,
-                entry.norm_coords,
-                {"s11": rec_qty_rp},
-                researches=state.researches,
-                round_trip=True,
+                rp.coords, entry.norm_coords, {"s11": rec_qty_rp}, researches=state.researches, round_trip=True
             )
+            if (rec_flight_rp / 2.0) > MAX_RECYCLE_OUTBOUND_SECONDS + 1e-6:
+                continue
             if not ctx.tutorial_recycle_pending and rec_flight_rp > 12.0 * 3600.0:
                 rp_g_m = re.match(r"(\d{1,2}):", _safe_strategy_str(rp.coords).strip())
                 tg_m = re.match(r"(\d{1,2}):", entry.norm_coords)
                 if rp_g_m and tg_m and int(rp_g_m.group(1)) != int(tg_m.group(1)):
                     continue
             rec_rph_rp = estimate_resource_per_hour(exp_rubble_rp, rec_flight_rp)
-            if (
-                not ctx.tutorial_recycle_pending
-                and min_recycle_rph_cfg > 0.0
-                and rec_rph_rp < min_recycle_rph_cfg - 1e-6
-            ):
+            eff_floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
+            if not ctx.tutorial_recycle_pending and eff_floor > 0.0 and rec_rph_rp < eff_floor - 1e-6:
                 continue
             hold_rec_rp = bool(ctx.tutorial_recycle_pending and has_in_flight_fleet_from_planet(state, rp))
             can_exec_rp = bool((cfg.allow_raids or cfg.allow_galaxy_scan) and not hold_rec_rp)
@@ -140,8 +140,11 @@ def _has_low_headroom(
     priority: str,
     rph: float,
     is_priority: bool = False,
+    reason: str = "",
 ) -> bool:
-    if not slots.is_low_value_for(planet, kind=kind, priority=priority, rph=rph, is_priority=is_priority):
+    if not slots.is_low_value_for(
+        planet, kind=kind, priority=priority, rph=rph, is_priority=is_priority, reason=reason
+    ):
         return True
     if planet.planet_id not in soft_low_slots:
         return True
@@ -158,6 +161,7 @@ def _assign_recycle_item(
     payload: _DebrisWorkPayload,
 ) -> tuple[_HarvestSortKey, PlannedAction]:
     entry = payload.entry
+    ev_rsn = RUBBLE_EVENT_PREFIX if payload.is_event else ""
     best_rc = min(
         payload.candidates,
         key=lambda c: (
@@ -165,19 +169,23 @@ def _assign_recycle_item(
             if (
                 c.can_exec
                 and slots.free_harvest_slots(ctx, c.planet) > 0
-                and _has_low_headroom(slots, soft_low_slots, c.planet, kind="RECYCLE", priority="P2", rph=c.rph)
+                and _has_low_headroom(
+                    slots, soft_low_slots, c.planet, kind="RECYCLE", priority="P2", rph=c.rph, reason=ev_rsn
+                )
             )
             else 1,
             0
             if (
                 soft_free_slots.get(c.planet.planet_id, 0) > 0
-                and _has_low_headroom(slots, soft_low_slots, c.planet, kind="RECYCLE", priority="P2", rph=c.rph)
+                and _has_low_headroom(
+                    slots, soft_low_slots, c.planet, kind="RECYCLE", priority="P2", rph=c.rph, reason=ev_rsn
+                )
             )
             else 1,
             0 if soft_s11.get(c.planet.planet_id, 0) >= c.qty else 1,
+            c.flight_s if payload.is_event else -c.rph,
             -c.rph,
             -c.exp_rubble,
-            c.flight_s,
             c.planet.planet_id,
         ),
     )
@@ -185,13 +193,13 @@ def _assign_recycle_item(
     if (
         best_rc.can_exec
         and slots.free_harvest_slots(ctx, rp) > 0
-        and _has_low_headroom(slots, soft_low_slots, rp, kind="RECYCLE", priority="P2", rph=best_rc.rph)
+        and _has_low_headroom(slots, soft_low_slots, rp, kind="RECYCLE", priority="P2", rph=best_rc.rph, reason=ev_rsn)
     ):
         if soft_free_slots.get(rp.planet_id, 0) > 0:
             soft_free_slots[rp.planet_id] -= 1
         if (
             rp.planet_id in soft_low_slots
-            and slots.is_low_value_for(rp, kind="RECYCLE", priority="P2", rph=best_rc.rph)
+            and slots.is_low_value_for(rp, kind="RECYCLE", priority="P2", rph=best_rc.rph, reason=ev_rsn)
             and soft_low_slots[rp.planet_id] > 0
         ):
             soft_low_slots[rp.planet_id] -= 1
@@ -203,18 +211,28 @@ def _assign_recycle_item(
     rec_lbl = f"Rubble -> {entry.norm_coords}" + (
         f" ({entry.owner or entry.pname})" if (entry.owner or entry.pname) else ""
     )
-    rec_prefix = "Tutorial recycle: " if ctx.tutorial_recycle_pending else ""
+    rec_prefix = (
+        "Tutorial recycle: "
+        if ctx.tutorial_recycle_pending
+        else (f"{RUBBLE_EVENT_PREFIX} " if payload.is_event else "")
+    )
     est_tag = "est. " if entry.known_debris <= 0 else ""
+    clear_tag = "1x clear · " if payload.is_event else ""
     rec_reason = (
         f"{rec_prefix}Harvest ~{rec_res_txt} {est_tag}rubble at {entry.norm_coords} with {best_rc.qty} Recycler(s) "
-        f"({rec_dur_txt} RT · {rec_rph_txt} res/h)"
+        f"({clear_tag}{rec_dur_txt} RT · {rec_rph_txt} res/h)"
     )
     if best_rc.hold_inflight:
         rec_reason += " [Hold: Own fleet in transit]"
     elif not (cfg.allow_raids or cfg.allow_galaxy_scan):
         rec_reason += " [Hold: allow_raids/allow_galaxy_scan disabled in Config]"
     return (
-        (0 if best_rc.can_exec else 1, -best_rc.rph, -best_rc.exp_rubble, best_rc.flight_s),
+        (
+            0 if best_rc.can_exec else 1,
+            best_rc.flight_s if payload.is_event else -best_rc.rph,
+            -best_rc.exp_rubble,
+            best_rc.flight_s,
+        ),
         PlannedAction(
             priority="P2",
             kind="RECYCLE",
