@@ -5,13 +5,22 @@ from __future__ import annotations
 from collections.abc import Mapping
 import copy
 
-from backend.core.catalog import resolve_solar_params
+from backend.core.catalog import MERCHANT_RATES_IN_SPICE, SolarSettings, resolve_solar_params
+from backend.core.catalog.solar_power import solar_settings_effective_key
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import safe_cfg_bool
 from backend.planner.ai._payback import (
     DEFAULT_PAYBACK_WINDOW_DAYS,
+    PaybackConfigLike,
+    PigValueConfigLike,
+    dispatch_delay_settings_effective_key,
+    extract_prev_starbase_prices,
     normalize_planner_valuation,
+    payback_settings_effective_key,
+    pig_build_value_effective_key,
 )
+from backend.planner.ai._problem_queues import TravelLawConfigLike, travel_law_settings_effective_key
+from backend.planner.ai._sim_types import Vec4
 from backend.planner.ai._types import (
     DEFAULT_AI_PLANNER_PARAMS,
     DEFAULT_MEDIAN_ROUND_TRIP_SECONDS,
@@ -65,9 +74,10 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
     merged["ga_random_seed"] = coerce_int(merged["ga_random_seed"], 20261117)
     merged["pad_generic_colonies"] = bool(merged["pad_generic_colonies"])
     merged["transport_dispatch_delay_minutes"] = min(
-        1440.0, max(0.0, coerce_finite_float(merged.get("transport_dispatch_delay_minutes"), 120.0))
+        1440.0, max(0.0, coerce_finite_float(merged.get("transport_dispatch_delay_minutes"), 30.0))
     )
     merged["ai_use_measured_travel_law"] = safe_cfg_bool(merged.get("ai_use_measured_travel_law"), True)
+    merged["ai_pig_build_value_enabled"] = safe_cfg_bool(merged.get("ai_pig_build_value_enabled"), True)
     merged["planner_valuation"] = normalize_planner_valuation(merged.get("planner_valuation"))
     merged["payback_window_days"] = min(
         365.0, max(0.0, coerce_finite_float(merged.get("payback_window_days"), DEFAULT_PAYBACK_WINDOW_DAYS))
@@ -155,3 +165,60 @@ def resolve_attack_income_basis(
         use_realized,
         pace_set_by,
     )
+
+
+def merchant_price_weights() -> Vec4:
+    """Return per-unit Spice equivalents for Pig iron, Metal, Kryptonite, and Spice."""
+    mr = MERCHANT_RATES_IN_SPICE
+    return (
+        1.0 / float(mr["pig_iron"]),
+        1.0 / float(mr["metal"]),
+        1.0 / float(mr["kryptonite"]),
+        1.0 / float(mr["spice"]),
+    )
+
+
+def resolve_plan_policy_settings(
+    cfg: Mapping[str, object], target_config: Mapping[str, object]
+) -> tuple[SolarSettings | None, str, float, bool]:
+    """Resolve solar settings, valuation mode, payback horizon hours, and travel-law flag."""
+    solar_settings: SolarSettings | None = resolve_solar_params(cfg) if "solar_cells_mode" in cfg else None
+    if solar_settings is None:
+        raw_tc_meta = target_config.get("meta_parameters") if isinstance(target_config, Mapping) else None
+        if isinstance(raw_tc_meta, Mapping) and "solar_cells_mode" in raw_tc_meta:
+            solar_settings = resolve_solar_params(raw_tc_meta)
+    val_mode = str(cfg["planner_valuation"])
+    pb_days = coerce_finite_float(cfg["payback_window_days"], 14.0)
+    pb_hours = pb_days * 24.0 if (val_mode == "starbase" and pb_days > 0.0) else 0.0
+    return solar_settings, val_mode, pb_hours, safe_cfg_bool(cfg.get("ai_use_measured_travel_law"), True)
+
+
+def sync_ai_policy_params(target: dict[str, object], cfg: object, active_ai: Mapping[str, object] | None) -> None:
+    """Sync runtime strategy valuation, travel law, Pig value, and prior prices into job params."""
+    if isinstance(cfg, PaybackConfigLike):
+        val, win = payback_settings_effective_key(cfg)
+        target["planner_valuation"] = val
+        target["payback_window_days"] = win
+    if isinstance(cfg, TravelLawConfigLike):
+        target["ai_use_measured_travel_law"] = travel_law_settings_effective_key(cfg)
+    if isinstance(cfg, PigValueConfigLike):
+        target["ai_pig_build_value_enabled"] = pig_build_value_effective_key(cfg)
+        target["transport_dispatch_delay_minutes"] = dispatch_delay_settings_effective_key(cfg)
+    prev_prices = extract_prev_starbase_prices(active_ai)
+    if prev_prices is not None:
+        target["prev_starbase_prices"] = prev_prices
+
+
+def detect_ai_config_drift(eff_cfg: object, meta_p: object) -> str | None:
+    """Return the first AI-Planner policy drift reason comparing live config to saved plan meta."""
+    if solar_settings_effective_key(eff_cfg) != solar_settings_effective_key(meta_p):
+        return "solar_cells_config_changed"
+    if payback_settings_effective_key(eff_cfg) != payback_settings_effective_key(meta_p):
+        return "payback_config_changed"
+    if travel_law_settings_effective_key(eff_cfg) != travel_law_settings_effective_key(meta_p):
+        return "travel_law_config_changed"
+    if pig_build_value_effective_key(eff_cfg) != pig_build_value_effective_key(meta_p):
+        return "pig_value_config_changed"
+    if dispatch_delay_settings_effective_key(eff_cfg) != dispatch_delay_settings_effective_key(meta_p):
+        return "dispatch_delay_config_changed"
+    return None

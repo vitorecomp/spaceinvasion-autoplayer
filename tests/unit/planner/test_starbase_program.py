@@ -540,3 +540,49 @@ class StarbaseProgramTests(unittest.TestCase):
             include_sink=True,
         )
         self.assertEqual(sink_blocked_by_p1, [])
+
+    def test_first_squadron_orders_missing_ships_in_single_batch(self) -> None:
+        cfg = StrategyConfig(planner_mode="priority", max_planets=1, allow_shipyard=True, starbase_first_squadron=3)
+        res_done = {"r2": 10, "r3": 10, "r6": 10, "r13": 10, "r15": 2, "r14": 6}
+        res_3x = Resources(0, 9_000_000, 6_000_000, 1_500_000)
+
+        # 0/3 built & 3x resources -> single P1 order target_level=3 (with unit cost, zero missing).
+        st_0 = _state((_hub(b9=13, res=res_3x),), res_done, speedup_factor=10.0)
+        acts_0 = starbase_program.plan_starbase_program_actions(st_0, cfg)
+        self.assertEqual(len(acts_0), 1)
+        self.assertEqual(
+            (acts_0[0].priority, acts_0[0].target_id, acts_0[0].target_level, acts_0[0].executable_now),
+            ("P1", 16, 3, True),
+        )
+        self.assertEqual(acts_0[0].cost, STARBASE_COST)
+        self.assertEqual(acts_0[0].missing, Resources())
+        self.assertIn("first squadron 0/3 (order 3)", acts_0[0].reason)
+
+        # 1/3 docked & 3x resources -> single order for the 2 missing ships (target_level=2).
+        st_1 = _state((_hub(b9=13, res=res_3x, ships={"s16": 1}),), res_done, speedup_factor=10.0)
+        acts_1 = starbase_program.plan_starbase_program_actions(st_1, cfg)
+        self.assertEqual(len(acts_1), 1)
+        self.assertEqual((acts_1[0].target_level, acts_1[0].executable_now), (2, True))
+        self.assertIn("first squadron 1/3 (order 2)", acts_1[0].reason)
+
+        # Partial resources (2x) -> builds what is affordable in one batch (2); zero resources -> requests all 3 missing.
+        res_2x = Resources(0, 6_000_000, 4_000_000, 1_000_000)
+        acts_partial = starbase_program.plan_starbase_program_actions(
+            _state((_hub(b9=13, res=res_2x),), res_done, speedup_factor=10.0), cfg
+        )
+        self.assertEqual((acts_partial[0].target_level, acts_partial[0].executable_now), (2, True))
+        acts_none = starbase_program.plan_starbase_program_actions(
+            _state((_hub(b9=13, res=Resources()),), res_done, speedup_factor=10.0), cfg
+        )
+        self.assertEqual(
+            (acts_none[0].target_level, acts_none[0].executable_now, acts_none[0].missing), (3, False, res_3x)
+        )
+
+        # Respects 48h package clamp at slow speedup.
+        max_slow = max_ship_order_quantity_48h(16, wf_level=13, micro_level=0, speedup=1.0) or 1
+        acts_slow = starbase_program.plan_starbase_program_actions(
+            _state((_hub(b9=13, res=res_3x),), res_done, speedup_factor=1.0), cfg
+        )
+        ship_slow = [a for a in acts_slow if a.kind == "BUILD_SHIP"]
+        self.assertEqual(len(ship_slow), 1)
+        self.assertEqual(ship_slow[0].target_level, min(3, max_slow))

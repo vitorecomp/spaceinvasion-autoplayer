@@ -258,6 +258,25 @@ class TransportScheduler:
                     planet_stock[dst][pos] += cargo[pos]
                 stock[pos] += cargo[pos]
 
+    def _local_finish_for_positions(
+        self,
+        positions: tuple[int, ...],
+        dst: int,
+        step: int,
+        planet_stock: Sequence[Sequence[float]],
+        local_rates: Vec4,
+    ) -> float:
+        cost, floor = self._data.cost[step], self._data.cost_floor[step]
+        have_or_inbound = [planet_stock[dst][pos] + self.in_transit_to[dst][pos] for pos in range(4)]
+        wait = 0.0
+        for pos in positions:
+            if have_or_inbound[pos] < floor[pos]:
+                lr = local_rates[pos]
+                if lr <= 0.0:
+                    return PATH_NEVER
+                wait = max(wait, (cost[pos] - have_or_inbound[pos]) / lr)
+        return wait
+
     def local_finish_wait_hours(
         self,
         dst: int,
@@ -267,17 +286,52 @@ class TransportScheduler:
         local_rates: Vec4,
     ) -> float:
         """Return hours until ``dst`` reaches ``step``'s cost from local stock, inbound cargo, and local output."""
+        positions: tuple[int, ...] = (
+            ((0, 1, 2, 3) if self._data.pig_build_value_enabled else (1,)) if smelting else (0, 2, 3)
+        )
+        return self._local_finish_for_positions(positions, dst, step, planet_stock, local_rates)
+
+    def _positions_stock_wait_hours(
+        self,
+        positions: tuple[int, ...],
+        dst: int,
+        step: int,
+        have_or_inbound: list[float],
+        stock: Sequence[float],
+        planet_stock: Sequence[Sequence[float]],
+        rates: Vec4,
+        local_rates: Vec4,
+    ) -> float:
         cost, floor = self._data.cost[step], self._data.cost_floor[step]
-        have_or_inbound = [planet_stock[dst][pos] + self.in_transit_to[dst][pos] for pos in range(4)]
-        positions = (1,) if smelting else (0, 2, 3)
-        wait = 0.0
+        max_lead, min_lead = self.max_lead_hours_by_dst[dst], self.min_lead_hours_by_dst[dst]
+        dispatch_wait, dispatch_possible = 0.0, True
         for pos in positions:
-            if have_or_inbound[pos] < floor[pos]:
-                lr = local_rates[pos]
-                if lr <= 0.0:
-                    return PATH_NEVER
-                wait = max(wait, (cost[pos] - have_or_inbound[pos]) / lr)
-        return wait
+            if have_or_inbound[pos] >= floor[pos]:
+                continue
+            eff_avail = stock[pos] + self.in_transit_to[dst][pos] + max(0.0, local_rates[pos]) * max_lead
+            if eff_avail < floor[pos]:
+                if rates[pos] <= 0.0:
+                    dispatch_possible = False
+                    break
+                dispatch_wait = max(dispatch_wait, (cost[pos] - eff_avail) / rates[pos])
+        local_wait = self._local_finish_for_positions(positions, dst, step, planet_stock, local_rates)
+        if dispatch_possible and dispatch_wait > 1e-12:
+            return min(dispatch_wait, local_wait)
+        if local_wait < PATH_NEVER and local_wait > 1e-12:
+            return local_wait
+        if dispatch_possible and min_lead < max_lead:
+            alt_wait = 0.0
+            for pos in positions:
+                if have_or_inbound[pos] >= floor[pos]:
+                    continue
+                eff_min = stock[pos] + self.in_transit_to[dst][pos] + max(0.0, local_rates[pos]) * min_lead
+                if eff_min < floor[pos]:
+                    if rates[pos] <= 0.0:
+                        return PATH_NEVER
+                    alt_wait = max(alt_wait, (cost[pos] - eff_min) / rates[pos])
+            if alt_wait > 1e-12:
+                return alt_wait
+        return PATH_NEVER
 
     def hours_to_stock_event(
         self,
@@ -306,50 +360,22 @@ class TransportScheduler:
                     wait = max(wait, (cost[pos] - stock[pos]) / rate_off[pos])
             return wait
         dst = data.pay_planet[reserved]
-        have_or_inbound = [planet_stock[dst][pos] + self.in_transit_to[dst][pos] for pos in range(4)]
-        if all(have_or_inbound[pos] >= floor[pos] for pos in range(4)):
+        have = [planet_stock[dst][pos] + self.in_transit_to[dst][pos] for pos in range(4)]
+        if all(have[pos] >= floor[pos] for pos in range(4)):
             return PATH_NEVER
-        local_rates = (
+        lr: Vec4 = (
             (planet_rate_on[dst] if smelting else planet_rate_off[dst])
             if 0 <= dst < data.planet_count
-            else (
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-            )
+            else (0.0, 0.0, 0.0, 0.0)
         )
-        max_lead, min_lead = self.max_lead_hours_by_dst[dst], self.min_lead_hours_by_dst[dst]
-        positions = (1,) if smelting else (0, 2, 3)
         rates = rate_on if smelting else rate_off
-        dispatch_wait, dispatch_possible = 0.0, True
-        for pos in positions:
-            if have_or_inbound[pos] >= floor[pos]:
-                continue
-            eff_avail = stock[pos] + self.in_transit_to[dst][pos] + max(0.0, local_rates[pos]) * max_lead
-            if eff_avail < floor[pos]:
-                if rates[pos] <= 0.0:
-                    dispatch_possible = False
-                    break
-                dispatch_wait = max(dispatch_wait, (cost[pos] - eff_avail) / rates[pos])
-        local_wait = self.local_finish_wait_hours(dst, reserved, smelting, planet_stock, local_rates)
-        if dispatch_possible and dispatch_wait > 1e-12:
-            return min(dispatch_wait, local_wait)
-        if local_wait < PATH_NEVER and local_wait > 1e-12:
-            return local_wait
-        if dispatch_possible and min_lead < max_lead:
-            alt_wait = 0.0
-            for pos in positions:
-                if have_or_inbound[pos] >= floor[pos]:
-                    continue
-                eff_min = stock[pos] + self.in_transit_to[dst][pos] + max(0.0, local_rates[pos]) * min_lead
-                if eff_min < floor[pos]:
-                    if rates[pos] <= 0.0:
-                        return PATH_NEVER
-                    alt_wait = max(alt_wait, (cost[pos] - eff_min) / rates[pos])
-            if alt_wait > 1e-12:
-                return alt_wait
-        return PATH_NEVER
+        if not smelting:
+            return self._positions_stock_wait_hours((0, 2, 3), dst, reserved, have, stock, planet_stock, rates, lr)
+        metal_w = self._positions_stock_wait_hours((1,), dst, reserved, have, stock, planet_stock, rates, lr)
+        if not data.pig_build_value_enabled:
+            return metal_w
+        all_w = self._positions_stock_wait_hours((0, 1, 2, 3), dst, reserved, have, stock, planet_stock, rates, lr)
+        return min(metal_w, all_w)
 
     def export_step_transport_info(self) -> dict[int, dict[str, object]]:
         """Serialize per-step transport records into plain JSON-ready dicts."""

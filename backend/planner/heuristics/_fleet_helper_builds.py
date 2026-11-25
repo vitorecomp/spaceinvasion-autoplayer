@@ -122,7 +122,7 @@ def _build_colony_ship_action(
 ) -> PlannedAction | None:
     """Build Colony ships (s8) up to parallel colonization slot capacity when open slots remain."""
     has_hostile_alert = any(bool(getattr(fa, "is_hostile", False)) for fa in (state.fleet_alerts or ()))
-    if not (ctx.want_colonize and cfg.allow_colonize and not ctx.tutorial_colonize_pending and not has_hostile_alert):
+    if not (ctx.want_colonize and cfg.allow_colonize and not has_hostile_alert):
         return None
     wf_col_candidates = [
         p
@@ -134,14 +134,20 @@ def _build_colony_ship_action(
     if not wf_col_candidates:
         return None
 
-    ref_s8_p = ctx.pools.colony_planet or wf_col_candidates[0]
-    max_slots_s8 = ctx.max_slots_for(ref_s8_p)
-    spy_res_s8 = (
-        min(ctx.res_spy_cfg_pre, max(0, max_slots_s8 - 1))
-        if _safe_strategy_int(ref_s8_p.ships.get("s10", 0), 0) > 0
-        else 0
+    slot_planets = list({p.planet_id: p for p in (*wf_col_candidates, *(p for p, _ in ctx.pools.s8_pool))}.values())
+    total_s8_slots = sum(
+        max(
+            0,
+            ctx.max_slots_for(p)
+            - (
+                min(ctx.res_spy_cfg_pre, max(0, ctx.max_slots_for(p) - 1))
+                if _safe_strategy_int(p.ships.get("s10", 0), 0) > 0
+                else 0
+            ),
+        )
+        for p in slot_planets
     )
-    s8_target = min(ctx.needed_colonies, max(1, max_slots_s8 - spy_res_s8))
+    s8_target = min(ctx.needed_colonies, max(1, total_s8_slots))
     total_s8_all = ctx.pools.total_stationed_s8 + ctx.pools.queued_s8 + len(ctx.in_flight_col_coords)
     if total_s8_all >= s8_target:
         return None
@@ -207,7 +213,7 @@ def _enqueue_colonize_candidate(
     if norm_coords in ctx.in_flight_col_coords:
         return
     col_exec_planet = ctx.pools.colony_planet if ctx.pools.colony_planet is not None else ctx.pools.origin
-    hold_col_inflight = bool(ctx.tutorial_colonize_pending and ctx.in_flight_col_coords)
+    hold_col_inflight = bool(ctx.tutorial_colonize_pending and not cfg.allow_colonize and ctx.in_flight_col_coords)
     can_exec_col = bool(cfg.allow_colonize and ctx.pools.has_colony_ship and not hold_col_inflight)
     col_prefix = "Tutorial colonize: " if ctx.tutorial_colonize_pending else ""
     f_disp = str(grade_info.get("fields_display") or (f"{uf} fields" if uf is not None else f"{cmax_col} fields"))
@@ -288,7 +294,12 @@ def _enqueue_colony_probe_candidate(
         pcol_reason += " [Hold: allow_galaxy_scan/allow_colonize disabled in Config]"
     colony_spy_actions.append(
         (
-            (0 if can_exec_pcol else 1, zone_prio, phys_dist_col, pos),
+            (
+                0 if can_exec_pcol else 1,
+                zone_prio,
+                (-_safe_strategy_int(grade_info.get("score"), 0) * 10_000) + phys_dist_col,
+                pos,
+            ),
             PlannedAction(
                 priority="P1",
                 kind="SPY",

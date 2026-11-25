@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import normalize_planet_type
+from backend.planner._starbase_pig_value import compute_hub_metal_reserve_shortfall
 from backend.planner.ai._payback_expand import (
     expand_payback_candidates,
     expand_starbase_capacity_target,
@@ -162,6 +163,8 @@ def _assemble_problem_payload(
     in_prog_res: Sequence[Mapping[str, object]],
     in_flight: Sequence[Mapping[str, object]],
     use_measured_travel_law: bool = True,
+    pig_build_value_enabled: bool = True,
+    hub_metal_reserve_shortfall: float = 0.0,
 ) -> dict[str, object]:
     stock = aggregate_start_stock(state, problem_planets, used_ids, central_planet)
     emp_ships, fb_dist, fb_factor, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec = compute_transport_matrices(
@@ -187,6 +190,8 @@ def _assemble_problem_payload(
         "fallback_distance_units": fb_dist,
         "fallback_time_factor": fb_factor,
         "use_measured_travel_law": bool(use_measured_travel_law),
+        "pig_build_value_enabled": bool(pig_build_value_enabled),
+        "hub_metal_reserve_shortfall": round(max(0.0, float(hub_metal_reserve_shortfall)), 2),
         "travel_seconds": t_sec,
         "travel_hours": t_hrs,
         "distance_units": d_units,
@@ -216,41 +221,25 @@ def _extract_problem_inputs(
     return raw_planets, merged_names, allow_demo, speedup, owned_normal, research_now, research_target
 
 
-def build_path_problem(
+def _build_problem_steps(
     state: GameStateLike,
-    target_config: Mapping[str, object],
+    problem_planets: list[dict[str, object]],
     *,
-    pad_generic_colonies: bool = False,
-    colony_founding_hours: float = 0.0,
-    demolition_time_factor: float = 1.0,
-    planet_names: Mapping[str, str] | None = None,
-    solar_settings: game_data.SolarSettings | None = None,
-    expand_economy_beyond_targets: bool = False,
-    starbase_config: object | None = None,
-    use_measured_travel_law: bool = True,
-) -> dict[str, object]:
-    """Build the causal step problem from live ``state`` to ``target_config``."""
-    raw_planets, merged_names, allow_demo, speedup, owned_normal, research_now, research_target = (
-        _extract_problem_inputs(state, target_config, planet_names)
-    )
-
-    problem_planets, used_ids = resolve_problem_planets(
-        raw_planets,
-        owned_normal,
-        allow_demolition=allow_demo,
-        pad_generic_colonies=pad_generic_colonies,
-        merged_planet_names=merged_names,
-    )
-    central_planet, lab_planet = _select_central_and_lab_planets(problem_planets)
-    base_hours = _make_base_hours_fn()
-    in_prog_builds, in_prog_res, in_flight = _extract_live_in_progress_state(
-        state,
-        problem_planets,
-        speedup=speedup,
-        research_now=research_now,
-        base_hours_fn=base_hours,
-        lab_planet_index=lab_planet,
-    )
+    research_now: dict[str, int],
+    research_target: dict[str, int],
+    in_prog_builds: list[dict[str, object]],
+    in_prog_res: list[dict[str, object]],
+    central_planet: int,
+    lab_planet: int,
+    base_hours: Callable[[str, int], float],
+    speedup: float,
+    allow_demo: bool,
+    demolition_time_factor: float,
+    colony_founding_hours: float,
+    solar_settings: game_data.SolarSettings | None,
+    expand_economy_beyond_targets: bool,
+    starbase_config: object | None,
+) -> list[dict[str, object]]:
     in_prog_b_max, in_prog_r_max = apply_in_progress_floors(
         problem_planets, research_target, in_prog_builds, in_prog_res
     )
@@ -298,6 +287,63 @@ def build_path_problem(
     )
     if expand_economy_beyond_targets:
         tag_payback_extra_steps(steps, problem_planets, co_research_target)
+    return steps
+
+
+def build_path_problem(
+    state: GameStateLike,
+    target_config: Mapping[str, object],
+    *,
+    pad_generic_colonies: bool = False,
+    colony_founding_hours: float = 0.0,
+    demolition_time_factor: float = 1.0,
+    planet_names: Mapping[str, str] | None = None,
+    solar_settings: game_data.SolarSettings | None = None,
+    expand_economy_beyond_targets: bool = False,
+    starbase_config: object | None = None,
+    use_measured_travel_law: bool = True,
+    pig_build_value_enabled: bool = True,
+) -> dict[str, object]:
+    """Build the causal step problem from live ``state`` to ``target_config``."""
+    raw_planets, merged_names, allow_demo, speedup, owned_normal, research_now, research_target = (
+        _extract_problem_inputs(state, target_config, planet_names)
+    )
+
+    problem_planets, used_ids = resolve_problem_planets(
+        raw_planets,
+        owned_normal,
+        allow_demolition=allow_demo,
+        pad_generic_colonies=pad_generic_colonies,
+        merged_planet_names=merged_names,
+    )
+    central_planet, lab_planet = _select_central_and_lab_planets(problem_planets)
+    base_hours = _make_base_hours_fn()
+    in_prog_builds, in_prog_res, in_flight = _extract_live_in_progress_state(
+        state,
+        problem_planets,
+        speedup=speedup,
+        research_now=research_now,
+        base_hours_fn=base_hours,
+        lab_planet_index=lab_planet,
+    )
+    steps = _build_problem_steps(
+        state,
+        problem_planets,
+        research_now=research_now,
+        research_target=research_target,
+        in_prog_builds=in_prog_builds,
+        in_prog_res=in_prog_res,
+        central_planet=central_planet,
+        lab_planet=lab_planet,
+        base_hours=base_hours,
+        speedup=speedup,
+        allow_demo=allow_demo,
+        demolition_time_factor=demolition_time_factor,
+        colony_founding_hours=colony_founding_hours,
+        solar_settings=solar_settings,
+        expand_economy_beyond_targets=expand_economy_beyond_targets,
+        starbase_config=starbase_config,
+    )
     return _assemble_problem_payload(
         state=state,
         problem_planets=problem_planets,
@@ -314,6 +360,8 @@ def build_path_problem(
         in_prog_res=in_prog_res,
         in_flight=in_flight,
         use_measured_travel_law=use_measured_travel_law,
+        pig_build_value_enabled=pig_build_value_enabled,
+        hub_metal_reserve_shortfall=compute_hub_metal_reserve_shortfall(state, starbase_config),
     )
 
 

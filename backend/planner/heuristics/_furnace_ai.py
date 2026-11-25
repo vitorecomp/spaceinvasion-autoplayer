@@ -101,9 +101,8 @@ def _resolve_colony_smelt_intent(
     if idle_complete and not metal_is_full:
         extra_energy = int(math.ceil(catalog.mine_energy_needed(BLAST_FURNACE, b2_lvl) * (100 - cur_b2_pct) / 100.0))
         energy_ok = (e_prod <= 0 and e_used <= 0) or (e_prod - e_used) >= extra_energy
-        avail_pig = max(
-            0, res_pig - _sum_action_cost([a for a in ready_ai if a.planet_id == planet.planet_id], "pig_iron")
-        )
+        ready_pig = _sum_action_cost([a for a in ready_ai if a.planet_id == planet.planet_id], "pig_iron")
+        avail_pig = max(0, res_pig - ready_pig)
         if energy_ok and (avail_pig > 0 or (planet.building_level(1) > 0 and prod_ratio > 0.0)):
             return True, None, 0, 0, "AI-Planner idle_complete: smelting for the hub", ""
 
@@ -128,6 +127,8 @@ def _resolve_colony_smelt_intent(
             empire_energy_ok=empire_energy_ok,
             surplus_smelting=adaptive_ctx.surplus_smelting,
             pig_mined_per_hour=adaptive_ctx.pig_mined_by_pid.get(planet.planet_id, 0.0),
+            pig_unprofitable=adaptive_ctx.pig_unprofitable,
+            upcoming_pig_keep=adaptive_ctx.pig_keep_by_pid.get(planet.planet_id, 0),
         )
         return want_smelt, active_step, metal_gap, pig_gap, on_reason, ""
 
@@ -266,9 +267,13 @@ def _emit_binary_ai_throttle(
     if active_step is not None:
         if pig_gap > 0:
             prio = "P1"
+            why_m = (
+                f"waits for {pig_gap:,} Pig iron while 2*w0 >= w1"
+                if metal_gap > 0
+                else f"already has enough {scope_lbl}Metal and needs {pig_gap:,} more Pig iron"
+            )
             reason = (
-                f"AI-Planner: {active_step.target_name} already has enough {scope_lbl}Metal and "
-                f"needs {pig_gap:,} more Pig iron — disable Blast furnace "
+                f"AI-Planner: {active_step.target_name} {why_m} — disable Blast furnace "
                 f"({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
             )
         else:

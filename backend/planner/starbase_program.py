@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from backend.core import catalog
 from backend.core.coercion import coerce_int, coerce_optional_int
 from backend.core.model import PlannedAction, Resources
+from backend.core.ship_timing import clamp_ship_build_quantity
 from backend.planner._starbase_capacity import (
     STARBASE_CAPACITY_PREFIX,
     STARBASE_STOCK_BACKLOG_DAYS,
@@ -291,13 +292,32 @@ def _build_squadron_action(
         return None
     cost, offer_ok = _resolve_starbase_ship_offer(hub)
     hub_res = as_resources(hub.resources)
-    missing = hub_res.missing(cost)
+    need = max(1, first_sq - total)
+    b9_lvl = max(0, coerce_int(hub.building_level(WEAPONS_FACTORY_ID), 0))
+    b17_lvl = max(0, coerce_int(hub.building_level(17), 0))
+    sp_raw = getattr(state, "speedup_factor", 1.0)
+    speedup = (
+        float(sp_raw) if isinstance(sp_raw, (int, float)) and not isinstance(sp_raw, bool) and sp_raw > 0.0 else 1.0
+    )
+    max_pack = clamp_ship_build_quantity(need, STARBASE_SHIP_ID, wf_level=b9_lvl, micro_level=b17_lvl, speedup=speedup)
+    payable = _max_affordable_units(hub_res, cost)
+    order_qty = min(max_pack, payable) if payable >= 1 else max_pack
+    total_cost = Resources(
+        pig_iron=cost.pig_iron * order_qty,
+        metal=cost.metal * order_qty,
+        kryptonite=cost.kryptonite * order_qty,
+        spice=cost.spice * order_qty,
+    )
+    missing = hub_res.missing(total_cost)
     allow_shipyard = bool(getattr(config, "allow_shipyard", True))
     allow_multi = bool(getattr(config, "allow_multi_planet", True))
     allow_hub = state.active_planet_id is None or int(hub.planet_id) == int(state.active_planet_id) or allow_multi
-    can_exec = allow_shipyard and allow_hub and offer_ok and (not cost.is_zero()) and hub_res.can_afford(cost)
+    can_exec = allow_shipyard and allow_hub and offer_ok and (not cost.is_zero()) and payable >= 1
     coords = str(hub.coords or "")
-    reason = f"{STARBASE_PROGRAM_PREFIX} Imperial starbase first squadron {total}/{first_sq} at hub [{coords}]"
+    reason = (
+        f"{STARBASE_PROGRAM_PREFIX} Imperial starbase first squadron {total}/{first_sq} "
+        f"(order {order_qty}) at hub [{coords}]"
+    )
     if not allow_shipyard:
         reason += " [Hold: allow_shipyard=false in Config]"
     elif not allow_hub:
@@ -309,7 +329,7 @@ def _build_squadron_action(
         planet_coords=coords,
         target_id=STARBASE_SHIP_ID,
         target_name="Imperial starbase",
-        target_level=1,
+        target_level=order_qty,
         cost=cost,
         missing=missing,
         reason=reason,

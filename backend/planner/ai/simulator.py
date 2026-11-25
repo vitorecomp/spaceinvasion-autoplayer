@@ -40,7 +40,7 @@ class EmpirePathSimulator:
         spare_percent: Mapping[str, float] | None = None,
         reward_weeks: int = 26,
         weekly_discount: float = 0.90,
-        transport_dispatch_delay_minutes: float = 120.0,
+        transport_dispatch_delay_minutes: float = 30.0,
         model_transport_travel: bool = True,
         valuation_mode: str = "merchant",
         payback_window_hours: float | None = None,

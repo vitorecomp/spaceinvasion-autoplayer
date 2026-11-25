@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner import research_program
+from backend.planner.ai._payback import PigValueConfigLike
 from backend.planner.ai._problem_queues import (
     TravelLawConfigLike,
     make_donor_lead_lookup,
@@ -275,9 +276,12 @@ def _collect_early_transport_setup(
 ) -> tuple[float, bool, dict[str, int], float, dict[str, int]]:
     raw_meta = plan_result.get("meta_parameters")
     meta: Mapping[str, object] = raw_meta if isinstance(raw_meta, Mapping) else {}
-    dispatch_delay_sec = (
-        min(1440.0, max(0.0, coerce_finite_float(meta.get("transport_dispatch_delay_minutes"), 120.0))) * 60.0
+    raw_delay = (
+        meta.get("transport_dispatch_delay_minutes")
+        if "transport_dispatch_delay_minutes" in meta
+        else (config.transport_dispatch_delay_minutes if isinstance(config, PigValueConfigLike) else 30.0)
     )
+    dispatch_delay_sec = min(1440.0, max(0.0, coerce_finite_float(raw_delay, 30.0))) * 60.0
     use_measured = (
         bool(config.ai_use_measured_travel_law)
         if isinstance(config, TravelLawConfigLike)

@@ -50,6 +50,7 @@ def _cfg(**overrides: object) -> StrategyConfig:
         "raid_cargo_auto": False,
         "slot_yardstick_enabled": True,
         "slot_reserve_sigma": 2.0,
+        "harvest_floor_r_hi_share": 0.0,
         "harvest_floor_raid_share": 0.0,
         "recycle_min_res_per_hour": 0.0,
     }

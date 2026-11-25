@@ -12,6 +12,7 @@ from backend.combat._slot_yardstick_queue import (
     parse_reason_rph,
     parse_reason_rt_seconds,
 )
+from backend.combat.harvest_floor import summarize_harvest_floor_rejections
 from backend.core.catalog import safe_finite_float, safe_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
@@ -106,6 +107,9 @@ class SlotYardstickSnapshot:
     harvest_floor_raid_share: float
     empire: EmpireYardstickSummary
     colonies: dict[int, ColonyYardstickMetrics]
+    harvest_floor_r_hi_share: float = 0.10
+    harvest_floor_rejected_count: int = 0
+    harvest_floor_rejected_value_per_day: int = 0
 
     def colony_for(self, planet_id: int) -> ColonyYardstickMetrics | None:
         return self.colonies.get(int(planet_id))
@@ -116,6 +120,9 @@ class SlotYardstickSnapshot:
             "enabled": bool(self.enabled),
             "sigma": round(self.sigma, 3),
             "harvest_floor_raid_share": round(self.harvest_floor_raid_share, 4),
+            "harvest_floor_r_hi_share": round(self.harvest_floor_r_hi_share, 4),
+            "harvest_floor_rejected_count": int(self.harvest_floor_rejected_count),
+            "harvest_floor_rejected_value_per_day": int(self.harvest_floor_rejected_value_per_day),
             "empire": self.empire.to_dict(),
             "colonies": [self.colonies[pid].to_dict() for pid in sorted(self.colonies)],
         }
@@ -275,11 +282,13 @@ def summarize_slot_yardstick(
     enabled = bool(getattr(eff_cfg, "slot_yardstick_enabled", True))
     sigma = max(0.0, min(5.0, safe_finite_float(getattr(eff_cfg, "slot_reserve_sigma", 2.0), 2.0)))
     floor_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_raid_share", 0.0), 0.0))
+    r_hi_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_r_hi_share", 0.0), 0.0))
     if state is None or not state.planets:
         return SlotYardstickSnapshot(
             enabled=enabled,
             sigma=sigma,
             harvest_floor_raid_share=floor_share,
+            harvest_floor_r_hi_share=r_hi_share,
             empire=EmpireYardstickSummary(0, 0, 0, 0.0, 0.0, 0, 0, None, None, 0),
             colonies={},
         )
@@ -331,12 +340,24 @@ def summarize_slot_yardstick(
         raid_R_hi=emp_raid_r_hi,
         hi_launches_24h=emp_hi_cnt or sum(r.hi_launches_24h for r in rows),
     )
+    base_snap = SlotYardstickSnapshot(
+        enabled=enabled,
+        sigma=sigma,
+        harvest_floor_raid_share=floor_share,
+        harvest_floor_r_hi_share=r_hi_share,
+        empire=empire,
+        colonies=colonies,
+    )
+    rej_cnt, rej_val_day = summarize_harvest_floor_rejections(state, eff_cfg, base_snap)
     return SlotYardstickSnapshot(
         enabled=enabled,
         sigma=sigma,
         harvest_floor_raid_share=floor_share,
+        harvest_floor_r_hi_share=r_hi_share,
         empire=empire,
         colonies=colonies,
+        harvest_floor_rejected_count=rej_cnt,
+        harvest_floor_rejected_value_per_day=rej_val_day,
     )
 
 

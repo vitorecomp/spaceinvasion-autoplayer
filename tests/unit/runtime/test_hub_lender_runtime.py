@@ -209,7 +209,9 @@ def test_db_churn_returned_within_6h_dashboard_plan_eval_and_config_validation(t
         }
         assert hl_dash["reserve_starbases"] == 14
         assert hl_dash["reserve_basis"] == "level 1 built, 12 h"
-        assert hl_dash["lendable"]["metal"] == 21_994_200  # 67M - 42M horizon - 3M s16 squadron - 800 res - 5k cushion
+        assert (
+            hl_dash["lendable"]["metal"] == 15_994_200
+        )  # 67M - 42M horizon - 9M s16 squadron (3x) - 800 res - 5k cushion
 
         ov = bridge.handle_command({"command": "combat_overview", "refresh": False})
         assert ov["combat"]["hub_lender"]["flights_24h"] == 2

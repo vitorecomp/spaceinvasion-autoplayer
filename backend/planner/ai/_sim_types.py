@@ -180,6 +180,7 @@ class SimProblemData:
     fallback_distance_units: float
     fallback_time_factor: float
     use_measured_travel_law: bool
+    pig_build_value_enabled: bool
     kind: list[str]
     step_planet: list[int]
     key: list[str]

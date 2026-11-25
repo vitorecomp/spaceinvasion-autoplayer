@@ -24,6 +24,7 @@ from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
 )
+from backend.planner.heuristics._opening_guards import hold_if_negative_projected_energy
 from backend.planner.heuristics._queues import _eff_level, _energy_starvation_delta
 from backend.planner.heuristics._tutorial_fleet import _plan_tutorial_fleet_milestones
 from backend.planner.heuristics._tutorial_prereqs import (
@@ -232,7 +233,11 @@ def _emit_tutorial_building_actions(
             researches=ctx.state.researches,
             allow_remote_colony_build=ctx.allow_remote_colony_build,
         )
-        actions.append(_apply_queue_cap_if_full(act, ctx.queue_full))
+        actions.append(
+            hold_if_negative_projected_energy(
+                _apply_queue_cap_if_full(act, ctx.queue_full), projected_net=projected_net
+            )
+        )
     return actions
 
 

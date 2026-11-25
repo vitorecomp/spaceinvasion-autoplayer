@@ -26,11 +26,16 @@ from backend.planner.heuristics._economy_power import (
     _apply_paused_blast_power_guard,
     _plan_proactive_mine_power,
 )
-from backend.planner.heuristics._queues import _eff_level
+from backend.planner.heuristics._opening_guards import (
+    hold_if_negative_projected_energy,
+    homeworld_blast_catchup_needed,
+)
+from backend.planner.heuristics._queues import _eff_level, _energy_starvation_delta
 from backend.planner.heuristics._types import (
     _MINE_IDS,
     _MINE_LABELS,
     BLAST_FURNACE,
+    FUSION_PLANT,
     PIG_IRON_MINE,
     PlannedAction,
 )
@@ -57,7 +62,6 @@ def _score_planet_mines(
         PIG_IRON_MINE, pig_lvl, temperature=temp_i, mining_tech_level=mining_tech
     )
     blast_used_next = catalog.blast_furnace_pig_iron_used(blast_lvl + 1)
-    blast_pig_capped = pig_prod <= 0 or (blast_used_next > pig_prod * config.blast_pig_iron_max_share)
     rates = getattr(planet, "economy_rates", None) or {}
     cur_b2_pct = max(0, min(100, _safe_strategy_int(rates.get("resource2", 100), 100)))
     tut_needs_b2 = bool(
@@ -70,8 +74,24 @@ def _score_planet_mines(
     )
     res_pig_eco = _safe_strategy_int(getattr(planet.resources, "pig_iron", 0), 0)
     res_met_eco = _safe_strategy_int(getattr(planet.resources, "metal", 0), 0)
+    res_kry_eco = _safe_strategy_int(getattr(planet.resources, "kryptonite", 0), 0)
     sto_pig_eco = _safe_strategy_int(getattr(planet.storage, "pig_iron", 0), 0)
     sto_met_eco = _safe_strategy_int(getattr(planet.storage, "metal", 0), 0)
+    hw_blast_catchup = homeworld_blast_catchup_needed(
+        state,
+        planet,
+        config,
+        pig_lvl=pig_lvl,
+        blast_lvl=blast_lvl,
+        res_met=res_met_eco,
+        res_kry=res_kry_eco,
+    )
+    max_pig_share = (
+        max(float(config.blast_pig_iron_max_share), 0.95)
+        if hw_blast_catchup
+        else float(config.blast_pig_iron_max_share)
+    )
+    blast_pig_capped = pig_prod <= 0 or (blast_used_next > pig_prod * max_pig_share)
     metal_full_pig_space_eco = (
         sto_met_eco > 0
         and res_met_eco * 100 >= sto_met_eco * 98
@@ -116,12 +136,14 @@ def _score_planet_mines(
                     f"{pig_prod:.0f}/h produced; expand Pig iron first",
                 )
                 continue
+            catchup_note = " (homeworld Metal <5k guard: matching Pig iron mine)" if hw_blast_catchup else ""
             reason = (
-                f"Blast furnace ROI ({payback_h:.1f}h payback; uses {blast_used_next:.0f}/{pig_prod:.0f} Pig iron/h)"
+                f"Blast furnace ROI ({payback_h:.1f}h payback; "
+                f"uses {blast_used_next:.0f}/{pig_prod:.0f} Pig iron/h){catchup_note}"
             )
         scored_mines.append((payback_h, bid, nxt_lvl, reason))
 
-    scored_mines.sort(key=lambda row: (row[0], row[1]))
+    scored_mines.sort(key=lambda row: (0 if (hw_blast_catchup and row[1] == BLAST_FURNACE) else 1, row[0], row[1]))
     return scored_mines, deferred_blast, blast_paused_hold, cur_b2_pct, blast_lvl
 
 
@@ -133,6 +155,7 @@ def _build_mine_and_deferred_actions(
     scored_mines: list[_ScoredMineRow],
     deferred_blast: _ScoredMineRow | None,
     blast_paused_hold: bool,
+    projected_net: int,
     queue_full: bool,
     allow_remote_build: bool,
     advisories: list[PlannedAction],
@@ -150,7 +173,11 @@ def _build_mine_and_deferred_actions(
             researches=state.researches,
             allow_remote_colony_build=allow_remote_build,
         )
-        mine_actions.append((payback_h, _apply_queue_cap_if_full(act, queue_full)))
+        guarded_act = hold_if_negative_projected_energy(
+            _apply_queue_cap_if_full(act, queue_full),
+            projected_net=projected_net,
+        )
+        mine_actions.append((payback_h, guarded_act))
 
     if deferred_blast is not None:
         _, bid, nxt_lvl, reason = deferred_blast
@@ -170,6 +197,54 @@ def _build_mine_and_deferred_actions(
             capped_act = replace(capped_act, kind="WAIT_RESOURCES", executable_now=False)
         advisories.append(capped_act)
     return mine_actions
+
+
+def _maybe_proactive_mine_power(
+    *,
+    state: GameState,
+    planet: PlanetState,
+    offers: Mapping[int, BuildingOffer],
+    research_offers: Mapping[str, ResearchOffer],
+    ship_offers: Mapping[int, UnitOffer],
+    eff_buildings: Mapping[str, int],
+    scored_mines: list[_ScoredMineRow],
+    projected_net: int,
+    queue_full: bool,
+    allow_remote_build: bool,
+    research_queue_busy: bool,
+    config: StrategyConfig,
+) -> PlannedAction | None:
+    active_p = state.active_planet()
+    tut_fusion_active = bool(
+        state.tutorial
+        and not state.tutorial.can_complete
+        and active_p is not None
+        and planet.planet_id == active_p.planet_id
+        and _safe_strategy_int(planet.energy.net, 0) >= 0
+        and projected_net >= 0
+        and any(not t.completed and t.building_id == FUSION_PLANT for t in state.tutorial.tasks)
+        and FUSION_PLANT in offers
+    )
+    if not (scored_mines and _planet_has_free_building_fields(planet) and not tut_fusion_active):
+        return None
+    _, top_bid, top_nxt, _ = scored_mines[0]
+    if _energy_starvation_delta(top_bid, top_nxt, projected_net) >= 0:
+        return None
+    return _plan_proactive_mine_power(
+        state=state,
+        planet=planet,
+        offers=offers,
+        ship_offers=ship_offers,
+        eff_buildings=eff_buildings,
+        top_bid=top_bid,
+        top_nxt=top_nxt,
+        projected_net=projected_net,
+        queue_full=queue_full,
+        allow_remote_build=allow_remote_build,
+        config=config,
+        research_offers=research_offers,
+        research_queue_busy=research_queue_busy,
+    )
 
 
 def _plan_economy_for_planet(
@@ -193,25 +268,22 @@ def _plan_economy_for_planet(
     )
     priority_builds: list[PlannedAction] = []
     has_free_fields = _planet_has_free_building_fields(planet)
-    if scored_mines and has_free_fields:
-        _, top_bid, top_nxt, _ = scored_mines[0]
-        power_act = _plan_proactive_mine_power(
-            state=state,
-            planet=planet,
-            offers=offers,
-            ship_offers=ship_offers,
-            eff_buildings=eff_buildings,
-            top_bid=top_bid,
-            top_nxt=top_nxt,
-            projected_net=projected_net,
-            queue_full=queue_full,
-            allow_remote_build=allow_remote_build,
-            config=config,
-            research_offers=research_offers,
-            research_queue_busy=research_queue_busy,
-        )
-        if power_act is not None:
-            priority_builds.append(power_act)
+    power_act = _maybe_proactive_mine_power(
+        state=state,
+        planet=planet,
+        offers=offers,
+        research_offers=research_offers,
+        ship_offers=ship_offers,
+        eff_buildings=eff_buildings,
+        scored_mines=scored_mines,
+        projected_net=projected_net,
+        queue_full=queue_full,
+        allow_remote_build=allow_remote_build,
+        research_queue_busy=research_queue_busy,
+        config=config,
+    )
+    if power_act is not None:
+        priority_builds.append(power_act)
 
     unlocks, advisories = _plan_unlock_and_advisory_actions(
         state,
@@ -226,6 +298,7 @@ def _plan_economy_for_planet(
         config,
         now_ts=now_ts,
     )
+    unlocks = [hold_if_negative_projected_energy(u, projected_net=projected_net) for u in unlocks]
     priority_builds.extend(unlocks)
     mine_actions = _build_mine_and_deferred_actions(
         state=state,
@@ -234,6 +307,7 @@ def _plan_economy_for_planet(
         scored_mines=scored_mines,
         deferred_blast=deferred_blast,
         blast_paused_hold=blast_paused_hold,
+        projected_net=projected_net,
         queue_full=queue_full,
         allow_remote_build=allow_remote_build,
         advisories=advisories,

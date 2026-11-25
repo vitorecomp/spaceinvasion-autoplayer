@@ -104,19 +104,89 @@
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
+  },
+  {
+   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=2&sid=goldensid0001#2",
+   "cost": {
+    "kryptonite": 25,
+    "metal": 0,
+    "pig_iron": 75,
+    "spice": 0
+   },
+   "duration_seconds": 18.0,
+   "duration_text": "18s",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "BUILD",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P2",
+   "reason": "Blast furnace ROI (4.3h payback; uses 24/63 Pig iron/h) (homeworld Metal <5k guard: matching Pig iron mine)",
+   "target_id": 2,
+   "target_level": 1,
+   "target_name": "Blast furnace",
+   "total_eta": "1m",
+   "total_hours": 0.005,
+   "total_seconds": 18.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
+   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=4&sid=goldensid0001#4",
+   "cost": {
+    "kryptonite": 80,
+    "metal": 220,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 54.4,
+   "duration_text": "54s",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "BUILD",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P2",
+   "reason": "Best mine ROI (19.1h Spice payback, +6.0 Spice-eq/h @ 24C)",
+   "target_id": 4,
+   "target_level": 1,
+   "target_name": "Spice mine",
+   "total_eta": "1m",
+   "total_hours": 0.015111,
+   "total_seconds": 54.4,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
   }
  ],
  "summary": {
   "by_kind": {
-   "BUILD": 3
+   "BUILD": 5
   },
   "by_planet_id": {
-   "20001": 3
+   "20001": 5
   },
   "by_priority": {
-   "P2": 3
+   "P2": 5
   },
-  "executable_now": 3,
+  "executable_now": 5,
   "first_executable": {
    "kind": "BUILD",
    "planet_id": 20001,
@@ -124,6 +194,6 @@
    "target_level": 2,
    "target_name": "Kryptonite mine"
   },
-  "total": 3
+  "total": 5
  }
 }

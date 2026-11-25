@@ -2,6 +2,7 @@
  "active_config": {
   "action_batch_interval_seconds": 120,
   "ai_adaptive_execution": false,
+  "ai_pig_build_value_enabled": true,
   "ai_resource_spare_pct": 10.0,
   "ai_use_measured_travel_law": true,
   "alien_warship_auto": true,
@@ -25,6 +26,7 @@
   "autonomy_profile": "safe",
   "blast_pig_iron_max_share": 0.7,
   "combat_safety_margin": 1.4,
+  "event_calendar_enabled": true,
   "fleet_research_targets": {},
   "fleet_save_fuel_reserve_spice": 500,
   "forbid_planetary_solar": false,
@@ -41,6 +43,7 @@
   "galaxy_scan_refresh_pct": 0,
   "galaxy_sweep_interval_seconds": 270,
   "galaxy_sweep_pages": 100,
+  "harvest_floor_r_hi_share": 0.0,
   "harvest_floor_raid_share": 0.0,
   "home_galaxy_block_interval_minutes": 5.0,
   "home_galaxy_block_size": 50,
@@ -78,6 +81,9 @@
   "raid_min_loot_spice_eq": 1500.0,
   "recycle_min_res_per_hour": 0.0,
   "reserved_spy_slots": 1,
+  "rubble_event_bypass_low_cap": true,
+  "rubble_event_enabled": true,
+  "rubble_event_max_concurrent_slots": 0,
   "shipyard_targets": {
    "battleship": 8,
    "colony-ship": 1,
@@ -114,7 +120,8 @@
   "strategic_sweep_budget": 50,
   "strategic_sweep_min_interval_minutes": 60,
   "strategic_sweep_min_spacia": 2,
-  "tick_build_streak_max": 2
+  "tick_build_streak_max": 2,
+  "transport_dispatch_delay_minutes": 30.0
  },
  "changed_keys": [
   "allow_colonize",
@@ -267,6 +274,7 @@
  "effective_config": {
   "action_batch_interval_seconds": 120,
   "ai_adaptive_execution": false,
+  "ai_pig_build_value_enabled": true,
   "ai_resource_spare_pct": 10.0,
   "ai_use_measured_travel_law": true,
   "alien_warship_auto": true,
@@ -290,6 +298,7 @@
   "autonomy_profile": "safe",
   "blast_pig_iron_max_share": 0.7,
   "combat_safety_margin": 1.4,
+  "event_calendar_enabled": true,
   "fleet_research_targets": {},
   "fleet_save_fuel_reserve_spice": 500,
   "forbid_planetary_solar": false,
@@ -306,6 +315,7 @@
   "galaxy_scan_refresh_pct": 0,
   "galaxy_sweep_interval_seconds": 270,
   "galaxy_sweep_pages": 100,
+  "harvest_floor_r_hi_share": 0.0,
   "harvest_floor_raid_share": 0.0,
   "home_galaxy_block_interval_minutes": 5.0,
   "home_galaxy_block_size": 50,
@@ -343,6 +353,9 @@
   "raid_min_loot_spice_eq": 1500.0,
   "recycle_min_res_per_hour": 0.0,
   "reserved_spy_slots": 1,
+  "rubble_event_bypass_low_cap": true,
+  "rubble_event_enabled": true,
+  "rubble_event_max_concurrent_slots": 0,
   "shipyard_targets": {
    "battleship": 8,
    "colony-ship": 1,
@@ -379,7 +392,8 @@
   "strategic_sweep_budget": 50,
   "strategic_sweep_min_interval_minutes": 60,
   "strategic_sweep_min_spacia": 2,
-  "tick_build_streak_max": 2
+  "tick_build_streak_max": 2,
+  "transport_dispatch_delay_minutes": 30.0
  },
  "ga_summary": null,
  "is_dirty": true,

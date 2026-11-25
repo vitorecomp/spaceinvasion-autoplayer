@@ -38,6 +38,7 @@ PLAN_TAG_HUB_LENDER: str = "hub_lender"
 PLAN_TAG_MERCHANT: str = "merchant"
 PLAN_TAG_SPACE_PASS: str = "space_pass"
 PLAN_TAG_SPECIALIZATION: str = "specialization"
+PLAN_TAG_EVENT_RUBBLE: str = "event_rubble"
 PLAN_TAG_OTHER: str = "other"
 
 PLAN_TAGS: tuple[str, ...] = (
@@ -58,6 +59,7 @@ PLAN_TAGS: tuple[str, ...] = (
     PLAN_TAG_MERCHANT,
     PLAN_TAG_SPACE_PASS,
     PLAN_TAG_SPECIALIZATION,
+    PLAN_TAG_EVENT_RUBBLE,
     PLAN_TAG_OTHER,
 )
 
@@ -123,6 +125,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_SPACE_PASS, seq
     if str(kind or "").upper() == "SPECIALIZATION_SPEND" or text.startswith("Specialization:"):
         return PLAN_TAG_SPECIALIZATION, seq
+    if str(kind or "").upper() == "RECYCLE" and text.startswith("Rubblefields event:"):
+        return PLAN_TAG_EVENT_RUBBLE, seq
     return PLAN_TAG_OTHER, seq
 
 
@@ -181,6 +185,7 @@ __all__ = [
     "PLAN_TAG_AI_THROTTLE",
     "PLAN_TAG_ALIEN_FLEET",
     "PLAN_TAG_EMPIRE_SMELT",
+    "PLAN_TAG_EVENT_RUBBLE",
     "PLAN_TAG_FILL",
     "PLAN_TAG_HUB_CONVOY",
     "PLAN_TAG_HUB_LENDER",

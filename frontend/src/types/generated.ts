@@ -633,6 +633,8 @@ export interface StrategyConfigData {
   planner_mode?: "priority" | "ai_planner" | string;
   ai_adaptive_execution?: boolean;
   ai_use_measured_travel_law?: boolean;
+  ai_pig_build_value_enabled?: boolean;
+  transport_dispatch_delay_minutes?: number;
   autonomy_profile?: "safe" | "autonomous" | "custom" | string;
   playstyle?: "fleeter" | "hybrid" | "miner" | string;
   merchant_mode?: boolean;
@@ -715,6 +717,11 @@ export interface StrategyConfigData {
   starbases_fly_missions?: boolean;
   hub_lender_enabled?: boolean;
   hub_lender_convoy_cooldown_seconds?: number;
+  harvest_floor_r_hi_share?: number;
+  event_calendar_enabled?: boolean;
+  rubble_event_enabled?: boolean;
+  rubble_event_bypass_low_cap?: boolean;
+  rubble_event_max_concurrent_slots?: number;
   shipyard_targets?: Record<string, number>;
   fleet_research_targets?: Record<string, number>;
   [key: string]: any;
@@ -2702,6 +2709,59 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "share"
         },
         {
+          "key": "harvest_floor_r_hi_share",
+          "id": "cfg-harvest_floor_r_hi_share",
+          "title": "Harvest Floor (Colony High-Yield Share)",
+          "boundsLabel": "default: 0.0 (off) · >= 0 share",
+          "description": "For a slot-bound regime: derives a per-colony RECYCLE floor equal to harvest_floor_r_hi_share * R_hi(colony) (falling back to empire R_hi), where R_hi is median res/h of recent ATTACK/TRANSPORT flights. Default 0.0 (replay rejected 138/139 recycles at 0.10 under R_hi=297,847 when pages, not slots, were scarce).",
+          "control": "number",
+          "defaultValue": 0.0,
+          "min": 0.0,
+          "max": 5.0,
+          "step": 0.05,
+          "unit": "share"
+        },
+        {
+          "key": "event_calendar_enabled",
+          "id": "cfg-event_calendar_enabled",
+          "title": "Weekly Event Calendar Dispatch",
+          "boundsLabel": "default: true · boolean",
+          "description": "Parses the Event Rotation block during the existing daily internalUniverse read and maps the active event week to rule overrides without extra page requests.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "rubble_event_enabled",
+          "id": "cfg-rubble_event_enabled",
+          "title": "Rubblefields Event Week Optimization",
+          "boundsLabel": "default: true · boolean",
+          "description": "When Rubblefields week is active and the Space Pass 'Recycle 100 full rubblefields' task is below goal, ranks debris fields emptyable in one flight nearest-first, counts finished clears from recycle reports, and reverts automatically once the goal is reached.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "rubble_event_bypass_low_cap",
+          "id": "cfg-rubble_event_bypass_low_cap",
+          "title": "Rubblefields Event Bypasses Low Cap",
+          "boundsLabel": "default: true · boolean",
+          "description": "When true during an active Rubblefields week below Space Pass goal, single-flight full rubble clears up to the remaining goal bypass the colony low-value slot cap and harvest floor.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "rubble_event_max_concurrent_slots",
+          "id": "cfg-rubble_event_max_concurrent_slots",
+          "title": "Rubblefields Event Max Concurrent Slots",
+          "boundsLabel": "default: 0 (auto) · 0–100 slots",
+          "description": "Caps concurrent Rubblefields event harvests across all colonies when > 0. Default 0 allows up to the remaining Space Pass goal within free colony fleet slots.",
+          "control": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "unit": "slots"
+        },
+        {
           "key": "raid_cargo_auto",
           "id": "cfg-raid_cargo_auto",
           "title": "Auto-Grow Raid Transmitter Fleet",
@@ -3110,6 +3170,28 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "When enabled (default), AI-Planner inter-planet transport rollouts and demand estimates use the measured SpaceInvasion flight-time law (1000 * F / sqrt(speed)) with drive technologies rebuilt when Rocket/Diffusion engine finishes. Turn off to restore the legacy linear formula (10 + 4765 * dist / speed).",
           "control": "checkbox",
           "defaultValue": true
+        },
+        {
+          "key": "ai_pig_build_value_enabled",
+          "id": "cfg-ai_pig_build_value_enabled",
+          "title": "AI-Planner Pig Iron Building Valuation",
+          "boundsLabel": "default: true · Boolean toggle",
+          "description": "When enabled (default), Starbase resource pricing assigns Pig iron marginal value w_0 from the builder-hours it unblocks across colonies, driving Pig iron mine (b1) payback, adaptive Blast furnace throttling when 2*w_0 >= w_1 (unless combat.hub_lender.horizon_reserve needs Metal), and Merchant Pig iron holds. Turn off to restore headroom-only Pig pricing (w_0 = 0 at full b2 load).",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "transport_dispatch_delay_minutes",
+          "id": "cfg-transport_dispatch_delay_minutes",
+          "title": "AI-Planner Transport Dispatch Delay (min)",
+          "boundsLabel": "default: 30 · 0–1440 min",
+          "description": "Minutes of pre-dispatch queue/slot lead time added on top of coordinate travel time when scheduling inter-planet resource transfers in AI-Planner and live early pre-ships. With measured cross-system flight times accurate within ~5%, 30 minutes covers commander tick cadence, scan pauses, and normal slot contention without triggering transfers too early. Set to 120 to restore legacy lead.",
+          "control": "number",
+          "defaultValue": 30.0,
+          "min": 0.0,
+          "max": 1440.0,
+          "step": 5.0,
+          "unit": "min"
         }
       ]
     }
@@ -3184,6 +3266,11 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "slot_yardstick_enabled",
     "slot_reserve_sigma",
     "harvest_floor_raid_share",
+    "harvest_floor_r_hi_share",
+    "event_calendar_enabled",
+    "rubble_event_enabled",
+    "rubble_event_bypass_low_cap",
+    "rubble_event_max_concurrent_slots",
     "raid_cargo_auto",
     "raid_cargo_fill_share",
     "raid_cargo_max_transmitters",
@@ -3217,7 +3304,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_mutation_rate",
     "planner_valuation",
     "payback_window_days",
-    "ai_use_measured_travel_law"
+    "ai_use_measured_travel_law",
+    "ai_pig_build_value_enabled",
+    "transport_dispatch_delay_minutes"
   ],
   "bool_keys": [
     "ai_adaptive_execution",
@@ -3245,6 +3334,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbases_fly_missions",
     "allow_pvp_in_az",
     "slot_yardstick_enabled",
+    "event_calendar_enabled",
+    "rubble_event_enabled",
+    "rubble_event_bypass_low_cap",
     "raid_cargo_auto",
     "allow_alien_attacks",
     "alien_warship_auto",
@@ -3255,7 +3347,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "space_pass_auto_claim",
     "merchant_auto",
     "merchant_recipe_balance",
-    "ai_use_measured_travel_law"
+    "ai_use_measured_travel_law",
+    "ai_pig_build_value_enabled"
   ],
   "number_defaults": {
     "max_planets": 11,
@@ -3286,6 +3379,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "recycle_min_res_per_hour": 0.0,
     "slot_reserve_sigma": 2.0,
     "harvest_floor_raid_share": 0.0,
+    "harvest_floor_r_hi_share": 0.0,
+    "rubble_event_max_concurrent_slots": 0,
     "raid_cargo_fill_share": 0.5,
     "raid_cargo_max_transmitters": 600,
     "raid_cargo_fast_payback_hours": 6.0,
@@ -3307,6 +3402,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_population_size": 24,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,
-    "payback_window_days": 14.0
+    "payback_window_days": 14.0,
+    "transport_dispatch_delay_minutes": 30.0
   }
 };

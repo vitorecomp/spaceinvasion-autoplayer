@@ -11,7 +11,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState
 from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
 from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY, resolve_effective_max_planets
-from backend.parsing import parse_universe_planet_limit, parse_universe_research_records
+from backend.parsing import parse_universe_events, parse_universe_planet_limit, parse_universe_research_records
 from backend.planner import research_program, starbase_program
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
@@ -34,6 +34,7 @@ def default_universe_status() -> dict[str, object]:
         "planet_limit": None,
         "shop_extra": None,
         "read_ts": 0.0,
+        "event_calendar": {},
     }
 
 
@@ -55,11 +56,13 @@ def _normalize_universe_status(raw: object) -> dict[str, object]:
         else None
     )
     read_ts = max(0.0, safe_api_float(raw.get("read_ts"), 0.0))
+    ev_cal = raw.get("event_calendar")
     return {
         "day": day,
         "planet_limit": lim_val,
         "shop_extra": extra_val,
         "read_ts": round(read_ts, 3) if read_ts > 0.0 else 0.0,
+        "event_calendar": dict(ev_cal) if isinstance(ev_cal, Mapping) else {},
     }
 
 
@@ -83,16 +86,20 @@ def record_universe_status(
     *,
     planet_limit: int | None,
     shop_extra: int | None,
+    event_calendar: Mapping[str, object] | None = None,
     ts: float | None = None,
 ) -> dict[str, object]:
     """Persist today's parsed universe planet-limit status and invalidate dashboard cache."""
     eff_now = float(ts) if ts is not None else time.time()
+    prev = _normalize_universe_status(ctx.universe_status)
+    eff_cal = dict(event_calendar) if isinstance(event_calendar, Mapping) else prev.get("event_calendar", {})
     payload = _normalize_universe_status(
         {
             "day": server_day_key(eff_now),
             "planet_limit": planet_limit,
             "shop_extra": shop_extra,
             "read_ts": round(eff_now, 3),
+            "event_calendar": eff_cal,
         }
     )
     ctx.universe_status = dict(payload)
@@ -129,7 +136,28 @@ def ingest_universe_page_for_ctx(
                 ts=eff_now,
             )
     planet_limit, shop_extra = parse_universe_planet_limit(html)
-    return record_universe_status(ctx, planet_limit=planet_limit, shop_extra=shop_extra, ts=eff_now)
+    event_calendar = (
+        parse_universe_events(html, ref_ts=eff_now) if bool(ctx.strategy_config.event_calendar_enabled) else {}
+    )
+    unknown_rows = event_calendar.get("unknown_rows") if isinstance(event_calendar, Mapping) else None
+    if isinstance(unknown_rows, list) and unknown_rows and ctx.db is not None:
+        try:
+            ctx.db.create_or_bump_notification(
+                title="Unknown event row on internalUniverse",
+                message=f"Unknown event row parsed on internalUniverse: {'; '.join(str(r) for r in unknown_rows[:3])}",
+                severity="warning",
+                category="event_calendar",
+                action_kind="UNIVERSE_EVENTS",
+                target_name="internalUniverse",
+                dedupe_key=f"event_calendar:unknown:{server_day_key(eff_now)}",
+                details={"unknown_rows": [str(r) for r in unknown_rows[:10]]},
+                ts=eff_now,
+            )
+        except BRIDGE_RUNTIME_ERRORS:
+            _LOGGER.debug("Failed to record unknown event row notification", exc_info=True)
+    return record_universe_status(
+        ctx, planet_limit=planet_limit, shop_extra=shop_extra, event_calendar=event_calendar, ts=eff_now
+    )
 
 
 def sync_universe_status_if_due(

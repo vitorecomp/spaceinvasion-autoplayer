@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
+from backend.planner._starbase_pig_value import pig_smelting_unprofitable
 from backend.planner.ai._sim_types import SimProblemData, TransportRecord, Vec4
 from backend.planner.ai._types import PATH_NEVER
 
@@ -210,6 +211,7 @@ def _prepare_step_need(
     planet_rate_on: Sequence[Vec4],
     free_in: float,
     protect_reserved: bool,
+    empire_metal: float,
 ) -> tuple[int, Vec4, Vec4, Vec4, Vec4] | None:
     dst = data.pay_planet[step]
     earmarks = transport.planet_earmark_step
@@ -231,7 +233,13 @@ def _prepare_step_need(
     h0, h1, h2, h3 = ps_dst[0] + in_dst[0], ps_dst[1] + in_dst[1], ps_dst[2] + in_dst[2], ps_dst[3] + in_dst[3]
     if h0 >= f0 and h1 >= f1 and h2 >= f2 and h3 >= f3:
         return None
-    raw_lr = planet_rate_on[dst] if (h1 < f1 or smelting) else planet_rate_off[dst]
+    pig_unprof = (
+        data.pig_build_value_enabled
+        and data.valuation_mode == "starbase"
+        and pig_smelting_unprofitable(data.price_weights)
+    )
+    will_smelt = smelting or (h1 < f1 and (not pig_unprof or (not protect_reserved and empire_metal + in_dst[1] < f1)))
+    raw_lr = planet_rate_on[dst] if will_smelt else planet_rate_off[dst]
     lr: Vec4 = (max(0.0, raw_lr[0]), max(0.0, raw_lr[1]), max(0.0, raw_lr[2]), max(0.0, raw_lr[3]))
     check_wait = free_in if free_in > existing_rem else existing_rem
     if check_wait > 0.0 and (
@@ -275,6 +283,7 @@ def dispatch_transports_for_step(
         planet_rate_on=planet_rate_on,
         free_in=free_in,
         protect_reserved=protect_reserved,
+        empire_metal=stock[1],
     )
     if need is None:
         return False

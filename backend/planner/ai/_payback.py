@@ -7,6 +7,8 @@ import math
 from typing import Protocol, runtime_checkable
 
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.config import safe_cfg_bool
+from backend.planner._starbase_pig_value import compute_build_pig_unblock_value
 from backend.planner._starbase_prices import (
     STARBASE_PIG_METAL_RATIO,
     STARBASE_PRICE_BLEND,
@@ -51,6 +53,9 @@ def compute_problem_starbase_prices(
     *,
     attack_telemetry: Mapping[str, object] | None = None,
     prev_prices: object = None,
+    pig_build_value_enabled: bool | None = None,
+    payback_window_hours: float = 336.0,
+    hub_metal_reserve_shortfall: float | None = None,
 ) -> tuple[Vec4, dict[str, object]]:
     """Compute live Starbase price weights ``w`` directly from an AI-Planner problem dictionary."""
     speedup = max(0.1, coerce_finite_float(problem.get("speedup_factor"), 1.0))
@@ -99,6 +104,34 @@ def compute_problem_starbase_prices(
         raw_wl = attack_telemetry.get("won_loot_24h_per_hour")
         if isinstance(raw_wl, Mapping):
             won_24h = tuple(max(0.0, coerce_finite_float(raw_wl.get(rk), 0.0)) for rk in RESOURCE_KEYS)  # type: ignore[assignment]
+    eff_pig_build = (
+        bool(pig_build_value_enabled)
+        if pig_build_value_enabled is not None
+        else safe_cfg_bool(problem.get("pig_build_value_enabled"), True)
+    )
+    eff_shortfall = (
+        max(0.0, float(hub_metal_reserve_shortfall))
+        if hub_metal_reserve_shortfall is not None
+        else max(0.0, coerce_finite_float(problem.get("hub_metal_reserve_shortfall"), 0.0))
+    )
+    build_pig_val = 0.0
+    if eff_pig_build:
+        base_w, _ = compute_starbase_price_vector(
+            mined_pig_per_hour=mined_pig,
+            b2_metal_cap_per_hour=b2_cap,
+            kryptonite_per_hour=kry_hr,
+            spice_per_hour=spice_hr,
+            spare_pig_stock=spare_pig_stock,
+            won_loot_24h_per_hour=won_24h,
+            blend=1.0,
+        )
+        build_pig_val = compute_build_pig_unblock_value(
+            problem,
+            weights_123=(base_w[1], base_w[2], base_w[3]),
+            empire_pig_supply_hr=mined_pig + spare_pig_stock / 24.0,
+            b2_metal_cap_per_hour=b2_cap,
+            payback_window_hours=payback_window_hours,
+        )
     return compute_starbase_price_vector(
         mined_pig_per_hour=mined_pig,
         b2_metal_cap_per_hour=b2_cap,
@@ -107,6 +140,9 @@ def compute_problem_starbase_prices(
         spare_pig_stock=spare_pig_stock,
         won_loot_24h_per_hour=won_24h,
         prev_prices=prev_prices,
+        build_pig_value=build_pig_val,
+        hub_metal_reserve_shortfall=eff_shortfall,
+        blend_zero_pig=eff_pig_build,
     )
 
 
@@ -284,6 +320,40 @@ def extract_prev_starbase_prices(active_ai: object) -> dict[str, float] | None:
     return prices_dict(vec) if vec is not None else None
 
 
+@runtime_checkable
+class PigValueConfigLike(Protocol):
+    """Structural config interface exposing Pig-iron build value & dispatch delay switches."""
+
+    ai_pig_build_value_enabled: bool
+    transport_dispatch_delay_minutes: float
+
+
+def pig_build_value_effective_key(source: object) -> bool:
+    """Return canonical ``ai_pig_build_value_enabled`` switch (legacy missing key -> ``False``)."""
+    if isinstance(source, PigValueConfigLike):
+        return bool(source.ai_pig_build_value_enabled)
+    if isinstance(source, Mapping):
+        return (
+            safe_cfg_bool(source.get("ai_pig_build_value_enabled"), True)
+            if "ai_pig_build_value_enabled" in source
+            else False
+        )
+    return False
+
+
+def dispatch_delay_settings_effective_key(source: object) -> float:
+    """Return canonical ``transport_dispatch_delay_minutes`` (legacy missing key -> ``120.0``)."""
+    if isinstance(source, PigValueConfigLike):
+        return round(min(1440.0, max(0.0, coerce_finite_float(source.transport_dispatch_delay_minutes, 30.0))), 2)
+    if isinstance(source, Mapping):
+        if "transport_dispatch_delay_minutes" not in source:
+            return 120.0
+        return round(
+            min(1440.0, max(0.0, coerce_finite_float(source.get("transport_dispatch_delay_minutes"), 120.0))), 2
+        )
+    return 120.0
+
+
 __all__ = [
     "DEFAULT_PAYBACK_WINDOW_DAYS",
     "DEFAULT_PLANNER_VALUATION",
@@ -293,6 +363,7 @@ __all__ = [
     "PAYBACK_MAX_EXTRA_BLDG_LEVELS",
     "PAYBACK_MAX_EXTRA_RES_LEVELS",
     "PaybackConfigLike",
+    "PigValueConfigLike",
     "STARBASE_PIG_METAL_RATIO",
     "STARBASE_PRICE_BLEND",
     "STARBASE_PRICE_GAMMA",
@@ -301,11 +372,13 @@ __all__ = [
     "coerce_price_vector",
     "compute_problem_starbase_prices",
     "compute_starbase_price_vector",
+    "dispatch_delay_settings_effective_key",
     "empire_pig_iron_surplus_hr",
     "evaluate_payback_hours",
     "extract_prev_starbase_prices",
     "normalize_planner_valuation",
     "payback_settings_effective_key",
+    "pig_build_value_effective_key",
     "prices_dict",
     "starbase_adjusted_planet_gain",
     "step_payback_days_for_report",

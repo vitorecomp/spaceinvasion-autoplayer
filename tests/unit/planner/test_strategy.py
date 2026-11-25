@@ -190,7 +190,9 @@ class TestStrategyPlanner(unittest.TestCase):
             active_queues=(QueueJob("building", "Fusion plant", building_id=5, target_level=3),),
         )
         actions = plan_actions(state)
-        self.assertEqual([a.target_id for a in actions], [KRYPTONITE_MINE])
+        self.assertEqual([a.target_id for a in actions if a.executable_now], [KRYPTONITE_MINE])
+        self.assertFalse(any(a.target_id == FUSION_PLANT for a in actions))
+        self.assertTrue(any(a.target_id in (PIG_IRON_MINE, BLAST_FURNACE, SPICE_MINE) for a in actions))
 
     def test_claim_tutorial_is_emitted_when_can_complete(self) -> None:
         tut = TutorialStatus(
@@ -260,7 +262,11 @@ class TestStrategyPlanner(unittest.TestCase):
             tutorial=tut,
         )
         actions = plan_actions(state)
-        self.assertEqual({a.target_id for a in actions}, {FUSION_PLANT, PIG_IRON_MINE})
+        self.assertEqual(
+            {a.target_id: a.target_level for a in actions if a.target_id in (FUSION_PLANT, PIG_IRON_MINE)},
+            {FUSION_PLANT: 4, PIG_IRON_MINE: 4},
+        )
+        self.assertIn(FUSION_PLANT, {a.target_id for a in actions if a.executable_now})
 
     def test_economy_promotes_proactive_fusion_when_next_mine_would_starve_energy(self) -> None:
         # Energy net is +3, but any mine upgrade here needs >= 9 energy -> proactive Fusion P1.
@@ -497,7 +503,10 @@ class TestStrategyPlanner(unittest.TestCase):
         )
         actions = plan_actions(state)
         self.assertEqual(actions[0].target_id, SPICE_MINE)
-        self.assertEqual(actions[-1].target_id, FUSION_PLANT)
+        self.assertEqual(
+            [a.target_id for a in actions if a.target_id in (SPICE_MINE, FUSION_PLANT)],
+            [SPICE_MINE, FUSION_PLANT],
+        )
 
     def test_auto_throttle_blast_furnace_bucket_pauses_and_resumes(self) -> None:
         # Scenario 1: Waiting on Pig iron for next mine with Blast furnace running -> P1 THROTTLE_BUILDING 0%

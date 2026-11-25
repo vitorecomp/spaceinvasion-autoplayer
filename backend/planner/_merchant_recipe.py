@@ -29,6 +29,8 @@ from backend.planner._starbase_counts import (
     resources_from_dict,
     select_hub_planet,
 )
+from backend.planner._starbase_pig_value import merchant_pig_hold_rates
+from backend.planner._starbase_prices import PriceVec4
 
 RECIPE_RESOURCE_KEYS: tuple[str, ...] = ("metal", "kryptonite", "spice")
 _MK_SOURCE_KEYS: frozenset[str] = frozenset({"metal", "kryptonite"})
@@ -109,6 +111,7 @@ def _match_recipe_candidates(
     min_trade_spice: Fraction,
     max_trades: int,
     storage_cap_ratio: float,
+    hold_metal: bool = False,
 ) -> list[tuple[int, int, str, str, int, int]]:
     candidates: list[tuple[int, int, str, str, int, int]] = []
     sinks = sorted(
@@ -127,6 +130,8 @@ def _match_recipe_candidates(
             if len(candidates) >= max_trades or deficit[to_key] <= 0.0:
                 break
             if from_key in _MK_SOURCE_KEYS and to_key in inflow_covered_sinks:
+                continue
+            if hold_metal and from_key == "pig_iron" and to_key == "metal":
                 continue
             avail_give = min(math.floor(surplus[from_key]), sim_conv[from_key], sim_stock[from_key])
             want_recv = math.floor(deficit[to_key])
@@ -157,6 +162,23 @@ def _match_recipe_candidates(
     return candidates
 
 
+def _convertible_recipe_stock(
+    cfg: StrategyConfig,
+    virtual_stock: Mapping[str, int],
+    p01_need: Mapping[str, int],
+    *,
+    hold_all: bool,
+) -> dict[str, int]:
+    pig_floor, spice_reserve = max(0, int(cfg.merchant_pig_floor)), max(0, int(cfg.merchant_spice_reserve))
+    floors = {"pig_iron": pig_floor, "metal": 0, "kryptonite": 0, "spice": spice_reserve}
+    conv = {
+        k: max(0, int(virtual_stock.get(k, 0)) - max(0, int(p01_need.get(k, 0))) - floors[k]) for k in ALL_RESOURCE_KEYS
+    }
+    if hold_all:
+        conv["pig_iron"] = 0
+    return conv
+
+
 def _plan_planet_recipe_balance(
     state: GameState,
     planet: PlanetState,
@@ -171,18 +193,15 @@ def _plan_planet_recipe_balance(
     final_sweep: bool,
     max_trades: int,
     storage_cap_ratio: float,
+    pig_weights: PriceVec4 | None = None,
 ) -> list[PlannedAction]:
     if max_trades <= 0:
         return []
-    pig_floor, spice_reserve = max(0, int(cfg.merchant_pig_floor)), max(0, int(cfg.merchant_spice_reserve))
+    hold_all, hold_metal = merchant_pig_hold_rates(pig_weights, rates)
     cfg_min = max(1, int(cfg.merchant_min_trade))
     eff_min_pig = min(cfg_min, MERCHANT_FINAL_SWEEP_MIN_TRADE) if final_sweep else cfg_min
     min_trade_spice = spice_value_fraction("pig_iron", eff_min_pig, rates)
-
-    floors = {"pig_iron": pig_floor, "metal": 0, "kryptonite": 0, "spice": spice_reserve}
-    conv = {
-        k: max(0, int(virtual_stock.get(k, 0)) - max(0, int(p01_need.get(k, 0))) - floors[k]) for k in ALL_RESOURCE_KEYS
-    }
+    conv = _convertible_recipe_stock(cfg, virtual_stock, p01_need, hold_all=hold_all)
     inflow_24h = planet_net_inflow_24h(state, planet, ref_ts=now_ts)
     eff = {k: max(0.0, float(conv[k]) + inflow_24h[k]) for k in ALL_RESOURCE_KEYS}
     n_before = min(eff[k] / float(recipe[k]) for k in RECIPE_RESOURCE_KEYS)
@@ -228,6 +247,7 @@ def _plan_planet_recipe_balance(
         min_trade_spice=min_trade_spice,
         max_trades=max_trades,
         storage_cap_ratio=storage_cap_ratio,
+        hold_metal=hold_metal,
     )
     n_after = min(sim_eff[k] / float(recipe[k]) for k in RECIPE_RESOURCE_KEYS)
     if not candidates or (n_after - n_before) + 1e-9 < 1.0:
@@ -270,6 +290,7 @@ def emit_recipe_balance_trades(
     final_sweep: bool,
     max_trades: int,
     storage_cap_ratio: float = 0.95,
+    pig_weights: PriceVec4 | None = None,
 ) -> list[PlannedAction]:
     """Emit starbase recipe-balance trades on the hub and qualified starbase shipyards."""
     if not recipe_pids or max_trades <= 0:
@@ -299,6 +320,7 @@ def emit_recipe_balance_trades(
                 final_sweep=final_sweep,
                 max_trades=remaining,
                 storage_cap_ratio=storage_cap_ratio,
+                pig_weights=pig_weights,
             )
         )
     return actions

@@ -1,15 +1,15 @@
 {
  "actions": [
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=2&sid=goldensid0001#2",
+   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=1&sid=goldensid0001#1",
    "cost": {
-    "kryptonite": 3513,
+    "kryptonite": 41642,
     "metal": 0,
-    "pig_iron": 10539,
+    "pig_iron": 129922,
     "spice": 0
    },
-   "duration_seconds": 230.65,
-   "duration_text": "3m 51s",
+   "duration_seconds": 2809.76,
+   "duration_text": "46m 50s",
    "eta_bottleneck": null,
    "executable_now": true,
    "kind": "BUILD",
@@ -24,27 +24,27 @@
    "planet_coords": "03:124:09",
    "planet_id": 20004,
    "priority": "P1",
-   "reason": "AI-Planner #1: build Blast furnace L13 (payback 0.0d)",
-   "target_id": 2,
-   "target_level": 13,
-   "target_name": "Blast furnace",
-   "total_eta": "4m",
-   "total_hours": 0.064071,
-   "total_seconds": 230.65,
+   "reason": "AI-Planner #1: build Pig iron mine L19 (payback 0.9d)",
+   "target_id": 1,
+   "target_level": 19,
+   "target_name": "Pig iron mine",
+   "total_eta": "47m",
+   "total_hours": 0.78049,
+   "total_seconds": 2809.76,
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=2&sid=goldensid0001#2",
+   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=12&sid=goldensid0001#12",
    "cost": {
-    "kryptonite": 143370,
-    "metal": 0,
-    "pig_iron": 430108,
+    "kryptonite": 0,
+    "metal": 204800,
+    "pig_iron": 512000,
     "spice": 0
    },
-   "duration_seconds": 761.36,
-   "duration_text": "12m 41s",
+   "duration_seconds": 878.43,
+   "duration_text": "14m 38s",
    "eta_bottleneck": null,
    "executable_now": true,
    "kind": "BUILD",
@@ -59,51 +59,51 @@
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "priority": "P1",
-   "reason": "AI-Planner #3: build Blast furnace L22 (payback 0.1d)",
-   "target_id": 2,
-   "target_level": 22,
-   "target_name": "Blast furnace",
-   "total_eta": "13m",
-   "total_hours": 0.211488,
-   "total_seconds": 761.36,
+   "reason": "AI-Planner #3: build Metal warehouse L9",
+   "target_id": 12,
+   "target_level": 9,
+   "target_name": "Metal warehouse",
+   "total_eta": "15m",
+   "total_hours": 0.244009,
+   "total_seconds": 878.43,
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=2&sid=goldensid0001#2",
+   "action_href": null,
    "cost": {
-    "kryptonite": 216488,
+    "kryptonite": 493614,
     "metal": 0,
-    "pig_iron": 649463,
+    "pig_iron": 1540074,
     "spice": 0
    },
-   "duration_seconds": 10423.48,
-   "duration_text": "2h 53m",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD",
+   "duration_seconds": 24424.73,
+   "duration_text": "6h 47m",
+   "eta_bottleneck": "pig_iron",
+   "executable_now": false,
+   "kind": "WAIT_RESOURCES",
    "manual_queue_id": null,
    "manual_sort_rank": null,
    "missing": {
     "kryptonite": 0,
     "metal": 0,
-    "pig_iron": 0,
+    "pig_iron": 300074,
     "spice": 0
    },
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "priority": "P1",
-   "reason": "AI-Planner #4: build Blast furnace L23 (payback 0.3d)",
-   "target_id": 2,
-   "target_level": 23,
-   "target_name": "Blast furnace",
-   "total_eta": "2.9h",
-   "total_hours": 2.895411,
-   "total_seconds": 10423.48,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
+   "reason": "AI-Planner #5: build Pig iron mine L25 (payback 4.0d)",
+   "target_id": 1,
+   "target_level": 25,
+   "target_name": "Pig iron mine",
+   "total_eta": "12.7h",
+   "total_hours": 12.716512,
+   "total_seconds": 45779.44,
+   "wait_eta": "5.9h",
+   "wait_hours": 5.931864,
+   "wait_seconds": 21354.71
   },
   {
    "action_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=goldensid0001",
@@ -129,7 +129,7 @@
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "priority": "P1",
-   "reason": "AI-Planner #70: research Mining technology L12 (payback 2.1d)",
+   "reason": "AI-Planner #38: research Mining technology L12 (payback 9.2d)",
    "target_id": 1,
    "target_level": 12,
    "target_name": "Mining technology",
@@ -143,9 +143,9 @@
  ],
  "field_conflicts": [
   {
-   "blocked_building_key": "b2",
-   "blocked_building_name": "Blast furnace",
-   "blocked_target_level": 17,
+   "blocked_building_key": "b1",
+   "blocked_building_name": "Pig iron mine",
+   "blocked_target_level": 23,
    "candidate_building_key": "b7",
    "candidate_building_name": "Development center",
    "candidate_level": 12,
@@ -207,14 +207,6 @@
      "planned_for_demolition": false
     },
     {
-     "building_id": 1,
-     "building_key": "b1",
-     "building_name": "Pig iron mine",
-     "current_level": 22,
-     "is_power_plant": false,
-     "planned_for_demolition": false
-    },
-    {
      "building_id": 4,
      "building_key": "b4",
      "building_name": "Spice mine",
@@ -239,6 +231,14 @@
      "planned_for_demolition": false
     },
     {
+     "building_id": 1,
+     "building_key": "b1",
+     "building_name": "Pig iron mine",
+     "current_level": 22,
+     "is_power_plant": false,
+     "planned_for_demolition": false
+    },
+    {
      "building_id": 5,
      "building_key": "b5",
      "building_name": "Fusion plant",
@@ -247,7 +247,7 @@
      "planned_for_demolition": false
     }
    ],
-   "conflict_key": "p20003:b2:L17",
+   "conflict_key": "p20003:b1:L23",
    "fields_max": 188,
    "fields_used": 188,
    "planet_coords": "03:121:04",
@@ -258,8 +258,9 @@
  "fill_actions": [],
  "summary": {
   "by_kind": {
-   "BUILD": 3,
-   "RESEARCH": 1
+   "BUILD": 2,
+   "RESEARCH": 1,
+   "WAIT_RESOURCES": 1
   },
   "by_planet_id": {
    "20001": 2,
@@ -269,13 +270,13 @@
   "by_priority": {
    "P1": 4
   },
-  "executable_now": 4,
+  "executable_now": 3,
   "first_executable": {
    "kind": "BUILD",
    "planet_id": 20004,
    "priority": "P1",
-   "target_level": 13,
-   "target_name": "Blast furnace"
+   "target_level": 19,
+   "target_name": "Pig iron mine"
   },
   "total": 4
  }

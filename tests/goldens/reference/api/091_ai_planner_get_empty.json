@@ -159,6 +159,7 @@
    "20003": "Outpost Two"
   },
   "default_params": {
+   "ai_pig_build_value_enabled": true,
    "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,
@@ -185,7 +186,7 @@
    "scarcity_focus": 1.0,
    "search_tolerance": 0.01,
    "speed_weight": 1.5,
-   "transport_dispatch_delay_minutes": 120.0,
+   "transport_dispatch_delay_minutes": 30.0,
    "weekly_discount": 0.9
   },
   "effective_planner_mode": "priority",
@@ -380,6 +381,7 @@
   },
   "max_planets": 3,
   "meta_parameters": {
+   "ai_pig_build_value_enabled": true,
    "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,
@@ -406,7 +408,7 @@
    "scarcity_focus": 1.0,
    "search_tolerance": 0.01,
    "speed_weight": 1.5,
-   "transport_dispatch_delay_minutes": 120.0,
+   "transport_dispatch_delay_minutes": 30.0,
    "weekly_discount": 0.9
   },
   "ok": true,
