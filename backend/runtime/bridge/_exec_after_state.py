@@ -13,7 +13,6 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
-from backend.runtime.bridge._message_hygiene import note_attack_dispatched_for_messages
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._state_freshness import note_planet_page_seen
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -270,8 +269,6 @@ def refresh_after_state_and_plan(
         if res.action.kind == "SPY":
             ctx.pending_spy_sync = True
             ctx.last_spy_dispatched_at = time.monotonic()
-        elif res.action.kind in ("ATTACK", "ALIEN_ATTACK"):
-            note_attack_dispatched_for_messages(ctx)
 
     if res.executed and res.action.kind in (
         "SCAN_GALAXY",

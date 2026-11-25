@@ -30,23 +30,28 @@ from backend.session.client import GameBrowserClient
 
 
 def resolve_state_read_plan(
-    ctx: BridgeContext,
-    *,
-    include_buildings: bool,
-    now: float,
+    ctx: BridgeContext, *, include_buildings: bool, now: float
 ) -> tuple[bool, bool, bool, bool, bool, PostGateSyncPermit]:
     """Resolve `(eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit)`."""
-    from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
+    from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
 
     fast_resume = is_post_gate_fast_resume(ctx)
+    if fast_resume and can_use_fast_resume_planets_only(ctx):
+        return False, False, False, False, True, PostGateSyncPermit()
     eff_buildings = should_fetch_planet_buildings(ctx, include_buildings=include_buildings, now_mono=now)
     eff_home = should_fetch_home_page(ctx, now_mono=now)
     if fast_resume:
         return eff_buildings, eff_home, False, False, True, PostGateSyncPermit()
     if has_post_gate_deferred_syncs(ctx):
         permit = plan_post_gate_tick_sync(ctx, eligible_syncs=build_post_gate_sync_eligibility(ctx))
-        p_res, p_ship = permit.allowed_sync == "research", permit.allowed_sync == "shipyard"
-        return eff_buildings, eff_home, p_res, p_ship, False, permit
+        return (
+            eff_buildings,
+            eff_home,
+            permit.allowed_sync == "research",
+            permit.allowed_sync == "shipyard",
+            False,
+            permit,
+        )
     need_res, need_ship = compute_snapshot_sync_flags(ctx, include_buildings=include_buildings, now=now)
     return eff_buildings, eff_home, need_res, need_ship, False, PostGateSyncPermit()
 
@@ -335,6 +340,9 @@ def run_post_snapshot_syncs(
             ctx.last_url = cur_u
     except AttributeError:
         pass
+    from backend.runtime.bridge._intel_messages_ops import record_session_main_window_handle
+
+    record_session_main_window_handle(ctx, client)
     from backend.runtime.bridge._alien_status import sync_alien_status_if_due
     from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
     from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
@@ -365,13 +373,8 @@ def run_post_state_record_syncs(
     post_gate_permit: PostGateSyncPermit | None = None,
     persist_runtime_fn: Callable[[], None] | None = None,
 ) -> GameState:
-    """Run unread-spio & space-pass syncs normally, or finalize fast-resume without extra page loads."""
+    """Run unread-spio & space-pass syncs normally, or skip extra page loads while fast-resume is armed."""
     if fast_resume:
-        from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume
-
-        consume_post_gate_fast_resume(ctx)
-        if persist_runtime_fn is not None:
-            persist_runtime_fn()
         return merged
     if sync_spio_fn is not None and sync_spio_fn(client, merged, "normal") > 0:
         merged = record_state_fn(

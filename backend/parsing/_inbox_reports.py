@@ -11,6 +11,7 @@ from bs4 import Tag
 from backend.core.coercion import coerce_int, parse_game_int
 from backend.core.coords import normalize_coord_triple
 from backend.parsing._common import SPY_BRACKETED_COORDS_RE, attr_str
+from backend.parsing._inbox_battle_overlay import merge_battle_overlay_dom as _merge_battle_overlay_dom
 from backend.parsing._spy_aliases import parse_embedded_unit_val
 from backend.parsing.models import JsonObject, SpyReport
 
@@ -90,18 +91,29 @@ def _parse_battle_text_fields(
         if m_dest:
             defender_lost = parse_game_int(m_dest.group(1))
 
-    m_rnd = re.search(r"\bRounds\s*:?\s*([0-9]{1,3})\b", body_for_parse, re.IGNORECASE | re.ASCII)
-    rounds = int(m_rnd.group(1)) if m_rnd else 0
+    m_rnd = re.search(
+        r"\b(?:Rounds\s*:?\s*([0-9]{1,3})|Battle\s+over\s+([0-9]{1,3})\s+rounds?|Kampf\s+über\s+([0-9]{1,3})\s+Runden?)\b",
+        body_for_parse,
+        re.IGNORECASE,
+    )
+    rounds = int(next(g for g in m_rnd.groups() if g)) if m_rnd else 0
     outcome = "win"
     m_win = re.search(r"\bWinner\s*:\s*([012])\b", body_for_parse, re.IGNORECASE | re.ASCII)
     if m_win:
         wc = int(m_win.group(1))
         outcome = "win" if wc == 1 else ("loss" if wc == 2 else "draw")
     elif any(
-        tok in low for tok in ("defender has won", "verteidiger hat die schlacht gewonnen", "fleet was destroyed")
+        tok in low
+        for tok in (
+            "defender has won",
+            "defender wins",
+            "verteidiger hat die schlacht gewonnen",
+            "verteidiger gewinnt",
+            "fleet was destroyed",
+        )
     ):
         outcome = "loss"
-    elif any(tok in low for tok in ("ended in a draw", "endet unentschieden", "draw")):
+    elif any(tok in low for tok in ("ended in a draw", "endet unentschieden", "unentschieden", "draw")):
         outcome = "draw"
 
     loot_spice_eq = _spice_eq_from_loot(loot_dict)
@@ -202,9 +214,10 @@ def parse_battle_report_data(
     battle_json_el: Tag | None,
     norm_coords: str,
 ) -> JsonObject:
-    """Parse structured battle-report fields from text and optional ``data-battle-json``."""
+    """Parse structured battle-report fields from text, rendered `#battle-overlay` DOM, or legacy JSON."""
     battle_id = _extract_battle_id(block_html, body_for_parse, bsum_el)
     parsed = _parse_battle_text_fields(body_for_parse, low)
+    parsed, overlay_has_debris = _merge_battle_overlay_dom(block_html, parsed)
     if battle_json_el is not None:
         parsed = _merge_battle_json(battle_json_el, parsed)
     (
@@ -235,7 +248,7 @@ def parse_battle_report_data(
         "defender_lost_spice": defender_lost,
         "debris": {"pig_iron": debris_pig, "metal": debris_met},
         "debris_spice_eq": round(debris_pig / 6.0 + debris_met / 2.5, 2),
-        "has_debris": (debris_pig + debris_met) > 0,
+        "has_debris": bool(overlay_has_debris or (debris_pig + debris_met) > 0),
     }
 
 

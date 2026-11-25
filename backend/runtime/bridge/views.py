@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import json
+import time
 
 from backend.core.model import GameState, PlannedAction
 from backend.core.page_purpose import command_context
@@ -15,7 +16,7 @@ from backend.runtime.bridge._gate_hygiene import (
 )
 from backend.runtime.bridge._helpers import sanitize_finite_json
 from backend.runtime.bridge._intel_messages import extract_client_current_url
-from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume, is_post_gate_fast_resume
+from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
 from backend.runtime.bridge._views_assembly import (
     build_dashboard_payload_from_state,
     extract_snapshot_sections,
@@ -230,15 +231,19 @@ class DashboardViewService:
         current_url: object = ctx.last_url
         if port_open and rate_rem <= 0.0 and not cap_blocked and not sweep_blocking:
             fast_resume = is_post_gate_fast_resume(ctx)
+            if fast_resume and ctx.last_state is not None and (time.monotonic() - ctx.last_snapshot_at) <= 60.0:
+                return port_open, True, current_url, sweep_blocking
+            eff_inc = not (fast_resume and can_use_fast_resume_planets_only(ctx))
             inc_r, inc_s, permit = resolve_dashboard_sync_plan(ctx, fast_resume=fast_resume)
             with command_context("dashboard", overwrite=False), post_gate_sync_scope(permit):
                 try:
                     with ctx.client_factory(ctx.debug_port) as client:
                         snap = self._state_cache.read_snapshot(
                             client,
-                            include_buildings=True,
+                            include_buildings=eff_inc,
                             include_research=inc_r,
                             include_shipyard=inc_s,
+                            include_home=eff_inc,
                             return_home=False,
                             priority="normal",
                         )
@@ -248,15 +253,13 @@ class DashboardViewService:
                             obs_active = False
                         self._state_cache.record_state(
                             snap,
-                            fetched_buildings=True,
+                            fetched_buildings=eff_inc,
                             fetched_research=inc_r,
                             fetched_shipyard=inc_s,
-                            fetched_home=True,
+                            fetched_home=eff_inc,
                             observed_active_planet=obs_active,
                         )
-                        if fast_resume:
-                            consume_post_gate_fast_resume(ctx)
-                        elif permit.active:
+                        if not fast_resume and permit.active:
                             consume_post_gate_tick_sync(ctx, permit)
                             self._lifecycle.persist_runtime_state()
                         current_url = extract_client_current_url(client)

@@ -15,6 +15,7 @@ from backend.runtime.bridge._intel_messages import (
     ingest_page_messages_for_ctx,
     own_planet_coords_for_ctx,
 )
+from backend.runtime.bridge._intel_messages_ops import sync_session_main_window_handle
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.client import GameBrowserClient
 
@@ -31,6 +32,7 @@ def _ingest_spio_and_inbox_pages(
     delete_processed: bool,
     on_transport_delivery_fn: Callable[[InboxMessage], None] | None,
 ) -> tuple[list[SpyReport], int, bool, dict[str, dict[str, int]]]:
+    sync_session_main_window_handle(ctx, client)
     raw_html = call_with_optional_priority(client.open_messages, "spio", priority=priority)
     html = raw_html if isinstance(raw_html, str) else ""
     reports, ingested_cnt, del_ok, spio_post = ingest_page_messages_for_ctx(

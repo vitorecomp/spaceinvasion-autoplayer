@@ -14,7 +14,15 @@ from weakref import WeakKeyDictionary
 
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import bounded_api_str, safe_api_float, safe_api_int
+from backend.runtime.bridge._gate_page_floor import (
+    compute_prior_boots_pages_from_samples,
+    query_prior_boots_pages_db,
+)
+from backend.runtime.bridge._helpers import (
+    bounded_api_str,
+    safe_api_float,
+    safe_api_int,
+)
 from backend.runtime.bridge._message_hygiene import (
     hydrate_message_hygiene_state,
     serialize_message_hygiene_state,
@@ -42,6 +50,7 @@ class PostGateSyncPermit:
 class _GateHygieneRuntime:
     deferred_syncs: deque[str] = field(default_factory=deque)
     pages_since_gate_cleared_base: int = 0
+    pages_since_gate_cleared_gate_ts: float = 0.0
     gate_cleared_limiter_baseline: int = 0
 
 
@@ -59,13 +68,15 @@ def _hygiene_rt(ctx: BridgeContext) -> _GateHygieneRuntime:
         return rt
 
 
-def arm_post_gate_hygiene(ctx: BridgeContext) -> None:
+def arm_post_gate_hygiene(ctx: BridgeContext, *, cleared_ts: float | None = None) -> None:
     """Arm staggered deferred syncs and reset post-gate page baseline when a gate is cleared."""
     rt = _hygiene_rt(ctx)
     cur_views = max(0, safe_api_int(ctx.page_limiter.total_views(), 0))
+    eff_cleared = round(max(0.0, safe_api_float(cleared_ts, 0.0)), 3) if cleared_ts is not None else 0.0
     with _HYGIENE_LOCK:
         rt.deferred_syncs = deque(POST_GATE_DEFERRED_SYNC_ORDER)
         rt.pages_since_gate_cleared_base = 0
+        rt.pages_since_gate_cleared_gate_ts = eff_cleared
         rt.gate_cleared_limiter_baseline = cur_views
 
 
@@ -163,14 +174,19 @@ def post_gate_sweep_cooldown_remaining(
 
 
 def compute_pages_since_previous_gate(ctx: BridgeContext, *, prev_cleared_ts: float) -> int | None:
-    """Return total page views recorded since the previous gate cleared, or None on first gate."""
+    """Return total page views since `prev_cleared_ts`, reconciled with DB `plan_eval_samples` floor."""
     if prev_cleared_ts <= 0.0:
         return None
     rt = _hygiene_rt(ctx)
     cur_total = max(0, safe_api_int(ctx.page_limiter.total_views(), 0))
     with _HYGIENE_LOCK:
-        delta = max(0, cur_total - rt.gate_cleared_limiter_baseline)
-        return max(0, int(rt.pages_since_gate_cleared_base + delta))
+        gate_ts = float(rt.pages_since_gate_cleared_gate_ts)
+        same_gate = gate_ts <= 0.0 or abs(gate_ts - prev_cleared_ts) <= 2.0
+        cur_delta = max(0, cur_total - rt.gate_cleared_limiter_baseline) if same_gate else cur_total
+        persisted_total = max(0, int(rt.pages_since_gate_cleared_base + cur_delta)) if same_gate else cur_total
+    prior_boots_db = query_prior_boots_pages_db(ctx, prev_cleared_ts=prev_cleared_ts)
+    db_floor = max(0, int(prior_boots_db + cur_delta))
+    return max(persisted_total, db_floor)
 
 
 def compute_pages_last_hour(ctx: BridgeContext) -> int:
@@ -189,10 +205,12 @@ def serialize_gate_hygiene_state(
     with _HYGIENE_LOCK:
         delta = max(0, cur_total - rt.gate_cleared_limiter_baseline)
         pages_since = max(0, int(rt.pages_since_gate_cleared_base + delta))
+        gate_ts = round(max(0.0, float(rt.pages_since_gate_cleared_gate_ts)), 3)
         deferred = list(rt.deferred_syncs)
     return {
         "post_gate_deferred_syncs": deferred,
         "pages_since_gate_cleared": pages_since,
+        "pages_since_gate_cleared_gate_ts": gate_ts,
         "page_views_hour_buckets": ctx.page_limiter.hour_view_buckets(now_wall=now_wall),
     }
 
@@ -213,10 +231,20 @@ def hydrate_gate_hygiene_state(
             if name in _VALID_DEFERRED_SYNCS and name not in loaded_def:
                 loaded_def.append(name)
     pages_since = max(0, safe_api_int(rt_data.get("pages_since_gate_cleared"), 0))
+    last_cleared_ts = round(max(0.0, safe_api_float(rt_data.get("last_gate_cleared_ts"), 0.0)), 3)
+    gate_ts = round(max(0.0, safe_api_float(rt_data.get("pages_since_gate_cleared_gate_ts"), 0.0)), 3)
+    if gate_ts <= 0.0 and last_cleared_ts > 0.0:
+        gate_ts = last_cleared_ts
+    elif last_cleared_ts > 0.0 and last_cleared_ts > gate_ts + 2.0:
+        pages_since = 0
+        gate_ts = last_cleared_ts
+    if gate_ts > 0.0:
+        pages_since = max(pages_since, query_prior_boots_pages_db(ctx, prev_cleared_ts=gate_ts))
     cur_total = max(0, safe_api_int(ctx.page_limiter.total_views(), 0))
     with _HYGIENE_LOCK:
         rt.deferred_syncs = deque(loaded_def)
         rt.pages_since_gate_cleared_base = pages_since
+        rt.pages_since_gate_cleared_gate_ts = gate_ts
         rt.gate_cleared_limiter_baseline = cur_total
 
     raw_buckets = rt_data.get("page_views_hour_buckets")
@@ -320,26 +348,17 @@ def resolve_dashboard_sync_plan(ctx: BridgeContext, *, fast_resume: bool) -> tup
     return True, True, PostGateSyncPermit()
 
 
-def build_hygiene_runtime_payload(
-    ctx: BridgeContext,
-    *,
-    now_wall: float,
-    now_mono: float,
-) -> dict[str, object]:
+def build_hygiene_runtime_payload(ctx: BridgeContext, *, now_wall: float, now_mono: float) -> dict[str, object]:
     """Assemble combined persisted runtime payload for gate, message, and planet-freshness hygiene."""
-    out: dict[str, object] = {}
-    out.update(serialize_gate_hygiene_state(ctx, now_wall=now_wall))
-    out.update(serialize_message_hygiene_state(ctx, now_wall=now_wall, now_mono=now_mono))
-    out.update(serialize_state_freshness(ctx, now_wall=now_wall, now_mono=now_mono))
-    return out
+    return {
+        **serialize_gate_hygiene_state(ctx, now_wall=now_wall),
+        **serialize_message_hygiene_state(ctx, now_wall=now_wall, now_mono=now_mono),
+        **serialize_state_freshness(ctx, now_wall=now_wall, now_mono=now_mono),
+    }
 
 
 def hydrate_hygiene_runtime_payload(
-    ctx: BridgeContext,
-    rt_data: Mapping[str, object],
-    *,
-    now_wall: float,
-    now_mono: float,
+    ctx: BridgeContext, rt_data: Mapping[str, object], *, now_wall: float, now_mono: float
 ) -> None:
     """Restore gate, message, and planet-freshness hygiene state from persisted runtime_state."""
     hydrate_gate_hygiene_state(ctx, rt_data, now_wall=now_wall)
@@ -357,6 +376,7 @@ __all__ = [
     "clear_post_gate_deferred_syncs",
     "compute_pages_last_hour",
     "compute_pages_since_previous_gate",
+    "compute_prior_boots_pages_from_samples",
     "consume_post_gate_tick_sync",
     "format_gate_ledger_entry",
     "has_post_gate_deferred_syncs",

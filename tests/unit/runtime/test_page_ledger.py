@@ -206,7 +206,8 @@ def test_the_plan_evaluation_sample_carries_the_ledger(tmp_path: Path) -> None:
         empire = bridge.ctx.db.get_plan_eval_samples()[0]["empire"]
         assert isinstance(empire, dict)
         pages = empire["pages"]
-        assert set(pages) == {"total", "by_purpose"}
+        assert set(pages) == {"total", "by_purpose", "galaxy_stepper_counted"}
+        assert pages["galaxy_stepper_counted"] is True
         assert pages["by_purpose"]["spy"] >= 5
         assert pages["total"] == sum(pages["by_purpose"].values()) >= 5
         assert "boot_id" in empire["runtime"]  # says which process the running totals belong to

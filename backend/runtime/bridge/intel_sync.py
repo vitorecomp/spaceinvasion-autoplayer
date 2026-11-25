@@ -155,8 +155,10 @@ class IntelSyncService:
         priority: str = "normal",
         always_persist_spy: bool = False,
         delete_after_persist: bool = True,
+        force_delete: bool = False,
+        now_mono: float | None = None,
     ) -> tuple[list[SpyReport], int, bool, str]:
-        """Parse, archive, and optionally delete messages from a single messages page."""
+        """Parse, archive, and batch-delete persisted messages from a single messages page."""
         return ingest_page_messages_for_ctx(
             self._ctx,
             self._state_cache,
@@ -167,6 +169,8 @@ class IntelSyncService:
             priority=priority,
             always_persist_spy=always_persist_spy,
             delete_after_persist=delete_after_persist,
+            force_delete=force_delete,
+            now_mono=now_mono,
             on_transport_delivery_fn=self._on_transport_delivery_fn,
         )
 
