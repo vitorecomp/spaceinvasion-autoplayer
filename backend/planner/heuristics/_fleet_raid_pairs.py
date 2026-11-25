@@ -6,28 +6,17 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from backend.combat.cargo import fleet_cargo_capacity
+from backend.combat._loot_split import weighted_resource_value
 from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
-from backend.combat.raid_fleet import (
-    capped_target_cargo_floor,
-    is_large_raid_loot,
-    select_raid_fleet,
-    too_small_for_capped_target,
-)
+from backend.combat.raid_fleet import is_large_raid_loot, select_raid_fleet, too_small_for_capped_target
 from backend.combat.simulator import RaidRecommendation, score_raid_target
-from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
-from backend.core.page_cost import (
-    enforcement_view_price_res,
-    extract_attack_page_cost_params,
-    should_hold_attack_candidate,
-)
-from backend.core.raid_ships import RAID_CARGO_HULL_KEYS, raid_hulls_docked
-from backend.planner.heuristics._cargo_helpers import _in_flight_ship_counts
-from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int
+from backend.core.page_cost import should_hold_attack_candidate
+from backend.core.raid_ships import raid_hulls_docked
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
+from backend.planner.heuristics._fleet_raid_rules import _raid_rules, _RaidRules
 
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
@@ -52,6 +41,7 @@ class _AttackCandidate:
     # A large raid that is ready is first in line for a fleet slot of its colony (`backend/core/raid_slots.py`).
     large: bool = False
     undefended: bool = False
+    weighted_res: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -60,44 +50,6 @@ class _AttackWorkPayload:
     tag: str
     target_label: str
     candidates: list[_AttackCandidate]
-
-
-@dataclass(frozen=True)
-class _RaidRules:
-    min_loot: float
-    min_rph: float
-    safety_margin: float
-    capped_floor: int
-    page_cost_threshold: float = 0.0
-    recycle_floor_48h: float = 0.0
-    view_price_res: int = 3_500
-
-
-def _raid_cargo_room(state: GameState, ctx: _FleetContext) -> int:
-    """Return the cargo room of every raid cargo hull the empire owns: docked at a raid origin or in flight."""
-    hulls = dict.fromkeys(RAID_CARGO_HULL_KEYS, 0)
-    for _planet, ships in ctx.pools.attack_planets:
-        for key in RAID_CARGO_HULL_KEYS:
-            hulls[key] += max(0, ships.get(key, 0))
-    in_flight = _in_flight_ship_counts(state).get("empire_in_flight")
-    if isinstance(in_flight, Mapping):
-        for key in RAID_CARGO_HULL_KEYS:
-            hulls[key] += max(0, _safe_strategy_int(in_flight.get(key, 0), 0))
-    return fleet_cargo_capacity({key: count for key, count in hulls.items() if count > 0})
-
-
-def _raid_rules(cfg: StrategyConfig, state: GameState, ctx: _FleetContext) -> _RaidRules:
-    margin = _safe_strategy_float(getattr(cfg, "combat_safety_margin", 1.4), 1.4)
-    _pc_on, _pc_price, _est_atk, pc_thresh = extract_attack_page_cost_params(state, cfg)
-    return _RaidRules(
-        min_loot=max(0.0, _safe_strategy_float(getattr(cfg, "raid_min_loot_spice_eq", 1500.0), 1500.0)),
-        min_rph=max(0.0, _safe_strategy_float(getattr(cfg, "attack_min_res_per_hour", 0.0), 0.0)),
-        safety_margin=margin if margin > 0.0 else 1.4,
-        capped_floor=capped_target_cargo_floor(_raid_cargo_room(state, ctx)),
-        page_cost_threshold=pc_thresh,
-        recycle_floor_48h=extract_recycle_median_rph_48h(state),
-        view_price_res=enforcement_view_price_res(state, cfg=cfg, now_ts=ctx.ref_now)[0],
-    )
 
 
 def _low_yield_hold_candidate(
@@ -112,11 +64,12 @@ def _low_yield_hold_candidate(
     total_res: int,
     flight_s: float,
     rph: float,
+    weighted_res: float,
 ) -> _AttackCandidate | None:
     if tutorial_fight_pending or entry.res.is_zero():
         return None
     page_hold = should_hold_attack_candidate(
-        expected_loot=total_res,
+        expected_loot=weighted_res,
         page_threshold=rules.page_cost_threshold,
         view_price_res=rules.view_price_res,
         is_spacia=entry.slot.is_spacia,
@@ -142,6 +95,91 @@ def _low_yield_hold_candidate(
         ships,
         hold_page_cost=page_hold,
         hold_recycle_floor=rec_hold,
+        weighted_res=weighted_res,
+    )
+
+
+def _build_attack_candidate(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    rules: _RaidRules,
+    entry: _AttackEntry,
+    origin: PlanetState,
+    rec: RaidRecommendation,
+    ships: dict[str, int],
+    *,
+    plunder_pct: int,
+) -> _AttackCandidate | None:
+    hold_tut = bool(ctx.tutorial_fight_pending and has_in_flight_fleet_from_planet(state, origin))
+    hold_esc = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
+    can_exec = bool(
+        cfg.allow_raids and ctx.pools.has_attack_fleet and rec.combat.safe_to_attack and not hold_tut and not hold_esc
+    )
+    total_res = max(0, int(rec.total_plunder_resources))
+    if total_res <= 0:
+        loot = rec.combat.expected_loot
+        total_res = max(0, loot.pig_iron) + max(0, loot.metal) + max(0, loot.kryptonite) + max(0, loot.spice)
+    weighted_res = (
+        weighted_resource_value(rec.combat.expected_loot, rules.resource_weights)
+        if rules.resource_weights is not None
+        else float(total_res)
+    )
+    flight_s = float(rec.flight_seconds or 0.0) or estimate_fleet_flight_seconds(
+        origin.coords, entry.norm_coords, ships, researches=state.researches, round_trip=True
+    )
+    rph = estimate_resource_per_hour(weighted_res, flight_s)
+    if not ctx.tutorial_fight_pending and rules.min_rph > 0.0 and rph < rules.min_rph - 1e-6:
+        return None
+    capped = rec.is_spacia or not rec.is_inactive
+    if (
+        capped
+        and ctx.pools.has_attack_fleet
+        and not ctx.tutorial_fight_pending
+        and too_small_for_capped_target(ships, entry.report, rules.capped_floor, plunder_percent=plunder_pct)
+        and ctx.bash_tracker.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now) > 0
+    ):
+        return _AttackCandidate(
+            origin,
+            rec,
+            total_res,
+            flight_s,
+            rph,
+            False,
+            hold_tut,
+            ships,
+            hold_cargo_floor=rules.capped_floor,
+            weighted_res=weighted_res,
+        )
+    held = _low_yield_hold_candidate(
+        origin,
+        rec,
+        rules,
+        entry,
+        tutorial_fight_pending=ctx.tutorial_fight_pending,
+        hold_tut=hold_tut,
+        ships=ships,
+        total_res=total_res,
+        flight_s=flight_s,
+        rph=rph,
+        weighted_res=weighted_res,
+    )
+    if held is not None:
+        return held
+    large = can_exec and not ctx.tutorial_fight_pending and is_large_raid_loot(total_res, rules.capped_floor)
+    undefended = bool(not entry.report.fleet and not entry.report.defense and rec.combat.defender_power <= 0.0)
+    return _AttackCandidate(
+        origin,
+        rec,
+        total_res,
+        flight_s,
+        rph,
+        can_exec,
+        hold_tut,
+        ships,
+        large=large,
+        undefended=undefended,
+        weighted_res=weighted_res,
     )
 
 
@@ -164,6 +202,7 @@ def _score_pair(
         researches=state.researches,
         plunder_percent=plunder_pct,
         allow_starbases=bool(getattr(cfg, "starbases_fly_missions", False)),
+        resource_weights=rules.resource_weights,
     )
     if not ships and ctx.tutorial_fight_pending:
         ships = raid_hulls_docked(docked, allow_starbases=bool(getattr(cfg, "starbases_fly_missions", False)))
@@ -181,64 +220,17 @@ def _score_pair(
         allow_pvp_in_az=cfg.allow_pvp_in_az,
         timestamp=ctx.ref_now,
         plunder_percent=plunder_pct,
+        resource_weights=rules.resource_weights,
     )
     if rec is None:
         return None
-    hold_tut = bool(ctx.tutorial_fight_pending and has_in_flight_fleet_from_planet(state, origin))
-    hold_esc = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
-    can_exec = bool(
-        cfg.allow_raids and ctx.pools.has_attack_fleet and rec.combat.safe_to_attack and not hold_tut and not hold_esc
-    )
-    total_res = max(0, int(rec.total_plunder_resources))
-    if total_res <= 0:
-        loot = rec.combat.expected_loot
-        total_res = max(0, loot.pig_iron) + max(0, loot.metal) + max(0, loot.kryptonite) + max(0, loot.spice)
-    flight_s = float(rec.flight_seconds or 0.0)
-    if flight_s <= 0.0:
-        flight_s = estimate_fleet_flight_seconds(
-            origin.coords, entry.norm_coords, ships, researches=state.researches, round_trip=True
-        )
-    rph = estimate_resource_per_hour(total_res, flight_s)
-    if not ctx.tutorial_fight_pending and rules.min_rph > 0.0 and rph < rules.min_rph - 1e-6:
-        return None
-    # Active players take 3 attacks in 24h and Spacia takes 3 plus specialization extras; inactives have no cap.
-    # A small raid may only be the first of them; subsequent attacks stay for a large fleet.
-    capped = rec.is_spacia or not rec.is_inactive
-    if (
-        capped
-        and ctx.pools.has_attack_fleet
-        and not ctx.tutorial_fight_pending
-        and too_small_for_capped_target(ships, entry.report, rules.capped_floor, plunder_percent=plunder_pct)
-        and ctx.bash_tracker.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now) > 0
-    ):
-        return _AttackCandidate(
-            origin, rec, total_res, flight_s, rph, False, hold_tut, ships, hold_cargo_floor=rules.capped_floor
-        )
-    held = _low_yield_hold_candidate(
-        origin,
-        rec,
-        rules,
-        entry,
-        tutorial_fight_pending=ctx.tutorial_fight_pending,
-        hold_tut=hold_tut,
-        ships=ships,
-        total_res=total_res,
-        flight_s=flight_s,
-        rph=rph,
-    )
-    if held is not None:
-        return held
-    large = can_exec and not ctx.tutorial_fight_pending and is_large_raid_loot(total_res, rules.capped_floor)
-    undefended = bool(not entry.report.fleet and not entry.report.defense and rec.combat.defender_power <= 0.0)
-    return _AttackCandidate(
-        origin, rec, total_res, flight_s, rph, can_exec, hold_tut, ships, large=large, undefended=undefended
-    )
+    return _build_attack_candidate(state, cfg, ctx, rules, entry, origin, rec, ships, plunder_pct=plunder_pct)
 
 
 def _rank(cand: _AttackCandidate, target: str, *, tutorial_fight: bool = False) -> tuple[float, float, float, int, str]:
     if tutorial_fight:
         return (0.0 if cand.undefended else 1.0, cand.flight_s, -cand.rph, cand.planet.planet_id, target)
-    return (-cand.rph, -cand.total_res, cand.flight_s, cand.planet.planet_id, target)
+    return (-cand.rph, -cand.weighted_res, cand.flight_s, cand.planet.planet_id, target)
 
 
 def _has_docked(pool: Mapping[str, int], ships: Mapping[str, int]) -> bool:
@@ -309,6 +301,7 @@ def plan_raid_pairs(
     attack_entries: Sequence[_AttackEntry],
     *,
     slots: _SlotReservations | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> list[_AttackWorkPayload]:
     """Choose the origin and hulls of every raid by yield, counting docked hulls and slots once."""
     has_fleet = ctx.pools.has_attack_fleet
@@ -316,7 +309,7 @@ def plan_raid_pairs(
     planet_of = {planet.planet_id: planet for planet, _ships in origins}
     docked = {planet.planet_id: dict(ships) for planet, ships in origins}
     entry_of = {entry.norm_coords: entry for entry in attack_entries}
-    rules = _raid_rules(cfg, state, ctx)
+    rules = _raid_rules(cfg, state, ctx, resource_weights=resource_weights)
     raids_taken: dict[int, int] = {}
     low_taken: dict[int, int] = {}
 

@@ -227,14 +227,14 @@ def test_a_target_is_priced_on_the_stock_left_after_own_raids_since_its_spy_repo
     rows = (
         _raid_row("02:380:15", 900.0, "4x s2", metal=50_000),  # before the spy report: already in it
         _raid_row("2:380:15", 1500.0, "10x s2", metal=100_000, spice=200_000),  # battle report matched: its loot
-        _raid_row("02:380:15", 1800.0, "2x s2"),  # still in flight: 60,000 of room, filled with Spice first
+        _raid_row("02:380:15", 1800.0, "2x s2"),  # still in flight: 60,000 of room, quarter-split (15k each)
         _raid_row("02:381:03", 1900.0, "9x s2", metal=1),  # another target
     )
     raids = own_raids_by_target([{"history": list(rows)}])
     assert [r.launched_ts for r in raids["02:380:15"]] == [900.0, 1500.0, 1800.0]
 
     left = stock_after_own_raids(stock, "02:380:15", 1000.0, raids["02:380:15"])
-    assert left == Resources(400_000, 300_000, 400_000, 140_000)
+    assert left == Resources(385_000, 285_000, 385_000, 185_000)
     assert stock_after_own_raids(stock, "02:380:15", 0.0, raids["02:380:15"]) == stock  # never spied: no estimate
     assert stock_after_own_raids(stock, "02:399:01", 1000.0, ()) == stock
 
