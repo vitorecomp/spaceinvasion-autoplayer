@@ -198,6 +198,7 @@ SUPPORTED_EXECUTOR_KINDS: frozenset[str] = frozenset(
         "ACTIVATE_BUILDING_UPGRADE",
         "SYNTH_PLACE_NODES",
         "SPACE_PASS_CLAIM",
+        "SPECIALIZATION_SPEND",
         "MERCHANT_TRADE",
         "RESEARCH",
         "CANCEL_RESEARCH",
@@ -225,5 +226,17 @@ TARGET_ID_REQUIRED_KINDS: frozenset[str] = frozenset(
         "BUILD_SHIP",
         "THROTTLE_BUILDING",
         "ACTIVATE_BUILDING_UPGRADE",
+    }
+)
+DRY_INSPECT_KINDS: frozenset[str] = frozenset(
+    {
+        "CANCEL_RESEARCH",
+        "ALIEN_WAVE_SETUP",
+        "SYNTH_PLACE_NODES",
+        "ALIEN_ATTACK",
+        "ALIEN_PROBE",
+        "SPACE_PASS_CLAIM",
+        "SPECIALIZATION_SPEND",
+        "MERCHANT_TRADE",
     }
 )

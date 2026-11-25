@@ -175,6 +175,16 @@ def _core_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: boo
         if pid > 0:
             sp_payload["planet_id"] = pid
         return sp_payload
+    if action.kind == "SPECIALIZATION_SPEND":
+        spec_payload: dict[str, object] = {"command": "specialization_spend", "dry_run": dry_run}
+        spec_path = safe_cmd_str(action.target_name).strip().lower()
+        if spec_path:
+            spec_payload["path"] = spec_path
+        if action.target_id is not None:
+            cand_i = safe_cmd_opt_int(action.target_id)
+            if cand_i is not None and cand_i >= 0:
+                spec_payload["candidate_index"] = cand_i
+        return spec_payload
     return None
 
 
@@ -286,6 +296,8 @@ def _cmd_fleet_subrank(act: PlannedActionCmdLike) -> int:
     if act.priority == "P1":
         if act.kind == "ABANDON_COLONY":
             return 0
+        if act.kind == "SPECIALIZATION_SPEND":
+            return 1
         if act.kind == "SPY":
             return 1 if "(free slot)" in safe_cmd_str(act.target_name).lower() else 2
         if act.kind == "MERCHANT_TRADE":

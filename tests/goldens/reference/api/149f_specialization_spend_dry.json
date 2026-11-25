@@ -1,0 +1,156 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "specialization_spend",
+   "dry_run": true,
+   "path": "fleeter"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "SPECIALIZATION_SPEND",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P1",
+   "reason": "Operator specialization_spend fleeter",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "fleeter",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "after_free_points": null,
+  "after_tier": null,
+  "before_free_points": 0,
+  "before_tier": 2,
+  "candidate_count": 0,
+  "candidates": [],
+  "clicked_candidate": null,
+  "command": "specialization_spend",
+  "confirm_handled": null,
+  "confirm_text": null,
+  "denied_candidates": [],
+  "dry_run": true,
+  "earned_milestones": 2,
+  "executed": false,
+  "free_points": 0,
+  "inspection": {
+   "after_free_points": null,
+   "after_tier": null,
+   "before_free_points": 0,
+   "before_tier": 2,
+   "candidate_count": 0,
+   "candidates": [],
+   "clicked_candidate": null,
+   "confirm_handled": null,
+   "confirm_text": null,
+   "denied_candidates": [],
+   "earned_milestones": 2,
+   "free_points": 0,
+   "selected_candidate_index": null,
+   "target_path": "fleeter",
+   "tiers": {
+    "alien": 0,
+    "fleeter": 2,
+    "miner": 0,
+    "researcher": 0
+   },
+   "total_milestones": 7,
+   "verification_failed": false
+  },
+  "manual_queue": [],
+  "message": "[DRY-RUN] internalSpecs fleeter: Tier 2/4, free_points=0, safe_candidates=0, denied=0.",
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": false,
+   "kind": "ALERT_HOSTILE",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P0",
+   "reason": "Hostile fleet detected: Hostile attack fleet approaching [03:120:07]",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "Escape flight / Fleet Save",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "selected_candidate_index": null,
+  "specialization": {
+   "configured": [],
+   "free_points": 0,
+   "last_read_ts": 1700000120.0,
+   "last_result": null,
+   "tiers": {
+    "alien": 0,
+    "fleeter": 2,
+    "miner": 0,
+    "researcher": 0
+   }
+  },
+  "target_path": "fleeter",
+  "tiers": {
+   "alien": 0,
+   "fleeter": 2,
+   "miner": 0,
+   "researcher": 0
+  },
+  "total_milestones": 7,
+  "validated": true,
+  "validation_error": null,
+  "verification_failed": false
+ }
+}

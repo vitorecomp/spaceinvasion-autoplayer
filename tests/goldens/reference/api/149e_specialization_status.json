@@ -1,0 +1,63 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "specialization_status"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "command": "specialization_status",
+  "earned_milestones": 2,
+  "enabled": false,
+  "invalid_env_tokens": [],
+  "message": "Specialization status: miner=0, fleeter=2, researcher=0, alien=0; free_points=0 (milestones 2/7).",
+  "ok": true,
+  "paths": {
+   "alien": {
+    "candidates": [],
+    "denied_candidates": [],
+    "path": "alien",
+    "tier": 0,
+    "title": "Alien Hunter"
+   },
+   "fleeter": {
+    "candidates": [],
+    "denied_candidates": [],
+    "path": "fleeter",
+    "tier": 2,
+    "title": "the fleeter"
+   },
+   "miner": {
+    "candidates": [],
+    "denied_candidates": [],
+    "path": "miner",
+    "tier": 0,
+    "title": "the miner"
+   },
+   "researcher": {
+    "candidates": [],
+    "denied_candidates": [],
+    "path": "researcher",
+    "tier": 0,
+    "title": "the researcher"
+   }
+  },
+  "recommended_path": null,
+  "reset_countdown_text": "12:21:33:15",
+  "specialization": {
+   "configured": [],
+   "free_points": 0,
+   "last_read_ts": 1700000120.0,
+   "last_result": null,
+   "tiers": {
+    "alien": 0,
+    "fleeter": 2,
+    "miner": 0,
+    "researcher": 0
+   }
+  },
+  "total_milestones": 7
+ }
+}

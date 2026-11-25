@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 import time
 from typing import cast
 
@@ -117,6 +118,8 @@ def _ai_tick_rank(act: PlannedActionCmdLike, built_pids: set[int]) -> tuple[int,
             return (1, is_manual, 4, 0)
         if act.kind == "ABANDON_COLONY":
             return (1, is_manual, 0, 0)
+        if act.kind == "SPECIALIZATION_SPEND":
+            return (1, is_manual, 0, 1)
         if act.kind in PARALLEL_BUILD_KINDS:
             pid_v = safe_cmd_int(act.planet_id, 0)
             return (1, is_manual, 1, 1 if pid_v in built_pids else 0)
@@ -238,6 +241,7 @@ def compute_tick_actions(
     alien_status: Mapping[str, object] | None = None,
     merchant_status: Mapping[str, object] | None = None,
     space_pass_status: Mapping[str, object] | None = None,
+    specialization_status: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via remote AI plan or local heuristic strategy + manual queue."""
     if is_ai_planner:
@@ -271,6 +275,7 @@ def compute_tick_actions(
         alien_status=dict(alien_status) if alien_status is not None else None,
         merchant_status=dict(merchant_status) if merchant_status is not None else None,
         space_pass_status=dict(space_pass_status) if space_pass_status is not None else None,
+        specialization_status=dict(specialization_status) if specialization_status is not None else None,
     )
     base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
     if mq_items:
@@ -318,3 +323,65 @@ def should_refresh_buildings_for_wait(
             continue
         return True
     return False
+
+
+@dataclass
+class TickPlanContext:
+    """Mutable per-tick planner status and recomputation wrapper."""
+
+    api: CommanderApiLike
+    cfg: StrategyConfig
+    is_ai_planner: bool
+    active_fsc: dict[int, float]
+    scanned_systems: Mapping[str, float] | None
+    throttle_cooldowns: Mapping[int, float] | None
+    transmitter_status: Mapping[str, object] | None
+    building_upgrades: Mapping[str, object] | None
+    synth_status: Mapping[str, object] | None = None
+    alien_status: Mapping[str, object] | None = None
+    merchant_status: Mapping[str, object] | None = None
+    space_pass_status: Mapping[str, object] | None = None
+    specialization_status: Mapping[str, object] | None = None
+
+    def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
+        return compute_tick_actions(
+            self.api,
+            st,
+            mq,
+            cfg=self.cfg,
+            is_ai_planner=self.is_ai_planner,
+            active_fsc=self.active_fsc,
+            scanned_systems=self.scanned_systems,
+            throttle_cooldowns=self.throttle_cooldowns,
+            transmitter_status=self.transmitter_status,
+            building_upgrades=self.building_upgrades,
+            synth_status=self.synth_status,
+            alien_status=self.alien_status,
+            merchant_status=self.merchant_status,
+            space_pass_status=self.space_pass_status,
+            specialization_status=self.specialization_status,
+        )
+
+    def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
+        def _as_map(val: object) -> dict[str, object] | None:
+            return {str(k): v for k, v in val.items()} if isinstance(val, Mapping) else None
+
+        if (m := _as_map(res_dict.get("transmitter_status"))) is not None:
+            self.transmitter_status = m
+        if (m := _as_map(res_dict.get("building_upgrades"))) is not None:
+            self.building_upgrades = m
+        if (m := _as_map(res_dict.get("synth_status"))) is not None:
+            self.synth_status = m
+        if (m := _as_map(res_dict.get("alien_status"))) is not None:
+            self.alien_status = m
+        else:
+            raw_st = res_dict.get("state")
+            st_rs = raw_st.get("raid_stats") if isinstance(raw_st, Mapping) else None
+            if (m := _as_map(st_rs.get("alien_status") if isinstance(st_rs, Mapping) else None)) is not None:
+                self.alien_status = m
+        if (m := _as_map(res_dict.get("merchant_status"))) is not None:
+            self.merchant_status = m
+        if (m := _as_map(res_dict.get("space_pass_status"))) is not None:
+            self.space_pass_status = m
+        if (m := _as_map(res_dict.get("specialization"))) is not None:
+            self.specialization_status = m

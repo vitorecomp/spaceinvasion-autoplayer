@@ -37,6 +37,7 @@ PLAN_TAG_HUB_CONVOY: str = "hub_convoy"
 PLAN_TAG_HUB_LENDER: str = "hub_lender"
 PLAN_TAG_MERCHANT: str = "merchant"
 PLAN_TAG_SPACE_PASS: str = "space_pass"
+PLAN_TAG_SPECIALIZATION: str = "specialization"
 PLAN_TAG_OTHER: str = "other"
 
 PLAN_TAGS: tuple[str, ...] = (
@@ -56,6 +57,7 @@ PLAN_TAGS: tuple[str, ...] = (
     PLAN_TAG_HUB_LENDER,
     PLAN_TAG_MERCHANT,
     PLAN_TAG_SPACE_PASS,
+    PLAN_TAG_SPECIALIZATION,
     PLAN_TAG_OTHER,
 )
 
@@ -119,6 +121,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_MERCHANT, seq
     if str(kind or "").upper() == "SPACE_PASS_CLAIM" or text.startswith("Space Pass auto-claim:"):
         return PLAN_TAG_SPACE_PASS, seq
+    if str(kind or "").upper() == "SPECIALIZATION_SPEND" or text.startswith("Specialization:"):
+        return PLAN_TAG_SPECIALIZATION, seq
     return PLAN_TAG_OTHER, seq
 
 
@@ -187,6 +191,7 @@ __all__ = [
     "PLAN_TAG_PLAN_STEP",
     "PLAN_TAG_PLAN_TRANSPORT",
     "PLAN_TAG_RAID_CARGO",
+    "PLAN_TAG_SPECIALIZATION",
     "PLAN_TAG_SURPLUS_SMELT",
     "classify_plan_reason",
     "find_planned_action",

@@ -26,6 +26,7 @@ from backend.runtime.bridge.plan_assembly import PlanAssemblyService
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
 from backend.runtime.bridge.snapshot import PublishedBridgeSnapshot
+from backend.runtime.bridge.specialization import check_specialization_env_on_startup
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.bridge.views import DashboardViewService
@@ -125,6 +126,7 @@ class ModularGameApiBridge:
             views=self.views,
         )
         self.lifecycle.hydrate_persisted_bridge_state()
+        check_specialization_env_on_startup(self.ctx)
         self.ctx.init_executors()
         if self.ctx.db is not None:
             self.state_cache.refresh_raid_targets_locked(limit=100)

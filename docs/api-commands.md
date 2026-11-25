@@ -67,6 +67,8 @@ Generated automatically from `CommandRegistry`.
 | `ship_ledger` | No | No | `ShipLedgerParams` | List chronological Built, Combat-Lost, and Settled ships with per-hull totals. |
 | `simulate_combat` | No | No | `SimulateCombatParams` | Run the 1:1 zero-rapidfire combat simulator. |
 | `space_pass_claim` | Yes | Yes | `SpacePassClaimParams` | Inspect or safely claim one completed Space Pass free reward (dry_run defaults to true). |
+| `specialization_spend` | Yes | Yes | `SpecializationSpendParams` | Inspect or safely spend one free specialization point on internalSpecs (dry_run defaults to true). |
+| `specialization_status` | Yes | No | `SpecializationStatusParams` | Read internalSpecs to inspect specialization tiers, free points, and clickable candidates. |
 | `spy` | Yes | Yes | `SpyParams` | Dispatch spy probe(s) to target coordinates. |
 | `station` | Yes | Yes | `StationParams` | Rebase ships permanently to another owned non-raid planet. |
 | `sync_economy` | Yes | Yes | `SyncEconomyParams` | Read live internalEconomy production percentages for a planet. |
@@ -739,6 +741,23 @@ Inspect or safely claim one completed Space Pass free reward (dry_run defaults t
 | `task` | `int | str` | Yes | — | — |
 | `planet_id` | `int | None` | No | `None` | min=1, max=9223372036854775807 |
 | `dry_run` | `bool` | No | `True` | — |
+
+## `specialization_spend`
+
+Inspect or safely spend one free specialization point on internalSpecs (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `path` | `str | None` | No | `None` | choices=miner/fleeter/researcher/alien |
+| `candidate_index` | `int | None` | No | `None` | min=0, max=1000 |
+| `dry_run` | `bool` | No | `True` | — |
+
+## `specialization_status`
+
+Read internalSpecs to inspect specialization tiers, free points, and clickable candidates.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 
 ## `spy`
 

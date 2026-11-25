@@ -217,6 +217,14 @@ def build_merchant() -> dict[str, Any]:
     }
 
 
+def build_specialization() -> dict[str, Any]:
+    return {
+        "tiers": {"miner": 0, "fleeter": 2, "researcher": 0, "alien": 0},
+        "earned_milestones": 2,
+        "reset_countdown": "12:21:33:15",
+    }
+
+
 def build_server(clock: FakeClock) -> FakeSpaceInvasionServer:
     return FakeSpaceInvasionServer(
         clock=clock,
@@ -235,6 +243,7 @@ def build_server(clock: FakeClock) -> FakeSpaceInvasionServer:
         galaxy_systems=build_galaxy(),
         spy_reports=build_spy_reports(),
         space_pass=build_space_pass(),
+        specialization=build_specialization(),
     )
 
 
@@ -495,6 +504,8 @@ API_STEPS: tuple[ApiStep, ...] = (
     ),
     _cmd("149c_apply_profile_safe", "apply_profile", profile="safe"),
     _cmd("149d_operator_alert_test", "operator_alert_test"),
+    _cmd("149e_specialization_status", "specialization_status"),
+    _cmd("149f_specialization_spend_dry", "specialization_spend", path="fleeter", dry_run=True),
 )
 
 

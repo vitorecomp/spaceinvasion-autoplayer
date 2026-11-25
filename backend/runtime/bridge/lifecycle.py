@@ -298,7 +298,7 @@ class BridgeLifecycleService:
         db = self._ctx.db
         if db is None or res.dry_run:
             return None
-        if res.executed and res.validated:
+        if res.executed and res.validated or res.action.kind == "SPECIALIZATION_SPEND":
             return None
         if res.action.kind == "MERCHANT_TRADE" and is_merchant_post_end_open_failure(
             get_merchant_status(self._ctx), res, now_ts=time.time()

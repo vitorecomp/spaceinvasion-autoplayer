@@ -41,6 +41,8 @@ from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_status, record_merchant_trade_outcome
 from backend.runtime.bridge.operator_alerts import notify_action_executed
 from backend.runtime.bridge.space_pass_auto import record_space_pass_claim_outcome
+from backend.runtime.bridge.specialization import note_specialization_tutorial_completed
+from backend.runtime.bridge.specialization_alerts import record_specialization_outcome
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import (
     is_universe_mismatch_blocked,
@@ -250,6 +252,24 @@ class ActionExecutionService:
                 self._lifecycle.persist_runtime_state()
             notify_action_executed(ctx, action_kind=res.action.kind)
 
+    def _note_tutorial_done_if_applicable(
+        self,
+        state: GameState,
+        res: ExecutionResult,
+        after_state: GameState | None,
+        *,
+        dry_run: bool,
+    ) -> None:
+        if not (res.executed and not dry_run and res.action.kind == "CLAIM_TUTORIAL"):
+            return
+        finished = (after_state is not None and after_state.tutorial is None) or (
+            state.tutorial is not None
+            and state.tutorial.total_steps > 0
+            and state.tutorial.step >= state.tutorial.total_steps
+        )
+        if finished:
+            note_specialization_tutorial_completed(self._ctx)
+
     def _execute_and_summarize(
         self,
         cmd: str,
@@ -315,6 +335,7 @@ class ActionExecutionService:
             source=source,
         )
         record_space_pass_claim_outcome(ctx, client, res, dry_run=dry_run)
+        record_specialization_outcome(ctx, res, dry_run=dry_run, state=state)
         after_state, after_plan = refresh_after_state_and_plan(
             ctx,
             self._state_cache,
@@ -325,6 +346,7 @@ class ActionExecutionService:
             dry_run=dry_run,
             return_home=return_home,
         )
+        self._note_tutorial_done_if_applicable(state, res, after_state, dry_run=dry_run)
         if self._hooks.on_publish_snapshot is not None:
             self._hooks.on_publish_snapshot()
         return build_execution_summary(
