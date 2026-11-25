@@ -84,6 +84,9 @@ from backend.planner.heuristics._hub_convoy import (
 from backend.planner.heuristics._hub_lender import (
     summarize_hub_lender as summarize_hub_lender,
 )
+from backend.planner.heuristics._opening import (
+    append_opening_table_actions as append_opening_table_actions,
+)
 from backend.planner.heuristics._queues import (
     _count_planet_building_queues as _count_planet_building_queues,
 )
@@ -303,6 +306,7 @@ __all__ = [
     "THERMOSOLAR_PLANT",
     "WEAPONS_FACTORY",
     "PlannedAction",
+    "append_opening_table_actions",
     "attach_action_etas",
     "compute_infra_transport_targets",
     "compute_raid_cargo_target",

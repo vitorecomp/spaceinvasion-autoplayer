@@ -43,6 +43,7 @@ SAFE_PROFILE_VALUES: Mapping[str, object] = MappingProxyType(
         "allow_alien_attacks": False,
         "allow_pvp_in_az": False,
         "solar_cells_mode": "off",
+        "opening_table_enabled": False,
     }
 )
 
@@ -70,6 +71,7 @@ AUTONOMOUS_PROFILE_VALUES: Mapping[str, object] = MappingProxyType(
         "allow_alien_attacks": False,
         "allow_pvp_in_az": False,
         "solar_cells_mode": "off",
+        "opening_table_enabled": True,
     }
 )
 
