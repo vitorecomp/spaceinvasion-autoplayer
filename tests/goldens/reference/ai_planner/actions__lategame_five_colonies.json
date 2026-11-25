@@ -36,41 +36,6 @@
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&buildingID=12&sid=goldensid0001#12",
-   "cost": {
-    "kryptonite": 0,
-    "metal": 204800,
-    "pig_iron": 512000,
-    "spice": 0
-   },
-   "duration_seconds": 878.43,
-   "duration_text": "14m 38s",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P1",
-   "reason": "AI-Planner #3: build Metal warehouse L9",
-   "target_id": 12,
-   "target_level": 9,
-   "target_name": "Metal warehouse",
-   "total_eta": "15m",
-   "total_hours": 0.244009,
-   "total_seconds": 878.43,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": null,
    "cost": {
     "kryptonite": 493614,
@@ -94,7 +59,7 @@
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "priority": "P1",
-   "reason": "AI-Planner #5: build Pig iron mine L25 (payback 4.0d)",
+   "reason": "AI-Planner #4: build Pig iron mine L25 (payback 4.0d)",
    "target_id": 1,
    "target_level": 25,
    "target_name": "Pig iron mine",
@@ -104,6 +69,41 @@
    "wait_eta": "5.9h",
    "wait_hours": 5.931864,
    "wait_seconds": 21354.71
+  },
+  {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 1125488,
+    "metal": 0,
+    "pig_iron": 3511521,
+    "spice": 0
+   },
+   "duration_seconds": 6142.37,
+   "duration_text": "1h 42m",
+   "eta_bottleneck": "pig_iron",
+   "executable_now": false,
+   "kind": "WAIT_RESOURCES",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 661521,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P1",
+   "reason": "AI-Planner #8: build Pig iron mine L27 (payback 6.1d)",
+   "target_id": 1,
+   "target_level": 27,
+   "target_name": "Pig iron mine",
+   "total_eta": "8.2h",
+   "total_hours": 8.154151,
+   "total_seconds": 29354.94,
+   "wait_eta": "6.4h",
+   "wait_hours": 6.447938,
+   "wait_seconds": 23212.58
   },
   {
    "action_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=goldensid0001",
@@ -129,7 +129,7 @@
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "priority": "P1",
-   "reason": "AI-Planner #38: research Mining technology L12 (payback 9.2d)",
+   "reason": "AI-Planner #33: research Mining technology L12 (payback 9.2d)",
    "target_id": 1,
    "target_level": 12,
    "target_name": "Mining technology",
@@ -258,9 +258,9 @@
  "fill_actions": [],
  "summary": {
   "by_kind": {
-   "BUILD": 2,
+   "BUILD": 1,
    "RESEARCH": 1,
-   "WAIT_RESOURCES": 1
+   "WAIT_RESOURCES": 2
   },
   "by_planet_id": {
    "20001": 2,
@@ -270,7 +270,7 @@
   "by_priority": {
    "P1": 4
   },
-  "executable_now": 3,
+  "executable_now": 2,
   "first_executable": {
    "kind": "BUILD",
    "planet_id": 20004,

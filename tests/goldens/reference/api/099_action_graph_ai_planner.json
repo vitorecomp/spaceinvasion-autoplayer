@@ -13,6 +13,7 @@
   "action_graph": {
    "active_config": {
     "action_batch_interval_seconds": 120,
+    "ai_accelerator_payback_enabled": true,
     "ai_adaptive_execution": false,
     "ai_pig_build_value_enabled": true,
     "ai_resource_spare_pct": 10.0,
@@ -366,6 +367,7 @@
    ],
    "effective_config": {
     "action_batch_interval_seconds": 120,
+    "ai_accelerator_payback_enabled": true,
     "ai_adaptive_execution": false,
     "ai_pig_build_value_enabled": true,
     "ai_resource_spare_pct": 10.0,

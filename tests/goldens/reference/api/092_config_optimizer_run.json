@@ -116,6 +116,7 @@
     }
    ],
    "meta_parameters": {
+    "ai_accelerator_payback_enabled": true,
     "ai_slot_saturation_enabled": true,
     "allow_demolition": false,
     "catalogue_grid_size": 64,

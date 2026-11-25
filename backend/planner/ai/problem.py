@@ -11,6 +11,7 @@ from backend.planner._starbase_pig_value import compute_hub_metal_reserve_shortf
 from backend.planner.ai._payback_expand import (
     expand_payback_candidates,
     expand_starbase_capacity_target,
+    tag_accelerator_metadata,
     tag_payback_extra_steps,
 )
 from backend.planner.ai._problem_in_progress import _extract_live_in_progress_state
@@ -19,8 +20,8 @@ from backend.planner.ai._problem_planets import (
     _extract_target_buildings,
     _match_live_planet,
     resolve_problem_planets,
+    summarize_problem_meta,
 )
-from backend.planner.ai._problem_queues import summarize_blast_furnace_entries
 from backend.planner.ai._problem_steps import (
     _path_requirements,
     aggregate_start_stock,
@@ -94,32 +95,6 @@ def _select_central_and_lab_planets(problem_planets: Sequence[dict[str, object]]
     return central, lab
 
 
-def _summarize_problem_meta(
-    problem_planets: Sequence[Mapping[str, object]],
-) -> tuple[dict[str, object], dict[str, dict[str, int]]]:
-    init_bf = summarize_blast_furnace_entries(
-        [
-            {
-                "planet_index": coerce_int(p["index"], 0),
-                "planet_id": coerce_int(p["planet_id"], 0),
-                "coords": str(p["coords"]),
-                "name": str(p["name"]),
-                "b2_level": coerce_int(p["levels"].get("b2", 0) if isinstance(p["levels"], Mapping) else 0, 0),
-                "initial_pct": coerce_int(p.get("blast_furnace_pct"), 0),
-                "rate_known": bool(p.get("blast_furnace_rate_known", False)),
-            }
-            for p in problem_planets
-            if bool(p.get("founded"))
-        ]
-    )
-    demo_by_pid = {
-        str(coerce_int(p["planet_id"], 0)): {str(bk): max(0, coerce_int(lvl, 0)) for bk, lvl in df.items()}
-        for p in problem_planets
-        if isinstance((df := p.get("demolish_floors")), Mapping) and df and coerce_int(p["planet_id"], 0) > 0
-    }
-    return init_bf, demo_by_pid
-
-
 def _make_base_hours_fn() -> Callable[[str, int], float]:
     base_times: dict[str, dict[int, float]] = {}
 
@@ -165,6 +140,7 @@ def _assemble_problem_payload(
     in_flight: Sequence[Mapping[str, object]],
     use_measured_travel_law: bool = True,
     pig_build_value_enabled: bool = True,
+    accelerator_payback_enabled: bool = False,
     hub_metal_reserve_shortfall: float = 0.0,
     slot_saturation_payload: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
@@ -173,7 +149,7 @@ def _assemble_problem_payload(
     emp_ships, fb_dist, fb_factor, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec = compute_transport_matrices(
         problem_planets, owned_normal, research_now, use_measured_travel_law=use_measured_travel_law
     )
-    init_bf, demo_by_pid = _summarize_problem_meta(problem_planets)
+    init_bf, demo_by_pid = summarize_problem_meta(problem_planets)
     return {
         **(dict(slot_saturation_payload) if slot_saturation_payload is not None else {}),
         "speedup_factor": speedup,
@@ -195,6 +171,7 @@ def _assemble_problem_payload(
         "fallback_time_factor": fb_factor,
         "use_measured_travel_law": bool(use_measured_travel_law),
         "pig_build_value_enabled": bool(pig_build_value_enabled),
+        "accelerator_payback_enabled": bool(accelerator_payback_enabled),
         "hub_metal_reserve_shortfall": round(max(0.0, float(hub_metal_reserve_shortfall)), 2),
         "travel_seconds": t_sec,
         "travel_hours": t_hrs,
@@ -243,6 +220,8 @@ def _build_problem_steps(
     solar_settings: game_data.SolarSettings | None,
     expand_economy_beyond_targets: bool,
     starbase_config: object | None,
+    owned_normal: Sequence[PlanetLike],
+    accelerator_payback_enabled: bool,
 ) -> list[dict[str, object]]:
     in_prog_b_max, in_prog_r_max = apply_in_progress_floors(
         problem_planets, research_target, in_prog_builds, in_prog_res
@@ -255,6 +234,7 @@ def _build_problem_steps(
             research_target=research_target,
             in_prog_b_max=in_prog_b_max,
             in_prog_r_max=in_prog_r_max,
+            expand_accelerators=accelerator_payback_enabled,
         )
         if expand_economy_beyond_targets
         else dict(research_target)
@@ -289,6 +269,14 @@ def _build_problem_steps(
         base_hours=base_hours,
         speedup=speedup,
     )
+    if accelerator_payback_enabled:
+        tag_accelerator_metadata(
+            steps,
+            problem_planets,
+            state=state,
+            owned_normal=owned_normal,
+            starbase_config=starbase_config,
+        )
     if expand_economy_beyond_targets:
         tag_payback_extra_steps(steps, problem_planets, co_research_target)
     return steps
@@ -308,6 +296,7 @@ def build_path_problem(
     use_measured_travel_law: bool = True,
     pig_build_value_enabled: bool = True,
     slot_saturation_enabled: bool = False,
+    accelerator_payback_enabled: bool = False,
     attack_telemetry: Mapping[str, object] | None = None,
     fixed_income: Mapping[str, float] | None = None,
     slot_income: Mapping[str, float] | None = None,
@@ -360,6 +349,8 @@ def build_path_problem(
         solar_settings=solar_settings,
         expand_economy_beyond_targets=expand_economy_beyond_targets,
         starbase_config=starbase_config,
+        owned_normal=owned_normal,
+        accelerator_payback_enabled=accelerator_payback_enabled,
     )
     return _assemble_problem_payload(
         state=state,
@@ -378,6 +369,7 @@ def build_path_problem(
         in_flight=in_flight,
         use_measured_travel_law=use_measured_travel_law,
         pig_build_value_enabled=pig_build_value_enabled,
+        accelerator_payback_enabled=accelerator_payback_enabled,
         hub_metal_reserve_shortfall=compute_hub_metal_reserve_shortfall(state, starbase_config),
         slot_saturation_payload=sat_payload,
     )

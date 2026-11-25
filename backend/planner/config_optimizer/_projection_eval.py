@@ -239,6 +239,8 @@ def _score_building_weight(
     if bk == "b7" and c_l < min(t_l, 12):
         return 1600.0
     if bk == "b17":
+        if cfg.accelerator_payback_enabled:
+            return 2600.0 if bn == "shipyards" else 35.0
         return 2600.0 if bn == "shipyards" else 420.0
     if bk == "b8" and any(int(cur_res[rk]) < int(tgt_res[rk]) for rk in tgt_res):
         return 750.0

@@ -10,6 +10,7 @@
  "response": {
   "active": {
    "params": {
+    "ai_accelerator_payback_enabled": true,
     "ai_slot_saturation_enabled": true,
     "allow_demolition": false,
     "catalogue_grid_size": 64,
@@ -163,6 +164,7 @@
      }
     ],
     "meta_parameters": {
+     "ai_accelerator_payback_enabled": true,
      "ai_slot_saturation_enabled": true,
      "allow_demolition": false,
      "catalogue_grid_size": 64,
@@ -1368,6 +1370,7 @@
    "20003": "Outpost Two"
   },
   "default_params": {
+   "ai_accelerator_payback_enabled": true,
    "ai_slot_saturation_enabled": true,
    "allow_demolition": false,
    "catalogue_grid_size": 25000,
@@ -1465,6 +1468,7 @@
     "id": 1,
     "limiting_factor": "metal",
     "params": {
+     "ai_accelerator_payback_enabled": true,
      "ai_slot_saturation_enabled": true,
      "allow_demolition": false,
      "catalogue_grid_size": 64,

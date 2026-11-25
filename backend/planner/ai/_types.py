@@ -73,6 +73,7 @@ DEFAULT_AI_PLANNER_PARAMS: dict[str, object] = {
     "ai_use_measured_travel_law": True,
     "ai_pig_build_value_enabled": True,
     "ai_slot_saturation_enabled": True,
+    "ai_accelerator_payback_enabled": True,
     "planner_valuation": "starbase",
     "payback_window_days": 14.0,
 }

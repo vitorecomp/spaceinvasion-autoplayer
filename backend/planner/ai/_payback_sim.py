@@ -212,7 +212,7 @@ def evaluate_offer_with_payback(
     """Rank an offer (with optional accelerator bundles) and enforce the Starbase payback cutoff."""
     rank = rank_fn(sim, added, price, urgent, own_hours + other_hours, income_value)
     cur_dur = own_hours + other_hours
-    if own_hours > 0.0 and added > 0.0:
+    if own_hours > 0.0 and added > 0.0 and not (sim.accelerator_payback_enabled and sim.payback_window_hours > 0.0):
         for acc in accelerators:
             if acc.step in enablers:
                 continue

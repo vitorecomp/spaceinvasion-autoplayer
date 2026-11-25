@@ -178,6 +178,7 @@ def prepare_config_opt_params(
         base_params["solar_vs_fusion_cost_ratio"] = live_solar.vs_fusion_cost_ratio
         base_params["solar_cells_max_per_planet"] = live_solar.max_per_planet
     base_params["ai_slot_saturation_enabled"] = bool(cfg.ai_slot_saturation_enabled)
+    base_params["ai_accelerator_payback_enabled"] = bool(cfg.ai_accelerator_payback_enabled)
     if isinstance(params, Mapping):
         base_params.update(dict(params))
         if "planet_specializations" in params:

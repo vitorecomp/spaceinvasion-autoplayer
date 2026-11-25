@@ -39,6 +39,28 @@ AI_POLICY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="ai_accelerator_payback_enabled",
+        title="AI-Planner Accelerator (b17/b7) Payback Gate",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · Boolean toggle",
+        summary=(
+            "Value Microsystem accelerator (b17) and Development center (b7) by measured shipyard binding and "
+            "queue/funding-paced builder speed instead of unmeasured heuristics."
+        ),
+        mechanics_help=(
+            "When enabled (default) in Starbase payback mode, Microsystem accelerator (b17) and Development center "
+            "(b7) upgrades are admitted only when measured value within the payback window meets cost: (a) shipyard "
+            "throughput gain only where the 72h order ledger + queue binds and demand exceeds planned capacity (b17), "
+            "plus (b) causal builder-hours saved times accelerated hourly output across viable steps under queue and "
+            "per-planet funding pacing. Also expands eligible b17=0..1 colonies toward L2 while each level passes, "
+            "while keeping Starbase capacity and Teleporter pair (b17=2) prerequisites exempt. Turn off to restore "
+            "legacy speed_weight prioritization."
+        ),
+    ),
+    SettingSpec(
         key="transport_dispatch_delay_minutes",
         title="AI-Planner Transport Dispatch Delay (min)",
         group="runtime",

@@ -299,6 +299,7 @@ def _normalize_params(raw_params: Mapping[str, object] | None) -> dict[str, obje
     merged["manual_planet_configs"] = normalize_manual_planet_configs_map(merged.get("manual_planet_configs"))
     merged["preserve_previous_specializations"] = bool(merged.get("preserve_previous_specializations", True))
     merged["ai_slot_saturation_enabled"] = safe_cfg_bool(merged.get("ai_slot_saturation_enabled"), True)
+    merged["ai_accelerator_payback_enabled"] = safe_cfg_bool(merged.get("ai_accelerator_payback_enabled"), True)
     merged["specialization_switch_threshold_pct"] = (
         max(0.0, min(100.0, raw_thresh)) if math.isfinite(raw_thresh) else 0.5
     )

@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.coercion import coerce_int, coerce_optional_int
 from backend.core.coords import normalize_coords
+from backend.planner.ai._problem_queues import summarize_blast_furnace_entries
 from backend.planner.ai._types import PlanetLike, resources_tuple
 from backend.planner.config_optimizer import normalize_planet_name
 
@@ -280,3 +281,30 @@ def resolve_problem_planets(
     if not problem_planets:
         raise ValueError("No matching planets between GameState and target_config")
     return problem_planets, used_ids
+
+
+def summarize_problem_meta(
+    problem_planets: Sequence[Mapping[str, object]],
+) -> tuple[dict[str, object], dict[str, dict[str, int]]]:
+    """Summarize initial Blast Furnace status and demolition floors across problem planets."""
+    init_bf = summarize_blast_furnace_entries(
+        [
+            {
+                "planet_index": coerce_int(p["index"], 0),
+                "planet_id": coerce_int(p["planet_id"], 0),
+                "coords": str(p["coords"]),
+                "name": str(p["name"]),
+                "b2_level": coerce_int(p["levels"].get("b2", 0) if isinstance(p["levels"], Mapping) else 0, 0),
+                "initial_pct": coerce_int(p.get("blast_furnace_pct"), 0),
+                "rate_known": bool(p.get("blast_furnace_rate_known", False)),
+            }
+            for p in problem_planets
+            if bool(p.get("founded"))
+        ]
+    )
+    demo_by_pid = {
+        str(coerce_int(p["planet_id"], 0)): {str(bk): max(0, coerce_int(lvl, 0)) for bk, lvl in df.items()}
+        for p in problem_planets
+        if isinstance((df := p.get("demolish_floors")), Mapping) and df and coerce_int(p["planet_id"], 0) > 0
+    }
+    return init_bf, demo_by_pid
