@@ -85,7 +85,7 @@ def match_in_flight_classes(state: GameState, recent_classes: object) -> tuple[d
         mission = _classify_queue_mission(job)
         dest_c = extract_coords_from_text(str(job.name or ""))
         matched_class: str | None = None
-        if mission == "TRANSPORT":
+        if mission in ("ATTACK", "TRANSPORT"):
             matched_class = "high"
         if matched_class is None:
             for idx, rec in enumerate(recent_list):
