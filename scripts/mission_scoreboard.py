@@ -1,0 +1,631 @@
+#!/usr/bin/env python3
+"""Read-only per-UTC-day mission scoreboard and gate/page economics from PostgreSQL.
+
+Reports, for each UTC day in `[--since, --until)` (default: last `--days 7` UTC days) plus a
+window-level gate-economics header:
+  1. Starbases ordered, finished, docked, and idle-funded shipyard hours (G1)
+  2. Raid loot, battle wins/losses, and executed ATTACK launches
+  3. Builder-wait share per colony and what resource was missing (G3)
+  4. Pages by purpose, folding uncounted `GalaxyStepper` system loads into `galaxy` (G2)
+  5. Gates, clipped hours stopped, resume-to-first-action latency, resources lost/gate, & page cost (G2)
+  6. Fleet slots by class (`high` / `low` / `max_slots`) and mission breakdown
+  7. Hub loans vs Hub convoys (flights, cargo, and 6h return churn)
+  8. Settings changed by hand vs automatic hot-reload hydrations, plus clean-day streak (G5)
+
+Exit codes: 0 scoreboard printed, 1 connection or SQL error, 2 bad arguments.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Mapping, Sequence
+import datetime as dt
+import json
+import logging
+import math
+from pathlib import Path
+import sys
+from typing import Protocol
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts._mission_scoreboard_metrics import (  # noqa: E402
+    CHURN_RETURN_WINDOW_SECONDS,
+    BattleRow,
+    ColonySampleRow,
+    ConfigHistoryRow,
+    GateEventRow,
+    LootBucketRow,
+    SlotSampleRow,
+    StarbaseOrderRow,
+    StarbaseSampleRow,
+    TransportRow,
+    build_utc_days,
+    builder_waits_for_day,
+    default_since_for_days,
+    extract_manual_config_changes,
+    gate_economics_summary,
+    gates_for_period,
+    hub_logistics_for_day,
+    manual_settings_for_day,
+    manual_settings_streak,
+    pages_with_galaxy_for_period,
+    pair_gate_intervals,
+    parse_utc,
+    raids_for_day,
+    running_income_stats,
+    slots_for_day,
+    starbases_for_day,
+)
+from scripts._plan_outcomes_metrics import RESOURCES, PageSample, Period, SeriesRow  # noqa: E402
+
+LOG = logging.getLogger("mission_scoreboard")
+EXIT_OK, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
+_LEAD_SECONDS: float = 7200.0
+_STARBASE_SHIP_ID: int = 16
+
+
+class _CursorLike(Protocol):
+    def fetchall(self) -> list[tuple[object, ...]]: ...
+
+
+class _ConnLike(Protocol):
+    def execute(self, query: str, params: Sequence[object] | None = None) -> _CursorLike: ...
+
+
+def _f(value: object, default: float = float("nan")) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        out = float(str(value))
+    except ValueError:
+        return default
+    return out if math.isfinite(out) else default
+
+
+def _json_obj(value: object) -> dict[str, object]:
+    if isinstance(value, Mapping):
+        return {str(k): v for k, v in value.items()}
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return {}
+        if isinstance(parsed, Mapping):
+            return {str(k): v for k, v in parsed.items()}
+    return {}
+
+
+def _json_float_map(value: object) -> dict[str, float]:
+    return {k: _f(v, 0.0) for k, v in _json_obj(value).items()}
+
+
+def _emit(line: str = "") -> None:
+    sys.stdout.write(f"{line}\n")
+
+
+def _json_safe(value: object) -> object:
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Mapping):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, list[tuple[object, ...]]]:
+    """Read every non-session PostgreSQL projection needed for `[lo, hi)` in a single pass."""
+    span: Sequence[object] = (lo - _LEAD_SECONDS, hi)
+    exact: Sequence[object] = (lo, hi)
+    act_span: Sequence[object] = (lo - _LEAD_SECONDS, hi + CHURN_RETURN_WINDOW_SECONDS)
+    until_only: Sequence[object] = (hi,)
+    queries: dict[str, tuple[str, Sequence[object]]] = {
+        "series": (
+            "SELECT recorded_at, active_builders, pig_iron_per_hour, metal_per_hour, kryptonite_per_hour, "
+            "spice_per_hour FROM hourly_production_history WHERE recorded_at >= %s AND recorded_at < %s "
+            "ORDER BY minute_bucket",
+            span,
+        ),
+        "loot": (
+            "SELECT hour_bucket, stolen_total, recycled_total FROM loot_recycle_hourly "
+            "WHERE hour_bucket >= %s AND hour_bucket < %s ORDER BY hour_bucket",
+            span,
+        ),
+        "battles": (
+            "SELECT ts, coalesce(outcome, '') AS outcome, pig_iron, metal, kryptonite, spice, "
+            "coalesce(attacker_lost_spice, 0) AS attacker_lost_spice "
+            "FROM battle_reports WHERE ts >= %s AND ts < %s ORDER BY ts, id",
+            exact,
+        ),
+        "actions": (
+            "SELECT ts, kind, coalesce(planet_id, 0) AS planet_id, coalesce(planet_coords, '') AS planet_coords, "
+            "coalesce(target_id, 0) AS target_id, coalesce(target_level, 0) AS target_level, "
+            "coalesce(target_name, '') AS target_name, coalesce(reason, '') AS reason, "
+            "details_json::text AS details_txt "
+            "FROM action_history WHERE executed = 1 AND dry_run = 0 AND ts >= %s AND ts < %s ORDER BY ts, id",
+            act_span,
+        ),
+        "empire_samples": (
+            "SELECT ts, coalesce(empire_json->>'binding', '') AS binding, "
+            "coalesce(empire_json->'runtime'->>'boot_id', '') AS boot_id, "
+            "(empire_json->'pages'->'by_purpose')::text AS pages_txt, "
+            "(empire_json->'starbases')::text AS starbases_txt, "
+            "(empire_json->'starbase_shipyards')::text AS shipyards_txt, "
+            "(empire_json->'slot_yardstick')::text AS yardstick_txt, "
+            "(empire_json->'fleet')::text AS fleet_txt "
+            "FROM plan_eval_samples WHERE ts >= %s AND ts < %s ORDER BY ts, id",
+            span,
+        ),
+        "colony_samples": (
+            "SELECT s.ts, coalesce((c->>'planet_id')::bigint, 0) AS planet_id, "
+            "coalesce(c->>'coords', '') AS coords, coalesce(c->>'state', '') AS state, "
+            "(c->'next'->'missing')::text AS missing_txt, (c->'stock')::text AS stock_txt, "
+            "coalesce((c->'ships'->>'s16')::int, 0) AS s16 "
+            "FROM plan_eval_samples s, jsonb_array_elements(s.colonies_json) c "
+            "WHERE s.ts >= %s AND s.ts < %s ORDER BY s.ts, coalesce(c->>'coords', '')",
+            span,
+        ),
+        "snapshot_starbases": (
+            "SELECT s.ts, "
+            "coalesce((SELECT sum(coalesce((pl->'ships'->>'s16')::int, 0)) "
+            "FROM jsonb_array_elements(coalesce(s.state_json->'planets', '[]'::jsonb)) pl), 0) AS docked_s16, "
+            "coalesce((SELECT sum(coalesce((fl->'ships'->>'s16')::int, 0)) "
+            "FROM jsonb_array_elements(coalesce(s.state_json->'fleets', '[]'::jsonb)) fl "
+            "WHERE coalesce((fl->>'is_hostile')::boolean, false) = false "
+            "AND coalesce((fl->>'is_return')::boolean, false) = false), 0) AS inflight_s16 "
+            "FROM state_snapshots s WHERE s.ts >= %s AND s.ts < %s ORDER BY s.ts, s.id",
+            span,
+        ),
+        "gate_events": (
+            "SELECT ts, kind FROM runtime_events WHERE kind IN ('gate_detected', 'gate_cleared') AND ts < %s "
+            "ORDER BY ts, id",
+            until_only,
+        ),
+        "galaxy_scans": (
+            "SELECT ts FROM galaxy_scan_history WHERE ts >= %s AND ts < %s ORDER BY ts",
+            span,
+        ),
+        "config_history": (
+            "SELECT id, ts, config_json::text FROM config_history WHERE ts < %s ORDER BY id",
+            until_only,
+        ),
+    }
+    return {name: conn.execute(sql, params).fetchall() for name, (sql, params) in queries.items()}
+
+
+def _unpack_actions(
+    raw_rows: Sequence[tuple[object, ...]],
+) -> tuple[list[StarbaseOrderRow], list[float], list[float], list[TransportRow]]:
+    from backend.core.coords import extract_coords_from_text, normalize_coords
+
+    sb_orders: list[StarbaseOrderRow] = []
+    attack_ts: list[float] = []
+    all_ts: list[float] = []
+    transports: list[TransportRow] = []
+    for row in raw_rows:
+        ts = _f(row[0], 0.0)
+        kind = str(row[1] or "").upper()
+        pid = int(_f(row[2], 0.0))
+        p_coords = str(row[3] or "")
+        tid = int(_f(row[4], 0.0))
+        tlvl = int(_f(row[5], 0.0))
+        tname = str(row[6] or "")
+        reason = str(row[7] or "")
+        details = _json_obj(row[8])
+        all_ts.append(ts)
+        if kind == "ATTACK":
+            attack_ts.append(ts)
+        elif kind == "BUILD_SHIP":
+            ship_id = int(_f(details.get("ship_id"), float(tid)))
+            if ship_id == _STARBASE_SHIP_ID or "starbase" in tname.lower():
+                qty = max(1, int(_f(details.get("quantity"), float(max(1, tlvl)))))
+                sb_orders.append((ts, qty))
+        elif kind == "TRANSPORT":
+            plan = _json_obj(details.get("plan"))
+            ptag = str(plan.get("tag") or "")
+            preason = str(plan.get("reason") or "")
+            if reason.startswith("Hub loan:") or ptag == "hub_lender" or preason.startswith("Hub loan:"):
+                cls = "loan"
+            elif reason.startswith("Hub convoy:") or ptag == "hub_convoy" or preason.startswith("Hub convoy:"):
+                cls = "convoy"
+            else:
+                cls = "other"
+            cost_raw = details.get("cost") if isinstance(details.get("cost"), Mapping) else plan.get("cost")
+            cargo = _json_float_map(cost_raw)
+            orig_c = normalize_coords(p_coords or extract_coords_from_text(preason) or extract_coords_from_text(reason))
+            dest_c = normalize_coords(
+                extract_coords_from_text(tname) or extract_coords_from_text(preason) or extract_coords_from_text(reason)
+            )
+            rt_s = _f(details.get("flight_seconds_round_trip"), 0.0)
+            transports.append((ts, pid, orig_c, tid, dest_c, cls, cargo, rt_s))
+    return sb_orders, attack_ts, all_ts, transports
+
+
+def _is_idle_funded_shipyard(
+    sb_map: Mapping[str, object],
+    sy_summary: Mapping[str, object],
+    stocks_at_ts: Mapping[int, Mapping[str, float]],
+    starbase_cost: Mapping[str, float],
+) -> bool:
+    phase = str(sb_map.get("phase") or "")
+    if phase not in ("squadron", "sink"):
+        return False
+    raw_sys = sb_map.get("shipyards")
+    if not isinstance(raw_sys, Sequence) or isinstance(raw_sys, (str, bytes)):
+        return False
+    stock_sb = _f(sy_summary.get("stock_starbases"), 0.0)
+    for item in raw_sys:
+        if not isinstance(item, Mapping) or int(_f(item.get("queued_s16"), 0.0)) > 0:
+            continue
+        pid = int(_f(item.get("planet_id"), 0.0))
+        p_stock = stocks_at_ts.get(pid)
+        if p_stock is not None:
+            if all(p_stock.get(r, 0.0) >= starbase_cost.get(r, 0.0) for r in RESOURCES):
+                return True
+        elif bool(item.get("is_hub")) and stock_sb >= 1.0:
+            return True
+    return False
+
+
+def _unpack_samples(
+    empire_rows: Sequence[tuple[object, ...]],
+    colony_rows: Sequence[tuple[object, ...]],
+    snapshot_sb_rows: Sequence[tuple[object, ...]],
+    starbase_cost: Mapping[str, float],
+) -> tuple[
+    list[tuple[float, str]],
+    list[PageSample],
+    list[StarbaseSampleRow],
+    list[SlotSampleRow],
+    list[ColonySampleRow],
+]:
+    stocks_by_ts: dict[float, dict[int, dict[str, float]]] = {}
+    s16_by_ts: dict[float, int] = {}
+    colonies: list[ColonySampleRow] = []
+    for crow in colony_rows:
+        cts = _f(crow[0], 0.0)
+        pid = int(_f(crow[1], 0.0))
+        coords = str(crow[2] or "")
+        state = str(crow[3] or "")
+        missing = _json_float_map(crow[4])
+        stock = _json_float_map(crow[5])
+        s16 = max(0, int(_f(crow[6], 0.0)))
+        stocks_by_ts.setdefault(cts, {})[pid] = stock
+        s16_by_ts[cts] = s16_by_ts.get(cts, 0) + s16
+        colonies.append((cts, pid, coords, state, missing))
+
+    bindings: list[tuple[float, str]] = []
+    pages: list[PageSample] = []
+    sb_samples: list[StarbaseSampleRow] = []
+    slots: list[SlotSampleRow] = []
+    for erow in empire_rows:
+        ts = _f(erow[0], 0.0)
+        bindings.append((ts, str(erow[1] or "")))
+        if erow[3] is not None:
+            pages.append((ts, str(erow[2] or ""), _json_float_map(erow[3])))
+        sb_map = _json_obj(erow[4])
+        sy_map = _json_obj(erow[5])
+        if sb_map:
+            idle_funded = _is_idle_funded_shipyard(sb_map, sy_map, stocks_by_ts.get(ts, {}), starbase_cost)
+            sb_samples.append(
+                (
+                    ts,
+                    int(_f(sb_map.get("docked"), 0.0)),
+                    int(_f(sb_map.get("in_flight"), 0.0)),
+                    int(_f(sb_map.get("queued"), 0.0)),
+                    str(sb_map.get("phase") or ""),
+                    idle_funded,
+                )
+            )
+        elif ts in s16_by_ts:
+            sb_samples.append((ts, s16_by_ts[ts], 0, 0, "waiting_research", False))
+
+        ys_map = {k: _f(v) for k, v in _json_obj(erow[6]).items() if math.isfinite(_f(v))}
+        fleet_map = _json_obj(erow[7])
+        raw_missions = _json_obj(fleet_map.get("missions"))
+        ms_counts: dict[str, float] = {}
+        for m_name, m_val in raw_missions.items():
+            m_obj = _json_obj(m_val)
+            ms_counts[m_name] = _f(m_obj.get("fleets"), 0.0)
+        slots.append((ts, ys_map, ms_counts))
+
+    if not sb_samples and snapshot_sb_rows:
+        for srow in snapshot_sb_rows:
+            sb_samples.append((_f(srow[0], 0.0), int(_f(srow[1], 0.0)), int(_f(srow[2], 0.0)), 0, "", False))
+    return bindings, pages, sb_samples, slots, colonies
+
+
+def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -> dict[str, object]:
+    """Compute the per-UTC-day mission scoreboard and rolling gate economics from one read-only pass."""
+    from backend.core import catalog as game_data
+
+    lo, hi = days[0].start, days[-1].end
+    raw = read_scoreboard_rows(conn, lo, hi)
+    sb_info = game_data.SHIPS.get(game_data.SHIP_SLUG_BY_KEY.get(f"s{_STARBASE_SHIP_ID}", ""), {})
+    sb_cost = _json_float_map(sb_info.get("cost"))
+
+    series: list[SeriesRow] = [
+        (_f(r[0], 0.0), int(_f(r[1], 0.0)), _f(r[2], 0.0), _f(r[3], 0.0), _f(r[4], 0.0), _f(r[5], 0.0))
+        for r in raw["series"]
+    ]
+    loot: list[LootBucketRow] = [(_f(r[0], 0.0), _f(r[1], 0.0), _f(r[2], 0.0)) for r in raw["loot"]]
+    battles: list[BattleRow] = [
+        (
+            _f(r[0], 0.0),
+            str(r[1] or ""),
+            _f(r[2], 0.0),
+            _f(r[3], 0.0),
+            _f(r[4], 0.0),
+            _f(r[5], 0.0),
+            _f(r[6], 0.0),
+        )
+        for r in raw["battles"]
+    ]
+    sb_orders, attack_ts, all_action_ts, transports = _unpack_actions(raw["actions"])
+    bindings, page_samples, sb_samples, slot_samples, colonies = _unpack_samples(
+        raw["empire_samples"], raw["colony_samples"], raw["snapshot_starbases"], sb_cost
+    )
+    gate_events: list[GateEventRow] = [(_f(r[0], 0.0), str(r[1] or "")) for r in raw["gate_events"]]
+    intervals = pair_gate_intervals(gate_events, until=until)
+    gscan_ts = [_f(r[0], 0.0) for r in raw["galaxy_scans"]]
+    cfg_rows: list[ConfigHistoryRow] = [
+        (int(_f(r[0], 0.0)), _f(r[1], 0.0), _json_obj(r[2])) for r in raw["config_history"]
+    ]
+    manual_changes, hydrations = extract_manual_config_changes(cfg_rows)
+
+    day_out: list[dict[str, object]] = []
+    for day in days:
+        inc = running_income_stats(series, loot, day)
+        pg = pages_with_galaxy_for_period(page_samples, gscan_ts, day, running_hours=inc["running_hours"])
+        pg_total = _f(pg.get("total"))
+        gt = gates_for_period(
+            intervals,
+            all_action_ts,
+            day,
+            pages_total=pg_total,
+            fleet_income_per_run_h=inc["fleet_per_running_hour"],
+            total_income_per_run_h=inc["total_per_running_hour"],
+        )
+        day_out.append(
+            {
+                "date": day.label,
+                "start": day.start,
+                "end": day.end,
+                "hours": day.hours,
+                "running_hours": inc["running_hours"],
+                "income_per_running_hour": {
+                    "mines": inc["mines_per_running_hour"],
+                    "fleet": inc["fleet_per_running_hour"],
+                    "total": inc["total_per_running_hour"],
+                },
+                "starbases": starbases_for_day(sb_orders, sb_samples, day),
+                "raids": raids_for_day(attack_ts, battles, day),
+                "builders": builder_waits_for_day(colonies, bindings, day),
+                "pages": pg,
+                "gates": gt,
+                "slots": slots_for_day(slot_samples, day),
+                "hub_logistics": hub_logistics_for_day(transports, day),
+                "manual_settings": manual_settings_for_day(manual_changes, day),
+            }
+        )
+
+    return {
+        "since": lo,
+        "until": until,
+        "gate_economics": gate_economics_summary(
+            page_samples, gscan_ts, intervals, all_action_ts, series, loot, since=lo, until=until
+        ),
+        "manual_settings_streak": manual_settings_streak(manual_changes, until=until),
+        "schema_hydrations": hydrations,
+        "days": day_out,
+    }
+
+
+def _num(value: object, *, scale: float = 1.0, digits: int = 0, suffix: str = "") -> str:
+    val = _f(value)
+    return "-" if val != val else f"{val / scale:,.{digits}f}{suffix}"
+
+
+def _shares(value: object, *, top: int = 4) -> str:
+    if not isinstance(value, Mapping) or not value:
+        return "-"
+    total = sum(_f(v, 0.0) for v in value.values()) or 1.0
+    return ", ".join(f"{k} {100.0 * _f(v, 0.0) / total:.0f}%" for k, v in list(value.items())[:top])
+
+
+def _format_header(scoreboard: Mapping[str, object]) -> list[str]:
+    since_dt = dt.datetime.fromtimestamp(_f(scoreboard.get("since"), 0.0), dt.timezone.utc)
+    until_dt = dt.datetime.fromtimestamp(_f(scoreboard.get("until"), 0.0), dt.timezone.utc)
+    streak = _json_obj(scoreboard.get("manual_settings_streak"))
+    last_ts = streak.get("last_manual_change_ts")
+    last_txt = (
+        dt.datetime.fromtimestamp(_f(last_ts), dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        if last_ts is not None and math.isfinite(_f(last_ts))
+        else "none"
+    )
+    lines = [
+        f"Mission scoreboard: {since_dt:%Y-%m-%d %H:%M} to {until_dt:%Y-%m-%d %H:%M} UTC",
+        f"  G5 clean settings streak     {_num(streak.get('clean_days'), digits=2)} d without hand-changed settings "
+        f"(last: {last_txt}; {int(_f(scoreboard.get('schema_hydrations'), 0.0))} boot hydrations ignored)",
+    ]
+    ge = _json_obj(scoreboard.get("gate_economics"))
+    if bool(ge.get("has_page_ledger")):
+        lines += [
+            f"  gate & page economics        {int(_f(ge.get('gates_detected'), 0.0))} gates over "
+            f"{_num(ge.get('pages_total'))} pages (+{_num(ge.get('galaxy_stepper_added'))} galaxy stepper) = "
+            f"{_num(ge.get('pages_per_gate'))} pages/gate "
+            f"(complete spans: {_num(ge.get('complete_span_pages_per_gate'))}, n={int(_f(ge.get('complete_inter_gate_spans'), 0.0))})",
+            f"    stopped & lost per gate    {_num(ge.get('hours_stopped_per_gate'), digits=2)} h/gate "
+            f"(median {_num(ge.get('median_hours_stopped_per_gate'), digits=2)} h); "
+            f"lost {_num(ge.get('resources_lost_per_gate_fleet'), scale=1e6, digits=2, suffix='M')} fleet-only / "
+            f"{_num(ge.get('resources_lost_per_gate_total'), scale=1e6, digits=2, suffix='M')} total income",
+            f"    cost of 1 page             {_num(ge.get('cost_per_page_fleet'))} res fleet / "
+            f"{_num(ge.get('cost_per_page_total'))} res total "
+            f"(at median stop: {_num(ge.get('cost_per_page_fleet_median_stop'))} fleet / "
+            f"{_num(ge.get('cost_per_page_total_median_stop'))} total)",
+        ]
+    else:
+        lines.append("  gate & page economics        -")
+    lines.append("")
+    return lines
+
+
+def _top_missing_key(col: Mapping[str, object]) -> str:
+    w_map = _json_float_map(col.get("waiting_by_resource"))
+    if w_map:
+        return max(w_map.items(), key=lambda kv: (kv[1], kv[0]))[0]
+    s_map = _json_float_map(col.get("shortfall_by_resource"))
+    return max(s_map.items(), key=lambda kv: (kv[1], kv[0]))[0] if s_map else "-"
+
+
+def _format_day(rec: Mapping[str, object]) -> list[str]:
+    start = dt.datetime.fromtimestamp(_f(rec.get("start"), 0.0), dt.timezone.utc)
+    end = dt.datetime.fromtimestamp(_f(rec.get("end"), 0.0), dt.timezone.utc)
+    sb = _json_obj(rec.get("starbases"))
+    raids = _json_obj(rec.get("raids"))
+    bld = _json_obj(rec.get("builders"))
+    pg = _json_obj(rec.get("pages"))
+    gt = _json_obj(rec.get("gates"))
+    sl = _json_obj(rec.get("slots"))
+    hub = _json_obj(rec.get("hub_logistics"))
+    ms = _json_obj(rec.get("manual_settings"))
+
+    docked = "-" if sb.get("docked_end") is None else str(int(_f(sb.get("docked_end"), 0.0)))
+    sb_tail = (
+        f"in flight {int(_f(sb.get('in_flight_end'), 0.0))}, queued {int(_f(sb.get('queued_end'), 0.0))}, "
+        f"{sb.get('phase_end') or '-'}"
+        if sb.get("docked_end") is not None
+        else "-"
+    )
+    by_p = _json_obj(pg.get("by_purpose"))
+    top_pages = ", ".join(f"{k} {int(_f(v, 0.0)):,}" for k, v in list(by_p.items())[:8]) or "-"
+    pg_line = (
+        f"{_num(pg.get('total'))} ({_num(pg.get('per_running_hour'))}/run h, "
+        f"+{_num(pg.get('galaxy_stepper_added'))} stepper): {top_pages}"
+        if bool(pg.get("has_page_ledger"))
+        else f"- (pre-ledger; {int(_f(pg.get('galaxy_scan_rows'), 0.0))} galaxy scan rows)"
+    )
+    per_col_raw = bld.get("per_colony")
+    col_items = per_col_raw if isinstance(per_col_raw, Sequence) and not isinstance(per_col_raw, (str, bytes)) else ()
+    col_bits = [
+        f"{c.get('coords')} {_num(c.get('wait_share'), scale=0.01, suffix='%')} [{_top_missing_key(c)}]"
+        for c in col_items[:6]
+        if isinstance(c, Mapping) and _f(c.get("wait_share"), 0.0) > 0.0
+    ]
+    ms_keys = ms.get("keys_changed")
+    key_txt = ", ".join(str(k) for k in ms_keys) if isinstance(ms_keys, Sequence) and ms_keys else "none"
+    ms_missions = _json_obj(sl.get("missions_mean"))
+    mission_txt = ", ".join(f"{k} {_f(v, 0.0):.1f}" for k, v in list(ms_missions.items())[:5]) or "-"
+
+    return [
+        f"{rec.get('date')}: {start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M} UTC, "
+        f"{_num(rec.get('hours'), digits=1)} h ({_num(rec.get('running_hours'), digits=1)} h running)",
+        f"  starbases                    ordered {int(_f(sb.get('ordered'), 0.0))}, "
+        f"finished {int(_f(sb.get('finished'), 0.0))}, docked {docked} ({sb_tail}); "
+        f"idle funded {_num(sb.get('idle_funded_hours'), digits=2)} h",
+        f"  raids & loot                 {_num(raids.get('loot_total'), scale=1e6, digits=2, suffix='M')} loot "
+        f"({_num(raids.get('loot_per_win'))}/win); won {int(_f(raids.get('battles_won'), 0.0))}, "
+        f"lost {int(_f(raids.get('battles_lost'), 0.0))}; {int(_f(raids.get('attacks_launched'), 0.0))} attacks launched",
+        f"  builder waits                {_num(bld.get('wait_share'), scale=0.01, digits=1, suffix='%')} waiting "
+        f"(+{_num(bld.get('inbound_wait_share'), scale=0.01, digits=1, suffix='%')} inbound), "
+        f"worst {bld.get('worst_colony') or '-'} {_num(bld.get('max_colony_wait_share'), scale=0.01, digits=1, suffix='%')} "
+        f"({int(_f(bld.get('colonies_over_10pct'), 0.0))} colonies >=10%); missing {_shares(bld.get('shortfall_by_resource'))}",
+        f"    top waiting colonies       {', '.join(col_bits) or 'none'}",
+        f"  pages by purpose             {pg_line}",
+        f"  gates & hours stopped        {int(_f(gt.get('detected'), 0.0))} detected, "
+        f"{int(_f(gt.get('cleared'), 0.0))} cleared, {_num(gt.get('hours_stopped'), digits=2)} h stopped "
+        f"(Solved->1st act max {_num(gt.get('resume_to_first_action_max_s'), digits=0, suffix='s')}); "
+        f"lost {_num(gt.get('resources_lost_fleet'), scale=1e6, digits=2, suffix='M')} fleet / "
+        f"{_num(gt.get('resources_lost_total'), scale=1e6, digits=2, suffix='M')} total",
+        f"  slots by class               high {_num(sl.get('in_flight_high_mean'), digits=1)} "
+        f"(peak {sl.get('in_flight_high_peak') if sl.get('in_flight_high_peak') is not None else '-'}) / "
+        f"low {_num(sl.get('in_flight_low_mean'), digits=1)} "
+        f"(peak {sl.get('in_flight_low_peak') if sl.get('in_flight_low_peak') is not None else '-'}, "
+        f"cap {_num(sl.get('low_cap_mean'), digits=0)}) of {_num(sl.get('max_slots_mean'), digits=0)}; "
+        f"missions {mission_txt}",
+        f"  hub loans & convoys          loans {int(_f(hub.get('loans'), 0.0))} "
+        f"({_num(hub.get('loans_cargo_total'), scale=1e6, digits=2, suffix='M')}, "
+        f"{int(_f(hub.get('loans_returned_within_6h'), 0.0))} returned <=6h); "
+        f"convoys {int(_f(hub.get('convoys'), 0.0))} "
+        f"({_num(hub.get('convoys_cargo_total'), scale=1e6, digits=2, suffix='M')}); "
+        f"other {int(_f(hub.get('other_transports'), 0.0))}",
+        f"  settings changed by hand     {int(_f(ms.get('count'), 0.0))} ({key_txt})",
+        "",
+    ]
+
+
+def format_scoreboard(scoreboard: Mapping[str, object]) -> str:
+    """Render the header and one block per UTC day; unmeasured figures print as `-`."""
+    lines = _format_header(scoreboard)
+    raw_days = scoreboard.get("days")
+    if isinstance(raw_days, Sequence) and not isinstance(raw_days, (str, bytes)):
+        for rec in raw_days:
+            if isinstance(rec, Mapping):
+                lines.extend(_format_day(rec))
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
+    parser.add_argument("--since", default=None, help="start UTC date/time (ISO 8601; default: --days back)")
+    parser.add_argument("--until", default=None, help="end UTC date/time (ISO 8601; default: now)")
+    parser.add_argument("--days", type=int, default=7, help="UTC days to show when --since is omitted (default: 7)")
+    parser.add_argument(
+        "--dsn",
+        default=None,
+        help="PostgreSQL DSN (default: SPACEINVASION_DB_URL / SPACEINVASION_DB_NAME / SPACEINVASION_PG_*)",
+    )
+    parser.add_argument(
+        "--db-name",
+        default=None,
+        help="Override target PostgreSQL database name (default: SPACEINVASION_DB_NAME / SPACEINVASION_PG_DB)",
+    )
+    parser.add_argument("--connect-timeout", type=int, default=10)
+    parser.add_argument("--json", action="store_true", help="print the scoreboard as strict JSON")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
+    args = build_parser().parse_args(argv)
+    try:
+        until = parse_utc(args.until) if args.until else dt.datetime.now(dt.timezone.utc).timestamp()
+        since = parse_utc(args.since) if args.since else default_since_for_days(until, int(args.days))
+        days = build_utc_days(since, until)
+    except ValueError as exc:
+        LOG.error("%s", exc)
+        return EXIT_USAGE
+    if not days:
+        LOG.error("--since must be strictly earlier than --until")
+        return EXIT_USAGE
+    try:
+        import psycopg
+    except ImportError:
+        LOG.error("psycopg is not installed for this interpreter; run the script with .venv/bin/python3")
+        return EXIT_ERROR
+    from backend.db.dsn import build_default_postgres_url, redact_db_url, replace_db_name
+    from backend.runtime.postgres_ctl import get_process_env
+
+    dsn = str(args.dsn) if args.dsn else build_default_postgres_url(get_process_env())
+    if args.db_name:
+        dsn = replace_db_name(dsn, str(args.db_name))
+    LOG.info("PostgreSQL: %s", redact_db_url(dsn))
+    try:
+        with psycopg.connect(dsn, connect_timeout=int(args.connect_timeout), autocommit=True) as conn:
+            conn.execute("SET default_transaction_read_only = on")
+            scoreboard = build_scoreboard(conn, days, until=until)
+    except psycopg.Error as exc:
+        LOG.error("database error: %s", str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__)
+        return EXIT_ERROR
+    if args.json:
+        _emit(json.dumps(_json_safe(scoreboard), indent=2, sort_keys=True, allow_nan=False))
+    else:
+        _emit(format_scoreboard(scoreboard))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

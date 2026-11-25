@@ -22,6 +22,7 @@ from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_mem_status, get_merchant_public_status
 from backend.runtime.bridge.operator_alerts import get_operator_alerts_status
+from backend.runtime.bridge.specialization import get_specialization_mem_status, get_specialization_planner_status
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import RateLimitError
 
@@ -283,6 +284,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "building_upgrades": bu_status,
             "synth_status": synth_status,
             "space_pass_status": get_space_pass_status(ctx),
+            "specialization": get_specialization_planner_status(ctx),
             "galaxy_sweep": sw_state,
             "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config),
             "alien_status": get_alien_status(ctx),
@@ -327,6 +329,8 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             fallback["merchant_status"] = get_merchant_mem_status(ctx)
         if "operator_alerts" not in fallback:
             fallback["operator_alerts"] = get_operator_alerts_status(ctx)
+        if "specialization" not in fallback:
+            fallback["specialization"] = get_specialization_mem_status(ctx)
         return sanitize_json_dict(fallback)
     return sanitize_json_dict(
         {
@@ -347,6 +351,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "building_upgrades": {},
             "synth_status": {},
             "space_pass_status": get_space_pass_mem_status(ctx),
+            "specialization": get_specialization_mem_status(ctx),
             "alien_status": get_alien_status(ctx),
             "merchant_status": get_merchant_mem_status(ctx),
             "operator_alerts": get_operator_alerts_status(ctx),

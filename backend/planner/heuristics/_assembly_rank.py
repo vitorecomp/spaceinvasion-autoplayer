@@ -77,6 +77,8 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
     if act.priority == "P1":
         if act.kind == "ABANDON_COLONY":
             return (0, 0)
+        if act.kind == "SPECIALIZATION_SPEND":
+            return (0, 1)
         if act.kind == "SPY":
             return (0, 1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2)
         if act.kind == "TRANSPORT":
@@ -122,6 +124,8 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
     if act.priority == "P1":
         if act.kind == "ABANDON_COLONY":
             return (0, 0)
+        if act.kind == "SPECIALIZATION_SPEND":
+            return (0, 1)
         if act.kind == "SPY":
             return (0, 1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2)
         if act.kind == "MERCHANT_TRADE":

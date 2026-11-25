@@ -36,6 +36,7 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._ledgers_universe import record_universe_status
 from backend.runtime.bridge._space_pass import record_space_pass_observed
+from backend.runtime.bridge.specialization import observe_specialization_html
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
 from backend.session.executor import ActionExecutor
@@ -127,10 +128,11 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
             bridge.lifecycle.persist_runtime_state()
         return nav_fp.planet_id if (nav_fp is not None and nav_fc) else None
     if action == "internalSpacePass" and html:
-        parsed_sp = parse_space_pass(html)
-        if parsed_sp is not None:
+        if (parsed_sp := parse_space_pass(html)) is not None:
             record_space_pass_observed(ctx, parsed_sp)
             bridge.publish_snapshot()
+    if action == "internalSpecs" and html and observe_specialization_html(ctx, html):
+        bridge.publish_snapshot()
     if action in (
         "internalBuildings",
         "internalEconomy",

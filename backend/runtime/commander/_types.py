@@ -311,6 +311,7 @@ class BotControlSnapshot:
     alien_status: dict[str, object] | None = None
     merchant_status: dict[str, object] | None = None
     space_pass_status: dict[str, object] | None = None
+    specialization_status: dict[str, object] | None = None
     strategy_config_raw: Mapping[str, object] | None = None
 
 

@@ -281,6 +281,10 @@ def commit_recorded_state_metadata(
         ctx.rank_samples = [
             dict(r) for r in record_rank_snapshot(ctx.rank_history_path, merged) if isinstance(r, Mapping)
         ]
+    if prev is not None and prev.tutorial is not None and merged.tutorial is None:
+        from backend.runtime.bridge.specialization import note_specialization_tutorial_completed
+
+        note_specialization_tutorial_completed(ctx)
 
 
 def run_post_snapshot_syncs(
@@ -340,6 +344,8 @@ def run_post_state_record_syncs(
             update_snapshot_ts=False,
         )
     from backend.runtime.bridge._space_pass import sync_space_pass_if_due
+    from backend.runtime.bridge.specialization import sync_specialization_if_due
 
     sync_space_pass_if_due(ctx, client, priority="normal")
+    sync_specialization_if_due(ctx, client, merged, priority="normal")
     return merged

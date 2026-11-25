@@ -314,6 +314,7 @@ class FakeSpaceInvasionServer:
         extra_menu_items: Optional[Sequence[tuple[str, str]]] = None,
         space_pass: Optional[dict[str, Any]] = None,
         merchant: Optional[dict[str, Any]] = None,
+        specialization: Optional[dict[str, Any]] = None,
     ) -> None:
         self.clock = clock or FakeClock()
         self.universe_id = universe_id
@@ -412,6 +413,9 @@ class FakeSpaceInvasionServer:
             else None
         )
         self.merchant: Optional[dict[str, Any]] = dict(merchant) if merchant is not None else None
+        self.specialization: Optional[dict[str, Any]] = (
+            copy.deepcopy(specialization) if specialization is not None else None
+        )
         self._render_counter_lock = threading.Lock()
         self._active_renders = 0
         self.concurrent_render_collisions = 0
@@ -653,6 +657,8 @@ class FakeSpaceInvasionServer:
             ]
             if self.space_pass is not None and not any(act == "internalSpacePass" for act, _ in nav_items):
                 nav_items.append(("internalSpacePass", "Space-Pass"))
+            if self.specialization is not None and not any(act == "internalSpecs" for act, _ in nav_items):
+                nav_items.append(("internalSpecs", "Specialization"))
             if self.merchant is not None and not any(act == "internalTrade" for act, _ in nav_items):
                 nav_items.append(("internalTrade", "Merchant"))
             nav_links = " ".join(f'<a href="indexInternal.es?action={act}{sq_amp}">{lbl}</a>' for act, lbl in nav_items)
@@ -908,7 +914,110 @@ class FakeSpaceInvasionServer:
             ap = self._active_planet()
             return self._handle_merchant_page(ap, url, form_data, sq_amp)
 
+        if action == "internalSpecs":
+            return self._handle_specialization_page(url, qs, sq_amp)
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
+
+    def _handle_specialization_page(
+        self,
+        url: str,
+        qs: dict[str, list[str]],
+        sq_amp: str,
+    ) -> tuple[str, str]:
+        if self.specialization is None:
+            return url, "<html><body><div>Screen: internalSpecs</div></body></html>"
+        raw_html = self.specialization.get("raw_html")
+        if isinstance(raw_html, str) and raw_html:
+            if "spendSpec" in qs:
+                self.action_log.append({"action": "specialization_spend", "path": str(qs["spendSpec"][0])})
+            return url, raw_html.replace("{sq_amp}", sq_amp)
+        tiers_map = self.specialization.setdefault("tiers", {"miner": 0, "fleeter": 2, "researcher": 0, "alien": 0})
+        for pkey in ("miner", "fleeter", "researcher", "alien"):
+            tiers_map.setdefault(pkey, 0)
+        earned = int(self.specialization.get("earned_milestones", sum(int(v) for v in tiers_map.values())))
+        if "resetSpec" in qs:
+            self.action_log.append({"action": "specialization_reset_FORBIDDEN"})
+        if "spendSpec" in qs:
+            target = str(qs["spendSpec"][0]).strip().lower()
+            self.action_log.append({"action": "specialization_spend", "path": target})
+            spent_now = sum(int(tiers_map.get(k, 0)) for k in ("miner", "fleeter", "researcher", "alien"))
+            free_now = max(0, earned - spent_now)
+            if (
+                not bool(self.specialization.get("fail_verify", False))
+                and target in tiers_map
+                and free_now > 0
+                and int(tiers_map[target]) < 4
+            ):
+                tiers_map[target] = int(tiers_map[target]) + 1
+        spent = sum(int(tiers_map.get(k, 0)) for k in ("miner", "fleeter", "researcher", "alien"))
+        free_pts = max(0, earned - spent)
+        milestone_labels = (
+            "get 2.000.000 points",
+            "get 10.000.000 points",
+            "get 20.000.000 points",
+            "get 30.000.000 points",
+            "get 50.000.000 points",
+            "complete the tutorial",
+            "be out of vacation mode for <b>30 days</b>",
+        )
+        m_rows: list[str] = []
+        for idx, lbl in enumerate(milestone_labels):
+            icon = "glyphicons-ok-circle" if idx < earned else "glyphicons-remove-circle"
+            m_rows.append(f'<tr><td><span class="glyphicons {icon}"></span></td><td>{lbl}</td></tr>')
+        reset_cd = str(self.specialization.get("reset_countdown", "12:21:33:15"))
+        reset_box = (
+            '<div class="ecoshadow chat_background">'
+            f'Reest possible in: <br><span id="counter-reset">{_html_escape(reset_cd)}</span>'
+            f'<a href="indexInternal.es?action=internalSpecs&amp;resetSpec=1{sq_amp}">Reset for 500 Urplasma</a>'
+            "</div>"
+        )
+        extra_ctrls = self.specialization.get("extra_controls") or {}
+        omit_default = bool(self.specialization.get("omit_controls", False))
+        confirm_txt = self.specialization.get("confirm_text")
+        confirm_attr = f' data-confirm-text="{_html_escape(str(confirm_txt))}"' if confirm_txt else ""
+        titles = (
+            ("miner", "the miner"),
+            ("fleeter", "the fleeter"),
+            ("researcher", "the researcher"),
+            ("alien", "Alien Hunter"),
+        )
+        blocks_html: list[str] = []
+        for pkey, title in titles:
+            cur_t = max(0, min(4, int(tiers_map.get(pkey, 0))))
+            tier_tds: list[str] = []
+            for tnum in range(1, 5):
+                cls = "enabled-yes" if tnum <= cur_t else "enabled-no"
+                ctrl_html = ""
+                if tnum == cur_t + 1 and free_pts > 0 and not omit_default:
+                    ctrl_html = (
+                        f'<a href="indexInternal.es?action=internalSpecs&amp;spendSpec={pkey}{sq_amp}"'
+                        f"{confirm_attr}>Activate Tier {tnum}</a>"
+                    )
+                if tnum == min(4, cur_t + 1) and isinstance(extra_ctrls, dict) and pkey in extra_ctrls:
+                    raw_ex = extra_ctrls[pkey]
+                    if isinstance(raw_ex, list):
+                        ctrl_html += " ".join(str(item).replace("{sq_amp}", sq_amp) for item in raw_ex)
+                tier_tds.append(
+                    f'<td valign="top"><div class="{cls}"><table><tbody>'
+                    f'<tr><td align="center"><span> Tier {tnum} </span></td></tr>'
+                    f"<tr><td><ul><li>+10% reduced fuel costs</li></ul></td></tr>"
+                    f'<tr><td align="center">{ctrl_html}</td></tr>'
+                    "</tbody></table></div></td>"
+                )
+            blocks_html.append(
+                '<div class="ecoshadow chat_background">'
+                f'<div class="chat_background"> {title} </div>'
+                f'<table class="noshadow"><tbody><tr>{"".join(tier_tds)}</tr></tbody></table>'
+                "</div>"
+            )
+        html = (
+            "<html><body><center>"
+            f"<table><tbody>{''.join(m_rows)}</tbody></table>"
+            f"{reset_box}{''.join(blocks_html)}"
+            "</center></body></html>"
+        )
+        return url, html
 
     def _render_synth_html(self) -> str:
         sid_js = json.dumps(self.menu_sid_js_value())

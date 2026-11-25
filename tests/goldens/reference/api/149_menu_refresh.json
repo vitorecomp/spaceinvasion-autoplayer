@@ -15,7 +15,7 @@
    }
   ],
   "command": "menu_refresh",
-  "html_bytes": 1317,
+  "html_bytes": 1402,
   "links": [
    {
     "action": "internalMessages",
@@ -64,6 +64,10 @@
    {
     "action": "internalSpacePass",
     "text": "Space-Pass"
+   },
+   {
+    "action": "internalSpecs",
+    "text": "Specialization"
    },
    {
     "action": "internalTrade",

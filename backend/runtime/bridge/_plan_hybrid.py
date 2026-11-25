@@ -18,6 +18,7 @@ from backend.planner.heuristics import (
 )
 from backend.planner.merchant import plan_merchant_actions
 from backend.planner.space_pass import plan_space_pass_claim_actions
+from backend.planner.specialization import plan_specialization_action
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._plan_helpers import (
@@ -30,6 +31,7 @@ from backend.runtime.bridge._plan_helpers import (
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.merchant_status import get_merchant_status
+from backend.runtime.bridge.specialization import get_specialization_planner_status
 
 
 def _build_adaptive_inputs(
@@ -240,7 +242,11 @@ def _finalize_hybrid_plan(
     sp_acts = plan_space_pass_claim_actions(
         enriched_state, cfg, space_pass_status=get_space_pass_status(ctx, now_ts=now_wall), now_ts=now_wall
     )
-    return dedupe_and_sort_hybrid_actions(enriched_state, [*pre, *m_acts, *sp_acts])
+    spec_act = plan_specialization_action(
+        enriched_state, specialization_status=get_specialization_planner_status(ctx, now_ts=now_wall), now_ts=now_wall
+    )
+    extra = [spec_act] if spec_act is not None else []
+    return dedupe_and_sort_hybrid_actions(enriched_state, [*pre, *m_acts, *sp_acts, *extra])
 
 
 def _persist_hybrid_post_plan_state(
@@ -276,34 +282,6 @@ def _persist_hybrid_post_plan_state(
         runtime_dirty = True
     if runtime_dirty and on_persist_runtime_state is not None:
         on_persist_runtime_state()
-
-
-def apply_manual_queue_to_plan(
-    ctx: BridgeContext,
-    state: GameState,
-    actions: list[PlannedAction],
-    *,
-    cfg: StrategyConfig,
-    persist_auto_satisfied: bool = True,
-    reconcile_metal_production: bool = True,
-) -> list[PlannedAction]:
-    """Merge pending manual queue items into `actions` and auto-complete satisfied entries."""
-    if ctx.db is None:
-        return actions
-    pending_mq = ctx.db.get_manual_queue(status="pending", limit=200)
-    if not pending_mq:
-        return actions
-    merged, auto_done_ids = merge_manual_queue_actions(
-        state,
-        actions,
-        pending_mq,
-        config=cfg,
-        reconcile_metal_production=reconcile_metal_production,
-    )
-    if persist_auto_satisfied:
-        for qid in auto_done_ids:
-            ctx.db.complete_manual_queue_item(qid, message="Auto-satisfied by current empire state")
-    return merged
 
 
 def review_queue_metal_status(

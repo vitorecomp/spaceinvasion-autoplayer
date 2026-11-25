@@ -22,6 +22,7 @@ from backend.session.executor._protocols import (
 )
 from backend.session.executor._space_pass import SpacePassOps
 from backend.session.executor._types import (
+    DRY_INSPECT_KINDS,
     SUPPORTED_EXECUTOR_KINDS,
     TARGET_ID_REQUIRED_KINDS,
     ExecutionResult,
@@ -34,21 +35,12 @@ from backend.session.executor.fleet_dispatch import FleetMissionDispatcher
 from backend.session.executor.missions import MissionRunner
 from backend.session.executor.planet_select import PlanetSelector
 from backend.session.executor.settings_sync import SettingsSyncOps
+from backend.session.executor.specialization import execute_specialization_spend
 from backend.session.executor.synth import SynthOps
 from backend.session.executor.transmitter import TransmitterOps
 from backend.session.limiter import PageViewLimiter
 
-_DRY_INSPECT_KINDS = frozenset(
-    {
-        "CANCEL_RESEARCH",
-        "ALIEN_WAVE_SETUP",
-        "SYNTH_PLACE_NODES",
-        "ALIEN_ATTACK",
-        "ALIEN_PROBE",
-        "SPACE_PASS_CLAIM",
-        "MERCHANT_TRADE",
-    }
-)
+_DRY_INSPECT_KINDS = DRY_INSPECT_KINDS
 
 
 class ActionExecutor(ExecutorCompatMixin):
@@ -331,6 +323,8 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._synth_ops.execute_place_nodes(client, state, act, dry_run=self.dry_run)
         elif kind == "SPACE_PASS_CLAIM":
             res = self._space_pass_ops.execute_space_pass_claim(client, state, act, dry_run=self.dry_run)
+        elif kind == "SPECIALIZATION_SPEND":
+            res = execute_specialization_spend(self._ctx, client, state, act, dry_run=self.dry_run)
         elif kind == "MERCHANT_TRADE":
             res = execute_merchant_trade_impl(self._ctx, self._selector, client, state, act, dry_run=self.dry_run)
         elif kind == "BUILD":

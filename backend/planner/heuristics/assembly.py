@@ -8,7 +8,7 @@ from dataclasses import replace
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
-from backend.planner import alien_wave_rules, merchant, space_pass, starbase_program
+from backend.planner import alien_wave_rules, merchant, space_pass, specialization, starbase_program
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
@@ -213,6 +213,29 @@ def plan_fleet_and_attack_actions(
     return attach_action_etas(state, dedupe_actions(actions))
 
 
+def _append_auxiliary_plan_actions(
+    plan: list[PlannedAction],
+    state_for_plan: GameState,
+    cfg: StrategyConfig,
+    *,
+    transmitter_status: Mapping[str, object] | None,
+    building_upgrades: Mapping[str, object] | None,
+    synth_status: Mapping[str, object] | None,
+    specialization_status: Mapping[str, object] | None,
+    now_ts: float | None,
+) -> None:
+    for act in (
+        _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status),
+        plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts),
+        _plan_synth_action(state_for_plan, cfg, synth_status=synth_status),
+        specialization.plan_specialization_action(
+            state_for_plan, specialization_status=specialization_status, now_ts=now_ts
+        ),
+    ):
+        if act is not None:
+            plan.append(act)
+
+
 def plan_actions(
     state: GameState,
     *,
@@ -229,14 +252,12 @@ def plan_actions(
     alien_status: Mapping[str, object] | None = None,
     merchant_status: Mapping[str, object] | None = None,
     space_pass_status: Mapping[str, object] | None = None,
+    specialization_status: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Generate an ETA-annotated action plan via the configured planner (`priority` or `ai_planner`)."""
     cfg = config or StrategyConfig()
     warn_ratio = _resolve_storage_warn_ratio(cfg, storage_warn_ratio)
     state_for_plan = replace(state, raid_stats=dict(raid_stats)) if isinstance(raid_stats, Mapping) else state
-    tm_act = _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status)
-    bu_act = plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts)
-    synth_act = _plan_synth_action(state_for_plan, cfg, synth_status=synth_status)
 
     plan, planets_to_check = _build_pre_throttle_plan(
         state_for_plan,
@@ -248,12 +269,16 @@ def plan_actions(
         priority_resource_need=priority_resource_need,
         alien_status=alien_status,
     )
-    if tm_act is not None:
-        plan.append(tm_act)
-    if bu_act is not None:
-        plan.append(bu_act)
-    if synth_act is not None:
-        plan.append(synth_act)
+    _append_auxiliary_plan_actions(
+        plan,
+        state_for_plan,
+        cfg,
+        transmitter_status=transmitter_status,
+        building_upgrades=building_upgrades,
+        synth_status=synth_status,
+        specialization_status=specialization_status,
+        now_ts=now_ts,
+    )
     if not planets_to_check:
         return attach_action_etas(state, plan)
 

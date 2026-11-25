@@ -83,14 +83,16 @@ Then apply it with `podman-compose up -d --no-build --no-deps --force-recreate g
 Each SpaceInvasion universe gets its own PostgreSQL database inside the shared `postgres` container so planet snapshots, galaxy intel, raid ledgers, and strategy configs never mix across universes:
 
 1. **Join by hand in noVNC**: Open `http://127.0.0.1:7900/vnc.html?autoconnect=true&resize=scale`, log in to the BitMeUp portal, join the new universe manually, and enter the game shell so Chrome is sitting in that universe.
-2. **Set two lines in `.env`**:
+2. **Set two lines in `.env`** (plus optional specialization order):
 
 ```env
 SPACEINVASION_UNIVERSE=SIRIUS
 SPACEINVASION_DB_NAME=spaceinvasion_u32
+# Optional: ordered specialization paths from {miner, fleeter, researcher, alien}
+# SPACEINVASION_SPECIALIZATION=fleeter,miner
 ```
 
-   (Leave `SPACEINVASION_DB_NAME` unset to use the default `spaceinvasion` database.)
+   (Leave `SPACEINVASION_DB_NAME` unset to use the default `spaceinvasion` database. Leave `SPACEINVASION_SPECIALIZATION` unset or empty to keep automatic specialization spending disabled; when set to an ordered comma-separated list such as `fleeter` or `fleeter,miner`, the bot reads `internalSpecs` at most once per Europe/Berlin day plus once after tutorial completion or crossing `2M / 10M / 20M / 30M / 50M` points, and spends free specialization points in that order without ever clicking a reset or paid/Urplasma control. Unknown path names disable the feature and log a startup warning + Console notice.)
 3. **Restart the stack**:
 
 ```bash

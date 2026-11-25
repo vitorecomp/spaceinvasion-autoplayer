@@ -99,6 +99,10 @@ from backend.parsing.space_pass import (
     space_pass_control_to_dict,
     space_pass_task_to_dict,
 )
+from backend.parsing.specialization import (
+    SPECIALIZATION_CONTROL_SELECTOR,
+    parse_specialization_page,
+)
 from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.spy import (
     is_non_spy_notice_text,
@@ -166,6 +170,7 @@ __all__ = [
     "Resources",
     "RunningResearchRow",
     "SHIP_SLUG_BY_KEY",
+    "SPECIALIZATION_CONTROL_SELECTOR",
     "SpacePassControl",
     "SpacePassData",
     "SpacePassRow",
@@ -227,6 +232,7 @@ __all__ = [
     "parse_send_fleet_mission_block",
     "parse_space_pass",
     "parse_space_pass_with_blocks",
+    "parse_specialization_page",
     "parse_speed_bonus",
     "parse_spy_messages_html",
     "parse_spy_report_html",
