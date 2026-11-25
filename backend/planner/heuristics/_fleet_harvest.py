@@ -278,6 +278,16 @@ def _build_attack_gate_note(
         room_txt = catalog.fmt_compact_int(fleet_cargo_capacity(best_ac.ships), grouped=True)
         floor_txt = catalog.fmt_compact_int(floor, grouped=True)
         gates.append(f"fleet too small for a target attacked in the last day ({room_txt} of {floor_txt} cargo room)")
+    pc_thresh = float(getattr(best_ac, "hold_page_cost", 0.0) or 0.0)
+    if pc_thresh > 0.0:
+        loot_txt = catalog.fmt_compact_int(best_ac.total_res, grouped=True)
+        thresh_txt = catalog.fmt_compact_int(round(pc_thresh), grouped=True)
+        gates.append(f"expected loot {loot_txt} below {thresh_txt} page cost")
+    rec_floor = float(getattr(best_ac, "hold_recycle_floor", 0.0) or 0.0)
+    if rec_floor > 0.0:
+        rph_txt = catalog.fmt_compact_int(round(best_ac.rph), grouped=True)
+        med_txt = catalog.fmt_compact_int(round(rec_floor), grouped=True)
+        gates.append(f"yield {rph_txt} below {med_txt} res/h recycle median (48h)")
     return f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
 
 

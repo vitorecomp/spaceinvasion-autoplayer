@@ -14,9 +14,11 @@ from backend.combat.raid_fleet import (
     too_small_for_capped_target,
 )
 from backend.combat.simulator import RaidRecommendation, score_raid_target
+from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
+from backend.core.page_cost import extract_attack_page_cost_params, should_hold_attack_by_page_cost
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS, raid_hulls_docked
 from backend.planner.heuristics._cargo_helpers import _in_flight_ship_counts
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int
@@ -36,6 +38,8 @@ class _AttackCandidate:
     hold_ships: bool = False
     # Cargo room that would make the raid large enough for its target; 0 when the raid may fly as it is.
     hold_cargo_floor: int = 0
+    hold_page_cost: float = 0.0
+    hold_recycle_floor: float = 0.0
     # A large raid that is ready is first in line for a fleet slot of its colony (`backend/core/raid_slots.py`).
     large: bool = False
     undefended: bool = False
@@ -55,6 +59,8 @@ class _RaidRules:
     min_rph: float
     safety_margin: float
     capped_floor: int
+    page_cost_threshold: float = 0.0
+    recycle_floor_48h: float = 0.0
 
 
 def _raid_cargo_room(state: GameState, ctx: _FleetContext) -> int:
@@ -72,11 +78,60 @@ def _raid_cargo_room(state: GameState, ctx: _FleetContext) -> int:
 
 def _raid_rules(cfg: StrategyConfig, state: GameState, ctx: _FleetContext) -> _RaidRules:
     margin = _safe_strategy_float(getattr(cfg, "combat_safety_margin", 1.4), 1.4)
+    _pc_on, _pc_price, _est_atk, pc_thresh = extract_attack_page_cost_params(state, cfg)
     return _RaidRules(
         min_loot=max(0.0, _safe_strategy_float(getattr(cfg, "raid_min_loot_spice_eq", 1500.0), 1500.0)),
         min_rph=max(0.0, _safe_strategy_float(getattr(cfg, "attack_min_res_per_hour", 0.0), 0.0)),
         safety_margin=margin if margin > 0.0 else 1.4,
         capped_floor=capped_target_cargo_floor(_raid_cargo_room(state, ctx)),
+        page_cost_threshold=pc_thresh,
+        recycle_floor_48h=extract_recycle_median_rph_48h(state),
+    )
+
+
+def _low_yield_hold_candidate(
+    origin: PlanetState,
+    rec: RaidRecommendation,
+    rules: _RaidRules,
+    entry: _AttackEntry,
+    *,
+    tutorial_fight_pending: bool,
+    hold_tut: bool,
+    ships: dict[str, int],
+    total_res: int,
+    flight_s: float,
+    rph: float,
+) -> _AttackCandidate | None:
+    if tutorial_fight_pending or entry.res.is_zero():
+        return None
+    page_hold = (
+        rules.page_cost_threshold
+        if should_hold_attack_by_page_cost(
+            expected_loot=total_res,
+            threshold_res=rules.page_cost_threshold,
+            has_known_stock=True,
+            is_tutorial=False,
+        )
+        else 0.0
+    )
+    rec_hold = (
+        rules.recycle_floor_48h
+        if (rules.recycle_floor_48h > 0.0 and float(rph) < rules.recycle_floor_48h - 1e-6)
+        else 0.0
+    )
+    if page_hold <= 0.0 and rec_hold <= 0.0:
+        return None
+    return _AttackCandidate(
+        origin,
+        rec,
+        total_res,
+        flight_s,
+        rph,
+        False,
+        hold_tut,
+        ships,
+        hold_page_cost=page_hold,
+        hold_recycle_floor=rec_hold,
     )
 
 
@@ -149,6 +204,21 @@ def _score_pair(
         return _AttackCandidate(
             origin, rec, total_res, flight_s, rph, False, hold_tut, ships, hold_cargo_floor=rules.capped_floor
         )
+    if (
+        held := _low_yield_hold_candidate(
+            origin,
+            rec,
+            rules,
+            entry,
+            tutorial_fight_pending=ctx.tutorial_fight_pending,
+            hold_tut=hold_tut,
+            ships=ships,
+            total_res=total_res,
+            flight_s=flight_s,
+            rph=rph,
+        )
+    ) is not None:
+        return held
     large = can_exec and not ctx.tutorial_fight_pending and is_large_raid_loot(total_res, rules.capped_floor)
     undefended = bool(not entry.report.fleet and not entry.report.defense and rec.combat.defender_power <= 0.0)
     return _AttackCandidate(
@@ -194,14 +264,18 @@ def plan_raid_pairs(
         for target in targets:
             cand = _score_pair(state, cfg, ctx, rules, entry_of[target], planet_of[origin_id], docked[origin_id])
             if cand is not None:
-                scored[target] = cand
+                scored[target] = cand if has_fleet else replace(cand, hold_page_cost=0.0, hold_recycle_floor=0.0)
         return scored
 
-    def large_enough(scored: Mapping[str, _AttackCandidate]) -> dict[str, _AttackCandidate]:
-        return {target: cand for target, cand in scored.items() if cand.hold_cargo_floor <= 0}
+    def launchable(scored: Mapping[str, _AttackCandidate]) -> dict[str, _AttackCandidate]:
+        return {
+            target: cand
+            for target, cand in scored.items()
+            if cand.hold_cargo_floor <= 0 and cand.hold_page_cost <= 0.0 and cand.hold_recycle_floor <= 0.0
+        }
 
     with_all_hulls = {origin_id: score(origin_id, entry_of) for origin_id in docked}
-    open_pairs = {origin_id: large_enough(scored) for origin_id, scored in with_all_hulls.items()}
+    open_pairs = {origin_id: launchable(scored) for origin_id, scored in with_all_hulls.items()}
     chosen: dict[str, _AttackCandidate] = {}
     tut_fight_active = ctx.tutorial_fight_pending
     while has_fleet:
@@ -219,7 +293,7 @@ def plan_raid_pairs(
         for other_id, scored in open_pairs.items():
             scored.pop(target, None)
             if other_id == origin_id:
-                open_pairs[other_id] = large_enough(score(other_id, list(scored))) if docked[other_id] else {}
+                open_pairs[other_id] = launchable(score(other_id, list(scored))) if docked[other_id] else {}
 
     payloads: list[_AttackWorkPayload] = []
     for target, entry in entry_of.items():
@@ -232,11 +306,16 @@ def plan_raid_pairs(
             best = min(
                 options,
                 key=lambda option: (
-                    option.hold_cargo_floor > 0,
+                    option.hold_cargo_floor > 0 or option.hold_page_cost > 0.0 or option.hold_recycle_floor > 0.0,
                     _rank(option, target, tutorial_fight=tut_fight_active),
                 ),
             )
-            waits_for_hulls = has_fleet and best.hold_cargo_floor <= 0
+            waits_for_hulls = (
+                has_fleet
+                and best.hold_cargo_floor <= 0
+                and best.hold_page_cost <= 0.0
+                and best.hold_recycle_floor <= 0.0
+            )
             picked = replace(best, can_exec=False, hold_ships=True, large=False) if waits_for_hulls else best
         payloads.append(_AttackWorkPayload(target, entry.tag, entry.target_label, [picked]))
     return payloads

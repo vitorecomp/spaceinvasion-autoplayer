@@ -255,20 +255,37 @@ def extract_page_cost_economics(state_or_stats: object) -> dict[str, object]:
     }
 
 
+def _extract_kind_page_cost_params(
+    state_or_stats: object,
+    cfg: object | None,
+    mission_kind: str,
+) -> tuple[bool, float, float | None, float]:
+    """Return `(enabled, page_price_res, est_pages_kind, threshold_res)` for `mission_kind`."""
+    enabled = bool(getattr(cfg, "flight_page_cost_enabled", True)) if cfg is not None else True
+    econ = extract_page_cost_economics(state_or_stats)
+    price = float(coerce_finite_float(econ.get("page_price_res"), DEFAULT_PAGE_PRICE_RES))
+    est_raw = econ.get("est_pages")
+    est_kind_raw = est_raw.get(mission_kind) if isinstance(est_raw, Mapping) else None
+    est_kind = coerce_finite_float(est_kind_raw, 0.0) if est_kind_raw is not None else 0.0
+    est_val: float | None = round(est_kind, 2) if est_kind > 0.0 else None
+    threshold = round(price * est_val, 2) if (enabled and est_val is not None) else 0.0
+    return enabled, price, est_val, threshold
+
+
 def extract_recycle_page_cost_params(
     state_or_stats: object,
     cfg: object | None = None,
 ) -> tuple[bool, float, float | None, float]:
     """Return `(enabled, page_price_res, est_pages_recycle, threshold_res)` for `RECYCLE` filtering."""
-    enabled = bool(getattr(cfg, "flight_page_cost_enabled", True)) if cfg is not None else True
-    econ = extract_page_cost_economics(state_or_stats)
-    price = float(coerce_finite_float(econ.get("page_price_res"), DEFAULT_PAGE_PRICE_RES))
-    est_raw = econ.get("est_pages")
-    est_rec_raw = est_raw.get("RECYCLE") if isinstance(est_raw, Mapping) else None
-    est_rec = coerce_finite_float(est_rec_raw, 0.0) if est_rec_raw is not None else 0.0
-    est_val: float | None = round(est_rec, 2) if est_rec > 0.0 else None
-    threshold = round(price * est_val, 2) if (enabled and est_val is not None) else 0.0
-    return enabled, price, est_val, threshold
+    return _extract_kind_page_cost_params(state_or_stats, cfg, "RECYCLE")
+
+
+def extract_attack_page_cost_params(
+    state_or_stats: object,
+    cfg: object | None = None,
+) -> tuple[bool, float, float | None, float]:
+    """Return `(enabled, page_price_res, est_pages_attack, threshold_res)` for `ATTACK` page-price holds."""
+    return _extract_kind_page_cost_params(state_or_stats, cfg, "ATTACK")
 
 
 def should_reject_recycle_by_page_cost(
@@ -285,6 +302,19 @@ def should_reject_recycle_by_page_cost(
     return float(exp_rubble) < float(threshold_res) - 1e-6
 
 
+def should_hold_attack_by_page_cost(
+    *,
+    expected_loot: int,
+    threshold_res: float,
+    has_known_stock: bool = True,
+    is_tutorial: bool = False,
+) -> bool:
+    """Return True when a scouted `ATTACK` expects less loot than `est_pages['ATTACK'] * page_price_res`."""
+    if threshold_res <= 0.0 or is_tutorial or not has_known_stock:
+        return False
+    return float(expected_loot) < float(threshold_res) - 1e-6
+
+
 __all__ = [
     "DEFAULT_PAGE_PRICE_RES",
     "MAX_PAGE_PRICE_RES",
@@ -296,7 +326,9 @@ __all__ = [
     "PAGE_COST_WINDOW_SECONDS",
     "compute_page_cost_economics",
     "default_page_cost_economics",
+    "extract_attack_page_cost_params",
     "extract_page_cost_economics",
     "extract_recycle_page_cost_params",
+    "should_hold_attack_by_page_cost",
     "should_reject_recycle_by_page_cost",
 ]

@@ -1060,9 +1060,11 @@
       "r_hi": null,
       "r_hi_count": 0,
       "raid_r_hi": null,
-      "raid_r_hi_count": 0
+      "raid_r_hi_count": 0,
+      "recycle_median_rph_48h": null
      },
-     "recent_classes": []
+     "recent_classes": [],
+     "recycle_median_rph_48h": null
     },
     "space_pass_status": {
      "attempted_claims": {},

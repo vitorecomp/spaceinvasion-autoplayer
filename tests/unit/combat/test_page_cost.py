@@ -15,9 +15,12 @@ from backend.core.page_cost import (
     MAX_PAGE_PRICE_RES,
     MIN_PAGE_PRICE_RES,
     compute_page_cost_economics,
+    extract_attack_page_cost_params,
+    should_hold_attack_by_page_cost,
     should_reject_recycle_by_page_cost,
 )
 from backend.planner.heuristics import plan_actions
+from backend.planner.plan_eval_fleet import hold_labels
 from backend.runtime.bridge._helpers_validation import validate_config_patch
 
 _BERLIN = ZoneInfo("Europe/Berlin")
@@ -271,3 +274,97 @@ def test_rubblefields_event_exempts_small_clear_from_page_cost_and_validates_set
     validate_config_patch({"flight_page_cost_enabled": False})
     with pytest.raises(Exception):
         validate_config_patch({"flight_page_cost_enabled": "yes"})
+
+
+def test_attack_page_cost_params_and_hold_rule() -> None:
+    econ = _econ_payload(gates_used=4, page_price_res=2_000, est_rec=6.5)
+    econ["est_pages"]["ATTACK"] = 6.5  # type: ignore[index]
+    stats = {"page_cost_economics": econ}
+
+    assert extract_attack_page_cost_params(stats, _cfg(flight_page_cost_enabled=True)) == (True, 2_000.0, 6.5, 13_000.0)
+    assert extract_attack_page_cost_params(stats, _cfg(flight_page_cost_enabled=False)) == (False, 2_000.0, 6.5, 0.0)
+
+    econ_sparse = _econ_payload(gates_used=4, page_price_res=2_000, est_rec=6.5)
+    econ_sparse["est_pages"]["ATTACK"] = None  # type: ignore[index]
+    assert extract_attack_page_cost_params({"page_cost_economics": econ_sparse}, _cfg()) == (
+        True,
+        2_000.0,
+        None,
+        0.0,
+    )
+
+    assert should_hold_attack_by_page_cost(expected_loot=12_999, threshold_res=13_000.0) is True
+    assert should_hold_attack_by_page_cost(expected_loot=13_000, threshold_res=13_000.0) is False
+    assert should_hold_attack_by_page_cost(expected_loot=6_000, threshold_res=13_000.0, has_known_stock=False) is False
+    assert should_hold_attack_by_page_cost(expected_loot=6_000, threshold_res=13_000.0, is_tutorial=True) is False
+
+
+def test_planner_holds_low_loot_attack_by_page_cost_preserves_unscouted_and_toggle() -> None:
+    now_ts = datetime(2026, 11, 25, 12, 0, tzinfo=_BERLIN).timestamp()
+    econ = _econ_payload(gates_used=4, page_price_res=2_000, est_rec=6.5)
+    econ["est_pages"]["ATTACK"] = 6.5  # type: ignore[index] -> 13,000 threshold
+    raid_stats = {"page_cost_economics": econ}
+    targets = (
+        {
+            "coords": "02:380:14",
+            "owner": "Spacia",
+            "planet_name": "Spacia",
+            "status_color": "inactive",
+            "is_inactive": True,
+            "is_spacia": True,
+            "resources": {"pig_iron": 6_000, "metal": 6_000, "kryptonite": 6_000, "spice": 0},  # ~9,000 loot
+            "ships": {},
+            "defense": {},
+            "spy_ts": now_ts - 300.0,
+            "spy_fresh": True,
+        },
+        {
+            "coords": "02:380:15",
+            "owner": "Spacia",
+            "planet_name": "Spacia",
+            "status_color": "inactive",
+            "is_inactive": True,
+            "is_spacia": True,
+            "resources": {"pig_iron": 15_000, "metal": 15_000, "kryptonite": 15_000, "spice": 0},  # ~22,500 loot
+            "ships": {},
+            "defense": {},
+            "spy_ts": now_ts - 300.0,
+            "spy_fresh": True,
+        },
+        {
+            "coords": "02:380:16",
+            "owner": "Yellow",
+            "planet_name": "Unscouted",
+            "status_color": "inactive",
+            "is_inactive": True,
+            "is_spacia": False,
+        },
+    )
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=now_ts,
+        active_planet_id=101,
+        planets=(_colony(),),
+        researches={"r4": 8, "r5": 8, "r6": 8},
+        raid_targets=targets,
+        raid_stats=raid_stats,
+        speed_bonus={"fleet_speed": 1.0},
+    )
+
+    acts = [a for a in plan_actions(st, config=_cfg(), raid_stats=raid_stats, now_ts=now_ts) if a.kind == "ATTACK"]
+    by_coord = {str(a.target_name).split()[0]: a for a in acts}
+    assert by_coord["02:380:14"].executable_now is False
+    assert hold_labels(by_coord["02:380:14"].reason) == ["expected loot below page cost"]
+    assert "below 13,000 page cost" in by_coord["02:380:14"].reason
+    assert by_coord["02:380:15"].executable_now is True
+    assert "02:380:16" not in by_coord
+
+    acts_off = [
+        a
+        for a in plan_actions(st, config=_cfg(flight_page_cost_enabled=False), raid_stats=raid_stats, now_ts=now_ts)
+        if a.kind == "ATTACK"
+    ]
+    by_coord_off = {str(a.target_name).split()[0]: a for a in acts_off}
+    assert by_coord_off["02:380:14"].executable_now is True

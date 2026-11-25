@@ -435,6 +435,22 @@ def summarize_slot_yardstick(
     )
 
 
+def extract_recycle_median_rph_48h(state_or_stats: object) -> float:
+    """Return rolling 48h median `RECYCLE` `res/h` from `raid_stats`, or `0.0` when unavailable."""
+    rs = _as_mapping(getattr(state_or_stats, "raid_stats", state_or_stats))
+    hist = _as_mapping(rs.get("slot_yardstick_history"))
+    emp = _as_mapping(hist.get("empire"))
+    for raw in (
+        rs.get("recycle_median_rph_48h"),
+        hist.get("recycle_median_rph_48h"),
+        emp.get("recycle_median_rph_48h"),
+    ):
+        val = safe_finite_float(raw, 0.0)
+        if val > 0.0:
+            return val
+    return 0.0
+
+
 __all__ = [
     "ColonyYardstickMetrics",
     "EmpireYardstickSummary",
@@ -445,6 +461,7 @@ __all__ = [
     "SLOT_YARDSTICK_WINDOW_SECONDS",
     "SlotYardstickSnapshot",
     "compute_colony_slot_cap",
+    "extract_recycle_median_rph_48h",
     "format_slot_yardstick_hold_tag",
     "is_low_value_flight",
     "median_or_none",
