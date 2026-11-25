@@ -36,6 +36,7 @@
     "event_calendar_enabled": true,
     "fleet_research_targets": {},
     "fleet_save_fuel_reserve_spice": 500,
+    "flight_page_cost_enabled": true,
     "forbid_planetary_solar": false,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,
@@ -515,6 +516,7 @@
     "event_calendar_enabled": true,
     "fleet_research_targets": {},
     "fleet_save_fuel_reserve_spice": 500,
+    "flight_page_cost_enabled": true,
     "forbid_planetary_solar": false,
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,
@@ -6604,11 +6606,36 @@
      "raid_R_hi": null
     },
     "enabled": true,
+    "est_pages": {
+     "ATTACK": null,
+     "RECYCLE": null,
+     "SPY": null,
+     "TRANSPORT": null
+    },
+    "gates_used": 0,
     "harvest_floor_r_hi_share": 0.0,
     "harvest_floor_raid_share": 0.0,
     "harvest_floor_rejected_count": 0,
     "harvest_floor_rejected_value_per_day": 0,
-    "sigma": 2.0
+    "median_stop_hours": null,
+    "page_cost_enabled": true,
+    "page_price_res": 4000,
+    "pages_saved_per_hour_est": 0.0,
+    "recycle_page_cost_threshold_res": 0,
+    "rejected_by_floor": {
+     "ATTACK": 0,
+     "RECYCLE": 0,
+     "SPY": 0,
+     "TRANSPORT": 0
+    },
+    "rejected_by_page_cost": {
+     "ATTACK": 0,
+     "RECYCLE": 0,
+     "SPY": 0,
+     "TRANSPORT": 0
+    },
+    "sigma": 2.0,
+    "using_default_page_price": true
    },
    "stationed_defense_power": 52200.0,
    "stationed_fleet_power": 116696.0,
@@ -6645,6 +6672,7 @@
    "event_calendar_enabled": true,
    "fleet_research_targets": {},
    "fleet_save_fuel_reserve_spice": 500,
+   "flight_page_cost_enabled": true,
    "forbid_planetary_solar": false,
    "ga_generations": 12,
    "ga_mutation_rate": 0.25,
@@ -10379,6 +10407,34 @@
      },
      "total_loot_spice_eq": 0.0,
      "wins": 0
+    },
+    "page_cost_economics": {
+     "est_pages": {
+      "ATTACK": null,
+      "RECYCLE": null,
+      "SPY": null,
+      "TRANSPORT": null
+     },
+     "fleet_res_per_run_hour": 0.0,
+     "gates_used": 0,
+     "median_stop_hours": null,
+     "page_price_res": 4000,
+     "pages_per_gate": null,
+     "raw_page_price_res": null,
+     "sample_flights": {
+      "ATTACK": 0,
+      "RECYCLE": 0,
+      "SPY": 1,
+      "TRANSPORT": 0
+     },
+     "sample_pages": {
+      "ATTACK": 0.0,
+      "RECYCLE": 0.0,
+      "SPY": 0.0,
+      "TRANSPORT": 0.0
+     },
+     "using_default_price": true,
+     "window_days": 7
     },
     "per_target": {},
     "program_phase_latched": true,

@@ -18,6 +18,13 @@ from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.model import GameState, PlanetState, extract_in_flight_recycle_coords, normalize_planet_type
+from backend.core.page_cost import (
+    DEFAULT_PAGE_PRICE_RES,
+    PAGE_COST_TRACKED_KINDS,
+    extract_page_cost_economics,
+    extract_recycle_page_cost_params,
+    should_reject_recycle_by_page_cost,
+)
 
 MAX_RECYCLE_OUTBOUND_SECONDS: float = 24.0 * 3600.0
 _GALAXY_PREFIX_RE = re.compile(r"(\d{1,2}):", re.ASCII)
@@ -117,23 +124,54 @@ def _colony_debris_eval(
     return rph, flight_s, exp_rubble, full_clear
 
 
-def summarize_harvest_floor_rejections(
-    state: GameState | None,
+def _event_exempt_recycle_coords(
+    state: GameState,
     cfg: StrategyConfig,
-    yardstick: _YardstickSnapProto | None,
-) -> tuple[int, int]:
-    """Return `(rejected_candidate_count, rejected_value_per_day)` caused by the active harvest floor."""
-    if state is None or not state.planets:
-        return 0, 0
-    rec_planets = [
-        p
-        for p in state.planets
-        if normalize_planet_type(p) != "raid" and safe_int((p.ships or {}).get("s11", 0), 0) > 0
-    ]
-    if not rec_planets:
-        return 0, 0
-    own_coords = {normalize_coords(str(p.coords or "")) for p in state.planets}
-    in_flight_rec = extract_in_flight_recycle_coords(state)
+    rec_planets: list[PlanetState],
+    debris_targets: list[tuple[str, int]],
+    *,
+    in_flight_rec: set[str],
+    per_rec_cap: int,
+    miner_spec: int,
+) -> set[str]:
+    ev = resolve_rubblefields_event_state(state, cfg)
+    ev_rem = safe_int(ev.get("remaining"), 0) if bool(ev.get("active")) and bool(ev.get("bypass_low_cap")) else 0
+    ev_cap = safe_int(ev.get("max_concurrent_slots"), 0)
+    if ev_cap > 0:
+        ev_rem = min(ev_rem, max(0, ev_cap - len(in_flight_rec)))
+    if ev_rem <= 0:
+        return set()
+    ev_cands: list[tuple[float, str]] = []
+    for nc, known in debris_targets:
+        if known <= 0:
+            continue
+        best_ft = min(
+            (
+                res[1]
+                for rp in rec_planets
+                if (
+                    res := _colony_debris_eval(
+                        state,
+                        rp,
+                        nc,
+                        known,
+                        per_rec_cap=per_rec_cap,
+                        miner_spec=miner_spec,
+                        debris_count=len(debris_targets),
+                    )
+                )
+                is not None
+                and res[3]
+            ),
+            default=None,
+        )
+        if best_ft is not None:
+            ev_cands.append((best_ft, nc))
+    ev_cands.sort()
+    return {nc for _ft, nc in ev_cands[:ev_rem]}
+
+
+def _collect_debris_targets(state: GameState, own_coords: set[str], in_flight_rec: set[str]) -> list[tuple[str, int]]:
     debris_targets: list[tuple[str, int]] = []
     seen_coords: set[str] = set()
     for t in getattr(state, "raid_targets", ()) or ():
@@ -144,80 +182,169 @@ def summarize_harvest_floor_rejections(
             continue
         seen_coords.add(nc)
         debris_targets.append((nc, debris_known_amount(t)))
+    return debris_targets
+
+
+def _eval_target_floor_vs_page_cost(
+    state: GameState,
+    cfg: StrategyConfig,
+    yardstick: _YardstickSnapProto | None,
+    rec_planets: list[PlanetState],
+    nc: str,
+    known: int,
+    *,
+    per_rec_cap: int,
+    miner_spec: int,
+    debris_count: int,
+    page_threshold: float,
+    is_tut: bool,
+) -> tuple[str, float, float]:
+    any_valid = False
+    best_rej_rph = 0.0
+    saw_page_rej = False
+    best_page_flight_s = 0.0
+    for rp in rec_planets:
+        ev_res = _colony_debris_eval(
+            state, rp, nc, known, per_rec_cap=per_rec_cap, miner_spec=miner_spec, debris_count=debris_count
+        )
+        if ev_res is None:
+            continue
+        rph, flight_s, exp_rubble, _full_clear = ev_res
+        any_valid = True
+        floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
+        if floor > 0.0 and rph < floor - 1e-6:
+            best_rej_rph = max(best_rej_rph, rph)
+            continue
+        if should_reject_recycle_by_page_cost(
+            known_debris=known, exp_rubble=exp_rubble, threshold_res=page_threshold, is_event=False, is_tutorial=is_tut
+        ):
+            saw_page_rej = True
+            best_page_flight_s = flight_s if best_page_flight_s <= 0.0 else min(best_page_flight_s, flight_s)
+            continue
+        return "accepted", 0.0, 0.0
+    if not any_valid:
+        return "none", 0.0, 0.0
+    return ("page_cost", 0.0, best_page_flight_s) if saw_page_rej else ("floor", best_rej_rph, 0.0)
+
+
+def summarize_recycle_rejections(
+    state: GameState | None,
+    cfg: StrategyConfig,
+    yardstick: _YardstickSnapProto | None,
+) -> dict[str, object]:
+    """Return mutually exclusive RECYCLE floor vs page-cost rejection metrics and `pages_saved_per_hour_est`."""
+    empty_map = {kind: 0 for kind in PAGE_COST_TRACKED_KINDS}
+    base_out: dict[str, object] = {
+        "floor_rejected_count": 0,
+        "floor_rejected_value_per_day": 0,
+        "rejected_by_floor": dict(empty_map),
+        "rejected_by_page_cost": dict(empty_map),
+        "pages_saved_per_hour_est": 0.0,
+    }
+    if state is None or not state.planets:
+        return base_out
+    rec_planets = [
+        p
+        for p in state.planets
+        if normalize_planet_type(p) != "raid" and safe_int((p.ships or {}).get("s11", 0), 0) > 0
+    ]
+    if not rec_planets:
+        return base_out
+    in_flight_rec = extract_in_flight_recycle_coords(state)
+    debris_targets = _collect_debris_targets(
+        state, {normalize_coords(str(p.coords or "")) for p in state.planets}, in_flight_rec
+    )
     if not debris_targets:
-        return 0, 0
+        return base_out
 
     miner_spec = safe_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec))
-    ev = resolve_rubblefields_event_state(state, cfg)
-    ev_rem = safe_int(ev.get("remaining"), 0) if bool(ev.get("active")) and bool(ev.get("bypass_low_cap")) else 0
-    ev_cap = safe_int(ev.get("max_concurrent_slots"), 0)
-    if ev_cap > 0:
-        ev_rem = min(ev_rem, max(0, ev_cap - len(in_flight_rec)))
+    ev_exempt = _event_exempt_recycle_coords(
+        state,
+        cfg,
+        rec_planets,
+        debris_targets,
+        in_flight_rec=in_flight_rec,
+        per_rec_cap=per_rec_cap,
+        miner_spec=miner_spec,
+    )
+    _, _price_res, est_pages_rec, page_threshold = extract_recycle_page_cost_params(state, cfg)
+    is_tut = bool(getattr(state, "tutorial", None) is not None and not getattr(state.tutorial, "can_complete", False))
+    floor_cnt, floor_val_day, page_cnt, pages_saved_h = 0, 0.0, 0, 0.0
 
-    # Mark shortest-flight single-shot event targets exempt from the floor up to ev_rem.
-    ev_exempt: set[str] = set()
-    if ev_rem > 0:
-        ev_cands: list[tuple[float, str]] = []
-        for nc, known in debris_targets:
-            if known <= 0:
-                continue
-            best_ft = min(
-                (
-                    res[1]
-                    for rp in rec_planets
-                    if (
-                        res := _colony_debris_eval(
-                            state,
-                            rp,
-                            nc,
-                            known,
-                            per_rec_cap=per_rec_cap,
-                            miner_spec=miner_spec,
-                            debris_count=len(debris_targets),
-                        )
-                    )
-                    is not None
-                    and res[3]
-                ),
-                default=None,
-            )
-            if best_ft is not None:
-                ev_cands.append((best_ft, nc))
-        ev_cands.sort()
-        ev_exempt = {nc for _ft, nc in ev_cands[:ev_rem]}
-
-    rejected_count = 0
-    rejected_val_day = 0.0
     for nc, known in debris_targets:
         if nc in ev_exempt:
             continue
-        any_valid = False
-        any_accepted = False
-        best_rej_rph = 0.0
-        for rp in rec_planets:
-            ev_res = _colony_debris_eval(
-                state, rp, nc, known, per_rec_cap=per_rec_cap, miner_spec=miner_spec, debris_count=len(debris_targets)
-            )
-            if ev_res is None:
-                continue
-            rph = ev_res[0]
-            any_valid = True
-            floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
-            if floor > 0.0 and rph < floor - 1e-6:
-                best_rej_rph = max(best_rej_rph, rph)
-            else:
-                any_accepted = True
-                break
-        if any_valid and not any_accepted:
-            rejected_count += 1
-            rejected_val_day += best_rej_rph * 24.0
-    return rejected_count, round(rejected_val_day)
+        verdict, rej_rph, page_flight_s = _eval_target_floor_vs_page_cost(
+            state,
+            cfg,
+            yardstick,
+            rec_planets,
+            nc,
+            known,
+            per_rec_cap=per_rec_cap,
+            miner_spec=miner_spec,
+            debris_count=len(debris_targets),
+            page_threshold=page_threshold,
+            is_tut=is_tut,
+        )
+        if verdict == "page_cost":
+            page_cnt += 1
+            if est_pages_rec is not None and est_pages_rec > 0.0 and page_flight_s > 0.0:
+                pages_saved_h += est_pages_rec / max(page_flight_s / 3600.0, 1.0 / 3600.0)
+        elif verdict == "floor":
+            floor_cnt += 1
+            floor_val_day += rej_rph * 24.0
+
+    rej_floor_map, rej_page_map = dict(empty_map), dict(empty_map)
+    rej_floor_map["RECYCLE"] = floor_cnt
+    rej_page_map["RECYCLE"] = page_cnt
+    return {
+        "floor_rejected_count": floor_cnt,
+        "floor_rejected_value_per_day": round(floor_val_day),
+        "rejected_by_floor": rej_floor_map,
+        "rejected_by_page_cost": rej_page_map,
+        "pages_saved_per_hour_est": round(pages_saved_h, 2),
+    }
+
+
+def extract_yardstick_page_cost_meta(state: GameState | None, cfg: StrategyConfig) -> dict[str, object]:
+    """Return typed rolling page-cost metadata dict for `SlotYardstickSnapshot`."""
+    pc_econ = extract_page_cost_economics(state)
+    pc_enabled, pc_price, _est_rec, pc_thresh = extract_recycle_page_cost_params(state, cfg)
+    raw_est = pc_econ.get("est_pages")
+    est_pages_map: dict[str, float | None] = {}
+    for k in PAGE_COST_TRACKED_KINDS:
+        fv = safe_finite_float(raw_est.get(k), -1.0) if isinstance(raw_est, Mapping) else -1.0
+        est_pages_map[k] = round(fv, 2) if fv > 0.0 else None
+    med_raw = pc_econ.get("median_stop_hours")
+    med_h = float(med_raw) if isinstance(med_raw, (int, float)) and not isinstance(med_raw, bool) else None
+    return {
+        "page_cost_enabled": pc_enabled,
+        "page_price_res": round(pc_price) if pc_price > 0.0 else int(DEFAULT_PAGE_PRICE_RES),
+        "using_default_page_price": bool(pc_econ.get("using_default_price", True)),
+        "gates_used": safe_int(pc_econ.get("gates_used", 0), 0),
+        "median_stop_hours": med_h,
+        "recycle_page_cost_threshold_res": round(pc_thresh),
+        "est_pages": est_pages_map,
+    }
+
+
+def summarize_harvest_floor_rejections(
+    state: GameState | None,
+    cfg: StrategyConfig,
+    yardstick: _YardstickSnapProto | None,
+) -> tuple[int, int]:
+    """Return `(rejected_candidate_count, rejected_value_per_day)` caused by the active harvest floor."""
+    info = summarize_recycle_rejections(state, cfg, yardstick)
+    return safe_int(info.get("floor_rejected_count"), 0), safe_int(info.get("floor_rejected_value_per_day"), 0)
 
 
 __all__ = [
     "MAX_RECYCLE_OUTBOUND_SECONDS",
     "debris_known_amount",
     "effective_colony_harvest_floor",
+    "extract_yardstick_page_cost_meta",
     "summarize_harvest_floor_rejections",
+    "summarize_recycle_rejections",
 ]

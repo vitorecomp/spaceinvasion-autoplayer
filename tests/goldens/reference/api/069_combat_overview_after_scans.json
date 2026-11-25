@@ -865,11 +865,36 @@
      "raid_R_hi": null
     },
     "enabled": true,
+    "est_pages": {
+     "ATTACK": null,
+     "RECYCLE": null,
+     "SPY": null,
+     "TRANSPORT": null
+    },
+    "gates_used": 0,
     "harvest_floor_r_hi_share": 0.0,
     "harvest_floor_raid_share": 0.0,
     "harvest_floor_rejected_count": 0,
     "harvest_floor_rejected_value_per_day": 0,
-    "sigma": 2.0
+    "median_stop_hours": null,
+    "page_cost_enabled": true,
+    "page_price_res": 4000,
+    "pages_saved_per_hour_est": 0.0,
+    "recycle_page_cost_threshold_res": 0,
+    "rejected_by_floor": {
+     "ATTACK": 0,
+     "RECYCLE": 0,
+     "SPY": 0,
+     "TRANSPORT": 0
+    },
+    "rejected_by_page_cost": {
+     "ATTACK": 0,
+     "RECYCLE": 0,
+     "SPY": 0,
+     "TRANSPORT": 0
+    },
+    "sigma": 2.0,
+    "using_default_page_price": true
    },
    "stationed_defense_power": 52200.0,
    "stationed_fleet_power": 116696.0,

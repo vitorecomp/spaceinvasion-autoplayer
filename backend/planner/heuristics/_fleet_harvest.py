@@ -20,10 +20,8 @@ from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
-from backend.planner.heuristics._common import (
-    _safe_strategy_int,
-    _safe_strategy_str,
-)
+from backend.core.page_cost import extract_recycle_page_cost_params, should_reject_recycle_by_page_cost
+from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
 from backend.planner.heuristics._fleet_raid_pairs import _AttackCandidate, _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_slots import _SlotReservations
@@ -74,6 +72,7 @@ def _evaluate_debris_work_items(
     ev_choices, ev_anchor = select_rubblefields_event_choices(
         state, cfg, ctx, debris_entries, yardstick=yardstick, per_rec_cap=per_rec_cap, miner_spec=miner_spec_rec
     )
+    _, _, _, page_threshold = extract_recycle_page_cost_params(state, cfg)
 
     items: list[_HarvestWorkItem] = []
     for entry in debris_entries:
@@ -117,6 +116,14 @@ def _evaluate_debris_work_items(
             rec_rph_rp = estimate_resource_per_hour(exp_rubble_rp, rec_flight_rp)
             eff_floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
             if not ctx.tutorial_recycle_pending and eff_floor > 0.0 and rec_rph_rp < eff_floor - 1e-6:
+                continue
+            if should_reject_recycle_by_page_cost(
+                known_debris=entry.known_debris,
+                exp_rubble=exp_rubble_rp,
+                threshold_res=page_threshold,
+                is_event=False,
+                is_tutorial=ctx.tutorial_recycle_pending,
+            ):
                 continue
             hold_rec_rp = bool(ctx.tutorial_recycle_pending and has_in_flight_fleet_from_planet(state, rp))
             can_exec_rp = bool((cfg.allow_raids or cfg.allow_galaxy_scan) and not hold_rec_rp)
@@ -358,22 +365,15 @@ def _plan_unified_harvest(
     raid_payloads: Sequence[_AttackWorkPayload] | None = None,
 ) -> tuple[list[tuple[_HarvestSortKey, PlannedAction]], list[tuple[_HarvestSortKey, PlannedAction]]]:
     """Evaluate and greedily assign multi-planet RECYCLE and ATTACK actions by top res/h."""
-    soft_free_slots: dict[int, int] = {p.planet_id: slots.free_harvest_slots(ctx, p) for p in state.planets}
-    soft_low_slots: dict[int, int] = {
-        p.planet_id: rem_low for p in state.planets if (rem_low := slots.free_low_slots(ctx, p)) is not None
-    }
-    soft_s11: dict[int, int] = {
-        p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets
-    }
+    soft_free_slots = {p.planet_id: slots.free_harvest_slots(ctx, p) for p in state.planets}
+    soft_low_slots = {p.planet_id: r for p in state.planets if (r := slots.free_low_slots(ctx, p)) is not None}
+    soft_s11 = {p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets}
     work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries, yardstick=slots.yardstick)
     resolved_raids = (
         list(raid_payloads) if raid_payloads is not None else plan_raid_pairs(state, cfg, ctx, attack_entries)
     )
-    work_items.extend(
-        _HarvestWorkItem(-payload.candidates[0].rph, "ATTACK", attack=payload) for payload in resolved_raids
-    )
+    work_items.extend(_HarvestWorkItem(-p.candidates[0].rph, "ATTACK", attack=p) for p in resolved_raids)
     work_items.sort(key=lambda item: (item.neg_best_rph, item.kind))
-
     recycle_actions: list[tuple[_HarvestSortKey, PlannedAction]] = []
     scored_attacks: list[tuple[_HarvestSortKey, PlannedAction]] = []
     for item in work_items:

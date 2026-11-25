@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import statistics
 
@@ -12,11 +12,12 @@ from backend.combat._slot_yardstick_queue import (
     parse_reason_rph,
     parse_reason_rt_seconds,
 )
-from backend.combat.harvest_floor import summarize_harvest_floor_rejections
+from backend.combat.harvest_floor import extract_yardstick_page_cost_meta, summarize_recycle_rejections
 from backend.core.catalog import safe_finite_float, safe_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, normalize_planet_type
+from backend.core.page_cost import DEFAULT_PAGE_PRICE_RES, PAGE_COST_TRACKED_KINDS
 from backend.core.redaction import redact_sensitive
 
 SLOT_YARDSTICK_MIN_HISTORY_ROWS: int = 5
@@ -107,9 +108,19 @@ class SlotYardstickSnapshot:
     harvest_floor_raid_share: float
     empire: EmpireYardstickSummary
     colonies: dict[int, ColonyYardstickMetrics]
-    harvest_floor_r_hi_share: float = 0.10
+    harvest_floor_r_hi_share: float = 0.0
     harvest_floor_rejected_count: int = 0
     harvest_floor_rejected_value_per_day: int = 0
+    page_cost_enabled: bool = True
+    page_price_res: int = int(DEFAULT_PAGE_PRICE_RES)
+    using_default_page_price: bool = True
+    gates_used: int = 0
+    median_stop_hours: float | None = None
+    recycle_page_cost_threshold_res: int = 0
+    est_pages: dict[str, float | None] = field(default_factory=lambda: {k: None for k in PAGE_COST_TRACKED_KINDS})
+    rejected_by_floor: dict[str, int] = field(default_factory=lambda: {k: 0 for k in PAGE_COST_TRACKED_KINDS})
+    rejected_by_page_cost: dict[str, int] = field(default_factory=lambda: {k: 0 for k in PAGE_COST_TRACKED_KINDS})
+    pages_saved_per_hour_est: float = 0.0
 
     def colony_for(self, planet_id: int) -> ColonyYardstickMetrics | None:
         return self.colonies.get(int(planet_id))
@@ -123,6 +134,16 @@ class SlotYardstickSnapshot:
             "harvest_floor_r_hi_share": round(self.harvest_floor_r_hi_share, 4),
             "harvest_floor_rejected_count": int(self.harvest_floor_rejected_count),
             "harvest_floor_rejected_value_per_day": int(self.harvest_floor_rejected_value_per_day),
+            "page_cost_enabled": bool(self.page_cost_enabled),
+            "page_price_res": int(self.page_price_res),
+            "using_default_page_price": bool(self.using_default_page_price),
+            "gates_used": int(self.gates_used),
+            "median_stop_hours": self.median_stop_hours,
+            "recycle_page_cost_threshold_res": int(self.recycle_page_cost_threshold_res),
+            "est_pages": dict(self.est_pages),
+            "rejected_by_floor": dict(self.rejected_by_floor),
+            "rejected_by_page_cost": dict(self.rejected_by_page_cost),
+            "pages_saved_per_hour_est": round(float(self.pages_saved_per_hour_est), 2),
             "empire": self.empire.to_dict(),
             "colonies": [self.colonies[pid].to_dict() for pid in sorted(self.colonies)],
         }
@@ -269,6 +290,59 @@ def _evaluate_colonies(
     return colonies
 
 
+def _snap_with_meta(
+    *,
+    enabled: bool,
+    sigma: float,
+    floor_share: float,
+    r_hi_share: float,
+    empire: EmpireYardstickSummary,
+    colonies: dict[int, ColonyYardstickMetrics],
+    pc_meta: Mapping[str, object],
+    rej_info: Mapping[str, object] | None = None,
+) -> SlotYardstickSnapshot:
+    rej_f = rej_info.get("rejected_by_floor") if isinstance(rej_info, Mapping) else None
+    rej_p = rej_info.get("rejected_by_page_cost") if isinstance(rej_info, Mapping) else None
+    est_raw = pc_meta.get("est_pages")
+    est_map: dict[str, float | None] = (
+        {k: (float(v) if isinstance(v := est_raw.get(k), (int, float)) else None) for k in PAGE_COST_TRACKED_KINDS}
+        if isinstance(est_raw, Mapping)
+        else {k: None for k in PAGE_COST_TRACKED_KINDS}
+    )
+    med_raw = pc_meta.get("median_stop_hours")
+    med_h = float(med_raw) if isinstance(med_raw, (int, float)) and not isinstance(med_raw, bool) else None
+    return SlotYardstickSnapshot(
+        enabled=enabled,
+        sigma=sigma,
+        harvest_floor_raid_share=floor_share,
+        harvest_floor_r_hi_share=r_hi_share,
+        empire=empire,
+        colonies=colonies,
+        harvest_floor_rejected_count=safe_int(rej_info.get("floor_rejected_count"), 0) if rej_info else 0,
+        harvest_floor_rejected_value_per_day=safe_int(rej_info.get("floor_rejected_value_per_day"), 0)
+        if rej_info
+        else 0,
+        page_cost_enabled=bool(pc_meta.get("page_cost_enabled", True)),
+        page_price_res=safe_int(pc_meta.get("page_price_res"), int(DEFAULT_PAGE_PRICE_RES)),
+        using_default_page_price=bool(pc_meta.get("using_default_page_price", True)),
+        gates_used=safe_int(pc_meta.get("gates_used"), 0),
+        median_stop_hours=med_h,
+        recycle_page_cost_threshold_res=safe_int(pc_meta.get("recycle_page_cost_threshold_res"), 0),
+        est_pages=est_map,
+        rejected_by_floor=(
+            {k: safe_int(rej_f.get(k), 0) for k in PAGE_COST_TRACKED_KINDS}
+            if isinstance(rej_f, Mapping)
+            else {k: 0 for k in PAGE_COST_TRACKED_KINDS}
+        ),
+        rejected_by_page_cost=(
+            {k: safe_int(rej_p.get(k), 0) for k in PAGE_COST_TRACKED_KINDS}
+            if isinstance(rej_p, Mapping)
+            else {k: 0 for k in PAGE_COST_TRACKED_KINDS}
+        ),
+        pages_saved_per_hour_est=safe_finite_float(rej_info.get("pages_saved_per_hour_est"), 0.0) if rej_info else 0.0,
+    )
+
+
 def summarize_slot_yardstick(
     state: GameState | None,
     cfg: StrategyConfig | None = None,
@@ -283,14 +357,16 @@ def summarize_slot_yardstick(
     sigma = max(0.0, min(5.0, safe_finite_float(getattr(eff_cfg, "slot_reserve_sigma", 2.0), 2.0)))
     floor_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_raid_share", 0.0), 0.0))
     r_hi_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_r_hi_share", 0.0), 0.0))
+    pc_meta = extract_yardstick_page_cost_meta(state, eff_cfg)
     if state is None or not state.planets:
-        return SlotYardstickSnapshot(
+        return _snap_with_meta(
             enabled=enabled,
             sigma=sigma,
-            harvest_floor_raid_share=floor_share,
-            harvest_floor_r_hi_share=r_hi_share,
+            floor_share=floor_share,
+            r_hi_share=r_hi_share,
             empire=EmpireYardstickSummary(0, 0, 0, 0.0, 0.0, 0, 0, None, None, 0),
             colonies={},
+            pc_meta=pc_meta,
         )
     rs = _as_mapping(getattr(state, "raid_stats", None))
     hist = (
@@ -348,16 +424,15 @@ def summarize_slot_yardstick(
         empire=empire,
         colonies=colonies,
     )
-    rej_cnt, rej_val_day = summarize_harvest_floor_rejections(state, eff_cfg, base_snap)
-    return SlotYardstickSnapshot(
+    return _snap_with_meta(
         enabled=enabled,
         sigma=sigma,
-        harvest_floor_raid_share=floor_share,
-        harvest_floor_r_hi_share=r_hi_share,
+        floor_share=floor_share,
+        r_hi_share=r_hi_share,
         empire=empire,
         colonies=colonies,
-        harvest_floor_rejected_count=rej_cnt,
-        harvest_floor_rejected_value_per_day=rej_val_day,
+        pc_meta=pc_meta,
+        rej_info=summarize_recycle_rejections(state, eff_cfg, base_snap),
     )
 
 

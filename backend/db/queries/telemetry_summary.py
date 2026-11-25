@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from backend.core.catalog import cap_json_int
 from backend.db.models import ActionHistory, BashBlock, GalaxyScan, RaidHistory, SpyReportRecord, SpyTarget
 from backend.db.queries._hub_lender import query_hub_lender_payloads_24h
+from backend.db.queries._page_cost import query_page_cost_economics_7d
 from backend.db.queries._raid_stats_calc import (
     BattleSample,
     LaunchSample,
@@ -278,6 +279,34 @@ def _serialize_battle_reports_slice(
     return out
 
 
+def _query_blocked_targets(session: Session, active_now: float) -> dict[str, dict[str, object]]:
+    blocked_rows = session.execute(
+        select(
+            SpyTarget.coords,
+            SpyTarget.blocked_until_ts,
+            SpyTarget.block_reason,
+            SpyTarget.bash_hits,
+            SpyTarget.last_blocked_ts,
+        )
+        .where(SpyTarget.blocked_until_ts > active_now)
+        .order_by(SpyTarget.blocked_until_ts.desc(), SpyTarget.coords.asc())
+    ).all()
+    blocked_targets: dict[str, dict[str, object]] = {}
+    for sr in blocked_rows:
+        bc = normalize_coords(str(sr[0] or ""))
+        if not bc:
+            continue
+        b_until = to_float(sr[1], 0.0)
+        blocked_targets[bc] = {
+            "blocked_until_ts": b_until,
+            "remaining_seconds": round(max(0.0, b_until - active_now), 1),
+            "reason": sanitize_text(sr[2] or ""),
+            "bash_hits": cap_json_int(max(0, to_int(sr[3], 0))),
+            "last_blocked_ts": to_float(sr[4], 0.0),
+        }
+    return blocked_targets
+
+
 def query_raid_stats_detailed(
     session: Session,
     *,
@@ -337,31 +366,7 @@ def query_raid_stats_detailed(
         }
         for br in bash_rows
     ]
-    blocked_rows = session.execute(
-        select(
-            SpyTarget.coords,
-            SpyTarget.blocked_until_ts,
-            SpyTarget.block_reason,
-            SpyTarget.bash_hits,
-            SpyTarget.last_blocked_ts,
-        )
-        .where(SpyTarget.blocked_until_ts > active_now)
-        .order_by(SpyTarget.blocked_until_ts.desc(), SpyTarget.coords.asc())
-    ).all()
-    blocked_targets: dict[str, dict[str, object]] = {}
-    for sr in blocked_rows:
-        bc = normalize_coords(str(sr[0] or ""))
-        if not bc:
-            continue
-        b_until = to_float(sr[1], 0.0)
-        blocked_targets[bc] = {
-            "blocked_until_ts": b_until,
-            "remaining_seconds": round(max(0.0, b_until - active_now), 1),
-            "reason": sanitize_text(sr[2] or ""),
-            "bash_hits": cap_json_int(max(0, to_int(sr[3], 0))),
-            "last_blocked_ts": to_float(sr[4], 0.0),
-        }
-
+    blocked_targets = _query_blocked_targets(session, active_now)
     recent_battles = norm_battles[-500:]
     battle_origins = attach_battle_report_origins(session, recent_battles)
     return {
@@ -372,6 +377,7 @@ def query_raid_stats_detailed(
         "hub_convoy": _query_hub_convoy_stats_24h(session, now=active_now),
         **query_hub_lender_payloads_24h(session, now=active_now),
         "slot_yardstick_history": query_slot_yardstick_history_24h(session, now=active_now),
+        "page_cost_economics": query_page_cost_economics_7d(session, now=active_now),
         "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),
         "starbase_station_cooldowns": _query_starbase_station_cooldowns(session, now=active_now),
         "bash_blocks": bash_blocks,

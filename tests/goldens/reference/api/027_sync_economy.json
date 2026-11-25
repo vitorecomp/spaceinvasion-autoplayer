@@ -823,6 +823,34 @@
      "total_loot_spice_eq": 0.0,
      "wins": 0
     },
+    "page_cost_economics": {
+     "est_pages": {
+      "ATTACK": null,
+      "RECYCLE": null,
+      "SPY": null,
+      "TRANSPORT": null
+     },
+     "fleet_res_per_run_hour": null,
+     "gates_used": 0,
+     "median_stop_hours": null,
+     "page_price_res": 4000,
+     "pages_per_gate": null,
+     "raw_page_price_res": null,
+     "sample_flights": {
+      "ATTACK": 0,
+      "RECYCLE": 0,
+      "SPY": 0,
+      "TRANSPORT": 0
+     },
+     "sample_pages": {
+      "ATTACK": 0.0,
+      "RECYCLE": 0.0,
+      "SPY": 0.0,
+      "TRANSPORT": 0.0
+     },
+     "using_default_price": true,
+     "window_days": 7
+    },
     "per_target": {},
     "program_phase_latched": true,
     "refusal_cap": {

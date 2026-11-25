@@ -157,6 +157,7 @@ class StrategyConfig:
     slot_reserve_sigma: float = 2.0
     harvest_floor_raid_share: float = 0.0
     harvest_floor_r_hi_share: float = 0.0
+    flight_page_cost_enabled: bool = True
     event_calendar_enabled: bool = True
     rubble_event_enabled: bool = True
     rubble_event_bypass_low_cap: bool = True

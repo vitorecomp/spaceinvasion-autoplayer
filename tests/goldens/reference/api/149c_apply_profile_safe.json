@@ -40,6 +40,7 @@
    "event_calendar_enabled": true,
    "fleet_research_targets": {},
    "fleet_save_fuel_reserve_spice": 500,
+   "flight_page_cost_enabled": true,
    "forbid_planetary_solar": false,
    "ga_generations": 12,
    "ga_mutation_rate": 0.25,

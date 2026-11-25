@@ -719,6 +719,7 @@ export interface StrategyConfigData {
   hub_lender_enabled?: boolean;
   hub_lender_convoy_cooldown_seconds?: number;
   harvest_floor_r_hi_share?: number;
+  flight_page_cost_enabled?: boolean;
   event_calendar_enabled?: boolean;
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
@@ -2832,6 +2833,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "share"
         },
         {
+          "key": "flight_page_cost_enabled",
+          "id": "cfg-flight_page_cost_enabled",
+          "title": "Flight Page-Cost Guard (Recycles)",
+          "boundsLabel": "default: true · boolean",
+          "description": "Prices 1 browser page from rolling 7-day anti-bot gate downtime * fleet income / pages per gate (clamped 1,500–12,000 res/page; 4,000 default when < 3 gates) and multiplies by rolling measured pages per RECYCLE flight. Rejects known-amount non-event debris hauls worth less than that page cost; leaves Rubblefields event clears, unknown-amount debris, P0 escapes, ATTACK, TRANSPORT, and SPY untouched.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "event_calendar_enabled",
           "id": "cfg-event_calendar_enabled",
           "title": "Weekly Event Calendar Dispatch",
@@ -3378,6 +3388,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "slot_reserve_sigma",
     "harvest_floor_raid_share",
     "harvest_floor_r_hi_share",
+    "flight_page_cost_enabled",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
@@ -3446,6 +3457,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbases_fly_missions",
     "allow_pvp_in_az",
     "slot_yardstick_enabled",
+    "flight_page_cost_enabled",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
