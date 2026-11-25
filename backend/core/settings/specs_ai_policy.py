@@ -22,6 +22,24 @@ AI_POLICY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="starbase_value_enabled",
+        title="Starbase Bottleneck Resource Valuation",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · Boolean toggle",
+        summary="Value Metal, Kryptonite, Spice, and Pig iron by marginal Starbase output for furnaces and hub convoys.",
+        mechanics_help=(
+            "When enabled (default) and the Imperial starbase program is unlocked, derives Metal-normalized "
+            "marginal Starbase weights (w_metal = 1.0, w_pig = 0.5 * smeltable_share) from hub stock, expected "
+            "inflow, furnace saturation, and unmet colony P0/P1 needs. Keeps Blast furnaces running whenever "
+            "marginal Pig is saturated and a colony covers its own next P0/P1 step Just-In-Time, packs hub "
+            "convoys in descending weight order (M -> K -> S when Metal binds), and skips shipping Spice while "
+            "hub Spice storage is >= 95% full. Turn off to restore neutral 1:1:1:1 valuation and legacy rules."
+        ),
+    ),
+    SettingSpec(
         key="ai_slot_saturation_enabled",
         title="AI-Planner Fleet Slot Saturation Gate",
         group="runtime",

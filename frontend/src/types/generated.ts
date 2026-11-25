@@ -634,6 +634,7 @@ export interface StrategyConfigData {
   ai_adaptive_execution?: boolean;
   ai_use_measured_travel_law?: boolean;
   ai_pig_build_value_enabled?: boolean;
+  starbase_value_enabled?: boolean;
   ai_slot_saturation_enabled?: boolean;
   ai_accelerator_payback_enabled?: boolean;
   transport_dispatch_delay_minutes?: number;
@@ -3438,6 +3439,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "starbase_value_enabled",
+          "id": "cfg-starbase_value_enabled",
+          "title": "Starbase Bottleneck Resource Valuation",
+          "boundsLabel": "default: true · Boolean toggle",
+          "description": "When enabled (default) and the Imperial starbase program is unlocked, derives Metal-normalized marginal Starbase weights (w_metal = 1.0, w_pig = 0.5 * smeltable_share) from hub stock, expected inflow, furnace saturation, and unmet colony P0/P1 needs. Keeps Blast furnaces running whenever marginal Pig is saturated and a colony covers its own next P0/P1 step Just-In-Time, packs hub convoys in descending weight order (M -> K -> S when Metal binds), and skips shipping Spice while hub Spice storage is >= 95% full. Turn off to restore neutral 1:1:1:1 valuation and legacy rules.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "ai_slot_saturation_enabled",
           "id": "cfg-ai_slot_saturation_enabled",
           "title": "AI-Planner Fleet Slot Saturation Gate",
@@ -3592,6 +3602,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "account_end_utc",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
+    "starbase_value_enabled",
     "ai_slot_saturation_enabled",
     "ai_accelerator_payback_enabled",
     "transport_dispatch_delay_minutes"
@@ -3642,6 +3653,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "merchant_recipe_balance",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
+    "starbase_value_enabled",
     "ai_slot_saturation_enabled",
     "ai_accelerator_payback_enabled"
   ],

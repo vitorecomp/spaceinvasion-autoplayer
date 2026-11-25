@@ -119,6 +119,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "ai_adaptive_execution",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
+    "starbase_value_enabled",
     "ai_slot_saturation_enabled",
     "ai_accelerator_payback_enabled",
     "starbase_program_enabled",

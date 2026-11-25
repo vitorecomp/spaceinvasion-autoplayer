@@ -9,6 +9,7 @@ import time
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.planner._starbase_pig_value import extract_ai_pig_metal_weights, pig_smelting_unprofitable
+from backend.planner._starbase_value_state import compute_state_starbase_value
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _resolve_storage_warn_ratio,
@@ -327,6 +328,7 @@ def plan_ai_blast_furnace_throttles(
     idle_complete_pids: Iterable[int] | None = None,
     ai_plan_result: Mapping[str, object] | None = None,
     throttle_events: Mapping[int, object] | None = None,
+    throttle_toggles_24h: Mapping[int, int] | None = None,
 ) -> list[PlannedAction]:
     """Strict binary (`100%` / `0%`) Blast furnace (`b2`) control for active `ai_planner` mode."""
     _ = (fleet_actions, storage_warn_ratio)
@@ -345,7 +347,11 @@ def plan_ai_blast_furnace_throttles(
     }
     if cleared_overflow_pids is not None:
         cleared_overflow_pids.update(overflow_paused_set - {p.planet_id for p in target_planets})
-    pig_unprofitable = pig_smelting_unprofitable(extract_ai_pig_metal_weights(ai_plan_result, cfg))
+    sb_val = compute_state_starbase_value(state, cfg, existing_plan=ai_actions, now_ts=ref_now)
+    sb_saturated = bool(sb_val.active and (2.0 * sb_val.weights.pig_iron) < sb_val.weights.metal)
+    pig_unprofitable = (
+        False if sb_saturated else pig_smelting_unprofitable(extract_ai_pig_metal_weights(ai_plan_result, cfg))
+    )
     idle_complete_set = frozenset() if pig_unprofitable else _resolve_idle_complete_pids(cfg, idle_complete_pids)
     return _run_ai_colony_throttles(
         state,
@@ -366,4 +372,7 @@ def plan_ai_blast_furnace_throttles(
         idle_complete_set=idle_complete_set,
         ai_plan_result=ai_plan_result,
         pig_unprofitable=pig_unprofitable,
+        starbase_value_saturated=sb_saturated,
+        starbase_pig_weight=sb_val.weights.pig_iron,
+        toggles_24h_map=throttle_toggles_24h,
     )

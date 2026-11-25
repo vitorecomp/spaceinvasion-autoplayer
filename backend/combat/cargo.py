@@ -19,6 +19,7 @@ from backend.core.model import PlanetState, Resources
 from backend.core.transport_hulls import load_transport_hulls
 
 RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
+_WEIGHTED_PACK_TIE_ORDER: tuple[str, ...] = ("metal", "kryptonite", "spice", "pig_iron")
 
 
 class ResourcesLike(Protocol):
@@ -216,6 +217,43 @@ def _pack_resource_budget(avail_by_res: Mapping[str, int], cap_left: int) -> dic
         take = min(clean[rk] - packed[rk], rem_cap)
         if take > 0:
             packed[rk] += take
+            rem_cap -= take
+    return packed
+
+
+def pack_weighted_resource_budget(
+    avail_by_res: Mapping[str, int],
+    cap_left: int,
+    resource_weights: Mapping[str, float] | None = None,
+) -> dict[str, int]:
+    """Pack up to `cap_left` units by descending `resource_weights` (tie-break: M -> K -> S -> P)."""
+    cap = max(0, int(cap_left))
+    clean = {rk: max(0, int(avail_by_res.get(rk, 0))) for rk in RESOURCE_KEYS}
+    total_want = sum(clean.values())
+    if cap <= 0 or total_want <= 0:
+        return dict.fromkeys(RESOURCE_KEYS, 0)
+    if total_want <= cap:
+        return clean
+    if not isinstance(resource_weights, Mapping):
+        return _pack_resource_budget(clean, cap)
+
+    def _rank(rk: str) -> tuple[float, int]:
+        raw_w = resource_weights.get(rk, 0.0)
+        w = (
+            float(raw_w)
+            if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) and math.isfinite(raw_w)
+            else 0.0
+        )
+        return (-max(0.0, w), _WEIGHTED_PACK_TIE_ORDER.index(rk))
+
+    packed = dict.fromkeys(RESOURCE_KEYS, 0)
+    rem_cap = cap
+    for rk in sorted(RESOURCE_KEYS, key=_rank):
+        if rem_cap <= 0:
+            break
+        take = min(clean[rk], rem_cap)
+        if take > 0:
+            packed[rk] = take
             rem_cap -= take
     return packed
 

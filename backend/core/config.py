@@ -223,6 +223,7 @@ class StrategyConfig:
     ai_adaptive_execution: bool = False
     ai_use_measured_travel_law: bool = True
     ai_pig_build_value_enabled: bool = True
+    starbase_value_enabled: bool = True
     ai_slot_saturation_enabled: bool = True
     ai_accelerator_payback_enabled: bool = True
     transport_dispatch_delay_minutes: float = 30.0

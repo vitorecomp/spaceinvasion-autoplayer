@@ -192,6 +192,7 @@ def plan_hybrid_ai_actions(
         cfg,
         throttle_cooldowns=ledgers.get_throttle_cooldowns(),
         throttle_events=ledgers.get_throttle_events(),
+        throttle_toggles_24h=ledgers.get_furnace_toggles_24h(),
         storage_warn_ratio=cfg.storage_warn_ratio,
         metal_overflow_paused=tuple(ctx.metal_overflow_paused_planets.keys()),
         cleared_overflow_pids=cleared_overflow_pids,
