@@ -28,6 +28,7 @@ from backend.planner.ai._sim_types import (
     reqs_from_object,
     validate_simulator_args,
 )
+from backend.planner.ai._slot_sat_helpers import extract_planet_slot_tables
 from backend.planner.ai._types import PATH_HOURS_PER_WEEK
 from backend.planner.ai.problem import planet_hourly_output
 from backend.planner.config_optimizer import (
@@ -138,7 +139,7 @@ def _prepare_rates_and_setup(
     rates_t = build_sim_horizon_and_rates(
         args_t[3], args_t[4], PATH_HOURS_PER_WEEK, game_data.MERCHANT_RATES_IN_SPICE, RESOURCE_KEYS
     )
-    atk_t = compute_sim_attack_vectors(planets, attack_income, slot_attack_income, args_t[2])
+    atk_t = compute_sim_attack_vectors(planets, attack_income, slot_attack_income, args_t[2], problem=problem)
     pb_t = build_sim_payback_setup(
         problem,
         steps,
@@ -236,6 +237,7 @@ def _assemble_sim_problem_data(
 ) -> SimProblemData:
     planet_count = len(planets)
     costs, cost_floor, cost_spice_eq, base_hours = build_sim_cost_tables(steps)
+    psa, psmax, psinit = extract_planet_slot_tables(problem, planet_count)
     return SimProblemData(
         problem=problem,
         planets=planets,
@@ -296,6 +298,9 @@ def _assemble_sim_problem_data(
         initial_non_econ_reserved_fields=pb_t[7],
         required_target_step_count=pb_t[8],
         chains=_index_step_chains(steps, kind, step_planet, planet_count, planet_count),
+        planet_slot_attack=psa,
+        planet_slot_max_b10=psmax,
+        planet_slot_init_b10=psinit,
     )
 
 

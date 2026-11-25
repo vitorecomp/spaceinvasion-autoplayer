@@ -18,6 +18,7 @@ class StrategyConfigData:
     ai_adaptive_execution: bool = field(default=False, metadata=OPT)
     ai_use_measured_travel_law: bool = field(default=True, metadata=OPT)
     ai_pig_build_value_enabled: bool = field(default=True, metadata=OPT)
+    ai_slot_saturation_enabled: bool = field(default=True, metadata=OPT)
     transport_dispatch_delay_minutes: float = field(default=30.0, metadata=OPT)
     autonomy_profile: Literal["safe", "autonomous", "custom"] | str = field(default="safe", metadata=OPT)
     playstyle: Literal["fleeter", "hybrid", "miner"] | str = field(default="fleeter", metadata=OPT)

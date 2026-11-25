@@ -15,6 +15,8 @@ from backend.planner.ai._runner_params import (
     merchant_price_weights,
     resolve_attack_income_basis,
     resolve_plan_policy_settings,
+    resolve_runner_sim_attack,
+    resolve_runner_slot_saturation,
 )
 from backend.planner.ai._runner_report import (
     _build_factor_levels,
@@ -316,6 +318,13 @@ def run_ai_planner(
         param_names.update(normalize_planet_names_map(params.get("custom_planet_names")))
         param_names.update(normalize_planet_names_map(params.get("planet_names")))
     solar_settings, val_mode, pb_hours, use_measured_travel = resolve_plan_policy_settings(cfg, target_config)
+    telemetry = (
+        {str(k): v for k, v in attack_telemetry.items()}
+        if isinstance(attack_telemetry, Mapping)
+        else compute_attack_telemetry([], None, state=state)
+    )
+    income_meta = resolve_attack_income_basis(telemetry, cfg)
+    fixed_cc, sat_enabled = resolve_runner_slot_saturation(cfg)
     problem = build_path_problem(
         state,
         target_config,
@@ -327,28 +336,24 @@ def run_ai_planner(
         starbase_config=starbase_config,
         use_measured_travel_law=use_measured_travel,
         pig_build_value_enabled=safe_cfg_bool(cfg.get("ai_pig_build_value_enabled"), True),
-    )
-    telemetry = (
-        {str(k): v for k, v in attack_telemetry.items()}
-        if isinstance(attack_telemetry, Mapping)
-        else compute_attack_telemetry([], None, state=state)
+        slot_saturation_enabled=sat_enabled,
+        attack_telemetry=telemetry,
+        fixed_income=income_meta[0],
+        slot_income=income_meta[1],
     )
     prev_prices = params.get("prev_starbase_prices") if isinstance(params, Mapping) else None
     sb_weights, sb_meta = compute_problem_starbase_prices(
         problem, attack_telemetry=telemetry, prev_prices=prev_prices, payback_window_hours=pb_hours
     )
     price_w = sb_weights if val_mode == "starbase" else merchant_price_weights()
-    income_meta = resolve_attack_income_basis(telemetry, cfg)
     raw_spare = cfg["resource_spare_percent"]
     spare_map = (
         {str(k): coerce_finite_float(v, 10.0) for k, v in raw_spare.items()} if isinstance(raw_spare, Mapping) else {}
     )
-    fixed_cc = (
-        coerce_int(cfg["fleet_command_center_level"], 0) if cfg["fleet_command_center_level"] is not None else None
-    )
+    sim_fixed_atk = resolve_runner_sim_attack(problem, income_meta[0], sat_enabled)
     simulator = EmpirePathSimulator(
         problem,
-        income_meta[0],
+        sim_fixed_atk,
         slot_attack_income=income_meta[1],
         fleet_command_center_level=fixed_cc,
         spare_percent=spare_map,

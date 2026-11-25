@@ -19,6 +19,7 @@ from backend.planner._starbase_prices import (
     prices_dict,
 )
 from backend.planner.ai._sim_types import SimulatorView, Vec4, int_mapping
+from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
 from backend.planner.config_optimizer import (
     PRODUCTION_FLOW_KEYS,
     RESOURCE_KEYS,
@@ -187,14 +188,21 @@ def starbase_adjusted_planet_gain(
     else:
         metal_delta = d_b2_cap if d_b2_cap < 0.0 else (min(d_b2_cap, max(0.0, 0.5 * surplus)) if surplus > 0.0 else 0.0)
         pig_delta = d_pig_mined if surplus > 0.0 else raw_gain[0] / max(keep[0], 1e-18)
-    dl_b10 = (
-        max(0, int(changes["b10"]) - sim.levels[planet].get("b10", 0))
-        if ("b10" in changes and sim.fleet_command_center_level is None)
-        else 0
+    b10_atk = (
+        b10_slot_gain_vec(
+            sim.problem,
+            planet,
+            sim.levels[planet].get("b10", 0),
+            int(changes["b10"]),
+            slot_attack=sim.slot_attack,
+            fixed_cc=sim.fleet_command_center_level,
+        )
+        if "b10" in changes
+        else (0.0, 0.0, 0.0, 0.0)
     )
     return (
-        keep[0] * (pig_delta + dl_b10 * sim.slot_attack[0]) if surplus > 0.0 else raw_gain[0],
-        keep[1] * (metal_delta + dl_b10 * sim.slot_attack[1]),
+        keep[0] * (pig_delta + b10_atk[0]) if surplus > 0.0 else raw_gain[0],
+        keep[1] * (metal_delta + b10_atk[1]),
         raw_gain[2],
         raw_gain[3],
     )

@@ -2473,13 +2473,29 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertEqual(throt.target_level, 0)
         self.assertTrue(throt.executable_now)
 
-        # 2. Fleet base (b10) scales at P2 when concurrent flight slots (1 + b10 = 2) are saturated by 2 active flights
-        prio_acts = plan_actions(st_full, config=cfg, now_ts=4000.0)
+        # 2. Fleet base (b10) scales at P2 when concurrent flight slots (1 + b10 = 2) are saturated by high-value flights
+        # (Low-value Recycle + Spy alone only triggers when legacy ai_slot_saturation_enabled=False).
+        prio_low = plan_actions(st_full, config=cfg, now_ts=4000.0)
+        self.assertIsNone(
+            next((a for a in prio_low if a.target_id == 10 and a.kind in ("BUILD", "WAIT_RESOURCES")), None)
+        )
+        st_high = replace(
+            st_full,
+            active_queues=(
+                QueueJob("fleet", "Attack [02:380:05]", 1, "00:12:00"),
+                QueueJob("fleet", "Transport [02:381:12]", 1, "00:02:10"),
+            ),
+        )
+        prio_acts = plan_actions(st_high, config=cfg, now_ts=4000.0)
         fb_act = next((a for a in prio_acts if a.target_id == 10 and a.kind in ("BUILD", "WAIT_RESOURCES")), None)
         self.assertIsNotNone(fb_act)
         assert fb_act is not None
         self.assertEqual((fb_act.priority, fb_act.target_level, fb_act.executable_now), ("P2", 2, True))
         self.assertIn("concurrent flight slot", fb_act.reason)
+        prio_legacy = plan_actions(st_full, config=replace(cfg, ai_slot_saturation_enabled=False), now_ts=4000.0)
+        self.assertIsNotNone(
+            next((a for a in prio_legacy if a.target_id == 10 and a.kind in ("BUILD", "WAIT_RESOURCES")), None)
+        )
 
         # 3. Once paused (0%) while Metal remains full, Blast furnace NEVER resumes to 100%
         p_paused = replace(p_met_full, economy_rates={"resource1": 100, "resource2": 0})

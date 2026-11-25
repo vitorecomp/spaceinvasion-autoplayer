@@ -21,6 +21,7 @@ from backend.planner.ai._sim_types import (
     int_mapping,
     mapping_or_empty,
 )
+from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
 from backend.planner.ai._solar_eval import collect_bundle_changes, fill_payback_solar_cells, select_energy_cover_steps
 from backend.planner.ai._types import PATH_ACCELERATOR_KEYS, PATH_MINE_KEYS, PATH_NEVER
 from backend.planner.ai.problem import planet_hourly_output
@@ -69,14 +70,23 @@ def planet_gain(sim: SimulatorView, planet: int, changes: Mapping[str, int], *, 
     after = planet_hourly_output(after_totals)
     before = sim.output[planet]
     keep = sim.keep
-    dl_b10 = 0
-    if "b10" in changes and sim.fleet_command_center_level is None:
-        dl_b10 = max(0, int(changes["b10"]) - sim.levels[planet].get("b10", 0))
+    b10_atk = (
+        b10_slot_gain_vec(
+            sim.problem,
+            planet,
+            sim.levels[planet].get("b10", 0),
+            int(changes["b10"]),
+            slot_attack=sim.slot_attack,
+            fixed_cc=sim.fleet_command_center_level,
+        )
+        if "b10" in changes
+        else (0.0, 0.0, 0.0, 0.0)
+    )
     raw_gain: Vec4 = (
-        keep[0] * (after[1] - before[1] + dl_b10 * sim.slot_attack[0]),
-        keep[1] * (after[2] - before[2] + dl_b10 * sim.slot_attack[1]),
-        keep[2] * (after[3] - before[3] + dl_b10 * sim.slot_attack[2]),
-        keep[3] * (after[4] - before[4] + dl_b10 * sim.slot_attack[3]),
+        keep[0] * (after[1] - before[1] + b10_atk[0]),
+        keep[1] * (after[2] - before[2] + b10_atk[1]),
+        keep[2] * (after[3] - before[3] + b10_atk[2]),
+        keep[3] * (after[4] - before[4] + b10_atk[3]),
     )
     return (
         starbase_adjusted_planet_gain(
@@ -227,6 +237,16 @@ def compute_colony_payback(
     def supply_value(levels: Mapping[str, int], solar_cnt: int = solar) -> float:
         totals = sim.planet_totals(planet, levels, solar_cnt, mining, energy)
         out4 = starbase_colony_output(sim, totals, planet_hourly_output(totals))
+        if sim.problem.get("planet_slot_attack") is not None:
+            atk4 = b10_slot_gain_vec(
+                sim.problem,
+                planet,
+                0,
+                levels.get("b10", 0),
+                slot_attack=sim.slot_attack,
+                fixed_cc=fixed_cc,
+            )
+            return sum(values[pos] * keep[pos] * (out4[pos] + atk4[pos]) for pos in range(4))
         slots = 1 + (levels.get("b10", 0) if fixed_cc is None else fixed_cc)
         return sum(values[pos] * keep[pos] * (out4[pos] + slots * sim.slot_attack[pos]) for pos in range(4))
 

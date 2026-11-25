@@ -28,6 +28,7 @@ from backend.planner.ai._problem_steps import (
     compute_transport_matrices,
     generate_and_validate_steps,
 )
+from backend.planner.ai._slot_sat_helpers import build_problem_slot_saturation_payload
 from backend.planner.ai._solar_ai import apply_solar_cells_plan_transforms
 from backend.planner.ai._types import GameStateLike, PlanetLike, safe_speedup
 from backend.planner.config_optimizer import (
@@ -165,13 +166,16 @@ def _assemble_problem_payload(
     use_measured_travel_law: bool = True,
     pig_build_value_enabled: bool = True,
     hub_metal_reserve_shortfall: float = 0.0,
+    slot_saturation_payload: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    """Assemble the complete causal problem dict."""
     stock = aggregate_start_stock(state, problem_planets, used_ids, central_planet)
     emp_ships, fb_dist, fb_factor, t_sec, t_hrs, d_units, hulls, avg_sec, max_sec = compute_transport_matrices(
         problem_planets, owned_normal, research_now, use_measured_travel_law=use_measured_travel_law
     )
     init_bf, demo_by_pid = _summarize_problem_meta(problem_planets)
     return {
+        **(dict(slot_saturation_payload) if slot_saturation_payload is not None else {}),
         "speedup_factor": speedup,
         "planets": problem_planets,
         "allow_demolition": bool(allow_demo),
@@ -303,6 +307,10 @@ def build_path_problem(
     starbase_config: object | None = None,
     use_measured_travel_law: bool = True,
     pig_build_value_enabled: bool = True,
+    slot_saturation_enabled: bool = False,
+    attack_telemetry: Mapping[str, object] | None = None,
+    fixed_income: Mapping[str, float] | None = None,
+    slot_income: Mapping[str, float] | None = None,
 ) -> dict[str, object]:
     """Build the causal step problem from live ``state`` to ``target_config``."""
     raw_planets, merged_names, allow_demo, speedup, owned_normal, research_now, research_target = (
@@ -317,6 +325,15 @@ def build_path_problem(
         merged_planet_names=merged_names,
     )
     central_planet, lab_planet = _select_central_and_lab_planets(problem_planets)
+    sat_payload = build_problem_slot_saturation_payload(
+        state,
+        attack_telemetry,
+        problem_planets=problem_planets,
+        fixed_income=fixed_income,
+        slot_income=slot_income,
+        slot_saturation_enabled=slot_saturation_enabled,
+        expand_targets=expand_economy_beyond_targets,
+    )
     base_hours = _make_base_hours_fn()
     in_prog_builds, in_prog_res, in_flight = _extract_live_in_progress_state(
         state,
@@ -362,6 +379,7 @@ def build_path_problem(
         use_measured_travel_law=use_measured_travel_law,
         pig_build_value_enabled=pig_build_value_enabled,
         hub_metal_reserve_shortfall=compute_hub_metal_reserve_shortfall(state, starbase_config),
+        slot_saturation_payload=sat_payload,
     )
 
 

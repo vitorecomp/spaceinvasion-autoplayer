@@ -969,6 +969,81 @@
      "clears_since_space_pass_read": 0
     },
     "shipyard_orders": {},
+    "slot_saturation": {
+     "attack_samples": 0,
+     "by_planet": {
+      "03:120:07": {
+       "hi_cap_samples": 0,
+       "last_level": 4,
+       "last_limit": 5,
+       "marginal_rph": 0.0,
+       "peak_hi_p01_48h": 0,
+       "peak_total_48h": 0,
+       "samples": 1,
+       "total_cap_samples": 0
+      },
+      "03:120:11": {
+       "hi_cap_samples": 0,
+       "last_level": 2,
+       "last_limit": 3,
+       "marginal_rph": 0.0,
+       "peak_hi_p01_48h": 0,
+       "peak_total_48h": 0,
+       "samples": 1,
+       "total_cap_samples": 0
+      },
+      "03:121:04": {
+       "hi_cap_samples": 0,
+       "last_level": 0,
+       "last_limit": 1,
+       "marginal_rph": 0.0,
+       "peak_hi_p01_48h": 0,
+       "peak_total_48h": 0,
+       "samples": 1,
+       "total_cap_samples": 0
+      },
+      "20001": {
+       "hi_cap_samples": 0,
+       "last_level": 4,
+       "last_limit": 5,
+       "marginal_rph": 0.0,
+       "peak_hi_p01_48h": 0,
+       "peak_total_48h": 0,
+       "samples": 1,
+       "total_cap_samples": 0
+      },
+      "20002": {
+       "hi_cap_samples": 0,
+       "last_level": 2,
+       "last_limit": 3,
+       "marginal_rph": 0.0,
+       "peak_hi_p01_48h": 0,
+       "peak_total_48h": 0,
+       "samples": 1,
+       "total_cap_samples": 0
+      },
+      "20003": {
+       "hi_cap_samples": 0,
+       "last_level": 0,
+       "last_limit": 1,
+       "marginal_rph": 0.0,
+       "peak_hi_p01_48h": 0,
+       "peak_total_48h": 0,
+       "samples": 1,
+       "total_cap_samples": 0
+      }
+     },
+     "marginal_basis": "none",
+     "marginal_hourly": {
+      "kryptonite": 0.0,
+      "metal": 0.0,
+      "pig_iron": 0.0,
+      "spice": 0.0
+     },
+     "marginal_rph": 0.0,
+     "recycle_samples": 0,
+     "window_hours": 48.0
+    },
     "slot_yardstick_history": {
      "by_planet": {},
      "empire": {

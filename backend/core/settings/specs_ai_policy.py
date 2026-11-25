@@ -22,6 +22,23 @@ AI_POLICY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="ai_slot_saturation_enabled",
+        title="AI-Planner Fleet Slot Saturation Gate",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: true · Boolean toggle",
+        summary="Only credit marginal raid/recycle yield for Fleet base (b10) upgrades on high-value saturated colonies.",
+        mechanics_help=(
+            "When enabled (default), base attack income stays fixed at realized loot rather than scaling linearly "
+            "with sum(1 + b10). Colonies only earn measured marginal recycle/low-tier slot yield (+1 slot capped) "
+            "when 24–48h high-value + P0/P1 concurrency reached their slot cap; Fleet base upgrades above P0/P1 or "
+            "colony-opening needs are payback-gated in AI-Planner, live fill, Priority unlock rules, and Config "
+            "Optimizer targets. Turn off to restore proportional per-slot attack income."
+        ),
+    ),
+    SettingSpec(
         key="transport_dispatch_delay_minutes",
         title="AI-Planner Transport Dispatch Delay (min)",
         group="runtime",

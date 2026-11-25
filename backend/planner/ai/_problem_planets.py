@@ -155,6 +155,10 @@ def _planet_entry_from_live(
     b2_lvl, eco_rates = levels.get("b2", 0), live_planet.economy_rates
     b2_pct = max(0, min(100, coerce_int(eco_rates.get("resource2", 100), 100))) if b2_lvl > 0 else 0
     raw_prod = raw_entry.get("production") if raw_entry is not None else None
+    raw_rf = raw_entry.get("reserved_floors") if raw_entry is not None else None
+    reserved_floors = (
+        {str(bk): max(0, coerce_int(lvl, 0)) for bk, lvl in raw_rf.items()} if isinstance(raw_rf, Mapping) else {}
+    )
     return {
         "index": index,
         "slot_index": slot_idx,
@@ -172,6 +176,7 @@ def _planet_entry_from_live(
         "levels": levels,
         "target_levels": target_levels,
         "demolish_floors": dict(demolish_floors),
+        "reserved_floors": reserved_floors,
         "solar_cells": max(0, int(live_planet.ships.get("s9", 0) or 0)),
         "resources": resources_tuple(live_planet.resources),
         "ships": transport_ships,

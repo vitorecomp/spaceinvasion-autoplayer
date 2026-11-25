@@ -81,7 +81,7 @@ DEFAULT_CONFIG_OPTIMIZER_PARAMS: dict[str, object] = {
         "b6": 0,
         "b7": 12,
         "b8": 0,
-        "b10": 5,
+        "b10": 1,
         "b11": 0,
         "b12": 0,
         "b13": 0,
@@ -128,11 +128,13 @@ DEFAULT_CONFIG_OPTIMIZER_PARAMS: dict[str, object] = {
     "manual_planet_configs": {},
     "preserve_previous_specializations": True,
     "specialization_switch_threshold_pct": 0.5,
+    "ai_slot_saturation_enabled": True,
 }
 
 MAX_PLANET_NAME_LENGTH = 48
 
 _UPPER_PARAM_ALIASES: dict[str, str] = {
+    "AI_SLOT_SATURATION_ENABLED": "ai_slot_saturation_enabled",
     "TARGET_SHIP_KEY": "target_ship_key",
     "PRODUCTION_MONTH_DAYS": "production_month_days",
     "RESEARCH_PERCENT_OF_UNIVERSE_MAX": "research_percent_of_universe_max",

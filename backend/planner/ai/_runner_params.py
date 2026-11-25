@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import copy
+from typing import Protocol, runtime_checkable
 
 from backend.core.catalog import MERCHANT_RATES_IN_SPICE, SolarSettings, resolve_solar_params
 from backend.core.catalog.solar_power import solar_settings_effective_key
@@ -78,6 +79,7 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
     )
     merged["ai_use_measured_travel_law"] = safe_cfg_bool(merged.get("ai_use_measured_travel_law"), True)
     merged["ai_pig_build_value_enabled"] = safe_cfg_bool(merged.get("ai_pig_build_value_enabled"), True)
+    merged["ai_slot_saturation_enabled"] = safe_cfg_bool(merged.get("ai_slot_saturation_enabled"), True)
     merged["planner_valuation"] = normalize_planner_valuation(merged.get("planner_valuation"))
     merged["payback_window_days"] = min(
         365.0, max(0.0, coerce_finite_float(merged.get("payback_window_days"), DEFAULT_PAYBACK_WINDOW_DAYS))
@@ -193,6 +195,26 @@ def resolve_plan_policy_settings(
     return solar_settings, val_mode, pb_hours, safe_cfg_bool(cfg.get("ai_use_measured_travel_law"), True)
 
 
+@runtime_checkable
+class SlotSaturationConfigLike(Protocol):
+    """Structural config interface exposing ``ai_slot_saturation_enabled``."""
+
+    ai_slot_saturation_enabled: bool
+
+
+def slot_saturation_settings_effective_key(source: object) -> bool:
+    """Return canonical ``ai_slot_saturation_enabled`` switch (legacy missing key -> ``False``)."""
+    if isinstance(source, SlotSaturationConfigLike):
+        return bool(source.ai_slot_saturation_enabled)
+    if isinstance(source, Mapping):
+        return (
+            safe_cfg_bool(source.get("ai_slot_saturation_enabled"), True)
+            if "ai_slot_saturation_enabled" in source
+            else False
+        )
+    return False
+
+
 def sync_ai_policy_params(target: dict[str, object], cfg: object, active_ai: Mapping[str, object] | None) -> None:
     """Sync runtime strategy valuation, travel law, Pig value, and prior prices into job params."""
     if isinstance(cfg, PaybackConfigLike):
@@ -204,9 +226,36 @@ def sync_ai_policy_params(target: dict[str, object], cfg: object, active_ai: Map
     if isinstance(cfg, PigValueConfigLike):
         target["ai_pig_build_value_enabled"] = pig_build_value_effective_key(cfg)
         target["transport_dispatch_delay_minutes"] = dispatch_delay_settings_effective_key(cfg)
+    if isinstance(cfg, SlotSaturationConfigLike):
+        target["ai_slot_saturation_enabled"] = slot_saturation_settings_effective_key(cfg)
     prev_prices = extract_prev_starbase_prices(active_ai)
     if prev_prices is not None:
         target["prev_starbase_prices"] = prev_prices
+
+
+def resolve_runner_slot_saturation(cfg: Mapping[str, object]) -> tuple[int | None, bool]:
+    """Return `(fixed_command_center_level, slot_saturation_enabled)` for `run_ai_planner`."""
+    fixed_cc = (
+        coerce_int(cfg["fleet_command_center_level"], 0) if cfg["fleet_command_center_level"] is not None else None
+    )
+    sat_enabled = (
+        safe_cfg_bool(cfg.get("ai_slot_saturation_enabled"), True)
+        and cfg.get("attacks_per_day") is None
+        and fixed_cc is None
+    )
+    return fixed_cc, sat_enabled
+
+
+def resolve_runner_sim_attack(
+    problem: Mapping[str, object],
+    default_fixed: Mapping[str, float],
+    sat_enabled: bool,
+) -> Mapping[str, float]:
+    """Return fixed hourly attack income dict passed to ``EmpirePathSimulator``."""
+    raw_sat = problem.get("slot_saturation_fixed_attack")
+    if sat_enabled and isinstance(raw_sat, (list, tuple)) and len(raw_sat) == 4:
+        return {rk: coerce_finite_float(rv, 0.0) for rk, rv in zip(RESOURCE_KEYS, raw_sat, strict=True)}
+    return default_fixed
 
 
 def detect_ai_config_drift(eff_cfg: object, meta_p: object) -> str | None:
@@ -221,4 +270,6 @@ def detect_ai_config_drift(eff_cfg: object, meta_p: object) -> str | None:
         return "pig_value_config_changed"
     if dispatch_delay_settings_effective_key(eff_cfg) != dispatch_delay_settings_effective_key(meta_p):
         return "dispatch_delay_config_changed"
+    if slot_saturation_settings_effective_key(eff_cfg) != slot_saturation_settings_effective_key(meta_p):
+        return "slot_saturation_config_changed"
     return None
