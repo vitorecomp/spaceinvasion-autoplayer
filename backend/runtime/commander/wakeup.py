@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import re
+import time
 
 from backend.core.action_priority import is_high_value_action
+from backend.core.hostile_alerts import ENEMY_SPY_WATCH_UNTIL_META_KEY, is_enemy_spy_alert
+from backend.core.model import FleetAlert, GameState
 from backend.runtime.commander._types import (
     BotControlSnapshot,
     CommanderConfigLike,
@@ -165,6 +168,7 @@ def parse_bot_control_snapshot(
         space_pass_status=space_pass_status,
         specialization_status=specialization_status,
         strategy_config_raw=strategy_config_raw,
+        enemy_spy_watch_active=bool(bot_ctrl.get("enemy_spy_watch_active", False)),
     )
 
 
@@ -172,6 +176,30 @@ HIGH_VALUE_WAKE_SECONDS: float = 30.0
 FILLER_WAKE_SECONDS: float = 60.0
 QUIET_FILLER_WAKE_SECONDS: float = 300.0
 IDLE_WAKE_MIN_SECONDS: float = 300.0
+ENEMY_SPY_WATCH_WAKE_MAX_SECONDS: float = 57.0
+
+
+def _is_enemy_spy_watch_active(state: GameStateCmdLike | None, *, flag: bool = False) -> bool:
+    if flag:
+        return True
+    if state is None:
+        return False
+    if any(isinstance(fa, FleetAlert) and is_enemy_spy_alert(fa) for fa in (state.fleet_alerts or ())):
+        return True
+    if isinstance(state, GameState) and isinstance(rs := state.raid_stats, Mapping):
+        until = safe_finite_float(rs.get(ENEMY_SPY_WATCH_UNTIL_META_KEY))
+        if until is not None and until > 0.0:
+            st_ts = safe_finite_float(state.timestamp)
+            wall = time.time()
+            eff_now = st_ts if (st_ts is not None and st_ts > 0.0 and abs(st_ts - wall) > 300.0) else wall
+            return until > eff_now
+    return False
+
+
+def _apply_spy_watch_cap(wake_s: float, reason: str, *, active: bool) -> tuple[float, str]:
+    if not active or wake_s <= ENEMY_SPY_WATCH_WAKE_MAX_SECONDS:
+        return wake_s, reason
+    return ENEMY_SPY_WATCH_WAKE_MAX_SECONDS, f"{reason} [enemy SPY 2h watch <=60s]"
 
 
 def _executed_spy_tier(outcomes: Sequence[Mapping[str, object]]) -> str:
@@ -200,8 +228,32 @@ def compute_next_wakeup_seconds(
     max_idle_s: float = 900.0,
     fleet_slot_cooldowns: Mapping[int, float] | None = None,
     quiet_hours_active: bool = False,
+    enemy_spy_watch_active: bool = False,
 ) -> tuple[float, str]:
-    """Compute dynamic wake seconds: 30s high-value, 60s filler (300s quiet), 300-900s idle/timers."""
+    """Compute dynamic wake seconds: 30s high-value, 60s filler (300s quiet), 300-900s idle/timers (<=60s on SPY watch)."""
+    spy_watch = _is_enemy_spy_watch_active(state, flag=enemy_spy_watch_active)
+    wake_s, wake_reason = _compute_base_wakeup_seconds(
+        state,
+        next_action,
+        outcomes,
+        min_interval_s=min_interval_s,
+        max_idle_s=max_idle_s,
+        fleet_slot_cooldowns=fleet_slot_cooldowns,
+        quiet_hours_active=quiet_hours_active,
+    )
+    return _apply_spy_watch_cap(wake_s, wake_reason, active=spy_watch)
+
+
+def _compute_base_wakeup_seconds(
+    state: GameStateCmdLike | None,
+    next_action: PlannedActionCmdLike | None,
+    outcomes: Sequence[Mapping[str, object]] = (),
+    *,
+    min_interval_s: float = 120.0,
+    max_idle_s: float = 900.0,
+    fleet_slot_cooldowns: Mapping[int, float] | None = None,
+    quiet_hours_active: bool = False,
+) -> tuple[float, str]:
     floor_s = max(0.01, float(min_interval_s))
     cap_s = max(floor_s, float(max_idle_s))
 

@@ -9,8 +9,8 @@ from typing import Protocol, runtime_checkable
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import normalize_coords
-from backend.core.hostile_alerts import is_hostile_attack_alert
-from backend.core.model import FleetAlert, PlannedAction, Resources, normalize_planet_type
+from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
+from backend.core.model import FleetAlert, GameState, PlannedAction, Resources, normalize_planet_type
 from backend.core.ship_timing import max_ship_order_quantity_before_end
 from backend.core.shipyard_ledger import simulate_planet_shipyard_queue
 from backend.planner._starbase_counts import (
@@ -108,6 +108,11 @@ def plan_starbase_gather_actions(
     rem_end_h = resolve_remaining_end_hours(state, config, now_ts=ref_now)
     if rem_end_h is not None and rem_end_h <= 0.0:
         return []
+    locked_pids = (
+        resolve_hostile_locked_planet_ids(state, now_ts=ref_now) if isinstance(state, GameState) else frozenset()
+    )
+    if hub_pid in locked_pids:
+        return []
     cooldowns = _cooldown_map(state, station_cooldowns)
 
     out: list[PlannedAction] = []
@@ -115,7 +120,7 @@ def plan_starbase_gather_actions(
         if normalize_planet_type(col) != "normal":
             continue
         col_pid = int(col.planet_id)
-        if col_pid == hub_pid or col_pid in planned_station_pids:
+        if col_pid == hub_pid or col_pid in planned_station_pids or col_pid in locked_pids:
             continue
         docked_s16 = max(0, coerce_int((col.ships or {}).get(STARBASE_SHIP_KEY, 0), 0))
         if docked_s16 <= 0:

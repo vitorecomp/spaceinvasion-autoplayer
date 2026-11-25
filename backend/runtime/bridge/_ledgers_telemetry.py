@@ -8,7 +8,13 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
-from backend.core.hostile_alerts import HOSTILE_WATCH_META_KEY
+from backend.core.hostile_alerts import (
+    ENEMY_SPY_WATCH_UNTIL_META_KEY,
+    HOSTILE_IMPACT_COOLDOWN_META_KEY,
+    HOSTILE_WATCH_META_KEY,
+    STARBASE_VALUE_WEIGHTS_META_KEY,
+    coerce_resource_weights,
+)
 from backend.core.model import GameState, count_allocated_normal_planets
 from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
@@ -17,6 +23,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
+from backend.runtime.bridge._hostile_lifecycle import get_enemy_spy_watch_until_ts, get_hostile_impact_cooldowns
 from backend.runtime.bridge._ledgers_building_upgrades import get_building_upgrade_status
 from backend.runtime.bridge._ledgers_fleet import observed_fleet_slot_limits
 from backend.runtime.bridge._ledgers_queue_enrich import enrich_active_queues
@@ -27,6 +34,7 @@ from backend.runtime.bridge._ledgers_universe import (
     get_universe_status,
     sync_program_phase_latch,
 )
+from backend.runtime.bridge._planner_jobs_state import get_active_ai_planner
 from backend.runtime.bridge._shipyard_ledger import get_shipyard_orders_mem, merge_shipyard_orders_maps
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._starbase_cooldown import get_starbase_station_cooldowns
@@ -251,6 +259,29 @@ def attach_raid_stats(
         base_rs[HOSTILE_WATCH_META_KEY] = dict(ctx.hostile_watch_first_rem)
     else:
         base_rs.pop(HOSTILE_WATCH_META_KEY, None)
+    impact_cds = get_hostile_impact_cooldowns(ctx, state)
+    if impact_cds:
+        base_rs[HOSTILE_IMPACT_COOLDOWN_META_KEY] = impact_cds
+    else:
+        base_rs.pop(HOSTILE_IMPACT_COOLDOWN_META_KEY, None)
+    spy_until = get_enemy_spy_watch_until_ts(ctx, state)
+    if spy_until > 0.0:
+        base_rs[ENEMY_SPY_WATCH_UNTIL_META_KEY] = spy_until
+    else:
+        base_rs.pop(ENEMY_SPY_WATCH_UNTIL_META_KEY, None)
+    sb_weights: dict[str, float] | None = None
+    if str(ctx.strategy_config.planner_valuation or "starbase").strip().lower() == "starbase":
+        ai_rec = get_active_ai_planner(ctx)
+        if isinstance(ai_rec, Mapping):
+            ai_sum = ai_rec.get("summary")
+            if not isinstance(ai_sum, Mapping) and isinstance(ai_res := ai_rec.get("result"), Mapping):
+                ai_sum = ai_res.get("summary")
+            if isinstance(ai_sum, Mapping):
+                sb_weights = coerce_resource_weights(ai_sum.get("prices"))
+    if sb_weights:
+        base_rs[STARBASE_VALUE_WEIGHTS_META_KEY] = sb_weights
+    else:
+        base_rs.pop(STARBASE_VALUE_WEIGHTS_META_KEY, None)
     pre_enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
     if sync_program_phase_latch(ctx, pre_enriched, ctx.strategy_config):
         base_rs[PROGRAM_PHASE_LATCH_META_KEY] = True

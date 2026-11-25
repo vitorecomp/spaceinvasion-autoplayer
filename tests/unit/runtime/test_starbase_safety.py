@@ -233,7 +233,7 @@ def test_task_b_starbase_cadence_5m_vs_30s_open_gate_and_last_look_line() -> Non
             assert bridge.state_cache.is_home_fresh(mono[0] + 299.0) is True
             assert bridge.state_cache.is_home_fresh(mono[0] + 300.0) is False
 
-            # Enemy SPY only: keeps 5-minute starbase cadence, does NOT switch to 30s alert polling.
+            # Enemy SPY triggers 2-hour heightened watch: 60s home cadence (fresh at +59s, stale at +60s, NOT 30s ATTACK).
             st_spy = replace(
                 st_quiet,
                 fleet_alerts=(
@@ -250,7 +250,8 @@ def test_task_b_starbase_cadence_5m_vs_30s_open_gate_and_last_look_line() -> Non
                 timestamp=clock(),
             )
             bridge.state_cache.record_state(st_spy, fetched_home=True)
-            assert bridge.state_cache.is_home_fresh(mono[0] + 250.0) is True
+            assert bridge.state_cache.is_home_fresh(mono[0] + 59.0) is True
+            assert bridge.state_cache.is_home_fresh(mono[0] + 60.0) is False
 
             # Open CAPTCHA gate -> gate reminder carries Berlin "Last look for attacks: <time>",
             # and zero home reads happen while blocked.

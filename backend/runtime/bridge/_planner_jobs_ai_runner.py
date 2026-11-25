@@ -22,6 +22,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
 )
 from backend.runtime.bridge._helpers_sig import supports_kwarg
+from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._planner_jobs_co_runner import (
     WORKER_ERRORS,
@@ -82,13 +83,13 @@ def _maybe_refresh_live_state_for_ai(
                         return_home=False,
                         priority="normal",
                     )
-                    obs_active = bool(client.last_snapshot_observed_active_planet)
+                    obs_active, obs_home = read_client_snapshot_flags(client)
                     state_cache.record_state(
                         fresh_snap,
                         fetched_buildings=True,
                         fetched_research=True,
                         fetched_shipyard=True,
-                        fetched_home=True,
+                        fetched_home=obs_home,
                         observed_active_planet=obs_active,
                     )
                     cur_url = str(client.driver.current_url or "")

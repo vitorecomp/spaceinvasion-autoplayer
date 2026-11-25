@@ -9,21 +9,31 @@ import threading
 import time
 from weakref import WeakKeyDictionary
 
-from backend.core.hostile_alerts import empire_has_starbases, is_hostile_attack_alert
+from backend.core.hostile_alerts import (
+    empire_has_starbases,
+    is_attack_alert_active,
+    is_enemy_spy_alert,
+    is_hostile_attack_alert,
+)
 from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
+from backend.runtime.bridge._hostile_lifecycle import is_enemy_spy_watch_active, resolve_bridge_now_wall
 
 PLANET_REFRESH_COOLDOWN_SECONDS: float = 600.0
 HOME_REFRESH_COOLDOWN_SECONDS: float = 600.0
 HOME_STARBASE_REFRESH_COOLDOWN_SECONDS: float = 300.0
+HOME_SPY_WATCH_REFRESH_SECONDS: float = 60.0
 HOME_ALERT_REFRESH_SECONDS: float = 30.0
 
 
-def home_refresh_cooldown_seconds(state: GameState | None) -> float:
-    """Return normal ``internalHome`` cooldown (30s during attack alert, 5 min with starbases, else 10 min)."""
+def home_refresh_cooldown_seconds(state: GameState | None, *, spy_watch_active: bool = False) -> float:
+    """Return ``internalHome`` cooldown (30s attack, 60s enemy SPY 2h watch, 5m starbases, 10m normal)."""
     if state is not None and any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())):
         return HOME_ALERT_REFRESH_SECONDS
+    if spy_watch_active or (state is not None and any(is_enemy_spy_alert(fa) for fa in (state.fleet_alerts or ()))):
+        return HOME_SPY_WATCH_REFRESH_SECONDS
     if empire_has_starbases(state):
         return HOME_STARBASE_REFRESH_COOLDOWN_SECONDS
     return HOME_REFRESH_COOLDOWN_SECONDS
@@ -127,9 +137,18 @@ def should_fetch_home_page(
     if st is None or ctx.last_snapshot_at < 0.0 or not ctx.last_home_fetched or ctx.last_home_at is None:
         return True
     age = now_mono - ctx.last_home_at
+    wall = resolve_bridge_now_wall(ctx, st, now_wall)
+    if has_due_hostile_battle_sync(ctx, now_wall=wall):
+        return True
     if any(is_hostile_attack_alert(fa) for fa in (st.fleet_alerts or ())):
+        if any(
+            is_hostile_attack_alert(fa) and not is_attack_alert_active(fa, now_ts=wall)
+            for fa in (st.fleet_alerts or ())
+        ):
+            return True
         return age > HOME_ALERT_REFRESH_SECONDS
-    wall = time.time() if now_wall is None else float(now_wall)
+    if is_enemy_spy_watch_active(ctx, st, now_ts=wall):
+        return age >= HOME_SPY_WATCH_REFRESH_SECONDS
     for job in st.active_queues or ():
         fin = job.finish_ts
         if isinstance(fin, (int, float)) and not isinstance(fin, bool) and fin > 0.0 and fin <= wall:

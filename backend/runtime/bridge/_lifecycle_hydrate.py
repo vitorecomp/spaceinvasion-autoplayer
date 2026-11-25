@@ -22,7 +22,6 @@ from backend.runtime.bridge._helpers import (
     safe_api_float,
     safe_api_int,
 )
-from backend.runtime.bridge._hostile_watch import hydrate_hostile_watch_payload
 from backend.runtime.bridge._lifecycle_gates import hydrate_gate_resume_state
 from backend.runtime.bridge.operator_alerts import hydrate_operator_alerts_state
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, load_or_adopt_universe_stamp
@@ -123,7 +122,6 @@ def hydrate_timers_and_slots(
     ctx.last_research_sync_at = _wall_to_mono("research_sync_at_wall")
     ctx.last_shipyard_sync_at = _wall_to_mono("shipyard_sync_at_wall")
     ctx.last_spy_dispatched_at = _wall_to_mono("spy_dispatched_at_wall")
-    hydrate_hostile_watch_payload(ctx, rt)
     hydrate_hygiene_runtime_payload(ctx, rt, now_wall=now_wall, now_mono=now_mono)
 
 

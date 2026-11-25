@@ -13,8 +13,11 @@ from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit, post_gate_sync_scope
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
+from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
+from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._hostile_watch import (
     maybe_record_client_tutorial_capture,
+    read_client_snapshot_flags,
     record_hostile_watch_and_alerts,
     update_home_freshness_after_record,
 )
@@ -235,6 +238,7 @@ class StateCacheService:
             fetched_research=fetched_research,
             fetched_home=fetched_home,
             observed_active_planet=observed_active_planet,
+            ctx=ctx,
         )
         now = time.monotonic()
         update_home_freshness_after_record(
@@ -255,7 +259,7 @@ class StateCacheService:
             self._on_record_hourly_production(merged)
         if self._on_record_new_colonies is not None:
             self._on_record_new_colonies(prev, merged)
-        now_wall = time.time()
+        now_wall = resolve_bridge_now_wall(ctx, merged)
         if self._on_record_adaptive_idle_if_due is not None:
             self._on_record_adaptive_idle_if_due(merged, now_wall)
         commit_recorded_state_metadata(
@@ -308,6 +312,7 @@ class StateCacheService:
                 and (now - ctx.last_snapshot_at) <= BridgeConstants.SNAPSHOT_CACHE_TTL_S
                 and (not include_buildings or ctx.last_buildings_fetched)
                 and (self.is_home_fresh(now) or ctx.last_state is not ctx.last_recorded_state_obj)
+                and not has_due_hostile_battle_sync(ctx)
             ):
                 return self._serialize_enriched_state(self.refresh_cached_economy(ctx.last_state))
 
@@ -351,16 +356,13 @@ class StateCacheService:
                         return_home=False,
                         priority="normal",
                     )
-                    try:
-                        obs_active = bool(client.last_snapshot_observed_active_planet)
-                    except AttributeError:
-                        obs_active = False
+                    obs_active, obs_home = read_client_snapshot_flags(client)
                     merged = self.record_state(
                         state,
                         fetched_buildings=include_buildings,
                         fetched_research=need_research,
                         fetched_shipyard=need_shipyard,
-                        fetched_home=include_home,
+                        fetched_home=bool(include_home and obs_home),
                         observed_active_planet=obs_active,
                     )
                     return run_post_state_record_syncs(

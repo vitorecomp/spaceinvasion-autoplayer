@@ -466,3 +466,259 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             self.assertTrue(any(a["kind"] == "ESCAPE_FLIGHT" and a["executable_now"] for a in d_p2["actions"]))
             self.assertEqual((d_t2.get("action") or {}).get("kind"), "ESCAPE_FLIGHT")
             self.assertTrue(any(f.get("mission") == "5" for f in srv.launched_fleets))
+
+    def test_e2e_tc_colony_escape_first_isolation_reload_starbase_weights_and_post_impact_battle(self) -> None:
+        clock = FakeClock(initial=datetime(2026, 11, 25, 21, 31, 0, tzinfo=_BERLIN).timestamp())
+        planets = {
+            101: {
+                "planet_id": 101,
+                "name": "#TF",
+                "coords": "02:380:12",
+                "planet_type": "normal",
+                "temperature": 20,
+                "fields_max": 300,
+                "resources": [1_500_000, 1_500_000, 1_500_000, 500_000],
+                "storage": [5_000_000, 5_000_000, 5_000_000, 5_000_000],
+                "energy": {"produced": 500, "used": 200},
+                "buildings": {"b1": 6, "b2": 2, "b3": 3, "b5": 9, "b8": 5, "b9": 3, "b10": 5},
+                "ships": {"s2": 50, "s4": 10, "s10": 5, "s11": 5},
+                "defense": {},
+                "economy_rates": {"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100},
+                "building_queue": [],
+            },
+            102: {
+                "planet_id": 102,
+                "name": "#TC Planet",
+                "coords": "02:379:04",
+                "planet_type": "normal",
+                "temperature": 25,
+                "fields_max": 300,
+                "resources": [2_482_503, 9_454, 209_616, 244_313],
+                "storage": [5_000_000, 5_000_000, 5_000_000, 5_000_000],
+                "energy": {"produced": 300, "used": 100},
+                "buildings": {"b1": 6, "b2": 1, "b3": 3, "b5": 8, "b8": 2, "b9": 2, "b10": 4},
+                "ships": {"s4": 14, "s11": 22},
+                "defense": {},
+                "economy_rates": {"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100},
+                "building_queue": [],
+            },
+            103: {
+                "planet_id": 103,
+                "name": "#GG",
+                "coords": "02:381:05",
+                "planet_type": "normal",
+                "temperature": 15,
+                "fields_max": 300,
+                "resources": [50_000, 0, 0, 10_000],
+                "storage": [5_000_000, 5_000_000, 5_000_000, 5_000_000],
+                "energy": {"produced": 300, "used": 100},
+                "buildings": {"b1": 5, "b2": 1, "b3": 3, "b5": 8, "b8": 2, "b9": 2, "b10": 4},
+                "ships": {"s1": 5, "s8": 1},
+                "defense": {},
+                "economy_rates": {"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100},
+                "building_queue": [],
+            },
+        }
+        srv = FakeSpaceInvasionServer(
+            clock=clock,
+            planets=planets,
+            active_planet_id=101,
+            tutorial=None,
+            newbie_protection=False,
+            deduct_dispatched_ships=True,
+            unread_messages={"total": 0, "spio": 0, "battle": 0},
+        )
+        srv.enemy_fadata_rows = [
+            json.dumps(
+                {
+                    "id": 1900420474,
+                    "t": 660,
+                    "a": "ATTACK",
+                    "start": "[04:130:09] DS 4",
+                    "dest": "[02:379:04] #TC Planet",
+                    "user": [3034, "Ferengi__Quark"],
+                    "tt": "2.227 Spaceships",
+                }
+            )
+        ]
+        phone_calls: list[dict[str, object]] = []
+
+        def _sender(**kwargs: object) -> tuple[bool, str | None]:
+            phone_calls.append(dict(kwargs))
+            return True, None
+
+        cfg = StrategyConfig(
+            allow_fleetsave=True,
+            allow_transport=True,
+            allow_multi_planet=True,
+            allow_raids=True,
+            planner_valuation="starbase",
+            operator_alert_repeat_minutes=30,
+            operator_alert_idle_minutes=0,
+        )
+        env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
+        with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
+            assert h.bridge is not None and h.bridge.ctx.db is not None
+            bind_operator_alert_hooks(h.bridge.ctx, sender=_sender, clock=clock.time, sync_dispatch=True)
+            # Persist active AI-Planner shadow prices so Step 2 packs by starbase value weights (Metal > Pig > Kryp > Spice).
+            h.bridge.ctx.db.record_ai_planner_run(
+                {
+                    "status": "completed",
+                    "steps": [],
+                    "summary": {
+                        "prices": {"metal": 1.0, "pig_iron": 0.474687, "kryptonite": 0.312172, "spice": 0.2328}
+                    },
+                },
+                params={"planner_valuation": "starbase"},
+                set_active=True,
+                ts=clock.time(),
+            )
+
+            # 1. Home read observes Ferengi__Quark -> #TC -> phone alert fires; then state rebuilt from
+            # non-home action pages (navigate buildings + colonize inspect without returning home) AND a full
+            # PostgreSQL reload in between must ALL still carry P0 ESCAPE_FLIGHT ahead of tick_once.
+            h.api.get_state(include_buildings=False)
+            self.assertTrue(
+                any("escape planned: immediate" in str(c["message"]) for c in phone_calls),
+                phone_calls,
+            )
+            clock.advance(5.0)
+            h.api.send_command({"command": "navigate", "action": "internalBuildings"})
+            inspect_res = h.api.send_command(
+                {"command": "colonize", "planet_id": 103, "target_coords": "02:289:08", "inspect": True}
+            )
+            self.assertTrue(inspect_res.get("ok"))
+
+            plan_res = h.api.send_command({"command": "plan", "refresh": True})
+            actions = plan_res["actions"]
+            self.assertTrue(
+                any(
+                    a["priority"] == "P0"
+                    and a["kind"] == "ESCAPE_FLIGHT"
+                    and a["planet_id"] == 102
+                    and a["executable_now"]
+                    for a in actions
+                ),
+                actions,
+            )
+            self.assertFalse(
+                any(
+                    a["kind"] in ("TRANSPORT", "STATION", "ATTACK", "SPY", "RECYCLE", "COLONIZE")
+                    and (a["planet_id"] == 102 or a.get("target_id") == 102 or "02:379:04" in a["target_name"])
+                    for a in actions
+                )
+            )
+
+            # Reload before escape launch -> P0 ESCAPE_FLIGHT & alert survive PostgreSQL restart.
+            pg_url = str(h.bridge.ctx.resolved_postgres_url or "")
+            db_dir = h.bridge.ctx.log_dir
+            cfg_p = h.bridge.ctx.config_path
+            h.bridge.lifecycle.persist_runtime_state()
+            pre_reloaded = type(h.bridge)(
+                debug_port=0,
+                log_dir=db_dir,
+                config_path=cfg_p,
+                db_backend="postgres",
+                db_url=pg_url,
+            )
+            try:
+                assert pre_reloaded.ctx.last_state is not None
+                self.assertTrue(any(a.row_id == 1900420474 for a in pre_reloaded.ctx.last_state.fleet_alerts))
+                reloaded_pre_plan = pre_reloaded.handle_command({"command": "plan", "refresh": False})["actions"]
+                self.assertTrue(
+                    any(
+                        a["priority"] == "P0"
+                        and a["kind"] == "ESCAPE_FLIGHT"
+                        and a["planet_id"] == 102
+                        and a["executable_now"]
+                        for a in reloaded_pre_plan
+                    ),
+                    reloaded_pre_plan,
+                )
+            finally:
+                pre_reloaded.close()
+
+            tick_res = h.api.send_command({"command": "tick_once", "dry_run": False})
+            self.assertEqual((tick_res.get("action") or {}).get("kind"), "ESCAPE_FLIGHT")
+            save_launch = next(f for f in srv.launched_fleets if f.get("mission") == "5")
+            self.assertEqual(save_launch["origin_coords"], "02:379:04")
+            self.assertEqual(save_launch["ships"], {"s4": 14, "s11": 22})
+            # Metal (9,454) and Pig iron (540,886) packed ahead of Kryp & Spice!
+            self.assertEqual(save_launch["cargo"]["metal"], 9_454)
+            self.assertEqual(save_launch["cargo"]["pig_iron"], 540_886)
+
+            # 2. Simulate API bridge reload against the same DB mid-attack -> alert & isolation survive reload.
+            pg_url = str(h.bridge.ctx.resolved_postgres_url or "")
+            db_dir = h.bridge.ctx.log_dir
+            cfg_p = h.bridge.ctx.config_path
+            h.bridge.lifecycle.persist_runtime_state()
+            reloaded = type(h.bridge)(
+                debug_port=0,
+                log_dir=db_dir,
+                config_path=cfg_p,
+                db_backend="postgres",
+                db_url=pg_url,
+            )
+            try:
+                assert reloaded.ctx.last_state is not None
+                self.assertTrue(any(a.row_id == 1900420474 for a in reloaded.ctx.last_state.fleet_alerts))
+                reloaded_plan = reloaded.handle_command({"command": "plan", "refresh": False})["actions"]
+                self.assertFalse(
+                    any(
+                        a["kind"] in ("TRANSPORT", "STATION", "ATTACK", "SPY", "RECYCLE", "COLONIZE")
+                        and (a["planet_id"] == 102 or a.get("target_id") == 102)
+                        for a in reloaded_plan
+                    )
+                )
+            finally:
+                reloaded.close()
+
+            # 3. Advance just past arrival (impact at +660s) and add defense battle report.
+            srv.enemy_fadata_rows = []
+            srv.battle_messages.append(
+                "<div class='message-row' data-msg-id='def701'>"
+                "<div class='si-expanded-body' data-si-expanded='1' "
+                'data-battle-json=\'{"ok":true,"id":701,"winner":2,"rounds":1,'
+                '"attacker":{"name":"Ferengi__Quark","lost":125000},'
+                '"defender":{"name":"ventkx86","lost":0},"stolen":[],"rubble":[]}\'>'
+                "Battle at #TC Planet [02:379:04]"
+                "</div></div>"
+            )
+            srv.unread_messages["battle"] = 1
+            srv.unread_messages["total"] = 1
+            clock.advance(670.0)
+            # One single state fetch post-impact bypasses 5m battle cooldown, alerts phone, and resolves alert!
+            h.api.get_state(include_buildings=False)
+            self.assertEqual(srv.unread_messages["battle"], 0)
+            self.assertTrue(
+                any("Defended (attacker repelled)" in str(c["message"]) for c in phone_calls),
+                phone_calls,
+            )
+
+            # Still locked until arrival + 300s; advances past +300s unlocks cleanly.
+            mid_lock_plan = h.api.send_command({"command": "plan", "refresh": False})["actions"]
+            self.assertFalse(any(a["kind"] == "TRANSPORT" and a.get("target_id") == 102 for a in mid_lock_plan))
+
+            with psycopg.connect(pg_url, autocommit=True) as conn:
+                ev_rows = conn.execute(
+                    "SELECT kind, details_json FROM runtime_events "
+                    "WHERE kind IN ('hostile_alert_detected', 'hostile_alert_resolved') ORDER BY id ASC"
+                ).fetchall()
+            kinds = [r[0] for r in ev_rows]
+            self.assertIn("hostile_alert_detected", kinds)
+            self.assertIn("hostile_alert_resolved", kinds)
+            raw_res = [r[1] for r in ev_rows if r[0] == "hostile_alert_resolved"][-1]
+            res_det = raw_res if isinstance(raw_res, dict) else json.loads(str(raw_res))
+            self.assertEqual(res_det["outcome"], "landed")
+            self.assertEqual(res_det["defender_won"], True)
+            self.assertEqual(res_det["attacker_lost_spice"], 125_000)
+            self.assertGreater(res_det["first_seen_ts"], 0)
+            self.assertGreaterEqual(res_det["last_seen_ts"], res_det["first_seen_ts"])
+
+            # Past impact + 300s -> lock clears and normal logistics resume cleanly.
+            clock.advance(310.0)
+            unlocked_plan = h.api.send_command({"command": "plan", "refresh": False})["actions"]
+            self.assertTrue(
+                any(a["kind"] in ("TRANSPORT", "ATTACK", "SPY", "RECYCLE") for a in unlocked_plan),
+                unlocked_plan,
+            )

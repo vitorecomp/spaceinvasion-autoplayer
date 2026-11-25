@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-import math
-import time
+from collections.abc import Mapping, Sequence
 
 from backend.combat.cargo import plan_escape_flight
 from backend.core import catalog
 from backend.core.config import StrategyConfig
+from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.hostile_alerts import (
     alert_remaining_seconds,
-    is_hostile_attack_alert,
+    effective_now_ts,
+    extract_escape_resource_weights,
+    is_attack_alert_active,
     pick_escape_destination,
     plan_ready_escape_targets,
     planet_has_docked_starbases,
     resolve_alert_target_planets,
+    resolve_hostile_locked_planet_ids,
     resolve_starbase_hub_planet_id,
 )
 from backend.core.model import (
@@ -44,6 +46,10 @@ from backend.planner.heuristics._solar_power import plan_solar_cells_power_actio
 from backend.planner.heuristics._tutorial_tasks import _tutorial_colonize_task
 from backend.planner.heuristics._types import SOLAR_CELLS_ID, WEAPONS_FACTORY, PlannedAction
 
+_HOSTILE_LOCKED_FLEET_KINDS: frozenset[str] = frozenset(
+    {"ATTACK", "ALIEN_ATTACK", "RECYCLE", "SPY", "TRANSPORT", "STATION", "COLONIZE", "EXPEDITION", "TRANSFER"}
+)
+
 
 def append_hostile_escape_actions(
     state: GameState,
@@ -55,15 +61,13 @@ def append_hostile_escape_actions(
 ) -> None:
     """Append P0 `ALERT_HOSTILE` + hub-first `ESCAPE_FLIGHT` actions for incoming hostile attacks."""
     del active  # Threats are resolved per destination planet (all starbase planets + empire on unknown dest).
-    eff_now = (
-        float(now_ts)
-        if now_ts is not None and not isinstance(now_ts, bool) and math.isfinite(now_ts) and now_ts > 0.0
-        else (float(state.timestamp) if math.isfinite(state.timestamp) and state.timestamp > 0.0 else time.time())
-    )
+    eff_now = effective_now_ts(state, now_ts=now_ts)
     hub_id = resolve_starbase_hub_planet_id(state)
-    attack_alerts = [a for a in (state.fleet_alerts or ()) if is_hostile_attack_alert(a)]
+    attack_alerts = [a for a in (state.fleet_alerts or ()) if is_attack_alert_active(a, now_ts=eff_now)]
     if not attack_alerts:
         return
+    locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=eff_now)
+    weights = extract_escape_resource_weights(state)
     for alert in attack_alerts:
         targets = resolve_alert_target_planets(state, alert, hub_planet_id=hub_id)
         alert_planet = targets[0] if targets else state.active_planet()
@@ -83,11 +87,12 @@ def append_hostile_escape_actions(
 
     plan_targets, _ = plan_ready_escape_targets(state, now_ts=eff_now)
     for target_planet, primary_alert, launch_now in plan_targets:
-        dest_coords = pick_escape_destination(state, target_planet)
+        dest_coords = pick_escape_destination(state, target_planet, exclude_pids=locked_pids)
         escape = plan_escape_flight(
             target_planet,
             target_coords=dest_coords,
             fuel_reserve_spice=cfg.fleet_save_fuel_reserve_spice,
+            resource_weights=weights,
         )
         if not escape.feasible:
             continue
@@ -115,6 +120,33 @@ def append_hostile_escape_actions(
                 executable_now=can_exec,
             )
         )
+
+
+def hold_hostile_locked_fleet_actions(
+    state: GameState,
+    actions: Sequence[PlannedAction],
+    *,
+    now_ts: float | None = None,
+) -> list[PlannedAction]:
+    """Drop non-escape fleet actions originating from or targeting planets under active/5m-post-impact lock."""
+    locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=now_ts)
+    if not locked_pids:
+        return list(actions)
+    locked_coords = {
+        norm for p in (state.planets or ()) if p.planet_id in locked_pids and (norm := normalize_coords(p.coords or ""))
+    }
+    kept: list[PlannedAction] = []
+    for act in actions:
+        if act.kind in _HOSTILE_LOCKED_FLEET_KINDS:
+            if act.planet_id in locked_pids or normalize_coords(act.planet_coords or "") in locked_coords:
+                continue
+            if act.kind in ("TRANSPORT", "STATION") and act.target_id in locked_pids:
+                continue
+            dest_coords = extract_coords_from_text(str(act.target_name or ""))
+            if dest_coords and dest_coords in locked_coords:
+                continue
+        kept.append(act)
+    return kept
 
 
 def select_planets_and_abandon_actions(

@@ -61,6 +61,15 @@ def _merge_header_unread(unread: dict[str, int], header_html: str) -> dict[str, 
     return unread
 
 
+def _is_valid_observed_home_html(home_html: str, *, has_portal_redirect: bool) -> bool:
+    if not home_html or has_portal_redirect:
+        return False
+    low = home_html.lower()
+    if "bitmeup-login" in low or "sip-tab-universe" in low:
+        return False
+    return not is_server_rate_limit_html(home_html) and not detect_antibot_challenge(200, home_html)
+
+
 class StateSnapshotReader:
     """Reads `F_planets`, `F_Navi`, and `F_Hauptframe` pages into a typed `GameState`."""
 
@@ -359,6 +368,9 @@ class StateSnapshotReader:
         unread = _merge_header_unread(unread, b_html or home_html or raw_main_html)
 
         self._state.last_snapshot_observed_active_planet = active_pid is not None
+        self._state.last_snapshot_observed_home = _is_valid_observed_home_html(
+            home_html, has_portal_redirect=has_portal_redirect
+        )
         with self._state.driver_lock:
             self._state.driver.switch_to.default_content()
         return replace(

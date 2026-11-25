@@ -1,0 +1,183 @@
+"""Post-impact battle sync queue, defense battle ingestion, and `runtime_events` emission."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+import logging
+import re
+
+from backend.core.coords import normalize_coords
+from backend.core.hostile_alerts import HOSTILE_IMPACT_LOCK_SECONDS
+from backend.core.redaction import redact_text
+from backend.parsing import InboxMessage
+from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
+from backend.runtime.bridge._hostile_lifecycle import (
+    HL_LOCK,
+    HostileLifecycleState,
+    WatchedAttackRecord,
+    alert_details_base,
+    arm_impact_cooldowns,
+    emit_lifecycle_event,
+    hl_rt,
+    prune_cooldowns_locked,
+    resolve_bridge_now_wall,
+)
+
+_LOGGER = logging.getLogger(__name__)
+_NOTIFIED_BATTLE_TTL_S: float = 7.0 * 86400.0
+_NOTIFIED_BATTLE_MAX: int = 200
+_INLINE_COORDS_RE = re.compile(r"\b(\d{1,2}:\d{1,3}:\d{1,2})\b", re.ASCII)
+
+
+def has_due_hostile_battle_sync(ctx: BridgeContext, *, now_wall: float | None = None) -> bool:
+    """Return True when an attack's impact time has passed and its ``battle`` folder check is due."""
+    eff_now = resolve_bridge_now_wall(ctx, ctx.last_state, now_wall)
+    hl = hl_rt(ctx)
+    with HL_LOCK:
+        prune_cooldowns_locked(hl, eff_now)
+        for rec in hl.pending_battle_checks.values():
+            if rec.arrival_ts > 0.0 and eff_now >= rec.arrival_ts:
+                return True
+        for rec in hl.active_attacks.values():
+            if rec.arrival_ts > 0.0 and eff_now >= rec.arrival_ts:
+                return True
+    return False
+
+
+def _match_pending_attack_locked(
+    hl: HostileLifecycleState,
+    *,
+    def_coords: str,
+    attacker_low: str,
+) -> WatchedAttackRecord | None:
+    for store in (hl.pending_battle_checks, hl.active_attacks):
+        for wkey, rec in list(store.items()):
+            rec_att = str(rec.alert.attacker or "").strip().lower()
+            coord_ok = bool(def_coords and rec.target_coords and def_coords == rec.target_coords)
+            att_ok = bool(attacker_low and rec_att and attacker_low == rec_att)
+            if coord_ok or att_ok:
+                return store.pop(wkey)
+        if len(store) == 1:
+            return store.pop(next(iter(store.keys())))
+    return None
+
+
+def _resolve_defense_coords(msg: InboxMessage, excl: set[str]) -> str:
+    mc = normalize_coords(msg.coords or "")
+    if mc and mc in excl:
+        return mc
+    if excl:
+        for cand in _INLINE_COORDS_RE.findall(f"{msg.subject} {msg.body_text}"):
+            nc = normalize_coords(cand)
+            if nc in excl:
+                return nc
+    return mc
+
+
+def record_defense_battle_reports_on_ingest(
+    ctx: BridgeContext,
+    messages: Sequence[InboxMessage],
+    *,
+    excl: set[str],
+    now_ts: float | None = None,
+) -> None:
+    """Detect defense battle reports, notify operator phone, and resolve tracked hostile attacks."""
+    state = ctx.last_state
+    eff_now = resolve_bridge_now_wall(ctx, state, now_ts)
+    own_nick = str(state.nickname or "").strip().lower() if state is not None else ""
+    coord_to_pid = (
+        {nc: int(p.planet_id) for p in state.planets if (nc := normalize_coords(p.coords or ""))}
+        if state is not None
+        else {}
+    )
+    to_notify: list[tuple[InboxMessage, str]] = []
+    events_to_log: list[tuple[str, str, dict[str, object]]] = []
+    hl = hl_rt(ctx)
+    for msg in messages:
+        if msg.category != "battle_report":
+            continue
+        parsed = msg.parsed_data if isinstance(msg.parsed_data, Mapping) else {}
+        mc = normalize_coords(msg.coords or "")
+        def_name = str(parsed.get("defender") or "").strip().lower()
+        if not ((mc and mc in excl) or (own_nick and def_name == own_nick)):
+            continue
+        def_coords = _resolve_defense_coords(msg, excl)
+        msg_key = str(msg.msg_uid or f"{def_coords}|{msg.msg_date_text}|{msg.subject}").strip()[:160]
+        attacker_s = redact_text(str(parsed.get("attacker") or ""))[:64]
+        with HL_LOCK:
+            pid = coord_to_pid.get(def_coords, 0)
+            matched = _match_pending_attack_locked(hl, def_coords=def_coords, attacker_low=attacker_s.lower())
+            until_base = matched.arrival_ts if (matched and matched.arrival_ts > 0.0) else eff_now
+            lock_pids = matched.target_pids if (matched and matched.target_pids) else ((pid,) if pid > 0 else ())
+            arm_impact_cooldowns(hl, lock_pids, max(until_base, eff_now) + HOSTILE_IMPACT_LOCK_SECONDS, eff_now)
+            for k in [
+                k0 for k0, ts_v in hl.notified_defense_battles.items() if (eff_now - ts_v) > _NOTIFIED_BATTLE_TTL_S
+            ]:
+                hl.notified_defense_battles.pop(k, None)
+            if msg_key and msg_key not in hl.notified_defense_battles:
+                hl.notified_defense_battles[msg_key] = round(eff_now, 3)
+                if len(hl.notified_defense_battles) > _NOTIFIED_BATTLE_MAX:
+                    hl.notified_defense_battles.pop(
+                        min(hl.notified_defense_battles, key=hl.notified_defense_battles.__getitem__), None
+                    )
+                to_notify.append((msg, def_coords))
+            if matched is not None or msg_key:
+                det: dict[str, object] = (
+                    alert_details_base(matched) if matched is not None else {"target_coords": def_coords}
+                )
+                raw_out = str(parsed.get("outcome") or "").strip().lower()
+                def_won = raw_out == "loss"
+                det.update(
+                    {
+                        "outcome": "landed",
+                        "resolved_ts": round(eff_now, 3),
+                        "battle_msg_uid": msg_key,
+                        "battle_id": str(parsed.get("battle_id") or ""),
+                        "battle_outcome": raw_out,
+                        "defender_won": def_won,
+                        "defender_lost_spice": safe_api_int(parsed.get("defender_lost_spice"), 0),
+                        "attacker_lost_spice": safe_api_int(parsed.get("attacker_lost_spice"), 0),
+                        "loot_spice_eq": safe_api_float(parsed.get("loot_spice_eq"), 0.0),
+                        "loot": dict(loot_raw) if isinstance(loot_raw := parsed.get("loot"), Mapping) else {},
+                    }
+                )
+                msg_text = (
+                    f"Hostile attack landed at [{def_coords or '?'}] ({'defended' if def_won else raw_out or 'battle'})"
+                )
+                events_to_log.append(("hostile_alert_resolved", msg_text, det))
+    for kind, msg_s, det in events_to_log:
+        emit_lifecycle_event(ctx, kind, msg_s, det, eff_now=eff_now)
+    if to_notify:
+        from backend.runtime.bridge._operator_alerts_battle import notify_defense_battle_report
+
+        for msg_obj, d_coords in to_notify:
+            try:
+                notify_defense_battle_report(ctx, msg=msg_obj, defense_coords=d_coords, state=state, now_ts=eff_now)
+            except BRIDGE_RUNTIME_ERRORS:
+                _LOGGER.warning("Failed to dispatch defense battle phone alert", exc_info=True)
+
+
+def finalize_pending_battle_sync(ctx: BridgeContext, *, opened_battle: bool, now_ts: float | None = None) -> None:
+    """Resolve remaining post-impact checks as ``recalled`` once ``battle`` folder has been checked."""
+    if not opened_battle:
+        return
+    eff_now = resolve_bridge_now_wall(ctx, ctx.last_state, now_ts)
+    hl = hl_rt(ctx)
+    events_to_log: list[tuple[str, str, dict[str, object]]] = []
+    with HL_LOCK:
+        for wkey, rec in list(hl.pending_battle_checks.items()):
+            if rec.arrival_ts > 0.0 and eff_now < rec.arrival_ts:
+                continue
+            hl.pending_battle_checks.pop(wkey)
+            det = alert_details_base(rec)
+            det.update({"outcome": "recalled", "resolved_ts": round(eff_now, 3)})
+            events_to_log.append(
+                (
+                    "hostile_alert_resolved",
+                    f"Hostile attack recalled (no battle report after impact) -> [{rec.target_coords or '?'}]",
+                    det,
+                )
+            )
+    for kind, msg_s, det in events_to_log:
+        emit_lifecycle_event(ctx, kind, msg_s, det, eff_now=eff_now)

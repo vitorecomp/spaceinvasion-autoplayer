@@ -97,6 +97,7 @@ def plan_escape_flight(
     fuel_reserve_spice: int = 500,
     duration_hint: str = "next_login",
     save_solar_cells: bool = False,
+    resource_weights: object = None,
 ) -> EscapeFlightPlan:
     """Pack saved resources in priority order: Metal -> Kryptonite -> Spice -> Pig iron.
 
@@ -147,7 +148,12 @@ def plan_escape_flight(
             reason=f"Insufficient Spice for escape-flight fuel ({fmt_compact_int(res_spice)} available)",
         )
 
-    cargo = pack_escape_cargo(planet.resources, cap, fuel_reserve_spice=fuel_reserve)
+    cargo = pack_escape_cargo(
+        planet.resources,
+        cap,
+        fuel_reserve_spice=fuel_reserve,
+        resource_weights=resource_weights,
+    )
     ship_cnt_str = fmt_compact_int(sum(ships_to_save.values()))
     return EscapeFlightPlan(
         planet_id=planet.planet_id,

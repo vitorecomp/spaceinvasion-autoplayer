@@ -8,10 +8,13 @@ import time
 
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
+from backend.core.hostile_alerts import merge_hostile_attack_alerts
 from backend.core.model import GameState, PlanetState, QueueJob, ResearchOffer
 from backend.core.shipyard_ledger import is_shipyard_queue_job
 from backend.planner.heuristics import _resources_from_dict
+from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float
+from backend.runtime.bridge._hostile_lifecycle import get_carried_hostile_alerts, resolve_bridge_now_wall
 from backend.runtime.bridge._state_raid_targets import enrich_raid_target_rows
 
 
@@ -145,8 +148,11 @@ def carry_forward_prev_queues_and_metadata(
     fetched_research: bool,
     fetched_home: bool,
     observed_active_planet: bool,
+    ctx: BridgeContext | None = None,
 ) -> GameState:
     """Preserve prior active-planet ID, tutorial/alerts, and multi-slot queues across partial polls."""
+    eff_now = resolve_bridge_now_wall(ctx, state) if ctx is not None else time.time()
+    carried_active = get_carried_hostile_alerts(ctx, state, now_ts=eff_now) if ctx is not None else ()
     if prev is not None and (not fetched_home or not observed_active_planet):
         planet_ids = {p.planet_id for p in state.planets}
         active_pid = state.active_planet_id
@@ -158,7 +164,12 @@ def carry_forward_prev_queues_and_metadata(
             tutorial = tutorial if tutorial is not None else prev.tutorial
             speedup = speedup if speedup is not None else prev.speedup_factor
             speed_bonus = speed_bonus if speed_bonus is not None else prev.speed_bonus
-            alerts = alerts or prev.fleet_alerts
+            alerts = merge_hostile_attack_alerts(
+                alerts,
+                [*prev.fleet_alerts, *carried_active],
+                fetched_home=False,
+                now_ts=eff_now,
+            )
             if prev.active_queues:
                 refreshed_cats: set[str] = set()
                 if fetched_buildings:
@@ -195,6 +206,15 @@ def carry_forward_prev_queues_and_metadata(
             fleet_alerts=alerts,
             active_queues=queues,
         )
+    elif not fetched_home and carried_active:
+        merged_al = merge_hostile_attack_alerts(
+            state.fleet_alerts,
+            carried_active,
+            fetched_home=False,
+            now_ts=eff_now,
+        )
+        if merged_al != state.fleet_alerts:
+            state = replace(state, fleet_alerts=merged_al)
 
     if prev is not None and not fetched_buildings and prev.active_queues:
         state = _preserve_tail_building_slots(prev, state)

@@ -20,12 +20,33 @@ from backend.core.model import GameState
 from backend.parsing import home_origin_coords, parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, sanitize_json_dict
+from backend.runtime.bridge._hostile_lifecycle import (
+    resolve_bridge_now_wall,
+    sync_hostile_lifecycle_on_record,
+)
+from backend.runtime.bridge._hostile_lifecycle_io import (
+    hydrate_hostile_lifecycle_payload,
+    serialize_hostile_lifecycle_payload,
+)
 from backend.runtime.bridge._state_freshness import home_refresh_cooldown_seconds, note_planet_page_seen
 from backend.runtime.bridge.operator_alerts import notify_hostile_fleet_alerts
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 from backend.session.client import is_server_rate_limit_html
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def read_client_snapshot_flags(client: object) -> tuple[bool, bool]:
+    """Read ``(observed_active_planet, observed_home)`` flags from a browser client."""
+    try:
+        obs_active = bool(client.last_snapshot_observed_active_planet)  # type: ignore[attr-defined]
+    except AttributeError:
+        obs_active = False
+    try:
+        obs_home = bool(client.last_snapshot_observed_home)  # type: ignore[attr-defined]
+    except AttributeError:
+        obs_home = True
+    return obs_active, obs_home
 
 
 def sync_hostile_watch_state(
@@ -35,8 +56,8 @@ def sync_hostile_watch_state(
     fetched_home: bool,
     now_ts: float | None = None,
 ) -> None:
-    """Record ``last_home_check_ts`` and track first-seen remaining seconds for active hostile attacks."""
-    eff_now = time.time() if now_ts is None else float(now_ts)
+    """Record ``last_home_check_ts``, alert lifecycle transitions, and first-seen lead times."""
+    eff_now = resolve_bridge_now_wall(ctx, state, now_ts)
     active_rem: dict[str, float] = {}
     for alert in state.fleet_alerts or ():
         if not is_hostile_attack_alert(alert):
@@ -56,16 +77,18 @@ def sync_hostile_watch_state(
     for wkey, rem_val in active_rem.items():
         if wkey not in ctx.hostile_watch_first_rem:
             ctx.hostile_watch_first_rem[wkey] = rem_val
+    sync_hostile_lifecycle_on_record(ctx, state, fetched_home=fetched_home, now_ts=eff_now)
 
 
 def serialize_hostile_watch_payload(ctx: BridgeContext) -> dict[str, object]:
-    """Serialize ``last_home_check_ts`` and watched attack lead times for PostgreSQL persistence."""
+    """Serialize ``last_home_check_ts``, watched lead times, and active hostile lifecycle state."""
     first_seen = {
         str(k): round(float(v), 3)
         for k, v in ctx.hostile_watch_first_rem.items()
         if str(k) and isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0.0
     }
     lhc = ctx.last_home_check_ts
+    eff_now = resolve_bridge_now_wall(ctx, ctx.last_state)
     return {
         "last_home_check_ts": (
             round(float(lhc), 3)
@@ -73,11 +96,12 @@ def serialize_hostile_watch_payload(ctx: BridgeContext) -> dict[str, object]:
             else None
         ),
         "hostile_watch_first_rem": first_seen,
+        **serialize_hostile_lifecycle_payload(ctx, now_wall=eff_now),
     }
 
 
 def hydrate_hostile_watch_payload(ctx: BridgeContext, rt: Mapping[str, object]) -> None:
-    """Restore ``last_home_check_ts`` and watched attack lead times from PostgreSQL runtime state."""
+    """Restore ``last_home_check_ts``, watched lead times, and active hostile alerts from DB runtime state."""
     lhc = safe_api_float(rt.get("last_home_check_ts"), 0.0)
     if lhc > 0.0:
         ctx.last_home_check_ts = round(lhc, 3)
@@ -90,6 +114,7 @@ def hydrate_hostile_watch_payload(ctx: BridgeContext, rt: Mapping[str, object]) 
             if key_s and val_f >= 0.0:
                 restored[key_s] = round(val_f, 3)
         ctx.hostile_watch_first_rem = restored
+    hydrate_hostile_lifecycle_payload(ctx, rt, now_wall=resolve_bridge_now_wall(ctx, ctx.last_state))
 
 
 def record_tutorial_escape_capture(

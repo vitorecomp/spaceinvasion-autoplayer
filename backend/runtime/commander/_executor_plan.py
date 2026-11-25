@@ -16,15 +16,8 @@ from backend.core.action_priority import (
 )
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
-from backend.core.model import (
-    GameState as ModelGameState,
-)
-from backend.core.model import (
-    PlannedAction,
-    Resources,
-    is_asteroid_planet,
-    normalize_planet_type,
-)
+from backend.core.model import GameState as ModelGameState
+from backend.core.model import PlannedAction, Resources, is_asteroid_planet, normalize_planet_type
 from backend.core.model import (
     game_state_from_dict as model_game_state_from_dict,
 )
@@ -33,6 +26,10 @@ from backend.planner.heuristics import (
     _count_planet_building_queues,
     merge_manual_queue_actions,
     plan_actions,
+)
+from backend.runtime.commander._executor_hostile import (
+    filter_hostile_locked_candidates,
+    has_hostile_attack_in_state,
 )
 from backend.runtime.commander._types import (
     PARALLEL_BUILD_KINDS,
@@ -149,9 +146,22 @@ def pick_next_ready_action(
     build_streak_max: int = 0,
     idle_shipyard_pids: frozenset[int] = frozenset(),
     reserve_raid_slot: bool = False,
+    hostile_locked_pids: frozenset[int] = frozenset(),
+    hostile_locked_coords: frozenset[str] = frozenset(),
 ) -> PlannedAction | None:
     """Select the next executable, unattempted action for the current tick."""
     candidates = [a for a in cur_actions if a.executable_now and action_dedup_key(a) not in attempted]
+    candidates = filter_hostile_locked_candidates(
+        candidates,
+        cur_actions,
+        locked_pids=hostile_locked_pids,
+        locked_coords=hostile_locked_coords,
+    )
+    p0_escape = [
+        a for a in candidates if _PRIO_RANK.get(str(a.priority or "").upper(), 9) == 0 and a.kind == "ESCAPE_FLIGHT"
+    ]
+    if p0_escape:
+        return p0_escape[0]
     if only_parallel_builds:
         candidates = [
             a
@@ -198,7 +208,7 @@ def sync_active_planet_economy(
 ) -> GameStateCmdLike:
     """Refresh Blast Furnace economy rate via ``sync_economy`` when stale or missing."""
     active = state.active_planet()
-    has_hostile_alert = any(bool(fa.hostile) for fa in state.fleet_alerts)
+    has_hostile_alert = has_hostile_attack_in_state(state)
     if (
         not live
         or has_hostile_alert

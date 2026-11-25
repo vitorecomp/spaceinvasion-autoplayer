@@ -11,7 +11,10 @@ from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner import alien_wave_rules, merchant, space_pass, specialization, starbase_program, teleporter_program
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
-from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
+from backend.planner.heuristics._assembly_guards import (
+    append_hostile_escape_actions,
+    hold_hostile_locked_fleet_actions,
+)
 from backend.planner.heuristics._assembly_plan import _build_pre_throttle_plan
 from backend.planner.heuristics._assembly_rank import (
     _PRIORITY_RANK,
@@ -204,6 +207,7 @@ def plan_fleet_and_attack_actions(
     if spare_budget is not None:
         actions = filter_shipyard_actions_by_spare_budget(state_for_plan, actions, spare_budget)
 
+    actions = hold_hostile_locked_fleet_actions(state_for_plan, actions, now_ts=now_ts)
     actions.sort(
         key=lambda a: (
             _PRIORITY_RANK.get(a.priority, 9),
@@ -282,7 +286,7 @@ def plan_actions(
         now_ts=now_ts,
     )
     if not planets_to_check:
-        return attach_action_etas(state, plan)
+        return attach_action_etas(state, hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts))
 
     plan.extend(teleporter_program.plan_teleporter_pair_actions(state_for_plan, cfg, existing_plan=plan))
     plan.extend(
@@ -325,6 +329,7 @@ def plan_actions(
         )
     )
 
+    plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)
     plan.sort(
         key=lambda a: (
             _PRIORITY_RANK.get(a.priority, 9),

@@ -394,6 +394,7 @@ class FakeSpaceInvasionServer:
         self.galaxy_spy_unconfirmed: bool = False
         self.spy_reports: dict[str, dict[str, Any]] = dict(spy_reports or {})
         self.spio_messages: list[str] = []
+        self.battle_messages: list[str] = []
 
         self.rate_limit_threshold = rate_limit_threshold
         self.server_cooldown_s = float(server_cooldown_s)
@@ -670,10 +671,15 @@ class FakeSpaceInvasionServer:
             sid_js = json.dumps(self.menu_sid_js_value())
             pts_str = _fmt_dot_int(self.account_points)
             spio_cnt = int(self.unread_messages.get("spio", 0))
+            battle_cnt = int(self.unread_messages.get("battle", 0))
             msg_links = (
                 f'<a href="indexInternal.es?action=internalMessages{sq_amp}">no new messages</a>'
                 f'<a href="indexInternal.es?action=internalMessages&type=spio{sq_amp}">Spying ({spio_cnt})</a>'
             )
+            if battle_cnt > 0:
+                msg_links += (
+                    f'<a href="indexInternal.es?action=internalMessages&type=battle{sq_amp}">Battles ({battle_cnt})</a>'
+                )
             nav_items = [
                 ("internalHome", "Command central"),
                 ("internalBuildings", "Buildings"),
@@ -940,6 +946,8 @@ class FakeSpaceInvasionServer:
             mtype = qs.get("type", ["normal"])[0]
             if mtype == "spio":
                 return url, self._render_spio_messages_html()
+            if mtype == "battle":
+                return url, self._render_battle_messages_html()
             return url, "<html><body><div>Messages inbox</div></body></html>"
 
         if action in (
@@ -2063,6 +2071,11 @@ class FakeSpaceInvasionServer:
     def _render_spio_messages_html(self) -> str:
         self.unread_messages["spio"] = 0
         body = "".join(self.spio_messages) if self.spio_messages else "<div>No espionage messages.</div>"
+        return f"<html><body>{body}</body></html>"
+
+    def _render_battle_messages_html(self) -> str:
+        self.unread_messages["battle"] = 0
+        body = "".join(self.battle_messages) if self.battle_messages else "<div>No battle reports.</div>"
         return f"<html><body>{body}</body></html>"
 
     def _render_alien_html(

@@ -313,6 +313,7 @@ class BotControlSnapshot:
     space_pass_status: dict[str, object] | None = None
     specialization_status: dict[str, object] | None = None
     strategy_config_raw: Mapping[str, object] | None = None
+    enemy_spy_watch_active: bool = False
 
 
 @dataclass

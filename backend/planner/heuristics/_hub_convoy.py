@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-import re
 
 from backend.combat.cargo import fleet_cargo_capacity, pack_weighted_resource_budget
 from backend.combat.flight import (
@@ -15,6 +14,7 @@ from backend.combat.flight import (
 from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
+from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, hub_convoy_hulls_available, load_hub_convoy_hulls
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
@@ -23,84 +23,22 @@ from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner._starbase_value_state import hub_convoy_starbase_policy
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
+from backend.planner.heuristics._hub_convoy_helpers import (
+    _RESOURCE_KEYS,
+    HUB_CONVOY_PREFIX,
+    HUB_CONVOY_SPICE_FULL_PCT,
+    _collect_p1_transport_commitments,
+    _fmt_convoy_amt,
+    _planet_next_build_label,
+    hub_convoy_reason_ships,
+    is_hub_convoy_action,
+)
 from backend.planner.heuristics._hub_lender_pool import (
     convoy_blocked_by_hub_loan,
     hub_loan_locked_resources,
     in_flight_convoy_origins,
 )
 from backend.planner.heuristics._raid_cargo import _planet_next_build_reserve
-
-HUB_CONVOY_PREFIX: str = "Hub convoy:"
-HUB_CONVOY_SPICE_FULL_PCT: int = 95
-_SHIP_TOKEN_RE = re.compile(r"\b(\d{1,9})\s*x\s*(s\d{1,3})\b", re.IGNORECASE | re.ASCII)
-_RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
-_ALLOWED_HULL_KEYS: frozenset[str] = frozenset({"s1", "s2", "s3", "s11"})
-
-
-def is_hub_convoy_action(act: PlannedAction) -> bool:
-    """Return True when `act` is a Hub surplus convoy `TRANSPORT` action."""
-    return act.kind == "TRANSPORT" and _safe_strategy_str(act.reason).startswith(HUB_CONVOY_PREFIX)
-
-
-def hub_convoy_reason_ships(reason: object) -> dict[str, int]:
-    """Parse ``Nx sK`` hull counts from a Hub convoy reason string."""
-    out: dict[str, int] = {}
-    for qty_s, sk_raw in _SHIP_TOKEN_RE.findall(_safe_strategy_str(reason)):
-        qty = _safe_strategy_int(qty_s, 0)
-        sk = sk_raw.lower()
-        if qty > 0 and sk in _ALLOWED_HULL_KEYS:
-            out[sk] = out.get(sk, 0) + qty
-    return out
-
-
-def _fmt_convoy_amt(value: int) -> str:
-    val = max(0, int(value))
-    return f"{val / 1_000_000.0:.1f}M" if val >= 100_000 else (f"{val / 1_000.0:.1f}k" if val >= 1_000 else str(val))
-
-
-def _planet_next_build_label(
-    planet: PlanetState,
-    existing_plan: Sequence[PlannedAction],
-    priority_resource_need: Mapping[int, object] | None,
-) -> str:
-    for act in existing_plan:
-        if act.planet_id != planet.planet_id or act.priority not in ("P0", "P1"):
-            continue
-        if act.kind not in ("BUILD", "WAIT_RESOURCES", "RESEARCH", "BUILD_SHIP") or act.cost.is_zero():
-            continue
-        tname = _safe_strategy_str(act.target_name).strip()
-        if not tname:
-            continue
-        if act.kind == "BUILD_SHIP" and act.target_level is not None and act.target_level > 0:
-            return f"{int(act.target_level)}x {tname}"
-        if act.target_level is not None and act.target_level > 0:
-            return f"{tname} {int(act.target_level)}"
-        return tname
-    if isinstance(priority_resource_need, Mapping) and isinstance(
-        raw := priority_resource_need.get(planet.planet_id), Mapping
-    ):
-        lbl = _safe_strategy_str(raw.get("label")).strip()
-        if lbl:
-            return lbl
-    return ""
-
-
-def _collect_p1_transport_commitments(
-    p1_transports: Sequence[PlannedAction],
-) -> tuple[dict[int, dict[str, int]], dict[int, list[int]]]:
-    ships_by_pid: dict[int, dict[str, int]] = {}
-    res_by_pid: dict[int, list[int]] = {}
-    for act in p1_transports:
-        if act.kind != "TRANSPORT" or act.planet_id <= 0:
-            continue
-        buf = res_by_pid.setdefault(act.planet_id, [0, 0, 0, 0])
-        for i, rk in enumerate(_RESOURCE_KEYS):
-            buf[i] += max(0, _safe_strategy_int(getattr(act.cost, rk, 0), 0))
-        if parsed_ships := hub_convoy_reason_ships(act.reason):
-            s_buf = ships_by_pid.setdefault(act.planet_id, {})
-            for sk, qty in parsed_ships.items():
-                s_buf[sk] = s_buf.get(sk, 0) + qty
-    return ships_by_pid, res_by_pid
 
 
 def _uncommitted_colony_ships(
@@ -287,6 +225,9 @@ def plan_hub_convoys(
     norm_hub = normalize_coords(_safe_strategy_str(hub.coords)) if hub is not None else ""
     if hub is None or not norm_hub:
         return []
+    locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=now_ts)
+    if hub.planet_id in locked_pids:
+        return []
     limits = (
         max(0, _safe_strategy_int(getattr(cfg, "hub_convoy_spice_floor", 100_000), 100_000)),
         max(0, _safe_strategy_int(getattr(cfg, "hub_convoy_min_load", 400_000), 400_000)),
@@ -306,25 +247,30 @@ def plan_hub_convoys(
     policy = (skip_spice, pack_weights, rem_end_h)
     out: list[PlannedAction] = []
     for planet in state.planets or ():
-        if planet.planet_id == hub.planet_id or _norm_planet_type(planet) in ("raid", "asteroid"):
+        if (
+            planet.planet_id == hub.planet_id
+            or planet.planet_id in locked_pids
+            or _norm_planet_type(planet) in ("raid", "asteroid")
+        ):
             continue
         if planet.planet_id in loan_blocked or normalize_coords(_safe_strategy_str(planet.coords)) in inflight_origins:
             continue
-        act = _build_colony_convoy(
-            state,
-            planet,
-            hub_meta,
-            eff_plan,
-            priority_resource_need,
-            p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
-            p1_ships_map.get(planet.planet_id, {}),
-            raid_map.get(planet.planet_id, {}),
-            limits,
-            reserve_local_starbase=planet.planet_id in local_s16_pids,
-            loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
-            policy=policy,
-        )
-        if act is not None:
+        if (
+            act := _build_colony_convoy(
+                state,
+                planet,
+                hub_meta,
+                eff_plan,
+                priority_resource_need,
+                p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
+                p1_ships_map.get(planet.planet_id, {}),
+                raid_map.get(planet.planet_id, {}),
+                limits,
+                reserve_local_starbase=planet.planet_id in local_s16_pids,
+                loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
+                policy=policy,
+            )
+        ) is not None:
             out.append(act)
     return out
 
@@ -344,8 +290,7 @@ def summarize_hub_convoy(
     if isinstance(raw_hc, Mapping):
         flights_24h = max(0, _safe_strategy_int(raw_hc.get("flights_24h"), 0))
         if isinstance(raw_sent := raw_hc.get("sent_24h"), Mapping):
-            for rk in _RESOURCE_KEYS:
-                sent[rk] = max(0, _safe_strategy_int(raw_sent.get(rk), 0))
+            sent.update({rk: max(0, _safe_strategy_int(raw_sent.get(rk), 0)) for rk in _RESOURCE_KEYS})
 
     cfg = config or StrategyConfig()
     waiting_colonies = 0
@@ -379,11 +324,12 @@ def summarize_hub_convoy(
                 if surp_tot < min_load:
                     continue
                 planned_act = convoy_by_pid.get(planet.planet_id)
-                if planned_act is None or not planned_act.executable_now:
-                    waiting_colonies += 1
-                elif (
-                    surp_tot - (planned_act.cost.metal + planned_act.cost.kryptonite + planned_act.cost.spice)
-                ) >= min_load:
+                shipped = (
+                    (planned_act.cost.metal + planned_act.cost.kryptonite + planned_act.cost.spice)
+                    if (planned_act is not None and planned_act.executable_now)
+                    else 0
+                )
+                if (surp_tot - shipped) >= min_load:
                     waiting_colonies += 1
 
     return {"flights_24h": flights_24h, "sent_24h": sent, "waiting_colonies": waiting_colonies}

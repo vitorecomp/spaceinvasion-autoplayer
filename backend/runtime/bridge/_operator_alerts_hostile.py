@@ -6,13 +6,18 @@ from collections.abc import Mapping
 from datetime import datetime
 import math
 
+from backend.combat.cargo import plan_escape_flight
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import (
     alert_remaining_seconds,
     alert_watch_key,
+    escape_trigger_info,
+    extract_escape_resource_weights,
     is_enemy_spy_alert,
     is_harmless_enemy_alert,
     normalize_alert_mission,
+    pick_escape_destination,
+    resolve_hostile_locked_planet_ids,
 )
 from backend.core.model import FleetAlert, GameState, PlanetState
 from backend.core.redaction import redact_text
@@ -133,6 +138,45 @@ def _format_arrival_clock(alert: FleetAlert, *, eff_now: float) -> str:
     return "unknown"
 
 
+def _format_planned_escape_clause(
+    ctx: BridgeContext,
+    state: GameState | None,
+    alert: FleetAlert,
+    *,
+    eff_now: float,
+) -> str:
+    cfg = ctx.strategy_config
+    if not bool(cfg.allow_fleetsave):
+        return "escape disabled (allow_fleetsave=false)"
+    wkey = alert_watch_key(alert)
+    raw_first = ctx.hostile_watch_first_rem.get(wkey)
+    first_rem = (
+        float(raw_first)
+        if isinstance(raw_first, (int, float)) and not isinstance(raw_first, bool) and math.isfinite(raw_first)
+        else None
+    )
+    launch_now, _rem_s, planned_ts = escape_trigger_info(alert, now_ts=eff_now, first_seen_remaining_s=first_rem)
+    target_p = _resolve_alert_planet(state, alert)
+    if state is not None and target_p is not None:
+        locked = resolve_hostile_locked_planet_ids(state, now_ts=eff_now)
+        dest_c = pick_escape_destination(state, target_p, exclude_pids=locked)
+        esc = plan_escape_flight(
+            target_p,
+            target_coords=dest_c,
+            fuel_reserve_spice=cfg.fleet_save_fuel_reserve_spice,
+            resource_weights=extract_escape_resource_weights(state),
+        )
+        if not esc.feasible:
+            return f"escape blocked ({esc.reason})"
+    clk = _format_berlin_clock(planned_ts)
+    if launch_now:
+        return f"escape planned: immediate ({clk})" if clk else "escape planned: immediate"
+    if planned_ts is not None and clk:
+        lead_txt = format_alert_duration_hm(max(0.0, planned_ts - eff_now))
+        return f"escape planned at {clk} (in {lead_txt}, arrival - 20m)"
+    return "escape planned at arrival - 20m"
+
+
 def build_hostile_fleet_alert_text(
     ctx: BridgeContext,
     state: GameState | None,
@@ -173,10 +217,11 @@ def build_hostile_fleet_alert_text(
         )
         return title, body
 
+    esc_clause = _format_planned_escape_clause(ctx, state, alert, eff_now=eff_now)
     title = f"HOSTILE {mission} on SpaceInvasion" + (" (reminder)" if phase == "reminder" else "")
     body = (
         f"{prefix} {mission} by {who_txt} targeting {planet_txt} — arrival {arrival_txt}, "
-        f"ships: {ships_txt}. ({uni_label}, {utc_str})"
+        f"ships: {ships_txt}; {esc_clause}. ({uni_label}, {utc_str})"
     )
     return title, body
 

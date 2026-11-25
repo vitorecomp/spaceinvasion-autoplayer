@@ -32,6 +32,14 @@ class ClientCompatMixin:
         self._state.last_tutorial_escape_capture = value
 
     @property
+    def last_snapshot_observed_home(self) -> bool:
+        return self._state.last_snapshot_observed_home
+
+    @last_snapshot_observed_home.setter
+    def last_snapshot_observed_home(self, value: bool) -> None:
+        self._state.last_snapshot_observed_home = value
+
+    @property
     def main_window_handle(self) -> str:
         return self._state.main_window_handle
 

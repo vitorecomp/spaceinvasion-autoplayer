@@ -12,6 +12,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._hostile_battle_events import finalize_pending_battle_sync
 from backend.runtime.bridge._intel_messages import (
     ingest_page_messages_for_ctx,
     is_real_client_method,
@@ -389,6 +390,7 @@ def sync_spio_if_unread_for_ctx(
             _ = parse_unread_banner_count(last_post_html)
     else:
         ctx.last_synced_unread_total = max(0, unread_total)
+    finalize_pending_battle_sync(ctx, opened_battle=("battle" in opened))
     if on_persist_runtime_state is not None:
         on_persist_runtime_state()
     return total_ingested
