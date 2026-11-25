@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner import research_program
+from backend.planner.ai._end_date import filter_steps_for_end_date
 from backend.planner.ai._payback import PigValueConfigLike
 from backend.planner.ai._problem_queues import (
     TravelLawConfigLike,
@@ -311,6 +312,7 @@ def compute_early_transport_needs(
     steps = plan_result.get("steps")
     if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or (not steps and not prog_active):
         return {}
+    steps = filter_steps_for_end_date(state, steps, config)
     planets_by_id, planets_by_coords, normal_planets = index_planets(state.planets or (), normal_only=True)
     if len(normal_planets) < 2:
         return {}
@@ -362,22 +364,18 @@ def compute_early_transport_needs(
         use_measured_travel_law=use_measured,
     )
     initial_need_pids = set(needs.keys())
+    planet_idx = (planets_by_id, planets_by_coords, normal_planets)
+    qt = (queue_rem_by_pid, exec_dur_by_pid, research_rem_sec, exec_res_dur, exec_cost_by_pid, inbound_by_pid)
+    in_prog = (eff_buildings_by_pid, queue_rem_by_pid, exec_dur_by_pid, exec_cost_by_pid, inbound_by_pid)
     _apply_early_preship_steps(
         steps,
         prog_active=prog_active,
-        planet_index=(planets_by_id, planets_by_coords, normal_planets),
+        planet_index=planet_idx,
         lab_planet=lab_planet,
         research_now=research_now,
         eff_buildings_by_pid=eff_buildings_by_pid,
         eff_researches=eff_researches,
-        queue_timing=(
-            queue_rem_by_pid,
-            exec_dur_by_pid,
-            research_rem_sec,
-            exec_res_dur,
-            exec_cost_by_pid,
-            inbound_by_pid,
-        ),
+        queue_timing=qt,
         needs=needs,
         lead_for_planet=lead_fn,
         speedup=speedup,
@@ -385,9 +383,9 @@ def compute_early_transport_needs(
     apply_early_ship_steps(
         state,
         steps,
-        planet_index=(planets_by_id, planets_by_coords, normal_planets),
+        planet_index=planet_idx,
         ship_and_research=(empire_ships, research_now),
-        in_progress_maps=(eff_buildings_by_pid, queue_rem_by_pid, exec_dur_by_pid, exec_cost_by_pid, inbound_by_pid),
+        in_progress_maps=in_prog,
         initial_need_pids=initial_need_pids,
         needs=needs,
         dispatch_delay_sec=dispatch_delay_sec,

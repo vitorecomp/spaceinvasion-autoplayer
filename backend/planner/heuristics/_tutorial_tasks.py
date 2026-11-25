@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from backend.core import catalog
 from backend.core.model import GameState, TutorialTask
 from backend.planner.heuristics._common import _safe_strategy_str
 
@@ -57,3 +58,20 @@ def _milestone_helper_ship_id(desc_lower: str) -> int | None:
     if any(word in desc_lower for word in ("colonize", "colony", "colonisation", "colonization")):
         return 8
     return None
+
+
+def _tutorial_target_ship_ids(state: GameState) -> set[int]:
+    """Return ship IDs explicitly requested by active incomplete tutorial tasks."""
+    tutorial_ship_ids: set[int] = set()
+    if state.tutorial and not state.tutorial.can_complete:
+        for t in state.tutorial.tasks:
+            if t.completed:
+                continue
+            t_bid = catalog.safe_optional_int(t.building_id, None)
+            if t.category == "ship" and t_bid is not None:
+                tutorial_ship_ids.add(t_bid)
+            elif t.category == "milestone":
+                h_sid = _milestone_helper_ship_id(_safe_strategy_str(t.description).lower())
+                if h_sid is not None:
+                    tutorial_ship_ids.add(h_sid)
+    return tutorial_ship_ids

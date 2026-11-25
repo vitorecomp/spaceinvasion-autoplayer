@@ -532,4 +532,57 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(el.textContent).toContain("QUIET (03:00-07:00)");
     });
   });
+
+  it("renders #dash-end-date with UTC date, hours left, and expected starbases when set and hides when unset", async () => {
+    const dashWithEnd = createBaseDashboard({
+      starbases: {
+        docked: 36,
+        in_flight: 0,
+        queued: 6,
+        hub_planet_id: 101,
+        hub_b9: 16,
+        phase: "sink",
+        horizon_hours: 12.0,
+        queued_hours: 18.0,
+        shipyards: [],
+        account_end_utc: "2026-12-01T00:00Z",
+        end_hours_left: 125.4,
+        expected_starbases_at_end: 58,
+      },
+    });
+    const viewWith = render(
+      <SeededConsole page="dashboard" dashboard={dashWithEnd}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await waitFor(() => {
+      const el = viewWith.container.querySelector("#dash-end-date") as HTMLElement;
+      expect(el).not.toBeNull();
+      expect(el.textContent).toContain("END DATE");
+      expect(el.textContent).toContain("2026-12-01T00:00Z");
+      expect(el.textContent).toContain("125.4h left");
+      expect(el.textContent).toContain("expected starbases 58");
+      expect(el.textContent).toContain("docked 36");
+      expect(el.textContent).toContain("q 6");
+    });
+
+    const dashWithoutEnd = createBaseDashboard({
+      starbases: {
+        docked: 36,
+        in_flight: 0,
+        queued: 6,
+        account_end_utc: "",
+        end_hours_left: null,
+        expected_starbases_at_end: null,
+      },
+    });
+    const viewWithout = render(
+      <SeededConsole page="dashboard" dashboard={dashWithoutEnd}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await waitFor(() => {
+      expect(viewWithout.container.querySelector("#dash-end-date")).toBeNull();
+    });
+  });
 });

@@ -67,6 +67,7 @@ function toConfigItemSpec(raw: SettingItemSchemaPayload): ConfigItemSpec {
     ...(raw.min !== undefined ? { min: raw.min } : {}),
     ...(raw.max !== undefined ? { max: raw.max } : {}),
     ...(raw.step !== undefined ? { step: raw.step } : {}),
+    ...(raw.key === "account_end_utc" ? { placeholder: "e.g. 2026-12-01T00:00Z" } : {}),
   };
 }
 

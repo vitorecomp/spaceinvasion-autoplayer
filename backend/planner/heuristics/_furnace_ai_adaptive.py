@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from backend.combat.flight import normalize_coords
 from backend.core import catalog
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.planner._merchant_pig_reserve import PlanetPigLookahead, compute_empire_pig_lookahead_map
@@ -17,8 +18,10 @@ from backend.planner.heuristics._cargo_helpers import (
     _inbound_resource_value,
 )
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._furnace_starbase_pig import starbase_pig_colony_smelt_decision
 from backend.planner.heuristics._furnace_surplus import (
     _adaptive_empire_arm_reason,
+    _ColonyNeed,
     _resolve_colony_need,
     _sum_action_cost,
     _surplus_local_metal_decision,
@@ -47,6 +50,8 @@ class _AdaptiveEmpireContext:
     empire_pig_short: bool = False
     surplus_smelting: bool = False
     pig_unprofitable: bool = False
+    starbase_value_saturated: bool = False
+    starbase_pig_weight: float = 0.0
     empire_horizon_covered: bool = False
     lookahead_hours: float = 24.0
     pig_mined_by_pid: Mapping[int, float] = field(default_factory=dict)
@@ -87,6 +92,61 @@ def _fallback_queue_remaining_seconds(state: GameState, now_ts: float) -> tuple[
     return build_rem, res_rem
 
 
+def _dispatch_adaptive_surplus(
+    planet: PlanetState,
+    need: _ColonyNeed,
+    *,
+    cur_b2_pct: int,
+    metal_is_full: bool,
+    pig_unprofitable: bool,
+    starbase_value_saturated: bool,
+    starbase_pig_weight: float,
+    empire_pig_short: bool,
+    empire_energy_ok: bool,
+    projected_energy_ok: bool,
+    local_b2_metal_per_hour: float,
+    pig_mined_per_hour: float,
+    lookahead: PlanetPigLookahead | None,
+    empire_horizon_covered: bool,
+    lookahead_hours: float,
+    donor_need: bool,
+    donor_hold: bool,
+    donor_gap: int,
+    empire_pig_tight: bool,
+) -> tuple[bool, PlannedAction | None, int, int, str | None, bool]:
+    if starbase_value_saturated:
+        return starbase_pig_colony_smelt_decision(
+            planet,
+            need,
+            cur_b2_pct=cur_b2_pct,
+            metal_is_full=metal_is_full,
+            empire_energy_ok=empire_energy_ok,
+            projected_energy_ok=projected_energy_ok,
+            local_b2_metal_per_hour=local_b2_metal_per_hour,
+            pig_mined_per_hour=pig_mined_per_hour,
+            w_pig=starbase_pig_weight,
+        )
+    return _surplus_mode_decision(
+        planet,
+        need,
+        cur_b2_pct=cur_b2_pct,
+        metal_is_full=metal_is_full,
+        pig_unprofitable=pig_unprofitable,
+        empire_pig_short=empire_pig_short,
+        empire_energy_ok=empire_energy_ok,
+        projected_energy_ok=projected_energy_ok,
+        local_b2_metal_per_hour=local_b2_metal_per_hour,
+        pig_mined_per_hour=pig_mined_per_hour,
+        lookahead=lookahead or PlanetPigLookahead(0, 0, 0, 0),
+        empire_horizon_covered=empire_horizon_covered,
+        lookahead_hours=lookahead_hours,
+        donor_need=donor_need,
+        donor_hold=donor_hold,
+        donor_gap=donor_gap,
+        empire_pig_tight=empire_pig_tight,
+    )
+
+
 def _adaptive_colony_smelt_decision(
     planet: PlanetState,
     *,
@@ -108,6 +168,8 @@ def _adaptive_colony_smelt_decision(
     surplus_smelting: bool = False,
     pig_mined_per_hour: float = 0.0,
     pig_unprofitable: bool = False,
+    starbase_value_saturated: bool = False,
+    starbase_pig_weight: float = 0.0,
     lookahead: PlanetPigLookahead | None = None,
     empire_horizon_covered: bool = False,
     lookahead_hours: float = 24.0,
@@ -122,18 +184,20 @@ def _adaptive_colony_smelt_decision(
         rem_research_sec=rem_research_sec,
     )
     if surplus_smelting:
-        return _surplus_mode_decision(
+        return _dispatch_adaptive_surplus(
             planet,
             need,
             cur_b2_pct=cur_b2_pct,
             metal_is_full=metal_is_full,
             pig_unprofitable=pig_unprofitable,
+            starbase_value_saturated=starbase_value_saturated,
+            starbase_pig_weight=starbase_pig_weight,
             empire_pig_short=empire_pig_short,
             empire_energy_ok=empire_energy_ok,
             projected_energy_ok=projected_energy_ok,
             local_b2_metal_per_hour=local_b2_metal_per_hour,
             pig_mined_per_hour=pig_mined_per_hour,
-            lookahead=lookahead if lookahead is not None else PlanetPigLookahead(0, 0, 0, 0),
+            lookahead=lookahead,
             empire_horizon_covered=empire_horizon_covered,
             lookahead_hours=lookahead_hours,
             donor_need=donor_need,
@@ -210,6 +274,9 @@ def _build_surplus_lookahead_bundle(
         else {}
     )
     keep_hours = max(0.0, _safe_strategy_float(getattr(cfg, "merchant_pig_keep_hours", 24.0), 24.0)) if cfg else 24.0
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=ref_now) if cfg is not None else None
+    if rem_end_h is not None:
+        keep_hours = min(keep_hours, rem_end_h)
     speedup = max(1.0, _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0))
     covered = False
     if lookahead:
@@ -247,6 +314,8 @@ def _build_adaptive_empire_context(
     cfg: StrategyConfig | None = None,
     ai_plan_result: Mapping[str, object] | None = None,
     pig_unprofitable: bool = False,
+    starbase_value_saturated: bool = False,
+    starbase_pig_weight: float = 0.0,
 ) -> _AdaptiveEmpireContext:
     fb_build_rem, fb_res_rem = _fallback_queue_remaining_seconds(state, ref_now)
     rem_q_map = in_progress_rem_by_planet if in_progress_rem_by_planet is not None else fb_build_rem
@@ -264,6 +333,8 @@ def _build_adaptive_empire_context(
             rem_q_map=rem_q_map,
             rem_research_sec=rem_research_sec,
             pig_unprofitable=pig_unprofitable,
+            starbase_value_saturated=starbase_value_saturated,
+            starbase_pig_weight=starbase_pig_weight,
         )
 
     flying_cargo = [cargo for cargo, _d, _o, _r in _friendly_cargo_flights(state)]
@@ -304,6 +375,8 @@ def _build_adaptive_empire_context(
         empire_pig_tight=pooled_pig < emp_need_pig * EMPIRE_SMELT_HOLD_RATIO,
         surplus_smelting=enable_surplus_smelting,
         pig_unprofitable=pig_unprofitable,
+        starbase_value_saturated=starbase_value_saturated,
+        starbase_pig_weight=starbase_pig_weight,
         empire_horizon_covered=covered,
         lookahead_hours=keep_hours,
         pig_mined_by_pid=pig_mined,

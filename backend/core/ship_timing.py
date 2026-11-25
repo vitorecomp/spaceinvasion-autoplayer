@@ -100,9 +100,64 @@ def clamp_ship_build_quantity(
     return max(1, min(wanted, max_units))
 
 
+def max_ship_order_quantity_before_end(
+    ship_key_or_id: int | str,
+    *,
+    wf_level: int,
+    micro_level: int = 0,
+    speedup: float = 1.0,
+    queued_hours: float = 0.0,
+    rem_end_hours: float | None = None,
+) -> int | None:
+    """Return max whole ships completing strictly at/before ``rem_end_hours`` (`None` when no end date)."""
+    if rem_end_hours is None:
+        return None
+    if rem_end_hours <= 0.0:
+        return 0
+    unit_s = ship_unit_build_seconds(
+        ship_key_or_id,
+        wf_level=wf_level,
+        micro_level=micro_level,
+        speedup=speedup,
+    )
+    if unit_s is None or unit_s <= 0.0:
+        return 0
+    avail_s = float(rem_end_hours) * 3600.0 - max(0.0, float(queued_hours)) * 3600.0
+    if avail_s + 1e-6 < unit_s:
+        return 0
+    return max(0, int(math.floor((avail_s + 1e-6) / unit_s)))
+
+
+def clamp_ship_quantity_for_end_date(
+    qty: int,
+    ship_key_or_id: int | str,
+    *,
+    wf_level: int,
+    micro_level: int = 0,
+    speedup: float = 1.0,
+    queued_hours: float = 0.0,
+    rem_end_hours: float | None = None,
+) -> int:
+    """Clamp ``qty`` so queued work + order finishes at/before ``rem_end_hours`` (``0`` if none fits)."""
+    wanted = max(0, int(qty))
+    if wanted <= 0 or rem_end_hours is None:
+        return wanted
+    max_fit = max_ship_order_quantity_before_end(
+        ship_key_or_id,
+        wf_level=wf_level,
+        micro_level=micro_level,
+        speedup=speedup,
+        queued_hours=queued_hours,
+        rem_end_hours=rem_end_hours,
+    )
+    return wanted if max_fit is None else min(wanted, max_fit)
+
+
 __all__ = [
     "MAX_SHIPYARD_QUEUE_SECONDS",
     "clamp_ship_build_quantity",
+    "clamp_ship_quantity_for_end_date",
+    "max_ship_order_quantity_before_end",
     "max_ship_order_quantity_48h",
     "ship_unit_build_seconds",
     "shipyard_time_divisor",

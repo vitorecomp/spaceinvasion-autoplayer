@@ -16,13 +16,9 @@ from backend.planner.heuristics._furnace_ai_adaptive import (
     _AdaptiveEmpireContext,
     _build_adaptive_empire_context,
 )
-from backend.planner.heuristics._furnace_decision import decide_planet_blast_furnace
+from backend.planner.heuristics._furnace_starbase_pig import finalize_ai_furnace_decision
 from backend.planner.heuristics._furnace_surplus import _sum_action_cost
-from backend.planner.heuristics._types import (
-    BLAST_FURNACE,
-    METAL_OVERFLOW_RESUME_PCT,
-    PlannedAction,
-)
+from backend.planner.heuristics._types import BLAST_FURNACE, METAL_OVERFLOW_RESUME_PCT, PlannedAction
 
 
 @dataclass(frozen=True)
@@ -120,6 +116,8 @@ def _resolve_colony_smelt_intent(
             surplus_smelting=adaptive_ctx.surplus_smelting,
             pig_mined_per_hour=adaptive_ctx.pig_mined_by_pid.get(planet.planet_id, 0.0),
             pig_unprofitable=adaptive_ctx.pig_unprofitable,
+            starbase_value_saturated=adaptive_ctx.starbase_value_saturated,
+            starbase_pig_weight=adaptive_ctx.starbase_pig_weight,
             lookahead=adaptive_ctx.pig_lookahead_by_pid.get(planet.planet_id),
             empire_horizon_covered=adaptive_ctx.empire_horizon_covered,
             lookahead_hours=adaptive_ctx.lookahead_hours,
@@ -227,6 +225,7 @@ def _plan_single_colony_ai_throttle(
     waiting_ai: Sequence[PlannedAction],
     ready_ai: Sequence[PlannedAction],
     idle_complete_pids: AbstractSet[int] = frozenset(),
+    toggles_24h_map: Mapping[int, int] | None = None,
 ) -> PlannedAction | None:
     b2_lvl = planet.building_level(BLAST_FURNACE)
     was_overflow_paused = planet.planet_id in overflow_paused_set
@@ -289,12 +288,12 @@ def _plan_single_colony_ai_throttle(
         f"Metal overflow cleared ({metal_cap_pct * 100:.0f}% < {METAL_OVERFLOW_RESUME_PCT}%) — "
         f"auto-resume Blast furnace (0% -> 100%) for AI-Planner ({detail})"
     )
-    decision = decide_planet_blast_furnace(
+    return finalize_ai_furnace_decision(
         planet,
         cur_b2_pct=cur_b2_pct,
-        want_target_pct=target_pct,
-        want_priority=prio,
-        want_reason=reason,
+        target_pct=target_pct,
+        prio=prio,
+        reason=reason,
         metal_full_with_pig_space=metal_full_with_pig_space,
         metal_has_resume_space=metal_has_resume_space,
         was_overflow_paused=was_overflow_paused,
@@ -303,12 +302,13 @@ def _plan_single_colony_ai_throttle(
         ref_now=ref_now,
         cooldown_map=cooldown_map,
         events_map=events_map,
-        p01_blocked_now_emergency=p01_blocked,
+        toggles_24h_map=toggles_24h_map,
+        starbase_value_saturated=bool(adaptive_ctx is not None and adaptive_ctx.starbase_value_saturated),
+        negative_energy_emergency=bool(cur_b2_pct > 0 and target_pct == 0 and e_prod > 0 and e_prod < e_used),
+        p01_blocked=p01_blocked,
         overflow_resume_reason=overflow_resume_reason,
+        cleared_overflow_pids=cleared_overflow_pids,
     )
-    if decision.clear_overflow_flag and cleared_overflow_pids is not None:
-        cleared_overflow_pids.add(planet.planet_id)
-    return decision.action
 
 
 def _run_ai_colony_throttles(
@@ -331,6 +331,9 @@ def _run_ai_colony_throttles(
     idle_complete_set: AbstractSet[int],
     ai_plan_result: Mapping[str, object] | None,
     pig_unprofitable: bool,
+    starbase_value_saturated: bool = False,
+    starbase_pig_weight: float = 0.0,
+    toggles_24h_map: Mapping[int, int] | None = None,
 ) -> list[PlannedAction]:
     adaptive = bool(getattr(cfg, "ai_adaptive_execution", False))
     speedup = max(1.0, _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0))
@@ -359,6 +362,8 @@ def _run_ai_colony_throttles(
             cfg=cfg,
             ai_plan_result=ai_plan_result,
             pig_unprofitable=pig_unprofitable,
+            starbase_value_saturated=starbase_value_saturated,
+            starbase_pig_weight=starbase_pig_weight,
         )
         if adaptive
         else None
@@ -380,6 +385,7 @@ def _run_ai_colony_throttles(
             waiting_ai=waiting_ai,
             ready_ai=ready_ai,
             idle_complete_pids=idle_complete_set,
+            toggles_24h_map=toggles_24h_map,
         )
         if act is not None:
             out.append(act)

@@ -1,5 +1,6 @@
 {
  "active_config": {
+  "account_end_utc": "",
   "action_batch_interval_seconds": 120,
   "ai_accelerator_payback_enabled": true,
   "ai_adaptive_execution": false,
@@ -126,6 +127,7 @@
   "starbase_shipyard_max_planets": 0,
   "starbase_sink_enabled": true,
   "starbase_station_to_hub_enabled": true,
+  "starbase_value_enabled": true,
   "starbases_fly_missions": false,
   "storage_warn_ratio": 0.85,
   "strategic_sweep_budget": 50,
@@ -273,6 +275,7 @@
   }
  ],
  "effective_config": {
+  "account_end_utc": "",
   "action_batch_interval_seconds": 120,
   "ai_accelerator_payback_enabled": true,
   "ai_adaptive_execution": false,
@@ -399,6 +402,7 @@
   "starbase_shipyard_max_planets": 0,
   "starbase_sink_enabled": true,
   "starbase_station_to_hub_enabled": true,
+  "starbase_value_enabled": true,
   "starbases_fly_missions": false,
   "storage_warn_ratio": 0.85,
   "strategic_sweep_budget": 50,

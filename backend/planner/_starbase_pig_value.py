@@ -283,9 +283,10 @@ def compute_build_pig_unblock_value(
     empire_pig_supply_hr: float,
     b2_metal_cap_per_hour: float,
     payback_window_hours: float = 336.0,
+    has_end_date: bool = False,
 ) -> float:
     """Value 1 Pig iron from the non-Pig builder value per hour it unblocks across Pig-constrained colonies."""
-    if max(weights_123) <= 0.0:
+    if max(weights_123) <= 0.0 or (has_end_date and payback_window_hours <= 0.0):
         return 0.0
     speedup = max(0.1, coerce_finite_float(problem.get("speedup_factor"), 1.0))
     res = problem.get("research_levels")

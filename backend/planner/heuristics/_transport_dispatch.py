@@ -25,7 +25,9 @@ from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
 )
+from backend.planner.heuristics._end_date import arrives_before_end
 from backend.planner.heuristics._transport_helpers import (
+    _dest_free_for_demand,
     _DonorPools,
     _PlannedTrip,
     _PlanOrderContext,
@@ -53,6 +55,7 @@ def _evaluate_trip_candidate(
     urgency: int,
     need_tot: int,
     miner_spec: int,
+    rem_end_h: float | None = None,
 ) -> _TripCandidate | None:
     """Evaluate a single donor->dest transport trip candidate and return throughput metrics."""
     max_cap = fleet_cargo_capacity(ships_avail, miner_spec_level=miner_spec)
@@ -75,6 +78,8 @@ def _evaluate_trip_candidate(
         researches=state.researches,
         round_trip=True,
     )
+    if not arrives_before_end(flight_c, rem_end_h, round_trip=True):
+        return None
     rph_c = estimate_resource_per_hour(cargo_tot_c, flight_c)
     return _TripCandidate(
         rph=rph_c,
@@ -148,6 +153,7 @@ def _pick_best_trip_for_demand(
                 urgency=demand.urgency,
                 need_tot=need_tot,
                 miner_spec=miner_spec,
+                rem_end_h=plan_ctx.rem_end_h,
             )
             if cand is not None and (
                 best_cand is None or (cand.rph, cand.cargo_tot) > (best_cand.rph, best_cand.cargo_tot)
@@ -172,6 +178,7 @@ def _pick_best_trip_for_demand(
                     urgency=demand.urgency,
                     need_tot=need_tot,
                     miner_spec=miner_spec,
+                    rem_end_h=plan_ctx.rem_end_h,
                 )
                 if loan is not None and borrower_rates is not None:
                     one_way_h = loan.flight_s / 7200.0
@@ -232,21 +239,7 @@ def _plan_pass1_trips(
     for demand in demands:
         dest = demand.dest
         need_res = demand.need_res
-        cap_ratio = demand.cap_ratio
-        dest_free = Resources(
-            pig_iron=max(0, int(dest.storage.pig_iron * cap_ratio) - max(0, dest.resources.pig_iron))
-            if dest.storage.pig_iron > 0
-            else need_res.pig_iron,
-            metal=max(0, int(dest.storage.metal * cap_ratio) - max(0, dest.resources.metal))
-            if dest.storage.metal > 0
-            else need_res.metal,
-            kryptonite=max(0, int(dest.storage.kryptonite * cap_ratio) - max(0, dest.resources.kryptonite))
-            if dest.storage.kryptonite > 0
-            else need_res.kryptonite,
-            spice=max(0, int(dest.storage.spice * cap_ratio) - max(0, dest.resources.spice))
-            if dest.storage.spice > 0
-            else need_res.spice,
-        )
+        dest_free = _dest_free_for_demand(dest, need_res, demand.cap_ratio)
         picked = _pick_best_trip_for_demand(
             state,
             demand,

@@ -179,7 +179,10 @@ export const SchemaSettingField: React.FC<SchemaSettingFieldProps> = ({
         type="text"
         className="config-text-input"
         id={domId}
-        placeholder={resolvedPlaceholder || "HH:MM-HH:MM"}
+        placeholder={
+          resolvedPlaceholder ||
+          (key === "account_end_utc" ? "YYYY-MM-DDTHH:MMZ" : "HH:MM-HH:MM")
+        }
         value={String(value ?? resolvedSpec?.defaultValue ?? "")}
         onChange={(e) => onChange(e.target.value)}
         onInput={

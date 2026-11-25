@@ -46,6 +46,9 @@ class EmpirePathSimulator:
         payback_window_hours: float | None = None,
         starbase_prices: Vec4 | None = None,
         use_measured_travel_law: bool | None = None,
+        horizon_cap_hours: float | None = None,
+        has_end_date: bool = False,
+        account_end_utc: str = "",
     ) -> None:
         data = build_problem_data(
             problem,
@@ -61,6 +64,9 @@ class EmpirePathSimulator:
             payback_window_hours=float(payback_window_hours or 0.0),
             starbase_prices=starbase_prices,
             use_measured_travel_law=use_measured_travel_law,
+            horizon_cap_hours=horizon_cap_hours,
+            has_end_date=has_end_date,
+            account_end_utc=account_end_utc,
         )
         self._data = data
         self._prod = ProductionModel(data)
@@ -96,6 +102,9 @@ class EmpirePathSimulator:
         self.accelerator_payback_enabled = data.accelerator_payback_enabled
         self.step_shipyard_gain = data.step_shipyard_gain
         self.is_teleporter_prereq = data.is_teleporter_prereq
+        self.is_teleporter_exempt = data.is_teleporter_exempt
+        self.has_end_date = data.has_end_date
+        self.account_end_utc = data.account_end_utc
         self._required_target_step_count = data.required_target_step_count
         self.problem = data.problem
         self.planets = data.planets
@@ -371,14 +380,8 @@ class EmpirePathSimulator:
                 status = "reached" if remaining_stopped_by_payback(self) else "horizon"
                 break
             elapsed, until_done, until_transit = self._engine.next_event_step(self)
-            if elapsed == PATH_NEVER:
-                if self.reserved < 0 and limit < PATH_NEVER:
-                    self._engine.advance(self, max(0.0, limit - self.clock), ends_a_step=False, ends_a_transit=False)
-                    status = "reached" if remaining_stopped_by_payback(self) else "horizon"
-                elif self.reserved < 0 and remaining_stopped_by_payback(self):
-                    status = "reached"
-                else:
-                    status = "stuck"
+            if elapsed == PATH_NEVER and not (self.reserved < 0 and limit < PATH_NEVER):
+                status = "reached" if (self.reserved < 0 and remaining_stopped_by_payback(self)) else "stuck"
                 break
             until_limit = limit - self.clock
             if until_limit < elapsed:

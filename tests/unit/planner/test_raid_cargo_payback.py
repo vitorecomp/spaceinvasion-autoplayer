@@ -6,7 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from backend.core.config import StrategyConfig
-from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, Resources
+from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
 from backend.planner.heuristics import (
     AI_RAID_CARGO_TAG,
     compute_raid_cargo_target,

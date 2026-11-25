@@ -9,14 +9,17 @@ import time
 from backend.core.coercion import coerce_finite_float, coerce_int, sanitize_json_tree
 from backend.core.config import safe_cfg_bool
 from backend.planner._starbase_capacity import summarize_starbase_shipyards
+from backend.planner.ai._end_date import estimate_end_date_starbase_meta, resolve_runner_horizon_args
 from backend.planner.ai._payback import compute_problem_starbase_prices
 from backend.planner.ai._runner_params import (
     _normalize_ai_params,
     merchant_price_weights,
     resolve_attack_income_basis,
     resolve_plan_policy_settings,
+    resolve_runner_planet_names,
     resolve_runner_sim_attack,
     resolve_runner_slot_saturation,
+    resolve_runner_spare_map,
 )
 from backend.planner.ai._runner_report import (
     _build_factor_levels,
@@ -40,7 +43,6 @@ from backend.planner.ai.tuning import (
     strategy_from_genes,
     tune_path_strategy,
 )
-from backend.planner.config_optimizer import normalize_planet_names_map
 
 
 def _maybe_run_ga_tuning(
@@ -313,11 +315,13 @@ def run_ai_planner(
         progress_cb("preparing", 0.04)
 
     cfg = _normalize_ai_params(params)
-    param_names: dict[str, str] = {}
-    if isinstance(params, Mapping):
-        param_names.update(normalize_planet_names_map(params.get("custom_planet_names")))
-        param_names.update(normalize_planet_names_map(params.get("planet_names")))
+    param_names = resolve_runner_planet_names(params)
     solar_settings, val_mode, pb_hours, use_measured_travel = resolve_plan_policy_settings(cfg, target_config)
+    end_utc, rem_end_h, eff_weeks, h_cap, price_pb_h = resolve_runner_horizon_args(
+        state, cfg=cfg, target_config=target_config, starbase_config=starbase_config, base_pb_hours=pb_hours
+    )
+    if end_utc:
+        cfg["account_end_utc"] = end_utc
     telemetry = (
         {str(k): v for k, v in attack_telemetry.items()}
         if isinstance(attack_telemetry, Mapping)
@@ -330,7 +334,7 @@ def run_ai_planner(
         target_config,
         pad_generic_colonies=bool(cfg["pad_generic_colonies"]),
         colony_founding_hours=coerce_finite_float(cfg.get("colony_founding_hours"), 0.0),
-        planet_names=param_names or None,
+        planet_names=param_names,
         solar_settings=solar_settings,
         expand_economy_beyond_targets=(val_mode == "starbase"),
         starbase_config=starbase_config,
@@ -342,30 +346,30 @@ def run_ai_planner(
         fixed_income=income_meta[0],
         slot_income=income_meta[1],
     )
-    prev_prices = params.get("prev_starbase_prices") if isinstance(params, Mapping) else None
     sb_weights, sb_meta = compute_problem_starbase_prices(
-        problem, attack_telemetry=telemetry, prev_prices=prev_prices, payback_window_hours=pb_hours
+        problem,
+        attack_telemetry=telemetry,
+        prev_prices=params.get("prev_starbase_prices") if isinstance(params, Mapping) else None,
+        payback_window_hours=price_pb_h,
+        has_end_date=(rem_end_h is not None),
     )
-    price_w = sb_weights if val_mode == "starbase" else merchant_price_weights()
-    raw_spare = cfg["resource_spare_percent"]
-    spare_map = (
-        {str(k): coerce_finite_float(v, 10.0) for k, v in raw_spare.items()} if isinstance(raw_spare, Mapping) else {}
-    )
-    sim_fixed_atk = resolve_runner_sim_attack(problem, income_meta[0], sat_enabled)
     simulator = EmpirePathSimulator(
         problem,
-        sim_fixed_atk,
+        resolve_runner_sim_attack(problem, income_meta[0], sat_enabled),
         slot_attack_income=income_meta[1],
         fleet_command_center_level=fixed_cc,
-        spare_percent=spare_map,
-        reward_weeks=coerce_int(cfg["reward_weeks"], 26),
+        spare_percent=resolve_runner_spare_map(cfg),
+        reward_weeks=eff_weeks,
         weekly_discount=coerce_finite_float(cfg["weekly_discount"], 0.90),
         transport_dispatch_delay_minutes=coerce_finite_float(cfg["transport_dispatch_delay_minutes"], 30.0),
         model_transport_travel=True,
         valuation_mode=val_mode,
         payback_window_hours=pb_hours,
-        starbase_prices=price_w,
+        starbase_prices=sb_weights if val_mode == "starbase" else merchant_price_weights(),
         use_measured_travel_law=use_measured_travel,
+        horizon_cap_hours=h_cap,
+        has_end_date=(rem_end_h is not None),
+        account_end_utc=end_utc,
     )
     if progress_cb is not None:
         progress_cb("simulating_baselines", 0.12)
@@ -373,7 +377,8 @@ def run_ai_planner(
     best_strategy, best_run, search_summary = _run_strategies_and_ga(simulator, cfg, warm_genes, progress_cb)
     if progress_cb is not None:
         progress_cb("finalizing", 0.94)
-    sb_meta_full = {**sb_meta, "shipyards": summarize_starbase_shipyards(state, starbase_config)}
+    end_meta = estimate_end_date_starbase_meta(state, best_run=best_run, end_utc=end_utc, rem_end_h=rem_end_h)
+    sb_meta_full = {**sb_meta, "shipyards": summarize_starbase_shipyards(state, starbase_config), **end_meta}
     result = _assemble_final_payload(
         simulator,
         problem,

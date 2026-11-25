@@ -9,6 +9,7 @@ from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.model import PlannedAction, Resources, normalize_planet_type
 from backend.core.ship_timing import clamp_ship_build_quantity
+from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end
 from backend.planner.ai._problem_queues import best_donor_travel_sec
 from backend.planner.ai._protocols import GameStateLike, PlanetLike
 from backend.planner.ai._reconcile_helpers import (
@@ -148,6 +149,9 @@ def reconcile_ships_step(
     if rem_qty <= 0:
         return None
     rem_qty = _clamp_solar_batch_48h(state, planet, rem_qty)
+    rem_qty = clamp_planet_ship_order_before_end(state, planet, rem_qty, game_data.SOLAR_CELL_ID, config)
+    if rem_qty <= 0:
+        return None
     handled_shipyard_planets.add(pid)
 
     offer, unit_cost, total_cost = _scaled_ship_cost(planet, rem_qty)

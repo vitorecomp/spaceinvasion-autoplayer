@@ -24,7 +24,7 @@ from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers_validation import validate_config_patch
 from backend.runtime.bridge._planner_jobs_ai_runner import resolve_ai_job_params
 from backend.runtime.bridge.bridge import ModularGameApiBridge as GameApiBridge
-from tests.goldens.scenarios import AI_PLANNER_PARAMS, ai_target_config
+from tests.goldens.scenarios import AI_PLANNER_PARAMS
 
 
 def _planet(

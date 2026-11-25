@@ -247,6 +247,13 @@ def _summary_tail(
             if isinstance((raw_sy := (starbase_meta or {}).get("shipyards")), Mapping)
             else {}
         ),
+        **(
+            {
+                k: (starbase_meta or {})[k]
+                for k in ("account_end_utc", "end_hours_left", "expected_starbases_at_end")
+                if starbase_meta and k in starbase_meta
+            }
+        ),
         "payback": build_payback_telemetry(
             simulator,
             rejected_hours=(raw_rej if isinstance(raw_rej, Mapping) else {}),

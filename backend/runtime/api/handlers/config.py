@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 
 from backend.core.config import StrategyConfig, apply_autonomy_profile, save_strategy_config, strategy_config_from_dict
+from backend.core.env_seeds import CONFIG_HAND_SET_KEYS_META_KEY, merge_hand_set_seed_keys
 from backend.core.model import GameState
 from backend.core.settings import VALID_APPLIABLE_PROFILES, resolve_post_patch_autonomy_profile
 from backend.planner.graph.heuristics import build_action_graph
@@ -189,6 +190,12 @@ def _handle_update_config(bridge: BridgeApiFacade, params: UpdateConfigParams) -
             if merged_cfg.autonomy_profile != next_profile
             else merged_cfg
         )
+        if bridge.ctx.db is not None:
+            merged_hand = merge_hand_set_seed_keys(
+                bridge.ctx.db.load_meta_json(CONFIG_HAND_SET_KEYS_META_KEY), raw_cfg.keys()
+            )
+            if merged_hand is not None:
+                bridge.ctx.db.save_meta_json(CONFIG_HAND_SET_KEYS_META_KEY, merged_hand)
         upd_resp = _commit_config_update_locked(
             bridge,
             prev_cfg,

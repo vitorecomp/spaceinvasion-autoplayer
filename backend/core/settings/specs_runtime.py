@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from backend.core.settings.schema import VALID_PLANNER_VALUATIONS, SettingOption, SettingSpec
-from backend.core.settings.specs_ai_policy import AI_POLICY_SPECS
+from backend.core.settings.specs_ai_policy import ACCOUNT_END_SPECS, AI_POLICY_SPECS
 from backend.core.settings.specs_runtime_flow import COMMANDER_FLOW_SPECS
 
 RUNTIME_SPECS: tuple[SettingSpec, ...] = (
@@ -368,6 +368,7 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
             "Set to 0 to disable the payback cutoff."
         ),
     ),
+    *ACCOUNT_END_SPECS,
     SettingSpec(
         key="ai_use_measured_travel_law",
         title="AI-Planner Measured Travel Law",

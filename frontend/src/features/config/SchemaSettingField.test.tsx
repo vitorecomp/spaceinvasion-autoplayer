@@ -124,4 +124,26 @@ describe("SchemaSettingField (Phase 5.4 unified schema-driven settings)", () => 
     expect(fltNum?.tagName).toBe("INPUT");
     expect(fltNum?.type).toBe("number");
   });
+
+  it("renders #cfg-account_end_utc as text control with YYYY-MM-DDTHH:MMZ placeholder", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <SchemaSettingField
+        variant="config"
+        idPrefix="cfg"
+        settingKey="account_end_utc"
+        value="2026-12-01T00:00Z"
+        emitOnInput
+        onChange={onChange}
+      />
+    );
+    const input = container.querySelector("#cfg-account_end_utc") as HTMLInputElement | null;
+    expect(input).not.toBeNull();
+    expect(input?.type).toBe("text");
+    expect(input?.className).toBe("config-text-input");
+    expect(input?.placeholder).toBe("e.g. 2026-12-01T00:00Z");
+    expect(input?.value).toBe("2026-12-01T00:00Z");
+    fireEvent.change(input!, { target: { value: "2026-12-15T12:00Z" } });
+    expect(onChange).toHaveBeenCalledWith("2026-12-15T12:00Z");
+  });
 });

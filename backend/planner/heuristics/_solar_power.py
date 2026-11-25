@@ -15,6 +15,7 @@ from backend.core.model import (
     UnitOffer,
 )
 from backend.core.ship_timing import clamp_ship_build_quantity
+from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end
 from backend.planner import research_program
 from backend.planner.heuristics._actions import _make_build_action, _make_research_action
 from backend.planner.heuristics._common import (
@@ -231,6 +232,10 @@ def plan_solar_cells_power_actions(
         micro_level=max(0, planet.building_level(17)),
         speedup=max(1.0, float(state.speedup_factor or 1.0)),
     )
+    if b9_eff >= 1:
+        batch_qty = clamp_planet_ship_order_before_end(state, planet, batch_qty, SOLAR_CELLS_ID, config)
+        if batch_qty <= 0:
+            return []
     reason_core = catalog.solar_advantage_reason(cmp, cells=batch_qty)
     reason = f"{reason_core} ({context_label})" if context_label else reason_core
 

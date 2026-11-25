@@ -634,6 +634,7 @@ export interface StrategyConfigData {
   ai_adaptive_execution?: boolean;
   ai_use_measured_travel_law?: boolean;
   ai_pig_build_value_enabled?: boolean;
+  starbase_value_enabled?: boolean;
   ai_slot_saturation_enabled?: boolean;
   ai_accelerator_payback_enabled?: boolean;
   transport_dispatch_delay_minutes?: number;
@@ -714,6 +715,7 @@ export interface StrategyConfigData {
   ga_population_size?: number;
   ga_generations?: number;
   ga_mutation_rate?: number;
+  account_end_utc?: string;
   starbase_program_enabled?: boolean;
   starbase_min_weapons_factory_level?: number;
   starbase_first_squadron?: number;
@@ -1759,6 +1761,9 @@ export interface StarbaseStatusData {
   horizon_hours?: number;
   queued_hours?: number;
   shipyards?: StarbaseShipyardQueueData[];
+  account_end_utc?: string;
+  end_hours_left?: number | null;
+  expected_starbases_at_end?: number | null;
 }
 
 export interface AlienStatusHoleData {
@@ -3407,6 +3412,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "d"
         },
         {
+          "key": "account_end_utc",
+          "id": "cfg-account_end_utc",
+          "title": "Account End Date (UTC)",
+          "boundsLabel": "default: off · ISO UTC (YYYY-MM-DD or YYYY-MM-DDTHH:MMZ)",
+          "description": "Optional ISO-8601 UTC date or timestamp (for example 2026-12-01 or 2026-12-01T00:00Z; empty disables). Caps the AI-Planner horizon and clock-shrinking payback cutoff at remaining time, ensures shipyard orders finish before the end date, pauses static shipyard quotas except payback-validated cargo and event recyclers, and leaves Teleporter experiments (b18 pair and r14) exempt.",
+          "control": "text",
+          "defaultValue": ""
+        },
+        {
           "key": "ai_use_measured_travel_law",
           "id": "cfg-ai_use_measured_travel_law",
           "title": "AI-Planner Measured Travel Law",
@@ -3421,6 +3435,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "title": "AI-Planner Pig Iron Building Valuation",
           "boundsLabel": "default: true · Boolean toggle",
           "description": "When enabled (default), Starbase resource pricing assigns Pig iron marginal value w_0 from the builder-hours it unblocks across colonies, driving Pig iron mine (b1) payback, adaptive Blast furnace throttling when 2*w_0 >= w_1 (unless combat.hub_lender.horizon_reserve needs Metal), and Merchant Pig iron holds. Turn off to restore headroom-only Pig pricing (w_0 = 0 at full b2 load).",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "starbase_value_enabled",
+          "id": "cfg-starbase_value_enabled",
+          "title": "Starbase Bottleneck Resource Valuation",
+          "boundsLabel": "default: true · Boolean toggle",
+          "description": "When enabled (default) and the Imperial starbase program is unlocked, derives Metal-normalized marginal Starbase weights (w_metal = 1.0, w_pig = 0.5 * smeltable_share) from hub stock, expected inflow, furnace saturation, and unmet colony P0/P1 needs. Keeps Blast furnaces running whenever marginal Pig is saturated and a colony covers its own next P0/P1 step Just-In-Time, packs hub convoys in descending weight order (M -> K -> S when Metal binds), and skips shipping Spice while hub Spice storage is >= 95% full. Turn off to restore neutral 1:1:1:1 valuation and legacy rules.",
           "control": "checkbox",
           "defaultValue": true
         },
@@ -3576,8 +3599,10 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_mutation_rate",
     "planner_valuation",
     "payback_window_days",
+    "account_end_utc",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
+    "starbase_value_enabled",
     "ai_slot_saturation_enabled",
     "ai_accelerator_payback_enabled",
     "transport_dispatch_delay_minutes"
@@ -3628,6 +3653,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "merchant_recipe_balance",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
+    "starbase_value_enabled",
     "ai_slot_saturation_enabled",
     "ai_accelerator_payback_enabled"
   ],
@@ -3690,6 +3716,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "transport_dispatch_delay_minutes": 30.0
   },
   "text_defaults": {
-    "operator_quiet_hours_utc": ""
+    "operator_quiet_hours_utc": "",
+    "account_end_utc": ""
   }
 };

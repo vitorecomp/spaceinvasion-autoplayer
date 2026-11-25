@@ -19,7 +19,7 @@ from backend.core.model import (
     Resources,
     UnitOffer,
 )
-from backend.core.raid_ships import raid_hulls_docked, raid_hulls_to_send
+from backend.core.raid_ships import raid_hulls_docked
 from backend.core.ship_timing import clamp_ship_build_quantity, max_ship_order_quantity_48h
 from backend.parsing.models import SpyReport
 from backend.planner import starbase_program
@@ -402,6 +402,9 @@ class StarbaseProgramTests(unittest.TestCase):
                 "phase": "sink",
                 "horizon_hours": 12.0,
                 "queued_hours": 0.0,
+                "account_end_utc": "",
+                "end_hours_left": None,
+                "expected_starbases_at_end": None,
                 "shipyards": [
                     {
                         "planet_id": 101,

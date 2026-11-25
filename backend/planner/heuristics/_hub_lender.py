@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
-import re
 
 from backend.combat.cargo import fleet_cargo_capacity, pack_transport_cargo, select_transport_ships
 from backend.combat.flight import (
@@ -18,9 +17,13 @@ from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, transport_hulls_available
-from backend.planner._starbase_capacity import STARBASE_CAPACITY_PREFIX
 from backend.planner.eta import compute_action_eta
-from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_str
+from backend.planner.heuristics._common import _safe_strategy_str
+from backend.planner.heuristics._end_date import (
+    arrives_before_end,
+    lender_end_date_limits,
+    pick_eligible_lender_step,
+)
 from backend.planner.heuristics._hub_lender_pool import (
     HUB_LOAN_PREFIX as HUB_LOAN_PREFIX,
 )
@@ -53,7 +56,6 @@ from backend.planner.heuristics._hub_lender_reserve import _builder_ready_within
 from backend.planner.heuristics._transport_helpers import _DonorPools
 
 _LOAN_BUFFER_MULT: float = 1.03
-_PAYBACK_DAYS_RE = re.compile(r"\(payback\s+([0-9]+(?:\.[0-9]+)?)d\)", re.IGNORECASE | re.ASCII)
 _RES_DISPLAY: tuple[tuple[str, str], ...] = (
     ("pig_iron", "Pig iron"),
     ("metal", "Metal"),
@@ -84,34 +86,6 @@ def _fmt_loan_amt(value: int) -> str:
     if val >= 1_000:
         return f"{val / 1_000.0:.1f}k"
     return str(val)
-
-
-def _eligible_colony_step(
-    dest: PlanetState,
-    existing_plan: Sequence[PlannedAction],
-    *,
-    max_payback_days: float,
-) -> tuple[PlannedAction, bool, float | None, str] | None:
-    best: tuple[PlannedAction, bool, float | None, str] | None = None
-    for act in existing_plan:
-        if act.planet_id != dest.planet_id or act.priority != "P1":
-            continue
-        if act.kind not in ("BUILD", "WAIT_RESOURCES") or act.executable_now or act.missing.is_zero():
-            continue
-        rsn = _safe_strategy_str(act.reason)
-        is_cap = rsn.startswith(STARBASE_CAPACITY_PREFIX)
-        m_pb = _PAYBACK_DAYS_RE.search(rsn)
-        pb_days = float(m_pb.group(1)) if m_pb else None
-        if not is_cap and max_payback_days > 0.0 and pb_days is not None and pb_days > max_payback_days:
-            continue
-        base_name = _safe_strategy_str(act.target_name).strip() or "Upgrade"
-        label = f"{base_name} {int(act.target_level)}" if act.target_level else base_name
-        cand = (act, is_cap, pb_days, label)
-        if is_cap:
-            return cand
-        if best is None:
-            best = cand
-    return best
 
 
 def _dest_free_storage(dest: PlanetState, step: PlannedAction) -> Resources:
@@ -153,6 +127,7 @@ def _evaluate_lender_candidate(
     *,
     miner_spec: int,
     min_page_cargo: int = 0,
+    rem_end_h: float | None = None,
 ) -> _LenderCandidate | None:
     step, is_cap, pb_days, step_label = found
     want = _loan_want(step.missing)
@@ -182,6 +157,8 @@ def _evaluate_lender_candidate(
     flight_s = estimate_fleet_flight_seconds(
         hub.coords, dest.coords, ships_c, researches=state.researches, round_trip=True
     )
+    if not arrives_before_end(flight_s, rem_end_h, round_trip=True):
+        return None
     if not infinite_wait and (flight_s / 3600.0) >= wait_h - 1e-6:
         return None
     saved_h = 999.0 if infinite_wait else max(0.0, wait_h - (flight_s / 7200.0))
@@ -258,8 +235,11 @@ def _collect_sorted_lender_candidates(
     now_ts: float | None,
 ) -> list[_LenderCandidate]:
     max_cap = fleet_cargo_capacity(hub_ships, miner_spec_level=miner_spec)
-    max_pb = max(0.0, _safe_strategy_float(getattr(cfg, "payback_window_days", 14.0), 14.0))
     ref_now = resolve_now_ts(state, now_ts)
+    rem_end_h, max_pb = lender_end_date_limits(state, cfg, ref_now)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return []
+    tele_auto = bool(getattr(cfg, "teleporter_pair_auto", True))
     candidates: list[_LenderCandidate] = []
     for dest in normal_planets:
         if dest.planet_id == hub.planet_id or dest.planet_id in exclude_pids:
@@ -271,7 +251,7 @@ def _collect_sorted_lender_candidates(
             or not _builder_ready_within(state, dest, existing_plan, ref_now)
         ):
             continue
-        found = _eligible_colony_step(dest, existing_plan, max_payback_days=max_pb)
+        found = pick_eligible_lender_step(dest, existing_plan, max_payback_days=max_pb, teleporter_auto=tele_auto)
         if found is None:
             continue
         cand = _evaluate_lender_candidate(
@@ -284,6 +264,7 @@ def _collect_sorted_lender_candidates(
             found,
             miner_spec=miner_spec,
             min_page_cargo=min_page_cargo,
+            rem_end_h=rem_end_h,
         )
         if cand is not None:
             candidates.append(cand)

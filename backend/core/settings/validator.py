@@ -7,6 +7,7 @@ import math
 import re
 from types import MappingProxyType
 
+from backend.core.settings.end_date import normalize_account_end_utc
 from backend.core.settings.schema import (
     REMOVED_GA_NN_FIELDS,
     VALID_PLANNER_MODES,
@@ -238,6 +239,13 @@ def _validate_single_setting(spec: SettingSpec, raw: object, *, strict_bools: bo
     if spec.kind == "str":
         if spec.key == "operator_quiet_hours_utc":
             return _normalize_quiet_hours_setting(raw)
+        if spec.key == "account_end_utc":
+            if raw is None or raw == "":
+                return ""
+            try:
+                return normalize_account_end_utc(raw, strict=True)
+            except ValueError as exc:
+                raise SettingsValidationError(spec.key, str(exc)) from exc
         if raw is None:
             return ""
         if not isinstance(raw, str):

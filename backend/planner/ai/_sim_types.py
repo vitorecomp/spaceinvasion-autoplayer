@@ -207,6 +207,9 @@ class SimProblemData:
     accelerator_payback_enabled: bool = False
     step_shipyard_gain: tuple[Vec4, ...] = ()
     is_teleporter_prereq: tuple[bool, ...] = ()
+    is_teleporter_exempt: tuple[bool, ...] = ()
+    has_end_date: bool = False
+    account_end_utc: str = ""
 
 
 @dataclass(slots=True)
@@ -273,6 +276,10 @@ class SimulatorView(Protocol):
     accelerator_payback_enabled: bool
     step_shipyard_gain: tuple[Vec4, ...]
     is_teleporter_prereq: tuple[bool, ...]
+    is_teleporter_exempt: tuple[bool, ...]
+    has_end_date: bool
+    account_end_utc: str
+    horizon_hours: float
     payback_rejected: dict[int, float | None]
     step_offer_payback_days: dict[int, float | None]
     step_enabler_payback_days: dict[int, float | None]

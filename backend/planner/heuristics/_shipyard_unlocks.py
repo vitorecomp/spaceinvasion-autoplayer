@@ -24,9 +24,9 @@ from backend.planner.heuristics._common import (
     _is_building_allowed_on_planet,
     _norm_planet_type,
     _planet_has_free_building_fields,
-    _resolve_shipyard_targets,
     _safe_strategy_int,
 )
+from backend.planner.heuristics._end_date import resolve_end_date_shipyard_targets
 from backend.planner.heuristics._queues import _eff_level
 from backend.planner.heuristics._shipyard_advisories import (
     _plan_goal_ship_advisories,
@@ -278,7 +278,7 @@ def _append_lab_and_shipyard_advisories(
                 ctx.planet,
                 ship_offers,
                 ctx.config,
-                norm_shipyard_targets=_resolve_shipyard_targets(ctx.config.shipyard_targets),
+                norm_shipyard_targets=resolve_end_date_shipyard_targets(ctx.state, ctx.config, now_ts=now_ts),
                 adaptive=adaptive,
                 flights=flights,
                 infra_slugs=set(),

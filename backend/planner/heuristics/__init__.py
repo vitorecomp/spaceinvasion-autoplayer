@@ -94,6 +94,9 @@ from backend.planner.heuristics._furnace_decision import (
     is_emergency_throttle_reason as is_emergency_throttle_reason,
 )
 from backend.planner.heuristics._hub_convoy import (
+    plan_hub_convoys as plan_hub_convoys,
+)
+from backend.planner.heuristics._hub_convoy import (
     summarize_hub_convoy as summarize_hub_convoy,
 )
 from backend.planner.heuristics._hub_lender import (
@@ -374,6 +377,7 @@ __all__ = [
     "select_next_building_upgrade",
     "select_planets_and_abandon_actions",
     "ship_offer_map",
+    "plan_hub_convoys",
     "summarize_hub_convoy",
     "summarize_hub_lender",
     "summarize_plan",

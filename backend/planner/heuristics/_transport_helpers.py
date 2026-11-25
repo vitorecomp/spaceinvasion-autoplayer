@@ -42,6 +42,7 @@ class _PlanOrderContext:
     step_rank_by_pid: dict[int, int]
     waiting_step_by_pid: dict[int, PlannedAction]
     lendable_cost_by_pid: dict[int, list[int]]
+    rem_end_h: float | None = None
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,8 @@ def _build_plan_order_context(
     cfg: StrategyConfig,
     existing_plan: Sequence[PlannedAction],
     norm_prio_needs: Mapping[int, Resources],
+    *,
+    rem_end_h: float | None = None,
 ) -> _PlanOrderContext:
     """Compute Plan v4 plan-order step ranks, waiting steps, and lendable step reservations."""
     plan_order_on = _adaptive_execution_enabled(cfg)
@@ -175,7 +178,9 @@ def _build_plan_order_context(
     waiting_step_by_pid: dict[int, PlannedAction] = {}
     lendable_cost_by_pid: dict[int, list[int]] = {}
     if not plan_order_on:
-        return _PlanOrderContext(False, step_rank_by_pid, waiting_step_by_pid, lendable_cost_by_pid)
+        return _PlanOrderContext(
+            False, step_rank_by_pid, waiting_step_by_pid, lendable_cost_by_pid, rem_end_h=rem_end_h
+        )
     for act in existing_plan:
         if (
             act.priority != "P1"
@@ -202,7 +207,7 @@ def _build_plan_order_context(
                 max(0, _safe_strategy_int(act.cost.kryptonite, 0)),
                 max(0, _safe_strategy_int(act.cost.spice, 0)),
             ]
-    return _PlanOrderContext(True, step_rank_by_pid, waiting_step_by_pid, lendable_cost_by_pid)
+    return _PlanOrderContext(True, step_rank_by_pid, waiting_step_by_pid, lendable_cost_by_pid, rem_end_h=rem_end_h)
 
 
 def _compute_colony_demand(
@@ -282,6 +287,24 @@ def _compute_colony_demand(
         ),
         need_label=need_label or "colony supply",
         cap_ratio=cap_ratio,
+    )
+
+
+def _dest_free_for_demand(dest: PlanetState, need_res: Resources, cap_ratio: float) -> Resources:
+    """Compute destination free storage headroom capped by ``cap_ratio``."""
+    return Resources(
+        pig_iron=max(0, int(dest.storage.pig_iron * cap_ratio) - max(0, dest.resources.pig_iron))
+        if dest.storage.pig_iron > 0
+        else need_res.pig_iron,
+        metal=max(0, int(dest.storage.metal * cap_ratio) - max(0, dest.resources.metal))
+        if dest.storage.metal > 0
+        else need_res.metal,
+        kryptonite=max(0, int(dest.storage.kryptonite * cap_ratio) - max(0, dest.resources.kryptonite))
+        if dest.storage.kryptonite > 0
+        else need_res.kryptonite,
+        spice=max(0, int(dest.storage.spice * cap_ratio) - max(0, dest.resources.spice))
+        if dest.storage.spice > 0
+        else need_res.spice,
     )
 
 

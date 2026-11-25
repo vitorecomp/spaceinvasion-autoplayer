@@ -6,10 +6,15 @@ from collections.abc import Sequence
 import math
 import time
 
+from backend.core.account_end import resolve_ref_now_ts, resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_finite_float, coerce_optional_int
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
-from backend.core.ship_timing import clamp_ship_build_quantity
+from backend.core.ship_timing import (
+    clamp_ship_build_quantity,
+    max_ship_order_quantity_before_end,
+    ship_unit_build_seconds,
+)
 from backend.core.shipyard_ledger import simulate_planet_shipyard_queue
 from backend.planner._starbase_capacity import starbase_shipyard_rate_per_day
 from backend.planner._starbase_counts import (
@@ -199,8 +204,19 @@ def compute_sink_batch_order(
     rate_per_day = starbase_shipyard_rate_per_day(b9_lvl, b17_lvl, speedup, min_wf=min_wf)
     rate_hr = rate_per_day / 24.0
     horizon_h = cfg_starbase_horizon_hours(config)
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
     model = simulate_planet_shipyard_queue(state, planet, now_ts=now_ts)
     queued_h = model.queued_hours
+    max_fit_end = max_ship_order_quantity_before_end(
+        STARBASE_SHIP_ID,
+        wf_level=b9_lvl,
+        micro_level=b17_lvl,
+        speedup=speedup,
+        queued_hours=queued_h,
+        rem_end_hours=rem_end_h,
+    )
+    if max_fit_end is not None and max_fit_end < 1:
+        return None
 
     if horizon_h <= 0.0:
         if model.is_busy:
@@ -208,10 +224,16 @@ def compute_sink_batch_order(
         after_0 = queued_h + (1.0 / rate_hr if rate_hr > 0.0 else 0.0)
         return 1, rate_hr, queued_h, after_0, 0.0
 
-    if rate_hr <= 0.0 or queued_h >= (horizon_h / 2.0) or (model.is_busy and model.has_unknown_end):
+    if rate_hr <= 0.0 or (model.is_busy and model.has_unknown_end):
+        return None
+    eff_horizon = min(horizon_h, rem_end_h) if rem_end_h is not None else horizon_h
+    if rem_end_h is None or rem_end_h > horizon_h:
+        if queued_h >= (horizon_h / 2.0):
+            return None
+    elif queued_h >= rem_end_h:
         return None
 
-    raw_k = min(payable, max(1, math.ceil((horizon_h - queued_h) * rate_hr)))
+    raw_k = min(payable, max(1, math.ceil(max(0.0, eff_horizon - queued_h) * rate_hr)))
     if step_due_h is not None:
         if queued_h > 0.0 and queued_h >= step_due_h:
             return None
@@ -226,8 +248,12 @@ def compute_sink_batch_order(
         speedup=speedup,
     )
     qty = max(1, min(payable, clamped_k))
+    if max_fit_end is not None:
+        qty = min(qty, max_fit_end)
+        if qty < 1:
+            return None
     after_h = queued_h + (qty / rate_hr)
-    return qty, rate_hr, queued_h, after_h, horizon_h
+    return qty, rate_hr, queued_h, after_h, eff_horizon
 
 
 def summarize_shipyard_horizons(
@@ -239,13 +265,15 @@ def summarize_shipyard_horizons(
     now_ts: float | None = None,
 ) -> tuple[float, float, list[dict[str, object]]]:
     """Return `(horizon_h, total_queued_h, per_shipyard_rows)` for `/dashboard` `starbases`."""
-    horizon_h = round(cfg_starbase_horizon_hours(config), 2)
+    base_h = cfg_starbase_horizon_hours(config)
+    rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
+    horizon_h = round(min(base_h, rem_end_h) if rem_end_h is not None else base_h, 2)
     if hub is None:
         return horizon_h, 0.0, []
     hub_pid = int(hub.planet_id)
     ships_rows: list[dict[str, object]] = []
     total_qh = 0.0
-    for p in eligible_sink_shipyard_planets(state, hub, config, min_wf):
+    for p in eligible_sink_shipyard_planets(state, hub, config, min_wf, now_ts=now_ts):
         model = simulate_planet_shipyard_queue(state, p, now_ts=now_ts)
         qh = model.queued_hours
         total_qh += qh
@@ -264,12 +292,62 @@ def summarize_shipyard_horizons(
     return horizon_h, round(total_qh, 2), ships_rows
 
 
+def estimate_queued_starbases_before_end(
+    state: _StateProto,
+    *,
+    rem_end_h: float,
+    min_wf: int = 13,
+    ref_now: float | None = None,
+) -> tuple[int, int]:
+    """Return ``(queued_s16_finishing_before_end, remaining_shipyard_capacity_before_end)``."""
+    if rem_end_h <= 0.0:
+        return 0, 0
+    st_ts = ref_now if (ref_now is not None and ref_now > 0.0) else resolve_ref_now_ts(state, None)
+    sp_raw = getattr(state, "speedup_factor", 1.0)
+    speedup = (
+        float(sp_raw) if isinstance(sp_raw, (int, float)) and not isinstance(sp_raw, bool) and sp_raw > 0.0 else 1.0
+    )
+    q_done = cap_left = 0
+    for planet in state.planets or ():
+        if str(getattr(planet, "planet_type", "normal") or "normal").strip().lower() not in ("normal", ""):
+            continue
+        b9 = max(0, coerce_int(planet.building_level(WEAPONS_FACTORY_ID), 0))
+        b17 = max(0, coerce_int(planet.building_level(17), 0))
+        q_model = simulate_planet_shipyard_queue(state, planet, now_ts=st_ts)
+        q_s16 = max(0, coerce_int(q_model.unfinished_by_ship.get(STARBASE_SHIP_ID, 0), 0))
+        q_h = max(0.0, coerce_finite_float(q_model.queued_hours, 0.0))
+        if b9 >= min_wf:
+            fit_add = max_ship_order_quantity_before_end(
+                STARBASE_SHIP_ID,
+                wf_level=b9,
+                micro_level=b17,
+                speedup=speedup,
+                queued_hours=q_h,
+                rem_end_hours=rem_end_h,
+            )
+            if fit_add is not None and fit_add > 0:
+                cap_left += fit_add
+        if q_s16 > 0:
+            if q_h <= rem_end_h + 1e-6:
+                q_done += q_s16
+            else:
+                unit_s = ship_unit_build_seconds(
+                    STARBASE_SHIP_ID, wf_level=max(1, b9), micro_level=b17, speedup=speedup
+                )
+                if unit_s is not None and unit_s > 0.0:
+                    non_s16_s = max(0.0, q_h * 3600.0 - float(q_s16) * unit_s)
+                    avail_for_s16 = max(0.0, rem_end_h * 3600.0 - non_s16_s)
+                    q_done += min(q_s16, int((avail_for_s16 + 1e-6) // unit_s))
+    return q_done, cap_left
+
+
 __all__ = [
     "DEFAULT_STARBASE_HORIZON_HOURS",
     "MAX_STARBASE_HORIZON_HOURS",
     "STARBASE_SINK_PREFIX",
     "cfg_starbase_horizon_hours",
     "compute_sink_batch_order",
+    "estimate_queued_starbases_before_end",
     "planet_capacity_step_guard",
     "planet_queued_starbase_hours",
     "summarize_shipyard_horizons",

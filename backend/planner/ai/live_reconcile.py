@@ -6,10 +6,12 @@ from collections.abc import Mapping, Sequence
 import logging
 from typing import cast
 
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_int
 from backend.core.model import GameState as LegacyGameState
 from backend.core.model import PlannedAction
 from backend.planner import research_program, starbase_program
+from backend.planner.ai._end_date import resolve_end_date_filter_params, step_kept_under_end_date
 from backend.planner.ai._reconcile_fields import (
     _field_conflict_candidates,
     _is_planet_demolish_energy_safe,
@@ -74,6 +76,8 @@ def _append_step_action(
     handled_research: bool,
     actions: list[PlannedAction],
     field_conflicts: list[dict[str, object]],
+    rem_end_h: float | None = None,
+    payback_window_days: float = 14.0,
 ) -> bool:
     kind = str(step.get("kind") or "").strip().upper()
     if kind in ("COLONIZE_PREVIEW", "COLONIZE", "DEMOLISH", "DEMOLISH_BUILDING"):
@@ -82,6 +86,13 @@ def _append_step_action(
     target_level = coerce_int(step.get("target_level"), 0)
     seq = coerce_int(step.get("seq"), 0)
     if not entity_key or target_level <= 0:
+        return handled_research
+    if rem_end_h is not None and not step_kept_under_end_date(
+        step,
+        rem_end_h=rem_end_h,
+        payback_window_days=payback_window_days,
+        teleporter_auto=resolve_end_date_filter_params(config)[1],
+    ):
         return handled_research
     if kind == "BUILD":
         action, conflict = reconcile_build_step(
@@ -140,6 +151,32 @@ def _append_step_action(
     return handled_research
 
 
+def _merge_starbase_program_actions(
+    state: GameStateLike,
+    config: ReadConfigLike,
+    actions: list[PlannedAction],
+) -> list[PlannedAction]:
+    sb_actions = starbase_program.plan_starbase_program_actions(state, config, existing_plan=actions)
+    if not sb_actions:
+        return actions
+    sb_build_keys = {
+        (int(sa.planet_id), sa.target_id, sa.target_level)
+        for sa in sb_actions
+        if sa.kind in ("BUILD", "WAIT_RESOURCES") and sa.target_id is not None and sa.target_level is not None
+    }
+    if sb_build_keys:
+        actions = [
+            a
+            for a in actions
+            if not (
+                a.kind in ("BUILD", "WAIT_RESOURCES")
+                and (int(a.planet_id), a.target_id, a.target_level) in sb_build_keys
+            )
+        ]
+    actions.extend(sb_actions)
+    return actions
+
+
 def reconcile_live_ai_actions(
     state: GameStateLike,
     plan_result: Mapping[str, object],
@@ -186,6 +223,8 @@ def reconcile_live_ai_actions(
         ) is not None:
             actions.append(prog_action)
 
+    rem_end_h = resolve_remaining_end_hours(state, config)
+    pb_win_d = resolve_end_date_filter_params(config)[0]
     for step in steps:
         if isinstance(step, Mapping):
             handled_research = _append_step_action(
@@ -210,26 +249,12 @@ def reconcile_live_ai_actions(
                 handled_research=handled_research,
                 actions=actions,
                 field_conflicts=field_conflicts,
+                rem_end_h=rem_end_h,
+                payback_window_days=pb_win_d,
             )
 
     if sb_active:
-        sb_actions = starbase_program.plan_starbase_program_actions(state, config, existing_plan=actions)
-        if sb_actions:
-            sb_build_keys = {
-                (int(sa.planet_id), sa.target_id, sa.target_level)
-                for sa in sb_actions
-                if sa.kind in ("BUILD", "WAIT_RESOURCES") and sa.target_id is not None and sa.target_level is not None
-            }
-            if sb_build_keys:
-                actions = [
-                    a
-                    for a in actions
-                    if not (
-                        a.kind in ("BUILD", "WAIT_RESOURCES")
-                        and (int(a.planet_id), a.target_id, a.target_level) in sb_build_keys
-                    )
-                ]
-            actions.extend(sb_actions)
+        actions = _merge_starbase_program_actions(state, config, actions)
 
     if actions and bool(config.ai_adaptive_execution):
         try:

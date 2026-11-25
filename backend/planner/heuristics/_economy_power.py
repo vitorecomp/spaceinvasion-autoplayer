@@ -8,6 +8,7 @@ from dataclasses import replace
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import BuildingOffer, GameState, PlanetState, ResearchOffer, UnitOffer
+from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end
 from backend.planner.heuristics._actions import _make_build_action, _pick_best_power_building
 from backend.planner.heuristics._common import (
     _apply_queue_cap_if_full,
@@ -92,6 +93,7 @@ def _plan_proactive_mine_power(
         and solar_offer is not None
         and solar_offer.can_build
         and config.allow_shipyard
+        and clamp_planet_ship_order_before_end(state, planet, 1, SOLAR_CELLS_ID, config) > 0
     ):
         s9_lbl = "asteroid" if _norm_planet_type(planet) == "asteroid" else "colony"
         return PlannedAction(

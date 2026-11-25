@@ -18,6 +18,7 @@ from backend.planner._starbase_prices import (
     compute_starbase_price_vector,
     prices_dict,
 )
+from backend.planner.ai._end_date import effective_payback_window_hours
 from backend.planner.ai._sim_types import SimulatorView, Vec4, int_mapping
 from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
 from backend.planner.config_optimizer import (
@@ -57,6 +58,7 @@ def compute_problem_starbase_prices(
     pig_build_value_enabled: bool | None = None,
     payback_window_hours: float = 336.0,
     hub_metal_reserve_shortfall: float | None = None,
+    has_end_date: bool = False,
 ) -> tuple[Vec4, dict[str, object]]:
     """Compute live Starbase price weights ``w`` directly from an AI-Planner problem dictionary."""
     speedup = max(0.1, coerce_finite_float(problem.get("speedup_factor"), 1.0))
@@ -132,6 +134,7 @@ def compute_problem_starbase_prices(
             empire_pig_supply_hr=mined_pig + spare_pig_stock / 24.0,
             b2_metal_cap_per_hour=b2_cap,
             payback_window_hours=payback_window_hours,
+            has_end_date=has_end_date,
         )
     return compute_starbase_price_vector(
         mined_pig_per_hour=mined_pig,
@@ -231,9 +234,12 @@ def step_passes_payback(
     added = w[0] * gain[0] + w[1] * gain[1] + w[2] * gain[2] + w[3] * gain[3]
     price = w[0] * cost[0] + w[1] * cost[1] + w[2] * cost[2] + w[3] * cost[3]
     pb_hours = evaluate_payback_hours(duration_hours=duration_hours, price=price, added=added)
-    if sim.payback_window_hours <= 0.0 or not sim.is_economy_step[step]:
+    if sim.payback_window_hours <= 0.0 or not sim.is_economy_step[step] or sim.is_teleporter_exempt[step]:
         return True, pb_hours
-    if pb_hours is None or not math.isfinite(pb_hours) or pb_hours > sim.payback_window_hours:
+    eff_w = effective_payback_window_hours(
+        sim.payback_window_hours, horizon_hours=sim.horizon_hours, clock=sim.clock, has_end_date=sim.has_end_date
+    )
+    if eff_w <= 0.0 or pb_hours is None or not math.isfinite(pb_hours) or pb_hours > eff_w:
         return False, pb_hours
     return True, pb_hours
 
@@ -342,11 +348,9 @@ def pig_build_value_effective_key(source: object) -> bool:
     if isinstance(source, PigValueConfigLike):
         return bool(source.ai_pig_build_value_enabled)
     if isinstance(source, Mapping):
-        return (
-            safe_cfg_bool(source.get("ai_pig_build_value_enabled"), True)
-            if "ai_pig_build_value_enabled" in source
-            else False
-        )
+        if "ai_pig_build_value_enabled" not in source:
+            return False
+        return safe_cfg_bool(source.get("ai_pig_build_value_enabled"), True)
     return False
 
 
