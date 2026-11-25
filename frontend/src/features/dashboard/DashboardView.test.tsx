@@ -585,4 +585,100 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(viewWithout.container.querySelector("#dash-end-date")).toBeNull();
     });
   });
+
+  it("renders special non-rotation events banner on Dashboard and hides past or rotation-only calendars", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fmtIsoOffset = (deltaDays: number) =>
+      new Date((nowSec + deltaDays * 86400) * 1000).toISOString().slice(0, 10);
+    const upcomingStart = fmtIsoOffset(3);
+    const upcomingEnd = fmtIsoOffset(9);
+    const pastStart = fmtIsoOffset(-20);
+    const pastEnd = fmtIsoOffset(-14);
+
+    const dashWithSpecial = createBaseDashboard({
+      universe_status: {
+        day: fmtIsoOffset(0),
+        planet_limit: 14,
+        shop_extra: 3,
+        read_ts: nowSec,
+        event_calendar: {
+          active_event: "spacia_raid",
+          active_name: "Spacia-Raid",
+          entries: [],
+          unknown_rows: [
+            `Alien-Galaxy Invasion ${upcomingStart} -> ${upcomingEnd}`,
+            `Old Past Event ${pastStart} -> ${pastEnd}`,
+          ],
+          special_events: [
+            {
+              key: `old past event|${pastStart}|${pastEnd}`,
+              name: "Old Past Event",
+              start_date: pastStart,
+              end_date: pastEnd,
+              dates_text: `${pastStart} -> ${pastEnd}`,
+              active: false,
+              boost: false,
+            },
+            {
+              key: `alien-galaxy invasion|${upcomingStart}|${upcomingEnd}`,
+              name: "Alien-Galaxy Invasion",
+              start_date: upcomingStart,
+              end_date: upcomingEnd,
+              dates_text: `${upcomingStart} -> ${upcomingEnd}`,
+              active: true,
+              boost: false,
+            },
+          ],
+        },
+      },
+    });
+
+    const { container, unmount } = render(
+      <SeededConsole page="dashboard" dashboard={dashWithSpecial}>
+        <DashboardView />
+      </SeededConsole>
+    );
+
+    await waitFor(() => {
+      const strip = container.querySelector("#special-events-strip") as HTMLElement;
+      expect(strip).not.toBeNull();
+      expect(container.querySelector("#special-events-badge")?.textContent).toContain(
+        "SPECIAL EVENT · ACTIVE"
+      );
+      expect(container.querySelector("#special-events-list")?.textContent).toContain(
+        `Alien-Galaxy Invasion (${upcomingStart} to ${upcomingEnd})`
+      );
+      expect(container.querySelector("#special-events-list")?.textContent).not.toContain(
+        "Old Past Event"
+      );
+      expect(container.querySelector("#special-events-note")?.textContent).toContain(
+        "No bot action taken"
+      );
+    });
+    unmount();
+
+    const dashRotationOnly = createBaseDashboard({
+      universe_status: {
+        day: fmtIsoOffset(0),
+        planet_limit: 14,
+        shop_extra: 3,
+        read_ts: nowSec,
+        event_calendar: {
+          active_event: "rubblefields",
+          active_name: "Rubblefields",
+          entries: [],
+          unknown_rows: [],
+        },
+      },
+    });
+
+    const { container: rotContainer } = render(
+      <SeededConsole page="dashboard" dashboard={dashRotationOnly}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await waitFor(() => {
+      expect(rotContainer.querySelector("#special-events-strip")).toBeNull();
+    });
+  });
 });

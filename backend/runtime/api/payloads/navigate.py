@@ -42,7 +42,7 @@ class NavigatePayload:
     ok: bool = field(default=True, metadata=OPT)
     command: str = field(default="navigate", metadata=OPT)
     action: str = field(default="", metadata=OPT)
-    allowed_by: Literal["allowlist", "menu"] = field(default="allowlist", metadata=OPT)
+    allowed_by: Literal["allowlist", "menu", "tool_link"] = field(default="allowlist", metadata=OPT)
     html_bytes: int = field(default=0, metadata=OPT)
     scanned_targets: int | None = field(default=None, metadata=OPT)
     galaxy: int | None = field(default=None, metadata=OPT)

@@ -295,7 +295,7 @@ def register_nav_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> Non
         "navigate",
         needs_browser=True,
         mutates=True,
-        summary="Navigate to an allowlisted or live Navi menu page and harvest intel side effects.",
+        summary="Navigate to an allowlisted, live Navi menu, or allowlisted tool-link page and harvest intel side effects.",
         params=NavigateParams,
     )(cmd_navigate)
     registry.command(

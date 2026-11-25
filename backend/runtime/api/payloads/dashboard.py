@@ -5,6 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
+from backend.runtime.api.payloads._events import (
+    EventCalendarData as EventCalendarData,
+)
+from backend.runtime.api.payloads._events import (
+    EventCalendarEntryData as EventCalendarEntryData,
+)
+from backend.runtime.api.payloads._events import (
+    SpecialEventItem as SpecialEventItem,
+)
 from backend.runtime.api.payloads._meta import OPT, JsonDict
 from backend.runtime.api.payloads._settings_schema import (
     SettingGroupSchemaPayload as SettingGroupSchemaPayload,
@@ -284,12 +293,13 @@ class GalaxySweepPayload:
 
 @dataclass(frozen=True)
 class UniverseStatusData:
-    """Persisted daily planet-limit status parsed from `internalUniverse`."""
+    """Persisted daily planet-limit and event-calendar status parsed from `internalUniverse`."""
 
     day: str = field(default="", metadata=OPT)
     planet_limit: int | None = field(default=None, metadata=OPT)
     shop_extra: int | None = field(default=None, metadata=OPT)
     read_ts: float = field(default=0.0, metadata=OPT)
+    event_calendar: EventCalendarData | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)

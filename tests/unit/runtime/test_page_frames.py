@@ -16,7 +16,7 @@ from backend.core.page_purpose import PAGE_LEDGER
 from backend.parsing import extract_menu_action_links
 from backend.runtime.api import ApiRequestError
 from backend.runtime.api.handlers import build_command_registry
-from backend.runtime.bridge import ALLOWED_MENU_ACTIONS, MENU_ACTION_DENYLIST
+from backend.runtime.bridge import ALLOWED_MENU_ACTIONS, ALLOWED_TOOL_SUBPAGES, MENU_ACTION_DENYLIST
 from backend.session.client import AntiBotChallengeError, GameBrowserClient, PageViewLimiter, SpaceInvasionAuthError
 from tests.e2e.harness import FakeDriver, FakeSpaceInvasionServer
 
@@ -758,3 +758,306 @@ def test_menu_refresh_validation_reloads_navi_only_and_guards_antibot_unit() -> 
     assert len(ab_recorded) == 1
     assert state["reloads"] == ["Navi", "Navi"]
     assert state["active_frame"] == "F_Hauptframe"
+
+
+def test_navigate_tool_subpage_internal_techtree_via_visible_link_unit() -> None:
+    assert dict(ALLOWED_TOOL_SUBPAGES) == {"internalTechtree": "internalTools"}
+    assert MENU_ACTION_DENYLIST == ("shop", "urplasma", "premium", "vip", "buy", "pay", "delete", "logout", "reset")
+
+    secret_sid = "tok_tech_unit_42"
+    registry = build_command_registry()
+
+    class _NoLock:
+        def __enter__(self) -> None:
+            return None
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    def _make_tools_driver(
+        *,
+        navi_links: list[tuple[str, str]],
+        tools_links: list[tuple[str, str, bool]],
+    ) -> tuple[object, dict[str, object]]:
+        navi_html = "".join(
+            f'<a href="indexInternal.es?action={act}&amp;sid={secret_sid}">{lbl}</a>' for act, lbl in navi_links
+        )
+        tools_html = "".join(
+            f'<a href="indexInternal.es?action={act}&amp;sid={secret_sid}">{lbl}</a>' for act, lbl, _vis in tools_links
+        )
+        state: dict[str, object] = {
+            "active_frame": None,
+            "native_clicks": [],
+            "js_navs": [],
+            "js_clicks": [],
+            "frames": {
+                "F_Navi": {
+                    "id": "F_Navi",
+                    "name": "Navi",
+                    "url": f"https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalMenu&sid={secret_sid}",
+                    "html": f"<html><body>{navi_html}</body></html>",
+                },
+                "F_planets": {
+                    "id": "F_planets",
+                    "name": "planets",
+                    "url": f"https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalPlanetsOverview&sid={secret_sid}",
+                    "html": '<html><body><script id="json-container" type="application/json">{}</script></body></html>',
+                },
+                "F_Hauptframe": {
+                    "id": "F_Hauptframe",
+                    "name": "main",
+                    "url": f"https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalHome&sid={secret_sid}",
+                    "html": "<html><body><div>Home</div></body></html>",
+                },
+            },
+        }
+
+        class _Anchor:
+            def __init__(self, href: str, label: str, displayed: bool, frame_id: str) -> None:
+                self._href = href
+                self.text = label
+                self._displayed = displayed
+                self._frame_id = frame_id
+
+            def get_attribute(self, key: str) -> str | None:
+                return self._href if key == "href" else None
+
+            def is_displayed(self) -> bool:
+                return self._displayed
+
+            def click(self) -> None:
+                clicks: list[tuple[str, str]] = state["native_clicks"]  # type: ignore[assignment]
+                m_act = re.search(r"action=([A-Za-z0-9_-]+)", self._href)
+                act_name = m_act.group(1) if m_act else ""
+                clicks.append((self._frame_id, act_name))
+                frames_map: dict[str, dict[str, str]] = state["frames"]  # type: ignore[assignment]
+                frames_map["F_Hauptframe"]["url"] = f"https://spaceinvasion.bitmeup.com/{self._href}"
+                if act_name == "internalTools":
+                    frames_map["F_Hauptframe"]["html"] = f"<html><body>{tools_html}</body></html>"
+                else:
+                    frames_map["F_Hauptframe"]["html"] = (
+                        f"<html><body><div>Tech Screen: {act_name} ({self.text})</div>"
+                        f"<a href='indexInternal.es?action={act_name}&amp;sid={secret_sid}'>self</a></body></html>"
+                    )
+
+        class _FrameEl:
+            def __init__(self, fid: str, name: str, url: str) -> None:
+                self.fid = fid
+                self._attrs = {"id": fid, "name": name, "src": url}
+
+            def get_attribute(self, key: str) -> str | None:
+                return self._attrs.get(key)
+
+            def is_displayed(self) -> bool:
+                return True
+
+        class _Switch:
+            def default_content(self) -> None:
+                state["active_frame"] = None
+
+            def frame(self, ref: object) -> None:
+                if isinstance(ref, _FrameEl):
+                    state["active_frame"] = ref.fid
+                    return
+                if isinstance(ref, str) and ref in state["frames"]:  # type: ignore[operator]
+                    state["active_frame"] = ref
+                    return
+                raise NoSuchElementException(str(ref))
+
+        class _Drv:
+            __module__ = "selenium.webdriver.chrome.webdriver"
+            window_handles = ("tab-1",)
+            current_url = f"https://spaceinvasion.bitmeup.com/indexGame.es?sid={secret_sid}"
+
+            def __init__(self) -> None:
+                self.switch_to = _Switch()
+
+            @property
+            def page_source(self) -> str:
+                cur = state["active_frame"]
+                if isinstance(cur, str):
+                    return str(state["frames"][cur]["html"])  # type: ignore[index]
+                return (
+                    "<html><body><iframe id='F_Navi' name='Navi'></iframe>"
+                    "<iframe id='F_planets'></iframe><iframe id='F_Hauptframe'></iframe></body></html>"
+                )
+
+            def _match_anchors(self, frame_id: str, selector: str) -> list[_Anchor]:
+                m_act = re.search(r'action=([^"\]]+)', selector)
+                needle = f"action={m_act.group(1)}" if m_act else selector
+                if frame_id == "F_Navi":
+                    return [
+                        _Anchor(f"indexInternal.es?action={act}&sid={secret_sid}", lbl, True, "F_Navi")
+                        for act, lbl in navi_links
+                        if needle in f"indexInternal.es?action={act}&sid={secret_sid}"
+                    ]
+                if frame_id == "F_Hauptframe" and "internalTools" in str(state["frames"]["F_Hauptframe"]["url"]):  # type: ignore[index]
+                    return [
+                        _Anchor(f"indexInternal.es?action={act}&sid={secret_sid}", lbl, vis, "F_Hauptframe")
+                        for act, lbl, vis in tools_links
+                        if needle in f"indexInternal.es?action={act}&sid={secret_sid}"
+                    ]
+                return []
+
+            def find_elements(self, by: str, value: str) -> list[object]:
+                frames_map: dict[str, dict[str, str]] = state["frames"]  # type: ignore[assignment]
+                if state["active_frame"] is None and by == By.CSS_SELECTOR and "iframe" in value:
+                    return [_FrameEl(fid, info["name"], info["url"]) for fid, info in frames_map.items()]
+                if isinstance(state["active_frame"], str) and by == By.CSS_SELECTOR and "action=" in value:
+                    return list(self._match_anchors(str(state["active_frame"]), value))
+                return []
+
+            def find_element(self, by: str, value: str) -> object:
+                frames_map: dict[str, dict[str, str]] = state["frames"]  # type: ignore[assignment]
+                if state["active_frame"] is None:
+                    for fid, info in frames_map.items():
+                        if (by == By.ID and fid == value) or (by == By.NAME and info["name"] == value):
+                            return _FrameEl(fid, info["name"], info["url"])
+                if state["active_frame"] == "F_planets" and by == By.ID and value == "json-container":
+                    return _FrameEl("json-container", "json-container", "")
+                if isinstance(state["active_frame"], str) and by == By.CSS_SELECTOR and "action=" in value:
+                    hits = self._match_anchors(str(state["active_frame"]), value)
+                    if hits:
+                        return hits[0]
+                raise NoSuchElementException(f"{by}={value} in {state['active_frame']}")
+
+            def execute_script(self, script: str, *args: object) -> object:
+                cur = state["active_frame"]
+                if args and isinstance(args[0], _Anchor) and ".click(" in script:
+                    js_clicks: list[str] = state["js_clicks"]  # type: ignore[assignment]
+                    js_clicks.append(args[0]._href)
+                    args[0].click()
+                    return None
+                if "location.href =" in script and args:
+                    js_navs: list[str] = state["js_navs"]  # type: ignore[assignment]
+                    js_navs.append(str(args[0]))
+                    return None
+                if "return {" in script and "document.readyState" in script and isinstance(cur, str):
+                    frames_map: dict[str, dict[str, str]] = state["frames"]  # type: ignore[assignment]
+                    return {"ready": "complete", "href": frames_map[cur]["url"], "token": None}
+                if "frameElement" in script:
+                    if not isinstance(cur, str):
+                        return []
+                    frames_map = state["frames"]  # type: ignore[assignment]
+                    info = frames_map[cur]
+                    return [{"id": info["id"], "name": info["name"], "index": list(frames_map.keys()).index(cur)}]
+                if "return location.href" in script:
+                    if isinstance(cur, str):
+                        return state["frames"][cur]["url"]  # type: ignore[index]
+                    return self.current_url
+                return None
+
+        return _Drv(), state
+
+    def _make_bridge(drv: object, lim: PageViewLimiter) -> object:
+        return SimpleNamespace(
+            ctx=SimpleNamespace(
+                raise_if_rate_limited=lambda: None,
+                last_state=None,
+                active_planet_confirmed=False,
+                last_home_fetched=False,
+                last_home_at=None,
+                bot_control={"captcha_blocked": False},
+                client_factory=lambda _p: GameBrowserClient(
+                    drv,  # type: ignore[arg-type]
+                    detach_on_close=True,
+                    min_nav_delay=(0.0, 0.0),
+                    page_limiter=lim,
+                ),
+                debug_port=9222,
+                last_url="",
+                last_live_command_mono=0.0,
+                log_dir=None,
+            ),
+            is_galaxy_scan_blocking_locked=lambda: False,
+            state_cache=SimpleNamespace(record_state=lambda *_a, **_kw: None),
+            lifecycle=SimpleNamespace(persist_runtime_state=lambda: None),
+        )
+
+    # 1. Happy path: opens internalTools from Navi, then ordinary-clicks visible internalTechtree link.
+    #    Skips hidden duplicate and prefix-collision link; never uses JS click or location.href.
+    drv1, st1 = _make_tools_driver(
+        navi_links=[("internalTools", "Tools and more")],
+        tools_links=[
+            ("internalTechtreeShop", "Tech Shop", True),
+            ("internalTechtree", "Hidden Tech", False),
+            ("internalTechtree", "Tech tree", True),
+            ("internalBattleSim", "Battle simulator", True),
+        ],
+    )
+    lim1 = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    br1 = _make_bridge(drv1, lim1)
+    res = registry.dispatch(
+        br1,
+        {"command": "navigate", "action": "internalTechtree", "include_html": True},
+        browser_lock=_NoLock(),
+    )
+    assert res["ok"] is True
+    assert res["allowed_by"] == "tool_link"
+    assert "Tech Screen: internalTechtree (Tech tree)" in str(res["html"])
+    assert secret_sid not in json.dumps(res)
+    assert st1["native_clicks"] == [("F_Navi", "internalTools"), ("F_Hauptframe", "internalTechtree")]
+    assert st1["js_clicks"] == []
+    assert st1["js_navs"] == []
+    assert lim1.views_last_60s() == 2
+
+    # 2. Other tool subpages (not in ALLOWED_TOOL_SUBPAGES) stay refused with HTTP 400 and 0 page views.
+    with pytest.raises(ApiRequestError) as err_other:
+        registry.dispatch(br1, {"command": "navigate", "action": "internalBattleSim"}, browser_lock=_NoLock())
+    assert err_other.value.status_code == 400
+    assert lim1.views_last_60s() == 2
+
+    # 3. Already on internalTools: skips redundant Navi reload and clicks visible Tech tree link directly.
+    frames_map: dict[str, dict[str, str]] = st1["frames"]  # type: ignore[assignment]
+    frames_map["F_Hauptframe"]["url"] = (
+        f"https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalTools&sid={secret_sid}"
+    )
+    st1["native_clicks"] = []
+    res2 = registry.dispatch(br1, {"command": "navigate", "action": "internalTechtree"}, browser_lock=_NoLock())
+    assert res2["ok"] is True
+    assert st1["native_clicks"] == [("F_Hauptframe", "internalTechtree")]
+    assert lim1.views_last_60s() == 3
+
+    # 4. Parent internalTools absent from Navi -> refused with HTTP 400 and 0 page views.
+    drv_no_tools, _ = _make_tools_driver(navi_links=[("internalBuildings", "Buildings")], tools_links=[])
+    lim_no_tools = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    with pytest.raises(ApiRequestError) as err_no_parent:
+        registry.dispatch(
+            _make_bridge(drv_no_tools, lim_no_tools),
+            {"command": "navigate", "action": "internalTechtree"},
+            browser_lock=_NoLock(),
+        )
+    assert err_no_parent.value.status_code == 400
+    assert lim_no_tools.views_last_60s() == 0
+
+    # 5. Hidden/missing link on internalTools -> refused cleanly (no URL fallback).
+    drv_hidden, st_hidden = _make_tools_driver(
+        navi_links=[("internalTools", "Tools and more")],
+        tools_links=[("internalTechtree", "Tech tree", False)],
+    )
+    lim_hidden = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    with pytest.raises(ApiRequestError) as err_missing:
+        registry.dispatch(
+            _make_bridge(drv_hidden, lim_hidden),
+            {"command": "navigate", "action": "internalTechtree"},
+            browser_lock=_NoLock(),
+        )
+    assert err_missing.value.status_code == 400
+    assert err_missing.value.error_code == "tool_link_not_found"
+    assert st_hidden["js_navs"] == []
+
+    # 6. Denylisted link text on internalTools -> refused BEFORE clicking.
+    drv_denied, st_denied = _make_tools_driver(
+        navi_links=[("internalTools", "Tools and more")],
+        tools_links=[("internalTechtree", "Buy Tech tree", True)],
+    )
+    lim_denied = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    with pytest.raises(ApiRequestError) as err_denied:
+        registry.dispatch(
+            _make_bridge(drv_denied, lim_denied),
+            {"command": "navigate", "action": "internalTechtree"},
+            browser_lock=_NoLock(),
+        )
+    assert err_denied.value.status_code == 400
+    assert err_denied.value.error_code == "denylisted_menu_action"
+    assert st_denied["native_clicks"] == [("F_Navi", "internalTools")]
