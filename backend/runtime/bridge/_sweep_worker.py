@@ -15,6 +15,21 @@ from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.logs import append_crash_debug_log
 
 _LOGGER = logging.getLogger(__name__)
+_TUT_SCAN_MILESTONE_WORDS: tuple[str, ...] = ("fight", "attack", "combat", "battle", "spy", "espionage")
+
+
+def _tutorial_fleet_scan_pending(ctx: BridgeContext) -> bool:
+    st = ctx.last_state
+    tut = st.tutorial if st is not None else None
+    if tut is None or tut.can_complete:
+        return False
+    for task in tut.tasks or ():
+        if task.completed or str(task.category or "").strip().lower() != "milestone":
+            continue
+        desc_l = str(task.description or "").strip().lower()
+        if any(word in desc_l for word in _TUT_SCAN_MILESTONE_WORDS):
+            return True
+    return False
 
 
 def launch_background_galaxy_sweep(
@@ -122,7 +137,10 @@ def run_galaxy_sweep_worker_loop(
                 cmd_idle_ok = (mono_now - ctx.last_live_command_mono) >= 3.0
                 manual_home = bool(sw.get("home_manual_active"))
                 manual_uni = bool(sw.get("universe_manual_active"))
-                scan_permitted = bool(ctx.strategy_config.allow_galaxy_scan) or manual_home or manual_uni
+                tut_scan_hold = _tutorial_fleet_scan_pending(ctx) and not (manual_home or manual_uni)
+                scan_permitted = (
+                    (bool(ctx.strategy_config.allow_galaxy_scan) and not tut_scan_hold) or manual_home or manual_uni
+                )
                 if (
                     scan_permitted
                     and not bool(ctx.bot_control.get("paused"))

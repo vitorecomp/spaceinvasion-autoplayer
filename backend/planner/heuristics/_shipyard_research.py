@@ -17,6 +17,7 @@ from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
 )
+from backend.planner.heuristics._opening_guards import pre_colony_research_gate
 from backend.planner.heuristics._queues import _active_research_increments
 from backend.planner.heuristics._types import RESEARCH_LAB, WEAPONS_FACTORY, PlannedAction
 
@@ -174,6 +175,7 @@ def _build_fleet_research_candidate(
     ai_p1_research_blocking: bool,
     unlock_ships: Mapping[str, list[str]],
     unlock_b9_ready: Mapping[str, bool],
+    pre_colony_lock: bool = False,
 ) -> tuple[bool, int, int, float, int, PlannedAction] | None:
     if rk not in catalog.RESEARCH_BY_ID:
         return None
@@ -249,7 +251,10 @@ def _build_fleet_research_candidate(
         executable_now=can_exec,
         action_href=raw_href if can_exec else None,
     )
-    tier = 0 if unlock_b9_ready.get(rk, False) else (1 if ships_unlocked else 2)
+    is_colony_path = pre_colony_lock and (
+        rk == "r4" or (rk == "r3" and next_lvl <= 2) or (rk == "r2" and next_lvl <= 1)
+    )
+    tier = -1 if is_colony_path else (0 if unlock_b9_ready.get(rk, False) else (1 if ships_unlocked else 2))
     return can_exec, (1 if unmet else 0), tier, catalog.spice_equivalent(cost), rid_num, act
 
 
@@ -263,8 +268,6 @@ def _plan_fleet_research_actions(
     if research_program.program_blocks_other_research(state, config):
         return []
     if not config.allow_research or not bool(getattr(config, "allow_fleet_research", True)):
-        return []
-    if state.tutorial and not state.tutorial.can_complete:
         return []
     active = state.active_planet()
     if active is None:
@@ -292,9 +295,19 @@ def _plan_fleet_research_actions(
     desired, unlock_ships, unlock_b9_ready = _collect_shipyard_research_desires(
         state, config, non_raid_planets, active_res_inc
     )
+    lock_active, allowed_goals = pre_colony_research_gate(state, config, active_res_inc)
+    if lock_active:
+        desired = {rk: max(desired.get(rk, 0), lvl) for rk, lvl in allowed_goals.items() if lvl > 0}
+        for rk in ("r4", "r3"):
+            if rk in allowed_goals and "Colony ship" not in unlock_ships.get(rk, ()):
+                unlock_ships.setdefault(rk, []).append("Colony ship")
     if not desired:
         return []
     _expand_transitive_research_prereqs(state, active_res_inc, desired, unlock_ships, unlock_b9_ready)
+    if lock_active:
+        desired = {
+            rk: min(lvl, allowed_goals.get(rk, 0)) for rk, lvl in desired.items() if allowed_goals.get(rk, 0) > 0
+        }
 
     ready_candidates: list[tuple[tuple[int, float, int], PlannedAction]] = []
     waiting_candidates: list[tuple[tuple[int, int, float, int], PlannedAction]] = []
@@ -315,6 +328,7 @@ def _plan_fleet_research_actions(
             ai_p1_research_blocking=ai_p1_research_blocking,
             unlock_ships=unlock_ships,
             unlock_b9_ready=unlock_b9_ready,
+            pre_colony_lock=lock_active,
         )
         if built is None:
             continue

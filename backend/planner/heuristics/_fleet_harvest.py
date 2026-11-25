@@ -346,11 +346,22 @@ def _assign_attack_item(
     if best_ac.large and best_ac.can_exec:
         fleet_note += f" {LARGE_RAID_NOTE}"
     tut_prefix = "Tutorial fight: " if ctx.tutorial_fight_pending else ""
+    atk_prio = "P1" if (ctx.tutorial_fight_pending and rec.combat.safe_to_attack) else "P2"
     ratio_disp: float | str = rec.combat.power_ratio if rec.combat.power_ratio != float("inf") else "INF"
+    sort_key: _HarvestSortKey = (
+        (
+            0 if best_ac.can_exec else 1,
+            0.0 if best_ac.undefended else 1.0,
+            int(round(best_ac.flight_s)),
+            -best_ac.rph,
+        )
+        if ctx.tutorial_fight_pending
+        else (0 if best_ac.can_exec else 1, -best_ac.rph, -best_ac.total_res, best_ac.flight_s)
+    )
     return (
-        (0 if best_ac.can_exec else 1, -best_ac.rph, -best_ac.total_res, best_ac.flight_s),
+        sort_key,
         PlannedAction(
-            priority="P2",
+            priority=atk_prio,
             kind="ATTACK",
             planet_id=ap.planet_id,
             planet_coords=_safe_strategy_str(ap.coords),

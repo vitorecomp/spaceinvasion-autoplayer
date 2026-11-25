@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from bs4 import BeautifulSoup
 
 from backend.core import catalog
@@ -17,6 +19,7 @@ from backend.session.executor._planet_state import (
     homeworld_planet_id_from_state,
     navigate_settings_with_fallback,
     read_planets_overview_safe,
+    record_observed_planet,
     try_select_planet_on_client,
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
@@ -87,6 +90,13 @@ class ColonyOps:
         planets_after = updated_state.planets if updated_state is not None else ()
         gone_in_overview = all(p.planet_id != planet.planet_id for p in planets_after)
         deleted_ok = bool(gone_on_settings and gone_in_overview)
+        if deleted_ok and updated_state is not None:
+            after_ids = {p.planet_id for p in planets_after}
+            if hw_pid is not None and updated_state.active_planet_id == planet.planet_id and hw_pid in after_ids:
+                updated_state = replace(updated_state, active_planet_id=hw_pid)
+            if len(planets_after) > 1:
+                # Abandoning a colony can invalidate the previous selected-planet assumption across retries.
+                record_observed_planet(self._ctx, None, confirmed=False)
         return ExecutionResult(
             executed=deleted_ok,
             dry_run=False,

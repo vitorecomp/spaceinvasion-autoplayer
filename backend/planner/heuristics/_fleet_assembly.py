@@ -29,6 +29,18 @@ def _keep_harvest_actions(
     return kept
 
 
+def _has_usable_tutorial_fight_attack(harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]]) -> bool:
+    for _, act in harvest_actions:
+        if act.kind != "ATTACK":
+            continue
+        if act.executable_now:
+            return True
+        rsn_l = str(act.reason or "").lower()
+        if "[safe" in rsn_l or "in transit" in rsn_l or "allow_raids=false" in rsn_l or "need stationed" in rsn_l:
+            return True
+    return False
+
+
 def _maybe_tutorial_bootstrap_scan(
     state: GameState,
     cfg: StrategyConfig,
@@ -36,7 +48,9 @@ def _maybe_tutorial_bootstrap_scan(
     spy_actions: Sequence[tuple[_SpySortKey, PlannedAction]],
     harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]],
 ) -> PlannedAction | None:
-    if (ctx.tutorial_fight_pending or ctx.tutorial_spy_pending) and not spy_actions and not harvest_actions:
+    if ctx.tutorial_fight_pending and not _has_usable_tutorial_fight_attack(harvest_actions):
+        return _next_spiral_scan_action(state, cfg, ctx)
+    if ctx.tutorial_spy_pending and not spy_actions and not harvest_actions:
         return _next_spiral_scan_action(state, cfg, ctx)
     return None
 

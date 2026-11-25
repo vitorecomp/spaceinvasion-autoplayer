@@ -82,6 +82,52 @@ def _pick_legacy_spiral_system(
     return None
 
 
+def _pick_scan_system_target(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    primary_scan_p: PlanetState,
+    colonies: Sequence[tuple[PlanetState, int, int]],
+    max_radius: int,
+    scan_cooldown_s: float,
+) -> tuple[tuple[PlanetState, int, int] | None, str]:
+    tut_step_scan = bool((ctx.tutorial_fight_pending or ctx.tutorial_spy_pending) and not ctx.want_colonize)
+    if tut_step_scan:
+        h_gal, h_sys, _ = _parse_gal_sys_pos(primary_scan_p.coords)
+        home_skey = f"{h_gal:02d}:{h_sys:03d}"
+        if home_skey not in ctx.scanned_map and h_gal > 0 and h_sys > 0:
+            return (primary_scan_p, h_gal, h_sys), " [tutorial: home system]"
+    hist_stats = next(
+        (
+            rs
+            for rs in ctx.stats_sources
+            if isinstance(rs.get("history"), Sequence) and not isinstance(rs.get("history"), (str, bytes))
+        ),
+        ctx.stats_sources[0] if ctx.stats_sources else None,
+    )
+    scanned_arg: dict[object, object] = {k: v for k, v in ctx.scanned_map.items()}
+    pick = select_planner_scan_system(
+        [_safe_strategy_str(p.coords) for p, _, _ in colonies],
+        scanned_systems=scanned_arg,
+        raid_targets=[r for r in ctx.raid_targets if isinstance(r, Mapping)],
+        raid_stats=hist_stats,
+        cfg=cfg,
+        radius=max_radius,
+        now_ts=ctx.ref_now if ctx.ref_now > 0.0 else None,
+        cooldown_s=scan_cooldown_s,
+    )
+    if pick is not None:
+        p_gal = _safe_strategy_int(pick.get("galaxy"), 0)
+        p_sys = _safe_strategy_int(pick.get("system"), 0)
+        best_col = min(
+            colonies,
+            key=lambda c: (0 if c[1] == p_gal else 1, min(abs(c[2] - p_sys), 400 - abs(c[2] - p_sys))),
+        )
+        phase_lbl = "explore" if pick.get("phase") == "exploratory" else "refresh"
+        return (best_col[0], p_gal, p_sys), f" [{phase_lbl}: {_safe_strategy_str(pick.get('reason'))}]"
+    return _pick_legacy_spiral_system(colonies, ctx.scanned_map, ctx.ref_now, max_radius, scan_cooldown_s), ""
+
+
 def _next_spiral_scan_action(
     state: GameState,
     cfg: StrategyConfig,
@@ -101,46 +147,11 @@ def _next_spiral_scan_action(
         for p in state.planets:
             if p.planet_id != primary_scan_p.planet_id and _norm_planet_type(p) != "raid":
                 base_planets.append(p)
-    colonies: list[tuple[PlanetState, int, int]] = []
-    for p in base_planets:
-        g_p, s_p, _ = _parse_gal_sys_pos(p.coords)
-        colonies.append((p, g_p, s_p))
+    colonies = [(p, *_parse_gal_sys_pos(p.coords)[:2]) for p in base_planets]
     max_radius = 25 if (ctx.tutorial_recycle_pending or ctx.want_colonize) else 15
-
-    hist_stats = next(
-        (
-            rs
-            for rs in ctx.stats_sources
-            if isinstance(rs.get("history"), Sequence) and not isinstance(rs.get("history"), (str, bytes))
-        ),
-        ctx.stats_sources[0] if ctx.stats_sources else None,
+    chosen, smart_note = _pick_scan_system_target(
+        state, cfg, ctx, primary_scan_p, colonies, max_radius, scan_cooldown_s
     )
-    scanned_arg: dict[object, object] = {k: v for k, v in ctx.scanned_map.items()}
-    pick = select_planner_scan_system(
-        [_safe_strategy_str(p.coords) for p in base_planets],
-        scanned_systems=scanned_arg,
-        raid_targets=[r for r in ctx.raid_targets if isinstance(r, Mapping)],
-        raid_stats=hist_stats,
-        cfg=cfg,
-        radius=max_radius,
-        now_ts=ctx.ref_now if ctx.ref_now > 0.0 else None,
-        cooldown_s=scan_cooldown_s,
-    )
-    smart_note = ""
-    chosen: tuple[PlanetState, int, int] | None
-    if pick is not None:
-        p_gal = _safe_strategy_int(pick.get("galaxy"), 0)
-        p_sys = _safe_strategy_int(pick.get("system"), 0)
-        best_col = min(
-            colonies,
-            key=lambda c: (0 if c[1] == p_gal else 1, min(abs(c[2] - p_sys), 400 - abs(c[2] - p_sys))),
-        )
-        chosen = (best_col[0], p_gal, p_sys)
-        phase_lbl = "explore" if pick.get("phase") == "exploratory" else "refresh"
-        smart_note = f" [{phase_lbl}: {_safe_strategy_str(pick.get('reason'))}]"
-    else:
-        chosen = _pick_legacy_spiral_system(colonies, ctx.scanned_map, ctx.ref_now, max_radius, scan_cooldown_s)
-
     if chosen is None:
         return None
     scan_planet, gal_num, sys_num = chosen
@@ -153,7 +164,17 @@ def _next_spiral_scan_action(
     else:
         tut_hint = ""
     scan_note = "" if cfg.allow_galaxy_scan else " (click Scan Galaxy in Combat or enable allow_galaxy_scan in Config)"
-    scan_prio = "P1" if (ctx.want_colonize or ctx.want_colony_probes) else "P2"
+    scan_prio = (
+        "P1"
+        if (
+            ctx.want_colonize
+            or ctx.want_colony_probes
+            or ctx.tutorial_fight_pending
+            or ctx.tutorial_spy_pending
+            or ctx.tutorial_recycle_pending
+        )
+        else "P2"
+    )
     return PlannedAction(
         priority=scan_prio,
         kind="SCAN_GALAXY",

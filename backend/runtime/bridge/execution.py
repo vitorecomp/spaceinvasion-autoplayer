@@ -25,6 +25,7 @@ from backend.runtime.bridge._exec_postprocess import (
     record_action_and_manual_queue,
 )
 from backend.runtime.bridge._exec_preflight import (
+    check_fleet_origin_slots_preflight,
     check_hostile_live_galaxy_preflight,
     check_recycle_live_galaxy_preflight,
     check_spy_reserved_slots_preflight,
@@ -129,6 +130,11 @@ class ActionExecutionService:
         state: GameState,
         planned: PlannedAction,
     ) -> tuple[PlannedAction, dict[str, object] | None]:
+        origin_abort = check_fleet_origin_slots_preflight(
+            self._ctx, cmd, state, planned, serialize_action_fn=self._serialize_action
+        )
+        if origin_abort is not None:
+            return planned, origin_abort
         spy_abort = check_spy_reserved_slots_preflight(
             self._ctx, cmd, state, planned, serialize_action_fn=self._serialize_action
         )
@@ -246,10 +252,16 @@ class ActionExecutionService:
             source=source,
             extra_details=fleet_telemetry,
         )
-        if res.executed and not dry_run:
-            if note_executed_action_for_gate_ledger(ctx, res.action.kind):
+        if not dry_run:
+            persist_fleet_meta = bool(res.observed_fleet_slots_available is not None) or (
+                not res.executed and int(res.action.planet_id or 0) in ctx.fleet_slot_cooldown_until
+            )
+            if res.executed and note_executed_action_for_gate_ledger(ctx, res.action.kind):
                 ctx.invalidate_dashboard_cache()
+                persist_fleet_meta = True
+            if persist_fleet_meta:
                 self._lifecycle.persist_runtime_state()
+        if res.executed and not dry_run:
             notify_action_executed(ctx, action_kind=res.action.kind)
 
     def _note_tutorial_done_if_applicable(
