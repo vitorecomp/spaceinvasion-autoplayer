@@ -32,6 +32,7 @@ from backend.db.queries._telemetry_summary_parts import (
     summarize_rank_snapshots,
     summarize_spy_targets,
 )
+from backend.db.queries.intel import query_spy_budget_24h
 from backend.db.repos._helpers import (
     RESOURCE_KEYS,
     normalize_coords,
@@ -388,6 +389,7 @@ def query_raid_stats_detailed(
         "page_cost_economics": query_page_cost_economics_7d(session, now=active_now),
         "slot_saturation": query_slot_saturation_48h(session, now=active_now),
         "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),
+        "spy_budget_24h": query_spy_budget_24h(session, now=active_now),
         "starbase_station_cooldowns": _query_starbase_station_cooldowns(session, now=active_now),
         "bash_blocks": bash_blocks,
         "telemetry_summary": query_full_history_summary(session) if include_telemetry_summary else {},

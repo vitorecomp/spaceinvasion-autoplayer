@@ -991,6 +991,11 @@
      "tasks": [],
      "today_day_key": "2023-11-14"
     },
+    "spy_budget_24h": {
+     "discovery_spies_1h": 0,
+     "respy": 0,
+     "unspied": 0
+    },
     "starbase_station_cooldowns": {},
     "station_s11_peak_48h": {},
     "station_s11_received_6h": {},

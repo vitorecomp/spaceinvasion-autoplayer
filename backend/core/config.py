@@ -200,6 +200,7 @@ class StrategyConfig:
     strategic_sweep_budget: int = 50
     strategic_sweep_min_interval_minutes: int = 60
     strategic_sweep_min_spacia: int = 2
+    discovery_spies_per_hour: int = 10
     galaxy_sweep_interval_seconds: int = 270
     galaxy_sweep_pages: int = 100
     galaxy_scan_click_delay_seconds: float = 1.5

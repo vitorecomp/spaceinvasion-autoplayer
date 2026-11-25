@@ -203,6 +203,25 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="discovery_spies_per_hour",
+        title="Max Never-Spied Discovery Spies / Hour",
+        group="galaxy",
+        kind="int",
+        default=10,
+        min_value=0,
+        max_value=200,
+        step=1,
+        unit="spies/h",
+        control="number",
+        bounds_label="default: 10 · 0–200 spies/h",
+        summary="Maximum never-spied discovery SPY launches per rolling hour.",
+        mechanics_help=(
+            "Caps new never-spied raid discovery SPY launches per rolling hour "
+            "(discovery runs on the fleet-page path at 0 galaxy hits). "
+            "Paused automatically during quiet hours. Set to 0 to pause autonomous discovery."
+        ),
+    ),
+    SettingSpec(
         key="galaxy_scan_click_delay_seconds",
         title="Time Between Galaxy Scan Clicks (s)",
         group="galaxy",

@@ -10,7 +10,12 @@ import math
 
 import pytest
 
-from backend.combat.flight import FLIGHT_SECONDS_SCALE, estimate_fleet_flight_seconds, fleet_effective_speed
+from backend.combat.flight import (
+    FLIGHT_SECONDS_SCALE,
+    estimate_fleet_flight_seconds,
+    fleet_effective_speed,
+)
+from backend.combat.target_discovery import estimate_min_outbound_flight_seconds
 from backend.core.coords import (
     FLIGHT_FACTOR_SAME_PLANET,
     FLIGHT_FACTOR_SAME_SYSTEM,
@@ -47,6 +52,13 @@ def test_systems_are_counted_the_short_way_round_the_galaxy() -> None:
     seconds = estimate_fleet_flight_seconds("02:380:08", "02:156:07", {"s11": 2}, researches=ENGINES, round_trip=False)
     assert seconds == pytest.approx(47_998.0, rel=0.001)
     assert flight_time_factor("02:001:05", "02:400:05") == 240.0 + 15.0 * 1
+    assert flight_distance("02:380:12", "02:008:06") == 1000.0 + 175.0 * 28
+    # Wrap flight 02:380:12 -> 02:008:06 at r6=10 (Warp 10): 28 systems -> ~127s for s10, ~1.63h one way for s3.
+    r6_10 = {"r4": 8, "r5": 8, "r6": 10}
+    s10_wrap = estimate_fleet_flight_seconds("02:380:12", "02:008:06", {"s10": 1}, researches=r6_10, round_trip=False)
+    s3_wrap = estimate_min_outbound_flight_seconds(["02:380:12"], "02:008:06", {"s3": 1}, researches=r6_10)
+    assert s10_wrap == pytest.approx(127.02, abs=0.2)
+    assert s3_wrap < 6000.0
 
 
 @pytest.mark.parametrize(

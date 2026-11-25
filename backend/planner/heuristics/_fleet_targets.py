@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from backend.combat.cargo import extract_target_debris_resources
 from backend.combat.flight import normalize_coords
 from backend.combat.simulator import CombatReport
-from backend.combat.specs import plunder_percent_for_specs
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.planner.heuristics._common import (
@@ -29,10 +28,18 @@ from backend.planner.heuristics._fleet_helper_builds import (
     _ColonizeSortKey,
     _ColonySpySortKey,
 )
+from backend.planner.heuristics._fleet_spy_policy import (
+    _build_spy_context_meta,
+    _handle_occupied_spy,
+    _merge_spy_actions_with_budget,
+    _RawSpyEntry,
+    _SpyContextMeta,
+)
+from backend.planner.heuristics._fleet_spy_policy import (
+    _SpySortKey as _SpySortKey,
+)
 from backend.planner.heuristics._fleet_target_stock import stock_after_own_raids
 from backend.planner.heuristics._types import PlannedAction
-
-_SpySortKey = tuple[int, int, int, float]
 
 
 @dataclass(frozen=True)
@@ -44,78 +51,21 @@ class _TargetScanResults:
     attack_entries: list[_AttackEntry]
 
 
-def _enqueue_raid_spy_action(
-    coords: str,
-    t_gal: int,
-    t_sys: int,
-    pos: int,
-    status_color: str,
-    is_spacia: bool,
-    tag: str,
-    target_label: str,
-    raw_scanned_ts: float,
-    stale_intel: bool,
-    cfg: StrategyConfig,
-    ctx: _FleetContext,
-    spy_actions: list[tuple[_SpySortKey, PlannedAction]],
-) -> None:
-    probe_planet = ctx.pools.probe_planet
-    if probe_planet is None:
-        return
-    max_spy_slots = ctx.max_slots_for(probe_planet)
-    used_spy = ctx.used_slots_for(probe_planet)
-    p_gal_s, p_sys_s, p_pos_s = _parse_gal_sys_pos(probe_planet.coords)
-    phys_dist_spy = abs(p_gal_s - t_gal) * 20000 + abs(p_sys_s - t_sys) * 95 + abs(p_pos_s - pos) * 5
-    can_exec_spy = bool(cfg.allow_galaxy_scan and ctx.pools.has_probes and used_spy < max_spy_slots)
-    spy_reason = (
-        f"{'Tutorial spy: ' if ctx.tutorial_spy_pending else ''}Send Spy probe (s10) to scout {tag} {coords}"
-        + (" (refresh stale intel)" if (stale_intel and not ctx.tutorial_spy_pending) else " before raiding")
-    )
-    if ctx.pools.designated_missing_probes:
-        spy_reason += " [Hold: No Spy probes (s10) stationed on designated spy colony]"
-    elif used_spy >= max_spy_slots:
-        spy_reason += f" [Hold: Fleet slots full ({used_spy}/{max_spy_slots} in flight)]"
-    elif not cfg.allow_galaxy_scan:
-        spy_reason += " [Hold: allow_galaxy_scan=false in Config]"
-    spy_actions.append(
-        (
-            (
-                0 if can_exec_spy else 1,
-                0 if (status_color == "yellow" or is_spacia) else 1,
-                phys_dist_spy,
-                -raw_scanned_ts,
-            ),
-            PlannedAction(
-                priority="P1",
-                kind="SPY",
-                planet_id=probe_planet.planet_id,
-                planet_coords=_safe_strategy_str(probe_planet.coords),
-                target_id=10,
-                target_level=1,
-                target_name=target_label,
-                reason=spy_reason,
-                executable_now=can_exec_spy,
-            ),
-        )
-    )
-
-
 def _classify_occupied_target(
     raw: Mapping[str, object],
     coords: str,
     norm_coords: str,
-    t_gal: int,
-    t_sys: int,
     pos: int,
     owner: str,
     pname: str,
     status_color: str,
     is_spacia: bool,
-    raw_scanned_ts: float,
     raw_blocked_until: float,
     cfg: StrategyConfig,
     ctx: _FleetContext,
-    spy_actions: list[tuple[_SpySortKey, PlannedAction]],
+    meta: _SpyContextMeta,
+    unspied_spies: list[_RawSpyEntry],
+    respy_spies: list[_RawSpyEntry],
     attack_entries: list[_AttackEntry],
 ) -> None:
     alt_name = catalog.safe_key(raw.get("name") or "")
@@ -124,9 +74,8 @@ def _classify_occupied_target(
     res_map = raw.get("resources") if isinstance(raw.get("resources"), Mapping) else raw
     spied_ts = _safe_strategy_float(raw.get("last_spied_ts"), 0.0)
     spied_res = _resources_from_dict(res_map)
-    plunder_pct = plunder_percent_for_specs(getattr(ctx.state, "specs", None))
     res = stock_after_own_raids(
-        spied_res, norm_coords, spied_ts, ctx.own_raids.get(norm_coords, ()), plunder_percent=plunder_pct
+        spied_res, norm_coords, spied_ts, ctx.own_raids.get(norm_coords, ()), plunder_percent=meta.plunder_pct
     )
     raw_fleet_obj = raw.get("fleet")
     raw_fleet: Mapping[object, object] = raw_fleet_obj if isinstance(raw_fleet_obj, Mapping) else {}
@@ -152,6 +101,9 @@ def _classify_occupied_target(
     )
     tag = "Spacia" if is_spacia else ("Inactive" if status_color == "yellow" else status_color.title())
     target_label = f"{coords} ({owner or pname or alt_name or tag})"
+    slot = _TargetSlot(
+        coords=norm_coords, position=pos, name=pname, owner=owner, status_color=status_color, is_spacia=is_spacia
+    )
 
     if (
         ctx.pools.can_plan_spy
@@ -160,29 +112,32 @@ def _classify_occupied_target(
         and eligible_target
         and (ctx.tutorial_spy_pending or not has_intel or stale_intel)
     ):
-        _enqueue_raid_spy_action(
+        if _handle_occupied_spy(
+            raw,
             coords,
-            t_gal,
-            t_sys,
-            pos,
-            status_color,
-            is_spacia,
+            norm_coords,
+            slot,
             tag,
             target_label,
-            raw_scanned_ts,
+            spied_ts,
+            spied_res,
+            res,
+            clean_fleet,
+            clean_defense,
+            has_intel,
             stale_intel,
+            is_spacia,
+            status_color,
             cfg,
             ctx,
-            spy_actions,
-        )
-        if ctx.tutorial_spy_pending or not has_intel:
+            meta,
+            unspied_spies,
+            respy_spies,
+        ):
             return
     if res.is_zero() and not spied_res.is_zero():
         return  # own raids took all that was known: an empty stock must not read as an unknown one
 
-    slot = _TargetSlot(
-        coords=norm_coords, position=pos, name=pname, owner=owner, status_color=status_color, is_spacia=is_spacia
-    )
     report = CombatReport(
         target_coords=norm_coords,
         owner=owner,
@@ -194,12 +149,49 @@ def _classify_occupied_target(
     attack_entries.append(_AttackEntry(norm_coords, slot, report, tag, target_label, res))
 
 
+def _record_target_telemetry_and_debris(
+    raw: Mapping[str, object],
+    norm_coords: str,
+    skey: str,
+    owner: str,
+    pname: str,
+    ctx: _FleetContext,
+    seen_recycle_coords: set[str],
+    debris_entries: list[_DebrisEntry],
+) -> float:
+    raw_scanned_ts = _safe_strategy_float(raw.get("last_scanned_ts"), 0.0)
+    if raw_scanned_ts > 0.0:
+        ctx.scanned_map[skey] = max(ctx.scanned_map.get(skey, 0.0), raw_scanned_ts)
+    raw_last_atk = max(
+        _safe_strategy_float(raw.get("last_attack_ts"), 0.0),
+        _safe_strategy_float(raw.get("last_attacked_ts"), 0.0),
+    )
+    if raw_last_atk > 0.0:
+        ctx.latest_battle_by_sys[skey] = max(ctx.latest_battle_by_sys.get(skey, 0.0), raw_last_atk)
+    raw_blocked_until = _safe_strategy_float(raw.get("blocked_until_ts"), 0.0)
+    if raw_blocked_until > ctx.ref_now:
+        ctx.bash_tracker.record_block(
+            norm_coords, raw_blocked_until, reason=_safe_strategy_str(raw.get("block_reason"))
+        )
+    if (
+        bool(raw.get("has_debris", False))
+        and ctx.pools.has_recyclers
+        and norm_coords not in seen_recycle_coords
+        and norm_coords not in ctx.in_flight_recycle_coords
+    ):
+        seen_recycle_coords.add(norm_coords)
+        debris_entries.append(_DebrisEntry(norm_coords, owner, pname, extract_target_debris_resources(raw)))
+    return raw_blocked_until
+
+
 def _collect_target_candidates(
     cfg: StrategyConfig,
     ctx: _FleetContext,
 ) -> _TargetScanResults:
     """Scan `state.raid_targets` to collect debris, colony, spy, and attack candidates."""
-    spy_actions: list[tuple[_SpySortKey, PlannedAction]] = []
+    meta = _build_spy_context_meta(cfg, ctx)
+    unspied_spies: list[_RawSpyEntry] = []
+    respy_spies: list[_RawSpyEntry] = []
     colony_spy_actions: list[tuple[_ColonySpySortKey, PlannedAction]] = []
     colonize_actions: list[tuple[_ColonizeSortKey, PlannedAction]] = []
     debris_entries: list[_DebrisEntry] = []
@@ -216,31 +208,11 @@ def _collect_target_candidates(
         norm_coords = normalize_coords(coords)
         t_gal, t_sys, pos = _parse_gal_sys_pos(norm_coords)
         skey = f"{t_gal:02d}:{t_sys:03d}"
-        raw_scanned_ts = _safe_strategy_float(raw.get("last_scanned_ts"), 0.0)
-        if raw_scanned_ts > 0.0:
-            ctx.scanned_map[skey] = max(ctx.scanned_map.get(skey, 0.0), raw_scanned_ts)
-        raw_last_atk = max(
-            _safe_strategy_float(raw.get("last_attack_ts"), 0.0),
-            _safe_strategy_float(raw.get("last_attacked_ts"), 0.0),
-        )
-        if raw_last_atk > 0.0:
-            ctx.latest_battle_by_sys[skey] = max(ctx.latest_battle_by_sys.get(skey, 0.0), raw_last_atk)
-        raw_blocked_until = _safe_strategy_float(raw.get("blocked_until_ts"), 0.0)
-        if raw_blocked_until > ctx.ref_now:
-            ctx.bash_tracker.record_block(
-                norm_coords, raw_blocked_until, reason=_safe_strategy_str(raw.get("block_reason"))
-            )
-
         owner = catalog.safe_key(raw.get("owner") or "")
         pname = catalog.safe_key(raw.get("planet_name") or "")
-        if (
-            bool(raw.get("has_debris", False))
-            and ctx.pools.has_recyclers
-            and norm_coords not in seen_recycle_coords
-            and norm_coords not in ctx.in_flight_recycle_coords
-        ):
-            seen_recycle_coords.add(norm_coords)
-            debris_entries.append(_DebrisEntry(norm_coords, owner, pname, extract_target_debris_resources(raw)))
+        raw_blocked_until = _record_target_telemetry_and_debris(
+            raw, norm_coords, skey, owner, pname, ctx, seen_recycle_coords, debris_entries
+        )
         if norm_coords in ctx.own_coords:
             continue
 
@@ -272,21 +244,21 @@ def _collect_target_candidates(
             raw,
             coords,
             norm_coords,
-            t_gal,
-            t_sys,
             pos,
             owner,
             pname,
             status_color,
             is_spacia,
-            raw_scanned_ts,
             raw_blocked_until,
             cfg,
             ctx,
-            spy_actions,
+            meta,
+            unspied_spies,
+            respy_spies,
             attack_entries,
         )
 
+    spy_actions = _merge_spy_actions_with_budget(unspied_spies, respy_spies, ctx, cfg)
     return _TargetScanResults(
         spy_actions=spy_actions,
         colony_spy_actions=colony_spy_actions,
