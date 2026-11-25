@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._state_freshness import note_planet_page_seen
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,7 @@ def _cmd_sync_economy(bridge: BrowserBridgeFacade, params: SyncEconomyParams) ->
             )
         client = session.get_client()
         e_html = ctx.live_executor._navigate_and_select_planet(client, state, "internalEconomy", planet.planet_id)
+        note_planet_page_seen(ctx, planet.planet_id)
         upgrades = parse_building_upgrades(e_html)
         if upgrades is not None:
             bridge.record_building_upgrades_observed_locked(upgrades)

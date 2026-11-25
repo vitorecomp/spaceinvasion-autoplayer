@@ -502,8 +502,8 @@ class TestTier3Pairwise(unittest.TestCase):
             res2 = commander.run_commander_tick(h.api, live=True, max_actions=1, config=cfg)
             self.assertIsNotNone(res2)
 
-            # 2) Rate-limit hit triggers full >=45s backoff and recovery in loop
-            clock.advance(10.0)
+            # 2) Rate-limit hit triggers full >=45s backoff and recovery in loop (advance past 10m F_Hauptframe freshness)
+            clock.advance(605.0)
             srv.force_rate_limit_remaining = 1
             rc = commander.main(
                 [

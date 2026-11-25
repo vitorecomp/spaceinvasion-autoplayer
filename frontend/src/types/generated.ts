@@ -687,6 +687,7 @@ export interface StrategyConfigData {
   home_galaxy_min_page_delay_seconds?: number;
   home_galaxy_block_size?: number;
   home_galaxy_block_interval_minutes?: number;
+  galaxy_block_max_age_minutes?: number;
   strategic_sweep_budget?: number;
   strategic_sweep_min_interval_minutes?: number;
   strategic_sweep_min_spacia?: number;
@@ -1449,6 +1450,8 @@ export interface GateLedgerEventData {
   requested_page?: string | null;
   seconds_since_previous_gate_cleared?: number | null;
   page_views_last_60s?: number;
+  pages_last_hour?: number | null;
+  pages_since_previous_gate?: number | null;
   last_executed_action_kinds?: string[];
   [key: string]: any;
 }
@@ -2470,6 +2473,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "min"
         },
         {
+          "key": "galaxy_block_max_age_minutes",
+          "id": "cfg-galaxy_block_max_age_minutes",
+          "title": "Galaxy System Max Age Before Refresh (min)",
+          "boundsLabel": "default: 60 · 5–1440 min",
+          "description": "Need-based staleness threshold for automatic Home Galaxy sweeps: a solar system is swept only when its last scan reading is missing or older than galaxy_block_max_age_minutes, capped at 10 systems per tick and deferred while a P0 or P1 action is ready (unless a previously scanned block is older than 2x galaxy_block_max_age_minutes, which sweeps up to 10 overdue systems per tick without ever preempting P0 or the 10-minute post-gate cooldown). Accepts integers from 5 to 1440 minutes.",
+          "control": "number",
+          "defaultValue": 60,
+          "min": 5,
+          "max": 1440,
+          "step": 5,
+          "unit": "min"
+        },
+        {
           "key": "strategic_sweep_budget",
           "id": "cfg-strategic_sweep_budget",
           "title": "Strategic Sector Sweep Budget (Systems / Run)",
@@ -3239,6 +3255,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "home_galaxy_min_page_delay_seconds",
     "home_galaxy_block_size",
     "home_galaxy_block_interval_minutes",
+    "galaxy_block_max_age_minutes",
     "strategic_sweep_budget",
     "strategic_sweep_min_interval_minutes",
     "strategic_sweep_min_spacia",
@@ -3367,6 +3384,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "home_galaxy_min_page_delay_seconds": 0.15,
     "home_galaxy_block_size": 50,
     "home_galaxy_block_interval_minutes": 5.0,
+    "galaxy_block_max_age_minutes": 60,
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,

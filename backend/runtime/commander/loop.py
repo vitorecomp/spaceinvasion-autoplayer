@@ -36,7 +36,7 @@ from backend.runtime.commander.errors import (
 )
 from backend.runtime.commander.executor import run_commander_tick
 from backend.runtime.commander.summary import (
-    should_refresh_buildings_after_tick,
+    next_full_buildings_at_after_tick,
     summarize_and_log_tick,
 )
 from backend.runtime.commander.wakeup import parse_bot_control_snapshot
@@ -174,7 +174,7 @@ def _poll_control_and_resolve_config(
 def _should_fetch_buildings(snapshot: BotControlSnapshot, rt_state: LoopRuntimeState, *, now_mono: float) -> bool:
     if snapshot.resuming_from_gate and rt_state.last_full_buildings_at > 0.0:
         return False
-    return rt_state.last_full_buildings_at <= 0.0 or (now_mono - rt_state.last_full_buildings_at) >= 60.0
+    return rt_state.last_full_buildings_at <= 0.0 or (now_mono - rt_state.last_full_buildings_at) >= 600.0
 
 
 def _run_tick_cycle(
@@ -215,9 +215,7 @@ def _run_tick_cycle(
         if paused_via_ui:
             return None, gate_sleep, eff_min_interval_s
 
-        now_mono = monotonic_fn()
-        need_buildings = _should_fetch_buildings(snapshot, rt_state, now_mono=now_mono)
-        eff_label = "LIVE" if effective_live else "DRY-RUN"
+        need_buildings = _should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
         effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
         state, actual_action, actual_result, next_action, outcomes = run_commander_tick(
             api,
@@ -239,11 +237,12 @@ def _run_tick_cycle(
             specialization_status=snapshot.specialization_status,
             logger=logger,
         )
-        if should_refresh_buildings_after_tick(need_buildings, effective_live, outcomes):
-            rt_state.last_full_buildings_at = monotonic_fn()
+        rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
+            rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn()
+        )
         loop_sleep = summarize_and_log_tick(
             tick=rt_state.tick,
-            mode_label=eff_label,
+            mode_label="LIVE" if effective_live else "DRY-RUN",
             state=state,
             actual_action=actual_action,
             actual_result=actual_result,

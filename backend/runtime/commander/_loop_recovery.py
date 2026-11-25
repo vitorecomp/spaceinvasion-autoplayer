@@ -74,7 +74,7 @@ def evaluate_control_gates(
                     clean_msg,
                 )
             rt_state.captcha_alert_logged = True
-        return True, min(10.0, eff_min_interval_s)
+        return True, min(5.0, eff_min_interval_s)
     if snapshot.login_blocked:
         if not rt_state.captcha_alert_logged:
             logger.warning(
@@ -83,7 +83,7 @@ def evaluate_control_gates(
                 redact_sensitive(snapshot.login_message),
             )
             rt_state.captcha_alert_logged = True
-        return True, min(10.0, eff_min_interval_s)
+        return True, min(5.0, eff_min_interval_s)
     if run_loop and snapshot.paused:
         logger.info("[CMD tick %s] Paused via control UI; waiting.", fmt_compact_int(rt_state.tick))
         return True, max(3.0, min(8.0, eff_min_interval_s))
@@ -119,7 +119,7 @@ def pause_on_captcha(
             format_clean_error(err_txt),
         )
         rt_state.captcha_alert_logged = True
-    return min(10.0, eff_min_interval_s)
+    return min(5.0, eff_min_interval_s)
 
 
 def attempt_session_recovery(

@@ -10,6 +10,7 @@ from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.common.by import By
 
 from backend.core.page_purpose import note_requested_page
+from backend.parsing._header import parse_header_unread_counts
 from backend.parsing.account_pages import parse_daily_login_bonus
 from backend.parsing.models import FleetAlert, GameState, PlanetState, QueueJob, SpeedBonusStatus, TutorialStatus
 from backend.parsing.overview import (
@@ -43,6 +44,19 @@ from backend.session.client.guards import PageGuardChecker
 from backend.session.limiter import is_server_rate_limit_html
 
 __all__ = ["StateSnapshotReader", "extract_selected_planet_id"]
+
+
+def _merge_header_unread(unread: dict[str, int], header_html: str) -> dict[str, int]:
+    header_unread = parse_header_unread_counts(header_html)
+    if header_unread:
+        merged = dict(unread)
+        for hkey, hval in header_unread.items():
+            merged[hkey] = max(merged.get("total", 0), hval) if hkey == "total" else hval
+        return merged
+    banner_unread = parse_unread_banner_count(header_html)
+    if banner_unread > 0:
+        return {**unread, "total": max(unread.get("total", 0), banner_unread)}
+    return unread
 
 
 class StateSnapshotReader:
@@ -332,9 +346,7 @@ class StateSnapshotReader:
         if return_home and (include_buildings or include_research or include_shipyard or include_economy):
             self._frames.navigate_menu("internalHome", priority=priority)
 
-        banner_unread = parse_unread_banner_count(b_html or home_html or raw_main_html)
-        if banner_unread > 0:
-            unread = {**unread, "total": max(unread.get("total", 0), banner_unread)}
+        unread = _merge_header_unread(unread, b_html or home_html or raw_main_html)
 
         self._state.last_snapshot_observed_active_planet = active_pid is not None
         with self._state.driver_lock:

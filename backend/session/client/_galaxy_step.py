@@ -98,6 +98,8 @@ class GalaxyStepper:
             if self._dom.click_system_arrow(step_dir) == "none":
                 return False, None
             self._state.last_galaxy_step_clicks += 1
+            if not pace:
+                self._state.page_limiter.record_view(1)
             step_ok, _ = self._dom.wait_galaxy_step_landed(
                 expected_galaxy=eff_gal,
                 expected_system=exp_s,
@@ -125,11 +127,15 @@ class GalaxyStepper:
         eff_gal: int,
         sys_arg: int,
         max_gal: int,
+        pace: bool = False,
     ) -> tuple[bool, tuple[int, int] | None]:
         gal_dir = 1 if eff_gal > cur_g else -1
         if self._dom.click_galaxy_arrow(gal_dir) == "none":
             return False, None
+        prior_clicks = self._state.last_galaxy_step_clicks
         self._state.last_galaxy_step_clicks += 1
+        if not pace or prior_clicks > 0:
+            self._state.page_limiter.record_view(1)
         gal_ok, gal_coords = self._dom.wait_galaxy_step_landed(
             expected_galaxy=eff_gal,
             expected_system=sys_arg,
@@ -150,10 +156,14 @@ class GalaxyStepper:
         eff_gal: int,
         sys_arg: int,
         max_gal: int,
+        pace: bool = False,
     ) -> tuple[bool, tuple[int, int] | None]:
         self._frames.switch_frame("F_Hauptframe")
         self._state.driver.execute_script(TRIGGER_SI_NAV_JS, eff_gal, sys_arg)
+        prior_clicks = self._state.last_galaxy_step_clicks
         self._state.last_galaxy_step_clicks += 1
+        if not pace or prior_clicks > 0:
+            self._state.page_limiter.record_view(1)
         landed, landed_coords = self._dom.wait_galaxy_step_landed(
             expected_galaxy=eff_gal,
             expected_system=sys_arg,

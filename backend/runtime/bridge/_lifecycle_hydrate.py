@@ -10,6 +10,7 @@ import math
 from backend.core.config import apply_autonomy_profile, strategy_config_from_dict
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
+from backend.runtime.bridge._gate_hygiene import hydrate_hygiene_runtime_payload
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     bounded_api_str,
@@ -116,6 +117,7 @@ def hydrate_timers_and_slots(
     ctx.last_research_sync_at = _wall_to_mono("research_sync_at_wall")
     ctx.last_shipyard_sync_at = _wall_to_mono("shipyard_sync_at_wall")
     ctx.last_spy_dispatched_at = _wall_to_mono("spy_dispatched_at_wall")
+    hydrate_hygiene_runtime_payload(ctx, rt, now_wall=now_wall, now_mono=now_mono)
 
 
 def hydrate_transport_and_spend_ledgers(ctx: BridgeContext, rt: Mapping[str, object]) -> None:

@@ -17,6 +17,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._db_gateway_common import _clean_str, server_day_key
 from backend.runtime.bridge._event_calendar import is_rubble_space_pass_recheck_due, mark_rubble_goal_recheck_done
+from backend.runtime.bridge._gate_hygiene import is_post_gate_sync_allowed
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.session.auth import AntiBotChallengeError
@@ -28,6 +29,7 @@ SPACE_PASS_META_KEY = "space_pass_status"
 SPACE_PASS_MIN_INTERVAL_SECONDS = 6.0 * 3600.0
 SPACE_PASS_NOTIF_CATEGORY = "space_pass"
 _MAX_CLAIMED_KEYS = 200
+_LINK_READ_ERRORS: tuple[type[Exception], ...] = (AttributeError, *BRIDGE_RUNTIME_ERRORS)
 _SPACE_PASS_MEM: WeakKeyDictionary[BridgeContext, dict[str, object]] = WeakKeyDictionary()
 
 
@@ -332,19 +334,14 @@ def _menu_has_space_pass_link(client: GameBrowserClient) -> bool:
     """Return False if `F_Navi` is readable and lacks `internalSpacePass`; True otherwise."""
     try:
         drv = client.driver
-    except AttributeError:
-        return True
-    if drv is None:
-        return True
-    try:
+        if drv is None:
+            return True
         with client._driver_lock:
             client._switch_frame("F_Navi")
             return bool(drv.find_elements(By.CSS_SELECTOR, 'a[href*="action=internalSpacePass"]'))
     except (RateLimitError, AntiBotChallengeError):
         raise
-    except AttributeError:
-        return True
-    except BRIDGE_RUNTIME_ERRORS:
+    except _LINK_READ_ERRORS:
         return True
 
 
@@ -358,12 +355,14 @@ def sync_space_pass_if_due(
     """Visit `internalSpacePass` at most once per Berlin day (and >= 6 h) under purpose `space_pass`."""
     if not ctx.strategy_config.space_pass_status_enabled or ctx.rate_limit_remaining() > 0.0:
         return False
+    if not is_post_gate_sync_allowed("space_pass"):
+        return False
     eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
     raw_meta = _load_raw_meta(ctx)
     rubble_due, goal_key = is_rubble_space_pass_recheck_due(ctx, raw_meta, now_ts=eff_now)
-    if not is_space_pass_status_due(raw_meta, enabled=True, now_ts=eff_now) and not rubble_due:
-        return False
-    if not _menu_has_space_pass_link(client):
+    if (not is_space_pass_status_due(raw_meta, enabled=True, now_ts=eff_now) and not rubble_due) or (
+        not _menu_has_space_pass_link(client)
+    ):
         return False
     try:
         with page_purpose("space_pass", rank=RANK_PAGE_KIND):

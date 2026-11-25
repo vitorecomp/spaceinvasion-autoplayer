@@ -21,6 +21,7 @@ from backend.session.executor._build_throttle import execute_throttle_building_i
 from backend.session.executor._planet_state import (
     ActionInput,
     as_planned_action,
+    read_overview_from_action_page,
     read_planets_overview_safe,
     record_observed_planet,
 )
@@ -119,7 +120,7 @@ class BuildOps:
             return err
         assert after_html is not None
 
-        updated = read_planets_overview_safe(client)
+        updated = read_overview_from_action_page(client, state, act.planet_id, after_html)
         assert isinstance(updated, GameState)
         detail, is_validated, val_err = verify_build_outcome(state, updated, act, after_html)
         updated_state = self._selector.build_updated_state(
@@ -185,7 +186,7 @@ class BuildOps:
             return err
         assert after_html is not None
 
-        updated = read_planets_overview_safe(client)
+        updated = read_overview_from_action_page(client, state, act.planet_id, after_html)
         assert isinstance(updated, GameState)
         after_planet = next((p for p in updated.planets if p.planet_id == act.planet_id), updated.active_planet())
         new_lvl = after_planet.building_level(tid) if after_planet else None
@@ -237,7 +238,7 @@ class BuildOps:
             return err
         assert after_html is not None
 
-        updated = read_planets_overview_safe(client)
+        updated = read_overview_from_action_page(client, state, act.planet_id, after_html)
         assert isinstance(updated, GameState)
         detail, res_validated, res_val_err = verify_research_outcome(updated, act, after_html)
         updated_state = self._selector.build_updated_state(
@@ -297,13 +298,14 @@ class BuildOps:
 
         after_html = client._wait_frame_ready("F_Hauptframe", nav_token=nav_token)
         self._ctx.executed_timestamps.append(self._ctx.clock())
-        updated = read_planets_overview_safe(client)
+        after_str = after_html if isinstance(after_html, str) else ""
+        updated = read_overview_from_action_page(client, state, act.planet_id, after_str)
         updated_state = self._selector.build_updated_state(
             client,
             state,
             act,
             updated,
-            page_html=after_html if isinstance(after_html, str) else "",
+            page_html=after_str,
             include_shipyard=True,
         )
         return ExecutionResult(

@@ -10,15 +10,20 @@ from backend.core.page_purpose import command_context
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit, post_gate_sync_scope
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
-from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
+from backend.runtime.bridge._state_freshness import (
+    HOME_REFRESH_COOLDOWN_SECONDS,
+    note_planet_page_seen,
+    should_fetch_home_page,
+)
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
-    compute_snapshot_sync_flags,
     merge_economy_rates_for_ctx,
     refresh_raid_targets_for_ctx,
+    resolve_state_read_plan,
     run_post_snapshot_syncs,
     run_post_state_record_syncs,
     sync_observed_active_planet_for_ctx,
@@ -78,30 +83,20 @@ class StateCacheService:
         on_publish_snapshot: Callable[[], None] | None = None,
     ) -> None:
         """Wire post-record and read-time collaborator hooks explicitly."""
-        if on_note_daily_bonus is not None:
-            self._on_note_daily_bonus = on_note_daily_bonus
-        if on_note_building_upgrades is not None:
-            self._on_note_building_upgrades = on_note_building_upgrades
-        if on_capture_outbound_transports is not None:
-            self._on_capture_outbound_transports = on_capture_outbound_transports
-        if on_record_hourly_production is not None:
-            self._on_record_hourly_production = on_record_hourly_production
-        if on_record_new_colonies is not None:
-            self._on_record_new_colonies = on_record_new_colonies
-        if on_record_adaptive_idle_if_due is not None:
-            self._on_record_adaptive_idle_if_due = on_record_adaptive_idle_if_due
-        if on_sync_spio_if_unread is not None:
-            self._on_sync_spio_if_unread = on_sync_spio_if_unread
-        if on_attach_raid_stats is not None:
-            self._on_attach_raid_stats = on_attach_raid_stats
-        if on_is_galaxy_scan_blocking is not None:
-            self._on_is_galaxy_scan_blocking = on_is_galaxy_scan_blocking
-        if on_galaxy_scan_busy_msg is not None:
-            self._on_galaxy_scan_busy_msg = on_galaxy_scan_busy_msg
-        if on_maybe_trigger_ai_drift_replan is not None:
-            self._on_maybe_trigger_ai_drift_replan = on_maybe_trigger_ai_drift_replan
-        if on_publish_snapshot is not None:
-            self._on_publish_snapshot = on_publish_snapshot
+        self._on_note_daily_bonus = on_note_daily_bonus or self._on_note_daily_bonus
+        self._on_note_building_upgrades = on_note_building_upgrades or self._on_note_building_upgrades
+        self._on_capture_outbound_transports = on_capture_outbound_transports or self._on_capture_outbound_transports
+        self._on_record_hourly_production = on_record_hourly_production or self._on_record_hourly_production
+        self._on_record_new_colonies = on_record_new_colonies or self._on_record_new_colonies
+        self._on_record_adaptive_idle_if_due = on_record_adaptive_idle_if_due or self._on_record_adaptive_idle_if_due
+        self._on_sync_spio_if_unread = on_sync_spio_if_unread or self._on_sync_spio_if_unread
+        self._on_attach_raid_stats = on_attach_raid_stats or self._on_attach_raid_stats
+        self._on_is_galaxy_scan_blocking = on_is_galaxy_scan_blocking or self._on_is_galaxy_scan_blocking
+        self._on_galaxy_scan_busy_msg = on_galaxy_scan_busy_msg or self._on_galaxy_scan_busy_msg
+        self._on_maybe_trigger_ai_drift_replan = (
+            on_maybe_trigger_ai_drift_replan or self._on_maybe_trigger_ai_drift_replan
+        )
+        self._on_publish_snapshot = on_publish_snapshot or self._on_publish_snapshot
 
     def read_snapshot(
         self,
@@ -203,11 +198,11 @@ class StateCacheService:
         return merged
 
     def is_home_fresh(self, now_mono: float) -> bool:
-        """Return True when the cached home snapshot is within its 15-second freshness window."""
+        """Return True when cached `internalHome` is still within its freshness window."""
         ctx = self._ctx
         if ctx.last_state is None:
             return False
-        if ctx.last_home_fetched and ctx.last_home_at is not None and (now_mono - ctx.last_home_at) <= 15.0:
+        if not should_fetch_home_page(ctx, now_mono=now_mono):
             return True
         return ctx.last_state is not ctx.last_recorded_state_obj and ctx.last_state.tutorial is not None
 
@@ -227,9 +222,7 @@ class StateCacheService:
         verify_or_stamp_live_universe(ctx, state)
         prev = ctx.last_state
         if prev is None:
-            ctx.last_home_fetched = False
-            ctx.last_home_at = None
-            ctx.active_planet_confirmed = False
+            ctx.last_home_fetched, ctx.last_home_at, ctx.active_planet_confirmed = False, None, False
         state = carry_forward_prev_queues_and_metadata(
             prev,
             state,
@@ -243,9 +236,14 @@ class StateCacheService:
             ctx.last_home_fetched = True
             ctx.last_home_at = now
         elif update_snapshot_ts and (
-            prev is None or not ctx.last_home_fetched or ctx.last_home_at is None or (now - ctx.last_home_at) > 15.0
+            prev is None
+            or not ctx.last_home_fetched
+            or ctx.last_home_at is None
+            or (now - ctx.last_home_at) > HOME_REFRESH_COOLDOWN_SECONDS
         ):
             ctx.last_home_fetched = False
+        if fetched_buildings or fetched_shipyard or fetched_home:
+            note_planet_page_seen(ctx, state.active_planet_id, now_mono=now)
         if observed_active_planet or len(state.planets) <= 1:
             ctx.active_planet_confirmed = True
 
@@ -305,9 +303,7 @@ class StateCacheService:
                 )
                 raise GalaxyScanInProgressError(busy_msg)
             if ctx.last_state is None:
-                ctx.active_planet_confirmed = False
-                ctx.last_home_fetched = False
-                ctx.last_home_at = None
+                ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
             now = time.monotonic()
             if (
                 ctx.last_state is not None
@@ -317,17 +313,16 @@ class StateCacheService:
             ):
                 return self._serialize_enriched_state(self.refresh_cached_economy(ctx.last_state))
 
-            fast_resume = is_post_gate_fast_resume(ctx)
-            need_research, need_shipyard = (
-                (False, False)
-                if fast_resume
-                else compute_snapshot_sync_flags(ctx, include_buildings=include_buildings, now=now)
+            eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit = resolve_state_read_plan(
+                ctx, include_buildings=include_buildings, now=now
             )
             merged = self._fetch_live_state_locked(
-                include_buildings=include_buildings,
+                include_buildings=eff_buildings,
+                include_home=eff_home,
                 need_research=need_research,
                 need_shipyard=need_shipyard,
                 fast_resume=fast_resume,
+                post_gate_permit=permit,
             )
             state_resp = self._serialize_enriched_state(merged)
         if self._on_maybe_trigger_ai_drift_replan is not None:
@@ -335,10 +330,18 @@ class StateCacheService:
         return state_resp
 
     def _fetch_live_state_locked(
-        self, *, include_buildings: bool, need_research: bool, need_shipyard: bool, fast_resume: bool = False
+        self,
+        *,
+        include_buildings: bool,
+        include_home: bool = True,
+        need_research: bool,
+        need_shipyard: bool,
+        fast_resume: bool = False,
+        post_gate_permit: PostGateSyncPermit | None = None,
     ) -> GameState:
         ctx = self._ctx
-        with command_context("get_state", overwrite=False):
+        permit = post_gate_permit or PostGateSyncPermit()
+        with command_context("get_state", overwrite=False), post_gate_sync_scope(permit):
             try:
                 with ctx.client_factory(ctx.debug_port) as client:
                     state = self.read_snapshot(
@@ -346,11 +349,10 @@ class StateCacheService:
                         include_buildings=include_buildings,
                         include_research=need_research,
                         include_shipyard=need_shipyard,
+                        include_home=include_home,
                         return_home=False,
                         priority="normal",
                     )
-                    if not include_buildings:
-                        ctx.last_buildings_fetched = False
                     try:
                         obs_active = bool(client.last_snapshot_observed_active_planet)
                     except AttributeError:
@@ -360,7 +362,7 @@ class StateCacheService:
                         fetched_buildings=include_buildings,
                         fetched_research=need_research,
                         fetched_shipyard=need_shipyard,
-                        fetched_home=True,
+                        fetched_home=include_home,
                         observed_active_planet=obs_active,
                     )
                     return run_post_state_record_syncs(
@@ -373,6 +375,8 @@ class StateCacheService:
                         need_shipyard=need_shipyard,
                         sync_spio_fn=self._on_sync_spio_if_unread,
                         record_state_fn=self.record_state,
+                        post_gate_permit=permit,
+                        persist_runtime_fn=self._lifecycle.persist_runtime_state,
                     )
             except RateLimitError as exc:
                 ctx.record_server_rate_limit(exc)

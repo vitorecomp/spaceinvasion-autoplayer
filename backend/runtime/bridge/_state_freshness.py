@@ -1,0 +1,182 @@
+"""Per-planet 10-minute page freshness and home-page refresh throttling for state reads."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+import math
+import threading
+import time
+from weakref import WeakKeyDictionary
+
+from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+
+PLANET_REFRESH_COOLDOWN_SECONDS: float = 600.0
+HOME_REFRESH_COOLDOWN_SECONDS: float = 600.0
+HOME_ALERT_REFRESH_SECONDS: float = 15.0
+
+
+@dataclass
+class _StateFreshnessRuntime:
+    planet_last_page_at: dict[int, float] = field(default_factory=dict)
+
+
+_FRESH_LOCK = threading.Lock()
+_FRESH_BY_CTX: WeakKeyDictionary[BridgeContext, _StateFreshnessRuntime] = WeakKeyDictionary()
+
+
+def _fresh_rt(ctx: BridgeContext) -> _StateFreshnessRuntime:
+    with _FRESH_LOCK:
+        rt = _FRESH_BY_CTX.get(ctx)
+        if rt is None:
+            rt = _StateFreshnessRuntime()
+            _FRESH_BY_CTX[ctx] = rt
+        return rt
+
+
+def note_planet_page_seen(
+    ctx: BridgeContext,
+    planet_id: int | None,
+    *,
+    now_mono: float | None = None,
+) -> None:
+    """Stamp monotonic time when `planet_id` had any live page loaded or action executed."""
+    pid = safe_api_int(planet_id, 0)
+    if pid <= 0:
+        return
+    now = time.monotonic() if now_mono is None else float(now_mono)
+    rt = _fresh_rt(ctx)
+    with _FRESH_LOCK:
+        rt.planet_last_page_at[pid] = now
+
+
+def clear_planet_page_freshness(ctx: BridgeContext, planet_id: int | None = None) -> None:
+    """Clear per-planet freshness stamps (single planet or all planets)."""
+    rt = _fresh_rt(ctx)
+    with _FRESH_LOCK:
+        if planet_id is None:
+            rt.planet_last_page_at.clear()
+        else:
+            rt.planet_last_page_at.pop(safe_api_int(planet_id, 0), None)
+
+
+def planet_last_page_at(ctx: BridgeContext, planet_id: int | None) -> float:
+    """Return last monotonic page timestamp for `planet_id`, or 0.0 if unseen."""
+    pid = safe_api_int(planet_id, 0)
+    if pid <= 0:
+        return 0.0
+    rt = _fresh_rt(ctx)
+    with _FRESH_LOCK:
+        return float(rt.planet_last_page_at.get(pid, 0.0))
+
+
+def is_planet_page_fresh(
+    ctx: BridgeContext,
+    planet_id: int | None,
+    *,
+    now_mono: float | None = None,
+    max_age_seconds: float = PLANET_REFRESH_COOLDOWN_SECONDS,
+) -> bool:
+    """Return True if `planet_id` had any live page within the last `max_age_seconds` (default 10 min)."""
+    last_ts = planet_last_page_at(ctx, planet_id)
+    if last_ts <= 0.0:
+        return False
+    now = time.monotonic() if now_mono is None else float(now_mono)
+    return (now - last_ts) < max_age_seconds
+
+
+def should_fetch_planet_buildings(
+    ctx: BridgeContext,
+    *,
+    include_buildings: bool,
+    now_mono: float,
+) -> bool:
+    """Return False when `include_buildings=False` or active planet had any page in the last 10 minutes."""
+    if not include_buildings:
+        return False
+    st = ctx.last_state
+    if st is None or ctx.last_snapshot_at < 0.0:
+        return True
+    active = st.active_planet()
+    if active is None or not active.building_offers:
+        return True
+    return not is_planet_page_fresh(ctx, active.planet_id, now_mono=now_mono)
+
+
+def should_fetch_home_page(
+    ctx: BridgeContext,
+    *,
+    now_mono: float,
+    now_wall: float | None = None,
+) -> bool:
+    """Return False when cached `internalHome` is fresh (<10 min) with no hostile alert or finished queue."""
+    st = ctx.last_state
+    if st is None or ctx.last_snapshot_at < 0.0 or not ctx.last_home_fetched or ctx.last_home_at is None:
+        return True
+    age = now_mono - ctx.last_home_at
+    if any(bool(fa.hostile) for fa in (st.fleet_alerts or ())):
+        return age > HOME_ALERT_REFRESH_SECONDS
+    wall = time.time() if now_wall is None else float(now_wall)
+    for job in st.active_queues or ():
+        fin = job.finish_ts
+        if isinstance(fin, (int, float)) and not isinstance(fin, bool) and fin > 0.0 and fin <= wall:
+            return True
+    return age >= HOME_REFRESH_COOLDOWN_SECONDS
+
+
+def serialize_state_freshness(
+    ctx: BridgeContext,
+    *,
+    now_wall: float,
+    now_mono: float,
+) -> dict[str, object]:
+    """Serialize per-planet page timestamps to wall-clock seconds for DB persistence."""
+    rt = _fresh_rt(ctx)
+    out: dict[str, float] = {}
+    with _FRESH_LOCK:
+        for pid, m_ts in rt.planet_last_page_at.items():
+            if pid > 0 and math.isfinite(m_ts) and m_ts > 0.0:
+                age = max(0.0, now_mono - m_ts)
+                if age <= 86400.0:
+                    out[str(int(pid))] = round(now_wall - age, 3)
+    return {"planet_last_page_wall": out}
+
+
+def hydrate_state_freshness(
+    ctx: BridgeContext,
+    rt_data: Mapping[str, object],
+    *,
+    now_wall: float,
+    now_mono: float,
+) -> None:
+    """Restore persisted per-planet page freshness timestamps across restarts."""
+    raw = rt_data.get("planet_last_page_wall")
+    if not isinstance(raw, Mapping):
+        return
+    loaded: dict[int, float] = {}
+    for raw_pid, raw_ts in raw.items():
+        pid = safe_api_int(raw_pid, 0)
+        wv = safe_api_float(raw_ts, 0.0)
+        age = now_wall - wv
+        if pid > 0 and wv > 0.0 and 0.0 <= age <= 86400.0:
+            loaded[pid] = max(0.001, now_mono - age)
+    if loaded:
+        rt = _fresh_rt(ctx)
+        with _FRESH_LOCK:
+            rt.planet_last_page_at.update(loaded)
+
+
+__all__ = [
+    "HOME_ALERT_REFRESH_SECONDS",
+    "HOME_REFRESH_COOLDOWN_SECONDS",
+    "PLANET_REFRESH_COOLDOWN_SECONDS",
+    "clear_planet_page_freshness",
+    "hydrate_state_freshness",
+    "is_planet_page_fresh",
+    "note_planet_page_seen",
+    "planet_last_page_at",
+    "serialize_state_freshness",
+    "should_fetch_home_page",
+    "should_fetch_planet_buildings",
+]

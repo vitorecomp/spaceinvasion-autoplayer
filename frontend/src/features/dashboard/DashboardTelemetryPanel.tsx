@@ -5,6 +5,7 @@ import {
   formatGateActionKinds,
   formatGateAge,
   formatGateDuration,
+  formatGatePagesSummary,
   normalizeGateEntry,
 } from "../../utils/gateFormat";
 
@@ -229,7 +230,7 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
           <span className="dash-latest-gate-tag">LAST GATE</span>
           <span>
             {formatGateAge(gateEntry.ts)} · cmd {gateEntry.command_kind || "—"} · page{" "}
-            {gateEntry.requested_page || "—"} · {gateEntry.page_views_last_60s ?? 0}/60s · prev{" "}
+            {gateEntry.requested_page || "—"} · {formatGatePagesSummary(gateEntry)} · prev{" "}
             {formatGateDuration(gateEntry.seconds_since_previous_gate_cleared)} · acts{" "}
             {formatGateActionKinds(gateEntry.last_executed_action_kinds)}
           </span>

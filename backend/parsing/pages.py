@@ -276,7 +276,7 @@ def parse_unit_factory_page(
         cost = _parse_cost_from_text(card_text)
         owned = max(0, coerce_bounded_int(owned_map.get(f"{prefix}{uid}", 0), 0))
         m_own = re.search(r"(?:Available|On planet|Currently)\s*:\s*([\d.]+)", card_text, re.IGNORECASE | re.ASCII)
-        if m_own and owned == 0:
+        if m_own:
             owned = parse_game_int(m_own.group(1))
         input_name: str | None = None
         if card is not None:

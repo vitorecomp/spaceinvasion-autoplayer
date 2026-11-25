@@ -13,7 +13,9 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._message_hygiene import note_attack_dispatched_for_messages
 from backend.runtime.bridge._space_pass import get_space_pass_status
+from backend.runtime.bridge._state_freshness import note_planet_page_seen
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.specialization import get_specialization_dashboard_status
@@ -259,6 +261,15 @@ def refresh_after_state_and_plan(
     after_state: GameState | None = None
     res_updated = res.updated_state
     valid_obs_pid, obs_conf_bool = _extract_valid_observed_planet(res)
+    if res.executed and not dry_run:
+        note_planet_page_seen(ctx, res.action.planet_id)
+        if state.tutorial is not None and not state.tutorial.can_complete and res.action.kind != "CLAIM_TUTORIAL":
+            ctx.last_home_at = None
+        if res.action.kind == "SPY":
+            ctx.pending_spy_sync = True
+            ctx.last_spy_dispatched_at = time.monotonic()
+        elif res.action.kind in ("ATTACK", "ALIEN_ATTACK"):
+            note_attack_dispatched_for_messages(ctx)
 
     if res.executed and res.action.kind in (
         "SCAN_GALAXY",

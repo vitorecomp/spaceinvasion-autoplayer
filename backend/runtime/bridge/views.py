@@ -8,6 +8,11 @@ import json
 from backend.core.model import GameState, PlannedAction
 from backend.core.page_purpose import command_context
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._gate_hygiene import (
+    consume_post_gate_tick_sync,
+    post_gate_sync_scope,
+    resolve_dashboard_sync_plan,
+)
 from backend.runtime.bridge._helpers import sanitize_finite_json
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume, is_post_gate_fast_resume
@@ -222,14 +227,15 @@ class DashboardViewService:
         current_url: object = ctx.last_url
         if port_open and rate_rem <= 0.0 and not cap_blocked and not sweep_blocking:
             fast_resume = is_post_gate_fast_resume(ctx)
-            with command_context("dashboard", overwrite=False):
+            inc_r, inc_s, permit = resolve_dashboard_sync_plan(ctx, fast_resume=fast_resume)
+            with command_context("dashboard", overwrite=False), post_gate_sync_scope(permit):
                 try:
                     with ctx.client_factory(ctx.debug_port) as client:
                         snap = self._state_cache.read_snapshot(
                             client,
                             include_buildings=True,
-                            include_research=not fast_resume,
-                            include_shipyard=not fast_resume,
+                            include_research=inc_r,
+                            include_shipyard=inc_s,
                             return_home=False,
                             priority="normal",
                         )
@@ -240,13 +246,16 @@ class DashboardViewService:
                         self._state_cache.record_state(
                             snap,
                             fetched_buildings=True,
-                            fetched_research=not fast_resume,
-                            fetched_shipyard=not fast_resume,
+                            fetched_research=inc_r,
+                            fetched_shipyard=inc_s,
                             fetched_home=True,
                             observed_active_planet=obs_active,
                         )
                         if fast_resume:
                             consume_post_gate_fast_resume(ctx)
+                        elif permit.active:
+                            consume_post_gate_tick_sync(ctx, permit)
+                            self._lifecycle.persist_runtime_state()
                         current_url = extract_client_current_url(client)
                         ctx.last_url = str(current_url) if current_url else None
                         in_game = True

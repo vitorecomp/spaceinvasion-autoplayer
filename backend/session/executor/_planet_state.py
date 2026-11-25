@@ -13,15 +13,14 @@ from bs4 import BeautifulSoup, Tag
 from backend.core import catalog
 from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction, normalize_planet_type
-from backend.parsing.models import GameState, PlanetState, QueueJob
-from backend.parsing.overview import home_origin_coords, parse_home_metadata
-from backend.parsing.pages import (
-    parse_building_queue,
-    parse_buildings_page,
-    parse_research_page,
-    parse_running_research_row,
-    parse_unit_factory_page,
+from backend.parsing._header import (
+    apply_action_page_offers_and_queues,
+    apply_header_overlay_to_state,
+    apply_page_header_overlay_to_planets,
+    parse_header_resources,
 )
+from backend.parsing.models import GameState, PlanetState
+from backend.parsing.overview import home_origin_coords, parse_home_metadata
 from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.tutorial import parse_tutorial_from_home
 from backend.session.auth import SpaceInvasionAuthError
@@ -40,13 +39,10 @@ type ActionInput = PlannedAction | PlannedActionLike
 
 def as_planned_action(action: ActionInput) -> PlannedAction:
     """Return a canonical `core.model.PlannedAction` from either canonical or legacy action objects."""
-    if isinstance(action, PlannedAction):
-        return action
-    return coerce_planned_action(action)
+    return action if isinstance(action, PlannedAction) else coerce_planned_action(action)
 
 
 _NEWPLANET_ID_RE = re.compile(r"newplanet=(\d+)", re.IGNORECASE | re.ASCII)
-_EMPTY_BUILD_QUEUE_RE = re.compile(r"construction\s+queue\s*\(\s*0\b", re.IGNORECASE)
 _SECURITY_ERR_TOKENS: tuple[str, ...] = ("captcha", "antibot", "ratelimit", "auth")
 _OPTIONAL_CALL_ERRORS: tuple[type[BaseException], ...] = (AttributeError, *SELENIUM_NAV_ERRORS)
 
@@ -106,9 +102,7 @@ def record_observed_planet(ctx: ExecutorContext, planet_id: int | None, *, confi
 
 def confirmed_planet_mismatch_id(ctx: ExecutorContext, planet_id: int) -> int | None:
     """Return observed planet ID when confirmed active planet differs from `planet_id`."""
-    if ctx.confirmed_planet_mismatch(planet_id):
-        return ctx.observed_active_planet_id
-    return None
+    return ctx.observed_active_planet_id if ctx.confirmed_planet_mismatch(planet_id) else None
 
 
 def pace_client_action(
@@ -155,9 +149,28 @@ def homeworld_planet_id_from_state(state: GameState) -> int | None:
     return None
 
 
-def read_planets_overview_safe(client: BrowserClientLike) -> object:
-    """Call `client.read_planets_overview(refresh=True, priority='interactive')` safely."""
-    return call_with_interactive_priority(client.read_planets_overview, refresh=True)
+def read_planets_overview_safe(client: BrowserClientLike, *, refresh: bool = True) -> object:
+    """Call `client.read_planets_overview(refresh=refresh, priority='interactive')` safely."""
+    return call_with_interactive_priority(client.read_planets_overview, refresh=refresh)
+
+
+def read_overview_from_action_page(
+    client: BrowserClientLike,
+    prev_state: GameState | None,
+    planet_id: int,
+    page_html: str,
+    *,
+    deduct_ships: Mapping[str, int] | None = None,
+) -> object:
+    """Reuse action-page header resources instead of reloading `F_planets` when header stocks are present."""
+    header_res = parse_header_resources(page_html)
+    if header_res is None:
+        return read_planets_overview_safe(client, refresh=True)
+    cached = read_planets_overview_safe(client, refresh=False)
+    base = cached if isinstance(cached, GameState) else prev_state
+    if not isinstance(base, GameState):
+        return cached
+    return apply_header_overlay_to_state(base, planet_id, header_res, deduct_ships=deduct_ships)
 
 
 def try_build_internal_url(client: BrowserClientLike, query: str) -> str | None:
@@ -309,44 +322,31 @@ def build_updated_state_impl(
 
     active_pid = _resolve_active_planet_id(ctx, prev_state, action, updated_overview, planet_ids, parsed_pid)
     active_idx = next((i for i, p in enumerate(planets) if p.planet_id == active_pid), 0 if planets else None)
-
-    if include_buildings and page_html and active_idx is not None:
-        parsed_tut = parse_tutorial_from_home(page_html)
-        if parsed_tut is not None:
-            tutorial = parsed_tut
-        b_queues = parse_building_queue(page_html)
-        if b_queues:
-            merged_queues = [q for q in merged_queues if q.category != "building"] + list(b_queues)
-        elif _EMPTY_BUILD_QUEUE_RE.search(page_html):
-            merged_queues = [q for q in merged_queues if q.category != "building"]
-        planet = planets[active_idx]
-        planets[active_idx] = replace(planet, building_offers=parse_buildings_page(page_html, planet.buildings))
-
-    if include_research and page_html:
-        parsed_offers = parse_research_page(page_html, updated_overview.researches)
-        research_offers = parsed_offers
-        active_res = [o for o in parsed_offers if o.active]
-        if active_res:
-            res_jobs = [QueueJob(category="research", name=o.name, target_level=o.target_level) for o in active_res]
-            merged_queues = [q for q in merged_queues if q.category != "research"] + res_jobs
-        elif parsed_offers or (action.kind == "CANCEL_RESEARCH" and parse_running_research_row(page_html) is None):
-            merged_queues = [q for q in merged_queues if q.category != "research"]
-
-    if include_shipyard and page_html and active_idx is not None:
-        planet = planets[active_idx]
-        ship_offers = parse_unit_factory_page(page_html, unit_type="ship", owned_counts=planet.ships)
-        planets[active_idx] = replace(planet, ship_offers=ship_offers)
-
+    apply_page_header_overlay_to_planets(planets, active_idx, unread, page_html)
+    updated_overview, merged_queues, tut_out, res_off_out = apply_action_page_offers_and_queues(
+        planets,
+        active_idx,
+        updated_overview,
+        action_kind=str(action.kind or ""),
+        action_target_id=action.target_id,
+        page_html=page_html,
+        merged_queues=merged_queues,
+        include_buildings=include_buildings,
+        include_research=include_research,
+        include_shipyard=include_shipyard,
+        tutorial=tutorial,
+        research_offers=research_offers,
+    )
     _apply_economy_rates_cache(planets, prev_state, last_economy_rates)
     return replace(
         updated_overview,
         planets=tuple(planets),
         active_planet_id=active_pid,
         unread_messages=unread,
-        tutorial=tutorial,
+        tutorial=tut_out,
         active_queues=tuple(merged_queues),
         fleet_alerts=alerts,
-        research_offers=research_offers,
+        research_offers=res_off_out,
         speedup_factor=speedup,
         speed_bonus=speed_bonus,
         newbie_protection=newbie,

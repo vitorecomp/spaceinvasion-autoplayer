@@ -135,7 +135,7 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
             if paused_in is not None:
                 bridge.ctx.bot_control["paused"] = paused_in
                 if paused_in:
-                    clear_gate_resuming(bridge.ctx, clear_fast_resume=True)
+                    clear_gate_resuming(bridge.ctx, clear_fast_resume=True, clear_deferred_syncs=True)
                     bridge.ctx.sweep_wake_event.set()
                 else:
                     bridge.ctx.bot_control["captcha_blocked"] = False

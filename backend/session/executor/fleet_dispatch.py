@@ -30,13 +30,14 @@ from backend.session.executor._fleet_step2_checks import (
     check_confirm_response_blocks,
     check_step1_response_blocks,
 )
+from backend.session.executor._planet_state import read_overview_from_action_page
 from backend.session.executor._protocols import (
     BrowserClientLike,
     ExecutorContext,
     PlannedActionLike,
     coerce_planned_action,
 )
-from backend.session.executor._types import ExecutionResult, call_with_interactive_priority, safe_str
+from backend.session.executor._types import ExecutionResult, safe_str
 
 _TARGET_COORDS_RE = re.compile(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", re.ASCII)
 _ASTEROID_MARKER_RE = re.compile(r"\[\s*a\s*\]|\basteroid\b", re.IGNORECASE)
@@ -134,8 +135,15 @@ class FleetMissionDispatcher:
             return confirm_abort
 
         self._ctx.executed_timestamps.append(self._ctx.clock())
-        updated = call_with_interactive_priority(client.read_planets_overview, refresh=True)
-        updated_state = self._build_updated_state_fn(client, state, act, updated, is_fleet=True)
+        confirm_str = confirm_html if isinstance(confirm_html, str) else ""
+        updated = read_overview_from_action_page(
+            client,
+            state,
+            act.planet_id,
+            confirm_str,
+            deduct_ships=ships_to_send,
+        )
+        updated_state = self._build_updated_state_fn(client, state, act, updated, page_html=confirm_str, is_fleet=True)
         return build_dispatch_success_result(
             action=act,
             updated_state=updated_state,

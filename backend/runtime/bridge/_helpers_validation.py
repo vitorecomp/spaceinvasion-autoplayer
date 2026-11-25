@@ -24,6 +24,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "max_planets": (1, 50, False),
     "home_galaxy_sweeps_per_day": (0, 24, False),
     "home_galaxy_block_size": (1, 400, False),
+    "galaxy_block_max_age_minutes": (5, 1440, False),
     "strategic_sweep_budget": (0, 400, False),
     "strategic_sweep_min_interval_minutes": (5, 1440, False),
     "strategic_sweep_min_spacia": (1, 16, False),

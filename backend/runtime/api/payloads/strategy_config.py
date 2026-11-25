@@ -71,6 +71,7 @@ class StrategyConfigData:
     home_galaxy_min_page_delay_seconds: float = field(default=0.15, metadata=OPT)
     home_galaxy_block_size: int = field(default=50, metadata=OPT)
     home_galaxy_block_interval_minutes: float = field(default=5.0, metadata=OPT)
+    galaxy_block_max_age_minutes: int = field(default=60, metadata=OPT)
     strategic_sweep_budget: int = field(default=50, metadata=OPT)
     strategic_sweep_min_interval_minutes: int = field(default=60, metadata=OPT)
     strategic_sweep_min_spacia: int = field(default=2, metadata=OPT)

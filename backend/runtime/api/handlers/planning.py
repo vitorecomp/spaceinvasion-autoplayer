@@ -20,6 +20,15 @@ from backend.runtime.api.handlers._planning_views import (
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._gate_hygiene import (
+    PostGateSyncPermit,
+    build_post_gate_sync_eligibility,
+    consume_post_gate_tick_sync,
+    has_post_gate_deferred_syncs,
+    is_post_gate_sync_allowed,
+    plan_post_gate_tick_sync,
+    post_gate_sync_scope,
+)
 from backend.runtime.bridge._helpers import (
     GalaxyScanInProgressError,
     bounded_api_str,
@@ -28,6 +37,7 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume, is_post_gate_fast_resume
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
+from backend.runtime.bridge._state_freshness import should_fetch_home_page, should_fetch_planet_buildings
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import RateLimitError
 
@@ -116,8 +126,18 @@ def _cmd_plan(bridge: BrowserBridgeFacade, params: PlanParams) -> dict[str, obje
 
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
         fast_resume = is_post_gate_fast_resume(bridge.ctx)
+        eff_inc_b = (
+            True
+            if session.force_refresh
+            else should_fetch_planet_buildings(bridge.ctx, include_buildings=True, now_mono=session.now_mono)
+        )
+        eff_inc_h = True if session.force_refresh else should_fetch_home_page(bridge.ctx, now_mono=session.now_mono)
         state = session.cached_or_fetch(
-            include_buildings=True, include_research=False, include_shipyard=False, priority="normal"
+            include_buildings=eff_inc_b,
+            include_research=False,
+            include_shipyard=False,
+            include_home=eff_inc_h,
+            priority="normal",
         )
         if fast_resume:
             consume_post_gate_fast_resume(bridge.ctx)
@@ -175,49 +195,72 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
         ctx = bridge.ctx
         fast_resume = is_post_gate_fast_resume(ctx)
+        permit = (
+            plan_post_gate_tick_sync(ctx, eligible_syncs=build_post_gate_sync_eligibility(ctx))
+            if (not fast_resume and has_post_gate_deferred_syncs(ctx))
+            else PostGateSyncPermit()
+        )
+        eff_inc_b = should_fetch_planet_buildings(ctx, include_buildings=True, now_mono=session.now_mono)
+        eff_inc_h = should_fetch_home_page(ctx, now_mono=session.now_mono)
         client = session.get_client()
         inc_r = (
             False
             if fast_resume
             else (
-                ctx.last_research_sync_at <= 0.0
-                or (session.now_mono - ctx.last_research_sync_at) >= BridgeConstants.RESEARCH_SYNC_TTL_S
+                permit.allowed_sync == "research"
+                if permit.active
+                else (
+                    ctx.last_research_sync_at <= 0.0
+                    or (session.now_mono - ctx.last_research_sync_at) >= BridgeConstants.RESEARCH_SYNC_TTL_S
+                )
             )
         )
-        state = bridge.state_cache.read_snapshot(
-            client,
-            include_buildings=True,
-            include_research=inc_r,
-            include_shipyard=False,
-            return_home=False,
-            priority="normal",
-        )
-        state = bridge.state_cache.record_state(
-            state,
-            fetched_buildings=True,
-            fetched_research=inc_r,
-            fetched_home=True,
-            observed_active_planet=bool(client.last_snapshot_observed_active_planet),
-        )
-        if fast_resume:
-            consume_post_gate_fast_resume(ctx)
-        else:
-            if bridge.sync_spio_if_unread(client, state, priority="normal") > 0:
-                state = bridge.state_cache.record_state(
-                    state,
-                    fetched_buildings=ctx.last_buildings_fetched,
-                    fetched_research=inc_r,
-                    fetched_home=False,
-                    observed_active_planet=False,
-                    update_snapshot_ts=False,
-                )
-            if not params.dry_run:
-                from backend.runtime.bridge.specialization import sync_specialization_if_due
+        inc_s = False if fast_resume else (permit.allowed_sync == "shipyard" if permit.active else False)
+        with post_gate_sync_scope(permit):
+            state = bridge.state_cache.read_snapshot(
+                client,
+                include_buildings=eff_inc_b,
+                include_research=inc_r,
+                include_shipyard=inc_s,
+                include_home=eff_inc_h,
+                return_home=False,
+                priority="normal",
+            )
+            state = bridge.state_cache.record_state(
+                state,
+                fetched_buildings=eff_inc_b,
+                fetched_research=inc_r,
+                fetched_shipyard=inc_s,
+                fetched_home=eff_inc_h,
+                observed_active_planet=bool(client.last_snapshot_observed_active_planet),
+            )
+            if fast_resume:
+                consume_post_gate_fast_resume(ctx)
+                bridge.lifecycle.persist_runtime_state()
+            else:
+                if bridge.sync_spio_if_unread(client, state, priority="normal") > 0:
+                    state = bridge.state_cache.record_state(
+                        state,
+                        fetched_buildings=ctx.last_buildings_fetched,
+                        fetched_research=inc_r,
+                        fetched_shipyard=inc_s,
+                        fetched_home=False,
+                        observed_active_planet=False,
+                        update_snapshot_ts=False,
+                    )
+                if not params.dry_run:
+                    from backend.runtime.bridge.specialization import sync_specialization_if_due
 
-                sp_read = sync_space_pass_if_due(ctx, client, priority="normal")
-                spec_read = sync_specialization_if_due(ctx, client, state, priority="normal")
-                if sp_read or spec_read:
-                    bridge.publish_snapshot()
+                    sp_read = bool(
+                        is_post_gate_sync_allowed("space_pass")
+                        and sync_space_pass_if_due(ctx, client, priority="normal")
+                    )
+                    spec_read = sync_specialization_if_due(ctx, client, state, priority="normal")
+                    if sp_read or spec_read:
+                        bridge.publish_snapshot()
+                if permit.active:
+                    consume_post_gate_tick_sync(ctx, permit)
+                    bridge.lifecycle.persist_runtime_state()
         actions = bridge.plan_with_context(state)
         ready = next((a for a in actions if a.executable_now), None)
         if ready is None:

@@ -11,6 +11,7 @@ import { useConsoleActions,
 import {
   formatGateActionKinds,
   formatGateAge,
+  formatGateCount,
   formatGateDuration,
   normalizeGateEntry,
 } from "../../utils/gateFormat";
@@ -143,7 +144,14 @@ export const NotificationCenterModal: React.FC = () => {
                   <strong>{formatGateDuration(latestGate.seconds_since_previous_gate_cleared)}</strong>
                 </span>
                 <span>
-                  Views (60s): <strong>{String(latestGate.page_views_last_60s ?? 0)}</strong>
+                  Views (60s): <strong>{formatGateCount(latestGate.page_views_last_60s ?? 0)}</strong>
+                </span>
+                <span>
+                  Pages (1h): <strong>{formatGateCount(latestGate.pages_last_hour)}</strong>
+                </span>
+                <span>
+                  Pages Since Prev Gate:{" "}
+                  <strong>{formatGateCount(latestGate.pages_since_previous_gate)}</strong>
                 </span>
                 <span>
                   Last Actions:{" "}

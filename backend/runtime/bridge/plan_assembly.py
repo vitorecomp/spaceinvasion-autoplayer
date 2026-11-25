@@ -27,6 +27,7 @@ from backend.runtime.bridge._plan_hybrid import (
 )
 from backend.runtime.bridge._planner_jobs_telemetry import evaluate_ai_planner_gate
 from backend.runtime.bridge._space_pass import get_space_pass_status
+from backend.runtime.bridge._sweep_need import has_ready_p0_or_p1_action_for_ctx
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
@@ -310,6 +311,13 @@ class PlanAssemblyService:
     def has_urgent_p0_escape_flight_locked(self) -> tuple[bool, str]:
         """Return `(True, reason)` if an urgent P0 escape flight should preempt galaxy sweeps."""
         return has_urgent_p0_escape_flight(self._ctx)
+
+    def has_ready_p0_or_p1_action_locked(self) -> tuple[bool, str]:
+        """Return `(True, reason)` if any executable P0 or P1 action is ready (zero browser calls)."""
+        return has_ready_p0_or_p1_action_for_ctx(
+            self._ctx,
+            plan_fn=lambda st: self.plan_with_summary(st, record_summary=False)[0],
+        )
 
     def find_build_action(
         self,

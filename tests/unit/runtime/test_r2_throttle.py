@@ -1091,11 +1091,11 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
         }
 
         def _sleep_fixed(secs: float) -> None:
-            # Tick 1 -> +25s; Tick 2 -> +40s (total 65s since Tick 1, only 40s since Tick 2 SCAN_GALAXY)
-            if now2[0] < 1020.0:
-                now2[0] += 25.0
+            # Tick 1 -> +250s; Tick 2 -> +400s (total 650s >= 600s since Tick 1, only 400s since Tick 2 SCAN_GALAXY)
+            if now2[0] < 1200.0:
+                now2[0] += 250.0
             else:
-                now2[0] += 40.0
+                now2[0] += 400.0
 
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.json"
@@ -3214,6 +3214,7 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
             try:
                 with (
                     patch("backend.runtime.bridge.state_cache.time", _TimeProxy(clock_b)),
+                    patch("backend.runtime.bridge._state_freshness.time", _TimeProxy(clock_b)),
                     patch("backend.runtime.bridge._exec_after_state.time", _TimeProxy(clock_b)),
                     patch("backend.runtime.api.handlers._browser_session.time", _TimeProxy(clock_b)),
                 ):
@@ -3225,7 +3226,7 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
                     self.assertIn("ALERT_HOSTILE", kinds)
                     self.assertIn("CLAIM_TUTORIAL", kinds)
 
-                    # 1C / 1D / 1F: 15s Home TTL expires across non-home refresh & live build
+                    # 1C / 1D / 1F: 10-min Home TTL expires across non-home refresh & live build
                     srv_b.hostile_alerts.clear()
                     clock_b.advance(30.0)
                     lim_b.reset()
@@ -3233,7 +3234,7 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
                     clock_b.advance(10.0)
                     r_live_b = bridge_b.handle_command({"command": "build", "building_id": 1, "dry_run": False})
                     self.assertTrue(r_live_b["executed"])
-                    clock_b.advance(6.0)  # 16s since home fetch, 6s since live build
+                    clock_b.advance(595.0)  # 605s (>=600s) since home fetch, 595s (<600s) since live build
                     srv_b.hostile_alerts.append("Incoming raid at 02:380:12")
                     r_plan_after = bridge_b.handle_command({"command": "plan"})
                     self.assertIn("ALERT_HOSTILE", [a["kind"] for a in r_plan_after["actions"]])

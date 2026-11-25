@@ -6,6 +6,7 @@ Never imports ``combat``, ``db``, ``planner``, ``session``, or ``runtime``.
 
 from __future__ import annotations
 
+from backend.parsing._header import parse_header_resources, parse_header_unread_counts
 from backend.parsing._universe_events import parse_universe_events
 from backend.parsing.account_pages import (
     parse_daily_login_bonus,
@@ -221,6 +222,8 @@ __all__ = [
     "parse_economy_rates",
     "parse_galaxy_system_html",
     "parse_game_statistics",
+    "parse_header_resources",
+    "parse_header_unread_counts",
     "parse_home_metadata",
     "parse_inbox_messages_html",
     "parse_internal_fleet_slot_status",
