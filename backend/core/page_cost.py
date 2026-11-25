@@ -439,17 +439,42 @@ def should_reject_recycle_by_page_cost(
     return float(exp_rubble) < float(threshold_res) - 1e-6
 
 
+def _weighted_loot_scalar(
+    expected_loot: int | float,
+    *,
+    loot_resources: object = None,
+    resource_weights: Mapping[str, float] | None = None,
+) -> float:
+    if resource_weights is None or loot_resources is None:
+        return float(expected_loot)
+    keys = ("pig_iron", "metal", "kryptonite", "spice")
+    total = 0.0
+    for key in keys:
+        raw_w = resource_weights.get(key, 0.0)
+        w = float(raw_w) if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) else 0.0
+        if not math.isfinite(w) or w <= 0.0:
+            continue
+        raw_amt = loot_resources.get(key, 0) if isinstance(loot_resources, Mapping) else getattr(loot_resources, key, 0)
+        amt = max(0, coerce_int(raw_amt, 0))
+        if amt > 0:
+            total += float(min(amt, 10**300)) * w
+    return total
+
+
 def should_hold_attack_by_page_cost(
     *,
-    expected_loot: int,
+    expected_loot: int | float,
     threshold_res: float,
     has_known_stock: bool = True,
     is_tutorial: bool = False,
+    loot_resources: object = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> bool:
     """Return True when a scouted `ATTACK` expects less loot than `est_pages['ATTACK'] * page_price_res`."""
     if threshold_res <= 0.0 or is_tutorial or not has_known_stock:
         return False
-    return float(expected_loot) < float(threshold_res) - 1e-6
+    loot_val = _weighted_loot_scalar(expected_loot, loot_resources=loot_resources, resource_weights=resource_weights)
+    return loot_val < float(threshold_res) - 1e-6
 
 
 __all__ = [
