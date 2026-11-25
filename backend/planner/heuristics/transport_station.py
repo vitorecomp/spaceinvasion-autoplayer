@@ -11,6 +11,7 @@ from backend.combat.flight import (
     normalize_coords,
 )
 from backend.core.config import StrategyConfig
+from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -18,11 +19,7 @@ from backend.core.model import (
     is_undersized_fresh_colony,
 )
 from backend.planner._starbase_gather import plan_starbase_gather_actions
-from backend.planner.heuristics._common import (
-    _norm_planet_type,
-    _safe_strategy_int,
-    _safe_strategy_str,
-)
+from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
 from backend.planner.heuristics._station_rules import (
@@ -358,7 +355,7 @@ def plan_interplanet_stationing(
         return []
     if state.tutorial is not None and not state.tutorial.can_complete:
         return []
-    if any(bool(getattr(fa, "is_hostile", False)) for fa in (state.fleet_alerts or ())):
+    if any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())):
         return []
 
     combat_keys = _station_combat_keys(cfg)
