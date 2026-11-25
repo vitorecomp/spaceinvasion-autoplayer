@@ -373,6 +373,7 @@ from backend.planner.heuristics._raid_cargo import (  # noqa: E402
     compute_raid_cargo_target,
     hold_program_steps_for_p1_raid_cargo,
     plan_raid_cargo_action,
+    plan_raid_cargo_actions,
     summarize_raid_cargo,
 )
 
@@ -382,5 +383,6 @@ __all__ = [
     "compute_raid_cargo_target",
     "hold_program_steps_for_p1_raid_cargo",
     "plan_raid_cargo_action",
+    "plan_raid_cargo_actions",
     "summarize_raid_cargo",
 ]

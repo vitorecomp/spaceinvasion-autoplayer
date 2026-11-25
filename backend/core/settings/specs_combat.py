@@ -215,13 +215,12 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
         default=True,
         control="checkbox",
         bounds_label="default: true · boolean",
-        summary="Automatically build Transmitters (s3) in blocks when payback qualifies and raid loot exceeds cargo room.",
+        summary="Automatically build Transmitters (s3) in small batches across idle yards when 12h marginal payback qualifies.",
         mechanics_help=(
-            "When enabled, measures total lootable stock across eligible undefended raid targets and compares "
-            "total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. Uses 24h won-raid "
-            "loot rate (or fallback excess-loot rate) to compute block payback hours: <= raid_cargo_fast_payback_hours "
-            "promotes a P1 order ahead of research/starbase with transportable missing resources; <= 336h keeps a "
-            "P2 local-surplus order; > 336h places no order."
+            "When enabled, evaluates the 12h marginal payback of the next Transmitter (s3) from measured 24h "
+            "per-raid shortfalls (lootable share minus cargo sent, when hulls were the limit) or cold-start "
+            "target excess. Orders small batches at every idle non-raid yard with Weapons factory >= 8 using only "
+            "stock above listed P0/P1 steps and protected hub starbase Metal orders."
         ),
     ),
     SettingSpec(

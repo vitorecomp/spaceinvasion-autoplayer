@@ -154,7 +154,7 @@ def test_bridge_hands_the_planner_the_slots_it_observed() -> None:
 # --- 2. origin of a raid ----------------------------------------------------------------------
 
 
-def test_raid_goes_from_the_colony_with_the_cargo_even_when_its_slots_are_full() -> None:
+def test_raid_goes_from_the_colony_with_free_slots_and_hulls_or_holds_when_no_origin_has_slots() -> None:
     hub = _planet(HUB, "02:380:12", fleet_base=2, ships={"s2": 20})  # 600,000 cargo, both slots in flight
     colony = _planet(COLONY, "02:390:08", fleet_base=2, ships={"s2": 1})  # 30,000 cargo, slots free
     state = _state(
@@ -165,8 +165,21 @@ def test_raid_goes_from_the_colony_with_the_cargo_even_when_its_slots_are_full()
     )
     raids = _raids(plan_fleet_and_attack_actions(state, config=CFG, now_ts=2000.0))
 
-    assert [a.planet_id for a in raids] == [HUB]  # from the colony that can carry it, not the one with a slot
-    assert raids[0].executable_now is False and "Fleet slots full (2/2 in flight)" in raids[0].reason
+    assert [a.planet_id for a in raids] == [COLONY]
+    assert raids[0].executable_now is True
+
+    # When only the slot-full hub has raid hulls, it stays shown on hold instead of picking empty colony 302.
+    colony_empty = _planet(COLONY, "02:390:08", fleet_base=2, ships={})
+    state_no_alt = _state(
+        (hub, colony_empty),
+        (_inactive("02:380:15", 4_000_000),),
+        flights=(_flight("02:380:12"), _flight("02:380:12", "Recycle → 02:371:04")),
+        slot_limits={HUB: 2, COLONY: 2},
+    )
+    raids_held = _raids(plan_fleet_and_attack_actions(state_no_alt, config=CFG, now_ts=2000.0))
+    assert [a.planet_id for a in raids_held] == [HUB]
+    assert raids_held[0].executable_now is False
+    assert "Fleet slots full" in raids_held[0].reason
 
 
 def test_each_colony_raids_the_target_it_serves_best_and_a_leftover_target_waits() -> None:
