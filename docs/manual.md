@@ -80,28 +80,70 @@ Then apply it with `podman-compose up -d --no-build --no-deps --force-recreate g
 
 ## 3. Starting in a New Universe
 
-Each SpaceInvasion universe gets its own PostgreSQL database inside the shared `postgres` container so planet snapshots, galaxy intel, raid ledgers, and strategy configs never mix across universes:
+Each SpaceInvasion universe gets its own PostgreSQL database inside the shared `postgres` container so planet snapshots, galaxy intel, raid ledgers, and strategy configs never mix across universes.
 
-1. **Join by hand in noVNC**: Open `http://127.0.0.1:7900/vnc.html?autoconnect=true&resize=scale`, log in to the BitMeUp portal, join the new universe manually, and enter the game shell so Chrome is sitting in that universe.
-2. **Set two lines in `.env`** (plus optional specialization order):
+### What the operator does by hand, in order
+
+1. **Join the universe in the browser view (`noVNC`)**: Open `http://127.0.0.1:7900/vnc.html?autoconnect=true&resize=scale`, log in to the BitMeUp portal, join the target universe manually, dismiss any opening banner, and leave Chrome seated inside the live game shell (`internalHome`) of that universe.
+2. **Configure `.env`** (git-ignored copy of `.env.example`, keeping `SPACEINVASION_EMAIL` / `SPACEINVASION_PASSWORD` from Section 1):
 
 ```env
 SPACEINVASION_UNIVERSE=SIRIUS
 SPACEINVASION_DB_NAME=spaceinvasion_u32
-# Optional: ordered specialization paths from {miner, fleeter, researcher, alien}
-# SPACEINVASION_SPECIALIZATION=fleeter,miner
+SPACEINVASION_SPECIALIZATION=fleeter,miner
+SPACEINVASION_ALERT_WEBHOOK_URL=https://ntfy.sh/<your-hard-to-guess-topic>
 ```
 
-   (Leave `SPACEINVASION_DB_NAME` unset to use the default `spaceinvasion` database. Leave `SPACEINVASION_SPECIALIZATION` unset or empty to keep automatic specialization spending disabled; when set to an ordered comma-separated list such as `fleeter` or `fleeter,miner`, the bot reads `internalSpecs` at most once per Europe/Berlin day plus once after tutorial completion or crossing `2M / 10M / 20M / 30M / 50M` points, and spends free specialization points in that order without ever clicking a reset or paid/Urplasma control. Unknown path names disable the feature and log a startup warning + Console notice.)
-3. **Restart the stack**:
+   - **`SPACEINVASION_UNIVERSE`**: target universe name shown in login checks and phone alerts.
+   - **`SPACEINVASION_DB_NAME=spaceinvasion_u<N>`**: isolated PostgreSQL database on the shared server (leave unset only for the default `spaceinvasion` database).
+   - **`SPACEINVASION_SPECIALIZATION`**: ordered comma-separated list from `{miner, fleeter, researcher, alien}` (or leave unset/empty to keep automatic spending off; unknown path names disable the feature and log a startup warning + Console notice).
+   - **`SPACEINVASION_ALERT_WEBHOOK_URL`**: one-way text phone/chat webhook URL (`ntfy.sh` auto-uses `ntfy`; add `SPACEINVASION_ALERT_WEBHOOK_FORMAT=json` for Chat/Slack).
+3. **Start the stack**:
 
 ```bash
 podman-compose up -d
 ```
 
-   On startup, if the database named by `SPACEINVASION_DB_NAME` does not exist yet, `game_api` creates it automatically on the existing PostgreSQL server, runs Alembic migrations to `head`, and boots the fresh database with the `autonomous` strategy profile.
+   On startup, if the `SPACEINVASION_DB_NAME` database does not exist yet, `game_api` creates it automatically on the existing PostgreSQL server, runs Alembic migrations to `head`, and boots the fresh database directly with the **`autonomous`** strategy profile.
 
 **Universe-Mismatch Safety Guard**: On the first live state snapshot, each database is stamped with its numeric `universe_id` (existing unstamped databases adopt the `universe_id` of their newest snapshot rows). If the browser is ever logged in to a different universe than the active database's stamp, the bridge immediately pauses automation with zero browser actions and zero game-data writes, and raises a persistent Operator Console alert naming the required `SPACEINVASION_DB_NAME`. Automation cannot resume via the UI until you update `.env` and restart against a matching database.
+
+### What the bot does alone from minute 0 (`autonomous` profile)
+
+A fresh database boots with `autonomy_profile="autonomous"` (`planner_mode="ai_planner"`, `opening_table_enabled=True`, `allow_colonize=True`, `allow_raids=True`, `allow_transport=True`, `allow_galaxy_scan=True`, `merchant_auto=True`, `allow_synth_nodes=True`):
+
+1. **Tutorial & opening table (`P1`)**: Before planet-cap hand-off, `ai_planner` falls back cleanly to Heuristic mode with `opening_table_enabled=True`. It clears tutorial tasks and claims (`CLAIM_TUTORIAL`, unlocking early combat/spy steps without starving mines or research), guards projected net energy with Fusion plants (`b5`), enforces homeworld Pig iron / Blast furnace (`b2`) parity, and promotes the milestones in [backend/planner/opening/opening_table.json](../backend/planner/opening/opening_table.json) through `Rocket engine 8` (`r4 -> 8`), Weapons factory `b9 -> 4`, and Fleet base `b10 -> 4`.
+2. **Colony ships & planet cap**: Once `r4 = 8` and `b9 = 4` unlock Colony ships (`s8`), the bot launches colonization waves, probes/grades uninhabited targets (`min_colony_fields = 300`), abandons undersized (`< 300`-field) rolls automatically, builds homeworld + colony baselines, and reads `planet_limit` from `internalUniverse` (`planet_limit_from_universe=True`).
+3. **Opening marks & one-command progress check**:
+   - **First Colony ship launch**: target **`<= 30 h`** (`opening_table.json` projects **`17.1 h`** at `11` planets and **`16.9 h`** at `14` planets on `20x` speedup, following `r4 = 8` around **`14.5 h`**).
+   - **Planet cap reached**: target **`<= 60 h`** (`opening_table.json` projects **`54.6 h`** at `11` planets and **`52.8 h`** at `14` planets on `20x` speedup).
+   - Compare the live universe against those four replay checkpoints (`t_r4_8_h`, `t_first_s8_launch_h`, `t_planet_cap_h`, `speq_per_h_96h`) at any time in one read-only command:
+
+```bash
+.venv/bin/python3 scripts/opening_progress.py --db-name spaceinvasion_u32
+```
+
+   *(Omit `--db-name` when `SPACEINVASION_DB_NAME` is already set in `.env` / environment; pass `--json` for structured output.)*
+4. **Hand-off at cap (`AI-Planner`, Research Program, Starbase Program)**: Once owned normal planets reach the effective cap, `ai_planner_latched` sets sticky `True`, `opening_table_enabled` disengages automatically, and live horizon **AI-Planner** takes over alongside the sticky **Research Program** (`r6 -> 10` Warp engine, `r13 -> 10` Graviton tech, `r15 -> 2` Black hole research, `r14 -> 6` Teleportation) and **Imperial Starbase Program** (`starbase_program_enabled=True`: hub Weapons factory `b9 >= 13`, resource gathering, first `3x s16` squadron, and horizon sink orders).
+
+### What to watch and when
+
+- **First specialization click (`specialization_spend` dry run first)**: Before letting live clicks run — or when checking the first free point — inspect `internalSpecs` in dry-run mode first (safe default `dry_run=true`, zero page clicks):
+
+```bash
+curl -s -X POST http://127.0.0.1:8787/command -H 'Content-Type: application/json' -d '{"command":"specialization_status"}'
+curl -s -X POST http://127.0.0.1:8787/command -H 'Content-Type: application/json' -d '{"command":"specialization_spend","dry_run":true}'
+```
+
+  Confirm the reported tier, `free_points`, and `candidates` match `SPACEINVASION_SPECIALIZATION`. Automatic reads/spends run at most once per Europe/Berlin day (`6 h` cooldown) plus once after tutorial completion or crossing `2M / 10M / 20M / 30M / 50M` points, and never click reset or paid/Urplasma controls; verify the first live spend in the Operator Console notifications and action log.
+- **First anti-bot / login gate**: Click **Send test alert** on Settings right after startup to prove phone delivery before Gate 1 hits. When `captcha_gate` or `login_blocked` triggers, automation stops all browser calls cleanly: solve the challenge in noVNC (`http://127.0.0.1:7900`), click **Resume** in the Console, and confirm action recovery completes (`< 60 s` target).
+- **Speed bonus status**: Watch `speed_bonus` on the Dashboard (`active_until` vs `points_left` / `points_goal`). Automation raises a Console alarm and sends an `"at risk"` webhook alert whenever `points_left > 0` with `< 8 h` remaining (repeating every `2 h`), alerts immediately if `"inactive"`, and appends the remaining speed-bonus deadline to any open gate notification so renewal points are not missed across long stops.
+
+### What is NOT proven yet on a fresh account
+
+- **Live specialization click**: `internalSpecs` parsing and `specialization_spend` (`dry_run=true` and `dry_run=false`) pass on fixture HTML and unit/runtime tests, but clicking a real live specialization button on BitMeUp has **not** been proven yet.
+- **Tutorial texts of another universe**: Tutorial parsing ([backend/parsing/tutorial.py](../backend/parsing/tutorial.py)) and unlock rules are calibrated on English Universe 31 and `fake_game` fixtures; different copy, locale strings, or altered tutorial ordering on another universe are **not** proven live yet.
+- **Opening table on a universe with another speed or planet limit**: [opening_table.json](../backend/planner/opening/opening_table.json) is calibrated strictly against Universe 31 (`benchmark_speedup = 20.0`) for `11`- and `14`-planet benchmarks (`fake_game` E2E + offline replay); a universe running at a different speedup factor, different starter bundle, or another planet cap is **not** proven yet (if unexpected behavior appears, disable `opening_table_enabled` in Settings so standard Heuristics take over).
 
 ---
 
