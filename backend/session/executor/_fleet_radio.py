@@ -10,6 +10,18 @@ from backend.session.client._protocols import WebElementLike
 from backend.session.executor._fleet_radio_labels import collect_radio_labels
 
 _SPEED_OR_ROUTE_NAME_TOKENS: tuple[str, ...] = ("procent", "percent", "geschwindigkeit", "speed", "route")
+_RAID_COLONIZE_RADIO_VALUE: str = "colonize-rk"
+_RAID_COLONIZE_KINDS: frozenset[str] = frozenset({"COLONIZE-RK", "COLONIZE_RK", "COLONIZE_RAID"})
+_RAID_COLONIZE_MARKERS: tuple[str, ...] = (
+    "colonize-rk",
+    "colonize_rk",
+    "raid-colony",
+    "raid colony",
+    "raidkolonie",
+    "raid-kolonie",
+    "[rk]",
+)
+_PLAIN_COLONIZE_VALUES: frozenset[str] = frozenset({"", "colonize", "kolo", "kolonisieren"})
 
 _MISSION_WANT_TOKENS: dict[str, tuple[str, ...]] = {
     "ATTACK": ("attack", "angriff", "angreif"),
@@ -117,6 +129,12 @@ def _build_radio_candidates(
     return candidates
 
 
+def _is_raid_colonize_candidate(r_val: str, r_id: str, label_txt: str) -> bool:
+    if r_val == _RAID_COLONIZE_RADIO_VALUE or r_val.endswith("-rk") or r_val.endswith("_rk"):
+        return True
+    return any(tok in r_val or tok in r_id or tok in label_txt for tok in _RAID_COLONIZE_MARKERS)
+
+
 def match_mission_radio(
     send_soup: BeautifulSoup,
     form_css: str,
@@ -125,14 +143,35 @@ def match_mission_radio(
 ) -> WebElementLike | None:
     """Select the DOM radio input matching `mission_kind` without colliding with speed/route radios."""
     radio_labels = collect_radio_labels(send_soup, form_css)
-    want_tokens = _MISSION_WANT_TOKENS.get(mission_kind, _DEFAULT_SPY_TOKENS)
+    mk = str(mission_kind or "").strip().upper()
     candidates = _build_radio_candidates(radios, radio_labels)
 
+    if mk in _RAID_COLONIZE_KINDS:
+        for r, r_val, _r_id, _r_name, _label_txt in candidates:
+            if r_val == _RAID_COLONIZE_RADIO_VALUE:
+                return r
+        return None
+
+    if mk == "COLONIZE":
+        for r, r_val, _r_id, _r_name, _label_txt in candidates:
+            if r_val == "colonize":
+                return r
+        want_col = _MISSION_WANT_TOKENS["COLONIZE"]
+        for r, r_val, r_id, _r_name, label_txt in candidates:
+            if _is_raid_colonize_candidate(r_val, r_id, label_txt):
+                continue
+            if r_val not in _PLAIN_COLONIZE_VALUES and not r_val.isdigit():
+                continue
+            if any(tok in r_val or tok in r_id or tok in label_txt for tok in want_col):
+                return r
+        return None
+
+    want_tokens = _MISSION_WANT_TOKENS.get(mk, _DEFAULT_SPY_TOKENS)
     for r, r_val, r_id, _r_name, label_txt in candidates:
         if any(tok in r_val or tok in r_id or tok in label_txt for tok in want_tokens):
             return r
 
-    if mission_kind == "ATTACK":
+    if mk == "ATTACK":
         for r, r_val, r_id, r_name, label_txt in candidates:
             if (r_val == "1" or ("mission" in r_name and r_val == "1")) and not any(
                 m in label_txt or m in r_id for m in _OTHER_ATTACK_MISSIONS

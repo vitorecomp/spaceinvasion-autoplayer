@@ -14,7 +14,7 @@ from backend.core.merchant_status import (
     is_merchant_in_cooldown,
     is_merchant_window_closed,
 )
-from backend.core.model import GameState, PlanetState, PlannedAction
+from backend.core.model import GameState, PlanetState, PlannedAction, normalize_planet_type
 from backend.parsing.trade import DEFAULT_TRADE_RATES, TRADE_RES_LABELS, encode_merchant_target_id
 from backend.planner._merchant_inflow import (
     ALL_RESOURCE_KEYS,
@@ -188,12 +188,13 @@ def _emit_bulk_trades(
         return actions
 
     hourly = estimate_hourly_economy(state)
+    non_raid = [p for p in state.planets if normalize_planet_type(p) != "raid"]
     m_stock = sum(
-        virtual_stocks.get(int(p.planet_id), {}).get("metal", max(0, int(p.resources.metal))) for p in state.planets
+        virtual_stocks.get(int(p.planet_id), {}).get("metal", max(0, int(p.resources.metal))) for p in non_raid
     )
     k_stock = sum(
         virtual_stocks.get(int(p.planet_id), {}).get("kryptonite", max(0, int(p.resources.kryptonite)))
-        for p in state.planets
+        for p in non_raid
     )
     m0 = float(m_stock) + 24.0 * max(0.0, float(hourly.get("metal_per_hr", 0.0)))
     k0 = float(k_stock) + 24.0 * max(0.0, float(hourly.get("kryptonite_per_hr", 0.0)))
@@ -259,7 +260,8 @@ def plan_merchant_actions(
         return []
 
     active = state.active_planet()
-    planets = list(state.planets) if cfg.allow_multi_planet else ([active] if active is not None else [])
+    raw_planets = list(state.planets) if cfg.allow_multi_planet else ([active] if active is not None else [])
+    planets = [p for p in raw_planets if normalize_planet_type(p) != "raid"]
     if active is not None and cfg.allow_multi_planet:
         planets.sort(key=lambda p: (0 if p.planet_id == active.planet_id else 1, int(p.planet_id)))
     if not planets:
@@ -275,6 +277,7 @@ def plan_merchant_actions(
             "spice": max(0, int(p.resources.spice)),
         }
         for p in state.planets
+        if normalize_planet_type(p) != "raid"
     }
 
     use_recipe = bool(cfg.merchant_recipe_balance)

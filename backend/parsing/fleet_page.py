@@ -34,6 +34,10 @@ _MISSION_FORBIDDEN_PATTERNS: dict[str, re.Pattern[str]] = {
         r"\b(?:(?:Colonize|Colonisation|Colonization)\s*\(\s*forbidden\s*\)|Kolonisierung\s*\(\s*verboten\s*\))\s*:\s*([^<\r\n]+)",
         re.IGNORECASE,
     ),
+    "COLONIZE-RK": re.compile(
+        r"\b(?:(?:Raid(?:\s*-\s*|\s+)Colon(?:y|ize|isation|ization)|Colonize|Colonisation|Colonization)\s*\(\s*forbidden\s*\)|(?:Raid(?:\s*-\s*|\s+)?Kolonie|Kolonisierung)\s*\(\s*verboten\s*\))\s*:\s*([^<\r\n]+)",
+        re.IGNORECASE,
+    ),
     "STATION": re.compile(
         r"\b(?:(?:Station(?:ing)?|Deploy(?:ment)?)\s*\(\s*forbidden\s*\)|Stationier(?:en|ung)\s*\(\s*verboten\s*\))\s*:\s*([^<\r\n]+)",
         re.IGNORECASE,

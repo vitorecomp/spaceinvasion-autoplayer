@@ -27,6 +27,7 @@ _ALERT_MISSION_LABELS: dict[str, str] = {
     "TRANSPORT": "Transport",
     "STATION": "Station",
     "COLONIZE": "Colonize",
+    "COLONIZE-RK": "Raid-Colony",
     "EVENT": "Event",
 }
 

@@ -294,6 +294,9 @@ Send a colony ship to settle target coordinates.
 | --- | --- | :---: | --- | --- |
 | `target_coords` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
+| `raid_colony` | `bool` | No | `False` | — |
+| `ships` | `object` | No | `None` | — |
+| `cargo` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `inspect` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
