@@ -9,7 +9,7 @@ from selenium.common.exceptions import ElementClickInterceptedException
 from selenium.webdriver.common.by import By
 
 from backend.core.coercion import cap_json_int, coerce_int
-from backend.core.page_purpose import note_requested_page
+from backend.core.page_purpose import note_galaxy_views, note_requested_page
 from backend.parsing.galaxy import extract_galaxy_system_coords
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._galaxy_dom import GalaxyDomOps
@@ -128,6 +128,7 @@ class GalaxyNavigator:
         gal_arg = cap_json_int(max(1, coerce_int(galaxy, 1))) if galaxy is not None else None
         sys_arg = cap_json_int(max(1, coerce_int(system, 1))) if system is not None else None
 
+        note_galaxy_views(1)
         html = self._dom.wait_galaxy_ajax_ready(self._load_galaxy_page(gal_arg, sys_arg))
         self._frames.switch_frame("F_Hauptframe")
         cur_url = self._current_frame_url()
@@ -159,6 +160,7 @@ class GalaxyNavigator:
                     priority=priority,
                 )
                 if switched is not None:
+                    note_galaxy_views(1)
                     html = self._dom.wait_galaxy_ajax_ready(switched)
                     self._dom.record_universe_bounds(html=html)
                     self._frames.switch_frame("F_Hauptframe")

@@ -38,12 +38,14 @@ from scripts._mission_scoreboard_metrics import (  # noqa: E402
     ConfigHistoryRow,
     GateEventRow,
     LootBucketRow,
+    RaidWaitRow,
     SlotSampleRow,
     StarbaseOrderRow,
     StarbaseSampleRow,
     TransportRow,
     build_utc_days,
     builder_waits_for_day,
+    commander_flow_for_day,
     default_since_for_days,
     extract_manual_config_changes,
     gate_economics_summary,
@@ -181,7 +183,8 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             span,
         ),
         "gate_events": (
-            "SELECT ts, kind FROM runtime_events WHERE kind IN ('gate_detected', 'gate_cleared') AND ts < %s "
+            "SELECT ts, kind FROM runtime_events "
+            "WHERE kind IN ('gate_detected', 'gate_cleared', 'sweep_deferred_tick') AND ts < %s "
             "ORDER BY ts, id",
             until_only,
         ),
@@ -199,12 +202,14 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
 
 def _unpack_actions(
     raw_rows: Sequence[tuple[object, ...]],
-) -> tuple[list[StarbaseOrderRow], list[float], list[float], list[TransportRow]]:
+) -> tuple[list[StarbaseOrderRow], list[float], list[float], list[float], list[RaidWaitRow], list[TransportRow]]:
     from backend.core.coords import extract_coords_from_text, normalize_coords
 
     sb_orders: list[StarbaseOrderRow] = []
     attack_ts: list[float] = []
     all_ts: list[float] = []
+    non_sweep_ts: list[float] = []
+    raid_waits: list[RaidWaitRow] = []
     transports: list[TransportRow] = []
     for row in raw_rows:
         ts = _f(row[0], 0.0)
@@ -217,8 +222,13 @@ def _unpack_actions(
         reason = str(row[7] or "")
         details = _json_obj(row[8])
         all_ts.append(ts)
+        if kind != "SCAN_GALAXY":
+            non_sweep_ts.append(ts)
         if kind == "ATTACK":
             attack_ts.append(ts)
+            wait_s = _f(details.get("ready_wait_seconds"))
+            if math.isfinite(wait_s) and wait_s >= 0.0:
+                raid_waits.append((ts, wait_s))
         elif kind == "BUILD_SHIP":
             ship_id = int(_f(details.get("ship_id"), float(tid)))
             if ship_id == _STARBASE_SHIP_ID or "starbase" in tname.lower():
@@ -242,7 +252,7 @@ def _unpack_actions(
             )
             rt_s = _f(details.get("flight_seconds_round_trip"), 0.0)
             transports.append((ts, pid, orig_c, tid, dest_c, cls, cargo, rt_s))
-    return sb_orders, attack_ts, all_ts, transports
+    return sb_orders, attack_ts, all_ts, non_sweep_ts, raid_waits, transports
 
 
 def _is_idle_funded_shipyard(
@@ -365,11 +375,12 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
         )
         for r in raw["battles"]
     ]
-    sb_orders, attack_ts, all_action_ts, transports = _unpack_actions(raw["actions"])
+    sb_orders, attack_ts, all_action_ts, non_sweep_action_ts, raid_waits, transports = _unpack_actions(raw["actions"])
     bindings, page_samples, sb_samples, slot_samples, colonies = _unpack_samples(
         raw["empire_samples"], raw["colony_samples"], raw["snapshot_starbases"], sb_cost
     )
     gate_events: list[GateEventRow] = [(_f(r[0], 0.0), str(r[1] or "")) for r in raw["gate_events"]]
+    sweep_deferred_ts = [ts for ts, kind in gate_events if kind == "sweep_deferred_tick"]
     intervals = pair_gate_intervals(gate_events, until=until)
     gscan_ts = [_f(r[0], 0.0) for r in raw["galaxy_scans"]]
     cfg_rows: list[ConfigHistoryRow] = [
@@ -416,6 +427,14 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "gates": gt,
                 "slots": slots_for_day(slot_samples, day),
                 "hub_logistics": hub_logistics_for_day(transports, day),
+                "commander_flow": commander_flow_for_day(
+                    non_sweep_action_ts,
+                    attack_ts,
+                    raid_waits,
+                    sweep_deferred_ts,
+                    day,
+                    running_hours=inc["running_hours"],
+                ),
                 "manual_settings": manual_settings_for_day(manual_changes, day),
             }
         )
@@ -499,6 +518,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
     gt = _json_obj(rec.get("gates"))
     sl = _json_obj(rec.get("slots"))
     hub = _json_obj(rec.get("hub_logistics"))
+    cf = _json_obj(rec.get("commander_flow"))
     ms = _json_obj(rec.get("manual_settings"))
 
     docked = "-" if sb.get("docked_end") is None else str(int(_f(sb.get("docked_end"), 0.0)))
@@ -560,6 +580,12 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"convoys {int(_f(hub.get('convoys'), 0.0))} "
         f"({_num(hub.get('convoys_cargo_total'), scale=1e6, digits=2, suffix='M')}); "
         f"other {int(_f(hub.get('other_transports'), 0.0))}",
+        f"  commander flow               {_num(cf.get('actions_per_hour'), digits=1)} acts/h, "
+        f"{_num(cf.get('raids_per_hour'), digits=1)} raids/h; "
+        f"raid wait med {_num(cf.get('raid_wait_median_minutes'), digits=1, suffix='m')} / "
+        f"p90 {_num(cf.get('raid_wait_p90_minutes'), digits=1, suffix='m')} "
+        f"(n={int(_f(cf.get('raid_wait_samples'), 0.0))}); "
+        f"sweep-deferred {int(_f(cf.get('sweep_deferred_ticks'), 0.0))}",
         f"  settings changed by hand     {int(_f(ms.get('count'), 0.0))} ({key_txt})",
         "",
     ]

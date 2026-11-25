@@ -15,6 +15,7 @@ from selenium.webdriver.support.ui import Select
 
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
+from backend.core.page_purpose import note_galaxy_views
 from backend.parsing.galaxy import extract_galaxy_system_coords
 from backend.session.client._galaxy_dom import GalaxyDomOps
 from backend.session.client._galaxy_spy_poll import (
@@ -283,6 +284,7 @@ def dispatch_galaxy_spy_via_ui(
     frames.switch_frame("F_Hauptframe")
     try:
         spy_icon.click()
+        note_galaxy_views(1)
     except SELENIUM_NAV_ERRORS as exc:
         return {
             "supported": True,

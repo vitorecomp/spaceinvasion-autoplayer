@@ -58,6 +58,7 @@ from backend.core._config_coerce import (
 from backend.core._config_coerce import (
     sanitize_cfg_json_tree as _sanitize_cfg_json_tree,
 )
+from backend.core.quiet_hours import normalize_quiet_hours_utc
 from backend.core.redaction import redact_text as _redact_cfg_text
 from backend.core.settings import (
     ALL_SETTING_SPECS,
@@ -182,6 +183,8 @@ class StrategyConfig:
     page_view_limit_per_minute: int = 60
     operator_alert_repeat_minutes: int = 30
     operator_alert_idle_minutes: int = 60
+    operator_quiet_hours_utc: str = ""
+    quiet_hours_galaxy_hit_budget: int = 300
     hot_planet_solar_temp_threshold: int = 40
     min_free_fields_warning: int = 20
     min_colony_fields: int = 300
@@ -192,7 +195,7 @@ class StrategyConfig:
     home_galaxy_min_page_delay_seconds: float = 0.15
     home_galaxy_block_size: int = 50
     home_galaxy_block_interval_minutes: float = 5.0
-    galaxy_block_max_age_minutes: int = 60
+    galaxy_block_max_age_minutes: int = 4320
     strategic_sweep_budget: int = 50
     strategic_sweep_min_interval_minutes: int = 60
     strategic_sweep_min_spacia: int = 2
@@ -294,6 +297,17 @@ def _coerce_setting_from_spec(spec: SettingSpec, raw_val: object) -> object:
             return normalize_planner_mode(raw_val)
         norm = str(raw_val).strip().lower()
         return norm if (not spec.enum_values or norm in spec.enum_values) else str(spec.default)
+    if spec.kind == "str":
+        if raw_val is None:
+            return str(spec.default)
+        if isinstance(raw_val, (bytes, bytearray)):
+            raw_val = _decode_cfg_bytes(raw_val)
+        if spec.key == "operator_quiet_hours_utc":
+            try:
+                return normalize_quiet_hours_utc(raw_val)
+            except ValueError:
+                return str(spec.default)
+        return str(raw_val).strip() if isinstance(raw_val, str) else str(spec.default)
     if spec.kind in ("int", "planet_id"):
         default_i = int(spec.default) if isinstance(spec.default, int) else 0
         val_i = _safe_cfg_int(raw_val, default_i)

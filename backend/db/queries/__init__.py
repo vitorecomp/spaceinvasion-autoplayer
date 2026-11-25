@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from backend.db.queries._commander_flow_queries import (
+    EVENT_SWEEP_DEFERRED_TICK,
+    query_commander_flow_metrics,
+    query_galaxy_scan_count_since,
+    query_recent_own_battle_debris_systems,
+)
 from backend.db.queries._furnace_queries import (
     query_furnace_toggles_24h,
     query_last_throttle_events,
@@ -62,6 +68,7 @@ from backend.db.queries.universe_stamp import query_newest_snapshot_universe
 __all__ = [
     "ColonyAttemptCoordSummary",
     "ColonyAttemptsSummary",
+    "EVENT_SWEEP_DEFERRED_TICK",
     "GAME_REQUIRED_TABLES",
     "GameMessageBackfillRow",
     "GameMessageBackfillUpdate",
@@ -81,6 +88,7 @@ __all__ = [
     "query_battle_debris_fallbacks",
     "query_colony_attempts_summary",
     "query_colony_candidates",
+    "query_commander_flow_metrics",
     "query_config_optimizer_goals",
     "query_dashboard_time_series",
     "query_db_summary",
@@ -89,6 +97,7 @@ __all__ = [
     "query_full_history_summary",
     "query_furnace_toggles_24h",
     "query_galaxy_coverage",
+    "query_galaxy_scan_count_since",
     "query_galaxy_sector_intel",
     "query_galaxy_sector_intel_detailed",
     "query_last_throttle_events",
@@ -101,6 +110,7 @@ __all__ = [
     "query_raid_stats",
     "query_raid_stats_detailed",
     "query_recent_executed_action_kinds",
+    "query_recent_own_battle_debris_systems",
     "query_recent_raids_for_bash",
     "query_recycle_debris_candidates",
     "query_ship_ledger",

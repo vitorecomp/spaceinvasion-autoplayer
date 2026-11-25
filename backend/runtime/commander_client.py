@@ -97,6 +97,31 @@ class GameApiClient:
         )
         return self._decode(resp)
 
+    def report_commander_telemetry(
+        self,
+        *,
+        wake_seconds: float | None = None,
+        wake_reason: str = "",
+        sweep_deferred: bool = False,
+    ) -> None:
+        """Best-effort non-browser telemetry post recording live wake schedule and sweep deferrals."""
+        payload: dict[str, Any] = {
+            "command": "commander_telemetry",
+            "wake_reason": str(wake_reason or ""),
+            "sweep_deferred": bool(sweep_deferred),
+        }
+        if wake_seconds is not None:
+            payload["wake_seconds"] = float(wake_seconds)
+        try:
+            resp = self._session.post(
+                f"{self.base_url}/command",
+                json=payload,
+                timeout=min(5.0, self.timeout),
+            )
+            _close_http_response(resp)
+        except requests.RequestException:
+            return
+
     def _decode(self, resp: requests.Response) -> dict[str, Any]:
         try:
             try:

@@ -123,12 +123,34 @@ class PageLedger:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._pages: dict[str, int] = {}
+        self._galaxy_views: int = 0
+        self._galaxy_views_by_purpose: dict[str, int] = {}
 
     def add(self, count: int, purpose: str) -> None:
         if count <= 0:
             return
         with self._lock:
             self._pages[purpose] = self._pages.get(purpose, 0) + count
+
+    def add_galaxy_views(self, count: int = 1, purpose: str | None = None) -> None:
+        if count <= 0:
+            return
+        key = str(purpose or current_page_purpose() or UNTAGGED).strip().lower()[:_NAME_MAX] or UNTAGGED
+        with self._lock:
+            self._galaxy_views += count
+            self._galaxy_views_by_purpose[key] = self._galaxy_views_by_purpose.get(key, 0) + count
+
+    def galaxy_views_total(self) -> int:
+        with self._lock:
+            return int(self._galaxy_views)
+
+    def galaxy_views_snapshot(self) -> dict[str, object]:
+        """Return `{"total": hits, "by_purpose": {purpose: hits}}` sorted largest first."""
+        with self._lock:
+            total = int(self._galaxy_views)
+            by_p = dict(self._galaxy_views_by_purpose)
+        ordered = dict(sorted(by_p.items(), key=lambda item: (-item[1], item[0])))
+        return {"total": total, "by_purpose": ordered}
 
     def snapshot(self) -> dict[str, object]:
         """Return `{"total": pages, "by_purpose": {purpose: pages}}`, the largest purpose first."""
@@ -140,6 +162,8 @@ class PageLedger:
     def reset(self) -> None:
         with self._lock:
             self._pages.clear()
+            self._galaxy_views = 0
+            self._galaxy_views_by_purpose.clear()
 
 
 PAGE_LEDGER = PageLedger()
@@ -148,6 +172,21 @@ PAGE_LEDGER = PageLedger()
 def note_page_views(count: int = 1) -> None:
     """Add `count` page loads to the ledger under the purpose active in this thread."""
     PAGE_LEDGER.add(count, current_page_purpose())
+
+
+def note_galaxy_views(count: int = 1, *, kind: str | None = None) -> None:
+    """Add `count` `action=internalGalaxy` hits under `kind` (defaults to current page purpose)."""
+    PAGE_LEDGER.add_galaxy_views(count, purpose=kind)
+
+
+def total_galaxy_views() -> int:
+    """Return total `action=internalGalaxy` hits observed in this process since startup/reset."""
+    return PAGE_LEDGER.galaxy_views_total()
+
+
+def galaxy_views_snapshot() -> dict[str, object]:
+    """Return total and per-purpose `action=internalGalaxy` hits observed in this process."""
+    return PAGE_LEDGER.galaxy_views_snapshot()
 
 
 __all__ = [
@@ -161,7 +200,10 @@ __all__ = [
     "current_command_kind",
     "current_page_purpose",
     "current_requested_page",
+    "galaxy_views_snapshot",
+    "note_galaxy_views",
     "note_page_views",
     "note_requested_page",
     "page_purpose",
+    "total_galaxy_views",
 ]

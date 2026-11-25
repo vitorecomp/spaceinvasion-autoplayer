@@ -125,22 +125,22 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         title="Galaxy System Max Age Before Refresh (min)",
         group="galaxy",
         kind="int",
-        default=60,
+        default=4320,
         min_value=5,
-        max_value=1440,
-        step=5,
+        max_value=10080,
+        step=60,
         unit="min",
         control="number",
-        bounds_label="default: 60 · 5–1440 min",
-        summary="Minimum reading age in minutes before an automatic Home Galaxy sweep refreshes a system.",
+        bounds_label="default: 4320 · 5–10080 min",
+        summary="Minimum reading age in minutes before an automatic Home Galaxy sweep refreshes a system (default 3 days).",
         mechanics_help=(
-            "Need-based staleness threshold for automatic Home Galaxy sweeps: a solar system is "
-            "swept only when its last scan reading is missing or older than "
-            "galaxy_block_max_age_minutes, capped at 10 systems per tick and deferred while a P0 "
-            "or P1 action is ready (unless a previously scanned block is older than 2x "
-            "galaxy_block_max_age_minutes, which sweeps up to 10 overdue systems per tick "
-            "without ever preempting P0 or the 10-minute post-gate cooldown). Accepts integers "
-            "from 5 to 1440 minutes."
+            "Need-based staleness threshold for automatic Home Galaxy sweeps: runs as a P2 filler "
+            "(at most 10 systems per block, at most one block per home_galaxy_block_interval_minutes, "
+            "never inside operator_quiet_hours_utc, never two blocks in a row while work is ready, and "
+            "never preempting P0, builder-unblocking P1, or ready raids/pre-raid spies). When the oldest "
+            "scanned system exceeds 1.5x galaxy_block_max_age_minutes, one block may go ahead of other "
+            "fillers. Systems whose only fresh debris comes from our own battle reports are skipped. "
+            "Accepts integers from 5 to 10080 minutes (7 days)."
         ),
     ),
     SettingSpec(

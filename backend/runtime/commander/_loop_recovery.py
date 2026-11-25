@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import logging
+from typing import Protocol, cast
 
 import requests
 
 from backend.core.coercion import fmt_compact_int
+from backend.core.config import StrategyConfig, strategy_config_from_dict
 from backend.core.redaction import format_clean_error, redact_sensitive
 from backend.runtime.commander._types import (
     LOOP_BOUNDARY_ERRORS,
@@ -26,6 +28,7 @@ from backend.runtime.commander.errors import (
     safe_cmd_str,
     wait_for_api_reconnect,
 )
+from backend.runtime.commander.wakeup import parse_bot_control_snapshot
 from backend.runtime.commander_client import GameApiError
 from backend.runtime.logs import append_crash_debug_log
 
@@ -143,6 +146,94 @@ def attempt_session_recovery(
         return 15.0 if any(gate in rec_txt.lower() for gate in ("2-factor", "2fa")) else 3.0
 
 
+class _TelemetryReportingApi(Protocol):
+    def report_commander_telemetry(
+        self,
+        *,
+        wake_seconds: float | None = None,
+        wake_reason: str = "",
+        sweep_deferred: bool = False,
+    ) -> Mapping[str, object]: ...
+
+
+def report_commander_telemetry_safe(
+    api: CommanderApiLike,
+    *,
+    wake_seconds: float | None = None,
+    wake_reason: str = "",
+    sweep_deferred: bool = False,
+) -> None:
+    """Forward optional wake/sweep-deferral telemetry when `api`'s class explicitly defines the hook."""
+    if not any("report_commander_telemetry" in cls.__dict__ for cls in type(api).__mro__):
+        return
+    try:
+        cast(_TelemetryReportingApi, api).report_commander_telemetry(
+            wake_seconds=wake_seconds,
+            wake_reason=wake_reason,
+            sweep_deferred=sweep_deferred,
+        )
+    except LOOP_BOUNDARY_ERRORS:
+        return
+
+
+def maybe_report_sweep_gate_deferral(
+    api: CommanderApiLike,
+    snapshot: BotControlSnapshot,
+    *,
+    run_loop: bool,
+    gate_sleep: float | None,
+) -> None:
+    """Record sweep-deferred tick telemetry when paused exclusively by an active galaxy sweep block."""
+    if (
+        snapshot.galaxy_scan_blocking
+        and not snapshot.captcha_blocked
+        and not snapshot.login_blocked
+        and not (run_loop and snapshot.paused)
+    ):
+        report_commander_telemetry_safe(
+            api,
+            wake_seconds=gate_sleep,
+            wake_reason="deferred behind galaxy sweep",
+            sweep_deferred=True,
+        )
+
+
+def poll_control_and_resolve_config(
+    api: CommanderApiLike,
+    opts: CommanderOptions,
+    strategy_cfg: StrategyConfig,
+    rt_state: LoopRuntimeState,
+    *,
+    run_loop: bool,
+    effective_live: bool,
+    eff_min_interval_s: float,
+    logger: logging.Logger,
+    sleep_fn: Callable[[float], None],
+    monotonic_fn: Callable[[], float],
+) -> tuple[BotControlSnapshot, StrategyConfig, bool, bool, float | None]:
+    """Poll `/bot_status`, evaluate pause/CAPTCHA/sweep gates, and hydrate remote strategy config."""
+    snapshot = BotControlSnapshot()
+    try:
+        bot_ctrl = fetch_bot_control(api, run_loop=run_loop, sleep_fn=sleep_fn, monotonic_fn=monotonic_fn)
+        snapshot = parse_bot_control_snapshot(bot_ctrl, strategy_cfg, run_loop=run_loop, effective_live=effective_live)
+        paused_via_ui, gate_sleep = evaluate_control_gates(
+            snapshot, rt_state, run_loop=run_loop, eff_min_interval_s=eff_min_interval_s, logger=logger
+        )
+        if paused_via_ui:
+            return snapshot, strategy_cfg, effective_live, True, gate_sleep
+        if snapshot.mode_override in ("live", "dry-run"):
+            effective_live = snapshot.mode_override == "live"
+        if opts.config is None and snapshot.strategy_config_raw is not None:
+            try:
+                strategy_cfg = strategy_config_from_dict(dict(snapshot.strategy_config_raw))
+            except (TypeError, ValueError, KeyError) as cfg_exc:
+                logger.debug("Ignored invalid remote strategy_config: %s", format_clean_error(cfg_exc))
+    except (requests.RequestException, GameApiError) as bc_outer_exc:
+        if run_loop and is_connection_refused_error(bc_outer_exc):
+            raise
+    return snapshot, strategy_cfg, effective_live, False, None
+
+
 def handle_api_tick_error(
     exc: requests.RequestException | GameApiError,
     api: CommanderApiLike,
@@ -164,7 +255,11 @@ def handle_api_tick_error(
         return (None, wait_s) if run_loop else (0, None)
     if is_galaxy_scan_busy_error(exc_txt):
         logger.info("[CMD tick %s] Galaxy scan in progress; deferring actions until sweep finishes.", tick_s)
-        return (None, max(2.0, min(4.0, eff_min_interval_s))) if run_loop else (0, None)
+        wait_sw = max(2.0, min(4.0, eff_min_interval_s))
+        report_commander_telemetry_safe(
+            api, wake_seconds=wait_sw, wake_reason="deferred behind galaxy sweep", sweep_deferred=True
+        )
+        return (None, wait_sw) if run_loop else (0, None)
     if run_loop and is_connection_refused_error(exc, exc_txt):
         reconnected = wait_for_api_reconnect(
             api,

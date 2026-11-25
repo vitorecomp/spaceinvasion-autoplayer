@@ -26,6 +26,7 @@ Generated automatically from `CommandRegistry`.
 | `colonize` | Yes | Yes | `ColonizeParams` | Send a colony ship to settle target coordinates. |
 | `colony_candidates` | No | No | `ColonyCandidatesParams` | List graded uninhabited colony candidates and colonization attempt stats. |
 | `combat_overview` | No | No | `PlanetViewParams` | Summarize planet fleet/defense combat strength and raid targets. |
+| `commander_telemetry` | No | No | `CommanderTelemetryParams` | Record live Commander wake schedule and sweep-deferred tick events without Chrome lock. |
 | `config` | No | No | `ConfigParams` | Return the active StrategyConfig snapshot. |
 | `config_optimizer_get` | No | No | `ConfigOptimizerGetParams` | Read active Config Optimizer result and run history. |
 | `config_optimizer_run` | No | Yes | `ConfigOptimizerRunParams` | Start or synchronously execute a Config Optimizer run. |
@@ -314,6 +315,16 @@ Summarize planet fleet/defense combat strength and raid targets.
 | --- | --- | :---: | --- | --- |
 | `planet_id` | `object` | No | `None` | — |
 | `refresh` | `bool` | No | `False` | — |
+
+## `commander_telemetry`
+
+Record live Commander wake schedule and sweep-deferred tick events without Chrome lock.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `wake_seconds` | `float | None` | No | `None` | min=0.0, max=86400.0 |
+| `wake_reason` | `str` | No | `''` | — |
+| `sweep_deferred` | `bool` | No | `False` | — |
 
 ## `config`
 

@@ -1,5 +1,5 @@
 import React from "react";
-import type { GateLedgerEventData } from "../../types/api";
+import type { CommanderFlowData, GateLedgerEventData } from "../../types/api";
 import { finiteNum, fmtInt, fmtRate } from "../../utils/formatters";
 import {
   formatGateActionKinds,
@@ -117,6 +117,22 @@ export interface DashboardTelemetryPanelProps {
   dashPtsHrText: string;
   dashSpiceHrText: string;
   latestGate?: GateLedgerEventData | null;
+  commanderFlow?: CommanderFlowData | null;
+}
+
+function fmtFlowRate(val: unknown): string {
+  const n = finiteNum(val, null);
+  return n === null ? "—" : n.toFixed(1);
+}
+
+function fmtFlowMinutes(val: unknown): string {
+  const n = finiteNum(val, null);
+  return n === null ? "—" : `${n.toFixed(1)}m`;
+}
+
+function fmtWakeSec(val: unknown): string {
+  const n = finiteNum(val, null);
+  return n === null ? "—" : `${Math.round(n)}s`;
 }
 
 export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = ({
@@ -132,8 +148,10 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
   dashPtsHrText,
   dashSpiceHrText,
   latestGate = null,
+  commanderFlow = null,
 }) => {
   const gateEntry = normalizeGateEntry(latestGate);
+  const flowWakeTitle = commanderFlow?.current_wake_reason || undefined;
   return (
   <article className="hud-window">
     <div className="window-bar">
@@ -233,6 +251,23 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
             {gateEntry.requested_page || "—"} · {formatGatePagesSummary(gateEntry)} · prev{" "}
             {formatGateDuration(gateEntry.seconds_since_previous_gate_cleared)} · acts{" "}
             {formatGateActionKinds(gateEntry.last_executed_action_kinds)}
+          </span>
+        </div>
+      ) : null}
+      {commanderFlow ? (
+        <div className="dash-latest-gate tabular" id="dash-commander-flow" title={flowWakeTitle}>
+          <span className="dash-latest-gate-tag">CMD FLOW</span>
+          <span>
+            {fmtFlowRate(commanderFlow.actions_per_hour)} acts/h ·{" "}
+            {fmtFlowRate(commanderFlow.raids_per_hour)} raids/h · raid wait{" "}
+            {fmtFlowMinutes(commanderFlow.raid_wait_median_minutes)}/
+            {fmtFlowMinutes(commanderFlow.raid_wait_p90_minutes)} (p90) · sweep-def{" "}
+            {fmtInt(commanderFlow.sweep_deferred_ticks_24h ?? 0)} · gal views{" "}
+            {fmtInt(commanderFlow.galaxy_views_since_gate ?? 0)} · wake{" "}
+            {fmtWakeSec(commanderFlow.current_wake_seconds)}
+            {commanderFlow.quiet_hours_active
+              ? ` · QUIET (${commanderFlow.quiet_hours_utc || "UTC"})`
+              : ""}
           </span>
         </div>
       ) : null}

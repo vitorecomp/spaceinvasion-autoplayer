@@ -8,6 +8,7 @@ import logging
 
 import requests
 
+from backend.core.action_priority import action_value_tier
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import PlannedAction
 from backend.core.redaction import format_clean_error, redact_sensitive
@@ -74,6 +75,16 @@ def _send_action_command(
     return {str(k): v for k, v in res.items()}, None
 
 
+_STATUS_RECOMPUTE_KEYS: tuple[str, ...] = (
+    "building_upgrades",
+    "transmitter_status",
+    "alien_status",
+    "merchant_status",
+    "space_pass_status",
+    "specialization",
+)
+
+
 def _handle_failed_execution(
     ready: PlannedAction,
     res_dict: Mapping[str, object],
@@ -88,8 +99,7 @@ def _handle_failed_execution(
     if ready.kind in FLEET_ACTION_KINDS and (
         "no ship input fields found on internalfleet" in fail_msg_l or "nofleet" in fail_msg_l
     ):
-        pid_busy = safe_cmd_int(ready.planet_id, 0)
-        if pid_busy > 0:
+        if (pid_busy := safe_cmd_int(ready.planet_id, 0)) > 0:
             active_fsc[pid_busy] = max(active_fsc.get(pid_busy, 0.0), 90.0)
         if isinstance(raw_st, Mapping):
             state = decode_matching_state(raw_st, state)
@@ -97,17 +107,7 @@ def _handle_failed_execution(
     if isinstance(raw_st, Mapping):
         state = decode_matching_state(raw_st, state)
         return state, recompute(state, cur_mq)
-    if any(
-        isinstance(res_dict.get(k), Mapping)
-        for k in (
-            "building_upgrades",
-            "transmitter_status",
-            "alien_status",
-            "merchant_status",
-            "space_pass_status",
-            "specialization",
-        )
-    ):
+    if any(isinstance(res_dict.get(k), Mapping) for k in _STATUS_RECOMPUTE_KEYS):
         return state, recompute(state, cur_mq)
     return state, actions
 
@@ -123,6 +123,28 @@ def _has_parallel_build_candidate(
         and action_dedup_key(a) not in attempted
         for a in actions
     )
+
+
+def _record_executed_side_effects(
+    ready: PlannedAction,
+    res_dict: Mapping[str, object],
+    api: CommanderApiLike,
+    state: GameStateCmdLike,
+    actions: Sequence[PlannedAction],
+    built_planets: set[int],
+    ordered_shipyards: set[int],
+    attempted_keys: set[ActionDedupKey],
+    can_refresh_parallel: bool,
+) -> GameStateCmdLike:
+    if ready.kind in PARALLEL_BUILD_KINDS and (pid_built := safe_cmd_int(ready.planet_id, 0)) > 0:
+        built_planets.add(pid_built)
+    elif ready.kind == "BUILD_SHIP" and (pid_ship := safe_cmd_int(ready.planet_id, 0)) > 0:
+        ordered_shipyards.add(pid_ship)
+    raw_st = res_dict.get("state")
+    if isinstance(raw_st, Mapping):
+        return decode_matching_state(raw_st, state)
+    need_refresh = can_refresh_parallel or _has_parallel_build_candidate(actions, built_planets, attempted_keys)
+    return api.get_state(include_buildings=False) if need_refresh else state
 
 
 def execute_tick_batch(
@@ -143,7 +165,8 @@ def execute_tick_batch(
     actual_action: PlannedAction | None = None
     actual_result: dict[str, object] | None = None
     after_live = False
-    acted = failed_attempts = build_streak = 0
+    acted = failed_attempts = build_streak = tier1_before_raid = 0
+    raid_attempted_in_tick = False
     max_failures = max(6, max_actions * 2)
     streak_max = max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2)))
     attempted_keys: set[ActionDedupKey] = set()
@@ -156,6 +179,11 @@ def execute_tick_batch(
         only_parallel = acted >= max_actions
         if (only_parallel and (not allow_parallel or acted >= parallel_cap)) or failed_attempts >= max_failures:
             break
+        reserve_raid = (
+            not only_parallel
+            and not raid_attempted_in_tick
+            and (tier1_before_raid >= 2 or (max_actions > 1 and acted == max_actions - 1))
+        )
         ready = pick_next_ready_action(
             actions,
             attempted_keys,
@@ -165,10 +193,15 @@ def execute_tick_batch(
             build_streak=build_streak,
             build_streak_max=streak_max,
             idle_shipyard_pids=idle_shipyard_planet_ids(state) - ordered_shipyards if is_ai_planner else frozenset(),
+            reserve_raid_slot=reserve_raid,
         )
         if ready is None:
             break
         attempted_keys.add(action_dedup_key(ready))
+        if ready.kind == "ATTACK":
+            raid_attempted_in_tick = True
+        elif not raid_attempted_in_tick and action_value_tier(ready) == 1:
+            tier1_before_raid += 1
         actual_action = ready
         res_dict, sweep_blocked = _send_action_command(api, ready, live=live, acted=acted)
         if sweep_blocked is not None:
@@ -198,20 +231,18 @@ def execute_tick_batch(
             actions = recompute(state, cur_mq)
             continue
         after_live = True
-        if ready.kind in PARALLEL_BUILD_KINDS and (pid_built := safe_cmd_int(ready.planet_id, 0)) > 0:
-            built_planets.add(pid_built)
-        elif ready.kind == "BUILD_SHIP" and (pid_ship := safe_cmd_int(ready.planet_id, 0)) > 0:
-            ordered_shipyards.add(pid_ship)
-        need_refresh = acted < max_actions or (
-            allow_parallel
-            and acted < parallel_cap
-            and _has_parallel_build_candidate(actions, built_planets, attempted_keys)
+        need_par_check = allow_parallel and acted < parallel_cap
+        state = _record_executed_side_effects(
+            ready,
+            res_dict,
+            api,
+            state,
+            actions if need_par_check else (),
+            built_planets,
+            ordered_shipyards,
+            attempted_keys,
+            acted < max_actions,
         )
-        raw_st = res_dict.get("state")
-        if isinstance(raw_st, Mapping):
-            state = decode_matching_state(raw_st, state)
-        elif need_refresh:
-            state = api.get_state(include_buildings=False)
         actions = recompute(state, cur_mq)
 
     return state, actions, actual_action, actual_result, outcomes, after_live
@@ -314,10 +345,20 @@ def run_commander_tick(
         outcomes.append(actual_result)
 
     next_action = pick_next_action(actions, actual_action, after_live_execution=after_live)
-    if next_action is not None and not next_action.executable_now and any(a.executable_now for a in actions):
-        next_ready = next((a for a in actions if a.executable_now), None)
-        if next_ready is not None:
-            next_action = next_ready
+    skip_keys: set[ActionDedupKey] = (
+        {action_dedup_key(actual_action)} if (not after_live and actual_action is not None) else set()
+    )
+    best_ready = pick_next_ready_action(
+        actions,
+        skip_keys,
+        set(),
+        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
+        idle_shipyard_pids=idle_shipyard_planet_ids(state)
+        if normalize_planner_mode(cfg.planner_mode) == "ai_planner"
+        else frozenset(),
+    )
+    if best_ready is not None:
+        next_action = best_ready
     return state, actual_action, actual_result, next_action, outcomes
 
 

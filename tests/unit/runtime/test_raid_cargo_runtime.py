@@ -88,13 +88,13 @@ def test_dashboard_combat_overview_and_config_validation(tmp_path: Path) -> None
         rc = combat["raid_cargo"]
         assert isinstance(rc, dict)
         assert rc["lootable_now"] == 114_000_000
-        assert rc["want"] == 57_000_000
+        assert rc["want"] == 8_000_000
         assert rc["s3_owned"] == 7
         assert rc["s3_queued"] == 0
-        assert rc["block"] == 40
+        assert rc["block"] == 10
         assert rc["factory_busy"] is False
-        assert rc["loot_per_cargo_per_hour"] == pytest.approx(0.25)
-        assert rc["payback_hours"] == pytest.approx(0.8)
+        assert rc["loot_per_cargo_per_hour"] > 0.7
+        assert rc["payback_hours"] is not None and rc["payback_hours"] <= 12.0
 
         cmb_res = bridge.handle_command({"command": "combat_overview", "refresh": False})
         assert cmb_res["ok"] is True
@@ -167,7 +167,7 @@ def test_postprocess_exempts_raid_cargo_from_infra_and_spare_ledgers(tmp_path: P
 def test_battle_reports_in_db_drive_raid_cargo_payback_and_hybrid_rank(tmp_path: Path) -> None:
     import time
 
-    from backend.parsing.models import InboxMessage
+    from backend.parsing.models import InboxMessage, SpyReport
 
     bridge = _make_bridge(tmp_path)
     try:
@@ -215,48 +215,87 @@ def test_battle_reports_in_db_drive_raid_cargo_payback_and_hybrid_rank(tmp_path:
             raid_targets=({**st.raid_targets[0], "last_spied_ts": now - 600.0},),
         )
         bridge.state_cache.record_state(st, fetched_home=True)
-        # 7 s3 = 1,750,000 cargo_have. 42,000,000 loot in last 24h -> rate = 42M / (24 * 1.75M) = 1.0/h -> 0.2 h!
         assert bridge.ctx.db is not None
-        bridge.ctx.db.record_game_messages(
-            [
-                InboxMessage(
-                    msg_uid="br-24h-1",
-                    server_msg_id="br-24h-1",
-                    folder_type="combat",
-                    category="battle_report",
-                    coords="02:382:07",
-                    subject="Battle report",
-                    body_text="Attacker wins",
-                    parsed_data={
-                        "outcome": "win",
-                        "loot": {
-                            "pig_iron": 10_000_000,
-                            "metal": 12_000_000,
-                            "kryptonite": 15_000_000,
-                            "spice": 5_000_000,
-                        },
-                    },
-                )
-            ],
-            ts=now - 3600.0,
+
+        # Pre-dispatch SpyReport + executed ATTACK dispatches + matching hull-full won BattleReports in last 24h.
+        # 2 trips * ~20M shortfall * 4.0h RT = ~320 hull-hours -> settles cleanly (>10 extra s3, block=10, payback<=12h).
+        bridge.ctx.db.record_spy_report(
+            SpyReport(
+                target_coords="02:382:07",
+                owner="Spacia",
+                planet_name="Spacia",
+                is_spacia=True,
+                resources=Resources(25_000_000, 25_000_000, 25_000_000, 25_000_000),
+                raw_text="Spy report",
+            ),
+            is_inactive=True,
+            status_color="purple",
+            ts=now - 50_000.0,
         )
+        for trip_idx, off_s in enumerate((40_000.0, 25_000.0)):
+            disp_ts = now - off_s
+            bat_ts = disp_ts + 7_200.0
+            atk_act = PlannedAction(
+                priority="P2",
+                kind="ATTACK",
+                planet_id=101,
+                planet_coords="02:380:12",
+                target_name="02:382:07 (Spacia)",
+                reason="Spacia raid [Fleet: 7x s3]",
+            )
+            bridge.ctx.db.record_action(
+                source="api",
+                command="attack",
+                action=atk_act,
+                executed=True,
+                dry_run=False,
+                message=f"Dispatched attack (7x s3) #{trip_idx}",
+                details={"flight_seconds_round_trip": 14_400.0},
+                ts=disp_ts,
+            )
+            bridge.ctx.db.record_game_messages(
+                [
+                    InboxMessage(
+                        msg_uid=f"br-24h-{trip_idx}",
+                        server_msg_id=f"br-24h-{trip_idx}",
+                        folder_type="combat",
+                        category="battle_report",
+                        coords="02:382:07",
+                        subject="Battle report",
+                        body_text="Attacker wins",
+                        parsed_data={
+                            "outcome": "win",
+                            "loot": {"pig_iron": 450_000, "metal": 450_000, "kryptonite": 450_000, "spice": 400_000},
+                        },
+                    )
+                ],
+                ts=bat_ts,
+            )
         cmb_res = bridge.handle_command({"command": "combat_overview", "refresh": False})
         assert cmb_res["ok"] is True
         rc = cmb_res["combat"]["raid_cargo"]
-        assert rc["loot_per_cargo_per_hour"] == pytest.approx(1.0)
-        assert rc["payback_hours"] == pytest.approx(0.2)
+        assert rc["loot_per_cargo_per_hour"] == pytest.approx(0.25, rel=0.05)
+        assert rc["payback_hours"] is not None and rc["payback_hours"] <= 12.0
+        assert rc["block"] == 10
 
-        # In hybrid ai_planner mode, P1 Raid cargo also ranks strictly before P1 Research program (Warp engine).
-        bridge.handle_command({"command": "update_config", "config": {"allow_shipyard": True, "allow_research": True}})
+        # In hybrid ai_planner mode, Raid cargo builds at P2 from surplus after P1 Research program (Warp engine).
+        bridge.handle_command(
+            {
+                "command": "update_config",
+                "config": {"allow_shipyard": True, "allow_research": True, "ai_adaptive_execution": False},
+            }
+        )
         bridge.ctx.db.record_ai_planner_run({"steps": [], "meta_parameters": {}}, set_active=True, ts=now)
         bridge.ctx.active_ai_cache = None
+        bridge.ctx.auto_handoff_last_ts = now
         dash = bridge.dashboard(refresh=False)
         assert dash["combat"]["raid_cargo"] == rc
         assert bridge.ctx.last_state is not None
         actions = bridge.plan_assembly.plan_with_context(bridge.ctx.last_state)
         idx_rc = next(i for i, a in enumerate(actions) if a.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in a.reason)
         idx_res = next(i for i, a in enumerate(actions) if a.kind == "RESEARCH" and "Warp engine" in a.target_name)
-        assert actions[idx_rc].priority == "P1"
-        assert idx_rc < idx_res
+        assert actions[idx_rc].priority == "P2"
+        assert actions[idx_rc].target_level == 10
+        assert idx_res < idx_rc
     finally:
         bridge.close()

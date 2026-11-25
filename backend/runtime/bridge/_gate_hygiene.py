@@ -15,8 +15,13 @@ from weakref import WeakKeyDictionary
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_page_floor import (
+    arm_galaxy_views_since_gate,
+    compute_galaxy_views_since_gate,
     compute_prior_boots_pages_from_samples,
+    hydrate_galaxy_views_since_gate,
+    parse_optional_gate_count,
     query_prior_boots_pages_db,
+    serialize_galaxy_views_since_gate,
 )
 from backend.runtime.bridge._helpers import (
     bounded_api_str,
@@ -78,6 +83,7 @@ def arm_post_gate_hygiene(ctx: BridgeContext, *, cleared_ts: float | None = None
         rt.pages_since_gate_cleared_base = 0
         rt.pages_since_gate_cleared_gate_ts = eff_cleared
         rt.gate_cleared_limiter_baseline = cur_views
+    arm_galaxy_views_since_gate(ctx, cleared_ts=eff_cleared)
 
 
 def clear_post_gate_deferred_syncs(ctx: BridgeContext) -> None:
@@ -212,6 +218,7 @@ def serialize_gate_hygiene_state(
         "pages_since_gate_cleared": pages_since,
         "pages_since_gate_cleared_gate_ts": gate_ts,
         "page_views_hour_buckets": ctx.page_limiter.hour_view_buckets(now_wall=now_wall),
+        **serialize_galaxy_views_since_gate(ctx),
     }
 
 
@@ -246,6 +253,7 @@ def hydrate_gate_hygiene_state(
         rt.pages_since_gate_cleared_base = pages_since
         rt.pages_since_gate_cleared_gate_ts = gate_ts
         rt.gate_cleared_limiter_baseline = cur_total
+    hydrate_galaxy_views_since_gate(ctx, rt_data)
 
     raw_buckets = rt_data.get("page_views_hour_buckets")
     if isinstance(raw_buckets, Sequence) and not isinstance(raw_buckets, (str, bytes)):
@@ -294,18 +302,9 @@ def format_gate_ledger_entry(
     if isinstance(raw_since, (int, float)) and not isinstance(raw_since, bool) and math.isfinite(float(raw_since)):
         since_val = round(max(0.0, float(raw_since)), 3)
     pv_val = max(0, safe_api_int(det.get("page_views_last_60s"), 0))
-    raw_hour = det.get("pages_last_hour")
-    hour_val = (
-        max(0, safe_api_int(raw_hour, 0))
-        if isinstance(raw_hour, (int, float)) and not isinstance(raw_hour, bool)
-        else None
-    )
-    raw_since_pages = det.get("pages_since_previous_gate")
-    since_pages_val = (
-        max(0, safe_api_int(raw_since_pages, 0))
-        if isinstance(raw_since_pages, (int, float)) and not isinstance(raw_since_pages, bool)
-        else None
-    )
+    hour_val = parse_optional_gate_count(det.get("pages_last_hour"))
+    since_pages_val = parse_optional_gate_count(det.get("pages_since_previous_gate"))
+    gal_views_val = parse_optional_gate_count(det.get("galaxy_views_since_gate"))
     kinds = normalize_recent_action_kinds(det.get("last_executed_action_kinds"))
     return {
         "ts": round(max(0.0, safe_api_float(ts, 0.0)), 3),
@@ -318,6 +317,7 @@ def format_gate_ledger_entry(
         "page_views_last_60s": pv_val,
         "pages_last_hour": hour_val,
         "pages_since_previous_gate": since_pages_val,
+        "galaxy_views_since_gate": gal_views_val,
         "last_executed_action_kinds": kinds,
     }
 
@@ -374,6 +374,7 @@ __all__ = [
     "build_hygiene_runtime_payload",
     "build_post_gate_sync_eligibility",
     "clear_post_gate_deferred_syncs",
+    "compute_galaxy_views_since_gate",
     "compute_pages_last_hour",
     "compute_pages_since_previous_gate",
     "compute_prior_boots_pages_from_samples",

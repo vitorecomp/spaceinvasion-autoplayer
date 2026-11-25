@@ -5,6 +5,7 @@ import {
   CONFIG_BOOL_KEYS,
   CONFIG_GROUPS,
   CONFIG_NUMBER_DEFAULTS,
+  CONFIG_TEXT_DEFAULTS,
 } from "./configSchema";
 
 export function fmtShortUpdated(tsSec: unknown): string {
@@ -36,6 +37,10 @@ export function buildFormStateFromConfig(
   for (const [nKey, defVal] of Object.entries(CONFIG_NUMBER_DEFAULTS)) {
     const v = cfg && cfg[nKey] != null ? cfg[nKey] : defVal;
     out[nKey] = String(v);
+  }
+  for (const [tKey, defVal] of Object.entries(CONFIG_TEXT_DEFAULTS)) {
+    const v = cfg && cfg[tKey] != null ? cfg[tKey] : defVal;
+    out[tKey] = String(v ?? "");
   }
   return out;
 }
@@ -107,6 +112,13 @@ export function collectConfigSavePayload(formValues: Record<string, any>): {
       const parsed = safeFiniteNumber(raw, null);
       payload[numField] = parsed !== null ? parsed : raw;
     }
+  }
+
+  for (const txtField of Object.keys(CONFIG_TEXT_DEFAULTS)) {
+    const inp = readEl(`cfg-${txtField}`);
+    const raw = inp ? String(inp.value ?? "").trim() : String(formValues[txtField] ?? "").trim();
+    syncedForm[txtField] = raw;
+    payload[txtField] = raw;
   }
 
   return { syncedForm, payload, plannerModeVal };

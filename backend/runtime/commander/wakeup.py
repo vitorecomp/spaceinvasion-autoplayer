@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import re
 
+from backend.core.action_priority import is_high_value_action
 from backend.runtime.commander._types import (
     BotControlSnapshot,
     CommanderConfigLike,
@@ -13,6 +14,7 @@ from backend.runtime.commander._types import (
 )
 from backend.runtime.commander.errors import (
     is_captcha_error,
+    safe_cmd_int,
     safe_cmd_str,
     safe_finite_float,
 )
@@ -166,6 +168,29 @@ def parse_bot_control_snapshot(
     )
 
 
+HIGH_VALUE_WAKE_SECONDS: float = 30.0
+FILLER_WAKE_SECONDS: float = 60.0
+QUIET_FILLER_WAKE_SECONDS: float = 300.0
+IDLE_WAKE_MIN_SECONDS: float = 300.0
+
+
+def _executed_spy_tier(outcomes: Sequence[Mapping[str, object]]) -> str:
+    found_any = False
+    for out in outcomes:
+        if not isinstance(out, Mapping) or not bool(out.get("executed")):
+            continue
+        cmd_s = safe_cmd_str(out.get("command")).lower()
+        act_m = out.get("action")
+        kind_s = safe_cmd_str(act_m.get("kind") if isinstance(act_m, Mapping) else "").upper()
+        if cmd_s != "spy" and kind_s != "SPY":
+            continue
+        found_any = True
+        rsn_l = safe_cmd_str(act_m.get("reason") if isinstance(act_m, Mapping) else "").lower()
+        if "pre-raid" in rsn_l or "safety spy" in rsn_l or "tutorial spy" in rsn_l:
+            return "high"
+    return "filler" if found_any else ""
+
+
 def compute_next_wakeup_seconds(
     state: GameStateCmdLike | None,
     next_action: PlannedActionCmdLike | None,
@@ -174,29 +199,41 @@ def compute_next_wakeup_seconds(
     min_interval_s: float = 120.0,
     max_idle_s: float = 900.0,
     fleet_slot_cooldowns: Mapping[int, float] | None = None,
+    quiet_hours_active: bool = False,
 ) -> tuple[float, str]:
-    """Compute exact seconds until next batch wakeup so pages are only visited when ready to act."""
+    """Compute dynamic wake seconds: 30s high-value, 60s filler (300s quiet), 300-900s idle/timers."""
     floor_s = max(0.01, float(min_interval_s))
     cap_s = max(floor_s, float(max_idle_s))
 
     slot_busy_seen = False
     for out in outcomes:
-        if not isinstance(out, Mapping):
+        if not isinstance(out, Mapping) or bool(out.get("executed")):
             continue
-        if bool(out.get("executed")):
-            cmd_s = safe_cmd_str(out.get("command")).lower()
-            act_m = out.get("action")
-            kind_s = safe_cmd_str(act_m.get("kind") if isinstance(act_m, Mapping) else "").upper()
-            if cmd_s == "spy" or kind_s == "SPY":
-                return floor_s, "awaiting spy report & next batch"
-        else:
-            out_msg_l = safe_cmd_str(out.get("message", "")).lower()
-            if (
-                "no ship input fields found on internalfleet" in out_msg_l
-                or "nofleet" in out_msg_l
-                or "fleet slots busy" in out_msg_l
-            ):
-                slot_busy_seen = True
+        out_msg_l = safe_cmd_str(out.get("message", "")).lower()
+        if (
+            "no ship input fields found on internalfleet" in out_msg_l
+            or "nofleet" in out_msg_l
+            or "fleet slots busy" in out_msg_l
+        ):
+            slot_busy_seen = True
+
+    if next_action is not None and next_action.executable_now:
+        t_lbl = safe_cmd_str(next_action.target_name, next_action.kind)
+        if is_high_value_action(next_action):
+            return min(floor_s, HIGH_VALUE_WAKE_SECONDS), f"high-value batch ({next_action.kind}: {t_lbl})"
+        if quiet_hours_active:
+            return min(
+                cap_s, max(floor_s, QUIET_FILLER_WAKE_SECONDS)
+            ), f"quiet-hours filler ({next_action.kind}: {t_lbl})"
+        return min(floor_s, FILLER_WAKE_SECONDS), f"filler batch ({next_action.kind}: {t_lbl})"
+
+    spy_tier = _executed_spy_tier(outcomes)
+    if spy_tier == "high":
+        return min(floor_s, HIGH_VALUE_WAKE_SECONDS), "awaiting pre-raid spy report"
+    if spy_tier == "filler":
+        if quiet_hours_active:
+            return min(cap_s, max(floor_s, QUIET_FILLER_WAKE_SECONDS)), "quiet-hours spy report wake"
+        return min(floor_s, FILLER_WAKE_SECONDS), "awaiting spy report & next batch"
 
     cand_waits: list[tuple[float, str]] = []
     fsc_vals = [
@@ -208,9 +245,7 @@ def compute_next_wakeup_seconds(
 
     if next_action is not None:
         t_lbl = safe_cmd_str(next_action.target_name, next_action.kind)
-        if next_action.executable_now:
-            cand_waits.append((floor_s, f"next batch ({next_action.kind}: {t_lbl})"))
-        elif "[Hold: fleet slots busy / returning]" in safe_cmd_str(next_action.reason):
+        if "[Hold: fleet slots busy / returning]" in safe_cmd_str(next_action.reason):
             cand_waits.append((max(floor_s, 90.0), f"fleet slots returning ({t_lbl})"))
         else:
             w_sec = safe_finite_float(next_action.wait_seconds)
@@ -231,4 +266,17 @@ def compute_next_wakeup_seconds(
     if cand_waits:
         best_s, best_reason = min(cand_waits, key=lambda item: item[0])
         return min(max(floor_s, best_s), cap_s), best_reason
-    return floor_s, "batch interval"
+    return min(cap_s, max(floor_s, IDLE_WAKE_MIN_SECONDS)), "idle (nothing ready)"
+
+
+def resolve_wake_bounds(
+    strategy_cfg: CommanderConfigLike,
+    *,
+    has_cli_interval: bool,
+    cli_interval_s: float,
+) -> tuple[float, float]:
+    """Compute effective `(min_interval_s, max_idle_s)` from CLI override or resolved `strategy_cfg`."""
+    cfg_batch_s = max(5.0, min(86400.0, float(safe_cmd_int(strategy_cfg.action_batch_interval_seconds, 120))))
+    eff_min_s = cli_interval_s if has_cli_interval else cfg_batch_s
+    eff_max_s = eff_min_s if (has_cli_interval and cli_interval_s < 5.0) else max(eff_min_s, 900.0)
+    return eff_min_s, eff_max_s

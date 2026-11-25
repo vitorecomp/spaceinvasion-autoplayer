@@ -24,6 +24,7 @@ from backend.session.executor._fleet_errors import log_fleet_diag, pick_send_fle
 from backend.session.executor._fleet_radio import collect_available_mission_radio_values, match_mission_radio
 from backend.session.executor._fleet_step1 import pace_and_mark_nav
 from backend.session.executor._fleet_step2_checks import build_missing_radio_result
+from backend.session.executor._fleet_step2_escape import fill_escape_step2_cargo
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult
 
@@ -249,16 +250,23 @@ def submit_step2_launch(
                 )
             if not mission_radio.is_selected():
                 safe_click(client, mission_radio)
-            if (
-                mission_kind in ("TRANSPORT", "TELEPORT")
-                and cargo_resources is not None
-                and not cargo_resources.is_zero()
-            ):
-                cargo_err = _fill_step2_cargo_or_abort(
-                    ctx, client, action=action, form_css=form_css, tname_s=tname_s, cargo_resources=cargo_resources
-                )
-                if cargo_err is not None:
-                    return None, cargo_err
+            if cargo_resources is not None and not cargo_resources.is_zero():
+                if mission_kind in ("TRANSPORT", "TELEPORT"):
+                    cargo_err = _fill_step2_cargo_or_abort(
+                        ctx, client, action=action, form_css=form_css, tname_s=tname_s, cargo_resources=cargo_resources
+                    )
+                    if cargo_err is not None:
+                        return None, cargo_err
+                elif mission_kind == "ESCAPE":
+                    fill_escape_step2_cargo(
+                        ctx,
+                        client,
+                        form_css=form_css,
+                        tname_s=tname_s,
+                        cargo_resources=cargo_resources,
+                        available_inputs=_collect_cargo_input_names(send_soup, form_css),
+                        fill_fn=fill_transport_cargo_inputs,
+                    )
             launch_btn = client.driver.find_element(By.CSS_SELECTOR, launch_css)
             if not paced2:
                 nav_token2 = pace_and_mark_nav(ctx, client)

@@ -144,6 +144,7 @@ describe("Top-bar notification badge, auto-opened HelpAlertModal, and Notificati
           page_views_last_60s: 6,
           pages_last_hour: 142,
           pages_since_previous_gate: 2180,
+          galaxy_views_since_gate: 473,
           last_executed_action_kinds: ["BUILD", "SPY", "TRANSPORT"],
         },
       });
@@ -226,6 +227,7 @@ describe("Top-bar notification badge, auto-opened HelpAlertModal, and Notificati
       expect(ledger.textContent).toContain("12m 5s");
       expect(ledger.textContent).toContain("142");
       expect(ledger.textContent).toContain("2,180");
+      expect(ledger.textContent).toContain("473");
       expect(ledger.textContent).toContain("BUILD");
     });
 

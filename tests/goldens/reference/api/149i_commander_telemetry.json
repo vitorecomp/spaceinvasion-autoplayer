@@ -1,0 +1,33 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "commander_telemetry",
+   "sweep_deferred": false,
+   "wake_reason": "high-value batch",
+   "wake_seconds": 30.0
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "command": "commander_telemetry",
+  "commander_flow": {
+   "actions_24h": 2,
+   "actions_per_hour": 60.0,
+   "current_wake_reason": "high-value batch",
+   "current_wake_seconds": 30.0,
+   "galaxy_views_since_gate": 4,
+   "quiet_hours_active": false,
+   "quiet_hours_utc": "",
+   "raid_wait_median_minutes": null,
+   "raid_wait_p90_minutes": null,
+   "raid_wait_samples": 0,
+   "raids_24h": 0,
+   "raids_per_hour": 0.0,
+   "running_hours_24h": 0.03,
+   "sweep_deferred_ticks_24h": 0
+  },
+  "ok": true
+ }
+}

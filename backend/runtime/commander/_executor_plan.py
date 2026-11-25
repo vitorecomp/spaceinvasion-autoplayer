@@ -9,6 +9,11 @@ from typing import cast
 
 import requests
 
+from backend.core.action_priority import (
+    ai_tick_rank_key,
+    collect_waiting_raid_coords,
+    extract_attack_rph,
+)
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import (
@@ -116,41 +121,14 @@ def _ai_tick_rank(
     act: PlannedActionCmdLike,
     built_pids: set[int],
     idle_shipyard_pids: frozenset[int] = frozenset(),
-) -> tuple[int, int, int, int]:
-    pr = _PRIO_RANK.get(str(act.priority or "").upper(), 9)
-    if pr == 0:
-        return (0, 0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2), 0, 0)
-    is_manual = 0 if act.manual_queue_id is not None else 1
-    if pr == 1:
-        if act.kind == "THROTTLE_BUILDING":
-            rsn_l = safe_cmd_str(act.reason).lower()
-            if "negative energy" in rsn_l or "metal storage full" in rsn_l or "metal overflow cleared" in rsn_l:
-                return (1, 0, 0, 0)
-            return (1, is_manual, 4, 0)
-        if act.kind == "ABANDON_COLONY":
-            return (1, is_manual, 0, 0)
-        if act.kind == "SPECIALIZATION_SPEND":
-            return (1, is_manual, 0, 1)
-        if act.kind in PARALLEL_BUILD_KINDS:
-            pid_v = safe_cmd_int(act.planet_id, 0)
-            return (1, is_manual, 1, 1 if pid_v in built_pids else 0)
-        if act.kind == "RESEARCH":
-            return (1, is_manual, 1, 1)
-        if act.kind == "BUILD_SHIP":
-            return (1, is_manual, 1, 2)
-        if act.kind == "MERCHANT_TRADE":
-            return (1, is_manual, 2, 0)
-        if act.kind == "TRANSPORT":
-            return (1, is_manual, 3, 0)
-        if act.kind == "SPY":
-            return (1, is_manual, 4, 0)
-        return (1, is_manual, 5, 0)
-    if pr == 2:
-        if act.kind == "BUILD_SHIP" and safe_cmd_int(act.planet_id, 0) in idle_shipyard_pids:
-            return (2, is_manual, -2, 0)
-        if act.kind == "MERCHANT_TRADE":
-            return (2, is_manual, -1, 0)
-    return (pr, is_manual, 0, 0)
+    waiting_raid_coords: frozenset[str] = frozenset(),
+) -> tuple[int, int, int, float, int]:
+    return ai_tick_rank_key(
+        act,
+        built_pids,
+        idle_shipyard_pids=idle_shipyard_pids,
+        waiting_raid_coords=waiting_raid_coords,
+    )
 
 
 def next_build_streak(act: PlannedActionCmdLike, current_streak: int) -> int:
@@ -170,6 +148,7 @@ def pick_next_ready_action(
     build_streak: int = 0,
     build_streak_max: int = 0,
     idle_shipyard_pids: frozenset[int] = frozenset(),
+    reserve_raid_slot: bool = False,
 ) -> PlannedAction | None:
     """Select the next executable, unattempted action for the current tick."""
     candidates = [a for a in cur_actions if a.executable_now and action_dedup_key(a) not in attempted]
@@ -185,13 +164,18 @@ def pick_next_ready_action(
         return None
     if only_parallel_builds:
         return candidates[0]
+    waiting_raids = collect_waiting_raid_coords(cur_actions)
     p0_candidates = [a for a in candidates if _PRIO_RANK.get(str(a.priority or "").upper(), 9) == 0]
     if p0_candidates:
         return (
             p0_candidates[0]
             if not is_ai_planner
-            else min(p0_candidates, key=lambda act: _ai_tick_rank(act, built_pids, idle_shipyard_pids))
+            else min(p0_candidates, key=lambda act: _ai_tick_rank(act, built_pids, idle_shipyard_pids, waiting_raids))
         )
+    if reserve_raid_slot:
+        raid_candidates = [a for a in candidates if a.kind == "ATTACK"]
+        if raid_candidates:
+            return min(raid_candidates, key=lambda act: (-extract_attack_rph(act),))
     pool = candidates
     if build_streak_max > 0 and build_streak >= build_streak_max:
         non_builds = [a for a in candidates if a.kind not in PARALLEL_BUILD_KINDS]
@@ -199,7 +183,7 @@ def pick_next_ready_action(
             pool = non_builds
     if not is_ai_planner:
         return pool[0]
-    return min(pool, key=lambda act: _ai_tick_rank(act, built_pids, idle_shipyard_pids))
+    return min(pool, key=lambda act: _ai_tick_rank(act, built_pids, idle_shipyard_pids, waiting_raids))
 
 
 def sync_active_planet_economy(

@@ -101,6 +101,7 @@
     "window_days": 7
    },
    "per_target": {},
+   "raid_shortfalls": [],
    "shipyard_orders": {},
    "slot_saturation": {
     "attack_samples": 0,

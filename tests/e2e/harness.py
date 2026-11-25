@@ -2022,6 +2022,21 @@ class FakeSpaceInvasionServer:
                         amt = min(int(ap["resources"][idx]), int(cargo.get(rk, 0)))
                         ap["resources"][idx] -= amt
                         dst_p["resources"][idx] += amt
+            elif mission in ("5", "SAVE", "3", "TRANSPORT"):
+                parsed_cargo: dict[str, int] = {}
+                for rk, fkeys in (
+                    ("pig_iron", ("fleet_roh", "roheisen")),
+                    ("metal", ("fleet_met", "metall")),
+                    ("kryptonite", ("fleet_kry", "kryptonit")),
+                    ("spice", ("fleet_spi", "spice")),
+                ):
+                    raw_val = next((form_data.get(fk) for fk in fkeys if form_data.get(fk) is not None), 0)
+                    parsed_cargo[rk] = max(0, int(raw_val or 0))
+                if any(parsed_cargo.values()):
+                    cargo = parsed_cargo
+                    for idx, rk in enumerate(("pig_iron", "metal", "kryptonite", "spice")):
+                        amt = min(int(ap["resources"][idx]), int(cargo.get(rk, 0)))
+                        ap["resources"][idx] -= amt
             self.launched_fleets.append(
                 {
                     "ts": self.clock.time(),

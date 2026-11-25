@@ -20,7 +20,7 @@ from backend.planner.heuristics._assembly_pre import (
 from backend.planner.heuristics._assembly_rank import plan_tutorial_or_economy
 from backend.planner.heuristics._cargo_helpers import (
     hold_program_steps_for_p1_raid_cargo,
-    plan_raid_cargo_action,
+    plan_raid_cargo_actions,
 )
 from backend.planner.heuristics._common import (
     _norm_planet_type,
@@ -128,21 +128,18 @@ def _append_post_economy_phases(
         state, active, planets_to_check, queued_counts, active_queue_full=active_queue_full, cfg=cfg, plan=plan
     )
     if include_combat:
-        raid_cargo_act = plan_raid_cargo_action(
+        raid_cargo_acts = plan_raid_cargo_actions(
             state,
             cfg,
             existing_plan=plan,
             priority_resource_need=priority_resource_need,
             now_ts=now_ts,
         )
-        if raid_cargo_act is not None:
-            plan[:] = [
-                a
-                for a in plan
-                if not (a.kind == "BUILD_SHIP" and a.planet_id == raid_cargo_act.planet_id and a.target_id == 3)
-            ]
-            plan.append(raid_cargo_act)
-            hold_program_steps_for_p1_raid_cargo(state, plan, [raid_cargo_act])
+        if raid_cargo_acts:
+            rc_pids = {a.planet_id for a in raid_cargo_acts}
+            plan[:] = [a for a in plan if not (a.kind == "BUILD_SHIP" and a.planet_id in rc_pids and a.target_id == 3)]
+            plan.extend(raid_cargo_acts)
+            hold_program_steps_for_p1_raid_cargo(state, plan, raid_cargo_acts)
     if include_combat and (
         not tutorial_actions
         or _tutorial_fight_task(state) is not None

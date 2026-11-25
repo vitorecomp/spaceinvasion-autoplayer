@@ -24,7 +24,7 @@ from backend.planner.heuristics._cargo_helpers import (
     _adaptive_execution_enabled,
     _in_flight_ship_counts,
     compute_infra_transport_targets,
-    plan_raid_cargo_action,
+    plan_raid_cargo_actions,
 )
 from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _ship_offer_map
 from backend.planner.heuristics._types import PlannedAction
@@ -49,9 +49,10 @@ def _append_shipyard_target_actions(
     cfg: StrategyConfig,
     *,
     transport_demand: Mapping[str, object] | None,
-    raid_cargo_act: PlannedAction | None,
+    raid_cargo_acts: Sequence[PlannedAction],
     now_ts: float | None,
 ) -> None:
+    rc_pids = {a.planet_id for a in raid_cargo_acts}
     active_pid = getattr(active, "planet_id", None)
     planets_for_ships = list(state_for_plan.planets) if cfg.allow_multi_planet else ([active] if active else [])
     planets_for_ships.sort(key=lambda p: 0 if p.planet_id == active_pid else 1)
@@ -76,7 +77,7 @@ def _append_shipyard_target_actions(
             planet_models=q_models,
             empire_unfinished=emp_unfinished,
         )
-        if raid_cargo_act is not None and planet.planet_id == raid_cargo_act.planet_id:
+        if planet.planet_id in rc_pids:
             target_ships = [a for a in target_ships if not (a.kind == "BUILD_SHIP" and a.target_id == 3)]
         actions.extend(target_ships)
 
@@ -149,15 +150,15 @@ def plan_fleet_and_attack_actions(
 
     actions: list[PlannedAction] = []
     append_hostile_escape_actions(state_for_plan, active, cfg, actions, now_ts=now_ts)
-    raid_cargo_act = plan_raid_cargo_action(
+    raid_cargo_acts = plan_raid_cargo_actions(
         state_for_plan,
         cfg,
         existing_plan=[*existing_plan, *actions],
         priority_resource_need=priority_resource_need,
         now_ts=now_ts,
     )
-    if raid_cargo_act is not None:
-        actions.append(raid_cargo_act)
+    if raid_cargo_acts:
+        actions.extend(raid_cargo_acts)
     combined_context = [*existing_plan, *actions]
     actions.extend(
         _plan_combat_and_raid_actions(
@@ -178,7 +179,7 @@ def plan_fleet_and_attack_actions(
         active,
         cfg,
         transport_demand=transport_demand,
-        raid_cargo_act=raid_cargo_act,
+        raid_cargo_acts=raid_cargo_acts,
         now_ts=now_ts,
     )
     _append_alien_fleet_actions(

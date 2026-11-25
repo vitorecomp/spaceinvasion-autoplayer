@@ -431,8 +431,8 @@ def test_galaxy_stepper_counts_every_load_and_need_based_auto_sweep_caps_and_yie
         assert limiter.total_views() - before_total == 6
         assert cast(dict[str, int], PAGE_LEDGER.snapshot()["by_purpose"]).get("galaxy_sweep", 0) - before_ledger == 6
 
-    # 2) galaxy_block_max_age_minutes validation, stale-only <= 10/tick auto sweep, P0/P1 yield, and 2x P1 starvation bound
-    assert StrategyConfig().galaxy_block_max_age_minutes == 60
+    # 2) galaxy_block_max_age_minutes validation, stale-only <= 10/tick auto sweep, P0/P1 yield, and 1.5x filler floor
+    assert StrategyConfig().galaxy_block_max_age_minutes == 4320
     scanned_live_coords: list[tuple[int, int]] = []
 
     class _SweepClient:
@@ -468,10 +468,10 @@ def test_galaxy_stepper_counts_every_load_and_need_based_auto_sweep_caps_and_yie
 
         now_ts = 1_700_010_000.0
         bridge.ctx.last_state = _make_state(ts=now_ts)
-        # Mark systems 1..5 fresh (10 min < 45 min) and 6..30 stale (60 min: > 45 min, < 2x = 90 min)
+        # Mark systems 1..5 fresh (10 min < 45 min) and 6..30 stale (50 min: > 45 min, < 1.5x = 67.5 min even at +500s)
         assert bridge.ctx.db is not None
         for sys_i in range(1, 31):
-            age_s = 600.0 if sys_i <= 5 else 3600.0
+            age_s = 600.0 if sys_i <= 5 else 3000.0
             bridge.ctx.db.record_galaxy_scan(2, sys_i, [], ts=now_ts - age_s)
 
         with (
@@ -543,14 +543,39 @@ def test_galaxy_stepper_counts_every_load_and_need_based_auto_sweep_caps_and_yie
             assert blocked_gate["executed"] is False
             assert blocked_gate["post_gate_cooldown"] is True
 
-            # 3) After 10-min hold expires, ready P1 only + >= 2x overdue block sweeps up to 10 strictly overdue systems
+            # 3) After 10-min hold expires:
+            #    - High-value P1 (builder/starbase) STILL blocks even when blocks are >= 2x overdue (no 2x P1 override).
+            #    - Filler-only ready work yields 1 block (<= 10 strictly >= 1.5x overdue systems) to the 1.5x filler floor.
             later_ts = now_ts + 500.0
             scanned_live_coords.clear()
+            bridge.ctx.invalidate_dashboard_cache()
             with (
                 patch("backend.runtime.bridge._sweep_finalize.time.time", return_value=later_ts),
                 patch("backend.runtime.bridge._sweep_need.time.time", return_value=later_ts),
                 patch("backend.runtime.bridge._gate_hygiene.time.time", return_value=later_ts),
                 patch.object(bridge.plan_assembly, "plan_with_summary", return_value=([ready_p1], None)),
+            ):
+                still_blocked = bridge.galaxy_sweep.run_galaxy_sweep(
+                    mode="home", dry_run=False, automatic=True, manual=False, delay_range=(0.0, 0.0)
+                )
+            assert still_blocked["executed"] is False
+            assert still_blocked["preempted"] is True
+
+            ready_filler = PlannedAction(
+                priority="P1",
+                kind="SPY",
+                planet_id=801,
+                planet_coords="02:380:12",
+                target_name="[02:381:04] Routine re-spy",
+                reason="Refresh stale spy report",
+                executable_now=True,
+            )
+            bridge.ctx.invalidate_dashboard_cache()
+            with (
+                patch("backend.runtime.bridge._sweep_finalize.time.time", return_value=later_ts),
+                patch("backend.runtime.bridge._sweep_need.time.time", return_value=later_ts),
+                patch("backend.runtime.bridge._gate_hygiene.time.time", return_value=later_ts),
+                patch.object(bridge.plan_assembly, "plan_with_summary", return_value=([ready_filler], None)),
             ):
                 overdue_res = bridge.galaxy_sweep.run_galaxy_sweep(
                     mode="home", dry_run=False, automatic=True, manual=False, delay_range=(0.0, 0.0)

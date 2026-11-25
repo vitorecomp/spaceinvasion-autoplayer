@@ -9,6 +9,7 @@ from backend.db.repos.notifications import format_notification_code, parse_notif
 from backend.runtime.api.handlers._bridge_proto import BridgeApiFacade
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
+from backend.runtime.bridge._commander_flow import record_commander_telemetry_for_ctx
 from backend.runtime.bridge._helpers import (
     bounded_api_str,
     parse_command_int,
@@ -88,6 +89,21 @@ class NotificationsAckAllParams:
 @dataclass(frozen=True)
 class OperatorAlertTestParams:
     """Parameters for sending a test webhook alert."""
+
+
+@dataclass(frozen=True)
+class CommanderTelemetryParams:
+    """Parameters for reporting Commander wake timer and sweep-deferred tick telemetry."""
+
+    wake_seconds: float | None = field(
+        default=None,
+        metadata={"bounds": FieldBounds(min_val=0.0, max_val=86400.0, description="Seconds until next wake")},
+    )
+    wake_reason: str = field(
+        default="",
+        metadata={"bounds": FieldBounds(strip=True, description="Human-readable wake reason")},
+    )
+    sweep_deferred: bool = False
 
 
 def _resolve_paused_override(params: BotControlParams) -> bool | None:
@@ -286,6 +302,21 @@ def _handle_operator_alert_test(
     return sanitize_json_dict(res)
 
 
+def _handle_commander_telemetry(
+    bridge: BridgeApiFacade,
+    params: CommanderTelemetryParams,
+) -> dict[str, object]:
+    """Record live Commander wake schedule and optional sweep-deferred tick count without Chrome lock."""
+    flow = record_commander_telemetry_for_ctx(
+        bridge.ctx,
+        wake_seconds=params.wake_seconds,
+        wake_reason=params.wake_reason,
+        sweep_deferred=bool(params.sweep_deferred),
+    )
+    bridge.ctx.snapshot_dirty = True
+    return sanitize_json_dict({"ok": True, "command": "commander_telemetry", "commander_flow": flow})
+
+
 def register_bot_control_handlers(registry: CommandRegistry[BridgeApiFacade]) -> None:
     """Register all non-browser bot-control, notification, and operator-alert commands."""
     registry.command(
@@ -330,3 +361,10 @@ def register_bot_control_handlers(registry: CommandRegistry[BridgeApiFacade]) ->
         summary="Send a test alert to the configured operator webhook without blocking Chrome.",
         params=OperatorAlertTestParams,
     )(_handle_operator_alert_test)
+    registry.command(
+        "commander_telemetry",
+        needs_browser=False,
+        mutates=False,
+        summary="Record live Commander wake schedule and sweep-deferred tick events without Chrome lock.",
+        params=CommanderTelemetryParams,
+    )(_handle_commander_telemetry)

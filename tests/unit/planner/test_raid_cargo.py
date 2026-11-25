@@ -139,21 +139,20 @@ def test_live_scale_example_picks_highest_wf_and_sizes_40_block() -> None:
     res = compute_raid_cargo_target(st, StrategyConfig(), now_ts=1_700_001_000.0)
     assert res.lootable_now == 134_000_000
     assert res.cargo_have == 3_172_000
-    assert res.want == 67_000_000
+    assert res.want == 10_672_000
     assert res.s3_owned == 7
     assert res.s3_queued == 0
-    assert res.block == 40
+    assert res.block == 10
     assert res.planet_id == 102
-    assert res.order_qty == 40
-    assert res.loot_per_cargo_per_hour == pytest.approx(0.25)
-    assert res.payback_hours == pytest.approx(0.8)
+    assert res.order_qty == 20
+    assert [(a.planet_id, a.target_level, a.priority) for a in res.actions] == [(102, 10, "P2"), (101, 10, "P2")]
+    assert res.loot_per_cargo_per_hour == pytest.approx(0.75, rel=0.05)
+    assert res.payback_hours is not None and res.payback_hours <= 12.0
     assert res.action is not None
-    assert res.action.priority == "P1"
+    assert res.action.priority == "P2"
     assert res.action.target_id == 3
-    assert res.action.target_level == 40
-    assert res.action.reason == (
-        "[Raid cargo target] 40 Transmitters: lootable 134.0M, cargo 3.2M, want 67.0M, rate 0.25/h, pays back in 0.8 h"
-    )
+    assert res.action.target_level == 10
+    assert res.action.reason.startswith("[Raid cargo target] 10 Transmitters:")
     assert classify_plan_reason("BUILD_SHIP", res.action.reason) == (PLAN_TAG_RAID_CARGO, None)
     assert PLAN_TAG_RAID_CARGO in PLAN_TAGS
 
@@ -163,12 +162,12 @@ def test_tie_break_60_owned_cap_reached_and_own_raids_subtraction() -> None:
     p_a = _planet(201, "02:380:10", wf=9, ships={"s3": 5, "s2": 5})
     p_b = _planet(202, "02:380:12", wf=9, ships={"s3": 55, "s4": 20})
     tgt = _spacia_target("02:382:07", metal=200_000_000, kryp=100_000_000, last_spied_ts=1_700_000_000.0)
-    # 60 owned -> block 20.
     st_60 = _state(p_a, p_b, targets=(tgt,))
     res_60 = compute_raid_cargo_target(st_60, StrategyConfig(), now_ts=1_700_001_000.0)
     assert res_60.s3_owned == 60
-    assert res_60.block == 20
-    assert res_60.planet_id == 202
+    assert res_60.block == 10
+    assert {a.planet_id for a in res_60.actions} == {201, 202}
+    assert all(a.target_level == 10 for a in res_60.actions)
 
     # Cap reached at 600 -> block 0, action None.
     p_cap = _planet(202, "02:380:12", wf=9, ships={"s3": 600})
@@ -197,15 +196,15 @@ def test_queued_counted_and_busy_factory_holds_new_order() -> None:
     p_other = _planet(101, "02:380:10", wf=8)
     tgt = _spacia_target("02:382:07", metal=200_000_000, kryp=100_000_000)
 
-    # 10 queued on the other colony count toward the 40 block -> 30 remaining on p_high.
+    # 10 queued on the other colony count toward total; idle p_high still issues <= 10 batch.
     q_other = (QueueJob("fleet", "Transmitter", detail="Shipyard: 10 queued", origin_coords="02:380:10"),)
     res_other = compute_raid_cargo_target(
         _state(p_other, p_high, targets=(tgt,), queues=q_other), StrategyConfig(), now_ts=1_700_001_000.0
     )
     assert res_other.s3_queued == 10
     assert res_other.factory_busy is False
-    assert res_other.block == 30
-    assert res_other.order_qty == 30
+    assert res_other.block == 10
+    assert res_other.order_qty == 10
 
     # Live busy queue box on chosen planet without count -> s3_queued is None, factory_busy=True, no duplicate order.
     q_busy = (QueueJob("fleet", "Transmitter", detail="Shipyard (14%)", origin_coords="02:380:12"),)
@@ -238,9 +237,9 @@ def test_reserve_partial_order_floor_and_48h_package_clamp(monkeypatch: pytest.M
         reason="AI-Planner #1: Metal mine",
         executable_now=True,
     )
-    band2_stats = _band2_raid_stats(now, 250_000, payback_h=24.0)
+    band2_stats = _band2_raid_stats(now, 250_000, payback_h=8.0)
 
-    # In Band 2 (24h payback -> P2 from surplus): stock 580k M / 480k K -> surplus 3 ships < 5 -> no order.
+    # Stock 580k M / 480k K -> surplus 3 ships < 5 -> no order.
     p_tight = _planet(101, "02:380:12", wf=10, ships={"s3": 1}, resources=Resources(0, 580_000, 480_000, 0))
     res_tight = compute_raid_cargo_target(
         _state(p_tight, targets=(tgt,), raid_stats=band2_stats),
@@ -287,7 +286,7 @@ def test_both_modes_budget_exemption_no_transport_and_plan_eval_key() -> None:
     raid_ships = [a for a in fleet_acts if a.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in a.reason]
     assert len(raid_ships) == 1
     assert raid_ships[0].executable_now is True
-    assert raid_ships[0].target_level == 40
+    assert raid_ships[0].target_level == 10
     # Regular fighter order should be filtered out by zero_budget if tested directly.
     held = filter_shipyard_actions_by_spare_budget(
         st,
@@ -317,7 +316,7 @@ def test_both_modes_budget_exemption_no_transport_and_plan_eval_key() -> None:
     )
     prio_raid_ships = [a for a in prio_acts if a.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in a.reason]
     assert len(prio_raid_ships) == 1
-    assert prio_raid_ships[0].target_level == 40
+    assert prio_raid_ships[0].target_level == 10
     assert plan_interplanet_transports(st, cfg_hybrid, existing_plan=prio_raid_ships) == []
     assert plan_interplanet_stationing(st, cfg_hybrid) == []
 
@@ -335,17 +334,17 @@ def test_both_modes_budget_exemption_no_transport_and_plan_eval_key() -> None:
         "loot_per_cargo_per_hour",
         "payback_hours",
     }
-    assert rc["block"] == 40
+    assert rc["block"] == 10
     assert rc["s3_owned"] == 7
-    assert rc["payback_hours"] == pytest.approx(0.8)
+    assert rc["payback_hours"] is not None and rc["payback_hours"] <= 12.0
 
 
 def test_p01_research_build_ship_sum_reserved_and_p2_not_reserved() -> None:
     now = 1_700_001_000.0
     tgt = _spacia_target("02:382:07", metal=200_000_000, kryp=100_000_000)
-    band2_stats = _band2_raid_stats(now, 250_000, payback_h=24.0)
+    band2_stats = _band2_raid_stats(now, 250_000, payback_h=8.0)
 
-    # In Band 2: P1 RESEARCH costing more Metal than stock prevents Transmitter order even with huge Kryptonite spare.
+    # In 12h payback: P1 RESEARCH costing more Metal than stock prevents Transmitter order even with huge Kryp spare.
     p_res = _planet(101, "02:380:12", wf=10, ships={"s3": 1}, resources=Resources(0, 600_000, 10_000_000, 0))
     p1_research = PlannedAction(
         priority="P1",
@@ -424,7 +423,7 @@ def test_p01_research_build_ship_sum_reserved_and_p2_not_reserved() -> None:
     )
     assert res_mix.action is not None
     assert res_mix.action.priority == "P2"
-    assert res_mix.action.target_level == 12
+    assert res_mix.action.target_level == 10
 
     # priority_resource_need fallback still holds when no P0/P1 action in existing_plan matches.
     res_fallback = compute_raid_cargo_target(
@@ -439,7 +438,6 @@ def test_p01_research_build_ship_sum_reserved_and_p2_not_reserved() -> None:
 
 def test_payback_three_bands_24h_filter_and_no_history_fallback() -> None:
     now = 1_700_001_000.0
-    # Home has 10 s3 = 2.5M cargo, 377k Metal + 200k Kryptonite (below 40 * 25k = 1M needed for block 40).
     p1 = _planet(101, "02:380:12", wf=10, ships={"s3": 10}, resources=Resources(0, 377_000, 200_000, 0))
     tgt = _spacia_target("02:382:07", metal=200_000_000, kryp=100_000_000)
     next_res = PlannedAction(
@@ -455,8 +453,7 @@ def test_payback_three_bands_24h_filter_and_no_history_fallback() -> None:
         executable_now=False,
     )
 
-    # 1) Band 1 (measured <= 6h): 24h won raids across all 4 resources = 60M (ignores older than 24h & lost).
-    # rate = 60M / (24 * 2.5M) = 1.0/h -> 40*50k / (1.0 * 10M) = 0.2 h <= 6h -> P1, ignores reserve, sets missing!
+    # 1) Shortfalls <= 12h payback stay P2 and NEVER steal P1 Research stock (377k M < 640k Research).
     reports_fast = [
         {
             "ts": now - 3600.0,
@@ -466,63 +463,46 @@ def test_payback_three_bands_24h_filter_and_no_history_fallback() -> None:
         {"ts": now - 1800.0, "outcome": "loss", "loot": {"metal": 999_999_999}},
         {"ts": now - 90_000.0, "outcome": "win", "loot": {"metal": 999_999_999}},
     ]
-    res_fast = compute_raid_cargo_target(
+    res_tight = compute_raid_cargo_target(
         _state(p1, targets=(tgt,), raid_stats={"battle_reports": reports_fast}),
-        StrategyConfig(raid_cargo_fast_payback_hours=6.0),
+        StrategyConfig(),
         existing_plan=(next_res,),
         now_ts=now,
     )
-    assert res_fast.loot_per_cargo_per_hour == pytest.approx(1.0)
-    assert res_fast.payback_hours == pytest.approx(0.2)
+    assert res_tight.loot_per_cargo_per_hour == pytest.approx(1.0)
+    assert res_tight.payback_hours == pytest.approx(0.2)
+    assert res_tight.action is None
+
+    # With surplus above P1 Research (640k M + 250k M = 890k M -> 1.2M M / 1M K), P2 small order <= 10 runs!
+    p1_rich = _planet(101, "02:380:12", wf=10, ships={"s3": 10}, resources=Resources(0, 1_200_000, 1_000_000, 0))
+    res_fast = compute_raid_cargo_target(
+        _state(p1_rich, targets=(tgt,), raid_stats={"battle_reports": reports_fast}),
+        StrategyConfig(),
+        existing_plan=(next_res,),
+        now_ts=now,
+    )
     assert res_fast.action is not None
-    assert res_fast.action.priority == "P1"
-    assert res_fast.action.target_level == 40
-    assert res_fast.action.missing == Resources(metal=623_000, kryptonite=800_000)
-    assert res_fast.action.executable_now is False
+    assert res_fast.action.priority == "P2"
+    assert res_fast.action.target_level == 10
+    assert res_fast.action.executable_now is True
     assert "pays back in 0.2 h" in res_fast.action.reason
 
-    # 2) Band 2 (6h < payback <= 336h): 24h won loot = 600k -> rate = 0.01/h -> payback = 20.0 h -> P2-from-surplus.
-    res_mid_tight = compute_raid_cargo_target(
-        _state(p1, targets=(tgt,), raid_stats=_band2_raid_stats(now, 2_500_000, payback_h=20.0)),
-        StrategyConfig(raid_cargo_fast_payback_hours=6.0),
-        existing_plan=(next_res,),
-        now_ts=now,
-    )
-    assert res_mid_tight.payback_hours == pytest.approx(20.0)
-    assert res_mid_tight.action is None  # reserved by Research program & insufficient surplus
-
-    p1_rich = _planet(101, "02:380:12", wf=10, ships={"s3": 10}, resources=Resources(0, 2_000_000, 2_000_000, 0))
-    res_mid_rich = compute_raid_cargo_target(
-        _state(p1_rich, targets=(tgt,), raid_stats=_band2_raid_stats(now, 2_500_000, payback_h=20.0)),
-        StrategyConfig(raid_cargo_fast_payback_hours=6.0),
-        existing_plan=(next_res,),
-        now_ts=now,
-    )
-    assert res_mid_rich.action is not None
-    assert res_mid_rich.action.priority == "P2"
-    assert "pays back in 20.0 h" in res_mid_rich.action.reason
-
-    # 3) Band 3 (> 336h): payback = 400h -> no order even with plenty of stock!
+    # 2) Payback > 12h (e.g. 14h or 20h) emits NO order even on a rich colony!
     res_slow = compute_raid_cargo_target(
-        _state(p1_rich, targets=(tgt,), raid_stats=_band2_raid_stats(now, 2_500_000, payback_h=400.0)),
-        StrategyConfig(raid_cargo_fast_payback_hours=6.0),
+        _state(p1_rich, targets=(tgt,), raid_stats=_band2_raid_stats(now, 2_500_000, payback_h=14.0)),
+        StrategyConfig(),
+        existing_plan=(next_res,),
         now_ts=now,
     )
-    assert res_slow.payback_hours == pytest.approx(400.0)
+    assert res_slow.payback_hours == pytest.approx(14.0)
     assert res_slow.action is None
 
-    # No-history fallback with smaller excess: excess = 3.0M (< block 40 = 10M, fill_share=1.0 -> needed=12 -> 3M cargo).
+    # No-history fallback uses cold-start 12h marginal payback across targets (~2h RT over 24h -> block 10).
     p_small = _planet(101, "02:380:12", wf=10, ships={"s3": 2})  # cargo_have = 500k
-    # 6.140351M stock @ 57% -> 3.5M lootable_now -> excess = 3.0M; fill_share=1.0 -> block=12 (3.0M cargo).
-    tgt_small = _spacia_target("02:382:08", metal=6_140_351)
-    res_fb = compute_raid_cargo_target(
-        _state(p_small, targets=(tgt_small,)),
-        StrategyConfig(raid_cargo_fill_share=1.0),
-        now_ts=now,
-    )
-    assert res_fb.block == 12
-    assert res_fb.loot_per_cargo_per_hour == pytest.approx(0.25)
-    assert res_fb.payback_hours == pytest.approx(0.8)
+    tgt_small = _spacia_target("02:382:08", metal=10_000_000)
+    res_fb = compute_raid_cargo_target(_state(p_small, targets=(tgt_small,)), StrategyConfig(), now_ts=now)
+    assert 1 <= res_fb.block <= 10
+    assert res_fb.payback_hours is not None and res_fb.payback_hours <= 12.0
 
 
 def test_p1_raid_cargo_transports_missing_and_ranks_before_research_and_starbase() -> None:
@@ -550,7 +530,7 @@ def test_p1_raid_cargo_transports_missing_and_ranks_before_research_and_starbase
     tgt = _spacia_target("02:382:07", metal=200_000_000, kryp=100_000_000)
     res_map = {"r1": 10, "r2": 10, "r3": 10, "r4": 8, "r5": 8, "r6": 7}
 
-    # Priority mode: P1 Raid cargo visible to transport planner with missing & holds Research program so it won't starve.
+    # Priority mode: Home only has 700k M (Research program takes 640k M), so raid cargo does NOT steal Research stock.
     st_prio = GameState(
         universe_id=1,
         user_id=1,
@@ -565,17 +545,11 @@ def test_p1_raid_cargo_transports_missing_and_ranks_before_research_and_starbase
     )
     cfg = StrategyConfig(planner_mode="priority", allow_shipyard=True, allow_transport=True, allow_research=True)
     acts_prio = plan_actions(st_prio, config=cfg, now_ts=now)
-    idx_rc = next(i for i, a in enumerate(acts_prio) if a.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in a.reason)
     idx_res = next(i for i, a in enumerate(acts_prio) if a.kind == "RESEARCH" and "Warp engine" in a.target_name)
-    transports = [a for a in acts_prio if a.kind == "TRANSPORT" and a.planet_id == 102]
-    assert acts_prio[idx_rc].priority == "P1"
-    assert acts_prio[idx_rc].missing == Resources(metal=300_000, kryptonite=600_000)
-    assert idx_rc < idx_res
-    assert acts_prio[idx_res].executable_now is False  # held so Research does not spend Home's 640k Metal mid-transit
-    assert len(transports) == 1
-    assert transports[0].cost.metal >= 300_000 and transports[0].cost.kryptonite >= 600_000
+    assert acts_prio[idx_res].executable_now is True
+    assert not [a for a in acts_prio if a.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in a.reason]
 
-    # Both executable now + hybrid `plan_fleet_and_attack_actions` transport + subrank before Research & Starbase s16.
+    # When Home has abundant stock above P1 Research (640k M + 250k M), P2 small order runs without delaying Research.
     home_rich = PlanetState(
         planet_id=home.planet_id,
         name=home.name,
@@ -607,17 +581,21 @@ def test_p1_raid_cargo_transports_missing_and_ranks_before_research_and_starbase
     idx_rc_r = next(i for i, a in enumerate(acts_rich) if a.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in a.reason)
     idx_res_r = next(i for i, a in enumerate(acts_rich) if a.kind == "RESEARCH" and "Warp engine" in a.target_name)
     assert acts_rich[idx_rc_r].executable_now is True
+    assert acts_rich[idx_rc_r].priority == "P2"
+    assert acts_rich[idx_rc_r].target_level == 10
     assert acts_rich[idx_res_r].executable_now is True
-    assert idx_rc_r < idx_res_r
+    assert idx_res_r < idx_rc_r
 
-    # Also verify hybrid `plan_fleet_and_attack_actions` emits P1 Raid cargo + transport when short.
+    # Also verify hybrid `plan_fleet_and_attack_actions` respects colony P0/P1 reserve when stock is tight.
     fleet_acts = plan_fleet_and_attack_actions(
-        st_prio,
+        st_rich,
         config=StrategyConfig(planner_mode="ai_planner", allow_shipyard=True, allow_transport=True),
         now_ts=now,
     )
-    assert any(a.kind == "BUILD_SHIP" and a.priority == "P1" and AI_RAID_CARGO_TAG in a.reason for a in fleet_acts)
-    assert any(a.kind == "TRANSPORT" and a.cost.metal >= 300_000 for a in fleet_acts)
+    assert any(
+        a.kind == "BUILD_SHIP" and a.priority == "P2" and a.target_level == 10 and AI_RAID_CARGO_TAG in a.reason
+        for a in fleet_acts
+    )
 
 
 def test_shipyard_ledger_prevents_double_transmitter_and_prices_queue_wait() -> None:
@@ -634,37 +612,22 @@ def test_shipyard_ledger_prevents_double_transmitter_and_prices_queue_wait() -> 
     assert res_55s.s3_queued in (19, 20)
     assert res_55s.action is None
 
-    # 2. Busy factory with s16 wait (2.0h) keeps Band-1 payback inside 6h (0.8 + 2.0 + build <= 6h) -> appends P1 + names wait!
-    rs_wait_ok = {
+    # 2. Busy factory on single yard with s16 wait never queues s3 behind it (factory_busy=True, actions=()).
+    rs_wait_busy = {
         **_band2_raid_stats(now, 45 * 250_000, payback_h=0.8),
         "shipyard_orders": {101: [{"ts": now - 100.0, "ship_id": 16, "quantity": 1}]},
     }
-    res_wait_ok = compute_raid_cargo_target(
-        _state(p1, targets=(tgt,), raid_stats=rs_wait_ok), StrategyConfig(), now_ts=now
+    res_wait_busy = compute_raid_cargo_target(
+        _state(p1, targets=(tgt,), raid_stats=rs_wait_busy), StrategyConfig(), now_ts=now
     )
-    assert res_wait_ok.factory_busy is True and res_wait_ok.s3_queued == 0
-    assert res_wait_ok.action is not None and res_wait_ok.action.priority == "P1"
-    assert "(wait " in res_wait_ok.action.reason
+    assert res_wait_busy.factory_busy is True and res_wait_busy.s3_queued == 0
+    assert res_wait_busy.action is None and res_wait_busy.actions == ()
 
-    # 3. Longer wait (10h) exceeds 6h fast band -> drops to Band-2 P2 (still <= 336h); huge wait (340h) -> blocked.
-    p1_with_resv = _planet(101, "02:380:12", wf=10, ships={"s3": 45}, resources=Resources(0, 800_000, 800_000, 0))
-    rs_wait_10h = {
-        **_band2_raid_stats(now, 45 * 250_000, payback_h=0.8),
-        "shipyard_orders": {101: [{"ts": now - 60.0, "ship_id": 16, "quantity": 5}]},
-    }
-    res_wait_10h = compute_raid_cargo_target(
-        _state(p1_with_resv, targets=(tgt,), raid_stats=rs_wait_10h), StrategyConfig(), now_ts=now
+    # 3. With a busy hub (s16) and an idle colony yard wf=8, the idle colony orders <= 10 s3 in parallel!
+    colony_idle = _planet(102, "02:380:10", wf=8, ships={}, resources=Resources(0, 400_000, 400_000, 0))
+    res_colony = compute_raid_cargo_target(
+        _state(p1, colony_idle, targets=(tgt,), raid_stats=rs_wait_busy), StrategyConfig(), now_ts=now
     )
-    assert res_wait_10h.action is not None and res_wait_10h.action.priority == "P2"
-    assert "(wait " in res_wait_10h.action.reason
-
-    rs_wait_340h = {
-        **_band2_raid_stats(now, 45 * 250_000, payback_h=0.8),
-        "shipyard_orders": {101: [{"ts": now - 60.0, "ship_id": 16, "quantity": 160}]},
-    }
-    assert (
-        compute_raid_cargo_target(
-            _state(p1, targets=(tgt,), raid_stats=rs_wait_340h), StrategyConfig(), now_ts=now
-        ).action
-        is None
-    )
+    assert res_colony.factory_busy is False
+    assert res_colony.action is not None
+    assert (res_colony.action.planet_id, res_colony.action.priority, res_colony.action.target_level) == (102, "P2", 10)

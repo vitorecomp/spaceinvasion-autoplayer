@@ -220,6 +220,7 @@ def record_runtime_event(
     source: str = "bridge",
     message: str = "",
     details: Mapping[str, object] | None = None,
+    ts: float | None = None,
 ) -> bool:
     """Append one lifecycle event to the database; returns whether it was stored."""
     if ctx.db is None or is_universe_mismatch_blocked(ctx):
@@ -232,6 +233,7 @@ def record_runtime_event(
                 message=bounded_api_str(message, default=""),
                 details=details,
                 plan_run_id=_plan_run_id(_active_plan_record(ctx)),
+                ts=ts,
             )
         )
     except BRIDGE_RUNTIME_ERRORS:

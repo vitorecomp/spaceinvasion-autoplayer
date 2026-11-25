@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-SettingKind = Literal["bool", "int", "float", "enum", "planet_id", "int_map"]
-SettingControlKind = Literal["select", "number", "checkbox", "planet-select", "map"]
+SettingKind = Literal["bool", "int", "float", "enum", "str", "planet_id", "int_map"]
+SettingControlKind = Literal["select", "number", "text", "checkbox", "planet-select", "map"]
 SettingDefaultValue = bool | int | float | str | tuple[tuple[str, int], ...]
 
 VALID_PLANNER_MODES: tuple[str, ...] = ("priority", "ai_planner")

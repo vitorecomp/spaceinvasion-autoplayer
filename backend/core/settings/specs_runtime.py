@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from backend.core.settings.schema import VALID_PLANNER_VALUATIONS, SettingOption, SettingSpec
 from backend.core.settings.specs_ai_policy import AI_POLICY_SPECS
+from backend.core.settings.specs_runtime_flow import COMMANDER_FLOW_SPECS
 
 RUNTIME_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -126,6 +127,7 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
             "integers from 0 to 1440 minutes."
         ),
     ),
+    *COMMANDER_FLOW_SPECS,
     SettingSpec(
         key="space_pass_status_enabled",
         title="Daily Space Pass Status Check",

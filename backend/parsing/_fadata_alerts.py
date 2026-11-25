@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup, Tag
 
 from backend.core.coercion import coerce_bounded_int
 from backend.core.coords import normalize_coord_triple
-from backend.core.hostile_alerts import normalize_alert_mission
+from backend.core.hostile_alerts import HARMLESS_ENEMY_MISSIONS, normalize_alert_mission
 from backend.core.model import FleetAlert, TutorialStatus
 from backend.core.redaction import redact_text
 from backend.parsing._common import collapse_ws, format_hms_seconds, tag_text
@@ -254,7 +254,7 @@ def _parse_enemy_row(row_str: str, *, ref_now: float) -> FleetAlert:
 
     raw_a = _extract_js_string_field(row_str, "a")
     mission = normalize_alert_mission(raw_a)
-    is_spy = mission == "SPY"
+    hostile = mission not in HARMLESS_ENEMY_MISSIONS
 
     dest_raw = _extract_js_string_field(row_str, "dest")
     start_raw = _extract_js_string_field(row_str, "start")
@@ -276,7 +276,7 @@ def _parse_enemy_row(row_str: str, *, ref_now: float) -> FleetAlert:
 
     return FleetAlert(
         mission=mission,
-        hostile=not is_spy,
+        hostile=hostile,
         summary=summary[:280],
         target_coords=target_coords,
         target_name=target_name,

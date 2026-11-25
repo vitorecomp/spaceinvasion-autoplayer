@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import time
 
 from backend.core import catalog as game_data
-from backend.db.queries import query_latest_runtime_event
+from backend.db.queries import (
+    query_commander_flow_metrics,
+    query_galaxy_scan_count_since,
+    query_latest_runtime_event,
+    query_recent_own_battle_debris_systems,
+)
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _loads_dict, _loads_list
 
 
@@ -120,6 +126,27 @@ class _PlanEvalGatewayMixin(_GatewayCore):
         """Return the newest `runtime_events` row matching `kinds`, or `None`."""
         with self._store.session() as session:
             return query_latest_runtime_event(session, kinds=kinds)
+
+    def get_recent_own_battle_debris_systems(self, *, since_ts: float) -> set[tuple[int, int]]:
+        """Return `(galaxy, system)` pairs whose only fresh debris comes from our own recent battle reports."""
+        with self._store.session() as session:
+            return query_recent_own_battle_debris_systems(session, since_ts=since_ts)
+
+    def get_commander_flow_metrics(
+        self,
+        *,
+        now_ts: float | None = None,
+        window_seconds: float = 86_400.0,
+    ) -> dict[str, object]:
+        """Compute rolling 24h Commander throughput, raid ready-to-launch wait, and sweep deferrals."""
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        with self._store.session() as session:
+            return query_commander_flow_metrics(session, now_ts=eff_now, window_seconds=window_seconds)
+
+    def count_galaxy_scans_since(self, *, since_ts: float) -> int:
+        """Count `galaxy_scan_history` rows recorded strictly after `since_ts`."""
+        with self._store.session() as session:
+            return query_galaxy_scan_count_since(session, since_ts=since_ts)
 
 
 __all__ = ["_PlanEvalGatewayMixin"]

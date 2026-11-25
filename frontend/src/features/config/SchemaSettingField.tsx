@@ -173,6 +173,22 @@ export const SchemaSettingField: React.FC<SchemaSettingFieldProps> = ({
         onChange={(e) => onChange(e.target.checked)}
       />
     );
+  } else if (resolvedControl === "text") {
+    controlEl = (
+      <input
+        type="text"
+        className="config-text-input"
+        id={domId}
+        placeholder={resolvedPlaceholder || "HH:MM-HH:MM"}
+        value={String(value ?? resolvedSpec?.defaultValue ?? "")}
+        onChange={(e) => onChange(e.target.value)}
+        onInput={
+          emitOnInput
+            ? (e) => onChange((e.target as HTMLInputElement).value)
+            : undefined
+        }
+      />
+    );
   } else if (resolvedControl === "text-seed") {
     controlEl = (
       <input

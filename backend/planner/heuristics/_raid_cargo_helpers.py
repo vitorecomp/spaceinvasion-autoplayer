@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
+import math
 import time
 
 from backend.combat.flight import normalize_coords
+from backend.combat.points import estimate_planet_hourly_economy
 from backend.combat.raid_fleet import lootable_resources
 from backend.combat.simulator import CombatReport
 from backend.combat.specs import plunder_percent_for_specs
@@ -22,7 +24,12 @@ from backend.core.model import (
     normalize_planet_type,
 )
 from backend.core.ship_timing import ship_unit_build_seconds
-from backend.core.shipyard_ledger import queue_job_ship_id_and_count, simulate_planet_shipyard_queue
+from backend.core.shipyard_ledger import (
+    queue_job_ship_id_and_count,
+    simulate_planet_shipyard_queue,
+    starbases_ordered_in_ledger,
+)
+from backend.planner import starbase_program
 from backend.planner.heuristics._common import (
     _resources_from_dict,
     _safe_strategy_float,
@@ -31,7 +38,7 @@ from backend.planner.heuristics._common import (
 )
 from backend.planner.heuristics._fleet_bash import _hydrate_bash_tracker
 from backend.planner.heuristics._fleet_target_stock import own_raids_by_target, stock_after_own_raids
-from backend.planner.heuristics._types import _TRANSPORT_HULL_KEYS, AI_RAID_CARGO_TAG
+from backend.planner.heuristics._types import _TRANSPORT_HULL_KEYS, AI_RAID_CARGO_TAG, WEAPONS_FACTORY
 
 _S3_ID: int = 3
 
@@ -43,7 +50,12 @@ def _resolve_now_ts(state: GameState, now_ts: float | None) -> float:
     return st_ts if st_ts > 0.0 else time.time()
 
 
-def _lootable_now_for_state(state: GameState, cfg: StrategyConfig, *, now_ts: float | None = None) -> int:
+def _eligible_raid_target_entries(
+    state: GameState,
+    cfg: StrategyConfig,
+    *,
+    now_ts: float | None = None,
+) -> list[tuple[str, int]]:
     ref_now = _resolve_now_ts(state, now_ts)
     bash_tracker, _latest_sys, stats_sources = _hydrate_bash_tracker(state, getattr(state, "raid_stats", None), ref_now)
     own_raids = own_raids_by_target(stats_sources)
@@ -52,7 +64,7 @@ def _lootable_now_for_state(state: GameState, cfg: StrategyConfig, *, now_ts: fl
     min_loot = max(0.0, _safe_strategy_float(getattr(cfg, "raid_min_loot_spice_eq", 1500.0), 1500.0))
 
     seen: set[str] = set()
-    lootable_total = 0
+    entries: list[tuple[str, int]] = []
     for raw in getattr(state, "raid_targets", ()) or ():
         if not isinstance(raw, Mapping):
             continue
@@ -80,9 +92,7 @@ def _lootable_now_for_state(state: GameState, cfg: StrategyConfig, *, now_ts: fl
         is_free = status_color == "free" or (
             not owner and (raw.get("uninhabited_fields") is not None or raw.get("colonize_max_fields") is not None)
         )
-        if is_free:
-            continue
-        if not is_spacia and status_color in ("free", "blue", "green", "white", "purple", "dark_red"):
+        if is_free or (not is_spacia and status_color in ("free", "blue", "green", "white", "purple", "dark_red")):
             continue
         is_inactive = status_color == "yellow"
         if not (is_spacia or is_inactive or (cfg.allow_pvp_in_az and status_color == "light_red")):
@@ -120,8 +130,12 @@ def _lootable_now_for_state(state: GameState, cfg: StrategyConfig, *, now_ts: fl
             continue
         report = CombatReport(target_coords=norm_c, owner=owner, resources=left, is_spacia=is_spacia)
         seen.add(norm_c)
-        lootable_total += lootable_resources(report, plunder_percent=plunder_pct)
-    return lootable_total
+        entries.append((norm_c, lootable_resources(report, plunder_percent=plunder_pct)))
+    return entries
+
+
+def _lootable_now_for_state(state: GameState, cfg: StrategyConfig, *, now_ts: float | None = None) -> int:
+    return sum(amt for _c, amt in _eligible_raid_target_entries(state, cfg, now_ts=now_ts))
 
 
 def _empire_cargo_hull_counts(state: GameState) -> dict[str, int]:
@@ -189,11 +203,20 @@ def _report_field(row: object, key: str, default: object = None) -> object:
 def _safe_fraction_float(num: int, den: int) -> float:
     if num <= 0 or den <= 0:
         return 0.0
+    max_bits = max(num.bit_length(), den.bit_length())
+    if max_bits > 256:
+        shift = max_bits - 256
+        num >>= shift
+        den >>= shift
+        if den <= 0:
+            return 1e300 if num > 0 else 0.0
+        if num <= 0:
+            return 0.0
     try:
         val = float(Fraction(num, den))
     except OverflowError:
         return 1e300
-    return val if val >= 0.0 else 0.0
+    return val if (math.isfinite(val) and val >= 0.0) else 0.0
 
 
 def _won_raid_loot_24h(state: GameState, ref_now: float) -> tuple[bool, int]:
@@ -241,42 +264,67 @@ def _won_raid_loot_24h(state: GameState, ref_now: float) -> tuple[bool, int]:
     return has_history, won_loot
 
 
-def _compute_raid_cargo_payback(
+def _max_units_in_48h(state: GameState, planet: PlanetState, slug: str) -> int:
+    info = catalog.resolve_unit("ships", slug) or {}
+    base_s = _safe_strategy_float(info.get("base_build_time_s", 0.0), 0.0)
+    if base_s <= 0.0:
+        return 1_000_000_000
+    wf_lvl = min(max(1, planet.building_level(WEAPONS_FACTORY)), 1_000_000)
+    micro_lvl = max(0, min(60, planet.building_level(17)))
+    speedup = max(1.0, _safe_strategy_float(estimate_planet_hourly_economy(state, planet).get("speedup_factor"), 1.0))
+    per_ship_s = base_s / max(1.0, float(wf_lvl) * float(2**micro_lvl) * speedup)
+    return 1_000_000_000 if per_ship_s <= 0.0 else max(0, int((48.0 * 3600.0 + 1e-9) // per_ship_s))
+
+
+def _resolve_unit_offer_cost(
+    planet: PlanetState | None, ship_id: int, slug: str, fallback_name: str
+) -> tuple[str, Resources]:
+    offers = (planet.ship_offers or ()) if planet is not None else ()
+    offer = next((o for o in offers if o.unit_id == ship_id), None)
+    info = catalog.resolve_unit("ships", slug) or {}
+    unit_cost = (
+        offer.cost
+        if (offer is not None and not offer.cost.is_zero())
+        else _resources_from_dict(info.get("base_cost", {}))
+    )
+    return ((_safe_strategy_str(offer.name) if offer is not None else "") or fallback_name), unit_cost
+
+
+def _hub_starbase_metal_reserve(
     state: GameState,
+    cfg: StrategyConfig,
+    hub: PlanetState,
+    existing_plan: Sequence[PlannedAction],
+    base_reserve: Resources,
     *,
-    ref_now: float,
-    lootable_now: int,
-    cargo_have: int,
-    block: int,
-    per_s3_cargo: int,
-    unit_cost_mk: int,
-) -> tuple[float, float | None]:
-    """Return `(loot_per_cargo_per_hour, payback_hours)` using 24h won battle reports or excess-loot fallback."""
-    has_history, won_loot_24h = _won_raid_loot_24h(state, ref_now)
-    block_cnt = max(0, block)
-    block_cargo = block_cnt * max(1, per_s3_cargo)
-    block_cost_mk = block_cnt * max(0, unit_cost_mk)
-
-    if has_history and cargo_have > 0:
-        rate_num = max(0, won_loot_24h)
-        rate_den = 24 * cargo_have
-    elif block_cnt > 0 and block_cargo > 0:
-        excess = max(0, lootable_now - max(0, cargo_have))
-        rate_num = min(excess, block_cargo)
-        rate_den = 4 * block_cargo
-    else:
-        rate_num = 0
-        rate_den = 1
-
-    rate = _safe_fraction_float(rate_num, rate_den)
-    if block_cnt <= 0 or block_cargo <= 0:
-        return rate, None
-    if rate_num <= 0:
-        return 0.0, None
-    if block_cost_mk == 0:
-        return rate, 0.0
-    payback = _safe_fraction_float(block_cost_mk * rate_den, rate_num * block_cargo)
-    return rate, payback
+    now_ts: float,
+) -> int:
+    if not starbase_program.program_unlock_active(state, cfg):
+        return 0
+    _sb_name, sb_cost = _resolve_unit_offer_cost(hub, 16, "imperial-starbase", "Imperial starbase")
+    sb_metal = max(0, _safe_strategy_int(sb_cost.metal, 0))
+    if sb_metal <= 0:
+        return 0
+    listed_metal = sum(
+        (max(0, _safe_strategy_int(a.cost.metal, 0)) or sb_metal) * max(1, _safe_strategy_int(a.target_level, 1))
+        for a in existing_plan
+        if a.planet_id == hub.planet_id and a.kind == "BUILD_SHIP" and a.target_id == 16
+    )
+    min_wf = max(1, _safe_strategy_int(getattr(cfg, "starbase_min_weapons_factory_level", 13), 13))
+    r15 = max(0, _safe_strategy_int((state.researches or {}).get("r15", 0), 0))
+    if hub.building_level(WEAPONS_FACTORY) < min_wf or r15 < 2 or not cfg.allow_shipyard:
+        return listed_metal
+    docked, in_flight, queued = starbase_program.starbase_counts(state, now_ts=now_ts)
+    total = max(docked + in_flight + queued, starbases_ordered_in_ledger(state, now_ts=now_ts))
+    first_sq = max(0, _safe_strategy_int(getattr(cfg, "starbase_first_squadron", 3), 3))
+    if total >= first_sq and not bool(getattr(cfg, "starbase_sink_enabled", True)):
+        return listed_metal
+    protected = 0
+    if sb_cost.kryptonite > 0 and sb_cost.spice > 0:
+        above_k = max(0, hub.resources.kryptonite - base_reserve.kryptonite)
+        above_s = max(0, hub.resources.spice - base_reserve.spice)
+        protected = min(above_k // sb_cost.kryptonite, above_s // sb_cost.spice)
+    return max(listed_metal, protected * sb_metal)
 
 
 def hold_program_steps_for_p1_raid_cargo(

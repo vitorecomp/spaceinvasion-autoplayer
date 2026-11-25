@@ -515,6 +515,13 @@ API_STEPS: tuple[ApiStep, ...] = (
         ships={"s1": 1},
         dry_run=True,
     ),
+    _cmd(
+        "149i_commander_telemetry",
+        "commander_telemetry",
+        wake_seconds=30.0,
+        wake_reason="high-value batch",
+        sweep_deferred=False,
+    ),
 )
 
 

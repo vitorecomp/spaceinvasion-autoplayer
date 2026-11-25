@@ -37,6 +37,7 @@ from backend.runtime.api.payloads.alien import (
 )
 from backend.runtime.api.payloads.dashboard import (
     BotControlPayload,
+    CommanderFlowData,
     ConfigOptimizerGoalsPayload,
     DashboardPayload,
     DbBackendPayload,
@@ -260,6 +261,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     TeleporterInspectResponse,
     TeleporterJumpResponse,
     UniverseStatusData,
+    CommanderFlowData,
     DashboardPayload,
     FeedbackState,
     SettingOptionPayload,

@@ -14,6 +14,7 @@ from backend.core.catalog import (
     safe_int,
     safe_key,
 )
+from backend.core.hostile_alerts import pack_escape_cargo
 from backend.core.model import PlanetState, Resources
 from backend.core.transport_hulls import load_transport_hulls
 
@@ -96,7 +97,7 @@ def plan_escape_flight(
     duration_hint: str = "next_login",
     save_solar_cells: bool = False,
 ) -> EscapeFlightPlan:
-    """Pack saved resources in optimal value density: Spice -> Metal -> Kryptonite -> Pig iron.
+    """Pack saved resources in priority order: Metal -> Kryptonite -> Spice -> Pig iron.
 
     SpaceInvasion Classic Escape flights (`SAVE`) are invisible to Asteroid Galaxy scanners.
     """
@@ -130,13 +131,7 @@ def plan_escape_flight(
             reason="No mobile ships with cargo capacity stationed on planet",
         )
 
-    res = planet.resources
-    res_spice = _safe_fleet_int(res.spice, 0)
-    res_metal = max(0, _safe_fleet_int(res.metal, 0))
-    res_kryp = max(0, _safe_fleet_int(res.kryptonite, 0))
-    res_pig = max(0, _safe_fleet_int(res.pig_iron, 0))
-    avail_spice = max(0, res_spice - fuel_reserve)
-
+    res_spice = _safe_fleet_int(planet.resources.spice, 0)
     if res_spice < min(fuel_reserve, 50) and cap > 0:
         return EscapeFlightPlan(
             planet_id=planet.planet_id,
@@ -151,21 +146,7 @@ def plan_escape_flight(
             reason=f"Insufficient Spice for escape-flight fuel ({fmt_compact_int(res_spice)} available)",
         )
 
-    rem = max(0, cap - fuel_reserve)
-    take_spice = min(avail_spice, rem)
-    rem -= take_spice
-    take_metal = min(res_metal, rem)
-    rem -= take_metal
-    take_kryp = min(res_kryp, rem)
-    rem -= take_kryp
-    take_pig = min(res_pig, rem)
-
-    cargo = Resources(
-        pig_iron=take_pig,
-        metal=take_metal,
-        kryptonite=take_kryp,
-        spice=take_spice,
-    )
+    cargo = pack_escape_cargo(planet.resources, cap, fuel_reserve_spice=fuel_reserve)
     ship_cnt_str = fmt_compact_int(sum(ships_to_save.values()))
     return EscapeFlightPlan(
         planet_id=planet.planet_id,

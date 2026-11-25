@@ -680,6 +680,8 @@ export interface StrategyConfigData {
   page_view_limit_per_minute?: number;
   operator_alert_repeat_minutes?: number;
   operator_alert_idle_minutes?: number;
+  operator_quiet_hours_utc?: string;
+  quiet_hours_galaxy_hit_budget?: number;
   hot_planet_solar_temp_threshold?: number;
   min_free_fields_warning?: number;
   min_colony_fields?: number;
@@ -1458,6 +1460,7 @@ export interface GateLedgerEventData {
   page_views_last_60s?: number;
   pages_last_hour?: number | null;
   pages_since_previous_gate?: number | null;
+  galaxy_views_since_gate?: number | null;
   last_executed_action_kinds?: string[];
   [key: string]: any;
 }
@@ -1931,6 +1934,23 @@ export interface UniverseStatusData {
   read_ts?: number;
 }
 
+export interface CommanderFlowData {
+  actions_per_hour?: number;
+  raids_per_hour?: number;
+  actions_24h?: number;
+  raids_24h?: number;
+  running_hours_24h?: number;
+  raid_wait_median_minutes?: number | null;
+  raid_wait_p90_minutes?: number | null;
+  raid_wait_samples?: number;
+  sweep_deferred_ticks_24h?: number;
+  galaxy_views_since_gate?: number;
+  current_wake_seconds?: number | null;
+  current_wake_reason?: string;
+  quiet_hours_active?: boolean;
+  quiet_hours_utc?: string;
+}
+
 export interface DashboardPayload {
   ok?: boolean;
   code_version?: string | null;
@@ -1961,6 +1981,7 @@ export interface DashboardPayload {
   buildings_eta?: Record<string, any> | null;
   planet_economies?: Record<string, Record<string, any>> | null;
   furnace_toggles_24h?: Record<string, number>;
+  commander_flow?: CommanderFlowData | null;
   combat?: Record<string, any> | null;
   ranking?: Record<string, any> | null;
   action_graph?: Record<string, any> | null;
@@ -2015,7 +2036,7 @@ export interface SettingItemSchemaPayload {
   title: string;
   boundsLabel: string;
   description: string;
-  control: "select" | "number" | "checkbox" | "planet-select" | "map" | string;
+  control: "select" | "number" | "text" | "checkbox" | "planet-select" | "map" | string;
   defaultValue: string | number | boolean | Record<string, number> | null;
   options?: SettingOptionPayload[];
   min?: number;
@@ -2040,6 +2061,7 @@ export interface SettingsSchemaPayload {
   all_keys: string[];
   bool_keys: string[];
   number_defaults: Record<string, number>;
+  text_defaults?: Record<string, string>;
   autonomy_profiles?: string[];
   appliable_profiles?: string[];
 }
@@ -2598,13 +2620,13 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "key": "galaxy_block_max_age_minutes",
           "id": "cfg-galaxy_block_max_age_minutes",
           "title": "Galaxy System Max Age Before Refresh (min)",
-          "boundsLabel": "default: 60 · 5–1440 min",
-          "description": "Need-based staleness threshold for automatic Home Galaxy sweeps: a solar system is swept only when its last scan reading is missing or older than galaxy_block_max_age_minutes, capped at 10 systems per tick and deferred while a P0 or P1 action is ready (unless a previously scanned block is older than 2x galaxy_block_max_age_minutes, which sweeps up to 10 overdue systems per tick without ever preempting P0 or the 10-minute post-gate cooldown). Accepts integers from 5 to 1440 minutes.",
+          "boundsLabel": "default: 4320 · 5–10080 min",
+          "description": "Need-based staleness threshold for automatic Home Galaxy sweeps: runs as a P2 filler (at most 10 systems per block, at most one block per home_galaxy_block_interval_minutes, never inside operator_quiet_hours_utc, never two blocks in a row while work is ready, and never preempting P0, builder-unblocking P1, or ready raids/pre-raid spies). When the oldest scanned system exceeds 1.5x galaxy_block_max_age_minutes, one block may go ahead of other fillers. Systems whose only fresh debris comes from our own battle reports are skipped. Accepts integers from 5 to 10080 minutes (7 days).",
           "control": "number",
-          "defaultValue": 60,
+          "defaultValue": 4320,
           "min": 5,
-          "max": 1440,
-          "step": 5,
+          "max": 10080,
+          "step": 60,
           "unit": "min"
         },
         {
@@ -2913,7 +2935,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-raid_cargo_auto",
           "title": "Auto-Grow Raid Transmitter Fleet",
           "boundsLabel": "default: true · boolean",
-          "description": "When enabled, measures total lootable stock across eligible undefended raid targets and compares total empire s1+s2+s3 cargo capacity against raid_cargo_fill_share * lootable_now. Uses 24h won-raid loot rate (or fallback excess-loot rate) to compute block payback hours: <= raid_cargo_fast_payback_hours promotes a P1 order ahead of research/starbase with transportable missing resources; <= 336h keeps a P2 local-surplus order; > 336h places no order.",
+          "description": "When enabled, evaluates the 12h marginal payback of the next Transmitter (s3) from measured 24h per-raid shortfalls (lootable share minus cargo sent, when hulls were the limit) or cold-start target excess. Orders small batches at every idle non-raid yard with Weapons factory >= 8 using only stock above listed P0/P1 steps and protected hub starbase Metal orders.",
           "control": "checkbox",
           "defaultValue": true
         },
@@ -3169,6 +3191,28 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 1440,
           "step": 5,
           "unit": "min"
+        },
+        {
+          "key": "operator_quiet_hours_utc",
+          "id": "cfg-operator_quiet_hours_utc",
+          "title": "Operator Quiet Hours (UTC)",
+          "boundsLabel": "default: off · HH:MM-HH:MM UTC",
+          "description": "Optional UTC quiet window in 'HH:MM-HH:MM' format (e.g. '01:00-07:00' or '23:00-06:00'; empty disables). Inside quiet hours, automatic galaxy sweeps wait, Commander filler wakes slow to 300s, and optional galaxy hits (recycle preflights) pause once galaxy_views_since_gate reaches quiet_hours_galaxy_hit_budget; raids and builders stay active.",
+          "control": "text",
+          "defaultValue": ""
+        },
+        {
+          "key": "quiet_hours_galaxy_hit_budget",
+          "id": "cfg-quiet_hours_galaxy_hit_budget",
+          "title": "Quiet-Hours Optional Galaxy Hit Guard (Hits Since Gate)",
+          "boundsLabel": "default: 300 · 0–2000 hits",
+          "description": "Protects overnight runtime against triggering an unattended ~500-hit anti-bot check. Inside operator_quiet_hours_utc, once galaxy_views_since_gate reaches this threshold, optional galaxy hits (automatic sweep blocks and recycle live galaxy preflights) are deferred until quiet hours end or a check clears. Raid (ATTACK) preflights are always allowed. Accepts integers from 0 to 2000 hits.",
+          "control": "number",
+          "defaultValue": 300,
+          "min": 0,
+          "max": 2000,
+          "step": 25,
+          "unit": "hits"
         },
         {
           "key": "space_pass_status_enabled",
@@ -3480,6 +3524,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "page_view_limit_per_minute",
     "operator_alert_repeat_minutes",
     "operator_alert_idle_minutes",
+    "operator_quiet_hours_utc",
+    "quiet_hours_galaxy_hit_budget",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
     "merchant_auto",
@@ -3563,7 +3609,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "home_galaxy_min_page_delay_seconds": 0.15,
     "home_galaxy_block_size": 50,
     "home_galaxy_block_interval_minutes": 5.0,
-    "galaxy_block_max_age_minutes": 60,
+    "galaxy_block_max_age_minutes": 4320,
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
@@ -3592,6 +3638,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "page_view_limit_per_minute": 60,
     "operator_alert_repeat_minutes": 30,
     "operator_alert_idle_minutes": 60,
+    "quiet_hours_galaxy_hit_budget": 300,
     "merchant_pig_floor": 500000,
     "merchant_min_trade": 3000000,
     "merchant_spice_reserve": 2000000,
@@ -3601,5 +3648,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_mutation_rate": 0.25,
     "payback_window_days": 14.0,
     "transport_dispatch_delay_minutes": 30.0
+  },
+  "text_defaults": {
+    "operator_quiet_hours_utc": ""
   }
 };

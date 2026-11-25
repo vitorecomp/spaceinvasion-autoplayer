@@ -154,6 +154,10 @@ export const NotificationCenterModal: React.FC = () => {
                   <strong>{formatGateCount(latestGate.pages_since_previous_gate)}</strong>
                 </span>
                 <span>
+                  Galaxy Views Since Gate:{" "}
+                  <strong>{formatGateCount(latestGate.galaxy_views_since_gate)}</strong>
+                </span>
+                <span>
                   Last Actions:{" "}
                   <strong>{formatGateActionKinds(latestGate.last_executed_action_kinds)}</strong>
                 </span>
