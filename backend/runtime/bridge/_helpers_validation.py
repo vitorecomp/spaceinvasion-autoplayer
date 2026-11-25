@@ -119,6 +119,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
+    "teleporter_pair_auto",
 )
 
 

@@ -506,6 +506,15 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("149d_operator_alert_test", "operator_alert_test"),
     _cmd("149e_specialization_status", "specialization_status"),
     _cmd("149f_specialization_spend_dry", "specialization_spend", path="fleeter", dry_run=True),
+    _cmd("149g_teleporter_inspect_dry", "teleporter_inspect", planet_id=HOME_ID, dry_run=True),
+    _cmd(
+        "149h_teleporter_jump_dry",
+        "teleporter_jump",
+        from_planet_id=HOME_ID,
+        to_planet_id=FORGE_ID,
+        ships={"s1": 1},
+        dry_run=True,
+    ),
 )
 
 

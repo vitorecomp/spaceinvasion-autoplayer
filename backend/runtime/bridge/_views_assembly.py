@@ -37,13 +37,14 @@ from backend.runtime.bridge.operator_alerts import get_operator_alerts_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.specialization import get_specialization_dashboard_status
 from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.teleporter_status import get_teleporter_status
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
 _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
     (
         "state config plan action_graph building_resource_requests manual_queue notifications "
         "transmitter_status building_upgrades synth_status universe_status game_statistics "
-        "starbases space_pass_status specialization merchant_status operator_alerts latest_gate "
+        "starbases space_pass_status specialization merchant_status teleporter operator_alerts latest_gate "
         "galaxy_sweep universe_research_max current_hourly_production loot_recycle_summary "
         "optimizer_summary config_optimizer_goals buildings_eta planet_economies combat "
         "ranking db_summary planner_status custom_planet_names"
@@ -113,6 +114,7 @@ def _assemble_dashboard_envelope(
             "starbases": summarize_starbases(dash_state, ctx.strategy_config),
             "space_pass_status": get_space_pass_status(ctx),
             "specialization": get_specialization_dashboard_status(ctx),
+            "teleporter": get_teleporter_status(ctx),
             "operator_alerts": get_operator_alerts_status(ctx),
             "galaxy_sweep": sw_state,
             "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
@@ -164,6 +166,7 @@ def _assemble_dashboard_result(
         "starbases": envelope["starbases"],
         "space_pass_status": envelope["space_pass_status"],
         "specialization": envelope["specialization"],
+        "teleporter": envelope["teleporter"],
         "operator_alerts": envelope["operator_alerts"],
         "latest_gate": get_latest_gate_event(ctx),
         "galaxy_sweep": envelope["galaxy_sweep"],

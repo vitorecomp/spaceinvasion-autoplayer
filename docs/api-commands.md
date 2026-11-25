@@ -75,6 +75,8 @@ Generated automatically from `CommandRegistry`.
 | `sync_messages` | Yes | Yes | `SyncMessagesParams` | Ingest spy, battle, fleet, and inbox messages into PostgreSQL and clean processed pages. |
 | `sync_planet_names` | Yes | Yes | `SyncPlanetNamesParams` | Sync custom planet display names to SpaceInvasion internalSettings. |
 | `synth_place` | Yes | Yes | `SynthPlaceParams` | Inspect the Synth network and place free Synth points onto highest-value production nodes. |
+| `teleporter_inspect` | Yes | Yes | `TeleporterInspectParams` | Inspect Teleporter (b18) status, redacted DOM HTML, or activate a >=50k free portal (dry_run defaults to true). |
+| `teleporter_jump` | Yes | Yes | `TeleporterJumpParams` | Dry-run or execute one Teleporter fleet jump between two portals (dry_run defaults to true). |
 | `throttle_building` | Yes | Yes | `ThrottleBuildingParams` | Adjust a mine or power plant production percentage (0..100 in steps of 10). |
 | `tick_once` | Yes | Yes | `TickOnceParams` | Refresh live state and execute the highest-priority ready action once. |
 | `transport` | Yes | Yes | `TransportParams` | Transport resources between own planets. |
@@ -822,6 +824,30 @@ Inspect the Synth network and place free Synth points onto highest-value product
 | --- | --- | :---: | --- | --- |
 | `dry_run` | `bool` | No | `True` | — |
 | `refresh` | `bool` | No | `False` | — |
+
+## `teleporter_inspect`
+
+Inspect Teleporter (b18) status, redacted DOM HTML, or activate a >=50k free portal (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `planet_id` | `int | None` | No | `None` | min=1, max=9223372036854775807 |
+| `activate` | `bool` | No | `False` | — |
+| `include_economy` | `bool` | No | `False` | — |
+| `dry_run` | `bool` | No | `True` | — |
+
+## `teleporter_jump`
+
+Dry-run or execute one Teleporter fleet jump between two portals (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `from_planet_id` | `int` | Yes | — | min=1, max=9223372036854775807 |
+| `to_planet_id` | `int` | Yes | — | min=1, max=9223372036854775807 |
+| `ships` | `object` | No | `None` | — |
+| `cargo` | `object` | No | `None` | — |
+| `activate_missing` | `bool` | No | `False` | — |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `throttle_building`
 

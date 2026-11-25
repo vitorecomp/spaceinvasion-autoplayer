@@ -21,8 +21,11 @@ from backend.session.executor._protocols import (
     coerce_planned_action,
 )
 from backend.session.executor._space_pass import SpacePassOps
+from backend.session.executor._teleporter import execute_teleporter_action_impl
 from backend.session.executor._types import (
-    DRY_INSPECT_KINDS,
+    DRY_INSPECT_KINDS as _DRY_INSPECT_KINDS,
+)
+from backend.session.executor._types import (
     SUPPORTED_EXECUTOR_KINDS,
     TARGET_ID_REQUIRED_KINDS,
     ExecutionResult,
@@ -39,8 +42,6 @@ from backend.session.executor.specialization import execute_specialization_spend
 from backend.session.executor.synth import SynthOps
 from backend.session.executor.transmitter import TransmitterOps
 from backend.session.limiter import PageViewLimiter
-
-_DRY_INSPECT_KINDS = DRY_INSPECT_KINDS
 
 
 class ActionExecutor(ExecutorCompatMixin):
@@ -327,6 +328,10 @@ class ActionExecutor(ExecutorCompatMixin):
             res = execute_specialization_spend(self._ctx, client, state, act, dry_run=self.dry_run)
         elif kind == "MERCHANT_TRADE":
             res = execute_merchant_trade_impl(self._ctx, self._selector, client, state, act, dry_run=self.dry_run)
+        elif kind in ("TELEPORTER_INSPECT", "TELEPORTER_JUMP"):
+            res = execute_teleporter_action_impl(
+                self._ctx, self._fleet_dispatcher, client, state, act, dry_run=self.dry_run
+            )
         elif kind == "BUILD":
             res = self._build_ops.execute_build(client, state, act)
         elif kind == "DEMOLISH_BUILDING":

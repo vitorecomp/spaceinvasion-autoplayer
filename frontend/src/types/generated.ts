@@ -723,6 +723,7 @@ export interface StrategyConfigData {
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
   rubble_event_max_concurrent_slots?: number;
+  teleporter_pair_auto?: boolean;
   shipyard_targets?: Record<string, number>;
   fleet_research_targets?: Record<string, number>;
   [key: string]: any;
@@ -1471,6 +1472,7 @@ export interface BotControlPayload {
   specialization?: SpecializationStatusData | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
+  teleporter?: TeleporterStatusData | null;
   operator_alerts?: OperatorAlertsStatusData | null;
   [key: string]: any;
 }
@@ -1822,6 +1824,88 @@ export interface MerchantTradeResponse {
   [key: string]: any;
 }
 
+export interface TeleporterCandidateData {
+  kind?: string;
+  index?: number;
+  text?: string;
+  href?: string | null;
+  onclick?: string | null;
+  form_id?: string | null;
+  action?: string | null;
+  input_names?: string[];
+  urplasma_risk?: boolean;
+  activation_like?: boolean;
+}
+
+export interface TeleporterPlanetStatusData {
+  planet_id?: number;
+  coords?: string;
+  name?: string;
+  level?: number;
+  particles_current?: number | null;
+  particles_max?: number | null;
+  particles_prev?: number | null;
+  particles_prev_ts?: number | null;
+  particles_per_hour?: number | null;
+  hours_to_50k?: number | null;
+  portal_active?: boolean | null;
+  portal_countdown_seconds?: number | null;
+  portal_countdown_text?: string | null;
+  charge_rate_text?: string | null;
+  surplus_energy?: number | null;
+  urplasma_detected?: boolean;
+  read_ts?: number;
+  read_day?: string;
+  last_jump_ts?: number | null;
+  last_jump_particles_before?: number | null;
+  last_jump_particles_after?: number | null;
+  [key: string]: any;
+}
+
+export interface TeleporterStatusData {
+  today_day_key?: string;
+  activation_particles?: number;
+  due_planet_ids?: number[];
+  planets?: Record<string, TeleporterPlanetStatusData>;
+  total_built?: number;
+  ready_count?: number;
+  active_count?: number;
+  [key: string]: any;
+}
+
+export interface TeleporterInspectResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  dry_run: boolean;
+  message: string;
+  validated?: boolean;
+  validation_error?: string | null;
+  teleporter?: TeleporterStatusData;
+  inspection?: Record<string, any> | null;
+  html?: string;
+  page_text?: string;
+  [key: string]: any;
+}
+
+export interface TeleporterJumpResponse {
+  ok: boolean;
+  command: string;
+  executed: boolean;
+  dry_run: boolean;
+  message: string;
+  validated?: boolean;
+  validation_error?: string | null;
+  teleporter?: TeleporterStatusData;
+  inspection?: Record<string, any> | null;
+  from_particles_before?: number | null;
+  from_particles_after?: number | null;
+  to_particles_before?: number | null;
+  to_particles_after?: number | null;
+  cargo_moved?: Record<string, any> | null;
+  [key: string]: any;
+}
+
 export interface UniverseStatusData {
   day?: string;
   planet_limit?: number | null;
@@ -1876,6 +1960,7 @@ export interface DashboardPayload {
   starbases?: StarbaseStatusData;
   space_pass_status?: SpacePassStatusPayload | null;
   specialization?: SpecializationStatusData | null;
+  teleporter?: TeleporterStatusData;
   operator_alerts?: OperatorAlertsStatusData | null;
   latest_gate?: GateLedgerEventData | null;
   universe_research_max?: UniverseResearchMaxRow[];
@@ -2393,6 +2478,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 100000,
           "step": 50,
           "unit": "cells"
+        },
+        {
+          "key": "teleporter_pair_auto",
+          "id": "cfg-teleporter_pair_auto",
+          "title": "Auto Teleporter Pair (L1)",
+          "boundsLabel": "default: true · boolean",
+          "description": "When enabled, once Teleportation (r14) >= 6 and at least two normal planets have Microsystem accelerator (b17) >= 2 and a free building field, builds Teleporter (b18) level 1 at P2 on the hub and on the first such colony from local stock above P0/P1 needs (no payback cutoff). Never builds more than this one pair or upgrades above level 1.",
+          "control": "checkbox",
+          "defaultValue": true
         }
       ]
     },
@@ -3300,6 +3394,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hub_convoy_min_load",
     "hub_lender_enabled",
     "hub_lender_convoy_cooldown_seconds",
+    "teleporter_pair_auto",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
     "action_batch_interval_seconds",
@@ -3359,6 +3454,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "alien_warship_auto",
     "hub_convoy_enabled",
     "hub_lender_enabled",
+    "teleporter_pair_auto",
     "allow_fleetsave",
     "space_pass_status_enabled",
     "space_pass_auto_claim",

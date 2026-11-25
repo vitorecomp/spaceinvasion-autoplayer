@@ -38,6 +38,7 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume, is_post_gate_fast_resume
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
 from backend.runtime.bridge._state_freshness import should_fetch_home_page, should_fetch_planet_buildings
+from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import RateLimitError
 
@@ -256,7 +257,11 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
                         and sync_space_pass_if_due(ctx, client, priority="normal")
                     )
                     spec_read = sync_specialization_if_due(ctx, client, state, priority="normal")
-                    if sp_read or spec_read:
+                    tp_read = bool(
+                        is_post_gate_sync_allowed("teleporter")
+                        and sync_teleporter_status_if_due(ctx, client, state, priority="normal")
+                    )
+                    if sp_read or spec_read or tp_read:
                         bridge.publish_snapshot()
                 if permit.active:
                     consume_post_gate_tick_sync(ctx, permit)

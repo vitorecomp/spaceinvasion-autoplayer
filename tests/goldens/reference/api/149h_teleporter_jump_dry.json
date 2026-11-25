@@ -1,0 +1,135 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "teleporter_jump",
+   "dry_run": true,
+   "from_planet_id": 20001,
+   "ships": {
+    "s1": 1
+   },
+   "to_planet_id": 20002
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "TELEPORTER_JUMP",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P2",
+   "reason": "Operator teleporter_jump [03:120:07] -> [03:120:11] (1x s1)",
+   "target_id": 20002,
+   "target_level": 0,
+   "target_name": "Teleporter [03:120:11] 1x s1",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "command": "teleporter_jump",
+  "dry_run": true,
+  "executed": false,
+  "manual_queue": [],
+  "message": "Refused: both origin and destination planets must have Teleporter (b18 >= 1).",
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": false,
+   "kind": "ALERT_HOSTILE",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P0",
+   "reason": "Hostile fleet detected: Hostile attack fleet approaching [03:120:07]",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "Escape flight / Fleet Save",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "teleporter": {
+   "activation_particles": 50000,
+   "active_count": 0,
+   "due_planet_ids": [],
+   "planets": {
+    "20001": {
+     "charge_rate_text": null,
+     "coords": "03:120:07",
+     "hours_to_50k": null,
+     "last_jump_particles_after": null,
+     "last_jump_particles_before": null,
+     "last_jump_ts": null,
+     "level": 0,
+     "name": "Golden Prime",
+     "particles_current": null,
+     "particles_max": null,
+     "particles_per_hour": null,
+     "particles_prev": null,
+     "particles_prev_ts": null,
+     "planet_id": 20001,
+     "portal_active": null,
+     "portal_countdown_seconds": null,
+     "portal_countdown_text": null,
+     "read_day": "2023-11-14",
+     "read_ts": 1700000120.0,
+     "surplus_energy": null,
+     "urplasma_detected": false
+    }
+   },
+   "ready_count": 0,
+   "today_day_key": "2023-11-14",
+   "total_built": 1
+  },
+  "validated": false,
+  "validation_error": "Refused: both origin and destination planets must have Teleporter (b18 >= 1)."
+ }
+}

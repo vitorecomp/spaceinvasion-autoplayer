@@ -48,6 +48,7 @@ import backend.session.executor as executor_mod
 import backend.combat.flight as fleet_mod
 import backend.combat._rank_history as rank_history_mod
 from backend.core import catalog as game_data
+import backend.core.teleporter_status as teleporter_status_core_mod
 import backend.db.storage as storage_mod
 import backend.planner.heuristics._fleet_context as fleet_ctx_mod
 import backend.planner.heuristics.blast_furnace as blast_furnace_mod
@@ -80,6 +81,7 @@ def _get_clock_patch_modules() -> tuple[Any, ...]:
         rank_history_mod,
         fleet_ctx_mod,
         blast_furnace_mod,
+        teleporter_status_core_mod,
         commander,
     ]
     for pkg in (bridge_pkg, api_pkg, commander_pkg, client_mod, executor_mod, db_pkg):
@@ -379,6 +381,8 @@ class FakeSpaceInvasionServer:
         self.alien_force_plan_ships_mismatch: Optional[dict[str, int]] = None
         self.alien_force_hidden_checkbox_stick: bool = False
         self.alien_forbidden_start_marker: Optional[str] = None
+        self.teleporter_pages: dict[int, dict[str, Any]] = {}
+        self.enable_teleport_mission: bool = False
         self.galaxy_systems: dict[tuple[int, int], list[dict[str, Any]]] = (
             galaxy_systems if galaxy_systems is not None else _default_galaxy_systems()
         )
@@ -917,7 +921,49 @@ class FakeSpaceInvasionServer:
         if action == "internalSpecs":
             return self._handle_specialization_page(url, qs, sq_amp)
 
+        if action == "internalDetail" and qs.get("type", [""])[0] == "building" and qs.get("id", [""])[0] == "18":
+            ap = self._active_planet()
+            if int(ap["planet_id"]) in self.teleporter_pages:
+                return url, self._render_teleporter_detail_html(ap, sq_amp)
+
+        if action == "internalTeleporterActivate":
+            ap = self._active_planet()
+            tp = self.teleporter_pages.get(int(ap["planet_id"]))
+            if tp is not None and int(tp.get("particles", 0)) >= 50_000:
+                tp["portal_active"] = True
+                if tp.get("deduct_on_activate"):
+                    tp["particles"] = max(0, int(tp.get("particles", 0)) - 50_000)
+                self.action_log.append({"action": "teleporter_activate", "planet_id": ap["planet_id"]})
+            return (
+                f"indexInternal.es?action=internalDetail&type=building&id=18{sq_amp}",
+                self._render_teleporter_detail_html(ap, sq_amp),
+            )
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
+
+    def _render_teleporter_detail_html(self, ap: dict[str, Any], sq_amp: str) -> str:
+        tp = self.teleporter_pages.get(int(ap["planet_id"]), {})
+        lvl = max(int(tp.get("level", ap["buildings"].get("b18", 1))), 1)
+        cur = int(tp.get("particles", 0))
+        pmax = int(tp.get("particles_max", 50_000 * lvl))
+        active = bool(tp.get("portal_active", False))
+        status_html = "<div>Wormhole is active (00:55:00)</div>" if active else "<div>Wormhole is inactive</div>"
+        if tp.get("urplasma_only"):
+            act_html = (
+                f'<a class="urplasma" href="indexInternal.es?action=internalTeleporterActivate{sq_amp}">'
+                '<img src="img/urplasma.png" alt="Urplasma"/> Activate (10 Urplasma)</a>'
+            )
+        elif active:
+            act_html = ""
+        else:
+            act_html = f'<a href="indexInternal.es?action=internalTeleporterActivate{sq_amp}">Activate Teleporter</a>'
+        return (
+            f'<html><body><div class="page-content">'
+            f"<h2>Teleporter (Level {lvl})</h2>"
+            f"<div>Loaded particles: {cur} / {pmax}</div>"
+            f"<div>Requirements: 50.000 particles to activate.</div>"
+            f"{status_html}{act_html}</div></body></html>"
+        )
 
     def _handle_specialization_page(
         self,
@@ -1702,6 +1748,15 @@ class FakeSpaceInvasionServer:
                 '<label><input type="radio" id="mission_6" name="mission" value="6"/> Spying</label>'
                 '<input type="submit" value="Launch Fleet"/></form></body></html>'
             )
+        teleport_extra = ""
+        if self.enable_teleport_mission:
+            teleport_extra = (
+                '<label><input type="radio" id="mission_10" name="mission" value="10"/> Teleport</label>'
+                '<input type="text" name="res1" value="0"/>'
+                '<input type="text" name="res2" value="0"/>'
+                '<input type="text" name="res3" value="0"/>'
+                '<input type="text" name="res4" value="0"/>'
+            )
         # Standard dialect includes decoy #fav_form + speed radio value="1" before mission radios!
         return (
             "<html><body>"
@@ -1714,6 +1769,7 @@ class FakeSpaceInvasionServer:
             '<label><input type="radio" id="mission_3" name="mission" value="3"/> Transport</label>'
             '<label><input type="radio" id="mission_5" name="mission" value="5"/> Escape flight</label>'
             '<label><input type="radio" id="mission_6" name="mission" value="6"/> Spying</label>'
+            f"{teleport_extra}"
             '<input type="submit" value="Launch Fleet"/></form></body></html>'
         )
 
@@ -1790,6 +1846,26 @@ class FakeSpaceInvasionServer:
         if mission == "6":
             self._execute_spy_mission(ap, target_coords, probe_count=ships_sent.get("s10", 1))
         else:
+            cargo = {}
+            if mission == "10" and self.enable_teleport_mission:
+                for rk, fk in (("pig_iron", "res1"), ("metal", "res2"), ("kryptonite", "res3"), ("spice", "res4")):
+                    cargo[rk] = max(0, int(form_data.get(fk) or 0))
+                src_tp = self.teleporter_pages.get(int(ap["planet_id"]))
+                if src_tp is not None:
+                    src_tp["particles"] = max(0, int(src_tp.get("particles", 0)) - int(src_tp.get("jump_cost", 50_000)))
+                    src_tp["portal_active"] = False
+                dst_p = next((p for p in self.planets.values() if p.get("coords") == target_coords), None)
+                if dst_p is not None:
+                    dst_tp = self.teleporter_pages.get(int(dst_p["planet_id"]))
+                    if dst_tp is not None:
+                        dst_tp["particles"] = max(
+                            0, int(dst_tp.get("particles", 0)) - int(dst_tp.get("jump_cost", 50_000))
+                        )
+                        dst_tp["portal_active"] = False
+                    for idx, rk in enumerate(("pig_iron", "metal", "kryptonite", "spice")):
+                        amt = min(int(ap["resources"][idx]), int(cargo.get(rk, 0)))
+                        ap["resources"][idx] -= amt
+                        dst_p["resources"][idx] += amt
             self.launched_fleets.append(
                 {
                     "ts": self.clock.time(),
@@ -1798,6 +1874,7 @@ class FakeSpaceInvasionServer:
                     "target_coords": target_coords,
                     "mission": mission,
                     "ships": ships_sent,
+                    **({"cargo": cargo} if cargo else {}),
                 }
             )
         return (

@@ -1,4 +1,4 @@
-"""Phase 4.1 declarative `@command` handler registry assembling all 62 kept API commands."""
+"""Phase 4.1 declarative `@command` handler registry assembling all 76 kept API commands."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from backend.runtime.api.registry import CommandRegistry
 
 
 def build_command_registry() -> CommandRegistry[BrowserBridgeFacade]:
-    """Create and populate a `CommandRegistry` with all 62 kept SpaceInvasion API commands."""
+    """Create and populate a `CommandRegistry` with all 76 kept SpaceInvasion API commands."""
     db_registry: CommandRegistry[BridgeApiFacade] = CommandRegistry()
     register_bot_control_handlers(db_registry)
     register_config_handlers(db_registry)

@@ -175,6 +175,7 @@
    "strategic_sweep_budget": 50,
    "strategic_sweep_min_interval_minutes": 60,
    "strategic_sweep_min_spacia": 2,
+   "teleporter_pair_auto": true,
    "tick_build_streak_max": 2,
    "transport_dispatch_delay_minutes": 30.0
   },

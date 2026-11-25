@@ -64,6 +64,7 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 | `solar_cells_trial_planet_id` | `planet_id` | `0` | `0` (auto) or colony `planet_id` | Target owned colony planet_id when solar_cells_mode is 'trial'. |
 | `solar_vs_fusion_cost_ratio` | `float` | `0.5` | `0.05` .. `5.0` | Max Spice-eq ratio vs next Fusion plant before Solar cells (s9) win. |
 | `solar_cells_max_per_planet` | `int` | `1000` | `0` .. `100000` cells | Maximum stationed plus queued Solar cells (s9) permitted on one planet. |
+| `teleporter_pair_auto` | `bool` | `true` | `true` \| `false` | Build one level-1 Teleporter (b18) pair on hub + first eligible colony once Teleportation >= 6. |
 
 - **`auto_throttle_blast_furnace` (Auto-Throttle Blast Furnace (b2))**: Automatically throttles Blast furnace (b2) to 0% via P1 THROTTLE_BUILDING when 2:1 Pig iron smelting starves frontier Pig iron upgrades or when Metal storage is 98%+ full while Pig iron storage has headroom, then restores 100% when Metal is needed. In SpaceInvasion Classic, b2 consumes 2 Pig iron per 1 Metal and is not boosted by Mining technology (r1).
 - **`blast_pig_iron_max_share` (Max Blast Furnace Pig Iron Share)**: Maximum share of gross Pig iron mine (b1) hourly output that Blast furnace (b2) may consume through its 2:1 smelting ratio before the planner holds further b2 levels or pauses smelting to preserve positive net Pig iron income. Accepts float ratios from 0.10 to 1.00.
@@ -91,6 +92,7 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 - **`solar_cells_trial_planet_id` (Solar Cells Trial Colony)**: Selects the single owned colony planet_id allowed to use cost-compared orbital Solar cells (s9) when solar_cells_mode is 'trial' (0 leaves all colonies on legacy power policy). Takes precedence over forbid_planetary_solar on the selected colony while unselected colonies follow 'off'.
 - **`solar_vs_fusion_cost_ratio` (Solar vs Fusion Cost Ratio Threshold)**: Prefers orbital Solar cells (s9) over upgrading Fusion plant (b5) whenever the Spice-equivalent cost of cells supplying the Fusion energy delta (including Weapons factory level 1 once when b9 is 0) is at most this fraction of the Fusion upgrade cost. Accepts finite floats from 0.05 to 5.0.
 - **`solar_cells_max_per_planet` (Max Solar Cells per Planet)**: Hard per-planet ceiling on stationed plus queued orbital Solar cells (s9). Once a solar-enabled planet reaches this cap, further energy demand falls back to Fusion plant (b5). Accepts integers from 0 to 100,000.
+- **`teleporter_pair_auto` (Auto Teleporter Pair (L1))**: When enabled, once Teleportation (r14) >= 6 and at least two normal planets have Microsystem accelerator (b17) >= 2 and a free building field, builds Teleporter (b18) level 1 at P2 on the hub and on the first such colony from local stock above P0/P1 needs (no payback cutoff). Never builds more than this one pair or upgrades above level 1.
 
 ## Galaxy Scanner & Sweep Pacing
 

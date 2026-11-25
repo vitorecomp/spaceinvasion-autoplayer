@@ -128,6 +128,7 @@
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
+    "teleporter_pair_auto": true,
     "tick_build_streak_max": 2,
     "transport_dispatch_delay_minutes": 30.0
    },
@@ -606,6 +607,7 @@
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
+    "teleporter_pair_auto": true,
     "tick_build_streak_max": 2,
     "transport_dispatch_delay_minutes": 30.0
    },
@@ -6735,6 +6737,7 @@
    "strategic_sweep_budget": 50,
    "strategic_sweep_min_interval_minutes": 60,
    "strategic_sweep_min_spacia": 2,
+   "teleporter_pair_auto": true,
    "tick_build_streak_max": 2,
    "transport_dispatch_delay_minutes": 30.0
   },
@@ -11362,6 +11365,15 @@
    "today_day_key": "2023-11-14",
    "total_placements": 0,
    "used": null
+  },
+  "teleporter": {
+   "activation_particles": 50000,
+   "active_count": 0,
+   "due_planet_ids": [],
+   "planets": {},
+   "ready_count": 0,
+   "today_day_key": "2023-11-14",
+   "total_built": 0
   },
   "transmitter_status": {
    "activations_today": 0,

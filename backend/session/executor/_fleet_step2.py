@@ -246,7 +246,11 @@ def submit_step2_launch(
                 )
             if not mission_radio.is_selected():
                 safe_click(client, mission_radio)
-            if mission_kind == "TRANSPORT" and cargo_resources is not None and not cargo_resources.is_zero():
+            if (
+                mission_kind in ("TRANSPORT", "TELEPORT")
+                and cargo_resources is not None
+                and not cargo_resources.is_zero()
+            ):
                 cargo_err = _fill_step2_cargo_or_abort(
                     ctx, client, action=action, form_css=form_css, tname_s=tname_s, cargo_resources=cargo_resources
                 )

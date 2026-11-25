@@ -34,6 +34,8 @@ from backend.session.executor._merchant import (
     read_merchant_page_impl,
 )
 from backend.session.executor._merchant_dom import navi_has_merchant_entry
+from backend.session.executor._teleporter import execute_teleporter_action_impl
+from backend.session.executor._teleporter_helpers import select_planet_for_teleporter_sync
 from backend.session.executor._types import ExecutionResult, safe_str
 from backend.session.executor.build import BuildOps
 from backend.session.executor.colony import ColonyOps
@@ -75,6 +77,7 @@ __all__ = [
     "execute_alien_scan_impl",
     "execute_alien_wave_setup_impl",
     "execute_merchant_trade_impl",
+    "execute_teleporter_action_impl",
     "extract_fleet_server_error",
     "extract_internal_fleet_planet_coords",
     "extract_mission_forbidden_reason",
@@ -93,5 +96,6 @@ __all__ = [
     "read_merchant_page_impl",
     "resolve_research_planet_id_from_state",
     "safe_str",
+    "select_planet_for_teleporter_sync",
     "time",
 ]

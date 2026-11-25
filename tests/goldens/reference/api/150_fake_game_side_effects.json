@@ -24,7 +24,8 @@
   "F_Hauptframe:internalAlien": 3,
   "F_Hauptframe:internalAlienScan": 1,
   "F_Hauptframe:internalBuildItem": 1,
-  "F_Hauptframe:internalBuildings": 6,
+  "F_Hauptframe:internalBuildings": 7,
+  "F_Hauptframe:internalDetail": 1,
   "F_Hauptframe:internalEconomy": 1,
   "F_Hauptframe:internalFleet": 1,
   "F_Hauptframe:internalGalaxy": 4,
@@ -41,5 +42,5 @@
   "F_Navi:internalMenu": 2,
   "F_planets:internalPlanetsOverview": 14
  },
- "page_views_total": 54
+ "page_views_total": 56
 }

@@ -35,6 +35,7 @@ from backend.runtime.api.payloads.statistics import (
     RaidStatsPayload,
     RaidTargetPayload,
 )
+from backend.runtime.api.payloads.teleporter import TeleporterStatusData
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ class BotControlPayload:
     specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
     alien_status: AlienStatusData | None = field(default=None, metadata=OPT)
     merchant_status: MerchantStatusData | None = field(default=None, metadata=OPT)
+    teleporter: TeleporterStatusData | None = field(default=None, metadata=OPT)
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
 
 
@@ -317,6 +319,7 @@ class DashboardPayload:
     starbases: StarbaseStatusData = field(default_factory=StarbaseStatusData, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
+    teleporter: TeleporterStatusData = field(default_factory=TeleporterStatusData, metadata=OPT)
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
     latest_gate: GateLedgerEventData | None = field(default=None, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)

@@ -339,6 +339,7 @@ def run_post_snapshot_syncs(
     from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
     from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
     from backend.runtime.bridge.merchant_status import sync_merchant_status_if_due
+    from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
 
     if is_post_gate_fast_resume(ctx):
         return
@@ -346,6 +347,8 @@ def run_post_snapshot_syncs(
     sync_alien_status_if_due(ctx, client, raw_snap, priority=priority)
     if is_post_gate_sync_allowed("merchant"):
         sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority)
+    if is_post_gate_sync_allowed("teleporter"):
+        sync_teleporter_status_if_due(ctx, client, raw_snap, priority=priority)
 
 
 def run_post_state_record_syncs(

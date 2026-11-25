@@ -19,6 +19,7 @@ from backend.planner.heuristics import (
 from backend.planner.merchant import plan_merchant_actions
 from backend.planner.space_pass import plan_space_pass_claim_actions
 from backend.planner.specialization import plan_specialization_action
+from backend.planner.teleporter_program import plan_teleporter_pair_actions
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._plan_helpers import (
@@ -232,6 +233,7 @@ def _finalize_hybrid_plan(
 ) -> list[PlannedAction]:
     now_wall = time.time()
     pre = [*ai_actions, *_plan_hybrid_abandon_actions(enriched_state, cfg), *fleet_actions, *throttle_actions]
+    pre.extend(plan_teleporter_pair_actions(enriched_state, cfg, existing_plan=pre))
     m_acts = plan_merchant_actions(
         enriched_state,
         cfg,
@@ -367,11 +369,7 @@ def record_manual_queue_metal_review(
     """Compute per-planet Blast furnace Metal production reviews across `queue_items`."""
     if ctx.last_state is None or not queue_items:
         return []
-    seen_pids: list[int] = []
-    for item in queue_items:
-        pid = safe_api_int(item.get("planet_id"), 0)
-        if pid not in seen_pids:
-            seen_pids.append(pid)
+    seen_pids: list[int] = list(dict.fromkeys(safe_api_int(item.get("planet_id"), 0) for item in queue_items))
     return [
         review_queue_metal_status(ctx, ledgers, pid, queue_items, evaluate_gate_fn=evaluate_gate_fn)
         for pid in seen_pids
