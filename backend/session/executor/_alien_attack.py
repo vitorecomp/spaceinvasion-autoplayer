@@ -377,6 +377,7 @@ def read_live_origin_fleet_slot_status(
             "internalFleet",
             origin.planet_id,
             active_planet_confirmed=active_planet_confirmed,
+            reuse_current=False,
         )
     if not fleet_html or not fleet_html.strip():
         return None

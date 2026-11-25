@@ -119,6 +119,7 @@ def _json_safe(value: object) -> object:
 def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, list[tuple[object, ...]]]:
     """Read every non-session PostgreSQL projection needed for `[lo, hi)` in a single pass."""
     span: Sequence[object] = (lo - _LEAD_SECONDS, hi)
+    income_span: Sequence[object] = (min(lo - _LEAD_SECONDS, hi - 86_400.0), hi)
     exact: Sequence[object] = (lo, hi)
     act_span: Sequence[object] = (lo - _LEAD_SECONDS, hi + CHURN_RETURN_WINDOW_SECONDS)
     until_only: Sequence[object] = (hi,)
@@ -127,12 +128,12 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             "SELECT recorded_at, active_builders, pig_iron_per_hour, metal_per_hour, kryptonite_per_hour, "
             "spice_per_hour FROM hourly_production_history WHERE recorded_at >= %s AND recorded_at < %s "
             "ORDER BY minute_bucket",
-            span,
+            income_span,
         ),
         "loot": (
             "SELECT hour_bucket, stolen_total, recycled_total FROM loot_recycle_hourly "
             "WHERE hour_bucket >= %s AND hour_bucket < %s ORDER BY hour_bucket",
-            span,
+            income_span,
         ),
         "battles": (
             "SELECT ts, coalesce(outcome, '') AS outcome, pig_iron, metal, kryptonite, spice, "
@@ -376,18 +377,25 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     ]
     manual_changes, hydrations = extract_manual_config_changes(cfg_rows)
 
+    win_inc = running_income_stats(series, loot, Period("income_window", min(lo, hi - 86_400.0), hi))
     day_out: list[dict[str, object]] = []
     for day in days:
         inc = running_income_stats(series, loot, day)
         pg = pages_with_galaxy_for_period(page_samples, gscan_ts, day, running_hours=inc["running_hours"])
         pg_total = _f(pg.get("total"))
+        fleet_run_h = win_inc["fleet_per_running_hour"]
+        if not math.isfinite(fleet_run_h):
+            fleet_run_h = inc["fleet_per_running_hour"]
+        total_run_h = win_inc["total_per_running_hour"]
+        if not math.isfinite(total_run_h):
+            total_run_h = inc["total_per_running_hour"]
         gt = gates_for_period(
             intervals,
             all_action_ts,
             day,
             pages_total=pg_total,
-            fleet_income_per_run_h=inc["fleet_per_running_hour"],
-            total_income_per_run_h=inc["total_per_running_hour"],
+            fleet_income_per_run_h=fleet_run_h,
+            total_income_per_run_h=total_run_h,
         )
         day_out.append(
             {

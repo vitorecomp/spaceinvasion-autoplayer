@@ -14,7 +14,7 @@ from backend.runtime.bridge._helpers import safe_api_int
 
 SPEED_BONUS_ALARM_CATEGORY = "speed_bonus"
 SPEED_BONUS_ALARM_DEDUPE_KEY = "speed_bonus:alarm"
-SPEED_BONUS_RISK_WINDOW_SECONDS = 6.0 * 3600.0
+SPEED_BONUS_RISK_WINDOW_SECONDS = 8.0 * 3600.0
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,8 @@ class SpeedBonusAlarm:
     details: dict[str, object]
 
 
-def _fmt_factor(factor: float) -> str:
+def format_speed_bonus_factor(factor: float) -> str:
+    """Format a speed-bonus multiplier concisely (e.g. ``20.0 -> '20'``, ``1.5 -> '1.5'``)."""
     return f"{int(factor)}" if factor.is_integer() else f"{factor:g}"
 
 
@@ -65,7 +66,7 @@ def _build_details(
 def _build_inactive_alarm(sb: SpeedBonusStatus, remaining_seconds: float | None) -> SpeedBonusAlarm:
     parts = ["The account speed bonus is not active."]
     if sb.current_factor is not None:
-        parts.append(f"Current tier factor is x{_fmt_factor(sb.current_factor)}.")
+        parts.append(f"Current tier factor is x{format_speed_bonus_factor(sb.current_factor)}.")
     if sb.points_goal is not None and sb.points_left is not None:
         parts.append(f"Next activation requires {sb.points_goal:,} points ({sb.points_left:,} points left).")
     elif sb.points_left is not None:
@@ -88,7 +89,7 @@ def _build_inactive_alarm(sb: SpeedBonusStatus, remaining_seconds: float | None)
 
 
 def _build_at_risk_alarm(sb: SpeedBonusStatus, remaining_seconds: float) -> SpeedBonusAlarm:
-    fac_label = f" (x{_fmt_factor(sb.active_factor)})" if sb.active_factor is not None else ""
+    fac_label = f" (x{format_speed_bonus_factor(sb.active_factor)})" if sb.active_factor is not None else ""
     title = f"Speed bonus{fac_label} at risk"
     if remaining_seconds <= 0.0:
         time_phrase = "deadline has passed (0m remaining)"
@@ -206,5 +207,6 @@ __all__ = [
     "SPEED_BONUS_RISK_WINDOW_SECONDS",
     "SpeedBonusAlarm",
     "evaluate_speed_bonus_alarm",
+    "format_speed_bonus_factor",
     "sync_speed_bonus_alarm_for_db",
 ]

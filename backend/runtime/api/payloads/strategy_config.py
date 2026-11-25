@@ -67,6 +67,7 @@ class StrategyConfigData:
     min_colony_fields: int = field(default=300, metadata=OPT)
     max_planets: int = field(default=11, metadata=OPT)
     planet_limit_from_universe: bool = field(default=True, metadata=OPT)
+    opening_table_enabled: bool = field(default=False, metadata=OPT)
     home_galaxy_sweeps_per_day: int = field(default=2, metadata=OPT)
     home_galaxy_min_page_delay_seconds: float = field(default=0.15, metadata=OPT)
     home_galaxy_block_size: int = field(default=50, metadata=OPT)

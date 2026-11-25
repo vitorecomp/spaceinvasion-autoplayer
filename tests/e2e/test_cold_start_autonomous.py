@@ -257,3 +257,169 @@ def test_cold_start_fight_step_clears_and_builds_continue_concurrently(pg_dsn: s
         http_server.server_close()
         srv_thread.join(timeout=2.0)
         bridge.close()
+
+
+def _cold_start_colony_entry(idx: int) -> dict[str, object]:
+    pid = 12476 + idx
+    return {
+        "planet_id": pid,
+        "name": f"Colony {idx}",
+        "coords": f"02:{380 + idx // 3}:{5 + idx:02d}",
+        "planet_type": "normal",
+        "temperature": 15,
+        "fields_max": 315,
+        "resources": [100_000, 100_000, 100_000, 50_000],
+        "storage": [500_000, 500_000, 500_000, 500_000],
+        "energy": {"produced": 2400, "used": 300},
+        "buildings": {"b1": 4, "b2": 4, "b3": 4, "b5": 8},
+        "ships": {},
+        "defense": {},
+        "economy_rates": {"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100, "resource5": 100},
+        "building_queue": [],
+        "building_offers": None,
+        "ship_offers": None,
+    }
+
+
+def test_cold_start_opening_table_executes_and_hands_off_at_planet_cap(pg_dsn: str, tmp_path: Path) -> None:
+    clock = FakeClock()
+    starter_planets = {
+        12476: {
+            "planet_id": 12476,
+            "name": "Homeworld",
+            "coords": "02:380:12",
+            "planet_type": "normal",
+            "temperature": 24,
+            "fields_max": 228,
+            "resources": [120_000, 120_000, 120_000, 60_000],
+            "storage": [500_000, 500_000, 500_000, 500_000],
+            "energy": {"produced": 2400, "used": 300},
+            "buildings": {"b1": 3, "b2": 3, "b3": 3, "b4": 2, "b5": 5, "b7": 2, "b8": 1},
+            "ships": {},
+            "defense": {},
+            "economy_rates": {"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100, "resource5": 100},
+            "building_queue": [],
+            "building_offers": None,
+            "ship_offers": None,
+        }
+    }
+    server = FakeSpaceInvasionServer(
+        clock=clock,
+        speedup_factor=20.0,
+        newbie_protection=False,
+        account_points=420,
+        account_rank=1500,
+        planets=starter_planets,
+        researches={"r2": 0, "r3": 0, "r4": 0},
+        tutorial=None,
+        instant_builds=True,
+    )
+    driver = FakeDriver(server)
+    limiter = PageViewLimiter(min_delay_range=(0.0, 0.0), clock=clock.monotonic, sleeper=clock.sleep)
+
+    def _client_factory(_port: int) -> GameBrowserClient:
+        return GameBrowserClient(
+            driver,
+            detach_on_close=True,
+            min_nav_delay=(0.0, 0.0),
+            timeout=5.0,
+            page_limiter=limiter,
+            max_limiter_wait=None,
+        )
+
+    bridge = GameApiBridge(
+        debug_port=0,
+        config_path=None,
+        db_path=pg_dsn,
+        log_dir=tmp_path / "logs",
+        page_limiter=limiter,
+        executor_max_limiter_wait=None,
+        client_factory=_client_factory,
+        ensure_session_fn=lambda: None,
+    )
+    bridge.ctx.live_executor.action_delay_range = (0.0, 0.0)
+    bridge.ctx.dry_executor.action_delay_range = (0.0, 0.0)
+
+    http_server = create_api_server(bridge, host="127.0.0.1", port=0)
+    port = int(http_server.server_address[1])
+    base_url = f"http://127.0.0.1:{port}"
+    srv_thread = threading.Thread(target=http_server.serve_forever, kwargs={"poll_interval": 0.002}, daemon=True)
+    srv_thread.start()
+
+    try:
+        with patch.object(bridge.ctx, "is_browser_port_open", return_value=True):
+            opts = CommanderOptions(
+                api_url=base_url,
+                live=True,
+                loop=True,
+                interval=0.0,
+                max_ticks=2,
+                max_actions=3,
+                config=None,
+                log_dir=tmp_path / "cmd_logs",
+            )
+            rc = run_commander_loop(
+                opts,
+                jitter_fn=lambda _a, _b: 0.0,
+                sleep_fn=clock.sleep,
+                monotonic_fn=clock.monotonic,
+            )
+        assert rc == 0
+
+        dash_before = requests.get(f"{base_url}/dashboard?refresh=0", timeout=10.0)
+        dash_before.raise_for_status()
+        db_json = dash_before.json()
+        assert db_json["config"]["opening_table_enabled"] is True
+        assert db_json["effective_planner_mode"] == "priority"
+        assert db_json["live_ai_unlocked"] is False
+
+        executed_rids = [entry["rid"] for entry in server.action_log if entry["action"] == "research"]
+        executed_bids = [entry["bid"] for entry in server.action_log if entry["action"] == "build"]
+        assert 2 in executed_rids, f"Expected opening_table r2 prerequisite research in {server.action_log}"
+        assert 7 in executed_bids, f"Expected opening_table Dev Center build in {server.action_log}"
+
+        # Raise dynamic max_planets=14 before hitting 11 -> 11 planets stay in opening phase until 14 owned
+        for idx in range(1, 10):
+            server.planets[12476 + idx] = _cold_start_colony_entry(idx)
+        server.researches["r4"] = 8
+
+        with patch.object(bridge.ctx, "is_browser_port_open", return_value=True):
+            plan_10 = requests.post(f"{base_url}/command", json={"command": "plan", "refresh": True}, timeout=10.0)
+            plan_10.raise_for_status()
+            actions_10 = plan_10.json().get("actions") or []
+            assert any("Opening table" in str(act.get("reason") or "") for act in actions_10)
+
+            upd = requests.post(
+                f"{base_url}/command",
+                json={"command": "update_config", "config": {"max_planets": 14}},
+                timeout=10.0,
+            )
+            upd.raise_for_status()
+
+            server.planets[12486] = _cold_start_colony_entry(10)
+            plan_11_of_14 = requests.post(
+                f"{base_url}/command", json={"command": "plan", "refresh": True}, timeout=10.0
+            )
+            plan_11_of_14.raise_for_status()
+            actions_11 = plan_11_of_14.json().get("actions") or []
+            assert any("Opening table" in str(act.get("reason") or "") for act in actions_11)
+            dash_11 = requests.get(f"{base_url}/dashboard?refresh=0", timeout=10.0)
+            dash_11.raise_for_status()
+            assert dash_11.json()["live_ai_unlocked"] is False
+
+            for idx in range(11, 14):
+                server.planets[12476 + idx] = _cold_start_colony_entry(idx)
+            plan_cap14_done = requests.post(
+                f"{base_url}/command", json={"command": "plan", "refresh": True}, timeout=10.0
+            )
+            plan_cap14_done.raise_for_status()
+            actions_14_done = plan_cap14_done.json().get("actions") or []
+            assert not any("Opening table" in str(act.get("reason") or "") for act in actions_14_done)
+            dash_cap14 = requests.get(f"{base_url}/dashboard?refresh=0", timeout=10.0)
+            dash_cap14.raise_for_status()
+            assert dash_cap14.json()["live_ai_unlocked"] is True
+    finally:
+        http_server.shutdown()
+        http_server.server_close()
+        srv_thread.join(timeout=2.0)
+        bridge.close()

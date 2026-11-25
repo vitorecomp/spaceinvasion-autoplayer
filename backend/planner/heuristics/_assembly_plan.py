@@ -27,6 +27,7 @@ from backend.planner.heuristics._common import (
     _offer_map,
     _research_offer_map,
 )
+from backend.planner.heuristics._opening import append_opening_table_actions
 from backend.planner.heuristics._queues import (
     _count_planet_building_queues,
     _effective_building_levels_and_energy,
@@ -299,5 +300,16 @@ def _build_pre_throttle_plan(
         priority_resource_need=priority_resource_need,
         plan=plan,
         alien_status=alien_status,
+    )
+    append_opening_table_actions(
+        state,
+        active,
+        planets_to_check,
+        research_offers=research_offers,
+        active_queue_full=active_queue_full,
+        research_queue_busy=research_queue_busy,
+        cfg=cfg,
+        plan=plan,
+        now_ts=now_ts,
     )
     return plan, planets_to_check

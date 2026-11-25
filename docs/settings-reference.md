@@ -20,6 +20,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 | `planet_limit_from_universe` | `bool` | `true` | `true` \| `false` | Read max normal planets daily from internalUniverse; fallback to max_planets, capped on refusals. |
 | `min_colony_fields` | `int` | `300` | `50` .. `600` fields | Minimum buildable field count required by the colony grader and COLONIZE selector. |
 | `min_free_fields_warning` | `int` | `20` | `1` .. `1000` fields | Free-field buffer below which a non-executable colony space advisory fires. |
+| `opening_table_enabled` | `bool` | `false` | `true` \| `false` | Promote replay-calibrated opening_table.json milestones to P1 before planet-limit handoff. |
 
 - **`autonomy_profile` (Autonomy Profile)**: Tracks whether strategy toggles follow a built-in profile ('autonomous' for full unattended play or 'safe' for conservative code defaults) or manual edits ('custom'). A fresh PostgreSQL database boots as 'autonomous'; existing stored databases without this field load as 'custom'. Switch via 'apply_profile'; manual 'update_config' changes on profiled keys flip this label to 'custom' while keeping values.
 - **`planner_mode` (Planner Mode)**: Selects between the deterministic rule-based P0–P3 heuristic pipeline (priority) and the full-horizon sequential rollout optimizer (ai_planner, auto-unlocks for live bot execution at 11/11 colonies). Legacy 'ga_nn' profiles normalize to 'priority' on load.
@@ -31,6 +32,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 - **`planet_limit_from_universe` (Read Planet Limit from Universe Page)**: Reads the universe base planet limit once per Europe/Berlin day from internalUniverse and falls back to max_planets when unknown, capped for 7 days after two consecutive refused colonization arrivals. Disable to use max_planets directly.
 - **`min_colony_fields` (Minimum Colony Fields Target)**: Minimum buildable planet size required by the colony grader and P2 COLONIZE selector, favoring Prime Mid-Orbit positions 7–12 capable of rolling 300+ fields so late-game mines and Fusion plants never stall on slot exhaustion. Accepts integers from 50 to 600 fields.
 - **`min_free_fields_warning` (Low Free Fields Advisory Threshold)**: Raises a P3 non-executable colony space advisory (executable_now=False) and steers power upgrades toward compact Fusion plant levels once remaining buildable slots (fields_max - fields_used) drop at or below this buffer. Accepts integers from 1 to 1000 fields.
+- **`opening_table_enabled` (Opening Table Priority Schedule)**: Steers pre-planet-limit heuristic priority decisions (tutorial and early expansion) toward the offline search milestone sequence in backend/planner/opening/opening_table.json, falling back cleanly when prerequisites, offers, or energy reserves prevent starting. Stops once normal planets reach the effective planet cap or AI-Planner latches.
 
 ## Economy, Power & Storage Automation
 
@@ -298,3 +300,4 @@ Named presets (`safe` | `autonomous`) applied via `apply_profile` (a fresh Postg
 | `allow_alien_attacks` | `false` | `false` |
 | `allow_pvp_in_az` | `false` | `false` |
 | `solar_cells_mode` | `off` | `off` |
+| `opening_table_enabled` | `false` | `true` |

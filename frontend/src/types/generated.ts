@@ -683,6 +683,7 @@ export interface StrategyConfigData {
   min_colony_fields?: number;
   max_planets?: number;
   planet_limit_from_universe?: boolean;
+  opening_table_enabled?: boolean;
   home_galaxy_sweeps_per_day?: number;
   home_galaxy_min_page_delay_seconds?: number;
   home_galaxy_block_size?: number;
@@ -2205,6 +2206,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 1000,
           "step": 1,
           "unit": "fields"
+        },
+        {
+          "key": "opening_table_enabled",
+          "id": "cfg-opening_table_enabled",
+          "title": "Opening Table Priority Schedule",
+          "boundsLabel": "default: false · replay-calibrated",
+          "description": "Steers pre-planet-limit heuristic priority decisions (tutorial and early expansion) toward the offline search milestone sequence in backend/planner/opening/opening_table.json, falling back cleanly when prerequisites, offers, or energy reserves prevent starting. Stops once normal planets reach the effective planet cap or AI-Planner latches.",
+          "control": "checkbox",
+          "defaultValue": false
         }
       ]
     },
@@ -3327,6 +3337,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "planet_limit_from_universe",
     "min_colony_fields",
     "min_free_fields_warning",
+    "opening_table_enabled",
     "auto_throttle_blast_furnace",
     "blast_pig_iron_max_share",
     "merchant_mode",
@@ -3435,6 +3446,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ai_adaptive_execution",
     "allow_multi_planet",
     "planet_limit_from_universe",
+    "opening_table_enabled",
     "auto_throttle_blast_furnace",
     "merchant_mode",
     "forbid_planetary_solar",

@@ -203,6 +203,22 @@ DOCTRINE_SPECS: tuple[SettingSpec, ...] = (
             "(fields_max - fields_used) drop at or below this buffer. Accepts integers from 1 to 1000 fields."
         ),
     ),
+    SettingSpec(
+        key="opening_table_enabled",
+        title="Opening Table Priority Schedule",
+        group="doctrine",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · replay-calibrated",
+        summary="Promote replay-calibrated opening_table.json milestones to P1 before planet-limit handoff.",
+        mechanics_help=(
+            "Steers pre-planet-limit heuristic priority decisions (tutorial and early expansion) toward "
+            "the offline search milestone sequence in backend/planner/opening/opening_table.json, "
+            "falling back cleanly when prerequisites, offers, or energy reserves prevent starting. "
+            "Stops once normal planets reach the effective planet cap or AI-Planner latches."
+        ),
+    ),
 )
 
 __all__ = ["DOCTRINE_SPECS", "ECONOMY_SPECS"]

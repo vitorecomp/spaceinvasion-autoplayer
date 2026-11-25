@@ -1,0 +1,309 @@
+{
+  "benchmark_speedup": 20.0,
+  "benchmarks": {
+    "eleven_planets": {
+      "speq_per_h_96h": 783269.5,
+      "t_first_s8_launch_h": 17.144,
+      "t_planet_cap_h": 54.604,
+      "t_r4_8_h": 14.535
+    },
+    "fourteen_planets": {
+      "speq_per_h_96h": 962638.7,
+      "t_first_s8_launch_h": 16.86,
+      "t_planet_cap_h": 52.841,
+      "t_r4_8_h": 14.538
+    }
+  },
+  "phases": {
+    "colonize_expand": [
+      {
+        "key": "b1",
+        "kind": "BUILD",
+        "reason": "Homeworld expansion Pig iron",
+        "scope": "homeworld",
+        "target": 16
+      },
+      {
+        "key": "b2",
+        "kind": "BUILD",
+        "reason": "Homeworld expansion Metal smelting",
+        "scope": "homeworld",
+        "target": 16
+      },
+      {
+        "key": "b3",
+        "kind": "BUILD",
+        "reason": "Homeworld expansion Kryptonite",
+        "scope": "homeworld",
+        "target": 16
+      },
+      {
+        "key": "b4",
+        "kind": "BUILD",
+        "reason": "Homeworld expansion Spice",
+        "scope": "homeworld",
+        "target": 10
+      },
+      {
+        "key": "b7",
+        "kind": "BUILD",
+        "reason": "Unlock early colony shipyard",
+        "scope": "engine_colony",
+        "target": 1
+      },
+      {
+        "key": "b9",
+        "kind": "BUILD",
+        "reason": "Early colony shipyard for parallel s8",
+        "scope": "engine_colony",
+        "target": 4
+      },
+      {
+        "key": "b1",
+        "kind": "BUILD",
+        "reason": "Colony opening Pig iron",
+        "scope": "colony",
+        "target": 13
+      },
+      {
+        "key": "b2",
+        "kind": "BUILD",
+        "reason": "Colony opening Metal smelting",
+        "scope": "colony",
+        "target": 13
+      },
+      {
+        "key": "b3",
+        "kind": "BUILD",
+        "reason": "Colony opening Kryptonite",
+        "scope": "colony",
+        "target": 13
+      },
+      {
+        "key": "b4",
+        "kind": "BUILD",
+        "reason": "Colony opening Spice",
+        "scope": "colony",
+        "target": 9
+      },
+      {
+        "key": "b7",
+        "kind": "BUILD",
+        "reason": "Colony opening build speed",
+        "scope": "colony",
+        "target": 3
+      }
+    ],
+    "pre_colony": [
+      {
+        "key": "b5",
+        "kind": "BUILD",
+        "reason": "Opening bootstrap energy",
+        "scope": "homeworld",
+        "target": 3
+      },
+      {
+        "key": "b1",
+        "kind": "BUILD",
+        "reason": "Opening Pig iron trickle",
+        "scope": "homeworld",
+        "target": 3
+      },
+      {
+        "key": "b2",
+        "kind": "BUILD",
+        "reason": "Opening Blast furnace smelting",
+        "scope": "homeworld",
+        "target": 3
+      },
+      {
+        "key": "b3",
+        "kind": "BUILD",
+        "reason": "Opening Kryptonite trickle",
+        "scope": "homeworld",
+        "target": 3
+      },
+      {
+        "key": "b7",
+        "kind": "BUILD",
+        "reason": "Opening build-speed multiplier",
+        "scope": "homeworld",
+        "target": 3
+      },
+      {
+        "key": "b4",
+        "kind": "BUILD",
+        "reason": "Opening Spice flow",
+        "scope": "homeworld",
+        "target": 2
+      },
+      {
+        "key": "b1",
+        "kind": "BUILD",
+        "reason": "Opening economy ramp",
+        "scope": "homeworld",
+        "target": 6
+      },
+      {
+        "key": "b2",
+        "kind": "BUILD",
+        "reason": "Opening Metal parity ramp",
+        "scope": "homeworld",
+        "target": 6
+      },
+      {
+        "key": "b3",
+        "kind": "BUILD",
+        "reason": "Opening Kryptonite ramp",
+        "scope": "homeworld",
+        "target": 6
+      },
+      {
+        "key": "b8",
+        "kind": "BUILD",
+        "reason": "Unlock Research lab",
+        "scope": "homeworld",
+        "target": 1
+      },
+      {
+        "key": "r2",
+        "kind": "RESEARCH",
+        "reason": "Weapons factory prerequisite",
+        "scope": "empire",
+        "target": 1
+      },
+      {
+        "key": "r3",
+        "kind": "RESEARCH",
+        "reason": "Rocket engine prerequisite",
+        "scope": "empire",
+        "target": 2
+      },
+      {
+        "key": "b7",
+        "kind": "BUILD",
+        "reason": "Target Dev center before WF",
+        "scope": "homeworld",
+        "target": 6
+      },
+      {
+        "key": "b9",
+        "kind": "BUILD",
+        "reason": "Unlock Tutorial fight ships",
+        "scope": "homeworld",
+        "target": 1
+      },
+      {
+        "key": "r4",
+        "kind": "RESEARCH",
+        "reason": "Rocket engine early ramp",
+        "scope": "empire",
+        "target": 4
+      },
+      {
+        "key": "b1",
+        "kind": "BUILD",
+        "reason": "Resource base for r4->8",
+        "scope": "homeworld",
+        "target": 12
+      },
+      {
+        "key": "b2",
+        "kind": "BUILD",
+        "reason": "Metal smelting for r4->8",
+        "scope": "homeworld",
+        "target": 12
+      },
+      {
+        "key": "b3",
+        "kind": "BUILD",
+        "reason": "Kryptonite base for r4->8",
+        "scope": "homeworld",
+        "target": 12
+      },
+      {
+        "key": "b4",
+        "kind": "BUILD",
+        "reason": "Spice base for r4->8",
+        "scope": "homeworld",
+        "target": 8
+      },
+      {
+        "key": "b8",
+        "kind": "BUILD",
+        "reason": "Lab speed for r4->8",
+        "scope": "homeworld",
+        "target": 4
+      },
+      {
+        "key": "r4",
+        "kind": "RESEARCH",
+        "reason": "Unlock Colony ship",
+        "scope": "empire",
+        "target": 8
+      },
+      {
+        "key": "b9",
+        "kind": "BUILD",
+        "reason": "Unlock Colony ship hull",
+        "scope": "homeworld",
+        "target": 4
+      },
+      {
+        "key": "b10",
+        "kind": "BUILD",
+        "reason": "Parallel colony slots",
+        "scope": "homeworld",
+        "target": 4
+      }
+    ]
+  },
+  "schema_version": 1,
+  "selected_policy": {
+    "col_b4_target": 9,
+    "col_b7_target": 3,
+    "col_mine_bootstrap": 13,
+    "engine_colonies": 3,
+    "hw_b10_pre_col": 4,
+    "hw_b4_cap": 10,
+    "hw_b7_pre_col": 6,
+    "hw_b8_pre_r4": 4,
+    "hw_b9_pre_col": 4,
+    "hw_mine_cap": 16,
+    "hw_mines_pre_r4": 12,
+    "name": "e3_m12_w3_hw16_cb13_9",
+    "wave1_colonies": 3
+  },
+  "u31_replay": {
+    "checkpoints": {
+      "speq_per_h_96h": {
+        "measured": 487439.5,
+        "rel_error_pct": 3.14,
+        "simulated": 472114.0,
+        "within_10_pct": true
+      },
+      "t_eleven_planets_h": {
+        "measured": 83.71,
+        "rel_error_pct": 0.52,
+        "simulated": 84.146,
+        "within_10_pct": true
+      },
+      "t_first_s8_launch_h": {
+        "measured": 62.68,
+        "rel_error_pct": 1.66,
+        "simulated": 61.638,
+        "within_10_pct": true
+      },
+      "t_r4_8_h": {
+        "measured": 48.04,
+        "rel_error_pct": 5.51,
+        "simulated": 50.688,
+        "within_10_pct": true
+      }
+    },
+    "founded_count": 11,
+    "max_rel_error_pct": 5.51,
+    "negative_energy_events": 0,
+    "within_10_pct": true
+  }
+}

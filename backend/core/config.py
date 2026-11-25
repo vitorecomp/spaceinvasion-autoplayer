@@ -186,6 +186,7 @@ class StrategyConfig:
     min_colony_fields: int = 300
     max_planets: int = 11
     planet_limit_from_universe: bool = True
+    opening_table_enabled: bool = False
     home_galaxy_sweeps_per_day: int = 2
     home_galaxy_min_page_delay_seconds: float = 0.15
     home_galaxy_block_size: int = 50

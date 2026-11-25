@@ -14,10 +14,7 @@ from backend.session.executor._fleet_step1 import (
     NavigateAndSelectFn,
     SelectPlanetFn,
 )
-from backend.session.executor._missions_galaxy import (
-    scan_galaxy_system,
-    try_quick_galaxy_free_slot_spy,
-)
+from backend.session.executor._missions_galaxy import scan_galaxy_system
 from backend.session.executor._missions_helpers import (
     compute_transport_cargo_and_ships,
     find_origin_planet,
@@ -26,6 +23,7 @@ from backend.session.executor._missions_helpers import (
     select_attack_ships,
     select_escape_ships,
 )
+from backend.session.executor._missions_quick_spy import try_quick_galaxy_spy
 from backend.session.executor._protocols import (
     BrowserClientLike,
     ExecutorContext,
@@ -135,7 +133,7 @@ class MissionRunner:
         *,
         active_planet_confirmed: bool = True,
     ) -> ExecutionResult:
-        """Dispatch espionage probes (`s10`), preferring 2D Galaxy quick-spy for free-slot probes."""
+        """Dispatch espionage probes (`s10`), preferring visible 2D Galaxy quick-spy."""
         act = coerce_action(action)
         planet = find_origin_planet(state, act.planet_id)
         avail = catalog.cap_json_int(catalog.safe_int(planet.ships.get("s10", 0), 0)) if planet is not None else 0
@@ -147,7 +145,7 @@ class MissionRunner:
                 message=f"Aborted: no spy probes (s10) stationed on [{safe_str(act.planet_coords)}].",
             )
         probe_count = min(avail, max(1, catalog.cap_json_int(catalog.safe_int(act.target_level, 1))))
-        q_res, q_slots = try_quick_galaxy_free_slot_spy(
+        q_res, q_slots = try_quick_galaxy_spy(
             self._ctx,
             client,
             state,

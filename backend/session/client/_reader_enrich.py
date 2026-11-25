@@ -28,11 +28,48 @@ from backend.session.limiter import is_server_rate_limit_html
 _SELECTED_PLANET_RE: re.Pattern[str] = re.compile(r"newplanet=(\d+)", re.IGNORECASE | re.ASCII)
 
 
+def _extract_chooser_planet_id(soup: BeautifulSoup) -> int | None:
+    box = soup.select_one('table[onmouseover*="planet-chooser"] .chat_background')
+    chooser = soup.select_one("#planet-chooser")
+    if not isinstance(box, Tag) or not isinstance(chooser, Tag):
+        return None
+    m_box = re.search(r"(\d{1,2}:\d{1,3}:\d{1,2})", box.get_text(" ", strip=True), re.ASCII)
+    if m_box is None:
+        return None
+    box_coords = m_box.group(1)
+    for cell in chooser.select("[onclick]"):
+        if not isinstance(cell, Tag):
+            continue
+        m_cell = re.search(r"(\d{1,2}:\d{1,3}:\d{1,2})", cell.get_text(" ", strip=True), re.ASCII)
+        if m_cell is not None and m_cell.group(1) == box_coords:
+            match = _SELECTED_PLANET_RE.search(str(cell.get("onclick") or ""))
+            if match:
+                pid_s = match.group(1)
+                return int(pid_s) if (pid_s.isascii() and pid_s.isdigit() and len(pid_s) <= 18) else None
+    return None
+
+
 def extract_selected_planet_id(html: str, url: str = "") -> int | None:
-    """Extract the currently selected planet ID from `<select name="planet">` options."""
-    if not html or "internalfleet" in (url or "").lower() or "newplanet=" not in html.lower():
+    """Extract the currently selected planet ID from the header `<form name="fselect">` / `<select name="planet">`."""
+    if not html or "newplanet=" not in html.lower():
         return None
     soup = BeautifulSoup(html, "html.parser")
+    fselect_el = soup.select_one('form[name="fselect"] select[name="planet"]')
+    if isinstance(fselect_el, Tag):
+        for opt in fselect_el.find_all("option"):
+            if not isinstance(opt, Tag) or not opt.has_attr("selected"):
+                continue
+            val = str(opt.get("value") or "")
+            match = _SELECTED_PLANET_RE.search(val)
+            if match:
+                pid_s = match.group(1)
+                return int(pid_s) if (pid_s.isascii() and pid_s.isdigit() and len(pid_s) <= 18) else None
+        return _extract_chooser_planet_id(soup)
+    chooser_pid = _extract_chooser_planet_id(soup)
+    if chooser_pid is not None:
+        return chooser_pid
+    if "internalfleet" in (url or "").lower():
+        return None
     select_el = soup.find("select", attrs={"name": "planet"})
     if not isinstance(select_el, Tag):
         return None

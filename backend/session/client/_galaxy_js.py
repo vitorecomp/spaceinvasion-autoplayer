@@ -210,36 +210,3 @@ TRIGGER_SI_NAV_JS: Final[str] = (
     "  window.si.navigate(targetG, targetS);"
     "}"
 )
-
-CHECK_SI_GETDATA_JS: Final[str] = "return Boolean(window.si && typeof window.si.getData === 'function');"
-
-DISPATCH_SPY_JS: Final[str] = (
-    "var g = document.getElementById('fa-gal'); if (g) g.value = String(arguments[0]);"
-    "var s = document.getElementById('fa-sun'); if (s) s.value = String(arguments[1]);"
-    "var p = document.getElementById('fa-pla'); if (p) p.value = String(arguments[2]);"
-    "var f = document.getElementById('fleet-spy'); if (f) f.value = String(arguments[3]);"
-    "var mf = document.getElementById('message-fleetstart'); if (mf) mf.style.display = 'none';"
-    "var mf2 = document.getElementById('message-fleetstart-2'); if (mf2) mf2.style.display = 'none';"
-    "var me = document.getElementById('message-error'); if (me) me.style.display = 'none';"
-    "var met = document.getElementById('message-error-text'); if (met) met.textContent = '';"
-    "if (window.si && window.si.result) { delete window.si.result.flightStarted; delete window.si.result.err; }"
-    "window.si.getData(arguments[4]);"
-)
-
-POLL_SPY_OUTCOME_JS: Final[str] = (
-    "var pvErr = document.getElementById('pageview-error');"
-    "var pvAmt = document.getElementById('pageview-amount');"
-    "if (pvErr && pvErr.style && pvErr.style.display !== 'none' && pvAmt && (pvAmt.textContent || '').trim()) {"
-    "  return {throttled: true};"
-    "}"
-    "if (!window.si) return {done: true, err: 'window.si lost'};"
-    "if (window.si._getStatus) return {busy: true};"
-    "var r = window.si.result || {};"
-    "var errEl = document.getElementById('message-error-text') || document.getElementById('message-error-text-mobile');"
-    "var domErr = errEl ? (errEl.textContent || '').trim() : '';"
-    "return {"
-    "  busy: false,"
-    "  flightStarted: r.flightStarted !== undefined ? r.flightStarted : null,"
-    "  err: r.err !== undefined ? String(r.err || '') : domErr"
-    "};"
-)
