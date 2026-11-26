@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core.catalog import research_seconds
+from backend.core.coercion import coerce_finite_float
 from backend.planner.ai._end_date import remaining_discounted_hours_with_cap
 from backend.planner.ai._sim_types import PlanetOutput, RateSnapshot, SimProblemData, Vec4, int_mapping
 from backend.planner.ai._slot_sat_helpers import resolve_sat_fixed_attack_vec
@@ -68,6 +69,9 @@ class ProductionModel:
         self._flow_cache: dict[tuple[str, int, int, int], tuple[float, ...]] = {}
         self._solar_cache: dict[tuple[int, int], float] = {}
         self._accelerator_cache: dict[tuple[int, int, int], float] = {}
+        self._baseline_furnace_duty: float = max(
+            0.0, min(1.0, coerce_finite_float(data.problem.get("baseline_furnace_duty"), 0.0))
+        )
 
     def remaining_discounted_hours(self, hour: float) -> float:
         """Return discounted remaining hours from ``hour`` to the W-week reward horizon."""
@@ -282,6 +286,18 @@ class ProductionModel:
             rk, rs = k2 * (out[3] + share * a2), k3 * (out[4] + share * a3)
             p_off.append((k0 * (out[0] + sa0), k1 * sa1, rk, rs))
             p_on.append((k0 * (out[1] + sa0), k1 * (out[2] + sa1), rk, rs))
+        if (duty := self._baseline_furnace_duty) > 0.0:
+            rem_d = 1.0 - duty
+            rate_off = (
+                rem_d * rate_off[0] + duty * rate_on[0],
+                rem_d * rate_off[1] + duty * rate_on[1],
+                rate_off[2],
+                rate_off[3],
+            )
+            p_off = [
+                (rem_d * po[0] + duty * pn[0], rem_d * po[1] + duty * pn[1], po[2], po[3])
+                for po, pn in zip(p_off, p_on, strict=True)
+            ]
         return RateSnapshot(
             b2_founded_count=b2_founded,
             fleet_slots=fleet_slots,

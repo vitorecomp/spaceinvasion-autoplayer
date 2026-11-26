@@ -10,7 +10,6 @@ from backend.core.coercion import coerce_finite_float, coerce_int, sanitize_json
 from backend.core.config import safe_cfg_bool
 from backend.planner._starbase_capacity import summarize_starbase_shipyards
 from backend.planner.ai._end_date import estimate_end_date_starbase_meta, resolve_runner_horizon_args
-from backend.planner.ai._payback import compute_problem_starbase_prices
 from backend.planner.ai._runner_params import (
     _normalize_ai_params,
     merchant_price_weights,
@@ -33,6 +32,7 @@ from backend.planner.ai._runner_summary import (
     enrich_attack_telemetry,
 )
 from backend.planner.ai._types import PATH_GENE_RANGES, GameStateLike
+from backend.planner.ai._value_plan_prices import resolve_runner_starbase_prices
 from backend.planner.ai.path_strategy import PathStrategy
 from backend.planner.ai.problem import build_path_problem
 from backend.planner.ai.simulator import EmpirePathSimulator
@@ -346,10 +346,10 @@ def run_ai_planner(
         fixed_income=income_meta[0],
         slot_income=income_meta[1],
     )
-    sb_weights, sb_meta = compute_problem_starbase_prices(
+    sb_weights, sb_meta = resolve_runner_starbase_prices(
         problem,
         attack_telemetry=telemetry,
-        prev_prices=params.get("prev_starbase_prices") if isinstance(params, Mapping) else None,
+        params=params,
         payback_window_hours=price_pb_h,
         has_end_date=(rem_end_h is not None),
     )
