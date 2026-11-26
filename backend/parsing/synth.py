@@ -294,7 +294,12 @@ def _parse_points(raw: object) -> SynthPoints | None:
     pts = _strict_int(raw.get("points"))
     used = _strict_int(raw.get("used"))
     free = _strict_int(raw.get("free"))
-    if pts is None or used is None or free is None or pts < 0 or used < 0 or free < 0:
+    # `free` goes negative when points are taken away (e.g. an Assistant pack ends): the game keeps the
+    # nodes saved and switches off the newest ones. Keep the sign; totals must be non-negative and a
+    # negative `free` must be exactly the shortfall `points - used`.
+    if pts is None or used is None or free is None or pts < 0 or used < 0:
+        return None
+    if free < 0 and free != pts - used:
         return None
     deleted_raw = raw.get("deleted", False)
     if not isinstance(deleted_raw, bool):
