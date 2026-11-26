@@ -111,6 +111,8 @@ def _build_synth_info(
         "used": synth_state.points.used,
         "free": synth_state.points.free,
         "active_ids": list(synth_state.active_ids),
+        "inactive_ids": list(synth_state.inactive_ids),
+        "over_budget": synth_state.points.over_budget,
         "energy": synth_state.energy,
         "deleted": synth_state.points.deleted,
         "chosen": _serialize_chosen(chosen),
@@ -295,7 +297,14 @@ class SynthOps:
         chosen = choose_synth_nodes_for_state(before_state, prod_day)
         self.last_synth_info = _build_synth_info(before_state, chosen, prod_day, dry_run=dry_run)
 
-        if before_state.points.free <= 0 or not chosen:
+        off_ids = list(before_state.inactive_ids)
+        if before_state.points.free <= 0 or off_ids or not chosen:
+            # Saved-but-off nodes come back by themselves when points return: never re-place them.
+            off_txt = (
+                f"; over budget {before_state.points.over_budget}, switched off {off_ids}"
+                if (off_ids or before_state.points.over_budget)
+                else ""
+            )
             return ExecutionResult(
                 executed=False,
                 dry_run=dry_run,
@@ -303,7 +312,7 @@ class SynthOps:
                 message=(
                     f"Checked Synth network: {before_state.points.free} free points "
                     f"({before_state.points.used}/{before_state.points.points} used, "
-                    f"{before_state.energy} energy); no nodes to place."
+                    f"{before_state.energy} energy){off_txt}; no nodes to place."
                 ),
                 validated=True,
             )

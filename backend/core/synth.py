@@ -52,6 +52,11 @@ class SynthPoints:
     array: int = 0
     synth: int = 0
 
+    @property
+    def over_budget(self) -> int:
+        """Saved nodes beyond the points held (`-free` when negative), switched off by the game."""
+        return max(0, -int(self.free))
+
 
 @dataclass(frozen=True)
 class SynthState:
@@ -68,6 +73,11 @@ class SynthState:
     def active_ids(self) -> tuple[int, ...]:
         """Server-ordered active non-root node ids."""
         return tuple(s.node_id for s in self.skills if s.is_on and s.node_id != self.root_id)
+
+    @property
+    def inactive_ids(self) -> tuple[int, ...]:
+        """Saved non-root nodes the game has switched off (newest first lost when points drop)."""
+        return tuple(s.node_id for s in self.skills if not s.is_on and s.node_id != self.root_id)
 
 
 @dataclass(frozen=True)
