@@ -12,7 +12,6 @@ from selenium.webdriver.support.ui import Select
 
 from backend.core.model import normalize_planet_type
 from backend.parsing.models import GameState, PlanetState, QueueJob, ResearchOffer, TutorialStatus
-from backend.parsing.overview import parse_ticker_rates
 from backend.parsing.pages import (
     parse_building_queue,
     parse_building_upgrades,
@@ -23,6 +22,7 @@ from backend.parsing.pages import (
     parse_unit_factory_page,
 )
 from backend.parsing.tutorial import parse_tutorial_from_home
+from backend.session.client._passive_ticker import apply_passive_metal_ticker_impl
 from backend.session.client._protocols import is_real_selenium_driver
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
@@ -116,29 +116,15 @@ def apply_passive_metal_ticker(
     main_url: str,
 ) -> None:
     """Detect Metal production enabled/disabled from `<form id="ress">` ticker on zero extra views."""
-    if active_idx is None or not planets:
-        return
-    cur_ap = planets[active_idx]
-    if normalize_planet_type(cur_ap) in ("asteroid", "raid") or cur_ap.building_level(2) < 1:
-        return
-    ticker_src = b_html or home_html
-    if not ticker_src and raw_main_html:
-        raw_sel = extract_selected_planet_id(raw_main_html, main_url)
-        if raw_sel is None or raw_sel == cur_ap.planet_id:
-            ticker_src = raw_main_html
-    ticker = parse_ticker_rates(ticker_src)
-    if "metal" not in ticker:
-        return
-    econ = dict(cur_ap.economy_rates or {})
-    metal_storage_full = cur_ap.storage.metal > 0 and cur_ap.resources.metal >= cur_ap.storage.metal
-    has_pig_feed = cur_ap.resources.pig_iron > 0 or ticker.get("pig_iron", 0.0) > 0.0 or cur_ap.building_level(1) >= 1
-    if ticker["metal"] <= 0.0 and cur_ap.energy.produced > 0 and not metal_storage_full and has_pig_feed:
-        if econ.get("resource2") != 0:
-            econ["resource2"] = 0
-            planets[active_idx] = replace(cur_ap, economy_rates=econ)
-    elif ticker["metal"] > 0.0 and econ.get("resource2") == 0:
-        econ["resource2"] = 100
-        planets[active_idx] = replace(cur_ap, economy_rates=econ)
+    apply_passive_metal_ticker_impl(
+        planets,
+        active_idx,
+        b_html,
+        home_html,
+        raw_main_html,
+        main_url,
+        extract_selected_fn=extract_selected_planet_id,
+    )
 
 
 def enrich_buildings(
