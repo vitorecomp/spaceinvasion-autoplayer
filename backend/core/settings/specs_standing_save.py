@@ -16,8 +16,11 @@ STANDING_SAVE_SPECS: tuple[SettingSpec, ...] = (
         summary="Keep docked Imperial starbases (s16) in continuous invisible SAVE flights using a normal fleet slot.",
         mechanics_help=(
             "Whenever Imperial starbases (s16) are docked on any planet and no emergency SAVE is being prepared "
-            "there, emits a P1 ESCAPE_FLIGHT carrying only the docked s16 hulls (no other ships, fuel only with "
-            "no cargo) to the nearest other own planet at the visible speed step (100%..10%) whose round trip best "
+            "there, emits a P1 ESCAPE_FLIGHT carrying only the docked s16 hulls (no other ships). From the hub "
+            "the holds carry the surplus above a working reserve (starbase forecast x flight time x 1.25, plus "
+            "planned hub builds and research inside the flight, plus a 500,000 Spice fuel buffer; Kryptonite, "
+            "then Metal, then Spice; Pig iron never); elsewhere fuel only. Flies "
+            "to the nearest other own planet at the visible speed step (100%..10%) whose round trip best "
             "matches starbase_save_round_trip_hours (or clears operator_quiet_hours_utc end). Uses a normal fleet "
             "slot so the reserved escape slot stays open for P0 emergency escape, and suppresses one-way colony-to-hub "
             "STATION gathers so colony-built starbases save in place. Active when the account owns >= 1 starbase. "

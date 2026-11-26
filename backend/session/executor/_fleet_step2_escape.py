@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 import re
 
 from bs4 import BeautifulSoup
@@ -12,6 +13,7 @@ from backend.core import catalog
 from backend.core.coercion import parse_game_int
 from backend.core.hostile_alerts import extract_escape_resource_weights, pack_escape_cargo
 from backend.core.model import PlannedAction
+from backend.core.save_cargo import pack_save_surplus_cargo, resources_to_dict
 from backend.parsing import parse_header_resources
 from backend.parsing.models import GameState, PlanetState, Resources
 from backend.session.executor._cargo_spec import fleet_cargo_capacity
@@ -99,34 +101,74 @@ def resolve_escape_step2_cargo(
     default_fuel_reserve: int = _DEFAULT_ESCAPE_FUEL_RESERVE_SPICE,
 ) -> Resources:
     """Pack Escape cargo (`Metal -> Kryptonite -> Spice -> Pig iron`) from live Step 2 form state."""
+    return plan_escape_step2_cargo(
+        state,
+        action,
+        send_html=send_html,
+        send_soup=send_soup,
+        form_css=form_css,
+        ships_to_send=ships_to_send,
+        pack_full=True,
+        default_fuel_reserve=default_fuel_reserve,
+    ).cargo
+
+
+@dataclass(frozen=True)
+class EscapeCargoPlan:
+    """What an Escape flight loads at Step 2, and the live stock / hold / fuel it was packed from."""
+
+    mode: str
+    cargo: Resources
+    stock: Resources
+    capacity: int
+    fuel: int
+    reserve: Resources | None = None
+
+    def as_details(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "mode": self.mode,
+            "cargo": resources_to_dict(self.cargo),
+            "stock_before": resources_to_dict(self.stock),
+            "capacity": int(self.capacity),
+            "fuel": int(self.fuel),
+        }
+        if self.reserve is not None:
+            out["reserve"] = resources_to_dict(self.reserve)
+        return out
+
+
+def plan_escape_step2_cargo(
+    state: GameState,
+    action: PlannedAction,
+    *,
+    send_html: str,
+    send_soup: BeautifulSoup,
+    form_css: str,
+    ships_to_send: Mapping[str, int],
+    pack_full: bool,
+    surplus_reserve: Resources | None = None,
+    default_fuel_reserve: int = _DEFAULT_ESCAPE_FUEL_RESERVE_SPICE,
+) -> EscapeCargoPlan:
+    """Plan Escape Step 2 cargo: full P0 packing, standing-save surplus above a reserve, or fuel only."""
     header_res = parse_header_resources(send_html)
     origin = _resolve_origin_planet(state, action.planet_id)
     live_res = header_res if header_res is not None else (origin.resources if origin is not None else Resources())
     miner_spec = catalog.safe_int((state.specs or {}).get("miner", 0), 0)
-    cap = parse_step2_escape_capacity(
-        send_html,
-        send_soup,
-        form_css,
-        ships_to_send,
-        miner_spec_level=miner_spec,
-    )
-    fuel_reserve = parse_step2_escape_fuel(
-        send_html,
-        send_soup,
-        default_reserve_spice=default_fuel_reserve,
-    )
-    packed = pack_escape_cargo(
-        live_res,
-        cap,
-        fuel_reserve_spice=fuel_reserve,
-        resource_weights=extract_escape_resource_weights(state),
-    )
-    return Resources(
-        pig_iron=packed.pig_iron,
-        metal=packed.metal,
-        kryptonite=packed.kryptonite,
-        spice=packed.spice,
-    )
+    cap = parse_step2_escape_capacity(send_html, send_soup, form_css, ships_to_send, miner_spec_level=miner_spec)
+    fuel = parse_step2_escape_fuel(send_html, send_soup, default_reserve_spice=default_fuel_reserve)
+    if pack_full:
+        packed = pack_escape_cargo(
+            live_res, cap, fuel_reserve_spice=fuel, resource_weights=extract_escape_resource_weights(state)
+        )
+        cargo = Resources(
+            pig_iron=packed.pig_iron, metal=packed.metal, kryptonite=packed.kryptonite, spice=packed.spice
+        )
+        return EscapeCargoPlan("full", cargo, live_res, cap, fuel)
+    if surplus_reserve is not None:
+        surplus = pack_save_surplus_cargo(live_res, surplus_reserve, cap, fuel_spice=fuel)
+        cargo = Resources(pig_iron=0, metal=surplus.metal, kryptonite=surplus.kryptonite, spice=surplus.spice)
+        return EscapeCargoPlan("surplus", cargo, live_res, cap, fuel, reserve=surplus_reserve)
+    return EscapeCargoPlan("fuel_only", Resources(), live_res, cap, fuel)
 
 
 def fill_escape_step2_cargo(

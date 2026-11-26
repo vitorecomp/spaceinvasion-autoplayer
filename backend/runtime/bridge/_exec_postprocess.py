@@ -28,6 +28,7 @@ from backend.runtime.bridge._ledgers_plan_eval import (
     maybe_record_discovery_refusal_pause_event,
     safe_action_details,
 )
+from backend.runtime.bridge._save_cargo_events import record_escape_left_behind
 from backend.runtime.bridge._shipyard_ledger import merge_build_ship_extra_details, record_shipyard_order_if_executed
 from backend.runtime.bridge._starbase_cooldown import record_starbase_gather_cooldown_if_executed
 from backend.runtime.bridge.intel_sync import IntelSyncService
@@ -323,6 +324,7 @@ def apply_raid_transport_ship_colony_effects(
 
     if res.action.kind in ("COLONIZE", "ABANDON_COLONY"):
         intel_sync.record_colony_dispatch_outcome_locked(state, res, cmd)
+    record_escape_left_behind(ctx, state, res)
 
 
 def record_action_and_manual_queue(

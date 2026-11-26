@@ -10,6 +10,7 @@ from backend.core.model import GameState, PlanetState
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner import alien_wave_rules, merchant, space_pass, specialization, starbase_program, teleporter_program
 from backend.planner._escape_recall import plan_escape_recall_actions
+from backend.planner._save_cargo import attach_save_cargo_reserves
 from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
@@ -209,18 +210,40 @@ def plan_fleet_and_attack_actions(
         now_ts=now_ts,
     )
 
-    tm_act = _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status)
-    if tm_act is not None:
-        actions.append(tm_act)
-    bu_act = plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts)
-    if bu_act is not None:
-        actions.append(bu_act)
-    synth_act = _plan_synth_action(state_for_plan, cfg, synth_status=synth_status)
-    if synth_act is not None:
-        actions.append(synth_act)
+    _append_auxiliary_plan_actions(
+        actions,
+        state_for_plan,
+        cfg,
+        transmitter_status=transmitter_status,
+        building_upgrades=building_upgrades,
+        synth_status=synth_status,
+        specialization_status=None,
+        now_ts=now_ts,
+        include_specialization=False,
+    )
+    return _finalize_fleet_and_attack_actions(
+        state,
+        state_for_plan,
+        actions,
+        cfg,
+        spare_budget=spare_budget,
+        existing_plan=existing_plan,
+        now_ts=now_ts,
+    )
+
+
+def _finalize_fleet_and_attack_actions(
+    state: GameState,
+    state_for_plan: GameState,
+    actions: list[PlannedAction],
+    cfg: StrategyConfig,
+    *,
+    spare_budget: Mapping[str, object] | None,
+    existing_plan: Sequence[PlannedAction],
+    now_ts: float | None,
+) -> list[PlannedAction]:
     if spare_budget is not None:
         actions = filter_shipyard_actions_by_spare_budget(state_for_plan, actions, spare_budget)
-
     actions = hold_hostile_locked_fleet_actions(state_for_plan, actions, now_ts=now_ts)
     actions.sort(
         key=lambda a: (
@@ -229,7 +252,9 @@ def plan_fleet_and_attack_actions(
             fleet_subrank(a),
         )
     )
-    return attach_action_etas(state, dedupe_actions(actions))
+    return attach_save_cargo_reserves(
+        state, attach_action_etas(state, dedupe_actions(actions)), cfg, extra_plan=existing_plan
+    )
 
 
 def _append_auxiliary_plan_actions(
@@ -242,15 +267,20 @@ def _append_auxiliary_plan_actions(
     synth_status: Mapping[str, object] | None,
     specialization_status: Mapping[str, object] | None,
     now_ts: float | None,
+    include_specialization: bool = True,
 ) -> None:
-    for act in (
+    candidates: list[PlannedAction | None] = [
         _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status),
         plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts),
         _plan_synth_action(state_for_plan, cfg, synth_status=synth_status),
-        specialization.plan_specialization_action(
-            state_for_plan, specialization_status=specialization_status, now_ts=now_ts
-        ),
-    ):
+    ]
+    if include_specialization:
+        candidates.append(
+            specialization.plan_specialization_action(
+                state_for_plan, specialization_status=specialization_status, now_ts=now_ts
+            )
+        )
+    for act in candidates:
         if act is not None:
             plan.append(act)
 
@@ -353,4 +383,4 @@ def plan_actions(
             plan_band_subrank(a),
         )
     )
-    return attach_action_etas(state, dedupe_actions(plan))
+    return attach_save_cargo_reserves(state, attach_action_etas(state, dedupe_actions(plan)), cfg)

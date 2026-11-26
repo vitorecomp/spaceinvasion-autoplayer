@@ -33,7 +33,7 @@ from backend.session.executor._fleet_step2_checks import (
     check_confirm_response_blocks,
     check_step1_response_blocks,
 )
-from backend.session.executor._fleet_step2_escape import resolve_escape_step2_cargo
+from backend.session.executor._fleet_step2_escape import EscapeCargoPlan, plan_escape_step2_cargo
 from backend.session.executor._fleet_step2_inspect import inspect_step2_mission_form
 from backend.session.executor._planet_state import read_overview_from_action_page
 from backend.session.executor._protocols import (
@@ -74,6 +74,13 @@ def _has_step2_form(soup: BeautifulSoup) -> bool:
     )
 
 
+def _attach_escape_cargo_details(res: ExecutionResult, plan: EscapeCargoPlan | None) -> ExecutionResult:
+    """Record what an Escape flight loaded (or would load) and the live stock it was packed from."""
+    if plan is None:
+        return res
+    return replace(res, details={**(res.details or {}), "escape_cargo": plan.as_details()})
+
+
 class FleetMissionDispatcher:
     """Executes the two-step SpaceInvasion fleet dispatch flow with explicit collaborator injection."""
 
@@ -109,6 +116,7 @@ class FleetMissionDispatcher:
         dry_run: bool = False,
         speed_pct: int | None = None,
         pack_escape_cargo: bool = True,
+        surplus_reserve: Resources | None = None,
     ) -> ExecutionResult:
         send_html = client._wait_frame_ready("F_Hauptframe", expected_action="internalSendFleet", nav_token=nav_token1)
         send_soup = BeautifulSoup(send_html or "", "html.parser")
@@ -121,8 +129,22 @@ class FleetMissionDispatcher:
             ships_to_send=ships_to_send,
         )
         form_css = pick_send_fleet_form_css(send_soup)
+        esc_plan = (
+            plan_escape_step2_cargo(
+                state,
+                act,
+                send_html=send_html,
+                send_soup=send_soup,
+                form_css=form_css,
+                ships_to_send=ships_to_send,
+                pack_full=pack_escape_cargo,
+                surplus_reserve=surplus_reserve,
+            )
+            if mission_kind == "ESCAPE"
+            else None
+        )
         if dry_run and (step1_block_res is None or _has_step2_form(send_soup)):
-            return inspect_step2_mission_form(
+            insp = inspect_step2_mission_form(
                 client,
                 action=act,
                 send_html=send_html,
@@ -135,18 +157,10 @@ class FleetMissionDispatcher:
                 cargo_resources=cargo,
                 speed_pct=speed_pct,
             )
+            return _attach_escape_cargo_details(insp, esc_plan) if surplus_reserve is not None else insp
         if step1_block_res is not None:
             return replace(step1_block_res, dry_run=dry_run) if dry_run else step1_block_res
-        if mission_kind == "ESCAPE":
-            eff_cargo: Resources | None = (
-                resolve_escape_step2_cargo(
-                    state, act, send_html=send_html, send_soup=send_soup, form_css=form_css, ships_to_send=ships_to_send
-                )
-                if pack_escape_cargo
-                else Resources()
-            )
-        else:
-            eff_cargo = cargo
+        eff_cargo: Resources | None = esc_plan.cargo if esc_plan is not None else cargo
         nav_token2, step2_abort = submit_step2_launch(
             self._ctx,
             client,
@@ -163,7 +177,7 @@ class FleetMissionDispatcher:
             return step2_abort
 
         confirm_html = client._wait_frame_ready("F_Hauptframe", nav_token=nav_token2)
-        return self._finalize_step2_confirm(
+        final_res = self._finalize_step2_confirm(
             client,
             state,
             act,
@@ -179,6 +193,7 @@ class FleetMissionDispatcher:
             slot_status=slot_status,
             speed_pct=speed_pct,
         )
+        return _attach_escape_cargo_details(final_res, esc_plan) if final_res.executed else final_res
 
     def _finalize_step2_confirm(
         self,
@@ -264,6 +279,7 @@ class FleetMissionDispatcher:
         dry_run: bool = False,
         speed_pct: int | None = None,
         pack_escape_cargo: bool = True,
+        surplus_reserve: Resources | ModelResources | None = None,
     ) -> ExecutionResult:
         """Dispatch a fleet mission through `internalFleet` Step 1 and `internalSendFleet` Step 2."""
         act = coerce_action(action)
@@ -331,6 +347,7 @@ class FleetMissionDispatcher:
             dry_run=dry_run,
             speed_pct=speed_pct,
             pack_escape_cargo=pack_escape_cargo,
+            surplus_reserve=to_parsing_resources(surplus_reserve),
         )
 
 

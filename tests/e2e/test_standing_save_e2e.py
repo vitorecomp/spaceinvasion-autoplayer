@@ -7,6 +7,7 @@ import json
 import unittest
 
 from backend.core.config import StrategyConfig
+from backend.core.save_cargo import parse_save_reserve_note
 from backend.runtime.bridge._state_freshness import home_refresh_cooldown_seconds
 from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer
 
@@ -111,7 +112,12 @@ class StandingSaveE2ETests(unittest.TestCase):
             self.assertEqual(launch_1["target_coords"], "02:380:08")
             self.assertEqual(launch_1["ships"], {"s16": 6})
             self.assertEqual(launch_1["speed"], "40")
-            self.assertFalse(launch_1.get("cargo"))  # fuel only, zero packed cargo
+            # Hub save carries only the surplus above its working reserve (Pig iron never).
+            save_reserve = parse_save_reserve_note(save_act["reason"])
+            self.assertIsNotNone(save_reserve)
+            cargo_1 = launch_1.get("cargo") or {}
+            self.assertFalse(cargo_1.get("pig_iron") or cargo_1.get("metal") or cargo_1.get("spice"))
+            self.assertLessEqual(int(cargo_1.get("kryptonite", 0)), 5_000_000 - save_reserve.kryptonite)
             self.assertEqual(srv.planets[101]["ships"], {"s16": 0, "s3": 25, "s1": 15})
 
             # 3. In-flight paired outbound+return SAVE rows: owned == 6 (docked=0, in_flight=6), home cadence -> 10m.
@@ -195,7 +201,8 @@ class StandingSaveE2ETests(unittest.TestCase):
             self.assertEqual(relaunch["mission"], "5")
             self.assertEqual(relaunch["ships"], {"s16": 6})
             self.assertEqual(relaunch["speed"], "40")
-            self.assertFalse(relaunch.get("cargo"))
+            relaunch_cargo = relaunch.get("cargo") or {}
+            self.assertFalse(relaunch_cargo.get("pig_iron") or relaunch_cargo.get("metal"))
 
     def test_e2e_spy_safety_research_630_lab_planet_read_throttle_and_manual_refresh(self) -> None:
         clock = FakeClock(initial=datetime(2026, 11, 25, 16, 0, 0, tzinfo=timezone.utc).timestamp())

@@ -19,6 +19,7 @@ from backend.core.hostile_alerts import (
     starbase_count,
 )
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, count_in_flight_fleets_for_planet
+from backend.core.save_cargo import format_save_rt_note
 from backend.core.standing_save import (
     STANDING_SAVE_MARKER,
     STANDING_SAVE_REASON_PREFIX,
@@ -216,7 +217,7 @@ def _build_planet_standing_save_action(
     reason = (
         f"{STANDING_SAVE_REASON_PREFIX} {docked_s16}x Imperial starbase -> [{t_coords}] "
         f"at {speed_pct}% (~{dur_txt} RT, fuel only) "
-        f"{STANDING_SAVE_MARKER} {ships_note} {speed_note}"
+        f"{STANDING_SAVE_MARKER} {ships_note} {speed_note} {format_save_rt_note(est_rt_s)}"
     ) + _format_standing_save_hold_suffix(
         allow_save=allow_save,
         allow_planet=allow_planet,
@@ -258,7 +259,8 @@ def plan_standing_starbase_save_actions(
 ) -> list[PlannedAction]:
     """Emit P1 `ESCAPE_FLIGHT` actions keeping docked `s16` starbases in continuous invisible `SAVE` flights.
 
-    Carries only docked `s16` hulls with no cargo beyond fuel, uses a normal fleet slot (leaving the
+    Carries only docked `s16` hulls (fuel only here; `attach_save_cargo_reserves` later adds the hub's
+    working reserve so the hub's flights carry its surplus), uses a normal fleet slot (leaving the
     reserved emergency escape slot for P0 escape of all other hulls), targets the nearest other own
     planet, and chooses the visible speed step (`100..10%`) matching `starbase_save_round_trip_hours`
     (or long enough to return after `operator_quiet_hours_utc` ends, capped at `10%`).

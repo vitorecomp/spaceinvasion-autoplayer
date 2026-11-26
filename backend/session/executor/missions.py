@@ -9,6 +9,7 @@ from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction, is_raid_colony_action
 from backend.core.raid_ships import parse_raid_fleet_note
+from backend.core.save_cargo import parse_save_reserve_note
 from backend.core.standing_save import (
     is_standing_save_reason,
     normalize_speed_pct,
@@ -98,6 +99,7 @@ class MissionRunner:
             )
         eff_speed = normalize_speed_pct(speed_pct) if speed_pct is not None else parse_escape_speed_note(act.reason)
         eff_pack = bool(pack_cargo) if pack_cargo is not None else (not is_standing_save_reason(act.reason))
+        surplus_reserve = parse_save_reserve_note(act.reason) if not eff_pack else None
         return self._dispatcher.dispatch_fleet_mission(
             client,
             state,
@@ -108,6 +110,7 @@ class MissionRunner:
             dry_run=bool(self._ctx.dry_run),
             speed_pct=eff_speed,
             pack_escape_cargo=eff_pack,
+            surplus_reserve=surplus_reserve,
         )
 
     def execute_attack(
