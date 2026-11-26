@@ -4,7 +4,7 @@ x-podman:
 services:
   postgres:
     image: docker.io/library/postgres:16-alpine
-    container_name: spaceinvasion_postgres
+    container_name: ${SPACEINVASION_INSTANCE:-spaceinvasion}_postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${SPACEINVASION_PG_DB:-spaceinvasion}
@@ -14,7 +14,7 @@ services:
     ports:
       - "127.0.0.1:${SPACEINVASION_PG_PORT:-5433}:5432"
     volumes:
-      - ./data/postgres:/var/lib/postgresql/data:z
+      - ${SPACEINVASION_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data:z
       # Runs only when ./data/postgres is initialized from empty. An existing database gets the
       # extension from `scripts/enable_pg_stats.py` after the container is recreated.
       - ./docker/postgres/01-pg-stat-statements.sql:/docker-entrypoint-initdb.d/01-pg-stat-statements.sql:ro,z
@@ -48,7 +48,7 @@ services:
     build:
       context: .
       dockerfile: docker/Containerfile.browser
-    container_name: spaceinvasion_browser
+    container_name: ${SPACEINVASION_INSTANCE:-spaceinvasion}_browser
     restart: unless-stopped
     userns_mode: "keep-id"
     security_opt:
@@ -59,14 +59,14 @@ services:
     ports:
       - "127.0.0.1:${SPACEINVASION_NOVNC_PORT:-7900}:7900"
     volumes:
-      - ./data/browser_profile:/data/browser_profile:z
-      - ./data/sessions:/data/sessions:z
+      - ${SPACEINVASION_DATA_DIR:-./data}/browser_profile:/data/browser_profile:z
+      - ${SPACEINVASION_DATA_DIR:-./data}/sessions:/data/sessions:z
 
   game_api:
     build:
       context: .
       dockerfile: docker/Containerfile.backend
-    container_name: spaceinvasion_api
+    container_name: ${SPACEINVASION_INSTANCE:-spaceinvasion}_api
     restart: unless-stopped
     depends_on:
       postgres:
@@ -74,7 +74,7 @@ services:
       browser:
         condition: service_started
     env_file:
-      - .env
+      - ${SPACEINVASION_ENV_FILE:-.env}
     environment:
       PYTHONUNBUFFERED: "1"
       SPACEINVASION_NO_REEXEC: "1"
@@ -95,7 +95,7 @@ services:
       - ./bin:/app/bin:z
       - ./backend:/app/backend:z
       - ./scripts:/app/scripts:z
-      - ./data:/app/data:z
+      - ${SPACEINVASION_DATA_DIR:-./data}:/app/data:z
     command:
       - "python3"
       - "bin/game_api.py"
@@ -121,7 +121,7 @@ services:
     build:
       context: .
       dockerfile: docker/Containerfile.backend
-    container_name: spaceinvasion_commander
+    container_name: ${SPACEINVASION_INSTANCE:-spaceinvasion}_commander
     restart: unless-stopped
     depends_on:
       postgres:
@@ -152,7 +152,7 @@ services:
     build:
       context: .
       dockerfile: docker/Containerfile.frontend
-    container_name: spaceinvasion_frontend
+    container_name: ${SPACEINVASION_INSTANCE:-spaceinvasion}_frontend
     restart: unless-stopped
     depends_on:
       game_api:

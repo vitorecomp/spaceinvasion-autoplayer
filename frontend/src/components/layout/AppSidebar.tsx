@@ -17,6 +17,7 @@ import { useActivePage,
 import { isOngoingFleetFlight } from "../../features/operations/planActions";
 import { PageKey } from "../../types/api";
 import { FeedbackBanner } from "./FeedbackBanner";
+import { resolveApiPortLabel, resolveNovncPortLabel } from "../../utils/instanceMeta";
 
 export const AppSidebar: React.FC = () => {
   const dashboard = useDashboard();
@@ -45,14 +46,15 @@ export const AppSidebar: React.FC = () => {
   const gs = dashboard?.state || {};
   const novncUrl =
     dashboard?.novnc_url || health.novnc_url || dashboard?.bot_control?.novnc_url || null;
-  const port = health.debug_port ? "8787" : (typeof window !== "undefined" && window.location.port) || "8787";
+  const novncPort = resolveNovncPortLabel(novncUrl, dashboard?.instance_meta);
+  const port = resolveApiPortLabel(dashboard?.instance_meta);
 
   const apiPipClass = apiOnline ? "status-pip online" : "status-pip offline";
   const apiStatusText = apiOnline
     ? `API :${port} ONLINE · HOT`
     : reconnectAttempts > 0
       ? `API :${port} RECONNECTING (#${reconnectAttempts})`
-      : "API :8787 CONNECTING...";
+      : `API :${port} CONNECTING...`;
 
   const cdSec = Math.ceil(safeFiniteNumber(health.retry_after, 0) ?? 0);
   const cdTag =
@@ -394,9 +396,9 @@ export const AppSidebar: React.FC = () => {
                 className="btn btn-secondary btn-sm"
                 id="btn-open-novnc"
                 style={{ textAlign: "center", textDecoration: "none" }}
-                title="Open live container browser via noVNC (:7900) to log in or solve CAPTCHA"
+                title={`Open live container browser via noVNC (:${novncPort}) to log in or solve CAPTCHA`}
               >
-                Open Game Browser (:7900)
+                Open Game Browser (:{novncPort})
               </a>
             ) : null}
           </div>

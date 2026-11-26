@@ -64,6 +64,7 @@ from backend.runtime.api.payloads.dashboard import (
     UniverseStatusData,
 )
 from backend.runtime.api.payloads.gate import GateLedgerEventData
+from backend.runtime.api.payloads.instances import InstanceEntryData, InstanceMetaData
 from backend.runtime.api.payloads.intel import (
     ColonyAttemptCoordStats,
     ColonyAttemptItem,
@@ -268,6 +269,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     EventCalendarData,
     UniverseStatusData,
     CommanderFlowData,
+    InstanceEntryData,
+    InstanceMetaData,
     DashboardPayload,
     FeedbackState,
     SettingOptionPayload,

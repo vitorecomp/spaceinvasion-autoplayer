@@ -35,6 +35,7 @@ from backend.runtime.api.payloads._starbases import (
 )
 from backend.runtime.api.payloads.alien import AlienStatusData
 from backend.runtime.api.payloads.gate import GateLedgerEventData
+from backend.runtime.api.payloads.instances import InstanceMetaData
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.merchant import MerchantStatusData
 from backend.runtime.api.payloads.planners import FieldConflictItem, PlannerJobsStatusPayload
@@ -384,6 +385,7 @@ class DashboardPayload:
         default_factory=lambda: NotificationsState(unread_count=0, items=[]),
         metadata=OPT,
     )
+    instance_meta: InstanceMetaData | None = field(default=None, metadata=OPT)
     delta: bool = field(default=False, metadata=OPT)
     snapshot_generation: int | None = field(default=None, metadata=OPT)
     published_at: float | None = field(default=None, metadata=OPT)

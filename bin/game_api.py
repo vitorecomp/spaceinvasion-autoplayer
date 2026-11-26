@@ -23,6 +23,11 @@ from backend.runtime.cli_support import maybe_reexec_venv, safe_cli_str  # noqa:
 maybe_reexec_venv(_REPO_ROOT)
 
 from backend.core.env import get_env  # noqa: E402
+from backend.core.instances import (  # noqa: E402
+    resolve_account_name,
+    resolve_env_file_path,
+    resolve_novnc_port,
+)
 from backend.core.redaction import redact_sensitive  # noqa: E402
 from backend.runtime.api.http_server import create_api_server  # noqa: E402
 from backend.runtime.bridge import GameApiBridge, ensure_debug_browser_ready  # noqa: E402
@@ -67,7 +72,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_DEBUG_PORT,
         help=f"Chrome debug port (default: {DEFAULT_DEBUG_PORT}).",
     )
-    parser.add_argument("--env-file", type=Path, default=Path(".env"), help="Path to .env file.")
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=resolve_env_file_path(),
+        help="Path to .env file (default: SPACEINVASION_ENV_FILE or .env).",
+    )
     parser.add_argument(
         "--config",
         type=Path,
@@ -85,7 +95,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Explicit PostgreSQL DSN (e.g. postgresql://user:pass@127.0.0.1:5433/spaceinvasion).",
     )
-    parser.add_argument("--account", default="default", help="Account profile in .env.")
+    parser.add_argument(
+        "--account",
+        default=resolve_account_name(),
+        help="Account profile in .env (default: SPACEINVASION_ACCOUNT or default).",
+    )
     parser.add_argument(
         "--max-per-hour",
         type=int,
@@ -132,8 +146,9 @@ def _prepare_browser_or_defer(args: argparse.Namespace) -> tuple[bool, BaseExcep
         if not isinstance(exc, SpaceInvasionAuthError) and not is_container_runtime():
             raise
         if is_container_runtime() and is_debug_port_open(args.debug_port, args.debug_host):
+            novnc_port = resolve_novnc_port()
             _emit(
-                f"[API] Browser requires operator login/CAPTCHA in noVNC (:7900) "
+                f"[API] Browser requires operator login/CAPTCHA in noVNC (:{novnc_port}) "
                 f"({redact_sensitive(_safe_err_text(exc))}); starting API in paused state...",
                 err=True,
             )

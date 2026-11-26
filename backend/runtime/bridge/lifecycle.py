@@ -229,6 +229,9 @@ class BridgeLifecycleService:
         if account is not None and str(account).strip():
             ctx.account = str(account).strip()
         msg = resolve_login_gate_message(ctx, exc)
+        from backend.core.instances import resolve_novnc_port
+
+        novnc_port = resolve_novnc_port(ctx.novnc_url)
         record_gate_pause(
             ctx,
             self.persist_runtime_state,
@@ -238,7 +241,7 @@ class BridgeLifecycleService:
             title="Login / Universe Selection Required",
             help_prompt=(
                 "Page refreshes and automation are paused while awaiting manual sign-in. "
-                "Log in and join the target universe in Chrome (noVNC :7900), then click Resume."
+                f"Log in and join the target universe in Chrome (noVNC :{novnc_port}), then click Resume."
             ),
             severity="error",
             category="login_gate",

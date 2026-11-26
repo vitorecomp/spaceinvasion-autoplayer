@@ -6,6 +6,11 @@ from collections.abc import Callable
 import logging
 import threading
 
+from backend.core.instances import (
+    format_instance_alert_title,
+    resolve_instance_name,
+    resolve_universe_hint,
+)
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import bounded_api_str
@@ -27,7 +32,12 @@ def dispatch_operator_alert_message(
     sync_override: bool = False,
 ) -> tuple[bool, str | None]:
     """Send one alert synchronously or on a tracked daemon thread and update delivery status."""
-    clean_title = redact_text(bounded_api_str(title, default="SpaceInvasion bot alert"))[:120]
+    raw_title = bounded_api_str(title, default="SpaceInvasion bot alert")
+    inst_name = resolve_instance_name()
+    if inst_name:
+        _, uni_label = resolve_universe_hint()
+        raw_title = format_instance_alert_title(raw_title, instance=inst_name, universe_label=uni_label)
+    clean_title = redact_text(raw_title)[:120]
     clean_msg = redact_text(bounded_api_str(message, default=""))[:1000]
     sender = rt.sender
 
