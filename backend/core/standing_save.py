@@ -13,6 +13,12 @@ from backend.core.coords import flight_time_factor, normalize_coords
 from backend.core.hostile_alerts import effective_now_ts, plan_ready_escape_targets
 from backend.core.model import normalize_planet_type
 from backend.core.quiet_hours import seconds_until_quiet_window_ends
+from backend.core.universe_profile import (
+    UniverseProfile,
+    effective_flight_seconds_scale,
+    min_flight_seconds_for_mission,
+    resolve_universe_profile,
+)
 
 STANDING_SAVE_SPEED_OPTIONS: tuple[int, ...] = (100, 90, 80, 70, 60, 50, 40, 30, 20, 10)
 STANDING_SAVE_REASON_PREFIX: str = "Standing starbase save:"
@@ -181,14 +187,19 @@ def estimate_starbase_round_trip_seconds(
     *,
     warp_level: int = 0,
     speed_pct: int = 100,
+    universe_profile: UniverseProfile | None = None,
 ) -> float:
     """Estimate round-trip seconds for an `s16`-only fleet at `speed_pct` (`10..100` step 10)."""
+    prof = universe_profile if universe_profile is not None else resolve_universe_profile()
     eff_warp = max(0, min(10_000, coerce_int(warp_level, 0)))
     eff_speed = _starbase_base_speed() * (1.0 + 0.10 * eff_warp)
-    one_way_100 = _FLIGHT_SECONDS_SCALE * flight_time_factor(origin_coords, target_coords) / math.sqrt(eff_speed)
-    rt_100 = 2.0 * one_way_100
+    scale = effective_flight_seconds_scale(prof)
+    factor = flight_time_factor(origin_coords, target_coords, systems_per_galaxy=prof.systems_per_galaxy)
+    raw_one_way_100 = scale * factor / math.sqrt(eff_speed)
     pct = max(10, min(100, coerce_int(speed_pct, 100)))
-    return round(max(2.0, rt_100 * (100.0 / float(pct))), 2)
+    min_ow = min_flight_seconds_for_mission("ESCAPE_FLIGHT", prof)
+    one_way_scaled = max(min_ow, raw_one_way_100 * (100.0 / float(pct)))
+    return round(max(2.0, 2.0 * one_way_scaled), 2)
 
 
 def choose_standing_save_speed_pct(
@@ -200,6 +211,7 @@ def choose_standing_save_speed_pct(
     quiet_hours_utc: str = "",
     now_ts: float | None = None,
     available_options: Sequence[int] = STANDING_SAVE_SPEED_OPTIONS,
+    universe_profile: UniverseProfile | None = None,
 ) -> tuple[int, float]:
     """Choose `(speed_pct, est_rt_seconds)` closest to target RT (or past quiet-hours end, capped at 10%)."""
     opts = tuple(
@@ -220,7 +232,9 @@ def choose_standing_save_speed_pct(
     min_rt_s = float(quiet_rem_s) if quiet_rem_s is not None else 0.0
 
     rt_by_pct = {
-        pct: estimate_starbase_round_trip_seconds(origin_coords, target_coords, warp_level=warp_level, speed_pct=pct)
+        pct: estimate_starbase_round_trip_seconds(
+            origin_coords, target_coords, warp_level=warp_level, speed_pct=pct, universe_profile=universe_profile
+        )
         for pct in opts
     }
     valid = [pct for pct in opts if rt_by_pct[pct] >= min_rt_s]

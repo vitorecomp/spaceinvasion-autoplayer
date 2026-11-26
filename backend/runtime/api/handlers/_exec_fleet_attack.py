@@ -77,6 +77,8 @@ def _check_attack_bash_and_cooldown(
     is_inactive: bool,
     is_spacia: bool,
 ) -> dict[str, object] | None:
+    from backend.core.universe_profile import resolve_universe_profile
+
     ctx = bridge.ctx
     now_s = time.time()
     cd_abort = check_target_protection_cooldown(
@@ -94,6 +96,7 @@ def _check_attack_bash_and_cooldown(
     )
     if cd_abort is not None:
         return cd_abort
+    bash_mode = resolve_universe_profile(state=state).bash_rule_mode
     spacia_limit = spacia_attack_limit_for_specs(state.specs)
     limit_24h = spacia_limit if is_spacia else BASE_ACTIVE_ATTACKS_24H
     if ctx.db is not None:
@@ -102,6 +105,7 @@ def _check_attack_bash_and_cooldown(
             spacia_max_24h=spacia_limit,
             active_queues=state.active_queues,
             own_coords=own_coords,
+            bash_rule_mode=bash_mode,
         )
         if not bash.can_attack(norm_target, is_inactive=is_inactive, is_spacia=is_spacia, timestamp=now_s):
             until_cd = bash.next_slot_opens_ts(
@@ -117,7 +121,7 @@ def _check_attack_bash_and_cooldown(
                 planned=planned,
                 state=state,
             )
-    elif norm_target in ctx.target_blocks:
+    elif bash_mode != "attack_zone_only" and norm_target in ctx.target_blocks:
         mem_until, mem_reason = ctx.target_blocks[norm_target]
         rem_cd = mem_until - now_s
         if rem_cd > 0.0 and "bash" in str(mem_reason).lower():

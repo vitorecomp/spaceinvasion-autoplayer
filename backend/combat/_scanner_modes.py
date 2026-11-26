@@ -13,6 +13,7 @@ from backend.core.catalog import safe_finite_float
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, normalize_planet_type
+from backend.core.universe_profile import resolve_universe_profile
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
 
@@ -30,11 +31,12 @@ def _extract_gal_from_coords(coords: object, *, max_galaxies: int) -> int | None
 def resolve_home_galaxy(
     source: GameState | Sequence[PlanetState | str] | str | None,
     *,
-    max_galaxies: int = 14,
+    max_galaxies: int | None = None,
     default_galaxy: int = 1,
 ) -> int:
     """Resolve the Homeworld / primary cluster galaxy (`1..max_galaxies`)."""
-    eff_max = max(1, min(14, coerce_int(max_galaxies, 14)))
+    prof_max_g = resolve_universe_profile(state=source if isinstance(source, GameState) else None).max_galaxies
+    eff_max = max(1, min(50, coerce_int(max_galaxies, prof_max_g) if max_galaxies is not None else prof_max_g))
     eff_def = max(1, min(eff_max, coerce_int(default_galaxy, 1)))
     if source is None:
         return eff_def
@@ -72,13 +74,16 @@ def build_home_galaxy_sweep_targets(
     home_galaxy: int,
     *,
     start_system: int = 1,
-    systems_per_galaxy: int = 400,
-    max_galaxies: int = 14,
+    systems_per_galaxy: int | None = None,
+    max_galaxies: int | None = None,
 ) -> list[tuple[int, int]]:
-    """Build a full 400-system sequential arrow sweep `(1..400)` of `home_galaxy`."""
-    eff_max_g = max(1, min(14, coerce_int(max_galaxies, 14)))
+    """Build a full sequential arrow sweep `(1..systems_per_galaxy)` of `home_galaxy`."""
+    prof = resolve_universe_profile() if (systems_per_galaxy is None or max_galaxies is None) else None
+    def_g = prof.max_galaxies if prof is not None else 14
+    def_s = prof.systems_per_galaxy if prof is not None else 400
+    eff_max_g = max(1, min(50, coerce_int(max_galaxies, def_g) if max_galaxies is not None else def_g))
     eff_gal = max(1, min(eff_max_g, coerce_int(home_galaxy, 1)))
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
+    n_sys = max(1, coerce_int(systems_per_galaxy, def_s) if systems_per_galaxy is not None else def_s)
     s0 = max(1, min(n_sys, coerce_int(start_system, 1)))
     return [(eff_gal, ((s0 - 1 + idx) % n_sys) + 1) for idx in range(n_sys)]
 
@@ -87,12 +92,15 @@ def serpentine_index_of(
     galaxy: int,
     system: int,
     *,
-    max_galaxies: int = 14,
-    systems_per_galaxy: int = 400,
+    max_galaxies: int | None = None,
+    systems_per_galaxy: int | None = None,
 ) -> int:
     """Return 0-based serpentine index (`0 .. max_galaxies * systems_per_galaxy - 1`)."""
-    eff_max_g = max(1, min(14, coerce_int(max_galaxies, 14)))
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
+    prof = resolve_universe_profile() if (systems_per_galaxy is None or max_galaxies is None) else None
+    def_g = prof.max_galaxies if prof is not None else 14
+    def_s = prof.systems_per_galaxy if prof is not None else 400
+    eff_max_g = max(1, min(50, coerce_int(max_galaxies, def_g) if max_galaxies is not None else def_g))
+    n_sys = max(1, coerce_int(systems_per_galaxy, def_s) if systems_per_galaxy is not None else def_s)
     g = max(1, min(eff_max_g, coerce_int(galaxy, 1)))
     s = max(1, min(n_sys, coerce_int(system, 1)))
     offset_in_gal = (s - 1) if (g % 2 == 1) else (n_sys - s)
@@ -102,12 +110,15 @@ def serpentine_index_of(
 def serpentine_coord_at(
     index: int,
     *,
-    max_galaxies: int = 14,
-    systems_per_galaxy: int = 400,
+    max_galaxies: int | None = None,
+    systems_per_galaxy: int | None = None,
 ) -> tuple[int, int]:
     """Return `(galaxy, system)` at 0-based serpentine `index`."""
-    eff_max_g = max(1, min(14, coerce_int(max_galaxies, 14)))
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
+    prof = resolve_universe_profile() if (systems_per_galaxy is None or max_galaxies is None) else None
+    def_g = prof.max_galaxies if prof is not None else 14
+    def_s = prof.systems_per_galaxy if prof is not None else 400
+    eff_max_g = max(1, min(50, coerce_int(max_galaxies, def_g) if max_galaxies is not None else def_g))
+    n_sys = max(1, coerce_int(systems_per_galaxy, def_s) if systems_per_galaxy is not None else def_s)
     total = eff_max_g * n_sys
     clamped = coerce_int(index, 0) % total
     gal_zero, offset = divmod(clamped, n_sys)
@@ -121,12 +132,15 @@ def build_universe_serpentine_targets(
     start_galaxy: int = 1,
     start_system: int = 1,
     max_pages: int | None = None,
-    max_galaxies: int = 14,
-    systems_per_galaxy: int = 400,
+    max_galaxies: int | None = None,
+    systems_per_galaxy: int | None = None,
 ) -> list[tuple[int, int]]:
     """Build pure single-click serpentine targets from `(start_galaxy, start_system)` to universe end."""
-    eff_max_g = max(1, min(14, coerce_int(max_galaxies, 14)))
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
+    prof = resolve_universe_profile() if (systems_per_galaxy is None or max_galaxies is None) else None
+    def_g = prof.max_galaxies if prof is not None else 14
+    def_s = prof.systems_per_galaxy if prof is not None else 400
+    eff_max_g = max(1, min(50, coerce_int(max_galaxies, def_g) if max_galaxies is not None else def_g))
+    n_sys = max(1, coerce_int(systems_per_galaxy, def_s) if systems_per_galaxy is not None else def_s)
     total = eff_max_g * n_sys
     start_idx = serpentine_index_of(start_galaxy, start_system, max_galaxies=eff_max_g, systems_per_galaxy=n_sys)
     rem = total - start_idx
@@ -212,6 +226,7 @@ def _build_strategic_candidate(
     )
     gal_dist = abs(gal - home_galaxy)
     score = round(spacia_cnt * (age_s / 3600.0), 2)
+    prof_sys = resolve_universe_profile().systems_per_galaxy
     return {
         "sector": skey,
         "galaxy": gal,
@@ -226,7 +241,7 @@ def _build_strategic_candidate(
         "debris_count": debris_cnt,
         "occupied_count": occ_cnt,
         "free_count": free_cnt,
-        "distance": gal_dist * 400,
+        "distance": gal_dist * prof_sys,
         "galaxy_delta": gal_dist,
         "direct_raid_count": max(0, coerce_int(sec_map.get("direct_raid_count"), 0)) if sec_map else 0,
         "owner_affinity_raid_count": max(0, coerce_int(sec_map.get("owner_affinity_raid_count"), 0)) if sec_map else 0,
@@ -296,13 +311,16 @@ def select_strategic_spacia_sectors(
     min_spacia: int = 2,
     current_cursor: tuple[int, int] | None = None,
     smooth_walk: bool = True,
-    max_galaxies: int = 14,
-    systems_per_galaxy: int = 400,
+    max_galaxies: int | None = None,
+    systems_per_galaxy: int | None = None,
     now_ts: float | None = None,
 ) -> dict[str, Any]:
     """Select out-of-home-galaxy Spacia-rich sectors due for refresh (`spacia_count × staleness`)."""
-    eff_max_g = max(1, min(14, coerce_int(max_galaxies, 14)))
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
+    prof = resolve_universe_profile() if (max_galaxies is None or systems_per_galaxy is None) else None
+    def_g = prof.max_galaxies if prof is not None else 14
+    def_s = prof.systems_per_galaxy if prof is not None else 400
+    eff_max_g = max(1, min(50, coerce_int(max_galaxies, def_g) if max_galaxies is not None else def_g))
+    n_sys = max(1, coerce_int(systems_per_galaxy, def_s) if systems_per_galaxy is not None else def_s)
     eff_home = max(1, min(eff_max_g, coerce_int(home_galaxy, 1)))
     eff_budget = max(0, min(400, coerce_int(budget, 50)))
     eff_min_spacia = max(1, min(16, coerce_int(min_spacia, 2)))

@@ -8,9 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
+from backend.core.universe_profile import resolve_universe_profile
 from backend.db.models import EmpirePlanetHot, GalaxySectorHot
 from backend.db.queries._galaxy_detailed_helpers import (
-    SYSTEMS_PER_GALAXY,
     OwnerAgg,
     SectorHotRow,
     SectorRaidAgg,
@@ -129,11 +129,14 @@ def query_galaxy_sector_intel_detailed(
     *,
     galaxies: Sequence[int] | None = None,
     now_ts: float | None = None,
-    max_galaxies: int = 14,
+    max_galaxies: int | None = None,
+    systems_per_galaxy: int | None = None,
 ) -> dict[str, object]:
-    """Compute the full G1-G14 sector intel & player raid-affinity map in 4 SQL queries."""
+    """Compute the full sector intel & player raid-affinity map in 4 SQL queries."""
     eff_now = round_ts(now_ts)
-    eff_max_g = max(1, min(14, int(max_galaxies)))
+    prof = resolve_universe_profile() if (max_galaxies is None or systems_per_galaxy is None) else None
+    eff_max_g = max(1, min(50, int(max_galaxies if max_galaxies is not None else prof.max_galaxies)))  # type: ignore[union-attr]
+    n_sys = max(1, min(1000, int(systems_per_galaxy if systems_per_galaxy is not None else prof.systems_per_galaxy)))  # type: ignore[union-attr]
     req_gals: list[int] = []
     if galaxies is not None:
         for g_raw in galaxies:
@@ -154,13 +157,13 @@ def query_galaxy_sector_intel_detailed(
         g_i, s_i = int(hr.galaxy), int(hr.system)
         if 1 <= g_i <= eff_max_g:
             discovered_gals.add(g_i)
-            if 1 <= s_i <= SYSTEMS_PER_GALAXY and float(hr.last_scanned_ts or 0.0) > 0.0:
+            if 1 <= s_i <= n_sys and float(hr.last_scanned_ts or 0.0) > 0.0:
                 universe_scanned += 1
     active_galaxies = req_gals if req_gals else (sorted(discovered_gals) or [1])
     active_gal_set = set(active_galaxies)
 
     spacia_coords, coord_owner, owner_display, owner_sectors_all, active_sectors, explored_active = (
-        parse_hot_sector_maps(hot_rows, own_coords, active_gal_set, eff_max_g)
+        parse_hot_sector_maps(hot_rows, own_coords, active_gal_set, eff_max_g, systems_per_galaxy=n_sys)
     )
     battle_loot, battle_wins, battle_extra_owners = merge_battle_reports(
         session,
@@ -171,6 +174,7 @@ def query_galaxy_sector_intel_detailed(
         owner_sectors_all=owner_sectors_all,
         active_gal_set=active_gal_set,
         eff_max_g=eff_max_g,
+        systems_per_galaxy=n_sys,
     )
     owner_agg, sector_agg = aggregate_raids_for_sectors(
         session,
@@ -182,6 +186,7 @@ def query_galaxy_sector_intel_detailed(
         active_gal_set=active_gal_set,
         battle_loot_by_coord=battle_loot,
         battle_wins_by_coord=battle_wins,
+        systems_per_galaxy=n_sys,
     )
 
     all_gsks = set(active_sectors) | set(sector_agg) | set(battle_extra_owners)
@@ -198,8 +203,8 @@ def query_galaxy_sector_intel_detailed(
         for gsk in sorted(all_gsks)
     }
     owner_attack_counts, owner_raid_stats = _format_owner_stats(owner_agg, owner_sectors_all)
-    total_sys = len(active_galaxies) * SYSTEMS_PER_GALAXY
-    univ_total = eff_max_g * SYSTEMS_PER_GALAXY
+    total_sys = len(active_galaxies) * n_sys
+    univ_total = eff_max_g * n_sys
     return {
         "now_ts": eff_now,
         "galaxies": [cap_json_int(g) for g in active_galaxies],

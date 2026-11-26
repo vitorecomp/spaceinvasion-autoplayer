@@ -128,11 +128,13 @@ def min_flight_times_seconds(
     clean_origins = [normalize_coords(c) for c in origin_coords if str(c or "").strip()]
     if not clean_origins:
         one = estimate_fleet_flight_seconds(
-            target_coords, target_coords, ships, researches=researches, round_trip=False
+            target_coords, target_coords, ships, researches=researches, round_trip=False, mission="ATTACK"
         )
         return one, round(2.0 * one, 2)
     best_out = min(
-        estimate_fleet_flight_seconds(orig, target_coords, ships, researches=researches, round_trip=False)
+        estimate_fleet_flight_seconds(
+            orig, target_coords, ships, researches=researches, round_trip=False, mission="ATTACK"
+        )
         for orig in clean_origins
     )
     return best_out, round(2.0 * best_out, 2)

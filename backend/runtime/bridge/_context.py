@@ -220,6 +220,7 @@ class BridgeContext:
         self.last_early_transport_needs: dict[int, dict[str, object]] = {}
         self.last_early_transport_needs_sig: object = None
         self.universe_max_galaxies: int | None = None
+        self.universe_systems_per_galaxy: int | None = None
         self.last_recorded_prod_minute: int | None = None
         self.hourly_prod_cache_key: object = None
         self.hourly_prod_cache: list[dict[str, object]] = []

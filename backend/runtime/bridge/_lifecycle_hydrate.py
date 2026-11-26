@@ -300,10 +300,17 @@ def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) 
     try:
         raw_mg = db.load_meta_json("universe_max_galaxies")
         mg_val = safe_api_int(raw_mg, 0)
-        if 1 <= mg_val <= 14:
+        if 1 <= mg_val <= 50:
             ctx.universe_max_galaxies = mg_val
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.debug("Failed to load persisted universe_max_galaxies", exc_info=True)
+    try:
+        raw_ms = db.load_meta_json("universe_systems_per_galaxy")
+        ms_val = safe_api_int(raw_ms, 0)
+        if 1 <= ms_val <= 1000:
+            ctx.universe_systems_per_galaxy = ms_val
+    except BRIDGE_RUNTIME_ERRORS:
+        _LOGGER.debug("Failed to load persisted universe_systems_per_galaxy", exc_info=True)
 
     load_or_adopt_universe_stamp(ctx, db)
     hydrate_operator_alerts_state(ctx, db)

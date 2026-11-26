@@ -8,6 +8,7 @@ from dataclasses import replace
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
+from backend.core.universe_profile import resolve_universe_profile
 from backend.planner import alien_wave_rules, merchant, space_pass, specialization, starbase_program, teleporter_program
 from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
@@ -96,6 +97,8 @@ def _append_alien_fleet_actions(
     priority_resource_need: Mapping[int, object] | None,
     now_ts: float | None,
 ) -> None:
+    if resolve_universe_profile(state=state_for_plan).alien_mode == "boss_off":
+        return
     alien_atk_act = alien_wave_rules.plan_alien_attack_action(
         state_for_plan,
         cfg,

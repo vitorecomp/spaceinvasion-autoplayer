@@ -10,7 +10,7 @@ from backend.combat.scanner import serpentine_index_of
 from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
-from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
+from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx, systems_per_galaxy_for_ctx
 from backend.runtime.bridge._sweep_finalize import run_galaxy_sweep_workflow
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, resolve_ctx_home_galaxy
 from backend.runtime.bridge._sweep_need import has_ready_p0_or_p1_action_for_ctx
@@ -109,7 +109,7 @@ class GalaxySweepService:
         st.setdefault("universe_cursor_galaxy", 1)
         st.setdefault("universe_cursor_system", 1)
         st.setdefault("universe_pages_done", 0)
-        st.setdefault("universe_total_pages", max_galaxies_for_ctx(self._ctx) * 400)
+        st.setdefault("universe_total_pages", max_galaxies_for_ctx(self._ctx) * systems_per_galaxy_for_ctx(self._ctx))
         st.setdefault("universe_manual_active", False)
         st.setdefault("next_universe_sweep_due_ts", 0.0)
         if include_blocking:
@@ -165,18 +165,19 @@ class GalaxySweepService:
         """Reset sweep cursor (legacy or `mode='universe'`) to `(galaxy, system)`."""
         ctx = self._ctx
         max_g = max_galaxies_for_ctx(ctx)
+        n_sys = systems_per_galaxy_for_ctx(ctx)
         eff_gal = max(1, min(max_g, safe_api_int(galaxy, 1)))
-        eff_sys = max(1, min(400, safe_api_int(system, 1)))
+        eff_sys = max(1, min(n_sys, safe_api_int(system, 1)))
         eff_mode = normalize_sweep_mode(mode)
         ctx.last_galaxy_browser_coords = None
         ctx.smart_sweep_summary_ts = 0.0
         if eff_mode == "universe":
-            done_idx = serpentine_index_of(eff_gal, eff_sys, max_galaxies=max_g)
+            done_idx = serpentine_index_of(eff_gal, eff_sys, max_galaxies=max_g, systems_per_galaxy=n_sys)
             upd: dict[str, object] = {
                 "universe_cursor_galaxy": eff_gal,
                 "universe_cursor_system": eff_sys,
                 "universe_pages_done": done_idx,
-                "universe_total_pages": max_g * 400,
+                "universe_total_pages": max_g * n_sys,
                 "universe_manual_active": False,
                 "next_universe_sweep_due_ts": 0.0,
             }

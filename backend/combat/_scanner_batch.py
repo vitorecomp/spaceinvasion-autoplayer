@@ -16,6 +16,7 @@ from backend.combat._scanner_walk import (
 )
 from backend.core.catalog import safe_finite_float
 from backend.core.coercion import coerce_int
+from backend.core.universe_profile import resolve_universe_profile
 
 _SAMPLE_TARGET_KEYS: tuple[str, ...] = (
     "sector",
@@ -201,11 +202,12 @@ def select_smart_galaxy_scan_batch(
     max_radius: Optional[int] = None,
     smooth_walk: bool = True,
     current_cursor: Optional[tuple[int, int]] = None,
-    systems_per_galaxy: int = 400,
+    systems_per_galaxy: int | None = None,
     now_ts: Optional[float] = None,
 ) -> dict[str, Any]:
     """Select a smart galaxy scan batch (``exploratory``, ``mixed``, or ``targeted_refresh``)."""
-    n_sys, eff_batch = max(1, coerce_int(systems_per_galaxy, 400)), max(1, coerce_int(batch_size, 100))
+    def_s = resolve_universe_profile().systems_per_galaxy if systems_per_galaxy is None else int(systems_per_galaxy)
+    n_sys, eff_batch = max(1, coerce_int(def_s, 400)), max(1, coerce_int(batch_size, 100))
     raw_refresh = max(0.0, min(100.0, safe_finite_float(refresh_pct, 0.0))) if refresh_pct is not None else None
     use_split = raw_refresh is not None and raw_refresh > 0.0
     eff_refresh_pct = float(raw_refresh) if use_split and raw_refresh is not None else (0.0 if explore_first else 100.0)

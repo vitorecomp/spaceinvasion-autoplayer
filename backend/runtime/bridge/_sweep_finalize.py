@@ -10,7 +10,7 @@ from backend.core.model import PlannedAction, count_allocated_normal_planets
 from backend.runtime.bridge._commander_flow import note_auto_sweep_completed_for_ctx
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
-from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
+from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx, systems_per_galaxy_for_ctx
 from backend.runtime.bridge._sweep_format import sweep_skip_payload
 from backend.runtime.bridge._sweep_modes import (
     apply_mode_sweep_completion_updates,
@@ -99,13 +99,14 @@ def _build_sweep_state_updates(
         max(now_done + random.uniform(8.0, 25.0), sweep_started_ts + rand_cycle_s),
     )
     max_g = max_galaxies_for_ctx(ctx)
+    n_sys = systems_per_galaxy_for_ctx(ctx)
     updates: dict[str, object] = {
         "cursor_galaxy": cur_gal,
         "cursor_system": cur_sys,
         "active_sweep_mode": "",
         "last_sweep_mode": batch.sweep_mode or batch.selection_mode,
         "home_galaxy": resolve_ctx_home_galaxy(ctx),
-        "universe_total_pages": max_g * 400,
+        "universe_total_pages": max_g * n_sys,
         "last_sweep_started_ts": sweep_started_ts,
         "last_sweep_completed_ts": now_done,
         "next_sweep_due_ts": round(next_due, 3),

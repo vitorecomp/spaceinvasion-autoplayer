@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import GameState, PlanetState, is_undersized_fresh_colony, normalize_planet_type
+from backend.core.universe_profile import resolve_universe_profile
 
 if TYPE_CHECKING:
     from backend.core.config import StrategyConfig
@@ -66,13 +67,19 @@ def resolve_effective_max_planets(
     now_ts: float | None = None,
 ) -> int:
     """Return effective max normal planets (universe limit or setting fallback, capped on refusals)."""
-    raw_max = getattr(cfg, "max_planets", DEFAULT_MAX_PLANETS) if cfg is not None else DEFAULT_MAX_PLANETS
-    setting_max = max(1, coerce_int(raw_max, DEFAULT_MAX_PLANETS))
+    profile_default = resolve_universe_profile(universe_status=universe_status).max_planets_default
+    raw_max = getattr(cfg, "max_planets", None) if cfg is not None else None
+    setting_max = max(1, coerce_int(raw_max, profile_default)) if raw_max is not None else profile_default
     raw_from_uni = getattr(cfg, "planet_limit_from_universe", True) if cfg is not None else True
     if not bool(raw_from_uni):
         return setting_max
     uni_limit = _opt_pos_int(universe_status.get("planet_limit")) if isinstance(universe_status, Mapping) else None
-    base_limit = uni_limit if uni_limit is not None else setting_max
+    if uni_limit is not None:
+        base_limit = uni_limit
+    elif setting_max == DEFAULT_MAX_PLANETS and profile_default != DEFAULT_MAX_PLANETS:
+        base_limit = profile_default
+    else:
+        base_limit = setting_max
     cap_val = active_refusal_cap(refusal_cap, now_ts=now_ts)
     if cap_val is not None:
         return max(1, min(base_limit, cap_val))

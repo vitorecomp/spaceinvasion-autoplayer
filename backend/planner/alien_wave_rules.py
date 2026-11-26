@@ -27,6 +27,7 @@ from backend.core.model import (
 )
 from backend.core.ship_timing import max_ship_order_quantity_before_end
 from backend.core.shipyard_ledger import empire_shipyard_queue_models, simulate_planet_shipyard_queue
+from backend.core.universe_profile import resolve_universe_profile
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _resources_from_dict,
@@ -244,6 +245,8 @@ def plan_alien_attack_action(
     now_ts: float | None = None,
 ) -> PlannedAction | None:
     """Return a single P1 `ALIEN_ATTACK` action for the highest-emblem eligible Black Hole."""
+    if resolve_universe_profile(state=state).alien_mode == "boss_off":
+        return None
     cfg = config or StrategyConfig()
     if not bool(getattr(cfg, "allow_alien_attacks", False)):
         return None
@@ -315,6 +318,8 @@ def plan_alien_probe_action(
 ) -> PlannedAction | None:
     """Return a P2 `ALIEN_PROBE` action for the nearest un-verdicted Black Hole class."""
     _ = config
+    if resolve_universe_profile(state=state).alien_mode == "boss_off":
+        return None
     ref_now = _resolve_now_ts(state, now_ts)
     status = normalize_alien_status(alien_status, now_ts=ref_now)
     if not is_wave_window_active(status, now_ts=ref_now):
@@ -504,6 +509,19 @@ def compute_alien_warship_target(
     now_ts: float | None = None,
 ) -> AlienWarshipPlan:
     """Compute target Warships (`s5`) from scanned holes whose class verdict is `ok`."""
+    if resolve_universe_profile(state=state).alien_mode == "boss_off":
+        return AlienWarshipPlan(
+            target=0,
+            owned_s5=0,
+            tactical_strength=0,
+            matching_holes=0,
+            max_emblems=0,
+            missing=0,
+            factory_busy=False,
+            planet_id=None,
+            order_qty=0,
+            action=None,
+        )
     cfg = config or StrategyConfig()
     warship_max = max(0, _safe_strategy_int(getattr(cfg, "alien_warship_max", 150), 150))
     origin = _pick_warship_planet(state, cfg)

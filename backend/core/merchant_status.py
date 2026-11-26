@@ -6,6 +6,8 @@ from collections.abc import Mapping
 import math
 import time
 
+from backend.core.universe_profile import resolve_universe_profile
+
 MERCHANT_STATUS_META_KEY: str = "merchant_status"
 MERCHANT_REFRESH_INTERVAL_SECONDS: float = 6.0 * 3600.0
 MERCHANT_FAILURE_COOLDOWN_SECONDS: float = 30.0 * 60.0
@@ -124,10 +126,16 @@ def normalize_merchant_status(
     *,
     now_ts: float | None = None,
     assistant_pack_claim_ts: float | None = None,
+    merchant_permanent: bool | None = None,
 ) -> dict[str, object]:
     """Normalize persisted or partial `merchant_status` into the canonical persisted dictionary."""
     eff_now = float(now_ts) if isinstance(now_ts, (int, float)) and math.isfinite(float(now_ts)) else time.time()
     doc: Mapping[str, object] = raw if isinstance(raw, Mapping) else {}
+    is_permanent = (
+        bool(merchant_permanent)
+        if merchant_permanent is not None
+        else bool(doc.get("permanent", False) or resolve_universe_profile().merchant_permanent)
+    )
     raw_navi = doc.get("navi_has_merchant")
     navi_has: bool | None = raw_navi if isinstance(raw_navi, bool) else None
     last_error = str(doc.get("last_error") or "").strip()[:300]
@@ -152,12 +160,20 @@ def normalize_merchant_status(
         explicit_started_ts=_opt_ts(doc.get("started_ts")),
         now_ts=eff_now,
     )
-    expired_by_clock = ends_ts_estimate is not None and eff_now >= (ends_ts_estimate - MERCHANT_CLOSE_MARGIN_SECONDS)
-    if expired_by_clock and started_ts is not None:
-        expired_started_ts = max(expired_started_ts, started_ts) if expired_started_ts is not None else started_ts
-    still_expired = expired_by_clock or (
-        expired_started_ts is not None and (started_ts is None or started_ts <= expired_started_ts)
-    )
+    if is_permanent:
+        ends_ts_estimate = None
+        sweep_from_ts = None
+        expired_started_ts = None
+        still_expired = False
+    else:
+        expired_by_clock = ends_ts_estimate is not None and eff_now >= (
+            ends_ts_estimate - MERCHANT_CLOSE_MARGIN_SECONDS
+        )
+        if expired_by_clock and started_ts is not None:
+            expired_started_ts = max(expired_started_ts, started_ts) if expired_started_ts is not None else started_ts
+        still_expired = expired_by_clock or (
+            expired_started_ts is not None and (started_ts is None or started_ts <= expired_started_ts)
+        )
     recent_trades = _clean_recent_trades(doc.get("recent_trades"), now_ts=eff_now)
     trades_24h, given, received = _summarize_trades(recent_trades)
 
@@ -169,7 +185,7 @@ def normalize_merchant_status(
         raw_active = doc.get("active")
         active = bool(raw_active) and not bool(last_error) if isinstance(raw_active, bool) else False
 
-    return {
+    out: dict[str, object] = {
         "active": active,
         "first_seen_ts": first_seen_ts,
         "last_seen_ts": last_seen_ts,
@@ -190,6 +206,11 @@ def normalize_merchant_status(
         "given": given,
         "received": received,
     }
+    if is_permanent:
+        out["permanent"] = True
+        out["duration_s"] = None
+        out["source"] = str(doc.get("source") or "universe_permanent")
+    return out
 
 
 def clone_merchant_status(
@@ -247,7 +268,15 @@ def build_merchant_eval_payload(
     }
 
 
+def _is_permanent_merchant(status: Mapping[str, object] | None) -> bool:
+    if isinstance(status, Mapping) and bool(status.get("permanent", False)):
+        return True
+    return resolve_universe_profile().merchant_permanent
+
+
 def _resolve_ends_ts(status: Mapping[str, object]) -> float | None:
+    if _is_permanent_merchant(status):
+        return None
     ends = _opt_ts(status.get("ends_ts_estimate"))
     if ends is not None:
         return ends
@@ -258,6 +287,8 @@ def _resolve_ends_ts(status: Mapping[str, object]) -> float | None:
 def is_merchant_expired(status: Mapping[str, object] | None, *, now_ts: float) -> bool:
     """Return True once `ends_ts_estimate - 120 s` has elapsed without a newer menu-confirmed claim."""
     if not isinstance(status, Mapping):
+        return False
+    if _is_permanent_merchant(status):
         return False
     expired_started, started = _opt_ts(status.get("expired_started_ts")), _opt_ts(status.get("started_ts"))
     if expired_started is not None and (started is None or started <= expired_started):
@@ -278,6 +309,8 @@ def is_merchant_window_closed(status: Mapping[str, object] | None, *, now_ts: fl
 def needs_merchant_end_menu_refresh(status: Mapping[str, object] | None, *, now_ts: float) -> bool:
     """Return True once `ends_ts_estimate + 60 s` has passed and the one post-end `menu_refresh` has not run."""
     if not isinstance(status, Mapping) or status.get("navi_has_merchant") is False:
+        return False
+    if _is_permanent_merchant(status):
         return False
     started = _opt_ts(status.get("started_ts")) or _opt_ts(status.get("first_seen_ts"))
     ends = _resolve_ends_ts(status)

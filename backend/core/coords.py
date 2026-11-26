@@ -8,9 +8,24 @@ duplicated across ``combat/fleet.py``, ``core/state.py``, ``db/storage.py``, and
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import re
+
+_DEFAULT_BOUNDS_RESOLVER: Callable[[], tuple[int, int]] | None = None
+
+
+def register_universe_bounds_resolver(resolver: Callable[[], tuple[int, int]] | None) -> None:
+    """Register a stdlib-safe resolver returning `(max_galaxies, systems_per_galaxy)`."""
+    global _DEFAULT_BOUNDS_RESOLVER
+    _DEFAULT_BOUNDS_RESOLVER = resolver
+
+
+def _default_universe_bounds() -> tuple[int, int]:
+    if _DEFAULT_BOUNDS_RESOLVER is not None:
+        return _DEFAULT_BOUNDS_RESOLVER()
+    return (14, 400)
+
 
 _COORDS_NORM_RE: re.Pattern[str] = re.compile(
     r"^\s*\[?\s*(\d{1,2})\s*[:/\-]\s*(\d{1,3})\s*[:/\-]\s*(\d{1,2})\s*\]?\s*$",
@@ -155,12 +170,15 @@ def extract_coords_from_text(text: object) -> str:
 def parse_gal_sys_pair(
     raw: object,
     *,
-    max_galaxy: int = 14,
-    max_system: int = 400,
+    max_galaxy: int | None = None,
+    max_system: int | None = None,
 ) -> tuple[int, int] | None:
     """Parse ``(galaxy, system)`` from a 2-element sequence or string like ``'03:120'``."""
+    def_g, def_s = _default_universe_bounds() if (max_galaxy is None or max_system is None) else (14, 400)
+    eff_max_g = int(max_galaxy) if max_galaxy is not None else int(def_g)
+    eff_max_s = int(max_system) if max_system is not None else int(def_s)
     if isinstance(raw, Coords):
-        if 1 <= raw.galaxy <= max_galaxy and 1 <= raw.system <= max_system:
+        if 1 <= raw.galaxy <= eff_max_g and 1 <= raw.system <= eff_max_s:
             return (raw.galaxy, raw.system)
         return None
     if isinstance(raw, (tuple, list)) and len(raw) >= 2:
@@ -172,7 +190,7 @@ def parse_gal_sys_pair(
             s = int(s_raw)
         except _SAFE_TEXT_ERRORS:
             return None
-        return (g, s) if (1 <= g <= max_galaxy and 1 <= s <= max_system) else None
+        return (g, s) if (1 <= g <= eff_max_g and 1 <= s <= eff_max_s) else None
     text = _safe_coord_text(raw).strip()
     if not text:
         return None
@@ -180,7 +198,7 @@ def parse_gal_sys_pair(
     if not match:
         return None
     g, s = int(match.group(1)), int(match.group(2))
-    return (g, s) if (1 <= g <= max_galaxy and 1 <= s <= max_system) else None
+    return (g, s) if (1 <= g <= eff_max_g and 1 <= s <= eff_max_s) else None
 
 
 def coord_query_variants(coords: object) -> tuple[str, list[str], str | None]:
@@ -228,20 +246,25 @@ FLIGHT_FACTOR_SAME_PLANET: float = 75.0
 FLIGHT_SYSTEMS_PER_GALAXY: int = 400
 
 
+def _eff_systems_per_galaxy(systems_per_galaxy: int | None) -> int:
+    raw = int(systems_per_galaxy) if systems_per_galaxy is not None else _default_universe_bounds()[1]
+    return max(1, raw)
+
+
 def circular_system_distance(
     sys_a: int,
     sys_b: int,
     *,
-    systems_per_galaxy: int = FLIGHT_SYSTEMS_PER_GALAXY,
+    systems_per_galaxy: int | None = None,
 ) -> int:
     """Return shortest circular system distance around a wrapping galaxy."""
-    n_sys = max(1, int(systems_per_galaxy))
+    n_sys = _eff_systems_per_galaxy(systems_per_galaxy)
     ds = abs(int(sys_a) - int(sys_b))
     return min(ds, max(0, n_sys - ds))
 
 
-def coords_distance(a: object, b: object) -> float:
-    """Compute circular raid-scoring coordinate distance around the 400-system galaxy."""
+def coords_distance(a: object, b: object, *, systems_per_galaxy: int | None = None) -> float:
+    """Compute circular raid-scoring coordinate distance around the wrapping galaxy."""
     pa = _extract_three_parts(a)
     pb = _extract_three_parts(b)
     if len(pa) < 3 or len(pb) < 3:
@@ -249,11 +272,11 @@ def coords_distance(a: object, b: object) -> float:
     if pa[0] != pb[0]:
         return 20_000.0 * abs(pa[0] - pb[0])
     if pa[1] != pb[1]:
-        return 2700.0 + 95.0 * circular_system_distance(pa[1], pb[1])
+        return 2700.0 + 95.0 * circular_system_distance(pa[1], pb[1], systems_per_galaxy=systems_per_galaxy)
     return 1000.0 + 5.0 * abs(pa[2] - pb[2])
 
 
-def flight_distance(origin: object, target: object) -> float:
+def flight_distance(origin: object, target: object, *, systems_per_galaxy: int | None = None) -> float:
     """Return circular distance units of the AI-Planner's travel-time assumption between two planets.
 
     These units do not give real flight times: ``flight_time_factor`` holds the measured law. They
@@ -266,7 +289,7 @@ def flight_distance(origin: object, target: object) -> float:
     dg = abs(pa[0] - pb[0])
     if dg > 0:
         return 20_000.0 * dg
-    ds = circular_system_distance(pa[1], pb[1])
+    ds = circular_system_distance(pa[1], pb[1], systems_per_galaxy=systems_per_galaxy)
     if ds > 0:
         return 1000.0 + 175.0 * ds
     dp = abs(pa[2] - pb[2])
@@ -275,7 +298,7 @@ def flight_distance(origin: object, target: object) -> float:
     return 500.0
 
 
-def flight_time_factor(origin: object, target: object) -> float:
+def flight_time_factor(origin: object, target: object, *, systems_per_galaxy: int | None = None) -> float:
     """Return the distance factor ``F`` of the flight-time law measured on the live server.
 
     One way, a fleet flies ``1000 * F / sqrt(speed)`` seconds, ``speed`` being the engine-boosted speed
@@ -284,8 +307,7 @@ def flight_time_factor(origin: object, target: object) -> float:
 
     - another galaxy: 1500 per galaxy, whatever the systems (16 flights; 1, 2 and 4 galaxies apart);
     - another system of the same galaxy: ``240 + 15 * systems apart``, counted the short way round
-      the 400 systems of a galaxy (192 of 220 flights within 1% at 1 to 94 systems apart, and 28
-      of 30 flights whose short way is 120 to 191 systems);
+      the galaxy (``systems_per_galaxy`` systems);
     - the same system: the time depends on the two planets, not on the positions between them
       (factors of 107 to 201 for the eleven pairs seen), so a middle value stands in for all pairs.
 
@@ -301,7 +323,7 @@ def flight_time_factor(origin: object, target: object) -> float:
         return FLIGHT_FACTOR_PER_GALAXY * galaxies
     systems = abs(pa[1] - pb[1])
     if systems > 0:
-        short_way = circular_system_distance(pa[1], pb[1])
+        short_way = circular_system_distance(pa[1], pb[1], systems_per_galaxy=systems_per_galaxy)
         return FLIGHT_FACTOR_SYSTEM_BASE + FLIGHT_FACTOR_PER_SYSTEM * max(1, short_way)
     return FLIGHT_FACTOR_SAME_SYSTEM if pa[2] != pb[2] else FLIGHT_FACTOR_SAME_PLANET
 
@@ -311,10 +333,10 @@ def galaxy_sector_distance(
     system: int,
     own_colonies: Sequence[tuple[int, int]],
     *,
-    systems_per_galaxy: int = 400,
+    systems_per_galaxy: int | None = None,
 ) -> int:
     """Return minimum circular system distance or cross-galaxy penalized distance."""
-    n_sys = max(1, int(systems_per_galaxy))
+    n_sys = _eff_systems_per_galaxy(systems_per_galaxy)
     if not own_colonies:
         return 0
     best: int | None = None
@@ -331,10 +353,10 @@ def circular_system_delta(
     from_sys: int,
     to_sys: int,
     *,
-    systems_per_galaxy: int = 400,
+    systems_per_galaxy: int | None = None,
 ) -> tuple[int, int]:
     """Return ``(shortest_circular_distance, direction)`` where ``direction`` is ``+1``, ``-1``, or ``0``."""
-    n_sys = max(1, int(systems_per_galaxy))
+    n_sys = _eff_systems_per_galaxy(systems_per_galaxy)
     fwd = (int(to_sys) - int(from_sys)) % n_sys
     bwd = (int(from_sys) - int(to_sys)) % n_sys
     if fwd == 0:

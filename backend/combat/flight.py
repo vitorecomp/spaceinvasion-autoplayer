@@ -27,11 +27,13 @@ from backend.core.coords import (
     flight_time_factor,
     normalize_coords,
 )
-from backend.core.coords import (
-    coords_distance as parse_coords_distance,
-)
-from backend.core.coords import (
-    flight_distance as flight_distance_units,
+from backend.core.coords import coords_distance as parse_coords_distance
+from backend.core.coords import flight_distance as flight_distance_units
+from backend.core.universe_profile import (
+    UniverseProfile,
+    effective_flight_seconds_scale,
+    min_flight_seconds_for_mission,
+    resolve_universe_profile,
 )
 
 __all__ = [
@@ -122,22 +124,23 @@ def estimate_fleet_flight_seconds(
     *,
     researches: Mapping[str, object] | None = None,
     round_trip: bool = True,
+    mission: str | None = None,
+    universe_profile: UniverseProfile | None = None,
 ) -> float:
     """Estimate a fleet's flight time in seconds (round trip by default) with the measured law.
 
-    One way takes `1000 * flight_time_factor(origin, target) / sqrt(speed)` seconds, `speed` being
-    the engine-boosted speed of the slowest hull. The time falls with the square root of the speed:
-    a Recycler (3,600) needs 1.58 times as long as a Large transport (9,000), not 2.5 times. Between
-    neighbouring systems the live server takes 37.8 minutes for a Transmitter, 44.7 for a Large
-    transport, 57.8 for a Small transport and 70.8 for a Recycler (Rocket and Diffusion engine 8).
-
-    Until 2026-11-21 this function computed `10 + 4765 * distance / speed`, which was 1.5 to 5.6
-    times too short for the flights measured.
+    One way takes `max(min_ow, (1000 / fleet_speed_factor) * flight_time_factor(origin, target) / sqrt(speed))`
+    seconds, `speed` being the engine-boosted speed of the slowest hull. On RETRO (`fleet_speed_factor=1.0`,
+    `min_ow=0.0`), the law matches `1000 * F / sqrt(speed)` identically.
     """
+    prof = universe_profile if universe_profile is not None else resolve_universe_profile()
     speed = fleet_effective_speed(ships, researches)
     if speed <= 0.0:
         speed = 3000.0
-    one_way_s = FLIGHT_SECONDS_SCALE * flight_time_factor(origin_coords, target_coords) / math.sqrt(speed)
+    scale = effective_flight_seconds_scale(prof)
+    factor = flight_time_factor(origin_coords, target_coords, systems_per_galaxy=prof.systems_per_galaxy)
+    min_ow = min_flight_seconds_for_mission(mission, prof)
+    one_way_s = max(min_ow, scale * factor / math.sqrt(speed))
     total_s = (2.0 * one_way_s) if round_trip else one_way_s
     return round(max(1.0, total_s), 2)
 
@@ -239,6 +242,7 @@ class BashTracker:
         war_max_24h: int = 5,
         spacia_max_24h: int | None = None,
         specs: Mapping[str, object] | None = None,
+        bash_rule_mode: str | None = None,
     ) -> None:
         self.max_active_attacks_24h = max_active_attacks_24h
         self.war_max_24h = war_max_24h
@@ -246,6 +250,10 @@ class BashTracker:
             spacia_attack_limit_for_specs(specs)
             if spacia_max_24h is None
             else max(0, safe_int(spacia_max_24h, BASE_SPACIA_ATTACKS_24H))
+        )
+        raw_mode = str(bash_rule_mode or "").strip().lower()
+        self.bash_rule_mode = (
+            raw_mode if raw_mode in ("standard", "attack_zone_only") else resolve_universe_profile().bash_rule_mode
         )
         self._history: dict[str, list[tuple[float, float]]] = defaultdict(list)
         self._blocked_until: dict[str, float] = {}
@@ -260,9 +268,10 @@ class BashTracker:
         ref_now: float,
         spacia_max_24h: int | None = None,
         specs: Mapping[str, object] | None = None,
+        bash_rule_mode: str | None = None,
     ) -> BashTracker:
         """Build a hydrated `BashTracker` from arrival-reconciled raids and active server blocks."""
-        tracker = cls(spacia_max_24h=spacia_max_24h, specs=specs)
+        tracker = cls(spacia_max_24h=spacia_max_24h, specs=specs, bash_rule_mode=bash_rule_mode)
         skew_max = ref_now + BASH_LAUNCH_SKEW_SECONDS
         cutoff = ref_now - BASH_WINDOW_SECONDS
         for item in raids:
@@ -347,17 +356,13 @@ class BashTracker:
         return len(self._active_attacks(key, now))
 
     def _cap_for_target(
-        self,
-        *,
-        is_inactive: bool = False,
-        is_spacia: bool = False,
-        in_declared_war: bool = False,
+        self, *, is_inactive: bool = False, is_spacia: bool = False, in_declared_war: bool = False
     ) -> int | None:
+        if self.bash_rule_mode == "attack_zone_only":
+            return None
         if is_spacia:
             return self.spacia_max_24h
-        if is_inactive:
-            return None
-        return self.war_max_24h if in_declared_war else self.max_active_attacks_24h
+        return None if is_inactive else (self.war_max_24h if in_declared_war else self.max_active_attacks_24h)
 
     def next_slot_opens_ts(
         self,
@@ -392,6 +397,4 @@ class BashTracker:
         if self.blocked_until(target_coords, timestamp=timestamp) > 0.0:
             return False
         cap = self._cap_for_target(is_inactive=is_inactive, is_spacia=is_spacia, in_declared_war=in_declared_war)
-        if cap is None:
-            return True
-        return self.attacks_last_24h(target_coords, timestamp=timestamp) < cap
+        return True if cap is None else self.attacks_last_24h(target_coords, timestamp=timestamp) < cap

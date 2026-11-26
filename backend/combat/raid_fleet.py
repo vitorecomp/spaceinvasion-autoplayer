@@ -94,7 +94,9 @@ def _best_fleet_for_tier(
 ) -> tuple[dict[str, int], float, int]:
     """Return `(fleet, weighted_loot_per_second, fleet_cap)` for speed tier `types`."""
     full_fleet = _cargo_hulls_for(types, cargo, loot)
-    seconds = estimate_fleet_flight_seconds(origin_coords, target_coords, full_fleet, researches=researches)
+    seconds = estimate_fleet_flight_seconds(
+        origin_coords, target_coords, full_fleet, researches=researches, mission="ATTACK"
+    )
     if resource_weights is None or not full_fleet or loot > _RATE_CEILING:
         cap = fleet_cargo_capacity(full_fleet)
         eff_cap = min(cap, _RATE_CEILING)

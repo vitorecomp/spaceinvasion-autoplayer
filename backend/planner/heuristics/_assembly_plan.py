@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.core.universe_profile import resolve_universe_profile
 from backend.planner import alien_wave_rules, research_program, starbase_program
 from backend.planner._spy_safety_research import plan_spy_safety_research_action
 from backend.planner._standing_save import plan_standing_starbase_save_actions
@@ -56,6 +57,8 @@ def _append_alien_wave_actions(
     priority_resource_need: Mapping[int, object] | None,
     now_ts: float | None,
 ) -> None:
+    if resolve_universe_profile(state=state).alien_mode == "boss_off":
+        return
     alien_atk_act = alien_wave_rules.plan_alien_attack_action(
         state,
         cfg,

@@ -36,19 +36,12 @@ class _CombatGatewayMixin(_GatewayCore):
     """Raid history, 3/24h Bash tracker, battle/recycle reports, inbox messages, and colonies."""
 
     def get_raid_stats(
-        self,
-        *,
-        window_seconds: float | None = None,
-        now: float | None = None,
-        include_telemetry_summary: bool = True,
+        self, *, window_seconds: float | None = None, now: float | None = None, include_telemetry_summary: bool = True
     ) -> dict[str, object]:
         """Compute full raid KPIs, per-target stats, bash blocks, and telemetry summary."""
         with self._store.session() as session:
             return query_raid_stats_detailed(
-                session,
-                window_seconds=window_seconds,
-                now=now,
-                include_telemetry_summary=include_telemetry_summary,
+                session, window_seconds=window_seconds, now=now, include_telemetry_summary=include_telemetry_summary
             )
 
     def load_bash_tracker(
@@ -59,6 +52,7 @@ class _CombatGatewayMixin(_GatewayCore):
         specs: Mapping[str, object] | None = None,
         active_queues: Sequence[object] | None = None,
         own_coords: set[str] | frozenset[str] = frozenset(),
+        bash_rule_mode: str | None = None,
     ) -> BashTracker:
         """Load 48h arrival-reconciled raids and active target cooldown blocks into a `BashTracker`."""
         ref = _safe_float(now, time.time()) if now is not None else time.time()
@@ -66,7 +60,14 @@ class _CombatGatewayMixin(_GatewayCore):
         with self._store.session() as session:
             raids = query_reconciled_raids_for_bash(session, now_ts=ref, outbound_finishes=outbound)
             blocks = query_active_blocked_targets(session, now_ts=ref)
-        return BashTracker.from_reconciled(raids, blocks, ref_now=ref, spacia_max_24h=spacia_max_24h, specs=specs)
+        return BashTracker.from_reconciled(
+            raids,
+            blocks,
+            ref_now=ref,
+            spacia_max_24h=spacia_max_24h,
+            specs=specs,
+            bash_rule_mode=bash_rule_mode,
+        )
 
     def get_target_raid_risks(self) -> dict[str, TargetRaidRisk]:
         """Map each target whose last battle was lost, or whose last spy report hides its defence, to those facts."""

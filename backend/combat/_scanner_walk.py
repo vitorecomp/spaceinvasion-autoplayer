@@ -7,11 +7,13 @@ from typing import Any, Optional
 
 from backend.core.coercion import coerce_int
 from backend.core.coords import ARROW_NAV_MAX_DISTANCE
+from backend.core.universe_profile import resolve_universe_profile
 
 
-def circular_system_delta(from_sys: int, to_sys: int, *, systems_per_galaxy: int = 400) -> tuple[int, int]:
+def circular_system_delta(from_sys: int, to_sys: int, *, systems_per_galaxy: int | None = None) -> tuple[int, int]:
     """Return ``(shortest_circular_distance, direction)`` where direction is ``+1``, ``-1``, or ``0``."""
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
+    def_s = resolve_universe_profile().systems_per_galaxy if systems_per_galaxy is None else int(systems_per_galaxy)
+    n_sys = max(1, coerce_int(def_s, 400))
     fwd = (int(to_sys) - int(from_sys)) % n_sys
     bwd = (int(from_sys) - int(to_sys)) % n_sys
     if fwd == 0:
@@ -41,7 +43,8 @@ def _score_walk_sequence(
 def _parse_cursor(current_cursor: Optional[tuple[int, int]], n_sys: int) -> tuple[Optional[int], Optional[int]]:
     if isinstance(current_cursor, (tuple, list)) and len(current_cursor) == 2:
         cg_v, cs_v = coerce_int(current_cursor[0], 0), coerce_int(current_cursor[1], 0)
-        if 1 <= cg_v <= 14 and 1 <= cs_v <= n_sys:
+        max_g = resolve_universe_profile().max_galaxies
+        if 1 <= cg_v <= max_g and 1 <= cs_v <= n_sys:
             return cg_v, cs_v
     return None, None
 
@@ -112,11 +115,13 @@ def order_sectors_for_smooth_walk(
     *,
     primary_colony_by_galaxy: Optional[Mapping[int, int]] = None,
     current_cursor: Optional[tuple[int, int]] = None,
-    systems_per_galaxy: int = 400,
+    systems_per_galaxy: int | None = None,
     arrow_max_distance: int = ARROW_NAV_MAX_DISTANCE,
 ) -> list[dict[str, Any]]:
     """Order selected ``(galaxy, system)`` sector dicts along the smoothest arrow-friendly circular walk per galaxy."""
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
+    prof = resolve_universe_profile() if systems_per_galaxy is None else None
+    n_sys = max(1, coerce_int(systems_per_galaxy if systems_per_galaxy is not None else prof.systems_per_galaxy, 400))  # type: ignore[union-attr]
+    max_g = (prof if prof is not None else resolve_universe_profile()).max_galaxies
     eff_arrow_max = max(2, coerce_int(arrow_max_distance, ARROW_NAV_MAX_DISTANCE))
     by_gal: dict[int, dict[int, dict[str, Any]]] = {}
     gal_order: list[int] = []
@@ -124,7 +129,7 @@ def order_sectors_for_smooth_walk(
         if not isinstance(item, Mapping):
             continue
         g, s = coerce_int(item.get("galaxy"), 0), coerce_int(item.get("system"), 0)
-        if not (1 <= g <= 14 and 1 <= s <= n_sys):
+        if not (1 <= g <= max_g and 1 <= s <= n_sys):
             continue
         if g not in by_gal:
             by_gal[g] = {}
@@ -244,7 +249,7 @@ def select_contiguous_exploratory_sectors(
     *,
     colony_gal_set: set[int],
     current_cursor: Optional[tuple[int, int]] = None,
-    systems_per_galaxy: int = 400,
+    systems_per_galaxy: int | None = None,
     arrow_max_distance: int = ARROW_NAV_MAX_DISTANCE,
 ) -> list[dict[str, Any]]:
     """Select up to ``target_count`` unscanned sectors favoring contiguous ``< arrow_max_distance`` runs."""
@@ -252,7 +257,9 @@ def select_contiguous_exploratory_sectors(
         return []
     if len(unscanned_pool) <= target_count:
         return list(unscanned_pool)
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
+    prof = resolve_universe_profile() if systems_per_galaxy is None else None
+    n_sys = max(1, coerce_int(systems_per_galaxy if systems_per_galaxy is not None else prof.systems_per_galaxy, 400))  # type: ignore[union-attr]
+    max_g = (prof if prof is not None else resolve_universe_profile()).max_galaxies
     eff_arrow_max = max(2, coerce_int(arrow_max_distance, ARROW_NAV_MAX_DISTANCE))
     cur_g, cur_s = _parse_cursor(current_cursor, n_sys)
     tiers: list[list[tuple[int, dict[str, Any]]]] = [[], []]
@@ -266,7 +273,7 @@ def select_contiguous_exploratory_sectors(
         gal_order: list[int] = []
         for rank_idx, item in tier_items:
             g, s = coerce_int(item.get("galaxy"), 0), coerce_int(item.get("system"), 0)
-            if 1 <= g <= 14 and 1 <= s <= n_sys:
+            if 1 <= g <= max_g and 1 <= s <= n_sys:
                 if g not in by_gal:
                     by_gal[g] = {}
                     gal_order.append(g)

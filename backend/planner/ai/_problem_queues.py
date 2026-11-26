@@ -6,12 +6,17 @@ from collections.abc import Callable, Mapping, Sequence
 import math
 from typing import Protocol, TypeVar, runtime_checkable
 
-from backend.combat.flight import FLIGHT_SECONDS_SCALE, estimate_fleet_flight_seconds, ship_effective_speed
+from backend.combat.flight import estimate_fleet_flight_seconds, ship_effective_speed
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.config import safe_cfg_bool
 from backend.core.coords import flight_distance as _flight_distance_units
 from backend.core.coords import normalize_coords
 from backend.core.model import Resources, normalize_planet_type
+from backend.core.universe_profile import (
+    effective_flight_seconds_scale,
+    min_flight_seconds_for_mission,
+    resolve_universe_profile,
+)
 from backend.planner.ai._sim_types import int_mapping, list_of_mappings
 from backend.planner.ai._types import (
     EMBEDDED_COORDS_RE,
@@ -102,7 +107,9 @@ def estimate_interplanet_transport_seconds(
         return ow, round(dist, 2), hull
     factor = max(100.0, float(fallback_time_factor))
     eff_speed = hull_speed if hull_speed > 0.0 else 3000.0
-    ow = round(max(1.0, FLIGHT_SECONDS_SCALE * factor / math.sqrt(eff_speed)), 2)
+    prof = resolve_universe_profile()
+    min_ow = min_flight_seconds_for_mission("TRANSPORT", prof)
+    ow = round(max(1.0, min_ow, effective_flight_seconds_scale(prof) * factor / math.sqrt(eff_speed)), 2)
     return ow, round(dist, 2), hull
 
 

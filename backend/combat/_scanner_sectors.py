@@ -51,6 +51,7 @@ from backend.combat._scanner_score_helpers import (
 )
 from backend.core.catalog import safe_finite_float
 from backend.core.coercion import coerce_int
+from backend.core.universe_profile import resolve_universe_profile
 
 
 def _score_scanned_sector(
@@ -253,16 +254,17 @@ def score_galaxy_scan_sectors(
     collect_colonies: bool = True,
     min_freshness_seconds: float = 120.0,
     max_radius: Optional[int] = None,
-    systems_per_galaxy: int = 400,
+    systems_per_galaxy: int | None = None,
     now_ts: Optional[float] = None,
 ) -> list[dict[str, Any]]:
-    """Score and rank galaxy solar systems ``(1..400)`` for 2-phase smart scanning."""
+    """Score and rank galaxy solar systems `(1..systems_per_galaxy)` for 2-phase smart scanning."""
     eff_now = (
         safe_finite_float(now_ts, 0.0)
         or (safe_finite_float(sector_intel.get("now_ts"), 0.0) if isinstance(sector_intel, Mapping) else 0.0)
         or time.time()
     )
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
+    def_s = resolve_universe_profile().systems_per_galaxy if systems_per_galaxy is None else int(systems_per_galaxy)
+    n_sys = max(1, coerce_int(def_s, 400))
     eff_near_w = max(0.0, min(20.0, safe_finite_float(near_weight, 2.0)))
     eff_attack_w = max(0.0, min(20.0, safe_finite_float(attack_weight, 3.0)))
     eff_fresh_s = max(0.0, safe_finite_float(min_freshness_seconds, 120.0))

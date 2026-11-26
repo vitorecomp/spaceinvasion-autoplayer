@@ -26,6 +26,7 @@ from backend.core.target_blocks import (
     is_cant_be_attacked_reason,
     is_target_cant_attack_blocked,
 )
+from backend.core.universe_profile import resolve_universe_profile
 from backend.planner.heuristics._common import (
     _parse_gal_sys_pos,
     _safe_strategy_float,
@@ -253,7 +254,10 @@ def _hydrate_bash_tracker(
     ref_now: float,
 ) -> tuple[BashTracker, dict[str, float], list[Mapping[str, object]]]:
     """Hydrate `BashTracker` (arrival-indexed 24h window) and `latest_battle_by_sys` from state & `raid_stats`."""
-    bash_tracker = BashTracker(spacia_max_24h=spacia_attack_limit_for_specs(getattr(state, "specs", None)))
+    bash_tracker = BashTracker(
+        spacia_max_24h=spacia_attack_limit_for_specs(getattr(state, "specs", None)),
+        bash_rule_mode=resolve_universe_profile(state=state).bash_rule_mode,
+    )
     latest_battle_by_sys: dict[str, float] = {}
     stats_sources: list[Mapping[str, object]] = []
     state_rs = getattr(state, "raid_stats", None)

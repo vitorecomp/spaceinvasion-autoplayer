@@ -12,12 +12,18 @@ from backend.core.catalog import safe_finite_float, safe_key, spice_equivalent
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.model import Resources
+from backend.core.universe_profile import resolve_universe_profile
 
 
-def parse_gal_sys_pair(raw: Any) -> Optional[tuple[int, int]]:
+def parse_gal_sys_pair(
+    raw: Any, *, max_galaxies: int | None = None, max_systems: int | None = None
+) -> Optional[tuple[int, int]]:
+    prof = resolve_universe_profile() if (max_galaxies is None or max_systems is None) else None
+    eff_g = max_galaxies if max_galaxies is not None else prof.max_galaxies  # type: ignore[union-attr]
+    eff_s = max_systems if max_systems is not None else prof.systems_per_galaxy  # type: ignore[union-attr]
     if isinstance(raw, (tuple, list)) and len(raw) >= 2:
         g, s = coerce_int(raw[0], 0), coerce_int(raw[1], 0)
-        return (g, s) if (1 <= g <= 14 and 1 <= s <= 400) else None
+        return (g, s) if (1 <= g <= eff_g and 1 <= s <= eff_s) else None
     txt = safe_key(raw).strip() if raw is not None else ""
     if not txt:
         return None
@@ -25,12 +31,13 @@ def parse_gal_sys_pair(raw: Any) -> Optional[tuple[int, int]]:
     if not m:
         return None
     g, s = int(m.group(1)), int(m.group(2))
-    return (g, s) if (1 <= g <= 14 and 1 <= s <= 400) else None
+    return (g, s) if (1 <= g <= eff_g and 1 <= s <= eff_s) else None
 
 
 def extract_own_colonies_and_coords(
-    own_coords: Sequence[str] | str, *, systems_per_galaxy: int = 400
+    own_coords: Sequence[str] | str, *, systems_per_galaxy: int | None = None
 ) -> tuple[list[tuple[int, int]], set[str]]:
+    eff_sys = systems_per_galaxy if systems_per_galaxy is not None else resolve_universe_profile().systems_per_galaxy
     if isinstance(own_coords, (str, bytes, bytearray)):
         raw_items: Sequence[Any] = [own_coords]
     elif isinstance(own_coords, Sequence):
@@ -49,8 +56,8 @@ def extract_own_colonies_and_coords(
         nc = normalize_coords(txt)
         if re.fullmatch(r"\d{2}:\d{3}:\d{2}", nc, re.ASCII):
             norm_set.add(nc)
-        pair = parse_gal_sys_pair(nc or txt)
-        if pair is not None and 1 <= pair[1] <= systems_per_galaxy and pair not in seen_gs:
+        pair = parse_gal_sys_pair(nc or txt, max_systems=eff_sys)
+        if pair is not None and 1 <= pair[1] <= eff_sys and pair not in seen_gs:
             seen_gs.add(pair)
             colonies.append(pair)
     return colonies, norm_set
@@ -61,22 +68,23 @@ def resolve_active_galaxies(
     own_colonies: Sequence[tuple[int, int]],
     sector_intel: Optional[Mapping[str, Any]],
 ) -> list[int]:
+    max_g = resolve_universe_profile().max_galaxies
     active: list[int] = []
     if galaxies is not None and not isinstance(galaxies, (str, bytes, bytearray)):
         for g_raw in galaxies:
             gi = coerce_int(g_raw, 0)
-            if 1 <= gi <= 14 and gi not in active:
+            if 1 <= gi <= max_g and gi not in active:
                 active.append(gi)
     if not active and own_colonies:
         for gi, _ in own_colonies:
-            if 1 <= gi <= 14 and gi not in active:
+            if 1 <= gi <= max_g and gi not in active:
                 active.append(gi)
     if not active and isinstance(sector_intel, Mapping):
         raw_gals = sector_intel.get("galaxies")
         if isinstance(raw_gals, Sequence) and not isinstance(raw_gals, (str, bytes, bytearray)):
             for g_raw in raw_gals:
                 gi = coerce_int(g_raw, 0)
-                if 1 <= gi <= 14 and gi not in active:
+                if 1 <= gi <= max_g and gi not in active:
                     active.append(gi)
     return active or [1]
 
@@ -149,7 +157,8 @@ def ingest_sector_intel_mapping(
             coerce_int(sv.get("galaxy"), pair[0] if pair else 0),
             coerce_int(sv.get("system"), pair[1] if pair else 0),
         )
-        if not (1 <= gal <= 14 and 1 <= sys_num <= n_sys):
+        max_g = resolve_universe_profile().max_galaxies
+        if not (1 <= gal <= max_g and 1 <= sys_num <= n_sys):
             continue
         sec = ensure_sector_entry(sectors_data, gal, sys_num)
         for fk in ("last_scanned_ts", "direct_recency_raid_score", "direct_loot_spice_eq", "last_attacked_ts"):
@@ -230,7 +239,7 @@ def ingest_raid_targets(
         if not nc or nc in own_norm_coords or not (m_c := re.fullmatch(r"(\d{2}):(\d{3}):(\d{2})", nc, re.ASCII)):
             continue
         tg, ts_i, tp = int(m_c.group(1)), int(m_c.group(2)), int(m_c.group(3))
-        if not (1 <= tg <= 14 and 1 <= ts_i <= n_sys):
+        if not (1 <= tg <= resolve_universe_profile().max_galaxies and 1 <= ts_i <= n_sys):
             continue
         sec = ensure_sector_entry(sectors_data, tg, ts_i)
         scolor = safe_key(trow.get("status_color") or "").strip().lower()

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from backend.core.universe_profile import resolve_universe_profile
 from backend.db.dto import GalaxyCoverageSummary, GalaxyIntelSummary, GalaxySectorIntelRecord
 from backend.db.models import BattleReport, GalaxySectorHot, RaidHistory
 from backend.db.repos._helpers import loads_json_list, parse_coords_gsp
@@ -14,13 +15,21 @@ from backend.db.repos._helpers import loads_json_list, parse_coords_gsp
 _SYSTEMS_PER_GALAXY = 400
 
 
+def _resolve_galaxy_bounds(max_galaxies: int | None, systems_per_galaxy: int | None) -> tuple[int, int]:
+    prof = resolve_universe_profile() if (max_galaxies is None or systems_per_galaxy is None) else None
+    eff_g = max(1, min(50, int(max_galaxies if max_galaxies is not None else prof.max_galaxies)))  # type: ignore[union-attr]
+    eff_s = max(1, min(1000, int(systems_per_galaxy if systems_per_galaxy is not None else prof.systems_per_galaxy)))  # type: ignore[union-attr]
+    return eff_g, eff_s
+
+
 def query_galaxy_coverage(
     session: Session,
     *,
-    max_galaxies: int = 14,
+    max_galaxies: int | None = None,
+    systems_per_galaxy: int | None = None,
 ) -> tuple[GalaxyCoverageSummary, ...]:
-    """Compute per-galaxy `G1`-`G14` scan coverage and target counts in 1 SQL `GROUP BY` query."""
-    eff_max = max(1, min(14, int(max_galaxies)))
+    """Compute per-galaxy scan coverage and target counts in 1 SQL `GROUP BY` query."""
+    eff_max, eff_sys = _resolve_galaxy_bounds(max_galaxies, systems_per_galaxy)
     scanned_case = case((GalaxySectorHot.last_scanned_ts > 0.0, 1), else_=0)
     rows = session.execute(
         select(
@@ -40,7 +49,7 @@ def query_galaxy_coverage(
             GalaxySectorHot.galaxy >= 1,
             GalaxySectorHot.galaxy <= eff_max,
             GalaxySectorHot.system >= 1,
-            GalaxySectorHot.system <= _SYSTEMS_PER_GALAXY,
+            GalaxySectorHot.system <= eff_sys,
         )
         .group_by(GalaxySectorHot.galaxy)
         .order_by(GalaxySectorHot.galaxy.asc())
@@ -53,8 +62,8 @@ def query_galaxy_coverage(
         by_gal[gal] = GalaxyCoverageSummary(
             galaxy=gal,
             scanned_systems=scanned,
-            total_systems=_SYSTEMS_PER_GALAXY,
-            coverage_pct=round((scanned / _SYSTEMS_PER_GALAXY) * 100.0, 2),
+            total_systems=eff_sys,
+            coverage_pct=round((scanned / eff_sys) * 100.0, 2),
             total_scans=max(0, int(r[2] or 0)),
             occupied_count=max(0, int(r[3] or 0)),
             target_count=max(0, int(r[4] or 0)),
@@ -68,7 +77,7 @@ def query_galaxy_coverage(
     return tuple(
         by_gal.get(
             gal,
-            GalaxyCoverageSummary(gal, 0, _SYSTEMS_PER_GALAXY, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, None),
+            GalaxyCoverageSummary(gal, 0, eff_sys, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, None),
         )
         for gal in range(1, eff_max + 1)
     )
@@ -78,10 +87,11 @@ def query_galaxy_sector_intel(
     session: Session,
     *,
     galaxies: Sequence[int] | None = None,
-    max_galaxies: int = 14,
+    max_galaxies: int | None = None,
+    systems_per_galaxy: int | None = None,
 ) -> GalaxyIntelSummary:
-    """Aggregate `G1`-`G14` coverage and per-sector targets, raids, and battle loot in 4 SQL queries."""
-    eff_max = max(1, min(14, int(max_galaxies)))
+    """Aggregate galaxy coverage and per-sector targets, raids, and battle loot in 4 SQL queries."""
+    eff_max, eff_sys = _resolve_galaxy_bounds(max_galaxies, systems_per_galaxy)
     req_gals: list[int] = []
     if galaxies is not None:
         for raw_g in galaxies:
@@ -89,7 +99,7 @@ def query_galaxy_sector_intel(
             if 1 <= gi <= eff_max and gi not in req_gals:
                 req_gals.append(gi)
 
-    coverage = query_galaxy_coverage(session, max_galaxies=eff_max)
+    coverage = query_galaxy_coverage(session, max_galaxies=eff_max, systems_per_galaxy=eff_sys)
     discovered = [c.galaxy for c in coverage if c.scanned_systems > 0 or c.occupied_count > 0 or c.free_count > 0]
     active_gals = tuple(req_gals) if req_gals else (tuple(discovered) if discovered else (1,))
 
@@ -113,7 +123,7 @@ def query_galaxy_sector_intel(
             .where(
                 GalaxySectorHot.galaxy.in_(active_gals),
                 GalaxySectorHot.system >= 1,
-                GalaxySectorHot.system <= _SYSTEMS_PER_GALAXY,
+                GalaxySectorHot.system <= eff_sys,
             )
             .order_by(GalaxySectorHot.galaxy.asc(), GalaxySectorHot.system.asc())
         )
@@ -168,7 +178,7 @@ def query_galaxy_sector_intel(
     return GalaxyIntelSummary(
         active_galaxies=active_gals,
         universe_scanned_systems=universe_scanned,
-        universe_total_systems=eff_max * _SYSTEMS_PER_GALAXY,
+        universe_total_systems=eff_max * eff_sys,
         coverage_by_galaxy=coverage,
         sectors=sectors,
     )

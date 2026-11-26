@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from backend.combat.colonies import grade_colony_candidate
+from backend.combat.colonies import colony_system_counts, grade_colony_candidate, system_has_colony_capacity
 from backend.combat.flight import circular_system_distance
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState
 from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end
+from backend.core.universe_profile import resolve_universe_profile
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _parse_gal_sys_pos,
@@ -208,6 +209,15 @@ def _build_colony_ship_action(
     )
 
 
+def _has_colony_system_capacity(norm_coords: str, ctx: _FleetContext) -> bool:
+    prof = resolve_universe_profile(state=ctx.state)
+    if prof.max_colonies_per_system <= 0:
+        return True
+    owned_normal_coords = [p.coords for p in ctx.state.planets if _norm_planet_type(p) == "normal"]
+    sys_counts = colony_system_counts(owned_normal_coords, in_flight_targets=ctx.in_flight_col_coords, profile=prof)
+    return system_has_colony_capacity(norm_coords, sys_counts, profile=prof)
+
+
 def _enqueue_colonize_candidate(
     norm_coords: str,
     uf: int | None,
@@ -217,7 +227,7 @@ def _enqueue_colonize_candidate(
     ctx: _FleetContext,
     colonize_actions: list[tuple[_ColonizeSortKey, PlannedAction]],
 ) -> None:
-    if norm_coords in ctx.in_flight_col_coords:
+    if norm_coords in ctx.in_flight_col_coords or not _has_colony_system_capacity(norm_coords, ctx):
         return
     col_exec_planet = ctx.pools.colony_planet if ctx.pools.colony_planet is not None else ctx.pools.origin
     hold_col_inflight = bool(ctx.tutorial_colonize_pending and not cfg.allow_colonize and ctx.in_flight_col_coords)
@@ -270,6 +280,8 @@ def _enqueue_colony_probe_candidate(
     from backend.core.target_blocks import is_cant_be_attacked_reason
 
     attack_exempt_banner = is_cant_be_attacked_reason(raw.get("block_reason"))
+    if not _has_colony_system_capacity(norm_coords, ctx):
+        return
     if not (
         not bool(grade_info["probed"])
         and spied_ts_col <= 0.0

@@ -34,6 +34,7 @@ from backend.combat._scanner_sectors import score_galaxy_scan_sectors as score_g
 from backend.combat._scanner_walk import order_sectors_for_smooth_walk as order_sectors_for_smooth_walk
 from backend.core.config import StrategyConfig
 from backend.core.coords import ARROW_NAV_MAX_DISTANCE as ARROW_NAV_MAX_DISTANCE
+from backend.core.universe_profile import resolve_universe_profile
 
 _PLANNER_SCAN_COOLDOWN_S: float = 1800.0
 _GAL_SYS_RE = re.compile(r"(\d{1,2}):(\d{1,3})(?::(\d{1,2}))?", re.ASCII)
@@ -166,8 +167,9 @@ def _next_unscanned_system(
     gal, sys_num = _parse_gal_sys(origin_coords)
     if (gal, sys_num) not in scanned:
         return (gal, sys_num)
+    n_sys = resolve_universe_profile().systems_per_galaxy
     for delta in range(1, max(1, radius) + 1):
         for cand_sys in (sys_num + delta, sys_num - delta):
-            if 1 <= cand_sys <= 400 and (gal, cand_sys) not in scanned:
+            if 1 <= cand_sys <= n_sys and (gal, cand_sys) not in scanned:
                 return (gal, cand_sys)
     return None

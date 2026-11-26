@@ -14,8 +14,15 @@ from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, saniti
 _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
 
 
-def count_scanned_in_galaxy(scanned_sys: Mapping[str, float], gal: int, *, max_g: int) -> tuple[int, int]:
+def count_scanned_in_galaxy(
+    scanned_sys: Mapping[str, float],
+    gal: int,
+    *,
+    max_g: int,
+    systems_per_galaxy: int = 400,
+) -> tuple[int, int]:
     """Return `(home_galaxy_scanned, universe_scanned)` distinct sector counts."""
+    n_sys = max(1, int(systems_per_galaxy))
     gal_set: set[int] = set()
     uni_set: set[tuple[int, int]] = set()
     for raw_k, raw_v in scanned_sys.items():
@@ -25,7 +32,7 @@ def count_scanned_in_galaxy(scanned_sys: Mapping[str, float], gal: int, *, max_g
         if not match:
             continue
         gi, si = int(match.group(1)), int(match.group(2))
-        if 1 <= gi <= max_g and 1 <= si <= 400:
+        if 1 <= gi <= max_g and 1 <= si <= n_sys:
             uni_set.add((gi, si))
             if gi == gal:
                 gal_set.add(si)
@@ -60,16 +67,18 @@ def make_coverage_plan(
     exp_cnt: int,
     ref_cnt: int,
     samples: list[dict[str, object]],
+    systems_per_galaxy: int = 400,
 ) -> dict[str, object]:
     """Assemble standard coverage summary dict for `home` or `universe` sweep plans."""
+    n_sys = max(1, int(systems_per_galaxy))
     return {
         "phase": phase,
         "scan_phase": phase,
         "galaxies": galaxies,
         "explored_systems": home_exp,
-        "unscanned_systems": max(0, 400 - home_exp),
-        "total_systems": 400,
-        "coverage_pct": round((home_exp / 400.0) * 100.0, 2),
+        "unscanned_systems": max(0, n_sys - home_exp),
+        "total_systems": n_sys,
+        "coverage_pct": round((home_exp / float(n_sys)) * 100.0, 2),
         "universe_explored_systems": uni_exp,
         "universe_total_systems": uni_tot,
         "universe_coverage_pct": round(min(100.0, (uni_exp / uni_tot) * 100.0), 2),
@@ -137,11 +146,14 @@ def scaled_sweep_max_age_seconds(
     now_ts: float | None = None,
 ) -> float:
     """Return effective sweep staleness threshold in seconds, scaled dynamically by `view_price_res(h)`."""
+    from backend.runtime.bridge._intel_sectors import systems_per_galaxy_for_ctx
+
+    n_sys = systems_per_galaxy_for_ctx(ctx)
     base_mins = base_galaxy_block_max_age_minutes(ctx, default_minutes=default_minutes)
     cadence = evaluate_sweep_view_price_cadence(
         sweep_view_price_source(ctx),
         ctx.strategy_config,
-        block_systems=400,
+        block_systems=n_sys,
         base_max_age_minutes=base_mins,
         now_ts=now_ts,
     )
@@ -155,11 +167,13 @@ def check_sweep_view_price_deferral(
     default_minutes: int = 4320,
     now_ts: float | None = None,
 ) -> tuple[bool, str]:
-    """Return `(True, reason)` when `400 * view_price_res(h)` exceeds expected newly discovered loot."""
+    """Return `(True, reason)` when `systems_per_galaxy * view_price_res(h)` exceeds expected loot."""
+    from backend.runtime.bridge._intel_sectors import systems_per_galaxy_for_ctx
+
     return should_defer_sweep_by_view_price(
         sweep_view_price_source(ctx),
         ctx.strategy_config,
-        block_systems=400,
+        block_systems=systems_per_galaxy_for_ctx(ctx),
         base_max_age_minutes=base_galaxy_block_max_age_minutes(ctx, default_minutes=default_minutes),
         now_ts=now_ts,
     )

@@ -75,6 +75,7 @@ def parse_hot_sector_maps(
     own_coords: set[str],
     active_gal_set: set[int],
     eff_max_g: int,
+    systems_per_galaxy: int = SYSTEMS_PER_GALAXY,
 ) -> tuple[
     set[str],
     dict[str, str],
@@ -90,10 +91,11 @@ def parse_hot_sector_maps(
     owner_sectors_all: dict[str, set[str]] = {}
     active_sectors: dict[tuple[int, int], SectorHotRow] = {}
     explored_active = 0
+    n_sys = max(1, int(systems_per_galaxy))
 
     for hr in hot_rows:
         g_i, s_i = int(hr.galaxy), int(hr.system)
-        if not (1 <= g_i <= eff_max_g and 1 <= s_i <= SYSTEMS_PER_GALAXY):
+        if not (1 <= g_i <= eff_max_g and 1 <= s_i <= n_sys):
             continue
         skey = f"{g_i:02d}:{s_i:03d}"
         last_ts = float(hr.last_scanned_ts or 0.0)
@@ -144,6 +146,7 @@ def merge_battle_reports(
     owner_sectors_all: dict[str, set[str]],
     active_gal_set: set[int],
     eff_max_g: int,
+    systems_per_galaxy: int = SYSTEMS_PER_GALAXY,
 ) -> tuple[dict[str, float], dict[str, int], dict[tuple[int, int], dict[str, set[str]]]]:
     """Aggregate `battle_reports` loot, won battles, and backfill defender ownership onto unscanned coords."""
     win_expr = case((func.lower(func.trim(BattleReport.outcome)) == "win", 1), else_=0)
@@ -181,7 +184,7 @@ def merge_battle_reports(
             coord_owner[nc_b] = def_name
             ok_b = def_name.lower()
             owner_display.setdefault(ok_b, def_name)
-            if 1 <= gb_i <= eff_max_g and 1 <= sb_i <= SYSTEMS_PER_GALAXY:
+            if 1 <= gb_i <= eff_max_g and 1 <= sb_i <= max(1, int(systems_per_galaxy)):
                 owner_sectors_all.setdefault(ok_b, set()).add(f"{gb_i:02d}:{sb_i:03d}")
                 if gb_i in active_gal_set:
                     battle_extra_owners.setdefault((gb_i, sb_i), {}).setdefault(ok_b, set()).add(nc_b)
@@ -199,8 +202,10 @@ def aggregate_raids_for_sectors(
     active_gal_set: set[int],
     battle_loot_by_coord: dict[str, float],
     battle_wins_by_coord: dict[str, int] | None = None,
+    systems_per_galaxy: int = SYSTEMS_PER_GALAXY,
 ) -> tuple[dict[str, OwnerAgg], dict[tuple[int, int], SectorRaidAgg]]:
     """Aggregate raid counts, recency decay, won battles, and loot by owner and sector."""
+    n_sys = max(1, int(systems_per_galaxy))
     raid_rows = session.execute(
         select(RaidHistory.target_coords, RaidHistory.attacked_ts, RaidHistory.loot_json).order_by(
             RaidHistory.attacked_ts.asc(), RaidHistory.id.asc()
@@ -238,7 +243,7 @@ def aggregate_raids_for_sectors(
             oa.loot_spice_eq += sp_eq
             oa.last_attacked_ts = max(oa.last_attacked_ts, rts)
 
-        if gr_i in active_gal_set and 1 <= sr_i <= SYSTEMS_PER_GALAXY:
+        if gr_i in active_gal_set and 1 <= sr_i <= n_sys:
             sa = sector_agg.setdefault((gr_i, sr_i), SectorRaidAgg())
             sa.direct_raid_count += 1
             sa.direct_raid_24h_count += 1 if (rts > 0.0 and age_r <= 86400.0) else 0
@@ -256,7 +261,7 @@ def aggregate_raids_for_sectors(
         if extra_sp <= 0.0 and b_wins <= 0:
             continue
         gsp_b = parse_coords_gsp(nc_b)
-        if gsp_b is not None and gsp_b[0] in active_gal_set and 1 <= gsp_b[1] <= SYSTEMS_PER_GALAXY:
+        if gsp_b is not None and gsp_b[0] in active_gal_set and 1 <= gsp_b[1] <= n_sys:
             sa_b = sector_agg.setdefault((gsp_b[0], gsp_b[1]), SectorRaidAgg())
             sa_b.direct_loot_spice_eq += extra_sp
             sa_b.direct_raid_wins += b_wins

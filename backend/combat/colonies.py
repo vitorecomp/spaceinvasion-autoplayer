@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import re
 from typing import Protocol, TypeVar
 
 from backend.combat.flight import circular_system_distance, normalize_coords, parse_coords_distance
 from backend.core.catalog import safe_int, safe_optional_int
+from backend.core.coords import parse_gal_sys_pair
+from backend.core.universe_profile import UniverseProfile, resolve_universe_profile
 
 
 class ColonySlotLike(Protocol):
@@ -142,6 +144,13 @@ def _grade_unprobed_slot(pos: int, min_tgt: int, dist_penalty: int) -> tuple[str
     return "?", max(5, min(85, pot - dist_penalty)), False, rec, reason, ""
 
 
+def _colony_sys_dist(gal: int, sys_num: int, orig_gal: int, orig_sys: int) -> int:
+    if gal <= 0 or sys_num <= 0:
+        return 0
+    n_sys = resolve_universe_profile().systems_per_galaxy
+    return abs(gal - orig_gal) * n_sys + circular_system_distance(sys_num, orig_sys, systems_per_galaxy=n_sys)
+
+
 def grade_colony_candidate(
     first_coords: str = "",
     second_coords: str | None = None,
@@ -174,9 +183,7 @@ def grade_colony_candidate(
     norm_orig = normalize_coords(eff_origin) if eff_origin else norm_c
     m_orig = re.fullmatch(r"(\d+):(\d+):(\d+)", norm_orig, re.ASCII)
     orig_gal, orig_sys = (int(m_orig.group(1)), int(m_orig.group(2))) if m_orig else (gal, sys_num)
-    sys_dist = (
-        abs(gal - orig_gal) * 400 + circular_system_distance(sys_num, orig_sys) if (gal > 0 and sys_num > 0) else 0
-    )
+    sys_dist = _colony_sys_dist(gal, sys_num, orig_gal, orig_sys)
 
     dist = parse_coords_distance(norm_orig or norm_c, norm_c) if norm_c else 0.0
     dist_penalty = min(5, int(max(0.0, dist - 1000.0) / 800.0))
@@ -242,18 +249,56 @@ def grade_colony_candidate(
     }
 
 
+def colony_system_counts(
+    planet_coords: Iterable[str],
+    *,
+    in_flight_targets: Iterable[str] = (),
+    profile: UniverseProfile | None = None,
+) -> dict[tuple[int, int], int]:
+    """Count owned planets plus active outbound `COLONIZE` targets per `(galaxy, system)`."""
+    prof = profile if profile is not None else resolve_universe_profile()
+    counts: dict[tuple[int, int], int] = {}
+    for raw_c in list(planet_coords) + list(in_flight_targets):
+        pair = parse_gal_sys_pair(raw_c, max_galaxy=prof.max_galaxies, max_system=prof.systems_per_galaxy)
+        if pair is not None:
+            counts[pair] = counts.get(pair, 0) + 1
+    return counts
+
+
+def system_has_colony_capacity(
+    coords: str,
+    system_counts: Mapping[tuple[int, int], int],
+    *,
+    profile: UniverseProfile | None = None,
+) -> bool:
+    """Return True when `(galaxy, system)` of `coords` is under `profile.max_colonies_per_system` (`0` = unlimited)."""
+    prof = profile if profile is not None else resolve_universe_profile()
+    cap = int(prof.max_colonies_per_system)
+    if cap <= 0:
+        return True
+    pair = parse_gal_sys_pair(coords, max_galaxy=prof.max_galaxies, max_system=prof.systems_per_galaxy)
+    if pair is None:
+        return False
+    return int(system_counts.get(pair, 0)) < cap
+
+
 def pick_colony_candidates(
     slots: Sequence[S],
     *,
     goal: str = "large_fields",
     min_fields_target: int = 300,
     uninhabited_reports: Mapping[str, ColonyReportLike] | None = None,
+    system_counts: Mapping[tuple[int, int], int] | None = None,
+    profile: UniverseProfile | None = None,
 ) -> list[S]:
     """Filter & rank free galaxy slots for large economy colonies (pos 7-12, 300+ fields) or cold Spice (13-16)."""
     reports = uninhabited_reports or {}
+    prof = profile if profile is not None else resolve_universe_profile()
     filtered: list[tuple[float, S]] = []
     for slot in slots:
         if slot.status_color != "free":
+            continue
+        if system_counts is not None and not system_has_colony_capacity(slot.coords, system_counts, profile=prof):
             continue
         rep = reports.get(slot.coords)
         if rep is not None and rep.uninhabited_fields is not None and rep.uninhabited_fields < min_fields_target:

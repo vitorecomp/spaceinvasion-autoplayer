@@ -11,7 +11,9 @@ from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, normalize_planet_type
 from backend.core.target_blocks import is_attackable_slot_status, is_cant_be_attacked_reason
+from backend.core.universe_profile import UniverseProfile, resolve_universe_profile
 from backend.parsing import GalaxySlot
+from backend.parsing.galaxy_coords import extract_galaxy_universe_bounds
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import (
@@ -29,12 +31,25 @@ _MAX_GALAXIES_RE = re.compile(r"\bmaxGalaxies\b\s*[:=]\s*(\d{1,2})\b", re.ASCII)
 _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
 
 
-def max_galaxies_for_ctx(ctx: BridgeContext) -> int:
-    """Return observed universe max galaxy count, defaulting to 14."""
+def universe_profile_for_ctx(ctx: BridgeContext) -> UniverseProfile:
+    """Resolve active `UniverseProfile` from HTML-observed bounds on `ctx`, `last_state`, and env."""
     mg = ctx.universe_max_galaxies
-    if isinstance(mg, int) and not isinstance(mg, bool) and 1 <= mg <= 14:
-        return mg
-    return 14
+    ms = ctx.universe_systems_per_galaxy
+    return resolve_universe_profile(
+        state=ctx.last_state,
+        max_galaxies=mg if (isinstance(mg, int) and not isinstance(mg, bool) and 1 <= mg <= 50) else None,
+        systems_per_galaxy=ms if (isinstance(ms, int) and not isinstance(ms, bool) and 1 <= ms <= 1000) else None,
+    )
+
+
+def max_galaxies_for_ctx(ctx: BridgeContext) -> int:
+    """Return observed universe max galaxy count, falling back to `UniverseProfile.max_galaxies`."""
+    return universe_profile_for_ctx(ctx).max_galaxies
+
+
+def systems_per_galaxy_for_ctx(ctx: BridgeContext) -> int:
+    """Return observed systems per galaxy, falling back to `UniverseProfile.systems_per_galaxy`."""
+    return universe_profile_for_ctx(ctx).systems_per_galaxy
 
 
 def get_scanned_systems_for_ctx(ctx: BridgeContext) -> dict[str, float]:
@@ -44,34 +59,45 @@ def get_scanned_systems_for_ctx(ctx: BridgeContext) -> dict[str, float]:
     return dict(ctx.scanned_systems)
 
 
+def _bounded_int(val: object, hi: int) -> int | None:
+    return val if isinstance(val, int) and not isinstance(val, bool) and 1 <= val <= hi else None
+
+
 def observe_galaxy_universe_bounds_for_ctx(
-    ctx: BridgeContext,
-    *,
-    client: GameBrowserClient | None = None,
-    html: str | None = None,
+    ctx: BridgeContext, *, client: GameBrowserClient | None = None, html: str | None = None
 ) -> int:
-    """Observe `maxGalaxies` from browser client or galaxy HTML and persist changes."""
-    obs: int | None = None
+    """Observe `maxGalaxies` and `maxSystem` from browser client or galaxy HTML and persist changes."""
+    obs_g = obs_s = None
     if client is not None:
         try:
-            raw_c = client.last_galaxy_max_galaxies
+            obs_g = _bounded_int(client.last_galaxy_max_galaxies, 50)
+            obs_s = _bounded_int(client.last_galaxy_max_system, 1000)
         except AttributeError:
-            raw_c = None
-        if isinstance(raw_c, int) and not isinstance(raw_c, bool) and 1 <= raw_c <= 14:
-            obs = raw_c
-    if obs is None and isinstance(html, str) and html and "SI_TPL.galaxy" in html:
-        m_mg = _MAX_GALAXIES_RE.search(html)
-        if m_mg:
-            cand = safe_api_int(m_mg.group(1), 0)
-            if 1 <= cand <= 14:
-                obs = cand
-    if obs is not None and obs != ctx.universe_max_galaxies:
-        ctx.universe_max_galaxies = obs
+            pass
+    if (obs_g is None or obs_s is None) and isinstance(html, str) and html and "SI_TPL.galaxy" in html:
+        html_g, html_s = extract_galaxy_universe_bounds(html)
+        if obs_g is None and html_g is not None:
+            obs_g = html_g
+        if obs_s is None and html_s is not None:
+            obs_s = html_s
+    changed = False
+    if obs_g is not None and obs_g != ctx.universe_max_galaxies:
+        ctx.universe_max_galaxies = obs_g
+        changed = True
         if ctx.db is not None:
             try:
-                ctx.db.save_meta_json("universe_max_galaxies", obs)
+                ctx.db.save_meta_json("universe_max_galaxies", obs_g)
             except BRIDGE_RUNTIME_ERRORS:
-                _LOGGER.warning("Failed to persist universe_max_galaxies=%s", obs, exc_info=True)
+                _LOGGER.warning("Failed to persist universe_max_galaxies=%s", obs_g, exc_info=True)
+    if obs_s is not None and obs_s != ctx.universe_systems_per_galaxy:
+        ctx.universe_systems_per_galaxy = obs_s
+        changed = True
+        if ctx.db is not None:
+            try:
+                ctx.db.save_meta_json("universe_systems_per_galaxy", obs_s)
+            except BRIDGE_RUNTIME_ERRORS:
+                _LOGGER.warning("Failed to persist universe_systems_per_galaxy=%s", obs_s, exc_info=True)
+    if changed:
         ctx.smart_sweep_summary = {}
         ctx.smart_sweep_summary_ts = 0.0
         ctx.invalidate_dashboard_cache()
@@ -195,15 +221,18 @@ def call_get_galaxy_sector_intel(
     galaxies: Sequence[int] | None,
     now_ts: float,
     max_galaxies: int,
+    systems_per_galaxy: int | None = None,
 ) -> Mapping[str, object] | None:
-    """Query `db.get_galaxy_sector_intel` with optional `max_galaxies` compatibility."""
+    """Query `db.get_galaxy_sector_intel` with optional `max_galaxies` and `systems_per_galaxy`."""
     if db_obj is None:
         return None
-    eff_max = max(1, min(14, int(max_galaxies)))
+    eff_max = max(1, min(50, int(max_galaxies)))
+    kwargs: dict[str, object] = {"galaxies": galaxies, "now_ts": now_ts}
     if supports_kwarg(db_obj.get_galaxy_sector_intel, "max_galaxies"):
-        raw = db_obj.get_galaxy_sector_intel(galaxies=galaxies, now_ts=now_ts, max_galaxies=eff_max)
-    else:
-        raw = db_obj.get_galaxy_sector_intel(galaxies=galaxies, now_ts=now_ts)
+        kwargs["max_galaxies"] = eff_max
+    if systems_per_galaxy is not None and supports_kwarg(db_obj.get_galaxy_sector_intel, "systems_per_galaxy"):
+        kwargs["systems_per_galaxy"] = max(1, min(1000, int(systems_per_galaxy)))
+    raw = db_obj.get_galaxy_sector_intel(**kwargs)  # type: ignore[arg-type]
     return raw if isinstance(raw, Mapping) else None
 
 
@@ -262,6 +291,7 @@ def sweep_target_galaxies_for_ctx(
     raw_ref = refresh_pct_override if refresh_pct_override is not None else cfg.galaxy_scan_refresh_pct
     refresh_pct_cfg = max(0, min(100, safe_api_int(raw_ref, 0)))
     if 0 < refresh_pct_cfg < 100:
+        n_sys = systems_per_galaxy_for_ctx(ctx)
         scanned = scanned_systems_override if scanned_systems_override is not None else get_scanned_systems_for_ctx(ctx)
         owned_set = set(owned)
         owned_scanned: set[tuple[int, int]] = set()
@@ -271,9 +301,9 @@ def sweep_target_galaxies_for_ctx(
             match = _GAL_SYS_RE.search(str(sk))
             if match:
                 gi_u, si_u = int(match.group(1)), int(match.group(2))
-                if gi_u in owned_set and 1 <= si_u <= 400:
+                if gi_u in owned_set and 1 <= si_u <= n_sys:
                     owned_scanned.add((gi_u, si_u))
-        if len(owned_scanned) >= len(owned_set) * 400:
+        if len(owned_scanned) >= len(owned_set) * n_sys:
             return list(range(1, max_g + 1))
     return owned
 
@@ -314,8 +344,8 @@ def build_scanned_sectors_summary(
     )
     uni_tot = max(1, safe_api_int(intel.get("universe_total_systems"), max_g * 400))
     q_disc_cnt = sum(1 for q in scan_queue if q["phase"] == "exploratory")
-    q_ref_cnt = len(scan_queue) - q_disc_cnt
     scope_src: Mapping[str, object] = smart_plan if (is_preview and isinstance(smart_plan, Mapping)) else sweep_summary
+    per_gal_sys = max(1, safe_api_int(uni_tot // max(1, max_g), 400))
     return {
         "scanned_sectors": len(scanned_rows),
         "unscanned_sectors_in_view": len(rows_out) - len(scanned_rows),
@@ -323,7 +353,7 @@ def build_scanned_sectors_summary(
         "total_scanned_all_galaxies": total_scanned_all,
         "explored_systems": safe_api_int(scope_src.get("explored_systems"), total_scanned_all),
         "unscanned_systems": safe_api_int(scope_src.get("unscanned_systems"), 0),
-        "total_systems": safe_api_int(scope_src.get("total_systems"), len(queue_galaxies) * 400),
+        "total_systems": safe_api_int(scope_src.get("total_systems"), len(queue_galaxies) * per_gal_sys),
         "coverage_pct": round(safe_api_float(scope_src.get("coverage_pct"), 0.0), 2),
         "universe_explored_systems": uni_exp,
         "universe_total_systems": uni_tot,
@@ -355,11 +385,11 @@ def build_scanned_sectors_summary(
         "saved_scan_all_galaxies": saved_scan_all_gals,
         "planned_refresh_pages": planned_refresh_pages,
         "planned_discovery_pages": planned_discovery_pages,
-        "next_batch_refresh_count": q_ref_cnt,
+        "next_batch_refresh_count": len(scan_queue) - q_disc_cnt,
         "next_batch_discovery_count": q_disc_cnt,
         "queue_count": len(scan_queue),
         "queue_discovery_count": q_disc_cnt,
-        "queue_refresh_count": q_ref_cnt,
+        "queue_refresh_count": len(scan_queue) - q_disc_cnt,
         "queue_galaxies": list(queue_galaxies),
         "scan_phase": str(scope_src.get("scan_phase") or scope_src.get("phase") or "exploratory"),
     }

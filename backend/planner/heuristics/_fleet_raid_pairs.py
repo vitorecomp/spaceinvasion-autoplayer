@@ -126,7 +126,7 @@ def _build_attack_candidate(
         else float(total_res)
     )
     flight_s = float(rec.flight_seconds or 0.0) or estimate_fleet_flight_seconds(
-        origin.coords, entry.norm_coords, ships, researches=state.researches, round_trip=True
+        origin.coords, entry.norm_coords, ships, researches=state.researches, round_trip=True, mission="ATTACK"
     )
     rph = estimate_resource_per_hour(weighted_res, flight_s)
     if not ctx.tutorial_fight_pending and rules.min_rph > 0.0 and rph < rules.min_rph - 1e-6:

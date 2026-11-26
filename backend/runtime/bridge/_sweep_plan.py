@@ -14,6 +14,7 @@ from backend.runtime.bridge._intel_sectors import (
     max_galaxies_for_ctx,
     owned_sweep_galaxies_for_ctx,
     sweep_target_galaxies_for_ctx,
+    systems_per_galaxy_for_ctx,
 )
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._sweep_modes import (
@@ -79,17 +80,13 @@ def resolve_initial_cursor(
     max_g: int,
 ) -> tuple[int, int]:
     """Resolve initial `(galaxy, system)` cursor before smart or contiguous batch planning."""
-    cur_gal = max(
-        1,
-        min(
-            max_g,
-            int(galaxy) if galaxy is not None else safe_api_int(sw_state.get("cursor_galaxy"), owned_gals[0]),
-        ),
-    )
+    n_sys = systems_per_galaxy_for_ctx(ctx)
+    raw_gal = int(galaxy) if galaxy is not None else safe_api_int(sw_state.get("cursor_galaxy"), owned_gals[0])
+    cur_gal = max(1, min(max_g, raw_gal))
     if galaxy is None and cur_gal not in owned_gals:
         cur_gal = owned_gals[0]
     if start_system is not None:
-        return cur_gal, max(1, min(400, int(start_system)))
+        return cur_gal, max(1, min(n_sys, int(start_system)))
     if safe_api_int(sw_state.get("total_sweeps"), 0) == 0 and ctx.last_state is not None:
         ap = ctx.last_state.active_planet() or (ctx.last_state.planets[0] if ctx.last_state.planets else None)
         match = _GAL_SYS_RE.search(str(ap.coords if ap is not None else ""))
@@ -98,8 +95,8 @@ def resolve_initial_cursor(
                 cur_gal = int(match.group(1))
             own_sys = int(match.group(2))
             jitter = random.randint(-3, 3)
-            return cur_gal, ((own_sys - 1 - (total_pages // 2) + jitter) % 400) + 1
-    return cur_gal, max(1, min(400, safe_api_int(sw_state.get("cursor_system"), 1)))
+            return cur_gal, ((own_sys - 1 - (total_pages // 2) + jitter) % n_sys) + 1
+    return cur_gal, max(1, min(n_sys, safe_api_int(sw_state.get("cursor_system"), 1)))
 
 
 def _select_smart_targets(
@@ -112,6 +109,7 @@ def _select_smart_targets(
     sweep_started_ts: float,
     max_g: int,
 ) -> tuple[dict[str, object] | None, list[tuple[int, int]]]:
+    n_sys = systems_per_galaxy_for_ctx(ctx)
     smart_plan = plan_smart_galaxy_sweep_for_ctx(
         ctx,
         sw_state,
@@ -128,7 +126,7 @@ def _select_smart_targets(
         if not isinstance(sec, Mapping):
             continue
         tg = (safe_api_int(sec.get("galaxy"), 0), safe_api_int(sec.get("system"), 0))
-        if 1 <= tg[0] <= max_g and 1 <= tg[1] <= 400 and tg not in seen_tg:
+        if 1 <= tg[0] <= max_g and 1 <= tg[1] <= n_sys and tg not in seen_tg:
             seen_tg.add(tg)
             targets.append(tg)
     return smart_plan, targets[:total_pages]
@@ -149,7 +147,13 @@ def _build_contiguous_fallback(
     smart_plan: dict[str, object] | None,
 ) -> tuple[list[tuple[int, int]], tuple[int, int] | None, dict[str, object] | None, dict[str, object]]:
     rotate_gals = list(owned_gals) if galaxy is None else []
-    full_seq = contiguous_sweep_targets(cur_gal, cur_sys, total_pages + 1, rotate_galaxies=rotate_gals)
+    full_seq = contiguous_sweep_targets(
+        cur_gal,
+        cur_sys,
+        total_pages + 1,
+        rotate_galaxies=rotate_gals,
+        systems_per_galaxy=systems_per_galaxy_for_ctx(ctx),
+    )
     targets = full_seq[:total_pages]
     tail = full_seq[total_pages] if len(full_seq) > total_pages else None
     if smart_plan is None:
@@ -284,10 +288,11 @@ def prepare_sweep_batch_locked(
         )
     cfg = ctx.strategy_config
     max_g = max_galaxies_for_ctx(ctx)
+    n_sys = systems_per_galaxy_for_ctx(ctx)
     owned_gals = owned_sweep_galaxies_for_ctx(ctx)
     max_planets_cap = effective_max_planets(ctx, cfg=cfg)
     collect_colonies = bool(allocated_normal < max_planets_cap)
-    total_pages = max(1, min(400, int(pages if pages is not None else safe_api_int(cfg.galaxy_sweep_pages, 100))))
+    total_pages = max(1, min(n_sys, int(pages if pages is not None else safe_api_int(cfg.galaxy_sweep_pages, 100))))
     cur_gal, cur_sys = resolve_initial_cursor(
         ctx, sw_state, owned_gals, galaxy=galaxy, start_system=start_system, total_pages=total_pages, max_g=max_g
     )

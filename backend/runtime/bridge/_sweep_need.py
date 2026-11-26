@@ -12,6 +12,7 @@ from backend.runtime.bridge._intel_sectors import (
     get_scanned_systems_for_ctx,
     max_galaxies_for_ctx,
     owned_sweep_galaxies_for_ctx,
+    systems_per_galaxy_for_ctx,
 )
 from backend.runtime.bridge._sweep_format import scaled_sweep_max_age_seconds
 from backend.runtime.bridge._sweep_guards import (
@@ -92,16 +93,17 @@ def select_stale_home_systems_locked(
     own_battle_debris_systems: Collection[tuple[int, int]] | None = None,
 ) -> list[tuple[int, int]]:
     """Select up to `max_count` stale systems in `galaxy`, skipping own-battle-only debris systems."""
-    limit = max(0, min(400, int(max_count)))
+    n_sys = systems_per_galaxy_for_ctx(ctx)
+    limit = max(0, min(n_sys, int(max_count)))
     if limit <= 0:
         return []
     scanned = scanned_systems_override if scanned_systems_override is not None else get_scanned_systems_for_ctx(ctx)
     own_br_sys = _resolve_own_battle_debris_systems(ctx, now_ts=now_ts, override=own_battle_debris_systems)
     cutoff_ts = now_ts - (galaxy_block_max_age_seconds(ctx, now_ts=now_ts) * max(1.0, float(age_multiplier)))
-    start_s = max(1, min(400, int(start_system)))
+    start_s = max(1, min(n_sys, int(start_system)))
     targets: list[tuple[int, int]] = []
-    for offset in range(400):
-        sys_num = ((start_s - 1 + offset) % 400) + 1
+    for offset in range(n_sys):
+        sys_num = ((start_s - 1 + offset) % n_sys) + 1
         prev_ts = _scanned_ts_for_system(scanned, galaxy, sys_num)
         if prev_ts > 0.0 and (galaxy, sys_num) in own_br_sys:
             continue
@@ -221,7 +223,8 @@ def resolve_home_sweep_targets_locked(
     overdue_only: bool = False,
 ) -> list[tuple[int, int]]:
     """Build manual sequential targets or automatic need-based stale targets (<= 10 systems/block)."""
-    block_sz = max(1, min(400, safe_api_int(ctx.strategy_config.home_galaxy_block_size, 50)))
+    n_sys = systems_per_galaxy_for_ctx(ctx)
+    block_sz = max(1, min(n_sys, safe_api_int(ctx.strategy_config.home_galaxy_block_size, 50)))
     if not is_manual and pages is None:
         max_take = min(AUTO_SWEEP_MAX_SYSTEMS_PER_TICK, block_sz)
         return select_stale_home_systems_locked(
@@ -233,11 +236,14 @@ def resolve_home_sweep_targets_locked(
             age_multiplier=AUTO_SWEEP_FILLER_FLOOR_MULTIPLIER if overdue_only else 1.0,
             require_previously_scanned=overdue_only,
         )
-    rem_in_gal = max(1, 400 - eff_start + 1)
-    take_home = max(1, min(400, int(pages))) if pages is not None else min(block_sz, rem_in_gal)
-    return build_home_galaxy_sweep_targets(eff_gal, start_system=eff_start, max_galaxies=max_galaxies_for_ctx(ctx))[
-        :take_home
-    ]
+    rem_in_gal = max(1, n_sys - eff_start + 1)
+    take_home = max(1, min(n_sys, int(pages))) if pages is not None else min(block_sz, rem_in_gal)
+    return build_home_galaxy_sweep_targets(
+        eff_gal,
+        start_system=eff_start,
+        systems_per_galaxy=n_sys,
+        max_galaxies=max_galaxies_for_ctx(ctx),
+    )[:take_home]
 
 
 def resolve_strategic_sweep_budget(
@@ -249,7 +255,9 @@ def resolve_strategic_sweep_budget(
     """Cap automatic Strategic sweeps to at most 10 systems per block while keeping manual runs intact."""
     if pages is not None or is_manual:
         return pages
-    cfg_budget = max(0, min(400, safe_api_int(ctx.strategy_config.strategic_sweep_budget, 50)))
+    cfg_budget = max(
+        0, min(systems_per_galaxy_for_ctx(ctx), safe_api_int(ctx.strategy_config.strategic_sweep_budget, 50))
+    )
     return min(AUTO_SWEEP_MAX_SYSTEMS_PER_TICK, cfg_budget)
 
 
@@ -263,9 +271,10 @@ def apply_auto_home_completion_updates(
     aborted_reason: str | None,
 ) -> None:
     """Persist cursor and `home_galaxy_block_interval_minutes` pacing after an auto home sweep block."""
+    n_sys = systems_per_galaxy_for_ctx(ctx)
     block_iv = home_block_interval_seconds(ctx)
     cooldown_s = max(120.0, block_iv) if aborted_reason else (max(60.0, block_iv) if block_iv > 0.0 else 0.0)
-    updates["home_cursor_system"] = 1 if next_cursor_sys > 400 else max(1, int(next_cursor_sys))
+    updates["home_cursor_system"] = 1 if next_cursor_sys > n_sys else max(1, int(next_cursor_sys))
     updates["home_pages_done"] = 0
     updates["home_manual_active"] = False
     if pages_scanned > 0:

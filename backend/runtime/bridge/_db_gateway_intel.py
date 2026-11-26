@@ -321,12 +321,21 @@ class _IntelGatewayMixin(_GatewayCore):
         self._bump_change()
 
     def get_galaxy_sector_intel(
-        self, *, galaxies: Sequence[int] | None = None, now_ts: float | None = None, max_galaxies: int = 14
+        self,
+        *,
+        galaxies: Sequence[int] | None = None,
+        now_ts: float | None = None,
+        max_galaxies: int | None = None,
+        systems_per_galaxy: int | None = None,
     ) -> dict[str, object]:
-        """Compute full G1-G14 sector intel, direct raids, and player attack affinity."""
+        """Compute full sector intel, direct raids, and player attack affinity."""
         with self._store.session() as session:
             return query_galaxy_sector_intel_detailed(
-                session, galaxies=galaxies, now_ts=now_ts, max_galaxies=max_galaxies
+                session,
+                galaxies=galaxies,
+                now_ts=now_ts,
+                max_galaxies=max_galaxies,
+                systems_per_galaxy=systems_per_galaxy,
             )
 
     def rebuild_hot_tables(self, *, ts: float | None = None) -> dict[str, int]:

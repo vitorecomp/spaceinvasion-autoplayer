@@ -297,7 +297,7 @@ def score_raid_target(
         )
     )
     flight_s = estimate_fleet_flight_seconds(
-        origin_coords, slot.coords, attacker_ships, researches=attacker_researches, round_trip=True
+        origin_coords, slot.coords, attacker_ships, researches=attacker_researches, round_trip=True, mission="ATTACK"
     )
     rph = estimate_resource_per_hour(total_plunder, flight_s)
     weighted_rph = rph if resource_weights is None else estimate_resource_per_hour(weighted_val, flight_s)

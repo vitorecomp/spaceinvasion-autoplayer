@@ -67,9 +67,13 @@ def compute_spice_eq(raw_resources: object) -> float:
 
 
 def max_galaxies_for_ctx(ctx: BridgeContext) -> int:
-    """Return observed universe galaxy count bounded to `[1, 14]`."""
+    """Return observed universe galaxy count or resolved `UniverseProfile.max_galaxies`."""
     mg = ctx.universe_max_galaxies
-    return mg if isinstance(mg, int) and not isinstance(mg, bool) and 1 <= mg <= 14 else 14
+    if isinstance(mg, int) and not isinstance(mg, bool) and 1 <= mg <= 50:
+        return mg
+    from backend.core.universe_profile import resolve_universe_profile
+
+    return resolve_universe_profile(state=ctx.last_state).max_galaxies
 
 
 def own_sweep_coords(state: GameState | None) -> list[str]:
