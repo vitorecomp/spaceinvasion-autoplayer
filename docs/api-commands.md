@@ -28,6 +28,7 @@ Generated automatically from `CommandRegistry`.
 | `combat_overview` | No | No | `PlanetViewParams` | Summarize planet fleet/defense combat strength and raid targets. |
 | `commander_telemetry` | No | No | `CommanderTelemetryParams` | Record live Commander wake schedule and sweep-deferred tick events without Chrome lock. |
 | `config` | No | No | `ConfigParams` | Return the active StrategyConfig snapshot. |
+| `config_optimizer_activate_run` | No | Yes | `ConfigOptimizerActivateRunParams` | Preview (dry_run=true default) or re-activate a stored Config Optimizer run with its pins and trigger AI replan. |
 | `config_optimizer_get` | No | No | `ConfigOptimizerGetParams` | Read active Config Optimizer result and run history. |
 | `config_optimizer_run` | No | Yes | `ConfigOptimizerRunParams` | Start or synchronously execute a Config Optimizer run. |
 | `config_optimizer_set_specializations` | No | Yes | `ConfigOptimizerSetSpecializationsParams` | Update or replace per-planet Config Optimizer specializations. |
@@ -337,6 +338,18 @@ Return the active StrategyConfig snapshot.
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
+
+## `config_optimizer_activate_run`
+
+Preview (dry_run=true default) or re-activate a stored Config Optimizer run with its pins and trigger AI replan.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `run_id` | `int` | Yes | — | min=1, max=9223372036854775807 |
+| `dry_run` | `bool` | No | `True` | — |
+| `auto_replan_ai` | `bool` | No | `True` | — |
+| `sync` | `bool` | No | `False` | — |
+| `trigger_source` | `object` | No | `'manual_rollback'` | — |
 
 ## `config_optimizer_get`
 

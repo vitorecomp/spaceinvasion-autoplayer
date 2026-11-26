@@ -447,6 +447,11 @@ API_STEPS: tuple[ApiStep, ...] = (
         auto_replan_ai=False,
     ),
     _cmd(
+        "095c_config_optimizer_activate_run_dry",
+        "config_optimizer_activate_run",
+        run_id=1,
+    ),
+    _cmd(
         "096_ai_planner_run",
         "ai_planner_run",
         sync=True,

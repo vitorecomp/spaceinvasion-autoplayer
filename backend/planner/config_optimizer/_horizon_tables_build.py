@@ -121,6 +121,7 @@ def _extract_planet_bounds(
         )
         cap_fixed.append((cf[0], cf[1], cf[2], cf[3]))
 
+        has_qa = max(built.get("b21", 0), fixed.get("b21", 0), reserved.get("b21", 0)) > 0
         l_row: list[int] = []
         lo_row: list[int] = []
         hi_row: list[int] = []
@@ -130,6 +131,8 @@ def _extract_planet_bounds(
             top = min(MAX_HORIZON_BLVL, catalog_top_level(bk))
             if bk in opt_min:
                 lo = max(0 if allow_demolition else bl, opt_min[bk], reserved.get(bk, 0))
+                if has_qa and bk == "b17":
+                    lo = max(lo, 3)
                 hi = min(top, max(lo, opt_max.get(bk, top)))
             elif bk in WAREHOUSE_KEYS:
                 lo = max(bl, reserved.get(bk, 0))
@@ -138,6 +141,8 @@ def _extract_planet_bounds(
                 hi = top
             else:
                 lo = max(fixed.get(bk, 0), 0 if (allow_demolition and bk == "b6") else bl, reserved.get(bk, 0))
+                if has_qa and bk == "b7":
+                    lo = max(lo, 12)
                 hi = lo
             lo_row.append(lo)
             hi_row.append(hi)

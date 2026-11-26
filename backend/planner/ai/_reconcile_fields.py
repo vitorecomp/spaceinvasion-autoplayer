@@ -63,10 +63,15 @@ def _field_conflict_candidates(
             group = 1
         return (group, -lvl, bid)
 
+    has_qa = planet.building_level(21) > 0 or blocked_bkey == "b21"
     raw_items: list[tuple[int, str, int]] = []
     for bid in sorted(game_data.BUILDING_BY_ID):
+        if bid == 21:
+            continue
         bkey = f"b{bid}"
         lvl = planet.building_level(bid)
+        if has_qa and bid == 17 and lvl <= 3:
+            continue
         if lvl > 0:
             raw_items.append((bid, bkey, lvl))
     raw_items.sort(key=_sort_key)
@@ -119,8 +124,12 @@ def _resolve_plan_demolish_floors_by_planet(
             dst_m = floors_by_pid.setdefault(int(p_obj.planet_id), {})
             for bk, lvl in bmap.items():
                 bk_s = str(bk).strip()
+                if bk_s == "b21":
+                    continue
                 if bk_s:
                     val = max(0, coerce_int(lvl, 0))
+                    if bk_s == "b17" and p_obj.building_level(21) > 0:
+                        val = max(3, val)
                     dst_m[bk_s] = min(dst_m[bk_s], val) if bk_s in dst_m else val
 
     steps_seq = plan_result.get("steps")
@@ -135,7 +144,11 @@ def _resolve_plan_demolish_floors_by_planet(
             if p_obj is None:
                 continue
             ek = str(st.get("entity_key") or "").strip()
+            if ek == "b21":
+                continue
             tlvl = max(0, coerce_int(st.get("target_level"), 0))
+            if ek == "b17" and p_obj.building_level(21) > 0:
+                tlvl = max(3, tlvl)
             if ek:
                 dst_m = floors_by_pid.setdefault(int(p_obj.planet_id), {})
                 dst_m[ek] = min(dst_m[ek], tlvl) if ek in dst_m else tlvl
