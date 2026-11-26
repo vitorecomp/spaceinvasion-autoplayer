@@ -14,6 +14,7 @@ from backend.runtime.bridge._commander_flow import observe_planned_raids_for_ctx
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
+from backend.runtime.bridge._hub_truth import note_hub_truth_plan
 from backend.runtime.bridge._plan_finders import find_build_action, find_demolish_action
 from backend.runtime.bridge._plan_finders_research import find_research_action
 from backend.runtime.bridge._plan_finders_ships import find_ship_action
@@ -195,6 +196,7 @@ class PlanAssemblyService:
                 )
             if persist_auto:
                 self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
+                note_hub_truth_plan(self._ctx, enriched_state, actions)
                 observe_planned_raids_for_ctx(self._ctx, actions)
             return actions, None
 
@@ -227,6 +229,7 @@ class PlanAssemblyService:
             )
         if persist_auto:
             self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
+            note_hub_truth_plan(self._ctx, enriched_state, actions)
             observe_planned_raids_for_ctx(self._ctx, actions)
         return actions, None
 
