@@ -237,6 +237,8 @@ def serialize_planned_action(
     """Attach ETA fields, resolve display `planet_name`, and sanitize a `PlannedAction` for JSON."""
     enriched = attach_action_etas(state, [action])[0] if state is not None else action
     raw: dict[str, object] = asdict(enriched)
+    if not raw.get("rph_weighted"):
+        raw.pop("rph_weighted", None)
     for key in ("wait_hours", "wait_seconds", "duration_seconds", "total_hours", "total_seconds"):
         val = raw.get(key)
         if isinstance(val, float) and not math.isfinite(val):

@@ -76,6 +76,7 @@ class _SlotReservations:
     st_res_by_planet: dict[int, int]
     yardstick: SlotYardstickSnapshot | None = None
     rubble_bypass_low_cap: bool = False
+    r_hi_scale: float = 1.0
 
     def spy_res_for(self, ctx: _FleetContext, p_obj: PlanetState) -> int:
         has_spy_demand_p = (
@@ -120,7 +121,8 @@ class _SlotReservations:
         col = self.yardstick.colony_for(p_obj.planet_id)
         if col is None or not col.cap_active:
             return False
-        return is_low_value_flight(kind=kind, priority=priority, rph=rph, r_hi=col.R_hi, is_priority=is_priority)
+        eff_r_hi = col.R_hi * self.r_hi_scale if col.R_hi is not None else None
+        return is_low_value_flight(kind=kind, priority=priority, rph=rph, r_hi=eff_r_hi, is_priority=is_priority)
 
     def gate_non_spy_slot(
         self,

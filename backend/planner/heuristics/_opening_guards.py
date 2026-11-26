@@ -228,6 +228,7 @@ def build_harvest_attack_entry(
     tutorial_fight_pending: bool,
     has_attack_fleet: bool,
     gate_suffix: str,
+    rph_weighted: bool = False,
 ) -> tuple[tuple[int, float, int, float], PlannedAction]:
     """Build deterministic `(sort_key, PlannedAction)` for unified multi-planet ATTACK assignment."""
     atk_dur_txt = format_flight_duration(flight_s)
@@ -263,6 +264,7 @@ def build_harvest_attack_entry(
             target_name=target_label,
             reason=f"{tut_prefix}{tag} raid {loot_note} (ratio {ratio_disp}x){gate_suffix}{fleet_note}",
             executable_now=can_exec,
+            rph_weighted=bool(rph_weighted and total_res > 0),
         ),
     )
 
@@ -299,8 +301,10 @@ def build_attack_gate_note(
             f"({fmt(fleet_cargo_capacity(best_ac.ships), grouped=True)} of {fmt(floor, grouped=True)} cargo room)"
         )
     if (pc_thresh := float(getattr(best_ac, "hold_page_cost", 0.0) or 0.0)) > 0.0:
+        w_res = float(getattr(best_ac, "weighted_res", 0.0) or 0.0)
+        disp_loot = round(w_res) if w_res > 0.0 else best_ac.total_res
         gates.append(
-            f"expected loot {fmt(best_ac.total_res, grouped=True)} below {fmt(round(pc_thresh), grouped=True)} page cost"
+            f"expected loot {fmt(disp_loot, grouped=True)} below {fmt(round(pc_thresh), grouped=True)} page cost"
         )
     if (rec_floor := float(getattr(best_ac, "hold_recycle_floor", 0.0) or 0.0)) > 0.0:
         gates.append(

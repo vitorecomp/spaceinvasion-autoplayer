@@ -448,11 +448,16 @@ def summarize_slot_yardstick(
     )
 
 
-def extract_recycle_median_rph_48h(state_or_stats: object) -> float:
-    """Return rolling 48h median `RECYCLE` `res/h` from `raid_stats`, or `0.0` when unavailable."""
+def extract_recycle_median_rph_48h(
+    state_or_stats: object,
+    *,
+    resource_weights: Mapping[str, float] | None = None,
+) -> float:
+    """Return rolling 48h median `RECYCLE` `res/h` (or M-eq/h when weighted) from `raid_stats`, or `0.0`."""
     rs = _as_mapping(getattr(state_or_stats, "raid_stats", state_or_stats))
     hist = _as_mapping(rs.get("slot_yardstick_history"))
     emp = _as_mapping(hist.get("empire"))
+    raw_val = 0.0
     for raw in (
         rs.get("recycle_median_rph_48h"),
         hist.get("recycle_median_rph_48h"),
@@ -460,8 +465,13 @@ def extract_recycle_median_rph_48h(state_or_stats: object) -> float:
     ):
         val = safe_finite_float(raw, 0.0)
         if val > 0.0:
-            return val
-    return 0.0
+            raw_val = val
+            break
+    if raw_val <= 0.0 or resource_weights is None:
+        return raw_val
+    from backend.core._view_price_weighted import view_price_weight_scale
+
+    return raw_val * view_price_weight_scale(state_or_stats, resource_weights)
 
 
 __all__ = [

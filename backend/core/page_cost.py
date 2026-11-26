@@ -396,11 +396,17 @@ def _extract_kind_page_cost_params(
     state_or_stats: object,
     cfg: object | None,
     mission_kind: str,
+    *,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[bool, float, float | None, float]:
     """Return `(enabled, page_price_res, est_pages_kind, threshold_res)` for `mission_kind`."""
+    from backend.core._view_price_weighted import view_price_weight_scale
+
     enabled = bool(getattr(cfg, "flight_page_cost_enabled", True)) if cfg is not None else True
     econ = extract_page_cost_economics(state_or_stats)
-    price = float(coerce_finite_float(econ.get("page_price_res"), DEFAULT_PAGE_PRICE_RES))
+    raw_price = float(coerce_finite_float(econ.get("page_price_res"), DEFAULT_PAGE_PRICE_RES))
+    scale = view_price_weight_scale(state_or_stats, resource_weights) if resource_weights is not None else 1.0
+    price = round(raw_price * scale, 2) if abs(scale - 1.0) > 1e-9 else raw_price
     est_raw = econ.get("est_pages")
     est_kind_raw = est_raw.get(mission_kind) if isinstance(est_raw, Mapping) else None
     est_kind = coerce_finite_float(est_kind_raw, 0.0) if est_kind_raw is not None else 0.0
@@ -412,17 +418,21 @@ def _extract_kind_page_cost_params(
 def extract_recycle_page_cost_params(
     state_or_stats: object,
     cfg: object | None = None,
+    *,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[bool, float, float | None, float]:
     """Return `(enabled, page_price_res, est_pages_recycle, threshold_res)` for `RECYCLE` filtering."""
-    return _extract_kind_page_cost_params(state_or_stats, cfg, "RECYCLE")
+    return _extract_kind_page_cost_params(state_or_stats, cfg, "RECYCLE", resource_weights=resource_weights)
 
 
 def extract_attack_page_cost_params(
     state_or_stats: object,
     cfg: object | None = None,
+    *,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[bool, float, float | None, float]:
     """Return `(enabled, page_price_res, est_pages_attack, threshold_res)` for `ATTACK` page-price holds."""
-    return _extract_kind_page_cost_params(state_or_stats, cfg, "ATTACK")
+    return _extract_kind_page_cost_params(state_or_stats, cfg, "ATTACK", resource_weights=resource_weights)
 
 
 def should_reject_recycle_by_page_cost(

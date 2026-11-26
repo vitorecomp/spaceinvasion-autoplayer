@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.raid_fleet import capped_target_cargo_floor
 from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
+from backend.core._view_price_weighted import view_price_weight_scale
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
 from backend.core.page_cost import enforcement_view_price_res, extract_attack_page_cost_params
@@ -50,14 +51,20 @@ def _raid_rules(
     resource_weights: Mapping[str, float] | None = None,
 ) -> _RaidRules:
     margin = _safe_strategy_float(getattr(cfg, "combat_safety_margin", 1.4), 1.4)
-    _pc_on, _pc_price, _est_atk, pc_thresh = extract_attack_page_cost_params(state, cfg)
+    scale = view_price_weight_scale(state, resource_weights) if resource_weights is not None else 1.0
+    _pc_on, _pc_price, _est_atk, pc_thresh = extract_attack_page_cost_params(
+        state, cfg, resource_weights=resource_weights
+    )
+    raw_min_rph = max(0.0, _safe_strategy_float(getattr(cfg, "attack_min_res_per_hour", 0.0), 0.0))
     return _RaidRules(
         min_loot=max(0.0, _safe_strategy_float(getattr(cfg, "raid_min_loot_spice_eq", 1500.0), 1500.0)),
-        min_rph=max(0.0, _safe_strategy_float(getattr(cfg, "attack_min_res_per_hour", 0.0), 0.0)),
+        min_rph=raw_min_rph * scale,
         safety_margin=margin if margin > 0.0 else 1.4,
         capped_floor=capped_target_cargo_floor(_raid_cargo_room(state, ctx)),
         page_cost_threshold=pc_thresh,
-        recycle_floor_48h=extract_recycle_median_rph_48h(state),
-        view_price_res=enforcement_view_price_res(state, cfg=cfg, now_ts=ctx.ref_now)[0],
+        recycle_floor_48h=extract_recycle_median_rph_48h(state, resource_weights=resource_weights),
+        view_price_res=enforcement_view_price_res(
+            state, cfg=cfg, now_ts=ctx.ref_now, resource_weights=resource_weights
+        )[0],
         resource_weights=resource_weights,
     )

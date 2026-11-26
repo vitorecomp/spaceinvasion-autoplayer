@@ -17,6 +17,7 @@ from backend.combat.harvest_floor import (
     MAX_RECYCLE_OUTBOUND_SECONDS,
     effective_colony_harvest_floor,
     extract_recycle_cost_gate,
+    weighted_debris_value,
 )
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core import catalog
@@ -67,6 +68,7 @@ def _evaluate_debris_work_items(
     debris_entries: Sequence[_DebrisEntry],
     *,
     yardstick: SlotYardstickSnapshot | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> list[_HarvestWorkItem]:
     debris_count = len(debris_entries)
     miner_spec_rec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
@@ -74,7 +76,7 @@ def _evaluate_debris_work_items(
     ev_choices, ev_anchor = select_rubblefields_event_choices(
         state, cfg, ctx, debris_entries, yardstick=yardstick, per_rec_cap=per_rec_cap, miner_spec=miner_spec_rec
     )
-    cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now)
+    cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now, resource_weights=resource_weights)
 
     items: list[_HarvestWorkItem] = []
     for entry in debris_entries:
@@ -112,12 +114,23 @@ def _evaluate_debris_work_items(
                     ":", 1
                 )[0].lstrip("0"):
                     continue
-            rec_rph_rp = estimate_resource_per_hour(exp_rubble_rp, rec_flight_rp)
-            eff_floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
+            eff_rubble_val = weighted_debris_value(
+                known_debris=entry.known_debris,
+                exp_rubble=exp_rubble_rp,
+                debris_res=entry.debris_res,
+                resource_weights=resource_weights,
+            )
+            rec_rph_rp = estimate_resource_per_hour(eff_rubble_val, rec_flight_rp)
+            eff_floor = effective_colony_harvest_floor(
+                cfg, yardstick, rp.planet_id, state=state, resource_weights=resource_weights
+            )
             if not ctx.tutorial_recycle_pending and eff_floor > 0.0 and rec_rph_rp < eff_floor - 1e-6:
                 continue
             if cost_gate.rejects(
-                known_debris=entry.known_debris, exp_rubble=exp_rubble_rp, is_tutorial=ctx.tutorial_recycle_pending
+                known_debris=entry.known_debris,
+                exp_rubble=exp_rubble_rp,
+                debris_res=entry.debris_res,
+                is_tutorial=ctx.tutorial_recycle_pending,
             ):
                 continue
             hold_rec_rp = bool(ctx.tutorial_recycle_pending and has_in_flight_fleet_from_planet(state, rp))
@@ -207,6 +220,8 @@ def _assign_recycle_item(
     soft_low_slots: dict[int, int],
     soft_s11: dict[int, int],
     payload: _DebrisWorkPayload,
+    *,
+    rph_weighted: bool = False,
 ) -> tuple[_HarvestSortKey, PlannedAction]:
     entry = payload.entry
     ev_rsn = RUBBLE_EVENT_PREFIX if payload.is_event else ""
@@ -275,6 +290,7 @@ def _assign_recycle_item(
             target_name=rec_lbl,
             reason=rec_reason,
             executable_now=best_rc.can_exec,
+            rph_weighted=bool(rph_weighted and not payload.is_event),
         ),
     )
 
@@ -286,6 +302,8 @@ def _assign_attack_item(
     soft_free_slots: dict[int, int],
     soft_low_slots: dict[int, int],
     payload: _AttackWorkPayload,
+    *,
+    rph_weighted: bool = False,
 ) -> tuple[_HarvestSortKey, PlannedAction]:
     best_ac = min(
         payload.candidates,
@@ -332,6 +350,7 @@ def _assign_attack_item(
         tutorial_fight_pending=ctx.tutorial_fight_pending,
         has_attack_fleet=ctx.pools.has_attack_fleet,
         gate_suffix=gate_suffix,
+        rph_weighted=rph_weighted,
     )
 
 
@@ -344,26 +363,36 @@ def _plan_unified_harvest(
     attack_entries: Sequence[_AttackEntry],
     *,
     raid_payloads: Sequence[_AttackWorkPayload] | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[list[tuple[_HarvestSortKey, PlannedAction]], list[tuple[_HarvestSortKey, PlannedAction]]]:
     """Evaluate and greedily assign multi-planet RECYCLE and ATTACK actions by top res/h."""
     soft_free_slots = {p.planet_id: slots.free_harvest_slots(ctx, p) for p in state.planets}
     soft_low_slots = {p.planet_id: r for p in state.planets if (r := slots.free_low_slots(ctx, p)) is not None}
     soft_s11 = {p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets}
-    work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries, yardstick=slots.yardstick)
+    work_items = _evaluate_debris_work_items(
+        state, cfg, ctx, debris_entries, yardstick=slots.yardstick, resource_weights=resource_weights
+    )
     resolved_raids = (
         list(raid_payloads)
         if raid_payloads is not None
-        else plan_raid_pairs(state, cfg, ctx, attack_entries, slots=slots)
+        else plan_raid_pairs(state, cfg, ctx, attack_entries, slots=slots, resource_weights=resource_weights)
     )
     work_items.extend(_HarvestWorkItem(-p.candidates[0].rph, "ATTACK", attack=p) for p in resolved_raids)
     work_items.sort(key=lambda item: (item.neg_best_rph, item.kind))
+    is_weighted = resource_weights is not None
     recycle_actions: list[tuple[_HarvestSortKey, PlannedAction]] = []
     scored_attacks: list[tuple[_HarvestSortKey, PlannedAction]] = []
     for item in work_items:
         if item.kind == "RECYCLE" and item.debris is not None:
             recycle_actions.append(
-                _assign_recycle_item(cfg, ctx, slots, soft_free_slots, soft_low_slots, soft_s11, item.debris)
+                _assign_recycle_item(
+                    cfg, ctx, slots, soft_free_slots, soft_low_slots, soft_s11, item.debris, rph_weighted=is_weighted
+                )
             )
         elif item.attack is not None:
-            scored_attacks.append(_assign_attack_item(cfg, ctx, slots, soft_free_slots, soft_low_slots, item.attack))
+            scored_attacks.append(
+                _assign_attack_item(
+                    cfg, ctx, slots, soft_free_slots, soft_low_slots, item.attack, rph_weighted=is_weighted
+                )
+            )
     return recycle_actions, scored_attacks

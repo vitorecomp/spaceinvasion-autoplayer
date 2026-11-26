@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from backend.combat.cargo import extract_target_debris_resources
 from backend.combat.flight import normalize_coords
+from backend.combat.harvest_floor import debris_known_resources
 from backend.combat.simulator import CombatReport
 from backend.core import catalog
 from backend.core.config import StrategyConfig
@@ -180,7 +181,15 @@ def _record_target_telemetry_and_debris(
         and norm_coords not in ctx.in_flight_recycle_coords
     ):
         seen_recycle_coords.add(norm_coords)
-        debris_entries.append(_DebrisEntry(norm_coords, owner, pname, extract_target_debris_resources(raw)))
+        debris_entries.append(
+            _DebrisEntry(
+                norm_coords,
+                owner,
+                pname,
+                extract_target_debris_resources(raw),
+                debris_res=debris_known_resources(raw),
+            )
+        )
     return raw_blocked_until
 
 

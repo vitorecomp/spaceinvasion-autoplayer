@@ -12,6 +12,7 @@ from backend.combat.slot_yardstick import (
     parse_reason_rph,
     summarize_slot_yardstick,
 )
+from backend.core._view_price_weighted import view_price_weight_scale
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.core.raid_slots import is_priority_raid_slot_action, keep_slots_for_large_raids
@@ -156,6 +157,8 @@ def _build_yardstick_base_slots(
     res_spy_cfg: int,
     spy_only_res: bool,
     all_spy_planet_ids: set[int],
+    *,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[_SlotReservations, SlotYardstickSnapshot]:
     raw_slots = _SlotReservations(res_spy_cfg, spy_only_res, all_spy_planet_ids, {}, {}, {})
     reserved_spy_by_pid = {p.planet_id: raw_slots.spy_res_for(ctx, p) for p in state.planets}
@@ -166,7 +169,11 @@ def _build_yardstick_base_slots(
         reserved_spy_by_pid=reserved_spy_by_pid,
     )
     rubble_bypass = bool(getattr(cfg, "rubble_event_bypass_low_cap", True))
-    return replace(raw_slots, yardstick=yardstick, rubble_bypass_low_cap=rubble_bypass), yardstick
+    r_hi_scale = view_price_weight_scale(state, resource_weights) if resource_weights is not None else 1.0
+    return (
+        replace(raw_slots, yardstick=yardstick, rubble_bypass_low_cap=rubble_bypass, r_hi_scale=r_hi_scale),
+        yardstick,
+    )
 
 
 def _plan_convoy_tier(
@@ -237,7 +244,9 @@ def _plan_combat_and_raid_actions(
         ctx, res_spy_cfg, spy_only_res, scanned.colony_spy_actions, scanned.spy_actions
     )
     all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
-    base_slots, yardstick = _build_yardstick_base_slots(state, cfg, ctx, res_spy_cfg, spy_only_res, all_spy_planet_ids)
+    base_slots, yardstick = _build_yardstick_base_slots(
+        state, cfg, ctx, res_spy_cfg, spy_only_res, all_spy_planet_ids, resource_weights=resource_weights
+    )
     transport_actions, tr_res_by_planet = _gate_transport_tier(
         state, cfg, ctx, base_slots, existing_plan, priority_resource_need
     )
@@ -263,18 +272,22 @@ def _plan_combat_and_raid_actions(
     station_actions, st_res_by_planet = _gate_station_tier(
         state, cfg, ctx, base_slots, tr_res_by_planet, col_res_by_planet, existing_plan
     )
-    slots = _SlotReservations(
-        res_spy_cfg,
-        spy_only_res,
-        all_spy_planet_ids,
-        tr_res_by_planet,
-        col_res_by_planet,
-        st_res_by_planet,
+    slots = replace(
+        base_slots,
+        tr_res_by_planet=tr_res_by_planet,
+        col_res_by_planet=col_res_by_planet,
+        st_res_by_planet=st_res_by_planet,
         yardstick=yardstick,
-        rubble_bypass_low_cap=base_slots.rubble_bypass_low_cap,
     )
     recycle_actions, scored_attacks = _plan_unified_harvest(
-        state, cfg, ctx, slots, scanned.debris_entries, scanned.attack_entries, raid_payloads=raid_payloads
+        state,
+        cfg,
+        ctx,
+        slots,
+        scanned.debris_entries,
+        scanned.attack_entries,
+        raid_payloads=raid_payloads,
+        resource_weights=resource_weights,
     )
     if (tut_rec_result := _plan_tutorial_recycle_result(cfg, ctx, recycle_actions)) is not None:
         return tut_rec_result

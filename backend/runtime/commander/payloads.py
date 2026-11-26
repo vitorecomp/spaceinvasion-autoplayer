@@ -89,6 +89,7 @@ def planned_action_from_dict(raw: object) -> PlannedAction | None:
         eta_bottleneck=safe_cmd_str(raw_bn) if raw_bn is not None else None,
         manual_queue_id=safe_cmd_opt_int(raw.get("manual_queue_id")),
         manual_sort_rank=safe_cmd_opt_int(raw.get("manual_sort_rank")),
+        rph_weighted=bool(raw.get("rph_weighted", False)),
     )
 
 

@@ -112,11 +112,15 @@ class PlannedAction:
     eta_bottleneck: str | None = None
     manual_queue_id: int | None = None
     manual_sort_rank: int | None = None
+    rph_weighted: bool = False
 
 
 def planned_action_to_dict(action: PlannedAction) -> dict[str, object]:
     """Serialize a ``PlannedAction`` into a plain JSON-safe dictionary."""
-    return {str(k): v for k, v in dataclasses.asdict(action).items()}
+    out = {str(k): v for k, v in dataclasses.asdict(action).items()}
+    if not action.rph_weighted:
+        out.pop("rph_weighted", None)
+    return out
 
 
 def is_in_flight_fleet_job(job: QueueJob) -> bool:
