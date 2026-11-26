@@ -13,10 +13,12 @@ from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._helpers import (
     ALLOWED_MENU_ACTIONS,
+    ALLOWED_TOOL_SUBPAGES,
     find_denylisted_menu_term,
     redact_api_payload,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge.merchant_status import record_merchant_menu_refresh
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient
@@ -102,8 +104,8 @@ def _read_navi_frame_html(client: GameBrowserClient) -> str:
 def resolve_navigate_action_source(
     client: GameBrowserClient,
     raw_action: object,
-) -> tuple[str, Literal["allowlist", "menu"]]:
-    """Validate and authorize a `navigate` action via fixed allowlist or live `Navi` frame links."""
+) -> tuple[str, Literal["allowlist", "menu", "tool_link"]]:
+    """Validate and authorize a `navigate` action via allowlist, live `Navi` links, or explicit tool subpages."""
     if not isinstance(raw_action, str):
         raise ApiRequestError(f"Unsupported menu action; allowed: {sorted(ALLOWED_MENU_ACTIONS)}", field="action")
     action = raw_action.strip()
@@ -121,6 +123,10 @@ def resolve_navigate_action_source(
             error_code="denylisted_menu_action",
             field="action",
         )
+    parent_action = ALLOWED_TOOL_SUBPAGES.get(action)
+    if parent_action is not None:
+        resolve_navigate_action_source(client, parent_action)
+        return action, "tool_link"
     navi_html = _read_navi_frame_html(client)
     matching_links = [link for link in extract_menu_action_links(navi_html) if link.action == action]
     if not matching_links:
@@ -137,6 +143,38 @@ def resolve_navigate_action_source(
                 field="action",
             )
     return action, "menu"
+
+
+def open_navigate_tool_subpage(client: GameBrowserClient, action: str) -> str:
+    """Open an allowlisted read-only tool subpage via an ordinary click on its visible parent-page link."""
+    parent_action = ALLOWED_TOOL_SUBPAGES[action]
+
+    def _validate_link_text(link_text: str) -> None:
+        denied = find_denylisted_menu_term(action, link_text)
+        if denied is not None:
+            raise ApiRequestError(
+                f"Refused tool link {action!r} ({link_text!r}): matched denylist term {denied!r}.",
+                error_code="denylisted_menu_action",
+                field="action",
+            )
+
+    try:
+        return str(
+            call_with_optional_priority(
+                client.open_linked_page,
+                parent_action,
+                action,
+                priority="interactive",
+                link_validator=_validate_link_text,
+            )
+            or ""
+        )
+    except LookupError as exc:
+        raise ApiRequestError(
+            f"Visible link for {action!r} was not found on {parent_action!r}.",
+            error_code="tool_link_not_found",
+            field="action",
+        ) from exc
 
 
 def register_page_frames_handler(registry: CommandRegistry[BrowserBridgeFacade]) -> None:

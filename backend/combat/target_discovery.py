@@ -83,7 +83,7 @@ def compute_unspied_loot_priors(
 
 
 def raid_origins_and_reference_ships(state: GameState | None) -> tuple[list[str], dict[str, int]]:
-    """Return normal origin coordinates and representative raid cargo hull key for 24h reach checks."""
+    """Return normal and raid-colony origin coordinates and representative raid cargo hull key."""
     if state is None:
         return [], {"s3": 1}
     origins: list[str] = []
@@ -92,7 +92,7 @@ def raid_origins_and_reference_ships(state: GameState | None) -> tuple[list[str]
     has_s2 = False
     has_s1 = False
     for p in state.planets or ():
-        if normalize_planet_type(p) != "normal":
+        if normalize_planet_type(p) not in ("normal", "raid"):
             continue
         nc = normalize_coords(str(p.coords or ""))
         if nc and nc not in seen:

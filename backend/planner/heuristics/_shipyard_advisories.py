@@ -13,6 +13,7 @@ from backend.planner.heuristics._actions import _make_build_action, _make_resear
 from backend.planner.heuristics._common import (
     _apply_queue_cap_if_full,
     _is_building_allowed_on_planet,
+    _norm_planet_type,
     _planet_has_free_building_fields,
     _resolve_shipyard_targets,
     _resources_from_dict,
@@ -72,9 +73,9 @@ def _plan_mining_tech_advisory(
                 return
         if delta_r1 > 0 and r1_cost_sp > 0:
             pb = r1_cost_sp / delta_r1
+            mine_planets = sum(1 for p in state.planets if _norm_planet_type(p) != "raid")
             reason = (
-                f"+2% Pig/Kryp/Spice across {len(state.planets)} planet(s): "
-                f"+{delta_r1:.1f} Spice-eq/h ({pb:.1f}h payback)"
+                f"+2% Pig/Kryp/Spice across {mine_planets} planet(s): +{delta_r1:.1f} Spice-eq/h ({pb:.1f}h payback)"
             )
         else:
             reason = "+2% Pig iron, Kryptonite & Spice output across all planets"

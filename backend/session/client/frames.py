@@ -8,7 +8,7 @@ import re
 import secrets
 from urllib.parse import urljoin
 
-from selenium.common.exceptions import ElementClickInterceptedException
+from selenium.common.exceptions import ElementClickInterceptedException, StaleElementReferenceException
 from selenium.webdriver.common.by import By
 
 from backend.core.coercion import cap_json_int, coerce_int
@@ -333,13 +333,19 @@ class FrameNavigator:
             nav_token: str | None = None
             try:
                 nav_token = self.mark_frame_navigation("F_Hauptframe")
-                self.switch_frame("F_Navi")
-                link = find_menu_action_link_impl(self._state.driver, action)
-                self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
-                try:
-                    link.click()
-                except ElementClickInterceptedException:
-                    self._state.driver.execute_script("arguments[0].click();", link)
+                for click_attempt in range(2):
+                    try:
+                        self.switch_frame("F_Navi")
+                        link = find_menu_action_link_impl(self._state.driver, action)
+                        self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
+                        try:
+                            link.click()
+                        except ElementClickInterceptedException:
+                            self._state.driver.execute_script("arguments[0].click();", link)
+                        break
+                    except StaleElementReferenceException:
+                        if click_attempt >= 1:
+                            raise
                 return self.wait_frame_ready("F_Hauptframe", expected_action=action, nav_token=nav_token)
             except (RateLimitError, SpaceInvasionAuthError):
                 raise

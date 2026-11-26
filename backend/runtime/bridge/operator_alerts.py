@@ -10,23 +10,17 @@ import time
 import weakref
 
 from backend.core.model import GameState, SpeedBonusStatus
+from backend.runtime.bridge import _operator_alerts_events as _ev_alerts
+from backend.runtime.bridge import _operator_alerts_hostile as _hostile_alerts
+from backend.runtime.bridge import _operator_alerts_speed_bonus as _sb_alerts
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_int
 from backend.runtime.bridge._operator_alerts_battle import notify_defense_battle_report
 from backend.runtime.bridge._operator_alerts_dispatch import dispatch_operator_alert_message
-from backend.runtime.bridge._operator_alerts_hostile import (
-    collect_hostile_fleet_alert_updates,
-    format_gate_last_look_line,
-    hydrate_hostile_alert_state,
-    step_hostile_fleet_alerts,
-)
 from backend.runtime.bridge._operator_alerts_speed_bonus import (
     SPEED_BONUS_AT_RISK_REPEAT_SECONDS,
-    collect_speed_bonus_alert_updates,
     format_gate_speed_bonus_line,
-    normalize_persisted_speed_bonus_alert,
-    step_speed_bonus_alert,
 )
 from backend.runtime.bridge._operator_alerts_text import (
     AlertRuntimeState,
@@ -136,10 +130,11 @@ def hydrate_operator_alerts_state(ctx: BridgeContext, db: RuntimeDatabaseGateway
         return
     if not isinstance(raw, Mapping):
         return
-    sb_alert = normalize_persisted_speed_bonus_alert(raw.get("speed_bonus_alert"))
+    sb_alert = _sb_alerts.normalize_persisted_speed_bonus_alert(raw.get("speed_bonus_alert"))
     with rt.lock:
         apply_persisted_alert_state(rt, raw, speed_bonus_alert=sb_alert)
-        hydrate_hostile_alert_state(ctx, rt, raw)
+        _hostile_alerts.hydrate_hostile_alert_state(ctx, rt, raw)
+        _ev_alerts.hydrate_special_event_alert_state(rt, raw)
 
 
 def get_operator_alerts_status(ctx: BridgeContext) -> dict[str, object]:
@@ -166,7 +161,9 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
     utc_str = format_alert_utc_time(eff_now)
     speed_bonus = ctx.last_state.speed_bonus if ctx.last_state is not None else None
     gate_sb_line = format_gate_speed_bonus_line(speed_bonus, now_ts=eff_now) if cur_block is not None else None
-    gate_last_look_line = format_gate_last_look_line(ctx.last_home_check_ts) if cur_block is not None else None
+    gate_last_look_line = (
+        _hostile_alerts.format_gate_last_look_line(ctx.last_home_check_ts) if cur_block is not None else None
+    )
 
     outgoing: list[tuple[str, str]] = []
     persist_snapshot: dict[str, object] | None = None
@@ -205,21 +202,10 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
                 utc_str=utc_str,
                 outgoing=outgoing,
             )
-        if step_speed_bonus_alert(
-            rt,
-            speed_bonus=speed_bonus,
-            configured=configured,
-            repeat_min=repeat_min,
-            eff_now=eff_now,
-            uni_label=uni_label,
-            utc_str=utc_str,
-            outgoing=outgoing,
-        ):
-            state_changed = True
-        if step_hostile_fleet_alerts(
+        if _ev_alerts.step_secondary_operator_alerts(
             ctx,
             rt,
-            state=ctx.last_state,
+            speed_bonus=speed_bonus,
             configured=configured,
             repeat_min=repeat_min,
             eff_now=eff_now,
@@ -265,7 +251,9 @@ def notify_speed_bonus_state(
     """Evaluate only the speed-bonus phone alert state machine on fresh state snapshots."""
     return dispatch_scoped_updates(
         ctx,
-        lambda rt, eff_now: collect_speed_bonus_alert_updates(ctx, rt, speed_bonus=speed_bonus, eff_now=eff_now),
+        lambda rt, eff_now: _sb_alerts.collect_speed_bonus_alert_updates(
+            ctx, rt, speed_bonus=speed_bonus, eff_now=eff_now
+        ),
         now_ts=now_ts,
     )
 
@@ -274,7 +262,18 @@ def notify_hostile_fleet_alerts(ctx: BridgeContext, *, state: GameState | None, 
     """Evaluate hostile enemy fleet alerts on newly observed states and dispatch webhook messages."""
     return dispatch_scoped_updates(
         ctx,
-        lambda rt, eff_now: collect_hostile_fleet_alert_updates(ctx, rt, state=state, eff_now=eff_now),
+        lambda rt, eff_now: _hostile_alerts.collect_hostile_fleet_alert_updates(ctx, rt, state=state, eff_now=eff_now),
+        now_ts=now_ts,
+    )
+
+
+def notify_special_event_alerts(ctx: BridgeContext, *, event_calendar: object, now_ts: float | None = None) -> int:
+    """Send at most one phone alert per non-rotation special event in `event_calendar`."""
+    return _dispatch_scoped_updates(
+        ctx,
+        lambda rt, eff_now: _ev_alerts.collect_special_event_alert_updates(
+            ctx, rt, event_calendar=event_calendar, eff_now=eff_now
+        ),
         now_ts=now_ts,
     )
 
@@ -393,6 +392,7 @@ __all__ = [
     "notify_defense_battle_report",
     "notify_hostile_fleet_alerts",
     "notify_operator_pause_state",
+    "notify_special_event_alerts",
     "notify_speed_bonus_state",
     "send_operator_alert_test",
     "wait_for_operator_alerts",

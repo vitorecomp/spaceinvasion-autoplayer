@@ -389,6 +389,7 @@ class FakeSpaceInvasionServer:
         self.colonize_step2_extra_html: str = ""
         self.fleet_step2_speed_select: bool = False
         self.research_requires_lab: bool = False
+        self.colonize_step2_override_html: str = ""
         self.galaxy_systems: dict[tuple[int, int], list[dict[str, Any]]] = (
             galaxy_systems if galaxy_systems is not None else _default_galaxy_systems()
         )
@@ -933,6 +934,12 @@ class FakeSpaceInvasionServer:
                 t_coords = f"{int(qs['gal'][0]):02d}:{int(qs['sun'][0]):03d}:{int(qs['pla'][0]):02d}"
                 self._execute_spy_mission(ap, t_coords, probe_count=1)
             return url, self._render_fleet_step1_html(ap, sq_amp)
+
+        if action == "internalSendFleetFinish":
+            ap = self._active_planet()
+            if form_data is not None:
+                return self._handle_fleet_launch(ap, form_data, sq_amp)
+            return f"indexInternal.es?action=internalSendFleet{sq_amp}", self._render_fleet_step2_html(ap, sq_amp)
 
         if action == "internalSendFleet":
             ap = self._active_planet()
@@ -1909,6 +1916,8 @@ class FakeSpaceInvasionServer:
         )
 
     def _render_fleet_step2_html(self, ap: dict[str, Any], sq_amp: str) -> str:
+        if self.colonize_step2_override_html:
+            return self.colonize_step2_override_html.replace("{sq_amp}", sq_amp)
         if self.fleet_form_dialect == "named_fleet":
             return (
                 "<html><body>"
@@ -2012,7 +2021,7 @@ class FakeSpaceInvasionServer:
         sun = int(p1.get("sun") or form_data.get("sun") or 1)
         pla = int(p1.get("pla") or form_data.get("pla") or 1)
         target_coords = f"{gal:02d}:{sun:03d}:{pla:02d}"
-        mission = str(form_data.get("mission") or "1")
+        mission = str(form_data.get("todo") or form_data.get("mission") or "1")
 
         ships_sent: dict[str, int] = {}
         for k, v in p1.items():
@@ -2050,7 +2059,7 @@ class FakeSpaceInvasionServer:
                         amt = min(int(ap["resources"][idx]), int(cargo.get(rk, 0)))
                         ap["resources"][idx] -= amt
                         dst_p["resources"][idx] += amt
-            elif mission in ("5", "SAVE", "3", "TRANSPORT"):
+            elif mission in ("5", "SAVE", "3", "TRANSPORT", "4", "COLONIZE", "COLONIZE-RK"):
                 parsed_cargo: dict[str, int] = {}
                 for rk, fkeys in (
                     ("pig_iron", ("fleet_roh", "roheisen")),
@@ -2713,7 +2722,16 @@ class FakeWebElement:
                 self._driver._navigate_frame(target_frame, href)
             return
 
-        if (tag_name == "input" and str(self._tag.get("type") or "").lower() == "submit") or (tag_name == "button"):
+        is_start_fleet_btn = (
+            tag_name == "input"
+            and str(self._tag.get("type") or "").lower() == "button"
+            and "startfleet" in str(self._tag.get("onclick") or "").lower()
+        )
+        if (
+            (tag_name == "input" and str(self._tag.get("type") or "").lower() == "submit")
+            or (tag_name == "button")
+            or is_start_fleet_btn
+        ):
             abort_btn_url = str(self._tag.get("data-abort-url") or "")
             if abort_btn_url:
                 self._driver._top_extra_html.clear()

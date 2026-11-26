@@ -213,3 +213,247 @@ class RaidColonyProbeE2ETests(unittest.TestCase):
             self.assertIn("Special [RK] flag", str(res.get("html", "")))
             rk_ctrl = next(c for c in res["form_controls"] if c.get("name") == "rk_special")
             self.assertEqual(rk_ctrl["label"], "Special [RK] flag")
+
+    def test_raid_colony_inspect_selects_colonize_rk_with_escort_and_cargo_no_launch(self) -> None:
+        clock = FakeClock(initial=datetime(2026, 11, 25, 16, 45, 0, tzinfo=_BERLIN).timestamp())
+        srv = _probe_server(clock)
+        srv.planets[101]["ships"] = {"s8": 1, "s3": 25, "s1": 10, "s10": 5}
+        srv.planets[101]["resources"] = [500_000, 400_000, 300_000, 200_000]
+        srv.specialization = {"tiers": {"miner": 0, "fleeter": 2, "researcher": 0, "alien": 0}, "earned_milestones": 2}
+        srv.colonize_step2_override_html = (
+            "<html><body>"
+            '<input type="hidden" id="roheisen" name="roheisen" value="500000"/>'
+            '<input type="hidden" id="metall" name="metall" value="400000"/>'
+            '<input type="hidden" id="kryptonit" name="kryptonit" value="300000"/>'
+            '<input type="hidden" id="spice" name="spice" value="200000"/>'
+            '<form id="fleet" name="fleet" action="indexInternal.es?action=internalSendFleetFinish{sq_amp}" method="POST">'
+            '<input type="hidden" name="sid" value="hidden_step2_secret_7766"/>'
+            "<table>"
+            '<tr><td><input name="todo" onclick="javascript:goFleet(this.value)" type="radio" value="SAVE"/></td><td>Escape flight</td></tr>'
+            '<tr><td><input name="todo" onclick="javascript:goFleet(this.value)" type="radio" value="COLONIZE"/></td><td>Colonization</td></tr>'
+            '<tr><td><input name="todo" onclick="javascript:goFleet(this.value)" type="radio" value="COLONIZE-RK"/></td><td>Raid-Colony</td></tr>'
+            "</table>"
+            "<table>"
+            '<tr><td>Pig iron</td><td><input class="input" id="fleet_roh" name="fleet_roh" type="text" value="0"/></td></tr>'
+            '<tr><td>Metal</td><td><input class="input" id="fleet_met" name="fleet_met" type="text" value="0"/></td></tr>'
+            '<tr><td>Kryptonite</td><td><input class="input" id="fleet_kry" name="fleet_kry" type="text" value="0"/></td></tr>'
+            '<tr><td>Spice</td><td><input class="input" id="fleet_spi" name="fleet_spi" type="text" value="0"/></td></tr>'
+            "</table>"
+            '<input class="fleet-start-button ecoshadow" id="goButton" onclick="startFleet()" type="button" value="LAUNCH"/>'
+            "</form></body></html>"
+        )
+        cfg = StrategyConfig(allow_colonize=False, allow_galaxy_scan=True)
+        with (
+            patch.dict(os.environ, {"SPACEINVASION_UNIVERSE": "RETRO"}, clear=False),
+            E2ETestHarness(server=srv, config=cfg) as h,
+        ):
+            h.api.get_state(include_buildings=False)
+            code_sp, res_sp = _post_cmd(h.base_url, {"command": "specialization_status", "refresh": True})
+            self.assertEqual(code_sp, 200)
+            self.assertTrue(res_sp["ok"])
+
+            code_insp, insp_res = _post_cmd(
+                h.base_url,
+                {
+                    "command": "colonize",
+                    "target_coords": "02:289:08",
+                    "raid_colony": True,
+                    "ships": {"s3": 20},
+                    "cargo": {"pig_iron": 25_000, "metal": 120_000, "kryptonite": 60_000, "spice": 15_000},
+                    "inspect": True,
+                },
+            )
+            self.assertEqual(code_insp, 200)
+            self.assertTrue(insp_res["ok"])
+            self.assertFalse(insp_res["executed"])
+            self.assertTrue(insp_res["dry_run"])
+            self.assertTrue(insp_res["validated"])
+            self.assertEqual(insp_res["action"]["kind"], "COLONIZE_INSPECT")
+            self.assertEqual(len(srv.launched_fleets), 0)
+
+            inspection = insp_res["inspection"]
+            self.assertEqual(inspection["mission_kind"], "COLONIZE-RK")
+            self.assertEqual(inspection["mission_radio_val"], "COLONIZE-RK")
+            self.assertEqual(inspection["mission_radio_name"], "todo")
+            self.assertTrue(inspection["mission_radio_selected"])
+            self.assertEqual(inspection["ships"], {"s8": 1, "s3": 20})
+            self.assertEqual(
+                inspection["cargo"],
+                {"pig_iron": 25_000, "metal": 120_000, "kryptonite": 60_000, "spice": 15_000},
+            )
+            self.assertEqual(
+                inspection["filled_cargo"],
+                {"fleet_roh": "25000", "fleet_met": "120000", "fleet_kry": "60000", "fleet_spi": "15000"},
+            )
+
+            controls = insp_res["form_controls"]
+            rk_radio = next(c for c in controls if c.get("name") == "todo" and c.get("value") == "COLONIZE-RK")
+            col_radio = next(c for c in controls if c.get("name") == "todo" and c.get("value") == "COLONIZE")
+            self.assertTrue(rk_radio["checked"])
+            self.assertFalse(col_radio["checked"])
+
+            by_name = {c.get("name"): c for c in controls if c.get("name")}
+            self.assertEqual(by_name["fleet_roh"]["value"], "25000")
+            self.assertEqual(by_name["fleet_met"]["value"], "120000")
+            self.assertEqual(by_name["fleet_kry"]["value"], "60000")
+            self.assertEqual(by_name["fleet_spi"]["value"], "15000")
+
+            # Ordinary click (native click, NOT JS click) selected COLONIZE-RK.
+            assert h.driver is not None
+            self.assertIn("javascript:goFleet(this.value)", h.driver.native_click_log)
+            self.assertNotIn("javascript:goFleet(this.value)", h.driver.js_click_log)
+
+            # Secret SIDs stay redacted.
+            raw_dump = json.dumps(insp_res)
+            self.assertNotIn("live_probe_secret_sid_8899", raw_dump)
+            self.assertNotIn("hidden_step2_secret_7766", raw_dump)
+
+    def test_raid_colony_live_launch_dispatches_colonize_rk_and_plain_colonize_never_picks_rk(self) -> None:
+        clock = FakeClock(initial=datetime(2026, 11, 25, 16, 50, 0, tzinfo=_BERLIN).timestamp())
+        srv = _probe_server(clock)
+        srv.planets[101]["ships"] = {"s8": 2, "s3": 30, "s1": 10}
+        srv.planets[101]["resources"] = [500_000, 400_000, 300_000, 200_000]
+        srv.specialization = {"tiers": {"miner": 0, "fleeter": 2, "researcher": 0, "alien": 0}, "earned_milestones": 2}
+        # Deliberately put COLONIZE-RK BEFORE COLONIZE to verify plain colonize NEVER picks COLONIZE-RK!
+        srv.colonize_step2_override_html = (
+            "<html><body>"
+            '<form id="fleet" name="fleet" action="indexInternal.es?action=internalSendFleetFinish{sq_amp}" method="POST">'
+            "<table>"
+            '<tr><td><input name="todo" onclick="javascript:goFleet(this.value)" type="radio" value="COLONIZE-RK"/></td><td>Raid-Colony</td></tr>'
+            '<tr><td><input name="todo" onclick="javascript:goFleet(this.value)" type="radio" value="COLONIZE"/></td><td>Colonization</td></tr>'
+            '<tr><td><input name="todo" onclick="javascript:goFleet(this.value)" type="radio" value="SAVE"/></td><td>Escape flight</td></tr>'
+            "</table>"
+            '<input id="fleet_roh" name="fleet_roh" type="text" value="0"/>'
+            '<input id="fleet_met" name="fleet_met" type="text" value="0"/>'
+            '<input id="fleet_kry" name="fleet_kry" type="text" value="0"/>'
+            '<input id="fleet_spi" name="fleet_spi" type="text" value="0"/>'
+            '<input class="fleet-start-button" id="goButton" onclick="startFleet()" type="button" value="LAUNCH"/>'
+            "</form></body></html>"
+        )
+        cfg = StrategyConfig(allow_colonize=True)
+        with (
+            patch.dict(os.environ, {"SPACEINVASION_UNIVERSE": "RETRO"}, clear=False),
+            E2ETestHarness(server=srv, config=cfg) as h,
+        ):
+            h.api.get_state(include_buildings=False)
+            _post_cmd(h.base_url, {"command": "specialization_status", "refresh": True})
+
+            # 1. Live Raid-Colony launch with escort ships + starter cargo.
+            code_rk, res_rk = _post_cmd(
+                h.base_url,
+                {
+                    "command": "colonize",
+                    "target_coords": "02:289:08",
+                    "raid_colony": True,
+                    "ships": {"s3": 20},
+                    "cargo": {"metal": 80_000, "kryptonite": 40_000, "spice": 10_000},
+                },
+            )
+            self.assertEqual(code_rk, 200)
+            self.assertTrue(res_rk["ok"])
+            self.assertTrue(res_rk["executed"])
+            self.assertEqual(len(srv.launched_fleets), 1)
+            rk_flt = srv.launched_fleets[0]
+            self.assertEqual(rk_flt["mission"], "COLONIZE-RK")
+            self.assertEqual(rk_flt["target_coords"], "02:289:08")
+            self.assertEqual(rk_flt["ships"], {"s8": 1, "s3": 20})
+            self.assertEqual(
+                rk_flt["cargo"],
+                {"pig_iron": 0, "metal": 80_000, "kryptonite": 40_000, "spice": 10_000},
+            )
+
+            # 2. Live plain colonize MUST select COLONIZE even though COLONIZE-RK appeared first in DOM!
+            code_pl, res_pl = _post_cmd(
+                h.base_url,
+                {"command": "colonize", "target_coords": "02:289:09", "raid_colony": False},
+            )
+            self.assertEqual(code_pl, 200)
+            self.assertTrue(res_pl["ok"])
+            self.assertTrue(res_pl["executed"])
+            self.assertEqual(len(srv.launched_fleets), 2)
+            self.assertEqual(srv.launched_fleets[1]["mission"], "COLONIZE")
+            self.assertEqual(srv.launched_fleets[1]["ships"], {"s8": 1})
+
+    def test_raid_colony_allowance_guard_refuses_unknown_and_exhausted_without_launching(self) -> None:
+        clock = FakeClock(initial=datetime(2026, 11, 25, 16, 55, 0, tzinfo=_BERLIN).timestamp())
+        srv = _probe_server(clock)
+        srv.planets[101]["ships"] = {"s8": 1, "s3": 20}
+        srv.specialization = {"tiers": {"miner": 0, "fleeter": 1, "researcher": 0, "alien": 0}, "earned_milestones": 1}
+        cfg = StrategyConfig(allow_colonize=True)
+        with (
+            patch.dict(os.environ, {"SPACEINVASION_UNIVERSE": "RETRO"}, clear=False),
+            E2ETestHarness(server=srv, config=cfg) as h,
+        ):
+            h.api.get_state(include_buildings=False)
+            views_before = len(srv.page_view_log)
+
+            # 1. Before internalSpecs is read -> allowance unknown -> refused with zero browser calls!
+            code_unk, res_unk = _post_cmd(
+                h.base_url,
+                {"command": "colonize", "target_coords": "02:289:08", "raid_colony": True},
+            )
+            self.assertEqual(code_unk, 200)
+            self.assertTrue(res_unk["ok"])
+            self.assertFalse(res_unk["executed"])
+            self.assertFalse(res_unk["validated"])
+            self.assertIn("unknown", str(res_unk["message"]).lower())
+            self.assertEqual(len(srv.page_view_log), views_before)
+            self.assertEqual(len(srv.launched_fleets), 0)
+
+            # 2. Fleeter T0 (allowance = 0) -> refused (0/0) with zero browser fleet calls!
+            srv.specialization = {
+                "tiers": {"miner": 0, "fleeter": 0, "researcher": 0, "alien": 0},
+                "earned_milestones": 0,
+            }
+            _post_cmd(h.base_url, {"command": "specialization_status", "refresh": True})
+            views_after_t0 = len(srv.page_view_log)
+            code_t0, res_t0 = _post_cmd(
+                h.base_url,
+                {"command": "colonize", "target_coords": "02:289:08", "raid_colony": True},
+            )
+            self.assertEqual(code_t0, 200)
+            self.assertTrue(res_t0["ok"])
+            self.assertFalse(res_t0["executed"])
+            self.assertFalse(res_t0["validated"])
+            self.assertIn("0/0", str(res_t0["message"]))
+            self.assertEqual(len(srv.page_view_log), views_after_t0)
+            self.assertEqual(len(srv.launched_fleets), 0)
+
+            # 3. Read internalSpecs (Fleeter T1 => allowance = 1) while already owning 1 raid planet -> refused (1/1)!
+            srv.specialization = {
+                "tiers": {"miner": 0, "fleeter": 1, "researcher": 0, "alien": 0},
+                "earned_milestones": 1,
+            }
+            srv.planets[103] = {
+                "planet_id": 103,
+                "name": "[RK] Existing",
+                "coords": "02:289:05",
+                "planet_type": "raid",
+                "temperature": 15,
+                "fields_max": 20,
+                "resources": [0, 0, 0, 0],
+                "storage": [500_000, 500_000, 500_000, 500_000],
+                "energy": {"produced": 0, "used": 0},
+                "buildings": {},
+                "ships": {},
+                "defense": {},
+                "economy_rates": {"resource1": 100, "resource2": 100, "resource3": 100, "resource4": 100},
+                "building_queue": [],
+            }
+            code_sp1, _ = _post_cmd(h.base_url, {"command": "specialization_status", "refresh": True})
+            self.assertEqual(code_sp1, 200)
+            code_pl1, _ = _post_cmd(h.base_url, {"command": "plan", "refresh": True})
+            self.assertEqual(code_pl1, 200)
+            views_after_read = len(srv.page_view_log)
+
+            code_used, res_used = _post_cmd(
+                h.base_url,
+                {"command": "colonize", "target_coords": "02:289:08", "raid_colony": True},
+            )
+            self.assertEqual(code_used, 200)
+            self.assertTrue(res_used["ok"])
+            self.assertFalse(res_used["executed"])
+            self.assertFalse(res_used["validated"])
+            self.assertIn("1/1", str(res_used["message"]))
+            self.assertEqual(len(srv.page_view_log), views_after_read)
+            self.assertEqual(len(srv.launched_fleets), 0)

@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from backend.core import catalog
 from backend.core.coords import normalize_coords
-from backend.core.model import PlannedAction
+from backend.core.model import PlannedAction, is_raid_colony_action
 from backend.core.raid_ships import parse_raid_fleet_note
 from backend.core.standing_save import (
     is_standing_save_reason,
@@ -25,6 +25,7 @@ from backend.session.executor._missions_galaxy import scan_galaxy_system
 from backend.session.executor._missions_helpers import (
     compute_transport_cargo_and_ships,
     find_origin_planet,
+    resolve_colonize_ships_and_cargo,
     resolve_own_origin_and_dest,
     resolve_station_ships,
     select_attack_ships,
@@ -224,25 +225,22 @@ class MissionRunner:
         active_planet_confirmed: bool = True,
         inspect: bool = False,
     ) -> ExecutionResult:
-        """Dispatch a single colony ship (`s8`) to settle an uninhabited planet slot."""
+        """Dispatch `s8: 1` (plus optional escort ships & starter cargo) for normal or `[RK]` colonization."""
         act = coerce_action(action)
         eff_dry = bool(inspect or act.kind == "COLONIZE_INSPECT" or self._ctx.dry_run)
         planet = find_origin_planet(state, act.planet_id)
-        avail = catalog.cap_json_int(catalog.safe_int(planet.ships.get("s8", 0), 0)) if planet is not None else 0
-        if avail <= 0:
-            return ExecutionResult(
-                executed=False,
-                dry_run=eff_dry,
-                action=act,
-                message=f"Aborted: no colony ship (s8) stationed on [{safe_str(act.planet_coords)}].",
-            )
+        ships_to_send, req_cargo, guard_err = resolve_colonize_ships_and_cargo(state, planet, act, dry_run=eff_dry)
+        if guard_err is not None:
+            return guard_err
+        mission_kind = "COLONIZE-RK" if is_raid_colony_action(act) else "COLONIZE"
         return self._dispatcher.dispatch_fleet_mission(
             client,
             state,
             act,
-            ships_to_send={"s8": 1},
-            mission_kind="COLONIZE",
+            ships_to_send=ships_to_send,
+            mission_kind=mission_kind,
             active_planet_confirmed=active_planet_confirmed,
+            cargo_resources=req_cargo,
             dry_run=eff_dry,
         )
 

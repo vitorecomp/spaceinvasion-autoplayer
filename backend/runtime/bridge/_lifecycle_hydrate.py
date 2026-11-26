@@ -10,6 +10,7 @@ import math
 from backend.core.config import apply_autonomy_profile, strategy_config_from_dict
 from backend.core.env_seeds import (
     CONFIG_HAND_SET_KEYS_META_KEY,
+    EnvConfigSeedWarning,
     parse_hand_set_seed_keys,
     resolve_env_config_seeds,
 )
@@ -308,11 +309,37 @@ def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) 
     hydrate_operator_alerts_state(ctx, db)
 
 
+def _record_env_seed_warnings(
+    ctx: BridgeContext,
+    db: RuntimeDatabaseGateway,
+    warnings: Sequence[EnvConfigSeedWarning],
+) -> None:
+    if not warnings or is_universe_mismatch_blocked(ctx):
+        return
+    for warn in warnings:
+        try:
+            db.create_or_bump_notification(
+                title=f"Invalid {warn.env_var} configuration",
+                message=(f"Ignoring {warn.env_var}={warn.raw_value!r} for '{warn.config_key}': {warn.error_message}"),
+                help_prompt=(
+                    f"Set {warn.env_var} in .env to {warn.format_hint} (or leave it unset), then recreate game_api."
+                ),
+                severity="warning",
+                category="config",
+                target_name=warn.env_var,
+                dedupe_key=f"env_seed:invalid:{warn.env_var}",
+                details={"config_key": warn.config_key, "raw_value": warn.raw_value},
+            )
+        except BRIDGE_RUNTIME_ERRORS:
+            _LOGGER.warning("Failed to record invalid %s notification", warn.env_var, exc_info=True)
+
+
 def hydrate_strategy_config_from_db(ctx: BridgeContext, db: RuntimeDatabaseGateway) -> None:
     """Load persisted config (tagging legacy configs as custom) or boot fresh DBs in autonomous profile."""
     has_explicit_file = bool(ctx.config_file_explicit and ctx.config_path is not None and ctx.config_path.exists())
     if not has_explicit_file:
         saved_cfg = db.load_strategy_config_snapshot()
+        hand_set = parse_hand_set_seed_keys(db.load_meta_json(CONFIG_HAND_SET_KEYS_META_KEY))
         if isinstance(saved_cfg, Mapping) and saved_cfg:
             try:
                 loaded_map = dict(saved_cfg)
@@ -323,24 +350,10 @@ def hydrate_strategy_config_from_db(ctx: BridgeContext, db: RuntimeDatabaseGatew
                 _LOGGER.warning("Ignoring invalid persisted strategy config snapshot", exc_info=True)
         elif saved_cfg is None and not ctx.config_file_explicit:
             ctx.strategy_config = apply_autonomy_profile(ctx.strategy_config, "autonomous")
-        hand_set = parse_hand_set_seed_keys(db.load_meta_json(CONFIG_HAND_SET_KEYS_META_KEY))
         seed_res = resolve_env_config_seeds(asdict(ctx.strategy_config), hand_set_keys=hand_set)
         if seed_res.seeded_keys:
             ctx.strategy_config = strategy_config_from_dict(seed_res.values)
-        if seed_res.warnings and not is_universe_mismatch_blocked(ctx):
-            for warn in seed_res.warnings:
-                try:
-                    db.create_or_bump_notification(
-                        title=f"Invalid {warn.env_var} configuration",
-                        message=f"Ignoring {warn.env_var}={warn.raw_value!r} for {warn.config_key} ({warn.error_message}).",
-                        help_prompt=f"Set {warn.env_var} in .env to a valid value ({warn.format_hint}), or leave unset.",
-                        severity="warning",
-                        category="config_env_seed",
-                        target_name=warn.env_var,
-                        dedupe_key=f"env_seed:{warn.config_key}:invalid",
-                    )
-                except BRIDGE_RUNTIME_ERRORS:
-                    _LOGGER.debug("Failed to record invalid %s notification", warn.env_var, exc_info=True)
+        _record_env_seed_warnings(ctx, db, seed_res.warnings)
     db.save_strategy_config_snapshot(asdict(ctx.strategy_config))
     if not ctx.custom_page_limiter_injected:
         ctx.sync_page_limiter_from_config(ctx.strategy_config)

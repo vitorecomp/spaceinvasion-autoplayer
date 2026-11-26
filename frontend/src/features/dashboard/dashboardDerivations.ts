@@ -1,6 +1,7 @@
 import type {
   BuildingResourceRequestItem,
   DashboardPayload,
+  EventCalendarData,
   PlanetData,
   PlannedActionData,
   QueueJobData,
@@ -231,4 +232,93 @@ export function deriveBuildingResourceRequests(
   }
 
   return derived;
+}
+
+export interface DashboardSpecialEventItem {
+  key: string;
+  name: string;
+  datesLabel: string;
+  startDate: string | null;
+  endDate: string | null;
+  active: boolean;
+}
+
+function berlinIsoDateForEpochSec(nowEpochSec: number): string {
+  const ms = Number.isFinite(nowEpochSec) && nowEpochSec > 0 ? nowEpochSec * 1000 : Date.now();
+  const dt = new Date(ms);
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Berlin",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(dt);
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback to UTC ISO date when Intl timezone data is unavailable.
+  }
+  return dt.toISOString().slice(0, 10);
+}
+
+function isIsoDate(val: string | null | undefined): val is string {
+  return typeof val === "string" && /^\d{4}-\d{2}-\d{2}$/.test(val);
+}
+
+export function deriveSpecialEventsForDashboard(
+  eventCalendar: EventCalendarData | null | undefined,
+  nowEpochSec: number
+): DashboardSpecialEventItem[] {
+  if (!eventCalendar || typeof eventCalendar !== "object") return [];
+  const todayIso = berlinIsoDateForEpochSec(nowEpochSec);
+  const rawSpecial = Array.isArray(eventCalendar.special_events) ? eventCalendar.special_events : [];
+  const byKey = new Map<string, DashboardSpecialEventItem>();
+
+  for (const item of rawSpecial) {
+    if (!item || typeof item !== "object") continue;
+    const name = String(item.name || "").trim();
+    if (!name) continue;
+    const sd = isIsoDate(item.start_date) ? item.start_date : null;
+    const ed = isIsoDate(item.end_date) ? item.end_date : null;
+    const datesText = String(item.dates_text || "").trim();
+    const active = Boolean(item.active) || Boolean(sd && ed && sd <= todayIso && todayIso <= ed);
+    if (ed && ed < todayIso && !active) continue;
+    const datesLabel =
+      sd && ed ? (sd === ed ? sd : `${sd} to ${ed}`) : datesText || sd || "dates unknown";
+    const key = String(item.key || `${name.toLowerCase()}|${sd || datesLabel}|${ed || ""}`);
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, { key, name, datesLabel, startDate: sd, endDate: ed, active });
+    } else if (active && !prev.active) {
+      byKey.set(key, { ...prev, active: true });
+    }
+  }
+
+  if (byKey.size === 0 && Array.isArray(eventCalendar.unknown_rows)) {
+    for (const rawRow of eventCalendar.unknown_rows) {
+      const row = String(rawRow || "").trim();
+      if (!row) continue;
+      const key = row.toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          key,
+          name: row,
+          datesLabel: "",
+          startDate: null,
+          endDate: null,
+          active: false,
+        });
+      }
+    }
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1;
+    const as = a.startDate || "9999-99-99";
+    const bs = b.startDate || "9999-99-99";
+    if (as !== bs) return as.localeCompare(bs);
+    return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+  });
 }

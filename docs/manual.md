@@ -92,6 +92,7 @@ SPACEINVASION_UNIVERSE=SIRIUS
 SPACEINVASION_DB_NAME=spaceinvasion_u32
 SPACEINVASION_SPECIALIZATION=fleeter,miner
 # SPACEINVASION_ACCOUNT_END_UTC=2026-12-01T00:00Z
+SPACEINVASION_OPERATOR_QUIET_HOURS_UTC=03:30-13:30
 SPACEINVASION_ALERT_WEBHOOK_URL=https://ntfy.sh/<your-hard-to-guess-topic>
 ```
 
@@ -99,6 +100,7 @@ SPACEINVASION_ALERT_WEBHOOK_URL=https://ntfy.sh/<your-hard-to-guess-topic>
    - **`SPACEINVASION_DB_NAME=spaceinvasion_u<N>`**: isolated PostgreSQL database on the shared server (leave unset only for the default `spaceinvasion` database).
    - **`SPACEINVASION_SPECIALIZATION`**: ordered comma-separated list from `{miner, fleeter, researcher, alien}` (or leave unset/empty to keep automatic spending off; unknown path names disable the feature and log a startup warning + Console notice).
    - **`SPACEINVASION_ACCOUNT_END_UTC`**: optional ISO-UTC end deadline (`YYYY-MM-DD` for `00:00Z` or `YYYY-MM-DDTHH:MM(:SS)Z`) seeded into `account_end_utc` when the database has no hand-set Console value (a value set or cleared in the Operator Console wins; invalid text is ignored with one startup warning). Caps AI-Planner horizon, clock-shrinking payback, and late shipyard/research/convoy/lender/furnace spending.
+   - **`SPACEINVASION_OPERATOR_QUIET_HOURS_UTC`**: optional `"HH:MM-HH:MM"` UTC sleep window (e.g. `03:30-13:30`) used to seed `operator_quiet_hours_utc` on any database with no hand-set value (any value saved or cleared in Console Settings takes precedence on restarts; invalid text is ignored with one warning).
    - **`SPACEINVASION_ALERT_WEBHOOK_URL`**: one-way text phone/chat webhook URL (`ntfy.sh` auto-uses `ntfy`; add `SPACEINVASION_ALERT_WEBHOOK_FORMAT=json` for Chat/Slack).
 3. **Start the stack**:
 

@@ -217,26 +217,20 @@ def _plan_combat_and_raid_actions(
     raid_stats: Mapping[str, object] | None = None,
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> list[PlannedAction]:
     """Plan Galaxy exploration sweep, Spy probe scouting, Space Rubble recycling, and scored Attack targets."""
     if state.tutorial is not None and state.tutorial.can_complete:
         return []
 
     ctx = _build_fleet_context(
-        state,
-        active,
-        cfg,
-        scanned_systems=scanned_systems,
-        now_ts=now_ts,
-        raid_stats=raid_stats,
+        state, active, cfg, scanned_systems=scanned_systems, now_ts=now_ts, raid_stats=raid_stats
     )
     if ctx is None:
         return []
-
     designated_probe_build_act = _build_designated_probe_action(state, cfg, ctx)
     colony_ship_build_act = _build_colony_ship_action(state, active, cfg, ctx)
     scanned = _collect_target_candidates(cfg, ctx)
-
     res_spy_cfg = max(0, _safe_strategy_int(getattr(cfg, "reserved_spy_slots", 1), 1))
     spy_only_res = bool(getattr(cfg, "spy_reserved_slots_only", False))
     colony_spy_actions, spy_actions = _apply_strict_spy_slot_gating(
@@ -244,7 +238,6 @@ def _plan_combat_and_raid_actions(
     )
     all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
     base_slots, yardstick = _build_yardstick_base_slots(state, cfg, ctx, res_spy_cfg, spy_only_res, all_spy_planet_ids)
-
     transport_actions, tr_res_by_planet = _gate_transport_tier(
         state, cfg, ctx, base_slots, existing_plan, priority_resource_need
     )
@@ -252,7 +245,9 @@ def _plan_combat_and_raid_actions(
         cfg, ctx, base_slots, tr_res_by_planet, scanned.colonize_actions
     )
     raid_slots = replace(base_slots, tr_res_by_planet=tr_res_by_planet, col_res_by_planet=col_res_by_planet)
-    raid_payloads = plan_raid_pairs(state, cfg, ctx, scanned.attack_entries, slots=raid_slots)
+    raid_payloads = plan_raid_pairs(
+        state, cfg, ctx, scanned.attack_entries, slots=raid_slots, resource_weights=resource_weights
+    )
     low_dispatched = _plan_convoy_tier(
         state,
         cfg,
@@ -278,16 +273,13 @@ def _plan_combat_and_raid_actions(
         yardstick=yardstick,
         rubble_bypass_low_cap=base_slots.rubble_bypass_low_cap,
     )
-
     recycle_actions, scored_attacks = _plan_unified_harvest(
         state, cfg, ctx, slots, scanned.debris_entries, scanned.attack_entries, raid_payloads=raid_payloads
     )
-    tut_rec_result = _plan_tutorial_recycle_result(cfg, ctx, recycle_actions)
-    if tut_rec_result is not None:
+    if (tut_rec_result := _plan_tutorial_recycle_result(cfg, ctx, recycle_actions)) is not None:
         return tut_rec_result
 
     harvest_actions = _gate_harvest_tier(ctx, slots, scored_attacks, recycle_actions, low_dispatched)
-
     planned = _assemble_fleet_output(
         state,
         cfg,

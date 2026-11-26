@@ -35,6 +35,7 @@ _FADATA_MISSION_LABELS: dict[str, str] = {
     "TRANSPORT": "Transport",
     "STATION": "Station",
     "COLONIZE": "Colonize",
+    "COLONIZE-RK": "Raid-Colony",
     "EVENT": "Event",
     "PARTICLE": "Particle",
 }
@@ -156,7 +157,7 @@ def _extract_fadata_entries(html: str) -> list[_FaDataEntry]:
             if not m_t:
                 continue
             rem_s = float(coerce_bounded_int(m_t.group(1), 0))
-            m_act = re.search(r'"a"\s*:\s*[\'"]([A-Za-z_]+)[\'"]', body, re.ASCII)
+            m_act = re.search(r'"a"\s*:\s*[\'"]([A-Za-z_-]+)[\'"]', body, re.ASCII)
             raw_act = (m_act.group(1) if m_act else "FLEET").upper()
             is_ret = is_ret_sec or bool(re.search(r'"return"\s*:\s*true\b', body, re.IGNORECASE))
             m_start = re.search(r'"start"\s*:\s*"([^"]*)"(?:\s*\+\s*"([^"]*)")?', body)

@@ -18,6 +18,8 @@ EVENT_SPACIA_RAID: str = "spacia_raid"
 EVENT_RUBBLEFIELDS: str = "rubblefields"
 RUBBLE_EVENT_PREFIX: str = "Rubblefields event:"
 DEFAULT_RUBBLE_EVENT_GOAL: int = 100
+SPECIAL_EVENT_RETENTION_SECONDS: float = 120.0 * 86400.0
+SPECIAL_EVENT_MAX_TRACKED: int = 64
 
 _RUBBLE_TASK_TOKENS: tuple[str, ...] = ("rubble", "trümmer", "truemmer", "debris")
 _EVENT_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -227,6 +229,137 @@ def summarize_event_rubble(
     }
 
 
+def canonical_special_event_key(
+    name: object,
+    start_date: object = None,
+    end_date: object = None,
+    dates_text: object = "",
+) -> str:
+    """Return a stable dedupe key for a non-rotation event `(name, dates)`."""
+    norm_name = " ".join(str(name or "").strip().lower().split())
+    if not norm_name:
+        return ""
+    sd = str(start_date or "").strip()
+    ed = str(end_date or "").strip()
+    if sd or ed:
+        return f"{norm_name}|{sd}|{ed}"
+    norm_dates = " ".join(str(dates_text or "").strip().lower().split())
+    return f"{norm_name}|{norm_dates}"
+
+
+def format_special_event_dates(
+    start_date: object = None,
+    end_date: object = None,
+    dates_text: object = "",
+) -> str:
+    """Format a non-rotation event's date span cleanly for alerts and dashboard display."""
+    sd = str(start_date or "").strip()
+    ed = str(end_date or "").strip()
+    if sd and ed:
+        return sd if sd == ed else f"{sd} to {ed}"
+    dt = " ".join(str(dates_text or "").strip().split())
+    if dt:
+        return dt
+    return sd or "dates unknown"
+
+
+def _is_iso_date_str(raw: str) -> bool:
+    return (
+        len(raw) == 10
+        and raw[4] == "-"
+        and raw[7] == "-"
+        and raw[:4].isdigit()
+        and raw[5:7].isdigit()
+        and raw[8:].isdigit()
+    )
+
+
+def _normalize_special_event_item(
+    raw: Mapping[str, object],
+    *,
+    today_iso: str,
+) -> dict[str, object] | None:
+    name = " ".join(str(raw.get("name") or "").strip().split())
+    if not name or normalize_event_slug(name) is not None:
+        return None
+    sd_raw = str(raw.get("start_date") or "").strip()
+    ed_raw = str(raw.get("end_date") or "").strip()
+    sd = sd_raw if _is_iso_date_str(sd_raw) else None
+    ed = ed_raw if _is_iso_date_str(ed_raw) else None
+    dates_text = " ".join(str(raw.get("dates_text") or "").strip().split())
+    key = str(raw.get("key") or "").strip() or canonical_special_event_key(name, sd, ed, dates_text)
+    if not key:
+        return None
+    is_active = bool(raw.get("active", False)) or bool(sd and ed and sd <= today_iso <= ed)
+    return {
+        "key": key,
+        "name": name[:120],
+        "start_date": sd,
+        "end_date": ed,
+        "dates_text": dates_text[:80],
+        "active": is_active,
+        "boost": bool(raw.get("boost", False)),
+    }
+
+
+def extract_special_events(
+    calendar: object,
+    *,
+    now_ts: float | None = None,
+    include_past: bool = False,
+) -> list[dict[str, object]]:
+    """Return deduplicated non-rotation events from `event_calendar` (active/upcoming unless `include_past`)."""
+    if not isinstance(calendar, Mapping):
+        return []
+    today_iso = berlin_iso_date(now_ts)
+    candidates: list[dict[str, object]] = []
+    raw_special = calendar.get("special_events")
+    if isinstance(raw_special, Sequence) and not isinstance(raw_special, (str, bytes)):
+        for item in raw_special:
+            if isinstance(item, Mapping):
+                norm = _normalize_special_event_item(item, today_iso=today_iso)
+                if norm is not None:
+                    candidates.append(norm)
+    if not candidates:
+        raw_unknown = calendar.get("unknown_rows")
+        if isinstance(raw_unknown, Sequence) and not isinstance(raw_unknown, (str, bytes)):
+            for raw_row in raw_unknown:
+                row_s = " ".join(str(raw_row or "").strip().split())
+                if not row_s or normalize_event_slug(row_s) is not None:
+                    continue
+                norm = _normalize_special_event_item({"name": row_s, "dates_text": ""}, today_iso=today_iso)
+                if norm is not None:
+                    candidates.append(norm)
+
+    merged: dict[str, dict[str, object]] = {}
+    for item in candidates:
+        ed = item.get("end_date")
+        if not include_past and isinstance(ed, str) and ed < today_iso and not bool(item.get("active")):
+            continue
+        k = str(item["key"])
+        prev = merged.get(k)
+        if prev is None:
+            merged[k] = item
+        else:
+            prev["active"] = bool(prev.get("active")) or bool(item.get("active"))
+            prev["boost"] = bool(prev.get("boost")) or bool(item.get("boost"))
+            if not prev.get("start_date") and item.get("start_date"):
+                prev["start_date"] = item["start_date"]
+            if not prev.get("end_date") and item.get("end_date"):
+                prev["end_date"] = item["end_date"]
+            if not prev.get("dates_text") and item.get("dates_text"):
+                prev["dates_text"] = item["dates_text"]
+    return sorted(
+        merged.values(),
+        key=lambda e: (
+            not bool(e.get("active")),
+            str(e.get("start_date") or "9999-99-99"),
+            str(e.get("name") or "").lower(),
+            str(e.get("key") or ""),
+        ),
+    )
+
+
 __all__ = [
     "DEFAULT_RUBBLE_EVENT_GOAL",
     "EVENT_ALIEN_ATTACK",
@@ -235,10 +368,15 @@ __all__ = [
     "EVENT_SPACIA_RAID",
     "EVENT_TREASURE_CHESTS",
     "RUBBLE_EVENT_PREFIX",
+    "SPECIAL_EVENT_MAX_TRACKED",
+    "SPECIAL_EVENT_RETENTION_SECONDS",
     "EventRuleSpec",
     "active_event_from_calendar",
     "berlin_iso_date",
+    "canonical_special_event_key",
+    "extract_special_events",
     "find_rubble_space_pass_task",
+    "format_special_event_dates",
     "is_rubble_event_action",
     "normalize_event_slug",
     "resolve_rubblefields_event_state",

@@ -45,7 +45,7 @@ Generated automatically from `CommandRegistry`.
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
 | `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
 | `merchant_trade` | Yes | Yes | `MerchantTradeParams` | Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade on internalTrade. |
-| `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowlisted or live Navi menu page and harvest intel side effects. |
+| `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowlisted, live Navi menu, or allowlisted tool-link page and harvest intel side effects. |
 | `notification_ack` | No | Yes | `NotificationAckParams` | Acknowledge, dismiss, or re-mark a single operator notification. |
 | `notification_get` | No | No | `NotificationGetParams` | Fetch a single operator notification by numeric ID or NTF-XXXX code. |
 | `notifications_ack_all` | No | Yes | `NotificationsAckAllParams` | Mark all active operator notifications as read or dismissed. |
@@ -294,6 +294,9 @@ Send a colony ship to settle target coordinates.
 | --- | --- | :---: | --- | --- |
 | `target_coords` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
+| `raid_colony` | `bool` | No | `False` | — |
+| `ships` | `object` | No | `None` | — |
+| `cargo` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `inspect` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
@@ -512,7 +515,7 @@ Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade 
 
 ## `navigate`
 
-Navigate to an allowlisted or live Navi menu page and harvest intel side effects.
+Navigate to an allowlisted, live Navi menu, or allowlisted tool-link page and harvest intel side effects.
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |

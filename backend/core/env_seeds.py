@@ -1,13 +1,15 @@
-"""Shared `.env` seed resolution for account-level `StrategyConfig` fields."""
+"""Declarative `.env` config seeding helpers for account-level `StrategyConfig` fields."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+import json
 import logging
 
 from backend.core.env import get_env
+from backend.core.quiet_hours import normalize_quiet_hours_utc
 from backend.core.redaction import redact_text
 from backend.core.settings.end_date import normalize_account_end_utc
 
@@ -44,7 +46,7 @@ class EnvConfigSeedWarning:
 
 @dataclass(frozen=True)
 class EnvConfigSeedResult:
-    """Result of resolving and applying optional `.env` seeds onto a `StrategyConfig` dict."""
+    """Resolved config mapping alongside newly seeded field keys and ignored invalid-env warnings."""
 
     values: dict[str, object]
     seeded_keys: tuple[str, ...]
@@ -58,6 +60,12 @@ ENV_CONFIG_SEED_SPECS: tuple[EnvConfigSeedSpec, ...] = (
         normalizer=_normalize_account_end_env,
         format_hint="YYYY-MM-DD or YYYY-MM-DDTHH:MMZ",
     ),
+    EnvConfigSeedSpec(
+        env_var="SPACEINVASION_OPERATOR_QUIET_HOURS_UTC",
+        config_key="operator_quiet_hours_utc",
+        normalizer=normalize_quiet_hours_utc,
+        format_hint="'HH:MM-HH:MM' UTC (e.g. '03:30-13:30')",
+    ),
 )
 
 _SEEDED_CONFIG_KEYS: frozenset[str] = frozenset(spec.config_key for spec in ENV_CONFIG_SEED_SPECS)
@@ -69,10 +77,24 @@ def clear_env_seed_warning_cache() -> None:
 
 
 def parse_hand_set_seed_keys(raw: object) -> set[str]:
-    """Extract normalized `StrategyConfig` keys that were explicitly edited in the Operator Console."""
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, bytearray)):
+    """Normalize persisted `config_hand_set_keys` meta payloads into a set of field keys."""
+    if raw is None:
         return set()
-    return {key_s for item in raw if isinstance(item, str) and (key_s := item.strip()) and key_s in _SEEDED_CONFIG_KEYS}
+    items: object = raw
+    if isinstance(raw, str):
+        txt = raw.strip()
+        if not txt:
+            return set()
+        if txt.startswith("["):
+            try:
+                items = json.loads(txt)
+            except ValueError:
+                return set()
+        else:
+            items = [part.strip() for part in txt.split(",")]
+    if isinstance(items, (list, tuple, set, frozenset)):
+        return {key_s for item in items if isinstance(item, str) and (key_s := item.strip())}
+    return set()
 
 
 def merge_hand_set_seed_keys(existing_raw: object, updated_keys: Iterable[object]) -> list[str] | None:
@@ -98,7 +120,7 @@ def resolve_env_config_seeds(
     warn_once: bool = True,
 ) -> EnvConfigSeedResult:
     """Resolve valid unset `.env` seeds onto `data` while letting persisted/hand-set console values win."""
-    out: dict[str, object] = dict(data or {})
+    out: dict[str, object] = dict(data) if isinstance(data, Mapping) else {}
     seeded: list[str] = []
     warnings: list[EnvConfigSeedWarning] = []
     for spec in ENV_CONFIG_SEED_SPECS:
@@ -113,11 +135,12 @@ def resolve_env_config_seeds(
         try:
             normalized = spec.normalizer(txt)
         except (ValueError, TypeError) as exc:
-            red_raw = redact_text(txt)
-            err_msg = redact_text(str(exc))
+            red_raw = redact_text(txt)[:120]
+            err_msg = redact_text(str(exc))[:200]
             warn_key = (spec.env_var, red_raw)
             if not warn_once or warn_key not in _WARNED_INVALID_ENV_SEEDS:
-                _WARNED_INVALID_ENV_SEEDS.add(warn_key)
+                if warn_once:
+                    _WARNED_INVALID_ENV_SEEDS.add(warn_key)
                 _LOGGER.warning(
                     "Ignoring invalid %s=%r for %s (%s). Expected %s.",
                     spec.env_var,

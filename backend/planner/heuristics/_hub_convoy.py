@@ -250,7 +250,7 @@ def plan_hub_convoys(
         if (
             planet.planet_id == hub.planet_id
             or planet.planet_id in locked_pids
-            or _norm_planet_type(planet) in ("raid", "asteroid")
+            or _norm_planet_type(planet) == "asteroid"
         ):
             continue
         if planet.planet_id in loan_blocked or normalize_coords(_safe_strategy_str(planet.coords)) in inflight_origins:
@@ -308,7 +308,7 @@ def summarize_hub_convoy(
                 if (
                     planet.planet_id == hub.planet_id
                     or planet.planet_id in loan_blocked
-                    or _norm_planet_type(planet) in ("raid", "asteroid")
+                    or _norm_planet_type(planet) == "asteroid"
                 ):
                     continue
                 surp_m, surp_k, surp_s, _kept, _lbl = _colony_surplus_and_reserve(

@@ -10,6 +10,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from backend.combat._loot_split import (
+    available_loot_tuple,
+    compute_quarter_pass_loot,
+    weighted_resource_value,
+)
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import estimate_fleet_flight_seconds, ship_effective_speed
 from backend.combat.simulator import SpyReportLike, simulate_raid_outcome
@@ -49,6 +54,79 @@ def _cargo_hulls_for(types: Sequence[str], docked: Mapping[str, int], loot: int)
     return fleet
 
 
+def _slow_hull_counts_to_test(
+    avail: tuple[int, int, int, int],
+    fast_cap: int,
+    room_slow: int,
+    max_q: int,
+) -> list[int]:
+    """Return candidate slow-hull counts including quarter-pass threshold boundaries."""
+    if max_q <= 128:
+        return list(range(1, max_q + 1))
+    candidates: set[int] = {1, max_q}
+    for i in range(1, 64):
+        candidates.add(max(1, min(max_q, (max_q * i) // 64)))
+    if room_slow > 0 and max(avail) <= _RATE_CEILING:
+        for amt in (*avail, sum(avail)):
+            if amt <= 0:
+                continue
+            target_cap = 4 * amt if amt < sum(avail) else amt
+            delta = target_cap - fast_cap
+            if delta > 0:
+                base_q = delta // room_slow
+                for dq in (0, 1):
+                    cand = base_q + dq
+                    if 1 <= cand <= max_q:
+                        candidates.add(cand)
+    return sorted(candidates)
+
+
+def _best_fleet_for_tier(
+    types: Sequence[str],
+    cargo: Mapping[str, int],
+    avail: tuple[int, int, int, int],
+    loot: int,
+    origin_coords: str,
+    target_coords: str,
+    *,
+    researches: Mapping[str, int] | None,
+    resource_weights: Mapping[str, float] | None,
+) -> tuple[dict[str, int], float, int]:
+    """Return `(fleet, weighted_loot_per_second, fleet_cap)` for speed tier `types`."""
+    full_fleet = _cargo_hulls_for(types, cargo, loot)
+    seconds = estimate_fleet_flight_seconds(origin_coords, target_coords, full_fleet, researches=researches)
+    if resource_weights is None or not full_fleet or loot > _RATE_CEILING:
+        cap = fleet_cargo_capacity(full_fleet)
+        eff_cap = min(cap, _RATE_CEILING)
+        if resource_weights is None:
+            val = float(min(loot, eff_cap))
+        else:
+            val = weighted_resource_value(compute_quarter_pass_loot(avail, eff_cap), resource_weights)
+        return full_fleet, val / max(1.0, seconds), cap
+
+    slow_key = types[-1]
+    fast_fleet = {k: full_fleet[k] for k in types[:-1] if full_fleet.get(k, 0) > 0}
+    fast_cap = fleet_cargo_capacity(fast_fleet)
+    max_q = full_fleet.get(slow_key, 0)
+    if max_q <= 0:
+        eff_cap = min(fast_cap, _RATE_CEILING)
+        val = weighted_resource_value(compute_quarter_pass_loot(avail, eff_cap), resource_weights)
+        return fast_fleet, val / max(1.0, seconds), fast_cap
+
+    room_slow = fleet_cargo_capacity({slow_key: 1})
+    best_fleet = full_fleet
+    best_rate = -1.0
+    best_cap = fleet_cargo_capacity(full_fleet)
+    for q in _slow_hull_counts_to_test(avail, fast_cap, room_slow, max_q):
+        cand = {**fast_fleet, slow_key: q}
+        cap = fast_cap + q * room_slow
+        val = weighted_resource_value(compute_quarter_pass_loot(avail, cap), resource_weights)
+        rate = val / max(1.0, seconds)
+        if rate > best_rate * (1.0 + 1e-9):
+            best_fleet, best_rate, best_cap = cand, rate, cap
+    return best_fleet, max(0.0, best_rate), best_cap
+
+
 def select_raid_fleet(
     docked: Mapping[str, object] | None,
     report: SpyReportLike,
@@ -58,18 +136,18 @@ def select_raid_fleet(
     researches: Mapping[str, int] | None = None,
     plunder_percent: int = BASE_PLUNDER_PERCENT,
     allow_starbases: bool = False,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> dict[str, int]:
-    """Return the docked raid hulls that bring most loot per hour from the target of `report`.
+    """Return the docked raid hulls that bring most (weighted) loot per hour from `report`.
 
     A defended target, or one whose stock is unknown, gets every raid hull, as before. An undefended
-    target with a known stock gets cargo hulls only: combat hulls carry next to nothing (a Small
-    fighter 60, a Battleship 1,000) and are worth more at home. Cargo hull types join fastest first
-    while the loot per hour rises, and each type sends only as many hulls as the loot still needs
-    room for. Without a cargo hull docked there is no raid. Recyclers never raid: they are not raid
-    hulls; Imperial starbases stay docked unless ``allow_starbases=True``.
+    target with a known stock gets cargo hulls only: hull types join fastest first while weighted
+    loot per slot-hour rises, trimming excess slow hulls when quarter-pass saturation makes extra
+    room unproductive or harmful to weighted plunder. Returns ``{}`` if no hull improves weighted loot.
     """
     hulls = raid_hulls_docked(docked, allow_starbases=allow_starbases)
-    loot = lootable_resources(report, plunder_percent=plunder_percent)
+    avail = available_loot_tuple(report.resources, plunder_percent=plunder_percent)
+    loot = sum(avail)
     if (
         loot <= 0
         or simulate_raid_outcome(
@@ -82,12 +160,22 @@ def select_raid_fleet(
     fastest_first = sorted(cargo, key=lambda key: (-ship_effective_speed(key, researches), key))
     best: dict[str, int] = {}
     best_per_second = 0.0
+    best_cap = 0
     for count in range(1, len(fastest_first) + 1):
-        fleet = _cargo_hulls_for(fastest_first[:count], cargo, loot)
-        seconds = estimate_fleet_flight_seconds(origin_coords, target_coords, fleet, researches=researches)
-        per_second = min(loot, fleet_cargo_capacity(fleet), _RATE_CEILING) / max(1.0, seconds)
-        if per_second > best_per_second * (1.0 + 1e-9):
-            best, best_per_second = fleet, per_second
+        fleet, per_second, cap = _best_fleet_for_tier(
+            fastest_first[:count],
+            cargo,
+            avail,
+            loot,
+            origin_coords,
+            target_coords,
+            researches=researches,
+            resource_weights=resource_weights,
+        )
+        if per_second > best_per_second * (1.0 + 1e-9) or (
+            best and abs(per_second - best_per_second) <= best_per_second * 1e-9 and cap < best_cap
+        ):
+            best, best_per_second, best_cap = fleet, per_second, cap
     return {key: best[key] for key in RAID_CARGO_HULL_KEYS if key in best}
 
 
