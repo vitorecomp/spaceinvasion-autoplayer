@@ -117,7 +117,7 @@ export const ConfigOptimizerPlanetModal: React.FC<ConfigOptimizerPlanetModalProp
   const [nameDraft, setNameDraft] = useState<string>("");
   const [specDraft, setSpecDraft] = useState<string>("auto");
   const [fieldsMaxDraft, setFieldsMaxDraft] = useState<number>(300);
-  const [lockForGa, setLockForGa] = useState<boolean>(true);
+  const [lockForGa, setLockForGa] = useState<boolean>(false);
   const [autoWarehouses, setAutoWarehouses] = useState<boolean>(false);
   const [levelsDraft, setLevelsDraft] = useState<Record<string, number>>({});
   const [localError, setLocalError] = useState<string | null>(null);
@@ -131,7 +131,7 @@ export const ConfigOptimizerPlanetModal: React.FC<ConfigOptimizerPlanetModalProp
     setNameDraft(planet.name || "");
     setSpecDraft(planet.lockedSpecialization || "auto");
     setFieldsMaxDraft(Math.max(1, planet.fieldsMax || 300));
-    setLockForGa(true);
+    setLockForGa(false);
     setAutoWarehouses(false);
     const nextLvls: Record<string, number> = {};
     for (const bk of ALL_EDITABLE_BUILDING_KEYS) {
@@ -417,7 +417,7 @@ export const ConfigOptimizerPlanetModal: React.FC<ConfigOptimizerPlanetModalProp
                   checked={lockForGa}
                   onChange={(e) => setLockForGa(e.target.checked)}
                 />
-                <span>Pin config on future GA runs</span>
+                <span>Pin entire planet on future optimizer runs</span>
               </label>
               <label className="ag-co-modal-check">
                 <input

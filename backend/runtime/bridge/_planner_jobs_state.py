@@ -14,6 +14,7 @@ from backend.core.model import GameState
 from backend.planner import config_optimizer as co_mod
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
+from backend.runtime.bridge._operator_alerts_field_conflict import notify_field_conflict_created
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -301,14 +302,23 @@ def upsert_field_conflict(ctx: BridgeContext, conflict: Mapping[str, object]) ->
                 "candidate_level",
                 max(0, safe_api_int(first_c.get("level", first_c.get("current_level", 0)), 0)),
             )
+    ck_req = str(enriched.get("conflict_key") or "").strip()
+    is_new_pending = False
     if ctx.db is not None:
+        existing_pending = {
+            str(r.get("conflict_key") or "").strip()
+            for r in ctx.db.list_field_conflict_prompts(status="pending")
+            if isinstance(r, Mapping)
+        }
+        is_new_pending = bool(ck_req) and ck_req not in existing_pending
         rec: dict[str, object] = dict(ctx.db.upsert_field_conflict_prompt(enriched))
     else:
-        ck = str(enriched.get("conflict_key") or "")
+        ck = ck_req
         existing = ctx.field_conflicts_mem.get(ck)
         if existing is not None:
             rec = dict(existing)
         else:
+            is_new_pending = bool(ck)
             rec = {
                 "conflict_key": ck,
                 "planet_id": safe_api_int(enriched.get("planet_id", 0), 0),
@@ -352,4 +362,6 @@ def upsert_field_conflict(ctx: BridgeContext, conflict: Mapping[str, object]) ->
                 dedupe_key=f"field_conflict:{ck_str}",
                 details=rec,
             )
+    if is_new_pending and ck_str and str(rec.get("status", "pending")) == "pending":
+        notify_field_conflict_created(ctx, {**enriched, **rec})
     return rec

@@ -9,6 +9,7 @@ import numpy as np
 
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner.config_optimizer._model_plans import build_planet_plan, build_planet_plans, plan_research_levels
+from backend.planner.config_optimizer._pin_clamp import extract_plan_diagnostics, format_overfull_planet_error
 from backend.planner.config_optimizer._protocols import as_float_dict, as_int_dict, map_int
 from backend.planner.config_optimizer._solar_co import apply_virtual_solar_energy, compute_model_solar_arrays
 from backend.planner.config_optimizer.catalog_math import (
@@ -60,11 +61,8 @@ def upgrade_cost_tables(
 
 
 def _format_model_planet_label(plan: Mapping[str, object]) -> str:
-    name, coords, slot_idx = (
-        str(plan.get("name") or "").strip(),
-        str(plan.get("coords") or "").strip(),
-        plan["slot_index"],
-    )
+    name, coords = str(plan.get("name") or "").strip(), str(plan.get("coords") or "").strip()
+    slot_idx = plan["slot_index"]
     return f"{name} [{coords}] (slot {slot_idx})" if (name and name != coords) else f"{coords} (slot {slot_idx})"
 
 
@@ -116,6 +114,7 @@ class EmpireProductionModel:
         self.has_virtual_solar, self.solar_b5_floor, self.solar_cap_energy, self.solar_cell_energy = (
             compute_model_solar_arrays(planet_plans)
         )
+        self._plan_diag = extract_plan_diagnostics(planet_plans)
         return int(self.max_levels.max()) if self.max_levels.size else 0
 
     def _init_flow_tables(
@@ -236,12 +235,12 @@ class EmpireProductionModel:
                     f"Planet {self.planet_names[planet]} would need a warehouse beyond level "
                     f"{self.top_warehouse_level}: lower warehouse_hours_of_production"
                 )
-            fixed_fields = int(self.fields_max[planet] - self.free_fields[planet])
-            raise ValueError(
-                f"Planet {self.planet_names[planet]} has {self.fields_max[planet]} fields, but its fixed/built "
-                f"floors, minimum levels, and warehouses need {fixed_fields + int(outcome['planet_fields_needed'][0, planet])}: "
-                "lower misc_building_levels, min_warehouse_level, central_planet_min_warehouse_level, or warehouse_hours_of_production"
-            )
+            fixed_f = int(self.fields_max[planet] - self.free_fields[planet])
+            wh_lvls = [int(v) for v in outcome["planet_warehouse_levels"][0, planet].tolist()]
+            min_f = int(self.min_levels[planet].sum())
+            f_max = int(self.fields_max[planet])
+            p_name, diag = self.planet_names[planet], self._plan_diag[planet]
+            raise ValueError(format_overfull_planet_error(p_name, f_max, fixed_f, min_f, wh_lvls, diag))
 
     def with_central_reserve(self, capacity: FloatArray) -> EmpireProductionModel:
         """Return a shallow copy configured with ``capacity`` central reserve buffer."""

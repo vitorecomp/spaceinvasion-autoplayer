@@ -321,19 +321,6 @@ def offer_accelerator_step(
         if speed_urgent > 0.0:
             offer_step(sim, step, _ZERO4, speed_urgent, entries, requests, values=values, income_value=income_value)
         return
-    if sim.is_teleporter_exempt[step]:
-        # Teleporter experiment exemption: keep Teleporter pair (b18, b17<=2) exempt from payback pruning.
-        offer_step(
-            sim,
-            step,
-            sim.step_shipyard_gain[step] if key == "b17" else _ZERO4,
-            urgent,
-            entries,
-            requests,
-            values=values,
-            income_value=income_value,
-        )
-        return
     blockers = sim.blockers(step)
     enablers: dict[int, list[Blocker]] = {}
     if blockers:
@@ -347,6 +334,12 @@ def offer_accelerator_step(
     total_cost = [sim.cost[step][pos] + sum(sim.cost[en][pos] for en in enablers) for pos in range(4)]
     acc_price = value_of(sim.price_weights, total_cost)
     acc_gain = compute_step_accelerator_gain(sim, planet, key, step, acc_hours=acc_hours, acc_price=acc_price)
+    if sim.is_teleporter_exempt[step]:
+        eff_gain = (
+            acc_gain if any(x > 0.0 for x in acc_gain) else (sim.step_shipyard_gain[step] if key == "b17" else _ZERO4)
+        )
+        offer_step(sim, step, eff_gain, urgent, entries, requests, values=values, income_value=income_value)
+        return
     offer_step(sim, step, acc_gain, 0.0, entries, requests, values=values, income_value=income_value)
 
 

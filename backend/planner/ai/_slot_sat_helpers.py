@@ -317,12 +317,7 @@ def build_payback_is_econ_flags(
             and 0 <= p_i < len(min_req_b10)
             and coerce_int(s.get("level_to"), 0) > min_req_b10[p_i]
         )
-        or (
-            accel_gate
-            and s_k in ("b7", "b17")
-            and not bool(s.get("is_teleporter_prereq", False))
-            and not bool(s.get("is_starbase_capacity", False))
-        )
+        or (accel_gate and s_k in ("b7", "b17") and not bool(s.get("is_starbase_capacity", False)))
         for s, p_i, s_k, cg in zip(steps, step_planet, step_keys, cap_gain, strict=True)
     ]
 

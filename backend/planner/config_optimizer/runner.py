@@ -189,7 +189,12 @@ def _build_production_model(
         slot_saturation_state=state,
         slot_saturation_enabled=is_slot_saturation_enabled(cfg),
     )
-    _apply_manual_planet_pins(planet_plans, as_mapping(cfg.get("manual_planet_configs")), opt_max)
+    _apply_manual_planet_pins(
+        planet_plans,
+        as_mapping(cfg.get("manual_planet_configs")),
+        opt_max,
+        allow_demolition=bool(cfg["allow_demolition"]),
+    )
     annotate_planet_plans_solar_config(
         planet_plans,
         cfg,

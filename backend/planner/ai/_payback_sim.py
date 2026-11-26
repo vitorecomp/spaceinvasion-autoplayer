@@ -189,7 +189,7 @@ def remaining_stopped_by_payback(sim: SimulatorView) -> bool:
     return all(
         sim.started[s]
         or sim.kind[s] == "demolish"
-        or sim.is_economy_step[s]
+        or (sim.is_economy_step[s] and not sim.is_teleporter_prereq[s])
         or sim.is_payback_extra[s]
         or (sim.has_end_date and not sim.is_teleporter_exempt[s])
         or sim.kind[s] == "colonize"
