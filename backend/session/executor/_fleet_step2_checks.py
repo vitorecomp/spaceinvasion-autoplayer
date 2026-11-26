@@ -29,6 +29,7 @@ _MISSION_LABEL_MAP: dict[str, str] = {
     "ESCAPE": "Escape",
     "RECYCLE": "Recycle",
     "COLONIZE": "Colonize",
+    "COLONIZE-RK": "Raid-Colony",
     "TRANSPORT": "Transport",
     "STATION": "Station",
     "TELEPORT": "Teleport",
@@ -40,6 +41,7 @@ _MISSION_VERB_MAP: dict[str, str] = {
     "ESCAPE": "escape flight",
     "RECYCLE": "recycler harvest",
     "COLONIZE": "colonization fleet",
+    "COLONIZE-RK": "raid-colony fleet",
     "TRANSPORT": "inter-planet transport",
     "STATION": "one-way fleet stationing",
     "TELEPORT": "teleporter jump",
@@ -280,6 +282,8 @@ def build_dispatch_success_result(
         norm_orig_c = normalize_coords(coords_s)
         norm_dest_c = f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}"
         m_lbl = _MISSION_LABEL_MAP.get(mission_kind, mission_kind.title())
+        has_cargo = cargo_resources is not None and not cargo_resources.is_zero()
+        attach_cargo = cargo_resources if (mission_kind in ("TRANSPORT", "TELEPORT") or has_cargo) else None
         synth_job = QueueJob(
             category="fleet",
             name=f"{m_lbl} → [{norm_dest_c}]",
@@ -289,8 +293,8 @@ def build_dispatch_success_result(
             queue_slot=1,
             detail=f"Outbound · {ship_desc}"[:160],
             origin_coords=norm_orig_c,
-            cargo=cargo_resources if mission_kind in ("TRANSPORT", "TELEPORT") else None,
-            expected_cargo=cargo_resources if mission_kind in ("TRANSPORT", "TELEPORT") else None,
+            cargo=attach_cargo,
+            expected_cargo=attach_cargo,
         )
         updated_state = replace(
             updated_state,

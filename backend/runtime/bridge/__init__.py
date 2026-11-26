@@ -5,6 +5,7 @@ from __future__ import annotations
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     ALLOWED_MENU_ACTIONS,
+    ALLOWED_TOOL_SUBPAGES,
     MAX_REQUEST_BYTES,
     MENU_ACTION_DENYLIST,
     UI_DIR,
@@ -33,6 +34,7 @@ from backend.runtime.bridge.views import DashboardViewService
 
 __all__ = [
     "ALLOWED_MENU_ACTIONS",
+    "ALLOWED_TOOL_SUBPAGES",
     "ActionExecutionService",
     "BridgeContext",
     "BridgeLifecycleService",

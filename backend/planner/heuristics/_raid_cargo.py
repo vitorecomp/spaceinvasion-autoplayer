@@ -6,15 +6,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 import math
 
+from backend.combat._loot_split import s3_unit_cost_value
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.specs import plunder_percent_for_specs
-from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
-from backend.core.shipyard_ledger import simulate_planet_shipyard_queue
-from backend.planner import starbase_program
 from backend.planner.heuristics._common import (
-    _norm_planet_type,
     _resources_from_dict,
     _safe_strategy_int,
     _safe_strategy_str,
@@ -36,11 +33,12 @@ from backend.planner.heuristics._raid_cargo_helpers import (
 from backend.planner.heuristics._raid_cargo_helpers import (
     _max_units_in_48h as _max_units_in_48h,
 )
+from backend.planner.heuristics._raid_cargo_orders import _eligible_cargo_yards, _fmt_compact_amount
 from backend.planner.heuristics._raid_cargo_payback import evaluate_marginal_s3_need
-from backend.planner.heuristics._types import AI_RAID_CARGO_TAG, WEAPONS_FACTORY
+from backend.planner.heuristics._types import AI_RAID_CARGO_TAG
 
 _S3_ID, _S3_KEY, _S3_SLUG, _S3_NAME = 3, "s3", "transmitter", "Transmitter"
-_S3_MIN_WF, _MICRO_SYSTEM_ID, _SMALL_ORDER_MAX_QTY, _MIN_ORDER_QTY = 8, 17, 10, 5
+_MICRO_SYSTEM_ID, _SMALL_ORDER_MAX_QTY, _MIN_ORDER_QTY = 17, 10, 5
 _RESERVE_PRIORITIES: frozenset[str] = frozenset({"P0", "P1"})
 _RESERVE_KINDS: frozenset[str] = frozenset({"BUILD", "WAIT_RESOURCES", "RESEARCH", "BUILD_SHIP"})
 
@@ -82,31 +80,6 @@ class RaidCargoPlan:
                 else None
             ),
         }
-
-
-def _fmt_compact_amount(value: int | float) -> str:
-    if isinstance(value, int) and not isinstance(value, bool):
-        v_i = max(0, value)
-        if v_i.bit_length() > 1000:
-            exp10 = (v_i.bit_length() * 30103) // 100000
-            return f"~1e{exp10}"
-        if v_i >= 10**18:
-            return f"{v_i // 1_000_000_000}B"
-        val = float(v_i)
-    else:
-        raw_f = float(value)
-        if not math.isfinite(raw_f):
-            return "0"
-        val = max(0.0, raw_f)
-        if val >= 1e18:
-            return f"{val:.2e}"
-    if val >= 1_000_000_000.0:
-        return f"{val / 1_000_000_000.0:.1f}B"
-    if val >= 1_000_000.0:
-        return f"{val / 1_000_000.0:.1f}M"
-    if val >= 1_000.0:
-        return f"{val / 1_000.0:.1f}k"
-    return str(int(round(val)))
 
 
 def _max_affordable(resources: Resources, unit_cost: Resources) -> int:
@@ -161,40 +134,6 @@ def _planet_next_build_reserve(
         kryptonite=max(listed[2], need_reserve[2]),
         spice=max(listed[3], need_reserve[3]),
     )
-
-
-def _eligible_cargo_yards(
-    state: GameState, cfg: StrategyConfig, *, now_ts: float
-) -> tuple[list[tuple[PlanetState, bool]], bool]:
-    active = state.active_planet()
-    hub = starbase_program.select_hub_planet(state)
-    hub_pid = hub.planet_id if hub is not None else None
-    qualified: list[tuple[PlanetState, bool, bool]] = []
-    for planet in getattr(state, "planets", ()) or ():
-        if not isinstance(planet, PlanetState):
-            continue
-        if not (cfg.allow_multi_planet or (active is not None and planet.planet_id == active.planet_id)):
-            continue
-        if _norm_planet_type(planet) in ("raid", "asteroid") or planet.building_level(WEAPONS_FACTORY) < _S3_MIN_WF:
-            continue
-        if catalog.missing_prerequisites("ships", _S3_SLUG, buildings=planet.buildings, researches=state.researches):
-            continue
-        model = simulate_planet_shipyard_queue(state, planet, now_ts=now_ts)
-        is_hub = hub_pid is not None and planet.planet_id == hub_pid
-        qualified.append((planet, bool(model.is_busy), is_hub))
-
-    any_qualified = bool(qualified)
-    all_busy = any_qualified and all(busy for _p, busy, _h in qualified)
-    idle_yards = [(p, is_hub) for p, busy, is_hub in qualified if not busy]
-    idle_yards.sort(
-        key=lambda item: (
-            1 if item[1] else 0,
-            -item[0].building_level(WEAPONS_FACTORY),
-            -item[0].building_level(_MICRO_SYSTEM_ID),
-            item[0].planet_id,
-        )
-    )
-    return idle_yards, all_busy
 
 
 def _build_yard_orders(
@@ -271,6 +210,7 @@ def compute_raid_cargo_target(
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
     now_ts: float | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> RaidCargoPlan:
     """Compute empire Transmitter (`s3`) deficit via 12h marginal payback and idle multi-yard orders."""
     cfg = config or StrategyConfig()
@@ -291,11 +231,14 @@ def compute_raid_cargo_target(
     queued_cnt = s3_queued if isinstance(s3_queued, int) else 0
 
     _tname, unit_cost = _resolve_unit_offer_cost(first_yard, _S3_ID, _S3_SLUG, _S3_NAME)
-    unit_cost_mk = max(0, _safe_strategy_int(unit_cost.metal, 0)) + max(0, _safe_strategy_int(unit_cost.kryptonite, 0))
+    unit_cost_mk = s3_unit_cost_value(unit_cost, resource_weights)
 
-    auto_on = bool(getattr(cfg, "raid_cargo_auto", True))
     rem_end_h, eff_pb_h = raid_cargo_end_date_budget(state, cfg, ref_now)
-    if not auto_on or s3_owned >= max_tx or (rem_end_h is not None and rem_end_h <= 0.0):
+    if (
+        not bool(getattr(cfg, "raid_cargo_auto", True))
+        or s3_owned >= max_tx
+        or (rem_end_h is not None and rem_end_h <= 0.0)
+    ):
         settled_extra, additional, loot_rate, payback_hours = 0, 0, 0.0, None
     else:
         settled_extra, additional, loot_rate, payback_hours = evaluate_marginal_s3_need(
@@ -312,10 +255,10 @@ def compute_raid_cargo_target(
             miner_spec=miner_spec,
             plunder_pct=plunder_pct,
             payback_horizon_h=eff_pb_h,
+            resource_weights=resource_weights,
         )
 
     want = 0 if (lootable_now <= 0 and settled_extra == 0) else (cargo_have + settled_extra * per_s3_cargo)
-    block = min(_SMALL_ORDER_MAX_QTY, additional) if additional > 0 else 0
     actions = _build_yard_orders(
         state,
         cfg,
@@ -332,19 +275,18 @@ def compute_raid_cargo_target(
         rem_end_h=rem_end_h,
     )
     primary = actions[0] if actions else None
-    total_qty = sum(max(0, _safe_strategy_int(a.target_level, 0)) for a in actions)
     return RaidCargoPlan(
         lootable_now=lootable_now,
         cargo_have=cargo_have,
         want=want,
         s3_owned=s3_owned,
         s3_queued=s3_queued,
-        block=block,
+        block=min(_SMALL_ORDER_MAX_QTY, additional) if additional > 0 else 0,
         factory_busy=all_busy,
         loot_per_cargo_per_hour=loot_rate,
         payback_hours=payback_hours,
         planet_id=primary.planet_id if primary is not None else (first_yard.planet_id if first_yard else None),
-        order_qty=total_qty,
+        order_qty=sum(max(0, _safe_strategy_int(a.target_level, 0)) for a in actions),
         action=primary,
         actions=actions,
     )
@@ -355,9 +297,10 @@ def summarize_raid_cargo(
     config: StrategyConfig | None = None,
     *,
     now_ts: float | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> dict[str, object]:
     """Return telemetry summary dict `{lootable_now, cargo_have, want, s3_owned, s3_queued, block, factory_busy}`."""
-    return compute_raid_cargo_target(state, config, now_ts=now_ts).to_summary()
+    return compute_raid_cargo_target(state, config, now_ts=now_ts, resource_weights=resource_weights).to_summary()
 
 
 def plan_raid_cargo_actions(
@@ -367,10 +310,16 @@ def plan_raid_cargo_actions(
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
     now_ts: float | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> list[PlannedAction]:
     """Return executable `BUILD_SHIP` actions for `s3` across idle qualified shipyards."""
     plan = compute_raid_cargo_target(
-        state, config, existing_plan=existing_plan, priority_resource_need=priority_resource_need, now_ts=now_ts
+        state,
+        config,
+        existing_plan=existing_plan,
+        priority_resource_need=priority_resource_need,
+        now_ts=now_ts,
+        resource_weights=resource_weights,
     )
     return list(plan.actions)
 

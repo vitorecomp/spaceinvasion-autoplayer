@@ -144,6 +144,7 @@ def plan_fleet_and_attack_actions(
     spare_budget: Mapping[str, object] | None = None,
     transport_demand: Mapping[str, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> list[PlannedAction]:
     """Generate the tactical Fleet / Attack Planner action layer (Tab 4 & hybrid AI-Planner layer)."""
     cfg = config or StrategyConfig()
@@ -168,6 +169,7 @@ def plan_fleet_and_attack_actions(
         existing_plan=[*existing_plan, *actions],
         priority_resource_need=priority_resource_need,
         now_ts=now_ts,
+        resource_weights=resource_weights,
     )
     if raid_cargo_acts:
         actions.extend(raid_cargo_acts)
@@ -181,6 +183,7 @@ def plan_fleet_and_attack_actions(
             now_ts=now_ts,
             existing_plan=combined_context,
             priority_resource_need=priority_resource_need,
+            resource_weights=resource_weights,
         )
     )
     actions.extend(_plan_fleet_research_actions(state_for_plan, cfg, existing_plan=combined_context))
@@ -268,6 +271,7 @@ def plan_actions(
     merchant_status: Mapping[str, object] | None = None,
     space_pass_status: Mapping[str, object] | None = None,
     specialization_status: Mapping[str, object] | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> list[PlannedAction]:
     """Generate an ETA-annotated action plan via the configured planner (`priority` or `ai_planner`)."""
     cfg = config or StrategyConfig()
@@ -283,6 +287,7 @@ def plan_actions(
         include_combat=True,
         priority_resource_need=priority_resource_need,
         alien_status=alien_status,
+        resource_weights=resource_weights,
     )
     _append_auxiliary_plan_actions(
         plan,

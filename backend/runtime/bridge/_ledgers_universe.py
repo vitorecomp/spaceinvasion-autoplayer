@@ -19,6 +19,7 @@ from backend.runtime.bridge._db_gateway_common import server_day_key
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._intel_messages import is_real_client_method
+from backend.runtime.bridge.operator_alerts import notify_special_event_alerts
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
 
@@ -155,9 +156,12 @@ def ingest_universe_page_for_ctx(
             )
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.debug("Failed to record unknown event row notification", exc_info=True)
-    return record_universe_status(
+    recorded = record_universe_status(
         ctx, planet_limit=planet_limit, shop_extra=shop_extra, event_calendar=event_calendar, ts=eff_now
     )
+    if bool(ctx.strategy_config.event_calendar_enabled) and event_calendar:
+        notify_special_event_alerts(ctx, event_calendar=event_calendar, now_ts=eff_now)
+    return recorded
 
 
 def sync_universe_status_if_due(

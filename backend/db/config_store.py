@@ -37,9 +37,10 @@ def _apply_postgres_env_seeds(
     hand_set_raw: object,
     *,
     env: Mapping[str, str] | None = None,
+    warn_once: bool = True,
 ) -> StrategyConfig:
     hand_set = parse_hand_set_seed_keys(hand_set_raw)
-    seed_res = resolve_env_config_seeds(base_cfg, hand_set_keys=hand_set, env=env)
+    seed_res = resolve_env_config_seeds(base_cfg, hand_set_keys=hand_set, env=env, warn_once=warn_once)
     return strategy_config_from_dict(seed_res.values if seed_res.seeded_keys else base_cfg)
 
 
@@ -47,29 +48,33 @@ def load_strategy_config_from_postgres(
     dsn: str,
     *,
     env: Mapping[str, str] | None = None,
+    warn_once: bool = True,
 ) -> StrategyConfig | None:
-    """Load persisted ``StrategyConfig`` via `SettingsRepository` (`strategy_config_store` / `meta`)."""
+    """Load persisted ``StrategyConfig`` via `SettingsRepository` (`strategy_config_store` / `meta`), applying `.env` seeds."""
     target_dsn = dsn.strip()
     if not is_postgres_dsn(target_dsn):
         return None
     raw_json: str | None = None
-    hand_set_raw: object = None
+    hand_raw: str | None = None
     try:
         with DatabaseStore.from_dsn(target_dsn, pool_size=1, max_overflow=0) as store:
             with store.repositories() as repos:
                 rec = repos.settings.load_strategy_config()
                 if rec is not None and rec.config_json.strip():
                     raw_json = rec.config_json
-                meta_hand = repos.settings.get_meta(CONFIG_HAND_SET_KEYS_META_KEY)
-                if meta_hand is not None and meta_hand.value.strip():
-                    try:
-                        hand_set_raw = json.loads(meta_hand.value)
-                    except (ValueError, TypeError):
-                        hand_set_raw = None
+                hand_rec = repos.settings.get_meta(CONFIG_HAND_SET_KEYS_META_KEY)
+                if hand_rec is not None and hand_rec.value.strip():
+                    hand_raw = hand_rec.value
     except (SQLAlchemyError, OSError, ValueError):
         return None
+    hand_set = parse_hand_set_seed_keys(hand_raw)
     if not raw_json:
-        seed_res = resolve_env_config_seeds(asdict(StrategyConfig()), env=env)
+        seed_res = resolve_env_config_seeds(
+            asdict(StrategyConfig()),
+            hand_set_keys=hand_set,
+            env=env,
+            warn_once=warn_once,
+        )
         return strategy_config_from_dict(seed_res.values) if seed_res.seeded_keys else None
     try:
         parsed = _sanitize_cfg_json_tree(json.loads(raw_json))
@@ -79,7 +84,7 @@ def load_strategy_config_from_postgres(
         return None
     if not str(parsed.get("autonomy_profile") or "").strip():
         parsed = {**parsed, "autonomy_profile": "custom"}
-    return _apply_postgres_env_seeds(parsed, hand_set_raw, env=env)
+    return _apply_postgres_env_seeds(parsed, hand_raw, env=env, warn_once=warn_once)
 
 
 def save_strategy_config_to_postgres(
@@ -113,16 +118,10 @@ def load_strategy_config(
     if path is None:
         _backend, target = _resolve_default_config_target(env)
         from_pg = load_strategy_config_from_postgres(target, env=env)
-        if from_pg is not None:
-            return from_pg
-        seed_res = resolve_env_config_seeds(asdict(StrategyConfig()), env=env)
-        return strategy_config_from_dict(seed_res.values) if seed_res.seeded_keys else StrategyConfig()
+        return from_pg if from_pg is not None else StrategyConfig()
     if isinstance(path, str) and is_postgres_dsn(path):
         from_pg = load_strategy_config_from_postgres(path, env=env)
-        if from_pg is not None:
-            return from_pg
-        seed_res = resolve_env_config_seeds(asdict(StrategyConfig()), env=env)
-        return strategy_config_from_dict(seed_res.values) if seed_res.seeded_keys else StrategyConfig()
+        return from_pg if from_pg is not None else StrategyConfig()
     return load_strategy_config_json(path)
 
 

@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 import secrets
 import time
+from types import MappingProxyType
 
 from selenium.common.exceptions import WebDriverException
 
@@ -109,6 +110,13 @@ MENU_ACTION_DENYLIST: tuple[str, ...] = (
     "delete",
     "logout",
     "reset",
+)
+
+# Explicit read-only tool pages reachable via a visible link on an allowed page (target -> parent).
+ALLOWED_TOOL_SUBPAGES: Mapping[str, str] = MappingProxyType(
+    {
+        "internalTechtree": "internalTools",
+    }
 )
 
 

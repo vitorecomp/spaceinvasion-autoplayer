@@ -21,20 +21,23 @@ from backend.parsing import (
     parse_home_metadata,
     parse_space_pass,
     parse_synth_page,
-    parse_universe_planet_limit,
     parse_universe_research_records,
 )
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
-from backend.runtime.api.handlers._exec_nav_frames import resolve_navigate_action_source
+from backend.runtime.api.handlers._exec_nav_frames import (
+    open_navigate_tool_subpage,
+    resolve_navigate_action_source,
+)
 from backend.runtime.bridge._helpers import (
+    ALLOWED_TOOL_SUBPAGES,
     BRIDGE_RUNTIME_ERRORS,
     parse_command_int,
     redact_api_payload,
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
-from backend.runtime.bridge._ledgers_universe import record_universe_status
+from backend.runtime.bridge._ledgers_universe import ingest_universe_page_for_ctx
 from backend.runtime.bridge._space_pass import record_space_pass_observed
 from backend.runtime.bridge.specialization import observe_specialization_html
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -42,15 +45,8 @@ from backend.session.client import GameBrowserClient, RateLimitError, is_server_
 from backend.session.executor import ActionExecutor
 
 _DIRECT_URL_FALLBACK_ACTIONS: frozenset[str] = frozenset(
-    {
-        "internalStatistics",
-        "internalToplist",
-        "internalUniverse",
-        "internalSettings",
-        "internalAlienScan",
-        "internalAlienShop",
-        "internalAlienBossRanking",
-    }
+    "internalStatistics internalToplist internalUniverse internalSettings "
+    "internalAlienScan internalAlienShop internalAlienBossRanking".split()
 )
 
 
@@ -76,6 +72,8 @@ def _navigate_open_html(client: GameBrowserClient, action: str, params: Navigate
     gal_int = parse_command_int("galaxy", params.galaxy, allow_none=True, min_val=1, max_val=1000)
     sys_int = parse_command_int("system", params.system, allow_none=True, min_val=1, max_val=1000)
     call_with_optional_priority(client.ensure_in_game, priority="interactive")
+    if action in ALLOWED_TOOL_SUBPAGES:
+        return open_navigate_tool_subpage(client, action)
     if action == "internalGalaxy" and (gal_int is not None or sys_int is not None):
         return str(
             call_with_optional_priority(client.open_galaxy, galaxy=gal_int, system=sys_int, priority="interactive")
@@ -148,14 +146,13 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
 def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, html: str) -> None:
     ctx = bridge.ctx
     if html and action == "internalUniverse":
-        u_lim, u_ext = parse_universe_planet_limit(html)
-        record_universe_status(ctx, planet_limit=u_lim, shop_extra=u_ext)
+        ingest_universe_page_for_ctx(ctx, html, state=ctx.last_state, source="nav:internalUniverse")
     if html and action == "internalStatistics":
         nav_stats = parse_game_statistics(html)
         if has_game_statistics(nav_stats):
             bridge.record_game_statistics_locked(nav_stats)
             ctx.invalidate_dashboard_cache()
-    if html and action in ("internalStatistics", "internalToplist", "internalUniverse") and ctx.db is not None:
+    if html and action in ("internalStatistics", "internalToplist") and ctx.db is not None:
         nav_srv_recs = parse_universe_research_records(html)
         if nav_srv_recs:
             st_nav = ctx.last_state

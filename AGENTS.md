@@ -30,18 +30,19 @@ Guide for coding agents working in `spaceinvasion-autoplayer`. Read [docs/README
 ## Operational Rules for Agents
 
 1. **Never bypass anti-bot or auth gates**: Never attempt to solve or click through CAPTCHAs, Turnstile, or missing 2FA codes; auto-pause automation, surface a persistent UI alert (`captcha_gate`), send the optional operator webhook, and wait passively (`GET /bot_status`, zero browser calls) until the operator resolves it in Chrome and clicks Resume.
-2. **Never race a running Chrome debug session**: When `game_api` is running on `127.0.0.1:8787`, never open a second Selenium client directly against Chrome port `9222`. Query or navigate through `http://127.0.0.1:8787` so the bridge lock serializes browser actions.
+2. **Never race a running Chrome debug session**: When `game_api` is running on `127.0.0.1:8787`, never open a second Selenium client directly against Chrome port `9222`. Operator and coordinator inspections go through `http://127.0.0.1:8787` so the bridge lock serializes browser actions.
 3. **Never connect tests to live ports**: Tests must run hermetic (`unshare -r -n` / `podman unshare unshare -n`) against disposable Unix-socket PostgreSQL 16 (`tests/pg_harness.py`) and never touch live ports `8787`, `5433`, `9222`, `7900`, or `5173`.
-4. **Keep hot-reload safe**: Always write leaf dependencies (`core/`, `parsing/`, `db/`, `combat/`) **before** editing `planner/`, `session/`, `runtime/`, or `bin/` so `--reload` subprocesses never boot on broken imports.
-5. **Never leak secrets, session IDs, or scratch state**:
+4. **No worker or sub-agent requests to live services**: Swarm workers and sub-agents make no request to the live API or ports (`127.0.0.1:8787`, `5433`, `9222`, `7900`, `5173`); the only live read is the read-only PostgreSQL exception (`default_transaction_read_only=on`) when explicitly granted; nobody sends `plan` to the live API.
+5. **Keep hot-reload safe**: Always write leaf dependencies (`core/`, `parsing/`, `db/`, `combat/`) **before** editing `planner/`, `session/`, `runtime/`, or `bin/` so `--reload` subprocesses never boot on broken imports.
+6. **Never leak secrets, session IDs, or scratch state**:
    - Never read, print, or commit `.env`, `.sessions/`, `.browser_profile/`, `.agents/`, `data/`, or `logs/`.
    - Keep `sid=<token>` redaction active in `backend/core/redaction.py`.
    - Never execute `DELETE FROM` or `DROP TABLE` on PostgreSQL game tables; keep all telemetry, history, and audit ledgers strictly append-only.
-6. **Preserve SpaceInvasion Classic invariants**:
+7. **Preserve SpaceInvasion Classic invariants**:
    - No rapidfire in combat (`1:1` targeting); *Blast furnace* uses `2:1` Pig iron and is **not** boosted by *Mining technology*; **Escape flights** are invisible to Asteroid *Galaxy scanners*; Bash limit is **3/24h** on active planets and **3 plus the specialization's extra attacks / 24h** on *Spacia* (Fleeter 2/3 `+1`, Fleeter 4 `+2`, Researcher 4 `+1`; at tier 0 the live server refuses a fourth attack on a Spacia within 24 hours, seen 2026-11-18 to 2026-11-21) and exempt on yellow inactive players (unless overridden by server bash-block banners); *Recyclers* never fly `ATTACK` missions (operator's rule); a spy report whose probe was shot down hides fleet and defence (`"ships": false`) and is **not** an undefended planet: keep such targets, and targets where a battle was lost, blocked for raids (`backend/combat/raid_risk.py`, eight fleets lost on 2026-11-22).
    - Keep non-urgent *Fusion plant* upgrades in `bucket = 4` (after mines) whenever projected net energy stays comfortably positive.
    - Non-building advisories without live actionable DOM links/inputs must keep `executable_now=False`.
-7. **Keep generated references synchronized**: Whenever settings (`backend/core/settings/`) or API commands (`backend/runtime/api/`) change, run `.venv/bin/python3 scripts/generate_docs.py --write`.
+8. **Keep generated references synchronized**: Whenever settings (`backend/core/settings/`) or API commands (`backend/runtime/api/`) change, run `.venv/bin/python3 scripts/generate_docs.py --write`.
 
 ## Verification Commands
 
@@ -59,7 +60,6 @@ npm --prefix frontend test
 # Run core game invariants & unit tests (hermetic, no live ports)
 .venv/bin/pytest -v tests/invariants/ tests/unit/
 
-# Inspect live stack safely (read-only)
+# Operator / coordinator only (NEVER run by swarm workers or sub-agents; nobody sends "plan" to live API)
 curl -s http://127.0.0.1:8787/health
-curl -s -X POST http://127.0.0.1:8787/command -H 'Content-Type: application/json' -d '{"command":"plan"}'
 ```

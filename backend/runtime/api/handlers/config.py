@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 
 from backend.core.config import StrategyConfig, apply_autonomy_profile, save_strategy_config, strategy_config_from_dict
@@ -143,6 +143,7 @@ def _commit_config_update_locked(
     inc_ag: bool,
     planet_id: int | None,
     enforce_hourly_on_max_patch: bool = False,
+    updated_keys: Iterable[object] = (),
 ) -> dict[str, object]:
     if bridge.ctx.config_path is not None:
         save_strategy_config(new_cfg, bridge.ctx.config_path)
@@ -151,6 +152,11 @@ def _commit_config_update_locked(
         bridge.ctx.sweep_wake_event.set()
     if bridge.ctx.db is not None:
         bridge.ctx.db.save_strategy_config_snapshot(asdict(new_cfg))
+        merged_hand = merge_hand_set_seed_keys(
+            bridge.ctx.db.load_meta_json(CONFIG_HAND_SET_KEYS_META_KEY), updated_keys
+        )
+        if merged_hand is not None:
+            bridge.ctx.db.save_meta_json(CONFIG_HAND_SET_KEYS_META_KEY, merged_hand)
     bridge.ctx.invalidate_dashboard_cache()
     if _galaxy_scan_config_key(new_cfg) != _galaxy_scan_config_key(prev_cfg):
         bridge.ctx.smart_sweep_summary_ts = 0.0
@@ -190,12 +196,6 @@ def _handle_update_config(bridge: BridgeApiFacade, params: UpdateConfigParams) -
             if merged_cfg.autonomy_profile != next_profile
             else merged_cfg
         )
-        if bridge.ctx.db is not None:
-            merged_hand = merge_hand_set_seed_keys(
-                bridge.ctx.db.load_meta_json(CONFIG_HAND_SET_KEYS_META_KEY), raw_cfg.keys()
-            )
-            if merged_hand is not None:
-                bridge.ctx.db.save_meta_json(CONFIG_HAND_SET_KEYS_META_KEY, merged_hand)
         upd_resp = _commit_config_update_locked(
             bridge,
             prev_cfg,
@@ -204,6 +204,7 @@ def _handle_update_config(bridge: BridgeApiFacade, params: UpdateConfigParams) -
             inc_ag=inc_ag,
             planet_id=params.planet_id,
             enforce_hourly_on_max_patch=("max_actions_per_hour" in raw_cfg),
+            updated_keys=raw_cfg.keys(),
         )
 
     if not new_cfg.allow_galaxy_scan:
