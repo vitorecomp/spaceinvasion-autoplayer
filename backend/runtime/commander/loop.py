@@ -16,6 +16,7 @@ import requests
 
 from backend.core.config import StrategyConfig, load_strategy_config
 from backend.core.quiet_hours import is_quiet_hours_utc
+from backend.runtime.commander._browser_restart import maybe_trigger_scheduled_browser_restart
 from backend.runtime.commander._loop_recovery import (
     handle_api_tick_error,
     handle_unexpected_tick_error,
@@ -179,7 +180,7 @@ def _execute_and_summarize_tick(
     rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
         rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn()
     )
-    return summarize_and_log_tick(
+    sleep_s = summarize_and_log_tick(
         tick=rt_state.tick,
         mode_label="LIVE" if effective_live else "DRY-RUN",
         state=state,
@@ -197,6 +198,18 @@ def _execute_and_summarize_tick(
         quiet_hours_active=is_quiet_hours_utc(strategy_cfg.operator_quiet_hours_utc),
         enemy_spy_watch_active=snapshot.enemy_spy_watch_active,
         on_wake_computed=lambda ws, wr: report_commander_telemetry_safe(api, wake_seconds=ws, wake_reason=wr),
+    )
+    return maybe_trigger_scheduled_browser_restart(
+        api,
+        snapshot=snapshot,
+        actual_action=actual_action,
+        actual_result=actual_result,
+        outcomes=outcomes,
+        sleep_s=sleep_s,
+        eff_min_interval_s=eff_min_interval_s,
+        run_loop=run_loop,
+        effective_live=effective_live,
+        logger=logger,
     )
 
 

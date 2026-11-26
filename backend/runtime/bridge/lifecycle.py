@@ -10,6 +10,10 @@ import time
 from backend.core.alien_status import is_attack_zone_issue_text
 from backend.core.model import GameState
 from backend.core.redaction import redact_text
+from backend.runtime.bridge._browser_restart_state import (
+    hydrate_browser_restart_state,
+    serialize_browser_restart_payload,
+)
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._gate_hygiene import build_hygiene_runtime_payload, has_post_gate_deferred_syncs
@@ -117,6 +121,7 @@ class BridgeLifecycleService:
             ctx.last_buildings_fetched = bool(ap0 is not None and ap0.building_offers)
         if isinstance(rt, Mapping) and rt:
             hydrate_hostile_watch_payload(ctx, rt)
+        hydrate_browser_restart_state(ctx, rt if isinstance(rt, Mapping) else {})
         hydrate_db_auxiliary_caches(ctx, db)
 
     def persist_runtime_state(self) -> None:
@@ -128,29 +133,25 @@ class BridgeLifecycleService:
         now_wall = time.time()
         now_mono = time.monotonic()
 
-        def _mono_to_wall(mono_val: float) -> float:
-            if not math.isfinite(mono_val) or mono_val <= 0.0:
-                return 0.0
-            return round(now_wall - max(0.0, now_mono - float(mono_val)), 3)
+        def _mono_to_wall(m: float) -> float:
+            return round(now_wall - max(0.0, now_mono - float(m)), 3) if (math.isfinite(m) and m > 0.0) else 0.0
 
-        fsc_wall: dict[str, float] = {}
-        for pid, until_m in list(ctx.fleet_slot_cooldown_until.items()):
-            if math.isfinite(until_m):
-                rem = float(until_m) - now_mono
-                if rem > 0.0:
-                    fsc_wall[str(int(pid))] = round(now_wall + rem, 3)
+        def _pos_wall(v: float) -> float:
+            return round(float(v), 3) if (math.isfinite(v) and v > 0.0) else 0.0
 
+        fsc_wall = {
+            str(int(pid)): round(now_wall + (float(until_m) - now_mono), 3)
+            for pid, until_m in list(ctx.fleet_slot_cooldown_until.items())
+            if math.isfinite(until_m) and (float(until_m) - now_mono) > 0.0
+        }
         if self._prune_ledgers_fn is not None:
             self._prune_ledgers_fn(now_wall)
-
-        def _pos_wall(val: float) -> float:
-            return round(float(val), 3) if (math.isfinite(val) and val > 0.0) else 0.0
-
         serialized_buckets: dict[str, dict[str, object]] = {
             str(bk): dict(ctx.adaptive_idle_buckets[bk]) for bk in sorted(ctx.adaptive_idle_buckets.keys())
         }
+        _u_lo, _u_hi = BridgeConstants.TRANSPORT_UTIL_MIN, BridgeConstants.TRANSPORT_UTIL_MAX
         payload: dict[str, object] = {
-            "bot_control": dict(ctx.bot_control),
+            "bot_control": {k: v for k, v in ctx.bot_control.items() if k != "browser_restart_in_progress"},
             "economy_sync_timestamps": {
                 str(int(k)): round(float(v), 3)
                 for k, v in ctx.economy_sync_timestamps.items()
@@ -179,11 +180,7 @@ class BridgeLifecycleService:
             "spare_ship_spend_ledger": [dict(e) for e in ctx.spare_ship_spend_ledger],
             "infra_transport_last_spend_ts": _pos_wall(ctx.infra_transport_last_spend_ts),
             "transport_realized_utilization": round(
-                min(
-                    BridgeConstants.TRANSPORT_UTIL_MAX,
-                    max(BridgeConstants.TRANSPORT_UTIL_MIN, float(ctx.transport_realized_utilization)),
-                ),
-                4,
+                min(_u_hi, max(_u_lo, float(ctx.transport_realized_utilization))), 4
             ),
             "last_auto_ai_replan_ts": _pos_wall(ctx.last_auto_ai_replan_ts),
             "last_auto_ai_replan_reason": str(ctx.last_auto_ai_replan_reason or "")[:128],
@@ -192,6 +189,7 @@ class BridgeLifecycleService:
             "last_gate_cleared_ts": get_last_gate_cleared_ts(ctx),
             **serialize_hostile_watch_payload(ctx),
             **build_hygiene_runtime_payload(ctx, now_wall=now_wall, now_mono=now_mono),
+            **serialize_browser_restart_payload(ctx),
         }
         if isinstance(ctx.ai_planner_latched, bool):
             payload["ai_planner_latched"] = bool(ctx.ai_planner_latched)

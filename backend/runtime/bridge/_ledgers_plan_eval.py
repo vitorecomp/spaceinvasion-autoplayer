@@ -49,6 +49,7 @@ EVENT_API_BOOT: str = "api_boot"
 EVENT_AUTO_HANDOFF: str = "auto_handoff"
 EVENT_BOT_PAUSED: str = "bot_paused"
 EVENT_BOT_RESUMED: str = "bot_resumed"
+EVENT_BROWSER_RESTART: str = "browser_restart"
 EVENT_GATE_DETECTED: str = "gate_detected"
 EVENT_GATE_CLEARED: str = "gate_cleared"
 EVENT_DISCOVERY_PAUSED_REFUSALS: str = DISCOVERY_PAUSED_REFUSALS_EVENT
@@ -337,6 +338,7 @@ __all__ = [
     "EVENT_AUTO_HANDOFF",
     "EVENT_BOT_PAUSED",
     "EVENT_BOT_RESUMED",
+    "EVENT_BROWSER_RESTART",
     "EVENT_DISCOVERY_PAUSED_REFUSALS",
     "EVENT_GATE_CLEARED",
     "EVENT_GATE_DETECTED",

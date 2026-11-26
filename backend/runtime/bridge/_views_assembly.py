@@ -34,6 +34,7 @@ from backend.runtime.bridge._views_telemetry import (
     get_hourly_production_history_for_dashboard,
     get_loot_recycle_for_dashboard,
 )
+from backend.runtime.bridge.browser_restart import build_browser_restart_status
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.operator_alerts import get_operator_alerts_status
@@ -49,7 +50,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
     "specialization merchant_status teleporter operator_alerts latest_gate galaxy_sweep universe_research_max "
     "current_hourly_production loot_recycle_summary optimizer_summary config_optimizer_goals buildings_eta "
     "planet_economies furnace_toggles_24h commander_flow combat ranking db_summary "
-    "planner_status custom_planet_names".split()
+    "planner_status custom_planet_names browser_restart".split()
 )
 
 
@@ -115,6 +116,7 @@ def _assemble_dashboard_envelope(
             "specialization": get_specialization_dashboard_status(ctx),
             "teleporter": get_teleporter_status(ctx),
             "operator_alerts": get_operator_alerts_status(ctx),
+            "browser_restart": build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked())),
             "galaxy_sweep": sw_state,
             "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
             "novnc_url": ctx.novnc_url,
@@ -147,45 +149,19 @@ def _assemble_dashboard_result(
         if isinstance(v, Mapping)
     }
     res: dict[str, object] = {
-        "ok": envelope["ok"],
-        "server_boot_id": envelope["server_boot_id"],
+        **envelope,
         **ui_assets_clean,
-        "health": envelope["health"],
-        "bot_control": envelope["bot_control"],
-        "custom_planet_names": envelope["custom_planet_names"],
-        "planner_mode": envelope["planner_mode"],
-        "effective_planner_mode": envelope["effective_planner_mode"],
-        "fallback_reason": envelope["fallback_reason"],
-        "live_ai_unlocked": envelope["live_ai_unlocked"],
-        "planner_status": envelope["planner_status"],
         "config": static_val.get("config"),
         "state": static_val.get("state"),
         "plan": ag_val.get("plan", []),
         "action_graph": ag_val.get("action_graph"),
         "building_resource_requests": ag_val.get("building_resource_requests", []),
-        "manual_queue": envelope["manual_queue"],
-        "notifications": envelope["notifications"],
-        "transmitter_status": envelope["transmitter_status"],
-        "building_upgrades": envelope["building_upgrades"],
-        "synth_status": envelope["synth_status"],
-        "universe_status": envelope["universe_status"],
-        "alien_status": envelope["alien_status"],
-        "merchant_status": envelope["merchant_status"],
-        "game_statistics": envelope["game_statistics"],
-        "starbases": envelope["starbases"],
-        "space_pass_status": envelope["space_pass_status"],
-        "specialization": envelope["specialization"],
-        "teleporter": envelope["teleporter"],
-        "operator_alerts": envelope["operator_alerts"],
         "commander_flow": get_commander_flow_summary(ctx),
         "latest_gate": get_latest_gate_event(ctx),
-        "galaxy_sweep": envelope["galaxy_sweep"],
-        "universe_research_max": envelope["universe_research_max"],
         "hourly_production_history": hourly_prod_hist,
         "current_hourly_production": current_hourly_prod,
         "loot_recycle_history": loot_rec.get("history", []),
         "loot_recycle_summary": loot_rec.get("summary", {}),
-        "optimizer_summary": envelope["optimizer_summary"],
         "config_optimizer_goals": sanitize_finite_json(co_goals_raw),
         "buildings_eta": static_val.get("buildings_eta"),
         "planet_economies": planet_economies,
@@ -194,7 +170,6 @@ def _assemble_dashboard_result(
         "ranking": static_val.get("ranking"),
         "db_summary": db_summary_clean,
         "db_backend": ctx.build_db_backend_status(include_ping=False),
-        "novnc_url": envelope.get("novnc_url"),
     }
     if pad_reserve is not None:
         res["pad_reserve"] = dict(pad_reserve)

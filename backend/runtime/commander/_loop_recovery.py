@@ -87,6 +87,17 @@ def evaluate_control_gates(
             )
             rt_state.captcha_alert_logged = True
         return True, min(1.5, eff_min_interval_s)
+    if snapshot.browser_restart_in_progress:
+        if not rt_state.browser_restart_alert_logged:
+            logger.info(
+                "[CMD tick %s] Browser container restart in progress; deferring actions cleanly until browser reattaches.",
+                fmt_compact_int(rt_state.tick),
+            )
+            rt_state.browser_restart_alert_logged = True
+        return True, max(2.0, min(4.0, eff_min_interval_s))
+    if rt_state.browser_restart_alert_logged:
+        logger.info("[CMD] Browser restart finished; resuming normal tick checks.")
+        rt_state.browser_restart_alert_logged = False
     if run_loop and snapshot.paused:
         logger.info("[CMD tick %s] Paused via control UI; waiting.", fmt_compact_int(rt_state.tick))
         return True, max(3.0, min(8.0, eff_min_interval_s))

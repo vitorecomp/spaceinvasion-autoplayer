@@ -23,6 +23,7 @@ from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
 from backend.runtime.bridge._space_pass import get_space_pass_mem_status, get_space_pass_status
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
+from backend.runtime.bridge.browser_restart import build_browser_restart_status
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_mem_status, get_merchant_public_status
 from backend.runtime.bridge.operator_alerts import get_operator_alerts_status
@@ -128,10 +129,11 @@ def build_health_payload_lock_free(
         "action_batch_interval_seconds": ctx.strategy_config.action_batch_interval_seconds,
         "remaining_hourly_actions": _remaining_hourly_actions(ctx),
         "galaxy_sweep_in_progress": sweep_active,
+        "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
         "bot_control": bot_ctrl_snap,
         "db_backend": ctx.build_db_backend_status(include_ping=False),
     }
-    if include_busy_if_locked and busy:
+    if include_busy_if_locked and (busy or ctx.browser_restart.in_progress):
         payload["busy"] = True
     return sanitize_json_dict(payload)
 
@@ -281,6 +283,8 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             **dict(ctx.bot_control),
             "galaxy_sweep_in_progress": bool(ctx.sweep_in_progress),
             "galaxy_scan_blocking": _resolve_sweep_blocking(ctx, hooks),
+            "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
+            "browser_restart": build_browser_restart_status(ctx),
             "p0_escape_flight_ready": bool(p0_ready),
             "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
             "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
@@ -328,6 +332,8 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
         fallback["galaxy_sweep_in_progress"] = sw_active
         fallback["galaxy_scan_blocking"] = sw_blocking
         fallback["seconds_since_last_valid_home_observation"] = resolve_seconds_since_last_valid_home_observation(ctx)
+        fallback["browser_restart_in_progress"] = bool(ctx.browser_restart.in_progress)
+        fallback["browser_restart"] = build_browser_restart_status(ctx, mem_only=True)
         raw_fb_sw = fallback.get("galaxy_sweep")
         fb_sw = dict(raw_fb_sw) if isinstance(raw_fb_sw, Mapping) else {}
         fb_sw["in_progress"] = sw_active
@@ -356,6 +362,8 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             **bot_ctrl_snap,
             "galaxy_sweep_in_progress": sw_active,
             "galaxy_scan_blocking": sw_blocking,
+            "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
+            "browser_restart": build_browser_restart_status(ctx, mem_only=True),
             "p0_escape_flight_ready": False,
             "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
             "scanned_systems": dict(ctx.scanned_systems),

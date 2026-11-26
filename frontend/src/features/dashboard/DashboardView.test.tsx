@@ -770,4 +770,34 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(emptyContainer.querySelector("#dash-pad-reserve")).toBeNull();
     });
   });
+
+  it("renders last and next browser restart telemetry row in DashboardTelemetryPanel", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const dashWithRestart = createBaseDashboard({
+      browser_restart: {
+        enabled: true,
+        interval_hours: 8,
+        in_progress: false,
+        last_restart_ts: nowSec - 1800,
+        last_result: "restarted",
+        next_restart_ts: nowSec + 5 * 3600,
+        quiet_shifted: true,
+        quiet_note: "pulled -45m ahead of UTC quiet hours",
+        standing_save_deferring: false,
+      },
+    });
+
+    const { container } = render(
+      <SeededConsole page="dashboard" dashboard={dashWithRestart}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await waitFor(() => {
+      const row = container.querySelector("#dash-browser-restart");
+      expect(row).not.toBeNull();
+      expect(row?.textContent).toContain("BROWSER RESTART");
+      expect(row?.textContent).toContain("restarted");
+      expect(row?.textContent).toContain("pulled -45m ahead of UTC quiet hours");
+    });
+  });
 });

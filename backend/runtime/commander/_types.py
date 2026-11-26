@@ -314,6 +314,8 @@ class BotControlSnapshot:
     specialization_status: dict[str, object] | None = None
     strategy_config_raw: Mapping[str, object] | None = None
     enemy_spy_watch_active: bool = False
+    browser_restart_in_progress: bool = False
+    browser_restart: dict[str, object] | None = None
 
 
 @dataclass
@@ -324,6 +326,7 @@ class LoopRuntimeState:
     last_recovery_at: float = 0.0
     last_full_buildings_at: float = 0.0
     captcha_alert_logged: bool = False
+    browser_restart_alert_logged: bool = False
 
 
 @dataclass(frozen=True)

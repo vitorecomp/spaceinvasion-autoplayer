@@ -27,6 +27,7 @@ from backend.runtime.bridge._helpers_sig import (
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._views_health import ViewHooks, build_dashboard_embedded_health
 from backend.runtime.bridge._views_telemetry import compute_current_hourly_production, count_active_builders
+from backend.runtime.bridge.browser_restart import build_browser_restart_status
 from backend.runtime.bridge.merchant_status import get_merchant_public_status, get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 
@@ -363,6 +364,9 @@ def build_fast_dashboard_cache_key(
         sum(1 for u, _ in ctx.target_blocks.values() if u > now_wall),
         len(ctx.metal_overflow_paused_planets),
         freeze_sig_tree(ctx.game_statistics_mem),
+        bool(ctx.browser_restart.in_progress),
+        ctx.browser_restart.last_attempt_ts,
+        ctx.browser_restart.last_standing_save_launch_ts,
     )
 
 
@@ -376,6 +380,7 @@ def refresh_cached_dashboard_envelope(
         build_dashboard_embedded_health(ctx, port_open=port_open, in_game=in_game, current_url=ctx.last_url)
     )
     out["bot_control"] = sanitize_finite_json(dict(ctx.bot_control))
+    out["browser_restart"] = sanitize_finite_json(build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked())))
     if isinstance((raw_prod := out.get("current_hourly_production")), Mapping):
         now_ts = time.time()
         prod = dict(raw_prod)

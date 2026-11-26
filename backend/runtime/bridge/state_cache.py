@@ -285,7 +285,7 @@ class StateCacheService:
     def get_state(self, *, include_buildings: bool = True) -> dict[str, object]:
         """Return fresh or cached game state (acquiring browser lock only when a live refresh is needed)."""
         ctx = self._ctx
-        with ctx.lock:
+        with ctx.tracked_browser_lock:
             raise_if_automation_blocked(ctx)
             if ctx.bot_control.get("login_blocked"):
                 raise SpaceInvasionAuthError(

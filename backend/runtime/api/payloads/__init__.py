@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from backend.runtime.api.payloads._browser_restart import (
+    BrowserRestartConditionsPayload,
+    BrowserRestartScheduleSlotPayload,
+    BrowserRestartStandingSavePayload,
+    BrowserRestartStatusData,
+)
 from backend.runtime.api.payloads._registry import PAYLOAD_MODELS
 from backend.runtime.api.payloads.ai_planner import (
     AiPlannerAdaptiveStatus,
@@ -199,6 +205,10 @@ __all__ = [
     "AlienWavePageData",
     "AlienWaveSetupResponse",
     "BotControlPayload",
+    "BrowserRestartConditionsPayload",
+    "BrowserRestartScheduleSlotPayload",
+    "BrowserRestartStandingSavePayload",
+    "BrowserRestartStatusData",
     "BuildingResourceRequestItem",
     "CancelResearchInspection",
     "CancelResearchResponse",

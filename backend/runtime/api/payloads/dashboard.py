@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
+from backend.runtime.api.payloads._browser_restart import BrowserRestartStatusData as BrowserRestartStatusData
 from backend.runtime.api.payloads._events import EventCalendarData as EventCalendarData
 from backend.runtime.api.payloads._events import EventCalendarEntryData as EventCalendarEntryData
 from backend.runtime.api.payloads._events import SpecialEventItem as SpecialEventItem
@@ -58,6 +59,7 @@ class HealthPayload:
     retry_after: float = field(default=0.0, metadata=OPT)
     action_batch_interval_seconds: int = field(default=120, metadata=OPT)
     remaining_hourly_actions: int = field(default=60, metadata=OPT)
+    browser_restart_in_progress: bool = field(default=False, metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,8 @@ class BotControlPayload:
     merchant_status: MerchantStatusData | None = field(default=None, metadata=OPT)
     teleporter: TeleporterStatusData | None = field(default=None, metadata=OPT)
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
+    browser_restart_in_progress: bool = field(default=False, metadata=OPT)
+    browser_restart: BrowserRestartStatusData | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -364,6 +368,7 @@ class DashboardPayload:
     specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
     teleporter: TeleporterStatusData = field(default_factory=TeleporterStatusData, metadata=OPT)
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
+    browser_restart: BrowserRestartStatusData | None = field(default=None, metadata=OPT)
     latest_gate: GateLedgerEventData | None = field(default=None, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(

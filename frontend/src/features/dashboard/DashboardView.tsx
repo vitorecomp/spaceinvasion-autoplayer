@@ -526,6 +526,8 @@ export const DashboardView: React.FC = () => {
           starbases={dashboard?.starbases ?? null}
           spacePassClaimHold={dashboard?.space_pass_status?.claim_hold ?? null}
           padReserve={dashboard?.pad_reserve ?? null}
+          browserRestart={dashboard?.browser_restart ?? dashboard?.bot_control?.browser_restart ?? null}
+          effNowSec={effNowSec}
         />
 
         <DashboardColonyPanel

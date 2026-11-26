@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from backend.runtime.api.payloads._browser_restart import (
+    BrowserRestartConditionsPayload,
+    BrowserRestartScheduleSlotPayload,
+    BrowserRestartStandingSavePayload,
+    BrowserRestartStatusData,
+)
 from backend.runtime.api.payloads.ai_planner import (
     AiPlannerAdaptiveStatus,
     AiPlannerAdaptiveWindow24h,
@@ -242,6 +248,10 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     HealthPayload,
     OperatorAlertsStatusData,
     GateLedgerEventData,
+    BrowserRestartConditionsPayload,
+    BrowserRestartStandingSavePayload,
+    BrowserRestartScheduleSlotPayload,
+    BrowserRestartStatusData,
     BotControlPayload,
     FleetAlertItem,
     TutorialTaskItem,

@@ -63,6 +63,7 @@ class StrategyConfigData:
     max_actions_per_hour: int = field(default=60, metadata=OPT)
     tick_build_streak_max: int = field(default=2, metadata=OPT)
     page_view_limit_per_minute: int = field(default=60, metadata=OPT)
+    browser_restart_interval_hours: int = field(default=8, metadata=OPT)
     operator_alert_repeat_minutes: int = field(default=30, metadata=OPT)
     operator_alert_idle_minutes: int = field(default=60, metadata=OPT)
     operator_alert_hostile_mode: str = field(default="landed", metadata=OPT)

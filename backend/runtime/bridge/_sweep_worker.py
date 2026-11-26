@@ -47,6 +47,18 @@ def launch_background_galaxy_sweep(
 ) -> dict[str, object]:
     """Start an asynchronous galaxy sweep thread when neither CAPTCHA nor another sweep blocks it."""
     eff_mode = normalize_sweep_mode(mode)
+    if ctx.browser_restart.in_progress:
+        return sanitize_json_dict(
+            {
+                "ok": True,
+                "command": "galaxy_sweep",
+                "started": False,
+                "executed": False,
+                "browser_restart_in_progress": True,
+                "message": "Deferred galaxy sweep — browser restart in progress.",
+                "galaxy_sweep": get_state_fn(include_smart=False),
+            }
+        )
     if ctx.bot_control.get("captcha_blocked"):
         return sanitize_json_dict(
             {
@@ -131,7 +143,7 @@ def run_galaxy_sweep_worker_loop(
         chosen_mode: str | None = None
         is_manual_cycle = False
         mono_now = time.monotonic()
-        if mono_now >= next_idle_probe_mono:
+        if mono_now >= next_idle_probe_mono and not ctx.browser_restart.in_progress:
             with ctx.lock:
                 now_ts = time.time()
                 sw = get_state_fn(now_ts=now_ts, include_smart=False)

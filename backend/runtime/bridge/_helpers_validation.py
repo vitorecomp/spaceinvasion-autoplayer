@@ -25,6 +25,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "max_actions_per_hour": (1, 100_000, False),
     "tick_build_streak_max": (0, 10, False),
     "page_view_limit_per_minute": (6, 600, False),
+    "browser_restart_interval_hours": (0, 168, False),
     "operator_alert_repeat_minutes": (0, 720, False),
     "operator_alert_idle_minutes": (0, 1440, False),
     "operator_alert_loss_min_resources": (0, 1_000_000_000_000, False),

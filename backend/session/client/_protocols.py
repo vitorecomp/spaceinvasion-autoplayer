@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 import inspect
+import logging
 import math
 import re
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from selenium.common.exceptions import (
     ElementClickInterceptedException,
@@ -243,3 +245,22 @@ def call_with_optional_priority(
     if "priority" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
         return fn(*args, priority=priority, **kwargs)
     return fn(*args, **kwargs)
+
+
+@runtime_checkable
+class CdpCapableDriver(Protocol):
+    """Structural protocol for WebDriver / fake drivers supporting `execute_cdp_cmd`."""
+
+    def execute_cdp_cmd(self, cmd: str, params: dict[str, object]) -> object: ...
+
+
+def close_driver_via_cdp(driver: object, driver_lock: AbstractContextManager[object], logger: logging.Logger) -> bool:
+    """Ask Chromium to flush its profile and shut down cleanly via DevTools `Browser.close`."""
+    if not isinstance(driver, CdpCapableDriver):
+        return False
+    with driver_lock:
+        try:
+            driver.execute_cdp_cmd("Browser.close", {})
+        except SELENIUM_NAV_ERRORS as exc:
+            logger.debug("CDP Browser.close closed socket during browser shutdown: %s", exc)
+    return True

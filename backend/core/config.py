@@ -182,6 +182,7 @@ class StrategyConfig:
     max_actions_per_hour: int = 60
     tick_build_streak_max: int = 2
     page_view_limit_per_minute: int = 60
+    browser_restart_interval_hours: int = 8
     operator_alert_repeat_minutes: int = 30
     operator_alert_idle_minutes: int = 60
     operator_alert_hostile_mode: str = "landed"

@@ -330,6 +330,28 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
             "Set to 0 to disable the payback cutoff."
         ),
     ),
+    SettingSpec(
+        key="browser_restart_interval_hours",
+        title="Scheduled Browser Restart Interval (h)",
+        group="runtime",
+        kind="int",
+        default=8,
+        min_value=0,
+        max_value=168,
+        step=1,
+        unit="h",
+        control="number",
+        bounds_label="default: 8 · 0–168 h (0 = off)",
+        summary="Hours between automatic browser container restarts at safe, idle windows (0 disables).",
+        mechanics_help=(
+            "Target interval in hours between scheduled Chromium/browser container restarts (3 per day at "
+            "the default 8h rhythm). Only starts when no gates, hostile alerts, P0 actions, queued browser "
+            "work, galaxy sweeps, Merchant final sweeps, or manual queue items are active, avoids the 20m "
+            "before standing starbase saves return, prefers launching right after a standing save departs "
+            "(or within 60m fallback), and pulls a restart near operator_quiet_hours_utc up to 90m earlier "
+            "before quiet hours begin. Set to 0 to disable scheduled restarts."
+        ),
+    ),
     *ACCOUNT_END_SPECS,
     SettingSpec(
         key="ai_use_measured_travel_law",

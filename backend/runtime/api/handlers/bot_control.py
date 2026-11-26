@@ -7,6 +7,8 @@ from typing import Final
 
 from backend.db.repos.notifications import format_notification_code, parse_notification_id
 from backend.runtime.api.handlers._bridge_proto import BridgeApiFacade
+from backend.runtime.api.handlers._browser_restart import RestartBrowserParams as RestartBrowserParams
+from backend.runtime.api.handlers._browser_restart import register_browser_restart_handlers
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._commander_flow import record_commander_telemetry_for_ctx
@@ -368,3 +370,4 @@ def register_bot_control_handlers(registry: CommandRegistry[BridgeApiFacade]) ->
         summary="Record live Commander wake schedule and sweep-deferred tick events without Chrome lock.",
         params=CommanderTelemetryParams,
     )(_handle_commander_telemetry)
+    register_browser_restart_handlers(registry)

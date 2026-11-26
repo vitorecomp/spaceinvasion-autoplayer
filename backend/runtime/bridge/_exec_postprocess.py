@@ -11,16 +11,16 @@ from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction, count_in_flight_fleets_for_planet
 from backend.core.standing_save import is_standing_save_action
-from backend.core.target_blocks import cant_be_attacked_block_seconds
 from backend.planner.heuristics import AI_ALIEN_FLEET_TAG, AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG
+from backend.runtime.bridge._browser_restart_state import note_standing_save_launched
 from backend.runtime.bridge._commander_flow import merge_raid_wait_extra_details
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._escape_recall import record_escape_recall_outcome, record_p0_escape_launched
 from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_cooldown_s
 from backend.runtime.bridge._exec_preflight_cache import cache_single_system_slots
-from backend.runtime.bridge._exec_raid_record import record_executed_attack_raid
-from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_float, safe_api_int
+from backend.runtime.bridge._exec_raid_record import record_executed_attack_raid, sync_target_block_and_debris
+from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
 from backend.runtime.bridge._hostile_slot_events import record_escape_blocked_no_slot
 from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
@@ -240,45 +240,7 @@ def apply_fleet_and_target_block_effects(
                         ctx, state, planet=origin_p, slots_used=max(used_s, phys_s), slots_max=phys_s, stage="execute"
                     )
 
-    tname_f = game_data.safe_key(res.action.target_name) if res.action.target_name is not None else ""
-    m_fcoords = _COORDS_3_RE.search(tname_f)
-    f_coords = normalize_coords(m_fcoords.group(1)) if m_fcoords else ""
-    if f_coords and res.target_cooldown_seconds is not None:
-        cd_s = safe_api_float(res.target_cooldown_seconds, 0.0)
-        b_reason = bounded_api_str(
-            res.target_block_reason or res.message, default="Mission blocked by server protection"
-        )
-        if cd_s > 0.0:
-            if not res.target_is_bash_block:
-                cd_s = max(cd_s, cant_be_attacked_block_seconds(b_reason, default_seconds=cd_s))
-            now_wall = time.time()
-            until_ts = round(now_wall + cd_s, 3)
-            ctx.target_blocks[f_coords] = (until_ts, b_reason)
-            if ctx.db is not None:
-                ctx.db.record_target_block(
-                    f_coords,
-                    blocked_until_ts=until_ts,
-                    reason=b_reason,
-                    is_bash=bool(res.target_is_bash_block),
-                    ts=now_wall,
-                )
-                state_cache.refresh_raid_targets_locked(limit=100, state_override=state)
-            else:
-                ctx.raid_targets = state_cache.enrich_raid_targets(ctx.raid_targets)
-
-    if f_coords and res.clear_target_debris:
-        ctx.galaxy_debris_amounts.pop(f_coords, None)
-        if ctx.db is not None:
-            ctx.db.set_target_debris(f_coords, False)
-            state_cache.refresh_raid_targets_locked(limit=100, state_override=state)
-        else:
-            updated_rt: list[dict[str, object]] = []
-            for r_item in ctx.raid_targets:
-                c_item = dict(r_item)
-                if normalize_coords(str(c_item.get("coords") or c_item.get("target_coords") or "")) == f_coords:
-                    c_item["has_debris"] = False
-                updated_rt.append(c_item)
-            ctx.raid_targets = tuple(updated_rt)
+    sync_target_block_and_debris(ctx, state_cache, state, res)
 
 
 def apply_raid_transport_ship_colony_effects(
@@ -295,6 +257,8 @@ def apply_raid_transport_ship_colony_effects(
     record_executed_attack_raid(ctx, state_cache, state, res)
     record_p0_escape_launched(ctx, state, res)
     record_escape_recall_outcome(ctx, state, res, dry_run=False)
+    if res.executed and not res.dry_run and is_standing_save_action(res.action):
+        note_standing_save_launched(ctx)
 
     if res.executed and res.action.kind == "TRANSPORT" and hooks.on_record_transport_dispatch is not None:
         orig_tr = normalize_coords(str(res.action.planet_coords or ""))

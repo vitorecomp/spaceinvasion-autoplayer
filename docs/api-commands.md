@@ -65,6 +65,7 @@ Generated automatically from `CommandRegistry`.
 | `rename_planet` | No | Yes | `RenamePlanetParams` | Set or clear custom display names for one or more owned planets. |
 | `research` | Yes | Yes | `ResearchParams` | Start a research upgrade on the specified planet. |
 | `resolve_field_conflict` | No | Yes | `ResolveFieldConflictParams` | Resolve a pending colony field-capacity conflict. |
+| `restart_browser` | No | Yes | `RestartBrowserParams` | Inspect the 4 preconditions or safely restart the browser container via CDP Browser.close. |
 | `scan_galaxy` | Yes | Yes | `ScanGalaxyParams` | Scan a single galaxy sector and persist slots and debris fields. |
 | `scanned_sectors` | No | No | `ScannedSectorsParams` | List scanned sectors, galaxy stats, and smart sweep queue. |
 | `ship_ledger` | No | No | `ShipLedgerParams` | List chronological Built, Combat-Lost, and Settled ships with per-hull totals. |
@@ -732,6 +733,17 @@ Resolve a pending colony field-capacity conflict.
 | `sync` | `object` | No | `False` | — |
 | `candidate_building_key` | `object` | No | `None` | — |
 | `building_key` | `object` | No | `None` | — |
+
+## `restart_browser`
+
+Inspect the 4 preconditions or safely restart the browser container via CDP Browser.close.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `dry_run` | `bool` | No | `True` | — |
+| `background` | `bool` | No | `False` | — |
+| `reason` | `str` | No | `'manual'` | — |
+| `ignore_boot_cooldown` | `bool` | No | `False` | — |
 
 ## `scan_galaxy`
 

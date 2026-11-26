@@ -149,6 +149,11 @@ def parse_bot_control_snapshot(
     specialization_status = {str(k): v for k, v in raw_spec.items()} if isinstance(raw_spec, Mapping) else None
     raw_scfg = bot_ctrl.get("strategy_config")
     strategy_config_raw = raw_scfg if isinstance(raw_scfg, Mapping) else None
+    raw_br = bot_ctrl.get("browser_restart")
+    browser_restart = {str(k): v for k, v in raw_br.items()} if isinstance(raw_br, Mapping) else None
+    br_in_progress = bool(bot_ctrl.get("browser_restart_in_progress", False)) or bool(
+        browser_restart is not None and browser_restart.get("in_progress")
+    )
 
     return BotControlSnapshot(
         captcha_blocked=captcha_blocked,
@@ -173,6 +178,8 @@ def parse_bot_control_snapshot(
         specialization_status=specialization_status,
         strategy_config_raw=strategy_config_raw,
         enemy_spy_watch_active=bool(bot_ctrl.get("enemy_spy_watch_active", False)),
+        browser_restart_in_progress=br_in_progress,
+        browser_restart=browser_restart,
     )
 
 

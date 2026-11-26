@@ -698,6 +698,7 @@ export interface StrategyConfigData {
   max_actions_per_hour?: number;
   tick_build_streak_max?: number;
   page_view_limit_per_minute?: number;
+  browser_restart_interval_hours?: number;
   operator_alert_repeat_minutes?: number;
   operator_alert_idle_minutes?: number;
   operator_alert_hostile_mode?: string;
@@ -1470,6 +1471,7 @@ export interface HealthPayload {
   retry_after?: number;
   action_batch_interval_seconds?: number;
   remaining_hourly_actions?: number;
+  browser_restart_in_progress?: boolean;
   [key: string]: any;
 }
 
@@ -1496,6 +1498,64 @@ export interface GateLedgerEventData {
   [key: string]: any;
 }
 
+export interface BrowserRestartConditionsPayload {
+  no_open_gates?: boolean;
+  no_hostile_or_p0_due?: boolean;
+  no_browser_work_or_sweep?: boolean;
+  cooldown_and_interval_safe?: boolean;
+}
+
+export interface BrowserRestartStandingSavePayload {
+  active?: boolean;
+  in_flight_count?: number;
+  soonest_returning_seconds?: number | null;
+  returning_within_20m?: boolean;
+  waiting_to_relaunch?: boolean;
+  last_launch_ts?: number | null;
+  in_post_launch_window?: boolean;
+}
+
+export interface BrowserRestartScheduleSlotPayload {
+  nominal_ts?: number;
+  effective_ts?: number;
+  utc_time?: string;
+  quiet_shifted?: boolean;
+  in_quiet_window?: boolean;
+  note?: string;
+}
+
+export interface BrowserRestartStatusData {
+  enabled?: boolean;
+  interval_hours?: number;
+  in_progress?: boolean;
+  conditions?: BrowserRestartConditionsPayload;
+  all_conditions_hold?: boolean;
+  manual_eligible?: boolean;
+  scheduled_due?: boolean;
+  scheduled_ready?: boolean;
+  standing_save_deferring?: boolean;
+  standing_save?: BrowserRestartStandingSavePayload;
+  standing_save_deadline_ts?: number | null;
+  paused?: boolean;
+  boot_ts?: number | null;
+  timer_anchor_ts?: number | null;
+  nominal_due_ts?: number | null;
+  next_restart_ts?: number | null;
+  quiet_shifted?: boolean;
+  quiet_note?: string;
+  quiet_hours_active_now?: boolean;
+  daily_schedule_preview?: BrowserRestartScheduleSlotPayload[];
+  blockers?: string[];
+  reason?: string | null;
+  last_restart_ts?: number | null;
+  last_attempt_ts?: number | null;
+  last_result?: string | null;
+  last_reason?: string | null;
+  last_elapsed_seconds?: number | null;
+  last_pages_loaded?: number;
+  last_error?: string | null;
+}
+
 export interface BotControlPayload {
   paused?: boolean;
   mode_override?: string | null;
@@ -1513,6 +1573,8 @@ export interface BotControlPayload {
   merchant_status?: MerchantStatusData | null;
   teleporter?: TeleporterStatusData | null;
   operator_alerts?: OperatorAlertsStatusData | null;
+  browser_restart_in_progress?: boolean;
+  browser_restart?: BrowserRestartStatusData | null;
   [key: string]: any;
 }
 
@@ -2116,6 +2178,7 @@ export interface DashboardPayload {
   specialization?: SpecializationStatusData | null;
   teleporter?: TeleporterStatusData;
   operator_alerts?: OperatorAlertsStatusData | null;
+  browser_restart?: BrowserRestartStatusData | null;
   latest_gate?: GateLedgerEventData | null;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
@@ -3642,6 +3705,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "d"
         },
         {
+          "key": "browser_restart_interval_hours",
+          "id": "cfg-browser_restart_interval_hours",
+          "title": "Scheduled Browser Restart Interval (h)",
+          "boundsLabel": "default: 8 · 0–168 h (0 = off)",
+          "description": "Target interval in hours between scheduled Chromium/browser container restarts (3 per day at the default 8h rhythm). Only starts when no gates, hostile alerts, P0 actions, queued browser work, galaxy sweeps, Merchant final sweeps, or manual queue items are active, avoids the 20m before standing starbase saves return, prefers launching right after a standing save departs (or within 60m fallback), and pulls a restart near operator_quiet_hours_utc up to 90m earlier before quiet hours begin. Set to 0 to disable scheduled restarts.",
+          "control": "number",
+          "defaultValue": 8,
+          "min": 0,
+          "max": 168,
+          "step": 1,
+          "unit": "h"
+        },
+        {
           "key": "account_end_utc",
           "id": "cfg-account_end_utc",
           "title": "Account End Date (UTC)",
@@ -3836,6 +3912,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_mutation_rate",
     "planner_valuation",
     "payback_window_days",
+    "browser_restart_interval_hours",
     "account_end_utc",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
@@ -3956,6 +4033,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,
     "payback_window_days": 14.0,
+    "browser_restart_interval_hours": 8,
     "transport_dispatch_delay_minutes": 30.0
   },
   "text_defaults": {

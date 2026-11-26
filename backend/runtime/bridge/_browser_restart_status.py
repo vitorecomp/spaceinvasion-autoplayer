@@ -1,0 +1,120 @@
+"""Lock-free status, blockers summary, and page-ledger helpers for browser restarts."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+import time
+
+from backend.core.browser_restart import evaluate_browser_restart_readiness
+from backend.core.model import GameState, PlannedAction
+from backend.core.page_purpose import PAGE_LEDGER
+from backend.core.standing_save import is_standing_save_action
+from backend.planner._standing_save import plan_standing_starbase_save_actions
+from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int
+from backend.runtime.bridge.merchant_status import get_merchant_mem_status, get_merchant_status
+from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
+
+
+def ledger_restart_pages() -> int:
+    """Return cumulative browser-restart game page count tracked in `PAGE_LEDGER`."""
+    by_p = PAGE_LEDGER.snapshot().get("by_purpose")
+    return max(0, safe_api_int(by_p.get("browser_restart"), 0)) if isinstance(by_p, Mapping) else 0
+
+
+def blockers_summary(status: Mapping[str, object]) -> str:
+    """Join human-readable restart blockers into a concise status string."""
+    raw = status.get("blockers")
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        return ""
+    return "; ".join(str(b) for b in raw if b)
+
+
+def _collect_restart_relevant_actions(ctx: BridgeContext, state: GameState | None, *, now_ts: float) -> list[object]:
+    actions: list[object] = []
+    cached = ctx.dash_plan_cache_val
+    if cached is not None and isinstance(cached[0], list):
+        for act in cached[0]:
+            if isinstance(act, PlannedAction) and (
+                str(act.priority or "").strip().upper() == "P0" or is_standing_save_action(act)
+            ):
+                actions.append(act)
+    if state is not None:
+        standing = plan_standing_starbase_save_actions(state, ctx.strategy_config, now_ts=now_ts)
+        seen_pids = {
+            (act.kind, act.planet_id)
+            for act in actions
+            if isinstance(act, PlannedAction) and is_standing_save_action(act)
+        }
+        for s_act in standing:
+            if (s_act.kind, s_act.planet_id) not in seen_pids:
+                actions.append(s_act)
+    return actions
+
+
+def build_browser_restart_status(
+    ctx: BridgeContext,
+    *,
+    reason: str = "scheduled",
+    ignore_boot_cooldown: bool = False,
+    mem_only: bool = False,
+    now_ts: float | None = None,
+) -> dict[str, object]:
+    """Build lock-free status, 4 condition booleans, standing-save window, and timestamps."""
+    now = time.time() if now_ts is None else float(now_ts)
+    br = ctx.browser_restart
+    bc = ctx.bot_control
+    cfg = ctx.strategy_config
+    state = ctx.last_state
+
+    pending_mq = 0
+    if not mem_only and ctx.db is not None:
+        try:
+            pending_mq = len(ctx.db.get_manual_queue(status="pending", limit=200))
+        except BRIDGE_RUNTIME_ERRORS:
+            pending_mq = 0
+    merch = get_merchant_mem_status(ctx, now_ts=now) if mem_only else get_merchant_status(ctx, now_ts=now)
+    direct_lock_other = 1 if (ctx.lock.locked() and ctx.inflight_browser_waiters == 0 and not br.in_progress) else 0
+    other_waiters = max(0, int(ctx.inflight_browser_waiters)) + direct_lock_other
+    relevant_actions = _collect_restart_relevant_actions(ctx, state, now_ts=now)
+
+    ready = evaluate_browser_restart_readiness(
+        now_ts=now,
+        boot_ts=br.boot_ts,
+        timer_anchor_ts=br.timer_anchor_ts,
+        last_restart_ts=br.last_restart_ts,
+        last_attempt_ts=br.last_attempt_ts,
+        last_result=br.last_result,
+        interval_hours=cfg.browser_restart_interval_hours,
+        quiet_hours_utc=cfg.operator_quiet_hours_utc,
+        captcha_blocked=bool(bc.get("captcha_blocked")),
+        login_blocked=bool(bc.get("login_blocked")),
+        universe_mismatch_blocked=is_universe_mismatch_blocked(ctx),
+        paused=bool(bc.get("paused")),
+        in_progress=bool(br.in_progress),
+        inflight_browser_other_waiters=other_waiters,
+        galaxy_sweep_running=bool(ctx.sweep_in_progress),
+        pending_manual_queue_count=pending_mq,
+        merchant_status=merch,
+        state=state,
+        actions=relevant_actions,
+        allow_fleetsave=bool(cfg.allow_fleetsave),
+        starbase_standing_save_enabled=bool(cfg.starbase_standing_save_enabled),
+        starbase_save_min_docked=int(cfg.starbase_save_min_docked),
+        last_standing_save_launch_ts=br.last_standing_save_launch_ts,
+        ignore_boot_cooldown=ignore_boot_cooldown,
+    )
+    return {
+        **ready,
+        "reason": str(reason or "scheduled"),
+        "last_restart_ts": round(br.last_restart_ts, 3) if br.last_restart_ts > 0.0 else None,
+        "last_attempt_ts": round(br.last_attempt_ts, 3) if br.last_attempt_ts > 0.0 else None,
+        "last_result": br.last_result or None,
+        "last_reason": br.last_reason or None,
+        "last_elapsed_seconds": br.last_elapsed_seconds,
+        "last_pages_loaded": br.last_pages_loaded,
+        "last_error": br.last_error or None,
+    }
+
+
+__all__ = ["blockers_summary", "build_browser_restart_status", "ledger_restart_pages"]

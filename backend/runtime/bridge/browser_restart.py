@@ -1,0 +1,361 @@
+"""Scheduled and on-demand browser container restart orchestration and readiness status."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+import threading
+import time
+
+from backend.core.browser_restart import BROWSER_RESTART_PORT_WAIT_TIMEOUT_SECONDS
+from backend.core.model import GameState
+from backend.core.page_purpose import RANK_ACTION, command_context, page_purpose
+from backend.runtime.bridge._browser_restart_state import (
+    handle_restart_failure,
+    hydrate_browser_restart_state,
+    note_standing_save_launched,
+    record_restart_success,
+    serialize_browser_restart_payload,
+)
+from backend.runtime.bridge._browser_restart_status import (
+    blockers_summary,
+    build_browser_restart_status,
+    ledger_restart_pages,
+)
+from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._helpers import (
+    BRIDGE_RUNTIME_ERRORS,
+    bounded_api_str,
+    sanitize_json_dict,
+)
+from backend.runtime.bridge.lifecycle import BridgeLifecycleService
+from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.universe_guard import UniverseMismatchError, verify_or_stamp_live_universe
+from backend.session._browser_restart import (
+    clear_browser_restart_sentinel,
+    close_browser_via_client_cdp,
+    read_browser_container_boot_id,
+    read_cdp_version_info,
+    restart_sentinel_paths,
+    verify_client_game_ready,
+    wait_for_browser_restart_reopen,
+    write_browser_restart_sentinel,
+)
+from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.client import RateLimitError
+
+_RESTART_RUNTIME_ERRORS: tuple[type[BaseException], ...] = (
+    AntiBotChallengeError,
+    SpaceInvasionAuthError,
+    UniverseMismatchError,
+    RateLimitError,
+    *BRIDGE_RUNTIME_ERRORS,
+)
+
+
+def _perform_restart_recovery_locked(
+    ctx: BridgeContext,
+    state_cache: StateCacheService,
+) -> tuple[GameState, str | None, int]:
+    before_pages = ledger_restart_pages()
+    with command_context("browser_restart"), page_purpose("browser_restart", rank=RANK_ACTION):
+        ctx.ensure_session_fn()
+        with ctx.client_factory(ctx.debug_port) as client:
+            snap, cur_url = verify_client_game_ready(client)
+        verify_or_stamp_live_universe(ctx, snap)
+        if cur_url:
+            ctx.last_url = cur_url
+        state_cache.record_state(
+            snap,
+            fetched_buildings=False,
+            fetched_research=False,
+            fetched_shipyard=False,
+            fetched_home=False,
+            observed_active_planet=False,
+            update_snapshot_ts=False,
+        )
+    after_pages = ledger_restart_pages()
+    return snap, cur_url, max(0, after_pages - before_pages)
+
+
+def _run_locked_restart_sequence(
+    ctx: BridgeContext,
+    state_cache: StateCacheService,
+    lifecycle: BridgeLifecycleService,
+    *,
+    reason: str,
+    wait_timeout_s: float,
+    poll_s: float,
+    sleep_fn: Callable[[float], None],
+    monotonic_fn: Callable[[], float],
+    version_fn: Callable[[int, str], dict[str, str] | None] | None,
+    now_ts: float | None,
+) -> dict[str, object]:
+    start_m = monotonic_fn()
+    attempt_ts = float(now_ts) if now_ts is not None else time.time()
+    req_path, boot_id_path = restart_sentinel_paths(ctx.sessions_dir, ctx.account)
+    pre_boot_id = read_browser_container_boot_id(boot_id_path)
+    eff_ver_fn = version_fn or (lambda p, h: read_cdp_version_info(p, h, timeout=1.5))
+    pre_ver = eff_ver_fn(ctx.debug_port, ctx.debug_host)
+    pre_ws = str(pre_ver.get("webSocketDebuggerUrl") or "") if isinstance(pre_ver, Mapping) else ""
+    pre_port_open = bool(ctx.is_browser_port_open() or (pre_ver is not None))
+    pages_loaded = 0
+
+    try:
+        write_browser_restart_sentinel(
+            req_path, account=ctx.account, reason=reason, boot_id_before=pre_boot_id, ts=attempt_ts
+        )
+        with ctx.client_factory(ctx.debug_port) as client:
+            close_browser_via_client_cdp(client)
+
+        reopened, container_restarted, wait_err = wait_for_browser_restart_reopen(
+            host=ctx.debug_host,
+            port=ctx.debug_port,
+            pre_ws_url=pre_ws,
+            pre_boot_id=pre_boot_id,
+            req_path=req_path,
+            boot_id_path=boot_id_path,
+            pre_port_open=pre_port_open,
+            timeout_s=wait_timeout_s,
+            poll_s=poll_s,
+            port_open_fn=lambda _p, _h: ctx.is_browser_port_open(),
+            version_fn=eff_ver_fn,
+            sleep_fn=sleep_fn,
+            monotonic_fn=monotonic_fn,
+        )
+        if not reopened:
+            raise SpaceInvasionAuthError(wait_err or "Browser debug port did not reopen after Browser.close.")
+
+        clear_browser_restart_sentinel(req_path)
+        _snap, _url, pages_loaded = _perform_restart_recovery_locked(ctx, state_cache)
+        elapsed_s = max(0.0, monotonic_fn() - start_m)
+        end_ts = (attempt_ts + elapsed_s) if now_ts is not None else time.time()
+        return record_restart_success(
+            ctx,
+            lifecycle,
+            reason=reason,
+            elapsed_s=elapsed_s,
+            pages_loaded=pages_loaded,
+            container_restarted=container_restarted,
+            end_ts=end_ts,
+        )
+    except _RESTART_RUNTIME_ERRORS as exc:
+        clear_browser_restart_sentinel(req_path)
+        elapsed_s = max(0.0, monotonic_fn() - start_m)
+        end_ts = (attempt_ts + elapsed_s) if now_ts is not None else time.time()
+        return handle_restart_failure(
+            ctx,
+            lifecycle,
+            exc=exc,
+            reason=reason,
+            elapsed_s=elapsed_s,
+            pages_loaded=pages_loaded,
+            now_ts=end_ts,
+        )
+
+
+def _run_and_release_locked(
+    ctx: BridgeContext,
+    state_cache: StateCacheService,
+    lifecycle: BridgeLifecycleService,
+    *,
+    reason: str,
+    wait_timeout_s: float,
+    poll_s: float,
+    sleep_fn: Callable[[float], None],
+    monotonic_fn: Callable[[], float],
+    version_fn: Callable[[int, str], dict[str, str] | None] | None,
+    publish_fn: Callable[[], object] | None,
+    now_ts: float | None,
+) -> dict[str, object]:
+    try:
+        return _run_locked_restart_sequence(
+            ctx,
+            state_cache,
+            lifecycle,
+            reason=reason,
+            wait_timeout_s=wait_timeout_s,
+            poll_s=poll_s,
+            sleep_fn=sleep_fn,
+            monotonic_fn=monotonic_fn,
+            version_fn=version_fn,
+            now_ts=now_ts,
+        )
+    finally:
+        with ctx.state_lock:
+            ctx.browser_restart.in_progress = False
+            ctx.bot_control.pop("browser_restart_in_progress", None)
+        ctx.lock.release()
+        if publish_fn is not None:
+            publish_fn()
+
+
+def _blocked_response(status: Mapping[str, object], *, dry_run: bool, message: str) -> dict[str, object]:
+    return sanitize_json_dict(
+        {
+            "ok": True,
+            "command": "restart_browser",
+            "dry_run": dry_run,
+            "executed": False,
+            "started": False,
+            "eligible": bool(status.get("manual_eligible")) if dry_run else False,
+            "message": message,
+            "browser_restart": dict(status),
+            **dict(status),
+        }
+    )
+
+
+def _claim_restart_lock_and_start(
+    ctx: BridgeContext,
+    state_cache: StateCacheService,
+    lifecycle: BridgeLifecycleService,
+    *,
+    norm_reason: str,
+    background: bool,
+    ignore_boot_cooldown: bool,
+    wait_timeout_s: float,
+    poll_s: float,
+    sleep_fn: Callable[[float], None],
+    monotonic_fn: Callable[[], float],
+    version_fn: Callable[[int, str], dict[str, str] | None] | None,
+    publish_fn: Callable[[], object] | None,
+    now_ts: float | None,
+) -> dict[str, object]:
+    if not ctx.lock.acquire(blocking=False):
+        snap_st = build_browser_restart_status(
+            ctx, reason=norm_reason, ignore_boot_cooldown=ignore_boot_cooldown, mem_only=True, now_ts=now_ts
+        )
+        return _blocked_response(snap_st, dry_run=False, message="Browser restart blocked: browser lock is busy.")
+
+    with ctx.state_lock:
+        if ctx.browser_restart.in_progress or ctx.inflight_browser_waiters > 0 or bool(ctx.sweep_in_progress):
+            ctx.lock.release()
+            snap_st = build_browser_restart_status(
+                ctx, reason=norm_reason, ignore_boot_cooldown=ignore_boot_cooldown, mem_only=True, now_ts=now_ts
+            )
+            return _blocked_response(
+                snap_st, dry_run=False, message="Browser restart blocked: concurrent browser work appeared."
+            )
+        ctx.browser_restart.in_progress = True
+        ctx.bot_control["browser_restart_in_progress"] = True
+    if publish_fn is not None:
+        publish_fn()
+
+    kwargs_run: dict[str, object] = {
+        "reason": norm_reason,
+        "wait_timeout_s": wait_timeout_s,
+        "poll_s": poll_s,
+        "sleep_fn": sleep_fn,
+        "monotonic_fn": monotonic_fn,
+        "version_fn": version_fn,
+        "publish_fn": publish_fn,
+        "now_ts": now_ts,
+    }
+    if background:
+        threading.Thread(
+            target=_run_and_release_locked,
+            args=(ctx, state_cache, lifecycle),
+            kwargs=kwargs_run,
+            name="spaceinvasion-browser-restart",
+            daemon=True,
+        ).start()
+        in_prog = build_browser_restart_status(ctx, reason=norm_reason, mem_only=True, now_ts=now_ts)
+        return sanitize_json_dict(
+            {
+                "ok": True,
+                "command": "restart_browser",
+                "dry_run": False,
+                "executed": False,
+                "accepted": True,
+                "started": True,
+                "in_progress": True,
+                "reason": norm_reason,
+                "message": "Browser restart started in background.",
+                "browser_restart": in_prog,
+                **in_prog,
+            }
+        )
+
+    return _run_and_release_locked(
+        ctx,
+        state_cache,
+        lifecycle,
+        reason=norm_reason,
+        wait_timeout_s=wait_timeout_s,
+        poll_s=poll_s,
+        sleep_fn=sleep_fn,
+        monotonic_fn=monotonic_fn,
+        version_fn=version_fn,
+        publish_fn=publish_fn,
+        now_ts=now_ts,
+    )
+
+
+def execute_browser_restart(
+    ctx: BridgeContext,
+    state_cache: StateCacheService,
+    lifecycle: BridgeLifecycleService,
+    *,
+    reason: str = "manual",
+    dry_run: bool = True,
+    background: bool = False,
+    ignore_boot_cooldown: bool = False,
+    wait_timeout_s: float = BROWSER_RESTART_PORT_WAIT_TIMEOUT_SECONDS,
+    poll_s: float = 0.5,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+    version_fn: Callable[[int, str], dict[str, str] | None] | None = None,
+    publish_fn: Callable[[], object] | None = None,
+    now_ts: float | None = None,
+) -> dict[str, object]:
+    """Evaluate restart readiness or execute a safe CDP browser container restart under `ctx.lock`."""
+    norm_reason = bounded_api_str(reason or "manual", default="manual").strip().lower()[:64] or "manual"
+    status = build_browser_restart_status(
+        ctx,
+        reason=norm_reason,
+        ignore_boot_cooldown=ignore_boot_cooldown,
+        now_ts=now_ts,
+    )
+    blockers_txt = blockers_summary(status)
+    if dry_run:
+        msg = (
+            "Dry-run: all restart conditions hold."
+            if status.get("manual_eligible")
+            else f"Dry-run blocked: {blockers_txt}"
+        )
+        return _blocked_response(status, dry_run=True, message=msg)
+
+    can_start = (
+        bool(status.get("scheduled_ready")) if norm_reason == "scheduled" else bool(status.get("manual_eligible"))
+    )
+    if not can_start:
+        return _blocked_response(
+            status,
+            dry_run=False,
+            message=f"Browser restart blocked: {blockers_txt or 'restart preconditions not met'}",
+        )
+
+    return _claim_restart_lock_and_start(
+        ctx,
+        state_cache,
+        lifecycle,
+        norm_reason=norm_reason,
+        background=background,
+        ignore_boot_cooldown=ignore_boot_cooldown,
+        wait_timeout_s=wait_timeout_s,
+        poll_s=poll_s,
+        sleep_fn=sleep_fn,
+        monotonic_fn=monotonic_fn,
+        version_fn=version_fn,
+        publish_fn=publish_fn,
+        now_ts=now_ts,
+    )
+
+
+__all__ = [
+    "build_browser_restart_status",
+    "execute_browser_restart",
+    "hydrate_browser_restart_state",
+    "note_standing_save_launched",
+    "serialize_browser_restart_payload",
+]

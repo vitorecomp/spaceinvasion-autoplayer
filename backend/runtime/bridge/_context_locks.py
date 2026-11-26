@@ -1,0 +1,95 @@
+"""Tracked browser-lock waiter wrapper and default browser factory builders for `BridgeContext`."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from pathlib import Path
+import threading
+from typing import Protocol
+
+from backend.core.config import StrategyConfig
+from backend.runtime.bridge._helpers import ensure_debug_browser_ready, safe_api_int
+from backend.session.client import GameBrowserClient, PageViewLimiter
+
+ClientFactory = Callable[[int], AbstractContextManager[GameBrowserClient]]
+
+
+class _WaiterLockTarget(Protocol):
+    lock: threading.Lock
+    state_lock: threading.RLock
+    inflight_browser_waiters: int
+
+
+class TrackedBrowserLock:
+    """Context manager tracking queued/active non-restart browser callers across `ctx.lock`."""
+
+    def __init__(self, target: _WaiterLockTarget) -> None:
+        self._target = target
+
+    def __enter__(self) -> None:
+        with self._target.state_lock:
+            self._target.inflight_browser_waiters += 1
+        acquired = False
+        try:
+            acquired = self._target.lock.acquire()
+        finally:
+            if not acquired:
+                with self._target.state_lock:
+                    self._target.inflight_browser_waiters = max(0, self._target.inflight_browser_waiters - 1)
+
+    def __exit__(self, *_exc: object) -> None:
+        try:
+            self._target.lock.release()
+        finally:
+            with self._target.state_lock:
+                self._target.inflight_browser_waiters = max(0, self._target.inflight_browser_waiters - 1)
+
+
+def build_default_browser_factories(
+    *,
+    debug_host: str,
+    debug_port: int,
+    env_file: Path,
+    account: str,
+    page_limiter: PageViewLimiter,
+    max_limiter_wait: float,
+    client_factory: ClientFactory | None,
+    ensure_session_fn: Callable[[], None] | None,
+) -> tuple[ClientFactory, Callable[[], None]]:
+    """Return explicit client factory and session-ensure callbacks for `BridgeContext`."""
+
+    def _default_client_factory(port: int) -> AbstractContextManager[GameBrowserClient]:
+        if debug_host == "127.0.0.1":
+            return GameBrowserClient.attach(port=port, page_limiter=page_limiter, max_limiter_wait=max_limiter_wait)
+        return GameBrowserClient.attach(
+            port=port, host=debug_host, page_limiter=page_limiter, max_limiter_wait=max_limiter_wait
+        )
+
+    def _default_ensure_session() -> None:
+        if debug_host == "127.0.0.1":
+            ensure_debug_browser_ready(debug_port=debug_port, env_file=env_file, account=account)
+        else:
+            ensure_debug_browser_ready(debug_port=debug_port, debug_host=debug_host, env_file=env_file, account=account)
+
+    return client_factory or _default_client_factory, ensure_session_fn or _default_ensure_session
+
+
+def configure_page_limiter_from_config(page_limiter: PageViewLimiter, cfg: StrategyConfig) -> None:
+    """Apply `StrategyConfig.page_view_limit_per_minute` rate & delay bounds to `PageViewLimiter`."""
+    limit = max(6, min(600, safe_api_int(cfg.page_view_limit_per_minute, 60)))
+    if limit <= 24:
+        delay_range = (0.9, 1.8)
+    else:
+        scale = min(1.0, 24.0 / float(limit))
+        delay_range = (max(0.25, round(0.9 * scale, 2)), max(0.45, round(1.8 * scale, 2)))
+    reserve = min(6, max(1, limit // 4))
+    page_limiter.configure(max_views_per_minute=limit, min_delay_range=delay_range, reserved_interactive_views=reserve)
+
+
+__all__ = [
+    "ClientFactory",
+    "TrackedBrowserLock",
+    "build_default_browser_factories",
+    "configure_page_limiter_from_config",
+]

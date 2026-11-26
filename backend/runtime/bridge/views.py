@@ -18,14 +18,8 @@ from backend.runtime.bridge._helpers import sanitize_finite_json
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
-from backend.runtime.bridge._views_assembly import (
-    build_dashboard_payload_from_state,
-    extract_snapshot_sections,
-)
-from backend.runtime.bridge._views_cache import (
-    build_fast_dashboard_cache_key,
-    refresh_cached_dashboard_envelope,
-)
+from backend.runtime.bridge._views_assembly import build_dashboard_payload_from_state, extract_snapshot_sections
+from backend.runtime.bridge._views_cache import build_fast_dashboard_cache_key, refresh_cached_dashboard_envelope
 from backend.runtime.bridge._views_health import (
     ViewHooks,
     build_bot_control_busy_fallback,
@@ -33,6 +27,7 @@ from backend.runtime.bridge._views_health import (
     build_health_payload_lock_free,
     probe_health_with_client_locked,
 )
+from backend.runtime.bridge.browser_restart import build_browser_restart_status
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.bridge.planet_names import PlanetNameService
@@ -213,7 +208,7 @@ class DashboardViewService:
         """Serve `/bot_status` lock-free when busy and under `ctx.state_lock` when idle."""
         ctx = self._ctx
         evaluate_operator_alerts(ctx)
-        if ctx.lock.locked():
+        if ctx.lock.locked() or ctx.browser_restart.in_progress:
             return build_bot_control_busy_fallback(ctx)
         with ctx.state_lock:
             return build_bot_control_payload_locked(ctx, self._hooks)
@@ -230,7 +225,8 @@ class DashboardViewService:
             and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
         )
         current_url: object = ctx.last_url
-        if port_open and rate_rem <= 0.0 and not cap_blocked and not sweep_blocking:
+        can_probe = port_open and rate_rem <= 0.0 and not cap_blocked and not sweep_blocking
+        if can_probe and not ctx.browser_restart.in_progress:
             fast_resume = is_post_gate_fast_resume(ctx)
             if fast_resume and ctx.last_state is not None and (time.monotonic() - ctx.last_snapshot_at) <= 60.0:
                 return port_open, True, current_url, sweep_blocking
@@ -279,6 +275,7 @@ class DashboardViewService:
         if isinstance(cached_dash, Mapping):
             fallback: dict[str, object] = dict(cached_dash)
             fallback["bot_control"] = sanitize_finite_json(dict(ctx.bot_control))
+            fallback["browser_restart"] = sanitize_finite_json(build_browser_restart_status(ctx, mem_only=True))
             fallback["busy"] = True
             return fallback
         with ctx.state_lock:
@@ -308,7 +305,7 @@ class DashboardViewService:
         """Return full legacy dashboard payload (lock-free on `refresh=False`, browser fetch on `refresh=True`)."""
         ctx = self._ctx
         if not refresh:
-            if ctx.lock.locked():
+            if ctx.lock.locked() or ctx.browser_restart.in_progress:
                 return self._dashboard_busy_fallback()
 
             if (ctx.last_state is None or ctx.last_snapshot_at < 0.0) and ctx.lock.acquire(blocking=False):
@@ -355,7 +352,7 @@ class DashboardViewService:
                 self._hooks.on_maybe_trigger_ai_drift_replan()
             return result
 
-        with ctx.lock:
+        with ctx.tracked_browser_lock:
             port_open, in_game, current_url, sweep_blocking = self._fetch_live_dashboard_snapshot_locked()
             with ctx.state_lock:
                 result = build_dashboard_payload_from_state(

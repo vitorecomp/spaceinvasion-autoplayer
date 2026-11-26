@@ -35,6 +35,7 @@
     "auto_throttle_blast_furnace": true,
     "autonomy_profile": "safe",
     "blast_pig_iron_max_share": 0.7,
+    "browser_restart_interval_hours": 8,
     "colony_escape_reserved_slots": 1,
     "combat_safety_margin": 1.4,
     "discovery_max_scan_age_hours": 24,
@@ -488,6 +489,7 @@
     "auto_throttle_blast_furnace": true,
     "autonomy_profile": "safe",
     "blast_pig_iron_max_share": 0.7,
+    "browser_restart_interval_hours": 8,
     "colony_escape_reserved_slots": 1,
     "combat_safety_margin": 1.4,
     "discovery_max_scan_age_hours": 24,
@@ -1868,6 +1870,78 @@
    "captcha_message": null,
    "mode_override": null,
    "paused": false
+  },
+  "browser_restart": {
+   "all_conditions_hold": false,
+   "blockers": [
+    "active hostile attack (03:120:07)",
+    "API boot cooldown (540s remaining)"
+   ],
+   "boot_ts": 1700000000.0,
+   "conditions": {
+    "cooldown_and_interval_safe": false,
+    "no_browser_work_or_sweep": true,
+    "no_hostile_or_p0_due": false,
+    "no_open_gates": true
+   },
+   "daily_schedule_preview": [
+    {
+     "effective_ts": 1700028800.0,
+     "in_quiet_window": false,
+     "nominal_ts": 1700028800.0,
+     "note": "",
+     "quiet_shifted": false,
+     "utc_time": "06:13 UTC"
+    },
+    {
+     "effective_ts": 1700057600.0,
+     "in_quiet_window": false,
+     "nominal_ts": 1700057600.0,
+     "note": "",
+     "quiet_shifted": false,
+     "utc_time": "14:13 UTC"
+    },
+    {
+     "effective_ts": 1700086400.0,
+     "in_quiet_window": false,
+     "nominal_ts": 1700086400.0,
+     "note": "",
+     "quiet_shifted": false,
+     "utc_time": "22:13 UTC"
+    }
+   ],
+   "enabled": true,
+   "in_progress": false,
+   "interval_hours": 8,
+   "last_attempt_ts": null,
+   "last_elapsed_seconds": null,
+   "last_error": null,
+   "last_pages_loaded": 0,
+   "last_reason": null,
+   "last_restart_ts": null,
+   "last_result": null,
+   "manual_eligible": false,
+   "next_restart_ts": 1700028800.0,
+   "nominal_due_ts": 1700028800.0,
+   "paused": false,
+   "quiet_hours_active_now": false,
+   "quiet_note": "",
+   "quiet_shifted": false,
+   "reason": "scheduled",
+   "scheduled_due": false,
+   "scheduled_ready": false,
+   "standing_save": {
+    "active": false,
+    "in_flight_count": 0,
+    "in_post_launch_window": false,
+    "last_launch_ts": null,
+    "returning_within_20m": false,
+    "soonest_returning_seconds": null,
+    "waiting_to_relaunch": false
+   },
+   "standing_save_deadline_ts": 1700032400.0,
+   "standing_save_deferring": false,
+   "timer_anchor_ts": 1700000000.0
   },
   "building_resource_requests": [
    {
@@ -6492,6 +6566,7 @@
    "auto_throttle_blast_furnace": true,
    "autonomy_profile": "safe",
    "blast_pig_iron_max_share": 0.7,
+   "browser_restart_interval_hours": 8,
    "colony_escape_reserved_slots": 1,
    "combat_safety_margin": 1.4,
    "discovery_max_scan_age_hours": 24,

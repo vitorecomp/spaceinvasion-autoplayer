@@ -63,6 +63,7 @@ class ModularGameApiBridge:
         page_limiter: PageViewLimiter | None = None,
         max_limiter_wait: float = 8.0,
         executor_max_limiter_wait: float | None = 8.0,
+        sessions_dir: Path | None = None,
         registry: CommandRegistry[BrowserBridgeFacade] | None = None,
     ) -> None:
         self.ctx = BridgeContext(
@@ -82,6 +83,7 @@ class ModularGameApiBridge:
             page_limiter=page_limiter,
             max_limiter_wait=max_limiter_wait,
             executor_max_limiter_wait=executor_max_limiter_wait,
+            sessions_dir=sessions_dir,
         )
         self.names = PlanetNameService(self.ctx)
         self.lifecycle = BridgeLifecycleService(self.ctx)
@@ -220,7 +222,7 @@ class ModularGameApiBridge:
             and self.ctx.strategy_config.allow_fleetsave
         ):
             self.galaxy_sweep.preempt_galaxy_sweep_if_running("Preempted by P0 emergency Escape Flight.")
-        resp = self.registry.dispatch(self._facade, payload, browser_lock=self.ctx.lock)
+        resp = self.registry.dispatch(self._facade, payload, browser_lock=self.ctx.tracked_browser_lock)
         if cmd_norm in ("plan", "tick_once"):
             self.planner_jobs.maybe_trigger_ai_drift_replan()
         return sanitize_json_dict(resp)

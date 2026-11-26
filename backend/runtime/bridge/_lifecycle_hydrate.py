@@ -14,6 +14,7 @@ from backend.core.env_seeds import (
     parse_hand_set_seed_keys,
     resolve_env_config_seeds,
 )
+from backend.runtime.bridge._browser_restart_state import hydrate_browser_restart_state
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._gate_hygiene import hydrate_hygiene_runtime_payload
@@ -124,6 +125,7 @@ def hydrate_timers_and_slots(
     ctx.last_shipyard_sync_at = _wall_to_mono("shipyard_sync_at_wall")
     ctx.last_spy_dispatched_at = _wall_to_mono("spy_dispatched_at_wall")
     hydrate_hygiene_runtime_payload(ctx, rt, now_wall=now_wall, now_mono=now_mono)
+    hydrate_browser_restart_state(ctx, rt)
 
 
 def hydrate_transport_and_spend_ledgers(ctx: BridgeContext, rt: Mapping[str, object]) -> None:

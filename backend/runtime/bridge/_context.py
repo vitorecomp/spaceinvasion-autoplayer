@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from contextlib import AbstractContextManager
 from pathlib import Path
 import threading
 import time
 import weakref
 
 from backend.core import catalog as game_data
+from backend.core.browser_restart import BrowserRestartRuntimeState
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.parsing.models import GalaxySlot
@@ -30,10 +30,16 @@ from backend.runtime.bridge._context_init import (
     resolve_initial_strategy_config,
     resolve_novnc_url,
 )
+from backend.runtime.bridge._context_locks import (
+    ClientFactory as ClientFactory,
+)
+from backend.runtime.bridge._context_locks import (
+    TrackedBrowserLock,
+    build_default_browser_factories,
+    configure_page_limiter_from_config,
+)
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
-    ensure_debug_browser_ready,
-    safe_api_int,
     safe_debug_port,
     safe_hourly_budget,
     safe_limiter_wait,
@@ -41,11 +47,10 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._plan_eval_state import PlanEvalRuntime
 from backend.runtime.bridge.snapshot import SnapshotPublisher
 from backend.session import browser as browser_mod
+from backend.session.auth import DEFAULT_SESSIONS_DIR
 from backend.session.browser import DEFAULT_DEBUG_HOST, DEFAULT_DEBUG_PORT
-from backend.session.client import GameBrowserClient, PageViewLimiter, RateLimitError
+from backend.session.client import PageViewLimiter, RateLimitError
 from backend.session.executor import ActionExecutor
-
-ClientFactory = Callable[[int], AbstractContextManager[GameBrowserClient]]
 
 
 class BridgeContext:
@@ -70,12 +75,14 @@ class BridgeContext:
         page_limiter: PageViewLimiter | None = None,
         max_limiter_wait: float = 8.0,
         executor_max_limiter_wait: float | None = 8.0,
+        sessions_dir: Path | None = None,
     ) -> None:
         self.debug_port = safe_debug_port(debug_port, DEFAULT_DEBUG_PORT)
         self.debug_host = str(debug_host or DEFAULT_DEBUG_HOST).strip() or "127.0.0.1"
         self.novnc_url: str | None = resolve_novnc_url(novnc_url, self.debug_host)
         self.env_file = env_file
         self.account = account
+        self.sessions_dir: Path = sessions_dir if sessions_dir is not None else DEFAULT_SESSIONS_DIR
         self.config_file_explicit = config_path is not None
         self.config_path = config_path
         self.max_actions_per_hour_override = max_actions_per_hour
@@ -241,6 +248,10 @@ class BridgeContext:
         self.ai_planner_latched: bool | None = None
         self.auto_handoff_last_ts: float = 0.0
         self.auto_handoff_consecutive_failures: int = 0
+        self.inflight_browser_waiters: int = 0
+        self.tracked_browser_lock = TrackedBrowserLock(self)
+        now_boot = time.time()
+        self.browser_restart = BrowserRestartRuntimeState(boot_ts=now_boot, timer_anchor_ts=now_boot)
 
     def _init_browser_factories(
         self,
@@ -248,23 +259,16 @@ class BridgeContext:
         client_factory: ClientFactory | None,
         ensure_session_fn: Callable[[], None] | None,
     ) -> None:
-        def _default_client_factory(port: int) -> AbstractContextManager[GameBrowserClient]:
-            if self.debug_host == "127.0.0.1":
-                return GameBrowserClient.attach(
-                    port=port, page_limiter=self.page_limiter, max_limiter_wait=self.max_limiter_wait
-                )
-            return GameBrowserClient.attach(
-                port=port, host=self.debug_host, page_limiter=self.page_limiter, max_limiter_wait=self.max_limiter_wait
-            )
-
-        def _default_ensure_session() -> None:
-            kw: dict[str, object] = {"debug_port": self.debug_port, "env_file": self.env_file, "account": self.account}
-            if self.debug_host != "127.0.0.1":
-                kw["debug_host"] = self.debug_host
-            ensure_debug_browser_ready(**kw)  # type: ignore[arg-type]
-
-        self.client_factory: ClientFactory = client_factory or _default_client_factory
-        self.ensure_session_fn: Callable[[], None] = ensure_session_fn or _default_ensure_session
+        self.client_factory, self.ensure_session_fn = build_default_browser_factories(
+            debug_host=self.debug_host,
+            debug_port=self.debug_port,
+            env_file=self.env_file,
+            account=self.account,
+            page_limiter=self.page_limiter,
+            max_limiter_wait=self.max_limiter_wait,
+            client_factory=client_factory,
+            ensure_session_fn=ensure_session_fn,
+        )
 
     def init_executors(self) -> None:
         """Build or refresh live and dry-run `ActionExecutor` instances from current strategy config."""
@@ -337,18 +341,8 @@ class BridgeContext:
 
     def sync_page_limiter_from_config(self, cfg: StrategyConfig) -> None:
         """Update non-injected `PageViewLimiter` rate limits from `StrategyConfig`."""
-        if self.custom_page_limiter_injected:
-            return
-        limit = max(6, min(600, safe_api_int(cfg.page_view_limit_per_minute, 60)))
-        if limit <= 24:
-            delay_range = (0.9, 1.8)
-        else:
-            scale = min(1.0, 24.0 / float(limit))
-            delay_range = (max(0.25, round(0.9 * scale, 2)), max(0.45, round(1.8 * scale, 2)))
-        reserve = min(6, max(1, limit // 4))
-        self.page_limiter.configure(
-            max_views_per_minute=limit, min_delay_range=delay_range, reserved_interactive_views=reserve
-        )
+        if not self.custom_page_limiter_injected:
+            configure_page_limiter_from_config(self.page_limiter, cfg)
 
     def invalidate_dashboard_cache(self) -> None:
         """Clear derived dashboard, plan, action-graph, and planner caches."""

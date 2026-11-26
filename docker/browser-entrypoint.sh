@@ -42,23 +42,42 @@ for _ in $(seq 1 30); do
 done
 
 fluxbox -display :99 >/dev/null 2>&1 &
+FLUXBOX_PID=$!
 x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/dev/null 2>&1 &
+X11VNC_PID=$!
 websockify --web=/usr/share/novnc 0.0.0.0:7900 127.0.0.1:5900 >/dev/null 2>&1 &
+WEBSOCKIFY_PID=$!
 
 # Forward container CDP 0.0.0.0:9222 -> local Chromium 127.0.0.1:9223
 socat TCP-LISTEN:9222,fork,reuseaddr,bind=0.0.0.0 TCP:127.0.0.1:9223 &
+SOCAT_PID=$!
 
 CHROMIUM_BIN="/usr/lib/chromium/chromium"
 if [[ ! -x "$CHROMIUM_BIN" ]]; then
   CHROMIUM_BIN="$(command -v chromium)"
 fi
 
-echo "[BROWSER] noVNC ready at http://127.0.0.1:7900/vnc.html?autoconnect=true&resize=scale | CDP at 0.0.0.0:9222"
+SAFE_ACCOUNT="${ACCOUNT_NAME//[^A-Za-z0-9._-]/_}"
+if [[ -z "$SAFE_ACCOUNT" || "$SAFE_ACCOUNT" == "." || "$SAFE_ACCOUNT" == ".." ]]; then
+  SAFE_ACCOUNT="default"
+fi
+RESTART_REQ_FILE="$SESSIONS_DIR/.browser_restart_${SAFE_ACCOUNT}.req"
+BOOT_ID_FILE="$SESSIONS_DIR/.browser_container_boot_id_${SAFE_ACCOUNT}"
+BOOT_ID="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s-%s' "$(date +%s)" "$$")"
+printf '%s\n' "$BOOT_ID" > "$BOOT_ID_FILE"
+chmod 0644 "$BOOT_ID_FILE" 2>/dev/null || true
+rm -f "$RESTART_REQ_FILE"
+
+echo "[BROWSER] noVNC ready at http://127.0.0.1:7900/vnc.html?autoconnect=true&resize=scale | CDP at 0.0.0.0:9222 (boot_id=$BOOT_ID)"
+
+shutdown_services() {
+  pkill -TERM -f chromium 2>/dev/null || true
+  kill -TERM "$SOCAT_PID" "$WEBSOCKIFY_PID" "$X11VNC_PID" "$FLUXBOX_PID" "$XVFB_PID" 2>/dev/null || true
+}
 
 term_handler() {
   echo "[BROWSER] Shutting down Chromium and display services..."
-  pkill -TERM -f chromium 2>/dev/null || true
-  kill -TERM "$XVFB_PID" 2>/dev/null || true
+  shutdown_services
   exit 0
 }
 trap term_handler SIGINT SIGTERM
@@ -66,6 +85,7 @@ trap term_handler SIGINT SIGTERM
 while true; do
   rm -f "$PROFILE_DIR/SingletonLock" "$PROFILE_DIR/SingletonCookie" "$PROFILE_DIR/SingletonSocket"
   echo "[BROWSER] Launching Chromium with native sandbox and persistent profile $PROFILE_DIR..."
+  rc=0
   "$CHROMIUM_BIN" \
     --disable-gpu \
     --password-store=basic \
@@ -77,7 +97,13 @@ while true; do
     --remote-debugging-address=127.0.0.1 \
     --remote-debugging-port=9223 \
     --user-data-dir="$PROFILE_DIR" \
-    "$START_URL" || true
-  echo "[BROWSER] Chromium exited; restarting in 2s..."
+    "$START_URL" || rc=$?
+  if [[ -f "$RESTART_REQ_FILE" ]]; then
+    echo "[BROWSER] Requested restart complete (chromium rc=$rc); exiting PID 1 so Podman restarts container..."
+    rm -f "$RESTART_REQ_FILE"
+    shutdown_services
+    exit 0
+  fi
+  echo "[BROWSER] Chromium exited (rc=$rc); restarting in 2s..."
   sleep 2
 done

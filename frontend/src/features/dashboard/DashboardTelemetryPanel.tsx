@@ -1,5 +1,6 @@
 import React from "react";
 import type {
+  BrowserRestartStatusData,
   CommanderFlowData,
   GateLedgerEventData,
   PadReserveData,
@@ -152,6 +153,21 @@ export interface DashboardTelemetryPanelProps {
   starbases?: StarbaseStatusData | null;
   spacePassClaimHold?: SpacePassClaimHoldPayload | null;
   padReserve?: PadReserveData | null;
+  browserRestart?: BrowserRestartStatusData | null;
+  effNowSec?: number | null;
+}
+
+function fmtRestartCountdown(nextTs: unknown, nowSec: number | null): string {
+  const target = finiteNum(nextTs, null);
+  if (target === null || target <= 0) return "—";
+  const now = finiteNum(nowSec, Math.floor(Date.now() / 1000)) ?? Math.floor(Date.now() / 1000);
+  const delta = Math.round(target - now);
+  if (delta <= 0) return "due now";
+  const mins = Math.floor(delta / 60);
+  if (mins < 60) return `in ${Math.max(1, mins)}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMin = mins % 60;
+  return remMin > 0 ? `in ${hrs}h ${remMin}m` : `in ${hrs}h`;
 }
 
 function fmtEndHours(val: unknown): string {
@@ -191,6 +207,8 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
   starbases = null,
   spacePassClaimHold = null,
   padReserve = null,
+  browserRestart = null,
+  effNowSec = null,
 }) => {
   const gateEntry = normalizeGateEntry(latestGate);
   const flowWakeTitle = commanderFlow?.current_wake_reason || undefined;
@@ -343,6 +361,38 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
             {` · manual queue ${fmtReserveBundle(padReserve.manual_queue)}`}
             {` · research ${fmtReserveBundle(padReserve.research)}`}
             {reserveBundleTotal(padReserve.other) > 0 ? ` · other ${fmtReserveBundle(padReserve.other)}` : ""}
+          </span>
+        </div>
+      ) : null}
+      {browserRestart ? (
+        <div
+          className="dash-latest-gate tabular"
+          id="dash-browser-restart"
+          title={
+            (browserRestart.blockers && browserRestart.blockers.length > 0
+              ? browserRestart.blockers.join("; ")
+              : browserRestart.quiet_note) || undefined
+          }
+        >
+          <span className="dash-latest-gate-tag">BROWSER RESTART</span>
+          <span>
+            last{" "}
+            {browserRestart.last_restart_ts
+              ? `${formatGateAge(browserRestart.last_restart_ts)} (${browserRestart.last_result || "ok"})`
+              : browserRestart.last_result === "failed"
+                ? "failed"
+                : "none"}{" "}
+            · next{" "}
+            {browserRestart.in_progress
+              ? "restarting now"
+              : browserRestart.enabled === false
+                ? "off"
+                : browserRestart.standing_save_deferring
+                  ? "waiting save launch"
+                  : fmtRestartCountdown(browserRestart.next_restart_ts, effNowSec)}
+            {browserRestart.quiet_shifted && browserRestart.quiet_note
+              ? ` (${browserRestart.quiet_note})`
+              : ""}
           </span>
         </div>
       ) : null}

@@ -125,7 +125,7 @@ def handle_action_graph(bridge: BrowserBridgeFacade, params: ActionGraphParams) 
             {"ok": True, "command": "action_graph", "action_graph": graph_obj, "custom_planet_names": custom_names}
         )
 
-    with bridge.ctx.lock:
+    with bridge.ctx.tracked_browser_lock:
         return run_browser_command(bridge, "action_graph", {"refresh": True}, _run_refresh)
 
 
@@ -212,7 +212,7 @@ def handle_buildings_eta(bridge: BrowserBridgeFacade, params: PlanetViewParams) 
             }
         )
 
-    with bridge.ctx.lock:
+    with bridge.ctx.tracked_browser_lock:
         return run_browser_command(bridge, "buildings_eta", {"refresh": params.refresh}, _run_live)
 
 
@@ -252,7 +252,7 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
             attach_combat_planner_summaries(combat, disp_st, bridge.ctx.strategy_config)
         return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
-    with bridge.ctx.lock:
+    with bridge.ctx.tracked_browser_lock:
         return run_browser_command(bridge, "combat_overview", {"refresh": params.refresh}, _run_live)
 
 

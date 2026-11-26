@@ -16,7 +16,6 @@ from unittest import mock
 
 import requests
 
-from backend.db import config_store as config_store_mod
 from backend.core.config import StrategyConfig
 from backend.parsing import overview as overview_mod, queues as queues_mod
 from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer, _ClockTimeProxy
@@ -540,6 +539,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     ),
     _cmd("149l_shop_menu_refresh", "menu_refresh"),
     _cmd("149m_shop_inspect", "shop_inspect"),
+    _cmd("149n_restart_browser_dry", "restart_browser", dry_run=True),
 )
 
 

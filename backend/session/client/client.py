@@ -27,6 +27,7 @@ from backend.session.client._protocols import (
     ARROW_NAV_MAX_DISTANCE,
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
+    close_driver_via_cdp,
     safe_bounded_float,
     safe_positive_timeout,
 )
@@ -238,6 +239,10 @@ class GameBrowserClient(ClientCompatMixin):
                 _LOGGER.debug("switch_to.default_content failed during close: %s", exc)
         close_or_detach_driver(self._state.driver, keep_running=self._state.detach_on_close)
 
+    def close_browser_via_cdp(self) -> bool:
+        """Ask Chromium to flush its profile and shut down cleanly via DevTools `Browser.close`."""
+        return close_driver_via_cdp(self._state.driver, self._state.driver_lock, _LOGGER)
+
     def ensure_in_game(self, *, priority: str = "normal") -> None:
         note_requested_page("internalHome", overwrite=False)
         self._guards.ensure_in_game(priority=priority, refresh_planets_fn=self.read_planets_overview)
@@ -256,11 +261,7 @@ class GameBrowserClient(ClientCompatMixin):
             return self._galaxy.open_galaxy_with_coords(galaxy=galaxy, system=system, priority=priority)
 
     def open_galaxy(
-        self,
-        *,
-        galaxy: int | None = None,
-        system: int | None = None,
-        priority: str = "interactive",
+        self, *, galaxy: int | None = None, system: int | None = None, priority: str = "interactive"
     ) -> str:
         with page_purpose("galaxy", rank=RANK_PAGE_KIND):
             return self._galaxy.open_galaxy(galaxy=galaxy, system=system, priority=priority)

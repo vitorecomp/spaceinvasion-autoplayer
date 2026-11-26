@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 from backend.core.env import get_env
+from backend.core.page_purpose import current_page_purpose, note_page_views
 from backend.session._browser_driver import (
     _SELENIUM_AVAILABLE,
     By,
@@ -330,6 +331,8 @@ def login_with_browser(
                 sync_cookies_fn=sync_browser_cookies,
             )
         )
+        if entered_universe and current_page_purpose() == "browser_restart":
+            note_page_views(4)  # indexGame.es + top/menu/planets/home frames
         result = BrowserLoginResult(
             account_name=creds.account_name,
             email=creds.email,
