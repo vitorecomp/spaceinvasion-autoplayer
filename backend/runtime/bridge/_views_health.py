@@ -14,7 +14,10 @@ from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
-from backend.runtime.bridge._hostile_lifecycle import is_enemy_spy_watch_active
+from backend.runtime.bridge._hostile_lifecycle import (
+    is_enemy_spy_watch_active,
+    resolve_seconds_since_last_valid_home_observation,
+)
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
@@ -280,6 +283,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "galaxy_scan_blocking": _resolve_sweep_blocking(ctx, hooks),
             "p0_escape_flight_ready": bool(p0_ready),
             "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
+            "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
             "scanned_systems": scanned_sys,
             "throttle_cooldowns": _resolve_throttle_cooldowns(ctx, hooks),
             "metal_overflow_paused_planets": sorted(int(pid) for pid in ctx.metal_overflow_paused_planets),
@@ -323,6 +327,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
         fallback["busy"] = True
         fallback["galaxy_sweep_in_progress"] = sw_active
         fallback["galaxy_scan_blocking"] = sw_blocking
+        fallback["seconds_since_last_valid_home_observation"] = resolve_seconds_since_last_valid_home_observation(ctx)
         raw_fb_sw = fallback.get("galaxy_sweep")
         fb_sw = dict(raw_fb_sw) if isinstance(raw_fb_sw, Mapping) else {}
         fb_sw["in_progress"] = sw_active
@@ -352,6 +357,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "galaxy_sweep_in_progress": sw_active,
             "galaxy_scan_blocking": sw_blocking,
             "p0_escape_flight_ready": False,
+            "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
             "scanned_systems": dict(ctx.scanned_systems),
             "throttle_cooldowns": {},
             "metal_overflow_paused_planets": sorted(int(pid) for pid in ctx.metal_overflow_paused_planets),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 import math
 
@@ -10,8 +11,11 @@ from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import (
     alert_remaining_seconds,
+    alert_watch_key,
+    escape_trigger_info,
     extract_escape_resource_weights,
     is_attack_alert_active,
+    is_harmless_enemy_alert,
     normalize_alert_mission,
     pick_escape_destination,
     resolve_alert_target_planets,
@@ -21,11 +25,87 @@ from backend.core.model import FleetAlert, GameState, PlanetState, count_in_flig
 from backend.core.redaction import redact_text
 from backend.core.settings.schema import VALID_OPERATOR_ALERT_HOSTILE_MODES
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._ledgers_fleet import get_fleet_slot_cooldowns, max_fleet_slots_for_planet
 from backend.runtime.bridge._operator_alerts_speed_bonus import _berlin_tz
-from backend.runtime.bridge._operator_alerts_text import format_alert_duration_hm
+from backend.runtime.bridge._operator_alerts_text import AlertRuntimeState, format_alert_duration_hm
 
 HOSTILE_ALERT_URGENT_LEAD_SECONDS: float = 300.0
+
+
+def hydrate_hostile_alert_state(ctx: BridgeContext, rt: AlertRuntimeState, raw: Mapping[str, object]) -> None:
+    """Restore hostile-alert ledgers, spy cooldowns, and ``last_home_check_ts`` into ``rt`` and ``ctx``."""
+    raw_h = raw.get("hostile_alerts")
+    h_out: dict[str, dict[str, object]] = {}
+    if isinstance(raw_h, Mapping):
+        for raw_k, raw_v in raw_h.items():
+            key_s = str(raw_k or "").strip()[:160]
+            if not key_s or not isinstance(raw_v, Mapping):
+                continue
+            started_ts = safe_api_float(raw_v.get("started_ts"), 0.0)
+            if started_ts <= 0.0:
+                continue
+            last_ts = safe_api_float(raw_v.get("last_alert_ts"), started_ts)
+            h_out[key_s] = {
+                "started_ts": round(started_ts, 3),
+                "last_alert_ts": round(max(started_ts, last_ts), 3),
+                "reminders_sent": max(0, safe_api_int(raw_v.get("reminders_sent"), 0)),
+                "urgent_alerted": bool(raw_v.get("urgent_alerted", False)),
+            }
+    rt.hostile_alerts = h_out
+    raw_s = raw.get("spy_alert_sent_ts")
+    s_out: dict[str, float] = {}
+    if isinstance(raw_s, Mapping):
+        for raw_k, raw_v in raw_s.items():
+            key_s = str(raw_k or "").strip()[:160]
+            ts_v = safe_api_float(raw_v, 0.0)
+            if key_s and ts_v > 0.0:
+                s_out[key_s] = round(ts_v, 3)
+    rt.spy_alert_sent_ts = s_out
+    saved_lhc = safe_api_float(raw.get("last_home_check_ts"), 0.0)
+    rt.last_home_check_ts = round(saved_lhc, 3) if saved_lhc > 0.0 else None
+    if ctx.last_home_check_ts is None and rt.last_home_check_ts is not None:
+        ctx.last_home_check_ts = rt.last_home_check_ts
+
+
+def format_planned_escape_clause(
+    ctx: BridgeContext,
+    state: GameState | None,
+    alert: FleetAlert,
+    *,
+    eff_now: float,
+) -> str:
+    """Format the planned-escape status clause for ``all`` mode hostile alerts."""
+    cfg = ctx.strategy_config
+    if not bool(cfg.allow_fleetsave):
+        return "escape disabled (allow_fleetsave=false)"
+    wkey = alert_watch_key(alert)
+    raw_first = ctx.hostile_watch_first_rem.get(wkey)
+    first_rem = (
+        float(raw_first)
+        if isinstance(raw_first, (int, float)) and not isinstance(raw_first, bool) and math.isfinite(raw_first)
+        else None
+    )
+    launch_now, _rem_s, planned_ts = escape_trigger_info(alert, now_ts=eff_now, first_seen_remaining_s=first_rem)
+    target_p = resolve_alert_planet(state, alert)
+    if state is not None and target_p is not None:
+        locked = resolve_hostile_locked_planet_ids(state, now_ts=eff_now)
+        dest_c = pick_escape_destination(state, target_p, exclude_pids=locked)
+        esc = plan_escape_flight(
+            target_p,
+            target_coords=dest_c,
+            fuel_reserve_spice=cfg.fleet_save_fuel_reserve_spice,
+            resource_weights=extract_escape_resource_weights(state),
+        )
+        if not esc.feasible:
+            return f"escape blocked ({esc.reason})"
+    clk = format_berlin_clock(planned_ts)
+    if launch_now:
+        return f"escape planned: immediate ({clk})" if clk else "escape planned: immediate"
+    if planned_ts is not None and clk:
+        lead_txt = format_alert_duration_hm(max(0.0, planned_ts - eff_now))
+        return f"escape planned at {clk} (in {lead_txt}, arrival - 20m)"
+    return "escape planned at arrival - 20m"
 
 
 def resolve_operator_alert_hostile_mode(cfg: StrategyConfig | None) -> str:
@@ -180,12 +260,62 @@ def build_urgent_unescaped_alert_text(
     return title, body
 
 
+def step_attack_alert_landed(
+    ctx: BridgeContext,
+    hostile_alerts: dict[str, dict[str, object]],
+    wkey: str,
+    alert: FleetAlert,
+    *,
+    state: GameState | None,
+    configured: bool,
+    eff_now: float,
+    uni_label: str,
+    utc_str: str,
+    outgoing: list[tuple[str, str]],
+) -> bool:
+    """Advance ``landed`` mode tracking for one non-harmless inbound attack; fire once if <5m unescaped."""
+    if is_harmless_enemy_alert(alert) or not configured:
+        return False
+    changed = False
+    ent = hostile_alerts.get(wkey)
+    if ent is None:
+        ent = {
+            "started_ts": round(eff_now, 3),
+            "last_alert_ts": round(eff_now, 3),
+            "reminders_sent": 0,
+            "urgent_alerted": False,
+        }
+        hostile_alerts[wkey] = ent
+        changed = True
+    if not bool(ent.get("urgent_alerted")):
+        unescaped_reason = build_unescaped_attack_reason(ctx, state, alert, eff_now=eff_now)
+        if unescaped_reason is not None:
+            ent["urgent_alerted"] = True
+            ent["last_alert_ts"] = round(eff_now, 3)
+            outgoing.append(
+                build_urgent_unescaped_alert_text(
+                    ctx,
+                    state,
+                    alert,
+                    escape_reason=unescaped_reason,
+                    eff_now=eff_now,
+                    uni_label=uni_label,
+                    utc_str=utc_str,
+                )
+            )
+            changed = True
+    return changed
+
+
 __all__ = [
     "HOSTILE_ALERT_URGENT_LEAD_SECONDS",
     "build_unescaped_attack_reason",
     "build_urgent_unescaped_alert_text",
     "format_alert_header_parts",
     "format_berlin_clock",
+    "format_planned_escape_clause",
+    "hydrate_hostile_alert_state",
     "resolve_alert_planet",
     "resolve_operator_alert_hostile_mode",
+    "step_attack_alert_landed",
 ]
