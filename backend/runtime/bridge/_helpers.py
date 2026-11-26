@@ -17,12 +17,13 @@ from backend.core.env import get_env
 from backend.core.redaction import format_clean_error, redact_text
 from backend.core.redaction import redact_api_payload as _core_redact_api_payload
 from backend.runtime.api.validation import ApiRequestError
-from backend.session.auth import SpaceInvasionAuthError, load_credentials
+from backend.session.auth import SpaceInvasionAuthError, UniverseOption, load_credentials
 from backend.session.browser import (
     DEFAULT_DEBUG_HOST,
     DEFAULT_DEBUG_PORT,
     DEFAULT_PROFILE_ROOT,
     BrowserConfig,
+    BrowserLoginResult,
     is_debug_port_open,
     login_with_browser,
 )
@@ -48,6 +49,37 @@ BRIDGE_RUNTIME_ERRORS: tuple[type[Exception], ...] = (
 
 REPO_ROOT_DIR = Path(__file__).resolve().parents[3]
 UI_DIR = Path(__file__).resolve().parents[2] / "ui"
+_ENTERED_PORTAL_UNIVERSES: dict[tuple[str, int], tuple[int | None, str]] = {}
+
+
+def get_entered_portal_universe(debug_host: str, debug_port: int) -> tuple[int | None, str]:
+    """Return `(universe_id, label)` last entered through the portal for `(debug_host, debug_port)`."""
+    host_key = str(debug_host or DEFAULT_DEBUG_HOST).strip() or "127.0.0.1"
+    return _ENTERED_PORTAL_UNIVERSES.get((host_key, int(debug_port)), (None, ""))
+
+
+def clear_entered_portal_universes() -> None:
+    """Clear recorded portal-entered universe hints (test isolation helper)."""
+    _ENTERED_PORTAL_UNIVERSES.clear()
+
+
+def _record_entered_portal_universe(debug_host: str, debug_port: int, result: object) -> None:
+    if not isinstance(result, BrowserLoginResult):
+        return
+    entered = str(result.entered_universe or "").strip()
+    if not entered or not result.universes:
+        return
+    host_key = str(debug_host or DEFAULT_DEBUG_HOST).strip() or "127.0.0.1"
+    key = (host_key, int(debug_port))
+    needle = entered.lower()
+    for opt in result.universes:
+        if not isinstance(opt, UniverseOption):
+            continue
+        label = str(opt.label or "").strip()
+        uid = opt.universe_id
+        if label.lower() == needle:
+            _ENTERED_PORTAL_UNIVERSES[key] = (int(uid) if isinstance(uid, int) and uid > 0 else None, label)
+            return
 
 
 def resolve_ui_dir(explicit: Path | None = None, *, default_dir: Path | None = None) -> Path:
@@ -321,7 +353,8 @@ def ensure_debug_browser_ready(
                 debug_host=eff_host,
                 detach=True,
             )
-            login_with_browser(creds=creds, config=cfg, require_in_game=True)
+            res = login_with_browser(creds=creds, config=cfg, require_in_game=True)
+            _record_entered_portal_universe(eff_host, debug_port, res)
             return
 
     try:
@@ -343,4 +376,5 @@ def ensure_debug_browser_ready(
             attach=True,
             detach=True,
         )
-        login_with_browser(creds=creds, config=cfg, require_in_game=True)
+        res = login_with_browser(creds=creds, config=cfg, require_in_game=True)
+        _record_entered_portal_universe(eff_host, debug_port, res)

@@ -85,9 +85,14 @@ def load_credentials(
 
     tag = _normalize_account_tag(account)
     prefix = "SPACEINVASION_" if tag == "default" else f"SPACEINVASION_{tag}_"
+    allow_unprefixed = tag == "default" or resolved_env.name != ".env"
 
-    email = merged.get(f"{prefix}EMAIL", "").strip()
-    password = merged.get(f"{prefix}PASSWORD", "")
+    email = (
+        merged.get(f"{prefix}EMAIL") or (merged.get("SPACEINVASION_EMAIL") if allow_unprefixed else "") or ""
+    ).strip()
+    password = (
+        merged.get(f"{prefix}PASSWORD") or (merged.get("SPACEINVASION_PASSWORD") if allow_unprefixed else "") or ""
+    )
     if not email or not password:
         hint = f"Missing {prefix}EMAIL or {prefix}PASSWORD. Set them in {resolved_env} (see .env.example)."
         raise ConfigurationError(hint)
@@ -97,8 +102,16 @@ def load_credentials(
         (merged.get(f"{prefix}STAY_LOGGED_IN") or merged.get("SPACEINVASION_STAY_LOGGED_IN") or "1").strip().lower()
     )
     stay_logged_in = stay_raw not in {"0", "false", "no", "off"}
-    universe = (merged.get(f"{prefix}UNIVERSE") or "").strip() or None
-    two_factor = (merged.get(f"{prefix}2FA_CODE") or "").strip() or None
+    universe = (
+        merged.get(f"{prefix}UNIVERSE")
+        or (merged.get("SPACEINVASION_UNIVERSE") if allow_unprefixed else "")
+        or merged.get(f"{prefix}UNIVERSE_ID")
+        or (merged.get("SPACEINVASION_UNIVERSE_ID") if allow_unprefixed else "")
+        or ""
+    ).strip() or None
+    two_factor = (
+        merged.get(f"{prefix}2FA_CODE") or (merged.get("SPACEINVASION_2FA_CODE") if allow_unprefixed else "") or ""
+    ).strip() or None
 
     return Credentials(
         email=email,

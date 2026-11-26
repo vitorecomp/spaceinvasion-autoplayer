@@ -2021,6 +2021,28 @@ export interface CommanderFlowData {
   quiet_hours_utc?: string;
 }
 
+export interface InstanceEntryData {
+  name: string;
+  universe?: string;
+  universe_id?: number | null;
+  api_port?: number;
+  frontend_port?: number;
+  novnc_port?: number;
+  pg_port?: number;
+  console_url?: string;
+  frontend_url?: string;
+  novnc_url?: string;
+}
+
+export interface InstanceMetaData {
+  instance?: string;
+  universe?: string;
+  universe_id?: number | null;
+  api_port?: number;
+  novnc_port?: number;
+  instances?: InstanceEntryData[];
+}
+
 export interface DashboardPayload {
   ok?: boolean;
   code_version?: string | null;
@@ -2075,6 +2097,7 @@ export interface DashboardPayload {
   latest_gate?: GateLedgerEventData | null;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
+  instance_meta?: InstanceMetaData | null;
   delta?: boolean;
   snapshot_generation?: number | null;
   published_at?: number | null;

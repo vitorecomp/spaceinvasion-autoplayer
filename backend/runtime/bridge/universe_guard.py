@@ -10,10 +10,17 @@ import time
 import weakref
 
 from backend.core.env import get_env
+from backend.core.instances import detect_expected_universe_conflict, resolve_db_name_from_dsn
 from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
-from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, safe_api_int
+from backend.runtime.bridge._helpers import (
+    BRIDGE_RUNTIME_ERRORS,
+    bounded_api_str,
+    get_entered_portal_universe,
+    safe_api_float,
+    safe_api_int,
+)
 from backend.session.auth import AntiBotChallengeError
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,10 +61,20 @@ def _guard_state(ctx: BridgeContext) -> _UniverseGuardRuntime | None:
     return rt
 
 
-def format_universe_mismatch_message(db_universe_id: int, browser_universe_id: int) -> str:
+def format_universe_mismatch_message(
+    db_universe_id: int,
+    browser_universe_id: int,
+    *,
+    db_universe_name: str = "",
+) -> str:
     """Build the operator-facing mismatch alert naming both universes and the `.env` fix."""
     db_uid = int(db_universe_id)
     browser_uid = int(browser_universe_id)
+    if db_uid <= 0 and db_universe_name:
+        return (
+            f"This instance expects universe {db_universe_name!r}; the browser is logged in to universe "
+            f"{browser_uid}. Open the target universe in Chrome or fix `SPACEINVASION_UNIVERSE` and restart."
+        )
     return (
         f"This database belongs to universe {db_uid}; the browser is logged in to universe {browser_uid}. "
         f"Set `SPACEINVASION_DB_NAME=spaceinvasion_u{browser_uid}` in `.env` and restart."
@@ -164,7 +181,7 @@ def _latch_mismatch_gate(
     db_universe_name: str,
     now_ts: float,
 ) -> UniverseMismatchError:
-    msg = format_universe_mismatch_message(db_universe_id, browser_universe_id)
+    msg = format_universe_mismatch_message(db_universe_id, browser_universe_id, db_universe_name=db_universe_name)
     first_trip = rt.mismatch is None
     if first_trip:
         rt.mismatch = {
@@ -226,6 +243,26 @@ def verify_or_stamp_live_universe(
         stamp = load_or_adopt_universe_stamp(ctx, ctx.db, now_ts=eff_now)
 
     if stamp is None:
+        portal_uid, portal_label = get_entered_portal_universe(ctx.debug_host, ctx.debug_port)
+        db_name_hint = resolve_db_name_from_dsn(ctx.resolved_postgres_url) or (
+            resolve_db_name_from_dsn(ctx.db.display_target) if ctx.db is not None else ""
+        )
+        conflict = detect_expected_universe_conflict(
+            live_uid=live_uid,
+            portal_uid=portal_uid,
+            portal_label=portal_label,
+            db_name=db_name_hint,
+        )
+        if conflict is not None:
+            exp_uid, exp_label, _ = conflict
+            raise _latch_mismatch_gate(
+                ctx,
+                rt,
+                db_universe_id=exp_uid,
+                browser_universe_id=live_uid,
+                db_universe_name=exp_label,
+                now_ts=eff_now,
+            )
         new_stamp: dict[str, object] = {
             "universe_id": int(live_uid),
             "universe_name": _resolve_live_universe_name(),

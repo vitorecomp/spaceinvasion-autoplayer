@@ -7,6 +7,7 @@
 .env
 .env.*
 !.env.example
+!.env.instance.example
 *.pem
 *.key
 *.p12
@@ -32,6 +33,7 @@ state/
 logs/
 data/
 backups/
+scripts/instances.json
 *.db
 *.db-wal
 *.db-shm
