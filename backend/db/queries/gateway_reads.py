@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
+from backend.core.merchant_status import parse_assistant_duration_seconds, shortest_duration_for_source
 from backend.db.dto import ActionHistoryRecord, SpyTargetRecord
 from backend.db.models import (
     ActionHistory,
@@ -212,15 +213,18 @@ def query_active_debris_targets_raw(
     return tuple(spy_target_to_dto(r) for r in rows)
 
 
-def _rewards_mention_assistant_pack(raw_rewards: object) -> bool:
+def _rewards_match_assistant_pack(raw_rewards: object) -> str | None:
     if isinstance(raw_rewards, str):
-        return "assistant pack" in raw_rewards.lower()
+        low = raw_rewards.lower()
+        return raw_rewards if ("assistant pack" in low or "merchant" in low) else None
     if isinstance(raw_rewards, Sequence) and not isinstance(raw_rewards, (str, bytes)):
-        return any(isinstance(item, str) and "assistant pack" in item.lower() for item in raw_rewards)
-    return False
+        for item in raw_rewards:
+            if isinstance(item, str) and ("assistant pack" in item.lower() or "merchant" in item.lower()):
+                return item
+    return None
 
 
-def _action_row_claims_assistant_pack(details_json: str | None, message: str | None) -> bool:
+def _extract_assistant_pack_duration(details_json: str | None, message: str | None) -> tuple[bool, float | None]:
     details = loads_json_dict(details_json or "")
     found_reward_field = False
     candidates: list[dict[str, object]] = [details]
@@ -239,19 +243,22 @@ def _action_row_claims_assistant_pack(details_json: str | None, message: str | N
         for rew_key in ("free_rewards", "rewards"):
             if rew_key in container:
                 found_reward_field = True
-                if _rewards_mention_assistant_pack(container.get(rew_key)):
-                    return True
-    return not found_reward_field and isinstance(message, str) and "assistant pack" in message.lower()
+                matched = _rewards_match_assistant_pack(container.get(rew_key))
+                if matched is not None:
+                    return True, parse_assistant_duration_seconds(matched) or shortest_duration_for_source("space_pass")
+    if not found_reward_field and isinstance(message, str) and "assistant pack" in message.lower():
+        return True, parse_assistant_duration_seconds(message) or shortest_duration_for_source("space_pass")
+    return False, None
 
 
-def query_latest_assistant_pack_claim_ts(
+def query_latest_assistant_pack_claim_info(
     session: Session,
     *,
     since_ts: float,
     now_ts: float | None = None,
     limit: int = 50,
-) -> float | None:
-    """Return `ts` of the newest executed live `SPACE_PASS_CLAIM` whose task rewards mention `'Assistant pack'`."""
+) -> tuple[float, float | None] | None:
+    """Return `(ts, duration_seconds)` of newest live `SPACE_PASS_CLAIM` granting an Assistant pack."""
     lim = clamp_limit(limit, 50, max_limit=200)
     stmt = select(ActionHistory.ts, ActionHistory.details_json, ActionHistory.message).where(
         ActionHistory.kind == "SPACE_PASS_CLAIM",
@@ -263,11 +270,24 @@ def query_latest_assistant_pack_claim_ts(
         stmt = stmt.where(ActionHistory.ts <= to_float(now_ts, 0.0) + 60.0)
     rows = session.execute(stmt.order_by(ActionHistory.ts.desc(), ActionHistory.id.desc()).limit(lim)).all()
     for row in rows:
-        if _action_row_claims_assistant_pack(row[1], row[2]):
+        matched, dur = _extract_assistant_pack_duration(row[1], row[2])
+        if matched:
             ts_val = to_float(row[0], 0.0)
             if ts_val > 0.0:
-                return round(ts_val, 3)
+                return round(ts_val, 3), dur
     return None
+
+
+def query_latest_assistant_pack_claim_ts(
+    session: Session,
+    *,
+    since_ts: float,
+    now_ts: float | None = None,
+    limit: int = 50,
+) -> float | None:
+    """Return `ts` of the newest executed live `SPACE_PASS_CLAIM` whose task rewards mention `'Assistant pack'`."""
+    info = query_latest_assistant_pack_claim_info(session, since_ts=since_ts, now_ts=now_ts, limit=limit)
+    return info[0] if info is not None else None
 
 
 def query_recent_executed_action_kinds(session: Session, *, limit: int = 5) -> tuple[str, ...]:

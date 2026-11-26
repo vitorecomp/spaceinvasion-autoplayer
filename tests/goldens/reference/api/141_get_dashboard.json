@@ -7917,8 +7917,10 @@
   },
   "manual_queue": [],
   "merchant_status": {
+   "activation_source": null,
    "active": false,
    "cooldown_until_ts": null,
+   "duration_seconds": null,
    "ends_ts_estimate": null,
    "first_seen_ts": null,
    "given": {
@@ -7930,6 +7932,8 @@
    "last_error": "",
    "last_read_ts": null,
    "last_seen_ts": null,
+   "over_cap_probe_note": "",
+   "over_cap_trades_honored": null,
    "rates": {},
    "received": {
     "kryptonite": 0,

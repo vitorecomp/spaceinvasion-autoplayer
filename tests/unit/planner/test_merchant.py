@@ -432,7 +432,7 @@ def test_unblock_full_cover_crumbs_and_20k_floor_rules() -> None:
         == []
     )
 
-    # 4. Full-cover large trade (>= 20,000) while another resource is still missing -> TRADE EMITTED for the covered leg.
+    # 4. No partial unblock: when one missing leg is affordable (>= 20,000) but another stays missing -> NO TRADE.
     p_large = _planet(101, "02:381:04", pig_iron=500_000, metal=0, kryptonite=0)
     big_two_missing = PlannedAction(
         priority="P1",
@@ -448,13 +448,19 @@ def test_unblock_full_cover_crumbs_and_20k_floor_rules() -> None:
         reason="Fusion plant 20",
         executable_now=False,
     )
-    acts_large = plan_merchant_actions(
-        _state(p_large), cfg, existing_plan=[big_two_missing], merchant_status=_active_status(), now_ts=now
+    assert (
+        plan_merchant_actions(
+            _state(p_large), cfg, existing_plan=[big_two_missing], merchant_status=_active_status(), now_ts=now
+        )
+        == []
     )
-    assert len(acts_large) == 1
-    assert decode_merchant_target_id(acts_large[0].target_id) == (1, 2)
-    assert int(acts_large[0].target_level or 0) == 24_001
-    assert int(acts_large[0].target_level or 0) >= MERCHANT_UNBLOCK_MIN_GIVE
+
+    # When BOTH missing legs are covered by the same plan -> BOTH trades emit cleanly.
+    p_both_covered = _planet(101, "02:381:04", pig_iron=2_000_000, metal=0, kryptonite=0)
+    acts_both = plan_merchant_actions(
+        _state(p_both_covered), cfg, existing_plan=[big_two_missing], merchant_status=_active_status(), now_ts=now
+    )
+    assert [decode_merchant_target_id(a.target_id) for a in acts_both] == [(1, 3), (1, 2)]
 
     # 5. Storage cap prevents full cover -> NO TRADE.
     p_capped = _planet(
