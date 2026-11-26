@@ -9,6 +9,7 @@ from backend.core.account_end import effective_horizon_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.core.starbase_hub_truth import hub_truth_weights_from_raid_stats
 from backend.core.starbase_value import (
     DEFAULT_STARBASE_WINDOW_HOURS,
     RESOURCE_KEYS,
@@ -154,6 +155,31 @@ def _extract_p01_colony_need_and_hub_lendable(
     return col_need, hub_lend, total_pig_need
 
 
+def empire_pig_headroom(state: GameState) -> float:
+    """Return the empire's spare Blast furnace Pig share `(2*b2_cap - mined - spare/24) / (2*b2_cap)` in [0, 1]."""
+    normal_planets = [p for p in (state.planets or ()) if normalize_planet_type(p) == "normal"]
+    gross_pig, furn_pig_cap, _, _, spare_pig = _empire_steady_flows(state, normal_planets)
+    if furn_pig_cap <= 0.0:
+        return 0.0
+    return max(0.0, min(1.0, (furn_pig_cap - gross_pig - spare_pig / 24.0) / max(furn_pig_cap, 1.0)))
+
+
+def _hub_truth_result(state: GameState, eff_window_h: float) -> StarbaseValueResult | None:
+    found = hub_truth_weights_from_raid_stats(state.raid_stats)
+    if found is None:
+        return None
+    weights, payload = found
+    headroom = max(0.0, min(1.0, coerce_finite_float(payload.get("pig_headroom"), 0.0)))
+    return StarbaseValueResult(
+        weights=weights,
+        pig_spend_weight=weights.pig_iron,
+        active=True,
+        smeltable_share=round(headroom, 6),
+        window_hours=coerce_finite_float(payload.get("forward_hours"), eff_window_h),
+        meta={"source": "hub_truth", "binding_resource": str(payload.get("binding") or "")},
+    )
+
+
 def compute_state_starbase_value(
     state: GameState,
     cfg: StrategyConfig | None = None,
@@ -196,6 +222,9 @@ def compute_state_starbase_value(
             window_hours=eff_window_h,
         )
 
+    hub_truth = _hub_truth_result(state, eff_window_h)
+    if hub_truth is not None:
+        return hub_truth
     normal_planets = [p for p in (state.planets or ()) if normalize_planet_type(p) == "normal"]
     gross_pig, furn_pig_cap, kry_hr, spice_hr, spare_pig_raw = _empire_steady_flows(state, normal_planets)
     loot_p, loot_m, loot_k, loot_s = _raid_and_recycle_inflow_24h_per_hour(state, ref_now=ref_now)
@@ -243,4 +272,4 @@ def hub_convoy_starbase_policy(
     return (sto_s > 0 and res_s * 100 >= sto_s * int(spice_full_pct)), sb_val.weights.as_mapping()
 
 
-__all__ = ["compute_state_starbase_value", "hub_convoy_starbase_policy"]
+__all__ = ["compute_state_starbase_value", "empire_pig_headroom", "hub_convoy_starbase_policy"]

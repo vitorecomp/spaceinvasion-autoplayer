@@ -1577,6 +1577,8 @@ export interface RaidStatsPayload {
   battle_reports?: Array<Record<string, any>>;
   hub_convoy?: Record<string, any>;
   hub_lender?: Record<string, any>;
+  hub_truth?: Record<string, any>;
+  starbase_value_weights?: Record<string, number>;
   slot_yardstick_history?: Record<string, any>;
   bash_blocks?: Array<Record<string, any>>;
   blocked_targets?: Record<string, Record<string, any>>;

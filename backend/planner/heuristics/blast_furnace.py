@@ -349,8 +349,11 @@ def plan_ai_blast_furnace_throttles(
         cleared_overflow_pids.update(overflow_paused_set - {p.planet_id for p in target_planets})
     sb_val = compute_state_starbase_value(state, cfg, existing_plan=ai_actions, now_ts=ref_now)
     sb_saturated = bool(sb_val.active and (2.0 * sb_val.weights.pig_iron) < sb_val.weights.metal)
+    hub_truth_vec = sb_val.weights.as_tuple() if sb_val.meta.get("source") == "hub_truth" else None
     pig_unprofitable = (
-        False if sb_saturated else pig_smelting_unprofitable(extract_ai_pig_metal_weights(ai_plan_result, cfg))
+        False
+        if sb_saturated
+        else pig_smelting_unprofitable(hub_truth_vec or extract_ai_pig_metal_weights(ai_plan_result, cfg))
     )
     idle_complete_set = frozenset() if pig_unprofitable else _resolve_idle_complete_pids(cfg, idle_complete_pids)
     return _run_ai_colony_throttles(
