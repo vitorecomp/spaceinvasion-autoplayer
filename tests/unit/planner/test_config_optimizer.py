@@ -55,8 +55,10 @@ def _make_planet(
 
 
 def _fast_params(**overrides: object) -> dict[str, object]:
-    """Small deterministic search budget for fast unit tests."""
+    """Small deterministic search budget for fast legacy steady-state GA unit tests."""
     base: dict[str, object] = {
+        "horizon_years": None,
+        "teleporter_all_planets": False,
         "catalogue_grid_size": 512,
         "catalogue_priority_steps": 2,
         "hill_climb_step_sizes": [1, 2],
@@ -100,6 +102,11 @@ class ConfigOptimizerUnitTests(unittest.TestCase):
     def test_default_params_match_contract(self) -> None:
         d = co.DEFAULT_CONFIG_OPTIMIZER_PARAMS
         self.assertEqual(d["target_ship_key"], "s16")
+        self.assertEqual(d["horizon_years"], 15)
+        self.assertEqual(d["horizon_objective"], "net_ships")
+        self.assertTrue(d["teleporter_all_planets"])
+        for spec_name, allowed_b in co.SPECIALIZATION_ALLOWED_BUILDINGS.items():
+            self.assertIn("b17", allowed_b, f"{spec_name} must allow b17")
         self.assertEqual(d["production_month_days"], 30.0)
         self.assertEqual(d["research_percent_of_universe_max"], 100.0)
         self.assertEqual(d["min_fleet_per_planet"], {"s2": 10, "s10": 10, "s11": 10})
@@ -568,23 +575,23 @@ class ConfigOptimizerUnitTests(unittest.TestCase):
         self.assertEqual(res["summary"]["locked_planets_count"], 3)
         by_pid = {p["planet_id"]: p for p in res["planets"]}
 
-        # Planet 101 locked to kryptonite: only b3 & b5 may grow above built/prerequisite min floors
+        # Planet 101 locked to kryptonite: off-role mines stay at built floors (b17 is allowed everywhere)
         self.assertEqual(by_pid[101]["locked_specialization"], "kryptonite")
         self.assertEqual(by_pid[101]["detected_specialization"], "kryptonite")
         p1_b = {row["key"]: row for row in by_pid[101]["buildings"]}
         self.assertGreater(p1_b["b3"]["target_level"], p1_b["b3"]["built_level"])
-        for forbidden_key in ("b1", "b2", "b4", "b17"):
+        for forbidden_key in ("b1", "b2", "b4"):
             if forbidden_key in p1_b:
                 self.assertEqual(p1_b[forbidden_key]["target_level"], p1_b[forbidden_key]["built_level"])
         # b9 started at L5; min_fleet_per_planet requires b9 L6 prerequisite and never grows above L6
         self.assertEqual(p1_b["b9"]["target_level"], 6)
 
-        # Planet 102 locked to metal: b1/b2 grow while b3/b4/b9/b17 stay strictly at built floors (b9=7 >= L6)
+        # Planet 102 locked to metal: b1/b2 grow while b3/b4/b9 stay strictly at built floors (b9=7 >= L6)
         self.assertEqual(by_pid[102]["locked_specialization"], "metal")
         self.assertEqual(by_pid[102]["detected_specialization"], "metal")
         p2_b = {row["key"]: row for row in by_pid[102]["buildings"]}
         self.assertGreater(p2_b["b2"]["target_level"], p2_b["b2"]["built_level"])
-        for forbidden_key in ("b3", "b4", "b9", "b17"):
+        for forbidden_key in ("b3", "b4", "b9"):
             if forbidden_key in p2_b:
                 self.assertEqual(p2_b[forbidden_key]["target_level"], p2_b[forbidden_key]["built_level"])
 
