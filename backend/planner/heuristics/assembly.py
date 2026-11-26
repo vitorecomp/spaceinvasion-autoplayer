@@ -37,6 +37,7 @@ from backend.planner.heuristics._cargo_helpers import (
     plan_raid_cargo_actions,
 )
 from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _ship_offer_map
+from backend.planner.heuristics._escape_reserve import plan_colony_escape_build_actions
 from backend.planner.heuristics._types import PlannedAction
 from backend.planner.heuristics.blast_furnace import _plan_blast_furnace_throttle
 from backend.planner.heuristics.fleet_missions import _plan_combat_and_raid_actions
@@ -102,22 +103,10 @@ def _append_alien_fleet_actions(
     priority_resource_need: Mapping[int, object] | None,
     now_ts: float | None,
 ) -> None:
-    alien_atk_act = alien_wave_rules.plan_alien_attack_action(
-        state_for_plan,
-        cfg,
-        alien_status=alien_status,
-        now_ts=now_ts,
-    )
-    if alien_atk_act is not None:
-        actions.append(alien_atk_act)
-    alien_probe_act = alien_wave_rules.plan_alien_probe_action(
-        state_for_plan,
-        cfg,
-        alien_status=alien_status,
-        now_ts=now_ts,
-    )
-    if alien_probe_act is not None:
-        actions.append(alien_probe_act)
+    for fn in (alien_wave_rules.plan_alien_attack_action, alien_wave_rules.plan_alien_probe_action):
+        act = fn(state_for_plan, cfg, alien_status=alien_status, now_ts=now_ts)
+        if act is not None:
+            actions.append(act)
     alien_warship_act = alien_wave_rules.plan_alien_warship_action(
         state_for_plan,
         cfg,
@@ -151,6 +140,14 @@ def _init_fleet_escape_and_save(
     )
     actions.extend(plan_escape_recall_actions(state_for_plan, cfg, now_ts=now_ts))
     return actions
+
+
+def _fleet_action_sort_key(action: PlannedAction) -> tuple[int, int, tuple[int, int]]:
+    return (
+        _PRIORITY_RANK.get(action.priority, 9),
+        -1 if action.kind == "ALERT_HOSTILE" else (0 if action.executable_now else 1),
+        fleet_subrank(action),
+    )
 
 
 def plan_fleet_and_attack_actions(
@@ -188,6 +185,9 @@ def plan_fleet_and_attack_actions(
         resource_weights=resource_weights,
     )
     actions.extend(raid_cargo_acts)
+    actions.extend(
+        plan_colony_escape_build_actions(state_for_plan, cfg, existing_plan=[*existing_plan, *actions], now_ts=now_ts)
+    )
     combined_context = [*existing_plan, *actions]
     actions.extend(
         _plan_combat_and_raid_actions(
@@ -260,13 +260,7 @@ def _finalize_fleet_and_attack_actions(
     if spare_budget is not None:
         actions = filter_shipyard_actions_by_spare_budget(state_for_plan, actions, spare_budget)
     actions = hold_hostile_locked_fleet_actions(state_for_plan, actions, now_ts=now_ts)
-    actions.sort(
-        key=lambda a: (
-            _PRIORITY_RANK.get(a.priority, 9),
-            -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
-            fleet_subrank(a),
-        )
-    )
+    actions.sort(key=_fleet_action_sort_key)
     return attach_save_cargo_reserves_with_research(
         state,
         attach_action_etas(state, dedupe_actions(actions)),

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from backend.core import catalog
+from backend.core.colony_escape_reserve import reserved_s3_for_planet
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction, is_raid_colony_action
 from backend.core.raid_ships import parse_raid_fleet_note
@@ -134,10 +135,12 @@ class MissionRunner:
         """Dispatch an `ATTACK` fleet: the hulls its `[Fleet: ...]` note names, or every docked raid hull."""
         act = coerce_action(action)
         planet = find_origin_planet(state, act.planet_id)
+        resv_s3 = reserved_s3_for_planet(state, self._ctx, planet.planet_id) if planet is not None else 0
         ships_to_send = select_attack_ships(
             planet,
             parse_raid_fleet_note(act.reason),
             allow_starbases=bool(self._ctx.starbases_fly_missions),
+            reserved_s3=resv_s3,
         )
         if not ships_to_send:
             return ExecutionResult(
@@ -270,7 +273,12 @@ class MissionRunner:
         origin, dest, guard_err = resolve_own_origin_and_dest(state, act, mission_label="Transport")
         if guard_err is not None or origin is None or dest is None:
             return guard_err or ExecutionResult(executed=False, dry_run=False, action=act, message="Aborted.")
-        safe_cargo, ships_to_send, cargo_err = compute_transport_cargo_and_ships(state, origin, act)
+        safe_cargo, ships_to_send, cargo_err = compute_transport_cargo_and_ships(
+            state,
+            origin,
+            act,
+            reserved_s3=reserved_s3_for_planet(state, self._ctx, origin.planet_id),
+        )
         if cargo_err is not None or safe_cargo is None:
             return cargo_err or ExecutionResult(executed=False, dry_run=False, action=act, message="Aborted.")
         norm_act = replace(
@@ -301,7 +309,12 @@ class MissionRunner:
         origin, dest, guard_err = resolve_own_origin_and_dest(state, act, mission_label="Station")
         if guard_err is not None or origin is None or dest is None:
             return guard_err or ExecutionResult(executed=False, dry_run=False, action=act, message="Aborted.")
-        ships_to_send, ship_err = resolve_station_ships(origin, dest, act)
+        ships_to_send, ship_err = resolve_station_ships(
+            origin,
+            dest,
+            act,
+            reserved_s3=reserved_s3_for_planet(state, self._ctx, origin.planet_id),
+        )
         if ship_err is not None:
             return ship_err
         norm_act = replace(

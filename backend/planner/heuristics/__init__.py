@@ -78,6 +78,12 @@ from backend.planner.heuristics._common import (
 from backend.planner.heuristics._common import (
     _ship_offer_map as ship_offer_map,
 )
+from backend.planner.heuristics._escape_reserve import (
+    plan_colony_escape_build_actions as plan_colony_escape_build_actions,
+)
+from backend.planner.heuristics._escape_reserve import (
+    plan_colony_escape_station_actions as plan_colony_escape_station_actions,
+)
 from backend.planner.heuristics._fleet_slot_limits import (
     FLEET_SLOT_LIMITS_KEY as FLEET_SLOT_LIMITS_KEY,
 )
@@ -155,6 +161,9 @@ from backend.planner.heuristics._types import (
 )
 from backend.planner.heuristics._types import (
     BLAST_FURNACE as BLAST_FURNACE,
+)
+from backend.planner.heuristics._types import (
+    COLONY_ESCAPE_RESERVE_TAG as COLONY_ESCAPE_RESERVE_TAG,
 )
 from backend.planner.heuristics._types import (
     DEVELOPMENT_CENTER as DEVELOPMENT_CENTER,
@@ -298,6 +307,7 @@ __all__ = [
     "BLAST_FURNACE",
     "BUILDING_UPGRADE_NAMES",
     "BUILDING_UPGRADE_ORDER",
+    "COLONY_ESCAPE_RESERVE_TAG",
     "DEVELOPMENT_CENTER",
     "EMPIRE_SMELT_HOLD_RATIO",
     "EMPIRE_SMELT_MIN_SPARE_PIG",
@@ -358,6 +368,8 @@ __all__ = [
     "plan_actions",
     "plan_ai_blast_furnace_throttles",
     "plan_blast_furnace_throttle",
+    "plan_colony_escape_build_actions",
+    "plan_colony_escape_station_actions",
     "plan_fleet_and_attack_actions",
     "plan_fleet_research_actions",
     "plan_interplanet_stationing",

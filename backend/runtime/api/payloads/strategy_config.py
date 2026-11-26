@@ -64,6 +64,7 @@ class StrategyConfigData:
     fleet_save_fuel_reserve_spice: int = field(default=500, metadata=OPT)
     escape_fuel_pad_floor_spice: int = field(default=500, metadata=OPT)
     escape_fuel_lookahead_minutes: int = field(default=60, metadata=OPT)
+    colony_escape_reserve_max_per_planet: int = field(default=25, metadata=OPT)
     action_batch_interval_seconds: int = field(default=120, metadata=OPT)
     max_actions_per_hour: int = field(default=60, metadata=OPT)
     tick_build_streak_max: int = field(default=2, metadata=OPT)

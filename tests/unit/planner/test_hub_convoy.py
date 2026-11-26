@@ -301,7 +301,11 @@ def test_hub_convoy_never_steals_raid_hulls_or_outranks_p1_transports_colonize_o
         "resources": {"pig_iron": 300_000, "metal": 400_000, "kryptonite": 200_000, "spice": 100_000},
     }
     st_large = _state(hub, col_large, raid_targets=(spacia_big,))
-    acts_large = plan_actions(st_large, config=_cfg(allow_raids=True), now_ts=1_700_000_000.0)
+    acts_large = plan_actions(
+        st_large,
+        config=_cfg(allow_raids=True, colony_escape_reserve_max_per_planet=0),
+        now_ts=1_700_000_000.0,
+    )
     raids_large = [a for a in acts_large if a.kind == "ATTACK" and a.executable_now]
     convoys_large = _convoys(acts_large)
     assert len(raids_large) == 1

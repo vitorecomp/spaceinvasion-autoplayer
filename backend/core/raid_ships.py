@@ -22,12 +22,25 @@ _FLEET_NOTE_RE = re.compile(r"\[Fleet: ([^\]]*)\]", re.ASCII)
 _HULL_TOKEN_RE = re.compile(r"\b(\d{1,9})x (s\d{1,3})\b", re.ASCII)
 
 
-def raid_hulls_docked(ships: Mapping[str, object] | None, *, allow_starbases: bool = False) -> dict[str, int]:
-    """Return the docked hulls that may fly a raid, in canonical hull order."""
+def raid_hulls_docked(
+    ships: Mapping[str, object] | None,
+    *,
+    allow_starbases: bool = False,
+    reserved_s3: int = 0,
+) -> dict[str, int]:
+    """Return the docked hulls that may fly a raid, keeping `reserved_s3` Transmitters back."""
     if not isinstance(ships, Mapping):
         return {}
+    res_s3 = max(0, coerce_int(reserved_s3, 0))
     keys = _ALL_ORDERED_HULL_KEYS if allow_starbases else RAID_HULL_KEYS
-    return {key: count for key in keys if (count := min(_MAX_HULLS, coerce_int(ships.get(key, 0), 0))) > 0}
+    out: dict[str, int] = {}
+    for key in keys:
+        count = min(_MAX_HULLS, coerce_int(ships.get(key, 0), 0))
+        if key == "s3" and res_s3 > 0:
+            count = max(0, count - res_s3)
+        if count > 0:
+            out[key] = count
+    return out
 
 
 def format_raid_fleet_note(ships: Mapping[str, object] | None) -> str:
@@ -54,9 +67,10 @@ def raid_hulls_to_send(
     wanted: Mapping[str, int] | None,
     *,
     allow_starbases: bool = False,
+    reserved_s3: int = 0,
 ) -> dict[str, int]:
-    """Return the docked raid hulls to launch: every one, or the `wanted` ones that are docked."""
-    hulls = raid_hulls_docked(docked, allow_starbases=allow_starbases)
+    """Return the docked raid hulls to launch: every unreserved one, or the `wanted` ones that are docked."""
+    hulls = raid_hulls_docked(docked, allow_starbases=allow_starbases, reserved_s3=reserved_s3)
     if not wanted:
         return hulls
     return {key: min(count, wanted[key]) for key, count in hulls.items() if wanted.get(key, 0) > 0}

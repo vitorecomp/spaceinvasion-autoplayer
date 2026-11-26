@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from backend.core.colony_escape_reserve import COLONY_ESCAPE_RESERVE_TAG as COLONY_ESCAPE_RESERVE_TAG
 from backend.core.model import PlannedAction as PlannedAction
 
 SHIP_SLUG_BY_KEY: dict[str, str] = {
