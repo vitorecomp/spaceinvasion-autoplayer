@@ -38,6 +38,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "strategic_sweep_min_interval_minutes": (5, 1440, False),
     "strategic_sweep_min_spacia": (1, 16, False),
     "discovery_spies_per_hour": (0, 200, False),
+    "discovery_max_scan_age_hours": (0, 720, False),
     "galaxy_sweep_interval_seconds": (30, 86400, False),
     "galaxy_sweep_pages": (1, 400, False),
     "galaxy_scan_refresh_pct": (0, 100, False),

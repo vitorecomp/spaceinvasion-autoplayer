@@ -16,6 +16,12 @@ import time
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
 from backend.core.page_purpose import PAGE_LEDGER, galaxy_views_snapshot
+from backend.core.target_blocks import (
+    DISCOVERY_CONSECUTIVE_REFUSAL_LIMIT,
+    DISCOVERY_PAUSED_REFUSALS_EVENT,
+    is_cant_be_attacked_reason,
+    is_discovery_spy_attempt,
+)
 from backend.db.repos import PLAN_EVAL_SAMPLE_SECONDS
 from backend.planner import ai as ai_mod
 from backend.planner.plan_eval import build_plan_eval_sample
@@ -45,6 +51,7 @@ EVENT_BOT_PAUSED: str = "bot_paused"
 EVENT_BOT_RESUMED: str = "bot_resumed"
 EVENT_GATE_DETECTED: str = "gate_detected"
 EVENT_GATE_CLEARED: str = "gate_cleared"
+EVENT_DISCOVERY_PAUSED_REFUSALS: str = DISCOVERY_PAUSED_REFUSALS_EVENT
 _MAX_PLAN_REASON_LEN: int = 300
 
 
@@ -278,16 +285,65 @@ def record_boot_event(ctx: BridgeContext) -> bool:
     return record_runtime_event(ctx, EVENT_API_BOOT, source="bridge", message="API process started", details=details)
 
 
+def maybe_record_discovery_refusal_pause_event(
+    ctx: BridgeContext,
+    *,
+    action: PlannedAction,
+    executed: bool,
+    message: str,
+    dry_run: bool,
+    ts: float | None = None,
+) -> bool:
+    """Emit at most one `discovery_paused_refusals` event per UTC hour once 3 discovery refusals occur in a row."""
+    if dry_run or ctx.db is None:
+        return False
+    if not is_discovery_spy_attempt(
+        kind=action.kind,
+        dry_run=dry_run,
+        reason=message,
+        plan_reason=str(action.reason or ""),
+    ):
+        return False
+    if executed or not is_cant_be_attacked_reason(message):
+        return False
+    eff_now = _now(ts)
+    try:
+        ref_state = ctx.db.get_discovery_refusal_state(now_ts=eff_now)
+    except BRIDGE_RUNTIME_ERRORS:
+        _LOGGER.warning("Failed to inspect discovery refusal state", exc_info=True)
+        return False
+    if not isinstance(ref_state, Mapping):
+        return False
+    if not bool(ref_state.get("paused")) or bool(ref_state.get("event_recorded")):
+        return False
+    streak = max(DISCOVERY_CONSECUTIVE_REFUSAL_LIMIT, safe_api_int(ref_state.get("consecutive_refusals"), 0))
+    return record_runtime_event(
+        ctx,
+        EVENT_DISCOVERY_PAUSED_REFUSALS,
+        source="discovery",
+        message=f"Paused never-spied discovery for the rest of this UTC hour after {streak} consecutive 'can't be attacked' refusals.",
+        details={
+            "consecutive_refusals": streak,
+            "utc_hour_start": safe_api_float(ref_state.get("utc_hour_start"), 0.0),
+            "utc_hour_end": safe_api_float(ref_state.get("utc_hour_end"), 0.0),
+            "target_name": bounded_api_str(action.target_name or "", default=""),
+        },
+        ts=eff_now,
+    )
+
+
 __all__ = [
     "EVENT_API_BOOT",
     "EVENT_AUTO_HANDOFF",
     "EVENT_BOT_PAUSED",
     "EVENT_BOT_RESUMED",
+    "EVENT_DISCOVERY_PAUSED_REFUSALS",
     "EVENT_GATE_CLEARED",
     "EVENT_GATE_DETECTED",
     "PLAN_EVAL_SAMPLE_SECONDS",
     "build_action_details",
     "compute_code_digest",
+    "maybe_record_discovery_refusal_pause_event",
     "note_live_plan",
     "record_boot_event",
     "record_plan_eval_sample",

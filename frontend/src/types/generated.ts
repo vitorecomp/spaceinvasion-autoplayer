@@ -699,6 +699,7 @@ export interface StrategyConfigData {
   strategic_sweep_min_interval_minutes?: number;
   strategic_sweep_min_spacia?: number;
   discovery_spies_per_hour?: number;
+  discovery_max_scan_age_hours?: number;
   galaxy_sweep_interval_seconds?: number;
   galaxy_sweep_pages?: number;
   galaxy_scan_click_delay_seconds?: number;
@@ -2726,6 +2727,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "spies/h"
         },
         {
+          "key": "discovery_max_scan_age_hours",
+          "id": "cfg-discovery_max_scan_age_hours",
+          "title": "Max Galaxy Scan Age for Discovery (h)",
+          "boundsLabel": "default: 24 · 0–720 h",
+          "description": "Discovery skips never-spied slots whose latest galaxy scan is older than this many hours until background sweeps refresh the system (measured DB Spacia SPY refusal rate jumps from 2.42% at <=24h to 57.1% at 1-3d and 100% >48h). Set to 0 to disable the scan-age filter.",
+          "control": "number",
+          "defaultValue": 24,
+          "min": 0,
+          "max": 720,
+          "step": 1,
+          "unit": "h"
+        },
+        {
           "key": "galaxy_scan_click_delay_seconds",
           "id": "cfg-galaxy_scan_click_delay_seconds",
           "title": "Time Between Galaxy Scan Clicks (s)",
@@ -3624,6 +3638,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "strategic_sweep_min_interval_minutes",
     "strategic_sweep_min_spacia",
     "discovery_spies_per_hour",
+    "discovery_max_scan_age_hours",
     "galaxy_scan_click_delay_seconds",
     "galaxy_scan_click_jitter_seconds",
     "allow_colonize",
@@ -3778,6 +3793,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
     "discovery_spies_per_hour": 10,
+    "discovery_max_scan_age_hours": 24,
     "galaxy_scan_click_delay_seconds": 1.5,
     "galaxy_scan_click_jitter_seconds": 0.6,
     "reserved_spy_slots": 1,

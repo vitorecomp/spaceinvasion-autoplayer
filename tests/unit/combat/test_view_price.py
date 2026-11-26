@@ -385,6 +385,7 @@ def test_view_price_all_four_consumers_day_vs_night_and_clock_invariance(clock_o
             "status_color": "yellow",
             "is_inactive": True,
             "is_spacia": False,
+            "last_scanned_ts": day_ts - 600.0,
         },
         {
             "coords": "02:380:17",
@@ -393,6 +394,7 @@ def test_view_price_all_four_consumers_day_vs_night_and_clock_invariance(clock_o
             "status_color": "inactive",
             "is_inactive": True,
             "is_spacia": True,
+            "last_scanned_ts": day_ts - 600.0,
         },
     )
     st_disc = GameState(

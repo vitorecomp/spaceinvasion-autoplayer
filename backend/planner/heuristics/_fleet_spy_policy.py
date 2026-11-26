@@ -32,6 +32,7 @@ from backend.core.page_cost import (
     should_skip_discovery_probe_by_view_price,
 )
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS
+from backend.core.target_blocks import is_discovery_scan_fresh
 from backend.planner.heuristics._cargo_helpers import _in_flight_ship_counts
 from backend.planner.heuristics._common import (
     _parse_gal_sys_pos,
@@ -168,6 +169,26 @@ def _extract_spy_budget_counts(stats_sources: Sequence[Mapping[str, object]]) ->
     return 0, 0, 0
 
 
+def _extract_discovery_refusal_state(
+    stats_sources: Sequence[Mapping[str, object]],
+    *,
+    ref_now: float,
+) -> tuple[bool, float, int]:
+    for src in stats_sources:
+        raw_state = src.get("discovery_refusal_state")
+        if not isinstance(raw_state, Mapping):
+            continue
+        hour_end = _safe_strategy_float(raw_state.get("utc_hour_end"), 0.0)
+        if hour_end > 0.0 and ref_now >= hour_end:
+            return False, 0.0, 0
+        return (
+            bool(raw_state.get("paused", False)),
+            _safe_strategy_float(raw_state.get("paused_until_ts"), 0.0),
+            max(0, _safe_strategy_int(raw_state.get("consecutive_refusals"), 0)),
+        )
+    return False, 0.0, 0
+
+
 def _merge_spy_actions_with_budget(
     unspied_spies: list[_RawSpyEntry],
     respy_spies: list[_RawSpyEntry],
@@ -175,6 +196,7 @@ def _merge_spy_actions_with_budget(
     cfg: StrategyConfig,
 ) -> list[tuple[_SpySortKey, PlannedAction]]:
     recent_u, recent_r, spies_used_1h = _extract_spy_budget_counts(ctx.stats_sources)
+    paused_ref, paused_until_ts, ref_streak = _extract_discovery_refusal_state(ctx.stats_sources, ref_now=ctx.ref_now)
     spies_cap = max(0, _safe_strategy_int(getattr(cfg, "discovery_spies_per_hour", 10), 10))
     quiet_active = is_in_quiet_hours_utc(ctx.ref_now, _safe_strategy_str(getattr(cfg, "operator_quiet_hours_utc", "")))
     by_system_unspied = order_discovery_targets_by_system(unspied_spies)
@@ -184,6 +206,9 @@ def _merge_spy_actions_with_budget(
         spies_cap=spies_cap,
         quiet_active=quiet_active,
         tutorial_spy_pending=ctx.tutorial_spy_pending,
+        paused_refusals=paused_ref,
+        paused_until_ts=paused_until_ts,
+        consecutive_refusals=ref_streak,
     )
     respy_exec = sorted((x for x in respy_spies if x[0] == 0), key=lambda x: (-x[4], x[3], x[5]))
     respy_hold = sorted((x for x in respy_spies if x[0] != 0), key=lambda x: (-x[4], x[3], x[5]))
@@ -238,6 +263,14 @@ def _handle_occupied_spy(
         if out_s > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
             return is_unspied_or_tut
     if is_unspied_or_tut:
+        max_scan_age_h = max(0, _safe_strategy_int(getattr(cfg, "discovery_max_scan_age_hours", 24), 24))
+        s_gal, s_sys, _ = _parse_gal_sys_pos(norm_coords)
+        raw_scan_ts = _safe_strategy_float(raw.get("last_scanned_ts"), 0.0)
+        eff_scan_ts = raw_scan_ts if raw_scan_ts > 0.0 else ctx.scanned_map.get(f"{s_gal:02d}:{s_sys:03d}", 0.0)
+        if not ctx.tutorial_spy_pending and not is_discovery_scan_fresh(
+            eff_scan_ts, max_age_hours=max_scan_age_h, now_ts=ctx.ref_now
+        ):
+            return True
         exp_loot = expected_target_loot(
             raw,
             spacia_prior_loot=meta.spacia_prior,

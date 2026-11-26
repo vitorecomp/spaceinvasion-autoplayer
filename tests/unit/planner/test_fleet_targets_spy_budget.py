@@ -62,10 +62,34 @@ def _cfg(*, allow_raids: bool = True, allow_pvp_in_az: bool = False) -> Strategy
 def test_never_spied_orders_nearest_s10_wrapping_400_to_1_and_skips_in_flight_or_far() -> None:
     targets = (
         # 02:290:05 is 90 systems away; 02:008:06 wraps 28 systems; 16:100:05 is >24h away; 02:382:04 already in flight
-        {"coords": "02:290:05", "owner": "LinearCloser", "status_color": "yellow", "is_spacia": False},
-        {"coords": "02:008:06", "owner": "WrapTarget", "status_color": "yellow", "is_spacia": True},
-        {"coords": "16:100:05", "owner": "TooFarG16", "status_color": "yellow", "is_spacia": True},
-        {"coords": "02:382:04", "owner": "InFlightSpy", "status_color": "yellow", "is_spacia": True},
+        {
+            "coords": "02:290:05",
+            "owner": "LinearCloser",
+            "status_color": "yellow",
+            "is_spacia": False,
+            "last_scanned_ts": T0 - 600.0,
+        },
+        {
+            "coords": "02:008:06",
+            "owner": "WrapTarget",
+            "status_color": "yellow",
+            "is_spacia": True,
+            "last_scanned_ts": T0 - 600.0,
+        },
+        {
+            "coords": "16:100:05",
+            "owner": "TooFarG16",
+            "status_color": "yellow",
+            "is_spacia": True,
+            "last_scanned_ts": T0 - 600.0,
+        },
+        {
+            "coords": "02:382:04",
+            "owner": "InFlightSpy",
+            "status_color": "yellow",
+            "is_spacia": True,
+            "last_scanned_ts": T0 - 600.0,
+        },
     )
     in_flight = (QueueJob(category="fleet", name="Espionage probe → [02:382:04]", remaining_seconds=90.0),)
     st = _base_state(targets, active_queues=in_flight)
@@ -100,8 +124,20 @@ def test_spy_budget_gives_never_spied_at_least_half_and_catches_up_from_respy_de
             "last_spied_ts": stale_ts,
             "resources": {"pig_iron": 4_000_000, "metal": 4_000_000},
         },
-        {"coords": "02:390:05", "owner": "NewA", "status_color": "yellow", "is_spacia": False},
-        {"coords": "02:395:05", "owner": "NewB", "status_color": "yellow", "is_spacia": False},
+        {
+            "coords": "02:390:05",
+            "owner": "NewA",
+            "status_color": "yellow",
+            "is_spacia": False,
+            "last_scanned_ts": T0 - 600.0,
+        },
+        {
+            "coords": "02:395:05",
+            "owner": "NewB",
+            "status_color": "yellow",
+            "is_spacia": False,
+            "last_scanned_ts": T0 - 600.0,
+        },
     )
     # Trailing 24h had 2 unspied vs 10 respy -> catch-up pushes both NewA & NewB ahead of stale targets!
     st_deficit = _base_state(targets, raid_stats={"spy_budget_24h": {"unspied": 2, "respy": 10}})
@@ -190,9 +226,27 @@ def test_respy_only_when_raid_rule_would_attack_next_cycle() -> None:
 
 def test_discovery_view_cap_and_system_clustering_and_quiet_hours() -> None:
     targets = (
-        {"coords": "02:008:04", "owner": "Spacia", "status_color": "yellow", "is_spacia": True},
-        {"coords": "02:008:06", "owner": "YellowSameSys", "status_color": "yellow", "is_spacia": False},
-        {"coords": "02:012:04", "owner": "NextSys", "status_color": "yellow", "is_spacia": True},
+        {
+            "coords": "02:008:04",
+            "owner": "Spacia",
+            "status_color": "yellow",
+            "is_spacia": True,
+            "last_scanned_ts": T0 - 600.0,
+        },
+        {
+            "coords": "02:008:06",
+            "owner": "YellowSameSys",
+            "status_color": "yellow",
+            "is_spacia": False,
+            "last_scanned_ts": T0 - 600.0,
+        },
+        {
+            "coords": "02:012:04",
+            "owner": "NextSys",
+            "status_color": "yellow",
+            "is_spacia": True,
+            "last_scanned_ts": T0 - 600.0,
+        },
     )
     # 9 of 10 hourly spies used: 1st discovery spy ready, 2nd & 3rd held by cap
     st = _base_state(

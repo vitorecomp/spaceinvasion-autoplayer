@@ -8,6 +8,7 @@ import time
 from backend.core import catalog as game_data
 from backend.db.queries import (
     query_commander_flow_metrics,
+    query_discovery_refusal_state,
     query_galaxy_scan_count_since,
     query_latest_runtime_event,
     query_recent_own_battle_debris_systems,
@@ -147,6 +148,12 @@ class _PlanEvalGatewayMixin(_GatewayCore):
         """Count `galaxy_scan_history` rows recorded strictly after `since_ts`."""
         with self._store.session() as session:
             return query_galaxy_scan_count_since(session, since_ts=since_ts)
+
+    def get_discovery_refusal_state(self, *, now_ts: float | None = None) -> dict[str, object]:
+        """Return current-UTC-hour consecutive `"can't be attacked"` discovery refusal breaker state."""
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        with self._store.session() as session:
+            return query_discovery_refusal_state(session, now=eff_now)
 
 
 __all__ = ["_PlanEvalGatewayMixin"]

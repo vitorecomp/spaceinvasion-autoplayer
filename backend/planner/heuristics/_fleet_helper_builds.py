@@ -267,8 +267,9 @@ def _enqueue_colony_probe_candidate(
     ctx: _FleetContext,
     colony_spy_actions: list[tuple[_ColonySpySortKey, PlannedAction]],
 ) -> None:
-    block_low = _safe_strategy_str(raw.get("block_reason")).lower()
-    attack_exempt_banner = "can't be attacked" in block_low or "cannot be attacked" in block_low
+    from backend.core.target_blocks import is_cant_be_attacked_reason
+
+    attack_exempt_banner = is_cant_be_attacked_reason(raw.get("block_reason"))
     if not (
         not bool(grade_info["probed"])
         and spied_ts_col <= 0.0

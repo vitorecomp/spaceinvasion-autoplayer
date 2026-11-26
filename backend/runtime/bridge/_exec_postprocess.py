@@ -10,6 +10,7 @@ import time
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction
+from backend.core.target_blocks import cant_be_attacked_block_seconds
 from backend.planner.heuristics import AI_ALIEN_FLEET_TAG, AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG
 from backend.runtime.bridge._commander_flow import merge_raid_wait_extra_details
 from backend.runtime.bridge._context import BridgeContext
@@ -19,7 +20,10 @@ from backend.runtime.bridge._exec_preflight_cache import cache_single_system_slo
 from backend.runtime.bridge._exec_raid_record import record_executed_attack_raid
 from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
-from backend.runtime.bridge._ledgers_plan_eval import safe_action_details
+from backend.runtime.bridge._ledgers_plan_eval import (
+    maybe_record_discovery_refusal_pause_event,
+    safe_action_details,
+)
 from backend.runtime.bridge._shipyard_ledger import merge_build_ship_extra_details, record_shipyard_order_if_executed
 from backend.runtime.bridge._starbase_cooldown import record_starbase_gather_cooldown_if_executed
 from backend.runtime.bridge.intel_sync import IntelSyncService
@@ -229,6 +233,8 @@ def apply_fleet_and_target_block_effects(
             res.target_block_reason or res.message, default="Mission blocked by server protection"
         )
         if cd_s > 0.0:
+            if not res.target_is_bash_block:
+                cd_s = max(cd_s, cant_be_attacked_block_seconds(b_reason, default_seconds=cd_s))
             now_wall = time.time()
             until_ts = round(now_wall + cd_s, 3)
             ctx.target_blocks[f_coords] = (until_ts, b_reason)
@@ -345,6 +351,13 @@ def record_action_and_manual_queue(
         dry_run=res.dry_run,
         message=res.message,
         details=details,
+    )
+    maybe_record_discovery_refusal_pause_event(
+        ctx,
+        action=res.action,
+        executed=res.executed,
+        message=res.message,
+        dry_run=dry_run,
     )
     if res.executed and not dry_run:
         if manual_queue_id is not None and hooks.on_record_manual_queue_completion is not None:

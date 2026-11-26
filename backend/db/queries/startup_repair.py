@@ -33,6 +33,7 @@ from backend.db.repos._helpers import (
     to_int,
 )
 from backend.db.repos._hot_refresh import refresh_colony_candidates_hot, refresh_galaxy_sectors_hot
+from backend.db.repos._target_block_sql import attackable_slot_sql, cant_attack_reason_sql
 
 _POISON_PATTERNS: tuple[str, ...] = (
     "%fleet return%",
@@ -221,19 +222,28 @@ def repair_spy_targets_sql(
     )
     touched.update(str(c) for c in r1 if c)
 
+    cant_atk_cond = cant_attack_reason_sql(SpyTarget.block_reason)
     r2 = (
         session.execute(
             update(SpyTarget)
             .where(
-                SpyTarget.status_color == "free",
-                SpyTarget.owner == "",
-                SpyTarget.planet_name == "",
-                SpyTarget.is_spacia == 0,
+                cant_atk_cond,
                 SpyTarget.is_own_planet == 0,
                 or_(
-                    func.lower(SpyTarget.block_reason).like("%can't be attacked%"),
-                    func.lower(SpyTarget.block_reason).like("%cannot be attacked%"),
-                    func.lower(SpyTarget.block_reason).like("%can not be attacked%"),
+                    (
+                        (SpyTarget.status_color == "free")
+                        & (SpyTarget.owner == "")
+                        & (SpyTarget.planet_name == "")
+                        & (SpyTarget.is_spacia == 0)
+                    ),
+                    (
+                        (SpyTarget.last_scanned_ts > SpyTarget.last_blocked_ts)
+                        & attackable_slot_sql(
+                            status_col=SpyTarget.status_color,
+                            owner_col=SpyTarget.owner,
+                            is_spacia_col=SpyTarget.is_spacia,
+                        )
+                    ),
                 ),
             )
             .values(blocked_until_ts=0.0, block_reason="")

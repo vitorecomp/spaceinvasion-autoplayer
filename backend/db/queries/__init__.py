@@ -48,6 +48,7 @@ from backend.db.queries.gateway_reads import (
 )
 from backend.db.queries.intel import (
     query_active_debris_targets,
+    query_discovery_refusal_state,
     query_planner_raid_targets,
     query_spy_budget_24h,
     query_spy_targets,
@@ -99,6 +100,7 @@ __all__ = [
     "query_dashboard_time_series",
     "query_db_summary",
     "query_db_verify",
+    "query_discovery_refusal_state",
     "query_executed_transport_actions",
     "query_full_history_summary",
     "query_furnace_toggles_24h",

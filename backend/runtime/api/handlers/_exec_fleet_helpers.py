@@ -9,6 +9,7 @@ import re
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlannedAction, is_undersized_fresh_colony
+from backend.core.target_blocks import is_cant_be_attacked_reason, is_target_cant_attack_blocked
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.validation import ApiRequestError
@@ -54,6 +55,64 @@ def aborted_action_response(
     if validated is not None:
         out["validated"] = validated
     return sanitize_json_dict(out)
+
+
+def check_target_protection_cooldown(
+    bridge: BrowserBridgeFacade,
+    *,
+    cmd: str,
+    state: GameState,
+    planned: PlannedAction,
+    norm_target: str,
+    dry_run: bool,
+    target_row: Mapping[str, object] | None,
+    eff_slot: Mapping[str, object] | None,
+    now_s: float,
+    default_is_spacia: bool = False,
+    skip_if_bash: bool = False,
+) -> dict[str, object] | None:
+    """Return an abort response if `norm_target` is under protection or scan-gated `"can't be attacked"` block."""
+    ctx = bridge.ctx
+    blocked_until = safe_api_float((target_row or {}).get("blocked_until_ts", 0.0))
+    block_reason = str((target_row or {}).get("block_reason") or "")
+    last_blocked_ts = safe_api_float((target_row or {}).get("last_blocked_ts", 0.0))
+    if norm_target in ctx.target_blocks:
+        mem_until, mem_reason = ctx.target_blocks[norm_target]
+        if float(mem_until) >= blocked_until or is_cant_be_attacked_reason(mem_reason):
+            blocked_until = max(blocked_until, float(mem_until))
+            block_reason = str(mem_reason or block_reason)
+    if skip_if_bash and "bash" in block_reason.lower():
+        return None
+    slot_meta = eff_slot if eff_slot is not None else target_row
+    eff_scan_ts = max(
+        safe_api_float((target_row or {}).get("last_scanned_ts", 0.0)),
+        safe_api_float((eff_slot or {}).get("last_scanned_ts", 0.0)),
+    )
+    if not is_target_cant_attack_blocked(
+        blocked_until_ts=blocked_until,
+        block_reason=block_reason,
+        last_blocked_ts=last_blocked_ts,
+        last_scanned_ts=eff_scan_ts,
+        status_color=(slot_meta or {}).get("status_color", ""),
+        owner=(slot_meta or {}).get("owner", ""),
+        is_spacia=(slot_meta or {}).get("is_spacia", default_is_spacia),
+        now_ts=now_s,
+    ):
+        return None
+    if is_cant_be_attacked_reason(block_reason):
+        abort_msg = f"Aborted: target {norm_target} is blocked ('can't be attacked') until a newer galaxy scan shows an attackable owner."
+    else:
+        rem_cd = max(0.0, blocked_until - now_s)
+        abort_msg = f"Aborted: target {norm_target} is on protection cooldown ({rem_cd:.0f}s remaining)."
+    return aborted_action_response(
+        bridge,
+        cmd=cmd,
+        dry_run=dry_run,
+        validated=True,
+        message=abort_msg,
+        planned=replace(planned, executable_now=False),
+        state=state,
+    )
 
 
 def lookup_target_slot_and_row(

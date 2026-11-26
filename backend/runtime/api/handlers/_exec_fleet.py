@@ -28,12 +28,13 @@ from backend.runtime.api.handlers._exec_fleet_colonize import (
 from backend.runtime.api.handlers._exec_fleet_helpers import (
     AbandonColonyParams,
     aborted_action_response,
+    check_target_protection_cooldown,
     cmd_abandon_colony,
     lookup_target_slot_and_row,
 )
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
-from backend.runtime.bridge._helpers import parse_command_int, safe_api_float, safe_api_int
+from backend.runtime.bridge._helpers import parse_command_int, safe_api_int
 
 
 @dataclass(frozen=True)
@@ -114,25 +115,20 @@ def _validate_live_spy_target(
                 ),
                 planned,
             )
-    now_s = time.time()
     spy_trow, eff_slot = lookup_target_slot_and_row(bridge, norm_target)
-    blocked_until = safe_api_float((spy_trow or {}).get("blocked_until_ts", 0.0))
-    if norm_target in ctx.target_blocks:
-        blocked_until = max(blocked_until, float(ctx.target_blocks[norm_target][0]))
-    if blocked_until > now_s:
-        rem_cd = max(0.0, blocked_until - now_s)
-        return (
-            aborted_action_response(
-                bridge,
-                cmd="spy",
-                dry_run=False,
-                validated=True,
-                message=f"Aborted: target {norm_target} is on protection cooldown ({rem_cd:.0f}s remaining).",
-                planned=replace(planned, executable_now=False),
-                state=state,
-            ),
-            planned,
-        )
+    cd_abort = check_target_protection_cooldown(
+        bridge,
+        cmd="spy",
+        state=state,
+        planned=planned,
+        norm_target=norm_target,
+        dry_run=False,
+        target_row=spy_trow,
+        eff_slot=eff_slot,
+        now_s=time.time(),
+    )
+    if cd_abort is not None:
+        return cd_abort, planned
     if eff_slot is not None:
         spy_color = game_data.safe_key(eff_slot.get("status_color") or "").strip().lower()
         spy_spacia = bool(eff_slot.get("is_spacia", False))

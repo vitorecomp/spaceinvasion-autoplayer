@@ -11,6 +11,7 @@ from typing import Protocol, runtime_checkable
 from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
+from backend.core.target_blocks import cant_be_attacked_block_seconds
 from backend.parsing.galaxy import parse_galaxy_system_html
 from backend.parsing.models import GalaxySlot, GameState
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
@@ -160,7 +161,7 @@ def _handle_quick_spy_response(
                 dry_run=False,
                 action=action,
                 message=f"Aborted: {q_err}.",
-                target_cooldown_seconds=21600.0,
+                target_cooldown_seconds=cant_be_attacked_block_seconds(q_err),
                 target_block_reason=q_err,
                 validated=False,
                 validation_error=q_err,

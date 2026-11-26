@@ -10,6 +10,11 @@ from backend.combat.flight import normalize_coords
 from backend.combat.simulator import CombatReport
 from backend.core import catalog
 from backend.core.config import StrategyConfig
+from backend.core.target_blocks import (
+    CANT_BE_ATTACKED_BLOCK_SECONDS,
+    is_cant_be_attacked_reason,
+    is_target_cant_attack_blocked,
+)
 from backend.planner.heuristics._common import (
     _parse_gal_sys_pos,
     _resources_from_dict,
@@ -169,10 +174,27 @@ def _record_target_telemetry_and_debris(
     if raw_last_atk > 0.0:
         ctx.latest_battle_by_sys[skey] = max(ctx.latest_battle_by_sys.get(skey, 0.0), raw_last_atk)
     raw_blocked_until = _safe_strategy_float(raw.get("blocked_until_ts"), 0.0)
-    if raw_blocked_until > ctx.ref_now:
-        ctx.bash_tracker.record_block(
-            norm_coords, raw_blocked_until, reason=_safe_strategy_str(raw.get("block_reason"))
+    raw_block_reason = _safe_strategy_str(raw.get("block_reason"))
+    raw_last_blocked = _safe_strategy_float(raw.get("last_blocked_ts"), 0.0)
+    eff_scanned_ts = raw_scanned_ts if raw_scanned_ts > 0.0 else ctx.scanned_map.get(skey, 0.0)
+    is_blk_active = is_target_cant_attack_blocked(
+        blocked_until_ts=raw_blocked_until,
+        block_reason=raw_block_reason,
+        last_blocked_ts=raw_last_blocked,
+        last_scanned_ts=eff_scanned_ts,
+        status_color=raw.get("status_color", ""),
+        owner=owner,
+        is_spacia=bool(raw.get("is_spacia", False)),
+        now_ts=ctx.ref_now,
+    )
+    eff_blocked_until = 0.0
+    if is_blk_active:
+        eff_blocked_until = (
+            max(raw_blocked_until, ctx.ref_now + CANT_BE_ATTACKED_BLOCK_SECONDS)
+            if is_cant_be_attacked_reason(raw_block_reason)
+            else raw_blocked_until
         )
+        ctx.bash_tracker.record_block(norm_coords, eff_blocked_until, reason=raw_block_reason)
     if (
         bool(raw.get("has_debris", False))
         and ctx.pools.has_recyclers
@@ -181,7 +203,7 @@ def _record_target_telemetry_and_debris(
     ):
         seen_recycle_coords.add(norm_coords)
         debris_entries.append(_DebrisEntry(norm_coords, owner, pname, extract_target_debris_resources(raw)))
-    return raw_blocked_until
+    return eff_blocked_until
 
 
 def _collect_target_candidates(

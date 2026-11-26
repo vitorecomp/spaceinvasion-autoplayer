@@ -11,8 +11,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
-from backend.db.models import ActionHistory, BashBlock, GalaxyScan, RaidHistory, SpyReportRecord, SpyTarget
+from backend.db.models import ActionHistory, BashBlock, GalaxyScan, RaidHistory, SpyReportRecord
 from backend.db.queries._bash_queries import resolve_recent_raid_arrivals_by_id
+from backend.db.queries._blocked_targets import query_blocked_targets_map
 from backend.db.queries._hub_lender import query_hub_lender_payloads_24h
 from backend.db.queries._page_cost import query_page_cost_economics_7d
 from backend.db.queries._raid_shortfalls import query_raid_shortfalls_24h
@@ -32,7 +33,7 @@ from backend.db.queries._telemetry_summary_parts import (
     summarize_rank_snapshots,
     summarize_spy_targets,
 )
-from backend.db.queries.intel import query_spy_budget_24h
+from backend.db.queries.intel import query_discovery_refusal_state, query_spy_budget_24h
 from backend.db.repos._helpers import (
     RESOURCE_KEYS,
     normalize_coords,
@@ -287,31 +288,7 @@ def _serialize_battle_reports_slice(
 
 
 def _query_blocked_targets(session: Session, active_now: float) -> dict[str, dict[str, object]]:
-    blocked_rows = session.execute(
-        select(
-            SpyTarget.coords,
-            SpyTarget.blocked_until_ts,
-            SpyTarget.block_reason,
-            SpyTarget.bash_hits,
-            SpyTarget.last_blocked_ts,
-        )
-        .where(SpyTarget.blocked_until_ts > active_now)
-        .order_by(SpyTarget.blocked_until_ts.desc(), SpyTarget.coords.asc())
-    ).all()
-    blocked_targets: dict[str, dict[str, object]] = {}
-    for sr in blocked_rows:
-        bc = normalize_coords(str(sr[0] or ""))
-        if not bc:
-            continue
-        b_until = to_float(sr[1], 0.0)
-        blocked_targets[bc] = {
-            "blocked_until_ts": b_until,
-            "remaining_seconds": round(max(0.0, b_until - active_now), 1),
-            "reason": sanitize_text(sr[2] or ""),
-            "bash_hits": cap_json_int(max(0, to_int(sr[3], 0))),
-            "last_blocked_ts": to_float(sr[4], 0.0),
-        }
-    return blocked_targets
+    return query_blocked_targets_map(session, now_ts=active_now)
 
 
 def query_raid_stats_detailed(
@@ -373,11 +350,12 @@ def query_raid_stats_detailed(
         }
         for br in bash_rows
     ]
-    blocked_targets = _query_blocked_targets(session, active_now)
+    blocked_targets = query_blocked_targets_map(session, now_ts=active_now)
     recent_battles = norm_battles[-500:]
     battle_origins = attach_battle_report_origins(session, recent_battles)
     arr_by_id = resolve_recent_raid_arrivals_by_id(session, now_ts=ref_ts if ref_ts > 0.0 else active_now)
-    return {
+    ref_state = query_discovery_refusal_state(session, now=active_now)
+    summary_payload: dict[str, object] = {
         "overall": overall,
         "per_target": per_target,
         "history": [r.to_dict(arrival_ts=arr_by_id.get(r.row_id)) for r in norm_rows],
@@ -395,6 +373,13 @@ def query_raid_stats_detailed(
         "telemetry_summary": query_full_history_summary(session) if include_telemetry_summary else {},
         "blocked_targets": blocked_targets,
     }
+    if (
+        bool(ref_state.get("paused"))
+        or bool(ref_state.get("event_recorded"))
+        or to_int(ref_state.get("consecutive_refusals"), 0) > 0
+    ):
+        summary_payload["discovery_refusal_state"] = ref_state
+    return summary_payload
 
 
 __all__ = ["query_full_history_summary", "query_raid_stats_detailed"]

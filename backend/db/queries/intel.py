@@ -8,8 +8,15 @@ from sqlalchemy import Integer, Select, and_, case, cast, func, literal, not_, o
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from backend.core.target_blocks import (
+    DISCOVERY_CONSECUTIVE_REFUSAL_LIMIT,
+    DISCOVERY_PAUSED_REFUSALS_EVENT,
+    evaluate_discovery_refusal_breaker,
+    is_discovery_spy_attempt,
+    utc_hour_bounds,
+)
 from backend.db.dto import SpyTargetRecord
-from backend.db.models import ActionHistory, SpyTarget
+from backend.db.models import ActionHistory, RuntimeEvent, SpyTarget
 from backend.db.queries._hub_lender_inflows import parse_json_mapping
 from backend.db.repos._helpers import clamp_limit, normalize_coords, parse_coords_gsp, to_float, to_int
 from backend.db.repos.intel import spy_target_to_dto
@@ -293,8 +300,68 @@ def query_spy_budget_24h(session: Session, *, now: float) -> dict[str, int]:
     return {"unspied": unspied, "respy": respy, "discovery_spies_1h": discovery_spies_1h}
 
 
+def query_discovery_refusal_state(
+    session: Session,
+    *,
+    now: float,
+    limit: int = DISCOVERY_CONSECUTIVE_REFUSAL_LIMIT,
+) -> dict[str, object]:
+    """Return current-UTC-hour discovery `"can't be attacked"` refusal breaker state."""
+    ref = max(0.0, float(now))
+    hour_start, hour_end = utc_hour_bounds(ref)
+    act_rows = session.execute(
+        select(
+            ActionHistory.ts,
+            ActionHistory.executed,
+            ActionHistory.reason,
+            ActionHistory.message,
+            ActionHistory.details_json,
+        )
+        .where(
+            ActionHistory.kind == "SPY",
+            ActionHistory.dry_run == 0,
+            ActionHistory.ts >= hour_start,
+            ActionHistory.ts <= ref,
+            ActionHistory.ts < hour_end,
+        )
+        .order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())
+    ).all()
+    attempts: list[tuple[float, bool, str]] = []
+    for raw_ts, raw_exec, raw_rsn, raw_msg, raw_det in act_rows:
+        det = parse_json_mapping(raw_det)
+        plan_obj = det.get("plan")
+        plan_rsn = str(plan_obj.get("reason") or "") if isinstance(plan_obj, dict) else ""
+        if not is_discovery_spy_attempt(kind="SPY", dry_run=0, reason=raw_rsn, plan_reason=plan_rsn):
+            continue
+        attempts.append((float(raw_ts or 0.0), bool(to_int(raw_exec, 0)), f"{raw_msg or ''} {raw_rsn or ''}"))
+    ev_rows = (
+        session.execute(
+            select(RuntimeEvent.ts)
+            .where(
+                RuntimeEvent.kind == DISCOVERY_PAUSED_REFUSALS_EVENT,
+                RuntimeEvent.ts >= hour_start,
+                RuntimeEvent.ts < hour_end,
+            )
+            .order_by(RuntimeEvent.ts.asc(), RuntimeEvent.id.asc())
+        )
+        .scalars()
+        .all()
+    )
+    ev_ts = [float(t) for t in ev_rows if t is not None]
+    paused, paused_until, streak = evaluate_discovery_refusal_breaker(attempts, ev_ts, now_ts=ref, limit=limit)
+    return {
+        "paused": paused,
+        "paused_until_ts": paused_until,
+        "consecutive_refusals": streak,
+        "utc_hour_start": hour_start,
+        "utc_hour_end": hour_end,
+        "event_recorded": bool(ev_ts),
+    }
+
+
 __all__ = [
     "query_active_debris_targets",
+    "query_discovery_refusal_state",
     "query_planner_raid_targets",
     "query_spy_budget_24h",
     "query_spy_targets",

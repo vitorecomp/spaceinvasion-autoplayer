@@ -10,6 +10,7 @@ import time
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, normalize_planet_type
+from backend.core.target_blocks import is_attackable_slot_status, is_cant_be_attacked_reason
 from backend.parsing import GalaxySlot
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
@@ -102,6 +103,17 @@ def persist_galaxy_slots_for_ctx(
             ctx.galaxy_debris_amounts.pop(norm_sc, None)
     if ctx.db is not None:
         saved = int(ctx.db.record_galaxy_slots(slots))
+        for slot in slots:
+            norm_sc = normalize_coords(slot.coords or "")
+            if not norm_sc or norm_sc not in ctx.target_blocks:
+                continue
+            _, mem_rsn = ctx.target_blocks[norm_sc]
+            s_col = bounded_api_str(slot.status_color or "", default="").strip().lower()
+            if is_cant_be_attacked_reason(mem_rsn) and (
+                s_col == "free"
+                or is_attackable_slot_status(status_color=s_col, owner=slot.owner, is_spacia=slot.is_spacia)
+            ):
+                ctx.target_blocks.pop(norm_sc, None)
         if refresh_targets:
             state_cache.refresh_raid_targets_locked(limit=250)
         return saved
@@ -123,11 +135,30 @@ def _persist_galaxy_slots_in_memory(
     for slot in slots:
         norm_sc = normalize_coords(slot.coords)
         if slot.status_color == "free" and not slot.is_spacia and not slot.has_debris:
+            if norm_sc in ctx.target_blocks and is_cant_be_attacked_reason(ctx.target_blocks[norm_sc][1]):
+                ctx.target_blocks.pop(norm_sc, None)
             by_coords.pop(norm_sc, None)
             continue
         status_color = bounded_api_str(slot.status_color or "yellow", default="yellow")
         prev = by_coords.get(norm_sc, {})
         reset_spacia = status_color == "free" or (bool(prev.get("is_spacia", False)) and not slot.is_spacia)
+        prev_rsn = bounded_api_str(prev.get("block_reason") or "", default="")
+        prev_blk_until = safe_api_float(prev.get("blocked_until_ts"), 0.0)
+        prev_last_blk = safe_api_float(prev.get("last_blocked_ts"), 0.0)
+        clear_cant_atk = (
+            is_cant_be_attacked_reason(prev_rsn)
+            and now_ts > prev_last_blk
+            and (
+                status_color.lower() == "free"
+                or is_attackable_slot_status(status_color=status_color, owner=slot.owner, is_spacia=slot.is_spacia)
+            )
+        )
+        if (
+            clear_cant_atk
+            and norm_sc in ctx.target_blocks
+            and is_cant_be_attacked_reason(ctx.target_blocks[norm_sc][1])
+        ):
+            ctx.target_blocks.pop(norm_sc, None)
         by_coords[norm_sc] = {
             "coords": norm_sc,
             "owner": bounded_api_str(slot.owner or "", default=""),
@@ -148,10 +179,10 @@ def _persist_galaxy_slots_in_memory(
             "last_scanned_ts": now_ts,
             "last_spied_ts": 0.0 if reset_spacia else safe_api_float(prev.get("last_spied_ts"), 0.0),
             "has_spy_intel": False if reset_spacia else bool(prev.get("has_spy_intel", False)),
-            "blocked_until_ts": safe_api_float(prev.get("blocked_until_ts"), 0.0),
-            "block_reason": bounded_api_str(prev.get("block_reason") or "", default=""),
+            "blocked_until_ts": 0.0 if clear_cant_atk else prev_blk_until,
+            "block_reason": "" if clear_cant_atk else prev_rsn,
             "bash_hits": safe_api_int(prev.get("bash_hits"), 0),
-            "last_blocked_ts": safe_api_float(prev.get("last_blocked_ts"), 0.0),
+            "last_blocked_ts": prev_last_blk,
         }
         saved += 1
     ctx.raid_targets = state_cache.enrich_raid_targets(list(by_coords.values())[:250])
