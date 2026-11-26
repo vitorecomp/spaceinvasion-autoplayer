@@ -8,6 +8,7 @@ import re
 from backend.combat.cargo import extract_target_debris_resources
 from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
 from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS
+from backend.core.colony_escape_reserve import reserved_s3_for_planet
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text
 from backend.core.model import GameState, PlanetState, PlannedAction, is_in_flight_fleet_job
@@ -251,8 +252,10 @@ def has_stock_to_ship_without_hull(
     *,
     existing_plan: Sequence[PlannedAction] = (),
 ) -> bool:
-    """Return True when `planet` has zero transport hulls (docked or returning) and shippable surplus stock."""
-    if transport_hulls_available(planet.ships) or _has_returning_transport_hull(state, planet):
+    """Return True when `planet` has zero unreserved transport hulls (docked or returning) and shippable stock."""
+    if transport_hulls_available(
+        planet.ships, reserved_s3=reserved_s3_for_planet(state, cfg, planet.planet_id)
+    ) or _has_returning_transport_hull(state, planet):
         return False
     p01 = _collect_p01_reserved_by_planet(existing_plan).get(planet.planet_id, [0, 0, 0, 0])
     build_resv = _planet_next_build_reserve(planet, existing_plan, None)

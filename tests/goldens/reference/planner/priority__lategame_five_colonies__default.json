@@ -598,6 +598,41 @@
   {
    "action_href": null,
    "cost": {
+    "kryptonite": 25000,
+    "metal": 25000,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 295.14,
+   "duration_text": "4m 55s",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "BUILD_SHIP",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P2",
+   "reason": "[Colony escape reserve] 10 Transmitters on [03:120:07] for [03:120:11] (Golden Forge, deficit 5/5; paced 10/h, 0 ordered last 1h, backlog 12)",
+   "target_id": 3,
+   "target_level": 10,
+   "target_name": "Transmitter",
+   "total_eta": "5m",
+   "total_hours": 0.081983,
+   "total_seconds": 295.14,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
+   "action_href": null,
+   "cost": {
     "kryptonite": 19660800,
     "metal": 39321600,
     "pig_iron": 0,
@@ -874,41 +909,6 @@
    "wait_eta": "10.8d",
    "wait_hours": 259.961832,
    "wait_seconds": 935862.6
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 25000,
-    "metal": 25000,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 29.51,
-   "duration_text": "30s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P2",
-   "reason": "Fleet build target (0/6 Transmitter) (hold while own fleet is in transit)",
-   "target_id": 3,
-   "target_level": 1,
-   "target_name": "Transmitter",
-   "total_eta": "1m",
-   "total_hours": 0.008198,
-   "total_seconds": 29.51,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
   },
   {
    "action_href": null,
@@ -1632,7 +1632,7 @@
    "P2": 37,
    "P3": 8
   },
-  "executable_now": 18,
+  "executable_now": 19,
   "first_executable": {
    "kind": "THROTTLE_BUILDING",
    "planet_id": 20002,

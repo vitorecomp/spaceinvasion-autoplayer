@@ -35,6 +35,7 @@
     "auto_throttle_blast_furnace": true,
     "autonomy_profile": "safe",
     "blast_pig_iron_max_share": 0.7,
+    "colony_escape_reserve_max_per_planet": 25,
     "combat_safety_margin": 1.4,
     "discovery_max_scan_age_hours": 24,
     "discovery_spies_per_hour": 10,
@@ -486,6 +487,7 @@
     "auto_throttle_blast_furnace": true,
     "autonomy_profile": "safe",
     "blast_pig_iron_max_share": 0.7,
+    "colony_escape_reserve_max_per_planet": 25,
     "combat_safety_margin": 1.4,
     "discovery_max_scan_age_hours": 24,
     "discovery_spies_per_hour": 10,
@@ -6488,6 +6490,7 @@
    "auto_throttle_blast_furnace": true,
    "autonomy_profile": "safe",
    "blast_pig_iron_max_share": 0.7,
+   "colony_escape_reserve_max_per_planet": 25,
    "combat_safety_margin": 1.4,
    "discovery_max_scan_age_hours": 24,
    "discovery_spies_per_hour": 10,
@@ -10021,6 +10024,20 @@
      "next_building_id": null,
      "today_day_key": "2023-11-14",
      "total_activations": 0
+    },
+    "colony_escape_reserve_orders": {
+     "hub_orders": [],
+     "ordered_1h": 0,
+     "ordered_72h": 0,
+     "stationed_72h": 0
+    },
+    "colony_peak_mks_24h": {
+     "03:120:07": 201000,
+     "03:120:11": 46900,
+     "03:121:04": 7200,
+     "20001": 201000,
+     "20002": 46900,
+     "20003": 7200
     },
     "event_calendar": {
      "active_end": null,

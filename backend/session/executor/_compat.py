@@ -283,3 +283,11 @@ class ExecutorCompatMixin:
     @spy_via_galaxy_bar.setter
     def spy_via_galaxy_bar(self, value: bool) -> None:
         self._ctx.spy_via_galaxy_bar = bool(value)
+
+    @property
+    def colony_escape_reserve_max_per_planet(self) -> int:
+        return self._ctx.colony_escape_reserve_max_per_planet
+
+    @colony_escape_reserve_max_per_planet.setter
+    def colony_escape_reserve_max_per_planet(self, value: int) -> None:
+        self._ctx.colony_escape_reserve_max_per_planet = max(0, int(value))

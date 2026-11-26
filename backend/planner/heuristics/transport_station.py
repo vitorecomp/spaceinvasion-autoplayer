@@ -11,6 +11,7 @@ from backend.combat.flight import (
     normalize_coords,
 )
 from backend.core.account_end import resolve_remaining_end_hours
+from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
 from backend.core.model import (
@@ -22,6 +23,7 @@ from backend.core.model import (
 from backend.planner._starbase_gather import plan_starbase_gather_actions
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
+from backend.planner.heuristics._escape_reserve import plan_colony_escape_station_actions
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
 from backend.planner.heuristics._station_rules import (
@@ -121,6 +123,7 @@ def plan_interplanet_transports(
     if not demands:
         return []
 
+    reserve_plan = compute_colony_escape_reserves(state, cfg, now_ts=now_ts)
     pools = _build_donor_pools(
         normal_planets,
         p01_reserved,
@@ -128,6 +131,7 @@ def plan_interplanet_transports(
         plan_ctx.lendable_cost_by_pid,
         fuel_reserve,
         exclude_pids=hostile_locked_pids,
+        reserved_s3_by_pid={p.planet_id: reserve_plan.reserved_docked_on(p.planet_id) for p in normal_planets},
     )
     hub_planet, lender_active = is_hub_lender_qualified(state, cfg)
     lender_loans: list[PlannedAction] = []
@@ -329,12 +333,11 @@ def plan_interplanet_stationing(
     if rem_end_h is not None and rem_end_h <= 0.0:
         return []
     gather_actions = plan_starbase_gather_actions(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
-    if len(state.planets or ()) < 2:
-        return []
-    if state.tutorial is not None and not state.tutorial.can_complete:
-        return []
+    esc_stations = plan_colony_escape_station_actions(state, cfg, now_ts=now_ts)
+    if len(state.planets or ()) < 2 or (state.tutorial is not None and not state.tutorial.can_complete):
+        return [*gather_actions, *esc_stations]
     if any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())):
-        return []
+        return [*gather_actions, *esc_stations]
 
     combat_keys = station_combat_keys(cfg)
     recipients, donors, rec_need_by_pid = _select_station_recipients_and_donors(
@@ -343,7 +346,7 @@ def plan_interplanet_stationing(
     gather_pids = {a.planet_id for a in gather_actions}
     donors = [d for d in donors if d.planet_id not in gather_pids]
     if not recipients or not donors:
-        return gather_actions
+        return [*gather_actions, *esc_stations]
 
     donor_pool, donor_keep_min = build_station_pools(state, donors, combat_keys)
     needy_atk_count = sum(1 for r in recipients if planet_combat_total(r, combat_keys) == 0)
@@ -373,4 +376,4 @@ def plan_interplanet_stationing(
         if any(k in best_bundle for k in combat_keys):
             needy_atk_count = max(0, needy_atk_count - 1)
         out_stations.append(_format_station_action(state, best_donor, dest, norm_dest, best_bundle))
-    return [*gather_actions, *out_stations]
+    return [*gather_actions, *esc_stations, *out_stations]

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
+from backend.core.colony_escape_reserve import COLONY_ESCAPE_RESERVE_TAG, compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import (
@@ -36,7 +37,20 @@ def _compute_tier_reservations(
     spy_res_by_pid: Mapping[int, int],
     *,
     usable_slots_fn: Callable[[BridgeContext, PlanetState | None], int],
+    state: GameState | None = None,
 ) -> tuple[dict[int, int], dict[int, int], dict[int, int]]:
+    eff_state = (
+        state
+        if state is not None
+        else GameState(
+            universe_id=0,
+            user_id=0,
+            nickname="",
+            timestamp=0.0,
+            planets=tuple({p.planet_id: p for p in (*planets_by_id.values(), default_p)}.values()),
+        )
+    )
+    reserve_plan = compute_colony_escape_reserves(eff_state, eff_cfg)
     tr_cnt: dict[int, int] = {}
     col_cnt: dict[int, int] = {}
     st_cnt: dict[int, int] = {}
@@ -44,14 +58,22 @@ def _compute_tier_reservations(
         if act.priority == "P3":
             continue
         p_o = planets_by_id.get(act.planet_id, default_p)
+        rsn_s = str(act.reason or "")
+        resv_s3 = reserve_plan.reserved_docked_on(p_o.planet_id)
         if act.kind == "TRANSPORT" and eff_cfg.allow_transport:
-            if transport_hulls_available(p_o.ships):
+            eff_resv = 0 if rsn_s.startswith("Hub convoy:") else resv_s3
+            if transport_hulls_available(p_o.ships, reserved_s3=eff_resv):
                 tr_cnt[p_o.planet_id] = tr_cnt.get(p_o.planet_id, 0) + 1
         elif act.kind == "COLONIZE" and eff_cfg.allow_colonize:
             if safe_api_int(p_o.ships.get("s8", 0), 0) > 0:
                 col_cnt[p_o.planet_id] = col_cnt.get(p_o.planet_id, 0) + 1
         elif act.kind == "STATION" and eff_cfg.allow_transport:
-            if any(safe_api_int(v, 0) > 0 for k, v in p_o.ships.items() if k != "s9"):
+            is_resv_st = COLONY_ESCAPE_RESERVE_TAG in rsn_s
+            if any(
+                (safe_api_int(v, 0) - (0 if is_resv_st or k != "s3" else resv_s3)) > 0
+                for k, v in p_o.ships.items()
+                if k != "s9"
+            ):
                 st_cnt[p_o.planet_id] = st_cnt.get(p_o.planet_id, 0) + 1
 
     tr_res: dict[int, int] = {}
@@ -287,7 +309,7 @@ def apply_fleet_slot_holds_impl(
         usable_slots_fn=usable_slots_fn,
     )
     tr_res_by_pid, col_res_by_pid, st_res_by_pid = _compute_tier_reservations(
-        ctx, actions, planets_by_id, default_p, eff_cfg, spy_res_by_pid, usable_slots_fn=usable_slots_fn
+        ctx, actions, planets_by_id, default_p, eff_cfg, spy_res_by_pid, usable_slots_fn=usable_slots_fn, state=state
     )
     changed = False
     spy_dispatched_by_pid: dict[int, int] = {}

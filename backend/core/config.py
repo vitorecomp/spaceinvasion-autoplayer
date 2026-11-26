@@ -178,6 +178,7 @@ class StrategyConfig:
     hub_lender_convoy_cooldown_seconds: int = 3600
     hub_lender_reserve_mode: str = "binding"
     fleet_save_fuel_reserve_spice: int = 500
+    colony_escape_reserve_max_per_planet: int = 25
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60
     tick_build_streak_max: int = 2

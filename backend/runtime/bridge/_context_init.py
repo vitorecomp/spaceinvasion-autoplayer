@@ -319,6 +319,7 @@ def build_action_executors(
             allow_synth_nodes=cfg.allow_synth_nodes,
             starbases_fly_missions=cfg.starbases_fly_missions,
             spy_via_galaxy_bar=cfg.spy_via_galaxy_bar,
+            colony_escape_reserve_max_per_planet=cfg.colony_escape_reserve_max_per_planet,
             page_limiter=page_limiter,
             max_limiter_wait=executor_max_limiter_wait,
         )

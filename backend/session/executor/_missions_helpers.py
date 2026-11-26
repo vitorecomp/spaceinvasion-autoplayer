@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import re
 
 from backend.core import catalog
+from backend.core.colony_escape_reserve import COLONY_ESCAPE_RESERVE_TAG
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
@@ -91,17 +92,21 @@ def select_attack_ships(
     wanted: Mapping[str, int] | None = None,
     *,
     allow_starbases: bool = False,
+    reserved_s3: int = 0,
 ) -> dict[str, int]:
     """Select the docked raid hulls for an `ATTACK` dispatch: every one, or the `wanted` ones still docked.
 
     `wanted` is the fleet named in the action's `[Fleet: ...]` note. Recyclers are not raid hulls and
-    are never selected, whatever the note says; starbases stay docked unless ``allow_starbases=True``.
+    are never selected, whatever the note says; starbases stay docked unless ``allow_starbases=True``;
+    reserved `s3` escape hulls stay docked.
     """
     if planet is None:
         return {}
     return {
         k: catalog.cap_json_int(qty)
-        for k, qty in raid_hulls_to_send(planet.ships, wanted, allow_starbases=allow_starbases).items()
+        for k, qty in raid_hulls_to_send(
+            planet.ships, wanted, allow_starbases=allow_starbases, reserved_s3=reserved_s3
+        ).items()
     }
 
 
@@ -165,6 +170,8 @@ def compute_transport_cargo_and_ships(
     state: GameState,
     origin: PlanetState,
     action: PlannedAction,
+    *,
+    reserved_s3: int = 0,
 ) -> tuple[Resources | None, dict[str, int], ExecutionResult | None]:
     """Clamp requested transport cargo to safe surplus, select cargo ships, and apply fuel-headroom scaling."""
     raw_cost = action.cost
@@ -210,7 +217,9 @@ def compute_transport_cargo_and_ships(
         }
     else:
         ships_to_send = select_transport_ships(
-            transport_hulls_available(origin.ships), total_units + fuel_reserve, miner_spec_level=miner_spec
+            transport_hulls_available(origin.ships, reserved_s3=reserved_s3),
+            total_units + fuel_reserve,
+            miner_spec_level=miner_spec,
         )
     if not ships_to_send:
         return (
@@ -244,6 +253,8 @@ def resolve_station_ships(
     origin: PlanetState,
     dest: PlanetState,
     action: PlannedAction,
+    *,
+    reserved_s3: int = 0,
 ) -> tuple[dict[str, int], ExecutionResult | None]:
     """Validate destination type, parse requested station ship counts, and check Spice fuel."""
     if str(dest.planet_type or "normal").strip().lower() == "raid":
@@ -268,35 +279,28 @@ def resolve_station_ships(
                 message=f"Aborted: no valid mobile ship counts specified for Station to [{dest.coords}].",
             ),
         )
+    is_reserve_station = COLONY_ESCAPE_RESERVE_TAG in safe_str(action.reason)
     ships_to_send: dict[str, int] = {}
     for skey, req_qty in req_ships.items():
         if skey == "s9":
             continue
         avail = max(0, catalog.safe_int((origin.ships or {}).get(skey, 0), 0))
+        if skey == "s3" and reserved_s3 > 0 and not is_reserve_station:
+            avail = max(0, avail - max(0, int(reserved_s3)))
         send_qty = min(max(0, int(req_qty)), avail)
         if send_qty > 0:
             ships_to_send[skey] = send_qty
     if not ships_to_send:
-        return (
-            {},
-            ExecutionResult(
-                executed=False,
-                dry_run=False,
-                action=action,
-                message=f"Aborted: requested Station ships are not currently stationed on [{origin.coords}].",
-            ),
+        return {}, _station_abort(
+            action, f"Aborted: requested Station ships are not currently stationed on [{origin.coords}]."
         )
     if max(0, catalog.safe_int(origin.resources.spice, 0)) < 200:
-        return (
-            {},
-            ExecutionResult(
-                executed=False,
-                dry_run=False,
-                action=action,
-                message=f"Aborted: insufficient Spice fuel on [{origin.coords}] for Station flight.",
-            ),
-        )
+        return {}, _station_abort(action, f"Aborted: insufficient Spice fuel on [{origin.coords}] for Station flight.")
     return ships_to_send, None
+
+
+def _station_abort(action: PlannedAction, message: str) -> ExecutionResult:
+    return ExecutionResult(executed=False, dry_run=False, action=action, message=message)
 
 
 def _colonize_abort(action: PlannedAction, *, dry_run: bool, message: str) -> ExecutionResult:

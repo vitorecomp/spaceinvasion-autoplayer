@@ -24,6 +24,7 @@ from backend.planner.heuristics._types import (
     AI_ALIEN_FLEET_TAG,
     AI_INFRA_CARGO_TAG,
     AI_RAID_CARGO_TAG,
+    COLONY_ESCAPE_RESERVE_TAG,
     PlannedAction,
 )
 from backend.planner.heuristics.economy import _plan_economy_for_planet
@@ -106,7 +107,9 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
         return (1, 0)
     if act.priority == "P2":
         rsn = _safe_strategy_str(act.reason)
-        if act.kind == "BUILD_SHIP" and (AI_INFRA_CARGO_TAG in rsn or AI_RAID_CARGO_TAG in rsn):
+        if act.kind == "BUILD_SHIP" and (
+            AI_INFRA_CARGO_TAG in rsn or AI_RAID_CARGO_TAG in rsn or COLONY_ESCAPE_RESERVE_TAG in rsn
+        ):
             return (0, 5)
         if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn:
             return (0, 6)

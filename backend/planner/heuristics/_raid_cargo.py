@@ -216,7 +216,7 @@ def compute_raid_cargo_target(
     cfg = config or StrategyConfig()
     ref_now = _resolve_now_ts(state, now_ts)
     lootable_now = _lootable_now_for_state(state, cfg, now_ts=ref_now)
-    hull_counts = _empire_cargo_hull_counts(state)
+    hull_counts = _empire_cargo_hull_counts(state, config=cfg, now_ts=ref_now)
     s3_owned = hull_counts[_S3_KEY]
     specs = getattr(state, "specs", None)
     miner_spec = max(0, _safe_strategy_int((specs or {}).get("miner", 0), 0))
@@ -227,7 +227,7 @@ def compute_raid_cargo_target(
 
     idle_yards, all_busy = _eligible_cargo_yards(state, cfg, now_ts=ref_now)
     first_yard = idle_yards[0][0] if idle_yards else None
-    s3_queued, _chosen_busy, _wait_h = _scan_shipyard_queues(state, first_yard, now_ts=ref_now)
+    s3_queued, _chosen_busy, _wait_h = _scan_shipyard_queues(state, first_yard, config=cfg, now_ts=ref_now)
     queued_cnt = s3_queued if isinstance(s3_queued, int) else 0
 
     _tname, unit_cost = _resolve_unit_offer_cost(first_yard, _S3_ID, _S3_SLUG, _S3_NAME)

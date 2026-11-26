@@ -29,18 +29,25 @@ TRANSPORT_HULL_NAMING_ORDER: tuple[str, ...] = ("s3", "s2", "s1", "s11")
 RECYCLER_TRANSPORT_RESERVE: int = 20
 
 
-def transport_hulls_available(stationed: Mapping[str, object] | None) -> dict[str, int]:
+def transport_hulls_available(
+    stationed: Mapping[str, object] | None,
+    *,
+    reserved_s3: int = 0,
+) -> dict[str, int]:
     """Return the hulls a colony may load for a transport, in loading order.
 
-    Recyclers count only above `RECYCLER_TRANSPORT_RESERVE`, the number a colony keeps for recycling.
+    Recyclers keep `RECYCLER_TRANSPORT_RESERVE`, and Transmitters keep `reserved_s3`.
     """
     out: dict[str, int] = {}
     if not isinstance(stationed, Mapping):
         return out
+    res_s3 = max(0, coerce_int(reserved_s3, 0))
     for key in TRANSPORT_HULL_ORDER:
         count = max(0, coerce_int(stationed.get(key, 0), 0))
         if key == RECYCLER_KEY:
             count = max(0, count - RECYCLER_TRANSPORT_RESERVE)
+        elif key == "s3" and res_s3 > 0:
+            count = max(0, count - res_s3)
         if count > 0:
             out[key] = count
     return out
@@ -107,15 +114,26 @@ def spare_fill_hulls(chosen: Mapping[str, int], docked_rest: Mapping[str, int]) 
 def hub_convoy_hulls_available(
     uncommitted: Mapping[str, object] | None,
     docked: Mapping[str, object] | None = None,
+    *,
+    reserved_s3: int = 0,
 ) -> dict[str, int]:
-    """Return hulls usable for a Hub convoy (`s3 -> s2 -> s1`, or `s11` only when no other cargo hull is docked)."""
+    """Return hulls usable for a Hub convoy (`s3 -> s2 -> s1`, or `s11` if no unreserved cargo hull is docked)."""
     if not isinstance(uncommitted, Mapping):
         return {}
+    res_s3 = max(0, coerce_int(reserved_s3, 0))
     ref_docked = docked if isinstance(docked, Mapping) else uncommitted
-    if any(max(0, coerce_int(ref_docked.get(k, 0), 0)) > 0 for k in HUB_CONVOY_HULL_ORDER):
-        return {
-            key: cnt for key in HUB_CONVOY_HULL_ORDER if (cnt := max(0, coerce_int(uncommitted.get(key, 0), 0))) > 0
-        }
+    has_non_rec = any(
+        max(0, coerce_int(ref_docked.get(k, 0), 0) - (res_s3 if k == "s3" else 0)) > 0 for k in HUB_CONVOY_HULL_ORDER
+    )
+    if has_non_rec:
+        out: dict[str, int] = {}
+        for key in HUB_CONVOY_HULL_ORDER:
+            cnt = max(0, coerce_int(uncommitted.get(key, 0), 0))
+            if key == "s3" and res_s3 > 0:
+                cnt = max(0, cnt - res_s3)
+            if cnt > 0:
+                out[key] = cnt
+        return out
     rec_cnt = max(0, coerce_int(uncommitted.get(RECYCLER_KEY, 0), 0))
     return {RECYCLER_KEY: rec_cnt} if rec_cnt > 0 else {}
 

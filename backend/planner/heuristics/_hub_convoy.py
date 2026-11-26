@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from backend.combat.cargo import fleet_cargo_capacity, pack_weighted_resource_budget
 from backend.combat.flight import (
     estimate_fleet_flight_seconds,
     flight_slot_value_per_hour,
@@ -13,10 +12,11 @@ from backend.combat.flight import (
 )
 from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
+from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
-from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, hub_convoy_hulls_available, load_hub_convoy_hulls
+from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner._starbase_gather import idle_colony_shipyard_pids
 from backend.planner._starbase_prices import STARBASE_RECIPE
@@ -29,7 +29,9 @@ from backend.planner.heuristics._hub_convoy_helpers import (
     HUB_CONVOY_SPICE_FULL_PCT,
     _collect_p1_transport_commitments,
     _fmt_convoy_amt,
+    _has_open_hostile_alert,
     _planet_next_build_label,
+    _select_guarded_convoy_load,
     hub_convoy_reason_ships,
     is_hub_convoy_action,
 )
@@ -134,10 +136,11 @@ def _build_colony_convoy(
     reserve_local_starbase: bool = False,
     loan_locks: Resources | None = None,
     policy: tuple[bool, Mapping[str, float] | None, float | None] = (False, None, None),
+    reserved_s3: int = 0,
 ) -> PlannedAction | None:
     hub_id, hub_name, norm_hub = hub_meta
     skip_spice, resource_weights, rem_end_h = policy
-    spice_floor, min_load, fuel_resv, miner_spec = limits
+    spice_floor, min_load, _fuel_resv, _miner_spec = limits
     norm_orig = normalize_coords(_safe_strategy_str(planet.coords))
     if not norm_orig:
         return None
@@ -153,25 +156,19 @@ def _build_colony_convoy(
     surp_s = 0 if skip_spice else surp_s
     if surp_m + surp_k + surp_s < max(1, min_load):
         return None
-    avail_hulls = hub_convoy_hulls_available(_uncommitted_colony_ships(planet, p1_ships, raid_ships), planet.ships)
-    if not avail_hulls:
-        return None
-    max_cap = fleet_cargo_capacity(avail_hulls, miner_spec_level=miner_spec)
-    usable_cap = max(0, max_cap - (min(max_cap // 10, max(fuel_resv, int(max_cap * 0.03))) if max_cap > 0 else 0))
-    if usable_cap <= 0:
-        return None
-    packed = pack_weighted_resource_budget(
-        {"pig_iron": 0, "metal": surp_m, "kryptonite": surp_k, "spice": surp_s}, usable_cap, resource_weights
+    uncommitted = _uncommitted_colony_ships(planet, p1_ships, raid_ships)
+    picked = _select_guarded_convoy_load(
+        planet,
+        uncommitted,
+        surp=(surp_m, surp_k, surp_s),
+        limits=limits,
+        resource_weights=resource_weights,
+        reserved_s3=reserved_s3,
+        allow_reserve_s3=not _has_open_hostile_alert(state, planet, hub_id=hub_id),
     )
-    load_res = Resources(0, packed["metal"], packed["kryptonite"], packed["spice"])
-    load_tot = load_res.metal + load_res.kryptonite + load_res.spice
-    if load_tot <= 0:
+    if picked is None:
         return None
-    chosen_ships = load_hub_convoy_hulls(
-        avail_hulls, load_tot, lambda key: fleet_cargo_capacity({key: 1}, miner_spec_level=miner_spec)
-    )
-    if not chosen_ships:
-        return None
+    load_res, load_tot, chosen_ships = picked
     flight_s = estimate_fleet_flight_seconds(
         norm_orig, norm_hub, chosen_ships, researches=state.researches, round_trip=True
     )
@@ -245,6 +242,7 @@ def plan_hub_convoys(
     )
     skip_spice, pack_weights = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=eff_plan, now_ts=now_ts)
     policy = (skip_spice, pack_weights, rem_end_h)
+    reserve_plan = compute_colony_escape_reserves(state, cfg, now_ts=now_ts)
     out: list[PlannedAction] = []
     for planet in state.planets or ():
         if (
@@ -269,6 +267,7 @@ def plan_hub_convoys(
                 reserve_local_starbase=planet.planet_id in local_s16_pids,
                 loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
                 policy=policy,
+                reserved_s3=reserve_plan.reserved_docked_on(planet.planet_id),
             )
         ) is not None:
             out.append(act)

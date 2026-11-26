@@ -29,6 +29,7 @@ from backend.planner.heuristics._common import (
     _offer_map,
     _research_offer_map,
 )
+from backend.planner.heuristics._escape_reserve import plan_colony_escape_build_actions
 from backend.planner.heuristics._opening import append_opening_table_actions
 from backend.planner.heuristics._queues import (
     _count_planet_building_queues,
@@ -144,6 +145,7 @@ def _append_post_economy_phases(
             plan[:] = [a for a in plan if not (a.kind == "BUILD_SHIP" and a.planet_id in rc_pids and a.target_id == 3)]
             plan.extend(raid_cargo_acts)
             hold_program_steps_for_p1_raid_cargo(state, plan, raid_cargo_acts)
+        plan.extend(plan_colony_escape_build_actions(state, cfg, existing_plan=plan, now_ts=now_ts))
     if include_combat and (
         not tutorial_actions
         or _tutorial_fight_task(state) is not None

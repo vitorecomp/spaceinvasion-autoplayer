@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 import time
 
+from backend.core.colony_escape_reserve import COLONY_RESERVE_LEDGER_META_KEY
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import (
@@ -36,7 +37,12 @@ from backend.runtime.bridge._ledgers_universe import (
     sync_program_phase_latch,
 )
 from backend.runtime.bridge._planner_jobs_state import get_active_ai_planner
-from backend.runtime.bridge._shipyard_ledger import get_shipyard_orders_mem, merge_shipyard_orders_maps
+from backend.runtime.bridge._shipyard_ledger import (
+    get_colony_reserve_orders_mem,
+    get_shipyard_orders_mem,
+    merge_colony_escape_reserve_ledgers,
+    merge_shipyard_orders_maps,
+)
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._starbase_cooldown import get_starbase_station_cooldowns
 
@@ -270,6 +276,11 @@ def attach_raid_stats(
     merged_so = merge_shipyard_orders_maps(base_rs.get("shipyard_orders"), get_shipyard_orders_mem(ctx))
     if merged_so:
         base_rs["shipyard_orders"] = merged_so
+    merged_resv = merge_colony_escape_reserve_ledgers(
+        base_rs.get(COLONY_RESERVE_LEDGER_META_KEY), get_colony_reserve_orders_mem(ctx)
+    )
+    if merged_resv:
+        base_rs[COLONY_RESERVE_LEDGER_META_KEY] = merged_resv
     if ctx.hostile_watch_first_rem:
         base_rs[HOSTILE_WATCH_META_KEY] = dict(ctx.hostile_watch_first_rem)
     else:

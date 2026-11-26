@@ -387,7 +387,7 @@ def test_hub_convoy_weight_ordered_loading_and_95pct_hub_spice_guard() -> None:
         ships={"s3": 10},
     )
     st = _state(hub_full_s, col_mix, col_spice_only)
-    cfg = _cfg(max_planets=3)
+    cfg = replace(_cfg(max_planets=3), colony_escape_reserve_max_per_planet=0)
 
     convoys = plan_hub_convoys(st, cfg, now_ts=BASE_TS)
     assert len(convoys) == 1
@@ -405,16 +405,14 @@ def test_hub_convoy_weight_ordered_loading_and_95pct_hub_spice_guard() -> None:
         resources=Resources(2_000_000, 28_000_000, 45_000_000, 9_500_000),
         storage=Resources(50_000_000, 51_200_000, 51_200_000, 10_000_000),
     )
-    assert len(plan_hub_convoys(_state(hub_95, col_spice_only), _cfg(max_planets=2), now_ts=BASE_TS)) == 0
+    cfg_2 = replace(_cfg(max_planets=2), colony_escape_reserve_max_per_planet=0)
+    assert len(plan_hub_convoys(_state(hub_95, col_spice_only), cfg_2, now_ts=BASE_TS)) == 0
     assert (
-        summarize_hub_convoy(_state(hub_95, col_spice_only), _cfg(max_planets=2), actions=(), now_ts=BASE_TS)[
-            "waiting_colonies"
-        ]
-        == 0
+        summarize_hub_convoy(_state(hub_95, col_spice_only), cfg_2, actions=(), now_ts=BASE_TS)["waiting_colonies"] == 0
     )
 
     hub_94 = replace(hub_95, resources=Resources(2_000_000, 28_000_000, 45_000_000, 9_400_000))
-    convoys_94 = plan_hub_convoys(_state(hub_94, col_spice_only), _cfg(max_planets=2), now_ts=BASE_TS)
+    convoys_94 = plan_hub_convoys(_state(hub_94, col_spice_only), cfg_2, now_ts=BASE_TS)
     assert len(convoys_94) == 1 and convoys_94[0].cost.spice == 1_500_000
 
     # starbase_value_enabled=False restores legacy proportional split & ships Spice even at 148% hub Spice!
@@ -448,7 +446,7 @@ def test_stage1_furnace_and_convoy_clock_invariance_365d() -> None:
         resources=Resources(5_000_000, 800_000, 600_000, 900_000),
         ships={"s3": 2},
     )
-    cfg = _cfg(max_planets=2)
+    cfg = replace(_cfg(max_planets=2), colony_escape_reserve_max_per_planet=0)
     base_th = plan_ai_blast_furnace_throttles(
         _state(hub, col, ts=BASE_TS), [], [], cfg, enable_surplus_smelting=True, now_ts=BASE_TS
     )

@@ -15,6 +15,7 @@ from backend.combat.raid_fleet import lootable_resources
 from backend.combat.simulator import CombatReport
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core import catalog
+from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.model import (
     GameState,
@@ -69,10 +70,7 @@ def _eligible_raid_target_entries(
     for raw in getattr(state, "raid_targets", ()) or ():
         if not isinstance(raw, Mapping):
             continue
-        raw_c = catalog.safe_key(raw.get("coords") or raw.get("target_coords") or "").strip()
-        if not raw_c:
-            continue
-        norm_c = normalize_coords(raw_c)
+        norm_c = normalize_coords(catalog.safe_key(raw.get("coords") or raw.get("target_coords") or ""))
         if not norm_c or norm_c in own_coords or norm_c in seen:
             continue
         blocked_until = _safe_strategy_float(raw.get("blocked_until_ts"), 0.0)
@@ -103,8 +101,7 @@ def _eligible_raid_target_entries(
         if not bash_tracker.can_attack(norm_c, is_inactive=is_inactive, is_spacia=is_spacia, timestamp=ref_now):
             continue
 
-        raw_fleet = raw.get("fleet")
-        raw_defense = raw.get("defense")
+        raw_fleet, raw_defense = raw.get("fleet"), raw.get("defense")
         if isinstance(raw_fleet, Mapping) and any(_safe_strategy_int(v, 0) > 0 for v in raw_fleet.values()):
             continue
         if isinstance(raw_defense, Mapping) and any(_safe_strategy_int(v, 0) > 0 for v in raw_defense.values()):
@@ -139,7 +136,9 @@ def _lootable_now_for_state(state: GameState, cfg: StrategyConfig, *, now_ts: fl
     return sum(amt for _c, amt in _eligible_raid_target_entries(state, cfg, now_ts=now_ts))
 
 
-def _empire_cargo_hull_counts(state: GameState) -> dict[str, int]:
+def _empire_cargo_hull_counts(
+    state: GameState, *, config: StrategyConfig | None = None, now_ts: float | None = None
+) -> dict[str, int]:
     counts: dict[str, int] = dict.fromkeys(_TRANSPORT_HULL_KEYS, 0)
     for planet in getattr(state, "planets", ()) or ():
         ships_m = getattr(planet, "ships", None) or {}
@@ -151,6 +150,8 @@ def _empire_cargo_hull_counts(state: GameState) -> dict[str, int]:
     if isinstance(emp_flight, Mapping):
         for key in _TRANSPORT_HULL_KEYS:
             counts[key] += max(0, _safe_strategy_int(emp_flight.get(key, 0), 0))
+    non_raid_s3 = compute_colony_escape_reserves(state, config, now_ts=now_ts).total_non_raid_s3
+    counts["s3"] = max(0, counts["s3"] - non_raid_s3)
     return counts
 
 
@@ -162,6 +163,7 @@ def _scan_shipyard_queues(
     state: GameState,
     target_planet: PlanetState | None,
     *,
+    config: StrategyConfig | None = None,
     now_ts: float | None = None,
 ) -> tuple[int | None, bool, float | None]:
     ref_now = _resolve_now_ts(state, now_ts)
@@ -170,7 +172,6 @@ def _scan_shipyard_queues(
     factory_busy = False
     queue_wait_hours: float | None = 0.0
     chosen_pid = target_planet.planet_id if target_planet is not None else None
-
     for planet in getattr(state, "planets", ()) or ():
         if normalize_planet_type(planet) == "raid":
             continue
@@ -182,7 +183,9 @@ def _scan_shipyard_queues(
             factory_busy = bool(model.is_busy)
             if factory_busy:
                 queue_wait_hours = None if model.has_unknown_end else max(0.0, float(model.queued_hours))
-
+    if not s3_unknown:
+        resv_queued = compute_colony_escape_reserves(state, config, now_ts=ref_now).total_non_raid_queued_s3
+        s3_total = max(0, s3_total - resv_queued)
     return (None if s3_unknown else s3_total), factory_busy, queue_wait_hours
 
 
@@ -246,10 +249,11 @@ def _won_raid_loot_24h(
             continue
         has_history = True
         won_val = _report_field(row, "won", None)
-        if won_val is not None:
-            is_win = bool(won_val)
-        else:
-            is_win = _safe_strategy_str(_report_field(row, "outcome", "")).strip().lower() == "win"
+        is_win = (
+            bool(won_val)
+            if won_val is not None
+            else (_safe_strategy_str(_report_field(row, "outcome", "")).strip().lower() == "win")
+        )
         if not is_win:
             continue
         loot_obj = _report_field(row, "loot", None)
@@ -331,6 +335,15 @@ def _hub_starbase_metal_reserve(
     return max(listed_metal, protected * sb_metal)
 
 
+def _pos_scaled_cost(cost: Resources, mult: int) -> Resources:
+    return Resources(
+        max(0, cost.pig_iron) * mult,
+        max(0, cost.metal) * mult,
+        max(0, cost.kryptonite) * mult,
+        max(0, cost.spice) * mult,
+    )
+
+
 def hold_program_steps_for_p1_raid_cargo(
     state: GameState,
     actions: list[PlannedAction],
@@ -345,12 +358,7 @@ def hold_program_steps_for_p1_raid_cargo(
             continue
         planet = planets_by_id.get(rc_act.planet_id)
         qty = max(1, _safe_strategy_int(rc_act.target_level, 1))
-        rc_total = Resources(
-            pig_iron=max(0, rc_act.cost.pig_iron) * qty,
-            metal=max(0, rc_act.cost.metal) * qty,
-            kryptonite=max(0, rc_act.cost.kryptonite) * qty,
-            spice=max(0, rc_act.cost.spice) * qty,
-        )
+        rc_total = _pos_scaled_cost(rc_act.cost, qty)
         for idx, act in enumerate(actions):
             if act.priority != "P1" or act.manual_queue_id is not None or not act.executable_now:
                 continue
@@ -370,25 +378,18 @@ def hold_program_steps_for_p1_raid_cargo(
             if not is_prog_step:
                 continue
             mult = max(1, _safe_strategy_int(act.target_level, 1)) if act.kind == "BUILD_SHIP" else 1
-            step_cost = Resources(
-                pig_iron=max(0, act.cost.pig_iron) * mult,
-                metal=max(0, act.cost.metal) * mult,
-                kryptonite=max(0, act.cost.kryptonite) * mult,
-                spice=max(0, act.cost.spice) * mult,
-            )
-            overlaps = (
-                (rc_total.pig_iron > 0 and step_cost.pig_iron > 0)
-                or (rc_total.metal > 0 and step_cost.metal > 0)
-                or (rc_total.kryptonite > 0 and step_cost.kryptonite > 0)
-                or (rc_total.spice > 0 and step_cost.spice > 0)
+            step_cost = _pos_scaled_cost(act.cost, mult)
+            overlaps = any(
+                getattr(rc_total, rk) > 0 and getattr(step_cost, rk) > 0
+                for rk in ("pig_iron", "metal", "kryptonite", "spice")
             )
             if not overlaps or planet is None:
                 continue
             combined = Resources(
-                pig_iron=rc_total.pig_iron + step_cost.pig_iron,
-                metal=rc_total.metal + step_cost.metal,
-                kryptonite=rc_total.kryptonite + step_cost.kryptonite,
-                spice=rc_total.spice + step_cost.spice,
+                rc_total.pig_iron + step_cost.pig_iron,
+                rc_total.metal + step_cost.metal,
+                rc_total.kryptonite + step_cost.kryptonite,
+                rc_total.spice + step_cost.spice,
             )
             if not planet.resources.can_afford(combined):
                 actions[idx] = replace(

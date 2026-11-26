@@ -47,6 +47,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "alien_warship_max": (0, 100_000, False),
     "hot_planet_solar_temp_threshold": (-273, 1000, False),
     "fleet_save_fuel_reserve_spice": (0, 1_000_000_000_000, False),
+    "colony_escape_reserve_max_per_planet": (0, 500, False),
     "hub_convoy_spice_floor": (0, 1_000_000_000_000, False),
     "hub_convoy_min_load": (0, 1_000_000_000_000, False),
     "hub_lender_convoy_cooldown_seconds": (0, 86_400, False),

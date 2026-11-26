@@ -14,6 +14,7 @@ from backend.combat.flight import (
     normalize_coords,
 )
 from backend.core import catalog
+from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, transport_hulls_available
@@ -301,7 +302,10 @@ def plan_hub_lender_loans(
         hub, cfg, existing_plan=existing_plan, horizon_reserve=horizon_reserve, state=state, now_ts=now_ts
     )
     min_page_cargo = hub_loan_min_cargo_by_page_cost(state, cfg)
-    hub_ships = transport_hulls_available(hub.ships)
+    hub_ships = transport_hulls_available(
+        hub.ships,
+        reserved_s3=compute_colony_escape_reserves(state, cfg, now_ts=now_ts).reserved_docked_on(hub.planet_id),
+    )
     pools.lend_rem.pop(hub.planet_id, None)
     if hub_ships and not lendable.is_zero():
         pools.ships_rem[hub.planet_id] = dict(hub_ships)
