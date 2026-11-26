@@ -21,7 +21,15 @@ from backend.db.models import (
     SpyReportRecord,
     SpyTarget,
 )
-from backend.db.repos._helpers import clamp_limit, loads_json_dict, normalize_coords, sanitize_text, to_float, to_int
+from backend.db.queries._blocked_targets import query_active_blocked_targets
+from backend.db.repos._helpers import (
+    clamp_limit,
+    loads_json_dict,
+    normalize_coords,
+    sanitize_text,
+    to_float,
+    to_int,
+)
 from backend.db.repos.intel import spy_target_to_dto
 
 
@@ -156,35 +164,6 @@ def query_latest_own_researches_and_nick(session: Session) -> tuple[str, str]:
         or ""
     )
     return (str(res_json), sanitize_text(nick))
-
-
-def query_active_blocked_targets(
-    session: Session,
-    *,
-    now_ts: float,
-) -> tuple[tuple[str, float, str, int, float], ...]:
-    """Return `(coords, blocked_until_ts, block_reason, bash_hits, last_blocked_ts)` where active."""
-    rows = session.execute(
-        select(
-            SpyTarget.coords,
-            SpyTarget.blocked_until_ts,
-            SpyTarget.block_reason,
-            SpyTarget.bash_hits,
-            SpyTarget.last_blocked_ts,
-        )
-        .where(SpyTarget.blocked_until_ts > float(now_ts))
-        .order_by(SpyTarget.blocked_until_ts.desc(), SpyTarget.coords.asc())
-    ).all()
-    return tuple(
-        (
-            normalize_coords(str(r[0] or "")),
-            to_float(r[1], 0.0),
-            sanitize_text(r[2] or ""),
-            cap_json_int(max(0, to_int(r[3], 0))),
-            to_float(r[4], 0.0),
-        )
-        for r in rows
-    )
 
 
 def query_recent_raids_for_bash(

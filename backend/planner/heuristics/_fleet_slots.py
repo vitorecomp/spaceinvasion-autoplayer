@@ -33,7 +33,7 @@ _KT = TypeVar("_KT", _SpySortKey, _ColonySpySortKey)
 
 def _append_slot_full_or_escape_hold(rsn: str, ctx: _FleetContext, p_obj: PlanetState, used_slots: int) -> str:
     phys_max = ctx.physical_max_slots_for(p_obj)
-    if escape_reserved_slots_for_planet(p_obj) > 0 and used_slots < phys_max:
+    if escape_reserved_slots_for_planet(p_obj, state=ctx.state, physical_slots=phys_max) > 0 and used_slots < phys_max:
         if "reserved for starbase escape" in rsn.lower():
             return rsn
         return f"{rsn} [Hold: Fleet slot reserved for starbase Escape ({used_slots}/{phys_max} in flight, 1 reserved)]"

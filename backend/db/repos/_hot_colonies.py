@@ -81,9 +81,10 @@ def _merge_spy_targets_into(
         entry[6] = max(int(entry[6]) if isinstance(entry[6], int) else 0, int(sr[7] or 0))
         b_until = float(sr[8] or 0.0)
         b_rsn = sanitize_text(sr[9] or "")
-        b_low = b_rsn.lower()
+        from backend.core.target_blocks import is_cant_be_attacked_reason
+
         cur_b = float(entry[7]) if isinstance(entry[7], (int, float)) else 0.0
-        if "can't be attacked" not in b_low and "cannot be attacked" not in b_low and b_until > cur_b:
+        if not is_cant_be_attacked_reason(b_rsn) and b_until > cur_b:
             entry[7] = b_until
             entry[8] = b_rsn
 

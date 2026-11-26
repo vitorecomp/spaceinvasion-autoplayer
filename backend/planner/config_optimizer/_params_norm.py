@@ -13,6 +13,7 @@ from backend.core.coercion import coerce_finite_float, coerce_int, coerce_option
 from backend.core.config import safe_cfg_bool
 from backend.core.coords import normalize_coords
 from backend.core.model import is_building_allowed_on_planet_type
+from backend.planner.config_optimizer._pin_clamp import apply_pin_to_planet_plan
 from backend.planner.config_optimizer._protocols import GameStateLike, as_int_dict, map_int, map_str
 from backend.planner.config_optimizer._solar_co import SOLAR_OPT_PARAM_KEYS
 from backend.planner.config_optimizer.catalog_math import catalog_top_level, resolve_solar_params
@@ -23,7 +24,6 @@ from backend.planner.config_optimizer.constants import (
     MAX_PLANET_NAME_LENGTH,
     SPECIALIZATION_ALLOWED_BUILDINGS,
     VALID_PLANET_SPECIALIZATIONS,
-    WAREHOUSE_KEYS,
 )
 
 
@@ -124,8 +124,18 @@ def normalize_planet_target_buildings(raw: object) -> dict[str, int]:
     return out
 
 
+def _normalize_locked_building_keys(raw: object) -> list[str]:
+    """Normalize an optional ``locked_buildings`` sequence into sorted normal-planet building keys."""
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return []
+    valid = {
+        f"b{int(bid)}" for bid in game_data.BUILDING_BY_ID if is_building_allowed_on_planet_type("normal", int(bid))
+    }
+    return sorted({str(item).strip().lower() for item in raw if str(item).strip().lower() in valid})
+
+
 def normalize_manual_planet_configs_map(raw: object) -> dict[str, dict[str, object]]:
-    """Normalize ``{planet_key: {target_buildings, fields_max_override, auto_warehouses}}``."""
+    """Normalize ``{planet_key: {target_buildings, fields_max_override, auto_warehouses, ...}}``."""
     if not isinstance(raw, Mapping):
         return {}
     out: dict[str, dict[str, object]] = {}
@@ -138,11 +148,24 @@ def normalize_manual_planet_configs_map(raw: object) -> dict[str, dict[str, obje
         blds = normalize_planet_target_buildings(raw_blds)
         raw_fm = coerce_optional_int(entry.get("fields_max_override"), None)
         fm_override = max(1, min(2000, int(raw_fm))) if (raw_fm is not None and raw_fm > 0) else None
-        out[pk] = {
-            "target_buildings": blds,
-            "fields_max_override": fm_override,
-            "auto_warehouses": bool(entry.get("auto_warehouses", False)),
-        }
+        raw_scope = str(entry.get("lock_scope") or "").strip().lower()
+        locked_blds = _normalize_locked_building_keys(entry.get("locked_buildings"))
+        if raw_scope == "edited_buildings" or (locked_blds and raw_scope != "planet"):
+            if not locked_blds:
+                continue
+            out[pk] = {
+                "target_buildings": {bk: int(blds[bk]) for bk in locked_blds},
+                "lock_scope": "edited_buildings",
+                "locked_buildings": locked_blds,
+                "fields_max_override": fm_override,
+                "auto_warehouses": bool(entry.get("auto_warehouses", False)),
+            }
+        else:
+            out[pk] = {
+                "target_buildings": blds,
+                "fields_max_override": fm_override,
+                "auto_warehouses": bool(entry.get("auto_warehouses", False)),
+            }
     return out
 
 
@@ -184,47 +207,25 @@ def _apply_manual_planet_pins(
     planet_plans: list[dict[str, object]],
     manual_configs: Mapping[str, object] | None,
     optimized_keys: Iterable[str],
+    *,
+    allow_demolition: bool = False,
 ) -> None:
-    """Pin manually configured planets in-place before constructing ``EmpireProductionModel``."""
+    """Pin manually configured planets/buildings in-place without undercutting hard floors."""
     if not isinstance(manual_configs, Mapping) or not manual_configs:
         return
-    opt_set = set(optimized_keys)
+    opt_keys = tuple(optimized_keys)
     for plan in planet_plans:
         pin = _resolve_manual_planet_config(plan, manual_configs)
         if pin is None:
             continue
         blds = normalize_planet_target_buildings(pin.get("target_buildings"))
-        fm_ov = coerce_optional_int(pin.get("fields_max_override"), None)
-        if fm_ov is not None and fm_ov > 0:
-            plan["fields_max"] = max(int(fm_ov), sum(blds.values()))
-        fixed_levels = as_int_dict(plan.get("fixed_levels"))
-        for fk in list(fixed_levels):
-            if fk in blds:
-                fixed_levels[fk] = int(blds[fk])
-        plan["fixed_levels"] = fixed_levels
-        fixed_fields = int(sum(fixed_levels.values()))
-        plan["fixed_fields"] = fixed_fields
-        plan["free_fields"] = map_int(plan, "fields_max", 0) - fixed_fields
-        min_levels = as_int_dict(plan.get("min_levels"))
-        max_levels = as_int_dict(plan.get("max_levels"))
-        for ok in opt_set:
-            if ok in blds:
-                lvl = int(blds[ok])
-                min_levels[ok] = lvl
-                max_levels[ok] = lvl
-        plan["min_levels"] = min_levels
-        plan["max_levels"] = max_levels
-        wh_mins = as_int_dict(plan.get("warehouse_min_levels"))
-        wh_set_by_raw = plan.get("warehouse_min_set_by")
-        wh_set_by = {str(k): str(v) for k, v in wh_set_by_raw.items()} if isinstance(wh_set_by_raw, Mapping) else {}
-        for wk in WAREHOUSE_KEYS:
-            if wk in blds and not bool(pin.get("auto_warehouses", False)):
-                wh_mins[wk] = max(int(wh_mins.get(wk, 0)), int(blds[wk]))
-                if int(blds[wk]) > 0:
-                    wh_set_by[wk] = "manual planet config"
-        plan["warehouse_min_levels"] = wh_mins
-        plan["warehouse_min_set_by"] = wh_set_by
-        plan["manual_pinned"] = True
+        apply_pin_to_planet_plan(
+            plan,
+            pin,
+            blds,
+            optimized_keys=opt_keys,
+            allow_demolition=allow_demolition,
+        )
 
 
 def _apply_param_override(merged: dict[str, object], key: str, raw_val: object) -> None:

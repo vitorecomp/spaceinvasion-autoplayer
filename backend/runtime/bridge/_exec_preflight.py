@@ -17,7 +17,7 @@ from backend.core.galaxy_budget import (
     RECYCLE_PREFLIGHT_CACHE_SECONDS,
     SPACIA_FRESH_SPY_SKIP_SECONDS,
 )
-from backend.core.hostile_alerts import effective_non_escape_slots, planet_has_docked_starbases
+from backend.core.hostile_alerts import effective_non_escape_slots, escape_reserved_slots_for_planet
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -28,7 +28,7 @@ from backend.core.model import (
     is_in_flight_fleet_job,
 )
 from backend.core.redaction import redact_text
-from backend.core.standing_save import is_standing_save_action
+from backend.core.standing_save import allow_escape_last_slot, is_standing_save_action
 from backend.parsing import GalaxySlot, parse_galaxy_system_html
 from backend.runtime.bridge import _exec_preflight_cache as _preflight_cache
 from backend.runtime.bridge._context import BridgeContext
@@ -142,7 +142,7 @@ def check_spy_reserved_slots_preflight(
     )
     if spy_planet is None:
         return None
-    max_spy_sl = effective_non_escape_slots(max_fleet_slots_for_planet(ctx, spy_planet), spy_planet)
+    max_spy_sl = effective_non_escape_slots(max_fleet_slots_for_planet(ctx, spy_planet), spy_planet, state=state)
     spy_cap = min(max_spy_sl, max(0, safe_api_int(ctx.strategy_config.reserved_spy_slots, 1)))
     spy_used = count_in_flight_spy_fleets_for_planet(state, spy_planet)
     if spy_used < spy_cap:
@@ -174,8 +174,8 @@ def _check_origin_ships_and_slots(
     if ship_key == "attack" and sum(max(0, safe_api_int(origin.ships.get(k, 0), 0)) for k in _ATTACK_SHIP_KEYS) <= 0:
         return f"Aborted: no stationed combat or transport ships on [{origin.coords}]."
     phys_sl = max_fleet_slots_for_planet(ctx, origin)
-    is_p0_esc = planned.kind == "ESCAPE_FLIGHT" and not is_standing_save_action(planned)
-    max_sl = phys_sl if is_p0_esc else effective_non_escape_slots(phys_sl, origin)
+    use_phys = allow_escape_last_slot(state, origin, planned)
+    max_sl = phys_sl if use_phys else effective_non_escape_slots(phys_sl, origin, state=state)
     used_sl = count_in_flight_fleets_for_planet(state, origin)
     cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
     if used_sl >= max_sl or cd_rem > 0.0:
@@ -219,17 +219,17 @@ def check_fleet_origin_slots_preflight(
     is_tr = planned.kind in ("TRANSPORT", "STATION") and cfg.allow_transport
     is_col = planned.kind == "COLONIZE" and cfg.allow_colonize
     origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
+    phys_o = max_fleet_slots_for_planet(ctx, origin)
+    has_res = escape_reserved_slots_for_planet(origin, state=state, physical_slots=phys_o) > 0
     starbase_other = (
-        planned.kind in ("SPY", "ATTACK", "RECYCLE", "ALIEN_ATTACK") and planet_has_docked_starbases(origin)
+        planned.kind in ("SPY", "ATTACK", "RECYCLE", "ALIEN_ATTACK") and has_res
     ) or is_standing_save_action(planned)
     if not (is_tr or is_col or starbase_other):
         return None
     err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s8" if is_col else None)
-    return (
-        build_abort_response(ctx, cmd, planned, state, err, serialize_action_fn=serialize_action_fn)
-        if err is not None
-        else None
-    )
+    if err is None:
+        return None
+    return build_abort_response(ctx, cmd, planned, state, err, serialize_action_fn=serialize_action_fn)
 
 
 def check_hostile_live_galaxy_preflight(

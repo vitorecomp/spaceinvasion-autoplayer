@@ -66,7 +66,7 @@ class ConfigOptimizerUpdatePlanetParams:
     fields_max_override: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=2000)})
     locked_specialization: object = None
     planet_name: object = None
-    lock_for_ga: object = True
+    lock_for_ga: object = False
     auto_warehouses: object = False
     auto_replan_ai: object = True
 

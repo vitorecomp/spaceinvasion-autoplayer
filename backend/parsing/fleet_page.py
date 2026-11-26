@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 from backend.core.bash_arrivals import BASH_RESET_SKEW_BUFFER_SECONDS
 from backend.core.coercion import coerce_int, fmt_compact_int, safe_key
 from backend.core.coords import normalize_coords
+from backend.core.target_blocks import cant_be_attacked_block_seconds
 from backend.parsing._common import collapse_ws, tag_text
 from backend.parsing.models import SHIP_SLUG_BY_KEY
 
@@ -145,7 +146,8 @@ def parse_send_fleet_mission_block(
     if m_forb is None and mk in ("ATTACK", "SPY"):
         m_prot = _PLAYER_PROTECTION_BLOCK_RE.search(joined_lines)
         if m_prot is not None:
-            return (collapse_ws(m_prot.group(0)).strip()[:240], 21600.0, False)
+            prot_msg = collapse_ws(m_prot.group(0)).strip()[:240]
+            return (prot_msg, cant_be_attacked_block_seconds(prot_msg), False)
     if m_forb is None and mk == "RECYCLE":
         low_all = joined_lines.lower()
         for phrase in ("no rubble field", "no debris field", "kein trümmerfeld", "kein truemmerfeld"):
@@ -175,7 +177,7 @@ def parse_send_fleet_mission_block(
     elif is_bash:
         cooldown_s = 86400.0
     elif any(tok in low_match for tok in _PROTECTION_COOLDOWN_TOKENS):
-        cooldown_s = 21600.0
+        cooldown_s = cant_be_attacked_block_seconds(full_match)
     elif mk == "RECYCLE":
         cooldown_s = 1800.0
     else:

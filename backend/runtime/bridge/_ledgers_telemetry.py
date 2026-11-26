@@ -17,6 +17,7 @@ from backend.core.hostile_alerts import (
 )
 from backend.core.model import GameState, count_allocated_normal_planets
 from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY
+from backend.core.target_blocks import is_cant_be_attacked_reason, utc_hour_bounds
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
@@ -75,6 +76,20 @@ def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool
     if rs_ckey is not None and ctx.raid_stats_cache_key == rs_ckey and ctx.raid_stats_cache is not None:
         stats = ctx.raid_stats_cache
         raw_bt = stats.get("blocked_targets")
+        raw_drs = stats.get("discovery_refusal_state")
+        drs_stale = isinstance(raw_drs, Mapping) and (safe_api_float(raw_drs.get("utc_hour_end"), 0.0) <= now_wall)
+        if drs_stale:
+            h_start, h_end = utc_hour_bounds(now_wall)
+            stats = dict(stats)
+            stats["discovery_refusal_state"] = {
+                "paused": False,
+                "paused_until_ts": 0.0,
+                "consecutive_refusals": 0,
+                "utc_hour_start": h_start,
+                "utc_hour_end": h_end,
+                "event_recorded": False,
+            }
+            ctx.raid_stats_cache = stats
         if isinstance(raw_bt, Mapping) and raw_bt:
             needs_refresh = (now_wall - ctx.raid_stats_cache_ts) >= 10.0 or any(
                 safe_api_float(v.get("blocked_until_ts", 0.0)) <= now_wall
@@ -87,7 +102,7 @@ def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool
                     if not isinstance(bv, Mapping):
                         continue
                     b_until = safe_api_float(bv.get("blocked_until_ts", 0.0))
-                    if b_until > now_wall:
+                    if b_until > now_wall or is_cant_be_attacked_reason(bv.get("reason")):
                         nbv = dict(bv)
                         nbv["remaining_seconds"] = round(max(0.0, b_until - now_wall), 1)
                         fresh_bt[str(bk)] = nbv

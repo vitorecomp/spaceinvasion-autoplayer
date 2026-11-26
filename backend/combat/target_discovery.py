@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime, timezone
 import statistics
 from typing import TypeVar
 
@@ -377,11 +378,14 @@ def apply_discovery_cap_and_quiet(
     spies_cap: int,
     quiet_active: bool,
     tutorial_spy_pending: bool,
+    paused_refusals: bool = False,
+    paused_until_ts: float = 0.0,
+    consecutive_refusals: int = 0,
 ) -> tuple[
     list[tuple[int, int, int, float, float, str, PlannedAction]],
     list[tuple[int, int, int, float, float, str, PlannedAction]],
 ]:
-    """Apply quiet-hours pause and rolling 1h discovery spy cap across ordered unspied targets."""
+    """Apply quiet-hours pause, consecutive-refusal pause, and rolling 1h discovery spy cap."""
     exec_out: list[tuple[int, int, int, float, float, str, PlannedAction]] = []
     hold_out: list[tuple[int, int, int, float, float, str, PlannedAction]] = []
     for entry in ordered_unspied:
@@ -402,6 +406,32 @@ def apply_discovery_cap_and_quiet(
                     exp_rph,
                     nc,
                     replace(act, executable_now=False, reason=f"{act.reason} [Hold: Quiet hours]"),
+                )
+            )
+            continue
+        if paused_refusals:
+            until_lbl = ""
+            if paused_until_ts > 0.0:
+                dt_until = datetime.fromtimestamp(float(paused_until_ts), tz=timezone.utc)
+                until_lbl = f" until {dt_until:%H:%M} UTC"
+            cnt_lbl = (
+                f"{max(3, int(consecutive_refusals))} consecutive refusals"
+                if consecutive_refusals > 0
+                else "consecutive refusals"
+            )
+            hold_out.append(
+                (
+                    1,
+                    gal,
+                    sys_num,
+                    s10_s,
+                    exp_rph,
+                    nc,
+                    replace(
+                        act,
+                        executable_now=False,
+                        reason=f"{act.reason} [Hold: Discovery paused after {cnt_lbl}{until_lbl}]",
+                    ),
                 )
             )
             continue

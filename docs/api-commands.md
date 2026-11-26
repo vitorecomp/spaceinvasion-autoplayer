@@ -378,7 +378,7 @@ Apply manual target building overrides on a planet.
 | `fields_max_override` | `int | None` | No | `None` | min=1, max=2000 |
 | `locked_specialization` | `object` | No | `None` | — |
 | `planet_name` | `object` | No | `None` | — |
-| `lock_for_ga` | `object` | No | `True` | — |
+| `lock_for_ga` | `object` | No | `False` | — |
 | `auto_warehouses` | `object` | No | `False` | — |
 | `auto_replan_ai` | `object` | No | `True` | — |
 

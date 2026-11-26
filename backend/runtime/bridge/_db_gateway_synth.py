@@ -37,6 +37,12 @@ def _opt_nonneg_int(raw: object) -> int | None:
     return cap_json_int(val) if val >= 0 else None
 
 
+def _opt_int(raw: object) -> int | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    return cap_json_int(_safe_int(raw, 0))
+
+
 def normalize_synth_status(raw: object, *, now_ts: float | None = None) -> dict[str, object]:
     """Normalize persisted or in-memory Synth state into the public `synth_status` dict."""
     eff_now = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
@@ -47,7 +53,7 @@ def normalize_synth_status(raw: object, *, now_ts: float | None = None) -> dict[
     last_fail_day = _clean_str(data.get("last_failed_day")).strip()
     points_opt = _opt_nonneg_int(data.get("points"))
     used_opt = _opt_nonneg_int(data.get("used"))
-    free_opt = _opt_nonneg_int(data.get("free"))
+    free_opt = _opt_int(data.get("free"))
     energy_opt = _opt_nonneg_int(data.get("energy"))
     deleted = bool(data.get("deleted", False))
 
@@ -69,7 +75,9 @@ def normalize_synth_status(raw: object, *, now_ts: float | None = None) -> dict[
         "points": points_opt,
         "used": used_opt,
         "free": free_opt,
+        "over_budget": max(0, -free_opt) if free_opt is not None else 0,
         "active_ids": _clean_id_list(data.get("active_ids")),
+        "inactive_ids": _clean_id_list(data.get("inactive_ids")),
         "energy": energy_opt,
         "deleted": deleted,
         "last_checked_day": last_chk_day,
@@ -97,6 +105,7 @@ def build_synth_meta_payload(
     failed: bool = False,
     error: str = "",
     ts: float,
+    inactive_ids: Sequence[int] | None = None,
 ) -> dict[str, object]:
     """Merge a new Synth observation or placement outcome onto `cur` for persistence."""
     today = server_day_key(ts)
@@ -116,8 +125,11 @@ def build_synth_meta_payload(
     return {
         "points": _opt_nonneg_int(points) if parsed else _opt_nonneg_int(cur.get("points")),
         "used": _opt_nonneg_int(used) if used is not None else _opt_nonneg_int(cur.get("used")),
-        "free": _opt_nonneg_int(free) if free is not None else _opt_nonneg_int(cur.get("free")),
+        "free": _opt_int(free) if free is not None else _opt_int(cur.get("free")),
         "active_ids": _clean_id_list(active_ids) if active_ids is not None else _clean_id_list(cur.get("active_ids")),
+        "inactive_ids": (
+            _clean_id_list(inactive_ids) if inactive_ids is not None else _clean_id_list(cur.get("inactive_ids"))
+        ),
         "energy": _opt_nonneg_int(energy) if energy is not None else _opt_nonneg_int(cur.get("energy")),
         "deleted": bool(deleted) if deleted is not None else bool(cur.get("deleted", False)),
         "last_checked_day": today if parsed else _clean_str(cur.get("last_checked_day")).strip(),
@@ -156,6 +168,7 @@ class _SynthGatewayMixin(_GatewayCore):
         failed: bool = False,
         error: str = "",
         ts: float | None = None,
+        inactive_ids: Sequence[int] | None = None,
     ) -> dict[str, object]:
         """Persist a Synth page reading or placement outcome into `meta['synth_state']`."""
         eff_now = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
@@ -173,6 +186,7 @@ class _SynthGatewayMixin(_GatewayCore):
             failed=failed,
             error=error,
             ts=eff_now,
+            inactive_ids=inactive_ids,
         )
         self.save_meta_json("synth_state", payload, ts=eff_now)
         return self.get_synth_status(now_ts=eff_now)

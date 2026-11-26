@@ -28,6 +28,7 @@ from backend.runtime.api.handlers._browser_session import BrowserCommandSession,
 from backend.runtime.api.handlers._exec_fleet_helpers import (
     aborted_action_response,
     check_attack_slot_status,
+    check_target_protection_cooldown,
     lookup_target_slot_and_row,
 )
 from backend.runtime.api.registry import CommandRegistry
@@ -35,7 +36,6 @@ from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import (
     bounded_api_str,
     parse_command_int,
-    safe_api_float,
     safe_api_int,
 )
 
@@ -73,11 +73,27 @@ def _check_attack_bash_and_cooldown(
     norm_target: str,
     dry_run: bool,
     target_row: Mapping[str, object] | None,
+    eff_slot: Mapping[str, object] | None,
     is_inactive: bool,
     is_spacia: bool,
 ) -> dict[str, object] | None:
     ctx = bridge.ctx
     now_s = time.time()
+    cd_abort = check_target_protection_cooldown(
+        bridge,
+        cmd="attack",
+        state=state,
+        planned=planned,
+        norm_target=norm_target,
+        dry_run=dry_run,
+        target_row=target_row,
+        eff_slot=eff_slot,
+        now_s=now_s,
+        default_is_spacia=is_spacia,
+        skip_if_bash=True,
+    )
+    if cd_abort is not None:
+        return cd_abort
     spacia_limit = spacia_attack_limit_for_specs(state.specs)
     limit_24h = spacia_limit if is_spacia else BASE_ACTIVE_ATTACKS_24H
     if ctx.db is not None:
@@ -113,20 +129,6 @@ def _check_attack_bash_and_cooldown(
                 planned=planned,
                 state=state,
             )
-    blocked_until = safe_api_float((target_row or {}).get("blocked_until_ts", 0.0))
-    if norm_target in ctx.target_blocks:
-        blocked_until = max(blocked_until, float(ctx.target_blocks[norm_target][0]))
-    if blocked_until > now_s:
-        rem_cd = max(0.0, blocked_until - now_s)
-        return aborted_action_response(
-            bridge,
-            cmd="attack",
-            dry_run=dry_run,
-            validated=True,
-            message=f"Aborted: target {norm_target} is on protection cooldown ({rem_cd:.0f}s remaining).",
-            planned=replace(planned, executable_now=False),
-            state=state,
-        )
     return None
 
 
@@ -249,6 +251,7 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
             norm_target=norm_target,
             dry_run=params.dry_run,
             target_row=target_row,
+            eff_slot=eff_slot,
             is_inactive=is_inactive,
             is_spacia=is_spacia,
         )

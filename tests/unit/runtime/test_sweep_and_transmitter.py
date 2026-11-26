@@ -1079,6 +1079,7 @@ class TestSweepAndTransmitter(unittest.TestCase):
                 "is_inactive": True,
                 "is_spacia": False,
                 "last_spied_ts": 0.0,
+                "last_scanned_ts": 1_700_000_000.0,
             },
             {
                 "coords": "02:380:09",
@@ -1706,6 +1707,7 @@ class TestSweepAndTransmitter(unittest.TestCase):
                 "status_color": "yellow",
                 "is_inactive": True,
                 "last_spied_ts": 0.0,
+                "last_scanned_ts": now - 60.0,
             },
         )
         three_in_flight = tuple(

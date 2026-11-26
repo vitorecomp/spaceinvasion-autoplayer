@@ -32,6 +32,7 @@ def record_synth_state(
     failed: bool = False,
     error: str = "",
     ts: float | None = None,
+    inactive_ids: Sequence[int] | None = None,
 ) -> dict[str, object]:
     """Persist Synth reading or placement outcome to DB or in-memory mirror."""
     eff_now = round(safe_api_float(ts, time.time()) if ts is not None else time.time(), 3)
@@ -49,6 +50,7 @@ def record_synth_state(
                 failed=failed,
                 error=error,
                 ts=eff_now,
+                inactive_ids=inactive_ids,
             )
         )
     cur = normalize_synth_status(ctx.synth_state_mem, now_ts=eff_now)
@@ -65,6 +67,7 @@ def record_synth_state(
         failed=failed,
         error=error,
         ts=eff_now,
+        inactive_ids=inactive_ids,
     )
     ctx.synth_state_mem.clear()
     ctx.synth_state_mem.update(payload)
@@ -93,6 +96,7 @@ class _SynthLedgerMixin:
         failed: bool = False,
         error: str = "",
         ts: float | None = None,
+        inactive_ids: Sequence[int] | None = None,
     ) -> dict[str, object]:
         return record_synth_state(
             self._ctx,
@@ -107,6 +111,7 @@ class _SynthLedgerMixin:
             failed=failed,
             error=error,
             ts=ts,
+            inactive_ids=inactive_ids,
         )
 
 
@@ -153,6 +158,7 @@ def record_synth_execution_outcome(
         used=safe_api_int(raw_used, 0) if raw_used is not None else None,
         free=safe_api_int(raw_free, 0) if raw_free is not None else None,
         active_ids=_extract_id_seq(info.get("active_ids")),
+        inactive_ids=_extract_id_seq(info.get("inactive_ids")),
         energy=safe_api_int(raw_energy, 0) if raw_energy is not None else None,
         deleted=bool(info.get("deleted", False)),
         placed=placed,

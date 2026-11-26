@@ -83,6 +83,7 @@ class StrategyConfigData:
     strategic_sweep_min_interval_minutes: int = field(default=60, metadata=OPT)
     strategic_sweep_min_spacia: int = field(default=2, metadata=OPT)
     discovery_spies_per_hour: int = field(default=10, metadata=OPT)
+    discovery_max_scan_age_hours: int = field(default=24, metadata=OPT)
     galaxy_sweep_interval_seconds: int = field(default=270, metadata=OPT)
     galaxy_sweep_pages: int = field(default=100, metadata=OPT)
     galaxy_scan_click_delay_seconds: float = field(default=1.5, metadata=OPT)

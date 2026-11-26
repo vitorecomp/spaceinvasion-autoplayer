@@ -144,7 +144,7 @@ def _parse_update_planet_payload(
     pname_raw = payload.get("planet_name")
     if pname_raw is not None and not isinstance(pname_raw, str):
         raise ApiRequestError("'planet_name' must be a string.")
-    lock_for_ga = payload.get("lock_for_ga", True)
+    lock_for_ga = payload.get("lock_for_ga", False)
     if not isinstance(lock_for_ga, bool):
         raise ApiRequestError("'lock_for_ga' must be a boolean.")
     auto_wh = payload.get("auto_warehouses", False)

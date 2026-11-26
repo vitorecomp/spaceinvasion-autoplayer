@@ -19,7 +19,6 @@ from backend.core.hostile_alerts import (
     starbase_count,
 )
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, count_in_flight_fleets_for_planet
-from backend.core.quiet_hours import seconds_until_quiet_window_ends
 from backend.core.standing_save import (
     STANDING_SAVE_MARKER,
     STANDING_SAVE_REASON_PREFIX,
@@ -30,6 +29,7 @@ from backend.core.standing_save import (
     format_escape_ships_note,
     format_escape_speed_note,
     pick_nearest_own_save_target,
+    planet_has_active_hostile_attack,
 )
 
 STANDING_SAVE_MAX_SLOTS_PER_PLANET: int = 2
@@ -181,8 +181,7 @@ def _build_planet_standing_save_action(
 
     pid = int(planet.planet_id)
     in_flight_saves, soonest_ret_s = _in_flight_starbase_saves_for_planet(state, planet, ref_now=ref_now)
-    in_quiet = seconds_until_quiet_window_ends(quiet_window, now_ts=ref_now) is not None
-    if in_flight_saves > 0 and not in_quiet:
+    if in_flight_saves > 0:
         speed_pct = 100
         est_rt_s = estimate_starbase_round_trip_seconds(p_coords, t_coords, warp_level=warp_lvl, speed_pct=100)
     else:
@@ -195,9 +194,11 @@ def _build_planet_standing_save_action(
             now_ts=ref_now,
         )
     phys_max = _resolve_phys_slots(state, planet, fleet_slot_limits)
-    normal_max = effective_non_escape_slots(phys_max, planet)
+    normal_max = effective_non_escape_slots(phys_max, planet, state=state)
     used_slots = count_in_flight_fleets_for_planet(state, planet)
-    has_normal_slot = used_slots < normal_max
+    under_attack = planet_has_active_hostile_attack(state, planet, now_ts=ref_now)
+    save_slot_cap = normal_max if under_attack else phys_max
+    has_normal_slot = used_slots < save_slot_cap
     save_cap_reached = in_flight_saves >= STANDING_SAVE_MAX_SLOTS_PER_PLANET
     merging_soon = (
         in_flight_saves > 0 and soonest_ret_s is not None and soonest_ret_s <= STANDING_SAVE_MERGE_WINDOW_SECONDS

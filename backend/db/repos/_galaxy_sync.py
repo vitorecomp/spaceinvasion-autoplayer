@@ -5,13 +5,20 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from backend.db.models import GalaxySlot, GalaxySlotHistory, SpyTarget
-from backend.db.repos._helpers import clamp_int64, normalize_coords, parse_coords_gsp, sanitize_text, to_int
+from backend.db.repos._helpers import (
+    clamp_int64,
+    normalize_coords,
+    parse_coords_gsp,
+    sanitize_text,
+    to_int,
+)
 from backend.db.repos._intel_helpers import coalesce_legacy_spy_target_coords
+from backend.db.repos._target_block_sql import attackable_slot_sql, cant_attack_reason_sql
 from backend.db.repos.settings import SettingsRepository
 
 
@@ -169,10 +176,7 @@ def batch_upsert_slots_and_history(
 
 def _upsert_probed_free_targets(session: Session, rows: list[dict[str, object]]) -> None:
     p_stmt = pg_insert(SpyTarget).values(rows)
-    cant_atk = or_(
-        func.lower(SpyTarget.block_reason).like("%can't be attacked%"),
-        func.lower(SpyTarget.block_reason).like("%cannot be attacked%"),
-    )
+    cant_atk_clear = cant_attack_reason_sql(SpyTarget.block_reason)
     session.execute(
         p_stmt.on_conflict_do_update(
             index_elements=[SpyTarget.coords],
@@ -199,8 +203,8 @@ def _upsert_probed_free_targets(session: Session, rows: list[dict[str, object]])
                     p_stmt.excluded.colonize_max_fields, SpyTarget.colonize_max_fields
                 ),
                 "temperature": func.coalesce(p_stmt.excluded.temperature, SpyTarget.temperature),
-                "blocked_until_ts": case((cant_atk, 0.0), else_=SpyTarget.blocked_until_ts),
-                "block_reason": case((cant_atk, ""), else_=SpyTarget.block_reason),
+                "blocked_until_ts": case((cant_atk_clear, 0.0), else_=SpyTarget.blocked_until_ts),
+                "block_reason": case((cant_atk_clear, ""), else_=SpyTarget.block_reason),
             },
             where=SpyTarget.is_own_planet == 0,
         )
@@ -211,6 +215,15 @@ def _upsert_occupied_targets(session: Session, rows: list[dict[str, object]]) ->
     o_stmt = pg_insert(SpyTarget).values(rows)
     lost_spacia = (SpyTarget.is_spacia == 1) & (o_stmt.excluded.is_spacia == 0)
     reset_res = (o_stmt.excluded.status_color == "free") | lost_spacia
+    cant_atk_clear = (
+        cant_attack_reason_sql(SpyTarget.block_reason)
+        & (o_stmt.excluded.last_scanned_ts > SpyTarget.last_blocked_ts)
+        & attackable_slot_sql(
+            status_col=o_stmt.excluded.status_color,
+            owner_col=o_stmt.excluded.owner,
+            is_spacia_col=o_stmt.excluded.is_spacia,
+        )
+    )
     session.execute(
         o_stmt.on_conflict_do_update(
             index_elements=[SpyTarget.coords],
@@ -231,12 +244,15 @@ def _upsert_occupied_targets(session: Session, rows: list[dict[str, object]]) ->
                 "dug_in": case((reset_res, 0), else_=SpyTarget.dug_in),
                 "last_spied_ts": case((lost_spacia, 0.0), else_=SpyTarget.last_spied_ts),
                 "last_scanned_ts": o_stmt.excluded.last_scanned_ts,
+                "blocked_until_ts": case((cant_atk_clear, 0.0), else_=SpyTarget.blocked_until_ts),
+                "block_reason": case((cant_atk_clear, ""), else_=SpyTarget.block_reason),
             },
         )
     )
 
 
 def _reset_free_targets(session: Session, coords: Sequence[str], now_ts: float) -> None:
+    cant_atk_clear = cant_attack_reason_sql(SpyTarget.block_reason) & (now_ts > SpyTarget.last_blocked_ts)
     session.execute(
         update(SpyTarget)
         .where(SpyTarget.coords.in_(coords), SpyTarget.is_own_planet == 0)
@@ -255,6 +271,8 @@ def _reset_free_targets(session: Session, coords: Sequence[str], now_ts: float) 
             defense_json="{}",
             dug_in=0,
             last_scanned_ts=now_ts,
+            blocked_until_ts=case((cant_atk_clear, 0.0), else_=SpyTarget.blocked_until_ts),
+            block_reason=case((cant_atk_clear, ""), else_=SpyTarget.block_reason),
         )
     )
 

@@ -571,7 +571,7 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
         with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
             assert h.bridge is not None and h.bridge.ctx.db is not None
             bind_operator_alert_hooks(h.bridge.ctx, sender=_sender, clock=clock.time, sync_dispatch=True)
-            # Persist active AI-Planner shadow prices so Step 2 packs by starbase value weights (Metal > Pig > Kryp > Spice).
+            # Persist active AI-Planner shadow prices so Step 2 ranks M/K/S by starbase value weights (Pig iron last).
             h.bridge.ctx.db.record_ai_planner_run(
                 {
                     "status": "completed",
@@ -654,9 +654,11 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             save_launch = next(f for f in srv.launched_fleets if f.get("mission") == "5")
             self.assertEqual(save_launch["origin_coords"], "02:379:04")
             self.assertEqual(save_launch["ships"], {"s4": 14, "s11": 22})
-            # Metal (9,454) and Pig iron (540,886) packed ahead of Kryp & Spice!
+            # Metal (9,454), Kryp (209,616), Spice (243,813) fill first; Pig iron fills only leftover 87,457!
             self.assertEqual(save_launch["cargo"]["metal"], 9_454)
-            self.assertEqual(save_launch["cargo"]["pig_iron"], 540_886)
+            self.assertEqual(save_launch["cargo"]["kryptonite"], 209_616)
+            self.assertEqual(save_launch["cargo"]["spice"], 243_813)
+            self.assertEqual(save_launch["cargo"]["pig_iron"], 87_457)
 
             # 2. Simulate API bridge reload against the same DB mid-attack -> alert & isolation survive reload.
             pg_url = str(h.bridge.ctx.resolved_postgres_url or "")

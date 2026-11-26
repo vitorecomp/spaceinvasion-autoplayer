@@ -31,6 +31,7 @@ from backend.planner.config_optimizer._params_norm import (
     normalize_planet_specialization,
     normalize_planet_target_buildings,
 )
+from backend.planner.config_optimizer._pin_clamp import determine_edited_pin_keys
 from backend.planner.config_optimizer._protocols import as_int_dict, as_mapping, as_str_dict, map_float, map_int
 from backend.planner.config_optimizer.catalog_math import catalog_top_level, full_cost, ship_info
 from backend.planner.config_optimizer.constants import RESOURCE_KEYS, FloatArray
@@ -212,23 +213,38 @@ def _update_manual_pins(
     ident_key: str,
     merged_map: Mapping[str, int],
     *,
+    edited_keys: Sequence[str],
     fields_max_override: int | None,
     auto_warehouses: bool,
     lock_for_ga: bool,
 ) -> dict[str, object]:
-    """Update ``cfg['manual_planet_configs']`` pin ledger for the edited planet."""
+    """Update ``cfg['manual_planet_configs']`` pin ledger (edited buildings by default; whole planet if locked)."""
     manual_pins: dict[str, object] = dict(as_mapping(cfg.get("manual_planet_configs")))
+    prev_edited: set[str] = set()
     for alias_k in _planet_alias_keys(tplan):
-        if alias_k:
-            manual_pins.pop(alias_k, None)
+        if alias_k and alias_k in manual_pins:
+            prev_entry = manual_pins.pop(alias_k, None)
+            if isinstance(prev_entry, Mapping) and str(prev_entry.get("lock_scope") or "") == "edited_buildings":
+                raw_lb = prev_entry.get("locked_buildings")
+                if isinstance(raw_lb, (list, tuple, set, frozenset)):
+                    prev_edited.update(str(k).strip().lower() for k in raw_lb if str(k).strip())
+    fm_ov = int(fields_max_override) if (fields_max_override is not None and int(fields_max_override) > 0) else None
     if lock_for_ga:
         manual_pins[ident_key] = {
             "target_buildings": dict(merged_map),
-            "fields_max_override": (
-                int(fields_max_override) if (fields_max_override is not None and int(fields_max_override) > 0) else None
-            ),
+            "fields_max_override": fm_ov,
             "auto_warehouses": bool(auto_warehouses),
         }
+    else:
+        locked_blds = sorted({k for k in (*prev_edited, *edited_keys) if k in merged_map})
+        if locked_blds:
+            manual_pins[ident_key] = {
+                "target_buildings": {k: int(merged_map[k]) for k in locked_blds},
+                "lock_scope": "edited_buildings",
+                "locked_buildings": locked_blds,
+                "fields_max_override": fm_ov,
+                "auto_warehouses": bool(auto_warehouses),
+            }
     cfg["manual_planet_configs"] = manual_pins
     return manual_pins
 
@@ -294,7 +310,7 @@ def apply_manual_planet_override(
     fields_max_override: int | None = None,
     locked_specialization: str | None = None,
     planet_name: str | None = None,
-    lock_for_ga: bool = True,
+    lock_for_ga: bool = False,
     auto_warehouses: bool = False,
     allow_over_fields: bool = False,
     universe_research_max: Mapping[str, int] | None = None,
@@ -328,20 +344,23 @@ def apply_manual_planet_override(
         }
         for pl in setup.planet_plans
     ]
+    baseline_target = dict(planned_maps[target_idx])
     planned_maps[target_idx] = _apply_target_building_override(
         tplan,
         planet_contexts[target_idx],
-        planned_maps[target_idx],
+        baseline_target,
         target_buildings,
         ship_spec,
         auto_warehouses=auto_warehouses,
         allow_over_fields=allow_over_fields,
     )
+    edited_keys = determine_edited_pin_keys(target_buildings.keys(), baseline_target, planned_maps[target_idx])
     manual_pins = _update_manual_pins(
         setup.cfg,
         tplan,
         ident_key,
         planned_maps[target_idx],
+        edited_keys=edited_keys,
         fields_max_override=fields_max_override,
         auto_warehouses=auto_warehouses,
         lock_for_ga=lock_for_ga,

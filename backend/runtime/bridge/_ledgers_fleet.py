@@ -98,9 +98,18 @@ def max_fleet_slots_for_planet(ctx: BridgeContext, planet: PlanetState | None) -
     return 1 + b10_lvl
 
 
-def planner_max_fleet_slots_for_planet(ctx: BridgeContext, planet: PlanetState | None) -> int:
-    """Return usable non-escape fleet slots for `planet` (reserving 1 slot when starbases are docked)."""
-    return effective_non_escape_slots(max_fleet_slots_for_planet(ctx, planet), planet)
+def planner_max_fleet_slots_for_planet(
+    ctx: BridgeContext, planet: PlanetState | None, *, state: GameState | None = None
+) -> int:
+    """Return usable non-escape fleet slots for `planet` (reserving 1 slot on starbase planets and the hub)."""
+    if state is not None:
+        eff_state: GameState | None = state
+    else:
+        try:
+            eff_state = ctx.last_state
+        except AttributeError:
+            eff_state = None
+    return effective_non_escape_slots(max_fleet_slots_for_planet(ctx, planet), planet, state=eff_state)
 
 
 def observed_fleet_slot_limits(ctx: BridgeContext, state: GameState) -> dict[str, int]:
@@ -196,6 +205,6 @@ def apply_fleet_slot_holds(
         cfg=cfg,
         re_sort_priority=re_sort_priority,
         phys_slots_fn=max_fleet_slots_for_planet,
-        usable_slots_fn=planner_max_fleet_slots_for_planet,
+        usable_slots_fn=lambda c, p: planner_max_fleet_slots_for_planet(c, p, state=state),
         sort_actions_fn=_sort_actions_by_priority,
     )

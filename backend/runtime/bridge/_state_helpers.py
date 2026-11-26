@@ -7,9 +7,10 @@ from dataclasses import replace
 
 from backend.combat.points import record_rank_snapshot
 from backend.core import catalog as game_data
-from backend.core.model import GameState, PlanetState
+from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._economy_rates import merge_economy_rates_with_heal
 from backend.runtime.bridge._gate_hygiene import (
     PostGateSyncPermit,
     build_post_gate_sync_eligibility,
@@ -208,31 +209,9 @@ def build_universe_research_max(
 
 def merge_economy_rates_for_ctx(ctx: BridgeContext, state: GameState) -> GameState:
     """Merge cached and executor-observed economy rates and raid targets onto `state`."""
-    try:
-        exec_rates = ctx.live_executor.last_economy_rates
-    except AttributeError:
-        exec_rates = {}
-    for pid, rates in exec_rates.items():
-        if rates:
-            ctx.economy_rates[int(pid)] = dict(rates)
-    changed = False
-    updated_planets: list[PlanetState] = []
-    for planet in state.planets:
-        if planet.economy_rates:
-            prev_cached = ctx.economy_rates.get(planet.planet_id)
-            new_rates = dict(planet.economy_rates)
-            ctx.economy_rates[planet.planet_id] = new_rates
-            if ctx.db is not None and prev_cached != new_rates:
-                ctx.db.save_economy_rates(planet.planet_id, planet.coords, new_rates)
-            updated_planets.append(planet)
-        elif planet.planet_id in ctx.economy_rates:
-            changed = True
-            updated_planets.append(replace(planet, economy_rates=dict(ctx.economy_rates[planet.planet_id])))
-        else:
-            updated_planets.append(planet)
+    out_state, _ = merge_economy_rates_with_heal(ctx, state)
     if ctx.db is not None:
         refresh_raid_targets_for_ctx(ctx, state_override=state)
-    out_state = replace(state, planets=tuple(updated_planets)) if changed else state
     if ctx.raid_targets and out_state.raid_targets != ctx.raid_targets:
         out_state = replace(out_state, raid_targets=ctx.raid_targets)
     return out_state

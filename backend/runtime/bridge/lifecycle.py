@@ -14,6 +14,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._gate_hygiene import build_hygiene_runtime_payload, has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
+from backend.runtime.bridge._hostile_unseen_ttl import has_persisted_hostile_lifecycle_state
 from backend.runtime.bridge._hostile_watch import hydrate_hostile_watch_payload, serialize_hostile_watch_payload
 from backend.runtime.bridge._lifecycle_gates import (
     ack_gate_notifications_locked,
@@ -382,7 +383,11 @@ class BridgeLifecycleService:
             self._stop_sweep_fn()
         with ctx.lock:
             if not ctx.db_closed:
-                if ctx.db is not None and (ctx.page_limiter.total_views() > 0 or has_post_gate_deferred_syncs(ctx)):
+                if ctx.db is not None and (
+                    ctx.page_limiter.total_views() > 0
+                    or has_post_gate_deferred_syncs(ctx)
+                    or has_persisted_hostile_lifecycle_state(ctx)
+                ):
                     try:
                         self.persist_runtime_state()
                     except BRIDGE_RUNTIME_ERRORS:
