@@ -309,6 +309,8 @@ def _cmd(case: str, command: str, **payload: Any) -> ApiStep:
 
 
 _SMALL_CONFIG_OPTIMIZER_PARAMS: dict[str, Any] = {
+    "horizon_years": None,
+    "teleporter_all_planets": False,
     "catalogue_grid_size": 64,
     "catalogue_priority_steps": 2,
     "hill_climb_step_sizes": [1, 2],

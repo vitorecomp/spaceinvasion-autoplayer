@@ -147,6 +147,7 @@ def prepare_config_opt_params(
     *,
     max_planets_cap: int | None = None,
     active_co_trigger_source: str = "",
+    trigger_source: str = "manual",
 ) -> tuple[dict[str, object], dict[str, dict[str, int]], dict[str, object] | None]:
     raw_prev = active_co.get("result") if isinstance(active_co, Mapping) else None
     previous_result: dict[str, object] | None = dict(raw_prev) if isinstance(raw_prev, Mapping) else None
@@ -162,6 +163,8 @@ def prepare_config_opt_params(
                 for boot_key in ("catalogue_grid_size", "ga_population_size", "ga_generations"):
                     inherited.pop(boot_key, None)
             base_params.update(inherited)
+            if str(trigger_source or "").strip().lower().startswith("auto_") and "horizon_years" not in raw_ap:
+                base_params["horizon_years"], base_params["teleporter_all_planets"] = None, False
     base_params["planet_specializations"] = dict(persisted_specs)
     base_params["planet_names"] = dict(custom_names)
     base_params["custom_planet_names"] = dict(custom_names)
@@ -338,6 +341,7 @@ def start_config_optimizer_job(
         params,
         max_planets_cap=eff_max_p,
         active_co_trigger_source=active_co_trigger,
+        trigger_source=trigger_source,
     )
     job_id, seq, started_ts, initial_or_busy = claim_planner_job(
         ctx,

@@ -39,6 +39,8 @@ def _planet(
 
 def _fast_ga_params(**extra: object) -> dict[str, object]:
     base: dict[str, object] = {
+        "horizon_years": None,
+        "teleporter_all_planets": False,
         "catalogue_grid_size": 48,
         "catalogue_priority_steps": 2,
         "hill_climb_step_sizes": [1, 2],
