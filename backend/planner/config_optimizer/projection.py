@@ -46,6 +46,15 @@ class _ProjectionRunner:
             sum(max(0, int(sp.tgt[bk]) - int(sp.cur[bk])) for sp in sim_planets for bk in cfg.all_bkeys)
             + sum(max(0, int(tgt_res[rk]) - int(cur_res[rk])) for rk in tgt_res)
         )
+        self.rem_work_base_s: list[float] = [
+            sum(
+                float(cfg.b_base_times[bk].get(lvl, 1.0))
+                for bk in cfg.all_bkeys
+                if bk != "b17"
+                for lvl in range(int(sp.cur[bk]) + 1, int(sp.tgt[bk]) + 1)
+            )
+            for sp in sim_planets
+        ]
         self.completed_upgrade_levels = 0
         self.t_now = 0.0
         self.stock_sp = initial_stock_sp
@@ -79,7 +88,7 @@ class _ProjectionRunner:
                     cand_d = _JobCandidate(1e9, 0.0, dur_d, "demolish", p_idx, bk_d, int(cb[bk_d]) - 1)
                     if best is None or cand_d.score > best.score:
                         best = cand_d
-                    continue
+                continue
             for bk in cfg.all_bkeys:
                 c_l = int(cb[bk])
                 t_l = int(tb[bk])
@@ -94,7 +103,19 @@ class _ProjectionRunner:
                 dur = self.caches.building_dur_s(sp, bk, n_l)
                 eff_dt = max(60.0, dur + cost / max(1e-3, sp_s))
                 weight = _score_building_weight(
-                    cfg, sp, bk, c_l, t_l, n_l, cost, self.cur_res, self.tgt_res, cur_snap, self.caches
+                    cfg,
+                    sp,
+                    bk,
+                    c_l,
+                    t_l,
+                    n_l,
+                    cost,
+                    self.cur_res,
+                    self.tgt_res,
+                    cur_snap,
+                    self.caches,
+                    rem_work_base_s=self.rem_work_base_s[p_idx],
+                    dur_s=dur,
                 )
                 cand = _JobCandidate(weight / eff_dt, cost, dur, "build", p_idx, bk, n_l)
                 if best is None or cand.score > best.score:
@@ -161,6 +182,10 @@ class _ProjectionRunner:
                 self.sim_planets[p_idx].cur[key] = int(nxt_lvl)
                 self.planet_busy[p_idx] = False
                 self.completed_upgrade_levels += 1
+                if key != "b17":
+                    self.rem_work_base_s[p_idx] = max(
+                        0.0, self.rem_work_base_s[p_idx] - float(self.cfg.b_base_times[key].get(int(nxt_lvl), 1.0))
+                    )
             self.snap = _eval_snapshot(self.cfg, self.sim_planets, self.cur_res, self.caches)
 
     def _advance_to_sample(self, sample_t: float) -> None:

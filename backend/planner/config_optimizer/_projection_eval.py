@@ -22,6 +22,7 @@ from backend.planner.config_optimizer._projection_helpers import (
 )
 from backend.planner.config_optimizer._protocols import PlanetLike, as_mapping, map_int
 from backend.planner.config_optimizer.catalog_math import (
+    building_time_divisor,
     research_catalog,
     shipyard_time_divisor,
     spice_eq,
@@ -221,6 +222,9 @@ def _score_building_weight(
     tgt_res: Mapping[str, int],
     cur_snap: _Snapshot,
     caches: _SimCaches,
+    *,
+    rem_work_base_s: float = 0.0,
+    dur_s: float = 0.0,
 ) -> float:
     """Compute priority weight for upgrading building ``bk`` on ``sp``."""
     bn = cur_snap.bottleneck
@@ -239,9 +243,16 @@ def _score_building_weight(
     if bk == "b7" and c_l < min(t_l, 12):
         return 1600.0
     if bk == "b17":
-        if cfg.accelerator_payback_enabled:
-            return 2600.0 if bn == "shipyards" else 35.0
-        return 2600.0 if bn == "shipyards" else 420.0
+        if bn == "shipyards":
+            return 2600.0
+        div = building_time_divisor(int(sp.cur.get("b7", 0)), c_l, cfg.speedup)
+        saved_s = 0.5 * max(0.0, rem_work_base_s) / max(1e-6, div)
+        cost_wait_s = cost / max(1e-3, cur_snap.sp_per_s)
+        min_save = max(2.0 * dur_s, 21_600.0)
+        if saved_s > min_save and saved_s > cost_wait_s:
+            ratio = min(10.0, saved_s / max(cost_wait_s, 86_400.0))
+            return 2400.0 * ratio
+        return 35.0 if cfg.accelerator_payback_enabled else 420.0
     if bk == "b8" and any(int(cur_res[rk]) < int(tgt_res[rk]) for rk in tgt_res):
         return 750.0
     if bk in ("b1", "b2", "b3", "b4"):
