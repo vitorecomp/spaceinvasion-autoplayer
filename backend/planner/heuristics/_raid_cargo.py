@@ -11,6 +11,9 @@ from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
+from backend.planner._starbase_value_state import (
+    resolve_live_starbase_resource_weights as resolve_live_starbase_resource_weights,
+)
 from backend.planner.heuristics._common import (
     _resources_from_dict,
     _safe_strategy_int,
@@ -230,8 +233,11 @@ def compute_raid_cargo_target(
     s3_queued, _chosen_busy, _wait_h = _scan_shipyard_queues(state, first_yard, now_ts=ref_now)
     queued_cnt = s3_queued if isinstance(s3_queued, int) else 0
 
+    eff_weights = resolve_live_starbase_resource_weights(
+        state, cfg, existing_plan=existing_plan, explicit_weights=resource_weights, now_ts=ref_now
+    )
     _tname, unit_cost = _resolve_unit_offer_cost(first_yard, _S3_ID, _S3_SLUG, _S3_NAME)
-    unit_cost_mk = s3_unit_cost_value(unit_cost, resource_weights)
+    unit_cost_mk = s3_unit_cost_value(unit_cost, eff_weights)
 
     rem_end_h, eff_pb_h = raid_cargo_end_date_budget(state, cfg, ref_now)
     if (
@@ -255,7 +261,7 @@ def compute_raid_cargo_target(
             miner_spec=miner_spec,
             plunder_pct=plunder_pct,
             payback_horizon_h=eff_pb_h,
-            resource_weights=resource_weights,
+            resource_weights=eff_weights,
         )
 
     want = 0 if (lootable_now <= 0 and settled_extra == 0) else (cargo_have + settled_extra * per_s3_cargo)
@@ -331,10 +337,16 @@ def plan_raid_cargo_action(
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
     now_ts: float | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> PlannedAction | None:
     """Return the first executable `BUILD_SHIP` action for `s3` when raid cargo expansion applies."""
     acts = plan_raid_cargo_actions(
-        state, config, existing_plan=existing_plan, priority_resource_need=priority_resource_need, now_ts=now_ts
+        state,
+        config,
+        existing_plan=existing_plan,
+        priority_resource_need=priority_resource_need,
+        now_ts=now_ts,
+        resource_weights=resource_weights,
     )
     return acts[0] if acts else None
 
@@ -345,5 +357,6 @@ __all__ = [
     "hold_program_steps_for_p1_raid_cargo",
     "plan_raid_cargo_action",
     "plan_raid_cargo_actions",
+    "resolve_live_starbase_resource_weights",
     "summarize_raid_cargo",
 ]

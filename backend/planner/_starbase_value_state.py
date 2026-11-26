@@ -16,7 +16,13 @@ from backend.core.starbase_value import (
     StarbaseValueWeights,
     starbase_value_weights,
 )
-from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
+from backend.planner._starbase_counts import (
+    BLACK_HOLE_KEY,
+    BLACK_HOLE_REQUIRED_LEVEL,
+    program_unlock_active,
+    select_hub_planet,
+    starbase_counts,
+)
 from backend.planner.config_optimizer import (
     building_level_flows,
     solar_cell_energy_per_unit,
@@ -154,6 +160,22 @@ def _extract_p01_colony_need_and_hub_lendable(
     return col_need, hub_lend, total_pig_need
 
 
+def starbase_value_unlock_active(state: object, config: object | None = None) -> bool:
+    """Return True only once Imperial starbases are unlocked (`r15 >= 2` or existing `s16`), never on fresh/pre-r15 accounts."""
+    if not program_unlock_active(state, config):  # type: ignore[arg-type]
+        return False
+    researches = getattr(state, "researches", None) or {}
+    if (
+        isinstance(researches, Mapping)
+        and coerce_int(researches.get(BLACK_HOLE_KEY, 0), 0) >= BLACK_HOLE_REQUIRED_LEVEL
+    ):
+        return True
+    try:
+        return sum(starbase_counts(state)) > 0  # type: ignore[arg-type]
+    except (AttributeError, TypeError):
+        return False
+
+
 def compute_state_starbase_value(
     state: GameState,
     cfg: StrategyConfig | None = None,
@@ -168,7 +190,7 @@ def compute_state_starbase_value(
     eff_cfg = cfg if isinstance(cfg, StrategyConfig) else StrategyConfig()
     val_mode = str(eff_cfg.planner_valuation or "starbase").strip().lower()
     enabled = bool(eff_cfg.starbase_value_enabled) and not bool(eff_cfg.merchant_mode) and val_mode == "starbase"
-    unlocked = bool(program_unlock_active(state, eff_cfg)) if enabled else False
+    unlocked = bool(starbase_value_unlock_active(state, eff_cfg)) if enabled else False
     hub_proto = select_hub_planet(state) if unlocked else None
     hub: PlanetState | None = (
         next(
@@ -225,6 +247,23 @@ def compute_state_starbase_value(
     )
 
 
+def resolve_live_starbase_resource_weights(
+    state: GameState | None,
+    cfg: StrategyConfig | None = None,
+    *,
+    existing_plan: Sequence[PlannedAction] = (),
+    explicit_weights: Mapping[str, float] | None = None,
+    now_ts: float | None = None,
+) -> dict[str, float] | None:
+    """Return active live Starbase weights mapping (or `explicit_weights` override, or `None` when inactive)."""
+    if explicit_weights is not None:
+        return dict(explicit_weights)
+    if state is None:
+        return None
+    sb_val = compute_state_starbase_value(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
+    return sb_val.weights.as_mapping() if sb_val.active else None
+
+
 def hub_convoy_starbase_policy(
     state: GameState,
     cfg: StrategyConfig,
@@ -243,4 +282,9 @@ def hub_convoy_starbase_policy(
     return (sto_s > 0 and res_s * 100 >= sto_s * int(spice_full_pct)), sb_val.weights.as_mapping()
 
 
-__all__ = ["compute_state_starbase_value", "hub_convoy_starbase_policy"]
+__all__ = [
+    "compute_state_starbase_value",
+    "hub_convoy_starbase_policy",
+    "resolve_live_starbase_resource_weights",
+    "starbase_value_unlock_active",
+]

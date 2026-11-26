@@ -27,6 +27,7 @@ from backend.planner.heuristics._cargo_helpers import (
     plan_raid_cargo_actions,
 )
 from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _ship_offer_map
+from backend.planner.heuristics._raid_cargo import resolve_live_starbase_resource_weights
 from backend.planner.heuristics._types import PlannedAction
 from backend.planner.heuristics.blast_furnace import _plan_blast_furnace_throttle
 from backend.planner.heuristics.fleet_missions import _plan_combat_and_raid_actions
@@ -148,6 +149,9 @@ def plan_fleet_and_attack_actions(
     active = state_for_plan.active_planet()
     if active is None:
         return []
+    eff_weights = resolve_live_starbase_resource_weights(
+        state_for_plan, cfg, existing_plan=existing_plan, explicit_weights=resource_weights, now_ts=now_ts
+    )
 
     actions: list[PlannedAction] = []
     append_hostile_escape_actions(state_for_plan, active, cfg, actions, now_ts=now_ts)
@@ -157,7 +161,7 @@ def plan_fleet_and_attack_actions(
         existing_plan=[*existing_plan, *actions],
         priority_resource_need=priority_resource_need,
         now_ts=now_ts,
-        resource_weights=resource_weights,
+        resource_weights=eff_weights,
     )
     if raid_cargo_acts:
         actions.extend(raid_cargo_acts)
@@ -171,7 +175,7 @@ def plan_fleet_and_attack_actions(
             now_ts=now_ts,
             existing_plan=combined_context,
             priority_resource_need=priority_resource_need,
-            resource_weights=resource_weights,
+            resource_weights=eff_weights,
         )
     )
     actions.extend(_plan_fleet_research_actions(state_for_plan, cfg, existing_plan=combined_context))
@@ -274,7 +278,9 @@ def plan_actions(
         include_combat=True,
         priority_resource_need=priority_resource_need,
         alien_status=alien_status,
-        resource_weights=resource_weights,
+        resource_weights=resolve_live_starbase_resource_weights(
+            state_for_plan, cfg, explicit_weights=resource_weights, now_ts=now_ts
+        ),
     )
     _append_auxiliary_plan_actions(
         plan,
