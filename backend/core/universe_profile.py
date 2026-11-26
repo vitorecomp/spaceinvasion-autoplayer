@@ -179,6 +179,41 @@ def _env_mapping(env: Mapping[str, str] | None) -> Mapping[str, str]:
     return get_process_env() if env is None else env
 
 
+def _extract_html_profile_updates(
+    state: object | None,
+    universe_status: Mapping[str, object] | None,
+    meta: Mapping[str, object] | None,
+) -> dict[str, object]:
+    html_updates: dict[str, object] = {}
+    for src in (meta, getattr(state, "raid_stats", None) if state is not None else None):
+        if isinstance(src, Mapping):
+            if src.get("universe_max_galaxies") is not None:
+                html_updates["max_galaxies"] = src.get("universe_max_galaxies")
+            if src.get("universe_systems_per_galaxy") is not None:
+                html_updates["systems_per_galaxy"] = src.get("universe_systems_per_galaxy")
+    rs = getattr(state, "raid_stats", None) if state is not None else None
+    uni = (
+        universe_status
+        if isinstance(universe_status, Mapping)
+        else (rs.get("universe_status") if isinstance(rs, Mapping) else None)
+    )
+    if isinstance(uni, Mapping):
+        for key in ("max_galaxies", "systems_per_galaxy", "fleet_speed_factor"):
+            if uni.get(key) is not None:
+                html_updates[key] = uni.get(key)
+        if uni.get("universe_speed") is not None:
+            html_updates["universe_speed"] = uni.get("universe_speed")
+        elif uni.get("speedup_factor") is not None:
+            html_updates["universe_speed"] = uni.get("speedup_factor")
+        if uni.get("planet_limit") is not None:
+            html_updates["max_planets_default"] = uni.get("planet_limit")
+    if state is not None:
+        sp = coerce_finite_float(getattr(state, "speedup_factor", None), 0.0)
+        if math.isfinite(sp) and sp > 0.0:
+            html_updates["universe_speed"] = sp
+    return html_updates
+
+
 def resolve_universe_profile(
     *,
     state: object | None = None,
@@ -201,10 +236,12 @@ def resolve_universe_profile(
     build_batch_depth: int | None = None,
 ) -> UniverseProfile:
     """Resolve active `UniverseProfile` from preset/env, parsed HTML/state/meta, and explicit overrides."""
+    explicit_batch_env = profile is not None
     if profile is not None:
         base = profile
     else:
         env_map = _env_mapping(env)
+        explicit_batch_env = bool(str(env_map.get("SPACEINVASION_BUILD_BATCH_DEPTH") or "").strip())
         preset = str(env_map.get("SPACEINVASION_UNIVERSE_PROFILE") or "").strip().lower()
         base = SPEED_UNIVERSE_PROFILE if preset == "speed" else RETRO_UNIVERSE_PROFILE
         env_updates = {
@@ -224,39 +261,15 @@ def resolve_universe_profile(
         }
         base = _apply_mapping_overrides(base, env_updates)
 
-    html_updates: dict[str, object] = {}
-    if isinstance(meta, Mapping):
-        if meta.get("universe_max_galaxies") is not None:
-            html_updates["max_galaxies"] = meta.get("universe_max_galaxies")
-        if meta.get("universe_systems_per_galaxy") is not None:
-            html_updates["systems_per_galaxy"] = meta.get("universe_systems_per_galaxy")
-    rs = getattr(state, "raid_stats", None) if state is not None else None
-    if isinstance(rs, Mapping):
-        if rs.get("universe_max_galaxies") is not None:
-            html_updates["max_galaxies"] = rs.get("universe_max_galaxies")
-        if rs.get("universe_systems_per_galaxy") is not None:
-            html_updates["systems_per_galaxy"] = rs.get("universe_systems_per_galaxy")
-    uni = (
-        universe_status
-        if isinstance(universe_status, Mapping)
-        else (rs.get("universe_status") if isinstance(rs, Mapping) else None)
-    )
-    if isinstance(uni, Mapping):
-        for key in ("max_galaxies", "systems_per_galaxy", "fleet_speed_factor"):
-            if uni.get(key) is not None:
-                html_updates[key] = uni.get(key)
-        if uni.get("universe_speed") is not None:
-            html_updates["universe_speed"] = uni.get("universe_speed")
-        elif uni.get("speedup_factor") is not None:
-            html_updates["universe_speed"] = uni.get("speedup_factor")
-        if uni.get("planet_limit") is not None:
-            html_updates["max_planets_default"] = uni.get("planet_limit")
-    if state is not None:
-        sp = coerce_finite_float(getattr(state, "speedup_factor", None), 0.0)
-        if math.isfinite(sp) and sp > 0.0:
-            html_updates["universe_speed"] = sp
+    html_updates = _extract_html_profile_updates(state, universe_status, meta)
     if html_updates:
         base = _apply_mapping_overrides(base, html_updates)
+    if (
+        not explicit_batch_env
+        and (base.fleet_speed_factor > 1.0 or base.universe_speed >= 100.0)
+        and base.build_batch_depth == 1
+    ):
+        base = _apply_mapping_overrides(base, {"build_batch_depth": SPEED_UNIVERSE_PROFILE.build_batch_depth})
 
     explicit = {
         "max_galaxies": max_galaxies,
@@ -274,6 +287,12 @@ def resolve_universe_profile(
         "build_batch_depth": build_batch_depth,
     }
     return _apply_mapping_overrides(base, {k: v for k, v in explicit.items() if v is not None})
+
+
+def is_speed_universe_profile(profile: UniverseProfile | None = None, *, state: object | None = None) -> bool:
+    """Return True when high-speed universe pacing rules apply (never True on RETRO 1x..50x)."""
+    prof = profile if profile is not None else resolve_universe_profile(state=state)
+    return prof.build_batch_depth > 1 or prof.fleet_speed_factor > 1.0 or prof.universe_speed >= 100.0
 
 
 def effective_flight_seconds_scale(profile: UniverseProfile | None = None) -> float:
@@ -304,6 +323,7 @@ __all__ = [
     "SPEED_UNIVERSE_PROFILE",
     "UniverseProfile",
     "effective_flight_seconds_scale",
+    "is_speed_universe_profile",
     "min_flight_seconds_for_mission",
     "resolve_universe_profile",
 ]

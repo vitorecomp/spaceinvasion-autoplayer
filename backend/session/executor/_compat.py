@@ -72,6 +72,7 @@ class ExecutorCompatMixin:
         planet_id: int,
         *,
         active_planet_confirmed: bool = True,
+        allow_batch_build_reuse: bool = False,
     ) -> str:
         return self._selector.navigate_and_select_planet_impl(
             client,
@@ -79,6 +80,7 @@ class ExecutorCompatMixin:
             menu_action,
             planet_id,
             active_planet_confirmed=active_planet_confirmed,
+            allow_batch_build_reuse=allow_batch_build_reuse,
         )
 
     def _select_planet_if_needed(

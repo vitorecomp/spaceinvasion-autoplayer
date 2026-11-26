@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from backend.runtime.commander._executor_plan import should_refresh_buildings_for_wait
 from backend.runtime.commander._types import (
     CAPTCHA_STOP_MARKERS,
     CONNECTION_REFUSED_MARKERS,
@@ -40,6 +41,7 @@ from backend.runtime.commander.loop import (
     parse_commander_options,
     run_commander_loop,
     run_commander_main,
+    should_fetch_buildings,
 )
 from backend.runtime.commander.payloads import (
     action_to_command_payload,
@@ -99,7 +101,9 @@ __all__ = [
     "safe_cmd_opt_int",
     "safe_cmd_str",
     "safe_finite_float",
+    "should_fetch_buildings",
     "should_refresh_buildings_after_tick",
+    "should_refresh_buildings_for_wait",
     "summarize_and_log_tick",
     "wait_for_api_reconnect",
 ]

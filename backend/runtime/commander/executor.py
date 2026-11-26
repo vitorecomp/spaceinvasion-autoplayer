@@ -12,6 +12,7 @@ from backend.core.action_priority import action_value_tier
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import PlannedAction
 from backend.core.redaction import format_clean_error, redact_sensitive
+from backend.core.universe_profile import resolve_universe_profile
 from backend.runtime.commander._executor_hostile import select_tick_candidate
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
@@ -136,9 +137,18 @@ def _record_executed_side_effects(
     ordered_shipyards: set[int],
     attempted_keys: set[ActionDedupKey],
     can_refresh_parallel: bool,
+    *,
+    built_planet_counts: dict[int, int] | None = None,
 ) -> GameStateCmdLike:
     if ready.kind in PARALLEL_BUILD_KINDS and (pid_built := safe_cmd_int(ready.planet_id, 0)) > 0:
-        built_planets.add(pid_built)
+        if built_planet_counts is not None:
+            new_cnt = built_planet_counts.get(pid_built, 0) + 1
+            built_planet_counts[pid_built] = new_cnt
+            depth = max(1, resolve_universe_profile(state=state).build_batch_depth)
+            if new_cnt >= depth:
+                built_planets.add(pid_built)
+        else:
+            built_planets.add(pid_built)
     elif ready.kind == "BUILD_SHIP" and (pid_ship := safe_cmd_int(ready.planet_id, 0)) > 0:
         ordered_shipyards.add(pid_ship)
     raw_st = res_dict.get("state")
@@ -146,6 +156,13 @@ def _record_executed_side_effects(
         return decode_matching_state(raw_st, state)
     need_refresh = can_refresh_parallel or _has_parallel_build_candidate(actions, built_planets, attempted_keys)
     return api.get_state(include_buildings=False) if need_refresh else state
+
+
+def _tick_batch_limits(cfg: StrategyConfig, state: GameStateCmdLike) -> tuple[int, int]:
+    streak_max = max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2)))
+    batch_depth = max(1, resolve_universe_profile(state=state).build_batch_depth)
+    eff_streak = max(streak_max, batch_depth) if (batch_depth > 1 and streak_max > 0) else streak_max
+    return eff_streak, batch_depth
 
 
 def execute_tick_batch(
@@ -169,12 +186,13 @@ def execute_tick_batch(
     acted = failed_attempts = build_streak = tier1_before_raid = 0
     raid_attempted_in_tick = False
     max_failures = max(6, max_actions * 2)
-    streak_max = max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2)))
+    streak_max, batch_depth = _tick_batch_limits(cfg, state)
     attempted_keys: set[ActionDedupKey] = set()
     built_planets: set[int] = set()
+    built_planet_counts: dict[int, int] = {}
     ordered_shipyards: set[int] = set()
     allow_parallel = bool(live and max_actions > 1 and cfg.allow_multi_planet)
-    parallel_cap = max_actions + max(0, len(state.planets))
+    parallel_cap = max_actions + max(0, len(state.planets)) * batch_depth
 
     while True:
         only_parallel = acted >= max_actions
@@ -228,16 +246,21 @@ def execute_tick_batch(
             failed_attempts += 1
             state, actions = _handle_failed_execution(ready, res_dict, state, actions, cur_mq, active_fsc, recompute)
             continue
-        if is_probe_done:
-            after_live = True
-            actions = recompute(state, cur_mq)
-            continue
         after_live = True
-        need_par_check = allow_parallel and acted < parallel_cap
-        par_acts = actions if need_par_check else ()
-        state = _record_executed_side_effects(
-            ready, res_dict, api, state, par_acts, built_planets, ordered_shipyards, attempted_keys, acted < max_actions
-        )
+        if not is_probe_done:
+            par_acts = actions if (allow_parallel and acted < parallel_cap) else ()
+            state = _record_executed_side_effects(
+                ready,
+                res_dict,
+                api,
+                state,
+                par_acts,
+                built_planets,
+                ordered_shipyards,
+                attempted_keys,
+                acted < max_actions,
+                built_planet_counts=built_planet_counts,
+            )
         actions = recompute(state, cur_mq)
 
     return state, actions, actual_action, actual_result, outcomes, after_live

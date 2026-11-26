@@ -19,6 +19,7 @@ from backend.combat.flight import (
 from backend.core import catalog
 from backend.core.model import GameState, PlanetState, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, TRANSPORT_HULL_ORDER, spare_fill_hulls
+from backend.core.universe_profile import is_speed_universe_profile, resolve_universe_profile
 from backend.planner.eta import estimate_planet_hourly_economy
 from backend.planner.heuristics._common import (
     _safe_strategy_float,
@@ -41,6 +42,13 @@ from backend.planner.heuristics._types import (
     PLAN_ORDER_LOAN_MIN_SHARE,
     PlannedAction,
 )
+
+
+def _local_ow_covers(state: GameState, dest: PlanetState, need_res: Resources, flight_s: float) -> bool:
+    rates = _borrower_hourly_rates(state, dest)
+    ow_h = (flight_s * 0.5) / 3600.0
+    need = (need_res.pig_iron, need_res.metal, need_res.kryptonite, need_res.spice)
+    return all(rates[i] * ow_h >= need[i] for i in range(4))
 
 
 def _evaluate_trip_candidate(
@@ -66,39 +74,36 @@ def _evaluate_trip_candidate(
     cargo_tot_c = cargo_c.pig_iron + cargo_c.metal + cargo_c.kryptonite + cargo_c.spice
     if cargo_tot_c <= 0:
         return None
-    if cargo_tot_c < 500 and not (urgency <= 1 and cargo_tot_c >= need_tot):
+    prof = resolve_universe_profile(state=state)
+    is_speed_pace = is_speed_universe_profile(prof)
+    speed_mult = max(1.0, float(prof.universe_speed)) if is_speed_pace else 1.0
+    min_cargo_floor = int(round(500.0 * speed_mult))
+    if cargo_tot_c < min_cargo_floor and not (
+        urgency <= 1 and cargo_tot_c >= need_tot and (not is_speed_pace or cargo_tot_c >= 1000)
+    ):
         return None
     ships_c = select_transport_ships(ships_avail, cargo_tot_c, miner_spec_level=miner_spec)
     if not ships_c:
         return None
     flight_c = estimate_fleet_flight_seconds(
-        donor.coords,
-        dest.coords,
-        ships_c,
-        researches=state.researches,
-        round_trip=True,
+        donor.coords, dest.coords, ships_c, researches=state.researches, round_trip=True, universe_profile=prof
     )
     if not arrives_before_end(flight_c, rem_end_h, round_trip=True):
         return None
+    if is_speed_pace and urgency > 1 and _local_ow_covers(state, dest, need_res, flight_c):
+        return None
     rph_c = estimate_resource_per_hour(cargo_tot_c, flight_c)
     return _TripCandidate(
-        rph=rph_c,
-        cargo_tot=cargo_tot_c,
-        donor=donor,
-        cargo=cargo_c,
-        chosen_ships=ships_c,
-        flight_s=flight_c,
+        rph=rph_c, cargo_tot=cargo_tot_c, donor=donor, cargo=cargo_c, chosen_ships=ships_c, flight_s=flight_c
     )
 
 
 def _borrower_hourly_rates(state: GameState, dest: PlanetState) -> tuple[float, float, float, float]:
-    econ_d = estimate_planet_hourly_economy(state, dest)
-    return (
-        max(0.0, _safe_strategy_float(econ_d.get("pig_iron_per_hr"), 0.0)),
-        max(0.0, _safe_strategy_float(econ_d.get("metal_per_hr"), 0.0)),
-        max(0.0, _safe_strategy_float(econ_d.get("kryptonite_per_hr"), 0.0)),
-        max(0.0, _safe_strategy_float(econ_d.get("spice_per_hr"), 0.0)),
-    )
+    econ = estimate_planet_hourly_economy(state, dest)
+    return tuple(
+        max(0.0, _safe_strategy_float(econ.get(k), 0.0))
+        for k in ("pig_iron_per_hr", "metal_per_hr", "kryptonite_per_hr", "spice_per_hr")
+    )  # type: ignore[return-value]
 
 
 def _pick_best_trip_for_demand(

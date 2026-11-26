@@ -22,6 +22,7 @@ from backend.core.model import (
     game_state_from_dict as model_game_state_from_dict,
 )
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
+from backend.core.universe_profile import is_speed_universe_profile
 from backend.planner.heuristics import (
     _count_planet_building_queues,
     merge_manual_queue_actions,
@@ -295,11 +296,19 @@ def compute_tick_actions(
     return base
 
 
-def should_refresh_buildings_for_wait(
-    state: GameStateCmdLike,
-    actions: Sequence[PlannedAction],
-) -> bool:
+def _has_short_build_queue(state: GameStateCmdLike, *, threshold_s: float = 60.0) -> bool:
+    return any(
+        safe_cmd_str(q.category).lower() == "building"
+        and (rem := safe_finite_float(q.remaining_seconds)) is not None
+        and 0.0 < rem < threshold_s
+        for q in state.active_queues
+    )
+
+
+def should_refresh_buildings_for_wait(state: GameStateCmdLike, actions: Sequence[PlannedAction]) -> bool:
     """Return True when resources now cover a non-queued wait item on the active planet."""
+    if is_speed_universe_profile(state=state) and _has_short_build_queue(state):
+        return False
     active_p = state.active_planet()
     if active_p is None:
         return False
@@ -307,21 +316,16 @@ def should_refresh_buildings_for_wait(
     b_queued = _count_planet_building_queues(st_legacy, st_legacy.active_planet(), is_active_planet=True)
     is_astro = is_asteroid_planet(active_p.planet_type)
     has_cmd = coerce_int((state.specs or {}).get("construction_commander", 0), 0) > 0
-    queue_cap = 1 if is_astro else (6 if has_cmd else 5)
-    if b_queued >= queue_cap:
+    if b_queued >= (1 if is_astro else (6 if has_cmd else 5)):
         return False
+    res = active_p.resources
+    skip_markers = ("build queue full", "waiting/queued", "not currently visible/unlocked", "future/queued")
     for act in actions:
         if act.kind not in ("WAIT_RESOURCES", "BUILD") or act.target_id is None or act.cost.is_zero():
             continue
         reason_l = (act.reason or "").lower()
-        if any(
-            marker in reason_l
-            for marker in ("build queue full", "waiting/queued", "not currently visible/unlocked", "future/queued")
-        ):
+        if act.planet_id != active_p.planet_id or any(m in reason_l for m in skip_markers):
             continue
-        if act.planet_id != active_p.planet_id:
-            continue
-        res = active_p.resources
         if not (
             res.pig_iron >= act.cost.pig_iron
             and res.metal >= act.cost.metal

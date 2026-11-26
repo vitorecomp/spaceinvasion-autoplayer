@@ -6,6 +6,7 @@ import contextlib
 
 from backend.core import catalog
 from backend.core.ship_timing import clamp_ship_build_quantity
+from backend.core.universe_profile import resolve_universe_profile
 from backend.parsing.models import GameState
 from backend.parsing.overview import parse_home_metadata
 from backend.parsing.pages import parse_buildings_page, parse_research_page, parse_unit_factory_page
@@ -101,7 +102,14 @@ class BuildOps:
     ) -> ExecutionResult:
         """Click an actionable building upgrade link on `internalBuildings` and verify queue/spend."""
         act = as_planned_action(action)
-        html = self._selector.navigate_and_select_planet(client, state, "internalBuildings", act.planet_id)
+        reuse_build_page = resolve_universe_profile(state=state).build_batch_depth > 1
+        html = (
+            self._selector.navigate_and_select_planet(
+                client, state, "internalBuildings", act.planet_id, allow_batch_build_reuse=True
+            )
+            if reuse_build_page
+            else self._selector.navigate_and_select_planet(client, state, "internalBuildings", act.planet_id)
+        )
         mismatch_res = self._selector.planet_mismatch_abort(act)
         if mismatch_res is not None:
             return mismatch_res

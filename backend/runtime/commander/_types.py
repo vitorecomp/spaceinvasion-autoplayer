@@ -120,6 +120,9 @@ class QueueJobCmdLike(Protocol):
     @property
     def remaining_text(self) -> str: ...
 
+    @property
+    def remaining_seconds(self) -> float | None: ...
+
 
 @runtime_checkable
 class FleetAlertCmdLike(Protocol):
@@ -324,6 +327,8 @@ class LoopRuntimeState:
     last_recovery_at: float = 0.0
     last_full_buildings_at: float = 0.0
     captcha_alert_logged: bool = False
+    last_speed_pace_active: bool = False
+    last_min_build_queue_rem_s: float | None = None
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,7 @@ import time
 from backend.core.action_priority import is_high_value_action
 from backend.core.hostile_alerts import ENEMY_SPY_WATCH_UNTIL_META_KEY, is_enemy_spy_alert
 from backend.core.model import FleetAlert, GameState
+from backend.core.universe_profile import is_speed_universe_profile
 from backend.runtime.commander._types import (
     BotControlSnapshot,
     CommanderConfigLike,
@@ -307,12 +308,15 @@ def _compute_base_wakeup_seconds(
     if state is not None:
         queues = state.active_queues
         b_q_cnt = sum(1 for q in queues if q.category == "building")
+        is_speed_uni = is_speed_universe_profile(state=state)
         for q in queues:
             q_cat = safe_cmd_str(q.category).lower()
-            if q_cat not in ("fleet", "research") and not (q_cat == "building" and b_q_cnt >= 5):
+            if q_cat not in ("fleet", "research") and not (q_cat == "building" and (b_q_cnt >= 5 or is_speed_uni)):
                 continue
             q_rem = parse_queue_timer_seconds(f"{q.remaining_text or ''} {q.name or ''}")
             if q_rem is not None and q_rem > 0.0:
+                if q_cat == "building" and is_speed_uni and q_rem >= 60.0 and b_q_cnt < 5:
+                    continue
                 cand_waits.append((q_rem + 2.0, f"{q_cat} queue completion ({safe_cmd_str(q.name, q_cat)})"))
 
     if cand_waits:

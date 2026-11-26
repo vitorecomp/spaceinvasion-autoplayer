@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import inspect
 
 from selenium.common.exceptions import (
     ElementNotInteractableException,
@@ -27,6 +28,30 @@ from backend.session.executor._planet_state import (
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult, safe_str
+
+
+def call_with_optional_batch_reuse(
+    fn: Callable[..., str],
+    client: BrowserClientLike,
+    state: GameState,
+    menu_action: str,
+    planet_id: int,
+    *,
+    active_planet_confirmed: bool = True,
+    allow_batch_build_reuse: bool = False,
+) -> str:
+    """Forward `allow_batch_build_reuse=True` only when `fn` declares it or `**kwargs`."""
+    kwargs: dict[str, object] = {"active_planet_confirmed": active_planet_confirmed}
+    if allow_batch_build_reuse:
+        try:
+            params = inspect.signature(fn).parameters
+            if "allow_batch_build_reuse" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+            ):
+                kwargs["allow_batch_build_reuse"] = True
+        except (TypeError, ValueError):
+            pass
+    return fn(client, state, menu_action, planet_id, **kwargs)
 
 
 class PlanetSelector:
@@ -102,6 +127,7 @@ class PlanetSelector:
         planet_id: int,
         *,
         active_planet_confirmed: bool = True,
+        allow_batch_build_reuse: bool = False,
     ) -> str:
         """Navigate `F_Hauptframe` to `menu_action` and switch to `planet_id` when required."""
         return navigate_and_select_planet_impl(
@@ -111,6 +137,7 @@ class PlanetSelector:
             menu_action,
             planet_id,
             active_planet_confirmed=active_planet_confirmed,
+            allow_batch_build_reuse=allow_batch_build_reuse,
         )
 
     def navigate_and_select_planet(
@@ -121,15 +148,18 @@ class PlanetSelector:
         planet_id: int,
         *,
         active_planet_confirmed: bool = True,
+        allow_batch_build_reuse: bool = False,
     ) -> str:
         """Navigate `F_Hauptframe` to `menu_action`, honoring optional facade hook patches."""
         if self._nav_hook is not None:
-            return self._nav_hook(
+            return call_with_optional_batch_reuse(
+                self._nav_hook,
                 client,
                 state,
                 menu_action,
                 planet_id,
                 active_planet_confirmed=active_planet_confirmed,
+                allow_batch_build_reuse=allow_batch_build_reuse,
             )
         return self.navigate_and_select_planet_impl(
             client,
@@ -137,6 +167,7 @@ class PlanetSelector:
             menu_action,
             planet_id,
             active_planet_confirmed=active_planet_confirmed,
+            allow_batch_build_reuse=allow_batch_build_reuse,
         )
 
     def planet_mismatch_abort(self, action: PlannedAction) -> ExecutionResult | None:

@@ -225,6 +225,7 @@ def _try_reuse_current_hauptframe(
     menu_action: str,
     *,
     allow_fake_driver: bool = False,
+    allow_build_card_html: bool = False,
 ) -> str:
     if not allow_fake_driver and not is_real_selenium_driver(client.driver):
         return ""
@@ -236,9 +237,10 @@ def _try_reuse_current_hauptframe(
             return ""
         cur_url_l = raw_url.lower()
         cur_html_l = raw_html.lower()
+        url_ok = f"action={menu_action}".lower() in cur_url_l and "internalbuilditem" not in cur_url_l
+        card_ok = allow_build_card_html and menu_action.lower() == "internalbuildings" and "buildingid=" in cur_html_l
         if (
-            f"action={menu_action}".lower() in cur_url_l
-            and "internalbuilditem" not in cur_url_l
+            (url_ok or card_ok)
             and "internalsendfleetfinish" not in cur_html_l
             and raw_html.strip()
             and not is_server_rate_limit_html(raw_html)
@@ -340,6 +342,7 @@ def navigate_and_select_planet_impl(
     *,
     active_planet_confirmed: bool = True,
     reuse_current: bool = True,
+    allow_batch_build_reuse: bool = False,
 ) -> str:
     """Navigate `F_Hauptframe` to `menu_action` and switch to `planet_id` if needed."""
     call_with_interactive_priority(client.ensure_in_game)
@@ -353,7 +356,16 @@ def navigate_and_select_planet_impl(
             reuse_current=reuse_current,
         )
 
-    html_str = _try_reuse_current_hauptframe(client, menu_action) if reuse_current else ""
+    html_str = (
+        _try_reuse_current_hauptframe(
+            client,
+            menu_action,
+            allow_fake_driver=bool(allow_batch_build_reuse),
+            allow_build_card_html=bool(allow_batch_build_reuse),
+        )
+        if reuse_current
+        else ""
+    )
     if not html_str:
         nav_res = call_with_interactive_priority(client.navigate_menu, menu_action)
         html_str = nav_res if isinstance(nav_res, str) else ""

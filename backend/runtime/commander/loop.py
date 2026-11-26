@@ -16,6 +16,7 @@ import requests
 
 from backend.core.config import StrategyConfig, load_strategy_config
 from backend.core.quiet_hours import is_quiet_hours_utc
+from backend.core.universe_profile import is_speed_universe_profile
 from backend.runtime.commander._loop_recovery import (
     handle_api_tick_error,
     handle_unexpected_tick_error,
@@ -28,6 +29,7 @@ from backend.runtime.commander._types import (
     BotControlSnapshot,
     CommanderApiLike,
     CommanderOptions,
+    GameStateCmdLike,
     LoopRuntimeState,
 )
 from backend.runtime.commander.errors import safe_finite_float
@@ -133,10 +135,31 @@ def parse_commander_options(argv: Sequence[str] | None = None) -> CommanderOptio
     )
 
 
-def _should_fetch_buildings(snapshot: BotControlSnapshot, rt_state: LoopRuntimeState, *, now_mono: float) -> bool:
+def _min_active_building_queue_remaining_s(state: GameStateCmdLike) -> float | None:
+    best: float | None = None
+    for q in state.active_queues:
+        if str(q.category or "").lower() != "building":
+            continue
+        rem = q.remaining_seconds
+        if isinstance(rem, (int, float)) and not isinstance(rem, bool) and 0.0 < float(rem):
+            best = float(rem) if best is None else min(best, float(rem))
+    return best
+
+
+def should_fetch_buildings(snapshot: BotControlSnapshot, rt_state: LoopRuntimeState, *, now_mono: float) -> bool:
     if snapshot.resuming_from_gate and rt_state.last_full_buildings_at > 0.0:
         return False
+    if (
+        rt_state.last_full_buildings_at > 0.0
+        and rt_state.last_speed_pace_active
+        and rt_state.last_min_build_queue_rem_s is not None
+        and 0.0 < rt_state.last_min_build_queue_rem_s < 60.0
+    ):
+        return False
     return rt_state.last_full_buildings_at <= 0.0 or (now_mono - rt_state.last_full_buildings_at) >= 600.0
+
+
+_should_fetch_buildings = should_fetch_buildings
 
 
 def _execute_and_summarize_tick(
@@ -154,7 +177,7 @@ def _execute_and_summarize_tick(
     jitter_fn: Callable[[float, float], float],
     monotonic_fn: Callable[[], float],
 ) -> float | None:
-    need_buildings = _should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
+    need_buildings = should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
     effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
     state, actual_action, actual_result, next_action, outcomes = run_commander_tick(
         api,
@@ -179,6 +202,8 @@ def _execute_and_summarize_tick(
     rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
         rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn()
     )
+    rt_state.last_speed_pace_active = is_speed_universe_profile(state=state)
+    rt_state.last_min_build_queue_rem_s = _min_active_building_queue_remaining_s(state)
     return summarize_and_log_tick(
         tick=rt_state.tick,
         mode_label="LIVE" if effective_live else "DRY-RUN",

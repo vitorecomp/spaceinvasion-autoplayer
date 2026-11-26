@@ -36,7 +36,7 @@ from backend.session.executor.build import BuildOps
 from backend.session.executor.colony import ColonyOps
 from backend.session.executor.fleet_dispatch import FleetMissionDispatcher
 from backend.session.executor.missions import MissionRunner
-from backend.session.executor.planet_select import PlanetSelector
+from backend.session.executor.planet_select import PlanetSelector, call_with_optional_batch_reuse
 from backend.session.executor.settings_sync import SettingsSyncOps
 from backend.session.executor.specialization import execute_specialization_spend
 from backend.session.executor.synth import SynthOps
@@ -120,9 +120,16 @@ class ActionExecutor(ExecutorCompatMixin):
         planet_id: int,
         *,
         active_planet_confirmed: bool = True,
+        allow_batch_build_reuse: bool = False,
     ) -> str:
-        return self._navigate_and_select_planet(
-            client, state, menu_action, planet_id, active_planet_confirmed=active_planet_confirmed
+        return call_with_optional_batch_reuse(
+            self._navigate_and_select_planet,
+            client,
+            state,
+            menu_action,
+            planet_id,
+            active_planet_confirmed=active_planet_confirmed,
+            allow_batch_build_reuse=allow_batch_build_reuse,
         )
 
     def _select_hook(
