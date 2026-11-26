@@ -11,6 +11,7 @@ from backend.core.quiet_hours import normalize_quiet_hours_utc
 from backend.core.settings.schema import (
     VALID_AUTONOMY_PROFILES,
     VALID_HUB_LENDER_RESERVE_MODES,
+    VALID_OPERATOR_ALERT_HOSTILE_MODES,
     VALID_PLANNER_VALUATIONS,
     VALID_SOLAR_CELLS_MODES,
 )
@@ -187,6 +188,27 @@ def _validate_target_map(raw_cfg: Mapping[str, object], key: str, *, max_val: in
         validate_strict_int(f"{key}.{item_k.strip()}", item_v, min_val=0, max_val=max_val, allow_none=False)
 
 
+def _validate_str_enum_setting(raw_cfg: Mapping[str, object], key: str, valid_values: tuple[str, ...]) -> None:
+    if key not in raw_cfg:
+        return
+    raw_val = raw_cfg[key]
+    if not isinstance(raw_val, str) or not raw_val.strip():
+        quoted = ", ".join(f"{v!r}" for v in valid_values)
+        raise ApiRequestError(f"{key!r} must be a non-empty string ({quoted}).")
+    norm_val = raw_val.strip().lower()
+    if norm_val not in valid_values:
+        raise ApiRequestError(f"Unsupported {key} {norm_val!r}; expected one of {valid_values}.")
+
+
+_CONFIG_STR_ENUM_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("autonomy_profile", VALID_AUTONOMY_PROFILES),
+    ("solar_cells_mode", VALID_SOLAR_CELLS_MODES),
+    ("planner_valuation", VALID_PLANNER_VALUATIONS),
+    ("hub_lender_reserve_mode", VALID_HUB_LENDER_RESERVE_MODES),
+    ("operator_alert_hostile_mode", VALID_OPERATOR_ALERT_HOSTILE_MODES),
+)
+
+
 def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool = True) -> None:
     """Validate an incoming `update_config` patch mapping against strict domain bounds."""
     if "planner_mode" in raw_cfg:
@@ -201,42 +223,8 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
         raw_playstyle = raw_cfg["playstyle"]
         if not isinstance(raw_playstyle, str) or not raw_playstyle.strip():
             raise ApiRequestError("'playstyle' must be a non-empty string.")
-    if "autonomy_profile" in raw_cfg:
-        raw_ap = raw_cfg["autonomy_profile"]
-        if not isinstance(raw_ap, str) or not raw_ap.strip():
-            raise ApiRequestError("'autonomy_profile' must be a non-empty string ('safe', 'autonomous', or 'custom').")
-        norm_ap = raw_ap.strip().lower()
-        if norm_ap not in VALID_AUTONOMY_PROFILES:
-            raise ApiRequestError(
-                f"Unsupported autonomy_profile {norm_ap!r}; expected one of {VALID_AUTONOMY_PROFILES}."
-            )
-    if "solar_cells_mode" in raw_cfg:
-        raw_sm = raw_cfg["solar_cells_mode"]
-        if not isinstance(raw_sm, str) or not raw_sm.strip():
-            raise ApiRequestError("'solar_cells_mode' must be a non-empty string ('off', 'trial', or 'all').")
-        norm_sm = raw_sm.strip().lower()
-        if norm_sm not in VALID_SOLAR_CELLS_MODES:
-            raise ApiRequestError(
-                f"Unsupported solar_cells_mode {norm_sm!r}; expected one of {VALID_SOLAR_CELLS_MODES}."
-            )
-    if "planner_valuation" in raw_cfg:
-        raw_pv = raw_cfg["planner_valuation"]
-        if not isinstance(raw_pv, str) or not raw_pv.strip():
-            raise ApiRequestError("'planner_valuation' must be a non-empty string ('merchant' or 'starbase').")
-        norm_pv = raw_pv.strip().lower()
-        if norm_pv not in VALID_PLANNER_VALUATIONS:
-            raise ApiRequestError(
-                f"Unsupported planner_valuation {norm_pv!r}; expected one of {VALID_PLANNER_VALUATIONS}."
-            )
-    if "hub_lender_reserve_mode" in raw_cfg:
-        raw_rm = raw_cfg["hub_lender_reserve_mode"]
-        if not isinstance(raw_rm, str) or not raw_rm.strip():
-            raise ApiRequestError("'hub_lender_reserve_mode' must be a non-empty string ('binding' or 'capacity').")
-        norm_rm = raw_rm.strip().lower()
-        if norm_rm not in VALID_HUB_LENDER_RESERVE_MODES:
-            raise ApiRequestError(
-                f"Unsupported hub_lender_reserve_mode {norm_rm!r}; expected one of {VALID_HUB_LENDER_RESERVE_MODES}."
-            )
+    for enum_key, valid_vals in _CONFIG_STR_ENUM_SPECS:
+        _validate_str_enum_setting(raw_cfg, enum_key, valid_vals)
     if "operator_quiet_hours_utc" in raw_cfg:
         try:
             normalize_quiet_hours_utc(raw_cfg["operator_quiet_hours_utc"])

@@ -313,7 +313,11 @@ def test_task_c_phone_alerts_for_attack_repeats_and_enemy_spy_6h_cap() -> None:
         bridge = _new_bridge(
             dsn,
             Path(td),
-            cfg=StrategyConfig(operator_alert_repeat_minutes=15, operator_alert_idle_minutes=0),
+            cfg=StrategyConfig(
+                operator_alert_repeat_minutes=15,
+                operator_alert_idle_minutes=0,
+                operator_alert_hostile_mode="all",
+            ),
         )
         try:
             bind_operator_alert_hooks(bridge.ctx, sender=_sender, clock=clock, sync_dispatch=True)
@@ -637,7 +641,7 @@ def test_harmless_enemy_missions_phone_alert_only_no_escape_and_unknown_attacks(
         return True, None
 
     with tempfile.TemporaryDirectory(prefix="si_sb_harm_") as td:
-        bridge = _new_bridge(dsn, Path(td), cfg=StrategyConfig(allow_fleetsave=True))
+        bridge = _new_bridge(dsn, Path(td), cfg=StrategyConfig(allow_fleetsave=True, operator_alert_hostile_mode="all"))
         try:
             env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
             with patch.dict(os.environ, env, clear=False):

@@ -3,27 +3,30 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
 import math
 
 from backend.combat.cargo import plan_escape_flight
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import (
-    alert_remaining_seconds,
     alert_watch_key,
     escape_trigger_info,
     extract_escape_resource_weights,
     is_enemy_spy_alert,
     is_harmless_enemy_alert,
-    normalize_alert_mission,
     pick_escape_destination,
     resolve_hostile_locked_planet_ids,
 )
-from backend.core.model import FleetAlert, GameState, PlanetState
-from backend.core.redaction import redact_text
+from backend.core.model import FleetAlert, GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
-from backend.runtime.bridge._operator_alerts_speed_bonus import _berlin_tz
+from backend.runtime.bridge._operator_alerts_hostile_mode import (
+    build_unescaped_attack_reason,
+    build_urgent_unescaped_alert_text,
+    format_alert_header_parts,
+    format_berlin_clock,
+    resolve_alert_planet,
+    resolve_operator_alert_hostile_mode,
+)
 from backend.runtime.bridge._operator_alerts_text import (
     AlertRuntimeState,
     format_alert_duration_hm,
@@ -54,6 +57,7 @@ def hydrate_hostile_alert_state(ctx: BridgeContext, rt: AlertRuntimeState, raw: 
                 "started_ts": round(started_ts, 3),
                 "last_alert_ts": round(max(started_ts, last_ts), 3),
                 "reminders_sent": max(0, safe_api_int(raw_v.get("reminders_sent"), 0)),
+                "urgent_alerted": bool(raw_v.get("urgent_alerted", False)),
             }
     rt.hostile_alerts = h_out
     raw_s = raw.get("spy_alert_sent_ts")
@@ -71,18 +75,9 @@ def hydrate_hostile_alert_state(ctx: BridgeContext, rt: AlertRuntimeState, raw: 
         ctx.last_home_check_ts = rt.last_home_check_ts
 
 
-def _format_berlin_clock(ts_val: float | None) -> str | None:
-    if ts_val is None or not math.isfinite(ts_val) or ts_val <= 0.0:
-        return None
-    try:
-        return datetime.fromtimestamp(ts_val, tz=_berlin_tz()).strftime("%Y-%m-%d %H:%M:%S Europe/Berlin")
-    except (OSError, OverflowError, ValueError):
-        return None
-
-
 def format_gate_last_look_line(last_home_check_ts: float | None) -> str:
     """Return the plain-text attack-check timestamp line for open-gate reminders."""
-    clock_str = _format_berlin_clock(last_home_check_ts)
+    clock_str = format_berlin_clock(last_home_check_ts)
     if clock_str:
         return f"Last look for attacks: {clock_str}"
     return "Last look for attacks: never"
@@ -94,48 +89,6 @@ def _spy_rate_limit_key(alert: FleetAlert) -> str:
         attacker_s = f"id:{int(alert.attacker_id)}"
     planet_k = normalize_coords(str(alert.target_coords or "")) or str(alert.target_name or "").strip().lower()
     return f"{attacker_s or 'unknown'}|{planet_k or 'unknown'}"
-
-
-def _resolve_alert_planet(state: GameState | None, alert: FleetAlert) -> PlanetState | None:
-    if state is None or not state.planets:
-        return None
-    nc = normalize_coords(str(alert.target_coords or "").strip())
-    if nc:
-        matched = next((p for p in state.planets if normalize_coords(str(p.coords or "")) == nc), None)
-        if matched is not None:
-            return matched
-    return None
-
-
-def _format_target_planet_label(ctx: BridgeContext, state: GameState | None, alert: FleetAlert) -> str:
-    planet = _resolve_alert_planet(state, alert)
-    coords = normalize_coords(str(alert.target_coords or "")) or (normalize_coords(planet.coords) if planet else "")
-    name = ""
-    if planet is not None:
-        name = ctx.custom_planet_names.get(str(planet.planet_id), "") or str(planet.name or "")
-    if not name:
-        name = str(alert.target_name or "").strip()
-    name_clean = redact_text(name)[:48]
-    if name_clean and coords:
-        return f"{name_clean} [{coords}]"
-    if coords:
-        return f"[{coords}]"
-    return name_clean or "unknown planet"
-
-
-def _format_arrival_clock(alert: FleetAlert, *, eff_now: float) -> str:
-    rem_s = alert_remaining_seconds(alert, now_ts=eff_now)
-    arr_ts = alert.arrival_ts
-    if arr_ts is None or not math.isfinite(arr_ts) or arr_ts <= 0.0:
-        arr_ts = (eff_now + rem_s) if (rem_s is not None and math.isfinite(rem_s)) else None
-    clock_str = _format_berlin_clock(arr_ts)
-    if clock_str and rem_s is not None:
-        return f"{clock_str} (in {format_alert_duration_hm(rem_s)})"
-    if clock_str:
-        return clock_str
-    if rem_s is not None:
-        return f"in {format_alert_duration_hm(rem_s)}"
-    return "unknown"
 
 
 def _format_planned_escape_clause(
@@ -156,7 +109,7 @@ def _format_planned_escape_clause(
         else None
     )
     launch_now, _rem_s, planned_ts = escape_trigger_info(alert, now_ts=eff_now, first_seen_remaining_s=first_rem)
-    target_p = _resolve_alert_planet(state, alert)
+    target_p = resolve_alert_planet(state, alert)
     if state is not None and target_p is not None:
         locked = resolve_hostile_locked_planet_ids(state, now_ts=eff_now)
         dest_c = pick_escape_destination(state, target_p, exclude_pids=locked)
@@ -168,7 +121,7 @@ def _format_planned_escape_clause(
         )
         if not esc.feasible:
             return f"escape blocked ({esc.reason})"
-    clk = _format_berlin_clock(planned_ts)
+    clk = format_berlin_clock(planned_ts)
     if launch_now:
         return f"escape planned: immediate ({clk})" if clk else "escape planned: immediate"
     if planned_ts is not None and clk:
@@ -188,17 +141,7 @@ def build_hostile_fleet_alert_text(
     utc_str: str,
 ) -> tuple[str, str]:
     """Build operator phone-alert `(title, body)` for one enemy ``ATTACK``, ``SPY``, or harmless non-attack row."""
-    mission = normalize_alert_mission(alert.mission)
-    attacker = redact_text(str(alert.attacker or "").strip())[:48]
-    if not attacker:
-        attacker = f"player #{int(alert.attacker_id)}" if alert.attacker_id is not None else "unknown attacker"
-    elif alert.attacker_id is not None:
-        attacker = f"{attacker} (#{int(alert.attacker_id)})"
-    origin_c = normalize_coords(str(alert.origin_coords or ""))
-    who_txt = f"{attacker} from [{origin_c}]" if origin_c else attacker
-    planet_txt = _format_target_planet_label(ctx, state, alert)
-    arrival_txt = _format_arrival_clock(alert, eff_now=eff_now)
-    ships_txt = redact_text(str(alert.ships_detail or "").strip())[:160] or "unknown"
+    mission, who_txt, planet_txt, arrival_txt, ships_txt = format_alert_header_parts(ctx, state, alert, eff_now=eff_now)
 
     if is_enemy_spy_alert(alert):
         title = "SpaceInvasion enemy SPY detected"
@@ -230,6 +173,96 @@ def _is_alert_relevant_enemy(alert: FleetAlert) -> bool:
     return bool(alert.hostile) or is_harmless_enemy_alert(alert) or str(alert.source or "").strip().lower() == "fadata"
 
 
+def _step_attack_alert_all(
+    ctx: BridgeContext,
+    rt: AlertRuntimeState,
+    wkey: str,
+    alert: FleetAlert,
+    *,
+    state: GameState | None,
+    configured: bool,
+    repeat_min: int,
+    eff_now: float,
+    uni_label: str,
+    utc_str: str,
+    outgoing: list[tuple[str, str]],
+) -> bool:
+    prev_ent = rt.hostile_alerts.get(wkey)
+    if prev_ent is None:
+        if not configured:
+            return False
+        rt.hostile_alerts[wkey] = {
+            "started_ts": round(eff_now, 3),
+            "last_alert_ts": round(eff_now, 3),
+            "reminders_sent": 0,
+            "urgent_alerted": False,
+        }
+        outgoing.append(
+            build_hostile_fleet_alert_text(
+                ctx, state, alert, phase="detected", eff_now=eff_now, uni_label=uni_label, utc_str=utc_str
+            )
+        )
+        return True
+    if configured and repeat_min > 0:
+        last_ts = safe_api_float(prev_ent.get("last_alert_ts"), safe_api_float(prev_ent.get("started_ts"), eff_now))
+        if (eff_now - last_ts) >= (repeat_min * 60.0):
+            prev_ent["last_alert_ts"] = round(eff_now, 3)
+            prev_ent["reminders_sent"] = max(0, safe_api_int(prev_ent.get("reminders_sent"), 0)) + 1
+            outgoing.append(
+                build_hostile_fleet_alert_text(
+                    ctx, state, alert, phase="reminder", eff_now=eff_now, uni_label=uni_label, utc_str=utc_str
+                )
+            )
+            return True
+    return False
+
+
+def _step_attack_alert_landed(
+    ctx: BridgeContext,
+    rt: AlertRuntimeState,
+    wkey: str,
+    alert: FleetAlert,
+    *,
+    state: GameState | None,
+    configured: bool,
+    eff_now: float,
+    uni_label: str,
+    utc_str: str,
+    outgoing: list[tuple[str, str]],
+) -> bool:
+    if is_harmless_enemy_alert(alert) or not configured:
+        return False
+    changed = False
+    ent = rt.hostile_alerts.get(wkey)
+    if ent is None:
+        ent = {
+            "started_ts": round(eff_now, 3),
+            "last_alert_ts": round(eff_now, 3),
+            "reminders_sent": 0,
+            "urgent_alerted": False,
+        }
+        rt.hostile_alerts[wkey] = ent
+        changed = True
+    if not bool(ent.get("urgent_alerted")):
+        unescaped_reason = build_unescaped_attack_reason(ctx, state, alert, eff_now=eff_now)
+        if unescaped_reason is not None:
+            ent["urgent_alerted"] = True
+            ent["last_alert_ts"] = round(eff_now, 3)
+            outgoing.append(
+                build_urgent_unescaped_alert_text(
+                    ctx,
+                    state,
+                    alert,
+                    escape_reason=unescaped_reason,
+                    eff_now=eff_now,
+                    uni_label=uni_label,
+                    utc_str=utc_str,
+                )
+            )
+            changed = True
+    return changed
+
+
 def step_hostile_fleet_alerts(
     ctx: BridgeContext,
     rt: AlertRuntimeState,
@@ -242,7 +275,7 @@ def step_hostile_fleet_alerts(
     utc_str: str,
     outgoing: list[tuple[str, str]],
 ) -> bool:
-    """Advance enemy ATTACK repeat state and 6h-capped enemy SPY alerts under ``rt.lock``."""
+    """Advance enemy ATTACK/SPY phone-alert state machine under ``rt.lock``."""
     changed = False
     for spy_k, sent_ts in list(rt.spy_alert_sent_ts.items()):
         age = eff_now - safe_api_float(sent_ts, 0.0)
@@ -264,47 +297,52 @@ def step_hostile_fleet_alerts(
             rt.hostile_alerts.pop(prev_k, None)
             changed = True
 
+    mode = resolve_operator_alert_hostile_mode(ctx.strategy_config)
     for wkey, alert in attack_by_key.items():
-        prev_ent = rt.hostile_alerts.get(wkey)
-        if prev_ent is None:
-            if not configured:
-                continue
-            rt.hostile_alerts[wkey] = {
-                "started_ts": round(eff_now, 3),
-                "last_alert_ts": round(eff_now, 3),
-                "reminders_sent": 0,
-            }
-            outgoing.append(
-                build_hostile_fleet_alert_text(
-                    ctx, state, alert, phase="detected", eff_now=eff_now, uni_label=uni_label, utc_str=utc_str
-                )
-            )
+        if mode == "off":
+            continue
+        if mode == "landed":
+            if _step_attack_alert_landed(
+                ctx,
+                rt,
+                wkey,
+                alert,
+                state=state,
+                configured=configured,
+                eff_now=eff_now,
+                uni_label=uni_label,
+                utc_str=utc_str,
+                outgoing=outgoing,
+            ):
+                changed = True
+            continue
+        if _step_attack_alert_all(
+            ctx,
+            rt,
+            wkey,
+            alert,
+            state=state,
+            configured=configured,
+            repeat_min=repeat_min,
+            eff_now=eff_now,
+            uni_label=uni_label,
+            utc_str=utc_str,
+            outgoing=outgoing,
+        ):
             changed = True
-        elif configured and repeat_min > 0:
-            last_ts = safe_api_float(prev_ent.get("last_alert_ts"), safe_api_float(prev_ent.get("started_ts"), eff_now))
-            if (eff_now - last_ts) >= (repeat_min * 60.0):
-                prev_ent["last_alert_ts"] = round(eff_now, 3)
-                prev_ent["reminders_sent"] = max(0, safe_api_int(prev_ent.get("reminders_sent"), 0)) + 1
+
+    if mode == "all" and configured:
+        for spy_alert in spy_alerts:
+            skey = _spy_rate_limit_key(spy_alert)
+            prev_spy = rt.spy_alert_sent_ts.get(skey)
+            if prev_spy is None or (eff_now - prev_spy) >= ENEMY_SPY_ALERT_COOLDOWN_SECONDS:
+                rt.spy_alert_sent_ts[skey] = round(eff_now, 3)
                 outgoing.append(
                     build_hostile_fleet_alert_text(
-                        ctx, state, alert, phase="reminder", eff_now=eff_now, uni_label=uni_label, utc_str=utc_str
+                        ctx, state, spy_alert, phase="detected", eff_now=eff_now, uni_label=uni_label, utc_str=utc_str
                     )
                 )
                 changed = True
-
-    for spy_alert in spy_alerts:
-        if not configured:
-            continue
-        skey = _spy_rate_limit_key(spy_alert)
-        prev_spy = rt.spy_alert_sent_ts.get(skey)
-        if prev_spy is None or (eff_now - prev_spy) >= ENEMY_SPY_ALERT_COOLDOWN_SECONDS:
-            rt.spy_alert_sent_ts[skey] = round(eff_now, 3)
-            outgoing.append(
-                build_hostile_fleet_alert_text(
-                    ctx, state, spy_alert, phase="detected", eff_now=eff_now, uni_label=uni_label, utc_str=utc_str
-                )
-            )
-            changed = True
 
     return changed
 

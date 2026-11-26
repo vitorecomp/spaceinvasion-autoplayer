@@ -681,6 +681,7 @@ export interface StrategyConfigData {
   page_view_limit_per_minute?: number;
   operator_alert_repeat_minutes?: number;
   operator_alert_idle_minutes?: number;
+  operator_alert_hostile_mode?: string;
   operator_quiet_hours_utc?: string;
   quiet_hours_galaxy_hit_budget?: number;
   hot_planet_solar_temp_threshold?: number;
@@ -3271,6 +3272,29 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "min"
         },
         {
+          "key": "operator_alert_hostile_mode",
+          "id": "cfg-operator_alert_hostile_mode",
+          "title": "Hostile Fleet Phone Alert Mode",
+          "boundsLabel": "default: landed · all | landed | off",
+          "description": "'landed' suppresses enemy spy, attack detection, reminder, harmless enemy, and recalled-attack phone alerts, sending only one webhook when an attack actually lands (defense battle report) and one urgent webhook if a P0 escape could not launch while an attack is under 5 minutes from impact. 'all' restores full enemy detection and repeat reminders. 'off' disables all hostile-fleet and defense-battle phone webhooks. Never affects P0 escape execution, runtime_events, gate/idle alerts, or speed-bonus alerts.",
+          "control": "select",
+          "defaultValue": "landed",
+          "options": [
+            {
+              "value": "landed",
+              "label": "landed — Defense battle & failed <5m escape only (default)"
+            },
+            {
+              "value": "all",
+              "label": "all — Immediate enemy spy, attack detection & reminders"
+            },
+            {
+              "value": "off",
+              "label": "off — Suppress all hostile-fleet & defense phone alerts"
+            }
+          ]
+        },
+        {
           "key": "operator_quiet_hours_utc",
           "id": "cfg-operator_quiet_hours_utc",
           "title": "Operator Quiet Hours (UTC)",
@@ -3626,6 +3650,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "page_view_limit_per_minute",
     "operator_alert_repeat_minutes",
     "operator_alert_idle_minutes",
+    "operator_alert_hostile_mode",
     "operator_quiet_hours_utc",
     "quiet_hours_galaxy_hit_budget",
     "space_pass_status_enabled",

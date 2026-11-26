@@ -96,6 +96,7 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             fleet_save_fuel_reserve_spice=1500,
             operator_alert_repeat_minutes=30,
             operator_alert_idle_minutes=0,
+            operator_alert_hostile_mode="all",
         )
         env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
         with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
@@ -208,6 +209,7 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             starbase_standing_save_enabled=False,
             operator_alert_repeat_minutes=30,
             operator_alert_idle_minutes=0,
+            operator_alert_hostile_mode="all",
         )
         env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
         with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
@@ -286,6 +288,7 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             starbase_standing_save_enabled=False,
             operator_alert_repeat_minutes=15,
             operator_alert_idle_minutes=0,
+            operator_alert_hostile_mode="all",
         )
         env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
         with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:
@@ -562,6 +565,7 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             planner_valuation="starbase",
             operator_alert_repeat_minutes=30,
             operator_alert_idle_minutes=0,
+            operator_alert_hostile_mode="all",
         )
         env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
         with patch.dict(os.environ, env, clear=False), E2ETestHarness(server=srv, config=cfg) as h:

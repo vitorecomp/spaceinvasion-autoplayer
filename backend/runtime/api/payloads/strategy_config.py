@@ -65,6 +65,7 @@ class StrategyConfigData:
     page_view_limit_per_minute: int = field(default=60, metadata=OPT)
     operator_alert_repeat_minutes: int = field(default=30, metadata=OPT)
     operator_alert_idle_minutes: int = field(default=60, metadata=OPT)
+    operator_alert_hostile_mode: str = field(default="landed", metadata=OPT)
     operator_quiet_hours_utc: str = field(default="", metadata=OPT)
     quiet_hours_galaxy_hit_budget: int = field(default=300, metadata=OPT)
     hot_planet_solar_temp_threshold: int = field(default=40, metadata=OPT)

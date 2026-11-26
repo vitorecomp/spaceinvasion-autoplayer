@@ -15,6 +15,7 @@ VALID_PLANNER_VALUATIONS: tuple[str, ...] = ("merchant", "starbase")
 VALID_PLAYSTYLES: tuple[str, ...] = ("fleeter", "hybrid", "miner")
 VALID_SOLAR_CELLS_MODES: tuple[str, ...] = ("off", "trial", "all")
 VALID_HUB_LENDER_RESERVE_MODES: tuple[str, ...] = ("binding", "capacity")
+VALID_OPERATOR_ALERT_HOSTILE_MODES: tuple[str, ...] = ("all", "landed", "off")
 
 # Fields removed per Refactor Plan Decision D1 (legacy ga_nn rollout engine retired).
 REMOVED_GA_NN_FIELDS: frozenset[str] = frozenset(

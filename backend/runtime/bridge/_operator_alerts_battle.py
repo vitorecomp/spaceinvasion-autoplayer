@@ -10,6 +10,7 @@ from backend.core.redaction import redact_text
 from backend.parsing import InboxMessage
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+from backend.runtime.bridge._operator_alerts_hostile_mode import resolve_operator_alert_hostile_mode
 from backend.runtime.bridge._operator_alerts_text import format_alert_utc_time, resolve_alert_universe_label
 
 
@@ -62,6 +63,8 @@ def collect_defense_battle_alert_updates(
     eff_now: float,
 ) -> tuple[dict[str, object] | None, list[tuple[str, str]]]:
     """Build outgoing phone alert payload for a newly ingested defense battle report."""
+    if resolve_operator_alert_hostile_mode(ctx.strategy_config) == "off":
+        return None, []
     uni_label, utc_str = resolve_alert_universe_label(ctx), format_alert_utc_time(eff_now)
     title, body = build_defense_battle_alert_text(
         ctx,

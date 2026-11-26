@@ -184,6 +184,7 @@ class StrategyConfig:
     page_view_limit_per_minute: int = 60
     operator_alert_repeat_minutes: int = 30
     operator_alert_idle_minutes: int = 60
+    operator_alert_hostile_mode: str = "landed"
     operator_quiet_hours_utc: str = ""
     quiet_hours_galaxy_hit_budget: int = 300
     hot_planet_solar_temp_threshold: int = 40

@@ -163,7 +163,12 @@ def test_alert_persists_across_rebuilds_and_api_reload_until_arrival_or_clear() 
         calls.append(dict(kwargs))
         return True, None
 
-    cfg = StrategyConfig(allow_fleetsave=True, operator_alert_repeat_minutes=30, operator_alert_idle_minutes=0)
+    cfg = StrategyConfig(
+        allow_fleetsave=True,
+        operator_alert_repeat_minutes=30,
+        operator_alert_idle_minutes=0,
+        operator_alert_hostile_mode="all",
+    )
     env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
     with patch.dict(os.environ, env, clear=False), tempfile.TemporaryDirectory(prefix="si_em_rel_") as td:
         tc = _planet(12452, "#TC", "02:379:04", resources=Resources(500_000, 10_000, 10_000, 50_000), ships={"s11": 22})
@@ -392,7 +397,12 @@ def test_phone_alert_deferred_escape_and_defense_battle_report_plus_recalled_eve
         calls.append(dict(kwargs))
         return True, None
 
-    cfg = StrategyConfig(allow_fleetsave=True, operator_alert_repeat_minutes=30, operator_alert_idle_minutes=0)
+    cfg = StrategyConfig(
+        allow_fleetsave=True,
+        operator_alert_repeat_minutes=30,
+        operator_alert_idle_minutes=0,
+        operator_alert_hostile_mode="all",
+    )
     env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
     with patch.dict(os.environ, env, clear=False), tempfile.TemporaryDirectory(prefix="si_em_al_") as td:
         tc = _planet(12452, "#TC", "02:379:04", resources=Resources(10_000, 10_000, 10_000, 10_000), ships={"s4": 5})
