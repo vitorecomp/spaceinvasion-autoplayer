@@ -92,18 +92,21 @@ def escape_trigger_info(
     return launch_now, rem_s, planned_ts
 
 
-def coerce_resource_weights(raw: object) -> dict[str, float] | None:
+def coerce_resource_weights(raw: object, *, zero_pig: bool = False) -> dict[str, float] | None:
     """Validate optional resource-value weights keyed by canonical resource names."""
     if not isinstance(raw, Mapping):
         return None
-    weights = {rkey: max(0.0, coerce_finite_float(raw.get(rkey), 0.0)) for rkey in DEFAULT_ESCAPE_RESOURCE_ORDER}
+    weights = {rk: max(0.0, coerce_finite_float(raw.get(rk), 0.0)) for rk in DEFAULT_ESCAPE_RESOURCE_ORDER}
+    if zero_pig:
+        weights["pig_iron"] = 0.0
     return weights if any(v > 0.0 for v in weights.values()) else None
 
 
 def extract_escape_resource_weights(state: object) -> dict[str, float] | None:
-    """Read optional ``starbase_value_weights`` metadata attached to ``state.raid_stats``."""
+    """Read optional ``starbase_value_weights`` metadata with Pig iron forced to ``0.0``."""
     rs = getattr(state, "raid_stats", None)
-    return coerce_resource_weights(rs.get(STARBASE_VALUE_WEIGHTS_META_KEY)) if isinstance(rs, Mapping) else None
+    raw = rs.get(STARBASE_VALUE_WEIGHTS_META_KEY) if isinstance(rs, Mapping) else None
+    return coerce_resource_weights(raw, zero_pig=True)
 
 
 def resolve_hostile_locked_planet_ids(
@@ -361,6 +364,7 @@ def _ordered_escape_resource_keys(resource_weights: Mapping[str, float] | None) 
         sorted(
             DEFAULT_ESCAPE_RESOURCE_ORDER,
             key=lambda rkey: (
+                1 if rkey == "pig_iron" else 0,
                 -max(0.0, float(resource_weights.get(rkey, 0.0))),
                 DEFAULT_ESCAPE_RESOURCE_ORDER.index(rkey),
             ),
@@ -375,7 +379,7 @@ def pack_escape_cargo(
     fuel_reserve_spice: int = 500,
     resource_weights: object = None,
 ) -> Resources:
-    """Pack escape-flight cargo up to ``capacity`` by ``resource_weights`` (else Metal -> Kryptonite -> Spice -> Pig iron)."""
+    """Pack escape M/K/S cargo first by ``resource_weights`` (else Metal -> Kryp -> Spice), then leftover Pig."""
     cap = max(0, coerce_int(capacity, 0))
     fuel_reserve = max(0, coerce_int(fuel_reserve_spice, 0))
     avail: dict[str, int] = {
@@ -384,7 +388,7 @@ def pack_escape_cargo(
         "spice": max(0, max(0, coerce_int(resources.spice, 0)) - fuel_reserve),
         "pig_iron": max(0, coerce_int(resources.pig_iron, 0)),
     }
-    weights = coerce_resource_weights(resource_weights)
+    weights = coerce_resource_weights(resource_weights, zero_pig=True)
     rem = max(0, cap - fuel_reserve)
     takes = {"metal": 0, "kryptonite": 0, "spice": 0, "pig_iron": 0}
     for rkey in _ordered_escape_resource_keys(weights):
