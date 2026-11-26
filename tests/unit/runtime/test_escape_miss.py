@@ -17,6 +17,8 @@ from backend.combat.cargo import plan_escape_flight
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import (
     HOSTILE_IMPACT_COOLDOWN_META_KEY,
+    STARBASE_VALUE_WEIGHTS_META_KEY,
+    extract_escape_resource_weights,
     merge_hostile_attack_alerts,
     pack_escape_cargo,
     resolve_hostile_locked_planet_ids,
@@ -122,7 +124,7 @@ def _new_bridge(dsn: str, log_dir: Path, *, cfg: StrategyConfig) -> GameApiBridg
 
 
 def test_escape_cargo_starbase_value_weights_vs_fallback() -> None:
-    """Any attacked colony (including s16=0) packs by Metal-eq starbase weights when set, else Metal>Kryp>Spice>Pig."""
+    """Attacked colonies rank M/K/S by live starbase weights (Pig iron forced to 0, fills only leftover hold)."""
     tc = _planet(
         12452,
         "#TC Planet",
@@ -137,6 +139,7 @@ def test_escape_cargo_starbase_value_weights_vs_fallback() -> None:
     assert fallback_plan.ships == {"s4": 14, "s11": 22}
     assert fallback_plan.cargo == Resources(pig_iron=87_457, metal=9_454, kryptonite=209_616, spice=243_813)
 
+    # Even with inflated pig_iron weight (0.475 > 0.312 > 0.233), M/K/S fill first and Pig iron gets only leftover 87,457.
     weighted_plan = plan_escape_flight(
         tc,
         target_coords="02:380:12",
@@ -144,11 +147,43 @@ def test_escape_cargo_starbase_value_weights_vs_fallback() -> None:
         resource_weights=weights,
     )
     assert weighted_plan.feasible is True
-    # Total capacity 550,840 - 500 fuel = 550,340 cargo; Metal (9,454) + Pig iron (540,886).
-    assert weighted_plan.cargo == Resources(pig_iron=540_886, metal=9_454, kryptonite=0, spice=0)
+    assert weighted_plan.cargo == Resources(pig_iron=87_457, metal=9_454, kryptonite=209_616, spice=243_813)
     assert pack_escape_cargo(tc.resources, 100_000, fuel_reserve_spice=500, resource_weights=weights) == Resources(
-        pig_iron=90_046, metal=9_454, kryptonite=0, spice=0
+        pig_iron=0, metal=9_454, kryptonite=90_046, spice=0
     )
+
+    # Live M/K/S scarcity order is respected (not hardcoded): Kryptonite-scarce vs Spice-scarce vs Pig-only weights.
+    tg_stock = Resources(pig_iron=2_892_553, metal=500_000, kryptonite=600_000, spice=400_000)
+    assert pack_escape_cargo(
+        tg_stock,
+        650_500,
+        fuel_reserve_spice=500,
+        resource_weights={"metal": 0.4, "pig_iron": 2.0, "kryptonite": 1.6, "spice": 0.2},
+    ) == Resources(pig_iron=0, metal=50_000, kryptonite=600_000, spice=0)
+    assert pack_escape_cargo(
+        tg_stock,
+        450_500,
+        fuel_reserve_spice=500,
+        resource_weights={"metal": 0.1, "pig_iron": 2.0, "kryptonite": 0.3, "spice": 1.8},
+    ) == Resources(pig_iron=0, metal=0, kryptonite=50_500, spice=399_500)
+    assert pack_escape_cargo(
+        tg_stock,
+        650_500,
+        fuel_reserve_spice=500,
+        resource_weights={"metal": 0.0, "pig_iron": 1.5, "kryptonite": 0.0, "spice": 0.0},
+    ) == Resources(pig_iron=0, metal=500_000, kryptonite=150_000, spice=0)
+
+    extracted = extract_escape_resource_weights(
+        GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="player",
+            timestamp=1_795_642_260.0,
+            planets=(tc,),
+            raid_stats={STARBASE_VALUE_WEIGHTS_META_KEY: weights},
+        )
+    )
+    assert extracted == {"metal": 1.0, "kryptonite": 0.312172, "spice": 0.2328, "pig_iron": 0.0}
 
 
 def test_alert_persists_across_rebuilds_and_api_reload_until_arrival_or_clear() -> None:
