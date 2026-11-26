@@ -250,7 +250,7 @@ def _summary_tail(
         **(
             {
                 k: (starbase_meta or {})[k]
-                for k in ("account_end_utc", "end_hours_left", "expected_starbases_at_end")
+                for k in ("account_end_utc", "end_hours_left", "expected_starbases_at_end", "value_plan")
                 if starbase_meta and k in starbase_meta
             }
         ),
