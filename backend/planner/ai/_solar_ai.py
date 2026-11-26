@@ -315,12 +315,41 @@ def _max_batch_for_warehouses(target_levels: Mapping[str, int], unit_cost: Mappi
     return max(1, limit)
 
 
+def _chunk_solar_batches(
+    planet: Mapping[str, object], *, needed: int, batch_cap: int, cum: int, r2_now: int
+) -> list[int]:
+    hint = max(10, coerce_int(planet.get("solar_batch_hint"), 20))
+    first_batch = 0
+    cur_lvls = int_mapping(planet.get("levels"))
+    if cur_lvls:
+        temp_c, r2_i = coerce_int(planet.get("temperature_c"), 0), max(0, int(r2_now))
+        cur_prod, cur_used = _target_energy_balance(cur_lvls, temp_c=temp_c, r2_level=r2_i, stationed_and_queued_s9=cum)
+        cur_def, cell_e = max(0.0, cur_used - cur_prod), game_data.solar_cell_energy_per_unit(temp_c, r2_i)
+        if cur_def > 1e-9 and cell_e > 0.0:
+            cur_cells = min(needed, batch_cap, max(1, math.ceil(cur_def / cell_e - 1e-9)))
+            if 0 < cur_cells < needed:
+                first_batch = cur_cells
+    batches: list[int] = [first_batch] if first_batch > 0 else []
+    rem = needed - first_batch
+    if rem <= 0:
+        return batches
+    if rem <= batch_cap and rem <= max(45, hint):
+        return [*batches, rem]
+    chunk = max(1, min(batch_cap, max(hint, math.ceil(rem / 12), 20)))
+    while rem > 0:
+        take = min(rem, chunk)
+        batches.append(take)
+        rem -= take
+    return batches
+
+
 def add_solar_ship_steps(
     steps: list[dict[str, object]],
     problem_planets: Sequence[Mapping[str, object]],
     *,
     append_step_fn: Callable[[list[dict[str, object]], dict[str, object], tuple[float, float, float, float]], None],
     speedup: float = 1.0,
+    r2_now: int = 0,
 ) -> None:
     """Emit chained ``('ships', idx, 's9')`` batch steps into ``steps``."""
     ship_info = game_data.SHIPS.get(game_data.SOLAR_CELL_SLUG, {})
@@ -341,20 +370,8 @@ def add_solar_ship_steps(
             game_data.SOLAR_CELL_ID, wf_level=wf_tgt, micro_level=micro_tgt, speedup=speedup
         )
         batch_cap = wh_limit if ship_48h is None else min(wh_limit, ship_48h)
-        hint = max(10, coerce_int(planet.get("solar_batch_hint"), 20))
-        if needed <= batch_cap and needed <= max(45, hint):
-            batches = [needed]
-        else:
-            chunk = min(batch_cap, max(hint, math.ceil(needed / 12), 20))
-            chunk = max(1, chunk)
-            batches = []
-            rem = needed
-            while rem > 0:
-                take = min(rem, chunk)
-                batches.append(take)
-                rem -= take
-
         cum = coerce_int(planet.get("solar_cells"), 0) + coerce_int(planet.get("queued_solar_cells"), 0)
+        batches = _chunk_solar_batches(planet, needed=needed, batch_cap=batch_cap, cum=cum, r2_now=r2_now)
         for qty in batches:
             cum_from = cum
             cum_to = cum + qty

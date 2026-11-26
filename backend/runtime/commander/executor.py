@@ -16,6 +16,7 @@ from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
     TickPlanContext,
     action_dedup_key,
+    commander_starbase_weights,
     decode_matching_state,
     idle_shipyard_planet_ids,
     next_build_streak,
@@ -194,6 +195,7 @@ def execute_tick_batch(
             build_streak_max=streak_max,
             idle_shipyard_pids=idle_shipyard_planet_ids(state) - ordered_shipyards if is_ai_planner else frozenset(),
             reserve_raid_slot=reserve_raid,
+            resource_weights=commander_starbase_weights(state, cfg),
         )
         if ready is None:
             break
@@ -356,6 +358,7 @@ def run_commander_tick(
         idle_shipyard_pids=idle_shipyard_planet_ids(state)
         if normalize_planner_mode(cfg.planner_mode) == "ai_planner"
         else frozenset(),
+        resource_weights=commander_starbase_weights(state, cfg),
     )
     if best_ready is not None:
         next_action = best_ready

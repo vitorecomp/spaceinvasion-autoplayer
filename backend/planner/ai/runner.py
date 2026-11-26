@@ -10,7 +10,6 @@ from backend.core.coercion import coerce_finite_float, coerce_int, sanitize_json
 from backend.core.config import safe_cfg_bool
 from backend.planner._starbase_capacity import summarize_starbase_shipyards
 from backend.planner.ai._end_date import estimate_end_date_starbase_meta, resolve_runner_horizon_args
-from backend.planner.ai._payback import compute_problem_starbase_prices
 from backend.planner.ai._runner_params import (
     _normalize_ai_params,
     merchant_price_weights,
@@ -32,6 +31,7 @@ from backend.planner.ai._runner_summary import (
     build_summary_payload,
     enrich_attack_telemetry,
 )
+from backend.planner.ai._starbase_payback_value import resolve_runner_starbase_prices
 from backend.planner.ai._types import PATH_GENE_RANGES, GameStateLike
 from backend.planner.ai.path_strategy import PathStrategy
 from backend.planner.ai.problem import build_path_problem
@@ -346,12 +346,16 @@ def run_ai_planner(
         fixed_income=income_meta[0],
         slot_income=income_meta[1],
     )
-    sb_weights, sb_meta = compute_problem_starbase_prices(
+    sb_weights, sb_meta = resolve_runner_starbase_prices(
+        state,
         problem,
-        attack_telemetry=telemetry,
-        prev_prices=params.get("prev_starbase_prices") if isinstance(params, Mapping) else None,
-        payback_window_hours=price_pb_h,
-        has_end_date=(rem_end_h is not None),
+        val_mode=val_mode,
+        cfg=cfg,
+        starbase_config=starbase_config,
+        telemetry=telemetry,
+        params=params,
+        price_pb_h=price_pb_h,
+        rem_end_h=rem_end_h,
     )
     simulator = EmpirePathSimulator(
         problem,
@@ -378,7 +382,6 @@ def run_ai_planner(
     if progress_cb is not None:
         progress_cb("finalizing", 0.94)
     end_meta = estimate_end_date_starbase_meta(state, best_run=best_run, end_utc=end_utc, rem_end_h=rem_end_h)
-    sb_meta_full = {**sb_meta, "shipyards": summarize_starbase_shipyards(state, starbase_config), **end_meta}
     result = _assemble_final_payload(
         simulator,
         problem,
@@ -390,7 +393,7 @@ def run_ai_planner(
         search_summary,
         income_meta,
         t0,
-        starbase_meta=sb_meta_full,
+        starbase_meta={**sb_meta, "shipyards": summarize_starbase_shipyards(state, starbase_config), **end_meta},
     )
     if progress_cb is not None:
         progress_cb("completed", 1.0)

@@ -8,6 +8,7 @@ import math
 import statistics
 import time
 
+from backend.core._view_price_weighted import scale_view_price_res
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.galaxy_budget import GALAXY_HIT_DAY_PRICE_RES, GALAXY_HIT_NIGHT_PRICE_RES
 from backend.core.quiet_hours import (
@@ -307,8 +308,9 @@ def view_price_res_for_hour(
     now_ts: float | None = None,
     cfg: object | None = None,
     quiet_hours_utc: str | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> int:
-    """Return canonical galaxy-hit price in resources for `hour_utc` / `now_ts`, bounded `[1_500, 300_000]`."""
+    """Return canonical galaxy-hit price in resources (or M-eq when weighted) for `hour_utc` / `now_ts`."""
     econ = extract_view_price_economics(
         state_or_stats,
         cfg=cfg,
@@ -316,7 +318,10 @@ def view_price_res_for_hour(
         hour_utc=hour_utc,
         now_ts=now_ts,
     )
-    return int(coerce_int(econ.get("current_view_price_res", DEFAULT_DAY_VIEW_PRICE_RES), DEFAULT_DAY_VIEW_PRICE_RES))
+    raw = int(coerce_int(econ.get("current_view_price_res", DEFAULT_DAY_VIEW_PRICE_RES), DEFAULT_DAY_VIEW_PRICE_RES))
+    return scale_view_price_res(
+        raw, state_or_stats, resource_weights, min_raw_price=MIN_VIEW_PRICE_RES, max_price=MAX_VIEW_PRICE_RES
+    )
 
 
 def enforcement_view_price_res(
@@ -325,6 +330,7 @@ def enforcement_view_price_res(
     cfg: object | None = None,
     now_ts: float | None = None,
     hour_utc: int | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[int, bool]:
     """Return `(view_price_res, is_quiet_active)` for live gating (cold unconfigured epochs default to awake)."""
     econ = extract_view_price_economics(state_or_stats, cfg=cfg, hour_utc=hour_utc, now_ts=now_ts)
@@ -332,11 +338,14 @@ def enforcement_view_price_res(
         str(econ.get("configured_quiet_hours_utc") or "").strip()
     )
     is_quiet_active = bool(econ["is_quiet_bucket"]) and night_allowed
-    price = int(
+    raw_price = int(
         coerce_int(
             econ["night_view_price_res"] if is_quiet_active else econ["day_view_price_res"],
             DEFAULT_DAY_VIEW_PRICE_RES,
         )
+    )
+    price = scale_view_price_res(
+        raw_price, state_or_stats, resource_weights, min_raw_price=MIN_VIEW_PRICE_RES, max_price=MAX_VIEW_PRICE_RES
     )
     return price, is_quiet_active
 
@@ -347,11 +356,14 @@ def resolve_recycle_view_price_gate(
     *,
     now_ts: float | None = None,
     hour_utc: int | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[bool, int, bool]:
     """Return `(enabled, view_price_res, is_quiet_active)` for non-event RECYCLE 1-hit gating."""
     fallback_en = bool(read_cfg_value(cfg, "flight_page_cost_enabled", True))
     enabled = bool(read_cfg_value(cfg, "recycle_hit_price_enabled", fallback_en))
-    price, is_quiet = enforcement_view_price_res(state_or_stats, cfg=cfg, hour_utc=hour_utc, now_ts=now_ts)
+    price, is_quiet = enforcement_view_price_res(
+        state_or_stats, cfg=cfg, hour_utc=hour_utc, now_ts=now_ts, resource_weights=resource_weights
+    )
     return enabled, (price if enabled else 0), is_quiet
 
 

@@ -3516,6 +3516,7 @@
    "scarcity_focus": 1.0,
    "search_tolerance": 0.01,
    "speed_weight": 1.5,
+   "starbase_value_enabled": true,
    "transport_dispatch_delay_minutes": 30.0,
    "weekly_discount": 0.9
   },
@@ -3560,6 +3561,7 @@
      "scarcity_focus": 1.0,
      "search_tolerance": 0.01,
      "speed_weight": 1.5,
+     "starbase_value_enabled": true,
      "transport_dispatch_delay_minutes": 30.0,
      "weekly_discount": 0.9
     },

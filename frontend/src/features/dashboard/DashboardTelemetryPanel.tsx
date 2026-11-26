@@ -2,7 +2,9 @@ import React from "react";
 import type {
   CommanderFlowData,
   GateLedgerEventData,
+  HourlyProductionPoint,
   StarbaseStatusData,
+  StarbaseValueStatusData,
 } from "../../types/api";
 import { finiteNum, fmtInt, fmtRate } from "../../utils/formatters";
 import {
@@ -123,6 +125,13 @@ export interface DashboardTelemetryPanelProps {
   latestGate?: GateLedgerEventData | null;
   commanderFlow?: CommanderFlowData | null;
   starbases?: StarbaseStatusData | null;
+  starbaseValue?: StarbaseValueStatusData | null;
+  currentHourlyProduction?: HourlyProductionPoint | null;
+}
+
+function fmtWeight(val: unknown): string {
+  const n = finiteNum(val, null);
+  return n === null ? "—" : n.toFixed(2);
 }
 
 function fmtEndHours(val: unknown): string {
@@ -160,6 +169,8 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
   latestGate = null,
   commanderFlow = null,
   starbases = null,
+  starbaseValue = null,
+  currentHourlyProduction = null,
 }) => {
   const gateEntry = normalizeGateEntry(latestGate);
   const flowWakeTitle = commanderFlow?.current_wake_reason || undefined;
@@ -289,6 +300,25 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
             {starbases.account_end_utc} · {fmtEndHours(starbases.end_hours_left)} ·{" "}
             expected starbases {starbases.expected_starbases_at_end ?? "—"} (docked{" "}
             {fmtInt(starbases.docked ?? 0)} · q {fmtInt(starbases.queued ?? 0)})
+          </span>
+        </div>
+      ) : null}
+      {starbaseValue?.active ? (
+        <div className="dash-latest-gate tabular" id="dash-starbase-value">
+          <span className="dash-latest-gate-tag">SB VAL</span>
+          <span>
+            w P {fmtWeight(starbaseValue.weights?.pig_iron)} · M{" "}
+            {fmtWeight(starbaseValue.weights?.metal)} · K{" "}
+            {fmtWeight(starbaseValue.weights?.kryptonite)} · S{" "}
+            {fmtWeight(starbaseValue.weights?.spice)}
+            {starbaseValue.binding_resource
+              ? ` · bind ${starbaseValue.binding_resource.toUpperCase()}`
+              : ""}
+            {currentHourlyProduction?.weighted_meq_per_hour != null
+              ? ` · prod ${fmtInt(Math.round(currentHourlyProduction.total_per_hour ?? 0))}/h (${fmtInt(
+                  Math.round(currentHourlyProduction.weighted_meq_per_hour)
+                )} M-eq/h)`
+              : ""}
           </span>
         </div>
       ) : null}

@@ -259,8 +259,10 @@ def starbase_pig_cooldown_suppressed(
     if last_ev is None:
         return False
     target_pct = _safe_strategy_int(decision.action.target_level, 0)
-    min_gap = STARBASE_PIG_WIDEN_ON_COOLDOWN_S if target_pct > 0 else STARBASE_PIG_WIDEN_OFF_COOLDOWN_S
-    return (ref_now - last_ev.ts) < min_gap
+    if target_pct > 0:
+        # Base 60m cooldown already enforced; never hold OFF -> ON for widened spacing when Pig is saturated (#651).
+        return False
+    return (ref_now - last_ev.ts) < STARBASE_PIG_WIDEN_OFF_COOLDOWN_S
 
 
 def finalize_ai_furnace_decision(

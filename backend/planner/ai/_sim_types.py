@@ -265,6 +265,7 @@ class SimulatorView(Protocol):
     non_econ_reserved_remaining: list[int]
     kind: list[str]
     step_planet: list[int]
+    pay_planet: list[int]
     key: list[str]
     level_to: list[int]
     cost: list[Vec4]
@@ -286,7 +287,9 @@ class SimulatorView(Protocol):
     heap: list[tuple[float, int]]
     reserved: int
     unstarted_targets: int
+    model_transport_travel: bool
     stock: list[float]
+    planet_stock: list[list[float]]
     totals: list[list[float]]
     queue: list[int]
     chain_steps: list[list[int]]

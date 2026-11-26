@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import time
 
-from backend.core.account_end import effective_horizon_hours
+from backend.core.account_end import effective_horizon_hours, resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
@@ -16,7 +16,14 @@ from backend.core.starbase_value import (
     StarbaseValueWeights,
     starbase_value_weights,
 )
-from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
+from backend.planner._starbase_counts import (
+    BLACK_HOLE_KEY,
+    BLACK_HOLE_REQUIRED_LEVEL,
+    program_unlock_active,
+    select_hub_planet,
+    starbase_counts,
+)
+from backend.planner._starbase_horizon import estimate_queued_starbases_before_end
 from backend.planner.config_optimizer import (
     building_level_flows,
     solar_cell_energy_per_unit,
@@ -73,7 +80,10 @@ def _raid_and_recycle_inflow_24h_per_hour(state: GameState, *, ref_now: float) -
             raw_r = row.get("resources")
             rmap: Mapping[str, object] = raw_r if isinstance(raw_r, Mapping) else row
             for idx, rk in enumerate(RESOURCE_KEYS):
-                totals[idx] += max(0.0, coerce_finite_float(rmap.get(rk), 0.0))
+                val = coerce_finite_float(rmap.get(rk), -1.0)
+                if val < 0.0:
+                    val = coerce_finite_float(rmap.get(f"harvested_{rk}"), 0.0)
+                totals[idx] += max(0.0, val)
 
     return (totals[0] / 24.0, totals[1] / 24.0, totals[2] / 24.0, totals[3] / 24.0)
 
@@ -154,6 +164,22 @@ def _extract_p01_colony_need_and_hub_lendable(
     return col_need, hub_lend, total_pig_need
 
 
+def starbase_value_unlock_active(state: object, config: object | None = None) -> bool:
+    """Return True only once Imperial starbases are unlocked (`r15 >= 2` or existing `s16`), never on fresh/pre-r15 accounts."""
+    if not program_unlock_active(state, config):  # type: ignore[arg-type]
+        return False
+    researches = getattr(state, "researches", None) or {}
+    if (
+        isinstance(researches, Mapping)
+        and coerce_int(researches.get(BLACK_HOLE_KEY, 0), 0) >= BLACK_HOLE_REQUIRED_LEVEL
+    ):
+        return True
+    try:
+        return sum(starbase_counts(state)) > 0  # type: ignore[arg-type]
+    except (AttributeError, TypeError):
+        return False
+
+
 def compute_state_starbase_value(
     state: GameState,
     cfg: StrategyConfig | None = None,
@@ -162,13 +188,14 @@ def compute_state_starbase_value(
     window_hours: float | None = None,
     prev_weights: StarbaseValueWeights | Mapping[str, float] | Sequence[float] | None = None,
     hub_lendable_override: object = None,
+    remaining_starbase_cap: int | None = None,
     now_ts: float | None = None,
 ) -> StarbaseValueResult:
     """Compute Starbase marginal-output resource weights directly from a live `GameState`."""
     eff_cfg = cfg if isinstance(cfg, StrategyConfig) else StrategyConfig()
     val_mode = str(eff_cfg.planner_valuation or "starbase").strip().lower()
     enabled = bool(eff_cfg.starbase_value_enabled) and not bool(eff_cfg.merchant_mode) and val_mode == "starbase"
-    unlocked = bool(program_unlock_active(state, eff_cfg)) if enabled else False
+    unlocked = bool(starbase_value_unlock_active(state, eff_cfg)) if enabled else False
     hub_proto = select_hub_planet(state) if unlocked else None
     hub: PlanetState | None = (
         next(
@@ -202,6 +229,23 @@ def compute_state_starbase_value(
     col_need, hub_lend, p01_pig_need = _extract_p01_colony_need_and_hub_lendable(hub, eff_cfg, existing_plan)
     spare_pig = max(0.0, spare_pig_raw - float(p01_pig_need))
 
+    emp_stock = Resources(
+        pig_iron=sum(max(0, coerce_int(p.resources.pig_iron, 0)) for p in normal_planets),
+        metal=sum(max(0, coerce_int(p.resources.metal, 0)) for p in normal_planets),
+        kryptonite=sum(max(0, coerce_int(p.resources.kryptonite, 0)) for p in normal_planets),
+        spice=sum(max(0, coerce_int(p.resources.spice, 0)) for p in normal_planets),
+    )
+    eff_cap_rem = remaining_starbase_cap
+    if eff_cap_rem is None:
+        rem_end_h = resolve_remaining_end_hours(state, eff_cfg, now_ts=ref_now)
+        if rem_end_h is not None:
+            min_wf = max(1, coerce_int(getattr(eff_cfg, "starbase_min_weapons_factory_level", 13), 13))
+            if any(p.building_level(9) >= min_wf for p in normal_planets):
+                _, cap_left = estimate_queued_starbases_before_end(
+                    state, rem_end_h=rem_end_h, min_wf=min_wf, ref_now=ref_now
+                )
+                eff_cap_rem = cap_left
+
     smelt_m_hr = min(0.5 * furn_pig_cap, 0.5 * (gross_pig + loot_p))
     inflow_hr = {
         "pig_iron": max(0.0, gross_pig + loot_p - 2.0 * smelt_m_hr),
@@ -221,8 +265,25 @@ def compute_state_starbase_value(
         empire_spare_pig_stock=spare_pig,
         colony_p01_need=col_need,
         hub_lendable=hub_lendable_override if hub_lendable_override is not None else hub_lend,
+        empire_stock=emp_stock,
+        remaining_starbase_cap=eff_cap_rem,
         prev_weights=prev_weights,
     )
+
+
+def resolve_live_starbase_resource_weights(
+    state: GameState,
+    cfg: StrategyConfig | None = None,
+    *,
+    existing_plan: Sequence[PlannedAction] = (),
+    explicit_weights: Mapping[str, float] | None = None,
+    now_ts: float | None = None,
+) -> dict[str, float] | None:
+    """Return active live Starbase weights mapping (or `explicit_weights` override, or `None` when inactive)."""
+    if explicit_weights is not None:
+        return dict(explicit_weights)
+    sb_val = compute_state_starbase_value(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
+    return sb_val.weights.as_mapping() if sb_val.active else None
 
 
 def hub_convoy_starbase_policy(
@@ -243,4 +304,8 @@ def hub_convoy_starbase_policy(
     return (sto_s > 0 and res_s * 100 >= sto_s * int(spice_full_pct)), sb_val.weights.as_mapping()
 
 
-__all__ = ["compute_state_starbase_value", "hub_convoy_starbase_policy"]
+__all__ = [
+    "compute_state_starbase_value",
+    "hub_convoy_starbase_policy",
+    "resolve_live_starbase_resource_weights",
+]

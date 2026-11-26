@@ -29,6 +29,9 @@ export interface LootRecycleSummary {
   totalStolen: number;
   totalRecycled: number;
   grandTotal: number;
+  totalStolenWeightedMeq: number | null;
+  totalRecycledWeightedMeq: number | null;
+  grandTotalWeightedMeq: number | null;
   windowHours: number;
   arcPct: number;
 }
@@ -309,11 +312,24 @@ export function computeLootRecycleData(
     1,
     Math.round(safeFiniteNumber(summaryObj?.window_hours, buckets.length || 24) ?? 24)
   );
+  const totalStolenWeightedMeq = safeFiniteNumber(summaryObj?.total_stolen_weighted_meq, null);
+  const totalRecycledWeightedMeq = safeFiniteNumber(summaryObj?.total_recycled_weighted_meq, null);
+  const grandTotalWeightedMeq = safeFiniteNumber(summaryObj?.grand_total_weighted_meq, null);
   const arcPct =
     grandTotal <= 0
       ? 0
       : totalStolen > 0
         ? clampPct(Math.max(15, Math.round((totalStolen / grandTotal) * 100)))
         : 100;
-  return { buckets, totalStolen, totalRecycled, grandTotal, windowHours, arcPct };
+  return {
+    buckets,
+    totalStolen,
+    totalRecycled,
+    grandTotal,
+    totalStolenWeightedMeq,
+    totalRecycledWeightedMeq,
+    grandTotalWeightedMeq,
+    windowHours,
+    arcPct,
+  };
 }

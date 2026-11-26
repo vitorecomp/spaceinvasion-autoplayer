@@ -13,6 +13,13 @@ import datetime as dt
 import math
 import statistics
 
+from scripts._mission_scoreboard_weights import (
+    NEUTRAL_RESOURCE_WEIGHTS,
+    LootBucketRow,
+    LootBucketWeightedRow,
+    running_income_stats,
+    weighted_resource_sum,
+)
 from scripts._plan_outcomes_metrics import (
     RESOURCES,
     STOP_GAP_SECONDS,
@@ -20,10 +27,8 @@ from scripts._plan_outcomes_metrics import (
     Period,
     SeriesRow,
     count_by_key,
-    overlap_sum,
     pages_by_purpose,
     parse_utc,
-    running_stats,
 )
 
 WAIT_RESOURCE_BY_STATE: dict[str, str] = {
@@ -40,8 +45,6 @@ StarbaseOrderRow = tuple[float, int]
 StarbaseSampleRow = tuple[float, int, int, int, str, bool]
 # (ts, outcome, pig_iron, metal, kryptonite, spice, attacker_lost_spice)
 BattleRow = tuple[float, str, float, float, float, float, float]
-# (hour_bucket, stolen_total, recycled_total)
-LootBucketRow = tuple[float, float, float]
 # (ts, planet_id, coords, state, missing_by_resource)
 ColonySampleRow = tuple[float, int, str, str, Mapping[str, float]]
 GateEventRow = tuple[float, str]
@@ -79,42 +82,6 @@ def build_utc_days(since: float, until: float) -> list[Period]:
             days.append(Period(cur_dt.strftime("%Y-%m-%d"), cur, seg_end))
         cur = seg_end
     return days
-
-
-def running_income_stats(
-    series: Sequence[SeriesRow],
-    loot: Sequence[LootBucketRow],
-    period: Period,
-    *,
-    gap_s: float = STOP_GAP_SECONDS,
-) -> dict[str, float]:
-    """Compute running hours plus mine, fleet (raids + recycles), and total income per running hour."""
-    run = running_stats(series, period, gap_s=gap_s)
-    running_h = run["running_hours"]
-    weighted_mines = seconds = 0.0
-    for cur, nxt in zip(series, series[1:], strict=False):
-        step = nxt[0] - cur[0]
-        if not period.holds(cur[0]) or step <= 0.0 or step > gap_s:
-            continue
-        weighted_mines += (cur[2] + cur[3] + cur[4] + cur[5]) * step
-        seconds += step
-    stolen = overlap_sum([(r[0], r[1]) for r in loot], period)
-    recycled = overlap_sum([(r[0], r[2]) for r in loot], period)
-    if running_h <= 0.0 or seconds <= 0.0:
-        return {
-            "running_hours": 0.0,
-            "mines_per_running_hour": float("nan"),
-            "fleet_per_running_hour": float("nan"),
-            "total_per_running_hour": float("nan"),
-        }
-    mines_h = weighted_mines / seconds
-    fleet_h = (stolen + recycled) / running_h
-    return {
-        "running_hours": running_h,
-        "mines_per_running_hour": mines_h,
-        "fleet_per_running_hour": fleet_h,
-        "total_per_running_hour": mines_h + fleet_h,
-    }
 
 
 def starbases_for_day(
@@ -179,8 +146,10 @@ def raids_for_day(
     attack_ts: Sequence[float],
     battles: Sequence[BattleRow],
     period: Period,
+    *,
+    weights: Mapping[str, float] | None = None,
 ) -> dict[str, object]:
-    """Executed ATTACK launches, battle wins/losses, and captured loot inside `period`."""
+    """Executed ATTACK launches, battle wins/losses, and captured loot (raw & M-eq) inside `period`."""
     launches = sum(1 for ts in attack_ts if period.holds(ts))
     by_res = dict.fromkeys(RESOURCES, 0.0)
     wins = losses = 0
@@ -199,13 +168,16 @@ def raids_for_day(
         by_res["spice"] += max(0.0, spi)
         lost_spice += max(0.0, att_lost)
     loot_total = sum(by_res.values())
+    loot_weighted = weighted_resource_sum(by_res, weights)
     return {
         "attacks_launched": launches,
         "battles_won": wins,
         "battles_lost": losses,
         "loot_total": round(loot_total),
+        "loot_weighted_meq": round(loot_weighted),
         "loot_by_resource": {k: round(v) for k, v in by_res.items()},
         "loot_per_win": loot_total / wins if wins > 0 else float("nan"),
+        "loot_weighted_per_win": loot_weighted / wins if wins > 0 else float("nan"),
         "attacker_lost_spice": round(lost_spice),
     }
 
@@ -601,8 +573,13 @@ def slots_for_day(slot_rows: Sequence[SlotSampleRow], period: Period) -> dict[st
     }
 
 
-def hub_logistics_for_day(transports: Sequence[TransportRow], period: Period) -> dict[str, object]:
-    """Executed Hub loans vs Hub convoys (flights, cargo, and 6h return churn) inside `period`."""
+def hub_logistics_for_day(
+    transports: Sequence[TransportRow],
+    period: Period,
+    *,
+    weights: Mapping[str, float] | None = None,
+) -> dict[str, object]:
+    """Executed Hub loans vs Hub convoys (flights, raw & M-eq cargo, and 6h return churn) inside `period`."""
     loan_res = dict.fromkeys(RESOURCES, 0.0)
     convoy_res = dict.fromkeys(RESOURCES, 0.0)
     loans = convoys = other = 0
@@ -638,10 +615,12 @@ def hub_logistics_for_day(transports: Sequence[TransportRow], period: Period) ->
     return {
         "loans": loans,
         "loans_cargo_total": round(sum(loan_res.values())),
+        "loans_cargo_weighted_meq": round(weighted_resource_sum(loan_res, weights)),
         "loans_cargo_by_resource": {k: round(v) for k, v in loan_res.items()},
         "loans_returned_within_6h": returned_6h,
         "convoys": convoys,
         "convoys_cargo_total": round(sum(convoy_res.values())),
+        "convoys_cargo_weighted_meq": round(weighted_resource_sum(convoy_res, weights)),
         "convoys_cargo_by_resource": {k: round(v) for k, v in convoy_res.items()},
         "other_transports": other,
     }
@@ -743,6 +722,7 @@ def commander_flow_for_day(
 __all__ = [
     "CHURN_RETURN_WINDOW_SECONDS",
     "DEFAULT_MANUAL_SETTINGS_BASELINE_UTC",
+    "NEUTRAL_RESOURCE_WEIGHTS",
     "WAIT_RESOURCE_BY_STATE",
     "BattleRow",
     "ColonySampleRow",
@@ -750,6 +730,7 @@ __all__ = [
     "GateEventRow",
     "GateInterval",
     "LootBucketRow",
+    "LootBucketWeightedRow",
     "ManualConfigChange",
     "RaidWaitRow",
     "SlotSampleRow",
@@ -775,4 +756,5 @@ __all__ = [
     "running_income_stats",
     "slots_for_day",
     "starbases_for_day",
+    "weighted_resource_sum",
 ]

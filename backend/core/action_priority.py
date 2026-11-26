@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import re
 from typing import Protocol
 
 from backend.core.coercion import coerce_int
 from backend.core.coords import extract_coords_from_text
+from backend.core.starbase_value import weighted_resource_value
 
 _PARALLEL_BUILD_KINDS: frozenset[str] = frozenset({"BUILD", "DEMOLISH_BUILDING"})
 _BUILDER_UNBLOCK_P1_KINDS: frozenset[str] = frozenset(
@@ -25,7 +26,7 @@ _BUILDER_UNBLOCK_P1_KINDS: frozenset[str] = frozenset(
     }
 )
 _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
-_RPH_RE = re.compile(r"([0-9][0-9,\._]*)\s*res/h\b", re.IGNORECASE | re.ASCII)
+_RPH_RE = re.compile(r"([0-9][0-9,\._]*)\s*(?:m-eq/h|res/h)\b", re.IGNORECASE | re.ASCII)
 _STARBASE_SINK_QUEUE_RE = re.compile(
     r"queue\s+([0-9]+(?:\.[0-9]+)?)\s*h\s*->[^,\n]*?\bof\s+([0-9]+(?:\.[0-9]+)?)\s*h\s*horizon",
     re.IGNORECASE | re.ASCII,
@@ -96,8 +97,8 @@ def is_pre_raid_safety_spy(
     return False
 
 
-def extract_attack_rph(act: ActionPriorityLike) -> float:
-    """Parse expected loot per round-trip hour (`res/h`) from an `ATTACK` reason string."""
+def extract_action_rph(act: ActionPriorityLike) -> float:
+    """Parse expected loot/rubble value per round-trip hour (`M-eq/h` or `res/h`) from an action reason."""
     match = _RPH_RE.search(str(act.reason or ""))
     if match is None:
         return 0.0
@@ -106,6 +107,23 @@ def extract_attack_rph(act: ActionPriorityLike) -> float:
         val = float(digits)
     except ValueError:
         return 0.0
+    return val if val > 0.0 else 0.0
+
+
+def extract_attack_rph(act: ActionPriorityLike) -> float:
+    """Parse expected loot per round-trip hour (`M-eq/h` or `res/h`) from an `ATTACK` reason string."""
+    return extract_action_rph(act)
+
+
+def action_weighted_cargo_value(
+    act: object,
+    resource_weights: Mapping[str, float] | None = None,
+) -> float:
+    """Return weighted resource value of `act.cost` (`0.0` when cost is missing or zero)."""
+    cost = getattr(act, "cost", None)
+    if cost is None:
+        return 0.0
+    val = weighted_resource_value(cost, resource_weights)
     return val if val > 0.0 else 0.0
 
 
@@ -182,8 +200,9 @@ def ai_tick_rank_key(
     built_pids: set[int],
     idle_shipyard_pids: frozenset[int] = frozenset(),
     waiting_raid_coords: frozenset[str] = frozenset(),
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[int, int, int, float, int]:
-    """Deterministic value-first Commander sort key implementing `#532` pick order."""
+    """Deterministic value-first Commander sort key implementing `#532` and Starbase-weighted tie-breaking."""
     tier = action_value_tier(
         act,
         idle_shipyard_pids=idle_shipyard_pids,
@@ -210,7 +229,8 @@ def ai_tick_rank_key(
         if kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0.0, 0)
         if kind == "TRANSPORT":
-            return (1, is_manual, 3, 0.0, 0)
+            w_val = action_weighted_cargo_value(act, resource_weights) if resource_weights is not None else 0.0
+            return (1, is_manual, 3, -w_val, 0)
         return (1, is_manual, 4, 0.0, 0)
     if tier == 2:
         if kind == "BUILD_SHIP" and (
@@ -218,20 +238,28 @@ def ai_tick_rank_key(
         ):
             return (2, 0, 0, 0.0, 0)
         if kind == "ATTACK":
-            return (2, 1, 0, -extract_attack_rph(act), 0)
+            return (2, 1, 0, -extract_action_rph(act), 0)
         return (2, 1, 1, 0.0, 0)
     if tier == 3:
         return (3, is_manual, 0, 0.0, 0)
     if tier == 4:
-        return (4, is_manual, -1 if kind == "MERCHANT_TRADE" else 0, 0.0, 0)
+        if kind == "MERCHANT_TRADE":
+            return (4, is_manual, -1, 0.0, 0)
+        if kind == "RECYCLE":
+            return (4, is_manual, 0, -extract_action_rph(act), 0)
+        if kind == "TRANSPORT" and resource_weights is not None:
+            return (4, is_manual, 0, -action_weighted_cargo_value(act, resource_weights), 0)
+        return (4, is_manual, 0, 0.0, 0)
     return (5, is_manual, 0, 0.0, 0)
 
 
 __all__ = [
     "ActionPriorityLike",
     "action_value_tier",
+    "action_weighted_cargo_value",
     "ai_tick_rank_key",
     "collect_waiting_raid_coords",
+    "extract_action_rph",
     "extract_attack_rph",
     "is_emergency_throttle_reason",
     "is_high_value_action",

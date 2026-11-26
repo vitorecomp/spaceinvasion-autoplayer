@@ -17,12 +17,14 @@ from backend.combat.harvest_floor import (
     MAX_RECYCLE_OUTBOUND_SECONDS,
     effective_colony_harvest_floor,
     extract_recycle_cost_gate,
+    weighted_debris_value,
 )
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
+from backend.planner._starbase_value_state import resolve_live_starbase_resource_weights
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
 from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
@@ -67,6 +69,7 @@ def _evaluate_debris_work_items(
     debris_entries: Sequence[_DebrisEntry],
     *,
     yardstick: SlotYardstickSnapshot | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> list[_HarvestWorkItem]:
     debris_count = len(debris_entries)
     miner_spec_rec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
@@ -74,7 +77,7 @@ def _evaluate_debris_work_items(
     ev_choices, ev_anchor = select_rubblefields_event_choices(
         state, cfg, ctx, debris_entries, yardstick=yardstick, per_rec_cap=per_rec_cap, miner_spec=miner_spec_rec
     )
-    cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now)
+    cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now, resource_weights=resource_weights)
 
     items: list[_HarvestWorkItem] = []
     for entry in debris_entries:
@@ -112,12 +115,21 @@ def _evaluate_debris_work_items(
                     ":", 1
                 )[0].lstrip("0"):
                     continue
-            rec_rph_rp = estimate_resource_per_hour(exp_rubble_rp, rec_flight_rp)
+            eff_rubble_val = weighted_debris_value(
+                known_debris=entry.known_debris,
+                exp_rubble=exp_rubble_rp,
+                debris_res=entry.debris_res,
+                resource_weights=resource_weights,
+            )
+            rec_rph_rp = estimate_resource_per_hour(eff_rubble_val, rec_flight_rp)
             eff_floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
             if not ctx.tutorial_recycle_pending and eff_floor > 0.0 and rec_rph_rp < eff_floor - 1e-6:
                 continue
             if cost_gate.rejects(
-                known_debris=entry.known_debris, exp_rubble=exp_rubble_rp, is_tutorial=ctx.tutorial_recycle_pending
+                known_debris=entry.known_debris,
+                exp_rubble=exp_rubble_rp,
+                debris_res=entry.debris_res,
+                is_tutorial=ctx.tutorial_recycle_pending,
             ):
                 continue
             hold_rec_rp = bool(ctx.tutorial_recycle_pending and has_in_flight_fleet_from_planet(state, rp))
@@ -344,12 +356,18 @@ def _plan_unified_harvest(
     attack_entries: Sequence[_AttackEntry],
     *,
     raid_payloads: Sequence[_AttackWorkPayload] | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[list[tuple[_HarvestSortKey, PlannedAction]], list[tuple[_HarvestSortKey, PlannedAction]]]:
     """Evaluate and greedily assign multi-planet RECYCLE and ATTACK actions by top res/h."""
     soft_free_slots = {p.planet_id: slots.free_harvest_slots(ctx, p) for p in state.planets}
     soft_low_slots = {p.planet_id: r for p in state.planets if (r := slots.free_low_slots(ctx, p)) is not None}
     soft_s11 = {p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets}
-    work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries, yardstick=slots.yardstick)
+    eff_weights = resolve_live_starbase_resource_weights(
+        state, cfg, now_ts=ctx.ref_now, explicit_weights=resource_weights
+    )
+    work_items = _evaluate_debris_work_items(
+        state, cfg, ctx, debris_entries, yardstick=slots.yardstick, resource_weights=eff_weights
+    )
     resolved_raids = (
         list(raid_payloads)
         if raid_payloads is not None

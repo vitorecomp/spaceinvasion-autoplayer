@@ -6910,7 +6910,8 @@
    "recorded_at": 1700000060.0,
    "speq_per_hour": 4319.1,
    "spice_per_hour": 926.7,
-   "total_per_hour": 15119.4
+   "total_per_hour": 15119.4,
+   "weighted_meq_per_hour": 15119.4
   },
   "custom_planet_names": {
    "20003": "Outpost Two"
@@ -8023,6 +8024,7 @@
   "loot_recycle_summary": {
    "attack_count": 0,
    "grand_total": 0.0,
+   "grand_total_weighted_meq": 0.0,
    "recycle_count": 0,
    "recycled_kryptonite": 0.0,
    "recycled_metal": 0.0,
@@ -8033,7 +8035,9 @@
    "stolen_pig_iron": 0.0,
    "stolen_spice": 0.0,
    "total_recycled": 0.0,
+   "total_recycled_weighted_meq": 0.0,
    "total_stolen": 0.0,
+   "total_stolen_weighted_meq": 0.0,
    "window_hours": 24
   },
   "manual_queue": [],
@@ -9468,6 +9472,19 @@
     "miner": 0,
     "researcher": 0
    }
+  },
+  "starbase_value": {
+   "active": false,
+   "binding_resource": null,
+   "reason": "pre_unlock",
+   "smeltable_share": 1.0,
+   "weights": {
+    "kryptonite": 1.0,
+    "metal": 1.0,
+    "pig_iron": 1.0,
+    "spice": 1.0
+   },
+   "window_hours": 168.0
   },
   "starbases": {
    "account_end_utc": "",

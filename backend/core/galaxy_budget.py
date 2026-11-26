@@ -44,16 +44,35 @@ def resolve_recycle_galaxy_hit_price_res(
     *,
     now_ts: float | None,
     state_or_stats: object | None = None,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> tuple[bool, float, bool]:
     """Return `(enabled, galaxy_hit_price_res, is_night)` via the unified UTC `view_price` gate."""
-    from backend.core._view_price import resolve_recycle_view_price_gate  # lazy import avoids cycle
+    from backend.core._view_price import (  # lazy import avoids cycle
+        MAX_VIEW_PRICE_RES,
+        MIN_VIEW_PRICE_RES,
+        resolve_recycle_view_price_gate,
+    )
+    from backend.core._view_price_weighted import scale_view_price_res
 
     if state_or_stats is None and (
         now_ts is None or isinstance(now_ts, bool) or not math.isfinite(float(now_ts)) or float(now_ts) <= 0.0
     ):
         enabled = bool(_read_config_value(cfg, "recycle_hit_price_enabled", True))
-        return enabled, (GALAXY_HIT_DAY_PRICE_RES if enabled else 0.0), False
-    enabled, price, is_night = resolve_recycle_view_price_gate(state_or_stats, cfg, now_ts=now_ts)
+        if not enabled:
+            return False, 0.0, False
+        day_p = float(
+            scale_view_price_res(
+                GALAXY_HIT_DAY_PRICE_RES,
+                None,
+                resource_weights,
+                min_raw_price=MIN_VIEW_PRICE_RES,
+                max_price=MAX_VIEW_PRICE_RES,
+            )
+        )
+        return True, day_p, False
+    enabled, price, is_night = resolve_recycle_view_price_gate(
+        state_or_stats, cfg, now_ts=now_ts, resource_weights=resource_weights
+    )
     return enabled, (float(price) if enabled else 0.0), is_night
 
 

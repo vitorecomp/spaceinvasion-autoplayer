@@ -259,13 +259,15 @@ export const ScannerHud: React.FC = () => {
           )
       : lootRecycleData.arcPct;
 
+  const sbValActive = Boolean(dashboard?.starbase_value?.active);
+  const weightedGrandMeq = sbValActive ? lootRecycleData.grandTotalWeightedMeq : null;
   const fitSubText = !isActiveHud
     ? "Stolen 0 · Recycled 0 (24h)"
     : isLegacyGaSummaryMode
       ? `Base ${fmtCompactLocal(baseFit)} · Best ${fmtCompactLocal(bestFit)}`
       : `Stolen ${fmtCompactLocal(lootRecycleData.totalStolen)} · Recycled ${fmtCompactLocal(
           lootRecycleData.totalRecycled
-        )} (${lootRecycleData.windowHours}h)`;
+        )}${weightedGrandMeq !== null ? ` · ${fmtCompactLocal(weightedGrandMeq)} M-eq` : ""} (${lootRecycleData.windowHours}h)`;
 
   const chrom = Array.isArray(rawSum.best_chromosome) ? rawSum.best_chromosome : [];
   const planLen = Array.isArray(dashboard?.plan) ? dashboard!.plan!.length : 0;

@@ -16,6 +16,16 @@ from backend.core.catalog.formulas import (
     spice_equivalent,
 )
 
+_RESOURCE_KEYS_4: tuple[str, str, str, str] = ("pig_iron", "metal", "kryptonite", "spice")
+
+
+def _weighted_cost(cost: Mapping[str, int], resource_weights: Mapping[str, float]) -> float:
+    return sum(
+        max(0.0, float(cost.get(rk, 0))) * max(0.0, safe_finite_float(resource_weights.get(rk, 1.0), 1.0))
+        for rk in _RESOURCE_KEYS_4
+    )
+
+
 SOLAR_CELL_ID = 9
 SOLAR_CELL_KEY = "s9"
 SOLAR_CELL_SLUG = "solar-cells"
@@ -184,13 +194,26 @@ def compare_solar_vs_fusion(
     vs_fusion_cost_ratio: float = DEFAULT_SOLAR_VS_FUSION_COST_RATIO,
     include_weapons_factory_unlock: bool = False,
     energy_needed: float | None = None,
+    resource_weights: Mapping[str, float] | None = None,
+    fusion_extra_cost: float = 0.0,
 ) -> SolarVsFusionComparison:
-    """Compare Solar cells (``s9``) vs the next Fusion plant level by Merchant Spice-eq."""
+    """Compare Solar cells (``s9``) vs next Fusion plant by Merchant Spice-eq (or weighted value when given)."""
     next_fusion_level = max(1, safe_int(current_fusion_level, 0) + 1)
     tech_lvl = max(0, min(200, safe_int(energy_tech_level, 0)))
     energy_mult = 1.0 + ENERGY_TECH_BONUS_PER_LEVEL * float(tech_lvl)
     fusion_energy_delta = float(max(0, building_energy_delta(FUSION_PLANT_ID, next_fusion_level))) * energy_mult
-    fusion_cost = float(spice_equivalent(building_cost(FUSION_PLANT_ID, next_fusion_level)))
+    b5_raw = building_cost(FUSION_PLANT_ID, next_fusion_level)
+    wf_raw = weapons_factory_unlock_cost()
+    s9_raw = solar_cell_cost()
+    extra_f = max(0.0, safe_finite_float(fusion_extra_cost, 0.0))
+    if resource_weights is not None:
+        fusion_cost = _weighted_cost(b5_raw, resource_weights) + extra_f
+        unlock_cost = _weighted_cost(wf_raw, resource_weights) if include_weapons_factory_unlock else 0.0
+        unit_cost_val = _weighted_cost(s9_raw, resource_weights)
+    else:
+        fusion_cost = float(spice_equivalent(b5_raw)) + extra_f
+        unlock_cost = float(spice_equivalent(wf_raw)) if include_weapons_factory_unlock else 0.0
+        unit_cost_val = solar_cell_spice_eq()
     cell_energy = solar_cell_energy_per_unit(temperature_c, tech_lvl)
 
     if cell_energy > 0.0 and fusion_energy_delta > 0.0:
@@ -198,9 +221,7 @@ def compare_solar_vs_fusion(
     else:
         cells_for_fusion = 0
 
-    unlock_cost = float(spice_equivalent(weapons_factory_unlock_cost())) if include_weapons_factory_unlock else 0.0
-    unit_spice = solar_cell_spice_eq()
-    solar_cost_for_fusion = float(cells_for_fusion) * unit_spice + unlock_cost
+    solar_cost_for_fusion = float(cells_for_fusion) * unit_cost_val + unlock_cost
 
     if energy_needed is None:
         cells_needed = cells_for_fusion
@@ -210,7 +231,7 @@ def compare_solar_vs_fusion(
             cells_needed = 0
         else:
             cells_needed = max(1, math.ceil(max(0.0, needed_val / cell_energy - 1e-9)))
-    solar_cost_for_needed = float(cells_needed) * unit_spice + unlock_cost
+    solar_cost_for_needed = float(cells_needed) * unit_cost_val + unlock_cost
 
     cost_ratio = solar_cost_for_fusion / fusion_cost if (fusion_cost > 0.0 and cells_for_fusion > 0) else math.inf
     ratio_limit = max(0.0, min(10.0, safe_finite_float(vs_fusion_cost_ratio, DEFAULT_SOLAR_VS_FUSION_COST_RATIO)))
@@ -241,6 +262,7 @@ def solar_crossover_fusion_level(
     include_weapons_factory_unlock: bool = False,
     min_fusion_level: int = 1,
     max_fusion_level: int = 60,
+    resource_weights: Mapping[str, float] | None = None,
 ) -> int | None:
     """Return the first Fusion plant level where Solar cells beat Fusion under ``vs_fusion_cost_ratio``."""
     start = max(1, int(min_fusion_level))
@@ -252,6 +274,7 @@ def solar_crossover_fusion_level(
             energy_tech_level,
             vs_fusion_cost_ratio=vs_fusion_cost_ratio,
             include_weapons_factory_unlock=include_weapons_factory_unlock,
+            resource_weights=resource_weights,
         )
         if cmp.solar_wins:
             return target_lvl

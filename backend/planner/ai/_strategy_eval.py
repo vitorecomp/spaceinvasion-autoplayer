@@ -23,6 +23,7 @@ from backend.planner.ai._sim_types import (
 )
 from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
 from backend.planner.ai._solar_eval import collect_bundle_changes, fill_payback_solar_cells, select_energy_cover_steps
+from backend.planner.ai._starbase_payback_value import step_effective_cost_value
 from backend.planner.ai._types import PATH_ACCELERATOR_KEYS, PATH_MINE_KEYS, PATH_NEVER
 from backend.planner.ai.problem import planet_hourly_output
 from backend.planner.config_optimizer import RESOURCE_KEYS, WAREHOUSE_KEYS, full_cost
@@ -358,11 +359,7 @@ def offer_step(
         return
     if blockers and not enablers:
         return
-    cost = list(sim.cost[step])
-    for enabler in enablers:
-        enabler_cost = sim.cost[enabler]
-        for position in range(4):
-            cost[position] += enabler_cost[position]
+    cost = [sim.cost[step][pos] + sum(sim.cost[en][pos] for en in enablers) for pos in range(4)]
     if enablers and bundle_planet >= 0:
         changes, extra_solar = collect_bundle_changes(sim, step, enablers, bundle_planet)
         gain = planet_gain(sim, bundle_planet, changes, extra_solar=extra_solar)
@@ -372,7 +369,7 @@ def offer_step(
         own_hours = sim.duration(step)
         queue = sim.queue[step]
         other_hours = sum(sim.duration(enabler) for enabler in enablers if sim.queue[enabler] == queue)
-    price = value_of(values, cost)
+    price = step_effective_cost_value(sim, step, cost, values)
     ok, rank, price, enablers = evaluate_offer_with_payback(
         sim,
         step,

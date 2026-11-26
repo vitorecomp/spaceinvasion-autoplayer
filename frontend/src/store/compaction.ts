@@ -110,6 +110,9 @@ function compactDashboard(
   if (dash.loot_recycle_summary !== undefined) {
     minimal.loot_recycle_summary = dash.loot_recycle_summary;
   }
+  if (dash.starbase_value !== undefined) {
+    minimal.starbase_value = dash.starbase_value;
+  }
   return minimal;
 }
 

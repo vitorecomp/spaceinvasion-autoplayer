@@ -23,6 +23,28 @@ class StarbaseShipyardQueueData:
 
 
 @dataclass(frozen=True)
+class StarbaseValueWeightsData:
+    """Metal-normalized resource weights for Starbase marginal-output valuation."""
+
+    pig_iron: float = field(default=1.0, metadata=OPT)
+    metal: float = field(default=1.0, metadata=OPT)
+    kryptonite: float = field(default=1.0, metadata=OPT)
+    spice: float = field(default=1.0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class StarbaseValueStatusData:
+    """Live Starbase marginal-output resource valuation summary on `/dashboard`."""
+
+    active: bool = field(default=False, metadata=OPT)
+    weights: StarbaseValueWeightsData = field(default_factory=StarbaseValueWeightsData, metadata=OPT)
+    smeltable_share: float = field(default=1.0, metadata=OPT)
+    window_hours: float = field(default=168.0, metadata=OPT)
+    binding_resource: str | None = field(default=None, metadata=OPT)
+    reason: str | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
 class StarbaseStatusData:
     """Imperial starbase construction program snapshot for `/dashboard` and `/bot_status`."""
 

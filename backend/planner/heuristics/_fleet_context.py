@@ -66,6 +66,7 @@ class _DebrisEntry:
     owner: str
     pname: str
     known_debris: int
+    debris_res: Resources | None = None
 
 
 @dataclass(frozen=True)

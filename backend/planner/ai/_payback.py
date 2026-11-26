@@ -21,6 +21,7 @@ from backend.planner._starbase_prices import (
 from backend.planner.ai._end_date import effective_payback_window_hours
 from backend.planner.ai._sim_types import SimulatorView, Vec4, int_mapping
 from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
+from backend.planner.ai._starbase_payback_value import step_effective_cost_value
 from backend.planner.config_optimizer import (
     PRODUCTION_FLOW_KEYS,
     RESOURCE_KEYS,
@@ -232,7 +233,7 @@ def step_passes_payback(
     """Check whether ``step`` satisfies ``payback_window_hours`` under ``sim.price_weights``."""
     w = sim.price_weights
     added = w[0] * gain[0] + w[1] * gain[1] + w[2] * gain[2] + w[3] * gain[3]
-    price = w[0] * cost[0] + w[1] * cost[1] + w[2] * cost[2] + w[3] * cost[3]
+    price = step_effective_cost_value(sim, step, cost, w)
     pb_hours = evaluate_payback_hours(duration_hours=duration_hours, price=price, added=added)
     if sim.payback_window_hours <= 0.0 or not sim.is_economy_step[step] or sim.is_teleporter_exempt[step]:
         return True, pb_hours

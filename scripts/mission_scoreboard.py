@@ -62,6 +62,11 @@ from scripts._mission_scoreboard_metrics import (  # noqa: E402
     slots_for_day,
     starbases_for_day,
 )
+from scripts._mission_scoreboard_weights import (  # noqa: E402
+    build_day_income_record,
+    format_day_income_and_raids,
+    resolve_scoreboard_starbase_weights,
+)
 from scripts._plan_outcomes_metrics import RESOURCES, PageSample, Period, SeriesRow  # noqa: E402
 
 LOG = logging.getLogger("mission_scoreboard")
@@ -134,8 +139,10 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             income_span,
         ),
         "loot": (
-            "SELECT hour_bucket, stolen_total, recycled_total FROM loot_recycle_hourly "
-            "WHERE hour_bucket >= %s AND hour_bucket < %s ORDER BY hour_bucket",
+            "SELECT hour_bucket, stolen_total, recycled_total, "
+            "stolen_pig_iron, stolen_metal, stolen_kryptonite, stolen_spice, "
+            "recycled_pig_iron, recycled_metal, recycled_kryptonite, recycled_spice "
+            "FROM loot_recycle_hourly WHERE hour_bucket >= %s AND hour_bucket < %s ORDER BY hour_bucket",
             income_span,
         ),
         "battles": (
@@ -196,6 +203,10 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
         ),
         "config_history": (
             "SELECT id, ts, config_json::text FROM config_history WHERE ts < %s ORDER BY id",
+            until_only,
+        ),
+        "latest_snapshot": (
+            "SELECT state_json::text FROM state_snapshots WHERE ts < %s ORDER BY ts DESC, id DESC LIMIT 1",
             until_only,
         ),
     }
@@ -366,7 +377,26 @@ def _unpack_battles_series_loot(
         (_f(r[0], 0.0), int(_f(r[1], 0.0)), _f(r[2], 0.0), _f(r[3], 0.0), _f(r[4], 0.0), _f(r[5], 0.0))
         for r in raw["series"]
     ]
-    loot: list[LootBucketRow] = [(_f(r[0], 0.0), _f(r[1], 0.0), _f(r[2], 0.0)) for r in raw["loot"]]
+    loot: list[LootBucketRow] = []
+    for r in raw["loot"]:
+        if len(r) >= 11:
+            loot.append(
+                (
+                    _f(r[0], 0.0),
+                    _f(r[1], 0.0),
+                    _f(r[2], 0.0),
+                    _f(r[3], 0.0),
+                    _f(r[4], 0.0),
+                    _f(r[5], 0.0),
+                    _f(r[6], 0.0),
+                    _f(r[7], 0.0),
+                    _f(r[8], 0.0),
+                    _f(r[9], 0.0),
+                    _f(r[10], 0.0),
+                )
+            )
+        else:
+            loot.append((_f(r[0], 0.0), _f(r[1], 0.0), _f(r[2], 0.0)))
     battles: list[BattleRow] = [
         (_f(r[0], 0.0), str(r[1] or ""), _f(r[2], 0.0), _f(r[3], 0.0), _f(r[4], 0.0), _f(r[5], 0.0), _f(r[6], 0.0))
         for r in raw["battles"]
@@ -374,7 +404,13 @@ def _unpack_battles_series_loot(
     return series, loot, battles
 
 
-def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -> dict[str, object]:
+def build_scoreboard(
+    conn: _ConnLike,
+    days: Sequence[Period],
+    *,
+    until: float,
+    weights: Mapping[str, float] | None = None,
+) -> dict[str, object]:
     """Compute the per-UTC-day mission scoreboard and rolling gate economics from one read-only pass."""
     from backend.core import catalog as game_data
 
@@ -397,24 +433,31 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
         (int(_f(r[0], 0.0)), _f(r[1], 0.0), _json_obj(r[2])) for r in raw["config_history"]
     ]
     manual_changes, hydrations = extract_manual_config_changes(cfg_rows)
-
-    win_inc = running_income_stats(series, loot, Period("income_window", min(lo, hi - 86_400.0), hi))
+    sb_value_info, eff_weights = resolve_scoreboard_starbase_weights(
+        raw, cfg_rows, until=until, explicit_weights=weights
+    )
+    win_inc = running_income_stats(
+        series, loot, Period("income_window", min(lo, hi - 86_400.0), hi), weights=eff_weights
+    )
     day_out: list[dict[str, object]] = []
     for day in days:
-        inc = running_income_stats(series, loot, day)
+        inc = running_income_stats(series, loot, day, weights=eff_weights)
         pg = pages_with_galaxy_for_period(page_samples, gscan_ts, day, running_hours=inc["running_hours"])
-        pg_total = _f(pg.get("total"))
-        fleet_run_h = win_inc["fleet_per_running_hour"]
-        if not math.isfinite(fleet_run_h):
-            fleet_run_h = inc["fleet_per_running_hour"]
-        total_run_h = win_inc["total_per_running_hour"]
-        if not math.isfinite(total_run_h):
-            total_run_h = inc["total_per_running_hour"]
+        fleet_run_h = (
+            win_inc["fleet_per_running_hour"]
+            if math.isfinite(win_inc["fleet_per_running_hour"])
+            else inc["fleet_per_running_hour"]
+        )
+        total_run_h = (
+            win_inc["total_per_running_hour"]
+            if math.isfinite(win_inc["total_per_running_hour"])
+            else inc["total_per_running_hour"]
+        )
         gt = gates_for_period(
             intervals,
             all_action_ts,
             day,
-            pages_total=pg_total,
+            pages_total=_f(pg.get("total")),
             fleet_income_per_run_h=fleet_run_h,
             total_income_per_run_h=total_run_h,
         )
@@ -425,19 +468,15 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "end": day.end,
                 "hours": day.hours,
                 "running_hours": inc["running_hours"],
-                "income_per_running_hour": {
-                    "mines": inc["mines_per_running_hour"],
-                    "fleet": inc["fleet_per_running_hour"],
-                    "total": inc["total_per_running_hour"],
-                },
+                "income_per_running_hour": build_day_income_record(inc),
                 "starbases": starbases_for_day(sb_orders, sb_samples, day),
-                "raids": raids_for_day(attack_ts, battles, day),
+                "raids": raids_for_day(attack_ts, battles, day, weights=eff_weights),
                 "builders": builder_waits_for_day(colonies, bindings, day),
                 "pages": pg,
                 "galaxy_views": galaxy_views_for_period(galaxy_page_samples, day),
                 "gates": gt,
                 "slots": slots_for_day(slot_samples, day),
-                "hub_logistics": hub_logistics_for_day(transports, day),
+                "hub_logistics": hub_logistics_for_day(transports, day, weights=eff_weights),
                 "commander_flow": commander_flow_for_day(
                     non_sweep_action_ts,
                     attack_ts,
@@ -453,6 +492,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     return {
         "since": lo,
         "until": until,
+        "starbase_value_weights": sb_value_info,
         "gate_economics": gate_economics_summary(
             page_samples, gscan_ts, intervals, all_action_ts, series, loot, since=lo, until=until
         ),
@@ -489,6 +529,14 @@ def _format_header(scoreboard: Mapping[str, object]) -> list[str]:
         f"  G5 clean settings streak     {_num(streak.get('clean_days'), digits=2)} d without hand-changed settings "
         f"(last: {last_txt}; {int(_f(scoreboard.get('schema_hydrations'), 0.0))} boot hydrations ignored)",
     ]
+    sv = _json_obj(scoreboard.get("starbase_value_weights"))
+    if sv:
+        sv_w = _json_float_map(sv.get("weights"))
+        sv_state = f"binding={sv.get('binding') or '-'}" if bool(sv.get("active")) else "neutral 1:1:1:1"
+        lines.append(
+            f"  starbase value weights       P={sv_w.get('pig_iron', 1.0):.2f} M={sv_w.get('metal', 1.0):.2f} "
+            f"K={sv_w.get('kryptonite', 1.0):.2f} S={sv_w.get('spice', 1.0):.2f} ({sv_state})"
+        )
     ge = _json_obj(scoreboard.get("gate_economics"))
     if bool(ge.get("has_page_ledger")):
         lines += [
@@ -522,6 +570,7 @@ def _top_missing_key(col: Mapping[str, object]) -> str:
 def _format_day(rec: Mapping[str, object]) -> list[str]:
     start = dt.datetime.fromtimestamp(_f(rec.get("start"), 0.0), dt.timezone.utc)
     end = dt.datetime.fromtimestamp(_f(rec.get("end"), 0.0), dt.timezone.utc)
+    inc = _json_obj(rec.get("income_per_running_hour"))
     sb = _json_obj(rec.get("starbases"))
     raids = _json_obj(rec.get("raids"))
     bld = _json_obj(rec.get("builders"))
@@ -532,13 +581,6 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
     cf = _json_obj(rec.get("commander_flow"))
     ms = _json_obj(rec.get("manual_settings"))
 
-    docked = "-" if sb.get("docked_end") is None else str(int(_f(sb.get("docked_end"), 0.0)))
-    sb_tail = (
-        f"in flight {int(_f(sb.get('in_flight_end'), 0.0))}, queued {int(_f(sb.get('queued_end'), 0.0))}, "
-        f"{sb.get('phase_end') or '-'}"
-        if sb.get("docked_end") is not None
-        else "-"
-    )
     by_p = _json_obj(pg.get("by_purpose"))
     top_pages = ", ".join(f"{k} {int(_f(v, 0.0)):,}" for k, v in list(by_p.items())[:8]) or "-"
     pg_line = (
@@ -576,12 +618,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
     return [
         f"{rec.get('date')}: {start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M} UTC, "
         f"{_num(rec.get('hours'), digits=1)} h ({_num(rec.get('running_hours'), digits=1)} h running)",
-        f"  starbases                    ordered {int(_f(sb.get('ordered'), 0.0))}, "
-        f"finished {int(_f(sb.get('finished'), 0.0))}, docked {docked} ({sb_tail}); "
-        f"idle funded {_num(sb.get('idle_funded_hours'), digits=2)} h",
-        f"  raids & loot                 {_num(raids.get('loot_total'), scale=1e6, digits=2, suffix='M')} loot "
-        f"({_num(raids.get('loot_per_win'))}/win); won {int(_f(raids.get('battles_won'), 0.0))}, "
-        f"lost {int(_f(raids.get('battles_lost'), 0.0))}; {int(_f(raids.get('attacks_launched'), 0.0))} attacks launched",
+        *format_day_income_and_raids(inc, sb, raids),
         f"  builder waits                {_num(bld.get('wait_share'), scale=0.01, digits=1, suffix='%')} waiting "
         f"(+{_num(bld.get('inbound_wait_share'), scale=0.01, digits=1, suffix='%')} inbound), "
         f"worst {bld.get('worst_colony') or '-'} {_num(bld.get('max_colony_wait_share'), scale=0.01, digits=1, suffix='%')} "
@@ -601,10 +638,12 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"cap {_num(sl.get('low_cap_mean'), digits=0)}){ev_tail} of {_num(sl.get('max_slots_mean'), digits=0)}; "
         f"missions {mission_txt}",
         f"  hub loans & convoys          loans {int(_f(hub.get('loans'), 0.0))} "
-        f"({_num(hub.get('loans_cargo_total'), scale=1e6, digits=2, suffix='M')}, "
+        f"({_num(hub.get('loans_cargo_total'), scale=1e6, digits=2, suffix='M')} / "
+        f"{_num(hub.get('loans_cargo_weighted_meq'), scale=1e6, digits=2, suffix='M')} M-eq, "
         f"{int(_f(hub.get('loans_returned_within_6h'), 0.0))} returned <=6h); "
         f"convoys {int(_f(hub.get('convoys'), 0.0))} "
-        f"({_num(hub.get('convoys_cargo_total'), scale=1e6, digits=2, suffix='M')}); "
+        f"({_num(hub.get('convoys_cargo_total'), scale=1e6, digits=2, suffix='M')} / "
+        f"{_num(hub.get('convoys_cargo_weighted_meq'), scale=1e6, digits=2, suffix='M')} M-eq); "
         f"other {int(_f(hub.get('other_transports'), 0.0))}",
         f"  commander flow               {_num(cf.get('actions_per_hour'), digits=1)} acts/h, "
         f"{_num(cf.get('raids_per_hour'), digits=1)} raids/h; "

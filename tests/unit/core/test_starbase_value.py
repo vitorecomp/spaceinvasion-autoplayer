@@ -328,10 +328,25 @@ def test_compute_state_starbase_value_uses_account_end_utc_horizon() -> None:
     res_30d = compute_state_starbase_value(st, StrategyConfig(max_planets=2, account_end_utc=end_30d), now_ts=BASE_TS)
     assert res_30d.window_hours == pytest.approx(DEFAULT_STARBASE_WINDOW_HOURS)
 
-    # Past account_end_utc -> 0.0h stock-only evaluation (hub has 30M M / 10M K -> K binds!).
+    # Past account_end_utc -> 0.0h stock-only evaluation; remaining_starbase_cap == 0 saturates K & S (#633).
     end_past = datetime.fromtimestamp(BASE_TS - 3600.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     res_past = compute_state_starbase_value(st, StrategyConfig(max_planets=2, account_end_utc=end_past), now_ts=BASE_TS)
     assert res_past.active is True
     assert res_past.window_hours == 0.0
-    assert res_past.weights.kryptonite > res_past.weights.metal
+    assert res_past.meta["remaining_starbase_cap"] == 0
+    assert res_past.meta["kryptonite_cap_saturated"] is True
+    assert res_past.meta["spice_cap_saturated"] is True
+    assert res_past.weights.kryptonite == 0.0
+    assert res_past.weights.spice == 0.0
     assert res_past.weights.pig_iron == 0.0
+    assert res_past.weights.metal == 1.0
+
+    # With remaining_starbase_cap > stock capacity, 0.0h stock-only still lets K bind (30M M / 10M K -> K binds!).
+    res_past_uncapped = compute_state_starbase_value(
+        st,
+        StrategyConfig(max_planets=2, account_end_utc=end_past),
+        now_ts=BASE_TS,
+        remaining_starbase_cap=20,
+    )
+    assert res_past_uncapped.weights.kryptonite > res_past_uncapped.weights.metal
+    assert res_past_uncapped.weights.pig_iron == 0.0

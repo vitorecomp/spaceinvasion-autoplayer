@@ -24,6 +24,10 @@ from backend.runtime.bridge._views_cache import (
     resolve_cached_static_for_dashboard,
 )
 from backend.runtime.bridge._views_health import ViewHooks, build_dashboard_embedded_health
+from backend.runtime.bridge._views_starbase_value import (
+    build_dashboard_starbase_value,
+    prepare_dashboard_economy_and_weighted_views,
+)
 from backend.runtime.bridge._views_telemetry import (
     build_planner_status_for_dashboard,
     compute_current_hourly_production,
@@ -45,7 +49,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
     (
         "state config plan action_graph building_resource_requests manual_queue notifications "
         "transmitter_status building_upgrades synth_status universe_status game_statistics "
-        "starbases space_pass_status specialization merchant_status teleporter operator_alerts latest_gate "
+        "starbases starbase_value space_pass_status specialization merchant_status teleporter operator_alerts latest_gate "
         "galaxy_sweep universe_research_max current_hourly_production loot_recycle_summary "
         "optimizer_summary config_optimizer_goals buildings_eta planet_economies furnace_toggles_24h "
         "commander_flow combat ranking db_summary planner_status custom_planet_names"
@@ -116,6 +120,7 @@ def _assemble_dashboard_envelope(
             "merchant_status": get_merchant_public_status(ctx),
             "game_statistics": game_stats,
             "starbases": summarize_starbases(dash_state, ctx.strategy_config, ai_planner_summary=ai_sum),
+            "starbase_value": build_dashboard_starbase_value(dash_state, ctx.strategy_config),
             "space_pass_status": get_space_pass_status(ctx),
             "specialization": get_specialization_dashboard_status(ctx),
             "teleporter": get_teleporter_status(ctx),
@@ -142,16 +147,8 @@ def _assemble_dashboard_result(
     ui_assets_clean = sanitize_json_dict(compute_ui_assets_state())
     co_goals_raw = hooks.on_get_co_building_goals() if hooks.on_get_co_building_goals is not None else None
     toggles_raw = hooks.on_get_furnace_toggles_24h() if hooks.on_get_furnace_toggles_24h is not None else {}
-    toggles_24h = {str(int(k)): max(0, int(v)) for k, v in sorted(toggles_raw.items()) if int(k) > 0 and int(v) > 0}
-    raw_econ = static_val.get("planet_economies", {})
-    planet_economies = (
-        {
-            str(pid_k): {**dict(econ_v), "furnace_toggles_24h": toggles_24h.get(str(pid_k), 0)}
-            for pid_k, econ_v in raw_econ.items()
-            if isinstance(econ_v, Mapping)
-        }
-        if isinstance(raw_econ, Mapping)
-        else {}
+    toggles_24h, planet_economies, cur_prod_out, lr_sum_out = prepare_dashboard_economy_and_weighted_views(
+        envelope, static_val, current_hourly_prod, loot_rec, toggles_raw
     )
     return {
         "ok": envelope["ok"],
@@ -180,6 +177,7 @@ def _assemble_dashboard_result(
         "merchant_status": envelope["merchant_status"],
         "game_statistics": envelope["game_statistics"],
         "starbases": envelope["starbases"],
+        "starbase_value": envelope["starbase_value"],
         "space_pass_status": envelope["space_pass_status"],
         "specialization": envelope["specialization"],
         "teleporter": envelope["teleporter"],
@@ -189,9 +187,9 @@ def _assemble_dashboard_result(
         "galaxy_sweep": envelope["galaxy_sweep"],
         "universe_research_max": envelope["universe_research_max"],
         "hourly_production_history": hourly_prod_hist,
-        "current_hourly_production": current_hourly_prod,
+        "current_hourly_production": cur_prod_out,
         "loot_recycle_history": loot_rec.get("history", []),
-        "loot_recycle_summary": loot_rec.get("summary", {}),
+        "loot_recycle_summary": lr_sum_out,
         "optimizer_summary": envelope["optimizer_summary"],
         "config_optimizer_goals": sanitize_finite_json(co_goals_raw),
         "buildings_eta": static_val.get("buildings_eta"),

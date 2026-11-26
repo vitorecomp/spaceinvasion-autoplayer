@@ -196,6 +196,7 @@ class HourlyProductionPoint:
     recorded_at: float = field(default=0.0, metadata=OPT)
     planet_count: int = field(default=0, metadata=OPT)
     active_builders: int = field(default=0, metadata=OPT)
+    weighted_meq_per_hour: float | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)
@@ -241,6 +242,9 @@ class LootRecycleSummary:
     recycled_metal: float = field(default=0.0, metadata=OPT)
     recycled_kryptonite: float = field(default=0.0, metadata=OPT)
     recycled_spice: float = field(default=0.0, metadata=OPT)
+    total_stolen_weighted_meq: float | None = field(default=None, metadata=OPT)
+    total_recycled_weighted_meq: float | None = field(default=None, metadata=OPT)
+    grand_total_weighted_meq: float | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)

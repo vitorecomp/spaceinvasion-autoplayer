@@ -28,6 +28,10 @@ from backend.planner.ai._payback import (
 )
 from backend.planner.ai._problem_queues import TravelLawConfigLike, travel_law_settings_effective_key
 from backend.planner.ai._sim_types import Vec4
+from backend.planner.ai._starbase_payback_value import (
+    StarbaseValueConfigLike,
+    starbase_value_settings_effective_key,
+)
 from backend.planner.ai._types import (
     DEFAULT_AI_PLANNER_PARAMS,
     DEFAULT_MEDIAN_ROUND_TRIP_SECONDS,
@@ -87,6 +91,10 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
     merged["ai_pig_build_value_enabled"] = safe_cfg_bool(merged.get("ai_pig_build_value_enabled"), True)
     merged["ai_slot_saturation_enabled"] = safe_cfg_bool(merged.get("ai_slot_saturation_enabled"), True)
     merged["ai_accelerator_payback_enabled"] = safe_cfg_bool(merged.get("ai_accelerator_payback_enabled"), True)
+    if "starbase_value_enabled" in merged or (
+        isinstance(raw_params, Mapping) and "starbase_value_enabled" in raw_params
+    ):
+        merged["starbase_value_enabled"] = safe_cfg_bool(merged.get("starbase_value_enabled"), True)
     merged["planner_valuation"] = normalize_planner_valuation(merged.get("planner_valuation"))
     merged["payback_window_days"] = min(
         365.0, max(0.0, coerce_finite_float(merged.get("payback_window_days"), DEFAULT_PAYBACK_WINDOW_DAYS))
@@ -238,6 +246,8 @@ def sync_ai_policy_params(target: dict[str, object], cfg: object, active_ai: Map
         target["ai_slot_saturation_enabled"] = slot_saturation_settings_effective_key(cfg)
     if isinstance(cfg, AcceleratorPaybackConfigLike):
         target["ai_accelerator_payback_enabled"] = accelerator_payback_settings_effective_key(cfg)
+    if isinstance(cfg, StarbaseValueConfigLike):
+        target["starbase_value_enabled"] = starbase_value_settings_effective_key(cfg)
     sync_end_date_into_params(target, cfg)
     prev_prices = extract_prev_starbase_prices(active_ai)
     if prev_prices is not None:
@@ -305,4 +315,6 @@ def detect_ai_config_drift(eff_cfg: object, meta_p: object) -> str | None:
         return "accelerator_payback_config_changed"
     if account_end_settings_effective_key(eff_cfg) != account_end_settings_effective_key(meta_p):
         return "end_date_config_changed"
+    if starbase_value_settings_effective_key(eff_cfg) != starbase_value_settings_effective_key(meta_p):
+        return "starbase_value_config_changed"
     return None

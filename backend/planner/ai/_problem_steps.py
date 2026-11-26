@@ -203,7 +203,13 @@ def generate_and_validate_steps(
         central_planet=central_planet,
         base_hours=base_hours,
     )
-    add_solar_ship_steps(steps, problem_planets, append_step_fn=_append_step, speedup=speedup)
+    add_solar_ship_steps(
+        steps,
+        problem_planets,
+        append_step_fn=_append_step,
+        speedup=speedup,
+        r2_now=coerce_int(research_now.get("r2"), 0),
+    )
     _validate_step_reachability(steps, problem_planets, research_target)
     return steps
 

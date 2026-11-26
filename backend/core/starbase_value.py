@@ -171,48 +171,41 @@ def _apply_hysteresis(
     weight_cap: float,
     deadband: float,
     alpha: float,
+    k_sat: bool = False,
+    s_sat: bool = False,
 ) -> tuple[StarbaseValueWeights, bool, bool]:
     prev = coerce_resource_weights(prev_raw)
     if prev is None or prev.metal <= 0.0:
         return raw, False, False
     scale = prev.metal
-    pm = 1.0
-    pp = prev.pig_iron / scale
-    pk = prev.kryptonite / scale
-    ps = prev.spice / scale
-
+    pm, pp, pk, ps = 1.0, prev.pig_iron / scale, prev.kryptonite / scale, prev.spice / scale
     db = max(0.0, float(deadband))
+    force_zero = (k_sat and pk > 0.0) or (s_sat and ps > 0.0)
     within = (
-        abs(raw.pig_iron - pp) <= db * max(1.0, pp)
+        not force_zero
+        and abs(raw.pig_iron - pp) <= db * max(1.0, pp)
         and abs(raw.kryptonite - pk) <= db * max(1.0, pk)
         and abs(raw.spice - ps) <= db * max(1.0, ps)
     )
     if within:
         return (
-            StarbaseValueWeights(
-                pig_iron=round(pp, 6),
-                metal=pm,
-                kryptonite=round(pk, 6),
-                spice=round(ps, 6),
-            ),
+            StarbaseValueWeights(pig_iron=round(pp, 6), metal=pm, kryptonite=round(pk, 6), spice=round(ps, 6)),
             False,
             True,
         )
 
     a = max(0.0, min(1.0, float(alpha)))
-    bp = a * raw.pig_iron + (1.0 - a) * pp
+    bp = max(0.0, min(0.5, a * raw.pig_iron + (1.0 - a) * pp))
     if raw.pig_iron <= 0.0 and bp < 1e-4:
         bp = 0.0
-    bk = max(STARBASE_VALUE_WEIGHT_FLOORS["kryptonite"], min(weight_cap, a * raw.kryptonite + (1.0 - a) * pk))
-    bs = max(STARBASE_VALUE_WEIGHT_FLOORS["spice"], min(weight_cap, a * raw.spice + (1.0 - a) * ps))
-    bp = max(0.0, min(0.5, bp))
+    bk = (
+        0.0
+        if k_sat
+        else max(STARBASE_VALUE_WEIGHT_FLOORS["kryptonite"], min(weight_cap, a * raw.kryptonite + (1.0 - a) * pk))
+    )
+    bs = 0.0 if s_sat else max(STARBASE_VALUE_WEIGHT_FLOORS["spice"], min(weight_cap, a * raw.spice + (1.0 - a) * ps))
     return (
-        StarbaseValueWeights(
-            pig_iron=round(bp, 6),
-            metal=1.0,
-            kryptonite=round(bk, 6),
-            spice=round(bs, 6),
-        ),
+        StarbaseValueWeights(pig_iron=round(bp, 6), metal=1.0, kryptonite=round(bk, 6), spice=round(bs, 6)),
         True,
         False,
     )
@@ -228,9 +221,11 @@ def _compute_raw_starbase_weights(
     empire_spare_pig_stock: float,
     colony_p01_need: object,
     hub_lendable: object,
+    empire_stock: object,
+    remaining_starbase_cap: int | None,
     gamma: float,
     weight_cap: float,
-) -> tuple[StarbaseValueWeights, float, dict[str, object]]:
+) -> tuple[StarbaseValueWeights, float, bool, bool, dict[str, object]]:
     _, stock_m, stock_k, stock_s = _extract_bundle_4(hub_stock)
     _, inflow_m, inflow_k, inflow_s = _extract_bundle_4(hub_inflow_per_hour)
     _, need_m, need_k, need_s = _extract_bundle_4(colony_p01_need)
@@ -257,8 +252,15 @@ def _compute_raw_starbase_weights(
     raw_s = (float(STARBASE_RECIPE_COST["metal"]) / float(STARBASE_RECIPE_COST["spice"])) * _clamp_ratio_power(
         units["spice"] / u_m, eff_gamma
     )
-    w_k = max(STARBASE_VALUE_WEIGHT_FLOORS["kryptonite"], min(weight_cap, raw_k))
-    w_s = max(STARBASE_VALUE_WEIGHT_FLOORS["spice"], min(weight_cap, raw_s))
+    k_sat = s_sat = False
+    cap_rem: int | None = None
+    if remaining_starbase_cap is not None and not isinstance(remaining_starbase_cap, bool):
+        cap_rem = max(0, int(remaining_starbase_cap))
+        _, _, emp_k, emp_s = _extract_bundle_4(empire_stock if empire_stock is not None else hub_stock)
+        k_sat = emp_k >= float(cap_rem) * float(STARBASE_RECIPE_COST["kryptonite"])
+        s_sat = emp_s >= float(cap_rem) * float(STARBASE_RECIPE_COST["spice"])
+    w_k = 0.0 if k_sat else max(STARBASE_VALUE_WEIGHT_FLOORS["kryptonite"], min(weight_cap, raw_k))
+    w_s = 0.0 if s_sat else max(STARBASE_VALUE_WEIGHT_FLOORS["spice"], min(weight_cap, raw_s))
 
     furn_cap = _clean_nonneg_float(empire_furnace_pig_cap_per_hour, 0.0)
     gross_pig = _clean_nonneg_float(empire_gross_pig_per_hour, 0.0)
@@ -266,8 +268,7 @@ def _compute_raw_starbase_weights(
     if furn_cap > 0.0:
         if eff_w > 0.0:
             cap_window = furn_cap * eff_w
-            committed_pig = gross_pig * eff_w + spare_pig
-            smeltable_share = max(0.0, min(1.0, (cap_window - committed_pig) / cap_window))
+            smeltable_share = max(0.0, min(1.0, (cap_window - (gross_pig * eff_w + spare_pig)) / cap_window))
         else:
             smeltable_share = max(0.0, min(1.0, (furn_cap - gross_pig) / furn_cap))
     else:
@@ -285,8 +286,11 @@ def _compute_raw_starbase_weights(
         "starbase_units": {rk: round(units[rk], 4) for rk in STARBASE_RESOURCE_KEYS},
         "unmet_colony_p01": {rk: round(unmet[rk], 2) for rk in STARBASE_RESOURCE_KEYS},
         "raw_weights": raw_weights.as_mapping(),
+        "kryptonite_cap_saturated": k_sat,
+        "spice_cap_saturated": s_sat,
+        "remaining_starbase_cap": cap_rem,
     }
-    return raw_weights, smeltable_share, meta
+    return raw_weights, smeltable_share, k_sat, s_sat, meta
 
 
 def starbase_value_weights(
@@ -302,6 +306,8 @@ def starbase_value_weights(
     empire_spare_pig_stock: float = 0.0,
     colony_p01_need: object = None,
     hub_lendable: object = None,
+    empire_stock: object = None,
+    remaining_starbase_cap: int | None = None,
     prev_weights: StarbaseValueWeights | Mapping[str, float] | Sequence[float] | None = None,
     gamma: float = STARBASE_VALUE_GAMMA,
     weight_cap: float = STARBASE_VALUE_WEIGHT_CAP,
@@ -330,7 +336,7 @@ def starbase_value_weights(
             meta={"reason": reason},
         )
     eff_cap = max(1.0, _clean_nonneg_float(weight_cap, STARBASE_VALUE_WEIGHT_CAP))
-    raw_weights, smeltable_share, meta = _compute_raw_starbase_weights(
+    raw_weights, smeltable_share, k_sat, s_sat, meta = _compute_raw_starbase_weights(
         eff_w=eff_w,
         hub_stock=hub_stock,
         hub_inflow_per_hour=hub_inflow_per_hour,
@@ -339,11 +345,19 @@ def starbase_value_weights(
         empire_spare_pig_stock=empire_spare_pig_stock,
         colony_p01_need=colony_p01_need,
         hub_lendable=hub_lendable,
+        empire_stock=empire_stock,
+        remaining_starbase_cap=remaining_starbase_cap,
         gamma=gamma,
         weight_cap=eff_cap,
     )
     final_weights, blended, deadband_held = _apply_hysteresis(
-        raw_weights, prev_weights, weight_cap=eff_cap, deadband=deadband, alpha=alpha
+        raw_weights,
+        prev_weights,
+        weight_cap=eff_cap,
+        deadband=deadband,
+        alpha=alpha,
+        k_sat=k_sat,
+        s_sat=s_sat,
     )
     meta["blended_with_previous"] = blended
     meta["deadband_held"] = deadband_held

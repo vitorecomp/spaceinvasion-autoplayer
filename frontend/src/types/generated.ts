@@ -156,6 +156,7 @@ export interface HourlyProductionPoint {
   recorded_at?: number;
   planet_count?: number;
   active_builders?: number;
+  weighted_meq_per_hour?: number | null;
   [key: string]: any;
 }
 
@@ -193,6 +194,9 @@ export interface LootRecycleSummary {
   recycled_metal?: number;
   recycled_kryptonite?: number;
   recycled_spice?: number;
+  total_stolen_weighted_meq?: number | null;
+  total_recycled_weighted_meq?: number | null;
+  grand_total_weighted_meq?: number | null;
   [key: string]: any;
 }
 
@@ -1766,6 +1770,22 @@ export interface StarbaseStatusData {
   expected_starbases_at_end?: number | null;
 }
 
+export interface StarbaseValueWeightsData {
+  pig_iron?: number;
+  metal?: number;
+  kryptonite?: number;
+  spice?: number;
+}
+
+export interface StarbaseValueStatusData {
+  active?: boolean;
+  weights?: StarbaseValueWeightsData;
+  smeltable_share?: number;
+  window_hours?: number;
+  binding_resource?: string | null;
+  reason?: string | null;
+}
+
 export interface AlienStatusHoleData {
   hole_id: number;
   galaxy: number;
@@ -2006,6 +2026,7 @@ export interface DashboardPayload {
   alien_status?: AlienStatusData;
   merchant_status?: MerchantStatusData;
   starbases?: StarbaseStatusData;
+  starbase_value?: StarbaseValueStatusData | null;
   space_pass_status?: SpacePassStatusPayload | null;
   specialization?: SpecializationStatusData | null;
   teleporter?: TeleporterStatusData;
