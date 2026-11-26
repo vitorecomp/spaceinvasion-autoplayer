@@ -13,6 +13,7 @@ from backend.core.page_purpose import command_context
 from backend.planner import ai as ai_mod
 from backend.planner import config_optimizer as co_mod
 from backend.planner.ai._runner_params import sync_ai_policy_params
+from backend.planner.ai._value_plan_prices import VALUE_PLAN_CONTEXT_PARAM_KEY
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
@@ -49,6 +50,7 @@ from backend.runtime.bridge._planner_jobs_telemetry import (
     snapshot_attack_history,
     snapshot_universe_research_max_map,
 )
+from backend.runtime.bridge._value_plan import attach_value_plan_context, note_value_plan_result
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -212,23 +214,18 @@ def _run_ai_planner_worker(
             )
         else:
             telemetry = ai_mod.compute_attack_telemetry(raid_rows, message_rows, state=display_state)
-        if supports_kwarg(ai_mod.run_ai_planner, "starbase_config"):
-            res = ai_mod.run_ai_planner(
-                display_state,
-                eff_target,
-                attack_telemetry=telemetry,
-                params=base_params,
-                progress_cb=_progress,
-                starbase_config=cfg,
-            )
-        else:
-            res = ai_mod.run_ai_planner(
-                display_state,
-                eff_target,
-                attack_telemetry=telemetry,
-                params=base_params,
-                progress_cb=_progress,
-            )
+        run_params = attach_value_plan_context(ctx, display_state, base_params)
+        run_kw: dict[str, object] = (
+            {"starbase_config": cfg} if supports_kwarg(ai_mod.run_ai_planner, "starbase_config") else {}
+        )
+        res = ai_mod.run_ai_planner(
+            display_state,
+            eff_target,
+            attack_telemetry=telemetry,
+            params=run_params,
+            progress_cb=_progress,
+            **run_kw,
+        )
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
         run_id = persist_ai_planner_result(
             ctx,
@@ -239,6 +236,7 @@ def _run_ai_planner_worker(
             elapsed_ms=elapsed_ms,
             on_publish_snapshot=None,
         )
+        note_value_plan_result(ctx, res)
         if handoff_base is not None:
             reset_auto_handoff_failures(ctx)
         final_job, _ = finish_job_record(ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, run_id=run_id)
@@ -285,7 +283,11 @@ def resolve_ai_job_params(
     sync_ai_policy_params(base_params, cfg, active_ai)
     if isinstance(params, Mapping):
         base_params.update(dict(params))
-    persisted_params = {k: v for k, v in base_params.items() if k not in ("warm_start_genes", "prev_starbase_prices")}
+    persisted_params = {
+        k: v
+        for k, v in base_params.items()
+        if k not in ("warm_start_genes", "prev_starbase_prices", VALUE_PLAN_CONTEXT_PARAM_KEY)
+    }
     return target_config, config_run_id, base_params, persisted_params
 
 

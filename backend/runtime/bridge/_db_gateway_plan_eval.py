@@ -12,8 +12,10 @@ from backend.db.queries import (
     query_galaxy_scan_count_since,
     query_hub_ship_inflow_hourly,
     query_latest_runtime_event,
+    query_realized_furnace_duty,
     query_recent_own_battle_debris_systems,
 )
+from backend.db.queries.furnace_duty import FurnaceDutySummary
 from backend.db.queries.hub_ledger import HubShipInflowSeries
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _loads_dict, _loads_list
 
@@ -162,6 +164,19 @@ class _PlanEvalGatewayMixin(_GatewayCore):
         with self._store.session() as session:
             return query_hub_ship_inflow_hourly(
                 session, since_ts=since_ts, until_ts=until_ts, bucket_seconds=3600, hub_planet_id=hub_planet_id
+            )
+
+    def get_realized_furnace_duty(
+        self, *, since_ts: float, until_ts: float, half_life_hours: float = 72.0, speedup_factor: float = 1.0
+    ) -> FurnaceDutySummary:
+        """Return capacity-weighted EWMA realized Blast furnace duty across normal planets."""
+        with self._store.session() as session:
+            return query_realized_furnace_duty(
+                session,
+                since_ts=since_ts,
+                until_ts=until_ts,
+                half_life_hours=half_life_hours,
+                speedup_factor=speedup_factor,
             )
 
 

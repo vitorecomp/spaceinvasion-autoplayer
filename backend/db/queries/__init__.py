@@ -30,6 +30,12 @@ from backend.db.queries.dashboard import (
     query_db_summary,
     query_db_verify,
 )
+from backend.db.queries.furnace_duty import (
+    FurnaceDutySample,
+    FurnaceDutySummary,
+    compute_realized_furnace_duty,
+    query_realized_furnace_duty,
+)
 from backend.db.queries.galaxy import query_galaxy_coverage, query_galaxy_sector_intel
 from backend.db.queries.galaxy_detailed import query_galaxy_sector_intel_detailed
 from backend.db.queries.gateway_reads import (
@@ -87,6 +93,8 @@ __all__ = [
     "ColonyAttemptCoordSummary",
     "ColonyAttemptsSummary",
     "EVENT_SWEEP_DEFERRED_TICK",
+    "FurnaceDutySample",
+    "FurnaceDutySummary",
     "GAME_REQUIRED_TABLES",
     "GameMessageBackfillRow",
     "GameMessageBackfillUpdate",
@@ -103,6 +111,7 @@ __all__ = [
     "apply_game_message_backfill",
     "build_empty_ship_ledger",
     "build_hub_ship_inflow_hours",
+    "compute_realized_furnace_duty",
     "format_backfill_json",
     "load_game_messages_for_backfill",
     "query_active_blocked_targets",
@@ -137,6 +146,7 @@ __all__ = [
     "query_planner_raid_targets",
     "query_raid_stats",
     "query_raid_stats_detailed",
+    "query_realized_furnace_duty",
     "query_recent_executed_action_kinds",
     "query_recent_own_battle_debris_systems",
     "query_recent_raids_for_bash",
