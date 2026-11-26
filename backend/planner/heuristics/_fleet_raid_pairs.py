@@ -7,16 +7,35 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from backend.combat._loot_split import weighted_resource_value
-from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
-from backend.combat.raid_fleet import is_large_raid_loot, select_raid_fleet, too_small_for_capped_target
+from backend.combat.flight import BashTracker, estimate_fleet_flight_seconds, estimate_resource_per_hour
+from backend.combat.raid_fleet import (
+    has_non_neutral_weights,
+    is_large_raid_loot,
+    select_raid_fleet,
+    too_small_for_capped_target,
+)
 from backend.combat.simulator import RaidRecommendation, score_raid_target
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
-from backend.core.page_cost import should_hold_attack_candidate
 from backend.core.raid_ships import raid_hulls_docked
+from backend.planner.heuristics._fleet_bash import clone_bash_tracker
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
-from backend.planner.heuristics._fleet_raid_rules import _raid_rules, _RaidRules
+from backend.planner.heuristics._fleet_raid_rules import (
+    _raid_rules,
+    _RaidRules,
+    _TargetWaveMeta,
+    bash_allows_wave_at_arrival,
+    est_one_way_seconds,
+    extract_target_wave_meta,
+    hold_yield_thresholds,
+    refill_entry_for_arrival,
+)
+from backend.planner.heuristics._fleet_raid_waves import (
+    build_raid_work_payloads,
+    is_launchable_candidate,
+    run_greedy_wave_selection,
+)
 
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
@@ -50,53 +69,7 @@ class _AttackWorkPayload:
     tag: str
     target_label: str
     candidates: list[_AttackCandidate]
-
-
-def _low_yield_hold_candidate(
-    origin: PlanetState,
-    rec: RaidRecommendation,
-    rules: _RaidRules,
-    entry: _AttackEntry,
-    *,
-    tutorial_fight_pending: bool,
-    hold_tut: bool,
-    ships: dict[str, int],
-    total_res: int,
-    flight_s: float,
-    rph: float,
-    weighted_res: float,
-) -> _AttackCandidate | None:
-    if tutorial_fight_pending or entry.res.is_zero():
-        return None
-    page_hold = should_hold_attack_candidate(
-        expected_loot=weighted_res,
-        page_threshold=rules.page_cost_threshold,
-        view_price_res=rules.view_price_res,
-        is_spacia=entry.slot.is_spacia,
-        status_color=entry.slot.status_color,
-        has_known_stock=True,
-        is_tutorial=False,
-    )
-    rec_hold = (
-        rules.recycle_floor_48h
-        if (rules.recycle_floor_48h > 0.0 and float(rph) < rules.recycle_floor_48h - 1e-6)
-        else 0.0
-    )
-    if page_hold <= 0.0 and rec_hold <= 0.0:
-        return None
-    return _AttackCandidate(
-        origin,
-        rec,
-        total_res,
-        flight_s,
-        rph,
-        False,
-        hold_tut,
-        ships,
-        hold_page_cost=page_hold,
-        hold_recycle_floor=rec_hold,
-        weighted_res=weighted_res,
-    )
+    wave: int = 1
 
 
 def _build_attack_candidate(
@@ -110,6 +83,7 @@ def _build_attack_candidate(
     ships: dict[str, int],
     *,
     plunder_pct: int,
+    bash_tracker: BashTracker | None = None,
 ) -> _AttackCandidate | None:
     hold_tut = bool(ctx.tutorial_fight_pending and has_in_flight_fleet_from_planet(state, origin))
     hold_esc = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
@@ -131,13 +105,14 @@ def _build_attack_candidate(
     rph = estimate_resource_per_hour(weighted_res, flight_s)
     if not ctx.tutorial_fight_pending and rules.min_rph > 0.0 and rph < rules.min_rph - 1e-6:
         return None
+    eff_bash = bash_tracker if bash_tracker is not None else ctx.bash_tracker
     capped = rec.is_spacia or not rec.is_inactive
     if (
         capped
         and ctx.pools.has_attack_fleet
         and not ctx.tutorial_fight_pending
         and too_small_for_capped_target(ships, entry.report, rules.capped_floor, plunder_percent=plunder_pct)
-        and ctx.bash_tracker.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now) > 0
+        and eff_bash.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now) > 0
     ):
         return _AttackCandidate(
             origin,
@@ -151,21 +126,23 @@ def _build_attack_candidate(
             hold_cargo_floor=rules.capped_floor,
             weighted_res=weighted_res,
         )
-    held = _low_yield_hold_candidate(
-        origin,
-        rec,
-        rules,
-        entry,
-        tutorial_fight_pending=ctx.tutorial_fight_pending,
-        hold_tut=hold_tut,
-        ships=ships,
-        total_res=total_res,
-        flight_s=flight_s,
-        rph=rph,
-        weighted_res=weighted_res,
+    page_hold, rec_hold = hold_yield_thresholds(
+        rules, entry, tutorial_fight_pending=ctx.tutorial_fight_pending, weighted_res=weighted_res, rph=rph
     )
-    if held is not None:
-        return held
+    if page_hold > 0.0 or rec_hold > 0.0:
+        return _AttackCandidate(
+            origin,
+            rec,
+            total_res,
+            flight_s,
+            rph,
+            False,
+            hold_tut,
+            ships,
+            hold_page_cost=page_hold,
+            hold_recycle_floor=rec_hold,
+            weighted_res=weighted_res,
+        )
     large = can_exec and not ctx.tutorial_fight_pending and is_large_raid_loot(total_res, rules.capped_floor)
     undefended = bool(not entry.report.fleet and not entry.report.defense and rec.combat.defender_power <= 0.0)
     return _AttackCandidate(
@@ -191,32 +168,49 @@ def _score_pair(
     entry: _AttackEntry,
     origin: PlanetState,
     docked: dict[str, int],
+    *,
+    bash_tracker: BashTracker | None = None,
+    min_marginal_loot_per_cap: float = 0.0,
+    meta: _TargetWaveMeta | None = None,
 ) -> _AttackCandidate | None:
     """Score a raid from `origin` on the target of `entry` with the hulls still `docked` there."""
     plunder_pct = plunder_percent_for_specs(getattr(state, "specs", None))
+    allow_sb = bool(getattr(cfg, "starbases_fly_missions", False))
+    eff_entry = (
+        refill_entry_for_arrival(
+            entry,
+            meta,
+            arrival_ts=ctx.ref_now
+            + est_one_way_seconds(state, origin, entry.norm_coords, docked, allow_starbases=allow_sb),
+        )
+        if meta is not None
+        else entry
+    )
     ships = select_raid_fleet(
         docked,
-        entry.report,
+        eff_entry.report,
         origin.coords,
-        entry.norm_coords,
+        eff_entry.norm_coords,
         researches=state.researches,
         plunder_percent=plunder_pct,
-        allow_starbases=bool(getattr(cfg, "starbases_fly_missions", False)),
+        allow_starbases=allow_sb,
         resource_weights=rules.resource_weights,
+        min_marginal_loot_per_cap=min_marginal_loot_per_cap,
     )
     if not ships and ctx.tutorial_fight_pending:
-        ships = raid_hulls_docked(docked, allow_starbases=bool(getattr(cfg, "starbases_fly_missions", False)))
+        ships = raid_hulls_docked(docked, allow_starbases=allow_sb)
     if not ships:
         return None
+    eff_bash = bash_tracker if bash_tracker is not None else ctx.bash_tracker
     rec = score_raid_target(
         origin.coords,
-        entry.slot,
-        entry.report,
+        eff_entry.slot,
+        eff_entry.report,
         ships,
         attacker_researches=state.researches,
-        bash_tracker=ctx.bash_tracker,
+        bash_tracker=eff_bash,
         safety_margin=rules.safety_margin,
-        min_loot_spice_eq=0.0 if (entry.res.is_zero() or ctx.tutorial_fight_pending) else rules.min_loot,
+        min_loot_spice_eq=0.0 if (eff_entry.res.is_zero() or ctx.tutorial_fight_pending) else rules.min_loot,
         allow_pvp_in_az=cfg.allow_pvp_in_az,
         timestamp=ctx.ref_now,
         plunder_percent=plunder_pct,
@@ -224,10 +218,16 @@ def _score_pair(
     )
     if rec is None:
         return None
-    return _build_attack_candidate(state, cfg, ctx, rules, entry, origin, rec, ships, plunder_pct=plunder_pct)
+    if has_non_neutral_weights(rules.resource_weights) and not bash_allows_wave_at_arrival(
+        eff_bash, eff_entry, now_ts=ctx.ref_now, flight_seconds=float(rec.flight_seconds or 0.0)
+    ):
+        return None
+    return _build_attack_candidate(
+        state, cfg, ctx, rules, eff_entry, origin, rec, ships, plunder_pct=plunder_pct, bash_tracker=eff_bash
+    )
 
 
-def _rank(cand: _AttackCandidate, target: str, *, tutorial_fight: bool = False) -> tuple[float, float, float, int, str]:
+def _rank(cand: _AttackCandidate, target: str, tutorial_fight: bool = False) -> tuple[float, float, float, int, str]:
     if tutorial_fight:
         return (0.0 if cand.undefended else 1.0, cand.flight_s, -cand.rph, cand.planet.planet_id, target)
     return (-cand.rph, -cand.weighted_res, cand.flight_s, cand.planet.planet_id, target)
@@ -303,82 +303,91 @@ def plan_raid_pairs(
     slots: _SlotReservations | None = None,
     resource_weights: Mapping[str, float] | None = None,
 ) -> list[_AttackWorkPayload]:
-    """Choose the origin and hulls of every raid by yield, counting docked hulls and slots once."""
+    """Choose the origin, wave, and hulls of every raid by yield, counting docked hulls and slots once."""
     has_fleet = ctx.pools.has_attack_fleet
     origins = ctx.pools.attack_planets if has_fleet else [(ctx.pools.origin, {"s1": 1})]
     planet_of = {planet.planet_id: planet for planet, _ships in origins}
     docked = {planet.planet_id: dict(ships) for planet, ships in origins}
     entry_of = {entry.norm_coords: entry for entry in attack_entries}
     rules = _raid_rules(cfg, state, ctx, resource_weights=resource_weights)
+    multi_wave = has_non_neutral_weights(rules.resource_weights)
+    sim_bash = clone_bash_tracker(ctx.bash_tracker) if multi_wave else ctx.bash_tracker
+    plunder_pct = plunder_percent_for_specs(getattr(state, "specs", None))
+    wave_meta = extract_target_wave_meta(state, ctx, attack_entries, plunder_pct=plunder_pct, multi_wave=multi_wave)
     raids_taken: dict[int, int] = {}
     low_taken: dict[int, int] = {}
+
+    def score_one(
+        entry: _AttackEntry,
+        origin: PlanetState,
+        pool: dict[str, int],
+        tracker: BashTracker,
+        opp: float,
+        meta: _TargetWaveMeta | None,
+    ) -> _AttackCandidate | None:
+        return _score_pair(
+            state, cfg, ctx, rules, entry, origin, pool, bash_tracker=tracker, min_marginal_loot_per_cap=opp, meta=meta
+        )
 
     def score(origin_id: int, targets: Iterable[str]) -> dict[str, _AttackCandidate]:
         scored: dict[str, _AttackCandidate] = {}
         for target in targets:
-            cand = _score_pair(state, cfg, ctx, rules, entry_of[target], planet_of[origin_id], docked[origin_id])
+            cand = score_one(
+                entry_of[target], planet_of[origin_id], docked[origin_id], sim_bash, 0.0, wave_meta.get(target)
+            )
             if cand is not None:
                 scored[target] = cand if has_fleet else replace(cand, hold_page_cost=0.0, hold_recycle_floor=0.0)
         return scored
 
-    def launchable(scored: Mapping[str, _AttackCandidate]) -> dict[str, _AttackCandidate]:
-        return {
-            target: cand
-            for target, cand in scored.items()
-            if cand.hold_cargo_floor <= 0 and cand.hold_page_cost <= 0.0 and cand.hold_recycle_floor <= 0.0
-        }
+    def slot_ok(
+        origin: PlanetState, cand: _AttackCandidate | None, rt: Mapping[int, int], lt: Mapping[int, int]
+    ) -> bool:
+        return _origin_has_raid_slot(origin, cand, ctx, slots, rt, lt)
 
     with_all_hulls = {origin_id: score(origin_id, entry_of) for origin_id in docked}
-    open_pairs = {
-        origin_id: launchable(scored)
+    open_pairs: dict[int, dict[str, _AttackCandidate]] = {
+        origin_id: {t: c for t, c in scored.items() if is_launchable_candidate(c)}
         for origin_id, scored in with_all_hulls.items()
-        if _origin_has_raid_slot(planet_of[origin_id], None, ctx, slots, raids_taken, low_taken)
+        if slot_ok(planet_of[origin_id], None, raids_taken, low_taken)
     }
-    chosen: dict[str, _AttackCandidate] = {}
     tut_fight_active = ctx.tutorial_fight_pending
-    while has_fleet:
-        ranked = [
-            (_rank(cand, target, tutorial_fight=tut_fight_active), origin_id)
-            for origin_id, scored in open_pairs.items()
-            for target, cand in scored.items()
-            if _origin_has_raid_slot(planet_of[origin_id], cand, ctx, slots, raids_taken, low_taken)
-        ]
-        if not ranked:
-            break
-        (_neg_rph, _neg_res, _flight_s, _pid, target), origin_id = min(ranked)
-        cand = open_pairs[origin_id][target]
-        chosen[target] = cand
-        docked[origin_id] = {k: left for k, n in docked[origin_id].items() if (left := n - cand.ships.get(k, 0)) > 0}
-        raids_taken[origin_id] = raids_taken.get(origin_id, 0) + 1
-        if slots is not None and slots.is_low_value_for(
-            cand.planet, kind="ATTACK", priority="P2", rph=cand.rph, is_priority=cand.large
-        ):
-            low_taken[origin_id] = low_taken.get(origin_id, 0) + 1
-        for other_id, scored in open_pairs.items():
-            scored.pop(target, None)
-            if other_id == origin_id:
-                has_slot = _origin_has_raid_slot(planet_of[other_id], None, ctx, slots, raids_taken, low_taken)
-                open_pairs[other_id] = (
-                    launchable(score(other_id, list(scored))) if (docked[other_id] and has_slot) else {}
-                )
-
-    payloads: list[_AttackWorkPayload] = []
-    for target, entry in entry_of.items():
-        picked = chosen.get(target)
-        if picked is None:
-            options = [scored[target] for scored in with_all_hulls.values() if target in scored]
-            if not options:
-                continue
-            picked = _pick_unlaunched_raid_pair(
-                options,
-                target,
-                has_fleet=has_fleet,
-                tut_fight_active=tut_fight_active,
-                docked=docked,
-                ctx=ctx,
-                slots=slots,
-                raids_taken=raids_taken,
-                low_taken=low_taken,
-            )
-        payloads.append(_AttackWorkPayload(target, entry.tag, entry.target_label, [picked]))
-    return payloads
+    chosen_list = run_greedy_wave_selection(
+        cfg,
+        ctx,
+        rules,
+        has_fleet=has_fleet,
+        tut_fight_active=tut_fight_active,
+        entry_of=entry_of,
+        planet_of=planet_of,
+        docked=docked,
+        open_pairs=open_pairs,
+        slots=slots,
+        raids_taken=raids_taken,
+        low_taken=low_taken,
+        multi_wave=multi_wave,
+        sim_bash=sim_bash,
+        wave_meta=wave_meta,
+        rank_fn=_rank,
+        has_slot_fn=slot_ok,
+        score_fn=score_one,
+        score_batch_fn=score,
+    )
+    return build_raid_work_payloads(
+        entry_of,
+        chosen_list,
+        with_all_hulls,
+        pick_unlaunched_fn=lambda options, target: _pick_unlaunched_raid_pair(
+            options,
+            target,
+            has_fleet=has_fleet,
+            tut_fight_active=tut_fight_active,
+            docked=docked,
+            ctx=ctx,
+            slots=slots,
+            raids_taken=raids_taken,
+            low_taken=low_taken,
+        ),
+        make_payload_fn=lambda entry, picked, wave: _AttackWorkPayload(
+            entry.norm_coords, entry.tag, entry.target_label, [picked], wave=wave
+        ),
+    )

@@ -228,6 +228,7 @@ def build_harvest_attack_entry(
     tutorial_fight_pending: bool,
     has_attack_fleet: bool,
     gate_suffix: str,
+    wave: int = 1,
 ) -> tuple[tuple[int, float, int, float], PlannedAction]:
     """Build deterministic `(sort_key, PlannedAction)` for unified multi-planet ATTACK assignment."""
     atk_dur_txt = format_flight_duration(flight_s)
@@ -248,6 +249,8 @@ def build_harvest_attack_entry(
     tut_prefix = "Tutorial fight: " if tutorial_fight_pending else ""
     atk_prio = "P1" if (tutorial_fight_pending and safe_to_attack) else "P2"
     ratio_disp: float | str = power_ratio if power_ratio != float("inf") else "INF"
+    wave_tag = f" [Wave {wave}]" if wave >= 2 else ""
+    target_level = wave if wave >= 2 else None
     sort_key: tuple[int, float, int, float] = (
         (0 if can_exec else 1, 0.0 if undefended else 1.0, int(round(flight_s)), -rph)
         if tutorial_fight_pending
@@ -260,8 +263,10 @@ def build_harvest_attack_entry(
             kind="ATTACK",
             planet_id=planet.planet_id,
             planet_coords=_safe_strategy_str(planet.coords),
+            target_id=None,
+            target_level=target_level,
             target_name=target_label,
-            reason=f"{tut_prefix}{tag} raid {loot_note} (ratio {ratio_disp}x){gate_suffix}{fleet_note}",
+            reason=f"{tut_prefix}{tag} raid{wave_tag} {loot_note} (ratio {ratio_disp}x){gate_suffix}{fleet_note}",
             executable_now=can_exec,
         ),
     )

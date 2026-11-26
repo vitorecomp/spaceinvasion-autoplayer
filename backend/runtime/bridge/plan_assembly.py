@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 import time
 
+from backend.core.coercion import coerce_finite_float
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
 from backend.planner.graph import build_action_graph
@@ -34,6 +36,29 @@ from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
 from backend.runtime.bridge.specialization import get_specialization_planner_status
+
+
+def _with_target_buildings_for_plan(ctx: BridgeContext, state: GameState) -> GameState:
+    """Attach latest spied target buildings locally onto `state.raid_stats` for planning only."""
+    db = ctx.db
+    if db is None:
+        return state
+    coords = [
+        str(raw.get("coords") or raw.get("target_coords") or "").strip()
+        for raw in state.raid_targets
+        if isinstance(raw, Mapping)
+        and not raw.get("buildings")
+        and coerce_finite_float(raw.get("last_spied_ts"), 0.0) > 0.0
+        and str(raw.get("coords") or raw.get("target_coords") or "").strip()
+    ]
+    if not coords:
+        return state
+    bld_map = db.get_latest_target_buildings(coords)
+    if not isinstance(bld_map, Mapping) or not bld_map:
+        return state
+    rs = dict(state.raid_stats) if isinstance(state.raid_stats, Mapping) else {}
+    rs["target_buildings"] = dict(bld_map)
+    return replace(state, raid_stats=rs)
 
 
 def apply_manual_queue_to_plan(
@@ -170,14 +195,15 @@ class PlanAssemblyService:
         enriched_state = state if already_enriched else self._ledgers.attach_raid_stats(state)
         if config is not None:
             enriched_state = self._ledgers.merge_colony_candidates_if_needed(enriched_state, cfg)
-        gate = self._evaluate_gate(enriched_state, cfg)
+        plan_state = _with_target_buildings_for_plan(self._ctx, enriched_state)
+        gate = self._evaluate_gate(plan_state, cfg)
         eff_mode = gate.get("effective_planner_mode")
         active_result = gate.get("active_result")
         persist_auto = bool(record_summary and config is None)
 
         if eff_mode == "ai_planner" and isinstance(active_result, Mapping):
             actions = self.plan_hybrid_ai_actions_locked(
-                enriched_state,
+                plan_state,
                 active_result,
                 cfg,
                 record_conflicts=persist_auto,
@@ -200,7 +226,7 @@ class PlanAssemblyService:
 
         now_wall = time.time()
         actions = plan_actions(
-            enriched_state,
+            plan_state,
             config=cfg,
             scanned_systems=self._ledgers.get_scanned_systems(),
             throttle_cooldowns=self._ledgers.get_throttle_cooldowns(),

@@ -48,6 +48,7 @@ from backend.db.queries.gateway_reads import (
 )
 from backend.db.queries.intel import (
     query_active_debris_targets,
+    query_latest_target_buildings,
     query_planner_raid_targets,
     query_spy_budget_24h,
     query_spy_targets,
@@ -111,6 +112,7 @@ __all__ = [
     "query_latest_assistant_pack_claim_ts",
     "query_latest_own_researches_and_nick",
     "query_latest_runtime_event",
+    "query_latest_target_buildings",
     "query_needs_loot_recycle_backfill",
     "query_newest_snapshot_universe",
     "query_planner_raid_targets",

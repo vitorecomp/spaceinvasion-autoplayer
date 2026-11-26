@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from backend.db.dto import SpyTargetRecord
-from backend.db.models import ActionHistory, SpyTarget
+from backend.db.models import ActionHistory, SpyReportRecord, SpyTarget
 from backend.db.queries._hub_lender_inflows import parse_json_mapping
 from backend.db.repos._helpers import clamp_limit, normalize_coords, parse_coords_gsp, to_float, to_int
 from backend.db.repos.intel import spy_target_to_dto
@@ -293,8 +293,37 @@ def query_spy_budget_24h(session: Session, *, now: float) -> dict[str, int]:
     return {"unspied": unspied, "respy": respy, "discovery_spies_1h": discovery_spies_1h}
 
 
+def query_latest_target_buildings(
+    session: Session,
+    target_coords: Sequence[str],
+) -> dict[str, dict[str, int]]:
+    """Return latest non-empty parsed building level maps keyed by normalized target coords."""
+    targets = sorted({nc for raw in target_coords if (nc := normalize_coords(str(raw or "")))})
+    if not targets:
+        return {}
+    rows = session.execute(
+        select(SpyReportRecord.target_coords, SpyReportRecord.buildings_json)
+        .where(SpyReportRecord.target_coords.in_(targets))
+        .order_by(SpyReportRecord.ts.desc(), SpyReportRecord.id.desc())
+        .limit(min(5000, max(200, len(targets) * 6)))
+    ).all()
+    out: dict[str, dict[str, int]] = {}
+    for raw_c, raw_bld in rows:
+        nc = normalize_coords(str(raw_c or ""))
+        if not nc or nc in out:
+            continue
+        parsed = parse_json_mapping(raw_bld)
+        levels = {str(k).strip(): lvl for k, v in parsed.items() if (lvl := to_int(v, 0)) > 0 and str(k).strip()}
+        if levels:
+            out[nc] = levels
+            if len(out) >= len(targets):
+                break
+    return out
+
+
 __all__ = [
     "query_active_debris_targets",
+    "query_latest_target_buildings",
     "query_planner_raid_targets",
     "query_spy_budget_24h",
     "query_spy_targets",

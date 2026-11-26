@@ -16,6 +16,7 @@ from backend.db.queries import (
     query_active_debris_targets_raw,
     query_battle_debris_fallbacks,
     query_galaxy_sector_intel_detailed,
+    query_latest_target_buildings,
     query_planner_raid_targets,
     query_recycle_debris_candidates,
     query_spy_targets,
@@ -140,6 +141,11 @@ class _IntelGatewayMixin(_GatewayCore):
         with self._store.repositories() as repos:
             rec = repos.intel.get_target_by_coords_non_own(coords)
         return spy_target_to_dict(rec) if rec is not None else None
+
+    def get_latest_target_buildings(self, coords: Sequence[str]) -> dict[str, dict[str, int]]:
+        """Return latest non-empty parsed espionage building maps keyed by normalized target coords."""
+        with self._store.session() as session:
+            return query_latest_target_buildings(session, coords)
 
     def get_spy_reports(
         self, *, target_coords: str | None = None, coords: str | None = None, limit: int = 200

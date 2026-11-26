@@ -34,9 +34,9 @@ _PRIORITY_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 def dedupe_actions(actions: Sequence[PlannedAction]) -> list[PlannedAction]:
     deduped: list[PlannedAction] = []
-    seen_keys: set[tuple[str, int, int | None, str]] = set()
+    seen_keys: set[tuple[str, int, int | None, int | None, str]] = set()
     for act in actions:
-        key = (act.kind, act.planet_id, act.target_id, act.target_name)
+        key = (act.kind, act.planet_id, act.target_id, act.target_level, act.target_name)
         if key not in seen_keys:
             seen_keys.add(key)
             deduped.append(act)

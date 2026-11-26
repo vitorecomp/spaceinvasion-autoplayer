@@ -332,6 +332,7 @@ def _assign_attack_item(
         tutorial_fight_pending=ctx.tutorial_fight_pending,
         has_attack_fleet=ctx.pools.has_attack_fleet,
         gate_suffix=gate_suffix,
+        wave=payload.wave,
     )
 
 

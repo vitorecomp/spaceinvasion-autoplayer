@@ -9,10 +9,12 @@ needed.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import math
 
 from backend.combat._loot_split import (
     available_loot_tuple,
     compute_quarter_pass_loot,
+    normalize_resource_weights,
     weighted_resource_value,
 )
 from backend.combat.cargo import fleet_cargo_capacity
@@ -59,14 +61,19 @@ def _slow_hull_counts_to_test(
     fast_cap: int,
     room_slow: int,
     max_q: int,
+    *,
+    fine_knee: bool = False,
 ) -> list[int]:
     """Return candidate slow-hull counts including quarter-pass threshold boundaries."""
-    if max_q <= 128:
+    small_limit = 256 if fine_knee else 128
+    if max_q <= small_limit:
         return list(range(1, max_q + 1))
+    steps = 256 if fine_knee else 64
     candidates: set[int] = {1, max_q}
-    for i in range(1, 64):
-        candidates.add(max(1, min(max_q, (max_q * i) // 64)))
+    for i in range(1, steps):
+        candidates.add(max(1, min(max_q, (max_q * i) // steps)))
     if room_slow > 0 and max(avail) <= _RATE_CEILING:
+        dq_offsets = (-1, 0, 1) if fine_knee else (0, 1)
         for amt in (*avail, sum(avail)):
             if amt <= 0:
                 continue
@@ -74,11 +81,50 @@ def _slow_hull_counts_to_test(
             delta = target_cap - fast_cap
             if delta > 0:
                 base_q = delta // room_slow
-                for dq in (0, 1):
+                for dq in dq_offsets:
                     cand = base_q + dq
                     if 1 <= cand <= max_q:
                         candidates.add(cand)
     return sorted(candidates)
+
+
+def has_non_neutral_weights(resource_weights: Mapping[str, float] | None) -> bool:
+    """Return True when `resource_weights` is present and differentiates resources non-uniformly."""
+    if resource_weights is None:
+        return False
+    weights = normalize_resource_weights(resource_weights)
+    hi = max(weights)
+    lo = min(weights)
+    return hi > 0.0 and (hi - lo) > 1e-9 * max(1.0, hi)
+
+
+def _pick_knee_fleet(
+    evals: Sequence[tuple[int, dict[str, int], int, float]],
+    *,
+    fast_fleet: dict[str, int],
+    fast_cap: int,
+    fast_val: float,
+    seconds: float,
+    min_marginal_loot_per_cap: float,
+) -> tuple[dict[str, int], float, int]:
+    """Stop adding hulls past the peak `val/cap` anchor once marginal value falls below opportunity cost."""
+    _, anchor_fleet, anchor_cap, anchor_val = max(
+        evals,
+        key=lambda item: (item[3] / max(1, item[2]), item[3], -item[2]),
+    )
+    anchor_idx = next(i for i, item in enumerate(evals) if item[2] == anchor_cap)
+    if (
+        fast_cap > 0
+        and anchor_cap > fast_cap
+        and (anchor_val - fast_val) < min_marginal_loot_per_cap * float(anchor_cap - fast_cap) - 1e-9
+        and (fast_val / fast_cap) >= (anchor_val / anchor_cap) - 1e-12
+    ):
+        return fast_fleet, max(0.0, fast_val / max(1.0, seconds)), fast_cap
+    knee_fleet, knee_cap, knee_val = anchor_fleet, anchor_cap, anchor_val
+    for _q, cand, cap, val in evals[anchor_idx + 1 :]:
+        if val > knee_val + 1e-9 and (val - knee_val) >= min_marginal_loot_per_cap * float(cap - knee_cap) - 1e-9:
+            knee_fleet, knee_cap, knee_val = cand, cap, val
+    return knee_fleet, max(0.0, knee_val / max(1.0, seconds)), knee_cap
 
 
 def _best_fleet_for_tier(
@@ -91,6 +137,7 @@ def _best_fleet_for_tier(
     *,
     researches: Mapping[str, int] | None,
     resource_weights: Mapping[str, float] | None,
+    min_marginal_loot_per_cap: float = 0.0,
 ) -> tuple[dict[str, int], float, int]:
     """Return `(fleet, weighted_loot_per_second, fleet_cap)` for speed tier `types`."""
     full_fleet = _cargo_hulls_for(types, cargo, loot)
@@ -114,6 +161,35 @@ def _best_fleet_for_tier(
         return fast_fleet, val / max(1.0, seconds), fast_cap
 
     room_slow = fleet_cargo_capacity({slow_key: 1})
+    use_knee = (
+        has_non_neutral_weights(resource_weights)
+        and math.isfinite(min_marginal_loot_per_cap)
+        and min_marginal_loot_per_cap > 0.0
+        and room_slow > 0
+    )
+    if use_knee:
+        evals: list[tuple[int, dict[str, int], int, float]] = []
+        for q in _slow_hull_counts_to_test(avail, fast_cap, room_slow, max_q, fine_knee=True):
+            cand = {**fast_fleet, slow_key: q}
+            cap = fast_cap + q * room_slow
+            val = weighted_resource_value(compute_quarter_pass_loot(avail, cap), resource_weights)
+            evals.append((q, cand, cap, val))
+        if not evals:
+            return full_fleet, 0.0, fleet_cargo_capacity(full_fleet)
+        fast_val = (
+            weighted_resource_value(compute_quarter_pass_loot(avail, fast_cap), resource_weights)
+            if fast_cap > 0
+            else 0.0
+        )
+        return _pick_knee_fleet(
+            evals,
+            fast_fleet=fast_fleet,
+            fast_cap=fast_cap,
+            fast_val=fast_val,
+            seconds=seconds,
+            min_marginal_loot_per_cap=min_marginal_loot_per_cap,
+        )
+
     best_fleet = full_fleet
     best_rate = -1.0
     best_cap = fleet_cargo_capacity(full_fleet)
@@ -137,6 +213,7 @@ def select_raid_fleet(
     plunder_percent: int = BASE_PLUNDER_PERCENT,
     allow_starbases: bool = False,
     resource_weights: Mapping[str, float] | None = None,
+    min_marginal_loot_per_cap: float = 0.0,
 ) -> dict[str, int]:
     """Return the docked raid hulls that bring most (weighted) loot per hour from `report`.
 
@@ -171,6 +248,7 @@ def select_raid_fleet(
             target_coords,
             researches=researches,
             resource_weights=resource_weights,
+            min_marginal_loot_per_cap=min_marginal_loot_per_cap,
         )
         if per_second > best_per_second * (1.0 + 1e-9) or (
             best and abs(per_second - best_per_second) <= best_per_second * 1e-9 and cap < best_cap
@@ -216,6 +294,7 @@ __all__ = [
     "CAPPED_TARGET_CARGO_DIVISOR",
     "LARGE_RAID_MIN_LOOT",
     "capped_target_cargo_floor",
+    "has_non_neutral_weights",
     "is_large_raid_loot",
     "lootable_resources",
     "select_raid_fleet",

@@ -337,9 +337,9 @@ def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedActio
         )
     )
     deduped: list[PlannedAction] = []
-    seen: set[tuple[str, int, int | None, str]] = set()
+    seen: set[tuple[str, int, int | None, int | None, str]] = set()
     for act in combined:
-        key = (act.kind, act.planet_id, act.target_id, act.target_name)
+        key = (act.kind, act.planet_id, act.target_id, act.target_level, act.target_name)
         if key not in seen:
             seen.add(key)
             deduped.append(act)

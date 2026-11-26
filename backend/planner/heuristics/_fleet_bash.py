@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 import re
 
 from backend.combat.flight import BashTracker, normalize_coords
@@ -253,6 +254,11 @@ def _hydrate_bash_tracker(
         if not item.is_exempt or item.target_coords in spacia:
             bash_tracker.record_attack(item.target_coords, timestamp=item.launch_ts, arrival_ts=item.arrival_ts)
     return bash_tracker, latest_battle_by_sys, stats_sources
+
+
+def clone_bash_tracker(tracker: BashTracker) -> BashTracker:
+    """Return an isolated copy of `tracker` for multi-wave speculative arrival accounting."""
+    return deepcopy(tracker)
 
 
 def _resolve_ctx_max_planets(cfg: StrategyConfig, raid_stats: object) -> int:
