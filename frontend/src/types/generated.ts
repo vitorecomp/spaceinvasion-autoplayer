@@ -699,6 +699,7 @@ export interface StrategyConfigData {
   fleet_save_fuel_reserve_spice?: number;
   escape_fuel_pad_floor_spice?: number;
   escape_fuel_lookahead_minutes?: number;
+  colony_escape_reserve_max_per_planet?: number;
   action_batch_interval_seconds?: number;
   max_actions_per_hour?: number;
   tick_build_streak_max?: number;
@@ -3528,6 +3529,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 5,
           "step": 1,
           "unit": "slots"
+        },
+        {
+          "key": "colony_escape_reserve_max_per_planet",
+          "id": "cfg-colony_escape_reserve_max_per_planet",
+          "title": "Max Colony Escape Reserve Transmitters per Planet",
+          "boundsLabel": "default: 25 · 0–500 ships",
+          "description": "Per non-hub normal planet, reserves N = min(cap, ceil(max(current_MKS, max_24h_MKS) / s3_cargo)) Transmitters (s3) that never fly on raids, transports, Hub convoys, lender loans, or non-reserve stationings and never count against raid_cargo_max_transmitters. Only P0 ESCAPE_FLIGHT launches all docked s3 and returns home. Paced on the Hub above starbase stock reserves (0 disables; hub uses starbases). Accepts 0 to 500.",
+          "control": "number",
+          "defaultValue": 25,
+          "min": 0,
+          "max": 500,
+          "step": 1,
+          "unit": "ships"
         }
       ]
     },
@@ -4020,6 +4034,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_save_round_trip_hours",
     "starbase_save_min_docked",
     "colony_escape_reserved_slots",
+    "colony_escape_reserve_max_per_planet",
     "action_batch_interval_seconds",
     "max_actions_per_hour",
     "tick_build_streak_max",
@@ -4153,6 +4168,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_save_round_trip_hours": 8.0,
     "starbase_save_min_docked": 1,
     "colony_escape_reserved_slots": 1,
+    "colony_escape_reserve_max_per_planet": 25,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,
     "tick_build_streak_max": 2,

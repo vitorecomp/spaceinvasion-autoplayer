@@ -29,18 +29,25 @@ TRANSPORT_HULL_NAMING_ORDER: tuple[str, ...] = ("s3", "s2", "s1", "s11")
 RECYCLER_TRANSPORT_RESERVE: int = 20
 
 
-def transport_hulls_available(stationed: Mapping[str, object] | None) -> dict[str, int]:
+def transport_hulls_available(
+    stationed: Mapping[str, object] | None,
+    *,
+    reserved_s3: int = 0,
+) -> dict[str, int]:
     """Return the hulls a colony may load for a transport, in loading order.
 
-    Recyclers count only above `RECYCLER_TRANSPORT_RESERVE`, the number a colony keeps for recycling.
+    Recyclers keep `RECYCLER_TRANSPORT_RESERVE`, and Transmitters keep `reserved_s3`.
     """
     out: dict[str, int] = {}
     if not isinstance(stationed, Mapping):
         return out
+    res_s3 = max(0, coerce_int(reserved_s3, 0))
     for key in TRANSPORT_HULL_ORDER:
         count = max(0, coerce_int(stationed.get(key, 0), 0))
         if key == RECYCLER_KEY:
             count = max(0, count - RECYCLER_TRANSPORT_RESERVE)
+        elif key == "s3" and res_s3 > 0:
+            count = max(0, count - res_s3)
         if count > 0:
             out[key] = count
     return out
@@ -111,20 +118,29 @@ def hub_convoy_hulls_available(
     rubble_week: bool = False,
     min_primary_capacity: int = 0,
     cap_of: Callable[[str], int] | None = None,
+    reserved_s3: int = 0,
 ) -> dict[str, int]:
     """Return hulls usable for a Hub convoy (`s3 -> s2 -> s1`, plus `s11` above reserve when primary hulls fall short).
 
-    When uncommitted primary hulls (`s3/s2/s1`) alone reach `min_primary_capacity` (or when `min_primary_capacity <= 0`
-    and primary hulls are uncommitted), only primary hulls are returned so fast haulers are not slowed by Recyclers.
-    Otherwise (no uncommitted primary hulls, or only a few `s1/s2` below `min_primary_capacity`), uncommitted Recyclers
-    above `RECYCLER_TRANSPORT_RESERVE` are included so docked `s1/s2` never mask a large `s11` pool. When no primary
-    hulls are docked at all outside a Rubblefields week, all uncommitted Recyclers remain available.
+    Excludes ``reserved_s3`` colony escape-reserve Transmitters from ``s3`` counts on both uncommitted
+    and docked references. When unreserved primary hulls (`s3/s2/s1`) alone reach `min_primary_capacity`
+    (or when `min_primary_capacity <= 0` and unreserved primary hulls exist), only primary hulls are returned
+    so fast haulers are not slowed by Recyclers. Otherwise uncommitted Recyclers above
+    `RECYCLER_TRANSPORT_RESERVE` (or all uncommitted Recyclers when no unreserved primary hulls are docked
+    outside a Rubblefields week) are included.
     """
     if not isinstance(uncommitted, Mapping):
         return {}
+    res_s3 = max(0, coerce_int(reserved_s3, 0))
     ref_docked = docked if isinstance(docked, Mapping) else uncommitted
-    primary = {key: cnt for key in HUB_CONVOY_HULL_ORDER if (cnt := max(0, coerce_int(uncommitted.get(key, 0), 0))) > 0}
-    has_docked_primary = any(max(0, coerce_int(ref_docked.get(k, 0), 0)) > 0 for k in HUB_CONVOY_HULL_ORDER)
+    primary: dict[str, int] = {}
+    for key in HUB_CONVOY_HULL_ORDER:
+        cnt = max(0, coerce_int(uncommitted.get(key, 0), 0)) - (res_s3 if key == "s3" else 0)
+        if cnt > 0:
+            primary[key] = cnt
+    has_docked_primary = any(
+        max(0, coerce_int(ref_docked.get(k, 0), 0) - (res_s3 if k == "s3" else 0)) > 0 for k in HUB_CONVOY_HULL_ORDER
+    )
     if primary:
         if min_primary_capacity <= 0 or cap_of is None:
             return primary

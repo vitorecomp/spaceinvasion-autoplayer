@@ -11,7 +11,12 @@ from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.core.standing_save import is_standing_save_action
-from backend.planner.heuristics import AI_ALIEN_FLEET_TAG, AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG
+from backend.planner.heuristics import (
+    AI_ALIEN_FLEET_TAG,
+    AI_INFRA_CARGO_TAG,
+    AI_RAID_CARGO_TAG,
+    COLONY_ESCAPE_RESERVE_TAG,
+)
 from backend.runtime.bridge._browser_restart_state import note_standing_save_launched
 from backend.runtime.bridge._commander_flow import merge_raid_wait_extra_details
 from backend.runtime.bridge._context import BridgeContext
@@ -31,7 +36,11 @@ from backend.runtime.bridge._ledgers_fleet import (
 from backend.runtime.bridge._ledgers_plan_eval import maybe_record_discovery_refusal_pause_event, safe_action_details
 from backend.runtime.bridge._merchant_sync import record_transmitter_merchant_activation
 from backend.runtime.bridge._save_cargo_events import record_escape_left_behind
-from backend.runtime.bridge._shipyard_ledger import merge_build_ship_extra_details, record_shipyard_order_if_executed
+from backend.runtime.bridge._shipyard_ledger import (
+    merge_build_ship_extra_details,
+    record_colony_escape_reserve_order_if_executed,
+    record_shipyard_order_if_executed,
+)
 from backend.runtime.bridge._starbase_cooldown import record_starbase_gather_cooldown_if_executed
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.ledgers import record_throttle_execution
@@ -273,7 +282,11 @@ def apply_raid_transport_ship_colony_effects(
         ship_qty = max(1, safe_api_int(res.action.target_level, 1))
         adaptive_exec = bool(ctx.strategy_config.ai_adaptive_execution)
         ship_reason = str(res.action.reason or "")
-        if AI_RAID_CARGO_TAG in ship_reason or AI_ALIEN_FLEET_TAG in ship_reason:
+        if (
+            AI_RAID_CARGO_TAG in ship_reason
+            or AI_ALIEN_FLEET_TAG in ship_reason
+            or COLONY_ESCAPE_RESERVE_TAG in ship_reason
+        ):
             pass
         elif AI_INFRA_CARGO_TAG in ship_reason or (adaptive_exec and ship_sid in (1, 2)):
             if hooks.on_record_infra_transport_spend is not None:
@@ -304,6 +317,7 @@ def record_action_and_manual_queue(
     """Append action telemetry to DB, complete matching manual queue entries, and raise alerts."""
     record_starbase_gather_cooldown_if_executed(ctx, res, dry_run=dry_run)
     record_shipyard_order_if_executed(ctx, res, dry_run=dry_run)
+    record_colony_escape_reserve_order_if_executed(ctx, res, dry_run=dry_run)
     if ctx.db is None:
         return
     merged_extra = merge_raid_wait_extra_details(

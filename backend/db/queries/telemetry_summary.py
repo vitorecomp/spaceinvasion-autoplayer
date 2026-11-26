@@ -14,6 +14,7 @@ from backend.core.catalog import cap_json_int
 from backend.db.models import ActionHistory, BashBlock, GalaxyScan, RaidHistory, SpyReportRecord
 from backend.db.queries._bash_queries import resolve_recent_raid_arrivals_by_id
 from backend.db.queries._blocked_targets import query_blocked_targets_map
+from backend.db.queries._colony_escape_reserve import query_colony_escape_reserve_payloads
 from backend.db.queries._hub_lender import query_hub_lender_payloads_24h
 from backend.db.queries._page_cost import query_page_cost_economics_7d
 from backend.db.queries._raid_shortfalls import query_raid_shortfalls_24h
@@ -304,10 +305,7 @@ def query_raid_stats_detailed(
     norm_rows = _load_norm_raid_rows(session, window_seconds=window_seconds, now=now)
     norm_battles = load_norm_battle_samples(session, window_seconds=window_seconds, now=now)
     launches = [r.to_launch_sample() for r in norm_rows]
-    max_row_ts = max(
-        [*(r.attacked_ts for r in norm_rows), *(b.ts for b in norm_battles)],
-        default=0.0,
-    )
+    max_row_ts = max([*(r.attacked_ts for r in norm_rows), *(b.ts for b in norm_battles)], default=0.0)
     ref_ts = now_f if now_f > 0.0 else max_row_ts
 
     overall = aggregate_raid_slice_dict(launches, norm_battles, ref_ts=ref_ts)
@@ -362,6 +360,7 @@ def query_raid_stats_detailed(
         "battle_reports": _serialize_battle_reports_slice(recent_battles, battle_origins),
         "hub_convoy": _query_hub_convoy_stats_24h(session, now=active_now),
         **query_hub_lender_payloads_24h(session, now=active_now),
+        **query_colony_escape_reserve_payloads(session, now=active_now),
         "slot_yardstick_history": query_slot_yardstick_history_24h(session, now=active_now),
         "raid_shortfalls": query_raid_shortfalls_24h(session, now=ref_ts if ref_ts > 0.0 else active_now),
         "page_cost_economics": query_page_cost_economics_7d(session, now=active_now),

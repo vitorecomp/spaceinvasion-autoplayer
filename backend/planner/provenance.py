@@ -19,6 +19,7 @@ from backend.planner.heuristics._types import (
     AI_PLAN_ORDER_LOAN_TAG,
     AI_RAID_CARGO_TAG,
     AI_SURPLUS_SMELT_REASON_PREFIX,
+    COLONY_ESCAPE_RESERVE_TAG,
 )
 
 PLAN_TAG_FILL: str = "fill"
@@ -40,6 +41,7 @@ PLAN_TAG_SPACE_PASS: str = "space_pass"
 PLAN_TAG_SPECIALIZATION: str = "specialization"
 PLAN_TAG_EVENT_RUBBLE: str = "event_rubble"
 PLAN_TAG_TELEPORTER_PROGRAM: str = "teleporter_program"
+PLAN_TAG_ESCAPE_RESERVE: str = "escape_reserve"
 PLAN_TAG_OTHER: str = "other"
 
 PLAN_TAGS: tuple[str, ...] = (
@@ -62,6 +64,7 @@ PLAN_TAGS: tuple[str, ...] = (
     PLAN_TAG_SPECIALIZATION,
     PLAN_TAG_EVENT_RUBBLE,
     PLAN_TAG_TELEPORTER_PROGRAM,
+    PLAN_TAG_ESCAPE_RESERVE,
     PLAN_TAG_OTHER,
 )
 
@@ -103,6 +106,8 @@ def classify_plan_reason(kind: str, reason: str, *, manual_queue_id: int | None 
         return PLAN_TAG_INFRA_CARGO, seq
     if AI_RAID_CARGO_TAG in text:
         return PLAN_TAG_RAID_CARGO, seq
+    if COLONY_ESCAPE_RESERVE_TAG in text:
+        return PLAN_TAG_ESCAPE_RESERVE, seq
     if AI_ALIEN_FLEET_TAG in text:
         return PLAN_TAG_ALIEN_FLEET, seq
     if text.startswith(AI_EMPIRE_SMELT_REASON_PREFIX):
@@ -189,6 +194,7 @@ __all__ = [
     "PLAN_TAG_AI_THROTTLE",
     "PLAN_TAG_ALIEN_FLEET",
     "PLAN_TAG_EMPIRE_SMELT",
+    "PLAN_TAG_ESCAPE_RESERVE",
     "PLAN_TAG_EVENT_RUBBLE",
     "PLAN_TAG_FILL",
     "PLAN_TAG_HUB_CONVOY",

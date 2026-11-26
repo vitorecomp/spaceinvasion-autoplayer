@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TypeVar
 
@@ -235,6 +235,40 @@ def _apply_strict_spy_slot_gating(
     )
 
 
+def _gate_transfer_tier(
+    raw_actions: Sequence[PlannedAction],
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    tiers_fn: Callable[[PlanetState], tuple[tuple[str, str, int], ...]],
+    prior_reserved_fn: Callable[[PlanetState], int],
+) -> tuple[list[PlannedAction], dict[int, int]]:
+    allow_tr = bool(getattr(cfg, "allow_transport", False))
+    gated: list[PlannedAction] = []
+    dispatch_by_pid: dict[int, int] = {}
+    count_by_planet: dict[int, int] = {}
+    for act in raw_actions:
+        exec_p = ctx.planet_by_id.get(act.planet_id, ctx.pools.origin)
+        pid = exec_p.planet_id
+        can_go, rsn = _apply_tier_slot_holds(
+            bool(act.executable_now and allow_tr),
+            act.reason,
+            ctx,
+            exec_p,
+            dispatch_by_pid.get(pid, 0),
+            tiers_fn(exec_p),
+        )
+        if can_go:
+            dispatch_by_pid[pid] = dispatch_by_pid.get(pid, 0) + 1
+        if allow_tr:
+            count_by_planet[pid] = count_by_planet.get(pid, 0) + 1
+        gated.append(replace(act, executable_now=can_go, reason=rsn))
+    return gated, {
+        pid: min(n_cnt, max(0, ctx.max_slots_for(p_o) - prior_reserved_fn(p_o)))
+        for pid, n_cnt in count_by_planet.items()
+        if (p_o := ctx.planet_by_id.get(pid)) is not None
+    }
+
+
 def _gate_transport_tier(
     state: GameState,
     cfg: StrategyConfig,
@@ -252,30 +286,13 @@ def _gate_transport_tier(
         priority_resource_need=priority_resource_need,
         planned_research_rows=planned_research_rows,
     )
-    transport_actions: list[PlannedAction] = []
-    tr_dispatch_by_pid: dict[int, int] = {}
-    tr_count_by_planet: dict[int, int] = {}
-    for act_t in raw_transports:
-        exec_p_t = ctx.planet_by_id.get(act_t.planet_id, ctx.pools.origin)
-        can_t, rsn_t = _apply_tier_slot_holds(
-            bool(act_t.executable_now and getattr(cfg, "allow_transport", False)),
-            act_t.reason,
-            ctx,
-            exec_p_t,
-            tr_dispatch_by_pid.get(exec_p_t.planet_id, 0),
-            (("reserved for spy", "Spy probes", slots.spy_res_for(ctx, exec_p_t)),),
-        )
-        pid_t = exec_p_t.planet_id
-        if can_t:
-            tr_dispatch_by_pid[pid_t] = tr_dispatch_by_pid.get(pid_t, 0) + 1
-        if getattr(cfg, "allow_transport", False):
-            tr_count_by_planet[pid_t] = tr_count_by_planet.get(pid_t, 0) + 1
-        transport_actions.append(replace(act_t, executable_now=can_t, reason=rsn_t))
-    return transport_actions, {
-        pid_t: min(n_t, max(0, ctx.max_slots_for(p_t) - slots.spy_res_for(ctx, p_t)))
-        for pid_t, n_t in tr_count_by_planet.items()
-        if (p_t := ctx.planet_by_id.get(pid_t)) is not None
-    }
+    return _gate_transfer_tier(
+        raw_transports,
+        cfg,
+        ctx,
+        lambda p_o: (("reserved for spy", "Spy probes", slots.spy_res_for(ctx, p_o)),),
+        lambda p_o: slots.spy_res_for(ctx, p_o),
+    )
 
 
 def _gate_colonize_tier(
@@ -291,6 +308,10 @@ def _gate_colonize_tier(
     col_dispatch_by_pid: dict[int, int] = {}
     col_count_by_planet: dict[int, int] = {}
     selected: list[tuple[_ColonizeSortKey, PlannedAction]] = []
+
+    def _slot_avail(pl: PlanetState) -> int:
+        return max(0, ctx.max_slots_for(pl) - slots.spy_res_for(ctx, pl) - tr_res_by_planet.get(pl.planet_id, 0))
+
     for sk_c, act_c in colonize_actions:
         if len(selected) >= n_col_dispatch:
             break
@@ -299,13 +320,8 @@ def _gate_colonize_tier(
                 e
                 for e in pool_left
                 if e.count > 0
-                and (ctx.used_slots_for(e.planet) + col_dispatch_by_pid.get(e.planet.planet_id, 0))
-                < max(
-                    0,
-                    ctx.max_slots_for(e.planet)
-                    - slots.spy_res_for(ctx, e.planet)
-                    - tr_res_by_planet.get(e.planet.planet_id, 0),
-                )
+                and ctx.used_slots_for(e.planet) + col_dispatch_by_pid.get(e.planet.planet_id, 0)
+                < _slot_avail(e.planet)
             ),
             None,
         ) or next((e for e in pool_left if e.count > 0), None)
@@ -337,12 +353,7 @@ def _gate_colonize_tier(
         selected.append((sort_k, replace(act_c, executable_now=can_c, reason=rsn_c)))
 
     col_res_by_planet = {
-        pid_c: min(
-            n_c,
-            ctx.open_colony_slots,
-            max(0, _safe_strategy_int(p_c.ships.get("s8", 0), 0)),
-            max(0, ctx.max_slots_for(p_c) - slots.spy_res_for(ctx, p_c) - tr_res_by_planet.get(pid_c, 0)),
-        )
+        pid_c: min(n_c, ctx.open_colony_slots, max(0, _safe_strategy_int(p_c.ships.get("s8", 0), 0)), _slot_avail(p_c))
         for pid_c, n_c in col_count_by_planet.items()
         if (p_c := ctx.planet_by_id.get(pid_c)) is not None
     }
@@ -357,43 +368,32 @@ def _gate_station_tier(
     tr_res_by_planet: Mapping[int, int],
     col_res_by_planet: Mapping[int, int],
     existing_plan: Sequence[PlannedAction],
+    *,
+    priority_resource_need: Mapping[int, object] | None = None,
+    p1_transports: Sequence[PlannedAction] = (),
+    raid_s3_by_pid: Mapping[int, int] | None = None,
 ) -> tuple[list[PlannedAction], dict[int, int]]:
-    raw_stations = plan_interplanet_stationing(state, cfg, existing_plan, now_ts=ctx.ref_now)
-    station_actions: list[PlannedAction] = []
-    st_dispatch_by_pid: dict[int, int] = {}
-    st_count_by_planet: dict[int, int] = {}
-    for act_st in raw_stations:
-        exec_p_st = ctx.planet_by_id.get(act_st.planet_id, ctx.pools.origin)
-        pid_st = exec_p_st.planet_id
-        can_st, rsn_st = _apply_tier_slot_holds(
-            bool(act_st.executable_now and getattr(cfg, "allow_transport", False)),
-            act_st.reason,
-            ctx,
-            exec_p_st,
-            st_dispatch_by_pid.get(pid_st, 0),
-            (
-                ("reserved for spy", "Spy probes", slots.spy_res_for(ctx, exec_p_st)),
-                ("reserved for transport", "Transport", tr_res_by_planet.get(pid_st, 0)),
-                ("reserved for colony", "Colony ship", col_res_by_planet.get(pid_st, 0)),
-            ),
-        )
-        if can_st:
-            st_dispatch_by_pid[pid_st] = st_dispatch_by_pid.get(pid_st, 0) + 1
-        if getattr(cfg, "allow_transport", False):
-            st_count_by_planet[pid_st] = st_count_by_planet.get(pid_st, 0) + 1
-        station_actions.append(replace(act_st, executable_now=can_st, reason=rsn_st))
-    st_res_by_planet = {
-        pid_st: min(
-            n_st,
-            max(
-                0,
-                ctx.max_slots_for(p_st)
-                - slots.spy_res_for(ctx, p_st)
-                - tr_res_by_planet.get(pid_st, 0)
-                - col_res_by_planet.get(pid_st, 0),
-            ),
-        )
-        for pid_st, n_st in st_count_by_planet.items()
-        if (p_st := ctx.planet_by_id.get(pid_st)) is not None
-    }
-    return station_actions, st_res_by_planet
+    raw_stations = plan_interplanet_stationing(
+        state,
+        cfg,
+        existing_plan,
+        priority_resource_need=priority_resource_need,
+        p1_transports=p1_transports,
+        raid_s3_by_pid=raid_s3_by_pid,
+        now_ts=ctx.ref_now,
+    )
+    return _gate_transfer_tier(
+        raw_stations,
+        cfg,
+        ctx,
+        lambda p_o: (
+            ("reserved for spy", "Spy probes", slots.spy_res_for(ctx, p_o)),
+            ("reserved for transport", "Transport", tr_res_by_planet.get(p_o.planet_id, 0)),
+            ("reserved for colony", "Colony ship", col_res_by_planet.get(p_o.planet_id, 0)),
+        ),
+        lambda p_o: (
+            slots.spy_res_for(ctx, p_o)
+            + tr_res_by_planet.get(p_o.planet_id, 0)
+            + col_res_by_planet.get(p_o.planet_id, 0)
+        ),
+    )

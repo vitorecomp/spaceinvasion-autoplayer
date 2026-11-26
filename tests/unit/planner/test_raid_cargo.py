@@ -136,7 +136,7 @@ def test_live_scale_example_picks_highest_wf_and_sizes_40_block() -> None:
     tgt = _spacia_target("02:382:07", pig=22_000_000, metal=77_000_000, kryp=90_000_000, spice=46_087_720)
     st = _state(p_low, p_high, targets=(tgt,), specs={"fleeter": 2})
 
-    res = compute_raid_cargo_target(st, StrategyConfig(), now_ts=1_700_001_000.0)
+    res = compute_raid_cargo_target(st, StrategyConfig(colony_escape_reserve_max_per_planet=0), now_ts=1_700_001_000.0)
     assert res.lootable_now == 134_000_000
     assert res.cargo_have == 3_172_000
     assert res.want == 10_672_000
@@ -163,7 +163,9 @@ def test_tie_break_60_owned_cap_reached_and_own_raids_subtraction() -> None:
     p_b = _planet(202, "02:380:12", wf=9, ships={"s3": 55, "s4": 20})
     tgt = _spacia_target("02:382:07", metal=200_000_000, kryp=100_000_000, last_spied_ts=1_700_000_000.0)
     st_60 = _state(p_a, p_b, targets=(tgt,))
-    res_60 = compute_raid_cargo_target(st_60, StrategyConfig(), now_ts=1_700_001_000.0)
+    res_60 = compute_raid_cargo_target(
+        st_60, StrategyConfig(colony_escape_reserve_max_per_planet=0), now_ts=1_700_001_000.0
+    )
     assert res_60.s3_owned == 60
     assert res_60.block == 10
     assert {a.planet_id for a in res_60.actions} == {201, 202}
