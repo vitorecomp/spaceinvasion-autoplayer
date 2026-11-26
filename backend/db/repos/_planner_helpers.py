@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from backend.db.models import ConfigOptimizerActive
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from backend.db.dto import ConfigOptimizerActiveRecord, ConfigOptimizerRunRecord
+from backend.db.models import ConfigOptimizerActive, ConfigOptimizerRun
 from backend.db.repos._helpers import (
     clamp_int64,
     loads_json_dict,
     normalize_building_key,
+    round_ts,
     sanitize_text,
     to_float,
     to_int,
@@ -166,10 +171,77 @@ def apply_spec_updates(
     return next_specs
 
 
+def co_run_record_from_orm(row: ConfigOptimizerRun) -> ConfigOptimizerRunRecord:
+    """Convert an ORM `ConfigOptimizerRun` row into its immutable DTO record."""
+    return ConfigOptimizerRunRecord(
+        int(row.id),
+        float(row.created_ts),
+        row.trigger_source,
+        float(row.elapsed_ms),
+        row.target_ship_key,
+        float(row.ships_per_month),
+        row.limiting_factor,
+        row.params_json,
+        row.reserved_floors_json,
+        row.result_json,
+    )
+
+
+def get_co_run_record(session: Session, run_id: int) -> ConfigOptimizerRunRecord | None:
+    """Fetch a single stored `ConfigOptimizerRun` row by primary key without mutating history."""
+    row = session.get(ConfigOptimizerRun, int(run_id))
+    return co_run_record_from_orm(row) if row is not None else None
+
+
+def activate_co_run_in_session(
+    session: Session,
+    run_id: int,
+    *,
+    ts: float | None = None,
+) -> tuple[ConfigOptimizerActiveRecord, ConfigOptimizerRunRecord] | None:
+    """Promote an existing `ConfigOptimizerRun` row into `config_optimizer_active` without altering history."""
+    row = session.get(ConfigOptimizerRun, int(run_id))
+    if row is None:
+        return None
+    now_ts = round_ts(ts)
+    stmt = pg_insert(ConfigOptimizerActive).values(
+        singleton_id=1,
+        run_id=row.id,
+        updated_ts=now_ts,
+        params_json=row.params_json,
+        reserved_floors_json=row.reserved_floors_json,
+        result_json=row.result_json,
+    )
+    session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[ConfigOptimizerActive.singleton_id],
+            set_={
+                "run_id": stmt.excluded.run_id,
+                "updated_ts": stmt.excluded.updated_ts,
+                "params_json": stmt.excluded.params_json,
+                "reserved_floors_json": stmt.excluded.reserved_floors_json,
+                "result_json": stmt.excluded.result_json,
+            },
+        )
+    )
+    active_rec = ConfigOptimizerActiveRecord(
+        singleton_id=1,
+        run_id=int(row.id),
+        updated_ts=now_ts,
+        params_json=row.params_json,
+        reserved_floors_json=row.reserved_floors_json,
+        result_json=row.result_json,
+    )
+    return active_rec, co_run_record_from_orm(row)
+
+
 __all__ = [
+    "activate_co_run_in_session",
     "apply_floor_update",
     "apply_spec_updates",
+    "co_run_record_from_orm",
     "extract_ai_kpis",
+    "get_co_run_record",
     "merge_floors",
     "normalize_floors",
     "normalize_specs",

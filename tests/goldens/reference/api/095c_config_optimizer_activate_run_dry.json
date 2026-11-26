@@ -1,0 +1,63 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "config_optimizer_activate_run",
+   "run_id": 1
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "activated": false,
+  "command": "config_optimizer_activate_run",
+  "dry_run": true,
+  "ok": true,
+  "pinned_planets_after": [],
+  "pinned_planets_before": [
+   "20003"
+  ],
+  "previous_run_id": 2,
+  "reserved_floors_after": {},
+  "run_id": 1,
+  "specializations_after": {},
+  "target_summary": {
+   "allow_demolition": false,
+   "bottleneck": "metal",
+   "buildings_cost_spice_eq": 111702430300.0,
+   "central_planet": "Golden Prime [03:120:07] (slot 1)",
+   "central_planet_coords": "03:120:07",
+   "central_planet_name": "Golden Prime",
+   "demolitions_when_full": 0,
+   "elapsed_ms": "<volatile>",
+   "fields_free": 1,
+   "fields_used": 750,
+   "fleet_cost_spice_eq": 321200.0,
+   "fresh_ships_per_month": 589.08,
+   "hours_per_month": 720.0,
+   "investment_in_months_of_output": 80.13,
+   "investment_spice_eq": 111710923000.0,
+   "levels_to_build": 608,
+   "levels_to_demolish": 0,
+   "limiting_factor": "metal",
+   "locked_planets_count": 0,
+   "monthly_output_spice_eq": 1394159303.0,
+   "pig_iron_left_over_per_month": 1672488.0,
+   "planets": 3,
+   "preserve_previous_specializations": true,
+   "research_cost_spice_eq": 8171526.67,
+   "roles_changed_count": 0,
+   "roles_preserved_count": 0,
+   "ship_cost_spice_eq": 2366666.67,
+   "ships_per_month": 589.08,
+   "specialization_switch_threshold_pct": 0.5,
+   "sticky_plan_applied": false,
+   "sticky_ships_per_month": null,
+   "target_ship": "Imperial starbase",
+   "target_ship_key": "s16",
+   "warehouse_fields": 140,
+   "whole_ships_per_month": 589
+  },
+  "would_replan_ai": true
+ }
+}

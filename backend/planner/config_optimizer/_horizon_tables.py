@@ -95,6 +95,7 @@ class HorizonTables:
     bi_b10: int = field(init=False)
     bi_b17: int = field(init=False)
     bi_b18: int = field(init=False)
+    bi_b21: int = field(init=False)
     ri_r1: int = field(init=False)
     ri_r2: int = field(init=False)
     wh_indices: tuple[int, int, int, int] = field(init=False)
@@ -128,6 +129,7 @@ class HorizonTables:
             "bi_b10": bi["b10"],
             "bi_b17": bi["b17"],
             "bi_b18": bi["b18"],
+            "bi_b21": bi.get("b21", -1),
             "ri_r1": self.r_idx["r1"],
             "ri_r2": self.r_idx["r2"],
             "wh_indices": wh_i,

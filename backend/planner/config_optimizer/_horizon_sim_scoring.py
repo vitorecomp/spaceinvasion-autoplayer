@@ -83,7 +83,12 @@ def pick_planet_demolition(
     """Return a demolition candidate for an overfull planet if ``allow_demolition`` is enabled."""
     if not t.allow_demolition:
         return -1.0, None
+    has_qa = t.bi_b21 >= 0 and (cb_p[t.bi_b21] > 0 or tb_p[t.bi_b21] > 0)
     for dbi in range(t.num_b):
+        if dbi == t.bi_b21:
+            continue
+        if has_qa and dbi == t.bi_b17 and cb_p[dbi] <= 3:
+            continue
         if cb_p[dbi] > tb_p[dbi]:
             dur_d = t.btime[dbi][cb_p[dbi]] * inv_div
             if dur_d <= rem_h + 1e-6:

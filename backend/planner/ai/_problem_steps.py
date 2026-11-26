@@ -62,6 +62,7 @@ def _add_building_steps(
         tlvl = planet["target_levels"]
         lvls_m: Mapping[str, int] = lvls if isinstance(lvls, Mapping) else {}
         tlvl_m: Mapping[str, int] = tlvl if isinstance(tlvl, Mapping) else {}
+        has_qa = max(int(lvls_m.get("b21", 0)), int(tlvl_m.get("b21", 0))) > 0
         for bid in sorted(game_data.BUILDING_BY_ID):
             key, name = f"b{bid}", str(game_data.BUILDING_BY_ID[bid]["name"])
             start_after = max(int(lvls_m.get(key, 0)), int(in_progress_b_max.get((idx, key), 0)))
@@ -84,8 +85,9 @@ def _add_building_steps(
                     },
                     _cost_tuple(game_data.building_cost(bid, level)),
                 )
-            if allow_demolition and start_after > wanted:
-                for level in range(start_after, wanted, -1):
+            dem_floor = max(wanted, 3) if (has_qa and key == "b17") else wanted
+            if allow_demolition and key != "b21" and start_after > dem_floor:
+                for level in range(start_after, dem_floor, -1):
                     _append_step(
                         steps,
                         {
