@@ -385,11 +385,11 @@ def test_space_pass_auto_claim_unlocks_merchant_and_tracks_window_and_passive_ex
         assert dash["merchant_status"]["ends_ts_estimate"] == ms_after["ends_ts_estimate"]
         assert dash["merchant_status"]["sweep_from_ts"] == ms_after["sweep_from_ts"]
 
-        # 3. Advance clock to ends_ts_estimate - 120 s -> closes cleanly with ZERO internalTrade loads
+        # 3. Advance clock to ends_ts_estimate - 600 s -> closes cleanly with ZERO internalTrade loads
         #    and ZERO F_Navi reloads; executor refuses trade without any click, alert, or cooldown.
         trade_views_before_exp = len([v for v in server.page_view_log if v.get("action") == "internalTrade"])
         navi_views_before_close = len([v for v in server.page_view_log if v.get("frame") == "F_Navi"])
-        clock.advance((ends_1 - 120.0) - clock.time())
+        clock.advance((ends_1 - 600.0) - clock.time())
         _get_json(h.base_url, "/state?refresh=1")
         assert len([v for v in server.page_view_log if v.get("action") == "internalTrade"]) == trade_views_before_exp
         assert len([v for v in server.page_view_log if v.get("frame") == "F_Navi"]) == navi_views_before_close
@@ -608,7 +608,7 @@ def test_merchant_received_side_short_fails_without_retry_and_triggers_cooldown(
 def test_merchant_window_close_prevents_stale_link_gate_and_post_end_sweep_failure() -> None:
     # Reproduces 2026-11-24 sequence (#378):
     # - Window ends 20:31:44 UTC (started 2026-11-23 20:31:44 UTC).
-    # - Final sweep runs in [sweep_from_ts, ends - 120 s); no trade emitted/executed at/after ends - 120 s (20:29:44).
+    # - Final sweep runs in [sweep_from_ts, ends - 600 s); no trade emitted/executed at/after ends - 600 s.
     # - At 20:32:38 (ends + 54 s), stale internalTrade link would trigger an anti-bot gate, but executor refuses
     #   with "Merchant window closed" and ZERO clicks/page loads -> gate never fires.
     # - At 20:32:44 (ends + 60 s), one menu_refresh confirms internalTrade is gone -> inactive.
@@ -633,13 +633,13 @@ def test_merchant_window_close_prevents_stale_link_gate_and_post_end_sweep_failu
         actual_ends = float(bot_init["merchant_status"]["ends_ts_estimate"])
         assert actual_ends == pytest.approx(ends_ts, abs=5.0)
 
-        # 1. Just before close margin (ends - 121 s): final sweep P1 MERCHANT_TRADE is still emitted.
-        clock.advance((actual_ends - 121.0) - clock.time())
+        # 1. Just before close margin (ends - 601 s): final sweep P1 MERCHANT_TRADE is still emitted.
+        clock.advance((actual_ends - 601.0) - clock.time())
         plan_open = h.api.send_command({"command": "plan", "refresh": False})
         assert any(a["kind"] == "MERCHANT_TRADE" and a["priority"] == "P1" for a in plan_open["actions"])
 
-        # 2. At ends - 120 s (20:29:44 UTC): planner emits ZERO MERCHANT_TRADE actions.
-        clock.advance((actual_ends - 120.0) - clock.time())
+        # 2. At ends - 600 s: planner emits ZERO MERCHANT_TRADE actions.
+        clock.advance((actual_ends - 600.0) - clock.time())
         plan_closed = h.api.send_command({"command": "plan", "refresh": False})
         assert not any(a["kind"] == "MERCHANT_TRADE" for a in plan_closed["actions"])
 

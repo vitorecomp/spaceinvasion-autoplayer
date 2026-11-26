@@ -105,6 +105,7 @@ from backend.runtime.api.payloads.planners import (
 )
 from backend.runtime.api.payloads.research import CancelResearchInspection, CancelResearchResponse
 from backend.runtime.api.payloads.space_pass import (
+    SpacePassClaimHoldPayload,
     SpacePassClaimInspection,
     SpacePassClaimResponse,
     SpacePassControlPayload,
@@ -181,6 +182,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     SpacePassRuntimePayload,
     SpacePassControlPayload,
     SpacePassTaskPayload,
+    SpacePassClaimHoldPayload,
     SpacePassStatusPayload,
     SpacePassClaimInspection,
     SpacePassClaimResponse,

@@ -24,10 +24,8 @@ from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload,
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
 from backend.runtime.bridge._hostile_slot_events import record_escape_blocked_no_slot
 from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
-from backend.runtime.bridge._ledgers_plan_eval import (
-    maybe_record_discovery_refusal_pause_event,
-    safe_action_details,
-)
+from backend.runtime.bridge._ledgers_plan_eval import maybe_record_discovery_refusal_pause_event, safe_action_details
+from backend.runtime.bridge._merchant_sync import record_transmitter_merchant_activation
 from backend.runtime.bridge._save_cargo_events import record_escape_left_behind
 from backend.runtime.bridge._shipyard_ledger import merge_build_ship_extra_details, record_shipyard_order_if_executed
 from backend.runtime.bridge._starbase_cooldown import record_starbase_gather_cooldown_if_executed
@@ -110,7 +108,7 @@ def apply_transmitter_and_throttle_effects(
     res: ExecutionResult,
 ) -> None:
     """Record transmitter activations and blast-furnace throttle/overflow pause timestamps."""
-    if res.action.kind == "ACTIVATE_TRANSMITTER" and hooks.on_note_transmitter_activation is not None:
+    if res.action.kind == "ACTIVATE_TRANSMITTER":
         try:
             tm_info: object = executor.last_transmitter_info
         except AttributeError:
@@ -125,15 +123,22 @@ def apply_transmitter_and_throttle_effects(
         db_checked = bool(tm_map.get("daily_bonus_checked", True)) if tm_map is not None else True
         db_collected = bool(tm_map.get("daily_bonus_collected", False)) if tm_map is not None else False
         if res.executed:
-            hooks.on_note_transmitter_activation(
-                activated=True,
-                free_spins_remaining=free_rem_val,
-                reward=rew_val,
-                daily_bonus_checked=db_checked,
-                daily_bonus_collected=db_collected,
-                daily_bonus_available=False,
-            )
-        elif tm_map is not None and safe_api_int(tm_map.get("free_spins"), 1) <= 0 and bool(res.validated):
+            record_transmitter_merchant_activation(ctx, rew_val)
+            if hooks.on_note_transmitter_activation is not None:
+                hooks.on_note_transmitter_activation(
+                    activated=True,
+                    free_spins_remaining=free_rem_val,
+                    reward=rew_val,
+                    daily_bonus_checked=db_checked,
+                    daily_bonus_collected=db_collected,
+                    daily_bonus_available=False,
+                )
+        elif (
+            hooks.on_note_transmitter_activation is not None
+            and tm_map is not None
+            and safe_api_int(tm_map.get("free_spins"), 1) <= 0
+            and bool(res.validated)
+        ):
             hooks.on_note_transmitter_activation(
                 activated=False,
                 free_spins_remaining=0,

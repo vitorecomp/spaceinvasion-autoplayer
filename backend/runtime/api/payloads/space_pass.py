@@ -52,6 +52,28 @@ class SpacePassTaskPayload:
 
 
 @dataclass(frozen=True)
+class SpacePassClaimHoldPayload:
+    """Dashboard hold verdict and capacity breakdown for timed Assistant rewards."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    held: bool = field(default=False, metadata=OPT)
+    task_name: str = field(default="", metadata=OPT)
+    period: str = field(default="", metadata=OPT)
+    rewards: list[str] = field(default_factory=list, metadata=OPT)
+    reason: str = field(default="", metadata=OPT)
+    latest_claim_ts: float | None = field(default=None, metadata=OPT)
+    latest_claim_utc: str | None = field(default=None, metadata=OPT)
+    convertible_starbases: float = field(default=0.0, metadata=OPT)
+    window_capacity_starbases: float = field(default=0.0, metadata=OPT)
+    yard_capacity_24h_starbases: float = field(default=0.0, metadata=OPT)
+    paired_warehouse_starbases: float = field(default=0.0, metadata=OPT)
+    next_metal_wh_starbases_added: float = field(default=0.0, metadata=OPT)
+    threshold_starbases: float = field(default=0.0, metadata=OPT)
+    dashboard_line: str = field(default="", metadata=OPT)
+
+
+@dataclass(frozen=True)
 class SpacePassStatusPayload:
     """Persisted daily Space Pass status exposed on `/dashboard` and `/bot_status`."""
 
@@ -66,6 +88,7 @@ class SpacePassStatusPayload:
     tasks: list[SpacePassTaskPayload] = field(default_factory=list, metadata=OPT)
     claimed_keys: list[str] = field(default_factory=list, metadata=OPT)
     attempted_claims: dict[str, str] = field(default_factory=dict, metadata=OPT)
+    claim_hold: SpacePassClaimHoldPayload | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)

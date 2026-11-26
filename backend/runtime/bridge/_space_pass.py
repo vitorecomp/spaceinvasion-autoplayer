@@ -14,12 +14,20 @@ from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
 from backend.core.redaction import redact_text
 from backend.parsing.space_pass import SpacePassData, parse_space_pass, space_pass_task_to_dict
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._db_gateway_common import _clean_str, server_day_key
 from backend.runtime.bridge._event_calendar import is_rubble_space_pass_recheck_due, mark_rubble_goal_recheck_done
 from backend.runtime.bridge._gate_hygiene import is_post_gate_sync_allowed
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._space_pass_hold import (
+    SPACE_PASS_NOTIF_CATEGORY,
+    _opt_nonneg_int,
+    _str_list,
+    held_space_pass_keys_for_ctx,
+    space_pass_notif_dedupe_key,
+    space_pass_task_key,
+    sync_space_pass_notifications_for_db,
+)
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import GameBrowserClient, RateLimitError
 
@@ -27,38 +35,9 @@ _LOGGER = logging.getLogger(__name__)
 
 SPACE_PASS_META_KEY = "space_pass_status"
 SPACE_PASS_MIN_INTERVAL_SECONDS = 6.0 * 3600.0
-SPACE_PASS_NOTIF_CATEGORY = "space_pass"
 _MAX_CLAIMED_KEYS = 200
 _LINK_READ_ERRORS: tuple[type[Exception], ...] = (AttributeError, *BRIDGE_RUNTIME_ERRORS)
 _SPACE_PASS_MEM: WeakKeyDictionary[BridgeContext, dict[str, object]] = WeakKeyDictionary()
-
-
-def _norm_key_part(raw: object) -> str:
-    return " ".join(str(raw or "").strip().lower().split())
-
-
-def space_pass_task_key(period: str, name: str) -> str:
-    """Return canonical task+period identity key for claimed-state and notification dedupe."""
-    return f"{_norm_key_part(period)}|{_norm_key_part(name)}"
-
-
-def space_pass_notif_dedupe_key(period: str, name: str) -> str:
-    """Return deterministic `ui_notifications.dedupe_key` scoped to one task+period."""
-    return f"space_pass:ready:{_norm_key_part(period)}:{_norm_key_part(name)}"[:180]
-
-
-def _opt_nonneg_int(raw: object) -> int | None:
-    if raw is None or isinstance(raw, bool):
-        return None
-    if isinstance(raw, (int, float)) or (isinstance(raw, str) and raw.strip()):
-        return cap_json_int(max(0, safe_api_int(raw, 0)))
-    return None
-
-
-def _str_list(raw: object, *, max_len: int = 200) -> list[str]:
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        return []
-    return [clean for item in raw if (clean := _clean_str(item, max_len).strip())]
 
 
 def _normalize_runtime(raw: object) -> dict[str, object] | None:
@@ -201,60 +180,6 @@ def get_space_pass_status(ctx: BridgeContext, *, now_ts: float | None = None) ->
     )
 
 
-def sync_space_pass_notifications_for_db(
-    db: RuntimeDatabaseGateway | None,
-    status: Mapping[str, object],
-    *,
-    now_ts: float | None = None,
-) -> list[str]:
-    """Create deduped per-(task+period) `ui_notifications` when a Space Pass free reward is ready."""
-    if db is None:
-        return []
-    eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
-    by_key: dict[str, list[Mapping[str, object]]] = {}
-    for item in db.get_notifications(status=None, limit=200):
-        if isinstance(item, Mapping) and (dkey := str(item.get("dedupe_key") or "").strip()):
-            by_key.setdefault(dkey, []).append(item)
-
-    raw_tasks = status.get("tasks")
-    if not isinstance(raw_tasks, Sequence) or isinstance(raw_tasks, (str, bytes)):
-        return []
-    raised: list[str] = []
-    for task in raw_tasks:
-        if not isinstance(task, Mapping) or not (name := str(task.get("name") or "").strip()):
-            continue
-        period = str(task.get("period") or "").strip()
-        dkey = space_pass_notif_dedupe_key(period, name)
-        if bool(task.get("free_collected", False)):
-            for row in by_key.get(dkey, ()):
-                if row.get("status") != "dismissed" and (nid := safe_api_int(row.get("id"), 0)) > 0:
-                    db.acknowledge_notification(nid, status="dismissed", ts=eff_now)
-            continue
-        done, goal = _opt_nonneg_int(task.get("done")), _opt_nonneg_int(task.get("goal"))
-        if done is None or goal is None or goal <= 0 or done < goal or dkey in by_key:
-            continue
-        rew_items = _str_list(task.get("free_rewards"))
-        msg = f"Space Pass reward ready: {name} ({', '.join(rew_items) if rew_items else 'free reward'})"
-        created = db.create_or_bump_notification(
-            title=msg[:180],
-            message=msg,
-            help_prompt=(
-                "Claim the free Space Pass reward in-game or run `space_pass_claim` "
-                "(with `dry_run: true` first, and `planet_id` if a reward lands on the selected planet)."
-            ),
-            severity="info",
-            category=SPACE_PASS_NOTIF_CATEGORY,
-            action_kind="SPACE_PASS_CLAIM",
-            target_name=name,
-            dedupe_key=dkey,
-            details={"period": period, "task": name, "done": done, "goal": goal, "free_rewards": rew_items},
-            ts=eff_now,
-        )
-        by_key.setdefault(dkey, []).append(created)
-        raised.append(dkey)
-    return raised
-
-
 def record_space_pass_observed(
     ctx: BridgeContext,
     parsed: SpacePassData | Mapping[str, object] | None,
@@ -313,7 +238,8 @@ def record_space_pass_observed(
         ctx.db.save_meta_json(SPACE_PASS_META_KEY, stored, ts=eff_now)
     _SPACE_PASS_MEM[ctx] = dict(stored)
     status = build_space_pass_status(stored, enabled=enabled, now_ts=eff_now)
-    sync_space_pass_notifications_for_db(ctx.db, status, now_ts=eff_now)
+    held_keys = held_space_pass_keys_for_ctx(ctx, status, now_ts=eff_now)
+    sync_space_pass_notifications_for_db(ctx.db, status, now_ts=eff_now, held_task_keys=held_keys)
     ctx.invalidate_dashboard_cache()
     return status
 

@@ -18,6 +18,7 @@ from backend.planner._starbase_capacity import starbase_shipyard_rate_per_day
 from backend.planner._starbase_counts import WEAPONS_FACTORY_ID, cfg_int
 
 ALL_RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
+RECIPE_RESOURCE_KEYS: tuple[str, ...] = ("metal", "kryptonite", "spice")
 MERCHANT_UNBLOCK_QUEUE_HORIZON_SECONDS: float = 600.0
 _MICROSYSTEM_ID: int = 17
 _FUSION_PLANT_ID: int = 5
@@ -103,7 +104,7 @@ def cap_give_for_storage(
     recv = expected_trade_receive(give_amt, from_id, to_id, rates)
     if recv <= 0:
         return 0, 0
-    if storage_cap <= 0:
+    if storage_cap <= 0 or not math.isfinite(storage_cap_ratio):
         return give_amt, recv
     limit = math.floor(float(storage_cap) * storage_cap_ratio)
     headroom = max(0, limit - max(0, int(current_stock)))
@@ -341,3 +342,41 @@ def action_queue_free_within_horizon(
     if act.kind in ("BUILD", "WAIT_RESOURCES", "DEMOLISH_BUILDING"):
         return build_rem_by_pid.get(pid, 0.0) <= horizon_s
     return True
+
+
+def waterfill_target_n(
+    eff: Mapping[str, float],
+    active_sinks: Sequence[str],
+    recipe: Mapping[str, int],
+    rates: Mapping[str, float],
+    *,
+    avail_spice_val: float,
+    max_n: float,
+) -> float:
+    """Return highest payable starbase level `N <= max_n` reachable by lifting `active_sinks` with `avail_spice_val`."""
+    if not active_sinks or avail_spice_val <= 0.0:
+        return min(eff[k] / float(recipe[k]) for k in RECIPE_RESOURCE_KEYS)
+    levels = sorted((eff[k] / float(recipe[k]), k) for k in active_sinks)
+    cur_n = levels[0][0]
+    if cur_n >= max_n:
+        return max_n
+    rem_v, active_v_per_n, idx = avail_spice_val, 0.0, 0
+    while idx < len(levels):
+        while idx < len(levels) and levels[idx][0] <= cur_n + 1e-12:
+            sink_k = levels[idx][1]
+            active_v_per_n += spice_value(sink_k, float(recipe[sink_k]), rates)
+            idx += 1
+        next_n = min(max_n, levels[idx][0]) if idx < len(levels) else max_n
+        if next_n <= cur_n or active_v_per_n <= 0.0:
+            cur_n = next_n
+            if cur_n >= max_n:
+                return max_n
+            continue
+        step_v = (next_n - cur_n) * active_v_per_n
+        if rem_v + 1e-9 >= step_v:
+            rem_v, cur_n = max(0.0, rem_v - step_v), next_n
+            if cur_n >= max_n:
+                return max_n
+        else:
+            return cur_n + (rem_v / active_v_per_n)
+    return min(cur_n, max_n)

@@ -6,11 +6,12 @@ from collections.abc import Mapping, Sequence
 import logging
 import time
 
+from backend.core.merchant_status import parse_assistant_duration_seconds, shortest_duration_for_source
 from backend.parsing import extract_menu_action_links
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._space_pass import get_space_pass_status, record_space_pass_observed
-from backend.runtime.bridge.merchant_status import record_merchant_menu_refresh
+from backend.runtime.bridge.merchant_status import record_merchant_activation, record_merchant_menu_refresh
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
 from backend.session.executor import ExecutionResult
@@ -38,6 +39,37 @@ def _resolve_task_period_and_name(
                 if isinstance(item, Mapping) and str(item.get("name") or "").strip().lower() == low:
                     return str(item.get("period") or "").strip(), str(item.get("name") or "").strip()
     return "", target_name
+
+
+def _maybe_record_assistant_claim_activation(
+    ctx: BridgeContext,
+    res: ExecutionResult,
+    details: Mapping[str, object],
+    *,
+    eff_now: float,
+) -> None:
+    containers: list[Mapping[str, object]] = [details]
+    for k in ("task", "after_task"):
+        sub = details.get(k)
+        if isinstance(sub, Mapping):
+            containers.append(sub)
+    for c in containers:
+        raw_rews = c.get("free_rewards") or c.get("rewards")
+        rew_list = raw_rews if isinstance(raw_rews, Sequence) and not isinstance(raw_rews, (str, bytes)) else [raw_rews]
+        for item in rew_list:
+            if not isinstance(item, str):
+                continue
+            low = item.lower()
+            if "assistant pack" in low or "merchant" in low:
+                dur = parse_assistant_duration_seconds(item) or shortest_duration_for_source("space_pass")
+                record_merchant_activation(
+                    ctx, source="space_pass", now_ts=eff_now, started_ts=eff_now, duration_seconds=dur
+                )
+                return
+    msg = str(res.message or "")
+    if "assistant pack" in msg.lower():
+        dur = parse_assistant_duration_seconds(msg) or shortest_duration_for_source("space_pass")
+        record_merchant_activation(ctx, source="space_pass", now_ts=eff_now, started_ts=eff_now, duration_seconds=dur)
 
 
 def record_space_pass_claim_outcome(
@@ -78,6 +110,8 @@ def record_space_pass_claim_outcome(
             ts=eff_now,
         )
 
+    if not dry_run and bool(res.executed):
+        _maybe_record_assistant_claim_activation(ctx, res, details, eff_now=eff_now)
     if not dry_run and bool(res.executed) and client is not None:
         from backend.runtime.bridge._intel_messages import is_real_client_method
 
