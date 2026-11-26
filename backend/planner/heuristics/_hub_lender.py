@@ -19,11 +19,8 @@ from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, transport_hulls_available
 from backend.planner.eta import compute_action_eta
 from backend.planner.heuristics._common import _safe_strategy_str
-from backend.planner.heuristics._end_date import (
-    arrives_before_end,
-    lender_end_date_limits,
-    pick_eligible_lender_step,
-)
+from backend.planner.heuristics._end_date import lender_end_date_limits, pick_eligible_lender_step
+from backend.planner.heuristics._end_game import round_trip_clears_end_margin
 from backend.planner.heuristics._hub_lender_pool import (
     HUB_LOAN_PREFIX as HUB_LOAN_PREFIX,
 )
@@ -157,7 +154,7 @@ def _evaluate_lender_candidate(
     flight_s = estimate_fleet_flight_seconds(
         hub.coords, dest.coords, ships_c, researches=state.researches, round_trip=True
     )
-    if not arrives_before_end(flight_s, rem_end_h, round_trip=True):
+    if not round_trip_clears_end_margin(flight_s, rem_end_h):
         return None
     if not infinite_wait and (flight_s / 3600.0) >= wait_h - 1e-6:
         return None
@@ -325,6 +322,7 @@ def plan_hub_lender_loans(
         min_page_cargo=min_page_cargo,
         now_ts=now_ts,
     )
+    rem_end_h = lender_end_date_limits(state, cfg, resolve_now_ts(state, now_ts))[0]
     loans: list[PlannedAction] = []
     served_pids: set[int] = set()
     for cand in candidates:
@@ -347,7 +345,9 @@ def plan_hub_lender_loans(
         flight_s = estimate_fleet_flight_seconds(
             hub.coords, cand.dest.coords, chosen_ships, researches=state.researches, round_trip=True
         )
-        if not cand.infinite_wait and (flight_s / 3600.0) >= cand.wait_hours - 1e-6:
+        if not round_trip_clears_end_margin(flight_s, rem_end_h) or (
+            not cand.infinite_wait and (flight_s / 3600.0) >= cand.wait_hours - 1e-6
+        ):
             continue
         for sk, qty in chosen_ships.items():
             left = max(0, rem_ships.get(sk, 0) - qty)

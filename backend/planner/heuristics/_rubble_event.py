@@ -11,10 +11,12 @@ from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
 from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.model import GameState, PlanetState
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._end_game import round_trip_clears_end_margin
 from backend.planner.heuristics._fleet_context import _DebrisEntry, _FleetContext
 
 _GALAXY_PREFIX_RE = re.compile(r"(\d{1,2}):", re.ASCII)
@@ -64,6 +66,7 @@ def select_rubblefields_event_choices(
         return {}, 0.0
 
     best_per_entry: list[tuple[float, int, _EventRecycleEntry]] = []
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=ctx.ref_now)
     for entry in debris_entries:
         if entry.known_debris <= 0:
             continue
@@ -79,6 +82,8 @@ def select_rubblefields_event_choices(
                 str(rp.coords or ""), entry.norm_coords, {"s11": qty}, researches=state.researches, round_trip=True
             )
             if (flight_s / 2.0) > MAX_RECYCLE_OUTBOUND_SECONDS + 1e-6:
+                continue
+            if not round_trip_clears_end_margin(flight_s, rem_end_h):
                 continue
             if flight_s > 12.0 * 3600.0:
                 m_rp = _GALAXY_PREFIX_RE.match(_safe_strategy_str(rp.coords).strip())

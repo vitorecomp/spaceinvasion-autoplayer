@@ -158,6 +158,8 @@ def plan_interplanet_transports(
             pools,
             miner_spec=miner_spec,
             fuel_reserve=fuel_reserve,
+            state=state,
+            rem_end_h=plan_ctx.rem_end_h,
         )
         out_transports.append(_format_transport_action(state, trip, cargo, chosen_ships, cargo_tot, extra_added))
     return out_transports

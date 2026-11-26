@@ -20,9 +20,11 @@ from backend.combat.harvest_floor import (
 )
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core import catalog
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
+from backend.planner.heuristics import _end_game
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
 from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
@@ -75,6 +77,7 @@ def _evaluate_debris_work_items(
         state, cfg, ctx, debris_entries, yardstick=yardstick, per_rec_cap=per_rec_cap, miner_spec=miner_spec_rec
     )
     cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now)
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=ctx.ref_now)
 
     items: list[_HarvestWorkItem] = []
     for entry in debris_entries:
@@ -106,6 +109,8 @@ def _evaluate_debris_work_items(
                 rp.coords, entry.norm_coords, {"s11": rec_qty_rp}, researches=state.researches, round_trip=True
             )
             if (rec_flight_rp / 2.0) > MAX_RECYCLE_OUTBOUND_SECONDS + 1e-6:
+                continue
+            if not _end_game.round_trip_clears_end_margin(rec_flight_rp, rem_end_h):
                 continue
             if not ctx.tutorial_recycle_pending and rec_flight_rp > 12.0 * 3600.0:
                 if _safe_strategy_str(rp.coords).strip().split(":", 1)[0].lstrip("0") != entry.norm_coords.split(

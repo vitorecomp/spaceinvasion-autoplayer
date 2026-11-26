@@ -20,9 +20,9 @@ from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, hub_convoy
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner._starbase_gather import idle_colony_shipyard_pids
 from backend.planner._starbase_prices import STARBASE_RECIPE
-from backend.planner._starbase_value_state import hub_convoy_starbase_policy
+from backend.planner.heuristics import _end_game
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
-from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
+from backend.planner.heuristics._end_date import filter_plan_for_end_date
 from backend.planner.heuristics._hub_convoy_helpers import (
     _RESOURCE_KEYS,
     HUB_CONVOY_PREFIX,
@@ -133,15 +133,14 @@ def _build_colony_convoy(
     *,
     reserve_local_starbase: bool = False,
     loan_locks: Resources | None = None,
-    policy: tuple[bool, Mapping[str, float] | None, float | None] = (False, None, None),
+    policy: _end_game.ConvoyPolicy = _end_game.DEFAULT_CONVOY_POLICY,
 ) -> PlannedAction | None:
     hub_id, hub_name, norm_hub = hub_meta
-    skip_spice, resource_weights, rem_end_h = policy
     spice_floor, min_load, fuel_resv, miner_spec = limits
     norm_orig = normalize_coords(_safe_strategy_str(planet.coords))
     if not norm_orig:
         return None
-    surp_m, surp_k, surp_s, kept_total, build_label = _colony_surplus_and_reserve(
+    raw_m, raw_k, raw_s, kept_total, build_label = _colony_surplus_and_reserve(
         planet,
         existing_plan,
         priority_resource_need,
@@ -150,7 +149,7 @@ def _build_colony_convoy(
         reserve_local_starbase=reserve_local_starbase,
         loan_locks=loan_locks,
     )
-    surp_s = 0 if skip_spice else surp_s
+    surp_m, surp_k, surp_s = _end_game.convoy_effective_surplus(raw_m, raw_k, raw_s, policy)
     if surp_m + surp_k + surp_s < max(1, min_load):
         return None
     avail_hulls = hub_convoy_hulls_available(_uncommitted_colony_ships(planet, p1_ships, raid_ships), planet.ships)
@@ -161,7 +160,7 @@ def _build_colony_convoy(
     if usable_cap <= 0:
         return None
     packed = pack_weighted_resource_budget(
-        {"pig_iron": 0, "metal": surp_m, "kryptonite": surp_k, "spice": surp_s}, usable_cap, resource_weights
+        {"pig_iron": 0, "metal": surp_m, "kryptonite": surp_k, "spice": surp_s}, usable_cap, policy.weights
     )
     load_res = Resources(0, packed["metal"], packed["kryptonite"], packed["spice"])
     load_tot = load_res.metal + load_res.kryptonite + load_res.spice
@@ -175,7 +174,7 @@ def _build_colony_convoy(
     flight_s = estimate_fleet_flight_seconds(
         norm_orig, norm_hub, chosen_ships, researches=state.researches, round_trip=True
     )
-    if not arrives_before_end(flight_s, rem_end_h, round_trip=True):
+    if not _end_game.convoy_fits_end_game(flight_s, policy.rem_end_h, policy.starbase_build_h):
         return None
     reason = _build_convoy_reason(
         load_res,
@@ -243,8 +242,7 @@ def plan_hub_convoys(
     eff_plan = filter_plan_for_end_date(
         existing_plan, rem_end_h=rem_end_h, teleporter_auto=bool(getattr(cfg, "teleporter_pair_auto", True))
     )
-    skip_spice, pack_weights = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=eff_plan, now_ts=now_ts)
-    policy = (skip_spice, pack_weights, rem_end_h)
+    policy = _end_game.resolve_convoy_policy(state, cfg, hub, existing_plan=eff_plan, now_ts=now_ts)
     out: list[PlannedAction] = []
     for planet in state.planets or ():
         if (
@@ -283,15 +281,7 @@ def summarize_hub_convoy(
     now_ts: float | None = None,
 ) -> dict[str, object]:
     """Summarize 24h executed hub convoys and non-hub colonies currently waiting to ship surplus."""
-    sent: dict[str, int] = dict.fromkeys(_RESOURCE_KEYS, 0)
-    flights_24h = 0
-    rs = getattr(state, "raid_stats", None) if state is not None else None
-    raw_hc = rs.get("hub_convoy") if isinstance(rs, Mapping) else None
-    if isinstance(raw_hc, Mapping):
-        flights_24h = max(0, _safe_strategy_int(raw_hc.get("flights_24h"), 0))
-        if isinstance(raw_sent := raw_hc.get("sent_24h"), Mapping):
-            sent.update({rk: max(0, _safe_strategy_int(raw_sent.get(rk), 0)) for rk in _RESOURCE_KEYS})
-
+    flights_24h, sent = _end_game.convoy_24h_totals(state, _RESOURCE_KEYS)
     cfg = config or StrategyConfig()
     waiting_colonies = 0
     if state is not None and bool(getattr(cfg, "hub_convoy_enabled", True)) and program_unlock_active(state, cfg):
@@ -303,7 +293,7 @@ def summarize_hub_convoy(
             _, p1_res_map = _collect_p1_transport_commitments(p1_tr)
             local_s16_pids = idle_colony_shipyard_pids(state, cfg, hub_pid=hub.planet_id, now_ts=now_ts)
             loan_blocked = convoy_blocked_by_hub_loan(state, cfg, hub=hub, p1_transports=p1_tr, now_ts=now_ts)
-            skip_spice, _ = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=actions, now_ts=now_ts)
+            cp = _end_game.resolve_convoy_policy(state, cfg, hub, existing_plan=actions, now_ts=now_ts)
             for planet in state.planets or ():
                 if (
                     planet.planet_id == hub.planet_id
@@ -320,7 +310,7 @@ def summarize_hub_convoy(
                     reserve_local_starbase=planet.planet_id in local_s16_pids,
                     loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_tr),
                 )
-                surp_tot = surp_m + surp_k + (0 if skip_spice else surp_s)
+                surp_tot = sum(_end_game.convoy_effective_surplus(surp_m, surp_k, surp_s, cp))
                 if surp_tot < min_load:
                     continue
                 planned_act = convoy_by_pid.get(planet.planet_id)

@@ -11,10 +11,12 @@ from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resour
 from backend.combat.raid_fleet import is_large_raid_loot, select_raid_fleet, too_small_for_capped_target
 from backend.combat.simulator import RaidRecommendation, score_raid_target
 from backend.combat.specs import plunder_percent_for_specs
+from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
 from backend.core.page_cost import should_hold_attack_candidate
 from backend.core.raid_ships import raid_hulls_docked
+from backend.planner.heuristics._end_game import round_trip_clears_end_margin
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
 from backend.planner.heuristics._fleet_raid_rules import _raid_rules, _RaidRules
 
@@ -191,6 +193,7 @@ def _score_pair(
     entry: _AttackEntry,
     origin: PlanetState,
     docked: dict[str, int],
+    rem_end_h: float | None = None,
 ) -> _AttackCandidate | None:
     """Score a raid from `origin` on the target of `entry` with the hulls still `docked` there."""
     plunder_pct = plunder_percent_for_specs(getattr(state, "specs", None))
@@ -224,7 +227,10 @@ def _score_pair(
     )
     if rec is None:
         return None
-    return _build_attack_candidate(state, cfg, ctx, rules, entry, origin, rec, ships, plunder_pct=plunder_pct)
+    cand = _build_attack_candidate(state, cfg, ctx, rules, entry, origin, rec, ships, plunder_pct=plunder_pct)
+    if cand is not None and not round_trip_clears_end_margin(cand.flight_s, rem_end_h):
+        return None
+    return cand
 
 
 def _rank(cand: _AttackCandidate, target: str, *, tutorial_fight: bool = False) -> tuple[float, float, float, int, str]:
@@ -310,13 +316,14 @@ def plan_raid_pairs(
     docked = {planet.planet_id: dict(ships) for planet, ships in origins}
     entry_of = {entry.norm_coords: entry for entry in attack_entries}
     rules = _raid_rules(cfg, state, ctx, resource_weights=resource_weights)
+    rem_h = resolve_remaining_end_hours(state, cfg, now_ts=ctx.ref_now)
     raids_taken: dict[int, int] = {}
     low_taken: dict[int, int] = {}
 
     def score(origin_id: int, targets: Iterable[str]) -> dict[str, _AttackCandidate]:
         scored: dict[str, _AttackCandidate] = {}
         for target in targets:
-            cand = _score_pair(state, cfg, ctx, rules, entry_of[target], planet_of[origin_id], docked[origin_id])
+            cand = _score_pair(state, cfg, ctx, rules, entry_of[target], planet_of[origin_id], docked[origin_id], rem_h)
             if cand is not None:
                 scored[target] = cand if has_fleet else replace(cand, hold_page_cost=0.0, hold_recycle_floor=0.0)
         return scored

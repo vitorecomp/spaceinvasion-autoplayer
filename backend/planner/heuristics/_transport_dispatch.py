@@ -25,7 +25,7 @@ from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
 )
-from backend.planner.heuristics._end_date import arrives_before_end
+from backend.planner.heuristics._end_game import round_trip_clears_end_margin
 from backend.planner.heuristics._transport_helpers import (
     _dest_free_for_demand,
     _DonorPools,
@@ -78,7 +78,7 @@ def _evaluate_trip_candidate(
         researches=state.researches,
         round_trip=True,
     )
-    if not arrives_before_end(flight_c, rem_end_h, round_trip=True):
+    if not round_trip_clears_end_margin(flight_c, rem_end_h):
         return None
     rph_c = estimate_resource_per_hour(cargo_tot_c, flight_c)
     return _TripCandidate(
@@ -276,6 +276,8 @@ def _top_up_trip_cargo(
     *,
     miner_spec: int,
     fuel_reserve: int,
+    state: GameState | None = None,
+    rem_end_h: float | None = None,
 ) -> tuple[Resources, dict[str, int], int, int]:
     """Pass 2: top up a planned transport with remaining spare donor resources."""
     cargo = trip.cargo
@@ -317,6 +319,12 @@ def _top_up_trip_cargo(
             topped_tot = topped.pig_iron + topped.metal + topped.kryptonite + topped.spice
     if topped_tot <= orig_cargo_tot:
         return cargo, chosen_ships, orig_cargo_tot, 0
+    if state is not None and rem_end_h is not None:
+        top_flight_s = estimate_fleet_flight_seconds(
+            trip.donor.coords, trip.dest.coords, new_ships, researches=state.researches, round_trip=True
+        )
+        if not round_trip_clears_end_margin(top_flight_s, rem_end_h):
+            return cargo, chosen_ships, orig_cargo_tot, 0
 
     d_rem_surp[0] = max(0, d_rem_surp[0] - max(0, topped.pig_iron - cargo.pig_iron))
     d_rem_surp[1] = max(0, d_rem_surp[1] - max(0, topped.metal - cargo.metal))
