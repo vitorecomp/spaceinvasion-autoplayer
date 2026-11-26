@@ -35,6 +35,7 @@ from backend.session.executor._types import (
 from backend.session.executor.build import BuildOps
 from backend.session.executor.colony import ColonyOps
 from backend.session.executor.fleet_dispatch import FleetMissionDispatcher
+from backend.session.executor.fleet_recall import execute_recall_fleet
 from backend.session.executor.missions import MissionRunner
 from backend.session.executor.planet_select import PlanetSelector
 from backend.session.executor.settings_sync import SettingsSyncOps
@@ -268,6 +269,7 @@ class ActionExecutor(ExecutorCompatMixin):
             return self._skip(action, msg, dry=True)
         perm_guards: dict[str, tuple[bool, str]] = {
             "ESCAPE_FLIGHT": (self.allow_fleetsave, "allow_fleetsave=true"),
+            "RECALL_FLEET": (self.allow_fleetsave, "allow_fleetsave=true"),
             "COLONIZE": (self.allow_colonize, "allow_colonize=true"),
             "TRANSPORT": (self.allow_transport, "allow_transport=true"),
             "STATION": (self.allow_transport, "allow_transport=true"),
@@ -359,6 +361,8 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._missions.execute_station(client, state, act, active_planet_confirmed=active_planet_confirmed)
         elif kind == "ATTACK":
             res = self._missions.execute_attack(client, state, act, active_planet_confirmed=active_planet_confirmed)
+        elif kind == "RECALL_FLEET":
+            res = execute_recall_fleet(self._ctx, client, state, act, dry_run=self.dry_run)
         else:
             res = self._missions.execute_escape_flight(
                 client, state, act, active_planet_confirmed=active_planet_confirmed

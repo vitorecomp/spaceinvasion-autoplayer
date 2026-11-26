@@ -7,6 +7,10 @@ import re
 import time
 
 from backend.core.action_priority import is_high_value_action
+from backend.core.escape_recall import (
+    ESCAPE_RECALL_CONFIRM_MIN_GAP_SECONDS,
+    ESCAPE_RECALL_CONFIRM_PENDING_META_KEY,
+)
 from backend.core.hostile_alerts import ENEMY_SPY_WATCH_UNTIL_META_KEY, is_enemy_spy_alert
 from backend.core.model import FleetAlert, GameState
 from backend.runtime.commander._types import (
@@ -196,6 +200,12 @@ def _is_enemy_spy_watch_active(state: GameStateCmdLike | None, *, flag: bool = F
     return False
 
 
+def _is_escape_recall_confirm_pending(state: GameStateCmdLike | None) -> bool:
+    if isinstance(state, GameState) and isinstance(rs := state.raid_stats, Mapping):
+        return bool(rs.get(ESCAPE_RECALL_CONFIRM_PENDING_META_KEY))
+    return False
+
+
 def _apply_spy_watch_cap(wake_s: float, reason: str, *, active: bool) -> tuple[float, str]:
     if not active or wake_s <= ENEMY_SPY_WATCH_WAKE_MAX_SECONDS:
         return wake_s, reason
@@ -241,7 +251,10 @@ def compute_next_wakeup_seconds(
         fleet_slot_cooldowns=fleet_slot_cooldowns,
         quiet_hours_active=quiet_hours_active,
     )
-    return _apply_spy_watch_cap(wake_s, wake_reason, active=spy_watch)
+    wake_s, wake_reason = _apply_spy_watch_cap(wake_s, wake_reason, active=spy_watch)
+    if _is_escape_recall_confirm_pending(state) and wake_s > ESCAPE_RECALL_CONFIRM_MIN_GAP_SECONDS:
+        return ESCAPE_RECALL_CONFIRM_MIN_GAP_SECONDS, f"{wake_reason} [P0 escape recall confirm <=30s]"
+    return wake_s, wake_reason
 
 
 def _compute_base_wakeup_seconds(

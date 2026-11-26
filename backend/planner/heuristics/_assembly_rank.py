@@ -77,7 +77,7 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
     if act.priority == "P0":
         return (0, 0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2))
     if act.priority == "P1":
-        if act.kind == "ESCAPE_FLIGHT":
+        if act.kind in ("ESCAPE_FLIGHT", "RECALL_FLEET"):
             return (0, -1)
         if act.kind == "ABANDON_COLONY":
             return (0, 0)
@@ -130,7 +130,7 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
 
 def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
     if act.priority == "P1":
-        if act.kind == "ESCAPE_FLIGHT":
+        if act.kind in ("ESCAPE_FLIGHT", "RECALL_FLEET"):
             return (0, -1)
         if act.kind == "ABANDON_COLONY":
             return (0, 0)

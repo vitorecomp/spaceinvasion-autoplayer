@@ -58,6 +58,7 @@ Generated automatically from `CommandRegistry`.
 | `queue_cancel` | No | Yes | `QueueCancelParams` | Cancel a pending manual queue item. |
 | `queue_clear` | No | Yes | `QueueClearParams` | Clear all pending commands from the manual queue. |
 | `queue_update` | No | Yes | `QueueUpdateParams` | Update priority, ordering, target level, or note on a pending queue item. |
+| `recall_fleet` | Yes | Yes | `RecallFleetParams` | Verify one outbound fleet row on internalFleet and click its Recall button (dry_run=True default). |
 | `recycle` | Yes | Yes | `RecycleParams` | Dispatch recyclers to harvest a rubble field. |
 | `recycler_results` | No | No | `RecyclerResultsParams` | Return recycle reports, active debris targets, and inbox messages. |
 | `rename_planet` | No | Yes | `RenamePlanetParams` | Set or clear custom display names for one or more owned planets. |
@@ -643,6 +644,24 @@ Update priority, ordering, target level, or note on a pending queue item.
 | `sort_rank` | `int | None` | No | `None` | min=-1000000, max=1000000 |
 | `target_level` | `object` | No | `UNSET` | — |
 | `note` | `object` | No | `UNSET` | — |
+
+## `recall_fleet`
+
+Verify one outbound fleet row on internalFleet and click its Recall button (dry_run=True default).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `flight_id` | `object` | No | `None` | — |
+| `expected_mission` | `object` | No | `'Escape flight'` | — |
+| `expected_origin` | `object` | No | `None` | — |
+| `expected_dest` | `object` | No | `None` | — |
+| `expected_ships` | `object` | No | `None` | — |
+| `min_remaining_seconds` | `object` | No | `60.0` | — |
+| `alert_key` | `object` | No | `None` | — |
+| `launched_ts` | `object` | No | `None` | — |
+| `planet_id` | `object` | No | `None` | — |
+| `dry_run` | `bool` | No | `True` | — |
+| `refresh` | `bool` | No | `False` | — |
 
 ## `recycle`
 

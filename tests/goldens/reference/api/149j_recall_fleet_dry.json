@@ -1,0 +1,104 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "recall_fleet",
+   "dry_run": true,
+   "flight_id": "119387089"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "RECALL_FLEET",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P1",
+   "reason": "API recall_fleet command [Recall P0 escape] [Flight: 119387089] [Mission: Escape flight] [MinRem: 60.0]",
+   "target_id": 119387089,
+   "target_level": null,
+   "target_name": "Recall Escape flight (#119387089)",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "command": "recall_fleet",
+  "dry_run": true,
+  "executed": false,
+  "flight_id": "119387089",
+  "inspection": {
+   "flight_id": "119387089",
+   "refused": true,
+   "rows_seen": 0
+  },
+  "manual_queue": [],
+  "message": "Refused: flight_id '119387089' not found on internalFleet.",
+  "next_action": {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "executable_now": false,
+   "kind": "ALERT_HOSTILE",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P0",
+   "reason": "Hostile fleet detected: Hostile attack fleet approaching [03:120:07]",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "Escape flight / Fleet Save",
+   "total_eta": "Ready",
+   "total_hours": 0.0,
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  "notifications": {
+   "items": [],
+   "unread_count": 0
+  },
+  "ok": true,
+  "validated": false,
+  "validation_error": "Refused: flight_id '119387089' not found on internalFleet."
+ }
+}

@@ -75,7 +75,7 @@ class BrowserCommandSession:
         live_exec = self._bridge.ctx.live_executor
         if planned.kind == "ATTACK" and not live_exec.allow_raids:
             return None
-        if planned.kind == "ESCAPE_FLIGHT" and not live_exec.allow_fleetsave:
+        if planned.kind in ("ESCAPE_FLIGHT", "RECALL_FLEET") and not live_exec.allow_fleetsave:
             return None
         if planned.kind in ("COLONIZE", "ABANDON_COLONY") and not live_exec.allow_colonize:
             return None

@@ -33,7 +33,8 @@ _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
         "att si_galaxy si_sun result_type has_result has_position has_start_time result_galaxy "
         "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls "
         "probe verdict page_text from_particles_before from_particles_after "
-        "to_particles_before to_particles_after cargo_moved form_controls"
+        "to_particles_before to_particles_after cargo_moved form_controls "
+        "flight_id confirmed_returning already_returning remaining_outbound_s operator_note"
     ).split()
 )
 
@@ -260,6 +261,7 @@ def refresh_after_state_and_plan(
         "SYNTH_PLACE_NODES",
         "ALIEN_ATTACK",
         "SPECIALIZATION_SPEND",
+        "RECALL_FLEET",
     ):
         after_state = state_cache.record_state(
             state,

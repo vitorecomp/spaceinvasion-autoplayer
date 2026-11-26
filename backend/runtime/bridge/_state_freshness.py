@@ -19,6 +19,7 @@ from backend.core.model import GameState
 from backend.planner import research_program
 from backend.planner._spy_safety_research import spy_safety_research_needed
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._escape_recall import has_pending_escape_recall_confirmation
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
 from backend.runtime.bridge._hostile_lifecycle import is_enemy_spy_watch_active, resolve_bridge_now_wall
@@ -149,6 +150,8 @@ def should_fetch_home_page(
         ):
             return True
         return age > HOME_ALERT_REFRESH_SECONDS
+    if has_pending_escape_recall_confirmation(ctx, st, now_wall=wall):
+        return age >= HOME_ALERT_REFRESH_SECONDS
     if is_enemy_spy_watch_active(ctx, st, now_ts=wall):
         return age >= HOME_SPY_WATCH_REFRESH_SECONDS
     for job in st.active_queues or ():

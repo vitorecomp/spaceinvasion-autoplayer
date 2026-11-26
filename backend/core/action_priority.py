@@ -13,6 +13,7 @@ _PARALLEL_BUILD_KINDS: frozenset[str] = frozenset({"BUILD", "DEMOLISH_BUILDING"}
 _BUILDER_UNBLOCK_P1_KINDS: frozenset[str] = frozenset(
     {
         "ESCAPE_FLIGHT",
+        "RECALL_FLEET",
         "BUILD",
         "DEMOLISH_BUILDING",
         "RESEARCH",
@@ -197,6 +198,8 @@ def ai_tick_rank_key(
     if tier == 1:
         if kind == "ESCAPE_FLIGHT":
             return (1, 0, -1, 0.0, 0)
+        if kind == "RECALL_FLEET":
+            return (1, 0, -1, 0.0, 1)
         if kind == "THROTTLE_BUILDING" and is_emergency_throttle_reason(act.reason):
             return (1, 0, 0, 0.0, 0)
         if kind == "ABANDON_COLONY":

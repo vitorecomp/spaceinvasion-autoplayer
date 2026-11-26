@@ -7,6 +7,7 @@ from dataclasses import replace
 import re
 from typing import TypeVar
 
+from backend.core.escape_recall import build_recall_fleet_command_payload
 from backend.core.model import PlannedAction, Resources
 from backend.core.standing_save import is_standing_save_reason, parse_escape_ships_note, parse_escape_speed_note
 from backend.parsing.trade import decode_merchant_target_id
@@ -294,6 +295,14 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
 def action_to_command_payload(action: PlannedActionCmdLike, *, dry_run: bool) -> dict[str, object]:
     """Convert a ``PlannedAction`` into a ``POST /command`` JSON payload."""
     pid = safe_cmd_int(action.planet_id, 0)
+    if action.kind == "RECALL_FLEET":
+        return build_recall_fleet_command_payload(
+            action.reason,
+            planet_id=pid,
+            target_id=safe_cmd_opt_int(action.target_id),
+            planet_coords=safe_cmd_str(action.planet_coords),
+            dry_run=dry_run,
+        )
     core = _core_action_payload(action, pid, dry_run=dry_run)
     if core is not None:
         return core

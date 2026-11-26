@@ -435,6 +435,9 @@ class FakeSpaceInvasionServer:
         self.concurrent_render_collisions = 0
 
         self.launched_fleets: list[dict[str, Any]] = []
+        self.render_fleet_actions_table: bool = False
+        self._next_flight_id: int = 330000101
+        self.recalled_flight_ids: list[str] = []
         self.page_view_log: list[dict[str, Any]] = []
         self.action_log: list[dict[str, Any]] = []
         self._view_timestamps: deque[float] = deque()
@@ -929,6 +932,14 @@ class FakeSpaceInvasionServer:
 
         if action == "internalFleet":
             ap = self._active_planet()
+            if form_data is not None and form_data.get("abort"):
+                abort_fid = str(form_data.get("abort") or "").strip()
+                for lf in self.launched_fleets:
+                    if str(lf.get("flight_id") or "") == abort_fid and lf.get("outbound", True):
+                        lf["outbound"] = False
+                        lf["returning"] = True
+                        self.recalled_flight_ids.append(abort_fid)
+                        break
             # Quick-spy link support if mission=spio in query
             if qs.get("mission", [""])[0] == "spio" and qs.get("gal") and qs.get("sun") and qs.get("pla"):
                 t_coords = f"{int(qs['gal'][0]):02d}:{int(qs['sun'][0]):03d}:{int(qs['pla'][0]):02d}"
@@ -1909,11 +1920,69 @@ class FakeSpaceInvasionServer:
             '<input type="submit" value="Continue"/>'
             "</form>"
         )
+        actions_table_html = self._render_fleet_actions_table_html(sq_amp) if self.render_fleet_actions_table else ""
         return (
             "<html><body>"
             f"<script>window.SI_TPL = window.SI_TPL || {{}}; SI_TPL.headerLoad={{planetID:{ap['planet_id']}}};</script>"
-            f"{header_switcher}{send_form}</body></html>"
+            f"{header_switcher}{send_form}{actions_table_html}</body></html>"
         )
+
+    def _render_fleet_actions_table_html(self, sq_amp: str) -> str:
+        from backend.core import catalog as game_data
+
+        ship_names = {
+            k: str(game_data.SHIPS[slug]["name"])
+            for k, slug in game_data.SHIP_SLUG_BY_KEY.items()
+            if slug in game_data.SHIPS
+        }
+        mission_names = {
+            "1": "Attack",
+            "2": "Recycle",
+            "3": "Transport",
+            "4": "Station",
+            "5": "Escape flight",
+            "6": "Spy",
+        }
+        rows_html: list[str] = []
+        for idx, lf in enumerate(self.launched_fleets, start=1):
+            fid = str(lf.get("flight_id") or "")
+            ships = lf.get("ships") or {}
+            units = sum(int(v) for v in ships.values() if int(v) > 0)
+            outbound = bool(lf.get("outbound", True))
+            leg_tag = "(O)" if outbound else "(R)"
+            m_lbl = mission_names.get(str(lf.get("mission") or "").upper(), str(lf.get("mission") or "Escape flight"))
+            if str(lf.get("mission") or "").upper() == "SAVE":
+                m_lbl = "Escape flight"
+            ship_lines = "".join(
+                f"{int(qty)} {ship_names[skey]}<br/>"
+                for skey, qty in ships.items()
+                if int(qty) > 0 and skey in ship_names
+            )
+            rem_s = max(0, int(lf.get("remaining_seconds", 3600)))
+            hh, rem_m = divmod(rem_s, 3600)
+            mm, ss = divmod(rem_m, 60)
+            hms = f"{hh:02d}:{mm:02d}:{ss:02d}"
+            abort_html = (
+                f'<form action="indexInternal.es?action=internalFleet{sq_amp}" method="POST" style="display:inline">'
+                f'<input name="abort" type="hidden" value="{fid}"/>'
+                f'<div class="fa-countdown">{hms}</div>'
+                f'<input class="planet" type="submit" value="Recall"/></form>'
+                if outbound and fid
+                else "&nbsp;"
+            )
+            rows_html.append(
+                f'<tr><td class="nachricht fa-c-no">{idx}</td>'
+                f'<td class="nachricht fa-c-count"><span class="fa-tooltip-wrap">'
+                f'<a class="bau" href="#" onclick="return false;"> {units} Unit(s) {leg_tag} </a>'
+                f'<span class="fa-tooltip chat_background">{ship_lines}<hr/>None</span></span></td>'
+                f'<td class="nachricht fa-c-mission">{m_lbl}</td>'
+                f'<td class="nachricht fa-c-start"><span class="fa-coord">{lf.get("origin_coords", "")}</span></td>'
+                f'<td class="nachricht fa-c-starttime">2026-11-26 04:00:00</td>'
+                f'<td class="nachricht fa-c-dest"><span class="fa-coord">{lf.get("target_coords", "")}</span></td>'
+                f'<td class="nachricht fa-c-arrival">2026-11-26 05:00:00</td>'
+                f'<td class="nachricht fa-c-abort">{abort_html}</td></tr>'
+            )
+        return f'<table class="fleetactions-table"><tbody id="fleetactions.body">{"".join(rows_html)}</tbody></table>'
 
     def _render_fleet_step2_html(self, ap: dict[str, Any], sq_amp: str) -> str:
         if self.colonize_step2_override_html:
@@ -2075,8 +2144,14 @@ class FakeSpaceInvasionServer:
                         amt = min(int(ap["resources"][idx]), int(cargo.get(rk, 0)))
                         ap["resources"][idx] -= amt
             raw_speed = form_data.get("speed")
+            fid_str = str(self._next_flight_id)
+            self._next_flight_id += 1
             self.launched_fleets.append(
                 {
+                    "flight_id": fid_str,
+                    "outbound": True,
+                    "returning": False,
+                    "remaining_seconds": 3600,
                     "ts": self.clock.time(),
                     "origin_planet_id": ap["planet_id"],
                     "origin_coords": ap["coords"],

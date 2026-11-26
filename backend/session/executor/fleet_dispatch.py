@@ -8,8 +8,10 @@ import re
 
 from bs4 import BeautifulSoup
 
+from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
+from backend.parsing.fleet_actions import find_newly_dispatched_escape_flight_id
 from backend.parsing.models import GameState, Resources
 from backend.session.executor._fleet_errors import (
     extract_fleet_server_error,
@@ -228,9 +230,24 @@ class FleetMissionDispatcher:
             cargo_resources=eff_cargo,
             slot_status=slot_status,
         )
+        det = dict(res.details or {})
         if speed_pct is not None:
-            det = dict(res.details or {})
             det["speed_pct"] = int(speed_pct)
+        if mission_kind == "ESCAPE":
+            orig_c = normalize_coords(coords_s) or coords_s
+            dest_c = f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}"
+            det["origin_coords"] = orig_c
+            det["dest_coords"] = dest_c
+            det["ships"] = {str(k): int(v) for k, v in ships_to_send.items() if int(v) > 0}
+            fid = find_newly_dispatched_escape_flight_id(
+                confirm_str,
+                origin_coords=orig_c,
+                dest_coords=dest_c,
+                ships=ships_to_send,
+            )
+            if fid:
+                det["flight_id"] = fid
+        if det:
             res = replace(res, details=det)
         return res
 

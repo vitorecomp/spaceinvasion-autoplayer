@@ -16,6 +16,7 @@ from backend.planner.heuristics import AI_ALIEN_FLEET_TAG, AI_INFRA_CARGO_TAG, A
 from backend.runtime.bridge._commander_flow import merge_raid_wait_extra_details
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._escape_recall import record_escape_recall_outcome, record_p0_escape_launched
 from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_cooldown_s
 from backend.runtime.bridge._exec_preflight_cache import cache_single_system_slots
 from backend.runtime.bridge._exec_raid_record import record_executed_attack_raid
@@ -286,6 +287,8 @@ def apply_raid_transport_ship_colony_effects(
 ) -> None:
     """Record raids, transport dispatches, AI ship budget spends, and colony outcomes."""
     record_executed_attack_raid(ctx, state_cache, state, res)
+    record_p0_escape_launched(ctx, state, res)
+    record_escape_recall_outcome(ctx, state, res, dry_run=False)
 
     if res.executed and res.action.kind == "TRANSPORT" and hooks.on_record_transport_dispatch is not None:
         orig_tr = normalize_coords(str(res.action.planet_coords or ""))

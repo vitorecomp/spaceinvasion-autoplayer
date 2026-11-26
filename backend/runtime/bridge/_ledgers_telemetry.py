@@ -8,6 +8,7 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.escape_recall import ESCAPE_RECALL_CONFIRM_PENDING_META_KEY, PENDING_ESCAPE_RECALLS_META_KEY
 from backend.core.hostile_alerts import (
     ENEMY_SPY_WATCH_UNTIL_META_KEY,
     HOSTILE_IMPACT_COOLDOWN_META_KEY,
@@ -21,6 +22,7 @@ from backend.core.target_blocks import is_cant_be_attacked_reason, utc_hour_boun
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._escape_recall import get_ready_escape_recalls, has_pending_escape_recall_confirmation
 from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
@@ -284,6 +286,15 @@ def attach_raid_stats(
         base_rs[ENEMY_SPY_WATCH_UNTIL_META_KEY] = spy_until
     else:
         base_rs.pop(ENEMY_SPY_WATCH_UNTIL_META_KEY, None)
+    ready_recalls = get_ready_escape_recalls(ctx, state)
+    if ready_recalls:
+        base_rs[PENDING_ESCAPE_RECALLS_META_KEY] = ready_recalls
+    else:
+        base_rs.pop(PENDING_ESCAPE_RECALLS_META_KEY, None)
+    if has_pending_escape_recall_confirmation(ctx, state):
+        base_rs[ESCAPE_RECALL_CONFIRM_PENDING_META_KEY] = True
+    else:
+        base_rs.pop(ESCAPE_RECALL_CONFIRM_PENDING_META_KEY, None)
     sb_weights: dict[str, float] | None = None
     if str(ctx.strategy_config.planner_valuation or "starbase").strip().lower() == "starbase":
         ai_rec = get_active_ai_planner(ctx)

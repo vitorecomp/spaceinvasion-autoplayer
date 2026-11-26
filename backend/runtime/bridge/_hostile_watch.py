@@ -19,8 +19,15 @@ from backend.core.hostile_alerts import (
 from backend.core.model import GameState
 from backend.parsing import home_origin_coords, parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._escape_recall import (
+    hydrate_escape_recall_payload,
+    serialize_escape_recall_payload,
+    sync_escape_recall_on_home_record,
+)
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, sanitize_json_dict
 from backend.runtime.bridge._hostile_lifecycle import (
+    HL_LOCK,
+    hl_rt,
     resolve_bridge_now_wall,
     sync_hostile_lifecycle_on_record,
 )
@@ -77,7 +84,21 @@ def sync_hostile_watch_state(
     for wkey, rem_val in active_rem.items():
         if wkey not in ctx.hostile_watch_first_rem:
             ctx.hostile_watch_first_rem[wkey] = rem_val
+    hl = hl_rt(ctx)
+    with HL_LOCK:
+        pre_active_keys = set(hl.active_attacks.keys())
     sync_hostile_lifecycle_on_record(ctx, state, fetched_home=fetched_home, now_ts=eff_now)
+    recalled_keys: set[str] = set()
+    if fetched_home and pre_active_keys:
+        with HL_LOCK:
+            recalled_keys = pre_active_keys - set(hl.active_attacks.keys()) - set(hl.pending_battle_checks.keys())
+    sync_escape_recall_on_home_record(
+        ctx,
+        state,
+        fetched_home=fetched_home,
+        recalled_alert_keys=recalled_keys,
+        now_ts=eff_now,
+    )
 
 
 def serialize_hostile_watch_payload(ctx: BridgeContext) -> dict[str, object]:
@@ -97,6 +118,7 @@ def serialize_hostile_watch_payload(ctx: BridgeContext) -> dict[str, object]:
         ),
         "hostile_watch_first_rem": first_seen,
         **serialize_hostile_lifecycle_payload(ctx, now_wall=eff_now),
+        **serialize_escape_recall_payload(ctx, now_wall=eff_now),
     }
 
 
@@ -114,7 +136,9 @@ def hydrate_hostile_watch_payload(ctx: BridgeContext, rt: Mapping[str, object]) 
             if key_s and val_f >= 0.0:
                 restored[key_s] = round(val_f, 3)
         ctx.hostile_watch_first_rem = restored
-    hydrate_hostile_lifecycle_payload(ctx, rt, now_wall=resolve_bridge_now_wall(ctx, ctx.last_state))
+    eff_now = resolve_bridge_now_wall(ctx, ctx.last_state)
+    hydrate_hostile_lifecycle_payload(ctx, rt, now_wall=eff_now)
+    hydrate_escape_recall_payload(ctx, rt, now_wall=eff_now)
 
 
 def record_tutorial_escape_capture(

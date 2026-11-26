@@ -522,6 +522,7 @@ API_STEPS: tuple[ApiStep, ...] = (
         wake_reason="high-value batch",
         sweep_deferred=False,
     ),
+    _cmd("149j_recall_fleet_dry", "recall_fleet", flight_id="119387089", dry_run=True),
 )
 
 
