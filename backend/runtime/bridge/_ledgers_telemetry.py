@@ -19,6 +19,7 @@ from backend.core.hostile_alerts import (
 from backend.core.model import FLEET_SLOTS_FILLED_KEY, GameState, count_allocated_normal_planets
 from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY
 from backend.core.starbase_hub_truth import HUB_TRUTH_META_KEY
+from backend.core.starbase_value_plan import VALUE_PLAN_META_KEY
 from backend.core.target_blocks import is_cant_be_attacked_reason, utc_hour_bounds
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
@@ -48,6 +49,7 @@ from backend.runtime.bridge._planner_jobs_state import get_active_ai_planner
 from backend.runtime.bridge._shipyard_ledger import get_shipyard_orders_mem, merge_shipyard_orders_maps
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._starbase_cooldown import get_starbase_station_cooldowns
+from backend.runtime.bridge._value_plan import get_value_plan_dashboard_payload
 
 
 def get_db_summary_cached(ctx: BridgeContext) -> dict[str, object] | None:
@@ -251,6 +253,11 @@ def _attach_starbase_value_weights(
         sb_weights = coerce_resource_weights(raw_ht_w if isinstance(raw_ht_w, Mapping) else None)
     else:
         base_rs.pop(HUB_TRUTH_META_KEY, None)
+    value_plan = get_value_plan_dashboard_payload(ctx, latch_state)
+    if value_plan is not None:
+        base_rs[VALUE_PLAN_META_KEY] = value_plan
+    else:
+        base_rs.pop(VALUE_PLAN_META_KEY, None)
     if sb_weights is None and str(ctx.strategy_config.planner_valuation or "starbase").strip().lower() == "starbase":
         ai_rec = get_active_ai_planner(ctx)
         if isinstance(ai_rec, Mapping):

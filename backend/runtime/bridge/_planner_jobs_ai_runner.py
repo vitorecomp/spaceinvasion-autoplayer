@@ -13,6 +13,7 @@ from backend.planner import ai as ai_mod
 from backend.planner import config_optimizer as co_mod
 from backend.planner.ai._runner_params import sync_ai_policy_params
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge import _value_plan
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
@@ -232,7 +233,8 @@ def _run_ai_planner_worker(
             ensure_planner_not_closed(ctx)
         _progress("attack_telemetry", 10.0)
         telemetry = _compute_ai_telemetry(display_state, raid_rows, message_rows, realized_loot)
-        ai_kw: dict[str, object] = {"attack_telemetry": telemetry, "params": base_params, "progress_cb": _progress}
+        run_params = _value_plan.attach_value_plan_context(ctx, display_state, base_params)
+        ai_kw: dict[str, object] = {"attack_telemetry": telemetry, "params": run_params, "progress_cb": _progress}
         if supports_kwarg(ai_mod.run_ai_planner, "starbase_config"):
             ai_kw["starbase_config"] = cfg
         res = ai_mod.run_ai_planner(display_state, eff_target, **ai_kw)  # type: ignore[arg-type]
@@ -247,6 +249,7 @@ def _run_ai_planner_worker(
             elapsed_ms=elapsed_ms,
             on_publish_snapshot=None,
         )
+        _value_plan.note_value_plan_result(ctx, res)
         final_job, closed_now = finish_job_record(
             ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, run_id=run_id
         )
@@ -300,7 +303,7 @@ def resolve_ai_job_params(
     sync_ai_policy_params(base_params, cfg, active_ai)
     if isinstance(params, Mapping):
         base_params.update(dict(params))
-    persisted_params = {k: v for k, v in base_params.items() if k not in ("warm_start_genes", "prev_starbase_prices")}
+    persisted_params = _value_plan.strip_transient_ai_params(base_params)
     return target_config, config_run_id, base_params, persisted_params
 
 
