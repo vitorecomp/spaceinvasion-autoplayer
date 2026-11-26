@@ -33,9 +33,12 @@ from backend.db.repos._helpers import (
     to_float,
 )
 from backend.db.repos._planner_helpers import (
+    activate_co_run_in_session,
     apply_floor_update,
     apply_spec_updates,
+    co_run_record_from_orm,
     extract_ai_kpis,
+    get_co_run_record,
     merge_floors,
     normalize_floors,
     normalize_specs,
@@ -151,6 +154,16 @@ class PlannerRunsRepository:
             result_json=row.result_json,
         )
 
+    def get_config_optimizer_run(self, run_id: int) -> ConfigOptimizerRunRecord | None:
+        """Fetch a single stored config-optimizer run by ID without modifying state."""
+        return get_co_run_record(self._session, run_id)
+
+    def activate_config_optimizer_run(
+        self, run_id: int, *, ts: float | None = None
+    ) -> tuple[ConfigOptimizerActiveRecord, ConfigOptimizerRunRecord] | None:
+        """Promote an existing `config_optimizer_runs` row to active without mutating history."""
+        return activate_co_run_in_session(self._session, run_id, ts=ts)
+
     def list_config_optimizer_runs(self, *, limit: int = 20) -> tuple[ConfigOptimizerRunRecord, ...]:
         """List config-optimizer runs ordered newest first."""
         lim = max(1, min(500, int(limit)))
@@ -163,21 +176,7 @@ class PlannerRunsRepository:
             .scalars()
             .all()
         )
-        return tuple(
-            ConfigOptimizerRunRecord(
-                r.id,
-                float(r.created_ts),
-                r.trigger_source,
-                float(r.elapsed_ms),
-                r.target_ship_key,
-                float(r.ships_per_month),
-                r.limiting_factor,
-                r.params_json,
-                r.reserved_floors_json,
-                r.result_json,
-            )
-            for r in rows
-        )
+        return tuple(co_run_record_from_orm(r) for r in rows)
 
     def record_ai_planner_run(
         self,

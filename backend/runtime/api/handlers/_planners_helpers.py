@@ -80,6 +80,31 @@ def validate_co_run_payload(
     }
 
 
+def validate_co_activate_run_payload(
+    *,
+    run_id: int,
+    dry_run: object,
+    auto_replan_ai: object,
+    sync: object,
+    trigger_source: object,
+) -> dict[str, object]:
+    """Validate `config_optimizer_activate_run` inputs and build its normalized bridge payload."""
+    if not isinstance(dry_run, bool):
+        raise ApiRequestError("'config_optimizer_activate_run' field 'dry_run' must be a boolean.")
+    if not isinstance(auto_replan_ai, bool):
+        raise ApiRequestError("'config_optimizer_activate_run' field 'auto_replan_ai' must be a boolean.")
+    if not isinstance(sync, bool):
+        raise ApiRequestError("'config_optimizer_activate_run' field 'sync' must be a boolean.")
+    trig = bounded_api_str(trigger_source or "manual_rollback", default="manual_rollback")[:64]
+    return {
+        "run_id": int(run_id),
+        "dry_run": dry_run,
+        "auto_replan_ai": auto_replan_ai,
+        "sync": sync,
+        "trigger_source": trig,
+    }
+
+
 def validate_ai_get_payload(
     *,
     window_size: int,
