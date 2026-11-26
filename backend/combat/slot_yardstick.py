@@ -278,7 +278,7 @@ def _evaluate_colonies(
         fallback_slots = 1 + max(0, p.building_level(10))
         raw_limit = limits_map.get(pid, rs_limits.get(str(pid), fallback_slots))
         physical_slots = max(0, safe_int(raw_limit, fallback_slots))
-        max_slots = effective_non_escape_slots(physical_slots, p)
+        max_slots = effective_non_escape_slots(physical_slots, p, state=state)
         if reserved_spy_by_pid is not None and pid in reserved_spy_by_pid:
             eff_spy = max(0, safe_int(reserved_spy_by_pid[pid], 0))
         else:

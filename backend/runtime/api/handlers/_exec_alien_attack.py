@@ -71,7 +71,7 @@ def _free_fleet_slots_by_pid(bridge: BrowserBridgeFacade, state: GameState) -> d
         pid = int(planet.planet_id or 0)
         if pid <= 0:
             continue
-        max_sl = effective_non_escape_slots(bridge.max_fleet_slots_for_planet_locked(planet), planet)
+        max_sl = effective_non_escape_slots(bridge.max_fleet_slots_for_planet_locked(planet), planet, state=state)
         used_sl = count_in_flight_fleets_for_planet(state, planet)
         cd_rem = float(bridge.ctx.fleet_slot_cooldown_until.get(pid, 0.0)) - now_mono
         out[pid] = 0 if cd_rem > 0.0 else max(0, max_sl - used_sl)

@@ -7,6 +7,7 @@ import math
 import re
 import time
 
+from backend.core._hostile_slots import hub_has_permanent_escape_reserve, resolve_hub_planet_id
 from backend.core._model_types import FleetAlert, GameState, PlanetState, Resources
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import normalize_coords
@@ -177,32 +178,29 @@ def empire_has_starbases(state: GameState | None) -> bool:
     return bool(state is not None and any(planet_has_docked_starbases(p) for p in state.planets))
 
 
-def escape_reserved_slots_for_planet(planet: PlanetState | None) -> int:
-    """Reserve one fleet slot for emergency escape whenever ``planet`` holds docked starbases."""
-    return 1 if planet_has_docked_starbases(planet) else 0
+def escape_reserved_slots_for_planet(
+    planet: PlanetState | None, *, state: GameState | None = None, physical_slots: int | None = None
+) -> int:
+    """Reserve one escape slot on planets with docked starbases and permanently on the starbase hub."""
+    if planet_has_docked_starbases(planet) or hub_has_permanent_escape_reserve(
+        state, planet, physical_slots=physical_slots
+    ):
+        return 1
+    return 0
 
 
-def effective_non_escape_slots(physical_slots: int, planet: PlanetState | None) -> int:
-    """Return usable fleet slots for non-escape missions after reserving 1 starbase escape slot."""
-    return max(0, int(physical_slots) - escape_reserved_slots_for_planet(planet))
+def effective_non_escape_slots(
+    physical_slots: int, planet: PlanetState | None, *, state: GameState | None = None
+) -> int:
+    """Return usable fleet slots for non-escape missions after reserving any emergency escape slot."""
+    return max(
+        0, int(physical_slots) - escape_reserved_slots_for_planet(planet, state=state, physical_slots=physical_slots)
+    )
 
 
 def resolve_starbase_hub_planet_id(state: GameState) -> int | None:
     """Return preferred hub planet ID (highest Research lab, else most docked ``s16``)."""
-    planets = list(state.planets or ())
-    if not planets:
-        return None
-    normal = [p for p in planets if str(p.planet_type or "").lower() not in ("raid", "asteroid")]
-    candidates = normal or planets
-    best = max(
-        candidates,
-        key=lambda p: (
-            max(0, coerce_int(p.building_level(8), 0)),
-            starbase_count(p),
-            -int(p.planet_id),
-        ),
-    )
-    return int(best.planet_id)
+    return resolve_hub_planet_id(state)
 
 
 def order_escape_planets(

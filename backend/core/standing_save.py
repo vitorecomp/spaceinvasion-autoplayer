@@ -10,6 +10,7 @@ from backend.core import catalog
 from backend.core._model_types import GameState, PlanetState
 from backend.core.coercion import coerce_int
 from backend.core.coords import flight_time_factor, normalize_coords
+from backend.core.hostile_alerts import effective_now_ts, plan_ready_escape_targets
 from backend.core.model import normalize_planet_type
 from backend.core.quiet_hours import seconds_until_quiet_window_ends
 
@@ -231,12 +232,43 @@ def choose_standing_save_speed_pct(
     return best_pct, rt_by_pct[best_pct]
 
 
+def planet_has_active_hostile_attack(
+    state: GameState | None,
+    planet: PlanetState | None,
+    *,
+    now_ts: float | None = None,
+) -> bool:
+    """Return True when an active hostile attack alert currently targets ``planet``."""
+    if state is None or planet is None or not (state.fleet_alerts or ()):
+        return False
+    eff_now = effective_now_ts(state, now_ts=now_ts)
+    targets, _has_attack = plan_ready_escape_targets(state, now_ts=eff_now)
+    pid = int(planet.planet_id)
+    return any(int(p.planet_id) == pid for p, _al, _ln in targets)
+
+
+def allow_escape_last_slot(
+    state: GameState | None,
+    planet: PlanetState | None,
+    action: object,
+    *,
+    now_ts: float | None = None,
+) -> bool:
+    """Return True when ``action`` may use the planet's last fleet slot (P0 escape or unattacked standing save)."""
+    if str(getattr(action, "kind", "") or "").strip().upper() != "ESCAPE_FLIGHT":
+        return False
+    if not is_standing_save_action(action):
+        return True
+    return not planet_has_active_hostile_attack(state, planet, now_ts=now_ts)
+
+
 __all__ = [
     "STANDING_SAVE_MARKER",
     "STANDING_SAVE_REASON_PREFIX",
     "STANDING_SAVE_SPEED_OPTIONS",
     "STARBASE_SAVE_DEFAULT_MIN_DOCKED",
     "STARBASE_SAVE_DEFAULT_RT_HOURS",
+    "allow_escape_last_slot",
     "choose_standing_save_speed_pct",
     "estimate_starbase_round_trip_seconds",
     "format_escape_ships_note",
@@ -248,4 +280,5 @@ __all__ = [
     "parse_escape_ships_note",
     "parse_escape_speed_note",
     "pick_nearest_own_save_target",
+    "planet_has_active_hostile_attack",
 ]

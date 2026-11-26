@@ -9,7 +9,8 @@ import time
 
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
-from backend.core.model import GameState, PlanetState, PlannedAction
+from backend.core.model import GameState, PlanetState, PlannedAction, count_in_flight_fleets_for_planet
+from backend.core.standing_save import is_standing_save_action
 from backend.core.target_blocks import cant_be_attacked_block_seconds
 from backend.planner.heuristics import AI_ALIEN_FLEET_TAG, AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG
 from backend.runtime.bridge._commander_flow import merge_raid_wait_extra_details
@@ -20,6 +21,8 @@ from backend.runtime.bridge._exec_preflight_cache import cache_single_system_slo
 from backend.runtime.bridge._exec_raid_record import record_executed_attack_raid
 from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
+from backend.runtime.bridge._hostile_slot_events import record_escape_blocked_no_slot
+from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_plan_eval import (
     maybe_record_discovery_refusal_pause_event,
     safe_action_details,
@@ -223,6 +226,12 @@ def apply_fleet_and_target_block_effects(
             if any(marker in msg_l for marker in BridgeConstants.FLEET_SLOT_BUSY_MARKERS):
                 cd_dur_s = compute_fleet_slot_busy_cooldown_s(ctx, state, origin_p)
                 ctx.fleet_slot_cooldown_until[pid_f] = time.monotonic() + cd_dur_s
+                if res.action.kind == "ESCAPE_FLIGHT" and not is_standing_save_action(res.action):
+                    phys_s = max_fleet_slots_for_planet(ctx, origin_p)
+                    used_s = count_in_flight_fleets_for_planet(state, origin_p) if origin_p is not None else phys_s
+                    record_escape_blocked_no_slot(
+                        ctx, state, planet=origin_p, slots_used=max(used_s, phys_s), slots_max=phys_s, stage="execute"
+                    )
 
     tname_f = game_data.safe_key(res.action.target_name) if res.action.target_name is not None else ""
     m_fcoords = _COORDS_3_RE.search(tname_f)

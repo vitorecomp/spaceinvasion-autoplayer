@@ -167,8 +167,8 @@ class _FleetContext:
         return self.slot_limit_by_pid.get(p_obj.planet_id, default_fleet_slot_limit(p_obj))
 
     def max_slots_for(self, p_obj: PlanetState) -> int:
-        """Non-escape fleet slots for planning, reserving 1 slot whenever starbases are docked."""
-        return effective_non_escape_slots(self.physical_max_slots_for(p_obj), p_obj)
+        """Non-escape fleet slots for planning, reserving 1 slot on starbase planets and the hub."""
+        return effective_non_escape_slots(self.physical_max_slots_for(p_obj), p_obj, state=self.state)
 
     def used_slots_for(self, p_obj: PlanetState) -> int:
         return self.used_slots_by_pid.get(p_obj.planet_id, count_in_flight_fleets_for_planet(self.state, p_obj))

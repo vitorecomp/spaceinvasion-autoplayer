@@ -10,7 +10,11 @@ import tempfile
 import pytest
 
 from backend.core.config import StrategyConfig
-from backend.core.hostile_alerts import empire_has_starbases
+from backend.core.hostile_alerts import (
+    effective_non_escape_slots,
+    empire_has_starbases,
+    escape_reserved_slots_for_planet,
+)
 from backend.core.model import (
     EnergyBalance,
     FleetAlert,
@@ -44,6 +48,9 @@ from backend.planner.heuristics import plan_actions
 from backend.planner.heuristics._end_date import is_action_blocked_by_end_date
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge import GameApiBridge
+from backend.runtime.bridge._exec_postprocess import ExecutionHooks, apply_fleet_and_target_block_effects
+from backend.runtime.bridge._exec_preflight import check_fleet_origin_slots_preflight
+from backend.runtime.bridge._ledgers_fleet import apply_fleet_slot_holds
 from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
     home_refresh_cooldown_seconds,
@@ -51,6 +58,7 @@ from backend.runtime.bridge._state_freshness import (
 )
 from backend.runtime.commander._executor_hostile import filter_hostile_locked_candidates
 from backend.runtime.commander.payloads import action_to_command_payload
+from backend.session.executor import ExecutionResult
 from tests.pg_harness import get_shared_pg_harness
 
 _BASE_TS: float = datetime(2026, 11, 25, 16, 0, 0, tzinfo=timezone.utc).timestamp()
@@ -252,15 +260,38 @@ def test_standing_save_uses_normal_slot_preserves_reserved_escape_slot_and_p0_ov
     acts_12 = plan_standing_starbase_save_actions(_state((hub, col), active_queues=flights_12), cfg, now_ts=_BASE_TS)
     assert len(acts_12) == 1 and acts_12[0].executable_now is True
 
-    # 13/14 in flight -> ONLY the 14th reserved emergency escape slot remains -> standing save MUST NOT take it!
+    # 13/14 in flight with NO active attack alert -> standing save takes the 14th slot immediately (#732).
     flights_13 = (
         *flights_12,
         QueueJob(category="fleet", name="Attack -> 02:381:13", remaining_seconds=600.0, origin_coords="02:380:12"),
     )
     st_13 = _state((hub, col), active_queues=flights_13)
     acts_13 = plan_standing_starbase_save_actions(st_13, cfg, now_ts=_BASE_TS)
-    assert len(acts_13) == 1 and acts_13[0].executable_now is False
-    assert "reserved for starbase escape" in acts_13[0].reason.lower()
+    assert len(acts_13) == 1 and acts_13[0].executable_now is True
+
+    # 14/14 in flight -> physically full -> standing save holds cleanly.
+    flights_14 = (
+        *flights_13,
+        QueueJob(category="fleet", name="Attack -> 02:381:14", remaining_seconds=600.0, origin_coords="02:380:12"),
+    )
+    acts_14 = plan_standing_starbase_save_actions(_state((hub, col), active_queues=flights_14), cfg, now_ts=_BASE_TS)
+    assert len(acts_14) == 1 and acts_14[0].executable_now is False
+    assert "fleet slots full" in acts_14[0].reason.lower()
+
+    # 13/14 in flight WITH an active watching attack alert (>60m out) -> standing save MUST NOT take slot 14!
+    atk_far = FleetAlert(
+        mission="ATTACK",
+        hostile=True,
+        summary="Enemy Attack -> [02:380:12]",
+        target_coords="02:380:12",
+        remaining_seconds=7200.0,
+        arrival_ts=_BASE_TS + 7200.0,
+        row_id=500,
+        source="fadata",
+    )
+    acts_13_watch = plan_standing_starbase_save_actions(replace(st_13, fleet_alerts=(atk_far,)), cfg, now_ts=_BASE_TS)
+    assert len(acts_13_watch) == 1 and acts_13_watch[0].executable_now is False
+    assert "reserved for starbase escape" in acts_13_watch[0].reason.lower()
 
     # Meanwhile, a real hostile ATTACK alert fires P0 emergency escape on that 14th reserved slot AND suppresses P1 SAVE.
     atk = FleetAlert(
@@ -281,8 +312,8 @@ def test_standing_save_uses_normal_slot_preserves_reserved_escape_slot_and_p0_ov
     assert esc_acts[0].executable_now is True
     assert not is_standing_save_action(esc_acts[0])
 
-    # Newly delivered s16 while 1 earlier SAVE is in flight launches Slot 2 at 100% fast-sweep outside quiet hours,
-    # uses quiet-safe speed inside quiet hours, holds when a returning SAVE is <=10m away, and caps at 2 SAVE slots!
+    # Newly delivered s16 while 1 earlier SAVE is in flight launches Slot 2 at 100% fast-sweep (also in quiet hours, #735),
+    # holds when a returning SAVE is <=10m away, and caps at 2 SAVE slots!
     in_flight_save = (
         QueueJob(
             category="fleet",
@@ -299,13 +330,14 @@ def test_standing_save_uses_normal_slot_preserves_reserved_escape_slot_and_p0_ov
     assert parse_escape_ships_note(acts_new[0].reason) == {"s16": 2}
     assert parse_escape_speed_note(acts_new[0].reason) == 100
 
-    # Inside quiet hours 03:30-13:30 UTC, Slot 2 ALSO respects quiet hours (returns after quiet window ends).
-    quiet_ts = datetime(2026, 11, 25, 3, 35, 0, tzinfo=timezone.utc).timestamp()
-    acts_quiet_slot2 = plan_standing_starbase_save_actions(
-        st_new, replace(cfg, operator_quiet_hours_utc="03:30-13:30"), now_ts=quiet_ts
-    )
+    # Inside quiet hours 03:00-13:30 UTC: Slot 1 keeps the long quiet-window flight (30%), while Slot 2 ALWAYS sweeps at 100%!
+    quiet_ts = datetime(2026, 11, 26, 3, 22, 0, tzinfo=timezone.utc).timestamp()
+    cfg_quiet = replace(cfg, operator_quiet_hours_utc="03:00-13:30")
+    acts_quiet_slot1 = plan_standing_starbase_save_actions(_state((hub, col)), cfg_quiet, now_ts=quiet_ts)
+    assert len(acts_quiet_slot1) == 1 and parse_escape_speed_note(acts_quiet_slot1[0].reason) == 30
+    acts_quiet_slot2 = plan_standing_starbase_save_actions(st_new, cfg_quiet, now_ts=quiet_ts)
     assert len(acts_quiet_slot2) == 1 and acts_quiet_slot2[0].executable_now is True
-    assert parse_escape_speed_note(acts_quiet_slot2[0].reason) == 30
+    assert parse_escape_speed_note(acts_quiet_slot2[0].reason) == 100
 
     # Returning SAVE landing within <=10 min holds newly docked s16 to consolidate on relaunch.
     returning_soon = (
@@ -615,3 +647,197 @@ def test_standing_save_coexists_with_escape_miss_hostile_locks() -> None:
         locked_coords=frozenset(),
     )
     assert not any(a.kind == "TRANSPORT" and a.planet_id == 101 for a in blocked)
+
+
+@pytest.mark.parametrize("shift_seconds", [0.0, _YEAR_SECONDS, -_YEAR_SECONDS])
+def test_save_slot_tonight_replay_permanent_hub_reserve_p0_slot_and_blocked_counter(shift_seconds: float) -> None:
+    now_ts = datetime(2026, 11, 26, 3, 17, 40, tzinfo=timezone.utc).timestamp() + shift_seconds
+    hub_docked = _planet(12476, "Hub", "02:380:12", b8=12, b9=13, b10=14, ships={"s16": 51, "s3": 57, "s11": 28})
+    col = _planet(12472, "Col", "02:380:08", b8=0, b9=1, b10=11, ships={"s3": 20})
+    flights_13 = tuple(
+        QueueJob(category="fleet", name=f"Attack -> 02:381:{i:02d}", remaining_seconds=900.0, origin_coords="02:380:12")
+        for i in range(1, 14)
+    )
+    cfg = StrategyConfig(
+        allow_fleetsave=True,
+        allow_transport=True,
+        allow_multi_planet=True,
+        operator_quiet_hours_utc="03:00-13:30",
+        starbase_save_round_trip_hours=8.0,
+    )
+    st_first = _state(
+        (hub_docked, col),
+        active_planet_id=12476,
+        active_queues=flights_13,
+        timestamp=now_ts,
+    )
+    st_first = replace(st_first, raid_stats={"fleet_slot_limits": {"12476": 14, "12472": 11}})
+
+    # 1. Replay of tonight's 03:17 UTC reading (13/14 busy, 51 docked): standing save IS immediately executable!
+    saves = plan_standing_starbase_save_actions(st_first, cfg, now_ts=now_ts, fleet_slot_limits={12476: 14, 12472: 11})
+    assert len(saves) == 1
+    assert saves[0].executable_now is True
+    assert parse_escape_ships_note(saves[0].reason) == {"s16": 51}
+    assert parse_escape_speed_note(saves[0].reason) == 30
+
+    harness = get_shared_pg_harness()
+    dsn = harness.create_database(prefix="sb_save_slot", from_template=True)
+    with tempfile.TemporaryDirectory(prefix="si_save_slot_") as td:
+        bridge = GameApiBridge(debug_port=0, db_path=dsn, log_dir=Path(td))
+        try:
+            bridge.ctx.strategy_config = cfg
+            bridge.ctx.observed_fleet_slot_base_offset = 0
+            bridge.ctx.observed_fleet_slots_by_pid = {12476: (14, 14), 12472: (11, 11)}
+            bridge.ctx.last_state = st_first
+
+            # Bridge slot holds & execution preflight MUST both allow the 51x s16 standing save at 13/14.
+            held_first = apply_fleet_slot_holds(bridge.ctx, st_first, list(saves), cfg=cfg)
+            assert held_first[0].executable_now is True
+            assert (
+                check_fleet_origin_slots_preflight(
+                    bridge.ctx, "escape_flight", st_first, held_first[0], serialize_action_fn=lambda a, _s=None: {}
+                )
+                is None
+            )
+
+            # 2. Once all 51 starbases are away in flight (docked=0, in_flight=51):
+            #    Hub STILL keeps 1 slot permanently reserved (13/14 cap for raids/transports), colony keeps 0 reserve (11/11).
+            hub_away = replace(hub_docked, ships={"s3": 57, "s11": 28})
+            flights_13_with_save = (
+                *flights_13[:12],
+                QueueJob(
+                    category="fleet",
+                    name="Escape flight → [02:380:08] Col",
+                    detail="Outbound · 51x Imperial starbase",
+                    remaining_seconds=20_000.0,
+                    origin_coords="02:380:12",
+                ),
+            )
+            st_away = replace(
+                _state((hub_away, col), active_planet_id=12476, active_queues=flights_13_with_save, timestamp=now_ts),
+                raid_stats={"fleet_slot_limits": {"12476": 14, "12472": 11}},
+            )
+            assert escape_reserved_slots_for_planet(hub_away, state=st_away, physical_slots=14) == 1
+            assert effective_non_escape_slots(14, hub_away, state=st_away) == 13
+            assert escape_reserved_slots_for_planet(col, state=st_away, physical_slots=11) == 0
+            assert effective_non_escape_slots(11, col, state=st_away) == 11
+
+            hub_attack = PlannedAction(
+                priority="P2",
+                kind="ATTACK",
+                planet_id=12476,
+                planet_coords="02:380:12",
+                target_id=None,
+                target_level=0,
+                target_name="Attack [02:381:01] Spacia",
+                cost=Resources(),
+                missing=Resources(),
+                reason="Raid",
+                executable_now=True,
+            )
+            held_away = apply_fleet_slot_holds(bridge.ctx, st_away, [hub_attack], cfg=cfg)
+            assert held_away[0].executable_now is False
+            assert "reserved for starbase escape" in held_away[0].reason.lower()
+            pref_abort = check_fleet_origin_slots_preflight(
+                bridge.ctx, "attack", st_away, hub_attack, serialize_action_fn=lambda a, _s=None: {}
+            )
+            assert (
+                pref_abort is not None
+                and "reserved for starbase escape" in str(pref_abort.get("message") or "").lower()
+            )
+
+            # 3. Hostile attack hits Hub at 13/14 while all 51 starbases are away -> P0 escape STILL finds slot 14!
+            atk_hub = FleetAlert(
+                mission="ATTACK",
+                hostile=True,
+                attacker="Noxar",
+                summary="Enemy Attack -> [02:380:12]",
+                target_coords="02:380:12",
+                remaining_seconds=600.0,
+                arrival_ts=now_ts + 600.0,
+                row_id=801,
+                source="fadata",
+            )
+            st_hub_atk = replace(st_away, fleet_alerts=(atk_hub,))
+            hub_plan = plan_actions(st_hub_atk, config=cfg, now_ts=now_ts)
+            p0_hub = [a for a in hub_plan if a.kind == "ESCAPE_FLIGHT" and a.priority == "P0" and a.planet_id == 12476]
+            assert len(p0_hub) == 1 and p0_hub[0].executable_now is True
+            held_p0_hub = apply_fleet_slot_holds(bridge.ctx, st_hub_atk, p0_hub, cfg=cfg)
+            assert held_p0_hub[0].executable_now is True
+            assert (
+                check_fleet_origin_slots_preflight(
+                    bridge.ctx, "escape_flight", st_hub_atk, held_p0_hub[0], serialize_action_fn=lambda a, _s=None: {}
+                )
+                is None
+            )
+            assert bridge.ctx.db is not None
+            ev_before = [
+                e for e in bridge.ctx.db.get_runtime_events(limit=20) if e.get("kind") == "escape_blocked_no_slot"
+            ]
+            assert ev_before == []
+
+            # 4. Colony at 11/11 full slots under attack -> logs deduped `escape_blocked_no_slot` runtime_event!
+            col_flights_11 = tuple(
+                QueueJob(
+                    category="fleet",
+                    name=f"Transport -> 02:380:{i:02d}",
+                    remaining_seconds=900.0,
+                    origin_coords="02:380:08",
+                )
+                for i in range(1, 12)
+            )
+            atk_col = FleetAlert(
+                mission="ATTACK",
+                hostile=True,
+                attacker="HenryM",
+                summary="Enemy Attack -> [02:380:08]",
+                target_coords="02:380:08",
+                remaining_seconds=720.0,
+                arrival_ts=now_ts + 720.0,
+                row_id=802,
+                source="fadata",
+            )
+            st_col_full = replace(
+                _state(
+                    (hub_away, col),
+                    active_planet_id=12472,
+                    active_queues=col_flights_11,
+                    fleet_alerts=(atk_col,),
+                    timestamp=now_ts,
+                ),
+                raid_stats={"fleet_slot_limits": {"12476": 14, "12472": 11}},
+            )
+            col_plan = plan_actions(st_col_full, config=cfg, now_ts=now_ts)
+            p0_col = [a for a in col_plan if a.kind == "ESCAPE_FLIGHT" and a.priority == "P0" and a.planet_id == 12472]
+            assert len(p0_col) == 1 and p0_col[0].executable_now is True
+            apply_fleet_slot_holds(bridge.ctx, st_col_full, p0_col, cfg=cfg)
+            # Repeat call for same alert dedupes to 1 row.
+            apply_fleet_slot_holds(bridge.ctx, st_col_full, p0_col, cfg=cfg)
+            evs = [e for e in bridge.ctx.db.get_runtime_events(limit=20) if e.get("kind") == "escape_blocked_no_slot"]
+            assert len(evs) == 1
+            det = evs[0].get("details")
+            assert isinstance(det, dict)
+            assert det["planet_id"] == 12472
+            assert det["planet_coords"] == "02:380:08"
+            assert det["slots_used"] == 11 and det["slots_max"] == 11
+            assert det["seconds_to_impact"] == 720.0
+            assert det["stage"] == "plan"
+
+            # Distinct second alert failing at execute stage ALSO emits `escape_blocked_no_slot` (`stage="execute"`).
+            atk_col2 = replace(atk_col, row_id=803, remaining_seconds=480.0, arrival_ts=now_ts + 480.0)
+            st_col_full2 = replace(st_col_full, fleet_alerts=(atk_col2,))
+            fail_res = ExecutionResult(
+                executed=False,
+                dry_run=False,
+                action=p0_col[0],
+                message="Aborted: no free fleet slot on [02:380:08] (11/11 in flight).",
+            )
+            apply_fleet_and_target_block_effects(
+                bridge.ctx, bridge.state_cache, ExecutionHooks(), st_col_full2, fail_res
+            )
+            evs2 = [e for e in bridge.ctx.db.get_runtime_events(limit=20) if e.get("kind") == "escape_blocked_no_slot"]
+            assert len(evs2) == 2
+            stages = {e["details"]["stage"] for e in evs2 if isinstance(e.get("details"), dict)}
+            assert stages == {"plan", "execute"}
+        finally:
+            bridge.close()
