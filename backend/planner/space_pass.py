@@ -10,6 +10,13 @@ from zoneinfo import ZoneInfo
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
+from backend.planner._space_pass_hold import (
+    CLAIM_HOLD_CAPACITY_RATIO,
+    CLAIM_HOLD_DEADLINE_BUFFER_SECONDS,
+    build_space_pass_claim_hold_summary,
+    evaluate_task_claim_hold,
+    is_timed_assistant_reward,
+)
 
 _BERLIN_TZ = ZoneInfo("Europe/Berlin")
 
@@ -57,6 +64,8 @@ def plan_space_pass_claim_actions(
     cfg: StrategyConfig,
     *,
     space_pass_status: Mapping[str, object] | None = None,
+    merchant_status: Mapping[str, object] | None = None,
+    ai_plan_result: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Emit `P2 SPACE_PASS_CLAIM` for tasks with `done >= goal` and exactly 1 free non-forbidden control."""
@@ -113,6 +122,18 @@ def plan_space_pass_claim_actions(
             continue
         if len(_eligible_free_controls(task)) != 1:
             continue
+        if is_timed_assistant_reward(task):
+            dec = evaluate_task_claim_hold(
+                state,
+                cfg,
+                task,
+                space_pass_status=space_pass_status,
+                merchant_status=merchant_status,
+                ai_plan_result=ai_plan_result,
+                now_ts=now_ts,
+            )
+            if dec.hold:
+                continue
         raw_rews = task.get("free_rewards")
         rews = (
             [str(r).strip() for r in raw_rews if isinstance(r, str) and r.strip()]
@@ -135,4 +156,51 @@ def plan_space_pass_claim_actions(
     return actions
 
 
-__all__ = ["plan_space_pass_claim_actions"]
+def held_space_pass_task_keys(
+    state: GameState | None,
+    cfg: StrategyConfig,
+    *,
+    space_pass_status: Mapping[str, object] | None = None,
+    merchant_status: Mapping[str, object] | None = None,
+    ai_plan_result: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
+) -> set[str]:
+    """Return lowercase `period|name` keys of timed-assistant Space Pass tasks currently held."""
+    if not isinstance(space_pass_status, Mapping):
+        return set()
+    raw_tasks = space_pass_status.get("tasks")
+    if not isinstance(raw_tasks, Sequence) or isinstance(raw_tasks, (str, bytes)):
+        return set()
+    held: set[str] = set()
+    for task in raw_tasks:
+        if not isinstance(task, Mapping) or bool(task.get("free_collected", False)):
+            continue
+        name, period = str(task.get("name") or "").strip(), str(task.get("period") or "").strip()
+        done, goal = _opt_nonneg_int(task.get("done")), _opt_nonneg_int(task.get("goal"))
+        if not name or done is None or goal is None or goal <= 0 or done < goal or not is_timed_assistant_reward(task):
+            continue
+        if state is None:
+            held.add(_task_key(period, name))
+            continue
+        if evaluate_task_claim_hold(
+            state,
+            cfg,
+            task,
+            space_pass_status=space_pass_status,
+            merchant_status=merchant_status,
+            ai_plan_result=ai_plan_result,
+            now_ts=now_ts,
+        ).hold:
+            held.add(_task_key(period, name))
+    return held
+
+
+__all__ = [
+    "CLAIM_HOLD_CAPACITY_RATIO",
+    "CLAIM_HOLD_DEADLINE_BUFFER_SECONDS",
+    "build_space_pass_claim_hold_summary",
+    "evaluate_task_claim_hold",
+    "held_space_pass_task_keys",
+    "is_timed_assistant_reward",
+    "plan_space_pass_claim_actions",
+]

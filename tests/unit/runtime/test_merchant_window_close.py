@@ -1,4 +1,4 @@
-"""Unit tests for Merchant window close (`-120 s`), post-end single `menu_refresh` (`+60 s`), and no-alert open failures."""
+"""Unit tests for Merchant window close (`-600 s`), post-end single `menu_refresh` (`+60 s`), and no-alert open failures."""
 
 from __future__ import annotations
 
@@ -136,8 +136,8 @@ def test_executor_refuses_merchant_trade_at_close_margin_without_clicks(
     executor = ActionExecutor(dry_run=dry_run)
     action = _sweep_action()
 
-    # Exact cutoff: ends - 120 s (20:29:44 UTC) and post-end 20:32:38 / 20:35:53 UTC all refuse with zero clicks.
-    for ts in (ENDS_TS - MERCHANT_CLOSE_MARGIN_SECONDS, GATE_TS, SWEEP_FAIL_TS):
+    # Exact cutoff: ends - 600 s (20:21:44 UTC), -300 s, and post-end 20:32:38 / 20:35:53 UTC all refuse with zero clicks.
+    for ts in (ENDS_TS - MERCHANT_CLOSE_MARGIN_SECONDS, ENDS_TS - 300.0, GATE_TS, SWEEP_FAIL_TS):
         monkeypatch.setattr(time, "time", lambda _ts=ts: _ts)
         res = executor.execute_action(client, _sample_state(ms), action)  # type: ignore[arg-type]
         assert res.executed is False

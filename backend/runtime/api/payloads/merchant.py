@@ -15,6 +15,8 @@ class MerchantStatusData:
     _ts_open_record: ClassVar[bool] = True
 
     active: bool = field(default=False, metadata=OPT)
+    activation_source: str | None = field(default=None, metadata=OPT)
+    duration_seconds: float | None = field(default=None, metadata=OPT)
     first_seen_ts: float | None = field(default=None, metadata=OPT)
     last_seen_ts: float | None = field(default=None, metadata=OPT)
     started_ts: float | None = field(default=None, metadata=OPT)
@@ -23,6 +25,8 @@ class MerchantStatusData:
     last_error: str = field(default="", metadata=OPT)
     cooldown_until_ts: float | None = field(default=None, metadata=OPT)
     last_read_ts: float | None = field(default=None, metadata=OPT)
+    over_cap_trades_honored: bool | None = field(default=None, metadata=OPT)
+    over_cap_probe_note: str = field(default="", metadata=OPT)
     rates: dict[str, float] = field(default_factory=dict, metadata=OPT)
     trades_24h: int = field(default=0, metadata=OPT)
     given: dict[str, int] = field(default_factory=dict, metadata=OPT)

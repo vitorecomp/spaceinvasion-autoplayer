@@ -25,7 +25,7 @@ from backend.planner._merchant_inflow import (
 )
 from backend.planner._merchant_pig_reserve import PlanetPigKeep, compute_planet_pig_keep
 from backend.planner._merchant_recipe import emit_recipe_balance_trades, recipe_balance_planet_ids
-from backend.planner._merchant_unblock import emit_unblock_trades
+from backend.planner._merchant_unblock import build_over_cap_probe_action, emit_unblock_trades
 from backend.planner._starbase_pig_value import extract_ai_pig_metal_weights, merchant_pig_hold_rates
 from backend.planner._starbase_prices import PriceVec4
 
@@ -112,6 +112,7 @@ def _build_bulk_trade_action(
     final_sweep: bool,
     rates: Mapping[str, float],
     virtual_stocks: dict[int, dict[str, int]],
+    storage_cap_ratio: float = MERCHANT_STORAGE_CAP_RATIO,
 ) -> PlannedAction | None:
     if raw_give <= 0:
         return None
@@ -123,7 +124,7 @@ def _build_bulk_trade_action(
         current_stock=virtual_stocks[pid][to_key],
         storage_cap=res_amount(planet.storage, to_key),
         rates=rates,
-        storage_cap_ratio=MERCHANT_STORAGE_CAP_RATIO,
+        storage_cap_ratio=storage_cap_ratio,
     )
     if give_pig <= 0 or recv_amt <= 0:
         return None
@@ -159,6 +160,7 @@ def _emit_bulk_trades(
     final_sweep: bool,
     max_trades: int,
     pig_weights: PriceVec4 | None = None,
+    storage_cap_ratio: float = MERCHANT_STORAGE_CAP_RATIO,
 ) -> list[PlannedAction]:
     actions: list[PlannedAction] = []
     hold_all, hold_metal = merchant_pig_hold_rates(pig_weights, rates)
@@ -231,10 +233,28 @@ def _emit_bulk_trades(
                 final_sweep=final_sweep,
                 rates=rates,
                 virtual_stocks=virtual_stocks,
+                storage_cap_ratio=storage_cap_ratio,
             )
             if act is not None:
                 actions.append(act)
     return actions
+
+
+def _collect_eligible_planets_and_stocks(
+    state: GameState,
+    cfg: StrategyConfig,
+) -> tuple[list[PlanetState], dict[int, dict[str, int]]]:
+    active = state.active_planet()
+    raw_planets = list(state.planets) if cfg.allow_multi_planet else ([active] if active is not None else [])
+    planets = [p for p in raw_planets if normalize_planet_type(p) != "raid"]
+    if active is not None and cfg.allow_multi_planet:
+        planets.sort(key=lambda p: (0 if p.planet_id == active.planet_id else 1, int(p.planet_id)))
+    virtual_stocks = {
+        int(p.planet_id): {k: max(0, res_amount(p.resources, k)) for k in ALL_RESOURCE_KEYS}
+        for p in state.planets
+        if normalize_planet_type(p) != "raid"
+    }
+    return planets, virtual_stocks
 
 
 def plan_merchant_actions(
@@ -246,7 +266,7 @@ def plan_merchant_actions(
     ai_plan_result: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
-    """Emit P1 unblock (up to 6) and hub recipe-balance / colony bulk (up to 6) `MERCHANT_TRADE` actions."""
+    """Emit P1 unblock/probe (up to 6) and hub recipe-balance / colony bulk (up to 6) `MERCHANT_TRADE` actions."""
     if (
         not bool(cfg.merchant_auto)
         or not isinstance(merchant_status, Mapping)
@@ -258,31 +278,17 @@ def plan_merchant_actions(
         merchant_status, now_ts=eff_now
     ):
         return []
-
-    active = state.active_planet()
-    raw_planets = list(state.planets) if cfg.allow_multi_planet else ([active] if active is not None else [])
-    planets = [p for p in raw_planets if normalize_planet_type(p) != "raid"]
-    if active is not None and cfg.allow_multi_planet:
-        planets.sort(key=lambda p: (0 if p.planet_id == active.planet_id else 1, int(p.planet_id)))
+    planets, virtual_stocks = _collect_eligible_planets_and_stocks(state, cfg)
     if not planets:
         return []
-
     rates = _resolve_rates(merchant_status)
     p01_needs, p01_actions_by_pid = _collect_p01_needs(existing_plan)
-    virtual_stocks = {
-        int(p.planet_id): {
-            "pig_iron": max(0, int(p.resources.pig_iron)),
-            "metal": max(0, int(p.resources.metal)),
-            "kryptonite": max(0, int(p.resources.kryptonite)),
-            "spice": max(0, int(p.resources.spice)),
-        }
-        for p in state.planets
-        if normalize_planet_type(p) != "raid"
-    }
-
     use_recipe = bool(cfg.merchant_recipe_balance)
     hub_pid, recipe_pids = recipe_balance_planet_ids(state, cfg) if use_recipe else (None, set())
     final_sweep = is_merchant_final_sweep(merchant_status, now_ts=eff_now)
+    over_cap_honored = merchant_status.get("over_cap_trades_honored")
+    ignore_storage_cap = over_cap_honored is True
+    cap_ratio = math.inf if ignore_storage_cap else MERCHANT_STORAGE_CAP_RATIO
 
     unblock_actions = emit_unblock_trades(
         state,
@@ -297,9 +303,18 @@ def plan_merchant_actions(
         multi_source=use_recipe,
         max_trades=MERCHANT_MAX_TRADES_PER_CYCLE,
         unblock_min_give=MERCHANT_UNBLOCK_MIN_GIVE,
-        storage_cap_ratio=MERCHANT_STORAGE_CAP_RATIO,
+        storage_cap_ratio=cap_ratio,
     )
     pig_weights = extract_ai_pig_metal_weights(ai_plan_result, cfg)
+    hold_all, _ = merchant_pig_hold_rates(pig_weights, rates)
+    probe_actions: list[PlannedAction] = []
+    if over_cap_honored is None and len(unblock_actions) < MERCHANT_MAX_TRADES_PER_CYCLE:
+        probe = build_over_cap_probe_action(
+            planets, cfg, p01_needs=p01_needs, rates=rates, virtual_stocks=virtual_stocks, hold_all=hold_all
+        )
+        if probe is not None:
+            probe_actions.append(probe)
+
     recipe_actions = (
         emit_recipe_balance_trades(
             state,
@@ -314,6 +329,7 @@ def plan_merchant_actions(
             final_sweep=final_sweep,
             max_trades=MERCHANT_MAX_TRADES_PER_CYCLE,
             storage_cap_ratio=MERCHANT_STORAGE_CAP_RATIO,
+            ignore_storage_cap=ignore_storage_cap,
             pig_weights=pig_weights,
         )
         if use_recipe
@@ -334,8 +350,9 @@ def plan_merchant_actions(
         final_sweep=final_sweep,
         max_trades=max(0, MERCHANT_MAX_TRADES_PER_CYCLE - len(recipe_actions)),
         pig_weights=pig_weights,
+        storage_cap_ratio=cap_ratio,
     )
-    return [*unblock_actions, *recipe_actions, *bulk_actions]
+    return [*unblock_actions, *probe_actions, *recipe_actions, *bulk_actions]
 
 
 __all__ = [

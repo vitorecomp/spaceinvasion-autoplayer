@@ -130,8 +130,10 @@
   "key_present": true,
   "manual_queue": [],
   "merchant_status": {
+   "activation_source": "menu",
    "active": true,
    "cooldown_until_ts": null,
+   "duration_seconds": 86400.0,
    "ends_ts_estimate": 1700086520.0,
    "first_seen_ts": 1700000120.0,
    "given": {
@@ -143,6 +145,8 @@
    "last_error": "",
    "last_read_ts": 1700000120.0,
    "last_seen_ts": 1700000120.0,
+   "over_cap_probe_note": "",
+   "over_cap_trades_honored": null,
    "rates": {
     "kryptonite": 3.0,
     "metal": 2.5,

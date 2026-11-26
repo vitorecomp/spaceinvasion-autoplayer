@@ -681,4 +681,51 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(rotContainer.querySelector("#special-events-strip")).toBeNull();
     });
   });
+
+  it("renders #dash-space-pass-hold banner with reason, latest_claim_utc, and capacity note", async () => {
+    const dashWithHold = createBaseDashboard({
+      space_pass_status: {
+        enabled: true,
+        today_day_key: "2026-11-26",
+        due: false,
+        read_ts: Math.floor(Date.now() / 1000),
+        read_day: "2026-11-26",
+        tasks: [],
+        claimed_keys: [],
+        attempted_claims: {},
+        claim_hold: {
+          held: true,
+          task_name: "Spacia-Raid",
+          period: "20. -> 26. November",
+          rewards: ["Assistant pack (24 hours)"],
+          reason: "Holding until >= 80% window capacity (29.0/71.2 starbases) or 36h deadline",
+          latest_claim_ts: 1795604400,
+          latest_claim_utc: "2026-11-25T11:00:00Z",
+          convertible_starbases: 29.0,
+          window_capacity_starbases: 71.2,
+          yard_capacity_24h_starbases: 55.0,
+          paired_warehouse_starbases: 16.2,
+          next_metal_wh_starbases_added: 16.2,
+          threshold_starbases: 56.96,
+          dashboard_line: "this window can convert 71.2 starbases; one more Metal warehouse level would add 16.2",
+        },
+      },
+    });
+    const { container } = render(
+      <SeededConsole page="dashboard" dashboard={dashWithHold}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await waitFor(() => {
+      const holdEl = container.querySelector("#dash-space-pass-hold");
+      expect(holdEl).not.toBeNull();
+      const text = holdEl?.textContent || "";
+      expect(text).toContain("PASS HOLD");
+      expect(text).toContain("Spacia-Raid");
+      expect(text).toContain("2026-11-25T11:00:00Z");
+      expect(text).toContain(
+        "this window can convert 71.2 starbases; one more Metal warehouse level would add 16.2"
+      );
+    });
+  });
 });
