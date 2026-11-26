@@ -9,7 +9,11 @@ from typing import Any
 import unittest
 from unittest.mock import MagicMock, patch
 
-from selenium.common.exceptions import ElementClickInterceptedException, NoSuchElementException
+from selenium.common.exceptions import (
+    ElementClickInterceptedException,
+    NoSuchElementException,
+    StaleElementReferenceException,
+)
 from selenium.webdriver.common.by import By
 
 from backend.session.auth import (
@@ -2956,6 +2960,71 @@ class TestPageViewLimiterAndClient(unittest.TestCase):
         self.assertEqual(mock_urec.call_count, 1)
         self.assertIn("Renderer timed out loading internalMessages", str(ctx_u.exception))
         self.assertNotIn("Stacktrace:", str(ctx_u.exception))
+
+    def test_navigate_menu_retries_stale_element_once(self) -> None:
+        fleet_html = '<html><body><form name="fleet"><input type="submit" value="Next"></form></body></html>'
+
+        # 1. Stale once on ordinary link.click(): re-locates fresh link in F_Navi and clicks ordinarily once.
+        drv1 = _FakeDriver()
+        navi1 = drv1.frames["F_Navi"]
+        main1 = drv1.frames["F_Hauptframe"]
+        fresh_link = _FakeElement(
+            attrs={"href": "indexInternal.es?action=internalFleet&sid=abc123"},
+            on_click=lambda _el: (
+                setattr(
+                    main1,
+                    "href",
+                    "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalFleet&sid=abc123",
+                ),
+                setattr(main1, "html", fleet_html),
+                setattr(main1, "nav_token", None),
+            ),
+        )
+
+        def _go_stale_once(_el: _FakeElement) -> None:
+            navi1.links = [fresh_link]
+            raise StaleElementReferenceException("stale element reference: link detached in F_Navi")
+
+        stale_link = _FakeElement(
+            attrs={"href": "indexInternal.es?action=internalFleet&sid=abc123"},
+            on_click=_go_stale_once,
+        )
+        navi1.links = [stale_link]
+        limiter1 = PageViewLimiter(min_delay_range=(0.0, 0.0), max_views_per_minute=24, reserved_interactive_views=6)
+        cli1 = GameBrowserClient(drv1, page_limiter=limiter1, min_nav_delay=(0.0, 0.0), timeout=2.0)
+
+        out_html = cli1.navigate_menu("internalFleet")
+        self.assertEqual(out_html, fleet_html)
+        self.assertEqual(stale_link.clicks, 1)
+        self.assertEqual(stale_link.js_clicks, 0)
+        self.assertEqual(fresh_link.clicks, 1)
+        self.assertEqual(fresh_link.js_clicks, 0)
+        self.assertTrue(fresh_link.scrolled)
+        self.assertEqual(limiter1.stats()["views_last_60s"], 1)
+
+        # 2. Persistent staleness fails cleanly after bounded 2 attempts (never infinite loop / timeout fallback).
+        drv2 = _FakeDriver()
+        navi2 = drv2.frames["F_Navi"]
+        located_clicks: list[int] = []
+
+        def _make_persistent_stale() -> _FakeElement:
+            def _fail(_el: _FakeElement) -> None:
+                located_clicks.append(1)
+                navi2.links = [_make_persistent_stale()]
+                raise StaleElementReferenceException("still stale in F_Navi")
+
+            return _FakeElement(
+                attrs={"href": "indexInternal.es?action=internalFleet&sid=abc123"},
+                on_click=_fail,
+            )
+
+        navi2.links = [_make_persistent_stale()]
+        limiter2 = PageViewLimiter(min_delay_range=(0.0, 0.0), max_views_per_minute=24, reserved_interactive_views=6)
+        cli2 = GameBrowserClient(drv2, page_limiter=limiter2, min_nav_delay=(0.0, 0.0), timeout=2.0)
+        with self.assertRaises(StaleElementReferenceException):
+            cli2.navigate_menu("internalFleet")
+        self.assertEqual(len(located_clicks), 2)
+        self.assertEqual(limiter2.stats()["views_last_60s"], 1)
 
     def test_step_galaxy_system_max_galaxies_wrap_widescreen_swing_and_real_arrow_click(self) -> None:
         # 1. Live RETRO 8-galaxy wrap: browser on (1, 343) with maxG=8, maxS=400; requesting (9, 344)
