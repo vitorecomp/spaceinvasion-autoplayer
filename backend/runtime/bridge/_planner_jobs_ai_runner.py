@@ -13,6 +13,7 @@ from backend.planner import ai as ai_mod
 from backend.planner import config_optimizer as co_mod
 from backend.planner.ai._runner_params import sync_ai_policy_params
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge import _value_plan
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
@@ -181,6 +182,7 @@ def _run_ai_planner_worker(
     t0 = time.monotonic()
     try:
         ensure_planner_not_closed(ctx)
+        run_params = _value_plan.attach_value_plan_context(ctx, display_state, base_params)
         exec_fn = run_ai_subprocess if use_subprocess else run_ai_inline
         run_id, res, elapsed_ms = exec_fn(
             ctx,
@@ -192,7 +194,7 @@ def _run_ai_planner_worker(
             reserved_floors=reserved_floors,
             custom_names=custom_names,
             cfg=cfg,
-            base_params=base_params,
+            base_params=run_params,
             persisted_params=persisted_params,
             raid_rows=raid_rows,
             message_rows=message_rows,
@@ -202,6 +204,7 @@ def _run_ai_planner_worker(
             progress_cb=_progress,
             bootstrap_fn=bootstrap_config_optimizer_for_ai,
         )
+        _value_plan.note_value_plan_result(ctx, res, run_id=run_id)
         final_job, closed_now = finish_job_record(
             ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, run_id=run_id
         )
@@ -257,7 +260,7 @@ def resolve_ai_job_params(
     sync_ai_policy_params(base_params, cfg, active_ai)
     if isinstance(params, Mapping):
         base_params.update(dict(params))
-    persisted_params = {k: v for k, v in base_params.items() if k not in ("warm_start_genes", "prev_starbase_prices")}
+    persisted_params = _value_plan.strip_transient_ai_params(base_params)
     return target_config, config_run_id, base_params, persisted_params
 
 
