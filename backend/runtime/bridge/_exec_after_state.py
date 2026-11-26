@@ -195,11 +195,15 @@ def _reread_snapshot_after_exec(
         ctx.last_research_sync_sig = None
     if res.executed and res.action.kind == "CANCEL_RESEARCH":
         _clear_cached_research_queues(ctx)
+    try:
+        obs_home = bool(client.last_snapshot_observed_home)
+    except AttributeError:
+        obs_home = True
     after_state = state_cache.record_state(
         snap,
         fetched_buildings=inc_b,
         fetched_research=inc_r,
-        fetched_home=inc_h,
+        fetched_home=bool(inc_h and obs_home),
         observed_active_planet=obs_active,
     )
     if obs_conf_bool is False and len(after_state.planets) > 1:

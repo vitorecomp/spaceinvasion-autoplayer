@@ -5,15 +5,22 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 import math
 import re
+import time
 
 from backend.core._model_types import FleetAlert, GameState, PlanetState, Resources
-from backend.core.coercion import coerce_int
+from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import normalize_coords
 
 STARBASE_SHIP_KEY: str = "s16"
 ESCAPE_IMMEDIATE_WINDOW_SECONDS: float = 3600.0
 ESCAPE_DEFERRED_LEAD_SECONDS: float = 1200.0
+HOSTILE_IMPACT_LOCK_SECONDS: float = 300.0
+ENEMY_SPY_WATCH_SECONDS: float = 7200.0
+ENEMY_SPY_WATCH_UNTIL_META_KEY: str = "enemy_spy_watch_until_ts"
 HOSTILE_WATCH_META_KEY: str = "hostile_watch_first_rem_by_key"
+HOSTILE_IMPACT_COOLDOWN_META_KEY: str = "hostile_impact_cooldown_until_by_pid"
+STARBASE_VALUE_WEIGHTS_META_KEY: str = "starbase_value_weights"
+DEFAULT_ESCAPE_RESOURCE_ORDER: tuple[str, ...] = ("metal", "kryptonite", "spice", "pig_iron")
 _SPY_MISSIONS: frozenset[str] = frozenset({"SPY", "SPIONAGE", "SPIO", "SPYING"})
 _RECYCLE_MISSIONS: frozenset[str] = frozenset({"RECYCLE", "RECYCLING", "RECY"})
 _TRANSPORT_MISSIONS: frozenset[str] = frozenset({"TRANSPORT", "TRAN"})
@@ -31,9 +38,7 @@ def normalize_alert_mission(raw_mission: object) -> str:
         return "RECYCLE"
     if raw_u in _TRANSPORT_MISSIONS:
         return "TRANSPORT"
-    if raw_u in _STATION_MISSIONS:
-        return "STATION"
-    return raw_u or "ATTACK"
+    return "STATION" if raw_u in _STATION_MISSIONS else (raw_u or "ATTACK")
 
 
 def is_enemy_spy_alert(alert: FleetAlert) -> bool:
@@ -48,9 +53,111 @@ def is_harmless_enemy_alert(alert: FleetAlert) -> bool:
 
 def is_hostile_attack_alert(alert: FleetAlert) -> bool:
     """Return True when ``alert`` represents an incoming non-harmless hostile fleet (unknown counts as attack)."""
-    if is_harmless_enemy_alert(alert):
+    return not is_harmless_enemy_alert(alert) and (
+        bool(alert.hostile) or str(alert.source or "").strip().lower() == "fadata"
+    )
+
+
+def effective_now_ts(state: GameState, *, now_ts: float | None = None) -> float:
+    """Resolve effective UNIX timestamp (explicit ``now_ts``, else ``state.timestamp``, else wall time)."""
+    if (n_val := coerce_finite_float(now_ts, 0.0)) > 0.0:
+        return n_val
+    st_val = coerce_finite_float(getattr(state, "timestamp", 0.0), 0.0)
+    return st_val if st_val > 0.0 else time.time()
+
+
+def is_attack_alert_active(alert: FleetAlert, *, now_ts: float) -> bool:
+    """Return True when a hostile attack alert has not yet passed its arrival timestamp."""
+    if not is_hostile_attack_alert(alert):
         return False
-    return bool(alert.hostile) or str(alert.source or "").strip().lower() == "fadata"
+    if (arr := coerce_finite_float(alert.arrival_ts, 0.0)) > 0.0:
+        return now_ts < arr
+    return True if alert.remaining_seconds is None else coerce_finite_float(alert.remaining_seconds, 0.0) > 0.0
+
+
+def escape_trigger_info(
+    alert: FleetAlert, *, now_ts: float, first_seen_remaining_s: float | None = None
+) -> tuple[bool, float | None, float | None]:
+    """Return ``(launch_now, remaining_seconds, planned_escape_ts)`` for a hostile attack alert."""
+    rem_s = alert_remaining_seconds(alert, now_ts=now_ts)
+    launch_now = should_launch_escape_now(alert, now_ts=now_ts, first_seen_remaining_s=first_seen_remaining_s)
+    arr = coerce_finite_float(alert.arrival_ts, 0.0)
+    eff_arr = arr if arr > 0.0 else (now_ts + rem_s if (rem_s is not None and now_ts > 0.0) else 0.0)
+    planned_ts = (
+        (now_ts if now_ts > 0.0 else None)
+        if launch_now
+        else (max(now_ts, eff_arr - ESCAPE_DEFERRED_LEAD_SECONDS) if eff_arr > 0.0 else None)
+    )
+    return launch_now, rem_s, planned_ts
+
+
+def coerce_resource_weights(raw: object) -> dict[str, float] | None:
+    """Validate optional resource-value weights keyed by canonical resource names."""
+    if not isinstance(raw, Mapping):
+        return None
+    weights = {rkey: max(0.0, coerce_finite_float(raw.get(rkey), 0.0)) for rkey in DEFAULT_ESCAPE_RESOURCE_ORDER}
+    return weights if any(v > 0.0 for v in weights.values()) else None
+
+
+def extract_escape_resource_weights(state: object) -> dict[str, float] | None:
+    """Read optional ``starbase_value_weights`` metadata attached to ``state.raid_stats``."""
+    rs = getattr(state, "raid_stats", None)
+    return coerce_resource_weights(rs.get(STARBASE_VALUE_WEIGHTS_META_KEY)) if isinstance(rs, Mapping) else None
+
+
+def resolve_hostile_locked_planet_ids(
+    state: GameState,
+    *,
+    now_ts: float | None = None,
+    impact_cooldowns: Mapping[int, float] | Mapping[str, object] | None = None,
+) -> frozenset[int]:
+    """Return planet IDs locked from non-escape fleet missions (active attacks + 5m post-impact window)."""
+    eff_now = effective_now_ts(state, now_ts=now_ts)
+    hub_id = resolve_starbase_hub_planet_id(state)
+    locked: set[int] = set()
+    for alert in state.fleet_alerts or ():
+        if not is_hostile_attack_alert(alert):
+            continue
+        arr = coerce_finite_float(alert.arrival_ts, 0.0)
+        if not is_attack_alert_active(alert, now_ts=eff_now) and not (
+            arr > 0.0 and eff_now < (arr + HOSTILE_IMPACT_LOCK_SECONDS)
+        ):
+            continue
+        locked.update(int(p.planet_id) for p in resolve_alert_target_planets(state, alert, hub_planet_id=hub_id))
+    rs = getattr(state, "raid_stats", None)
+    raw_cd = (
+        impact_cooldowns
+        if impact_cooldowns is not None
+        else (rs.get(HOSTILE_IMPACT_COOLDOWN_META_KEY) if isinstance(rs, Mapping) else None)
+    )
+    if isinstance(raw_cd, Mapping):
+        for raw_pid, raw_until in raw_cd.items():
+            if (pid := coerce_int(raw_pid, 0)) > 0 and coerce_finite_float(raw_until, 0.0) > eff_now:
+                locked.add(pid)
+    return frozenset(locked)
+
+
+def merge_hostile_attack_alerts(
+    incoming_alerts: Sequence[FleetAlert],
+    carried_alerts: Sequence[FleetAlert],
+    *,
+    fetched_home: bool,
+    now_ts: float,
+) -> tuple[FleetAlert, ...]:
+    """Preserve unexpired attack alerts across partial rebuilds until home confirms clear or arrival passes."""
+    incoming = tuple(incoming_alerts or ())
+    if fetched_home:
+        return incoming
+    merged = list(incoming)
+    seen: set[tuple[str, str]] = {(alert_watch_key(a), normalize_coords(str(a.target_coords or ""))) for a in merged}
+    for pa in carried_alerts or ():
+        if not is_attack_alert_active(pa, now_ts=now_ts):
+            continue
+        sig = (alert_watch_key(pa), normalize_coords(str(pa.target_coords or "")))
+        if sig not in seen:
+            seen.add(sig)
+            merged.append(pa)
+    return tuple(merged)
 
 
 def starbase_count(planet: PlanetState | None) -> int:
@@ -210,7 +317,7 @@ def plan_ready_escape_targets(
     by_pid: dict[int, tuple[PlanetState, FleetAlert, bool]] = {}
     has_any_attack = False
     for alert in state.fleet_alerts or ():
-        if not is_hostile_attack_alert(alert):
+        if not is_attack_alert_active(alert, now_ts=now_ts):
             continue
         has_any_attack = True
         wkey = alert_watch_key(alert)
@@ -229,17 +336,38 @@ def plan_ready_escape_targets(
     return [by_pid[p.planet_id] for p in ordered_planets], has_any_attack
 
 
-def pick_escape_destination(state: GameState, origin: PlanetState, *, prefer_hub: bool = False) -> str:
-    """Pick the destination coordinate for an Escape Flight from ``origin``."""
+def pick_escape_destination(
+    state: GameState,
+    origin: PlanetState,
+    *,
+    prefer_hub: bool = False,
+    exclude_pids: frozenset[int] | set[int] = frozenset(),
+) -> str:
+    """Pick the destination coordinate for an Escape Flight from ``origin``, avoiding locked planets."""
     others: Sequence[PlanetState] = [p for p in state.planets if p.planet_id != origin.planet_id and p.coords]
     if not others:
         return str(origin.coords or "")
+    safe_others = [p for p in others if p.planet_id not in exclude_pids] or list(others)
     if prefer_hub:
         hub_id = resolve_starbase_hub_planet_id(state)
-        hub_match = next((p for p in others if hub_id is not None and p.planet_id == hub_id), None)
+        hub_match = next((p for p in safe_others if hub_id is not None and p.planet_id == hub_id), None)
         if hub_match is not None:
             return str(hub_match.coords or "")
-    return str(others[0].coords or origin.coords or "")
+    return str(safe_others[0].coords or origin.coords or "")
+
+
+def _ordered_escape_resource_keys(resource_weights: Mapping[str, float] | None) -> tuple[str, ...]:
+    if not resource_weights:
+        return DEFAULT_ESCAPE_RESOURCE_ORDER
+    return tuple(
+        sorted(
+            DEFAULT_ESCAPE_RESOURCE_ORDER,
+            key=lambda rkey: (
+                -max(0.0, float(resource_weights.get(rkey, 0.0))),
+                DEFAULT_ESCAPE_RESOURCE_ORDER.index(rkey),
+            ),
+        )
+    )
 
 
 def pack_escape_cargo(
@@ -247,30 +375,22 @@ def pack_escape_cargo(
     capacity: int,
     *,
     fuel_reserve_spice: int = 500,
+    resource_weights: object = None,
 ) -> Resources:
-    """Pack escape-flight cargo up to ``capacity`` while keeping fuel Spice headroom.
-
-    Loads in priority order: Metal -> Kryptonite -> Spice -> Pig iron.
-    """
+    """Pack escape-flight cargo up to ``capacity`` by ``resource_weights`` (else Metal -> Kryptonite -> Spice -> Pig iron)."""
     cap = max(0, coerce_int(capacity, 0))
     fuel_reserve = max(0, coerce_int(fuel_reserve_spice, 0))
-    res_metal = max(0, coerce_int(resources.metal, 0))
-    res_kryp = max(0, coerce_int(resources.kryptonite, 0))
-    res_spice = max(0, coerce_int(resources.spice, 0))
-    res_pig = max(0, coerce_int(resources.pig_iron, 0))
-    avail_spice = max(0, res_spice - fuel_reserve)
-
+    avail: dict[str, int] = {
+        "metal": max(0, coerce_int(resources.metal, 0)),
+        "kryptonite": max(0, coerce_int(resources.kryptonite, 0)),
+        "spice": max(0, max(0, coerce_int(resources.spice, 0)) - fuel_reserve),
+        "pig_iron": max(0, coerce_int(resources.pig_iron, 0)),
+    }
+    weights = coerce_resource_weights(resource_weights)
     rem = max(0, cap - fuel_reserve)
-    take_metal = min(res_metal, rem)
-    rem -= take_metal
-    take_kryp = min(res_kryp, rem)
-    rem -= take_kryp
-    take_spice = min(avail_spice, rem)
-    rem -= take_spice
-    take_pig = min(res_pig, rem)
-    return Resources(
-        pig_iron=take_pig,
-        metal=take_metal,
-        kryptonite=take_kryp,
-        spice=take_spice,
-    )
+    takes = {"metal": 0, "kryptonite": 0, "spice": 0, "pig_iron": 0}
+    for rkey in _ordered_escape_resource_keys(weights):
+        take = min(avail[rkey], rem)
+        takes[rkey] = take
+        rem -= take
+    return Resources(**takes)

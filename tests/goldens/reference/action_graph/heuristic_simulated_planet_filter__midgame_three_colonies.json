@@ -124,8 +124,11 @@
   "starbase_min_weapons_factory_level": 13,
   "starbase_program_enabled": true,
   "starbase_queue_horizon_hours": 12.0,
+  "starbase_save_min_docked": 1,
+  "starbase_save_round_trip_hours": 8.0,
   "starbase_shipyard_max_planets": 0,
   "starbase_sink_enabled": true,
+  "starbase_standing_save_enabled": true,
   "starbase_station_to_hub_enabled": true,
   "starbase_value_enabled": true,
   "starbases_fly_missions": false,
@@ -160,6 +163,16 @@
    ]
   },
   {
+   "id": "edge_act_0_act_7",
+   "label": "Colony fleet dispatch order (03:120:11)",
+   "primary_type": "queue_order",
+   "source": "act_0",
+   "target": "act_7",
+   "types": [
+    "queue_order"
+   ]
+  },
+  {
    "id": "edge_act_1_act_2",
    "label": "Colony build queue (03:120:11)",
    "primary_type": "queue_order",
@@ -182,11 +195,11 @@
    ]
   },
   {
-   "id": "edge_act_2_act_11",
+   "id": "edge_act_2_act_12",
    "label": "Supplies 2:1 Pig iron feedstock for Blast furnace",
    "primary_type": "resource_feed",
    "source": "act_2",
-   "target": "act_11",
+   "target": "act_12",
    "types": [
     "resource_feed"
    ]
@@ -213,11 +226,11 @@
    ]
   },
   {
-   "id": "edge_act_4_act_11",
+   "id": "edge_act_4_act_12",
    "label": "Colony build queue (03:120:11)",
    "primary_type": "queue_order",
    "source": "act_4",
-   "target": "act_11",
+   "target": "act_12",
    "types": [
     "queue_order"
    ]
@@ -234,6 +247,16 @@
    ]
   },
   {
+   "id": "edge_act_5_act_7",
+   "label": "Supplies Small transport for attack",
+   "primary_type": "prerequisite",
+   "source": "act_5",
+   "target": "act_7",
+   "types": [
+    "prerequisite"
+   ]
+  },
+  {
    "id": "edge_act_6_act_7",
    "label": "Dispatch sequence #7 -> #8",
    "primary_type": "execution_order",
@@ -244,31 +267,51 @@
    ]
   },
   {
-   "id": "edge_act_6_act_8",
+   "id": "edge_act_6_act_9",
    "label": "Weapons factory queue (03:120:11)",
    "primary_type": "queue_order",
    "source": "act_6",
-   "target": "act_8",
+   "target": "act_9",
    "types": [
     "queue_order"
    ]
   },
   {
-   "id": "edge_act_7_act_11",
+   "id": "edge_act_7_act_8",
+   "label": "Dispatch sequence #8 -> #9",
+   "primary_type": "execution_order",
+   "source": "act_7",
+   "target": "act_8",
+   "types": [
+    "execution_order"
+   ]
+  },
+  {
+   "id": "edge_act_7_act_12",
+   "label": "Raid plunder funds Blast furnace",
+   "primary_type": "loot_feed",
+   "source": "act_7",
+   "target": "act_12",
+   "types": [
+    "loot_feed"
+   ]
+  },
+  {
+   "id": "edge_act_8_act_12",
    "label": "Resumes Blast furnace (100%) to smelt Metal for Blast furnace",
    "primary_type": "throttle_control",
-   "source": "act_7",
-   "target": "act_11",
+   "source": "act_8",
+   "target": "act_12",
    "types": [
     "throttle_control"
    ]
   },
   {
-   "id": "edge_act_9_act_10",
+   "id": "edge_act_10_act_11",
    "label": "Single global research lab slot",
    "primary_type": "queue_order",
-   "source": "act_9",
-   "target": "act_10",
+   "source": "act_10",
+   "target": "act_11",
    "types": [
     "queue_order"
    ]
@@ -399,8 +442,11 @@
   "starbase_min_weapons_factory_level": 13,
   "starbase_program_enabled": true,
   "starbase_queue_horizon_hours": 12.0,
+  "starbase_save_min_docked": 1,
+  "starbase_save_round_trip_hours": 8.0,
   "starbase_shipyard_max_planets": 0,
   "starbase_sink_enabled": true,
+  "starbase_standing_save_enabled": true,
   "starbase_station_to_hub_enabled": true,
   "starbase_value_enabled": true,
   "starbases_fly_missions": false,
@@ -434,7 +480,7 @@
    "fields_used": 51,
    "id": "lane:planet:20002",
    "label": "Golden Forge [03:120:11]",
-   "node_count": 10,
+   "node_count": 11,
    "planet_id": 20002,
    "planet_type": "normal",
    "scope": "planet"
@@ -445,10 +491,10 @@
   {
    "category": "recon",
    "cost": {
-    "kryptonite": 2039,
-    "metal": 12128,
-    "pig_iron": 0,
-    "spice": 3833
+    "kryptonite": 1514,
+    "metal": 9055,
+    "pig_iron": 6623,
+    "spice": 268
    },
    "duration_seconds": 0.0,
    "duration_text": "Instant",
@@ -467,16 +513,16 @@
     "spice": 0
    },
    "order_index": 0,
-   "out_degree": 1,
+   "out_degree": 2,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
    "priority": "P1",
-   "reason": "Supply Golden Prime [03:120:07] (12,128M/2,039K/3,833S \u00b7 18,000 res / 1-way 39m \u00b7 RT 1h 17m, 13,998 res/h via 3x s1) for Development center",
+   "reason": "Supply Golden Outpost [03:121:04] (6,623P/9,055M/1,514K/268S \u00b7 17,460 res (+2,460 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 7,987 res/h via 3x s1) for colony bootstrap",
    "status": "ready",
-   "target_id": 20001,
+   "target_id": 20003,
    "target_level": null,
-   "target_name": "Transport -> 03:120:07 (Golden Prime)",
+   "target_name": "Transport -> 03:121:04 (Golden Outpost)",
    "topological_layer": 0,
    "total_eta": "Ready",
    "total_seconds": 0.0,
@@ -672,7 +718,7 @@
     "spice": 0
    },
    "order_index": 5,
-   "out_degree": 1,
+   "out_degree": 2,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
@@ -730,7 +776,7 @@
    "wait_seconds": 0.0
   },
   {
-   "category": "throttle",
+   "category": "combat",
    "cost": {
     "kryptonite": 0,
     "metal": 0,
@@ -744,6 +790,47 @@
    "executable_now": true,
    "ga_step": null,
    "id": "act_7",
+   "in_degree": 3,
+   "kind": "ATTACK",
+   "lane_id": "lane:planet:20002",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "order_index": 7,
+   "out_degree": 2,
+   "planet_coords": "03:120:11",
+   "planet_id": 20002,
+   "planet_name": "Golden Forge",
+   "priority": "P2",
+   "reason": "Inactive raid ~18,000 res (1h 17m RT \u00b7 13,998 res/h) (ratio 2.016326530612245x) [Safe >=1.4x] [Fleet: 3x s1]",
+   "status": "ready",
+   "target_id": null,
+   "target_level": null,
+   "target_name": "03:120:03 (DormantOne)",
+   "topological_layer": 7,
+   "total_eta": "Ready",
+   "total_seconds": 0.0,
+   "wait_eta": "Ready",
+   "wait_seconds": 0.0
+  },
+  {
+   "category": "throttle",
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "exec_rank": 8,
+   "executable_now": true,
+   "ga_step": null,
+   "id": "act_8",
    "in_degree": 1,
    "kind": "THROTTLE_BUILDING",
    "lane_id": "lane:planet:20002",
@@ -753,7 +840,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 7,
+   "order_index": 8,
    "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -764,7 +851,7 @@
    "target_id": 2,
    "target_level": 100,
    "target_name": "Blast furnace 100%",
-   "topological_layer": 7,
+   "topological_layer": 8,
    "total_eta": "Ready",
    "total_seconds": 0.0,
    "wait_eta": "Ready",
@@ -784,7 +871,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_8",
+   "id": "act_9",
    "in_degree": 1,
    "kind": "BUILD_SHIP",
    "lane_id": "lane:planet:20002",
@@ -794,7 +881,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 8,
+   "order_index": 9,
    "out_degree": 0,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -825,7 +912,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_9",
+   "id": "act_10",
    "in_degree": 0,
    "kind": "RESEARCH",
    "lane_id": "lane:global",
@@ -835,7 +922,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 9,
+   "order_index": 10,
    "out_degree": 1,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -866,7 +953,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_10",
+   "id": "act_11",
    "in_degree": 1,
    "kind": "RESEARCH",
    "lane_id": "lane:global",
@@ -876,7 +963,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 10,
+   "order_index": 11,
    "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -907,8 +994,8 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_11",
-   "in_degree": 3,
+   "id": "act_12",
+   "in_degree": 4,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20002",
    "missing": {
@@ -917,7 +1004,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 11,
+   "order_index": 12,
    "out_degree": 0,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -928,7 +1015,7 @@
    "target_id": 2,
    "target_level": 8,
    "target_name": "Blast furnace",
-   "topological_layer": 8,
+   "topological_layer": 9,
    "total_eta": "1m",
    "total_seconds": 53.9,
    "wait_eta": "Ready",
@@ -942,27 +1029,29 @@
   "active_lane_count": 2,
   "blocked_count": 0,
   "by_edge_type": {
-   "execution_order": 2,
+   "execution_order": 3,
+   "loot_feed": 1,
+   "prerequisite": 1,
    "priority_gate": 1,
-   "queue_order": 7,
+   "queue_order": 8,
    "resource_feed": 1,
    "throttle_control": 1
   },
   "by_priority": {
    "P0": 0,
    "P1": 1,
-   "P2": 8,
+   "P2": 9,
    "P3": 3
   },
   "critical_path_eta": "15m 52s",
   "critical_path_seconds": 952.37,
   "lane_count": 2,
-  "max_layer": 8,
+  "max_layer": 9,
   "primary_bottleneck": null,
   "queued_count": 3,
-  "ready_count": 8,
-  "total_edges": 12,
-  "total_nodes": 12,
+  "ready_count": 9,
+  "total_edges": 16,
+  "total_nodes": 13,
   "waiting_count": 1
  }
 }

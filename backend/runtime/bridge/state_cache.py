@@ -13,12 +13,16 @@ from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit, post_gate_sync_scope
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
+from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
+from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._hostile_watch import (
     maybe_record_client_tutorial_capture,
+    read_client_snapshot_flags,
+    read_client_snapshot_meta,
     record_hostile_watch_and_alerts,
     update_home_freshness_after_record,
 )
-from backend.runtime.bridge._state_freshness import should_fetch_home_page
+from backend.runtime.bridge._state_freshness import should_fetch_home_page, should_fetch_safety_research
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
@@ -109,12 +113,15 @@ class StateCacheService:
         include_home: bool = True,
         return_home: bool = False,
         priority: str = "normal",
+        research_planet_id: int | None = None,
     ) -> GameState:
         """Read a live game snapshot via `client.read_full_snapshot` and track daily bonus sight."""
         fn = client.read_full_snapshot
         extra: dict[str, object] = {}
         if not include_home and supports_kwarg(fn, "include_home"):
             extra["include_home"] = False
+        if research_planet_id is not None and supports_kwarg(fn, "research_planet_id"):
+            extra["research_planet_id"] = research_planet_id
         raw_snap = call_with_optional_priority(
             fn,
             include_buildings=include_buildings,
@@ -127,22 +134,12 @@ class StateCacheService:
         if not isinstance(raw_snap, GameState):
             raise TypeError(f"Expected GameState from read_full_snapshot, got {type(raw_snap).__name__}")
         verify_or_stamp_live_universe(self._ctx, raw_snap)
-        try:
-            bonus_seen: object = client.last_home_daily_bonus_present
-        except AttributeError:
-            bonus_seen = None
-        if isinstance(bonus_seen, bool) and self._on_note_daily_bonus is not None:
+        bonus_seen, bu_seen, tut_cap, _obs = read_client_snapshot_meta(client)
+        if bonus_seen is not None and self._on_note_daily_bonus is not None:
             self._on_note_daily_bonus(bonus_seen)
-        try:
-            bu_seen: object = client.last_building_upgrades
-        except AttributeError:
-            bu_seen = None
         if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
             self._on_note_building_upgrades(bu_seen)
-        try:
-            maybe_record_client_tutorial_capture(self._ctx, client.last_tutorial_escape_capture)
-        except AttributeError:
-            pass
+        maybe_record_client_tutorial_capture(self._ctx, tut_cap)
         run_post_snapshot_syncs(self._ctx, client, raw_snap, priority=priority)
         return raw_snap
 
@@ -235,6 +232,7 @@ class StateCacheService:
             fetched_research=fetched_research,
             fetched_home=fetched_home,
             observed_active_planet=observed_active_planet,
+            ctx=ctx,
         )
         now = time.monotonic()
         update_home_freshness_after_record(
@@ -255,7 +253,7 @@ class StateCacheService:
             self._on_record_hourly_production(merged)
         if self._on_record_new_colonies is not None:
             self._on_record_new_colonies(prev, merged)
-        now_wall = time.time()
+        now_wall = resolve_bridge_now_wall(ctx, merged)
         if self._on_record_adaptive_idle_if_due is not None:
             self._on_record_adaptive_idle_if_due(merged, now_wall)
         commit_recorded_state_metadata(
@@ -303,11 +301,14 @@ class StateCacheService:
             if ctx.last_state is None:
                 ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
             now = time.monotonic()
+            safety_lab_pid = should_fetch_safety_research(ctx, now_mono=now) if include_buildings else None
             if (
                 ctx.last_state is not None
                 and (now - ctx.last_snapshot_at) <= BridgeConstants.SNAPSHOT_CACHE_TTL_S
                 and (not include_buildings or ctx.last_buildings_fetched)
+                and safety_lab_pid is None
                 and (self.is_home_fresh(now) or ctx.last_state is not ctx.last_recorded_state_obj)
+                and not has_due_hostile_battle_sync(ctx)
             ):
                 return self._serialize_enriched_state(self.refresh_cached_economy(ctx.last_state))
 
@@ -321,6 +322,7 @@ class StateCacheService:
                 need_shipyard=need_shipyard,
                 fast_resume=fast_resume,
                 post_gate_permit=permit,
+                research_planet_id=safety_lab_pid if need_research else None,
             )
             state_resp = self._serialize_enriched_state(merged)
         if self._on_maybe_trigger_ai_drift_replan is not None:
@@ -336,6 +338,7 @@ class StateCacheService:
         need_shipyard: bool,
         fast_resume: bool = False,
         post_gate_permit: PostGateSyncPermit | None = None,
+        research_planet_id: int | None = None,
     ) -> GameState:
         ctx = self._ctx
         permit = post_gate_permit or PostGateSyncPermit()
@@ -350,17 +353,15 @@ class StateCacheService:
                         include_home=include_home,
                         return_home=False,
                         priority="normal",
+                        research_planet_id=research_planet_id,
                     )
-                    try:
-                        obs_active = bool(client.last_snapshot_observed_active_planet)
-                    except AttributeError:
-                        obs_active = False
+                    obs_active, obs_home = read_client_snapshot_flags(client)
                     merged = self.record_state(
                         state,
                         fetched_buildings=include_buildings,
                         fetched_research=need_research,
                         fetched_shipyard=need_shipyard,
-                        fetched_home=include_home,
+                        fetched_home=bool(include_home and obs_home),
                         observed_active_planet=obs_active,
                     )
                     return run_post_state_record_syncs(

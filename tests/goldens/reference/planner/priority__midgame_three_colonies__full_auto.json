@@ -73,10 +73,10 @@
   {
    "action_href": null,
    "cost": {
-    "kryptonite": 2039,
-    "metal": 12128,
-    "pig_iron": 0,
-    "spice": 3833
+    "kryptonite": 1514,
+    "metal": 9055,
+    "pig_iron": 6623,
+    "spice": 268
    },
    "duration_seconds": 0.0,
    "duration_text": "Instant",
@@ -94,42 +94,7 @@
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "priority": "P1",
-   "reason": "Supply Golden Prime [03:120:07] (12,128M/2,039K/3,833S \u00b7 18,000 res / 1-way 39m \u00b7 RT 1h 17m, 13,998 res/h via 3x s1) for Development center",
-   "target_id": 20001,
-   "target_level": null,
-   "target_name": "Transport -> 03:120:07 (Golden Prime)",
-   "total_eta": "Ready",
-   "total_hours": 0.0,
-   "total_seconds": 0.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 69840,
-    "spice": 0
-   },
-   "duration_seconds": 0.0,
-   "duration_text": "Instant",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "TRANSPORT",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P1",
-   "reason": "Supply Golden Outpost [03:121:04] (69,840P \u00b7 69,840 res (+64,640 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 31,949 res/h via 12x s1) for colony bootstrap",
+   "reason": "Supply Golden Outpost [03:121:04] (6,623P/9,055M/1,514K/268S \u00b7 17,460 res (+2,460 spare fill) / 1-way 1h 06m \u00b7 RT 2h 11m, 7,987 res/h via 3x s1) for colony bootstrap",
    "target_id": 20003,
    "target_level": null,
    "target_name": "Transport -> 03:121:04 (Golden Outpost)",
@@ -756,48 +721,13 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
+   "planet_coords": "03:120:11",
+   "planet_id": 20002,
    "priority": "P2",
-   "reason": "Inactive raid ~63,000 res (1h 17m RT \u00b7 48,994 res/h) (ratio 47.98367346938775x) [Safe >=1.4x] [Fleet: 30x s4, 6x s5, 12x s1, 4x s2]",
+   "reason": "Inactive raid ~18,000 res (1h 17m RT \u00b7 13,998 res/h) (ratio 2.016326530612245x) [Safe >=1.4x] [Fleet: 3x s1]",
    "target_id": null,
    "target_level": null,
    "target_name": "03:120:03 (DormantOne)",
-   "total_eta": "Ready",
-   "total_hours": 0.0,
-   "total_seconds": 0.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 0.0,
-   "duration_text": "Instant",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "RECYCLE",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P2",
-   "reason": "Harvest ~25,000 est. rubble at 03:122:09 with 3 Recycler(s) (3h 04m RT \u00b7 8,165 res/h)",
-   "target_id": 11,
-   "target_level": 3,
-   "target_name": "Rubble -> 03:122:09 (Spacia)",
    "total_eta": "Ready",
    "total_hours": 0.0,
    "total_seconds": 0.0,
@@ -1023,24 +953,23 @@
    "BUILD": 12,
    "BUILD_SHIP": 6,
    "ESCAPE_FLIGHT": 1,
-   "RECYCLE": 1,
    "RESEARCH": 2,
    "THROTTLE_BUILDING": 1,
-   "TRANSPORT": 2,
+   "TRANSPORT": 1,
    "WAIT_RESOURCES": 2
   },
   "by_planet_id": {
-   "20001": 15,
-   "20002": 10,
+   "20001": 12,
+   "20002": 11,
    "20003": 4
   },
   "by_priority": {
    "P0": 2,
-   "P1": 2,
-   "P2": 22,
+   "P1": 1,
+   "P2": 21,
    "P3": 3
   },
-  "executable_now": 23,
+  "executable_now": 21,
   "first_executable": {
    "kind": "ESCAPE_FLIGHT",
    "planet_id": 20001,
@@ -1048,6 +977,6 @@
    "target_level": null,
    "target_name": "Save -> 03:120:11"
   },
-  "total": 29
+  "total": 27
  }
 }

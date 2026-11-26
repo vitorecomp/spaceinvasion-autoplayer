@@ -11,6 +11,7 @@ from weakref import WeakKeyDictionary
 
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
 
 MESSAGE_FOLDER_COOLDOWN_SECONDS: float = 300.0
 FLEET_FOLDER_COOLDOWN_RUBBLE_OPEN_SECONDS: float = 1800.0
@@ -233,7 +234,7 @@ def select_due_message_folders(
             and (unread_spio > 0 or (unread_total > 0 and "spio" not in explicit))
         )
     )
-    battle_urgent = False
+    battle_urgent = has_due_hostile_battle_sync(ctx)
 
     if force:
         ordered = [ft for ft in _KNOWN_FOLDER_ORDER if explicit.get(ft, 0) > 0]
@@ -242,20 +243,19 @@ def select_due_message_folders(
                 ordered.append(ft)
         if not ordered:
             ordered = ["spio"]
+        if battle_urgent and "battle" not in ordered:
+            ordered.append("battle")
         return ordered, spio_urgent, battle_urgent
 
-    chosen: list[str] = []
-    explicit_keys = list(_KNOWN_FOLDER_ORDER) + [k for k in explicit if k not in _KNOWN_FOLDER_ORDER]
-    for ft in explicit_keys:
+    chosen: list[str] = [
+        ft
+        for ft in (list(_KNOWN_FOLDER_ORDER) + [k for k in explicit if k not in _KNOWN_FOLDER_ORDER])
         if _folder_is_due(
-            ctx,
-            ft,
-            explicit.get(ft, 0),
-            now_mono=now_mono,
-            spio_urgent=spio_urgent,
-            rubble_goal_open=rubble_goal_open,
-        ):
-            chosen.append(ft)
+            ctx, ft, explicit.get(ft, 0), now_mono=now_mono, spio_urgent=spio_urgent, rubble_goal_open=rubble_goal_open
+        )
+    ]
+    if battle_urgent and "battle" not in chosen:
+        chosen.insert(0, "battle")
 
     accounted = sum(v for v in explicit.values() if v > 0)
     if unread_total > accounted:

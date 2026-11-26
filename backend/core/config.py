@@ -239,6 +239,9 @@ class StrategyConfig:
     starbase_shipyard_max_planets: int = 0
     starbase_queue_horizon_hours: float = 12.0
     starbases_fly_missions: bool = False
+    starbase_standing_save_enabled: bool = True
+    starbase_save_round_trip_hours: float = 8.0
+    starbase_save_min_docked: int = 1
     teleporter_pair_auto: bool = True
     shipyard_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_SHIPYARD_TARGETS))
     fleet_research_targets: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_FLEET_RESEARCH_TARGETS))

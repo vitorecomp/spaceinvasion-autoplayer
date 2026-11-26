@@ -26,6 +26,7 @@ class ClientSessionState:
     last_galaxy_nav_method: str = ""
     last_galaxy_step_clicks: int = 0
     last_snapshot_observed_active_planet: bool = True
+    last_snapshot_observed_home: bool = True
     last_home_daily_bonus_present: bool | None = None
     last_tutorial_escape_capture: dict[str, object] | None = None
     last_building_upgrades: dict[int, dict[str, object]] | None = None

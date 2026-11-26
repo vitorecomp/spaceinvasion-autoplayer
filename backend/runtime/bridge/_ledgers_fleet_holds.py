@@ -15,6 +15,7 @@ from backend.core.model import (
     count_in_flight_spy_fleets_for_planet,
 )
 from backend.core.raid_slots import is_large_raid, keep_slots_for_large_raids
+from backend.core.standing_save import is_standing_save_action
 from backend.core.transport_hulls import transport_hulls_available
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._fleet_launch_telemetry import apply_yardstick_low_cap_hold
@@ -80,6 +81,7 @@ def _maybe_hold_reason(
     max_slots: int,
     phys_max_slots: int | None = None,
     eff_res: int,
+    save_res: int = 0,
     tr_res: int,
     col_res: int,
     st_res: int,
@@ -92,9 +94,16 @@ def _maybe_hold_reason(
                 f"[Hold: Fleet slot reserved for starbase escape ({used_slots}/{phys} in flight)]",
             )
         return "full", f"[Hold: Fleet slots full ({used_slots}/{max_slots} in flight)]"
+    if is_standing_save_action(act):
+        return None
+    if save_res > 0 and used_slots >= max_slots - save_res:
+        return (
+            "reserved for standing starbase save",
+            f"[Hold: Fleet slot reserved for standing starbase save ({used_slots}/{max_slots} in flight, {save_res} reserved)]",
+        )
     if act.kind == "ALIEN_ATTACK" or is_large_raid(act):
         eff_res = tr_res = st_res = 0  # first in line: only a colony ship keeps a slot from it
-    if eff_res > 0 and used_slots >= max_slots - eff_res:
+    if eff_res > 0 and used_slots >= max_slots - save_res - eff_res:
         return (
             "reserved for spy",
             f"[Hold: Fleet slot reserved for Spy probes ({used_slots}/{max_slots} in flight, {eff_res} reserved)]",
@@ -102,7 +111,7 @@ def _maybe_hold_reason(
     if (
         act.kind in ("COLONIZE", "STATION", "ATTACK", "RECYCLE")
         and tr_res > 0
-        and used_slots >= max_slots - eff_res - tr_res
+        and used_slots >= max_slots - save_res - eff_res - tr_res
     ):
         return (
             "reserved for transport",
@@ -111,7 +120,7 @@ def _maybe_hold_reason(
     if (
         act.kind in ("STATION", "ATTACK", "RECYCLE", "ALIEN_ATTACK")
         and col_res > 0
-        and used_slots >= max_slots - eff_res - tr_res - col_res
+        and used_slots >= max_slots - save_res - eff_res - tr_res - col_res
     ):
         return (
             "reserved for colony",
@@ -120,7 +129,7 @@ def _maybe_hold_reason(
     if (
         act.kind in ("ATTACK", "RECYCLE", "ALIEN_ATTACK")
         and st_res > 0
-        and used_slots >= max_slots - eff_res - tr_res - col_res - st_res
+        and used_slots >= max_slots - save_res - eff_res - tr_res - col_res - st_res
     ):
         return (
             "reserved for station",
@@ -228,11 +237,17 @@ def apply_fleet_slot_holds_impl(
     tr_res_by_pid, col_res_by_pid, st_res_by_pid = _compute_tier_reservations(
         ctx, actions, planets_by_id, default_p, eff_cfg, spy_res_by_pid, usable_slots_fn=usable_slots_fn
     )
+    save_res_by_pid: dict[int, int] = {}
+    if eff_cfg.allow_fleetsave:
+        for act in actions:
+            if is_standing_save_action(act) and act.executable_now:
+                save_res_by_pid[act.planet_id] = 1
     changed = False
     spy_dispatched_by_pid: dict[int, int] = {}
     out: list[PlannedAction] = []
     for act in actions:
-        if act.kind not in _FLEET_HOLD_KINDS or act.priority == "P3":
+        is_standing_save = is_standing_save_action(act)
+        if (act.kind not in _FLEET_HOLD_KINDS and not is_standing_save) or act.priority == "P3":
             out.append(act)
             continue
         p_obj = planets_by_id.get(act.planet_id, default_p)
@@ -260,6 +275,7 @@ def apply_fleet_slot_holds_impl(
             max_slots=max_slots,
             phys_max_slots=phys_max_slots,
             eff_res=spy_res_by_pid.get(p_obj.planet_id, 0),
+            save_res=save_res_by_pid.get(p_obj.planet_id, 0),
             tr_res=tr_res_by_pid.get(p_obj.planet_id, 0),
             col_res=col_res_by_pid.get(p_obj.planet_id, 0),
             st_res=st_res_by_pid.get(p_obj.planet_id, 0),

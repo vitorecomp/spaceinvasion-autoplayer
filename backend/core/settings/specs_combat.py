@@ -6,6 +6,7 @@ from backend.core.settings.schema import SettingSpec
 from backend.core.settings.specs_convoy import CONVOY_SPECS
 from backend.core.settings.specs_runtime import RUNTIME_SPECS
 from backend.core.settings.specs_slot_yardstick import SLOT_YARDSTICK_SPECS
+from backend.core.settings.specs_standing_save import STANDING_SAVE_SPECS
 
 COMBAT_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -365,6 +366,7 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
             "flight and follow-up missions. Accepts integers of 0 or higher."
         ),
     ),
+    *STANDING_SAVE_SPECS,
 )
 
 __all__ = ["COMBAT_SPECS", "RUNTIME_SPECS"]

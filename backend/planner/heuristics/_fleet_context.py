@@ -9,7 +9,7 @@ import time
 from backend.combat.flight import BashTracker, normalize_coords
 from backend.combat.simulator import CombatReport
 from backend.core.config import StrategyConfig
-from backend.core.hostile_alerts import effective_non_escape_slots
+from backend.core.hostile_alerts import effective_non_escape_slots, resolve_hostile_locked_planet_ids
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -189,6 +189,8 @@ def _select_probe_planet(
     state: GameState,
     active: PlanetState,
     cfg: StrategyConfig,
+    *,
+    locked_pids: frozenset[int] = frozenset(),
 ) -> tuple[PlanetState | None, PlanetState | None, bool, bool]:
     req_spy_pid = max(0, _safe_strategy_int(getattr(cfg, "spy_dispatch_planet_id", 0), 0))
     designated = (
@@ -197,16 +199,22 @@ def _select_probe_planet(
         else None
     )
     if designated is not None:
+        if designated.planet_id in locked_pids:
+            return designated, None, False, False
         has_probes = _safe_strategy_int(designated.ships.get("s10", 0), 0) > 0
         return designated, designated, has_probes, not has_probes
     probe_planet = (
         active
-        if _norm_planet_type(active) != "raid" and _safe_strategy_int(active.ships.get("s10", 0), 0) > 0
+        if _norm_planet_type(active) != "raid"
+        and active.planet_id not in locked_pids
+        and _safe_strategy_int(active.ships.get("s10", 0), 0) > 0
         else next(
             (
                 p
                 for p in state.planets
-                if _norm_planet_type(p) != "raid" and _safe_strategy_int(p.ships.get("s10", 0), 0) > 0
+                if _norm_planet_type(p) != "raid"
+                and p.planet_id not in locked_pids
+                and _safe_strategy_int(p.ships.get("s10", 0), 0) > 0
             ),
             None,
         )
@@ -214,7 +222,9 @@ def _select_probe_planet(
     return None, probe_planet, probe_planet is not None, False
 
 
-def _iter_eligible_planets(state: GameState, active: PlanetState, undersized_pids: set[int]) -> list[PlanetState]:
+def _iter_eligible_planets(
+    state: GameState, active: PlanetState, undersized_pids: set[int], locked_pids: frozenset[int] = frozenset()
+) -> list[PlanetState]:
     seen: set[int] = set()
     eligible: list[PlanetState] = []
     for candidate in (active, *state.planets):
@@ -222,6 +232,7 @@ def _iter_eligible_planets(state: GameState, active: PlanetState, undersized_pid
         if (
             pid in seen
             or _norm_planet_type(candidate) == "raid"
+            or pid in locked_pids
             or (pid in undersized_pids and pid != active.planet_id)
         ):
             continue
@@ -242,19 +253,22 @@ def _collect_ship_pools(
     *,
     now_ts: float | None = None,
 ) -> _ShipPools:
-    eligible = _iter_eligible_planets(state, active, undersized_pids)
+    locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=now_ts)
+    eligible = _iter_eligible_planets(state, active, undersized_pids, locked_pids)
     allow_starbases = bool(getattr(cfg, "starbases_fly_missions", False))
     attack_planets = [(c, s) for c in eligible if (s := _planet_attack_ships(c, allow_starbases=allow_starbases))]
     origin, attack_ships = attack_planets[0] if attack_planets else (active, {})
     designated_spy_planet, probe_planet, has_probes, designated_missing_probes = _select_probe_planet(
-        state, active, cfg
+        state, active, cfg, locked_pids=locked_pids
     )
     recycler_planets = [c for c in eligible if _safe_strategy_int(c.ships.get("s11", 0), 0) > 0]
-    colony_planet = active if _has_s8(active) else next((p for p in state.planets if _has_s8(p)), None)
+    s8_cands = [p for p in (active, *state.planets) if p.planet_id not in locked_pids and _has_s8(p)]
+    colony_planet = s8_cands[0] if s8_cands else None
     s8_pool: list[tuple[PlanetState, int]] = []
     seen_s8: set[int] = set()
-    for p_s8 in ([colony_planet] if colony_planet is not None else []) + list(state.planets):
-        if p_s8 is None or p_s8.planet_id in undersized_pids or p_s8.planet_id in seen_s8 or not _has_s8(p_s8):
+    skip_s8 = undersized_pids | locked_pids
+    for p_s8 in s8_cands:
+        if p_s8.planet_id in skip_s8 or p_s8.planet_id in seen_s8:
             continue
         seen_s8.add(p_s8.planet_id)
         s8_pool.append((p_s8, max(0, _safe_strategy_int(p_s8.ships.get("s8", 0), 0))))

@@ -461,7 +461,7 @@ def _estimate_expected_starbases_at_end(
         ai_utc = str(ai_planner_summary.get("account_end_utc") or "").strip()
         raw_exp = ai_planner_summary.get("expected_starbases_at_end")
         if ai_utc == end_utc and isinstance(raw_exp, (int, float)) and not isinstance(raw_exp, bool):
-            return end_utc, hours_left, max(docked, int(raw_exp))
+            return end_utc, hours_left, max(docked + in_flight, int(raw_exp))
     if state is None:
         return end_utc, hours_left, 0
     q_done, cap_left = estimate_queued_starbases_before_end(state, rem_end_h=rem_end_h, min_wf=min_wf, ref_now=now_ts)
@@ -523,7 +523,7 @@ def _estimate_expected_starbases_at_end(
         int(proj_k // float(STARBASE_RECIPE[2])),
         int(proj_s // float(STARBASE_RECIPE[3])),
     )
-    return end_utc, hours_left, max(docked, docked + in_flight + q_done + min(cap_left, max(0, payable)))
+    return end_utc, hours_left, max(docked + in_flight, docked + in_flight + q_done + min(cap_left, max(0, payable)))
 
 
 def summarize_starbases(
@@ -541,6 +541,7 @@ def summarize_starbases(
         return {
             "docked": 0,
             "in_flight": 0,
+            "owned": 0,
             "queued": 0,
             "hub_planet_id": None,
             "hub_b9": 0,
@@ -588,6 +589,7 @@ def summarize_starbases(
     return {
         "docked": docked,
         "in_flight": in_flight,
+        "owned": docked + in_flight,
         "queued": queued,
         "hub_planet_id": hub_pid,
         "hub_b9": hub_b9,

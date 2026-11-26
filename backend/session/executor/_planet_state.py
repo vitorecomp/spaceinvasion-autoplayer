@@ -283,12 +283,14 @@ def build_updated_state_impl(
     research_offers = prev_state.research_offers if prev_state is not None else ()
 
     parsed_pid: int | None = None
-    if is_home and page_html:
+    eff_now = time.time()
+    is_valid_home = bool(is_home and page_html)
+    if is_valid_home:
         home_orig = home_origin_coords(page_html, planets, fallback_planet_id=extract_selected_planet_id(page_html))
         home_pid, h_speedup, h_newbie, h_queues, h_alerts = parse_home_metadata(
             page_html,
             origin_coords=home_orig,
-            now_ts=time.time(),
+            now_ts=eff_now,
         )
         parsed_pid = home_pid
         if h_speedup is not None:
@@ -300,8 +302,17 @@ def build_updated_state_impl(
         merged_queues = list(h_queues)
         alerts = h_alerts
         tutorial = parse_tutorial_from_home(page_html)
-    elif not is_fleet and page_html:
-        parsed_pid = extract_selected_planet_id(page_html)
+    else:
+        from backend.core.hostile_alerts import merge_hostile_attack_alerts
+
+        alerts = merge_hostile_attack_alerts(
+            (),
+            prev_state.fleet_alerts if prev_state is not None else (),
+            fetched_home=False,
+            now_ts=eff_now,
+        )
+        if not is_fleet and page_html:
+            parsed_pid = extract_selected_planet_id(page_html)
 
     active_pid = _resolve_active_planet_id(ctx, prev_state, action, updated_overview, planet_ids, parsed_pid)
     active_idx = next((i for i, p in enumerate(planets) if p.planet_id == active_pid), 0 if planets else None)

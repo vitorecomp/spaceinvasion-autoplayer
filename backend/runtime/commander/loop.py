@@ -195,6 +195,7 @@ def _execute_and_summarize_tick(
         logger=logger,
         jitter_fn=jitter_fn,
         quiet_hours_active=is_quiet_hours_utc(strategy_cfg.operator_quiet_hours_utc),
+        enemy_spy_watch_active=snapshot.enemy_spy_watch_active,
         on_wake_computed=lambda ws, wr: report_commander_telemetry_safe(api, wake_seconds=ws, wake_reason=wr),
     )
 

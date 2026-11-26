@@ -12,7 +12,7 @@ from backend.combat.flight import (
 )
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
-from backend.core.hostile_alerts import is_hostile_attack_alert
+from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -101,6 +101,8 @@ def plan_interplanet_transports(
     undersized_pids = {
         p.planet_id for p in (state.planets or ()) if is_undersized_fresh_colony(p, state, min_colony_fields)
     }
+    hostile_locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=now_ts)
+    blocked_pids = undersized_pids | hostile_locked_pids
     miner_spec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     fuel_reserve = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
     norm_prio_needs, norm_prio_meta = _normalize_priority_needs(priority_resource_need)
@@ -114,7 +116,7 @@ def plan_interplanet_transports(
         norm_prio_needs,
         norm_prio_meta,
         plan_ctx,
-        exclude_pids=undersized_pids,
+        exclude_pids=blocked_pids,
     )
     if not demands:
         return []
@@ -125,11 +127,12 @@ def plan_interplanet_transports(
         norm_prio_needs,
         plan_ctx.lendable_cost_by_pid,
         fuel_reserve,
+        exclude_pids=hostile_locked_pids,
     )
     hub_planet, lender_active = is_hub_lender_qualified(state, cfg)
     lender_loans: list[PlannedAction] = []
     served_pids: set[int] = set()
-    if lender_active and hub_planet is not None:
+    if lender_active and hub_planet is not None and hub_planet.planet_id not in hostile_locked_pids:
         lender_loans, served_pids = plan_hub_lender_loans(
             state,
             cfg,
@@ -138,7 +141,7 @@ def plan_interplanet_transports(
             eff_plan,
             pools,
             inbound_coords=inbound_coords,
-            exclude_pids=undersized_pids,
+            exclude_pids=blocked_pids,
             miner_spec=miner_spec,
             now_ts=now_ts,
         )
@@ -262,10 +265,10 @@ def _select_station_recipients_and_donors(
     now_ts: float | None = None,
 ) -> tuple[list[PlanetState], list[PlanetState], dict[int, int]]:
     min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
-    undersized_pids = {p.planet_id for p in state.planets if is_undersized_fresh_colony(p, state, min_colony_fields)}
-    eligible_planets = [
-        p for p in state.planets if _norm_planet_type(p) != "raid" and p.planet_id not in undersized_pids
-    ]
+    blocked_pids = {
+        p.planet_id for p in state.planets if is_undersized_fresh_colony(p, state, min_colony_fields)
+    } | resolve_hostile_locked_planet_ids(state, now_ts=now_ts)
+    eligible_planets = [p for p in state.planets if _norm_planet_type(p) != "raid" and p.planet_id not in blocked_pids]
     if len(eligible_planets) < 2:
         return [], [], {}
     in_flight_station_dests = extract_in_flight_station_dest_coords(state)

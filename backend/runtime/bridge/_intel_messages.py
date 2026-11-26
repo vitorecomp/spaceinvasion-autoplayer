@@ -17,6 +17,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_float,
     safe_api_int,
 )
+from backend.runtime.bridge._hostile_battle_events import record_defense_battle_reports_on_ingest
 from backend.runtime.bridge._intel_messages_ops import (
     delete_persisted_messages_on_page,
     expand_messages_html,
@@ -242,6 +243,8 @@ def _process_newly_inserted_side_effects(
     excl: set[str],
     on_transport_delivery_fn: Callable[[InboxMessage], None] | None,
 ) -> None:
+    record_defense_battle_reports_on_ingest(ctx, newly_inserted, excl=excl)
+    own_nick = str(ctx.last_state.nickname or "").strip().lower() if ctx.last_state is not None else ""
     debris_changed = False
     for msg in newly_inserted:
         if msg.category == "fleet_transport" and on_transport_delivery_fn is not None:
@@ -255,8 +258,10 @@ def _process_newly_inserted_side_effects(
         if not mc:
             continue
         parsed = msg.parsed_data if isinstance(msg.parsed_data, Mapping) else {}
+        def_name = str(parsed.get("defender") or "").strip().lower()
+        is_def = bool(mc in excl or (own_nick and def_name == own_nick))
         if msg.category == "battle_report" and bool(parsed.get("has_debris")):
-            if mc not in excl:
+            if not is_def and mc not in excl:
                 ctx.db.set_target_debris(mc, True)
                 debris_changed = True
         elif msg.category == "recycle_report":

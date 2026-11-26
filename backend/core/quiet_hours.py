@@ -67,9 +67,32 @@ def is_quiet_hours_utc(window: object, *, now_ts: float | None = None) -> bool:
     return minute_in_quiet_window(utc_dt.hour * 60 + utc_dt.minute, window)
 
 
+def seconds_until_quiet_window_ends(window: object, *, now_ts: float | None = None) -> float | None:
+    """Return positive seconds until `window` ends when `now_ts` is inside quiet hours, else `None`."""
+    try:
+        parsed = parse_quiet_window_minutes(window)
+    except ValueError:
+        return None
+    if parsed is None:
+        return None
+    eff_ts = float(now_ts) if now_ts is not None else time.time()
+    utc_dt = dt.datetime.fromtimestamp(eff_ts, tz=dt.timezone.utc)
+    cur_m = utc_dt.hour * 60 + utc_dt.minute
+    if not minute_in_quiet_window(cur_m, window):
+        return None
+    _start_m, end_m = parsed
+    cur_s = (utc_dt.hour * 3600.0) + (utc_dt.minute * 60.0) + float(utc_dt.second) + (utc_dt.microsecond / 1_000_000.0)
+    end_s = float(end_m) * 60.0
+    rem_s = end_s - cur_s
+    if rem_s <= 0.0:
+        rem_s += 86_400.0
+    return round(rem_s, 3)
+
+
 __all__ = [
     "is_quiet_hours_utc",
     "minute_in_quiet_window",
     "normalize_quiet_hours_utc",
     "parse_quiet_window_minutes",
+    "seconds_until_quiet_window_ends",
 ]

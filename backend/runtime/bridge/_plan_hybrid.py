@@ -16,7 +16,10 @@ from backend.planner.heuristics import (
     plan_fleet_and_attack_actions,
     select_planets_and_abandon_actions,
 )
-from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
+from backend.planner.heuristics._assembly_guards import (
+    append_hostile_escape_actions,
+    hold_hostile_locked_fleet_actions,
+)
 from backend.planner.merchant import plan_merchant_actions
 from backend.planner.space_pass import plan_space_pass_claim_actions
 from backend.planner.specialization import plan_specialization_action
@@ -235,11 +238,21 @@ def _finalize_hybrid_plan(
     hostile_acts: list[PlannedAction] = []
     if (act_planet := enriched_state.active_planet()) is not None:
         append_hostile_escape_actions(enriched_state, act_planet, cfg, hostile_acts, now_ts=now_wall)
+    p0_esc_pids = {int(a.planet_id) for a in hostile_acts if a.kind == "ESCAPE_FLIGHT" and a.priority == "P0"}
+    eff_fleet = (
+        [
+            a
+            for a in fleet_actions
+            if not (a.kind == "ESCAPE_FLIGHT" and a.priority != "P0" and int(a.planet_id) in p0_esc_pids)
+        ]
+        if p0_esc_pids
+        else list(fleet_actions)
+    )
     pre = [
         *hostile_acts,
         *ai_actions,
         *_plan_hybrid_abandon_actions(enriched_state, cfg),
-        *fleet_actions,
+        *eff_fleet,
         *throttle_actions,
     ]
     pre.extend(plan_teleporter_pair_actions(enriched_state, cfg, existing_plan=pre))
@@ -258,7 +271,8 @@ def _finalize_hybrid_plan(
         enriched_state, specialization_status=get_specialization_planner_status(ctx, now_ts=now_wall), now_ts=now_wall
     )
     extra = [spec_act] if spec_act is not None else []
-    return dedupe_and_sort_hybrid_actions(enriched_state, [*pre, *m_acts, *sp_acts, *extra])
+    filtered = hold_hostile_locked_fleet_actions(enriched_state, [*pre, *m_acts, *sp_acts, *extra], now_ts=now_wall)
+    return dedupe_and_sort_hybrid_actions(enriched_state, filtered)
 
 
 def _persist_hybrid_post_plan_state(

@@ -14,6 +14,7 @@ from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -92,6 +93,7 @@ class BrowserCommandSession:
         include_shipyard: bool,
         include_home: bool = True,
         priority: str = "interactive",
+        research_planet_id: int | None = None,
     ) -> GameState:
         """Return a fresh cached `GameState` or read a live browser snapshot."""
         ctx = self._bridge.ctx
@@ -124,14 +126,15 @@ class BrowserCommandSession:
             include_home=include_home,
             return_home=False,
             priority=priority,
+            research_planet_id=research_planet_id,
         )
-        obs_active = bool(live_client.last_snapshot_observed_active_planet)
+        obs_active, obs_home = read_client_snapshot_flags(live_client)
         return sc.record_state(
             snap,
             fetched_buildings=include_buildings,
             fetched_research=include_research,
             fetched_shipyard=include_shipyard,
-            fetched_home=include_home,
+            fetched_home=bool(include_home and obs_home),
             observed_active_planet=obs_active,
         )
 

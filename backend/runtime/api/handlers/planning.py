@@ -36,9 +36,14 @@ from backend.runtime.bridge._helpers import (
     parse_command_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
-from backend.runtime.bridge._state_freshness import should_fetch_home_page, should_fetch_planet_buildings
+from backend.runtime.bridge._state_freshness import (
+    should_fetch_home_page,
+    should_fetch_planet_buildings,
+    should_fetch_safety_research,
+)
 from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import RateLimitError
@@ -156,12 +161,14 @@ def _cmd_plan(bridge: BrowserBridgeFacade, params: PlanParams) -> dict[str, obje
             if planets_only
             else (True if session.force_refresh else should_fetch_home_page(bridge.ctx, now_mono=session.now_mono))
         )
+        safety_lab_pid = None if planets_only else should_fetch_safety_research(bridge.ctx, now_mono=session.now_mono)
         state = session.cached_or_fetch(
             include_buildings=eff_inc_b,
-            include_research=False,
+            include_research=safety_lab_pid is not None,
             include_shipyard=False,
             include_home=eff_inc_h,
             priority="normal",
+            research_planet_id=safety_lab_pid,
         )
         if (
             not fast_resume
@@ -254,13 +261,14 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
                 return_home=False,
                 priority="normal",
             )
+            obs_active, obs_home = read_client_snapshot_flags(client)
             state = bridge.state_cache.record_state(
                 state,
                 fetched_buildings=eff_inc_b,
                 fetched_research=inc_r,
                 fetched_shipyard=inc_s,
-                fetched_home=eff_inc_h,
-                observed_active_planet=bool(client.last_snapshot_observed_active_planet),
+                fetched_home=bool(eff_inc_h and obs_home),
+                observed_active_planet=obs_active,
             )
             if not fast_resume:
                 if bridge.sync_spio_if_unread(client, state, priority="normal") > 0:

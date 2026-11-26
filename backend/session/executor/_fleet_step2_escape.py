@@ -10,7 +10,7 @@ from selenium.common.exceptions import WebDriverException
 
 from backend.core import catalog
 from backend.core.coercion import parse_game_int
-from backend.core.hostile_alerts import pack_escape_cargo
+from backend.core.hostile_alerts import extract_escape_resource_weights, pack_escape_cargo
 from backend.core.model import PlannedAction
 from backend.parsing import parse_header_resources
 from backend.parsing.models import GameState, PlanetState, Resources
@@ -115,7 +115,12 @@ def resolve_escape_step2_cargo(
         send_soup,
         default_reserve_spice=default_fuel_reserve,
     )
-    packed = pack_escape_cargo(live_res, cap, fuel_reserve_spice=fuel_reserve)
+    packed = pack_escape_cargo(
+        live_res,
+        cap,
+        fuel_reserve_spice=fuel_reserve,
+        resource_weights=extract_escape_resource_weights(state),
+    )
     return Resources(
         pig_iron=packed.pig_iron,
         metal=packed.metal,

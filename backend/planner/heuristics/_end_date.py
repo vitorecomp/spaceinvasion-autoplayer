@@ -19,6 +19,7 @@ from backend.core.ship_timing import (
 )
 from backend.core.shipyard_ledger import simulate_planet_shipyard_queue
 from backend.planner import research_program
+from backend.planner._spy_safety_research import SPY_SAFETY_REASON_PREFIX
 from backend.planner._starbase_capacity import STARBASE_CAPACITY_PREFIX
 from backend.planner._starbase_counts import STARBASE_SHIP_ID
 from backend.planner.heuristics._common import (
@@ -66,6 +67,8 @@ def is_action_blocked_by_end_date(
     ):
         return False
     if act.kind == "RESEARCH" and act.target_id == 14:
+        return False
+    if act.kind == "RESEARCH" and act.target_id == 7 and rsn.startswith(SPY_SAFETY_REASON_PREFIX):
         return False
     if rsn.startswith(STARBASE_CAPACITY_PREFIX):
         return False

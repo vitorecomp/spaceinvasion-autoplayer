@@ -12,6 +12,7 @@ from backend.core.action_priority import action_value_tier
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import PlannedAction
 from backend.core.redaction import format_clean_error, redact_sensitive
+from backend.runtime.commander._executor_hostile import select_tick_candidate
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
     TickPlanContext,
@@ -184,16 +185,17 @@ def execute_tick_batch(
             and not raid_attempted_in_tick
             and (tier1_before_raid >= 2 or (max_actions > 1 and acted == max_actions - 1))
         )
-        ready = pick_next_ready_action(
+        ready = select_tick_candidate(
+            state,
             actions,
             attempted_keys,
             built_planets,
+            ordered_shipyards,
             is_ai_planner=is_ai_planner,
-            only_parallel_builds=only_parallel,
+            only_parallel=only_parallel,
             build_streak=build_streak,
-            build_streak_max=streak_max,
-            idle_shipyard_pids=idle_shipyard_planet_ids(state) - ordered_shipyards if is_ai_planner else frozenset(),
-            reserve_raid_slot=reserve_raid,
+            streak_max=streak_max,
+            reserve_raid=reserve_raid,
         )
         if ready is None:
             break
@@ -232,16 +234,9 @@ def execute_tick_batch(
             continue
         after_live = True
         need_par_check = allow_parallel and acted < parallel_cap
+        par_acts = actions if need_par_check else ()
         state = _record_executed_side_effects(
-            ready,
-            res_dict,
-            api,
-            state,
-            actions if need_par_check else (),
-            built_planets,
-            ordered_shipyards,
-            attempted_keys,
-            acted < max_actions,
+            ready, res_dict, api, state, par_acts, built_planets, ordered_shipyards, attempted_keys, acted < max_actions
         )
         actions = recompute(state, cur_mq)
 

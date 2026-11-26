@@ -72,6 +72,8 @@ def test_starbases_count_orders_serial_completions_and_funded_idle_hours_without
         "ordered": 5,
         "order_actions": 2,
         "finished": 3,
+        "owned_start": 1,
+        "owned_end": 4,
         "docked_start": 1,
         "docked_end": 4,
         "in_flight_end": 0,
@@ -417,7 +419,7 @@ def test_scoreboard_cli_reads_disposable_postgres_and_prints_text_and_strict_jso
     ]
 
     rendered = format_scoreboard(sb)
-    assert "ordered 3, finished 1, docked 1" in rendered
+    assert "ordered 3, finished 1, owned 1 (docked 1, in flight 0" in rendered
     assert "galaxy hits by kind" in rendered
     assert "02:380:12 100% [pig_iron]" in rendered
     assert "cost of 1 page" in rendered

@@ -13,6 +13,7 @@ from backend.core.model import GameState, SpeedBonusStatus
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_int
+from backend.runtime.bridge._operator_alerts_battle import notify_defense_battle_report
 from backend.runtime.bridge._operator_alerts_dispatch import dispatch_operator_alert_message
 from backend.runtime.bridge._operator_alerts_hostile import (
     collect_hostile_fleet_alert_updates,
@@ -238,12 +239,13 @@ def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None)
     return len(outgoing)
 
 
-def _dispatch_scoped_updates(
+def dispatch_scoped_updates(
     ctx: BridgeContext,
     collect_fn: Callable[[AlertRuntimeState, float], tuple[dict[str, object] | None, list[tuple[str, str]]]],
     *,
     now_ts: float | None = None,
 ) -> int:
+    """Evaluate a scoped alert collector and dispatch any resulting webhook messages."""
     url, fmt = load_alert_webhook_config()
     if not url:
         return 0
@@ -261,7 +263,7 @@ def notify_speed_bonus_state(
     ctx: BridgeContext, *, speed_bonus: SpeedBonusStatus | None, now_ts: float | None = None
 ) -> int:
     """Evaluate only the speed-bonus phone alert state machine on fresh state snapshots."""
-    return _dispatch_scoped_updates(
+    return dispatch_scoped_updates(
         ctx,
         lambda rt, eff_now: collect_speed_bonus_alert_updates(ctx, rt, speed_bonus=speed_bonus, eff_now=eff_now),
         now_ts=now_ts,
@@ -270,7 +272,7 @@ def notify_speed_bonus_state(
 
 def notify_hostile_fleet_alerts(ctx: BridgeContext, *, state: GameState | None, now_ts: float | None = None) -> int:
     """Evaluate hostile enemy fleet alerts on newly observed states and dispatch webhook messages."""
-    return _dispatch_scoped_updates(
+    return dispatch_scoped_updates(
         ctx,
         lambda rt, eff_now: collect_hostile_fleet_alert_updates(ctx, rt, state=state, eff_now=eff_now),
         now_ts=now_ts,
@@ -372,9 +374,9 @@ def send_operator_alert_test(ctx: BridgeContext) -> dict[str, object]:
         message="test alert from the SpaceInvasion bot",
         sync_override=True,
     )
-    msg = f"Test alert sent via {fmt} webhook." if ok else f"Test alert failed ({err_cls or 'WebhookError'})."
+    msg_txt = f"Test alert sent via {fmt} webhook." if ok else f"Test alert failed ({err_cls or 'WebhookError'})."
     return build_operator_alert_test_response(
-        configured=True, fmt=fmt, sent=bool(ok), error=err_cls, status=get_operator_alerts_status(ctx), message=msg
+        configured=True, fmt=fmt, sent=bool(ok), error=err_cls, status=get_operator_alerts_status(ctx), message=msg_txt
     )
 
 
@@ -388,6 +390,7 @@ __all__ = [
     "get_operator_alerts_status",
     "hydrate_operator_alerts_state",
     "notify_action_executed",
+    "notify_defense_battle_report",
     "notify_hostile_fleet_alerts",
     "notify_operator_pause_state",
     "notify_speed_bonus_state",

@@ -181,13 +181,32 @@ def _cmd_research(bridge: BrowserBridgeFacade, params: ResearchParams) -> dict[s
         rid = parse_command_int("research_id", params.research_id, min_val=1, max_val=2**31 - 1)
         assert rid is not None
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
+        want_res_fetch = bool(params.dry_run or session.force_refresh)
+        req_res_pid = pid
+        cached_st = bridge.ctx.last_state
+        res_busy_cached = cached_st is not None and any(q.category == "research" for q in cached_st.active_queues)
+        if req_res_pid is None and cached_st is not None and not res_busy_cached:
+            from backend.planner.research_program import select_lab_planet
+
+            lab_hint = select_lab_planet(cached_st)
+            if lab_hint is not None:
+                req_res_pid = int(lab_hint.planet_id)
         state = session.cached_or_fetch(
             include_buildings=False,
-            include_research=bool(params.dry_run or session.force_refresh),
+            include_research=want_res_fetch,
             include_shipyard=False,
             include_home=False,
+            research_planet_id=req_res_pid,
         )
-        planned = bridge.find_research_action_by_id(state, rid, pid, allow_live_verify=not params.dry_run)
+        eff_pid = pid
+        if eff_pid is None:
+            from backend.planner.research_program import select_lab_planet
+
+            lab_p = select_lab_planet(state)
+            active_p = state.active_planet()
+            if lab_p is not None and (active_p is None or active_p.building_level(8) < lab_p.building_level(8)):
+                eff_pid = int(lab_p.planet_id)
+        planned = bridge.find_research_action_by_id(state, rid, eff_pid, allow_live_verify=not params.dry_run)
         return bridge.execute_and_summarize_browser(
             "research", session.exec_client(planned), state, planned, dry_run=params.dry_run
         )

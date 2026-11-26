@@ -323,6 +323,8 @@ class ActionExecutionService:
                 return abort_resp
 
         exec_state = state
+        if planned.kind == "ESCAPE_FLIGHT" and self._hooks.on_attach_raid_stats is not None:
+            exec_state = self._hooks.on_attach_raid_stats(state)
         closed_merchant_res: ExecutionResult | None = None
         if planned.kind == "MERCHANT_TRADE":
             ms_now = get_merchant_status(ctx)

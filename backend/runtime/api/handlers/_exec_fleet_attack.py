@@ -14,6 +14,14 @@ from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.core.raid_ships import format_raid_fleet_note, raid_hulls_docked
+from backend.core.standing_save import (
+    STANDING_SAVE_MARKER,
+    format_escape_ships_note,
+    format_escape_speed_note,
+    is_standing_save_reason,
+    normalize_escape_ships,
+    normalize_speed_pct,
+)
 from backend.parsing import SpyReport
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
@@ -50,6 +58,9 @@ class EscapeFlightParams:
     target_coords: object = None
     target_name: object = None
     reason: object = None
+    ships: object = None
+    speed_pct: object = None
+    pack_cargo: bool = True
     dry_run: bool = False
     refresh: bool = False
 
@@ -317,12 +328,32 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
             if isinstance(params.reason, str) and params.reason.strip()
             else "API escape_flight command"
         )
+        req_ships: dict[str, int] | None = None
+        if params.ships is not None:
+            try:
+                req_ships = normalize_escape_ships(params.ships)
+            except ValueError as exc:
+                raise ApiRequestError(f"'escape_flight' field 'ships' invalid: {exc}") from exc
+        req_speed: int | None = None
+        if params.speed_pct is not None:
+            try:
+                req_speed = normalize_speed_pct(params.speed_pct)
+            except ValueError as exc:
+                raise ApiRequestError(f"'escape_flight' field 'speed_pct' invalid: {exc}") from exc
+        if not params.pack_cargo and not is_standing_save_reason(esc_reason):
+            esc_reason = f"{esc_reason} {STANDING_SAVE_MARKER}".strip()
+        if req_ships and "[ships:" not in esc_reason.lower():
+            esc_reason = f"{esc_reason} {format_escape_ships_note(req_ships)}".strip()
+        if req_speed is not None and "[speed:" not in esc_reason.lower():
+            esc_reason = f"{esc_reason} {format_escape_speed_note(req_speed)}".strip()
+        is_standing = (not params.pack_cargo) or is_standing_save_reason(esc_reason)
         planned = PlannedAction(
-            priority="P2",
+            priority="P1" if is_standing else "P2",
             kind="ESCAPE_FLIGHT",
             planet_id=planet.planet_id,
             planet_coords=planet.coords,
             target_name=f"Save -> {t_coords}",
+            target_level=req_speed,
             reason=esc_reason,
             executable_now=bool(params.dry_run or bridge.ctx.strategy_config.allow_fleetsave),
         )

@@ -15,6 +15,7 @@ from backend.runtime.bridge._gate_hygiene import (
     resolve_dashboard_sync_plan,
 )
 from backend.runtime.bridge._helpers import sanitize_finite_json
+from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
 from backend.runtime.bridge._views_assembly import (
@@ -247,16 +248,13 @@ class DashboardViewService:
                             return_home=False,
                             priority="normal",
                         )
-                        try:
-                            obs_active = bool(client.last_snapshot_observed_active_planet)
-                        except AttributeError:
-                            obs_active = False
+                        obs_active, obs_home = read_client_snapshot_flags(client)
                         self._state_cache.record_state(
                             snap,
                             fetched_buildings=eff_inc,
                             fetched_research=inc_r,
                             fetched_shipyard=inc_s,
-                            fetched_home=eff_inc,
+                            fetched_home=bool(eff_inc and obs_home),
                             observed_active_planet=obs_active,
                         )
                         if not fast_resume and permit.active:

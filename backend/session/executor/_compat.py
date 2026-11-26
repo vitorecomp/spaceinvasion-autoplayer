@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from backend.parsing.fleet_page import (
     extract_internal_fleet_planet_coords,
@@ -250,9 +250,18 @@ class ExecutorCompatMixin:
         action: ActionInput,
         *,
         active_planet_confirmed: bool = True,
+        ships: Mapping[str, int] | None = None,
+        speed_pct: int | None = None,
+        pack_cargo: bool | None = None,
     ) -> ExecutionResult:
         return self._missions.execute_escape_flight(
-            client, state, action, active_planet_confirmed=active_planet_confirmed
+            client,
+            state,
+            action,
+            active_planet_confirmed=active_planet_confirmed,
+            ships=ships,
+            speed_pct=speed_pct,
+            pack_cargo=pack_cargo,
         )
 
     def drain_fallback_notices(self) -> list[str]:

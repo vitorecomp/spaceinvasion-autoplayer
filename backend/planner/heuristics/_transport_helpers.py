@@ -346,12 +346,16 @@ def _build_donor_pools(
     norm_prio_needs: Mapping[int, Resources],
     lendable_cost_by_pid: Mapping[int, list[int]],
     fuel_reserve: int,
+    *,
+    exclude_pids: frozenset[int] | set[int] = frozenset(),
 ) -> _DonorPools:
     """Compute remaining donor transport ships, spare surpluses, and plan-order lendable pools."""
     ships_rem: dict[int, dict[str, int]] = {}
     surplus_rem: dict[int, list[int]] = {}
     lend_rem: dict[int, list[int]] = {}
     for p in normal_planets:
+        if p.planet_id in exclude_pids:
+            continue
         c_ships = transport_hulls_available(p.ships)
         if not c_ships:
             continue

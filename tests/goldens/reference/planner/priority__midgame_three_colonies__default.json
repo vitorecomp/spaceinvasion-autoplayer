@@ -791,48 +791,13 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
+   "planet_coords": "03:120:11",
+   "planet_id": 20002,
    "priority": "P2",
-   "reason": "Inactive raid ~63,000 res (1h 17m RT \u00b7 48,994 res/h) (ratio 47.98367346938775x) [Hold: allow_raids=false in Config] [Fleet: 30x s4, 6x s5, 12x s1, 4x s2]",
+   "reason": "Inactive raid ~18,000 res (1h 17m RT \u00b7 13,998 res/h) (ratio 2.016326530612245x) [Hold: allow_raids=false in Config] [Fleet: 3x s1]",
    "target_id": null,
    "target_level": null,
    "target_name": "03:120:03 (DormantOne)",
-   "total_eta": "Ready",
-   "total_hours": 0.0,
-   "total_seconds": 0.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 0.0,
-   "duration_text": "Instant",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "RECYCLE",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P2",
-   "reason": "Harvest ~25,000 est. rubble at 03:122:09 with 3 Recycler(s) (3h 04m RT \u00b7 8,165 res/h) [Hold: allow_raids/allow_galaxy_scan disabled in Config]",
-   "target_id": 11,
-   "target_level": 3,
-   "target_name": "Rubble -> 03:122:09 (Spacia)",
    "total_eta": "Ready",
    "total_hours": 0.0,
    "total_seconds": 0.0,
@@ -1058,20 +1023,19 @@
    "BUILD": 12,
    "BUILD_SHIP": 6,
    "ESCAPE_FLIGHT": 1,
-   "RECYCLE": 1,
    "RESEARCH": 4,
    "SHIP": 1,
    "THROTTLE_BUILDING": 1,
    "WAIT_RESOURCES": 2
   },
   "by_planet_id": {
-   "20001": 17,
-   "20002": 9,
+   "20001": 15,
+   "20002": 10,
    "20003": 4
   },
   "by_priority": {
    "P0": 2,
-   "P2": 22,
+   "P2": 21,
    "P3": 6
   },
   "executable_now": 18,
@@ -1082,6 +1046,6 @@
    "target_level": 1,
    "target_name": "Research lab"
   },
-  "total": 30
+  "total": 29
  }
 }

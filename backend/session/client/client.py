@@ -364,6 +364,7 @@ class GameBrowserClient(ClientCompatMixin):
         include_home: bool = True,
         return_home: bool = True,
         priority: str = "normal",
+        research_planet_id: int | None = None,
     ) -> GameState:
         with page_purpose("state", rank=RANK_PAGE_KIND):
             return self._reader.read_full_snapshot(
@@ -375,6 +376,7 @@ class GameBrowserClient(ClientCompatMixin):
                 return_home=return_home,
                 priority=priority,
                 ensure_in_game_fn=self.ensure_in_game,
+                research_planet_id=research_planet_id,
             )
 
     def page_source_safe(self) -> str:

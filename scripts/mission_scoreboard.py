@@ -101,6 +101,21 @@ def _json_obj(value: object) -> dict[str, object]:
     return {}
 
 
+def _json_list(value: object) -> list[object]:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, tuple):
+        return list(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return []
+        if isinstance(parsed, list):
+            return parsed
+    return []
+
+
 def _json_float_map(value: object) -> dict[str, float]:
     return {k: _f(v, 0.0) for k, v in _json_obj(value).items()}
 
@@ -180,7 +195,8 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             "coalesce((SELECT sum(coalesce((fl->'ships'->>'s16')::int, 0)) "
             "FROM jsonb_array_elements(coalesce(s.state_json->'fleets', '[]'::jsonb)) fl "
             "WHERE coalesce((fl->>'is_hostile')::boolean, false) = false "
-            "AND coalesce((fl->>'is_return')::boolean, false) = false), 0) AS inflight_s16 "
+            "AND coalesce((fl->>'is_return')::boolean, false) = false), 0) AS inflight_s16, "
+            "(s.state_json->'active_queues')::text AS queues_txt "
             "FROM state_snapshots s WHERE s.ts >= %s AND s.ts < %s ORDER BY s.ts, s.id",
             span,
         ),
@@ -346,8 +362,22 @@ def _unpack_samples(
         slots.append((ts, ys_map, ms_counts))
 
     if not sb_samples and snapshot_sb_rows:
+        from backend.core._inflight import parse_ship_counts_text
+
         for srow in snapshot_sb_rows:
-            sb_samples.append((_f(srow[0], 0.0), int(_f(srow[1], 0.0)), int(_f(srow[2], 0.0)), 0, "", False))
+            in_fl = int(_f(srow[2], 0.0))
+            if in_fl <= 0 and len(srow) > 3 and srow[3]:
+                raw_q = _json_list(srow[3])
+                for q in raw_q:
+                    if not isinstance(q, Mapping) or str(q.get("category") or "").lower() != "fleet":
+                        continue
+                    if bool(q.get("hostile", False)):
+                        continue
+                    det = str(q.get("detail") or "")
+                    if det.strip().lower().startswith(("shipyard", "weapons factory")):
+                        continue
+                    in_fl += int(parse_ship_counts_text(det).get("s16", 0))
+            sb_samples.append((_f(srow[0], 0.0), int(_f(srow[1], 0.0)), in_fl, 0, "", False))
     return bindings, pages, sb_samples, slots, colonies
 
 
@@ -532,10 +562,11 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
     cf = _json_obj(rec.get("commander_flow"))
     ms = _json_obj(rec.get("manual_settings"))
 
+    owned = "-" if sb.get("owned_end") is None else str(int(_f(sb.get("owned_end"), 0.0)))
     docked = "-" if sb.get("docked_end") is None else str(int(_f(sb.get("docked_end"), 0.0)))
     sb_tail = (
-        f"in flight {int(_f(sb.get('in_flight_end'), 0.0))}, queued {int(_f(sb.get('queued_end'), 0.0))}, "
-        f"{sb.get('phase_end') or '-'}"
+        f"docked {docked}, in flight {int(_f(sb.get('in_flight_end'), 0.0))}, "
+        f"queued {int(_f(sb.get('queued_end'), 0.0))}, {sb.get('phase_end') or '-'}"
         if sb.get("docked_end") is not None
         else "-"
     )
@@ -577,7 +608,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"{rec.get('date')}: {start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M} UTC, "
         f"{_num(rec.get('hours'), digits=1)} h ({_num(rec.get('running_hours'), digits=1)} h running)",
         f"  starbases                    ordered {int(_f(sb.get('ordered'), 0.0))}, "
-        f"finished {int(_f(sb.get('finished'), 0.0))}, docked {docked} ({sb_tail}); "
+        f"finished {int(_f(sb.get('finished'), 0.0))}, owned {owned} ({sb_tail}); "
         f"idle funded {_num(sb.get('idle_funded_hours'), digits=2)} h",
         f"  raids & loot                 {_num(raids.get('loot_total'), scale=1e6, digits=2, suffix='M')} loot "
         f"({_num(raids.get('loot_per_win'))}/win); won {int(_f(raids.get('battles_won'), 0.0))}, "

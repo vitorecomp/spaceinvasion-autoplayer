@@ -261,6 +261,8 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
     if act.priority == "P0":
         return (0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2), 0)
     if act.priority == "P1":
+        if act.kind == "ESCAPE_FLIGHT":
+            return (0, -1)
         if act.kind == "THROTTLE_BUILDING":
             rsn_l = str(act.reason or "").lower()
             if "negative energy" in rsn_l or "metal storage full" in rsn_l or "metal overflow cleared" in rsn_l:

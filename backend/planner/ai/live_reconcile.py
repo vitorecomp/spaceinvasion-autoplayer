@@ -11,6 +11,7 @@ from backend.core.coercion import coerce_int
 from backend.core.model import GameState as LegacyGameState
 from backend.core.model import PlannedAction
 from backend.planner import research_program, starbase_program
+from backend.planner._spy_safety_research import plan_spy_safety_research_action, spy_safety_research_needed
 from backend.planner.ai._end_date import resolve_end_date_filter_params, step_kept_under_end_date
 from backend.planner.ai._reconcile_fields import (
     _field_conflict_candidates,
@@ -185,12 +186,13 @@ def reconcile_live_ai_actions(
     """Map a saved AI-Planner sequential plan onto live causally ready ``PlannedAction``s."""
     prog_active = research_program.program_blocks_other_research(state, config)
     sb_active = starbase_program.program_unlock_active(state, config)
+    spy_safety_active = spy_safety_research_needed(state)
     steps = plan_result.get("steps") if isinstance(plan_result, Mapping) else None
     if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
-        if not (prog_active or sb_active):
+        if not (prog_active or sb_active or spy_safety_active):
             return [], []
         steps = ()
-    if not steps and not prog_active and not sb_active:
+    if not steps and not prog_active and not sb_active and not spy_safety_active:
         return [], []
 
     planets_by_id, planets_by_coords, non_raid_planets = index_planets(state.planets or ())
@@ -222,6 +224,17 @@ def reconcile_live_ai_actions(
             )
         ) is not None:
             actions.append(prog_action)
+    elif spy_safety_active and not (research_queue_busy or in_flight_research):
+        if (
+            spy_act := plan_spy_safety_research_action(
+                state,
+                config,
+                research_queue_busy=False,
+                lab_planet=lab_planet,
+            )
+        ) is not None:
+            actions.append(spy_act)
+            handled_research = True
 
     rem_end_h = resolve_remaining_end_hours(state, config)
     pb_win_d = resolve_end_date_filter_params(config)[0]

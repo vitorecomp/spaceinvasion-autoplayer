@@ -14,7 +14,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._gate_hygiene import build_hygiene_runtime_payload, has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
-from backend.runtime.bridge._hostile_watch import serialize_hostile_watch_payload
+from backend.runtime.bridge._hostile_watch import hydrate_hostile_watch_payload, serialize_hostile_watch_payload
 from backend.runtime.bridge._lifecycle_gates import (
     ack_gate_notifications_locked,
     get_last_gate_cleared_ts,
@@ -84,8 +84,7 @@ class BridgeLifecycleService:
 
     def hydrate_persisted_bridge_state(self) -> None:
         """Hydrate strategy config, runtime state, last game state, and auxiliary DB caches."""
-        ctx = self._ctx
-        db = ctx.db
+        ctx, db = self._ctx, self._ctx.db
         if db is None:
             return
         ctx.rank_samples = [dict(r) for r in db.get_rank_samples() if isinstance(r, Mapping)]
@@ -93,13 +92,10 @@ class BridgeLifecycleService:
         ctx.scanned_systems.update(db.get_galaxy_scans())
         ctx.throttle_timestamps.update(db.get_last_throttle_timestamps())
         ctx.throttle_events.update(db.get_last_throttle_events())
-
         hydrate_strategy_config_from_db(ctx, db)
-
         rt = db.load_runtime_state()
         if isinstance(rt, Mapping) and rt:
-            now_wall = time.time()
-            now_mono = time.monotonic()
+            now_wall, now_mono = time.time(), time.monotonic()
             hydrate_bot_control_and_scalars(ctx, rt)
             hydrate_timers_and_slots(ctx, rt, now_wall=now_wall, now_mono=now_mono)
             hydrate_transport_and_spend_ledgers(ctx, rt)
@@ -108,19 +104,16 @@ class BridgeLifecycleService:
                 self._prune_ledgers_fn(now_wall)
             if self._recompute_transport_util_fn is not None:
                 self._recompute_transport_util_fn(now_wall)
-
-        persisted_gs = db.load_latest_game_state()
-        if isinstance(persisted_gs, GameState):
+        if isinstance(persisted_gs := db.load_latest_game_state(), GameState):
             ctx.last_state = (
                 self._merge_economy_fn(persisted_gs) if self._merge_economy_fn is not None else persisted_gs
             )
             ctx.last_recorded_state_obj = ctx.last_state
-            ctx.last_snapshot_at = -1e9
-            ctx.active_planet_confirmed = False
-            ctx.last_home_fetched = False
+            ctx.last_snapshot_at, ctx.active_planet_confirmed, ctx.last_home_fetched = -1e9, False, False
             ap0 = ctx.last_state.active_planet()
             ctx.last_buildings_fetched = bool(ap0 is not None and ap0.building_offers)
-
+        if isinstance(rt, Mapping) and rt:
+            hydrate_hostile_watch_payload(ctx, rt)
         hydrate_db_auxiliary_caches(ctx, db)
 
     def persist_runtime_state(self) -> None:
