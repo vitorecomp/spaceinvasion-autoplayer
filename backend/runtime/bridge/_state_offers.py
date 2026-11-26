@@ -15,6 +15,7 @@ from backend.planner.heuristics import _resources_from_dict
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float
 from backend.runtime.bridge._hostile_lifecycle import get_carried_hostile_alerts, resolve_bridge_now_wall
+from backend.runtime.bridge._hostile_unseen_ttl import filter_carried_active_alerts
 from backend.runtime.bridge._state_raid_targets import enrich_raid_target_rows
 
 
@@ -164,9 +165,11 @@ def carry_forward_prev_queues_and_metadata(
             tutorial = tutorial if tutorial is not None else prev.tutorial
             speedup = speedup if speedup is not None else prev.speedup_factor
             speed_bonus = speed_bonus if speed_bonus is not None else prev.speed_bonus
+            alerts = filter_carried_active_alerts(ctx, alerts, now_ts=eff_now)
+            prior_alerts = filter_carried_active_alerts(ctx, prev.fleet_alerts, now_ts=eff_now)
             alerts = merge_hostile_attack_alerts(
                 alerts,
-                [*prev.fleet_alerts, *carried_active],
+                [*prior_alerts, *carried_active],
                 fetched_home=False,
                 now_ts=eff_now,
             )

@@ -30,6 +30,7 @@ from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
 
 _LOGGER = logging.getLogger(__name__)
 PENDING_BATTLE_TTL_S: float = 3600.0
+UNTIMED_ALERT_UNSEEN_TTL_SECONDS: float = 900.0
 _IMPACT_EDGE_SKEW_S: float = 15.0
 
 
@@ -50,6 +51,10 @@ class HostileLifecycleState:
     pending_battle_checks: dict[str, WatchedAttackRecord] = field(default_factory=dict)
     impact_cooldown_until_by_pid: dict[int, float] = field(default_factory=dict)
     notified_defense_battles: dict[str, float] = field(default_factory=dict)
+    expired_unseen_keys: dict[str, float] = field(default_factory=dict)
+    notified_expired_unseen: dict[str, float] = field(default_factory=dict)
+    last_valid_home_wall: float = 0.0
+    last_valid_home_mono: float = 0.0
     enemy_spy_watch_until_ts: float = 0.0
 
 
@@ -85,6 +90,43 @@ def resolve_bridge_now_wall(ctx: BridgeContext, state: GameState | None = None, 
         if st_val > 0.0 and abs(st_val - wall) > 300.0:
             return st_val
     return wall
+
+
+def resolve_unseen_ttl_now(ctx: BridgeContext, state: GameState | None = None, now_ts: float | None = None) -> float:
+    """Resolve current time for unseen-TTL/age checks using injected clock, in-process monotonic delta, or wall."""
+    n_val = coerce_finite_float(now_ts, 0.0)
+    if n_val > 0.0:
+        return n_val
+    from backend.runtime.bridge.operator_alerts import _get_rt
+
+    rt_clock = _get_rt(ctx).clock
+    if rt_clock is not None:
+        clk_val = coerce_finite_float(rt_clock(), 0.0)
+        if clk_val > 0.0:
+            return clk_val
+    hl = hl_rt(ctx)
+    with HL_LOCK:
+        lv_wall, lv_mono = hl.last_valid_home_wall, hl.last_valid_home_mono
+    if lv_wall > 0.0 and lv_mono > 0.0:
+        return lv_wall + max(0.0, time.monotonic() - lv_mono)
+    eff_st = state if state is not None else ctx.last_state
+    wall = time.time()
+    if eff_st is not None:
+        st_val = coerce_finite_float(eff_st.timestamp, 0.0)
+        if st_val > 0.0 and abs(st_val - wall) > 86400.0:
+            return st_val
+    return wall
+
+
+def resolve_seconds_since_last_valid_home_observation(
+    ctx: BridgeContext, *, now_ts: float | None = None
+) -> float | None:
+    """Return elapsed seconds since ``ctx.last_home_check_ts``, or ``None`` if home was never observed."""
+    lhc = ctx.last_home_check_ts
+    if not isinstance(lhc, (int, float)) or isinstance(lhc, bool) or not math.isfinite(lhc) or lhc <= 0.0:
+        return None
+    eff_now = resolve_unseen_ttl_now(ctx, ctx.last_state, now_ts)
+    return round(max(0.0, eff_now - float(lhc)), 3)
 
 
 def _normalize_attack_alert(alert: FleetAlert, *, eff_now: float) -> tuple[FleetAlert, float]:
@@ -153,7 +195,10 @@ def get_carried_hostile_alerts(
     ctx: BridgeContext, state: GameState | None = None, *, now_ts: float | None = None
 ) -> tuple[FleetAlert, ...]:
     """Return unexpired persisted/tracked hostile attack alerts for carry-forward across partial polls."""
+    from backend.runtime.bridge._hostile_unseen_ttl import expire_unseen_untimed_alerts
+
     eff_now = resolve_bridge_now_wall(ctx, state, now_ts)
+    expire_unseen_untimed_alerts(ctx, state=state, now_ts=eff_now, dispatch_phone=True)
     hl = hl_rt(ctx)
     with HL_LOCK:
         return tuple(
@@ -165,7 +210,10 @@ def get_hostile_impact_cooldowns(
     ctx: BridgeContext, state: GameState | None = None, *, now_ts: float | None = None
 ) -> dict[int, float]:
     """Return non-expired 5-minute post-impact planet lock timestamps keyed by ``planet_id``."""
+    from backend.runtime.bridge._hostile_unseen_ttl import expire_unseen_untimed_alerts
+
     eff_now = resolve_bridge_now_wall(ctx, state, now_ts)
+    expire_unseen_untimed_alerts(ctx, state=state, now_ts=eff_now, dispatch_phone=True)
     hl = hl_rt(ctx)
     with HL_LOCK:
         prune_cooldowns_locked(hl, eff_now)
@@ -195,15 +243,60 @@ def is_enemy_spy_watch_active(
     return get_enemy_spy_watch_until_ts(ctx, state, now_ts=now_ts) > 0.0
 
 
+def _resolve_missing_active_alerts_locked(
+    hl: HostileLifecycleState,
+    seen_keys: set[str],
+    *,
+    fetched_home: bool,
+    eff_now: float,
+    events_to_log: list[tuple[str, str, dict[str, object]]],
+) -> None:
+    for wkey in [k for k in hl.active_attacks if k not in seen_keys]:
+        rec = hl.active_attacks[wkey]
+        impact_reached = rec.arrival_ts > 0.0 and eff_now >= rec.arrival_ts
+        near_impact = rec.arrival_ts > 0.0 and eff_now >= (rec.arrival_ts - _IMPACT_EDGE_SKEW_S)
+        if impact_reached:
+            hl.active_attacks.pop(wkey)
+            arm_impact_cooldowns(hl, rec.target_pids, rec.arrival_ts + HOSTILE_IMPACT_LOCK_SECONDS, eff_now)
+            hl.pending_battle_checks[wkey] = rec
+        elif fetched_home:
+            hl.active_attacks.pop(wkey)
+            if near_impact:
+                arm_impact_cooldowns(hl, rec.target_pids, eff_now + HOSTILE_IMPACT_LOCK_SECONDS, eff_now)
+                if rec.arrival_ts <= 0.0:
+                    rec.arrival_ts = eff_now
+                hl.pending_battle_checks[wkey] = rec
+            else:
+                det = alert_details_base(rec)
+                det.update({"outcome": "recalled", "resolved_ts": round(eff_now, 3)})
+                events_to_log.append(
+                    (
+                        "hostile_alert_resolved",
+                        f"Hostile attack recalled before impact -> [{rec.target_coords or '?'}]",
+                        det,
+                    )
+                )
+
+
 def sync_hostile_lifecycle_on_record(
     ctx: BridgeContext, state: GameState, *, fetched_home: bool, now_ts: float | None = None
 ) -> None:
     """Track hostile attack detections, recalls, impact transitions, and post-impact cooldowns."""
+    from backend.runtime.bridge._hostile_unseen_ttl import (
+        finalize_expired_unseen_effects,
+        is_untimed_attack_alert,
+        prune_expired_unseen_locked,
+    )
+
     eff_now = resolve_bridge_now_wall(ctx, state, now_ts)
+    ttl_now = eff_now if fetched_home else resolve_unseen_ttl_now(ctx, state, now_ts)
     hub_id = resolve_starbase_hub_planet_id(state)
     hl = hl_rt(ctx)
     events_to_log: list[tuple[str, str, dict[str, object]]] = []
     with HL_LOCK:
+        if fetched_home:
+            hl.last_valid_home_wall = eff_now
+            hl.last_valid_home_mono = time.monotonic()
         prune_cooldowns_locked(hl, eff_now)
         seen_keys: set[str] = set()
         for raw_alert in state.fleet_alerts or ():
@@ -216,14 +309,23 @@ def sync_hostile_lifecycle_on_record(
                 continue
             alert, eff_arr = _normalize_attack_alert(raw_alert, eff_now=eff_now)
             wkey = alert_watch_key(alert)
+            if (
+                not fetched_home
+                and is_untimed_attack_alert(alert, arrival_ts=eff_arr)
+                and wkey in hl.expired_unseen_keys
+            ):
+                continue
             if not is_attack_alert_active(alert, now_ts=eff_now):
                 if wkey in hl.active_attacks:
                     rec = hl.active_attacks.pop(wkey)
-                    rec.last_seen_ts = eff_now
+                    if fetched_home:
+                        rec.last_seen_ts = eff_now
                     if eff_arr > 0.0:
                         arm_impact_cooldowns(hl, rec.target_pids, eff_arr + HOSTILE_IMPACT_LOCK_SECONDS, eff_now)
                         hl.pending_battle_checks[wkey] = rec
                 continue
+            if fetched_home:
+                hl.expired_unseen_keys.pop(wkey, None)
             seen_keys.add(wkey)
             targets = resolve_alert_target_planets(state, alert, hub_planet_id=hub_id)
             target_pids = tuple(int(p.planet_id) for p in targets)
@@ -251,7 +353,8 @@ def sync_hostile_lifecycle_on_record(
                 )
             else:
                 existing.alert = alert
-                existing.last_seen_ts = eff_now
+                if fetched_home:
+                    existing.last_seen_ts = eff_now
                 if target_pids:
                     existing.target_pids = target_pids
                 if target_coords:
@@ -259,30 +362,14 @@ def sync_hostile_lifecycle_on_record(
                 if eff_arr > 0.0:
                     existing.arrival_ts = eff_arr
 
-        for wkey in [k for k in hl.active_attacks if k not in seen_keys]:
-            rec = hl.active_attacks[wkey]
-            impact_reached = rec.arrival_ts > 0.0 and eff_now >= rec.arrival_ts
-            near_impact = rec.arrival_ts > 0.0 and eff_now >= (rec.arrival_ts - _IMPACT_EDGE_SKEW_S)
-            if impact_reached:
-                hl.active_attacks.pop(wkey)
-                arm_impact_cooldowns(hl, rec.target_pids, rec.arrival_ts + HOSTILE_IMPACT_LOCK_SECONDS, eff_now)
-                hl.pending_battle_checks[wkey] = rec
-            elif fetched_home:
-                hl.active_attacks.pop(wkey)
-                if near_impact:
-                    arm_impact_cooldowns(hl, rec.target_pids, eff_now + HOSTILE_IMPACT_LOCK_SECONDS, eff_now)
-                    if rec.arrival_ts <= 0.0:
-                        rec.arrival_ts = eff_now
-                    hl.pending_battle_checks[wkey] = rec
-                else:
-                    det = alert_details_base(rec)
-                    det.update({"outcome": "recalled", "resolved_ts": round(eff_now, 3)})
-                    events_to_log.append(
-                        (
-                            "hostile_alert_resolved",
-                            f"Hostile attack recalled before impact -> [{rec.target_coords or '?'}]",
-                            det,
-                        )
-                    )
+        _resolve_missing_active_alerts_locked(
+            hl, seen_keys, fetched_home=fetched_home, eff_now=eff_now, events_to_log=events_to_log
+        )
+        expired_unseen = prune_expired_unseen_locked(hl, ttl_now)
+        suppressed_keys = set(hl.expired_unseen_keys)
     for kind, msg_s, det in events_to_log:
         emit_lifecycle_event(ctx, kind, msg_s, det, eff_now=eff_now)
+    if expired_unseen or suppressed_keys:
+        finalize_expired_unseen_effects(
+            ctx, expired_unseen, eff_now=ttl_now, expired_keys=suppressed_keys, dispatch_phone=True
+        )
