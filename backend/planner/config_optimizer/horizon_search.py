@@ -1,4 +1,4 @@
-"""Horizon-bounded Config Optimizer search (Stage 1 constructive sweep + Stage 2 polish + Pig balance)."""
+"""Horizon-bounded Config Optimizer search (Stage 1 variable-shipyard sweep + Stage 2 top-2 swap polish)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from backend.planner.config_optimizer._horizon_polish import (
+    apply_shipyard_k,
+    horizon_objective_score,
+    polish_horizon_candidate,
+    shipyard_planet_order,
+    tighten_pig_balance,
+)
 from backend.planner.config_optimizer._horizon_rollout import constructive_horizon_rollout
 from backend.planner.config_optimizer._horizon_tables import HorizonTables
 from backend.planner.config_optimizer.constants import IntArray
@@ -23,13 +30,12 @@ class HorizonSearchResult:
     evaluations: int
     horizon_years: int
     objective: str
+    shipyard_planets_count: int = 1
+    polished_seeds: int = 1
 
 
-def _objective_score(outcome: HorizonSimOutcome, objective: str) -> float:
-    if objective == "end_rate":
-        base = outcome.end_wk_rate + 1e-5 * outcome.net_ships_built
-        return base if outcome.completed_all else base * 0.1
-    return outcome.net_ships_built
+_objective_score = horizon_objective_score
+_tighten_pig_balance = tighten_pig_balance
 
 
 def _build_role_templates(tables: HorizonTables) -> list[list[str] | None]:
@@ -39,7 +45,7 @@ def _build_role_templates(tables: HorizonTables) -> list[list[str] | None]:
     unlocked = [
         pi
         for pi in range(tables.n_planets)
-        if pi != 0 and tables.locked_spec[pi] == "auto" and not tables.pinned_planet[pi]
+        if pi != tables.central_idx and tables.locked_spec[pi] == "auto" and not tables.pinned_planet[pi]
     ]
     if len(unlocked) < 3:
         return templates
@@ -107,42 +113,59 @@ def _trim_reached_candidate(
     return np.array(tb_sized, dtype=np.int64), np.array(tr_list, dtype=np.int64)
 
 
+def _build_stage1_seeds(
+    tables: HorizonTables,
+    horizon_years: int,
+    objective: str,
+) -> tuple[list[int], list[tuple[list[str] | None, float, float, int, int]]]:
+    order = shipyard_planet_order(tables)
+    n = tables.n_planets
+    k_cands = sorted({max(1, min(n, k)) for k in (1, 2, min(4, n), n)})
+    templates = _build_role_templates(tables)
+    hi_pbf = 0.70 if objective == "net_ships" else 1.2
+    seeds: list[tuple[list[str] | None, float, float, int, int]] = []
+    for k_y in k_cands:
+        seeds.append((None, hi_pbf, 12.0, 0, k_y))
+        if horizon_years >= 5 and any(not p for p in tables.pinned_planet):
+            seeds.append((None, 0.45, 12.0, 3, k_y))
+            if k_y <= 2:
+                seeds.append((None, 0.45, 12.0, 4, k_y))
+    if len(templates) > 1:
+        seeds.append((templates[1], hi_pbf, 12.0, 0, k_cands[min(1, len(k_cands) - 1)]))
+    return order, seeds
+
+
 def _stage1_constructive_sweep(
     tables: HorizonTables,
     horizon_years: int,
     objective: str,
     *,
     progress_cb: Callable[[str, float], None] | None,
-) -> tuple[IntArray, IntArray, HorizonSimOutcome, int]:
-    templates = _build_role_templates(tables)
-    pb_fracs = (0.45, 0.70, 0.88) if objective == "net_ships" else (0.45, 0.70, 1.2)
-    b17_boosts = (2.0, 12.0)
-    seeds: list[tuple[list[str] | None, float, float, int]] = [
-        (tpl, pbf, b17b, 0) for tpl in templates for pbf in pb_fracs for b17b in b17_boosts
-    ]
-    if horizon_years >= 5 and any(not p for p in tables.pinned_planet):
-        seeds.append((None, pb_fracs[0], 12.0, 3))
-        seeds.append((None, pb_fracs[-1], 12.0, 4 if objective == "end_rate" else 3))
-
+) -> tuple[list[tuple[IntArray, IntArray, HorizonSimOutcome]], int]:
+    """Evaluate Stage-1 constructive seeds across shipyard counts `K` and `b17` floors; return top-2 distinct."""
+    order, seeds = _build_stage1_seeds(tables, horizon_years, objective)
     seen: set[tuple[bytes, bytes]] = set()
-    best_b = np.array(tables.size_all_warehouses(tables.min_b, tables.min_r), dtype=np.int64)
-    best_r = np.array(tables.min_r, dtype=np.int64)
-    best_out = simulate_horizon(tables, best_b, best_r, horizon_years)
-    best_key = (int(best_out.completed_all), _objective_score(best_out, objective))
+    base_b = np.array(tables.size_all_warehouses(tables.min_b, tables.min_r), dtype=np.int64)
+    base_r = np.array(tables.min_r, dtype=np.int64)
+    base_out = simulate_horizon(tables, base_b, base_r, horizon_years)
+    evaluated: list[tuple[tuple[int, float], int, int, IntArray, IntArray, HorizonSimOutcome]] = [
+        ((int(base_out.completed_all), horizon_objective_score(base_out, objective)), -1, 0, base_b, base_r, base_out)
+    ]
+    seen.add((base_b.tobytes(), base_r.tobytes()))
     evals = 1
 
-    for idx, (tpl, pbf, b17b, b17_floor) in enumerate(seeds):
+    for idx, (tpl, pbf, b17b, b17_floor, k_y) in enumerate(seeds):
         if progress_cb is not None:
-            progress_cb("horizon_seeds", 0.12 + 0.38 * (idx / max(1, len(seeds))))
-        seed_min = [list(row) for row in tables.min_b]
+            progress_cb("horizon_seeds", 0.10 + 0.35 * (idx / max(1, len(seeds))))
+        seed_min, seed_max = apply_shipyard_k(tables, k_y, order)
         if b17_floor > 0:
             for pi in range(tables.n_planets):
                 if not tables.pinned_planet[pi]:
-                    cap = min(b17_floor, tables.max_b[pi][tables.bi_b17])
+                    cap = min(b17_floor, seed_max[pi][tables.bi_b17])
                     if cap > seed_min[pi][tables.bi_b17]:
                         seed_min[pi][tables.bi_b17] = cap
         cb, cr = constructive_horizon_rollout(
-            tables, horizon_years, payback_frac=pbf, b17_boost=b17b, role_mask=tpl, min_b=seed_min, max_b=tables.max_b
+            tables, horizon_years, payback_frac=pbf, b17_boost=b17b, role_mask=tpl, min_b=seed_min, max_b=seed_max
         )
         sig = (cb.tobytes(), cr.tobytes())
         if sig in seen:
@@ -156,157 +179,20 @@ def _stage1_constructive_sweep(
             cand_b, cand_r = _trim_reached_candidate(tables, sim_raw.reached_b, sim_raw.reached_r, tables.min_b)
             cand_out = simulate_horizon(tables, cand_b, cand_r, horizon_years)
             evals += 1
-        ckey = (int(cand_out.completed_all), _objective_score(cand_out, objective))
-        if ckey > best_key:
-            best_key = ckey
-            best_b, best_r, best_out = cand_b, cand_r, cand_out
-    return best_b, best_r, best_out, evals
+        ckey = (int(cand_out.completed_all), horizon_objective_score(cand_out, objective))
+        evaluated.append((ckey, b17_floor, k_y, cand_b, cand_r, cand_out))
 
-
-def _bottleneck_moves(tables: HorizonTables, bottleneck: str) -> list[tuple[tuple[int, int], ...]]:
-    b1, b2, b3, b4, b5, b9, b17 = (
-        tables.bi_b1,
-        tables.bi_b2,
-        tables.bi_b3,
-        tables.bi_b4,
-        tables.bi_b5,
-        tables.bi_b9,
-        tables.bi_b17,
-    )
-    if bottleneck == "metal":
-        return [
-            ((b17, 1),),
-            ((b17, -1),),
-            ((b2, 1),),
-            ((b1, 1), (b2, 1)),
-            ((b1, 1), (b2, 1), (b5, 1)),
-            ((b1, 1),),
-            ((b3, -1),),
-            ((b4, -1),),
-        ]
-    if bottleneck == "kryptonite":
-        return [((b17, 1),), ((b17, -1),), ((b3, 1),), ((b3, 1), (b5, 1)), ((b1, -1),), ((b4, -1),)]
-    if bottleneck == "spice":
-        return [((b17, 1),), ((b17, -1),), ((b4, 1),), ((b4, 1), (b5, 1)), ((b1, -1),), ((b3, -1),)]
-    if bottleneck == "shipyards":
-        return [((b9, 1),), ((b17, 1),), ((b9, -1),), ((b17, -1),)]
-    return [((b17, 1),), ((b17, -1),), ((b1, 1), (b2, 1)), ((b3, 1),), ((b4, 1),)]
-
-
-def _tighten_pig_balance(
-    tables: HorizonTables,
-    best_b: IntArray,
-    best_r: IntArray,
-    best_out: HorizonSimOutcome,
-    horizon_years: int,
-    objective: str,
-) -> tuple[IntArray, HorizonSimOutcome, int]:
-    """Tighten local 2:1 Blast Furnace feed so steady Pig iron leftover stays low (<5-10%)."""
-    evals = 0
-    best_sc = _objective_score(best_out, objective)
-    r_list = best_r.tolist()
-    for _round in range(3):
-        improved_any = False
-        for pi in range(tables.n_planets):
-            if tables.pinned_planet[pi]:
-                continue
-            if best_out.planet_pig_hr[pi] <= 2.04 * best_out.planet_b2_hr[pi] + 1e-6:
-                continue
-            for bi, delta, tol in ((tables.bi_b2, 1, 0.9990), (tables.bi_b1, -1, 0.9980)):
-                nl = int(best_b[pi, bi]) + delta
-                if nl < tables.min_b[pi][bi] or nl > tables.max_b[pi][bi]:
-                    continue
-                row = best_b[pi].tolist()
-                row[bi] = nl
-                row_sized = tables.size_warehouses_for_planet(pi, row, r_list)
-                if sum(row_sized) > tables.fields_max[pi]:
-                    continue
-                cb = best_b.copy()
-                cb[pi] = row_sized
-                s_out = simulate_horizon(tables, cb, best_r, horizon_years)
-                evals += 1
-                if not s_out.completed_all:
-                    continue
-                sc = _objective_score(s_out, objective)
-                reduced_left = s_out.steady_pig_left_hr < best_out.steady_pig_left_hr - 1.0
-                if sc > best_sc + 1e-2 or (reduced_left and sc >= best_sc * tol):
-                    best_b, best_out, best_sc = cb, s_out, max(best_sc, sc)
-                    improved_any = True
-                    break
-        if not improved_any:
-            break
-    return best_b, best_out, evals
-
-
-def _stage2_polish(
-    tables: HorizonTables,
-    best_b: IntArray,
-    best_r: IntArray,
-    best_out: HorizonSimOutcome,
-    horizon_years: int,
-    objective: str,
-    *,
-    progress_cb: Callable[[str, float], None] | None,
-) -> tuple[IntArray, IntArray, HorizonSimOutcome, int]:
-    evals = 0
-    best_b, best_out, pre_pig = _tighten_pig_balance(tables, best_b, best_r, best_out, horizon_years, objective)
-    evals += pre_pig
-    best_sc = _objective_score(best_out, objective)
-    for ri in (tables.ri_r1, tables.ri_r2):
-        for delta in (1, -1):
-            nl = int(best_r[ri]) + delta
-            if nl < tables.min_r[ri] or nl > tables.max_r[ri]:
-                continue
-            cr = best_r.copy()
-            cr[ri] = nl
-            cb = best_b.copy()
-            if tables.pays_research_idx >= 0:
-                lpi = tables.pays_research_idx
-                lab_row = tables.size_warehouses_for_planet(lpi, cb[lpi].tolist(), cr.tolist())
-                if sum(lab_row) > tables.fields_max[lpi]:
-                    continue
-                cb[lpi] = lab_row
-            s_out = simulate_horizon(tables, cb, cr, horizon_years)
-            evals += 1
-            if s_out.completed_all and _objective_score(s_out, objective) > best_sc + 1e-2:
-                best_sc = _objective_score(s_out, objective)
-                best_b, best_r, best_out = cb, cr, s_out
-
-    r_list = best_r.tolist()
-    n_passes = 2 if objective == "end_rate" else 1
-    for p_idx in range(n_passes):
-        for pi in range(tables.n_planets):
-            if progress_cb is not None:
-                frac = (p_idx * tables.n_planets + pi) / max(1, n_passes * tables.n_planets)
-                progress_cb("horizon_polish", 0.55 + 0.30 * frac)
-            if tables.pinned_planet[pi]:
-                continue
-            for mv in _bottleneck_moves(tables, best_out.bottleneck):
-                row = best_b[pi].tolist()
-                ok = True
-                for bi, d in mv:
-                    nl = row[bi] + d
-                    if nl < tables.min_b[pi][bi] or nl > tables.max_b[pi][bi]:
-                        ok = False
-                        break
-                    row[bi] = nl
-                if not ok:
-                    continue
-                row_sized = tables.size_warehouses_for_planet(pi, row, r_list)
-                if sum(row_sized) > tables.fields_max[pi]:
-                    continue
-                cb = best_b.copy()
-                cb[pi] = row_sized
-                s_out = simulate_horizon(tables, cb, best_r, horizon_years)
-                evals += 1
-                if s_out.completed_all and _objective_score(s_out, objective) > best_sc + 1e-2:
-                    best_sc = _objective_score(s_out, objective)
-                    best_b, best_out = cb, s_out
-
-    if progress_cb is not None:
-        progress_cb("horizon_pig_balance", 0.88)
-    best_b, best_out, pig_evals = _tighten_pig_balance(tables, best_b, best_r, best_out, horizon_years, objective)
-    return best_b, best_r, best_out, evals + pig_evals
+    evaluated.sort(key=lambda item: item[0], reverse=True)
+    top_entries = [evaluated[0]]
+    first_bf, first_k = evaluated[0][1], evaluated[0][2]
+    alt = next((c for c in evaluated[1:] if c[1] != first_bf), None)
+    if alt is None:
+        alt = next((c for c in evaluated[1:] if c[2] != first_k), None)
+    if alt is not None:
+        top_entries.append(alt)
+    elif len(evaluated) > 1:
+        top_entries.append(evaluated[1])
+    return [(item[3], item[4], item[5]) for item in top_entries], evals
 
 
 def run_horizon_search(
@@ -316,20 +202,37 @@ def run_horizon_search(
     objective: str = "net_ships",
     progress_cb: Callable[[str, float], None] | None = None,
 ) -> HorizonSearchResult:
-    """Run Stage 1 constructive sweep + Stage 2 bottleneck polish + Pig balance tightening."""
-    best_b, best_r, best_out, evals1 = _stage1_constructive_sweep(
-        tables, horizon_years, objective, progress_cb=progress_cb
-    )
-    best_b, best_r, best_out, evals2 = _stage2_polish(
-        tables, best_b, best_r, best_out, horizon_years, objective, progress_cb=progress_cb
+    """Run Stage 1 variable-shipyard sweep + Stage 2 full-planet swap polish on the top-2 seeds."""
+    top_seeds, evals = _stage1_constructive_sweep(tables, horizon_years, objective, progress_cb=progress_cb)
+    best_b, best_r, best_out = top_seeds[0]
+    best_key = (int(best_out.completed_all), horizon_objective_score(best_out, objective))
+    n_pol = len(top_seeds)
+    for s_idx, (sb, sr, so) in enumerate(top_seeds):
+        lo = 0.45 + 0.45 * (s_idx / max(1, n_pol))
+        hi = 0.45 + 0.45 * ((s_idx + 1) / max(1, n_pol))
+        pb, pr, po, p_evals = polish_horizon_candidate(
+            tables, sb, sr, so, horizon_years, objective, progress_cb=progress_cb, prog_lo=lo, prog_hi=hi
+        )
+        evals += p_evals
+        pkey = (int(po.completed_all), horizon_objective_score(po, objective))
+        if pkey > best_key:
+            best_key, best_b, best_r, best_out = pkey, pb, pr, po
+
+    req_b9 = tables.req_b9
+    yards = (
+        sum(1 for pi in range(tables.n_planets) if int(best_b[pi, tables.bi_b9]) >= req_b9)
+        if req_b9 > 0
+        else tables.n_planets
     )
     return HorizonSearchResult(
         target_b=best_b,
         target_r=best_r,
         outcome=best_out,
-        evaluations=evals1 + evals2,
+        evaluations=evals,
         horizon_years=horizon_years,
         objective=objective,
+        shipyard_planets_count=yards,
+        polished_seeds=n_pol,
     )
 
 

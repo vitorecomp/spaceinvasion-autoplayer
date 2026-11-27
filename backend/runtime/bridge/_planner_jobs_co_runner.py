@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import logging
-import threading
 import time
 
 from backend.core.catalog import normalize_solar_cells_mode, resolve_solar_params
@@ -21,6 +20,22 @@ from backend.runtime.bridge._planner_jobs_handoff import (
     record_auto_handoff_failure,
     reset_auto_handoff_failures,
 )
+from backend.runtime.bridge._planner_jobs_lifecycle import (
+    PlannerJobCancelledError,
+    dispatch_planner_job,
+    ensure_planner_not_closed,
+    finish_planner_worker_cancelled,
+    finish_planner_worker_error,
+)
+from backend.runtime.bridge._planner_jobs_lifecycle import (
+    claim_planner_job as claim_planner_job,
+)
+from backend.runtime.bridge._planner_jobs_lifecycle import (
+    finish_job_record as finish_job_record,
+)
+from backend.runtime.bridge._planner_jobs_lifecycle import (
+    update_job_progress as update_job_progress,
+)
 from backend.runtime.bridge._planner_jobs_persist import persist_config_optimizer_result
 from backend.runtime.bridge._planner_jobs_state import (
     get_active_config_optimizer,
@@ -28,7 +43,6 @@ from backend.runtime.bridge._planner_jobs_state import (
     get_planner_state,
     get_reserved_floors,
     list_config_optimizer_runs,
-    normalize_progress_pct,
 )
 from backend.runtime.bridge._planner_jobs_telemetry import snapshot_universe_research_max_map
 from backend.runtime.bridge.planet_names import PlanetNameService
@@ -36,105 +50,6 @@ from backend.runtime.bridge.state_cache import StateCacheService
 
 _LOGGER = logging.getLogger(__name__)
 WORKER_ERRORS: tuple[type[Exception], ...] = (ApiRequestError, *BRIDGE_RUNTIME_ERRORS)
-
-
-def claim_planner_job(
-    ctx: BridgeContext,
-    *,
-    kind: str,
-    command: str,
-    sync: bool,
-    trigger_source: str,
-    auto_replan_ai: bool,
-) -> tuple[str | None, int, float, dict[str, object]]:
-    """Claim a running planner job slot or return an `already_running` envelope."""
-    with ctx.planner_jobs_lock:
-        current = ctx.config_opt_job if kind == "config_optimizer" else ctx.ai_planner_job
-        if not sync and current.get("status") == "running":
-            return None, 0, 0.0, {"ok": True, "command": command, "already_running": True, "job": dict(current)}
-        ctx.planner_job_seq += 1
-        seq = ctx.planner_job_seq
-        started_ts = time.time()
-        job_id = f"{kind}-{seq}-{int(started_ts)}"
-        new_job: dict[str, object] = {
-            "job_id": job_id,
-            "kind": kind,
-            "status": "running",
-            "phase": "starting",
-            "progress": 0.0,
-            "progress_pct": 0.0,
-            "started_ts": started_ts,
-            "finished_ts": None,
-            "elapsed_ms": 0.0,
-            "trigger_source": str(trigger_source or "manual"),
-            "run_id": None,
-            "error": None,
-            "auto_replan_ai": bool(auto_replan_ai),
-        }
-        if kind == "config_optimizer":
-            ctx.config_opt_job = new_job
-        else:
-            ctx.ai_planner_job = new_job
-        return job_id, seq, started_ts, dict(new_job)
-
-
-def update_job_progress(
-    ctx: BridgeContext,
-    *,
-    kind: str,
-    job_id: str,
-    started_ts: float,
-    phase: str,
-    pct: float,
-) -> None:
-    """Update live phase and progress percentage for an active planner job."""
-    norm_p = normalize_progress_pct(pct)
-    with ctx.planner_jobs_lock:
-        target = ctx.config_opt_job if kind == "config_optimizer" else ctx.ai_planner_job
-        if target.get("job_id") == job_id:
-            target["phase"] = str(phase or "running")
-            target["progress"] = norm_p
-            target["progress_pct"] = norm_p
-            target["elapsed_ms"] = round(max(0.0, (time.time() - started_ts) * 1000.0), 1)
-
-
-def finish_job_record(
-    ctx: BridgeContext,
-    *,
-    kind: str,
-    job_id: str,
-    elapsed_ms: float,
-    run_id: int | None = None,
-    error: str | None = None,
-) -> tuple[dict[str, object], bool]:
-    """Mark a planner job completed or errored and return `(job_copy, planner_closed)`."""
-    with ctx.planner_jobs_lock:
-        target = ctx.config_opt_job if kind == "config_optimizer" else ctx.ai_planner_job
-        if target.get("job_id") == job_id:
-            if error is None:
-                target.update(
-                    {
-                        "status": "completed",
-                        "phase": "completed",
-                        "progress": 100.0,
-                        "progress_pct": 100.0,
-                        "finished_ts": time.time(),
-                        "elapsed_ms": elapsed_ms,
-                        "run_id": run_id,
-                        "error": None,
-                    }
-                )
-            else:
-                target.update(
-                    {
-                        "status": "error",
-                        "phase": "error",
-                        "finished_ts": time.time(),
-                        "elapsed_ms": elapsed_ms,
-                        "error": error,
-                    }
-                )
-        return dict(target), ctx.planner_closed
 
 
 def prepare_config_opt_params(
@@ -232,6 +147,7 @@ def _run_config_opt_worker(
     handoff_base = handoff_trigger_base(trigger_source)
     t0 = time.monotonic()
     try:
+        ensure_planner_not_closed(ctx)
         res = co_mod.run_config_optimizer(
             snap_state,
             universe_research_max=uni_max,
@@ -240,6 +156,7 @@ def _run_config_opt_worker(
             previous_result=previous_result,
             progress_cb=_progress,
         )
+        ensure_planner_not_closed(ctx)
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
         run_id = persist_config_optimizer_result(
             ctx,
@@ -258,7 +175,7 @@ def _run_config_opt_worker(
         outcome["result"] = res
         outcome["run_id"] = run_id
         outcome["job"] = final_job
-        if on_publish_snapshot is not None:
+        if on_publish_snapshot is not None and not closed_now:
             on_publish_snapshot()
         if auto_replan_ai and not closed_now and start_ai_fn is not None:
             try:
@@ -274,27 +191,33 @@ def _run_config_opt_worker(
                 if sync and "result" in ai_resp:
                     outcome["ai_planner_result"] = ai_resp["result"]
                 if isinstance(ai_resp, Mapping) and not bool(ai_resp.get("ok", True)) and handoff_base is not None:
-                    record_auto_handoff_failure(
-                        ctx, trigger_source=handoff_base, error=str(redact_api_payload(ai_resp.get("error") or ""))
-                    )
+                    if not ai_resp.get("closed"):
+                        record_auto_handoff_failure(
+                            ctx, trigger_source=handoff_base, error=str(redact_api_payload(ai_resp.get("error") or ""))
+                        )
             except WORKER_ERRORS as ai_exc:
                 _LOGGER.warning("Auto AI-Planner replan after Config Optimizer failed", exc_info=True)
                 ai_err_msg = str(redact_api_payload(ai_exc))
                 outcome["ai_planner_error"] = ai_err_msg
-                if handoff_base is not None:
+                if handoff_base is not None and not ctx.planner_closed:
                     record_auto_handoff_failure(ctx, trigger_source=handoff_base, error=ai_err_msg)
-    except WORKER_ERRORS as exc:
-        elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
-        err_msg = str(redact_api_payload(exc))
-        if handoff_base is not None:
-            record_auto_handoff_failure(ctx, trigger_source=handoff_base, error=err_msg)
-        final_job, _ = finish_job_record(
-            ctx, kind="config_optimizer", job_id=job_id, elapsed_ms=elapsed_ms, error=err_msg
+    except PlannerJobCancelledError as exc:
+        finish_planner_worker_cancelled(
+            ctx, kind="config_optimizer", job_id=job_id, started_mono=t0, outcome=outcome, exc=exc
         )
-        outcome["job"] = final_job
-        outcome["exc"] = exc
-        if on_publish_snapshot is not None:
-            on_publish_snapshot()
+    except WORKER_ERRORS as exc:
+        finish_planner_worker_error(
+            ctx,
+            kind="config_optimizer",
+            job_id=job_id,
+            started_mono=t0,
+            exc=exc,
+            handoff_base=handoff_base,
+            record_failure_fn=record_auto_handoff_failure,
+            redact_fn=redact_api_payload,
+            on_publish_snapshot=on_publish_snapshot,
+            outcome=outcome,
+        )
 
 
 def start_config_optimizer_job(
@@ -353,8 +276,6 @@ def start_config_optimizer_job(
     )
     if job_id is None:
         return initial_or_busy
-    if on_publish_snapshot is not None:
-        on_publish_snapshot()
 
     outcome: dict[str, object] = {}
 
@@ -377,23 +298,17 @@ def start_config_optimizer_job(
             outcome=outcome,
         )
 
-    if sync:
-        _worker()
-        exc_obj = outcome.get("exc")
-        if isinstance(exc_obj, ApiRequestError):
-            raise exc_obj
-        if isinstance(exc_obj, Exception):
-            raise ApiRequestError(f"Config Optimizer failed: {redact_api_payload(exc_obj)}") from exc_obj
-        resp: dict[str, object] = {
-            "ok": True,
-            "command": "config_optimizer_run",
-            "job": outcome["job"],
-            "run_id": outcome.get("run_id"),
-            "result": outcome.get("result"),
-        }
-        if "ai_planner_job" in outcome:
-            resp["ai_planner_job"] = outcome["ai_planner_job"]
-        return resp
-
-    threading.Thread(target=_worker, name=f"si-config-opt-{seq}", daemon=True).start()
-    return {"ok": True, "command": "config_optimizer_run", "job": initial_or_busy}
+    return dispatch_planner_job(
+        ctx,
+        kind="config_optimizer",
+        command="config_optimizer_run",
+        sync=sync,
+        job_id=job_id,
+        started_ts=started_ts,
+        thread_name=f"si-config-opt-{seq}",
+        initial_or_busy=initial_or_busy,
+        worker_fn=_worker,
+        outcome=outcome,
+        redact_fn=redact_api_payload,
+        on_publish_snapshot=on_publish_snapshot,
+    )

@@ -6,7 +6,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from backend.core import catalog as game_data
+from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.planner.config_optimizer._pin_clamp import format_overfull_planet_error
+from backend.planner.config_optimizer._projection_helpers import _HasResources, _ResourcesLike
+from backend.planner.config_optimizer._protocols import PlanetLike, map_int
 from backend.planner.config_optimizer.catalog_math import (
     build_monotonic_base_times,
     building_cost_map,
@@ -59,6 +62,7 @@ class HorizonTables:
     wh_soft_floor: tuple[tuple[int, int, int, int], ...]
     cap_fixed: tuple[Cost4, ...]
     pays_research_idx: int
+    central_idx: int
     locked_spec: tuple[str, ...]
     pinned_planet: tuple[bool, ...]
     allow_demolition: bool
@@ -312,6 +316,33 @@ def precompute_research_tables(
     return tuple(rcost4), tuple(rcost_sp), tuple(rtime_b8)
 
 
+def extract_stock4(roster_planets: Sequence[PlanetLike]) -> Cost4:
+    """Sum empire starting resources `(pig_iron, metal, kryptonite, spice)` across roster planets."""
+    p0 = p1 = p2 = p3 = 0.0
+    for pl in roster_planets:
+        if isinstance(pl, _HasResources) and isinstance(pl.resources, _ResourcesLike):
+            res = pl.resources
+            p0 += float(max(0, coerce_int(res.pig_iron, 0)))
+            p1 += float(max(0, coerce_int(res.metal, 0)))
+            p2 += float(max(0, coerce_int(res.kryptonite, 0)))
+            p3 += float(max(0, coerce_int(res.spice, 0)))
+    return (p0, p1, p2, p3)
+
+
+def extract_solar_virtual(planet_plans: Sequence[Mapping[str, object]]) -> tuple[tuple[int, ...], tuple[float, ...]]:
+    """Extract per-planet solar crossover `b5` floors and virtual solar energy caps."""
+    flr = tuple(
+        map_int(p, "solar_crossover_b5_floor", 0) if bool(p.get("solar_virtual_enabled")) else 0 for p in planet_plans
+    )
+    virt = tuple(
+        max(0.0, float(coerce_finite_float(p.get("solar_cap_energy"), 0.0)))
+        if bool(p.get("solar_virtual_enabled"))
+        else 0.0
+        for p in planet_plans
+    )
+    return flr, virt
+
+
 __all__ = [
     "MAX_B7_DIV",
     "MAX_B8_LAB",
@@ -324,6 +355,8 @@ __all__ = [
     "Cost4",
     "Flow8",
     "HorizonTables",
+    "extract_solar_virtual",
+    "extract_stock4",
     "precompute_building_tables",
     "precompute_research_tables",
 ]
