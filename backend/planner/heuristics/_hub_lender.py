@@ -291,6 +291,7 @@ def plan_hub_lender_loans(
     inbound_coords: set[str],
     exclude_pids: set[int] | frozenset[int],
     miner_spec: int,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
     now_ts: float | None = None,
 ) -> tuple[list[PlannedAction], set[int]]:
     """Plan prioritized `P1 TRANSPORT` hub loans and deduct used cargo/hulls from `pools`."""
@@ -298,7 +299,13 @@ def plan_hub_lender_loans(
         state, hub, cfg, existing_plan=existing_plan, now_ts=now_ts
     )
     lendable = compute_hub_lendable_resources(
-        hub, cfg, existing_plan=existing_plan, horizon_reserve=horizon_reserve, state=state, now_ts=now_ts
+        hub,
+        cfg,
+        existing_plan=existing_plan,
+        horizon_reserve=horizon_reserve,
+        state=state,
+        planned_research_rows=planned_research_rows,
+        now_ts=now_ts,
     )
     min_page_cargo = hub_loan_min_cargo_by_page_cost(state, cfg)
     hub_ships = transport_hulls_available(hub.ships)

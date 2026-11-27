@@ -148,10 +148,11 @@ def _collect_inbound_transport_coords(state: GameState) -> set[str]:
 
 
 def _collect_p01_reserved_by_planet(existing_plan: Sequence[PlannedAction]) -> dict[int, list[int]]:
-    """Sum each donor's own P0/P1 pending non-fleet resource costs."""
+    """Sum each donor's own P0/P1 pending non-fleet and waiting research resource costs."""
     reserved: dict[int, list[int]] = {}
     for act in existing_plan:
-        if act.priority in ("P0", "P1") and act.kind not in _NON_RESOURCE_ACTION_KINDS:
+        is_wait_res = act.kind == "RESEARCH" and "running" not in _safe_strategy_str(act.reason).lower()
+        if act.kind not in _NON_RESOURCE_ACTION_KINDS and (act.priority in ("P0", "P1") or is_wait_res):
             mult = (
                 max(1, _safe_strategy_int(act.target_level, 1))
                 if (act.kind == "BUILD_SHIP" and act.manual_queue_id is None)

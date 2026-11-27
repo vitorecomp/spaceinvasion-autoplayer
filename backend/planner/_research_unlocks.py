@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
+import re
+import time
 from typing import Protocol, TypeVar, cast
 
 from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
-from backend.core.coercion import coerce_int
+from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, normalize_planet_type
 from backend.planner import research_program
@@ -365,3 +368,83 @@ def topological_order_class_a(entries: Sequence[_EntryT]) -> list[_EntryT]:
         remaining.remove(pick)
         remaining_set.discard((pick.research_key, pick.target_level))
     return ordered
+
+
+_QUEUE_NAME_LEVEL_RE = re.compile(
+    r"^(.*?)\s*(?:\(\s*(?:Level|Lv\.?)\s*(\d+)\s*\)|(?:Level|Lv\.?)\s*(\d+))\s*$",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class RunningResearchJob:
+    """Resolved active research queue job with parsed level, duration, and completion timestamp."""
+
+    rkey: str | None
+    target_id: int | None
+    target_level: int | None
+    name: str
+    duration_seconds: float | None
+    finish_ts: float | None
+    remaining_seconds: float | None
+
+
+def format_running_research_reason(finish_ts: float | None, base_reason: str = "") -> str:
+    """Format human-readable running research status with UTC completion timestamp."""
+    if finish_ts is not None and finish_ts > 0.0:
+        end_utc = datetime.fromtimestamp(float(finish_ts), tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+        return f"Running · ends {end_utc} ({base_reason})" if base_reason else f"Running · ends {end_utc}"
+    return f"Running ({base_reason})" if base_reason else "Running"
+
+
+def resolve_running_research_job(state: GameState, *, now_ts: float | None = None) -> RunningResearchJob:
+    """Resolve currently running research key, target level, remaining time, and finish timestamp."""
+    eff_now = float(now_ts) if now_ts is not None else (coerce_finite_float(state.timestamp, 0.0) or time.time())
+    offers_by_key = {
+        str(getattr(o, "research_key", "") or "").strip(): o
+        for o in (state.research_offers or ())
+        if str(getattr(o, "research_key", "") or "").strip()
+    }
+    for q in state.active_queues or ():
+        if str(getattr(q, "category", "") or "").strip().lower() != "research":
+            continue
+        q_name = str(getattr(q, "name", "") or "").strip()
+        m = _QUEUE_NAME_LEVEL_RE.match(q_name)
+        base_name = m.group(1).strip() if m else q_name
+        parsed_lvl = coerce_int((m.group(2) or m.group(3)) if m else 0, 0)
+        rem_raw = coerce_finite_float(getattr(q, "remaining_seconds", None), 0.0)
+        rem_s = round(rem_raw, 1) if rem_raw > 0.0 else None
+        fin_raw = coerce_finite_float(getattr(q, "finish_ts", None), 0.0)
+        fin_ts = round(fin_raw, 3) if fin_raw > 0.0 else (round(eff_now + rem_raw, 3) if rem_raw > 0.0 else None)
+        if "urplasma" in q_name.lower():
+            return RunningResearchJob("r16", 16, 1, "Urplasma-extraction", rem_s, fin_ts, rem_s)
+        bid = coerce_int(getattr(q, "building_id", None), 0)
+        rk = f"r{bid}" if bid > 0 and f"r{bid}" in catalog.RESEARCH_BY_ID else None
+        if rk is None:
+            info = catalog.resolve_unit("research", base_name) or catalog.resolve_unit("research", q_name)
+            rk = str((info or {}).get("id") or "") or None
+        tid = int(rk[1:]) if rk and rk.startswith("r") and rk[1:].isdigit() else (bid if bid > 0 else None)
+        lvl = coerce_int(getattr(q, "target_level", 0), 0) or parsed_lvl
+        if lvl <= 0 and rk:
+            lvl = max(0, coerce_int((state.researches or {}).get(rk, 0), 0)) + 1
+        r_info = catalog.RESEARCH_BY_ID.get(rk or "") or {}
+        d_name = str(r_info.get("name") or base_name or q_name)
+        off_dur = coerce_finite_float(getattr(offers_by_key.get(rk or ""), "duration_seconds", 0.0), 0.0)
+        dur_s = round(off_dur, 1) if off_dur > 0.0 else rem_s
+        return RunningResearchJob(rk, tid, (lvl if lvl > 0 else None), d_name, dur_s, fin_ts, rem_s)
+    for off in state.research_offers or ():
+        if bool(getattr(off, "active", False)):
+            oid = coerce_int(getattr(off, "research_id", 0), 0)
+            rk = str(getattr(off, "research_key", "") or "").strip() or (f"r{oid}" if oid > 0 else None)
+            lvl = coerce_int(getattr(off, "target_level", 0), 0)
+            dur = coerce_finite_float(getattr(off, "duration_seconds", 0.0), 0.0)
+            return RunningResearchJob(
+                rk,
+                (oid if oid > 0 else None),
+                (lvl if lvl > 0 else None),
+                str(getattr(off, "name", "") or ""),
+                (dur if dur > 0 else None),
+                None,
+                None,
+            )
+    return RunningResearchJob(None, None, None, "", None, None, None)

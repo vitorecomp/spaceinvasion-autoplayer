@@ -14,7 +14,14 @@ from backend.core.hostile_alerts import resolve_starbase_hub_planet_id
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.planner import research_program
 from backend.planner._merchant_inflow import planet_net_inflow_24h
-from backend.planner._research_unlocks import UnlockSpec, collect_required_research_targets, topological_order_class_a
+from backend.planner._research_unlocks import (
+    RunningResearchJob,
+    UnlockSpec,
+    collect_required_research_targets,
+    format_running_research_reason,
+    resolve_running_research_job,
+    topological_order_class_a,
+)
 from backend.planner._space_pass_rewards import needed_research_seconds_for_hold
 
 URPLASMA_EXTRACTION_ID: int = 16
@@ -54,6 +61,7 @@ class ResearchQueueEntry:
     can_start_now: bool = False
     action_href: str | None = None
     value_basis: str = ""
+    finish_ts: float | None = None
 
 
 def _fmt_dur_short(seconds: float | None) -> str:
@@ -182,36 +190,6 @@ def _compute_resource_eta_seconds(
             return None
         etas.append((float(amt) / r_hr) * 3600.0)
     return max(etas) if etas else 0.0
-
-
-def _running_research_job(state: GameState) -> tuple[str | None, int | None, int | None, str, float | None]:
-    for q in state.active_queues or ():
-        if str(getattr(q, "category", "") or "").strip().lower() != "research":
-            continue
-        q_name = str(getattr(q, "name", "") or "").strip()
-        if "urplasma" in q_name.lower():
-            return URPLASMA_EXTRACTION_KEY, URPLASMA_EXTRACTION_ID, 1, "Urplasma-extraction", None
-        info = catalog.resolve_unit("research", q_name)
-        rk = str((info or {}).get("id") or "") or None
-        lvl = coerce_int(getattr(q, "target_level", 0), 0)
-        if lvl <= 0 and rk:
-            lvl = max(0, coerce_int((state.researches or {}).get(rk, 0), 0)) + 1
-        tid = int(rk[1:]) if rk and rk.startswith("r") and rk[1:].isdigit() else None
-        return rk, tid, (lvl if lvl > 0 else None), q_name, None
-    for off in state.research_offers or ():
-        if bool(getattr(off, "active", False)):
-            oid = coerce_int(getattr(off, "research_id", 0), 0)
-            rk = str(getattr(off, "research_key", "") or "").strip() or (f"r{oid}" if oid > 0 else None)
-            lvl = coerce_int(getattr(off, "target_level", 0), 0)
-            dur = coerce_finite_float(getattr(off, "duration_seconds", 0.0), 0.0)
-            return (
-                rk,
-                (oid if oid > 0 else None),
-                (lvl if lvl > 0 else None),
-                str(getattr(off, "name", "") or ""),
-                (dur if dur > 0 else None),
-            )
-    return None, None, None, "", None
 
 
 def _collect_class_b_levels(
@@ -364,8 +342,7 @@ def _make_step_entry(
     rates_hr: Mapping[str, object],
     offers_map: Mapping[str, object],
     has_active_offers: bool,
-    running_rk: str | None,
-    running_lvl: int | None,
+    running: RunningResearchJob,
     rkey: str,
     lvl: int,
     entry_class: str,
@@ -377,7 +354,7 @@ def _make_step_entry(
     rem_end_h: float | None,
 ) -> ResearchQueueEntry | None:
     cur_lvl = max(0, coerce_int((state.researches or {}).get(rkey, 0), 0))
-    r_name = str(catalog.RESEARCH_BY_ID[rkey].get("name") or rkey)
+    r_name = str((catalog.RESEARCH_BY_ID.get(rkey) or {}).get("name") or rkey)
     tid = int(rkey[1:])
     live_off = offers_map.get(rkey) if lvl == cur_lvl + 1 else None
     live_s = _offer_duration_seconds(live_off, lvl)
@@ -388,14 +365,14 @@ def _make_step_entry(
     if lvl > cur_lvl + 1:
         cost = research_program.research_wiki_cost(rkey, lvl)
     vph = (val / max(1e-6, dur_s / 3600.0)) if val > 0.0 else 0.0
-    if running_rk == rkey and running_lvl == lvl:
+    if running.rkey == rkey and running.target_level == lvl:
         return ResearchQueueEntry(
             position=0,
             research_key=rkey,
             target_id=tid,
             research_name=r_name,
             target_level=lvl,
-            lab_seconds=round(dur_s, 1),
+            lab_seconds=round(running.remaining_seconds or dur_s, 1),
             cost=cost,
             value=round(val, 2),
             value_per_lab_hour=round(vph, 2),
@@ -403,9 +380,10 @@ def _make_step_entry(
             state="running",
             missing=Resources(),
             resource_eta_seconds=None,
-            reason=f"Running ({base_reason})",
+            reason=format_running_research_reason(running.finish_ts, base_reason),
             can_start_now=False,
             value_basis=val_basis,
+            finish_ts=running.finish_ts,
         )
     unmet = catalog.missing_prerequisites("research", rkey, buildings=lab_planet.buildings, researches=state.researches)
     if lvl > cur_lvl + 1 or unmet:
@@ -449,7 +427,7 @@ def _make_step_entry(
         live_off=live_off,
         resolved_off=resolved_off,
         has_active_offers=has_active_offers,
-        running_rk=running_rk,
+        running_rk=running.rkey,
     )
 
 
@@ -480,32 +458,38 @@ def _number_queue_entries(
     class_a_ordered: Sequence[ResearchQueueEntry],
     class_b_ordered: Sequence[ResearchQueueEntry],
     *,
-    running_rk: str | None,
-    running_dur: float | None,
+    running: RunningResearchJob,
 ) -> list[ResearchQueueEntry]:
+    all_raw = [*class_a_ordered, *class_b_ordered]
     head: list[ResearchQueueEntry] = []
-    if running_rk == URPLASMA_EXTRACTION_KEY:
+    if running.rkey is not None and not any(e.state == "running" for e in all_raw):
+        is_u = running.rkey == URPLASMA_EXTRACTION_KEY
         head.append(
             ResearchQueueEntry(
                 position=1,
-                research_key=URPLASMA_EXTRACTION_KEY,
-                target_id=URPLASMA_EXTRACTION_ID,
-                research_name="Urplasma-extraction",
-                target_level=1,
-                lab_seconds=round(running_dur or DEFAULT_URPLASMA_DURATION_S, 1),
+                research_key=running.rkey,
+                target_id=running.target_id or (URPLASMA_EXTRACTION_ID if is_u else 0),
+                research_name=running.name or ("Urplasma-extraction" if is_u else running.rkey),
+                target_level=running.target_level or 1,
+                lab_seconds=round(
+                    running.remaining_seconds
+                    or running.duration_seconds
+                    or (DEFAULT_URPLASMA_DURATION_S if is_u else 0.0),
+                    1,
+                ),
                 cost=Resources(),
                 value=0.0,
                 value_per_lab_hour=0.0,
-                entry_class="U",
+                entry_class="U" if is_u else "B",
                 state="running",
                 missing=Resources(),
                 resource_eta_seconds=None,
-                reason="Running Urplasma extraction (+10 UP)",
+                reason=format_running_research_reason(running.finish_ts, "+10 UP" if is_u else "Active queue"),
                 can_start_now=False,
-                value_basis="urplasma ledger",
+                value_basis="urplasma ledger" if is_u else "active queue",
+                finish_ts=running.finish_ts,
             )
         )
-    all_raw = [*class_a_ordered, *class_b_ordered]
     ordered = [*head, *(e for e in all_raw if e.state == "running"), *(e for e in all_raw if e.state != "running")]
     return [ResearchQueueEntry(**{**entry.__dict__, "position": idx}) for idx, entry in enumerate(ordered, 1)]
 
@@ -519,8 +503,7 @@ def _collect_entries_for_queue(
     rates_hr: Mapping[str, object],
     offers_map: Mapping[str, object],
     has_active_offers: bool,
-    running_rk: str | None,
-    running_lvl: int | None,
+    running: RunningResearchJob,
     planned_research_rows: Sequence[Mapping[str, object]] | None,
     lab_b8: int,
     speedup: float,
@@ -552,8 +535,7 @@ def _collect_entries_for_queue(
                 rates_hr=rates_hr,
                 offers_map=offers_map,
                 has_active_offers=has_active_offers,
-                running_rk=running_rk,
-                running_lvl=running_lvl,
+                running=running,
                 rkey=rk,
                 lvl=lvl,
                 entry_class="A",
@@ -592,8 +574,7 @@ def _collect_entries_for_queue(
                 rates_hr=rates_hr,
                 offers_map=offers_map,
                 has_active_offers=has_active_offers,
-                running_rk=running_rk,
-                running_lvl=running_lvl,
+                running=running,
                 rkey=rk,
                 lvl=lvl,
                 entry_class="B",
@@ -675,7 +656,7 @@ def build_research_queue(
         max(0, lab_planet.resources.kryptonite - reserved.kryptonite),
         max(0, lab_planet.resources.spice - reserved.spice),
     )
-    running_rk, _running_tid, running_lvl, _running_name, running_dur = _running_research_job(state)
+    running = resolve_running_research_job(state, now_ts=now_ts)
     class_a_raw, class_b_raw = _collect_entries_for_queue(
         state,
         config,
@@ -684,8 +665,7 @@ def build_research_queue(
         rates_hr=_resolve_lab_inflow_hourly_rates(state, config, lab_planet, now_ts=now_ts),
         offers_map=offers_map,
         has_active_offers=is_lab_active and bool(state.research_offers),
-        running_rk=running_rk,
-        running_lvl=running_lvl,
+        running=running,
         planned_research_rows=planned_research_rows,
         lab_b8=lab_b8,
         speedup=speedup,
@@ -695,8 +675,7 @@ def build_research_queue(
     return _number_queue_entries(
         topological_order_class_a(class_a_raw),
         _order_class_b(class_b_raw),
-        running_rk=running_rk,
-        running_dur=running_dur,
+        running=running,
     )
 
 

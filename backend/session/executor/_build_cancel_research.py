@@ -52,6 +52,8 @@ def _expected_research_identity(
     cat_info = catalog.RESEARCH_BY_ID.get(rkey)
     cat_name = str(cat_info.get("name") or "").strip() if isinstance(cat_info, Mapping) else ""
     state_name = str(state.research_names.get(rkey) or "").strip()
+    if not cat_name and research_id == 16:
+        cat_name = "Urplasma-extraction"
     clean_fallback = fallback_name.strip()
     display = state_name or cat_name or clean_fallback or f"Research {research_id}"
     names = [n for n in (cat_name, state_name) if n]

@@ -707,3 +707,122 @@ def test_ai_run85_research_step_feeds_queue_and_never_starts_standalone() -> Non
         allow_claim_hold_research=False,
     )
     assert not any(a.kind == "RESEARCH" for a in sp_acts)
+
+
+def test_running_research_shows_at_top_with_end_time_never_waiting() -> None:
+    """#977/#979(3): Running research (incl. 'Mining technology (Level 14)') sits at #1 running with UTC end time."""
+    from dataclasses import replace as dc_replace
+    from backend.core.model import QueueJob
+
+    st_base = _hub_state(
+        b8=12,
+        include_offer_16=False,
+        researches={"r1": 13, "r2": 11, "r4": 8, "r5": 8, "r6": 10, "r7": 12, "r13": 10, "r14": 6, "r15": 2},
+        res=Resources(711_448, 2_000_000, 1_500_000, 1_000_000),
+    )
+    end_ts = _BASE_TS + 1_422_000.0
+    q_mining = QueueJob(
+        category="research",
+        name="Mining technology (Level 14)",
+        target_level=None,
+        remaining_seconds=1_422_000.0,
+        finish_ts=end_ts,
+    )
+    st_run = dc_replace(st_base, active_queues=(q_mining,))
+    cfg = apply_autonomy_profile(StrategyConfig(research_urplasma_lab_share=0.0), "autonomous")
+
+    # Case 1: Present in co_rows -> must be #1 running with finish_ts & 'ends ... UTC', NEVER waiting_resources.
+    co_rows = [
+        {"key": "r1", "name": "Mining technology", "planned_level": 14, "set_by": "horizon optimizer"},
+        {"key": "r2", "name": "Energy technology", "planned_level": 12, "set_by": "horizon optimizer"},
+    ]
+    q1 = build_research_queue(st_run, cfg, planned_research_rows=co_rows, now_ts=_BASE_TS)
+    assert q1[0].research_key == "r1" and q1[0].target_level == 14
+    assert q1[0].state == "running" and q1[0].finish_ts == end_ts
+    assert "ends 2026-" in q1[0].reason and "UTC" in q1[0].reason
+    assert not any(e.research_key == "r1" and e.target_level == 14 and e.state == "waiting_resources" for e in q1)
+
+    # Case 2: Running research NOT in co_rows -> still synthesized at #1 running with end time.
+    q2 = build_research_queue(st_run, cfg, planned_research_rows=(), now_ts=_BASE_TS)
+    assert q2[0].research_key == "r1" and q2[0].target_level == 14
+    assert q2[0].state == "running" and q2[0].finish_ts == end_ts
+    assert "ends 2026-" in q2[0].reason and "UTC" in q2[0].reason
+
+
+def test_idle_lab_starts_against_build_reserve_and_hub_lender_respects_waiting_research() -> None:
+    """#979(1)+(2): Idle lab starts first payable entry against build reserve; hub_lender holds refund for waiting research."""
+    from dataclasses import replace as dc_replace
+    from backend.core.model import PlannedAction
+    from backend.planner.heuristics import plan_interplanet_transports
+    from backend.planner.heuristics import summarize_hub_lender
+
+    # 1) Lab idle with 3.20M Metal on Hub while Research lab 13 (BUILD 3.28M Metal) reserves Metal -> starts Energy 12!
+    st = _hub_state(
+        b8=12,
+        include_offer_16=False,
+        researches={"r1": 13, "r2": 11, "r4": 8, "r5": 8, "r6": 10, "r7": 12, "r13": 10, "r14": 6, "r15": 2},
+        res=Resources(5_000_000, 3_200_000, 5_000_000, 5_000_000),
+    )
+    lab13_build = PlannedAction(
+        priority="P1",
+        kind="BUILD",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_id=8,
+        target_name="Research lab",
+        target_level=13,
+        cost=Resources(pig_iron=500_000, metal=3_280_000, kryptonite=1_000_000, spice=0),
+        missing=Resources(metal=80_000),
+        reason="Research lab 13 waiting 80k Metal",
+        executable_now=False,
+    )
+    co_rows = [{"key": "r2", "name": "Energy technology", "planned_level": 12, "set_by": "horizon optimizer"}]
+    cfg = StrategyConfig(research_urplasma_lab_share=0.0)
+    act_r, meta_r = plan_balanced_lab_research(
+        st,
+        cfg,
+        planned_research_rows=co_rows,
+        existing_plan=[lab13_build],
+        now_ts=_BASE_TS,
+    )
+    assert act_r is not None and act_r.executable_now is True and act_r.target_id == 2
+    assert "started against build reserve (lab never idle)" in str(meta_r["decision"])
+
+    # 2) Mining 14 refund (5.8M Pig, 2.9M K) on Hub while next queued research (Mining 14) waits on Metal -> 0 loaned!
+    hub_refund = dc_replace(
+        st.planets[0],
+        buildings={**st.planets[0].buildings, "b9": 13},
+        resources=Resources(5_800_000, 500_000, 2_900_000, 200_000),
+        ships={"s2": 80, "s16": 2},
+    )
+    colony_borrower = dc_replace(
+        st.planets[1],
+        buildings={**st.planets[1].buildings, "b1": 18, "b2": 18, "b3": 16, "b4": 16, "b9": 5},
+        resources=Resources(0, 500_000, 0, 500_000),
+    )
+    st_lend = dc_replace(st, planets=(hub_refund, colony_borrower))
+    colony_wait_step = PlannedAction(
+        priority="P1",
+        kind="BUILD",
+        planet_id=102,
+        planet_coords="02:380:08",
+        target_id=2,
+        target_name="Blast furnace",
+        target_level=19,
+        cost=Resources(pig_iron=2_000_000, metal=200_000, kryptonite=1_000_000, spice=0),
+        missing=Resources(pig_iron=2_000_000, kryptonite=1_000_000),
+        reason="AI-Planner #5: waiting Pig/K",
+        executable_now=False,
+    )
+    co_mining = [{"key": "r1", "name": "Mining technology", "planned_level": 14, "set_by": "horizon optimizer"}]
+    cfg_lend = StrategyConfig(allow_transport=True, hub_lender_enabled=True, research_urplasma_lab_share=0.0)
+    loans = plan_interplanet_transports(
+        st_lend,
+        cfg_lend,
+        existing_plan=[colony_wait_step],
+        planned_research_rows=co_mining,
+        now_ts=_BASE_TS,
+    )
+    # Waiting Mining 14 needs 8.192M Pig and 4.096M K -> 5.8M Pig and 2.9M K on Hub are 100% reserved (no Pig/K loans).
+    assert not any(a.planet_id == 101 and (a.cost.pig_iron > 0 or a.cost.kryptonite > 0) for a in loans)
+    _ = summarize_hub_lender(st_lend, cfg_lend, actions=[], now_ts=_BASE_TS)

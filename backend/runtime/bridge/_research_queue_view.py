@@ -27,7 +27,7 @@ def _res_bundle(res: Resources) -> dict[str, int]:
 
 def serialize_research_queue_entry(entry: ResearchQueueEntry) -> dict[str, object]:
     """Convert one `ResearchQueueEntry` into JSON-safe dict matching `ResearchQueueItemData`."""
-    return {
+    row: dict[str, object] = {
         "position": int(entry.position),
         "research_key": str(entry.research_key),
         "target_id": int(entry.target_id),
@@ -46,6 +46,9 @@ def serialize_research_queue_entry(entry: ResearchQueueEntry) -> dict[str, objec
         "reason": str(entry.reason),
         "value_basis": str(entry.value_basis),
     }
+    if entry.finish_ts is not None:
+        row["finish_ts"] = round(coerce_finite_float(entry.finish_ts, 0.0), 3)
+    return row
 
 
 def build_research_queue_list(

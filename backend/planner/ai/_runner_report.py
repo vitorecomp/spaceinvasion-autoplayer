@@ -163,7 +163,7 @@ def _append_research_factor_rows(
             {
                 "factor_kind": "research",
                 "key": key,
-                "name": str(game_data.RESEARCH_BY_ID[key]["name"]),
+                "name": str((game_data.RESEARCH_BY_ID.get(key) or {}).get("name") or key),
                 "start_max_level": coerce_int(res_lvls.get(key, 0), 0),
                 "reached_max_level": reached,
                 "started_max_level": max(reached, started_res[key]),

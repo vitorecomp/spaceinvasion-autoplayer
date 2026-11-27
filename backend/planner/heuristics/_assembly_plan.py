@@ -107,6 +107,7 @@ def _append_post_economy_phases(
     plan: list[PlannedAction],
     alien_status: Mapping[str, object] | None = None,
     resource_weights: Mapping[str, float] | None = None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
 ) -> None:
     if state.tutorial and state.tutorial.can_complete:
         return
@@ -166,6 +167,7 @@ def _append_post_economy_phases(
                 existing_plan=plan,
                 priority_resource_need=priority_resource_need,
                 resource_weights=resource_weights,
+                planned_research_rows=planned_research_rows,
             )
         )
     if include_combat:
@@ -356,6 +358,7 @@ def _build_pre_throttle_plan(
         plan=plan,
         alien_status=alien_status,
         resource_weights=resource_weights,
+        planned_research_rows=planned_research_rows,
     )
     append_opening_table_actions(
         state,

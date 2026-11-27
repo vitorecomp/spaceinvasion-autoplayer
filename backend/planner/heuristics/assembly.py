@@ -135,6 +135,24 @@ def _append_alien_fleet_actions(
         actions.append(alien_warship_act)
 
 
+def _init_fleet_escape_and_save(
+    state_for_plan: GameState,
+    active: PlanetState,
+    cfg: StrategyConfig,
+    existing_plan: Sequence[PlannedAction],
+    now_ts: float | None,
+) -> list[PlannedAction]:
+    actions: list[PlannedAction] = []
+    append_hostile_escape_actions(state_for_plan, active, cfg, actions, now_ts=now_ts)
+    actions.extend(
+        plan_standing_starbase_save_actions(
+            state_for_plan, cfg, existing_plan=[*existing_plan, *actions], now_ts=now_ts
+        )
+    )
+    actions.extend(plan_escape_recall_actions(state_for_plan, cfg, now_ts=now_ts))
+    return actions
+
+
 def plan_fleet_and_attack_actions(
     state: GameState,
     *,
@@ -160,17 +178,7 @@ def plan_fleet_and_attack_actions(
     if active is None:
         return []
 
-    actions: list[PlannedAction] = []
-    append_hostile_escape_actions(state_for_plan, active, cfg, actions, now_ts=now_ts)
-    actions.extend(
-        plan_standing_starbase_save_actions(
-            state_for_plan,
-            cfg,
-            existing_plan=[*existing_plan, *actions],
-            now_ts=now_ts,
-        )
-    )
-    actions.extend(plan_escape_recall_actions(state_for_plan, cfg, now_ts=now_ts))
+    actions = _init_fleet_escape_and_save(state_for_plan, active, cfg, existing_plan, now_ts)
     raid_cargo_acts = plan_raid_cargo_actions(
         state_for_plan,
         cfg,
@@ -191,6 +199,7 @@ def plan_fleet_and_attack_actions(
             existing_plan=combined_context,
             priority_resource_need=priority_resource_need,
             resource_weights=resource_weights,
+            planned_research_rows=planned_research_rows,
         )
     )
     actions.extend(_plan_fleet_research_actions(state_for_plan, cfg, existing_plan=combined_context))

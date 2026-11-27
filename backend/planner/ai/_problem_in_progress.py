@@ -61,7 +61,7 @@ def _research_job_row(rkey: str, tgt: int, queue_idx: int, rem_sec: float) -> di
         "planet_coords": "account",
         "planet_name": "Account",
         "key": rkey,
-        "name": str(game_data.RESEARCH_BY_ID[rkey]["name"]),
+        "name": str((game_data.RESEARCH_BY_ID.get(rkey) or {}).get("name") or rkey),
         "level_from": int(tgt - 1),
         "level_to": int(tgt),
         "queue": queue_idx,
@@ -283,9 +283,10 @@ def _extract_live_in_progress_state(
 
 def _cached_base_hours(cache: dict[str, dict[int, float]], key: str, level: int) -> float:
     if key not in cache:
-        info = game_data.BUILDING_BY_ID[int(key[1:])] if key.startswith("b") else game_data.RESEARCH_BY_ID[key]
-        lmap = info.get("levels") or {}
-        cache[key] = build_monotonic_base_times(lmap, max(int(info.get("max_table_level") or len(lmap)), level))
+        raw = game_data.BUILDING_BY_ID.get(int(key[1:])) if key.startswith("b") else game_data.RESEARCH_BY_ID.get(key)
+        lmap = raw.get("levels") or {} if isinstance(raw, Mapping) else {}
+        top = max(int((raw.get("max_table_level") if isinstance(raw, Mapping) else 0) or len(lmap)), level)
+        cache[key] = build_monotonic_base_times(lmap, top) if lmap else {}
     return float(cache[key].get(level, 0.0)) / 3600.0
 
 
@@ -391,9 +392,8 @@ def compute_in_progress_research_rem_seconds(state: GameStateLike | None) -> flo
             cur = max(0, int(state.researches.get(rkey, 0) or 0))
             tgt = max(cur + 1, coerce_int(roff.target_level, cur + 1))
             if (rkey, int(tgt)) not in seen_res:
-                max_rem = max(
-                    max_rem, _fallback_research_seconds(_cached_base_hours(base_cache, rkey, tgt), lab_b8, speedup)
-                )
+                rem_u = _fallback_research_seconds(_cached_base_hours(base_cache, rkey, tgt), lab_b8, speedup)
+                max_rem = max(max_rem, rem_u)
         elif max_rem <= 0.0:
             max_rem = 60.0
     return round(max_rem, 2)

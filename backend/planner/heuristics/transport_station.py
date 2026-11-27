@@ -74,6 +74,7 @@ def plan_interplanet_transports(
     *,
     now_ts: float | None = None,
     priority_resource_need: Mapping[int, object] | None = None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
 ) -> list[PlannedAction]:
     """Plan own-planet resource `TRANSPORT` shipments (Fleet Priority #2: after `SPY`, before `COLONIZE`).
 
@@ -107,7 +108,13 @@ def plan_interplanet_transports(
     fuel_reserve = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
     norm_prio_needs, norm_prio_meta = _normalize_priority_needs(priority_resource_need)
     inbound_coords = _collect_inbound_transport_coords(state)
+    from backend.planner._urplasma_co import add_lab_research_reserve_to_map
+
     p01_reserved = _collect_p01_reserved_by_planet(eff_plan)
+    hub_planet, lender_active = is_hub_lender_qualified(state, cfg)
+    add_lab_research_reserve_to_map(
+        state, cfg, p01_reserved, planned_research_rows=planned_research_rows, existing_plan=eff_plan, now_ts=now_ts
+    )
     plan_ctx = _build_plan_order_context(cfg, eff_plan, norm_prio_needs, rem_end_h=rem_end_h)
     demands = _collect_transport_demands(
         normal_planets,
@@ -129,7 +136,6 @@ def plan_interplanet_transports(
         fuel_reserve,
         exclude_pids=hostile_locked_pids,
     )
-    hub_planet, lender_active = is_hub_lender_qualified(state, cfg)
     lender_loans: list[PlannedAction] = []
     served_pids: set[int] = set()
     if lender_active and hub_planet is not None and hub_planet.planet_id not in hostile_locked_pids:
@@ -143,6 +149,7 @@ def plan_interplanet_transports(
             inbound_coords=inbound_coords,
             exclude_pids=blocked_pids,
             miner_spec=miner_spec,
+            planned_research_rows=planned_research_rows,
             now_ts=now_ts,
         )
     rem_demands = [d for d in demands if d.dest.planet_id not in served_pids] if served_pids else demands
@@ -154,10 +161,7 @@ def plan_interplanet_transports(
     out_transports: list[PlannedAction] = list(lender_loans)
     for trip in planned_trips:
         cargo, chosen_ships, cargo_tot, extra_added = _top_up_trip_cargo(
-            trip,
-            pools,
-            miner_spec=miner_spec,
-            fuel_reserve=fuel_reserve,
+            trip, pools, miner_spec=miner_spec, fuel_reserve=fuel_reserve
         )
         out_transports.append(_format_transport_action(state, trip, cargo, chosen_ships, cargo_tot, extra_added))
     return out_transports

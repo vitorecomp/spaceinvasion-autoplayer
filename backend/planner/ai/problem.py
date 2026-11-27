@@ -100,7 +100,12 @@ def _make_base_hours_fn() -> Callable[[str, int], float]:
 
     def _base_hours(key: str, level: int) -> float:
         if key not in base_times:
-            info = game_data.BUILDING_BY_ID[int(key[1:])] if key.startswith("b") else game_data.RESEARCH_BY_ID[key]
+            info = (
+                game_data.BUILDING_BY_ID.get(int(key[1:])) if key.startswith("b") else game_data.RESEARCH_BY_ID.get(key)
+            )
+            if not isinstance(info, Mapping):
+                base_times[key] = {}
+                return 0.0
             lmap = info.get("levels") or {}
             base_times[key] = build_monotonic_base_times(
                 lmap, max(int(info.get("max_table_level") or len(lmap)), level)

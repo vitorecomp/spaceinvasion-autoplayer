@@ -8,6 +8,7 @@ import time
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.planner import ai as ai_mod
+from backend.planner._urplasma_co import merge_ai_plan_research_rows
 from backend.planner.heuristics import (
     merge_manual_queue_actions,
     plan_ai_blast_furnace_throttles,
@@ -124,7 +125,7 @@ def plan_hybrid_ai_actions(
         merged_priority_needs=merged_priority_needs,
         spare_pct=spare_pct,
         on_compute_live_attack_telemetry=on_compute_live_attack_telemetry,
-        planned_research_rows=co_rows,
+        planned_research_rows=merge_ai_plan_research_rows(active_plan_result, co_rows),
         fleet_fn=plan_fleet_and_attack_actions,
         throttle_fn=plan_ai_blast_furnace_throttles,
     )

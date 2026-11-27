@@ -218,6 +218,7 @@ def _plan_combat_and_raid_actions(
     existing_plan: Sequence[PlannedAction] = (),
     priority_resource_need: Mapping[int, object] | None = None,
     resource_weights: Mapping[str, float] | None = None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
 ) -> list[PlannedAction]:
     """Plan Galaxy exploration sweep, Spy probe scouting, Space Rubble recycling, and scored Attack targets."""
     if state.tutorial is not None and state.tutorial.can_complete:
@@ -239,7 +240,7 @@ def _plan_combat_and_raid_actions(
     all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
     base_slots, yardstick = _build_yardstick_base_slots(state, cfg, ctx, res_spy_cfg, spy_only_res, all_spy_planet_ids)
     transport_actions, tr_res_by_planet = _gate_transport_tier(
-        state, cfg, ctx, base_slots, existing_plan, priority_resource_need
+        state, cfg, ctx, base_slots, existing_plan, priority_resource_need, planned_research_rows
     )
     colonize_actions, col_res_by_planet = _gate_colonize_tier(
         cfg, ctx, base_slots, tr_res_by_planet, scanned.colonize_actions

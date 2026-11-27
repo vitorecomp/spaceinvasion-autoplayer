@@ -2105,6 +2105,7 @@ export interface ResearchQueueItemData {
   resource_eta_seconds?: number | null;
   reason?: string;
   value_basis?: string;
+  finish_ts?: number | null;
 }
 
 export interface UrplasmaStatusData {

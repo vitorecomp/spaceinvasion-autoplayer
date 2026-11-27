@@ -220,6 +220,29 @@ def compute_hub_research_reserved_total(
     )
 
 
+def add_lab_research_reserve_to_map(
+    state: GameState,
+    config: object,
+    resv_by_pid: dict[int, list[int]],
+    *,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    existing_plan: Sequence[PlannedAction] = (),
+    now_ts: float | None = None,
+) -> None:
+    """Add waiting research reserves onto `lab_planet`'s reservation bucket."""
+    lab_p = research_program.select_lab_planet(state)
+    if lab_p is None:
+        return
+    tot = compute_hub_research_reserved_total(
+        state, config, planned_research_rows=planned_research_rows, existing_plan=existing_plan, now_ts=now_ts
+    )
+    if tot is None:
+        return
+    buf = resv_by_pid.setdefault(int(lab_p.planet_id), [0, 0, 0, 0])
+    for idx, amt in enumerate((tot.pig_iron, tot.metal, tot.kryptonite, tot.spice)):
+        buf[idx] += max(0, int(amt))
+
+
 def append_starbase_sink_with_research_reserve(
     plan: list[PlannedAction],
     state: GameState,

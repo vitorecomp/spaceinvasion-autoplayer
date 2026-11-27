@@ -88,6 +88,7 @@ class ResearchQueueItemData:
     resource_eta_seconds: float | None = field(default=None, metadata=OPT)
     reason: str = field(default="", metadata=OPT)
     value_basis: str = field(default="", metadata=OPT)
+    finish_ts: float | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)
