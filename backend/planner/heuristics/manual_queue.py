@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, Resources
+from backend.planner._save_cargo import attach_save_cargo_reserves
 from backend.planner.eta import attach_action_etas
 from backend.planner.heuristics._common import (
     _norm_planet_type,
@@ -198,6 +199,7 @@ def merge_manual_queue_actions(
     *,
     config: StrategyConfig | None = None,
     reconcile_metal_production: bool = True,
+    extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
 ) -> tuple[list[PlannedAction], list[int]]:
     """Merge operator-enqueued manual commands into `planned_actions` with priority & resource reservation.
 
@@ -268,4 +270,12 @@ def merge_manual_queue_actions(
     else:
         eta_state = state
     eta_attached = [act for act in attach_action_etas(eta_state, ordered) if isinstance(act, PlannedAction)]
-    return eta_attached, auto_satisfied_ids
+    final_actions = attach_save_cargo_reserves(
+        state,
+        eta_attached,
+        cfg,
+        extra_reserves=extra_reserves,
+        manual_queue=sorted_items,
+        replace_existing=True,
+    )
+    return final_actions, auto_satisfied_ids

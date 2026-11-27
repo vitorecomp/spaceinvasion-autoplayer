@@ -8,6 +8,7 @@ import time
 
 from backend.core.config import normalize_planner_mode
 from backend.core.model import GameState
+from backend.planner._save_cargo import summarize_hub_pad_reserve
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._commander_flow import get_commander_flow_summary
@@ -43,14 +44,12 @@ from backend.runtime.bridge.teleporter_status import get_teleporter_status
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
 _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
-    (
-        "state config plan action_graph building_resource_requests manual_queue notifications transmitter_status "
-        "building_upgrades synth_status universe_status game_statistics starbases space_pass_status specialization "
-        "merchant_status teleporter operator_alerts latest_gate galaxy_sweep universe_research_max "
-        "current_hourly_production loot_recycle_summary optimizer_summary config_optimizer_goals buildings_eta "
-        "planet_economies furnace_toggles_24h commander_flow combat ranking db_summary "
-        "planner_status custom_planet_names"
-    ).split()
+    "state config plan action_graph building_resource_requests manual_queue notifications transmitter_status "
+    "building_upgrades synth_status universe_status game_statistics starbases pad_reserve space_pass_status "
+    "specialization merchant_status teleporter operator_alerts latest_gate galaxy_sweep universe_research_max "
+    "current_hourly_production loot_recycle_summary optimizer_summary config_optimizer_goals buildings_eta "
+    "planet_economies furnace_toggles_24h commander_flow combat ranking db_summary "
+    "planner_status custom_planet_names".split()
 )
 
 
@@ -78,11 +77,8 @@ def _assemble_dashboard_envelope(
         else dict(ctx.building_upgrade_state_mem)
     )
     synth_status = hooks.on_get_synth_status() if hooks.on_get_synth_status is not None else dict(ctx.synth_state_mem)
-    game_stats = (
-        hooks.on_get_game_statistics()
-        if hooks.on_get_game_statistics is not None
-        else (dict(ctx.game_statistics_mem) if isinstance(ctx.game_statistics_mem, Mapping) else None)
-    )
+    raw_gs = hooks.on_get_game_statistics() if hooks.on_get_game_statistics is not None else ctx.game_statistics_mem
+    game_stats = raw_gs if hooks.on_get_game_statistics is not None or not isinstance(raw_gs, Mapping) else dict(raw_gs)
     sw_state = hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state else dict(ctx.galaxy_sweep_mem)
     ai_rec = hooks.on_get_active_ai_planner() if hooks.on_get_active_ai_planner is not None else ctx.active_ai_cache
     raw_ai_sum = ai_rec.get("summary") if isinstance(ai_rec, Mapping) else None
@@ -137,22 +133,20 @@ def _assemble_dashboard_result(
     current_hourly_prod: dict[str, object],
     loot_rec: Mapping[str, object],
     db_summary_clean: dict[str, object] | None,
+    pad_reserve: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     ui_assets_clean = sanitize_json_dict(compute_ui_assets_state())
     co_goals_raw = hooks.on_get_co_building_goals() if hooks.on_get_co_building_goals is not None else None
     toggles_raw = hooks.on_get_furnace_toggles_24h() if hooks.on_get_furnace_toggles_24h is not None else {}
     toggles_24h = {str(int(k)): max(0, int(v)) for k, v in sorted(toggles_raw.items()) if int(k) > 0 and int(v) > 0}
     raw_econ = static_val.get("planet_economies", {})
-    planet_economies = (
-        {
-            str(pid_k): {**dict(econ_v), "furnace_toggles_24h": toggles_24h.get(str(pid_k), 0)}
-            for pid_k, econ_v in raw_econ.items()
-            if isinstance(econ_v, Mapping)
-        }
-        if isinstance(raw_econ, Mapping)
-        else {}
-    )
-    return {
+    econ_src = raw_econ if isinstance(raw_econ, Mapping) else {}
+    planet_economies = {
+        str(k): {**dict(v), "furnace_toggles_24h": toggles_24h.get(str(k), 0)}
+        for k, v in econ_src.items()
+        if isinstance(v, Mapping)
+    }
+    res: dict[str, object] = {
         "ok": envelope["ok"],
         "server_boot_id": envelope["server_boot_id"],
         **ui_assets_clean,
@@ -202,6 +196,9 @@ def _assemble_dashboard_result(
         "db_backend": ctx.build_db_backend_status(include_ping=False),
         "novnc_url": envelope.get("novnc_url"),
     }
+    if pad_reserve is not None:
+        res["pad_reserve"] = dict(pad_reserve)
+    return res
 
 
 def _compute_live_hourly_prod(static_val: Mapping[str, object], dash_state: GameState | None) -> dict[str, object]:
@@ -228,6 +225,11 @@ def _sync_plan_cache_db_token(ctx: BridgeContext, dash_state: GameState | None, 
             ctx.dash_plan_cache_key = ctx.dash_plan_cache_key[:4] + (final_db_tok,) + ctx.dash_plan_cache_key[5:]
 
 
+_DerivedSections = tuple[
+    dict[str, object], dict[str, object], dict[str, object], list[dict[str, object]], bool, dict[str, object] | None
+]
+
+
 def _resolve_dashboard_derived_sections(
     ctx: BridgeContext,
     names: PlanetNameService,
@@ -238,7 +240,7 @@ def _resolve_dashboard_derived_sections(
     custom_names: Mapping[str, str],
     eff_mode: str,
     refresh: bool,
-) -> tuple[dict[str, object], dict[str, object], dict[str, object], list[dict[str, object]], bool]:
+) -> _DerivedSections:
     custom_names_sig = tuple(sorted(custom_names.items()))
     dash_sig = dashboard_state_sig(ctx.last_state, dash_state, ctx.rank_samples)
     cfg_raw: dict[str, object] = asdict(ctx.strategy_config)
@@ -293,7 +295,8 @@ def _resolve_dashboard_derived_sections(
         eff_mode=eff_mode,
         mq_sig=mq_pre_sig if plan_cache_hit else freeze_sig_tree(manual_queue_pending),
     )
-    return static_val, planner_status, ag_val, manual_queue_pending, plan_cache_hit
+    pad_reserve = summarize_hub_pad_reserve(dash_state, actions, ctx.strategy_config, manual_queue=manual_queue_pending)
+    return static_val, planner_status, ag_val, manual_queue_pending, plan_cache_hit, pad_reserve
 
 
 def build_dashboard_payload_from_state(
@@ -326,15 +329,10 @@ def build_dashboard_payload_from_state(
         names.apply_custom_planet_names_to_state(dash_state, custom_names) if dash_state is not None else None
     )
     eff_mode = normalize_planner_mode(ctx.strategy_config.planner_mode)
-    static_val, planner_status, ag_val, manual_queue_pending, plan_cache_hit = _resolve_dashboard_derived_sections(
-        ctx,
-        names,
-        hooks,
-        dash_state,
-        display_state,
-        custom_names=custom_names,
-        eff_mode=eff_mode,
-        refresh=refresh,
+    static_val, planner_status, ag_val, manual_queue_pending, plan_cache_hit, pad_reserve = (
+        _resolve_dashboard_derived_sections(
+            ctx, names, hooks, dash_state, display_state, custom_names=custom_names, eff_mode=eff_mode, refresh=refresh
+        )
     )
     envelope = _assemble_dashboard_envelope(
         ctx,
@@ -360,40 +358,33 @@ def build_dashboard_payload_from_state(
         current_hourly_prod=_compute_live_hourly_prod(static_val, dash_state),
         loot_rec=get_loot_recycle_for_dashboard(ctx, hooks, hours=24),
         db_summary_clean=get_db_summary_cached(ctx),
+        pad_reserve=pad_reserve,
     )
     _sync_plan_cache_db_token(ctx, dash_state, plan_cache_hit)
     ctx.last_dashboard_payload = result
     return result
 
 
+_UI_META_KEYS: tuple[str, ...] = tuple(
+    "server_boot_id ui_version code_version css_version planner_mode effective_planner_mode "
+    "fallback_reason live_ai_unlocked novnc_url".split()
+)
+
+
+def _extract_mapping_rows(raw: object) -> list[Mapping[str, object]]:
+    if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
+        return [r for r in raw if isinstance(r, Mapping)]
+    return []
+
+
 def extract_snapshot_sections(
     dash_payload: Mapping[str, object],
 ) -> tuple[dict[str, object], list[Mapping[str, object]], list[Mapping[str, object]]]:
     """Partition a full dashboard dict into named sections plus incremental time-series rows."""
-    sections: dict[str, object] = {}
-    for key in _SNAPSHOT_SECTION_KEYS:
-        if key in dash_payload:
-            sections[key] = dash_payload[key]
-    sections["ui_meta"] = {
-        "server_boot_id": dash_payload.get("server_boot_id"),
-        "ui_version": dash_payload.get("ui_version"),
-        "code_version": dash_payload.get("code_version"),
-        "css_version": dash_payload.get("css_version"),
-        "planner_mode": dash_payload.get("planner_mode"),
-        "effective_planner_mode": dash_payload.get("effective_planner_mode"),
-        "fallback_reason": dash_payload.get("fallback_reason"),
-        "live_ai_unlocked": dash_payload.get("live_ai_unlocked"),
-        "novnc_url": dash_payload.get("novnc_url"),
-    }
-    raw_prod, raw_loot = dash_payload.get("hourly_production_history"), dash_payload.get("loot_recycle_history")
-    prod_rows: list[Mapping[str, object]] = (
-        [r for r in raw_prod if isinstance(r, Mapping)]
-        if isinstance(raw_prod, Sequence) and not isinstance(raw_prod, (str, bytes))
-        else []
+    sections: dict[str, object] = {k: dash_payload[k] for k in _SNAPSHOT_SECTION_KEYS if k in dash_payload}
+    sections["ui_meta"] = {k: dash_payload.get(k) for k in _UI_META_KEYS}
+    return (
+        sections,
+        _extract_mapping_rows(dash_payload.get("hourly_production_history")),
+        _extract_mapping_rows(dash_payload.get("loot_recycle_history")),
     )
-    loot_rows: list[Mapping[str, object]] = (
-        [r for r in raw_loot if isinstance(r, Mapping)]
-        if isinstance(raw_loot, Sequence) and not isinstance(raw_loot, (str, bytes))
-        else []
-    )
-    return sections, prod_rows, loot_rows

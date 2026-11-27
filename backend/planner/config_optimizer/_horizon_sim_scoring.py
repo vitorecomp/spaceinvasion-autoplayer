@@ -172,6 +172,8 @@ def pick_planet_best_building(
             w = 2500.0
         elif bi == bi_b18:
             w = 5000.0
+        elif bi == t.bi_b8 and pi == t.pays_research_idx:
+            w = 4500.0
         elif bi == bi_b9:
             w = 3500.0 if (bn == 4 or c_l < req_b9) else 150.0
         else:

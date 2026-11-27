@@ -16,6 +16,8 @@ from backend.planner.config_optimizer._protocols import (
     as_int_dict,
     as_mapping,
     as_str_dict,
+    extract_reserved_floors,
+    extract_step_sizes,
     map_float,
     map_int,
     map_str,
@@ -72,20 +74,6 @@ def _resolve_speedup(state: OptimizerStateLike, params: Mapping[str, object]) ->
         if math.isfinite(val) and val > 0.0:
             return val
     return 1.0
-
-
-def _extract_reserved_floors(raw: object) -> dict[str, dict[str, int]]:
-    if not isinstance(raw, Mapping):
-        return {}
-    return {str(pk): as_int_dict(bmap) for pk, bmap in raw.items() if isinstance(bmap, Mapping)}
-
-
-def _extract_step_sizes(raw: object) -> tuple[int, ...]:
-    if isinstance(raw, (list, tuple)):
-        steps = tuple(max(1, coerce_int(item, 1)) for item in raw)
-        if steps:
-            return steps
-    return (1, 2, 4, 8)
 
 
 def _prepare_normalized_config(
@@ -181,6 +169,7 @@ def _build_planet_plans_for_run(
         "r2_energy_tech": prepared.planned_research_levels.get("r2", 0),
     }
     opt_max = as_int_dict(cfg["optimized_building_max_levels"])
+    min_wf = 0 if cfg.get("horizon_years") is not None else map_int(cfg, "min_weapons_factory_level", 0)
     planet_plans = build_planet_plans(
         prepared.roster_planets,
         owned_count=prepared.owned_count,
@@ -191,9 +180,9 @@ def _build_planet_plans_for_run(
         central_planet_slot=map_int(cfg, "central_planet_slot", 1),
         central_min_warehouse_level=map_int(cfg, "central_planet_min_warehouse_level", 15),
         research_costs=research_upgrade_costs(prepared.own_researches, prepared.planned_research_levels),
-        reserved_floors_by_planet=_extract_reserved_floors(cfg.get("reserved_floors_by_planet")),
+        reserved_floors_by_planet=extract_reserved_floors(cfg.get("reserved_floors_by_planet")),
         min_warehouse_level=map_int(cfg, "min_warehouse_level", 0),
-        min_weapons_factory_level=map_int(cfg, "min_weapons_factory_level", 0),
+        min_weapons_factory_level=min_wf,
         planet_specializations=as_str_dict(cfg["planet_specializations"]),
         allow_demolition=bool(cfg["allow_demolition"]),
         planet_names=as_str_dict(cfg["planet_names"]),
@@ -278,7 +267,7 @@ def _select_stable_configuration(
     has_prev_roles = any(role in SPECIALIZATION_ALLOWED_BUILDINGS for role in prev_roles)
     has_built = any(any(lvl > 0 for lvl in as_int_dict(plan["built_levels"]).values()) for plan in planet_plans)
     cost_cache: dict[tuple[str, int, int], float] = {}
-    step_sizes = _extract_step_sizes(cfg.get("hill_climb_step_sizes"))
+    step_sizes = extract_step_sizes(cfg.get("hill_climb_step_sizes"))
 
     fresh_levels = (
         _align_unlocked_planet_roles_for_sunk_cost(
@@ -363,7 +352,7 @@ def run_config_optimizer(
         progress_cb=progress_cb,
         grid_size=map_int(cfg, "catalogue_grid_size", 25000),
         priority_steps=map_int(cfg, "catalogue_priority_steps", 4),
-        step_sizes=_extract_step_sizes(cfg.get("hill_climb_step_sizes")),
+        step_sizes=extract_step_sizes(cfg.get("hill_climb_step_sizes")),
         population_size=map_int(cfg, "ga_population_size", 200),
         generations=map_int(cfg, "ga_generations", 150),
         tournament_size=map_int(cfg, "ga_tournament_size", 3),

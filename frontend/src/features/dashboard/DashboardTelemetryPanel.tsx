@@ -2,10 +2,36 @@ import React from "react";
 import type {
   CommanderFlowData,
   GateLedgerEventData,
+  PadReserveData,
+  PadReserveResourcesData,
   SpacePassClaimHoldPayload,
   StarbaseStatusData,
 } from "../../types/api";
-import { finiteNum, fmtInt, fmtRate } from "../../utils/formatters";
+import { finiteNum, fmtCompact, fmtInt, fmtRate } from "../../utils/formatters";
+
+function reserveBundleTotal(b?: PadReserveResourcesData | null): number {
+  if (!b) return 0;
+  return (
+    Math.max(0, finiteNum(b.pig_iron, 0)) +
+    Math.max(0, finiteNum(b.metal, 0)) +
+    Math.max(0, finiteNum(b.kryptonite, 0)) +
+    Math.max(0, finiteNum(b.spice, 0))
+  );
+}
+
+function fmtReserveBundle(b?: PadReserveResourcesData | null): string {
+  if (!b) return "0";
+  const parts: string[] = [];
+  const pig = Math.max(0, finiteNum(b.pig_iron, 0));
+  const met = Math.max(0, finiteNum(b.metal, 0));
+  const kry = Math.max(0, finiteNum(b.kryptonite, 0));
+  const spi = Math.max(0, finiteNum(b.spice, 0));
+  if (pig > 0) parts.push(`Pig ${fmtCompact(pig)}`);
+  if (met > 0) parts.push(`M ${fmtCompact(met)}`);
+  if (kry > 0) parts.push(`K ${fmtCompact(kry)}`);
+  if (spi > 0) parts.push(`S ${fmtCompact(spi)}`);
+  return parts.length > 0 ? parts.join(" ") : "0";
+}
 import {
   formatGateActionKinds,
   formatGateAge,
@@ -125,6 +151,7 @@ export interface DashboardTelemetryPanelProps {
   commanderFlow?: CommanderFlowData | null;
   starbases?: StarbaseStatusData | null;
   spacePassClaimHold?: SpacePassClaimHoldPayload | null;
+  padReserve?: PadReserveData | null;
 }
 
 function fmtEndHours(val: unknown): string {
@@ -163,6 +190,7 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
   commanderFlow = null,
   starbases = null,
   spacePassClaimHold = null,
+  padReserve = null,
 }) => {
   const gateEntry = normalizeGateEntry(latestGate);
   const flowWakeTitle = commanderFlow?.current_wake_reason || undefined;
@@ -302,6 +330,19 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
             {spacePassClaimHold.task_name || "Assistant pack"} · {spacePassClaimHold.reason || "—"}
             {spacePassClaimHold.latest_claim_utc ? ` · latest claim ${spacePassClaimHold.latest_claim_utc}` : ""}
             {spacePassClaimHold.dashboard_line ? ` · ${spacePassClaimHold.dashboard_line}` : ""}
+          </span>
+        </div>
+      ) : null}
+      {padReserve ? (
+        <div className="dash-latest-gate tabular" id="dash-pad-reserve">
+          <span className="dash-latest-gate-tag">PAD RESERVE</span>
+          <span>
+            {padReserve.planet_coords ? `[${padReserve.planet_coords}] · ` : ""}
+            total {fmtReserveBundle(padReserve.total)}
+            {` · working ${fmtReserveBundle(padReserve.working)}`}
+            {` · manual queue ${fmtReserveBundle(padReserve.manual_queue)}`}
+            {` · research ${fmtReserveBundle(padReserve.research)}`}
+            {reserveBundleTotal(padReserve.other) > 0 ? ` · other ${fmtReserveBundle(padReserve.other)}` : ""}
           </span>
         </div>
       ) : null}

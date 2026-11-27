@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 import time
 
 from backend.core.config import StrategyConfig
-from backend.core.model import GameState, PlannedAction
+from backend.core.model import GameState, PlannedAction, Resources
 from backend.planner.graph import build_action_graph
 from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
 from backend.runtime.bridge._alien_status import get_alien_status
@@ -45,6 +45,7 @@ def apply_manual_queue_to_plan(
     cfg: StrategyConfig,
     persist_auto_satisfied: bool = True,
     reconcile_metal_production: bool = True,
+    extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
 ) -> list[PlannedAction]:
     """Merge pending manual queue items into `actions` and auto-complete satisfied entries."""
     if ctx.db is None:
@@ -58,6 +59,7 @@ def apply_manual_queue_to_plan(
         pending_mq,
         config=cfg,
         reconcile_metal_production=reconcile_metal_production,
+        extra_reserves=extra_reserves,
     )
     if persist_auto_satisfied:
         for qid in auto_done_ids:

@@ -14,6 +14,7 @@ Kryptonite -> Metal -> Spice. The live fuel itself is never cargo.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 import math
 import re
 
@@ -28,6 +29,27 @@ SAVE_CARGO_PACK_ORDER: tuple[str, ...] = ("kryptonite", "metal", "spice")
 
 _RESERVE_NOTE_RE = re.compile(r"\[Reserve:\s*M=(\d{1,15})\s+K=(\d{1,15})\s+S=(\d{1,15})\]", re.ASCII)
 _RT_NOTE_RE = re.compile(r"\[RT:\s*(\d{1,7})s\]", re.ASCII)
+_SPACE_RE = re.compile(r"\s+")
+
+
+@dataclass(frozen=True)
+class PadReserveBreakdown:
+    """Labeled resource breakdown of a planet's pad reserve (`working`, `manual_queue`, `research`, `other`)."""
+
+    working: Resources = Resources()
+    manual_queue: Resources = Resources()
+    research: Resources = Resources()
+    other: Resources = Resources()
+    total: Resources = Resources()
+
+    def standing_save_reserve(self) -> Resources:
+        """Return the ``pig_iron=0`` reserve enforced by standing starbase SAVE cargo packing."""
+        return Resources(
+            pig_iron=0,
+            metal=max(0, int(self.total.metal)),
+            kryptonite=max(0, int(self.total.kryptonite)),
+            spice=max(0, int(self.total.spice)),
+        )
 
 
 def starbase_unit_cost() -> Resources:
@@ -135,18 +157,128 @@ def resources_to_dict(res: Resources) -> dict[str, int]:
     }
 
 
+def normalize_pad_reserve_source(source: object) -> str:
+    """Normalize a reserve bucket label into ``manual_queue``, ``research``, or ``other``."""
+    raw = str(source or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in ("manual_queue", "manual", "user_queue", "queue"):
+        return "manual_queue"
+    if raw == "research":
+        return "research"
+    return "other"
+
+
+def sum_pad_reserve_resources(costs: Iterable[Resources], *, include_pig_iron: bool = False) -> Resources:
+    """Sum non-negative resource bundles; set ``include_pig_iron=False`` for SAVE packing."""
+    pig = metal = kry = sp = 0
+    for cost in costs:
+        if not isinstance(cost, Resources):
+            continue
+        if include_pig_iron:
+            pig += max(0, coerce_int(cost.pig_iron, 0))
+        metal += max(0, coerce_int(cost.metal, 0))
+        kry += max(0, coerce_int(cost.kryptonite, 0))
+        sp += max(0, coerce_int(cost.spice, 0))
+    return Resources(pig_iron=pig, metal=metal, kryptonite=kry, spice=sp)
+
+
+def _coerce_cost_items(raw_val: object) -> list[Resources]:
+    if isinstance(raw_val, Resources):
+        return [raw_val] if not raw_val.is_zero() else []
+    if isinstance(raw_val, Iterable) and not isinstance(raw_val, (str, bytes, Mapping)):
+        return [item for item in raw_val if isinstance(item, Resources) and not item.is_zero()]
+    return []
+
+
+def normalize_extra_reserves_mapping(
+    extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
+    *,
+    extra_costs: Iterable[Resources] = (),
+) -> dict[str, list[Resources]]:
+    """Collect labeled external pad-reserve bundles alongside backward-compatible ``extra_costs``."""
+    out: dict[str, list[Resources]] = {}
+    if isinstance(extra_reserves, Mapping):
+        for raw_key, raw_val in extra_reserves.items():
+            key = normalize_pad_reserve_source(raw_key)
+            items = _coerce_cost_items(raw_val)
+            if items:
+                out.setdefault(key, []).extend(items)
+    legacy_items = _coerce_cost_items(extra_costs)
+    if legacy_items:
+        out.setdefault("other", []).extend(legacy_items)
+    return out
+
+
+def compute_pad_reserve_breakdown(
+    *,
+    s16_per_hour: float,
+    flight_seconds: float,
+    planned_costs: Iterable[Resources] = (),
+    manual_queue_costs: Iterable[Resources] = (),
+    extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
+    extra_costs: Iterable[Resources] = (),
+    include_working: bool = True,
+) -> PadReserveBreakdown:
+    """Compute working + manual_queue + research + other pad-reserve components and total."""
+    working = (
+        compute_save_cargo_reserve(
+            s16_per_hour=s16_per_hour,
+            flight_seconds=flight_seconds,
+            planned_costs=planned_costs,
+        )
+        if include_working
+        else Resources()
+    )
+    extra_map = normalize_extra_reserves_mapping(extra_reserves, extra_costs=extra_costs)
+    mq_items = [*_coerce_cost_items(manual_queue_costs), *extra_map.get("manual_queue", ())]
+    mq_res = sum_pad_reserve_resources(mq_items, include_pig_iron=True)
+    res_res = sum_pad_reserve_resources(extra_map.get("research", ()), include_pig_iron=True)
+    other_res = sum_pad_reserve_resources(extra_map.get("other", ()), include_pig_iron=True)
+    total = Resources(
+        pig_iron=working.pig_iron + mq_res.pig_iron + res_res.pig_iron + other_res.pig_iron,
+        metal=working.metal + mq_res.metal + res_res.metal + other_res.metal,
+        kryptonite=working.kryptonite + mq_res.kryptonite + res_res.kryptonite + other_res.kryptonite,
+        spice=working.spice + mq_res.spice + res_res.spice + other_res.spice,
+    )
+    return PadReserveBreakdown(
+        working=working,
+        manual_queue=mq_res,
+        research=res_res,
+        other=other_res,
+        total=total,
+    )
+
+
+def replace_save_reserve_note(
+    reason: object,
+    reserve: Resources,
+    *,
+    fuel_only_marker: str = "RT, fuel only)",
+    surplus_marker: str = "RT, hub surplus above reserve)",
+) -> str:
+    """Strip any prior `[Reserve: ...]` tag, switch fuel-only marker to surplus, and append the new reserve."""
+    cleaned = _SPACE_RE.sub(" ", _RESERVE_NOTE_RE.sub("", str(reason or ""))).strip()
+    cleaned = cleaned.replace(fuel_only_marker, surplus_marker, 1)
+    return f"{cleaned} {format_save_reserve_note(reserve)}".strip()
+
+
 __all__ = [
+    "PadReserveBreakdown",
     "SAVE_CARGO_MIN_STARBASES",
     "SAVE_CARGO_PACK_ORDER",
     "SAVE_CARGO_SAFETY_FACTOR",
     "SAVE_CARGO_SPICE_FUEL_BUFFER",
+    "compute_pad_reserve_breakdown",
     "compute_save_cargo_reserve",
     "expected_starbases_during_flight",
     "format_save_reserve_note",
     "format_save_rt_note",
+    "normalize_extra_reserves_mapping",
+    "normalize_pad_reserve_source",
     "pack_save_surplus_cargo",
     "parse_save_reserve_note",
     "parse_save_rt_note",
+    "replace_save_reserve_note",
     "resources_to_dict",
     "starbase_unit_cost",
+    "sum_pad_reserve_resources",
 ]

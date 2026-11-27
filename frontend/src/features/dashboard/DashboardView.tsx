@@ -525,6 +525,7 @@ export const DashboardView: React.FC = () => {
           commanderFlow={dashboard?.commander_flow ?? null}
           starbases={dashboard?.starbases ?? null}
           spacePassClaimHold={dashboard?.space_pass_status?.claim_hold ?? null}
+          padReserve={dashboard?.pad_reserve ?? null}
         />
 
         <DashboardColonyPanel
