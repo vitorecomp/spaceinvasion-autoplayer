@@ -16,7 +16,7 @@ from backend.core.hostile_alerts import (
     STARBASE_VALUE_WEIGHTS_META_KEY,
     coerce_resource_weights,
 )
-from backend.core.model import GameState, count_allocated_normal_planets
+from backend.core.model import FLEET_SLOTS_FILLED_KEY, GameState, count_allocated_normal_planets
 from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY
 from backend.core.starbase_hub_truth import HUB_TRUTH_META_KEY
 from backend.core.target_blocks import is_cant_be_attacked_reason, utc_hour_bounds
@@ -30,7 +30,7 @@ from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._hostile_lifecycle import get_enemy_spy_watch_until_ts, get_hostile_impact_cooldowns
 from backend.runtime.bridge._hub_truth import refresh_hub_truth_for_ctx
 from backend.runtime.bridge._ledgers_building_upgrades import get_building_upgrade_status
-from backend.runtime.bridge._ledgers_fleet import observed_fleet_slot_limits
+from backend.runtime.bridge._ledgers_fleet import observed_fleet_slot_limits, observed_fleet_slots_filled_map
 from backend.runtime.bridge._ledgers_queue_enrich import enrich_active_queues
 from backend.runtime.bridge._ledgers_synth import get_synth_status
 from backend.runtime.bridge._ledgers_transmitter import get_transmitter_status
@@ -278,6 +278,11 @@ def attach_raid_stats(
         base_rs[FLEET_SLOT_LIMITS_KEY] = slot_limits
     else:
         base_rs.pop(FLEET_SLOT_LIMITS_KEY, None)
+    slots_filled = observed_fleet_slots_filled_map(ctx, state)
+    if slots_filled:
+        base_rs[FLEET_SLOTS_FILLED_KEY] = slots_filled
+    else:
+        base_rs.pop(FLEET_SLOTS_FILLED_KEY, None)
     if ctx.db is not None:
         base_rs.update(get_raid_stats_cached(ctx, include_telemetry_summary=True))
         base_rs["transmitter_status"] = get_transmitter_status(ctx)

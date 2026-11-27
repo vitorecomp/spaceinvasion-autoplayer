@@ -97,6 +97,7 @@ def _build_plan_cache_key(
         fleet_cd_sig,
         ctx.observed_fleet_slot_base_offset,
         tuple(sorted(ctx.observed_fleet_slots_by_pid.items())),
+        tuple(sorted(ctx.observed_fleet_slots_filled_by_pid.items())),
         target_blk_sig,
         plan_actions,
         plan_fleet_and_attack_actions,

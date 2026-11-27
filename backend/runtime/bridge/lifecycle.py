@@ -167,6 +167,11 @@ class BridgeLifecycleService:
             "observed_fleet_slots_by_pid": {
                 str(int(k)): [int(v[0]), int(v[1])] for k, v in ctx.observed_fleet_slots_by_pid.items()
             },
+            "observed_fleet_slots_filled_by_pid": {
+                str(int(k)): [int(v[0]), int(v[1]), round(float(v[2]), 3)]
+                for k, v in ctx.observed_fleet_slots_filled_by_pid.items()
+                if math.isfinite(float(v[2])) and float(v[2]) > 0.0
+            },
             "last_synced_unread_total": max(0, int(ctx.last_synced_unread_total)),
             "pending_spy_sync": bool(ctx.pending_spy_sync),
             "spio_sync_at_wall": _mono_to_wall(ctx.last_spio_sync_at),

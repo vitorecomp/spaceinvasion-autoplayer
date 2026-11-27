@@ -44,7 +44,14 @@ class BrowserBridgeFacade(BridgeApiFacade, Protocol):
 
     def max_fleet_slots_for_planet_locked(self, planet: PlanetState) -> int: ...
 
-    def record_observed_fleet_slots_locked(self, planet: PlanetState | None, available: int) -> None: ...
+    def record_observed_fleet_slots_locked(
+        self,
+        planet: PlanetState | None,
+        available: int | None,
+        *,
+        filled: int | None = None,
+        state: GameState | None = None,
+    ) -> None: ...
 
     def note_daily_login_bonus_seen_locked(self, *, present: bool) -> None: ...
 

@@ -21,12 +21,16 @@ from backend.core.hostile_alerts import (
     resolve_alert_target_planets,
     resolve_hostile_locked_planet_ids,
 )
-from backend.core.model import FleetAlert, GameState, PlanetState, count_in_flight_fleets_for_planet
+from backend.core.model import FleetAlert, GameState, PlanetState
 from backend.core.redaction import redact_text
 from backend.core.settings.schema import VALID_OPERATOR_ALERT_HOSTILE_MODES
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
-from backend.runtime.bridge._ledgers_fleet import get_fleet_slot_cooldowns, max_fleet_slots_for_planet
+from backend.runtime.bridge._ledgers_fleet import (
+    effective_used_fleet_slots,
+    get_fleet_slot_cooldowns,
+    max_fleet_slots_for_planet,
+)
 from backend.runtime.bridge._operator_alerts_speed_bonus import _berlin_tz
 from backend.runtime.bridge._operator_alerts_text import AlertRuntimeState, format_alert_duration_hm
 
@@ -228,7 +232,7 @@ def build_unescaped_attack_reason(
             return "escape disabled (allow_fleetsave=false)"
         if not esc.feasible:
             return f"escape blocked ({esc.reason})"
-        used_slots = count_in_flight_fleets_for_planet(state, target_p)
+        used_slots = effective_used_fleet_slots(ctx, state, target_p)
         max_slots = max_fleet_slots_for_planet(ctx, target_p)
         if used_slots >= max_slots:
             return f"all fleet slots full ({used_slots}/{max_slots})"

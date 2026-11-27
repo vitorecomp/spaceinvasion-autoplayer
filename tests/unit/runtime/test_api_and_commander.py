@@ -3542,25 +3542,33 @@ class TestApiAndCommander(unittest.TestCase):
                     bot_st = bridge.get_bot_control()
                     self.assertAlmostEqual(bot_st["fleet_slot_cooldowns"]["12476"], 170.0, places=1)
 
-                    # `plan` & `get_dashboard` hold ESCAPE_FLIGHT / SPY / ATTACK with `[Hold: fleet slots busy / returning]`
+                    # `plan` & `get_dashboard` hold ATTACK / SPY with `[Hold: fleet slots busy / returning]`,
+                    # while hostile P0 ESCAPE_FLIGHT stays exempt from fleet-slot cooldowns (always attempted)
+                    # and non-P0 ESCAPE_FLIGHT remains held.
                     plan_held = bridge.handle_command({"command": "plan"})["actions"]
                     esc_held = [a for a in plan_held if a["kind"] == "ESCAPE_FLIGHT"]
                     self.assertTrue(esc_held)
-                    self.assertFalse(esc_held[0]["executable_now"])
-                    self.assertIn("[Hold: fleet slots busy / returning]", esc_held[0]["reason"])
+                    self.assertEqual(esc_held[0]["priority"], "P0")
+                    self.assertTrue(esc_held[0]["executable_now"])
+                    self.assertNotIn("[Hold: fleet slots busy / returning]", esc_held[0]["reason"])
+                    non_p0_cd = bridge.ledgers.apply_fleet_slot_cooldowns([esc_act])
+                    self.assertFalse(non_p0_cd[0].executable_now)
+                    self.assertIn("[Hold: fleet slots busy / returning]", non_p0_cd[0].reason)
                     for a in plan_held:
-                        if a["kind"] in ("ATTACK", "SPY", "ESCAPE_FLIGHT") and a["planet_id"] == 12476:
+                        if a["kind"] in ("ATTACK", "SPY") and a["planet_id"] == 12476:
                             self.assertFalse(a["executable_now"])
                             self.assertIn("[Hold: fleet slots busy / returning]", a["reason"])
 
                     dash_held = bridge.get_dashboard()
                     dash_esc = next(a for a in dash_held["plan"] if a["kind"] == "ESCAPE_FLIGHT")
-                    self.assertFalse(dash_esc["executable_now"])
-                    self.assertIn("[Hold: fleet slots busy / returning]", dash_esc["reason"])
+                    self.assertTrue(dash_esc["executable_now"])
+                    self.assertNotIn("[Hold: fleet slots busy / returning]", dash_esc["reason"])
 
-                    # Commander also holds fleet actions when `fleet_slot_cooldowns` is active
+                    # Commander holds non-P0 fleet actions while `fleet_slot_cooldowns` is active,
+                    # and still attempts hostile P0 ESCAPE_FLIGHT through cooldowns.
                     cmd_api = MagicMock()
                     cmd_api.get_state.return_value = st_esc
+                    cmd_api.send_command.return_value = {"ok": True, "executed": True, "message": "Escaped"}
                     _, cmd_act, cmd_res, _, _ = commander.run_commander_tick(
                         cmd_api,
                         live=True,
@@ -3569,16 +3577,22 @@ class TestApiAndCommander(unittest.TestCase):
                         include_buildings=True,
                         fleet_slot_cooldowns={12476: 170.0},
                     )
-                    self.assertFalse(cmd_res["executed"])
-                    cmd_api.send_command.assert_not_called()
+                    self.assertIsNotNone(cmd_act)
+                    self.assertEqual(cmd_act.kind, "ESCAPE_FLIGHT")
+                    self.assertEqual(cmd_act.priority, "P0")
+                    self.assertTrue(cmd_res["executed"])
+                    cmd_api.send_command.assert_called_once()
+                    self.assertEqual(cmd_api.send_command.call_args[0][0]["command"], "escape_flight")
 
-                    # After 180s cooldown expires, ESCAPE_FLIGHT unlocks and `escape_flight` returns home & parses tutorialComplete
+                    # After 180s cooldown expires, non-P0 fleets unlock and `escape_flight` returns home & parses tutorialComplete
                     mono_now[0] = 5185.0
                     self.assertEqual(bridge.get_bot_control()["fleet_slot_cooldowns"], {})
+                    non_p0_unlocked = bridge.ledgers.apply_fleet_slot_cooldowns([esc_act])
+                    self.assertTrue(non_p0_unlocked[0].executable_now)
+                    self.assertNotIn("[Hold: fleet slots busy / returning]", non_p0_unlocked[0].reason)
                     plan_unlocked = bridge.handle_command({"command": "plan"})["actions"]
                     esc_unlocked = next(a for a in plan_unlocked if a["kind"] == "ESCAPE_FLIGHT")
                     self.assertTrue(esc_unlocked["executable_now"])
-                    self.assertNotIn("[Hold: fleet slots busy / returning]", esc_unlocked["reason"])
 
                     with patch.object(
                         bridge._live_executor,

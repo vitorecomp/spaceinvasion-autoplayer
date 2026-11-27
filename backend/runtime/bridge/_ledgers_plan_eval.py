@@ -333,6 +333,30 @@ def maybe_record_discovery_refusal_pause_event(
     )
 
 
+def note_live_plan_with_gate(
+    ctx: BridgeContext,
+    state: GameState,
+    actions: Sequence[PlannedAction],
+    *,
+    gate: Mapping[str, object],
+    cfg: StrategyConfig,
+) -> None:
+    """Remember live plan for provenance and emit a periodic plan_eval sample."""
+    mode = str(gate.get("effective_planner_mode") or "")
+    active_result = gate.get("active_result")
+    active_rec = gate.get("active_rec")
+    note_live_plan(ctx, actions)
+    record_plan_eval_sample(
+        ctx,
+        state,
+        actions,
+        active_plan_result=active_result if (mode == "ai_planner" and isinstance(active_result, Mapping)) else None,
+        active_rec=active_rec if isinstance(active_rec, Mapping) else None,
+        cfg=cfg,
+        planner_mode=mode,
+    )
+
+
 __all__ = [
     "EVENT_API_BOOT",
     "EVENT_AUTO_HANDOFF",
@@ -347,6 +371,7 @@ __all__ = [
     "compute_code_digest",
     "maybe_record_discovery_refusal_pause_event",
     "note_live_plan",
+    "note_live_plan_with_gate",
     "record_boot_event",
     "record_plan_eval_sample",
     "record_runtime_event",
