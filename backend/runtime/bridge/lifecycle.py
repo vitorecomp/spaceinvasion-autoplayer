@@ -31,6 +31,7 @@ from backend.runtime.bridge._lifecycle_hydrate import (
 )
 from backend.runtime.bridge._lifecycle_instance import record_login_pause_for_ctx
 from backend.runtime.bridge._merchant_window import should_skip_merchant_validation_notif
+from backend.runtime.bridge._planner_jobs_lifecycle import close_planner_workers
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
 from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.operator_alerts import notify_speed_bonus_state
@@ -359,8 +360,7 @@ class BridgeLifecycleService:
     def close(self) -> None:
         """Stop background sweep/planner workers, flush page counters, and close DB idempotently."""
         ctx = self._ctx
-        with ctx.planner_jobs_lock:
-            ctx.planner_closed = True
+        close_planner_workers(ctx, join_timeout_s=10.0)
         if self._stop_sweep_fn is not None:
             self._stop_sweep_fn()
         with ctx.lock:

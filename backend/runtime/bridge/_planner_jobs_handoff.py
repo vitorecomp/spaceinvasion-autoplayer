@@ -340,7 +340,7 @@ def launch_auto_handoff(
         if on_persist_runtime_state is not None:
             on_persist_runtime_state()
         return None
-    if not isinstance(resp, Mapping) or resp.get("already_running"):
+    if not isinstance(resp, Mapping) or resp.get("already_running") or resp.get("closed"):
         ctx.auto_handoff_last_ts = prev_ts
         return None
     if not bool(resp.get("ok", True)):

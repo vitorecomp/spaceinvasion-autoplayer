@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 import logging
-import threading
 import time
 
 from backend.core.config import StrategyConfig
@@ -24,16 +23,21 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
-from backend.runtime.bridge._planner_jobs_co_runner import (
-    WORKER_ERRORS,
-    claim_planner_job,
-    finish_job_record,
-    update_job_progress,
-)
+from backend.runtime.bridge._planner_jobs_co_runner import WORKER_ERRORS
 from backend.runtime.bridge._planner_jobs_handoff import (
     handoff_trigger_base,
     record_auto_handoff_failure,
     reset_auto_handoff_failures,
+)
+from backend.runtime.bridge._planner_jobs_lifecycle import (
+    PlannerJobCancelledError,
+    claim_planner_job,
+    dispatch_planner_job,
+    ensure_planner_not_closed,
+    finish_job_record,
+    finish_planner_worker_cancelled,
+    finish_planner_worker_error,
+    update_job_progress,
 )
 from backend.runtime.bridge._planner_jobs_persist import (
     persist_ai_planner_result,
@@ -132,6 +136,7 @@ def bootstrap_config_optimizer_for_ai(
     custom_names: Mapping[str, str],
     cfg: StrategyConfig,
     base_params: Mapping[str, object],
+    progress_cb: Callable[[str, float], None] | None = None,
 ) -> tuple[int, dict[str, object]]:
     co_params: dict[str, object] = dict(co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS)
     co_params["max_planets"] = effective_max_planets(ctx, cfg=cfg)
@@ -144,7 +149,12 @@ def bootstrap_config_optimizer_for_ai(
     co_params["ga_population_size"] = min(safe_api_int(co_params.get("ga_population_size", 200), 200), 32)
     co_params["ga_generations"] = min(safe_api_int(co_params.get("ga_generations", 150), 150), 24)
     t_co = time.monotonic()
-    co_res = co_mod.run_config_optimizer(display_state, universe_research_max=uni_max, params=co_params)
+    if progress_cb is not None:
+        co_res = co_mod.run_config_optimizer(
+            display_state, universe_research_max=uni_max, params=co_params, progress_cb=progress_cb
+        )
+    else:
+        co_res = co_mod.run_config_optimizer(display_state, universe_research_max=uni_max, params=co_params)
     co_elapsed = round((time.monotonic() - t_co) * 1000.0, 2)
     run_id = persist_config_optimizer_result(
         ctx,
@@ -155,6 +165,25 @@ def bootstrap_config_optimizer_for_ai(
         elapsed_ms=co_elapsed,
     )
     return run_id, dict(co_res)
+
+
+def _compute_ai_telemetry(
+    display_state: GameState,
+    raid_rows: Sequence[Mapping[str, object]],
+    message_rows: Sequence[Mapping[str, object]],
+    realized_loot: Mapping[str, object] | None,
+) -> Mapping[str, object]:
+    if realized_loot is not None:
+        raw_hl = realized_loot.get("hourly_loot")
+        hl_map = dict(raw_hl) if isinstance(raw_hl, Mapping) else None
+        return ai_mod.compute_attack_telemetry(
+            raid_rows,
+            message_rows,
+            state=display_state,
+            realized_hourly_loot=hl_map,
+            realized_missions_per_hour=safe_api_float(realized_loot.get("missions_per_hour"), 0.0),
+        )
+    return ai_mod.compute_attack_telemetry(raid_rows, message_rows, state=display_state)
 
 
 def _run_ai_planner_worker(
@@ -181,13 +210,13 @@ def _run_ai_planner_worker(
     def _progress(phase: str, pct: float) -> None:
         update_job_progress(ctx, kind="ai_planner", job_id=job_id, started_ts=started_ts, phase=phase, pct=pct)
 
-    eff_target = target_config
-    eff_co_run_id = config_run_id
+    eff_target, eff_co_run_id = target_config, config_run_id
     handoff_base = (
         handoff_trigger_base(trigger_source) if str(trigger_source or "").startswith("auto_replan:") else None
     )
     t0 = time.monotonic()
     try:
+        ensure_planner_not_closed(ctx)
         if eff_target is None:
             _progress("config_optimizer_bootstrap", 5.0)
             eff_co_run_id, eff_target = bootstrap_config_optimizer_for_ai(
@@ -198,37 +227,16 @@ def _run_ai_planner_worker(
                 custom_names=custom_names,
                 cfg=cfg,
                 base_params=base_params,
+                progress_cb=lambda _p, _pct: ensure_planner_not_closed(ctx),
             )
+            ensure_planner_not_closed(ctx)
         _progress("attack_telemetry", 10.0)
-        if realized_loot is not None:
-            raw_hl = realized_loot.get("hourly_loot")
-            hl_map = dict(raw_hl) if isinstance(raw_hl, Mapping) else None
-            telemetry = ai_mod.compute_attack_telemetry(
-                raid_rows,
-                message_rows,
-                state=display_state,
-                realized_hourly_loot=hl_map,
-                realized_missions_per_hour=safe_api_float(realized_loot.get("missions_per_hour"), 0.0),
-            )
-        else:
-            telemetry = ai_mod.compute_attack_telemetry(raid_rows, message_rows, state=display_state)
+        telemetry = _compute_ai_telemetry(display_state, raid_rows, message_rows, realized_loot)
+        ai_kw: dict[str, object] = {"attack_telemetry": telemetry, "params": base_params, "progress_cb": _progress}
         if supports_kwarg(ai_mod.run_ai_planner, "starbase_config"):
-            res = ai_mod.run_ai_planner(
-                display_state,
-                eff_target,
-                attack_telemetry=telemetry,
-                params=base_params,
-                progress_cb=_progress,
-                starbase_config=cfg,
-            )
-        else:
-            res = ai_mod.run_ai_planner(
-                display_state,
-                eff_target,
-                attack_telemetry=telemetry,
-                params=base_params,
-                progress_cb=_progress,
-            )
+            ai_kw["starbase_config"] = cfg
+        res = ai_mod.run_ai_planner(display_state, eff_target, **ai_kw)  # type: ignore[arg-type]
+        ensure_planner_not_closed(ctx)
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
         run_id = persist_ai_planner_result(
             ctx,
@@ -239,24 +247,31 @@ def _run_ai_planner_worker(
             elapsed_ms=elapsed_ms,
             on_publish_snapshot=None,
         )
-        if handoff_base is not None:
+        final_job, closed_now = finish_job_record(
+            ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, run_id=run_id
+        )
+        if handoff_base is not None and not closed_now:
             reset_auto_handoff_failures(ctx)
-        final_job, _ = finish_job_record(ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, run_id=run_id)
-        outcome["result"] = res
-        outcome["run_id"] = run_id
-        outcome["job"] = final_job
-        if on_publish_snapshot is not None:
+        outcome["result"], outcome["run_id"], outcome["job"] = res, run_id, final_job
+        if on_publish_snapshot is not None and not closed_now:
             on_publish_snapshot()
+    except PlannerJobCancelledError as exc:
+        finish_planner_worker_cancelled(
+            ctx, kind="ai_planner", job_id=job_id, started_mono=t0, outcome=outcome, exc=exc
+        )
     except WORKER_ERRORS as exc:
-        elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
-        err_msg = str(redact_api_payload(exc))
-        if handoff_base is not None:
-            record_auto_handoff_failure(ctx, trigger_source=handoff_base, error=err_msg)
-        final_job, _ = finish_job_record(ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, error=err_msg)
-        outcome["job"] = final_job
-        outcome["exc"] = exc
-        if on_publish_snapshot is not None:
-            on_publish_snapshot()
+        finish_planner_worker_error(
+            ctx,
+            kind="ai_planner",
+            job_id=job_id,
+            started_mono=t0,
+            exc=exc,
+            handoff_base=handoff_base,
+            record_failure_fn=record_auto_handoff_failure,
+            redact_fn=redact_api_payload,
+            on_publish_snapshot=on_publish_snapshot,
+            outcome=outcome,
+        )
 
 
 def resolve_ai_job_params(
@@ -338,8 +353,6 @@ def start_ai_planner_job(
     )
     if job_id is None:
         return initial_or_busy
-    if on_publish_snapshot is not None:
-        on_publish_snapshot()
 
     outcome: dict[str, object] = {}
 
@@ -365,20 +378,17 @@ def start_ai_planner_job(
             outcome=outcome,
         )
 
-    if sync:
-        _worker()
-        exc_obj = outcome.get("exc")
-        if isinstance(exc_obj, ApiRequestError):
-            raise exc_obj
-        if isinstance(exc_obj, Exception):
-            raise ApiRequestError(f"AI-Planner failed: {redact_api_payload(exc_obj)}") from exc_obj
-        return {
-            "ok": True,
-            "command": "ai_planner_run",
-            "job": outcome["job"],
-            "run_id": outcome.get("run_id"),
-            "result": outcome.get("result"),
-        }
-
-    threading.Thread(target=_worker, name=f"si-ai-planner-{seq}", daemon=True).start()
-    return {"ok": True, "command": "ai_planner_run", "job": initial_or_busy}
+    return dispatch_planner_job(
+        ctx,
+        kind="ai_planner",
+        command="ai_planner_run",
+        sync=sync,
+        job_id=job_id,
+        started_ts=started_ts,
+        thread_name=f"si-ai-planner-{seq}",
+        initial_or_busy=initial_or_busy,
+        worker_fn=_worker,
+        outcome=outcome,
+        redact_fn=redact_api_payload,
+        on_publish_snapshot=on_publish_snapshot,
+    )

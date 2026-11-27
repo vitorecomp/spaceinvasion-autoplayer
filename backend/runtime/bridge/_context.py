@@ -204,6 +204,7 @@ class BridgeContext:
         self.smart_sweep_summary: dict[str, object] = {}
         self.smart_sweep_summary_ts: float = 0.0
         self.planner_closed: bool = False
+        self.planner_threads: dict[str, threading.Thread] = {}
         self.planner_job_seq: int = 0
         self.config_opt_job: dict[str, object] = new_idle_planner_job("config_optimizer")
         self.ai_planner_job: dict[str, object] = new_idle_planner_job("ai_planner")
