@@ -21,7 +21,6 @@ from backend.planner.heuristics._assembly_guards import (
     hold_hostile_locked_fleet_actions,
 )
 from backend.planner.merchant import plan_merchant_actions
-from backend.planner.space_pass import plan_space_pass_claim_actions
 from backend.planner.specialization import plan_specialization_action
 from backend.planner.teleporter_program import plan_teleporter_pair_actions
 from backend.runtime.bridge._context import BridgeContext
@@ -34,6 +33,7 @@ from backend.runtime.bridge._plan_helpers import (
     filter_demolish_actions,
 )
 from backend.runtime.bridge._space_pass import get_space_pass_status
+from backend.runtime.bridge._space_pass_hold import plan_bridge_space_pass_and_research
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.specialization import get_specialization_planner_status
@@ -266,20 +266,20 @@ def _finalize_hybrid_plan(
         now_ts=now_wall,
     )
     sp_status = get_space_pass_status(ctx, now_ts=now_wall)
-    sp_acts = plan_space_pass_claim_actions(
+    sp_acts = plan_bridge_space_pass_and_research(
         enriched_state,
         cfg,
         space_pass_status=sp_status,
         merchant_status=m_status,
         ai_plan_result=active_plan_result,
+        existing_plan=pre,
         now_ts=now_wall,
     )
     spec_status = get_specialization_planner_status(ctx, now_ts=now_wall)
     spec_act = plan_specialization_action(enriched_state, specialization_status=spec_status, now_ts=now_wall)
     all_acts = [*pre, *m_acts, *sp_acts, *([spec_act] if spec_act is not None else [])]
-    return dedupe_and_sort_hybrid_actions(
-        enriched_state, hold_hostile_locked_fleet_actions(enriched_state, all_acts, now_ts=now_wall)
-    )
+    filtered = hold_hostile_locked_fleet_actions(enriched_state, all_acts, now_ts=now_wall)
+    return dedupe_and_sort_hybrid_actions(enriched_state, filtered)
 
 
 def _persist_hybrid_post_plan_state(
@@ -348,9 +348,6 @@ def review_queue_metal_status(
         (a for a in p_acts if a.manual_queue_id is None and a.kind == "THROTTLE_BUILDING" and a.target_id == 2),
         None,
     )
-    deferred_metal = any(
-        a.manual_queue_id is not None and "[Metal production queued after" in str(a.reason or "") for a in p_acts
-    )
     pinned_needs_metal = any(a.manual_queue_id is not None and safe_api_int(a.missing.metal, 0) > 0 for a in p_acts)
     scheduled_pct = safe_api_int(bf_throttle.target_level, cur_b2_pct) if bf_throttle is not None else None
     if in_ai_planner and pinned_needs_metal:
@@ -361,7 +358,7 @@ def review_queue_metal_status(
             if scheduled_pct > 0
             else "Blast furnace held at 0% until earlier Pig iron item completes"
         )
-    elif deferred_metal:
+    elif any(a.manual_queue_id is not None and "[Metal production queued after" in str(a.reason or "") for a in p_acts):
         summary_txt = "Metal production queued after earlier Pig iron item completes"
     elif pinned_needs_metal and b2_lvl <= 0:
         summary_txt = "Warning: pinned item needs Metal, and Colony has no Blast furnace (b2=0)"
@@ -391,8 +388,7 @@ def record_manual_queue_metal_review(
     """Compute per-planet Blast furnace Metal production reviews across `queue_items`."""
     if ctx.last_state is None or not queue_items:
         return []
-    seen_pids = dict.fromkeys(safe_api_int(item.get("planet_id"), 0) for item in queue_items)
+    pids = dict.fromkeys(safe_api_int(item.get("planet_id"), 0) for item in queue_items)
     return [
-        review_queue_metal_status(ctx, ledgers, pid, queue_items, evaluate_gate_fn=evaluate_gate_fn)
-        for pid in seen_pids
+        review_queue_metal_status(ctx, ledgers, pid, queue_items, evaluate_gate_fn=evaluate_gate_fn) for pid in pids
     ]

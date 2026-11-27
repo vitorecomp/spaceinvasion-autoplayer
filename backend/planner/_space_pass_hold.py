@@ -1,14 +1,12 @@
-"""Smart claim-hold evaluator for timed Space Pass Merchant/Assistant packs."""
+"""Smart claim-hold evaluator for timed Space Pass Assistant packs, Multi-Production, and Research Reductions."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 import math
-import re
 import time
-from zoneinfo import ZoneInfo
 
 from backend.core.catalog import building_level_stats
 from backend.core.coercion import coerce_finite_float, coerce_int
@@ -23,61 +21,21 @@ from backend.planner._merchant_inflow import (
     spice_value,
 )
 from backend.planner._merchant_recipe import starbase_recipe_cost
+from backend.planner._space_pass_rewards import (
+    active_research_remaining_seconds,
+    has_multi_production_reward,
+    is_held_space_pass_reward,
+    is_timed_assistant_reward,
+    parse_research_reduction_seconds,
+    resolve_task_deadline_window,
+)
 from backend.planner._starbase_counts import select_hub_planet
 from backend.planner._starbase_pig_value import extract_ai_pig_metal_weights, merchant_pig_hold_rates
 
-_BERLIN_TZ = ZoneInfo("Europe/Berlin")
-CLAIM_HOLD_DEADLINE_BUFFER_SECONDS: float = 36.0 * 3600.0
 CLAIM_HOLD_CAPACITY_RATIO: float = 0.80
 _STORAGE_HEADROOM_RATIO: float = 0.95
 _METAL_STORAGE_ID: int = 12
 _KRY_STORAGE_ID: int = 13
-
-_TIMED_ASSISTANT_RE = re.compile(
-    r"\b(?:assistant\s+pack|assistent(?:en)?[-\s]*paket|merchant(?:\s+(?:assistant|pack))?|handels?\s*assistent(?:en)?|händler|haendler)\b",
-    re.IGNORECASE,
-)
-_ISO_DATE_RE = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
-_DMY_DOT_RE = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(?:(\d{4}))?")
-_DM_WORD_RE = re.compile(r"\b(\d{1,2})\.?\s+([A-Za-zÄÖÜäöüß]+)(?:\s+(\d{4}))?", re.UNICODE)
-
-_MONTH_MAP: dict[str, int] = {
-    "jan": 1,
-    "january": 1,
-    "januar": 1,
-    "feb": 2,
-    "february": 2,
-    "februar": 2,
-    "mar": 3,
-    "march": 3,
-    "märz": 3,
-    "maerz": 3,
-    "apr": 4,
-    "april": 4,
-    "may": 5,
-    "mai": 5,
-    "jun": 6,
-    "june": 6,
-    "juni": 6,
-    "jul": 7,
-    "july": 7,
-    "juli": 7,
-    "aug": 8,
-    "august": 8,
-    "sep": 9,
-    "sept": 9,
-    "september": 9,
-    "oct": 10,
-    "october": 10,
-    "okt": 10,
-    "oktober": 10,
-    "nov": 11,
-    "november": 11,
-    "dec": 12,
-    "december": 12,
-    "dez": 12,
-    "dezember": 12,
-}
 
 
 @dataclass(frozen=True)
@@ -95,7 +53,7 @@ class HubWindowCapacity:
 
 @dataclass(frozen=True)
 class TaskClaimHoldDecision:
-    """Claim-hold verdict for a single completed timed-assistant Space Pass task."""
+    """Claim-hold verdict for a completed held Space Pass reward task."""
 
     hold: bool
     reason: str
@@ -104,6 +62,7 @@ class TaskClaimHoldDecision:
     task_end_ts: float | None
     pass_end_ts: float | None
     capacity: HubWindowCapacity
+    override_dashboard_line: str | None = None
 
     @property
     def threshold_s16(self) -> float:
@@ -111,74 +70,16 @@ class TaskClaimHoldDecision:
 
     @property
     def dashboard_line(self) -> str:
+        if self.override_dashboard_line is not None:
+            return self.override_dashboard_line
         return (
             f"this window can convert {self.capacity.window_capacity_s16:.1f} starbases; "
             f"one more Metal warehouse level would add {self.capacity.next_metal_wh_added_s16:.1f}"
         )
 
 
-def is_timed_assistant_reward(task: Mapping[str, object]) -> bool:
-    """Return True only when `task.free_rewards` grants a timed Merchant/Assistant pack."""
-    raw = task.get("free_rewards")
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        return False
-    return any(isinstance(item, str) and bool(_TIMED_ASSISTANT_RE.search(item)) for item in raw)
-
-
-def _infer_year_end_ts(month: int, day: int, explicit_year: int | None, ref_dt: datetime) -> float | None:
-    years = [explicit_year] if explicit_year is not None else [ref_dt.year - 1, ref_dt.year, ref_dt.year + 1]
-    best_ts: float | None = None
-    best_dist = math.inf
-    ref_ts = ref_dt.timestamp()
-    for yr in years:
-        try:
-            end_dt = datetime(yr, month, day, tzinfo=_BERLIN_TZ) + timedelta(days=1)
-        except ValueError:
-            continue
-        dist = abs(end_dt.timestamp() - ref_ts)
-        if dist < best_dist:
-            best_dist = dist
-            best_ts = end_dt.timestamp()
-    return best_ts
-
-
-def parse_space_pass_task_end_ts(period: str, *, ref_ts: float) -> float | None:
-    """Parse `period` (Europe/Berlin inclusive end day -> next 00:00) into UTC epoch seconds."""
-    text = str(period or "").strip()
-    if not text:
-        return None
-    ref_dt = datetime.fromtimestamp(ref_ts, tz=_BERLIN_TZ)
-    if "daily" in text.lower() or "täglich" in text.lower():
-        return (datetime(ref_dt.year, ref_dt.month, ref_dt.day, tzinfo=_BERLIN_TZ) + timedelta(days=1)).timestamp()
-    candidates: list[float] = []
-    for m in _ISO_DATE_RE.finditer(text):
-        ts = _infer_year_end_ts(int(m.group(2)), int(m.group(3)), int(m.group(1)), ref_dt)
-        if ts is not None:
-            candidates.append(ts)
-    for m in _DM_WORD_RE.finditer(text):
-        month = _MONTH_MAP.get(m.group(2).strip().lower())
-        if month is None:
-            continue
-        yr = int(m.group(3)) if m.group(3) else None
-        ts = _infer_year_end_ts(month, int(m.group(1)), yr, ref_dt)
-        if ts is not None:
-            candidates.append(ts)
-    for m in _DMY_DOT_RE.finditer(text):
-        yr = int(m.group(3)) if m.group(3) else None
-        ts = _infer_year_end_ts(int(m.group(2)), int(m.group(1)), yr, ref_dt)
-        if ts is not None:
-            candidates.append(ts)
-    return max(candidates) if candidates else None
-
-
-def resolve_space_pass_end_ts(space_pass_status: Mapping[str, object] | None) -> float | None:
-    """Return season end timestamp from `read_ts + runtime.seconds` when available."""
-    if not isinstance(space_pass_status, Mapping):
-        return None
-    read_ts = coerce_finite_float(space_pass_status.get("read_ts"), 0.0)
-    runtime = space_pass_status.get("runtime")
-    secs = coerce_int(runtime.get("seconds"), 0) if isinstance(runtime, Mapping) else 0
-    return round(read_ts + float(secs), 3) if read_ts > 0.0 and secs > 0 else None
+def _fmt_utc(ts: float | None) -> str | None:
+    return datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if ts is not None else None
 
 
 def _resolve_rates(merchant_status: Mapping[str, object] | None) -> dict[str, float]:
@@ -249,6 +150,100 @@ def compute_hub_assistant_window_capacity(
     )
 
 
+def _evaluate_boost_or_research_hold(
+    state: GameState,
+    task: Mapping[str, object],
+    *,
+    cap: HubWindowCapacity,
+    task_end: float | None,
+    pass_end: float | None,
+    soft_ts: float | None,
+    hard_ts: float | None,
+    eff_now: float,
+) -> TaskClaimHoldDecision:
+    has_mp = has_multi_production_reward(task)
+    red_s = parse_research_reduction_seconds(task) or 0.0
+    active_rem_s = active_research_remaining_seconds(state, now_ts=eff_now)
+    soft_utc, hard_utc = _fmt_utc(soft_ts), _fmt_utc(hard_ts)
+    red_days = red_s / 86400.0
+    reward_lbl = (
+        f"multi-production + {red_days:.1f}d research cut"
+        if (has_mp and red_s > 0.0)
+        else ("multi-production" if has_mp else f"{red_days:.1f}d research reduction")
+    )
+
+    if hard_ts is not None and eff_now >= hard_ts:
+        return TaskClaimHoldDecision(
+            False,
+            f"Hard release inside 12h of period end ({hard_utc})",
+            hard_ts,
+            hard_utc,
+            task_end,
+            pass_end,
+            cap,
+            override_dashboard_line=f"hard release reached ({hard_utc}); claiming {reward_lbl}",
+        )
+    if red_s > 0.0 and active_rem_s >= red_s and (not has_mp or (soft_ts is not None and eff_now >= soft_ts)):
+        return TaskClaimHoldDecision(
+            False,
+            f"Active research ({active_rem_s / 3600.0:.1f}h) covers {red_days:.1f}d reduction",
+            hard_ts if soft_ts is not None and eff_now >= soft_ts else soft_ts,
+            hard_utc if soft_ts is not None and eff_now >= soft_ts else soft_utc,
+            task_end,
+            pass_end,
+            cap,
+            override_dashboard_line=f"active research covers {red_days:.1f}d reduction; claiming now",
+        )
+    if soft_ts is not None and eff_now >= soft_ts:
+        if red_s <= 0.0:
+            return TaskClaimHoldDecision(
+                False,
+                f"Inside 36h window ({soft_utc}); ready to claim multi-production",
+                hard_ts,
+                hard_utc,
+                task_end,
+                pass_end,
+                cap,
+                override_dashboard_line=f"within 36h of period end ({soft_utc}); claiming now",
+            )
+        return TaskClaimHoldDecision(
+            True,
+            f"Waiting for active research >= {red_days:.1f}d before hard release ({hard_utc})",
+            hard_ts,
+            hard_utc,
+            task_end,
+            pass_end,
+            cap,
+            override_dashboard_line=f"waiting for >= {red_days:.1f}d active research until {hard_utc or 'deadline'} (hard release)",
+        )
+    if soft_ts is None:
+        return TaskClaimHoldDecision(
+            False,
+            f"No task end date parsed; releasing {reward_lbl}",
+            None,
+            None,
+            task_end,
+            pass_end,
+            cap,
+            override_dashboard_line=f"no end date parsed; claiming {reward_lbl}",
+        )
+    wait_txt = (
+        f"holding {reward_lbl} until {soft_utc} (then needs >= {red_days:.1f}d research; hard release {hard_utc})"
+        if red_s > 0.0
+        else f"holding {reward_lbl} until {soft_utc} (hard release {hard_utc})"
+    )
+    return TaskClaimHoldDecision(
+        True,
+        f"Holding {reward_lbl} until {soft_utc}",
+        hard_ts,
+        hard_utc,
+        task_end,
+        pass_end,
+        cap,
+        override_dashboard_line=wait_txt,
+    )
+
+
 def evaluate_task_claim_hold(
     state: GameState,
     cfg: StrategyConfig,
@@ -259,19 +254,28 @@ def evaluate_task_claim_hold(
     ai_plan_result: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> TaskClaimHoldDecision:
-    """Evaluate whether a completed timed-assistant Space Pass task must hold before claiming."""
+    """Evaluate whether a completed held Space Pass task must hold before claiming."""
     eff_now = float(now_ts) if isinstance(now_ts, (int, float)) and math.isfinite(float(now_ts)) else time.time()
     cap = compute_hub_assistant_window_capacity(
         state, cfg, merchant_status=merchant_status, ai_plan_result=ai_plan_result
     )
-    task_end = parse_space_pass_task_end_ts(str(task.get("period") or ""), ref_ts=eff_now)
-    pass_end = resolve_space_pass_end_ts(space_pass_status)
-    ends = [ts for ts in (task_end, pass_end) if ts is not None]
-    earliest_end = min(ends) if ends else None
-    latest_ts = round(earliest_end - CLAIM_HOLD_DEADLINE_BUFFER_SECONDS, 3) if earliest_end is not None else None
-    latest_utc = (
-        datetime.fromtimestamp(latest_ts, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if latest_ts is not None else None
+    task_end, pass_end, latest_ts, hard_ts = resolve_task_deadline_window(
+        task, space_pass_status=space_pass_status, now_ts=eff_now
     )
+    latest_utc = _fmt_utc(latest_ts)
+    if not is_timed_assistant_reward(task) and (
+        has_multi_production_reward(task) or parse_research_reduction_seconds(task) is not None
+    ):
+        return _evaluate_boost_or_research_hold(
+            state,
+            task,
+            cap=cap,
+            task_end=task_end,
+            pass_end=pass_end,
+            soft_ts=latest_ts,
+            hard_ts=hard_ts,
+            eff_now=eff_now,
+        )
 
     m_active = bool(
         isinstance(merchant_status, Mapping) and merchant_status.get("active")
@@ -348,7 +352,7 @@ def build_space_pass_claim_hold_summary(
         if not name or f"{' '.join(period.lower().split())}|{' '.join(name.lower().split())}" in claimed:
             continue
         done, goal = coerce_int(task.get("done"), -1), coerce_int(task.get("goal"), 0)
-        if goal <= 0 or done < goal or not is_timed_assistant_reward(task):
+        if goal <= 0 or done < goal or not is_held_space_pass_reward(task):
             continue
         dec = evaluate_task_claim_hold(
             state,

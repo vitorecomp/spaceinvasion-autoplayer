@@ -7,8 +7,13 @@ import time
 
 from backend.core.catalog import cap_json_int
 from backend.core.config import StrategyConfig
-from backend.core.model import GameState
-from backend.planner.space_pass import build_space_pass_claim_hold_summary, held_space_pass_task_keys
+from backend.core.model import GameState, PlannedAction
+from backend.planner.space_pass import (
+    build_space_pass_claim_hold_summary,
+    held_space_pass_task_keys,
+    plan_claim_hold_research_action,
+    plan_space_pass_claim_actions,
+)
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._db_gateway_common import _clean_str
@@ -87,6 +92,42 @@ def attach_space_pass_claim_hold(
         sp_status["claim_hold"] = hold
 
 
+def plan_bridge_space_pass_and_research(
+    state: GameState,
+    cfg: StrategyConfig,
+    *,
+    space_pass_status: Mapping[str, object] | None,
+    merchant_status: Mapping[str, object] | None,
+    ai_plan_result: Mapping[str, object] | None,
+    existing_plan: Sequence[PlannedAction],
+    now_ts: float,
+) -> list[PlannedAction]:
+    """Emit claim-hold self-solving `RESEARCH` (if any) and eligible `SPACE_PASS_CLAIM` actions."""
+    out: list[PlannedAction] = []
+    if (
+        res_act := plan_claim_hold_research_action(
+            state,
+            cfg,
+            space_pass_status=space_pass_status,
+            ai_plan_result=ai_plan_result,
+            existing_plan=existing_plan,
+            now_ts=now_ts,
+        )
+    ) is not None:
+        out.append(res_act)
+    out.extend(
+        plan_space_pass_claim_actions(
+            state,
+            cfg,
+            space_pass_status=space_pass_status,
+            merchant_status=merchant_status,
+            ai_plan_result=ai_plan_result,
+            now_ts=now_ts,
+        )
+    )
+    return out
+
+
 def sync_space_pass_notifications_for_db(
     db: RuntimeDatabaseGateway | None,
     status: Mapping[str, object],
@@ -153,6 +194,7 @@ __all__ = [
     "_str_list",
     "attach_space_pass_claim_hold",
     "held_space_pass_keys_for_ctx",
+    "plan_bridge_space_pass_and_research",
     "space_pass_notif_dedupe_key",
     "space_pass_task_key",
     "sync_space_pass_notifications_for_db",

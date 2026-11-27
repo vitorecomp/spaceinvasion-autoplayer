@@ -8,6 +8,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.planner import alien_wave_rules, research_program, starbase_program
 from backend.planner._escape_recall import plan_escape_recall_actions
+from backend.planner._space_pass_rewards import plan_claim_hold_research_action
 from backend.planner._spy_safety_research import plan_spy_safety_research_action
 from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner.heuristics._assembly_guards import (
@@ -234,6 +235,39 @@ def _append_planet_guards(
         )
 
 
+def _append_plan_research_actions(
+    state: GameState,
+    cfg: StrategyConfig,
+    plan: list[PlannedAction],
+    *,
+    research_queue_busy: bool,
+    space_pass_status: Mapping[str, object] | None,
+    now_ts: float | None,
+) -> None:
+    if (
+        prog_act := research_program.plan_program_research_action(state, cfg, research_queue_busy=research_queue_busy)
+    ) is not None:
+        plan.append(prog_act)
+        return
+    if research_queue_busy:
+        return
+    if (spy_res_act := plan_spy_safety_research_action(state, cfg, research_queue_busy=False)) is not None:
+        plan[:] = [a for a in plan if a.kind != "RESEARCH"]
+        plan.append(spy_res_act)
+        return
+    hold_res_act = plan_claim_hold_research_action(
+        state,
+        cfg,
+        space_pass_status=space_pass_status,
+        existing_plan=[a for a in plan if a.priority in ("P0", "P1")],
+        research_queue_busy=False,
+        now_ts=now_ts,
+    )
+    if hold_res_act is not None:
+        plan[:] = [a for a in plan if a.kind != "RESEARCH"]
+        plan.append(hold_res_act)
+
+
 def _build_pre_throttle_plan(
     state: GameState,
     *,
@@ -245,6 +279,7 @@ def _build_pre_throttle_plan(
     priority_resource_need: Mapping[int, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
     resource_weights: Mapping[str, float] | None = None,
+    space_pass_status: Mapping[str, object] | None = None,
 ) -> tuple[list[PlannedAction], list[PlanetState]]:
     plan: list[PlannedAction] = []
     active = state.active_planet()
@@ -278,16 +313,14 @@ def _build_pre_throttle_plan(
         plan=plan,
         now_ts=now_ts,
     )
-    if (
-        prog_act := research_program.plan_program_research_action(state, cfg, research_queue_busy=research_queue_busy)
-    ) is not None:
-        plan.append(prog_act)
-    elif not research_queue_busy:
-        if (
-            spy_res_act := plan_spy_safety_research_action(state, cfg, research_queue_busy=research_queue_busy)
-        ) is not None:
-            plan[:] = [a for a in plan if a.kind != "RESEARCH"]
-            plan.append(spy_res_act)
+    _append_plan_research_actions(
+        state,
+        cfg,
+        plan,
+        research_queue_busy=research_queue_busy,
+        space_pass_status=space_pass_status,
+        now_ts=now_ts,
+    )
     plan.extend(
         starbase_program.plan_starbase_program_actions(
             state,
