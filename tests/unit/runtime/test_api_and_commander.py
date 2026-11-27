@@ -9082,6 +9082,7 @@ class TestApiAndCommander(unittest.TestCase):
 
     def test_flight_expected_delivered_enrichment_planet_renaming_building_requests_and_v014_dashboard(self) -> None:
         import time as _time
+        from types import SimpleNamespace
         from backend.parsing.models import (
             GalaxySlot,
             InboxMessage,
@@ -9089,13 +9090,20 @@ class TestApiAndCommander(unittest.TestCase):
         )
 
         now_ts = _time.time()
-        with tempfile.TemporaryDirectory(prefix="si_api_rc_") as tmp:
+        fixed_state_clock = SimpleNamespace(monotonic=lambda: 10_000.0, time=_time.time, sleep=_time.sleep)
+        no_browser_calls = MagicMock(side_effect=AssertionError("unexpected browser snapshot fetch during cached test"))
+        with (
+            patch("backend.runtime.bridge.state_cache.time", fixed_state_clock),
+            tempfile.TemporaryDirectory(prefix="si_api_rc_") as tmp,
+        ):
             db_path = Path(tmp) / "rc.db"
             cfg_path = Path(tmp) / "config.json"
             bridge = GameApiBridge(
                 db_path=db_path,
                 config_path=cfg_path,
-                client_factory=lambda _port: MagicMock(),
+                log_dir=Path(tmp) / "logs",
+                client_factory=no_browser_calls,
+                ensure_session_fn=lambda: None,
             )
             try:
                 assert bridge._db is not None
@@ -9385,6 +9393,7 @@ class TestApiAndCommander(unittest.TestCase):
                 self.assertEqual(clr["name"], "Homeworld")
                 self.assertIsNone(clr["custom_name"])
                 self.assertNotIn("501", clr["custom_planet_names"])
+                no_browser_calls.assert_not_called()
             finally:
                 bridge.close()
 
