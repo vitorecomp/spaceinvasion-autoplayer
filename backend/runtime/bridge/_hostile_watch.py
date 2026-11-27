@@ -287,10 +287,28 @@ def read_client_snapshot_meta(client: object) -> tuple[bool | None, object, obje
     return (bonus_seen if isinstance(bonus_seen, bool) else None), bu_seen, tut_cap, obs_active
 
 
+def read_client_snapshot_fetch_flags(
+    client: object,
+    *,
+    requested_buildings: bool,
+    requested_research: bool,
+    requested_shipyard: bool,
+) -> tuple[bool, bool, bool]:
+    """Read actual panel fetch flags from ``client`` without ``getattr``, handling test doubles safely."""
+    try:
+        short_circuited = client.last_snapshot_short_circuited_for_hostile  # type: ignore[attr-defined]
+    except AttributeError:
+        short_circuited = False
+    if short_circuited is True:
+        return False, False, False
+    return requested_buildings, requested_research, requested_shipyard
+
+
 __all__ = [
     "apply_home_html_refresh",
     "hydrate_hostile_watch_payload",
     "maybe_record_client_tutorial_capture",
+    "read_client_snapshot_fetch_flags",
     "read_client_snapshot_flags",
     "read_client_snapshot_meta",
     "record_hostile_watch_and_alerts",

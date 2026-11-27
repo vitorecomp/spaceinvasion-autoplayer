@@ -9,34 +9,35 @@ from backend.core.model import GameState
 from backend.core.page_purpose import command_context
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit, post_gate_sync_scope
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
-from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._hostile_watch import (
     maybe_record_client_tutorial_capture,
-    read_client_snapshot_flags,
     read_client_snapshot_meta,
     record_hostile_watch_and_alerts,
     update_home_freshness_after_record,
 )
-from backend.runtime.bridge._state_freshness import should_fetch_home_page, should_fetch_safety_research
+from backend.runtime.bridge._state_freshness import should_fetch_home_page
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
     merge_economy_rates_for_ctx,
     refresh_raid_targets_for_ctx,
+    resolve_get_state_cache_hit,
     resolve_state_read_plan,
     run_post_snapshot_syncs,
-    run_post_state_record_syncs,
     sync_observed_active_planet_for_ctx,
 )
 from backend.runtime.bridge._state_offers import (
     carry_forward_prev_queues_and_metadata,
     enrich_raid_target_rows,
     merge_cached_offers_into_state,
+)
+from backend.runtime.bridge._tick_sync_budget import (
+    record_live_snapshot_and_post_syncs,
+    tick_sync_budget_scope,
 )
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.planet_names import PlanetNameService
@@ -301,15 +302,10 @@ class StateCacheService:
             if ctx.last_state is None:
                 ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
             now = time.monotonic()
-            safety_lab_pid = should_fetch_safety_research(ctx, now_mono=now) if include_buildings else None
-            if (
-                ctx.last_state is not None
-                and (now - ctx.last_snapshot_at) <= BridgeConstants.SNAPSHOT_CACHE_TTL_S
-                and (not include_buildings or ctx.last_buildings_fetched)
-                and safety_lab_pid is None
-                and (self.is_home_fresh(now) or ctx.last_state is not ctx.last_recorded_state_obj)
-                and not has_due_hostile_battle_sync(ctx)
-            ):
+            can_hit, safety_lab_pid = resolve_get_state_cache_hit(
+                ctx, include_buildings=include_buildings, now=now, home_fresh=self.is_home_fresh(now)
+            )
+            if can_hit and ctx.last_state is not None:
                 return self._serialize_enriched_state(self.refresh_cached_economy(ctx.last_state))
 
             eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit = resolve_state_read_plan(
@@ -342,7 +338,7 @@ class StateCacheService:
     ) -> GameState:
         ctx = self._ctx
         permit = post_gate_permit or PostGateSyncPermit()
-        with command_context("get_state", overwrite=False), post_gate_sync_scope(permit):
+        with command_context("get_state", overwrite=False), post_gate_sync_scope(permit), tick_sync_budget_scope():
             try:
                 with ctx.client_factory(ctx.debug_port) as client:
                     state = self.read_snapshot(
@@ -355,26 +351,18 @@ class StateCacheService:
                         priority="normal",
                         research_planet_id=research_planet_id,
                     )
-                    obs_active, obs_home = read_client_snapshot_flags(client)
-                    merged = self.record_state(
-                        state,
-                        fetched_buildings=include_buildings,
-                        fetched_research=need_research,
-                        fetched_shipyard=need_shipyard,
-                        fetched_home=bool(include_home and obs_home),
-                        observed_active_planet=obs_active,
-                    )
-                    return run_post_state_record_syncs(
+                    return record_live_snapshot_and_post_syncs(
                         ctx,
                         client,
-                        merged,
+                        state,
+                        requested_buildings=include_buildings,
+                        requested_research=need_research,
+                        requested_shipyard=need_shipyard,
+                        include_home=include_home,
                         fast_resume=fast_resume,
-                        include_buildings=include_buildings,
-                        need_research=need_research,
-                        need_shipyard=need_shipyard,
+                        permit=permit,
                         sync_spio_fn=self._on_sync_spio_if_unread,
                         record_state_fn=self.record_state,
-                        post_gate_permit=permit,
                         persist_runtime_fn=self._lifecycle.persist_runtime_state,
                     )
             except RateLimitError as exc:

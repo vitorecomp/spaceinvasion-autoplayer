@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from backend.combat.points import record_rank_snapshot
 from backend.core import catalog as game_data
+from backend.core.hostile_fast import has_active_hostile_attack, has_docked_hostile_escape_target
 from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
@@ -14,12 +15,12 @@ from backend.runtime.bridge._economy_rates import merge_economy_rates_with_heal
 from backend.runtime.bridge._gate_hygiene import (
     PostGateSyncPermit,
     build_post_gate_sync_eligibility,
-    consume_post_gate_tick_sync,
     has_post_gate_deferred_syncs,
     is_post_gate_sync_allowed,
     plan_post_gate_tick_sync,
 )
 from backend.runtime.bridge._helpers import safe_api_int
+from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
 from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
     should_fetch_home_page,
@@ -28,6 +29,7 @@ from backend.runtime.bridge._state_freshness import (
 )
 from backend.runtime.bridge._state_offers import enrich_raid_target_rows
 from backend.runtime.bridge._state_raid_targets import load_ranked_raid_targets_for_ctx
+from backend.runtime.bridge._tick_sync_budget import active_or_new_tick_sync_budget
 from backend.session.client import GameBrowserClient
 
 
@@ -40,8 +42,10 @@ def resolve_state_read_plan(
     fast_resume = is_post_gate_fast_resume(ctx)
     if fast_resume and can_use_fast_resume_planets_only(ctx):
         return False, False, False, False, True, PostGateSyncPermit()
-    eff_buildings = should_fetch_planet_buildings(ctx, include_buildings=include_buildings, now_mono=now)
     eff_home = should_fetch_home_page(ctx, now_mono=now)
+    if ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state):
+        return False, eff_home, False, False, fast_resume, PostGateSyncPermit()
+    eff_buildings = should_fetch_planet_buildings(ctx, include_buildings=include_buildings, now_mono=now)
     if fast_resume:
         return eff_buildings, eff_home, False, False, True, PostGateSyncPermit()
     if has_post_gate_deferred_syncs(ctx):
@@ -328,49 +332,36 @@ def run_post_snapshot_syncs(
 
     if is_post_gate_fast_resume(ctx):
         return
-    sync_universe_status_if_due(ctx, client, raw_snap, priority=priority)
-    sync_alien_status_if_due(ctx, client, raw_snap, priority=priority)
+    budget = active_or_new_tick_sync_budget()
+    if has_active_hostile_attack(raw_snap):
+        budget.mark_hostile()
+        return
+    budget.run_panel(ctx, raw_snap, lambda: sync_universe_status_if_due(ctx, client, raw_snap, priority=priority))
+    budget.run_panel(ctx, raw_snap, lambda: sync_alien_status_if_due(ctx, client, raw_snap, priority=priority))
     if is_post_gate_sync_allowed("merchant"):
-        sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority)
-    if is_post_gate_sync_allowed("teleporter"):
-        sync_teleporter_status_if_due(ctx, client, raw_snap, priority=priority)
-
-
-def run_post_state_record_syncs(
-    ctx: BridgeContext,
-    client: GameBrowserClient,
-    merged: GameState,
-    *,
-    fast_resume: bool,
-    include_buildings: bool,
-    need_research: bool,
-    need_shipyard: bool,
-    sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
-    record_state_fn: Callable[..., GameState],
-    post_gate_permit: PostGateSyncPermit | None = None,
-    persist_runtime_fn: Callable[[], None] | None = None,
-) -> GameState:
-    """Run unread-spio & space-pass syncs normally, or skip extra page loads while fast-resume is armed."""
-    if fast_resume:
-        return merged
-    if sync_spio_fn is not None and sync_spio_fn(client, merged, "normal") > 0:
-        merged = record_state_fn(
-            merged,
-            fetched_buildings=include_buildings,
-            fetched_research=need_research,
-            fetched_shipyard=need_shipyard,
-            fetched_home=False,
-            observed_active_planet=False,
-            update_snapshot_ts=False,
+        budget.run_panel(
+            ctx,
+            raw_snap,
+            lambda: sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority),
+            counts_toward_panel_cap=False,
         )
-    from backend.runtime.bridge._space_pass import sync_space_pass_if_due
-    from backend.runtime.bridge.specialization import sync_specialization_if_due
+    if is_post_gate_sync_allowed("teleporter"):
+        budget.run_panel(ctx, raw_snap, lambda: sync_teleporter_status_if_due(ctx, client, raw_snap, priority=priority))
 
-    if is_post_gate_sync_allowed("space_pass"):
-        sync_space_pass_if_due(ctx, client, priority="normal")
-    sync_specialization_if_due(ctx, client, merged, priority="normal")
-    if post_gate_permit is not None and post_gate_permit.active:
-        consume_post_gate_tick_sync(ctx, post_gate_permit)
-        if persist_runtime_fn is not None:
-            persist_runtime_fn()
-    return merged
+
+def resolve_get_state_cache_hit(
+    ctx: BridgeContext, *, include_buildings: bool, now: float, home_fresh: bool
+) -> tuple[bool, int | None]:
+    """Return `(can_serve_cached, safety_lab_pid)` for `StateCacheService.get_state`."""
+    safety_lab_pid = should_fetch_safety_research(ctx, now_mono=now) if include_buildings else None
+    cached_state = ctx.last_state
+    if cached_state is None:
+        return False, safety_lab_pid
+    can_hit = (
+        (now - ctx.last_snapshot_at) <= BridgeConstants.SNAPSHOT_CACHE_TTL_S
+        and (not include_buildings or ctx.last_buildings_fetched or has_docked_hostile_escape_target(cached_state))
+        and safety_lab_pid is None
+        and (home_fresh or cached_state is not ctx.last_recorded_state_obj)
+        and not has_due_hostile_battle_sync(ctx)
+    )
+    return can_hit, safety_lab_pid

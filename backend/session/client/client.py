@@ -175,6 +175,10 @@ class GameBrowserClient(ClientCompatMixin):
         self._state.last_snapshot_observed_active_planet = value
 
     @property
+    def last_snapshot_short_circuited_for_hostile(self) -> bool:
+        return self._state.last_snapshot_short_circuited_for_hostile
+
+    @property
     def last_home_daily_bonus_present(self) -> bool | None:
         return self._state.last_home_daily_bonus_present
 
@@ -217,11 +221,7 @@ class GameBrowserClient(ClientCompatMixin):
             )
         driver = attach_chrome_driver(port=port, timeout=timeout, host=host)
         return cls(
-            driver,
-            detach_on_close=True,
-            timeout=timeout,
-            page_limiter=page_limiter,
-            max_limiter_wait=max_limiter_wait,
+            driver, detach_on_close=True, timeout=timeout, page_limiter=page_limiter, max_limiter_wait=max_limiter_wait
         )
 
     def __enter__(self) -> GameBrowserClient:
@@ -383,12 +383,7 @@ class GameBrowserClient(ClientCompatMixin):
         note_requested_page("current_frame", overwrite=False)
         return self._frames.page_source_safe()
 
-    def read_page_frames(
-        self,
-        *,
-        frame: str | None = None,
-        include_html: bool = False,
-    ) -> PageFramesSnapshot:
+    def read_page_frames(self, *, frame: str | None = None, include_html: bool = False) -> PageFramesSnapshot:
         """Return frame summaries (and optional HTML) while leaving frame focus unchanged."""
         return self._frames.read_page_frames(frame=frame, include_html=include_html)
 

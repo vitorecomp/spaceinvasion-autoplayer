@@ -8,6 +8,7 @@ from dataclasses import replace
 import logging
 import time
 
+from backend.core.hostile_fast import is_urgent_hostile_escape_command
 from backend.core.model import FleetAlert, GameState, PlannedAction, QueueJob, SpeedBonusStatus, TutorialStatus
 from backend.parsing import home_origin_coords, parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
@@ -138,7 +139,13 @@ class BrowserCommandSession:
             observed_active_planet=obs_active,
         )
 
-    def resolve_fleet_command_state(self, target_pid: int | None, *, is_spy: bool) -> GameState:
+    def resolve_fleet_command_state(
+        self,
+        target_pid: int | None,
+        *,
+        is_spy: bool,
+        allow_warm_hostile: bool = False,
+    ) -> GameState:
         """Resolve state cheaply for fleet commands, falling back to lightweight overview read on cold start."""
         ctx = self._bridge.ctx
         sc = self._bridge.state_cache
@@ -158,7 +165,8 @@ class BrowserCommandSession:
             is_warm = (self.now_mono - ctx.last_snapshot_at) <= 15.0
             is_cross = target_pid is not None and target_pid != ctx.last_state.active_planet_id
             unconfirmed_multi = not ctx.active_planet_confirmed and len(ctx.last_state.planets) > 1
-            if is_warm or is_cross or unconfirmed_multi or (is_spy and target_pid is None):
+            urgent_warm = allow_warm_hostile and is_urgent_hostile_escape_command(ctx.last_state, target_pid)
+            if is_warm or is_cross or unconfirmed_multi or urgent_warm or (is_spy and target_pid is None):
                 return sc.refresh_cached_economy(ctx.last_state)
             return self.cached_or_fetch(
                 include_buildings=False,

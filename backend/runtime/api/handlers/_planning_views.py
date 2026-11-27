@@ -7,15 +7,34 @@ from dataclasses import dataclass
 
 from backend.combat.points import build_combat_overview
 from backend.core.config import normalize_planner_mode
+from backend.core.hostile_fast import has_active_hostile_attack, has_docked_hostile_escape_target
+from backend.core.model import GameState
 from backend.planner.eta import build_buildings_eta
 from backend.planner.graph import build_action_graph, merge_strategy_config_overrides
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
+from backend.runtime.bridge._gate_hygiene import (
+    PostGateSyncPermit,
+    consume_post_gate_tick_sync,
+    is_post_gate_sync_allowed,
+)
 from backend.runtime.bridge._helpers import parse_command_int, redact_api_payload, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._helpers_validation import validate_config_patch
+from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
+from backend.runtime.bridge._space_pass import sync_space_pass_if_due
+from backend.runtime.bridge._state_freshness import (
+    should_fetch_home_page,
+    should_fetch_planet_buildings,
+    should_fetch_safety_research,
+)
+from backend.runtime.bridge._tick_sync_budget import TickSyncBudget
+from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
+from backend.session.client import GameBrowserClient
 
 
 @dataclass(frozen=True)
@@ -235,3 +254,114 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
 
     with bridge.ctx.lock:
         return run_browser_command(bridge, "combat_overview", {"refresh": params.refresh}, _run_live)
+
+
+def resolve_plan_fetch_flags(
+    ctx: BridgeContext,
+    *,
+    force_refresh: bool,
+    now_mono: float,
+) -> tuple[bool, bool, bool, int | None]:
+    """Return `(fast_resume, inc_buildings, inc_home, safety_research_pid)` for `plan`."""
+    fast_resume = is_post_gate_fast_resume(ctx)
+    planets_only = fast_resume and not force_refresh and can_use_fast_resume_planets_only(ctx)
+    hostile_docked = (
+        not force_refresh and ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state)
+    )
+    inc_b = (
+        False
+        if (planets_only or hostile_docked)
+        else (True if force_refresh else should_fetch_planet_buildings(ctx, include_buildings=True, now_mono=now_mono))
+    )
+    inc_h = False if planets_only else (True if force_refresh else should_fetch_home_page(ctx, now_mono=now_mono))
+    safety_pid = None if (planets_only or hostile_docked) else should_fetch_safety_research(ctx, now_mono=now_mono)
+    return fast_resume, inc_b, inc_h, safety_pid
+
+
+def resolve_tick_once_fetch_flags(
+    ctx: BridgeContext,
+    *,
+    fast_resume: bool,
+    permit: PostGateSyncPermit,
+    now_mono: float,
+) -> tuple[bool, bool, bool, bool]:
+    """Return `(inc_buildings, inc_home, inc_research, inc_shipyard)` for `tick_once`."""
+    planets_only = fast_resume and can_use_fast_resume_planets_only(ctx)
+    hostile_docked = ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state)
+    inc_b = (
+        False
+        if (planets_only or hostile_docked)
+        else should_fetch_planet_buildings(ctx, include_buildings=True, now_mono=now_mono)
+    )
+    inc_h = False if planets_only else should_fetch_home_page(ctx, now_mono=now_mono)
+    inc_r = (
+        False
+        if (fast_resume or hostile_docked)
+        else (
+            permit.allowed_sync == "research"
+            if permit.active
+            else (
+                ctx.last_research_sync_at <= 0.0
+                or (now_mono - ctx.last_research_sync_at) >= BridgeConstants.RESEARCH_SYNC_TTL_S
+            )
+        )
+    )
+    inc_s = (
+        False if (fast_resume or hostile_docked) else (permit.allowed_sync == "shipyard" if permit.active else False)
+    )
+    return inc_b, inc_h, inc_r, inc_s
+
+
+def run_tick_once_post_syncs(
+    bridge: BrowserBridgeFacade,
+    client: GameBrowserClient,
+    state: GameState,
+    *,
+    fast_resume: bool,
+    act_r: bool,
+    act_s: bool,
+    dry_run: bool,
+    permit: PostGateSyncPermit,
+    budget: TickSyncBudget,
+) -> GameState:
+    """Run budgeted post-snapshot spio/panel syncs for `tick_once`, skipping when hostile."""
+    ctx = bridge.ctx
+    if fast_resume or has_active_hostile_attack(state):
+        return state
+    if budget.run_messages(ctx, state, lambda: bridge.sync_spio_if_unread(client, state, priority="normal")) > 0:
+        state = bridge.state_cache.record_state(
+            state,
+            fetched_buildings=ctx.last_buildings_fetched,
+            fetched_research=act_r,
+            fetched_shipyard=act_s,
+            fetched_home=False,
+            observed_active_planet=False,
+            update_snapshot_ts=False,
+        )
+    if not dry_run and not has_active_hostile_attack(state):
+        from backend.runtime.bridge.specialization import sync_specialization_if_due
+
+        sp_read = bool(
+            is_post_gate_sync_allowed("space_pass")
+            and budget.run_panel(
+                ctx,
+                state,
+                lambda: sync_space_pass_if_due(ctx, client, priority="normal"),
+                counts_toward_panel_cap=False,
+            )
+        )
+        spec_read = budget.run_panel(
+            ctx, state, lambda: sync_specialization_if_due(ctx, client, state, priority="normal")
+        )
+        tp_read = bool(
+            is_post_gate_sync_allowed("teleporter")
+            and budget.run_panel(
+                ctx, state, lambda: sync_teleporter_status_if_due(ctx, client, state, priority="normal")
+            )
+        )
+        if sp_read or spec_read or tp_read:
+            bridge.publish_snapshot()
+    if permit.active:
+        consume_post_gate_tick_sync(ctx, permit)
+        bridge.lifecycle.persist_runtime_state()
+    return state

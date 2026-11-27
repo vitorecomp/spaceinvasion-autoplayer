@@ -10,6 +10,7 @@ from typing import cast
 from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.common.by import By
 
+from backend.core.hostile_fast import has_docked_hostile_escape_target
 from backend.core.page_purpose import note_requested_page
 from backend.parsing._header import parse_header_unread_counts
 from backend.parsing.account_pages import parse_daily_login_bonus
@@ -33,11 +34,8 @@ from backend.session.client._protocols import (
     safe_positive_timeout,
 )
 from backend.session.client._reader_enrich import (
-    apply_passive_metal_ticker,
-    enrich_buildings,
     enrich_economy,
-    enrich_research,
-    enrich_shipyard,
+    enrich_snapshot_panels,
     extract_selected_planet_id,
 )
 from backend.session.client._state import ClientSessionState
@@ -307,6 +305,7 @@ class StateSnapshotReader:
         research_planet_id: int | None = None,
     ) -> GameState:
         """Collect an empire snapshot across `F_planets`, `F_Navi`, and `F_Hauptframe`."""
+        self._state.reset_snapshot_fetch_flags()
         if ensure_in_game_fn is not None:
             call_with_optional_priority(ensure_in_game_fn, priority=priority)
         else:
@@ -320,6 +319,9 @@ class StateSnapshotReader:
         tutorial, active_pid, speedup, speed_bonus, newbie, queues, alerts = self._parse_home_fields(
             home_html, raw_main_html, main_url, state.planets
         )
+        if has_docked_hostile_escape_target(replace(state, fleet_alerts=alerts)):
+            self._state.last_snapshot_short_circuited_for_hostile = True
+            include_buildings = include_economy = include_research = include_shipyard = return_home = False
 
         merged_queues = list(queues)
         planets = list(state.planets)
@@ -327,46 +329,29 @@ class StateSnapshotReader:
         active_idx: int | None = next(
             (i for i, p in enumerate(planets) if p.planet_id == target_pid), 0 if planets else None
         )
-
-        b_html = ""
-        if include_buildings and planets and active_idx is not None:
-            b_html, active_pid, active_idx, merged_queues, tutorial = enrich_buildings(
-                self._state,
-                self._frames,
-                planets,
-                active_pid,
-                active_idx,
-                main_url,
-                raw_main_html,
-                include_home=include_home,
-                has_portal_redirect=has_portal_redirect,
-                priority=priority,
-                merged_queues=merged_queues,
-                tutorial=tutorial,
-            )
-
-        apply_passive_metal_ticker(planets, active_idx, b_html, home_html, raw_main_html, main_url)
-        if include_economy:
-            active_pid, active_idx = self._enrich_economy_step(planets, active_pid, active_idx, priority)
-
-        research_offers = state.research_offers
-        if include_research:
-            research_offers, active_pid, active_idx, merged_queues = enrich_research(
-                self._frames,
-                state,
-                planets,
-                active_pid,
-                active_idx,
-                priority=priority,
-                merged_queues=merged_queues,
-                tutorial=tutorial,
-                research_planet_id=research_planet_id,
-            )
-        if include_shipyard:
-            active_pid, active_idx = enrich_shipyard(self._frames, planets, active_pid, active_idx, priority=priority)
-        if return_home and (include_buildings or include_research or include_shipyard or include_economy):
-            self._frames.navigate_menu("internalHome", priority=priority)
-
+        b_html, active_pid, active_idx, merged_queues, tutorial, research_offers = enrich_snapshot_panels(
+            self._state,
+            self._frames,
+            state,
+            planets,
+            active_pid,
+            active_idx,
+            main_url,
+            raw_main_html,
+            home_html,
+            include_home=include_home,
+            has_portal_redirect=has_portal_redirect,
+            include_buildings=include_buildings,
+            include_economy=include_economy,
+            include_research=include_research,
+            include_shipyard=include_shipyard,
+            return_home=return_home,
+            priority=priority,
+            merged_queues=merged_queues,
+            tutorial=tutorial,
+            research_planet_id=research_planet_id,
+            enrich_economy_fn=self._enrich_economy_step,
+        )
         unread = _merge_header_unread(unread, b_html or home_html or raw_main_html)
 
         self._state.last_snapshot_observed_active_planet = active_pid is not None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 import re
 
@@ -325,3 +326,70 @@ def enrich_shipyard(
         ship_offers = parse_unit_factory_page(wf_html, unit_type="ship", owned_counts=active_p.ships)
         planets[active_idx] = replace(planets[active_idx], ship_offers=ship_offers)
     return active_pid, active_idx
+
+
+def enrich_snapshot_panels(
+    session_state: ClientSessionState,
+    frames: FrameNavigator,
+    state: GameState,
+    planets: list[PlanetState],
+    active_pid: int | None,
+    active_idx: int | None,
+    main_url: str,
+    raw_main_html: str,
+    home_html: str,
+    *,
+    include_home: bool,
+    has_portal_redirect: bool,
+    include_buildings: bool,
+    include_economy: bool,
+    include_research: bool,
+    include_shipyard: bool,
+    return_home: bool,
+    priority: str,
+    merged_queues: list[QueueJob],
+    tutorial: TutorialStatus | None,
+    research_planet_id: int | None,
+    enrich_economy_fn: Callable[[list[PlanetState], int | None, int | None, str], tuple[int | None, int | None]],
+) -> tuple[str, int | None, int | None, list[QueueJob], TutorialStatus | None, tuple[ResearchOffer, ...]]:
+    """Run requested panel enrichments (buildings/economy/research/shipyard) after home context load."""
+    b_html = ""
+    if include_buildings and planets and active_idx is not None:
+        b_html, active_pid, active_idx, merged_queues, tutorial = enrich_buildings(
+            session_state,
+            frames,
+            planets,
+            active_pid,
+            active_idx,
+            main_url,
+            raw_main_html,
+            include_home=include_home,
+            has_portal_redirect=has_portal_redirect,
+            priority=priority,
+            merged_queues=merged_queues,
+            tutorial=tutorial,
+        )
+        session_state.last_snapshot_fetched_buildings = True
+    apply_passive_metal_ticker(planets, active_idx, b_html, home_html, raw_main_html, main_url)
+    if include_economy:
+        active_pid, active_idx = enrich_economy_fn(planets, active_pid, active_idx, priority)
+    research_offers: tuple[ResearchOffer, ...] = state.research_offers
+    if include_research:
+        research_offers, active_pid, active_idx, merged_queues = enrich_research(
+            frames,
+            state,
+            planets,
+            active_pid,
+            active_idx,
+            priority=priority,
+            merged_queues=merged_queues,
+            tutorial=tutorial,
+            research_planet_id=research_planet_id,
+        )
+        session_state.last_snapshot_fetched_research = True
+    if include_shipyard:
+        active_pid, active_idx = enrich_shipyard(frames, planets, active_pid, active_idx, priority=priority)
+        session_state.last_snapshot_fetched_shipyard = True
+    if return_home and (include_buildings or include_research or include_shipyard or include_economy):
+        frames.navigate_menu("internalHome", priority=priority)
+    return b_html, active_pid, active_idx, merged_queues, tutorial, research_offers

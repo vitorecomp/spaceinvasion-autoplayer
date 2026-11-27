@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from backend.core.coercion import coerce_int
+from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
-from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
+from backend.core.hostile_alerts import effective_now_ts, is_hostile_attack_alert, resolve_hostile_locked_planet_ids
+from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import FleetAlert, GameState, PlannedAction
 from backend.core.standing_save import is_standing_save_action
 from backend.runtime.commander._types import GameStateCmdLike
@@ -108,3 +110,80 @@ def select_tick_candidate(
         hostile_locked_pids=locked_pids,
         hostile_locked_coords=locked_coords,
     )
+
+
+def has_ready_p0_escape_in_actions(
+    actions: Sequence[PlannedAction],
+    attempted_keys: Collection[tuple[str, int, int | None, int | None, str]] | None = None,
+) -> bool:
+    """Return True when ``actions`` already holds an unattempted executable P0 ``ESCAPE_FLIGHT``."""
+    from backend.runtime.commander._executor_plan import action_dedup_key
+
+    return any(
+        act.priority == "P0"
+        and act.kind == "ESCAPE_FLIGHT"
+        and act.executable_now
+        and (attempted_keys is None or action_dedup_key(act) not in attempted_keys)
+        for act in actions
+    )
+
+
+def build_urgent_p0_escape_actions(
+    state: GameStateCmdLike,
+    cfg: StrategyConfig,
+    *,
+    active_fsc: Mapping[int, float] | None = None,
+    manual_queue: Sequence[Mapping[str, object]] | None = None,
+    attempted_keys: Collection[tuple[str, int, int | None, int | None, str]] | None = None,
+    now_ts: float | None = None,
+) -> list[PlannedAction]:
+    """Plan urgent P0 hostile escapes locally from cached ship counts before any remote ``plan`` RPC."""
+    if not isinstance(state, GameState):
+        return []
+    eff_now = effective_now_ts(state, now_ts=now_ts)
+    if not has_active_hostile_attack(state, now_ts=eff_now):
+        return []
+    active_p = state.active_planet() or (state.planets[0] if state.planets else None)
+    if active_p is None:
+        return []
+    from backend.planner.heuristics import merge_manual_queue_actions
+    from backend.planner.heuristics._assembly_guards import append_hostile_escape_actions
+    from backend.runtime.commander.payloads import hold_busy_fleet_slots
+
+    p0_actions: list[PlannedAction] = []
+    append_hostile_escape_actions(state, active_p, cfg, p0_actions, now_ts=eff_now)
+    if manual_queue:
+        p0_mq = [
+            item
+            for item in manual_queue
+            if isinstance(item, Mapping)
+            and str(item.get("kind") or "").strip().upper() == "ESCAPE_FLIGHT"
+            and str(item.get("priority") or "").strip().upper() == "P0"
+        ]
+        if p0_mq:
+            p0_actions, _ = merge_manual_queue_actions(state, p0_actions, p0_mq, config=cfg)
+    held = hold_busy_fleet_slots(p0_actions, dict(active_fsc or {}), re_sort_priority=False)
+    return list(held) if has_ready_p0_escape_in_actions(held, attempted_keys) else []
+
+
+def prepare_urgent_tick_actions(
+    state: GameStateCmdLike,
+    actions: list[PlannedAction],
+    cfg: StrategyConfig,
+    active_fsc: Mapping[int, float],
+    cur_mq: Sequence[Mapping[str, object]] | None,
+    attempted_keys: set[tuple[str, int, int | None, int | None, str]],
+    *,
+    acted: int,
+    max_actions: int,
+) -> tuple[list[PlannedAction], bool]:
+    """Ensure any newly detected ready P0 escape overrides pending actions and ``only_parallel``."""
+    if not has_ready_p0_escape_in_actions(actions, attempted_keys):
+        urgent_mid = build_urgent_p0_escape_actions(
+            state, cfg, active_fsc=active_fsc, manual_queue=cur_mq, attempted_keys=attempted_keys
+        )
+        if urgent_mid:
+            actions = urgent_mid
+    has_urgent = has_ready_p0_escape_in_actions(actions, attempted_keys)
+    only_parallel = acted >= max_actions and not (has_urgent and max_actions > 1)
+    return actions, only_parallel
