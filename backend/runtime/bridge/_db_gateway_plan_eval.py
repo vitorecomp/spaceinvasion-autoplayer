@@ -9,6 +9,7 @@ from backend.core import catalog as game_data
 from backend.db.queries import (
     query_commander_flow_metrics,
     query_discovery_refusal_state,
+    query_executed_escape_actions,
     query_galaxy_scan_count_since,
     query_hub_ship_inflow_hourly,
     query_latest_runtime_event,
@@ -156,6 +157,30 @@ class _PlanEvalGatewayMixin(_GatewayCore):
         eff_now = float(now_ts) if now_ts is not None else time.time()
         with self._store.session() as session:
             return query_discovery_refusal_state(session, now=eff_now)
+
+    def get_executed_escape_actions(
+        self,
+        *,
+        since_ts: float,
+        until_ts: float | None = None,
+        limit: int = 40,
+    ) -> list[dict[str, object]]:
+        """Return recent executed live `ESCAPE_FLIGHT` records (newest first) for loss-alert context."""
+        with self._store.session() as session:
+            rows = query_executed_escape_actions(session, since_ts=since_ts, until_ts=until_ts, limit=limit)
+        return [
+            {
+                "id": game_data.cap_json_int(r.id),
+                "ts": r.ts,
+                "priority": _clean_str(r.priority, 16),
+                "planet_id": game_data.cap_json_int(r.planet_id) if r.planet_id is not None else None,
+                "planet_coords": _clean_str(r.planet_coords, 32),
+                "target_name": _clean_str(r.target_name, 120),
+                "reason": _clean_str(r.reason, 300),
+                "message": _clean_str(r.message, 300),
+            }
+            for r in rows
+        ]
 
     def get_hub_ship_inflow(self, *, hub_planet_id: int, since_ts: float, until_ts: float) -> HubShipInflowSeries:
         """Return the hub's hourly realized net-for-ships inflow series (in-flight cargo counted as stock)."""

@@ -78,6 +78,7 @@ def _dispatch_inbox_category(
     subject: str,
     f_low: str,
     norm_coords: str,
+    raw_first_coords: str,
     exclude_coords: Collection[str],
     body_complete: bool,
     bsum_el: Tag | None,
@@ -111,12 +112,17 @@ def _dispatch_inbox_category(
     if is_counter_spy:
         return "counter_spy", norm_coords, {"coords": norm_coords}, None
     if is_battle:
-        return (
-            "battle_report",
-            norm_coords,
-            parse_battle_report_data(block_html, body_for_parse, low, bsum_el, battle_json_el, norm_coords),
-            None,
+        # Preserve defender target coords on own-planet defense reports (never overwrite via exclude_coords).
+        battle_data = parse_battle_report_data(
+            block_html,
+            body_for_parse,
+            low,
+            bsum_el,
+            battle_json_el,
+            raw_first_coords or norm_coords,
         )
+        bat_coords = str(battle_data.get("coords") or raw_first_coords or norm_coords)
+        return ("battle_report", bat_coords, battle_data, None)
     if is_recycle:
         upd_coords, rec_data = parse_recycle_report_data(subject, body_for_parse, norm_coords, exclude_coords)
         return "recycle_report", upd_coords, rec_data, None
@@ -188,7 +194,8 @@ def _classify_and_parse_inbox_block(
     body_for_parse = inner_body if inner_body else text
 
     coords_raw = extract_spy_coords(body_for_parse) or extract_spy_coords(text) or extract_spy_link_coords(soup)
-    norm_coords = normalize_coord_triple(coords_raw)
+    raw_first_coords = normalize_coord_triple(coords_raw)
+    norm_coords = raw_first_coords
     if norm_coords and norm_coords in exclude_coords:
         for m_br in SPY_BRACKETED_COORDS_RE.finditer(body_for_parse):
             cand_n = normalize_coord_triple(f"{m_br.group(1)}:{m_br.group(2)}:{m_br.group(3)}")
@@ -205,6 +212,7 @@ def _classify_and_parse_inbox_block(
         subject=subject,
         f_low=f_low,
         norm_coords=norm_coords,
+        raw_first_coords=raw_first_coords,
         exclude_coords=exclude_coords,
         body_complete=body_complete,
         bsum_el=soup.select_one("[data-bsum]"),

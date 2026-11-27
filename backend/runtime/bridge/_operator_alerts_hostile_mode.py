@@ -260,10 +260,9 @@ def build_urgent_unescaped_alert_text(
     return title, body
 
 
-def step_attack_alert_landed(
+def maybe_append_urgent_unescaped_alert(
     ctx: BridgeContext,
-    hostile_alerts: dict[str, dict[str, object]],
-    wkey: str,
+    ent: dict[str, object],
     alert: FleetAlert,
     *,
     state: GameState | None,
@@ -273,38 +272,26 @@ def step_attack_alert_landed(
     utc_str: str,
     outgoing: list[tuple[str, str]],
 ) -> bool:
-    """Advance ``landed`` mode tracking for one non-harmless inbound attack; fire once if <5m unescaped."""
-    if is_harmless_enemy_alert(alert) or not configured:
+    """Append one-shot ``all``-mode urgent alert when an attack is <5m out and P0 escape could not launch."""
+    if is_harmless_enemy_alert(alert) or not configured or bool(ent.get("urgent_alerted")):
         return False
-    changed = False
-    ent = hostile_alerts.get(wkey)
-    if ent is None:
-        ent = {
-            "started_ts": round(eff_now, 3),
-            "last_alert_ts": round(eff_now, 3),
-            "reminders_sent": 0,
-            "urgent_alerted": False,
-        }
-        hostile_alerts[wkey] = ent
-        changed = True
-    if not bool(ent.get("urgent_alerted")):
-        unescaped_reason = build_unescaped_attack_reason(ctx, state, alert, eff_now=eff_now)
-        if unescaped_reason is not None:
-            ent["urgent_alerted"] = True
-            ent["last_alert_ts"] = round(eff_now, 3)
-            outgoing.append(
-                build_urgent_unescaped_alert_text(
-                    ctx,
-                    state,
-                    alert,
-                    escape_reason=unescaped_reason,
-                    eff_now=eff_now,
-                    uni_label=uni_label,
-                    utc_str=utc_str,
-                )
-            )
-            changed = True
-    return changed
+    unescaped_reason = build_unescaped_attack_reason(ctx, state, alert, eff_now=eff_now)
+    if unescaped_reason is None:
+        return False
+    ent["urgent_alerted"] = True
+    ent["last_alert_ts"] = round(eff_now, 3)
+    outgoing.append(
+        build_urgent_unescaped_alert_text(
+            ctx,
+            state,
+            alert,
+            escape_reason=unescaped_reason,
+            eff_now=eff_now,
+            uni_label=uni_label,
+            utc_str=utc_str,
+        )
+    )
+    return True
 
 
 __all__ = [
@@ -315,7 +302,7 @@ __all__ = [
     "format_berlin_clock",
     "format_planned_escape_clause",
     "hydrate_hostile_alert_state",
+    "maybe_append_urgent_unescaped_alert",
     "resolve_alert_planet",
     "resolve_operator_alert_hostile_mode",
-    "step_attack_alert_landed",
 ]

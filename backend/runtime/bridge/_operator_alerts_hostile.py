@@ -15,8 +15,8 @@ from backend.runtime.bridge._operator_alerts_hostile_mode import (
     format_berlin_clock,
     format_planned_escape_clause,
     hydrate_hostile_alert_state,
+    maybe_append_urgent_unescaped_alert,
     resolve_operator_alert_hostile_mode,
-    step_attack_alert_landed,
 )
 from backend.runtime.bridge._operator_alerts_text import (
     AlertRuntimeState,
@@ -104,22 +104,24 @@ def _step_attack_alert_all(
     outgoing: list[tuple[str, str]],
 ) -> bool:
     prev_ent = rt.hostile_alerts.get(wkey)
+    changed = False
     if prev_ent is None:
         if not configured:
             return False
-        rt.hostile_alerts[wkey] = {
+        prev_ent = {
             "started_ts": round(eff_now, 3),
             "last_alert_ts": round(eff_now, 3),
             "reminders_sent": 0,
             "urgent_alerted": False,
         }
+        rt.hostile_alerts[wkey] = prev_ent
         outgoing.append(
             build_hostile_fleet_alert_text(
                 ctx, state, alert, phase="detected", eff_now=eff_now, uni_label=uni_label, utc_str=utc_str
             )
         )
-        return True
-    if configured and repeat_min > 0:
+        changed = True
+    elif configured and repeat_min > 0:
         last_ts = safe_api_float(prev_ent.get("last_alert_ts"), safe_api_float(prev_ent.get("started_ts"), eff_now))
         if (eff_now - last_ts) >= (repeat_min * 60.0):
             prev_ent["last_alert_ts"] = round(eff_now, 3)
@@ -129,8 +131,20 @@ def _step_attack_alert_all(
                     ctx, state, alert, phase="reminder", eff_now=eff_now, uni_label=uni_label, utc_str=utc_str
                 )
             )
-            return True
-    return False
+            changed = True
+    if maybe_append_urgent_unescaped_alert(
+        ctx,
+        prev_ent,
+        alert,
+        state=state,
+        configured=configured,
+        eff_now=eff_now,
+        uni_label=uni_label,
+        utc_str=utc_str,
+        outgoing=outgoing,
+    ):
+        changed = True
+    return changed
 
 
 def _step_enemy_spy_alerts(
@@ -173,28 +187,10 @@ def _step_attack_map(
     utc_str: str,
     outgoing: list[tuple[str, str]],
 ) -> bool:
-    if mode == "off":
+    if mode in ("off", "landed"):
         return False
     changed = False
     for wkey, alert in attack_by_key.items():
-        step_fn = step_attack_alert_landed if mode == "landed" else None
-        if step_fn is not None:
-            changed = (
-                step_fn(
-                    ctx,
-                    rt.hostile_alerts,
-                    wkey,
-                    alert,
-                    state=state,
-                    configured=configured,
-                    eff_now=eff_now,
-                    uni_label=uni_label,
-                    utc_str=utc_str,
-                    outgoing=outgoing,
-                )
-                or changed
-            )
-            continue
         changed = (
             _step_attack_alert_all(
                 ctx,

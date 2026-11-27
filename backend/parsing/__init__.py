@@ -7,6 +7,7 @@ Never imports ``combat``, ``db``, ``planner``, ``session``, or ``runtime``.
 from __future__ import annotations
 
 from backend.parsing._header import parse_header_resources, parse_header_unread_counts
+from backend.parsing._inbox_battle_details import classify_battle_report_defender_role
 from backend.parsing._universe_events import parse_universe_events
 from backend.parsing.account_pages import (
     parse_daily_login_bonus,
@@ -205,6 +206,7 @@ __all__ = [
     "TutorialTask",
     "UnitOffer",
     "build_tutorial_escape_capture",
+    "classify_battle_report_defender_role",
     "decode_merchant_target_id",
     "empty_game_statistics",
     "encode_merchant_target_id",

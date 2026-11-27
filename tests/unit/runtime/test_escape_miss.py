@@ -478,7 +478,7 @@ def test_phone_alert_deferred_escape_and_defense_battle_report_plus_recalled_eve
             clock.advance(600.0)
             bridge.state_cache.record_state(replace(st, fleet_alerts=(), timestamp=clock()), fetched_home=True)
 
-            # Defense battle report alert (deduped by msg_uid).
+            # 0-loot defense battle report -> writes `attack_loss` event + console notification, 0 phone alerts.
             bat_msg = InboxMessage(
                 msg_uid="bat:def:991",
                 server_msg_id="991",
@@ -495,14 +495,40 @@ def test_phone_alert_deferred_escape_and_defense_battle_report_plus_recalled_eve
                     "rounds": 2,
                     "defender_lost_spice": 0,
                     "attacker_lost_spice": 120000,
+                    "loot": {},
                     "loot_spice_eq": 0.0,
                 },
             )
             sent = notify_defense_battle_report(bridge.ctx, msg=bat_msg, defense_coords="02:379:04", state=st)
-            assert sent == 1
+            assert sent == 0
+            assert len(calls) == 1
+            # Repeat dedupe + >1M loss sends 1 low-priority phone alert.
+            big_loss_msg = InboxMessage(
+                msg_uid="bat:def:992",
+                server_msg_id="992",
+                folder_type="battle",
+                category="battle_report",
+                coords="02:379:04",
+                msg_date_text="2026-11-26 09:05:00",
+                subject="Combat report [02:379:04]",
+                parsed_data={
+                    "battle_id": "992",
+                    "coords": "02:379:04",
+                    "attacker": "FarFoe",
+                    "defender": "Hero",
+                    "outcome": "win",
+                    "rounds": 2,
+                    "defender_lost_spice": 0,
+                    "attacker_lost_spice": 0,
+                    "loot": {"pig_iron": 600_000, "metal": 500_000},
+                    "loot_spice_eq": 300_000.0,
+                },
+            )
+            sent_big = notify_defense_battle_report(bridge.ctx, msg=big_loss_msg, defense_coords="02:379:04", state=st)
+            assert sent_big == 1
             assert len(calls) == 2
-            assert "Defended (attacker repelled)" in str(calls[1]["message"])
-            assert "120,000 Spice-eq" in str(calls[1]["message"])
+            assert calls[1]["priority"] == "low"
+            assert "FarFoe" in str(calls[1]["message"])
         finally:
             bridge.close()
 
@@ -510,6 +536,8 @@ def test_phone_alert_deferred_escape_and_defense_battle_report_plus_recalled_eve
         ev_rows = conn.execute(
             "SELECT details_json FROM runtime_events WHERE kind = 'hostile_alert_resolved' ORDER BY id ASC"
         ).fetchall()
+        loss_ev_cnt = int(conn.execute("SELECT COUNT(*) FROM runtime_events WHERE kind = 'attack_loss'").fetchone()[0])
+    assert loss_ev_cnt == 2
     assert len(ev_rows) >= 1
     raw_ev = ev_rows[0][0]
     ev_det = raw_ev if isinstance(raw_ev, dict) else json.loads(str(raw_ev))

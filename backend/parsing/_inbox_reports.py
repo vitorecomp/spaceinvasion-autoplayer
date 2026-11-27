@@ -11,6 +11,11 @@ from bs4 import Tag
 from backend.core.coercion import coerce_int, parse_game_int
 from backend.core.coords import normalize_coord_triple
 from backend.parsing._common import SPY_BRACKETED_COORDS_RE, attr_str
+from backend.parsing._inbox_battle_details import (
+    detect_battle_loot_unknown,
+    extract_battle_names_and_coords,
+    extract_battle_unit_losses_and_self_flags,
+)
 from backend.parsing._inbox_battle_overlay import merge_battle_overlay_dom as _merge_battle_overlay_dom
 from backend.parsing._spy_aliases import parse_embedded_unit_val
 from backend.parsing.models import JsonObject, SpyReport
@@ -135,6 +140,21 @@ def _parse_battle_text_fields(
     )
 
 
+def _load_battle_json(battle_json_el: Tag | None) -> tuple[dict[object, object] | None, bool]:
+    if battle_json_el is None:
+        return None, False
+    raw = attr_str(battle_json_el, "data-battle-json")
+    if not raw.strip():
+        return None, False
+    try:
+        bj: object = json.loads(raw)
+    except (ValueError, TypeError):
+        return None, True
+    if not isinstance(bj, dict) or not bj.get("ok"):
+        return None, True
+    return bj, False
+
+
 def _merge_battle_json(
     battle_json_el: Tag,
     fields: tuple[int, str, str, str, int, int, dict[str, int], float, int, int],
@@ -151,11 +171,8 @@ def _merge_battle_json(
         debris_pig,
         debris_met,
     ) = fields
-    try:
-        bj: object = json.loads(attr_str(battle_json_el, "data-battle-json") or "{}")
-    except (ValueError, TypeError):
-        bj = {}
-    if not isinstance(bj, dict) or not bj.get("ok"):
+    bj, json_parse_error = _load_battle_json(battle_json_el)
+    if bj is None or json_parse_error:
         return fields
     rounds = coerce_int(bj.get("rounds"), rounds)
     win_code = coerce_int(bj.get("winner"), 1)
@@ -218,6 +235,7 @@ def parse_battle_report_data(
     battle_id = _extract_battle_id(block_html, body_for_parse, bsum_el)
     parsed = _parse_battle_text_fields(body_for_parse, low)
     parsed, overlay_has_debris = _merge_battle_overlay_dom(block_html, parsed)
+    bj_obj, json_parse_error = _load_battle_json(battle_json_el)
     if battle_json_el is not None:
         parsed = _merge_battle_json(battle_json_el, parsed)
     (
@@ -232,11 +250,29 @@ def parse_battle_report_data(
         debris_pig,
         debris_met,
     ) = parsed
+    target_coords, txt_att, txt_def, _att_coords, _def_coords = extract_battle_names_and_coords(
+        block_html, body_for_parse, norm_coords
+    )
+    if not attacker_name and txt_att:
+        attacker_name = txt_att
+    if not defender_name and txt_def:
+        defender_name = txt_def
     if not defender_name and "spacia" in low:
         defender_name = "Spacia"
-    return {
+    unit_info = extract_battle_unit_losses_and_self_flags(block_html, body_for_parse, bj_obj)
+    has_bsum_dom = bool("bsum__head" in block_html or "bsum__side" in block_html or overlay_has_debris)
+    loot_unknown = detect_battle_loot_unknown(
+        body_for_parse,
+        outcome=outcome,
+        loot_dict=loot_dict,
+        loot_spice_eq=loot_spice_eq,
+        bj=bj_obj,
+        has_bsum_dom=has_bsum_dom,
+        json_parse_error=json_parse_error,
+    )
+    out: JsonObject = {
         "battle_id": battle_id,
-        "coords": norm_coords,
+        "coords": target_coords or norm_coords,
         "attacker": attacker_name,
         "defender": defender_name,
         "outcome": outcome,
@@ -250,6 +286,22 @@ def parse_battle_report_data(
         "debris_spice_eq": round(debris_pig / 6.0 + debris_met / 2.5, 2),
         "has_debris": bool(overlay_has_debris or (debris_pig + debris_met) > 0),
     }
+    for extra_k in (
+        "defender_lost_ships",
+        "defender_lost_defense",
+        "attacker_lost_ships",
+        "attacker_lost_defense",
+    ):
+        raw_map = unit_info.get(extra_k)
+        if isinstance(raw_map, Mapping) and raw_map:
+            out[extra_k] = {str(k): int(v) for k, v in raw_map.items() if int(v) > 0}
+    if bool(unit_info.get("attacker_self")):
+        out["attacker_self"] = True
+    if bool(unit_info.get("defender_self")):
+        out["defender_self"] = True
+    if loot_unknown:
+        out["loot_unknown"] = True
+    return out
 
 
 def parse_recycle_report_data(

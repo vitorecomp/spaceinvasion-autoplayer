@@ -9,7 +9,7 @@ import re
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import HOSTILE_IMPACT_LOCK_SECONDS
 from backend.core.redaction import redact_text
-from backend.parsing import InboxMessage
+from backend.parsing import InboxMessage, classify_battle_report_defender_role
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._hostile_lifecycle import (
@@ -91,20 +91,26 @@ def record_defense_battle_reports_on_ingest(
         if state is not None
         else {}
     )
-    to_notify: list[tuple[InboxMessage, str]] = []
+    to_notify: list[tuple[InboxMessage, str, WatchedAttackRecord | None]] = []
     events_to_log: list[tuple[str, str, dict[str, object]]] = []
     hl = hl_rt(ctx)
     for msg in messages:
         if msg.category != "battle_report":
             continue
-        parsed = msg.parsed_data if isinstance(msg.parsed_data, Mapping) else {}
-        mc = normalize_coords(msg.coords or "")
-        def_name = str(parsed.get("defender") or "").strip().lower()
-        if not ((mc and mc in excl) or (own_nick and def_name == own_nick)):
+        is_def, resolved_dc = classify_battle_report_defender_role(
+            msg,
+            own_coords=excl,
+            own_nick=own_nick,
+        )
+        if not is_def:
             continue
-        def_coords = _resolve_defense_coords(msg, excl)
+        parsed = msg.parsed_data if isinstance(msg.parsed_data, Mapping) else {}
+        def_coords = resolved_dc or _resolve_defense_coords(msg, excl)
         msg_key = str(msg.msg_uid or f"{def_coords}|{msg.msg_date_text}|{msg.subject}").strip()[:160]
+        resolved_key = f"resolved:{msg_key}"[:160]
         attacker_s = redact_text(str(parsed.get("attacker") or ""))[:64]
+        matched: WatchedAttackRecord | None = None
+        should_log_resolved = False
         with HL_LOCK:
             pid = coord_to_pid.get(def_coords, 0)
             matched = _match_pending_attack_locked(hl, def_coords=def_coords, attacker_low=attacker_s.lower())
@@ -115,45 +121,53 @@ def record_defense_battle_reports_on_ingest(
                 k0 for k0, ts_v in hl.notified_defense_battles.items() if (eff_now - ts_v) > _NOTIFIED_BATTLE_TTL_S
             ]:
                 hl.notified_defense_battles.pop(k, None)
-            if msg_key and msg_key not in hl.notified_defense_battles:
-                hl.notified_defense_battles[msg_key] = round(eff_now, 3)
+            if resolved_key and resolved_key not in hl.notified_defense_battles:
+                hl.notified_defense_battles[resolved_key] = round(eff_now, 3)
                 if len(hl.notified_defense_battles) > _NOTIFIED_BATTLE_MAX:
                     hl.notified_defense_battles.pop(
                         min(hl.notified_defense_battles, key=hl.notified_defense_battles.__getitem__), None
                     )
-                to_notify.append((msg, def_coords))
-            if matched is not None or msg_key:
-                det: dict[str, object] = (
-                    alert_details_base(matched) if matched is not None else {"target_coords": def_coords}
-                )
-                raw_out = str(parsed.get("outcome") or "").strip().lower()
-                def_won = raw_out == "loss"
-                det.update(
-                    {
-                        "outcome": "landed",
-                        "resolved_ts": round(eff_now, 3),
-                        "battle_msg_uid": msg_key,
-                        "battle_id": str(parsed.get("battle_id") or ""),
-                        "battle_outcome": raw_out,
-                        "defender_won": def_won,
-                        "defender_lost_spice": safe_api_int(parsed.get("defender_lost_spice"), 0),
-                        "attacker_lost_spice": safe_api_int(parsed.get("attacker_lost_spice"), 0),
-                        "loot_spice_eq": safe_api_float(parsed.get("loot_spice_eq"), 0.0),
-                        "loot": dict(loot_raw) if isinstance(loot_raw := parsed.get("loot"), Mapping) else {},
-                    }
-                )
-                msg_text = (
-                    f"Hostile attack landed at [{def_coords or '?'}] ({'defended' if def_won else raw_out or 'battle'})"
-                )
-                events_to_log.append(("hostile_alert_resolved", msg_text, det))
+                should_log_resolved = True
+        to_notify.append((msg, def_coords, matched))
+        if should_log_resolved and (matched is not None or msg_key):
+            det: dict[str, object] = (
+                alert_details_base(matched) if matched is not None else {"target_coords": def_coords}
+            )
+            raw_out = str(parsed.get("outcome") or "").strip().lower()
+            def_won = raw_out == "loss"
+            det.update(
+                {
+                    "outcome": "landed",
+                    "resolved_ts": round(eff_now, 3),
+                    "battle_msg_uid": msg_key,
+                    "battle_id": str(parsed.get("battle_id") or ""),
+                    "battle_outcome": raw_out,
+                    "defender_won": def_won,
+                    "defender_lost_spice": safe_api_int(parsed.get("defender_lost_spice"), 0),
+                    "attacker_lost_spice": safe_api_int(parsed.get("attacker_lost_spice"), 0),
+                    "loot_spice_eq": safe_api_float(parsed.get("loot_spice_eq"), 0.0),
+                    "loot": dict(loot_raw) if isinstance(loot_raw := parsed.get("loot"), Mapping) else {},
+                }
+            )
+            msg_text = (
+                f"Hostile attack landed at [{def_coords or '?'}] ({'defended' if def_won else raw_out or 'battle'})"
+            )
+            events_to_log.append(("hostile_alert_resolved", msg_text, det))
     for kind, msg_s, det in events_to_log:
         emit_lifecycle_event(ctx, kind, msg_s, det, eff_now=eff_now)
     if to_notify:
         from backend.runtime.bridge._operator_alerts_battle import notify_defense_battle_report
 
-        for msg_obj, d_coords in to_notify:
+        for msg_obj, d_coords, matched_atk in to_notify:
             try:
-                notify_defense_battle_report(ctx, msg=msg_obj, defense_coords=d_coords, state=state, now_ts=eff_now)
+                notify_defense_battle_report(
+                    ctx,
+                    msg=msg_obj,
+                    defense_coords=d_coords,
+                    state=state,
+                    now_ts=eff_now,
+                    matched_attack=matched_atk,
+                )
             except BRIDGE_RUNTIME_ERRORS:
                 _LOGGER.warning("Failed to dispatch defense battle phone alert", exc_info=True)
 

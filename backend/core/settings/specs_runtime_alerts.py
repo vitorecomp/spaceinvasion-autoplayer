@@ -53,21 +53,48 @@ OPERATOR_ALERT_SPECS: tuple[SettingSpec, ...] = (
         default="landed",
         enum_values=VALID_OPERATOR_ALERT_HOSTILE_MODES,
         enum_options=(
-            SettingOption(value="landed", label="landed — Defense battle & failed <5m escape only (default)"),
-            SettingOption(value="all", label="all — Immediate enemy spy, attack detection & reminders"),
-            SettingOption(value="off", label="off — Suppress all hostile-fleet & defense phone alerts"),
+            SettingOption(value="landed", label="landed — Defense loss alerts above threshold only (default)"),
+            SettingOption(value="all", label="all — Spies, attacks, <5m no-escape, reminders & defense losses"),
+            SettingOption(value="off", label="off — Suppress all hostile-fleet & defense-loss phone alerts"),
         ),
         control="select",
         bounds_label="default: landed · all | landed | off",
         summary=(
-            "Controls which enemy-fleet phone webhook notifications are sent; escape dispatch and DB logs stay active."
+            "Controls which enemy-fleet and defense-loss phone webhook notifications are sent; "
+            "escape dispatch, console notifications, and runtime_events stay active."
         ),
         mechanics_help=(
-            "'landed' suppresses enemy spy, attack detection, reminder, harmless enemy, and recalled-attack phone "
-            "alerts, sending only one webhook when an attack actually lands (defense battle report) and one urgent "
-            "webhook if a P0 escape could not launch while an attack is under 5 minutes from impact. 'all' restores "
-            "full enemy detection and repeat reminders. 'off' disables all hostile-fleet and defense-battle phone "
-            "webhooks. Never affects P0 escape execution, runtime_events, gate/idle alerts, or speed-bonus alerts."
+            "'landed' suppresses enemy spy, attack detection, reminder, harmless enemy, recalled-attack, "
+            "and <5m no-escape phone alerts, sending ONLY a low-priority phone alert when a defense battle "
+            "steals more than 'operator_alert_loss_min_resources' (or if the stolen amount cannot be parsed). "
+            "'all' sends immediate enemy spy, attack detection, repeat reminders, <5m no-escape urgent alerts, "
+            "and defense-loss phone alerts. 'off' disables all hostile-fleet and defense-loss phone webhooks. "
+            "Never affects P0 escape execution, console notifications, runtime_events (failed escapes, "
+            "attack_loss), gate/idle alerts, or speed-bonus alerts."
+        ),
+    ),
+    SettingSpec(
+        key="operator_alert_loss_min_resources",
+        title="Defense Loss Phone Alert Min Resources",
+        group="runtime",
+        kind="int",
+        default=1_000_000,
+        min_value=0,
+        max_value=1_000_000_000_000,
+        step=50_000,
+        control="number",
+        bounds_label="default: 1,000,000 · >= 0",
+        summary=(
+            "Minimum total stolen resources (Pig iron + Metal + Kryptonite + Spice) from a defense "
+            "battle required to send a low-priority phone alert."
+        ),
+        mechanics_help=(
+            "When a battle report in which we are the defender shows a total sum of stolen Pig iron, Metal, "
+            "Kryptonite, and Spice strictly greater than this threshold, the bot sends one low-priority phone "
+            "webhook alert under 'landed' or 'all' hostile modes (or 'amount unknown' if stolen resources cannot "
+            "be parsed). Below or equal to this threshold, no phone alert is sent. Every defense battle still "
+            "writes one 'attack_loss' runtime_events row and one console notification regardless of threshold "
+            "or mode."
         ),
     ),
 )
