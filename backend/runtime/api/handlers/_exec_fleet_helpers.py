@@ -304,3 +304,26 @@ def cmd_abandon_colony(bridge: BrowserBridgeFacade, params: AbandonColonyParams)
         return res_ab
 
     return run_browser_command(bridge, "abandon_colony", {"dry_run": params.dry_run, "refresh": params.refresh}, _run)
+
+
+def resolve_escape_target_coords(
+    raw_target_coords: object,
+    raw_target_name: object,
+    planet_coords: object,
+) -> str:
+    """Resolve and normalize escape destination coordinates from request fields or origin slot wrap."""
+    tc_str = raw_target_coords.strip() if isinstance(raw_target_coords, str) else ""
+    tn_str = raw_target_name.strip() if isinstance(raw_target_name, str) else ""
+    if tc_str:
+        m_tc = re.search(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", tc_str, re.ASCII)
+        if not m_tc:
+            raise ApiRequestError("'escape_flight' field 'target_coords' must contain GG:SSS:PP.")
+        return normalize_coords(m_tc.group(0))
+    if tn_str:
+        m_tn = re.search(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", tn_str, re.ASCII)
+        if m_tn:
+            return normalize_coords(m_tn.group(0))
+    m_origin = re.search(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", str(planet_coords or ""), re.ASCII)
+    if m_origin:
+        return f"{int(m_origin.group(1)):02d}:{int(m_origin.group(2)):03d}:{(int(m_origin.group(3)) % 16) + 1:02d}"
+    return "01:001:02"
