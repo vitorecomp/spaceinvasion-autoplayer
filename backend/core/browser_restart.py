@@ -296,7 +296,7 @@ def _collect_restart_blockers(
     if merchant_final:
         blockers.append("Merchant final sweep window active")
     if mq_cnt > 0:
-        blockers.append(f"manual queue has {mq_cnt} pending item(s)")
+        blockers.append(f"manual queue has {mq_cnt} executable/running item(s)")
     if boot_rem > 0.0:
         blockers.append(f"API boot cooldown ({int(math.ceil(boot_rem))}s remaining)")
     if attempt_rem > 0.0:
