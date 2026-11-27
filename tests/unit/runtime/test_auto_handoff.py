@@ -512,3 +512,112 @@ def test_priority_mode_never_triggers_auto_handoff(tmp_path: Path) -> None:
             m_co.assert_not_called()
     finally:
         bridge.close()
+
+
+def test_bridge_close_cancels_and_joins_inflight_co_and_ai_workers(tmp_path: Path) -> None:
+    now_t = round(time.time(), 0)
+    cfg = StrategyConfig(
+        planner_mode="ai_planner",
+        max_planets=11,
+        planet_limit_from_universe=True,
+        ai_adaptive_execution=False,
+    )
+    bridge = _make_bridge(tmp_path / "co_cancel", cfg=cfg)
+    co_entered = threading.Event()
+    co_cancelled = threading.Event()
+    publish_after_close = [0]
+    try:
+        planets = [_planet(1000 + i, f"02:380:{i + 1:02d}") for i in range(14)]
+        bridge.ctx.last_state = _empire_state(planets, timestamp=now_t)
+        record_universe_status(bridge.ctx, planet_limit=14, shop_extra=3, ts=now_t)
+
+        def _slow_co(*_args: object, progress_cb=None, **_kwargs: object) -> dict[str, object]:
+            co_entered.set()
+            try:
+                for _ in range(1000):
+                    if progress_cb is not None:
+                        progress_cb("horizon_seeds", 0.5)
+                    time.sleep(0.005)
+            except BaseException as exc:
+                if type(exc).__name__ == "PlannerJobCancelledError":
+                    co_cancelled.set()
+                raise
+            raise AssertionError("CO worker should have aborted on bridge.close()")
+
+        orig_pub = bridge.planner_jobs._on_publish_snapshot
+
+        def _guarded_pub() -> None:
+            if bridge.ctx.planner_closed:
+                publish_after_close[0] += 1
+            if orig_pub is not None:
+                orig_pub()
+
+        bridge.planner_jobs._on_publish_snapshot = _guarded_pub
+        with patch.object(co_mod, "run_config_optimizer", side_effect=_slow_co):
+            assert bridge.planner_jobs.maybe_trigger_ai_drift_replan(now_ts=now_t) == "auto_handoff"
+            assert co_entered.wait(timeout=2.0)
+            bridge.close()
+
+        assert co_cancelled.is_set()
+        assert publish_after_close[0] == 0
+        assert bridge.ctx.planner_closed is True
+        assert bridge.ctx.db_closed is True
+        assert bridge.ctx.auto_handoff_consecutive_failures == 0
+        assert bridge.ctx.config_opt_job["error"] == "Cancelled on bridge shutdown."
+        assert not [
+            t for t in threading.enumerate() if t.is_alive() and t.name.startswith(("si-config-opt-", "si-ai-planner-"))
+        ]
+        closed_co = bridge.handle_command({"command": "config_optimizer_run", "sync": False})
+        assert closed_co["ok"] is False
+        assert closed_co["closed"] is True
+    finally:
+        bridge.close()
+
+    bridge2 = _make_bridge(tmp_path / "ai_cancel", cfg=cfg)
+    ai_entered = threading.Event()
+    ai_cancelled = threading.Event()
+    try:
+        planets2 = [_planet(2000 + i, f"02:381:{i + 1:02d}") for i in range(14)]
+        bridge2.ctx.last_state = _empire_state(planets2, timestamp=now_t)
+        assert bridge2.ctx.db is not None
+        bridge2.ctx.db.record_config_optimizer_run(
+            {
+                "generated_at": "2026-11-23T00:00:00+00:00",
+                "planets": [{"planet_id": p.planet_id, "coords": p.coords, "is_placeholder": False} for p in planets2],
+            },
+            params={"max_planets": 14},
+            trigger_source="test",
+            set_active=True,
+        )
+
+        def _slow_ai(*_args: object, progress_cb=None, **_kwargs: object) -> dict[str, object]:
+            ai_entered.set()
+            try:
+                for _ in range(1000):
+                    if progress_cb is not None:
+                        progress_cb("simulating_baselines", 0.25)
+                    time.sleep(0.005)
+            except BaseException as exc:
+                if type(exc).__name__ == "PlannerJobCancelledError":
+                    ai_cancelled.set()
+                raise
+            raise AssertionError("AI worker should have aborted on bridge.close()")
+
+        with patch.object(ai_mod, "run_ai_planner", side_effect=_slow_ai):
+            resp = bridge2.handle_command({"command": "ai_planner_run", "sync": False, "refresh": False})
+            assert resp["ok"] is True
+            assert ai_entered.wait(timeout=2.0)
+            bridge2.close()
+
+        assert ai_cancelled.is_set()
+        assert bridge2.ctx.planner_closed is True
+        assert bridge2.ctx.db_closed is True
+        assert bridge2.ctx.ai_planner_job["error"] == "Cancelled on bridge shutdown."
+        assert not [
+            t for t in threading.enumerate() if t.is_alive() and t.name.startswith(("si-config-opt-", "si-ai-planner-"))
+        ]
+        closed_ai = bridge2.handle_command({"command": "ai_planner_run", "sync": False, "refresh": False})
+        assert closed_ai["ok"] is False
+        assert closed_ai["closed"] is True
+    finally:
+        bridge2.close()
