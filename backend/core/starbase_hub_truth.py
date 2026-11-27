@@ -220,8 +220,9 @@ def compute_hub_truth_weights(
     Cargo riding in the hub's own standing-save or escape holds (`hub_in_flight`) counts as hub stock so
     save flights are neutral to both stock and inflow. Only effective hub stock above `hub_reserved` (the cost
     the starbase sink holds back for the hub's next planned build, research, and P1 ship steps) counts as supply.
-    `pig_build_value` is Pig's building value on the starbase-equivalent scale; Pig is worth
-    `max(pig_build_value, 0.5 * w_metal * pig_headroom)`.
+    `pig_build_value` is Pig's building value per unit of Metal (`w_pig / w_metal`); Pig is worth
+    `w_metal * max(pig_build_value, 0.5 * pig_headroom)`, so a K-binding hour with `pig_build_value < 0.5`
+    keeps `2 * w_pig < w_metal` and never switches colony Blast furnaces off.
     """
     stock = _bundle(hub_stock)
     in_flight = (
@@ -259,10 +260,14 @@ def compute_hub_truth_weights(
         w[rk] = min(cap, base * ratio ** (-eff_gamma))
     headroom = max(0.0, min(1.0, _finite(pig_headroom)))
     build_v = _nonneg(pig_build_value)
-    w_pig = min(cap, max(build_v, 0.5 * w["metal"] * headroom))
+    w_metal_r = round(w["metal"], 6)
+    pig_ratio = max(build_v, 0.5 * headroom)
+    w_pig_r = round(min(cap, w["metal"] * pig_ratio), 6)
+    if pig_ratio < 0.5 and w_metal_r > 0.0 and 2.0 * w_pig_r >= w_metal_r:
+        w_pig_r = max(0.0, round(w_pig_r - 1e-6, 6))
     weights = StarbaseValueWeights(
-        pig_iron=round(w_pig, 6),
-        metal=round(w["metal"], 6),
+        pig_iron=w_pig_r,
+        metal=w_metal_r,
         kryptonite=round(w["kryptonite"], 6),
         spice=round(w["spice"], 6),
     )

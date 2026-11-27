@@ -29,7 +29,6 @@ from backend.core.starbase_hub_truth import (
     HubTruthHold,
     compute_hub_truth_weights,
     hub_truth_hold_from_mapping,
-    scale_to_metal_equivalent,
 )
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner._starbase_prices import coerce_price_vector
@@ -182,7 +181,7 @@ def note_hub_truth_plan(ctx: BridgeContext, state: GameState, actions: Sequence[
         rt.reserve_by_hub = {int(hub.planet_id): reserve}
 
 
-def _active_ai_pig_value_meq(ctx: BridgeContext) -> float:
+def _active_ai_pig_value_ratio(ctx: BridgeContext) -> float:
     from backend.runtime.bridge._planner_jobs_state import get_active_ai_planner
 
     rec = get_active_ai_planner(ctx)
@@ -191,9 +190,9 @@ def _active_ai_pig_value_meq(ctx: BridgeContext) -> float:
     if not isinstance(summary, Mapping) and isinstance(rec, Mapping):
         summary = rec.get("summary")
     vec = coerce_price_vector(summary.get("prices")) if isinstance(summary, Mapping) else None
-    if vec is None:
+    if vec is None or vec[1] <= 0.0:
         return 0.0
-    return max(0.0, vec[0] * scale_to_metal_equivalent(vec))
+    return max(0.0, vec[0] / vec[1])
 
 
 def _series_payload(hours: Sequence[HubInflowHourLike]) -> list[dict[str, object]]:
@@ -242,7 +241,7 @@ def evaluate_hub_truth(
         hub_reserved=reserve,
         hub_in_flight=_resolve_hub_in_flight_cargo(state, hub, hours),
         prev_hold=rt.hold,
-        pig_build_value=_active_ai_pig_value_meq(ctx),
+        pig_build_value=_active_ai_pig_value_ratio(ctx),
         pig_headroom=empire_pig_headroom(state),
     )
     if ctx.db is not None and result.hold != rt.hold:

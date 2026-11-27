@@ -109,26 +109,38 @@ def hub_convoy_hulls_available(
     docked: Mapping[str, object] | None = None,
     *,
     rubble_week: bool = False,
+    min_primary_capacity: int = 0,
+    cap_of: Callable[[str], int] | None = None,
 ) -> dict[str, int]:
-    """Return hulls usable for a Hub convoy (`s3 -> s2 -> s1`, or `s11` only when no other cargo hull is docked).
+    """Return hulls usable for a Hub convoy (`s3 -> s2 -> s1`, plus `s11` above reserve when primary hulls fall short).
 
-    During an active Rubblefields week, Recyclers (`s11`) are kept docked up to `RECYCLER_TRANSPORT_RESERVE`
-    so colonies retain Recyclers for debris clears instead of draining down to zero.
+    When uncommitted primary hulls (`s3/s2/s1`) alone reach `min_primary_capacity` (or when `min_primary_capacity <= 0`
+    and primary hulls are uncommitted), only primary hulls are returned so fast haulers are not slowed by Recyclers.
+    Otherwise (no uncommitted primary hulls, or only a few `s1/s2` below `min_primary_capacity`), uncommitted Recyclers
+    above `RECYCLER_TRANSPORT_RESERVE` are included so docked `s1/s2` never mask a large `s11` pool. When no primary
+    hulls are docked at all outside a Rubblefields week, all uncommitted Recyclers remain available.
     """
     if not isinstance(uncommitted, Mapping):
         return {}
     ref_docked = docked if isinstance(docked, Mapping) else uncommitted
-    if any(max(0, coerce_int(ref_docked.get(k, 0), 0)) > 0 for k in HUB_CONVOY_HULL_ORDER):
-        return {
-            key: cnt for key in HUB_CONVOY_HULL_ORDER if (cnt := max(0, coerce_int(uncommitted.get(key, 0), 0))) > 0
-        }
+    primary = {key: cnt for key in HUB_CONVOY_HULL_ORDER if (cnt := max(0, coerce_int(uncommitted.get(key, 0), 0))) > 0}
+    has_docked_primary = any(max(0, coerce_int(ref_docked.get(k, 0), 0)) > 0 for k in HUB_CONVOY_HULL_ORDER)
+    if primary:
+        if min_primary_capacity <= 0 or cap_of is None:
+            return primary
+        primary_cap = sum(cnt * max(0, int(cap_of(k))) for k, cnt in primary.items())
+        if primary_cap >= min_primary_capacity:
+            return primary
     rec_uncommitted = max(0, coerce_int(uncommitted.get(RECYCLER_KEY, 0), 0))
-    if rubble_week:
+    if rubble_week or has_docked_primary:
         docked_rec = max(0, coerce_int(ref_docked.get(RECYCLER_KEY, 0), 0))
         rec_cnt = min(rec_uncommitted, max(0, docked_rec - RECYCLER_TRANSPORT_RESERVE))
     else:
         rec_cnt = rec_uncommitted
-    return {RECYCLER_KEY: rec_cnt} if rec_cnt > 0 else {}
+    out = dict(primary)
+    if rec_cnt > 0:
+        out[RECYCLER_KEY] = rec_cnt
+    return out
 
 
 def load_hub_convoy_hulls(

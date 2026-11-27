@@ -8,32 +8,38 @@ from backend.combat.cargo import fleet_cargo_capacity, pack_weighted_resource_bu
 from backend.combat.flight import (
     estimate_fleet_flight_seconds,
     flight_slot_value_per_hour,
-    format_flight_duration,
     normalize_coords,
 )
-from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
-from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, hub_convoy_hulls_available, load_hub_convoy_hulls
+from backend.core.transport_hulls import hub_convoy_hulls_available, load_hub_convoy_hulls
 from backend.planner._late_game_policy import colony_reserve_max_wait_seconds
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner._starbase_gather import idle_colony_shipyard_pids
 from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner._starbase_value_state import hub_convoy_starbase_policy
-from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._common import (
+    _norm_planet_type,
+    _resolve_storage_warn_ratio,
+    _safe_strategy_int,
+    _safe_strategy_str,
+)
 from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
 from backend.planner.heuristics._hub_convoy_helpers import (
     _RESOURCE_KEYS,
     HUB_CONVOY_PREFIX,
     HUB_CONVOY_SPICE_FULL_PCT,
+    _build_convoy_reason,
     _collect_p1_transport_commitments,
-    _fmt_convoy_amt,
     _planet_next_build_label,
+    convoy_relieves_capped_storage,
+    convoy_usable_capacity,
     hub_convoy_reason_ships,
     is_hub_convoy_action,
+    min_raw_cap_for_usable,
 )
 from backend.planner.heuristics._hub_lender_pool import (
     convoy_blocked_by_hub_loan,
@@ -100,40 +106,6 @@ def _colony_surplus_and_reserve(
     )
 
 
-def _build_convoy_reason(
-    load_res: Resources,
-    load_tot: int,
-    norm_orig: str,
-    kept_total: int,
-    build_label: str,
-    spice_floor: int,
-    chosen_ships: Mapping[str, int],
-    *,
-    flight_s: float = 0.0,
-    rph: float = 0.0,
-) -> str:
-    parts = [
-        f"{_fmt_convoy_amt(v)} {lbl}"
-        for k, lbl in (("metal", "Metal"), ("kryptonite", "Kryptonite"), ("spice", "Spice"))
-        if (v := getattr(load_res, k)) > 0
-    ]
-    keep_note = (
-        f", keeps {_fmt_convoy_amt(kept_total)} for {build_label}"
-        if build_label
-        else f", keeps {_fmt_convoy_amt(spice_floor)} Spice floor"
-    )
-    ship_desc = ", ".join(f"{chosen_ships[k]}x {k}" for k in TRANSPORT_HULL_NAMING_ORDER if chosen_ships.get(k, 0) > 0)
-    rph_note = (
-        f" ({format_flight_duration(flight_s)} RT · {catalog.fmt_compact_int(round(rph), grouped=True)} res/h)"
-        if (flight_s > 0.0 and rph > 0.0)
-        else ""
-    )
-    return (
-        f"{HUB_CONVOY_PREFIX} {_fmt_convoy_amt(load_tot)} ({', '.join(parts)}) "
-        f"from [{norm_orig}]{keep_note} [{ship_desc}]{rph_note}"
-    )
-
-
 def _build_colony_convoy(
     state: GameState,
     planet: PlanetState,
@@ -150,6 +122,7 @@ def _build_colony_convoy(
     policy: tuple[bool, Mapping[str, float] | None, float | None] = (False, None, None),
     rubble_week: bool = False,
     max_wait_seconds: float | None = None,
+    storage_warn_ratio: float = 0.85,
 ) -> PlannedAction | None:
     hub_id, hub_name, norm_hub = hub_meta
     skip_spice, resource_weights, rem_end_h = policy
@@ -169,15 +142,27 @@ def _build_colony_convoy(
         state=state,
     )
     surp_s = 0 if skip_spice else surp_s
-    if surp_m + surp_k + surp_s < max(1, min_load):
+    eff_min_load = max(1, min_load)
+    surp_tot = surp_m + surp_k + surp_s
+    if surp_tot <= 0 or (
+        surp_tot < eff_min_load
+        and not convoy_relieves_capped_storage(planet, Resources(0, surp_m, surp_k, surp_s), storage_warn_ratio)
+    ):
         return None
+
+    def _cap_one(key: str) -> int:
+        return fleet_cargo_capacity({key: 1}, miner_spec_level=miner_spec)
+
     avail_hulls = hub_convoy_hulls_available(
-        _uncommitted_colony_ships(planet, p1_ships, raid_ships), planet.ships, rubble_week=rubble_week
+        _uncommitted_colony_ships(planet, p1_ships, raid_ships),
+        planet.ships,
+        rubble_week=rubble_week,
+        min_primary_capacity=min_raw_cap_for_usable(min(eff_min_load, surp_tot), fuel_resv),
+        cap_of=_cap_one,
     )
     if not avail_hulls:
         return None
-    max_cap = fleet_cargo_capacity(avail_hulls, miner_spec_level=miner_spec)
-    usable_cap = max(0, max_cap - (min(max_cap // 10, max(fuel_resv, int(max_cap * 0.03))) if max_cap > 0 else 0))
+    usable_cap = convoy_usable_capacity(fleet_cargo_capacity(avail_hulls, miner_spec_level=miner_spec), fuel_resv)
     if usable_cap <= 0:
         return None
     packed = pack_weighted_resource_budget(
@@ -185,11 +170,11 @@ def _build_colony_convoy(
     )
     load_res = Resources(0, packed["metal"], packed["kryptonite"], packed["spice"])
     load_tot = load_res.metal + load_res.kryptonite + load_res.spice
-    if load_tot <= 0:
+    if load_tot <= 0 or (
+        load_tot < eff_min_load and not convoy_relieves_capped_storage(planet, load_res, storage_warn_ratio)
+    ):
         return None
-    chosen_ships = load_hub_convoy_hulls(
-        avail_hulls, load_tot, lambda key: fleet_cargo_capacity({key: 1}, miner_spec_level=miner_spec)
-    )
+    chosen_ships = load_hub_convoy_hulls(avail_hulls, load_tot, _cap_one)
     if not chosen_ships:
         return None
     flight_s = estimate_fleet_flight_seconds(
@@ -266,6 +251,7 @@ def plan_hub_convoys(
     skip_spice, pack_weights = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=eff_plan, now_ts=now_ts)
     policy = (skip_spice, pack_weights, rem_end_h)
     rubble_week = bool(resolve_rubblefields_event_state(state, cfg, now_ts=now_ts).get("active"))
+    warn_ratio = _resolve_storage_warn_ratio(cfg, None)
     reserve_max_wait_s = colony_reserve_max_wait_seconds(
         payback_window_days=getattr(cfg, "payback_window_days", 14.0),
         valuation_mode=getattr(cfg, "planner_valuation", "starbase"),
@@ -297,6 +283,7 @@ def plan_hub_convoys(
                 policy=policy,
                 rubble_week=rubble_week,
                 max_wait_seconds=reserve_max_wait_s,
+                storage_warn_ratio=warn_ratio,
             )
         ) is not None:
             out.append(act)
