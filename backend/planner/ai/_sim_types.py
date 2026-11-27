@@ -41,24 +41,16 @@ def vec4_from_object(raw: object) -> Vec4:
     """Coerce a 4-element numeric sequence into ``Vec4``."""
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, bytearray)) or len(raw) < 4:
         return (0.0, 0.0, 0.0, 0.0)
-    return (
-        coerce_finite_float(raw[0], 0.0),
-        coerce_finite_float(raw[1], 0.0),
-        coerce_finite_float(raw[2], 0.0),
-        coerce_finite_float(raw[3], 0.0),
-    )
+    c = coerce_finite_float
+    return (c(raw[0], 0.0), c(raw[1], 0.0), c(raw[2], 0.0), c(raw[3], 0.0))
 
 
 def int4_from_object(raw: object) -> Int4:
     """Coerce a 4-element integer sequence into ``Int4``."""
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, bytearray)) or len(raw) < 4:
         return (0, 0, 0, 0)
-    return (
-        coerce_int(raw[0], 0),
-        coerce_int(raw[1], 0),
-        coerce_int(raw[2], 0),
-        coerce_int(raw[3], 0),
-    )
+    c = coerce_int
+    return (c(raw[0], 0), c(raw[1], 0), c(raw[2], 0), c(raw[3], 0))
 
 
 def reqs_from_object(raw: object) -> tuple[StepReq, ...]:
@@ -92,18 +84,14 @@ class TransportRecord:
 
     def to_dict(self) -> dict[str, object]:
         """Serialize into the legacy ``step_transport_info`` dict shape."""
+        ts = self.total_shipped
         return {
             "earliest_request_hr": float(self.earliest_request_hr),
             "latest_arrival_hr": float(self.latest_arrival_hr),
             "max_travel_hr": float(self.max_travel_hr),
             "max_lead_hr": float(self.max_lead_hr),
             "sources": list(self.sources),
-            "total_shipped": (
-                self.total_shipped[0],
-                self.total_shipped[1],
-                self.total_shipped[2],
-                self.total_shipped[3],
-            ),
+            "total_shipped": (ts[0], ts[1], ts[2], ts[3]),
         }
 
 
@@ -210,6 +198,8 @@ class SimProblemData:
     is_teleporter_exempt: tuple[bool, ...] = ()
     has_end_date: bool = False
     account_end_utc: str = ""
+    t0_price_weights: Vec4 = (0.0, 0.0, 0.0, 0.0)
+    late_game_horizon: bool = False
 
 
 @dataclass(slots=True)
@@ -279,7 +269,11 @@ class SimulatorView(Protocol):
     is_teleporter_exempt: tuple[bool, ...]
     has_end_date: bool
     account_end_utc: str
+    t0_price_weights: Vec4
+    late_game_horizon: bool
     horizon_hours: float
+    attack_now: Vec4
+    horizon_need: list[float]
     payback_rejected: dict[int, float | None]
     step_offer_payback_days: dict[int, float | None]
     step_enabler_payback_days: dict[int, float | None]
@@ -327,6 +321,7 @@ class SimulatorView(Protocol):
     def planet_totals(
         self, planet: int, levels: Mapping[str, int], solar_cells: int, mining: int, energy: int
     ) -> list[float]: ...
+    def set_price_weights(self, weights: Vec4) -> None: ...
 
 
 class PathStrategyLike(Protocol):

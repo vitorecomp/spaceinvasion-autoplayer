@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from backend.planner._starbase_pig_value import pig_smelting_unprofitable
+from backend.planner.ai._late_game_horizon import compute_discounted_net_starbases
 from backend.planner.ai._sim_engine import RolloutEngine
 from backend.planner.ai._sim_production import ProductionModel
 from backend.planner.ai._sim_queries import SimMutableState
@@ -299,7 +300,9 @@ class ProposalDispatcher:
             self._smelt.record_transition(sim.clock, sim.smelting, sim.b2_founded_count, sim.reserved)
         if sim.clock < data.horizon_hours:
             self._engine.accrue_weekly(sim, sim.clock, data.horizon_hours - sim.clock)
-        rates = data.price_weights
+        if data.late_game_horizon:
+            sim.set_price_weights(data.t0_price_weights)
+        rates = data.t0_price_weights
         weekly_resources = [tuple(row) for row in sim.weekly_resources]
         weekly_spice_eq = tuple(
             row[0] * rates[0] + row[1] * rates[1] + row[2] * rates[2] + row[3] * rates[3] for row in weekly_resources
@@ -311,7 +314,7 @@ class ProposalDispatcher:
         started_count = len(data.steps) - sim.unstarted
         done_hours = max((end for end in sim.end if end is not None), default=sim.clock)
         hours_out = done_hours if status == "reached" and sim.unstarted_targets > 0 else sim.clock
-        return {
+        out: dict[str, object] = {
             "status": status,
             "hours": hours_out if status == "reached" else PATH_NEVER,
             "stopped_at_hours": sim.clock,
@@ -351,3 +354,13 @@ class ProposalDispatcher:
             "step_transport_info": self._transport.export_step_transport_info(),
             "payback_rejected": dict(sim.payback_rejected),
         }
+        if data.late_game_horizon:
+            disc_sb, total_sb = compute_discounted_net_starbases(
+                weekly_flows=sim.weekly_starbase_flows,
+                weekly_build_cost=sim.weekly_build_cost,
+                initial_stock=sim.initial_stock_vec4,
+                week_weights=data.week_weights,
+            )
+            out["discounted_net_starbases"] = float(disc_sb)
+            out["total_net_starbases"] = float(total_sb)
+        return out
