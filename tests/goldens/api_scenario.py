@@ -251,6 +251,11 @@ def _enable_merchant(server: FakeSpaceInvasionServer, _clock: FakeClock) -> None
     server.merchant = build_merchant()
 
 
+def _enable_shop(server: FakeSpaceInvasionServer, _clock: FakeClock) -> None:
+    server.hostile_alerts = []
+    server.extra_menu_items = (("internalShop", "Urplasma Shop"),)
+
+
 def build_config() -> StrategyConfig:
     # max_planets equals the colony count, so the live AI-Planner gate is open once a path exists.
     return StrategyConfig(
@@ -530,6 +535,11 @@ API_STEPS: tuple[ApiStep, ...] = (
         sweep_deferred=False,
     ),
     _cmd("149j_recall_fleet_dry", "recall_fleet", flight_id="119387089", dry_run=True),
+    ApiStep(
+        case="149k_shop_clear_hostile", command={"command": "combat_overview", "refresh": True}, before=_enable_shop
+    ),
+    _cmd("149l_shop_menu_refresh", "menu_refresh"),
+    _cmd("149m_shop_inspect", "shop_inspect"),
 )
 
 

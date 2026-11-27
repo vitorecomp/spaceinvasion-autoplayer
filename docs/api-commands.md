@@ -68,6 +68,7 @@ Generated automatically from `CommandRegistry`.
 | `scan_galaxy` | Yes | Yes | `ScanGalaxyParams` | Scan a single galaxy sector and persist slots and debris fields. |
 | `scanned_sectors` | No | No | `ScannedSectorsParams` | List scanned sectors, galaxy stats, and smart sweep queue. |
 | `ship_ledger` | No | No | `ShipLedgerParams` | List chronological Built, Combat-Lost, and Settled ships with per-hull totals. |
+| `shop_inspect` | Yes | No | `ShopInspectParams` | Open Navi internalShop with one click, read main frame once, and return redacted HTML and balances. |
 | `simulate_combat` | No | No | `SimulateCombatParams` | Run the 1:1 zero-rapidfire combat simulator. |
 | `space_pass_claim` | Yes | Yes | `SpacePassClaimParams` | Inspect or safely claim one completed Space Pass free reward (dry_run defaults to true). |
 | `specialization_spend` | Yes | Yes | `SpecializationSpendParams` | Inspect or safely spend one free specialization point on internalSpecs (dry_run defaults to true). |
@@ -770,6 +771,13 @@ List chronological Built, Combat-Lost, and Settled ships with per-hull totals.
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 | `limit` | `int` | No | `500` | min=1, max=2000 |
+
+## `shop_inspect`
+
+Open Navi internalShop with one click, read main frame once, and return redacted HTML and balances.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 
 ## `simulate_combat`
 

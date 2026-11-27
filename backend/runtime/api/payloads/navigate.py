@@ -70,3 +70,19 @@ class MenuRefreshPayload:
     added: list[MenuLinkItem] = field(default_factory=list, metadata=OPT)
     removed: list[MenuLinkItem] = field(default_factory=list, metadata=OPT)
     html_bytes: int = field(default=0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ShopInspectPayload:
+    """Response envelope for read-only `shop_inspect` command."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool = field(default=True, metadata=OPT)
+    command: str = field(default="shop_inspect", metadata=OPT)
+    action: str = field(default="internalShop", metadata=OPT)
+    title: str = field(default="", metadata=OPT)
+    global_urplasma: int | None = field(default=None, metadata=OPT)
+    uni_urplasma: int | None = field(default=None, metadata=OPT)
+    html_bytes: int = field(default=0, metadata=OPT)
+    html: str = field(default="", metadata=OPT)

@@ -1,0 +1,20 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "shop_inspect"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": "internalShop",
+  "command": "shop_inspect",
+  "global_urplasma": 1250,
+  "html": "<html><head><title>Urplasma Shop</title></head><body><div class=\"shop-header\"><span data-global-urplasma=\"1250\">Global Urplasma: 1250</span> <span data-uni-urplasma=\"340\">Uni Urplasma: 340</span></div><a href=\"indexInternal.es?action=internalShop&amp;sid=REDACTED\">Urplasma Shop</a></body></html>",
+  "html_bytes": 296,
+  "ok": true,
+  "title": "Urplasma Shop",
+  "uni_urplasma": 340
+ }
+}

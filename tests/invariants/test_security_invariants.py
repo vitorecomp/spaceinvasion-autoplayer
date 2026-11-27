@@ -12,6 +12,15 @@ from pathlib import Path
 import pytest
 
 from backend.core.redaction import redact_sensitive
+from backend.runtime.bridge import MENU_ACTION_DENYLIST
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_DISALLOWED_SHOP_DIRS = (
+    "backend/planner",
+    "backend/session/exec_ops",
+    "backend/session/executor",
+    "backend/runtime/commander",
+)
 
 pytestmark = pytest.mark.invariants
 
@@ -78,3 +87,16 @@ class TestSecurityInvariants(unittest.TestCase):
         cleaned = redact_sensitive(exc)
         self.assertNotIn("EXC_SID_8899", cleaned)
         self.assertIn("sid=REDACTED", cleaned)
+
+    def test_shop_read_is_operator_only_and_denylist_stays_intact(self) -> None:
+        self.assertIn("shop", MENU_ACTION_DENYLIST)
+        self.assertIn("urplasma", MENU_ACTION_DENYLIST)
+
+        offenders: list[str] = []
+        for rel_dir in _DISALLOWED_SHOP_DIRS:
+            root = _REPO_ROOT / rel_dir
+            for path in sorted(root.rglob("*.py")):
+                text = path.read_text(encoding="utf-8")
+                if "shop_inspect" in text or "internalShop" in text:
+                    offenders.append(str(path.relative_to(_REPO_ROOT)))
+        self.assertEqual(offenders, [], f"Automated path references shop_inspect/internalShop: {offenders}")

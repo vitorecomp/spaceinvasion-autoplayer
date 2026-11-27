@@ -91,6 +91,7 @@ from backend.runtime.api.payloads.navigate import (
     NavigatePayload,
     PageFrameInfo,
     PageFramesPayload,
+    ShopInspectPayload,
 )
 from backend.runtime.api.payloads.planners import (
     ConfigOptimizerActiveRun,
@@ -266,6 +267,7 @@ __all__ = [
     "ShipLedgerPayload",
     "ShipLedgerShipCount",
     "ShipLedgerSummary",
+    "ShopInspectPayload",
     "SpacePassClaimHoldPayload",
     "SpacePassClaimInspection",
     "SpacePassClaimResponse",

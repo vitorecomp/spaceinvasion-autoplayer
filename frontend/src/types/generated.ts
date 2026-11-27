@@ -2181,6 +2181,18 @@ export interface MenuRefreshPayload {
   [key: string]: any;
 }
 
+export interface ShopInspectPayload {
+  ok?: boolean;
+  command?: string;
+  action?: string;
+  title?: string;
+  global_urplasma?: number | null;
+  uni_urplasma?: number | null;
+  html_bytes?: number;
+  html?: string;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [

@@ -87,6 +87,7 @@ from backend.runtime.api.payloads.navigate import (
     NavigatePayload,
     PageFrameInfo,
     PageFramesPayload,
+    ShopInspectPayload,
 )
 from backend.runtime.api.payloads.planners import (
     ConfigOptimizerActiveRun,
@@ -281,6 +282,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     NavigatePayload,
     MenuLinkItem,
     MenuRefreshPayload,
+    ShopInspectPayload,
 )
 
 __all__ = ["PAYLOAD_MODELS"]
