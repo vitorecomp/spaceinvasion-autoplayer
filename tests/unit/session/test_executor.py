@@ -4576,6 +4576,85 @@ class TestActionExecutor(unittest.TestCase):
         r_spy5.click.assert_called_once()
         launch5.click.assert_called_once()
 
+    def test_execute_research_from_remote_planet_verifies_level_cost_and_starts(self) -> None:
+        from dataclasses import replace
+
+        state, _ = _make_state_and_action()
+        colony = replace(
+            state.planets[0],
+            planet_id=12487,
+            name="#GG Planet",
+            coords="02:381:07",
+            buildings={"b8": 1},
+        )
+        remote_state = replace(
+            state,
+            active_planet_id=12487,
+            planets=(state.planets[0], colony),
+            researches={**state.researches, "r5": 11},
+            research_offers=(),
+        )
+        res_html = """
+        <table><tr>
+          <td><a href="indexInternal.es?action=internalDetail&type=research&id=5">Diffusion engine</a></td>
+          <td>Required: 614.400 Metal 614.400 Kryptonite 409.600 Spice</td>
+          <td><a class="bau" href="indexInternal.es?action=internalBuildItem&researchID=5">Research level 12</a></td>
+        </tr></table>
+        """
+        after_html = """
+        <table class="ecoshadow"><tr>
+          <td>Diffusion engine (Level 12)</td>
+          <td><span id="sicntbar-1-1">00:05:00</span><span id="sicntbar-1-2">0%</span>
+          <a href="javascript:handleAbortRequest('research', 'indexInternal.es?action=internalBuildItem&researchListID=99');">Cancel</a></td>
+        </tr></table>
+        <table><tr>
+          <td><a href="indexInternal.es?action=internalDetail&type=research&id=5">Diffusion engine</a></td>
+          <td>Required: 0 Pig iron 614.400 Metal 614.400 Kryptonite 409.600 Spice <span>In research</span></td>
+        </tr></table>
+        """
+        r_btn = MagicMock()
+        driver = MagicMock()
+        driver.find_element.return_value = r_btn
+        client = MagicMock(spec=GameBrowserClient)
+        client.driver = driver
+        client.navigate_menu.return_value = res_html
+        client._wait_frame_ready.return_value = after_html
+        client.read_planets_overview.return_value = remote_state
+
+        ex = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0), allow_fleetsave=False)
+        res_action = PlannedAction(
+            priority="P2",
+            kind="RESEARCH",
+            planet_id=12476,
+            planet_coords="02:380:12",
+            target_name="Diffusion engine",
+            reason="#1 Diffusion engine 12",
+            target_id=5,
+            target_level=12,
+            cost=Resources(0, 614_400, 614_400, 409_600),
+            executable_now=True,
+        )
+        out = ex.execute_action(client, remote_state, res_action)
+        self.assertTrue(out.executed, out.message)
+        r_btn.click.assert_called_once()
+        assert out.updated_state is not None
+        res_jobs = [q for q in out.updated_state.active_queues if q.category == "research"]
+        self.assertEqual(len(res_jobs), 1)
+        self.assertEqual(res_jobs[0].remaining_text, "00:05:00")
+        self.assertIsNotNone(res_jobs[0].finish_ts)
+
+        # Mismatched level or cost aborts without clicking.
+        bad_lvl_act = replace(res_action, target_level=13)
+        r_btn.reset_mock()
+        bad_lvl_out = ex.execute_action(client, remote_state, bad_lvl_act)
+        self.assertFalse(bad_lvl_out.executed)
+        r_btn.click.assert_not_called()
+
+        bad_cost_act = replace(res_action, cost=Resources(0, 100, 100, 100))
+        bad_cost_out = ex.execute_action(client, remote_state, bad_cost_act)
+        self.assertFalse(bad_cost_out.executed)
+        r_btn.click.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

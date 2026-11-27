@@ -72,6 +72,8 @@ def _get_clock_patch_modules() -> tuple[Any, ...]:
     if _CLOCK_PATCH_MODULES is not None:
         return _CLOCK_PATCH_MODULES
     import backend.db as db_pkg
+    import backend.parsing as parsing_pkg
+    import backend.planner as planner_pkg
 
     clock_mods: list[Any] = [
         client_mod,
@@ -84,7 +86,7 @@ def _get_clock_patch_modules() -> tuple[Any, ...]:
         teleporter_status_core_mod,
         commander,
     ]
-    for pkg in (bridge_pkg, api_pkg, commander_pkg, client_mod, executor_mod, db_pkg):
+    for pkg in (bridge_pkg, api_pkg, commander_pkg, client_mod, executor_mod, db_pkg, parsing_pkg, planner_pkg):
         clock_mods.append(pkg)
         if hasattr(pkg, "__path__"):
             for mod_info in pkgutil.walk_packages(pkg.__path__, prefix=f"{pkg.__name__}."):
@@ -311,6 +313,7 @@ class FakeSpaceInvasionServer:
         async_nav_polls: int = 0,
         async_href_lag: bool = False,
         instant_builds: bool = True,
+        timed_research_seconds: Optional[float] = None,
         deduct_dispatched_ships: bool = False,
         render_yield_s: float = 0.0,
         extra_menu_items: Optional[Sequence[tuple[str, str]]] = None,
@@ -413,6 +416,10 @@ class FakeSpaceInvasionServer:
         self.inject_intercepted_clicks = 0
         self.inject_stale_clicks = 0
         self.instant_builds = instant_builds
+        self.timed_research_seconds: Optional[float] = (
+            float(timed_research_seconds) if timed_research_seconds is not None else None
+        )
+        self.completed_research_history: list[dict[str, Any]] = []
         self.deduct_dispatched_ships = deduct_dispatched_ships
         self.render_yield_s = float(render_yield_s)
         self.extra_menu_items: tuple[tuple[str, str], ...] = tuple(
@@ -651,9 +658,34 @@ class FakeSpaceInvasionServer:
             with self._render_counter_lock:
                 self._active_renders -= 1
 
+    def _advance_timed_research(self) -> None:
+        rr = self.running_research
+        if not isinstance(rr, dict):
+            return
+        fin = rr.get("finish_ts")
+        if fin is None:
+            return
+        now_t = self.clock.time()
+        if now_t >= float(fin):
+            rid = int(rr.get("research_id", 1))
+            rkey = f"r{rid}"
+            nxt = int(rr.get("level", int(self.researches.get(rkey, 0)) + 1))
+            if rid != 16:
+                self.researches[rkey] = max(int(self.researches.get(rkey, 0)), nxt)
+            self.completed_research_history.append(
+                {
+                    "research_id": rid,
+                    "level": nxt,
+                    "started_ts": rr.get("started_ts"),
+                    "finish_ts": float(fin),
+                }
+            )
+            self.running_research = None
+
     def _render_frame_inner(
         self, frame_id: str, url: str, form_data: Optional[dict[str, Any]] = None
     ) -> tuple[str, str]:
+        self._advance_timed_research()
         if self.render_yield_s > 0.0:
             _real_time.sleep(self.render_yield_s)
         parsed = urlparse(url)
@@ -771,6 +803,14 @@ class FakeSpaceInvasionServer:
                 rr_name = str(rr.get("name") or f"Research {rr.get('research_id', 1)}")
                 rr_lvl = int(rr.get("level", 1))
                 q_html += f'<div id="sp-own-research">{rr_name} (Level {rr_lvl})</div>'
+                if rr.get("finish_ts") is not None:
+                    now_t = self.clock.time()
+                    rem_i = max(1, int(math.ceil(float(rr["finish_ts"]) - now_t)))
+                    tot_i = max(rem_i, int(round(float(rr.get("duration_s", rem_i)))))
+                    q_html += (
+                        f'<span id="sp-own-research-left" data-left="{rem_i}" '
+                        f'data-start-ts="{int(now_t * 1000)}" data-total="{tot_i}"></span>'
+                    )
             fa_script = ""
             if isinstance(self.raw_fadata_js, str) and self.raw_fadata_js.strip():
                 fa_script = f"<script>{self.raw_fadata_js}</script>"
@@ -862,7 +902,21 @@ class FakeSpaceInvasionServer:
                     res[3] -= cost.get("spice", 0)
                     if self.instant_builds:
                         self.researches[rkey] = nxt
-                    self.action_log.append({"action": "research", "rid": rid, "level": nxt})
+                    elif self.timed_research_seconds is not None and self.running_research is None:
+                        now_t = self.clock.time()
+                        dur_s = float(self.timed_research_seconds)
+                        self.running_research = {
+                            "research_id": rid,
+                            "name": str(info.get("name") or rkey),
+                            "level": nxt,
+                            "planet_id": ap["planet_id"],
+                            "planet_name": ap["name"],
+                            "planet_coords": ap["coords"],
+                            "started_ts": now_t,
+                            "finish_ts": now_t + dur_s,
+                            "duration_s": dur_s,
+                        }
+                    self.action_log.append({"action": "research", "rid": rid, "level": nxt, "ts": self.clock.time()})
                 _, r_html = self._render_research_html(ap, sq_amp, active_msg="In research (Cancel)")
                 return f"indexInternal.es?action=internalResearch{sq_amp}", r_html
 
@@ -1538,7 +1592,10 @@ class FakeSpaceInvasionServer:
                     and res[2] >= c.get("kryptonite", 0)
                     and res[3] >= c.get("spice", 0)
                 )
-                if not unmet and afford:
+                if self.running_research is not None:
+                    rr_id = int(self.running_research.get("research_id", -1))
+                    act_html = "<span>In research</span>" if rr_id == rid else "<span>Unavailable</span>"
+                elif not unmet and afford:
                     act_html = f'<a class="bau" href="indexInternal.es?action=internalBuildItem&researchID={rid}{sq_amp}">Research level {nxt}</a>'
                 elif unmet:
                     act_html = "<span>Prerequisites unmet</span>"
@@ -1560,7 +1617,13 @@ class FakeSpaceInvasionServer:
             rplanet = self.planets.get(rpid) or ap
             pname = str(rr.get("planet_name") or rplanet.get("name") or f"Planet {rpid}")
             pcoords = str(rr.get("planet_coords") or rplanet.get("coords") or "01:001:01")
-            rem = str(rr.get("remaining") or "18:01:22:29")
+            if rr.get("finish_ts") is not None:
+                rem_i = max(1, int(math.ceil(float(rr["finish_ts"]) - self.clock.time())))
+                hh, rem_m = divmod(rem_i, 3600)
+                mm, ss = divmod(rem_m, 60)
+                rem = f"{hh:02d}:{mm:02d}:{ss:02d}"
+            else:
+                rem = str(rr.get("remaining") or "18:01:22:29")
             prog = str(rr.get("progress") or "9%")
             list_id = int(rr.get("list_id", 18399581))
             abort_kind = str(rr.get("abort_kind") or "research")

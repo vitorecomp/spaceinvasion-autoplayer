@@ -109,6 +109,7 @@
    "raid_min_loot_spice_eq": 2500.0,
    "recycle_hit_price_enabled": true,
    "recycle_min_res_per_hour": 0.0,
+   "research_lab_upgrade_defer_hours": 24.0,
    "research_max_idle_minutes": 10.0,
    "research_urplasma_lab_share": 0.0,
    "reserved_spy_slots": 2,

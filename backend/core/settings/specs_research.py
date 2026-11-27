@@ -45,4 +45,27 @@ RESEARCH_SPECS: tuple[SettingSpec, ...] = (
             "4x ETA, or any length when ETA is unknown or > 2 h) or falling back to free Urplasma-extraction."
         ),
     ),
+    SettingSpec(
+        key="research_lab_upgrade_defer_hours",
+        title="Defer Long Research for Lab Upgrade (Hours)",
+        group="economy",
+        kind="float",
+        default=24.0,
+        min_value=0.0,
+        max_value=168.0,
+        step=1.0,
+        unit="h",
+        control="number",
+        bounds_label="default: 24 · 0–168 h",
+        summary=(
+            "Wait up to N hours for a scheduled higher Research lab level before starting an over-100d "
+            "research when shorter entries exist."
+        ),
+        mechanics_help=(
+            "A research keeps the duration divisor of the Research lab level it started with, and levels "
+            "above the 100-day speedup cutoff scale inversely with lab level alone. When the active plan "
+            "or building queue schedules a higher Research lab level on the hub within this horizon (hours) "
+            "and shorter startable entries exist, run the shorter entries first. Set to 0 to disable."
+        ),
+    ),
 )

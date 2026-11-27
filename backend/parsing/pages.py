@@ -17,6 +17,7 @@ from backend.parsing._economy_upgrades import (
 )
 from backend.parsing.queues import (
     ABORT_HREF_PREFIX,
+    build_active_research_queue_jobs,
     parse_building_queue,
     parse_research_queue_timer,
     parse_running_research_row,
@@ -370,6 +371,7 @@ def parse_economy_rates(html: str) -> dict[str, int]:
 __all__ = [
     "ABORT_HREF_PREFIX",
     "BUY_UPGRADE_CALL_RE",
+    "build_active_research_queue_jobs",
     "extract_economy_page_text",
     "parse_building_queue",
     "parse_building_upgrades",

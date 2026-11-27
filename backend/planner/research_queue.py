@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-import math
 import time
 
 from backend.core import catalog
@@ -13,6 +12,14 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.hostile_alerts import resolve_starbase_hub_planet_id
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.planner import research_program
+from backend.planner._lab_upgrade_defer import (
+    allow_research_without_offer,
+    next_planned_lab_upgrade_eta_seconds,
+    select_when_first_ready,
+)
+from backend.planner._lab_upgrade_defer import (
+    fmt_dur_short as _fmt_dur_short,
+)
 from backend.planner._merchant_inflow import planet_net_inflow_24h
 from backend.planner._research_unlocks import (
     RunningResearchJob,
@@ -29,6 +36,7 @@ URPLASMA_EXTRACTION_KEY: str = "r16"
 URPLASMA_EXTRACTION_MIN_LAB: int = 10
 DEFAULT_URPLASMA_DURATION_S: float = 26.0 * 3600.0
 DEFAULT_MAX_IDLE_MINUTES: float = 10.0
+DEFAULT_LAB_UPGRADE_DEFER_HOURS: float = 24.0
 MAX_DETOUR_WAIT_ETA_S: float = 2.0 * 3600.0
 
 # 15-year net Starbase horizon values from optimizer (#921) & fleet study (#928).
@@ -62,19 +70,6 @@ class ResearchQueueEntry:
     action_href: str | None = None
     value_basis: str = ""
     finish_ts: float | None = None
-
-
-def _fmt_dur_short(seconds: float | None) -> str:
-    if seconds is None or not math.isfinite(seconds) or seconds < 0.0:
-        return "ETA unknown"
-    s = int(round(seconds))
-    if s < 60:
-        return f"{s}s"
-    if s < 3600:
-        return f"{max(1, round(s / 60.0))} min"
-    if s < 48 * 3600:
-        return f"{seconds / 3600.0:.1f}h"
-    return f"{seconds / 86400.0:.1f}d"
 
 
 def _fmt_missing(missing: Resources) -> str:
@@ -261,6 +256,8 @@ def _evaluate_available_offer(
     live_off: object | None,
     resolved_off: object | None,
     has_active_offers: bool,
+    can_reach_lab: bool,
+    allow_without_offer: bool,
     running_rk: str | None,
 ) -> ResearchQueueEntry:
     miss = avail.missing(cost)
@@ -286,15 +283,15 @@ def _evaluate_available_offer(
             value_basis=val_basis,
         )
     m_off = live_off if has_active_offers else resolved_off
-    offer_ready = True if not has_active_offers else bool(m_off is not None and getattr(m_off, "can_research", False))
-    href = (
-        str(getattr(m_off, "research_href", "") or "") or None
-        if (m_off is not None and offer_ready and getattr(m_off, "research_href", None))
-        else None
-    )
-    if has_active_offers and not offer_ready and running_rk is None:
-        off_unmet = list(getattr(m_off, "missing_prereqs", ()) or ()) if m_off is not None else []
-        block_why = str(off_unmet[0]) if off_unmet else (str(getattr(m_off, "status_text", "") or "") or "Unavailable")
+    offer_href_ready = bool(m_off is not None and getattr(m_off, "can_research", False))
+    if (
+        has_active_offers
+        and running_rk is None
+        and (live_off is None or (not allow_without_offer and not offer_href_ready))
+    ):
+        why_blk = (
+            "Unavailable" if live_off is None else (str(getattr(live_off, "status_text", "") or "") or "Unavailable")
+        )
         return ResearchQueueEntry(
             position=0,
             research_key=rkey,
@@ -309,10 +306,19 @@ def _evaluate_available_offer(
             state="blocked",
             missing=Resources(),
             resource_eta_seconds=None,
-            reason=f"{block_why} · {base_reason}",
+            reason=f"{why_blk} · {base_reason}",
             can_start_now=False,
             value_basis=val_basis,
         )
+    href = (
+        str(getattr(m_off, "research_href", "") or "") or None
+        if (offer_href_ready and getattr(m_off, "research_href", None))
+        else None
+    )
+    can_start = bool(
+        can_reach_lab and running_rk is None and (allow_without_offer or (has_active_offers and offer_href_ready))
+    )
+    reason_out = base_reason if can_reach_lab else f"{base_reason} (multi-planet disabled)"
     return ResearchQueueEntry(
         position=0,
         research_key=rkey,
@@ -327,9 +333,9 @@ def _evaluate_available_offer(
         state="next",
         missing=Resources(),
         resource_eta_seconds=0.0,
-        reason=base_reason,
-        can_start_now=bool(has_active_offers and offer_ready and running_rk is None),
-        action_href=href,
+        reason=reason_out,
+        can_start_now=can_start,
+        action_href=href if can_start else None,
         value_basis=val_basis,
     )
 
@@ -342,6 +348,8 @@ def _make_step_entry(
     rates_hr: Mapping[str, object],
     offers_map: Mapping[str, object],
     has_active_offers: bool,
+    can_reach_lab: bool,
+    allow_without_offer: bool,
     running: RunningResearchJob,
     rkey: str,
     lvl: int,
@@ -427,6 +435,8 @@ def _make_step_entry(
         live_off=live_off,
         resolved_off=resolved_off,
         has_active_offers=has_active_offers,
+        can_reach_lab=can_reach_lab,
+        allow_without_offer=allow_without_offer,
         running_rk=running.rkey,
     )
 
@@ -503,6 +513,8 @@ def _collect_entries_for_queue(
     rates_hr: Mapping[str, object],
     offers_map: Mapping[str, object],
     has_active_offers: bool,
+    can_reach_lab: bool,
+    allow_without_offer: bool,
     running: RunningResearchJob,
     planned_research_rows: Sequence[Mapping[str, object]] | None,
     lab_b8: int,
@@ -535,6 +547,8 @@ def _collect_entries_for_queue(
                 rates_hr=rates_hr,
                 offers_map=offers_map,
                 has_active_offers=has_active_offers,
+                can_reach_lab=can_reach_lab,
+                allow_without_offer=allow_without_offer,
                 running=running,
                 rkey=rk,
                 lvl=lvl,
@@ -574,6 +588,8 @@ def _collect_entries_for_queue(
                 rates_hr=rates_hr,
                 offers_map=offers_map,
                 has_active_offers=has_active_offers,
+                can_reach_lab=can_reach_lab,
+                allow_without_offer=allow_without_offer,
                 running=running,
                 rkey=rk,
                 lvl=lvl,
@@ -646,6 +662,11 @@ def build_research_queue(
         return []
     active_p = state.active_planet()
     is_lab_active = active_p is not None and int(lab_planet.planet_id) == int(active_p.planet_id)
+    allow_multi = bool(getattr(config, "allow_multi_planet", True))
+    can_reach_lab = is_lab_active or allow_multi
+    allow_without_offer = allow_research_without_offer(
+        state, config, is_lab_active=is_lab_active, allow_multi=allow_multi
+    )
     offers_map = _offer_by_rkey(state) if is_lab_active else {}
     lab_b8 = max(1, lab_planet.building_level(8))
     speedup = max(0.1, coerce_finite_float(state.speedup_factor, 1.0))
@@ -665,6 +686,8 @@ def build_research_queue(
         rates_hr=_resolve_lab_inflow_hourly_rates(state, config, lab_planet, now_ts=now_ts),
         offers_map=offers_map,
         has_active_offers=is_lab_active and bool(state.research_offers),
+        can_reach_lab=can_reach_lab,
+        allow_without_offer=allow_without_offer,
         running=running,
         planned_research_rows=planned_research_rows,
         lab_b8=lab_b8,
@@ -684,9 +707,11 @@ def select_normal_research_candidate(
     *,
     max_idle_minutes: float = DEFAULT_MAX_IDLE_MINUTES,
     space_pass_status: Mapping[str, object] | None = None,
+    next_higher_lab_eta_s: float | None = None,
+    lab_upgrade_defer_hours: float = DEFAULT_LAB_UPGRADE_DEFER_HOURS,
     now_ts: float | None = None,
 ) -> tuple[ResearchQueueEntry | None, ResearchQueueEntry | None, float | None, str]:
-    """Apply resource re-prioritization and `research_max_idle_minutes` over `queue`.
+    """Apply resource re-prioritization, lab-upgrade deferral, and idle wait over ``queue``.
 
     Returns `(picked_entry, waiting_blocker, wait_seconds, decision_reason)`.
     """
@@ -702,27 +727,12 @@ def select_normal_research_candidate(
 
     first_unblocked = unblocked[0]
     if first_unblocked.state == "next":
-        # Space Pass >=3d claim-hold check: if holding a >=3d pack and a startable >=3d entry is in the queue, prefer it.
-        if needed_hold_s > 0.0:
-            hold_pick = next(
-                (e for e in unblocked if e.state == "next" and e.lab_seconds >= needed_hold_s),
-                None,
-            )
-            if hold_pick is not None:
-                return (
-                    hold_pick,
-                    None,
-                    None,
-                    (
-                        f"#{hold_pick.position} {hold_pick.research_name} {hold_pick.target_level} "
-                        f"(Space Pass >= {needed_hold_s / 86400.0:.0f}d claim-hold priority)"
-                    ),
-                )
-        return (
-            first_unblocked,
-            None,
-            None,
-            f"#{first_unblocked.position} {first_unblocked.research_name} {first_unblocked.target_level}",
+        return select_when_first_ready(
+            unblocked,
+            needed_hold_s=needed_hold_s,
+            next_higher_lab_eta_s=next_higher_lab_eta_s,
+            lab_upgrade_defer_hours=lab_upgrade_defer_hours,
+            fmt_dur_fn=_fmt_dur_short,
         )
 
     # #1 (first unblocked) is `waiting_resources`. Find the first startable entry that passes the 4x detour bound.
@@ -768,11 +778,13 @@ def select_normal_research_candidate(
 
 
 __all__ = [
+    "DEFAULT_LAB_UPGRADE_DEFER_HOURS",
     "DEFAULT_MAX_IDLE_MINUTES",
     "DEFAULT_URPLASMA_DURATION_S",
     "MAX_DETOUR_WAIT_ETA_S",
     "ResearchQueueEntry",
     "build_research_queue",
+    "next_planned_lab_upgrade_eta_seconds",
     "research_value",
     "select_normal_research_candidate",
 ]
