@@ -8,10 +8,13 @@ from dataclasses import replace
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, Resources
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
-from backend.planner import alien_wave_rules, merchant, space_pass, specialization, starbase_program, teleporter_program
+from backend.planner import alien_wave_rules, specialization, teleporter_program
 from backend.planner._escape_recall import plan_escape_recall_actions
-from backend.planner._save_cargo import attach_save_cargo_reserves
 from backend.planner._standing_save import plan_standing_starbase_save_actions
+from backend.planner._urplasma_co import (
+    append_starbase_sink_with_research_reserve,
+    attach_save_cargo_reserves_with_research,
+)
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import (
@@ -21,6 +24,7 @@ from backend.planner.heuristics._assembly_guards import (
 from backend.planner.heuristics._assembly_plan import _build_pre_throttle_plan
 from backend.planner.heuristics._assembly_rank import (
     _PRIORITY_RANK,
+    _append_post_throttle_actions,
     dedupe_actions,
     fleet_subrank,
     plan_band_subrank,
@@ -147,6 +151,7 @@ def plan_fleet_and_attack_actions(
     transport_demand: Mapping[str, object] | None = None,
     alien_status: Mapping[str, object] | None = None,
     resource_weights: Mapping[str, float] | None = None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
 ) -> list[PlannedAction]:
     """Generate the tactical Fleet / Attack Planner action layer (Tab 4 & hybrid AI-Planner layer)."""
     cfg = config or StrategyConfig()
@@ -174,8 +179,7 @@ def plan_fleet_and_attack_actions(
         now_ts=now_ts,
         resource_weights=resource_weights,
     )
-    if raid_cargo_acts:
-        actions.extend(raid_cargo_acts)
+    actions.extend(raid_cargo_acts)
     combined_context = [*existing_plan, *actions]
     actions.extend(
         _plan_combat_and_raid_actions(
@@ -229,6 +233,7 @@ def plan_fleet_and_attack_actions(
         spare_budget=spare_budget,
         existing_plan=existing_plan,
         now_ts=now_ts,
+        planned_research_rows=planned_research_rows,
     )
 
 
@@ -241,6 +246,7 @@ def _finalize_fleet_and_attack_actions(
     spare_budget: Mapping[str, object] | None,
     existing_plan: Sequence[PlannedAction],
     now_ts: float | None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
 ) -> list[PlannedAction]:
     if spare_budget is not None:
         actions = filter_shipyard_actions_by_spare_budget(state_for_plan, actions, spare_budget)
@@ -252,8 +258,13 @@ def _finalize_fleet_and_attack_actions(
             fleet_subrank(a),
         )
     )
-    return attach_save_cargo_reserves(
-        state, attach_action_etas(state, dedupe_actions(actions)), cfg, extra_plan=existing_plan
+    return attach_save_cargo_reserves_with_research(
+        state,
+        attach_action_etas(state, dedupe_actions(actions)),
+        cfg,
+        planned_research_rows=planned_research_rows,
+        extra_plan=existing_plan,
+        now_ts=now_ts,
     )
 
 
@@ -285,27 +296,6 @@ def _append_auxiliary_plan_actions(
             plan.append(act)
 
 
-def _append_post_throttle_actions(
-    plan: list[PlannedAction],
-    state_for_plan: GameState,
-    cfg: StrategyConfig,
-    *,
-    merchant_status: Mapping[str, object] | None,
-    space_pass_status: Mapping[str, object] | None,
-    now_ts: float | None,
-) -> None:
-    plan.extend(
-        merchant.plan_merchant_actions(
-            state_for_plan, cfg, existing_plan=plan, merchant_status=merchant_status, now_ts=now_ts
-        )
-    )
-    plan.extend(
-        space_pass.plan_space_pass_claim_actions(
-            state_for_plan, cfg, space_pass_status=space_pass_status, merchant_status=merchant_status, now_ts=now_ts
-        )
-    )
-
-
 def plan_actions(
     state: GameState,
     *,
@@ -326,6 +316,8 @@ def plan_actions(
     specialization_status: Mapping[str, object] | None = None,
     resource_weights: Mapping[str, float] | None = None,
     extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    urplasma_lab_ledger: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Generate an ETA-annotated action plan via the configured planner (`priority` or `ai_planner`)."""
     cfg = config or StrategyConfig()
@@ -343,6 +335,8 @@ def plan_actions(
         alien_status=alien_status,
         resource_weights=resource_weights,
         space_pass_status=space_pass_status,
+        planned_research_rows=planned_research_rows,
+        urplasma_lab_ledger=urplasma_lab_ledger,
     )
     _append_auxiliary_plan_actions(
         plan,
@@ -358,16 +352,8 @@ def plan_actions(
         return attach_action_etas(state, hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts))
 
     plan.extend(teleporter_program.plan_teleporter_pair_actions(state_for_plan, cfg, existing_plan=plan))
-    plan.extend(
-        starbase_program.plan_starbase_program_actions(
-            state_for_plan,
-            cfg,
-            existing_plan=plan,
-            include_factory=False,
-            include_squadron=False,
-            include_sink=True,
-            now_ts=now_ts,
-        )
+    append_starbase_sink_with_research_reserve(
+        plan, state, state_for_plan, cfg, planned_research_rows=planned_research_rows, now_ts=now_ts
     )
 
     if cfg.auto_throttle_blast_furnace and not cfg.merchant_mode:
@@ -394,4 +380,6 @@ def plan_actions(
     plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)
     plan.sort(key=lambda a: (_PRIORITY_RANK.get(a.priority, 9), 0 if a.executable_now else 1, plan_band_subrank(a)))
     acts = attach_action_etas(state, dedupe_actions(plan))
-    return attach_save_cargo_reserves(state, acts, cfg, extra_reserves=extra_reserves)
+    return attach_save_cargo_reserves_with_research(
+        state, acts, cfg, planned_research_rows=planned_research_rows, extra_reserves=extra_reserves, now_ts=now_ts
+    )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 import time
 
@@ -18,6 +18,7 @@ from backend.runtime.bridge._helpers import SERVER_BOOT_ID, sanitize_finite_json
 from backend.runtime.bridge._helpers_sig import compute_ui_assets_state, dashboard_state_sig, freeze_sig_tree
 from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._lifecycle_gates import get_latest_gate_event, sync_gate_resuming_state
+from backend.runtime.bridge._research_queue_view import build_research_queue_list
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._space_pass_hold import attach_space_pass_claim_hold
 from backend.runtime.bridge._views_cache import (
@@ -43,15 +44,31 @@ from backend.runtime.bridge.specialization import get_specialization_dashboard_s
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.teleporter_status import get_teleporter_status
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
+from backend.runtime.bridge.urplasma_status import get_urplasma_dashboard_status
 
 _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
-    "state config plan action_graph building_resource_requests manual_queue notifications transmitter_status "
-    "building_upgrades synth_status universe_status game_statistics starbases pad_reserve space_pass_status "
-    "specialization merchant_status teleporter operator_alerts latest_gate galaxy_sweep universe_research_max "
-    "current_hourly_production loot_recycle_summary optimizer_summary config_optimizer_goals buildings_eta "
-    "planet_economies furnace_toggles_24h commander_flow combat ranking db_summary "
-    "planner_status custom_planet_names browser_restart".split()
+    (
+        "state config plan action_graph building_resource_requests manual_queue notifications transmitter_status "
+        "building_upgrades synth_status universe_status urplasma game_statistics starbases pad_reserve "
+        "space_pass_status specialization merchant_status teleporter operator_alerts latest_gate galaxy_sweep "
+        "universe_research_max current_hourly_production loot_recycle_summary optimizer_summary "
+        "config_optimizer_goals buildings_eta planet_economies furnace_toggles_24h commander_flow combat "
+        "ranking db_summary planner_status custom_planet_names browser_restart"
+    ).split()
 )
+
+
+def _resolve_hook_or_mem(
+    hook: Callable[[], dict[str, object] | None] | None,
+    mem: Mapping[str, object] | None,
+    *,
+    allow_none: bool = False,
+) -> dict[str, object] | None:
+    if hook is not None:
+        return hook()
+    if isinstance(mem, Mapping):
+        return dict(mem)
+    return None if allow_none else {}
 
 
 def _assemble_dashboard_envelope(
@@ -69,19 +86,12 @@ def _assemble_dashboard_envelope(
     in_game: bool,
     current_url: object,
 ) -> dict[str, object]:
-    tm_status = (
-        hooks.on_get_transmitter_status() if hooks.on_get_transmitter_status else dict(ctx.transmitter_state_mem)
-    )
-    bu_status = (
-        hooks.on_get_building_upgrade_status()
-        if hooks.on_get_building_upgrade_status is not None
-        else dict(ctx.building_upgrade_state_mem)
-    )
-    synth_status = hooks.on_get_synth_status() if hooks.on_get_synth_status is not None else dict(ctx.synth_state_mem)
-    raw_gs = hooks.on_get_game_statistics() if hooks.on_get_game_statistics is not None else ctx.game_statistics_mem
-    game_stats = raw_gs if hooks.on_get_game_statistics is not None or not isinstance(raw_gs, Mapping) else dict(raw_gs)
-    sw_state = hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state else dict(ctx.galaxy_sweep_mem)
-    ai_rec = hooks.on_get_active_ai_planner() if hooks.on_get_active_ai_planner is not None else ctx.active_ai_cache
+    tm_status = _resolve_hook_or_mem(hooks.on_get_transmitter_status, ctx.transmitter_state_mem)
+    bu_status = _resolve_hook_or_mem(hooks.on_get_building_upgrade_status, ctx.building_upgrade_state_mem)
+    synth_status = _resolve_hook_or_mem(hooks.on_get_synth_status, ctx.synth_state_mem)
+    game_stats = _resolve_hook_or_mem(hooks.on_get_game_statistics, ctx.game_statistics_mem, allow_none=True)
+    sw_state = _resolve_hook_or_mem(hooks.on_get_galaxy_sweep_state, ctx.galaxy_sweep_mem)
+    ai_rec = _resolve_hook_or_mem(hooks.on_get_active_ai_planner, ctx.active_ai_cache, allow_none=True)
     raw_ai_sum = ai_rec.get("summary") if isinstance(ai_rec, Mapping) else None
     ai_sum = raw_ai_sum if isinstance(raw_ai_sum, Mapping) else None
     m_pub_status = get_merchant_public_status(ctx)
@@ -108,6 +118,8 @@ def _assemble_dashboard_envelope(
             "building_upgrades": bu_status,
             "synth_status": synth_status,
             "universe_status": get_universe_status(ctx),
+            "urplasma": get_urplasma_dashboard_status(ctx, dash_state, space_pass_status=sp_status),
+            "research_queue": build_research_queue_list(ctx, dash_state),
             "alien_status": get_alien_status(ctx),
             "merchant_status": m_pub_status,
             "game_statistics": game_stats,

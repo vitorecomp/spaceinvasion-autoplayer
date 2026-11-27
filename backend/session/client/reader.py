@@ -12,7 +12,7 @@ from selenium.webdriver.common.by import By
 
 from backend.core.hostile_fast import has_docked_hostile_escape_target
 from backend.core.page_purpose import note_requested_page
-from backend.parsing._header import parse_header_unread_counts
+from backend.parsing._header import parse_header_unread_counts, parse_header_urplasma_balance
 from backend.parsing.account_pages import parse_daily_login_bonus
 from backend.parsing.models import FleetAlert, GameState, PlanetState, QueueJob, SpeedBonusStatus, TutorialStatus
 from backend.parsing.overview import (
@@ -175,11 +175,18 @@ class StateSnapshotReader:
             return self._state.hooks.read_menu_status()
         return self.read_menu_status_impl()
 
+    def _note_urplasma_from_html(self, html: str, *, source: str) -> None:
+        bal = parse_header_urplasma_balance(html)
+        if bal is not None:
+            self._state.last_observed_urplasma_balance = bal
+            self._state.last_observed_urplasma_source = source
+
     def read_menu_status_impl(self) -> tuple[dict[str, int], int | None, int | None]:
         """Read unread message counters, server points, and rank from `F_Navi`."""
         with self._state.driver_lock:
             self._frames.switch_frame("F_Navi")
             html = self._state.driver.page_source or ""
+        self._note_urplasma_from_html(html, source="menu")
         return parse_menu_status(html)
 
     def _resolve_home_html(
@@ -267,6 +274,7 @@ class StateSnapshotReader:
         tuple[FleetAlert, ...],
     ]:
         if home_html:
+            self._note_urplasma_from_html(home_html, source="home")
             tutorial = parse_tutorial_from_home(home_html)
             orig_c = home_origin_coords(home_html, planets)
             active_pid, speedup, newbie, queues, alerts = parse_home_metadata(
@@ -353,6 +361,8 @@ class StateSnapshotReader:
             enrich_economy_fn=self._enrich_economy_step,
         )
         unread = _merge_header_unread(unread, b_html or home_html or raw_main_html)
+        if b_html or raw_main_html:
+            self._note_urplasma_from_html(b_html or raw_main_html, source="header")
 
         self._state.last_snapshot_observed_active_planet = active_pid is not None
         self._state.last_snapshot_observed_home = _is_valid_observed_home_html(

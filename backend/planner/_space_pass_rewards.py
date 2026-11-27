@@ -195,6 +195,8 @@ def active_research_remaining_seconds(state: GameState | None, *, now_ts: float)
     for q in state.active_queues or ():
         if str(q.category or "").strip().lower() != "research":
             continue
+        if "urplasma" in str(getattr(q, "name", "") or "").lower():
+            continue
         rem = 0.0
         if q.finish_ts is not None:
             fin = coerce_finite_float(q.finish_ts, 0.0)
@@ -207,11 +209,13 @@ def active_research_remaining_seconds(state: GameState | None, *, now_ts: float)
     return best
 
 
-def _needed_research_seconds_for_window(
+def needed_research_seconds_for_hold(
     space_pass_status: Mapping[str, object] | None,
     *,
     now_ts: float,
+    include_pre_window: bool = False,
 ) -> float:
+    """Return max research-reduction seconds among active uncollected Space Pass holds."""
     if not isinstance(space_pass_status, Mapping):
         return 0.0
     raw_tasks = space_pass_status.get("tasks")
@@ -242,11 +246,15 @@ def _needed_research_seconds_for_window(
         )
         if hard_ts is not None and now_ts >= hard_ts:
             continue
-        if has_multi_production_reward(task) and (soft_ts is None or now_ts < soft_ts):
+        if not include_pre_window and has_multi_production_reward(task) and (soft_ts is None or now_ts < soft_ts):
             continue
         if red_s > need:
             need = red_s
     return need
+
+
+def _needed_research_seconds_for_window(space_pass_status: Mapping[str, object] | None, *, now_ts: float) -> float:
+    return needed_research_seconds_for_hold(space_pass_status, now_ts=now_ts, include_pre_window=False)
 
 
 def _collect_planned_research_candidates(

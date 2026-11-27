@@ -35,6 +35,10 @@ from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
 from backend.runtime.bridge.specialization import get_specialization_planner_status
+from backend.runtime.bridge.urplasma_status import (
+    get_active_co_planned_research_rows,
+    get_urplasma_lab_ledger_input,
+)
 
 
 def apply_manual_queue_to_plan(
@@ -217,6 +221,8 @@ class PlanAssemblyService:
             merchant_status=get_merchant_status(self._ctx, now_ts=now_wall),
             space_pass_status=get_space_pass_status(self._ctx, now_ts=now_wall),
             specialization_status=get_specialization_planner_status(self._ctx, now_ts=now_wall),
+            planned_research_rows=get_active_co_planned_research_rows(self._ctx),
+            urplasma_lab_ledger=get_urplasma_lab_ledger_input(self._ctx, now_ts=now_wall),
         )
         actions = self._ledgers.apply_fleet_slot_cooldowns(actions, re_sort_priority=True)
         actions = self._ledgers.apply_fleet_slot_holds(enriched_state, actions, cfg=cfg, re_sort_priority=True)

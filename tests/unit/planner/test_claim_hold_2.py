@@ -261,7 +261,7 @@ def test_claim_hold_2_self_solving_starts_planned_affordable_research_in_window(
     assert "Space Pass claim hold" in res_act.reason
 
     # 3. Also works in priority mode (`plan_actions`) via `cfg.fleet_research_targets` without needing AI-Planner.
-    cfg_prio = StrategyConfig(fleet_research_targets={"r6": 11})
+    cfg_prio = StrategyConfig(fleet_research_targets={"r6": 11}, research_urplasma_lab_share=0.0)
     prio_acts = plan_actions(st_idle, config=cfg_prio, space_pass_status=sp_status, now_ts=in_window)
     r_acts = [a for a in prio_acts if a.kind == "RESEARCH"]
     assert len(r_acts) == 1

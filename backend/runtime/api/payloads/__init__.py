@@ -120,6 +120,9 @@ from backend.runtime.api.payloads.planners import (
 from backend.runtime.api.payloads.research import (
     CancelResearchInspection,
     CancelResearchResponse,
+    ResearchQueueItemData,
+    ResearchQueueResponse,
+    UrplasmaStatusData,
 )
 from backend.runtime.api.payloads.space_pass import (
     SpacePassClaimHoldPayload,
@@ -271,6 +274,8 @@ __all__ = [
     "RaidTargetPayload",
     "RenamePlanetResponse",
     "RenamePlanetTarget",
+    "ResearchQueueItemData",
+    "ResearchQueueResponse",
     "ResourceBundle",
     "ScanQueueItem",
     "ScannedSectorItem",
@@ -315,6 +320,7 @@ __all__ = [
     "TutorialTaskItem",
     "UniverseResearchMaxRow",
     "UniverseStatusData",
+    "UrplasmaStatusData",
     "YearlyShipsSummaryRow",
     "YearlyShipsWeekPoint",
 ]

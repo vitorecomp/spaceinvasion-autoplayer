@@ -122,7 +122,7 @@ class BrowserCommandSession:
             and ctx.last_state is not None
             and (self.now_mono - ctx.last_snapshot_at) <= 15.0
             and (not include_buildings or ctx.last_buildings_fetched)
-            and (not include_research or bool(ctx.last_state.research_offers))
+            and (not include_research or (bool(ctx.last_state.research_offers) and not ctx.research_offers_stale))
             and (not include_shipyard or bool(last_active is not None and last_active.ship_offers))
             and (not include_home or sc.is_home_fresh(self.now_mono))
         ):

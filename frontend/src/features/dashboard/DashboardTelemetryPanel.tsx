@@ -5,8 +5,10 @@ import type {
   GateLedgerEventData,
   PadReserveData,
   PadReserveResourcesData,
+  ResearchQueueItemData,
   SpacePassClaimHoldPayload,
   StarbaseStatusData,
+  UrplasmaStatusData,
 } from "../../types/api";
 import { finiteNum, fmtCompact, fmtInt, fmtRate } from "../../utils/formatters";
 
@@ -155,6 +157,8 @@ export interface DashboardTelemetryPanelProps {
   padReserve?: PadReserveData | null;
   browserRestart?: BrowserRestartStatusData | null;
   effNowSec?: number | null;
+  urplasma?: UrplasmaStatusData | null;
+  researchQueue?: ResearchQueueItemData[] | null;
 }
 
 function fmtRestartCountdown(nextTs: unknown, nowSec: number | null): string {
@@ -209,9 +213,19 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
   padReserve = null,
   browserRestart = null,
   effNowSec = null,
+  urplasma = null,
+  researchQueue = null,
 }) => {
   const gateEntry = normalizeGateEntry(latestGate);
   const flowWakeTitle = commanderFlow?.current_wake_reason || undefined;
+  const urRealPct = urplasma?.realized_share != null ? `${Math.round(urplasma.realized_share * 100)}%` : "—";
+  const urTgtPct = urplasma?.target_share != null ? `${Math.round(urplasma.target_share * 100)}%` : "30%";
+  const urBalText = urplasma?.balance != null ? `${fmtInt(urplasma.balance)} UP` : "— UP";
+  const urGlobalText = urplasma?.global_balance != null ? ` / global ${fmtInt(urplasma.global_balance)} UP` : "";
+  const rqPreview = (researchQueue ?? [])
+    .slice(0, 3)
+    .map((q) => `#${q.position} ${q.research_name} Lv.${q.target_level} [${q.state}]`)
+    .join(" → ");
   return (
   <article className="hud-window">
     <div className="window-bar">
@@ -393,6 +407,18 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
             {browserRestart.quiet_shifted && browserRestart.quiet_note
               ? ` (${browserRestart.quiet_note})`
               : ""}
+          </span>
+        </div>
+      ) : null}
+      {urplasma ? (
+        <div className="dash-latest-gate tabular" id="dash-urplasma">
+          <span className="dash-latest-gate-tag">URPLASMA</span>
+          <span>
+            {urBalText}{urGlobalText} · {fmtInt(urplasma.runs_completed ?? 0)} runs (+
+            {fmtInt(urplasma.urplasma_earned ?? 0)} UP) · share {urRealPct} / target {urTgtPct}
+            {urplasma.lab_decision_line ? ` · ${urplasma.lab_decision_line}` : ""}
+            {urplasma.next_label ? ` · next ${urplasma.next_label}` : ""}
+            {rqPreview ? ` · queue: ${rqPreview}` : ""}
           </span>
         </div>
       ) : null}

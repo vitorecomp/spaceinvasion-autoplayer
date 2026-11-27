@@ -42,6 +42,7 @@ from backend.runtime.bridge._tick_sync_budget import (
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.universe_guard import raise_if_automation_blocked, verify_or_stamp_live_universe
+from backend.runtime.bridge.urplasma_status import sync_urplasma_client_balance, sync_urplasma_from_snapshot
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -141,6 +142,7 @@ class StateCacheService:
         if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
             self._on_note_building_upgrades(bu_seen)
         maybe_record_client_tutorial_capture(self._ctx, tut_cap)
+        sync_urplasma_client_balance(self._ctx, client)
         run_post_snapshot_syncs(self._ctx, client, raw_snap, priority=priority)
         return raw_snap
 
@@ -255,6 +257,7 @@ class StateCacheService:
         if self._on_record_new_colonies is not None:
             self._on_record_new_colonies(prev, merged)
         now_wall = resolve_bridge_now_wall(ctx, merged)
+        sync_urplasma_from_snapshot(ctx, merged, ts=now_wall)
         if self._on_record_adaptive_idle_if_due is not None:
             self._on_record_adaptive_idle_if_due(merged, now_wall)
         commit_recorded_state_metadata(

@@ -10,6 +10,7 @@
     "spice": 250000
    },
    "current_level": 0,
+   "duration_seconds": null,
    "name": "Black hole research",
    "research_href": null,
    "research_id": 15,
@@ -27,6 +28,7 @@
     "spice": 0
    },
    "current_level": 0,
+   "duration_seconds": null,
    "name": "Defense systems",
    "research_href": "indexInternal.es?action=internalBuildItem&researchID=10&sid=goldensid0001",
    "research_id": 10,
@@ -44,6 +46,7 @@
     "spice": 800
    },
    "current_level": 2,
+   "duration_seconds": null,
    "name": "Diffusion engine",
    "research_href": null,
    "research_id": 5,
@@ -61,6 +64,7 @@
     "spice": 12800
    },
    "current_level": 5,
+   "duration_seconds": null,
    "name": "Energy technology",
    "research_href": "indexInternal.es?action=internalBuildItem&researchID=2&sid=goldensid0001",
    "research_id": 2,
@@ -78,6 +82,7 @@
     "spice": 2000
    },
    "current_level": 3,
+   "duration_seconds": null,
    "name": "Engine research",
    "research_href": "indexInternal.es?action=internalBuildItem&researchID=3&sid=goldensid0001",
    "research_id": 3,
@@ -95,6 +100,7 @@
     "spice": 300
    },
    "current_level": 0,
+   "duration_seconds": null,
    "name": "Graviton technology",
    "research_href": "indexInternal.es?action=internalBuildItem&researchID=13&sid=goldensid0001",
    "research_id": 13,
@@ -112,6 +118,7 @@
     "spice": 0
    },
    "current_level": 4,
+   "duration_seconds": null,
    "name": "Mining technology",
    "research_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=goldensid0001",
    "research_id": 1,
@@ -129,6 +136,7 @@
     "spice": 10000
    },
    "current_level": 0,
+   "duration_seconds": null,
    "name": "Particle analyzer",
    "research_href": null,
    "research_id": 12,
@@ -146,6 +154,7 @@
     "spice": 1600
    },
    "current_level": 4,
+   "duration_seconds": null,
    "name": "Rocket engine",
    "research_href": "indexInternal.es?action=internalBuildItem&researchID=4&sid=goldensid0001",
    "research_id": 4,
@@ -163,6 +172,7 @@
     "spice": 0
    },
    "current_level": 0,
+   "duration_seconds": null,
    "name": "Shield technology",
    "research_href": "indexInternal.es?action=internalBuildItem&researchID=9&sid=goldensid0001",
    "research_id": 9,
@@ -180,6 +190,7 @@
     "spice": 1200
    },
    "current_level": 2,
+   "duration_seconds": null,
    "name": "Spy technology",
    "research_href": "indexInternal.es?action=internalBuildItem&researchID=7&sid=goldensid0001",
    "research_id": 7,
@@ -197,6 +208,7 @@
     "spice": 500
    },
    "current_level": 0,
+   "duration_seconds": null,
    "name": "Targeting systems",
    "research_href": null,
    "research_id": 11,
@@ -214,6 +226,7 @@
     "spice": 20000
    },
    "current_level": 0,
+   "duration_seconds": null,
    "name": "Teleportation",
    "research_href": null,
    "research_id": 14,
@@ -231,6 +244,7 @@
     "spice": 8000
    },
    "current_level": 3,
+   "duration_seconds": null,
    "name": "Warp engine",
    "research_href": null,
    "research_id": 6,
@@ -248,6 +262,7 @@
     "spice": 0
    },
    "current_level": 0,
+   "duration_seconds": null,
    "name": "Weapons technology",
    "research_href": "indexInternal.es?action=internalBuildItem&researchID=8&sid=goldensid0001",
    "research_id": 8,

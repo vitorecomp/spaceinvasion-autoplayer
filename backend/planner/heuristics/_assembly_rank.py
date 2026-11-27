@@ -77,6 +77,8 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
     if act.priority == "P0":
         return (0, 0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2))
     if act.priority == "P1":
+        if act.kind == "CLAIM_TUTORIAL":
+            return (0, -2)
         if act.kind in ("ESCAPE_FLIGHT", "RECALL_FLEET"):
             return (0, -1)
         if act.kind == "ABANDON_COLONY":
@@ -130,6 +132,8 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
 
 def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
     if act.priority == "P1":
+        if act.kind == "CLAIM_TUTORIAL":
+            return (0, -2)
         if act.kind in ("ESCAPE_FLIGHT", "RECALL_FLEET"):
             return (0, -1)
         if act.kind == "ABANDON_COLONY":
@@ -166,7 +170,7 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         rsn_s = _safe_strategy_str(act.reason)
         if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in rsn_s:
             return (1, 5)
-        if act.kind == "RESEARCH" and rsn_s.startswith("Research program:"):
+        if act.kind == "RESEARCH" and rsn_s.startswith(("Research program:", "Urplasma-extraction:")):
             return (2, 0)
         if rsn_s.startswith(("Starbase program:", "Starbase capacity:")):
             return (2, 1)
@@ -335,3 +339,26 @@ def plan_tutorial_or_economy(
         now_ts=now_ts,
     )
     return tutorial_actions
+
+
+def _append_post_throttle_actions(
+    plan: list[PlannedAction],
+    state_for_plan: GameState,
+    cfg: StrategyConfig,
+    *,
+    merchant_status: Mapping[str, object] | None,
+    space_pass_status: Mapping[str, object] | None,
+    now_ts: float | None,
+) -> None:
+    from backend.planner import merchant, space_pass
+
+    plan.extend(
+        merchant.plan_merchant_actions(
+            state_for_plan, cfg, existing_plan=plan, merchant_status=merchant_status, now_ts=now_ts
+        )
+    )
+    plan.extend(
+        space_pass.plan_space_pass_claim_actions(
+            state_for_plan, cfg, space_pass_status=space_pass_status, merchant_status=merchant_status, now_ts=now_ts
+        )
+    )

@@ -275,7 +275,7 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
         rsn_str = str(act.reason or "")
         if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in rsn_str:
             return (0, 2)
-        if act.kind == "RESEARCH" and rsn_str.startswith("Research program:"):
+        if act.kind == "RESEARCH" and rsn_str.startswith(("Research program:", "Urplasma-extraction:")):
             return (0, 3)
         if rsn_str.startswith(("Starbase program:", "Starbase capacity:")):
             return (0, 4) if act.executable_now else (1, 2)

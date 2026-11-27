@@ -48,6 +48,8 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 | `storage_warn_ratio` | `float` | `0.85` | `0.1` .. `0.99` | Warehouse fill fraction triggering P1 storage upgrades (b11-b14). |
 | `allow_research` | `bool` | `true` | `true` \| `false` | Enable P2 account-wide RESEARCH starts from the highest Research lab. |
 | `allow_fleet_research` | `bool` | `true` | `true` \| `false` | Spend spare Fleet Planner budget on ship unlock prerequisites and r3-r15 targets. |
+| `research_urplasma_lab_share` | `float` | `0.3` | `0.0` .. `1.0` | Target fraction of cumulative lab busy time spent on Urplasma-extraction (0.00–1.00). |
+| `research_max_idle_minutes` | `float` | `10.0` | `0.0` .. `1440.0` min | Maximum minutes the Research lab may sit idle waiting for a higher-ranked entry's resources. |
 | `allow_shipyard` | `bool` | `true` | `true` \| `false` | Enable P2 Weapons factory (b9) ship builds toward shipyard_targets quotas. |
 | `allow_transmitter` | `bool` | `false` | `true` \| `false` | Claim the daily login bonus and free IDT spins (up to 10 per Europe/Berlin day; never spends Urplasma). |
 | `allow_free_building_upgrades` | `bool` | `false` | `true` \| `false` | Activate free +3% slots whenever Industry offers a free slot; stops for the day on failure. |
@@ -76,6 +78,8 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 - **`storage_warn_ratio` (Warehouse Overflow Warning Ratio)**: Schedules P1 warehouse upgrades (b11–b14: Pig iron, Metal, Kryptonite, or Spice warehouse) as soon as stored stock divided by warehouse capacity reaches this threshold, preventing SpaceInvasion mines from halting extraction at 100% cap. Accepts float ratios from 0.10 to 0.99.
 - **`allow_research` (Autonomous Research Queue)**: Queues P2 account-wide RESEARCH upgrades (r1–r15) from the colony with the highest Research lab (b8) level whenever the global research slot is idle; research duration scales with max(1, b8) * speedup when base duration <= 100 days (8,640,000 s), or max(1, b8) without speedup above 100 days, and is unaffected by Microsystem (b17). Boolean toggle.
 - **`allow_fleet_research` (Fleet & Ship Unlock Research (Spare Budget))**: Spends Fleet Planner soft spare resources (ai_resource_spare_pct, after reserving the next waiting P1 AI-Planner step) on P2 RESEARCH upgrades to auto-unlock recursive prerequisites for configured shipyard_targets hulls and reach fleet_research_targets levels (r3–r15). Holds the Research lab whenever AI-Planner has a ready or next-waiting P1 research step; requires allow_research enabled.
+- **`research_urplasma_lab_share` (Urplasma Research Lab Share)**: Target share (0.00–1.00) of cumulative Research lab busy time allocated to Urplasma-extraction (research id 16, b8 >= 10, 0 resources, 10 Urplasma per 24–48 h run). Required unlock researches preempt first; remaining slots balance cumulative extraction time u against normal research time r (starts extraction when owed >= half of next run, or never-idle fallback while share > 0). 0 disables extraction; changing restarts the cumulative ledger. Never spends Urplasma.
+- **`research_max_idle_minutes` (Max Research Lab Idle Wait (Minutes))**: Longest duration in minutes that an idle Research lab may wait for the next waiting_resources queue entry's resources to accumulate before starting a lower affordable queue entry (up to 4x ETA, or any length when ETA is unknown or > 2 h) or falling back to free Urplasma-extraction.
 - **`allow_shipyard` (Autonomous Shipyard Construction)**: Enables P2 BUILD_SHIP orders at Weapons factory (b9) to maintain configured shipyard_targets quotas (Spy probe s10, Transports, Recycler s11, Colony ship s8, and combat hulls), where per-unit build time divides by b9 * 2^b17 * speedup. Boolean toggle.
 - **`allow_transmitter` (Daily Free Interdimensional Transmitter Spin)**: Schedules P2 ACTIVATE_TRANSMITTER to collect the daily login bonus and spin every available free Interdimensional Transmitter charge (up to 10 spins per Europe/Berlin server day), strictly guarded by _freeSpins >= 1 and idtSrc == 1 so zero paid Urplasma is ever spent. Boolean toggle.
 - **`allow_free_building_upgrades` (Free Building Upgrades (+3% Output))**: Schedules P2 ACTIVATE_BUILDING_UPGRADE across both modes whenever Industry offers a free (o=0) slot (max 5/day Europe/Berlin), in priority order (Kryptonite, Spice, Blast furnace, Fusion, Pig iron up to 5 each); only clicks o=0 links with ': 0' confirm, stops on failure.
@@ -324,6 +328,7 @@ Named presets (`safe` | `autonomous`) applied via `apply_profile` (a fresh Postg
 | `allow_transmitter` | `false` | `true` |
 | `allow_free_building_upgrades` | `false` | `true` |
 | `allow_synth_nodes` | `false` | `true` |
+| `research_urplasma_lab_share` | `0.0` | `0.3` |
 | `merchant_auto` | `false` | `true` |
 | `spy_reserved_slots_only` | `false` | `true` |
 | `forbid_planetary_solar` | `false` | `true` |

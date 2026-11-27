@@ -800,4 +800,61 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(row?.textContent).toContain("pulled -45m ahead of UTC quiet hours");
     });
   });
+
+  it("renders #dash-urplasma telemetry with Uni balance, earned runs, realized vs target share, lab decision, and next", async () => {
+    const dashWithUrplasma = createBaseDashboard({
+      urplasma: {
+        balance: 42,
+        balance_ts: 1795604400,
+        balance_source: "transmitter",
+        global_balance: 120,
+        runs_completed: 3,
+        urplasma_earned: 30,
+        active: true,
+        u_seconds: 86400,
+        r_seconds: 216000,
+        target_share: 0.3,
+        realized_share: 0.2857,
+        lab_active_kind: "urplasma",
+        lab_active_label: "Urplasma-extraction",
+        lab_decision_line: "Running Urplasma-extraction (0 res, +10 UP; share 29%/30%)",
+        next_label: "Mining technology Lv. 14",
+      },
+      research_queue: [
+        {
+          position: 1,
+          research_key: "r5",
+          target_id: 5,
+          research_name: "Diffusion engine",
+          target_level: 9,
+          lab_seconds: 936,
+          cost: { pig_iron: 0, metal: 1000, kryptonite: 1000, spice: 500 },
+          value: 2192,
+          value_per_lab_hour: 8430,
+          entry_class: "B",
+          state: "next",
+          missing: { pig_iron: 0, metal: 0, kryptonite: 0, spice: 0 },
+          reason: "Engine <= 100d cliff",
+        },
+      ],
+    });
+    const { container } = render(
+      <SeededConsole page="dashboard" dashboard={dashWithUrplasma}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await waitFor(() => {
+      const urEl = container.querySelector("#dash-urplasma");
+      expect(urEl).not.toBeNull();
+      const text = urEl?.textContent || "";
+      expect(text).toContain("URPLASMA");
+      expect(text).toContain("42 UP");
+      expect(text).toContain("global 120 UP");
+      expect(text).toContain("3 runs (+30 UP)");
+      expect(text).toContain("share 29% / target 30%");
+      expect(text).toContain("Running Urplasma-extraction");
+      expect(text).toContain("next Mining technology Lv. 14");
+      expect(text).toContain("#1 Diffusion engine Lv.9 [next]");
+    });
+  });
 });

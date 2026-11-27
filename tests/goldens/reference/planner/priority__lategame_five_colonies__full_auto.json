@@ -596,6 +596,41 @@
    "wait_seconds": 0.0
   },
   {
+   "action_href": "indexInternal.es?action=internalBuildItem&researchID=5&sid=goldensid0001",
+   "cost": {
+    "kryptonite": 76800,
+    "metal": 76800,
+    "pig_iron": 0,
+    "spice": 51200
+   },
+   "duration_seconds": 3200.0,
+   "duration_text": "53m 20s",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "RESEARCH",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P2",
+   "reason": "#3 Diffusion engine 9",
+   "target_id": 5,
+   "target_level": 9,
+   "target_name": "Diffusion engine",
+   "total_eta": "53m",
+   "total_hours": 0.888889,
+   "total_seconds": 3200.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=12&sid=goldensid0001#12",
    "cost": {
     "kryptonite": 0,
@@ -1436,41 +1471,6 @@
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=goldensid0001",
-   "cost": {
-    "kryptonite": 1024000,
-    "metal": 0,
-    "pig_iron": 2048000,
-    "spice": 0
-   },
-   "duration_seconds": 60952.39,
-   "duration_text": "16h 55m",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "RESEARCH",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P3",
-   "reason": "+2% Pig/Kryp/Spice across 5 planet(s): +496.8 Spice-eq/h (1374.1h payback)",
-   "target_id": 1,
-   "target_level": 12,
-   "target_name": "Mining technology",
-   "total_eta": "16.9h",
-   "total_hours": 16.931218,
-   "total_seconds": 60952.39,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": null,
    "cost": {
     "kryptonite": 15000,
@@ -1525,8 +1525,8 @@
   },
   "by_priority": {
    "P1": 4,
-   "P2": 37,
-   "P3": 2
+   "P2": 38,
+   "P3": 1
   },
   "executable_now": 22,
   "first_executable": {

@@ -28,6 +28,8 @@ class StrategyConfigData:
     auto_throttle_blast_furnace: bool = field(default=True, metadata=OPT)
     allow_research: bool = field(default=True, metadata=OPT)
     allow_fleet_research: bool = field(default=True, metadata=OPT)
+    research_urplasma_lab_share: float = field(default=0.30, metadata=OPT)
+    research_max_idle_minutes: float = field(default=10.0, metadata=OPT)
     allow_shipyard: bool = field(default=True, metadata=OPT)
     allow_multi_planet: bool = field(default=True, metadata=OPT)
     allow_fleetsave: bool = field(default=False, metadata=OPT)

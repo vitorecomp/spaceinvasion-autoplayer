@@ -103,6 +103,8 @@
     "raid_min_loot_spice_eq": 2500.0,
     "recycle_hit_price_enabled": true,
     "recycle_min_res_per_hour": 0.0,
+    "research_max_idle_minutes": 10.0,
+    "research_urplasma_lab_share": 0.3,
     "reserved_spy_slots": 2,
     "rubble_event_bypass_low_cap": true,
     "rubble_event_enabled": true,
@@ -557,6 +559,8 @@
     "raid_min_loot_spice_eq": 2500.0,
     "recycle_hit_price_enabled": true,
     "recycle_min_res_per_hour": 0.0,
+    "research_max_idle_minutes": 10.0,
+    "research_urplasma_lab_share": 0.3,
     "reserved_spy_slots": 2,
     "rubble_event_bypass_low_cap": true,
     "rubble_event_enabled": true,
@@ -6634,6 +6638,8 @@
    "raid_min_loot_spice_eq": 2500.0,
    "recycle_hit_price_enabled": true,
    "recycle_min_res_per_hour": 0.0,
+   "research_max_idle_minutes": 10.0,
+   "research_urplasma_lab_share": 0.3,
    "reserved_spy_slots": 2,
    "rubble_event_bypass_low_cap": true,
    "rubble_event_enabled": true,
@@ -6934,7 +6940,8 @@
     "merchant_status",
     "program_phase_latched",
     "strategy_config",
-    "universe_status"
+    "universe_status",
+    "urplasma_status"
    ],
    "recent_actions": [
     {
@@ -7383,7 +7390,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 11,
+     "meta": 12,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7391,7 +7398,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 140
+    "hot_total_rows": 141
    },
    "tutorial_history": [
     {
@@ -9301,6 +9308,1790 @@
     "spice_per_hr": 926.7
    }
   },
+  "research_queue": [
+   {
+    "cost": {
+     "kryptonite": 2000,
+     "metal": 300,
+     "pig_iron": 0,
+     "spice": 300
+    },
+    "entry_class": "A",
+    "lab_seconds": 132.4,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 1,
+    "reason": "Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": 0.0,
+    "state": "next",
+    "target_id": 13,
+    "target_level": 1,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 2718446.6
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 6400,
+     "pig_iron": 0,
+     "spice": 2000
+    },
+    "entry_class": "A",
+    "lab_seconds": 285.7,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 2,
+    "reason": "Unlock Small fighter, Unlock Small transport",
+    "research_key": "r3",
+    "research_name": "Engine research",
+    "resource_eta_seconds": 0.0,
+    "state": "next",
+    "target_id": 3,
+    "target_level": 4,
+    "value": 125000.0,
+    "value_basis": "Unlock Small fighter, Unlock Small transport",
+    "value_per_lab_hour": 1575000.0
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 2500,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "entry_class": "A",
+    "lab_seconds": 111.6,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 3,
+    "reason": "Unlock Phoenix",
+    "research_key": "r10",
+    "research_name": "Defense systems",
+    "resource_eta_seconds": 0.0,
+    "state": "next",
+    "target_id": 10,
+    "target_level": 1,
+    "value": 15000.0,
+    "value_basis": "Unlock Phoenix",
+    "value_per_lab_hour": 483840.0
+   },
+   {
+    "cost": {
+     "kryptonite": 2000,
+     "metal": 250,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "entry_class": "A",
+    "lab_seconds": 130.2,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 4,
+    "reason": "Unlock Starcruiser",
+    "research_key": "r9",
+    "research_name": "Shield technology",
+    "resource_eta_seconds": 0.0,
+    "state": "next",
+    "target_id": 9,
+    "target_level": 1,
+    "value": 15000.0,
+    "value_basis": "Unlock Starcruiser",
+    "value_per_lab_hour": 414701.04
+   },
+   {
+    "cost": {
+     "kryptonite": 8000,
+     "metal": 2000,
+     "pig_iron": 0,
+     "spice": 1200
+    },
+    "entry_class": "A",
+    "lab_seconds": 565.5,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 5,
+    "reason": "Unlock Spy probe, Unlock Stealth bomber",
+    "research_key": "r7",
+    "research_name": "Spy technology",
+    "resource_eta_seconds": 0.0,
+    "state": "next",
+    "target_id": 7,
+    "target_level": 3,
+    "value": 15000.0,
+    "value_basis": "Unlock Spy probe, Unlock Stealth bomber",
+    "value_per_lab_hour": 95496.75
+   },
+   {
+    "cost": {
+     "kryptonite": 5600,
+     "metal": 6400,
+     "pig_iron": 0,
+     "spice": 1600
+    },
+    "entry_class": "A",
+    "lab_seconds": 619.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 6,
+    "reason": "Unlock Small fighter, Unlock Small transport",
+    "research_key": "r4",
+    "research_name": "Rocket engine",
+    "resource_eta_seconds": 0.0,
+    "state": "next",
+    "target_id": 4,
+    "target_level": 5,
+    "value": 15000.0,
+    "value_basis": "Unlock Small fighter, Unlock Small transport",
+    "value_per_lab_hour": 87232.45
+   },
+   {
+    "cost": {
+     "kryptonite": 4000,
+     "metal": 600,
+     "pig_iron": 0,
+     "spice": 600
+    },
+    "entry_class": "A",
+    "lab_seconds": 264.9,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 7,
+    "reason": "After Graviton technology 1 \u00b7 Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 13,
+    "target_level": 2,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 1359040.04
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 12800,
+     "pig_iron": 0,
+     "spice": 4000
+    },
+    "entry_class": "A",
+    "lab_seconds": 571.4,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 8,
+    "reason": "After Engine research 4 \u00b7 Unlock Small fighter, Unlock Small transport",
+    "research_key": "r3",
+    "research_name": "Engine research",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 3,
+    "target_level": 5,
+    "value": 125000.0,
+    "value_basis": "Unlock Small fighter, Unlock Small transport",
+    "value_per_lab_hour": 787500.0
+   },
+   {
+    "cost": {
+     "kryptonite": 8000,
+     "metal": 1200,
+     "pig_iron": 0,
+     "spice": 1200
+    },
+    "entry_class": "A",
+    "lab_seconds": 529.8,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 9,
+    "reason": "After Graviton technology 2 \u00b7 Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 13,
+    "target_level": 3,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 679565.83
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 25600,
+     "pig_iron": 0,
+     "spice": 8000
+    },
+    "entry_class": "A",
+    "lab_seconds": 1142.9,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 10,
+    "reason": "After Engine research 5 \u00b7 Unlock Small fighter, Unlock Small transport",
+    "research_key": "r3",
+    "research_name": "Engine research",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 3,
+    "target_level": 6,
+    "value": 125000.0,
+    "value_basis": "Unlock Small fighter, Unlock Small transport",
+    "value_per_lab_hour": 393750.0
+   },
+   {
+    "cost": {
+     "kryptonite": 1200,
+     "metal": 1200,
+     "pig_iron": 0,
+     "spice": 800
+    },
+    "entry_class": "A",
+    "lab_seconds": 125.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 11,
+    "reason": "Requires Engine research 3/6 \u00b7 Unlock Recycler, Unlock Starcruiser",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 3,
+    "value": 15000.0,
+    "value_basis": "Unlock Recycler, Unlock Starcruiser",
+    "value_per_lab_hour": 432000.0
+   },
+   {
+    "cost": {
+     "kryptonite": 16000,
+     "metal": 2400,
+     "pig_iron": 0,
+     "spice": 2400
+    },
+    "entry_class": "A",
+    "lab_seconds": 1059.5,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 12,
+    "reason": "After Graviton technology 3 \u00b7 Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 13,
+    "target_level": 4,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 339771.46
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 5000,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "entry_class": "A",
+    "lab_seconds": 223.2,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 13,
+    "reason": "After Defense systems 1 \u00b7 Unlock Phoenix",
+    "research_key": "r10",
+    "research_name": "Defense systems",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 10,
+    "target_level": 2,
+    "value": 15000.0,
+    "value_basis": "Unlock Phoenix",
+    "value_per_lab_hour": 241920.0
+   },
+   {
+    "cost": {
+     "kryptonite": 2400,
+     "metal": 2400,
+     "pig_iron": 0,
+     "spice": 1600
+    },
+    "entry_class": "A",
+    "lab_seconds": 250.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 14,
+    "reason": "Requires Engine research 3/6 \u00b7 Unlock Recycler, Unlock Starcruiser",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 4,
+    "value": 15000.0,
+    "value_basis": "Unlock Recycler, Unlock Starcruiser",
+    "value_per_lab_hour": 216000.0
+   },
+   {
+    "cost": {
+     "kryptonite": 4000,
+     "metal": 500,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "entry_class": "A",
+    "lab_seconds": 260.4,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 15,
+    "reason": "After Shield technology 1 \u00b7 Unlock Starcruiser",
+    "research_key": "r9",
+    "research_name": "Shield technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 9,
+    "target_level": 2,
+    "value": 15000.0,
+    "value_basis": "Unlock Starcruiser",
+    "value_per_lab_hour": 207350.52
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 51200,
+     "pig_iron": 0,
+     "spice": 16000
+    },
+    "entry_class": "A",
+    "lab_seconds": 2285.7,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 16,
+    "reason": "After Engine research 6 \u00b7 Unlock Small fighter, Unlock Small transport",
+    "research_key": "r3",
+    "research_name": "Engine research",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 3,
+    "target_level": 7,
+    "value": 125000.0,
+    "value_basis": "Unlock Small fighter, Unlock Small transport",
+    "value_per_lab_hour": 196875.0
+   },
+   {
+    "cost": {
+     "kryptonite": 32000,
+     "metal": 4800,
+     "pig_iron": 0,
+     "spice": 4800
+    },
+    "entry_class": "A",
+    "lab_seconds": 2119.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 17,
+    "reason": "After Graviton technology 4 \u00b7 Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 13,
+    "target_level": 5,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 169888.59
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 10000,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "entry_class": "A",
+    "lab_seconds": 446.4,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 18,
+    "reason": "After Defense systems 2 \u00b7 Unlock Phoenix",
+    "research_key": "r10",
+    "research_name": "Defense systems",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 10,
+    "target_level": 3,
+    "value": 15000.0,
+    "value_basis": "Unlock Phoenix",
+    "value_per_lab_hour": 120960.0
+   },
+   {
+    "cost": {
+     "kryptonite": 4800,
+     "metal": 4800,
+     "pig_iron": 0,
+     "spice": 3200
+    },
+    "entry_class": "A",
+    "lab_seconds": 500.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 19,
+    "reason": "Requires Engine research 3/6 \u00b7 Unlock Recycler, Unlock Starcruiser",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 5,
+    "value": 15000.0,
+    "value_basis": "Unlock Recycler, Unlock Starcruiser",
+    "value_per_lab_hour": 108000.0
+   },
+   {
+    "cost": {
+     "kryptonite": 8000,
+     "metal": 1000,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "entry_class": "A",
+    "lab_seconds": 520.8,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 20,
+    "reason": "After Shield technology 2 \u00b7 Unlock Starcruiser",
+    "research_key": "r9",
+    "research_name": "Shield technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 9,
+    "target_level": 3,
+    "value": 15000.0,
+    "value_basis": "Unlock Starcruiser",
+    "value_per_lab_hour": 103682.37
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 102400,
+     "pig_iron": 0,
+     "spice": 32000
+    },
+    "entry_class": "A",
+    "lab_seconds": 4571.4,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 21,
+    "reason": "After Engine research 7 \u00b7 Unlock Small fighter, Unlock Small transport",
+    "research_key": "r3",
+    "research_name": "Engine research",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 3,
+    "target_level": 8,
+    "value": 125000.0,
+    "value_basis": "Unlock Small fighter, Unlock Small transport",
+    "value_per_lab_hour": 98437.5
+   },
+   {
+    "cost": {
+     "kryptonite": 16000,
+     "metal": 40000,
+     "pig_iron": 0,
+     "spice": 8000
+    },
+    "entry_class": "A",
+    "lab_seconds": 2738.1,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 22,
+    "reason": "Requires Engine research 3/8 \u00b7 Research program, Unlock Battleship",
+    "research_key": "r6",
+    "research_name": "Warp engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 6,
+    "target_level": 4,
+    "value": 100000.0,
+    "value_basis": "Research program, Unlock Battleship",
+    "value_per_lab_hour": 131477.69
+   },
+   {
+    "cost": {
+     "kryptonite": 64000,
+     "metal": 9600,
+     "pig_iron": 0,
+     "spice": 9600
+    },
+    "entry_class": "A",
+    "lab_seconds": 4238.1,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 23,
+    "reason": "After Graviton technology 5 \u00b7 Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 13,
+    "target_level": 6,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 84943.58
+   },
+   {
+    "cost": {
+     "kryptonite": 32000,
+     "metal": 80000,
+     "pig_iron": 0,
+     "spice": 16000
+    },
+    "entry_class": "A",
+    "lab_seconds": 5476.2,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 24,
+    "reason": "Requires Engine research 3/8 \u00b7 Research program, Unlock Battleship",
+    "research_key": "r6",
+    "research_name": "Warp engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 6,
+    "target_level": 5,
+    "value": 100000.0,
+    "value_basis": "Research program, Unlock Battleship",
+    "value_per_lab_hour": 65739.27
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 20000,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "entry_class": "A",
+    "lab_seconds": 892.9,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 25,
+    "reason": "After Defense systems 3 \u00b7 Unlock Phoenix",
+    "research_key": "r10",
+    "research_name": "Defense systems",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 10,
+    "target_level": 4,
+    "value": 15000.0,
+    "value_basis": "Unlock Phoenix",
+    "value_per_lab_hour": 60480.0
+   },
+   {
+    "cost": {
+     "kryptonite": 9600,
+     "metal": 9600,
+     "pig_iron": 0,
+     "spice": 6400
+    },
+    "entry_class": "A",
+    "lab_seconds": 1000.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 26,
+    "reason": "Requires Engine research 3/6 \u00b7 Unlock Recycler, Unlock Starcruiser",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 6,
+    "value": 15000.0,
+    "value_basis": "Unlock Recycler, Unlock Starcruiser",
+    "value_per_lab_hour": 54000.0
+   },
+   {
+    "cost": {
+     "kryptonite": 16000,
+     "metal": 2000,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "entry_class": "A",
+    "lab_seconds": 1041.7,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 27,
+    "reason": "After Shield technology 3 \u00b7 Unlock Starcruiser",
+    "research_key": "r9",
+    "research_name": "Shield technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 9,
+    "target_level": 4,
+    "value": 15000.0,
+    "value_basis": "Unlock Starcruiser",
+    "value_per_lab_hour": 51839.41
+   },
+   {
+    "cost": {
+     "kryptonite": 16000,
+     "metal": 4000,
+     "pig_iron": 0,
+     "spice": 2400
+    },
+    "entry_class": "A",
+    "lab_seconds": 1131.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 28,
+    "reason": "After Spy technology 3 \u00b7 Unlock Spy probe, Unlock Stealth bomber",
+    "research_key": "r7",
+    "research_name": "Spy technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 7,
+    "target_level": 4,
+    "value": 15000.0,
+    "value_basis": "Unlock Spy probe, Unlock Stealth bomber",
+    "value_per_lab_hour": 47746.87
+   },
+   {
+    "cost": {
+     "kryptonite": 11200,
+     "metal": 12800,
+     "pig_iron": 0,
+     "spice": 3200
+    },
+    "entry_class": "A",
+    "lab_seconds": 1238.1,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 29,
+    "reason": "After Rocket engine 5 \u00b7 Unlock Small fighter, Unlock Small transport",
+    "research_key": "r4",
+    "research_name": "Rocket engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 4,
+    "target_level": 6,
+    "value": 15000.0,
+    "value_basis": "Unlock Small fighter, Unlock Small transport",
+    "value_per_lab_hour": 43614.97
+   },
+   {
+    "cost": {
+     "kryptonite": 128000,
+     "metal": 19200,
+     "pig_iron": 0,
+     "spice": 19200
+    },
+    "entry_class": "A",
+    "lab_seconds": 8476.2,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 30,
+    "reason": "After Graviton technology 6 \u00b7 Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 13,
+    "target_level": 7,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 42471.97
+   },
+   {
+    "cost": {
+     "kryptonite": 64000,
+     "metal": 160000,
+     "pig_iron": 0,
+     "spice": 32000
+    },
+    "entry_class": "A",
+    "lab_seconds": 10952.4,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 31,
+    "reason": "Requires Engine research 3/8 \u00b7 Research program, Unlock Battleship",
+    "research_key": "r6",
+    "research_name": "Warp engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 6,
+    "target_level": 6,
+    "value": 100000.0,
+    "value_basis": "Research program, Unlock Battleship",
+    "value_per_lab_hour": 32869.53
+   },
+   {
+    "cost": {
+     "kryptonite": 80000,
+     "metal": 100000,
+     "pig_iron": 0,
+     "spice": 20000
+    },
+    "entry_class": "A",
+    "lab_seconds": 9226.2,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 32,
+    "reason": "Requires Research lab 7/10 \u00b7 Research program",
+    "research_key": "r14",
+    "research_name": "Teleportation",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 14,
+    "target_level": 1,
+    "value": 80000.0,
+    "value_basis": "Research program",
+    "value_per_lab_hour": 31215.52
+   },
+   {
+    "cost": {
+     "kryptonite": 0,
+     "metal": 40000,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "entry_class": "A",
+    "lab_seconds": 1785.7,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 33,
+    "reason": "After Defense systems 4 \u00b7 Unlock Phoenix",
+    "research_key": "r10",
+    "research_name": "Defense systems",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 10,
+    "target_level": 5,
+    "value": 15000.0,
+    "value_basis": "Unlock Phoenix",
+    "value_per_lab_hour": 30240.0
+   },
+   {
+    "cost": {
+     "kryptonite": 19200,
+     "metal": 19200,
+     "pig_iron": 0,
+     "spice": 12800
+    },
+    "entry_class": "A",
+    "lab_seconds": 2000.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 34,
+    "reason": "Requires Engine research 3/6 \u00b7 Unlock Recycler, Unlock Starcruiser",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 7,
+    "value": 15000.0,
+    "value_basis": "Unlock Recycler, Unlock Starcruiser",
+    "value_per_lab_hour": 27000.0
+   },
+   {
+    "cost": {
+     "kryptonite": 32000,
+     "metal": 8000,
+     "pig_iron": 0,
+     "spice": 4800
+    },
+    "entry_class": "A",
+    "lab_seconds": 2261.9,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 35,
+    "reason": "After Spy technology 4 \u00b7 Unlock Spy probe, Unlock Stealth bomber",
+    "research_key": "r7",
+    "research_name": "Spy technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 7,
+    "target_level": 5,
+    "value": 15000.0,
+    "value_basis": "Unlock Spy probe, Unlock Stealth bomber",
+    "value_per_lab_hour": 23873.81
+   },
+   {
+    "cost": {
+     "kryptonite": 22400,
+     "metal": 25600,
+     "pig_iron": 0,
+     "spice": 6400
+    },
+    "entry_class": "A",
+    "lab_seconds": 2476.2,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 36,
+    "reason": "After Rocket engine 6 \u00b7 Unlock Small fighter, Unlock Small transport",
+    "research_key": "r4",
+    "research_name": "Rocket engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 4,
+    "target_level": 7,
+    "value": 15000.0,
+    "value_basis": "Unlock Small fighter, Unlock Small transport",
+    "value_per_lab_hour": 21807.8
+   },
+   {
+    "cost": {
+     "kryptonite": 256000,
+     "metal": 38400,
+     "pig_iron": 0,
+     "spice": 38400
+    },
+    "entry_class": "A",
+    "lab_seconds": 16952.4,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 37,
+    "reason": "After Graviton technology 7 \u00b7 Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 13,
+    "target_level": 8,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 21235.94
+   },
+   {
+    "cost": {
+     "kryptonite": 128000,
+     "metal": 320000,
+     "pig_iron": 0,
+     "spice": 64000
+    },
+    "entry_class": "A",
+    "lab_seconds": 21904.8,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 38,
+    "reason": "Requires Engine research 3/8 \u00b7 Research program, Unlock Battleship",
+    "research_key": "r6",
+    "research_name": "Warp engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 6,
+    "target_level": 7,
+    "value": 100000.0,
+    "value_basis": "Research program, Unlock Battleship",
+    "value_per_lab_hour": 16434.79
+   },
+   {
+    "cost": {
+     "kryptonite": 160000,
+     "metal": 200000,
+     "pig_iron": 0,
+     "spice": 40000
+    },
+    "entry_class": "A",
+    "lab_seconds": 18452.4,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 39,
+    "reason": "Requires Research lab 7/10 \u00b7 Research program",
+    "research_key": "r14",
+    "research_name": "Teleportation",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 14,
+    "target_level": 2,
+    "value": 80000.0,
+    "value_basis": "Research program",
+    "value_per_lab_hour": 15607.73
+   },
+   {
+    "cost": {
+     "kryptonite": 38400,
+     "metal": 38400,
+     "pig_iron": 0,
+     "spice": 25600
+    },
+    "entry_class": "A",
+    "lab_seconds": 4000.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 40,
+    "reason": "Requires Engine research 3/6 \u00b7 Unlock Recycler, Unlock Starcruiser",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 8,
+    "value": 15000.0,
+    "value_basis": "Unlock Recycler, Unlock Starcruiser",
+    "value_per_lab_hour": 13500.0
+   },
+   {
+    "cost": {
+     "kryptonite": 64000,
+     "metal": 16000,
+     "pig_iron": 0,
+     "spice": 9600
+    },
+    "entry_class": "A",
+    "lab_seconds": 4523.8,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 41,
+    "reason": "After Spy technology 5 \u00b7 Unlock Spy probe, Unlock Stealth bomber",
+    "research_key": "r7",
+    "research_name": "Spy technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 7,
+    "target_level": 6,
+    "value": 15000.0,
+    "value_basis": "Unlock Spy probe, Unlock Stealth bomber",
+    "value_per_lab_hour": 11936.81
+   },
+   {
+    "cost": {
+     "kryptonite": 44800,
+     "metal": 51200,
+     "pig_iron": 0,
+     "spice": 12800
+    },
+    "entry_class": "A",
+    "lab_seconds": 4952.4,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 42,
+    "reason": "After Rocket engine 7 \u00b7 Unlock Small fighter, Unlock Small transport",
+    "research_key": "r4",
+    "research_name": "Rocket engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 4,
+    "target_level": 8,
+    "value": 15000.0,
+    "value_basis": "Unlock Small fighter, Unlock Small transport",
+    "value_per_lab_hour": 10903.82
+   },
+   {
+    "cost": {
+     "kryptonite": 512000,
+     "metal": 76800,
+     "pig_iron": 0,
+     "spice": 76800
+    },
+    "entry_class": "A",
+    "lab_seconds": 33904.8,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 43,
+    "reason": "After Graviton technology 8 \u00b7 Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 13,
+    "target_level": 9,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 10617.98
+   },
+   {
+    "cost": {
+     "kryptonite": 256000,
+     "metal": 640000,
+     "pig_iron": 0,
+     "spice": 128000
+    },
+    "entry_class": "A",
+    "lab_seconds": 43809.5,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 44,
+    "reason": "Requires Engine research 3/8 \u00b7 Research program, Unlock Battleship",
+    "research_key": "r6",
+    "research_name": "Warp engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 6,
+    "target_level": 8,
+    "value": 100000.0,
+    "value_basis": "Research program, Unlock Battleship",
+    "value_per_lab_hour": 8217.39
+   },
+   {
+    "cost": {
+     "kryptonite": 320000,
+     "metal": 400000,
+     "pig_iron": 0,
+     "spice": 80000
+    },
+    "entry_class": "A",
+    "lab_seconds": 36904.8,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 45,
+    "reason": "Requires Research lab 7/10 \u00b7 Research program",
+    "research_key": "r14",
+    "research_name": "Teleportation",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 14,
+    "target_level": 3,
+    "value": 80000.0,
+    "value_basis": "Research program",
+    "value_per_lab_hour": 7803.87
+   },
+   {
+    "cost": {
+     "kryptonite": 128000,
+     "metal": 32000,
+     "pig_iron": 0,
+     "spice": 19200
+    },
+    "entry_class": "A",
+    "lab_seconds": 9047.6,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 46,
+    "reason": "After Spy technology 6 \u00b7 Unlock Spy probe, Unlock Stealth bomber",
+    "research_key": "r7",
+    "research_name": "Spy technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 7,
+    "target_level": 7,
+    "value": 15000.0,
+    "value_basis": "Unlock Spy probe, Unlock Stealth bomber",
+    "value_per_lab_hour": 5968.43
+   },
+   {
+    "cost": {
+     "kryptonite": 1024000,
+     "metal": 153600,
+     "pig_iron": 0,
+     "spice": 153600
+    },
+    "entry_class": "A",
+    "lab_seconds": 67809.5,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 47,
+    "reason": "After Graviton technology 9 \u00b7 Research program, Prereq for Black hole research",
+    "research_key": "r13",
+    "research_name": "Graviton technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 13,
+    "target_level": 10,
+    "value": 100000.0,
+    "value_basis": "Research program, Prereq for Black hole research",
+    "value_per_lab_hour": 5308.99
+   },
+   {
+    "cost": {
+     "kryptonite": 512000,
+     "metal": 1280000,
+     "pig_iron": 0,
+     "spice": 256000
+    },
+    "entry_class": "A",
+    "lab_seconds": 87619.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 48,
+    "reason": "Requires Engine research 3/8 \u00b7 Research program, Unlock Battleship",
+    "research_key": "r6",
+    "research_name": "Warp engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 6,
+    "target_level": 9,
+    "value": 100000.0,
+    "value_basis": "Research program, Unlock Battleship",
+    "value_per_lab_hour": 4108.7
+   },
+   {
+    "cost": {
+     "kryptonite": 640000,
+     "metal": 800000,
+     "pig_iron": 0,
+     "spice": 160000
+    },
+    "entry_class": "A",
+    "lab_seconds": 73809.5,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 49,
+    "reason": "Requires Research lab 7/10 \u00b7 Research program",
+    "research_key": "r14",
+    "research_name": "Teleportation",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 14,
+    "target_level": 4,
+    "value": 80000.0,
+    "value_basis": "Research program",
+    "value_per_lab_hour": 3901.93
+   },
+   {
+    "cost": {
+     "kryptonite": 256000,
+     "metal": 64000,
+     "pig_iron": 0,
+     "spice": 38400
+    },
+    "entry_class": "A",
+    "lab_seconds": 18095.2,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 50,
+    "reason": "After Spy technology 7 \u00b7 Unlock Spy probe, Unlock Stealth bomber",
+    "research_key": "r7",
+    "research_name": "Spy technology",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 7,
+    "target_level": 8,
+    "value": 15000.0,
+    "value_basis": "Unlock Spy probe, Unlock Stealth bomber",
+    "value_per_lab_hour": 2984.21
+   },
+   {
+    "cost": {
+     "kryptonite": 1024000,
+     "metal": 2560000,
+     "pig_iron": 0,
+     "spice": 512000
+    },
+    "entry_class": "A",
+    "lab_seconds": 175238.1,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 51,
+    "reason": "Requires Engine research 3/8 \u00b7 Research program, Unlock Battleship",
+    "research_key": "r6",
+    "research_name": "Warp engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 6,
+    "target_level": 10,
+    "value": 100000.0,
+    "value_basis": "Research program, Unlock Battleship",
+    "value_per_lab_hour": 2054.35
+   },
+   {
+    "cost": {
+     "kryptonite": 1000000,
+     "metal": 500000,
+     "pig_iron": 0,
+     "spice": 250000
+    },
+    "entry_class": "A",
+    "lab_seconds": 81845.2,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 52,
+    "reason": "Requires Warp engine 3/10 \u00b7 Research program",
+    "research_key": "r15",
+    "research_name": "Black hole research",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 15,
+    "target_level": 1,
+    "value": 80000.0,
+    "value_basis": "Research program",
+    "value_per_lab_hour": 3518.84
+   },
+   {
+    "cost": {
+     "kryptonite": 1280000,
+     "metal": 1600000,
+     "pig_iron": 0,
+     "spice": 320000
+    },
+    "entry_class": "A",
+    "lab_seconds": 147619.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 53,
+    "reason": "Requires Research lab 7/10 \u00b7 Research program",
+    "research_key": "r14",
+    "research_name": "Teleportation",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 14,
+    "target_level": 5,
+    "value": 80000.0,
+    "value_basis": "Research program",
+    "value_per_lab_hour": 1950.97
+   },
+   {
+    "cost": {
+     "kryptonite": 2000000,
+     "metal": 1000000,
+     "pig_iron": 0,
+     "spice": 500000
+    },
+    "entry_class": "A",
+    "lab_seconds": 163690.5,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 54,
+    "reason": "Requires Warp engine 3/10 \u00b7 Research program",
+    "research_key": "r15",
+    "research_name": "Black hole research",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 15,
+    "target_level": 2,
+    "value": 80000.0,
+    "value_basis": "Research program",
+    "value_per_lab_hour": 1759.42
+   },
+   {
+    "cost": {
+     "kryptonite": 2560000,
+     "metal": 3200000,
+     "pig_iron": 0,
+     "spice": 640000
+    },
+    "entry_class": "A",
+    "lab_seconds": 295238.1,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 55,
+    "reason": "Requires Research lab 7/10 \u00b7 Research program",
+    "research_key": "r14",
+    "research_name": "Teleportation",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 14,
+    "target_level": 6,
+    "value": 80000.0,
+    "value_basis": "Research program",
+    "value_per_lab_hour": 975.48
+   },
+   {
+    "cost": {
+     "kryptonite": 76800,
+     "metal": 76800,
+     "pig_iron": 0,
+     "spice": 51200
+    },
+    "entry_class": "B",
+    "lab_seconds": 8000.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 56,
+    "reason": "Requires Engine research 3/6 \u00b7 Engine <= 100d cliff",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 9,
+    "value": 2192.0,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 986.4
+   },
+   {
+    "cost": {
+     "kryptonite": 153600,
+     "metal": 153600,
+     "pig_iron": 0,
+     "spice": 102400
+    },
+    "entry_class": "B",
+    "lab_seconds": 16000.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 57,
+    "reason": "Requires Engine research 3/6 \u00b7 Engine <= 100d cliff",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 10,
+    "value": 2082.4,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 468.54
+   },
+   {
+    "cost": {
+     "kryptonite": 307200,
+     "metal": 307200,
+     "pig_iron": 0,
+     "spice": 204800
+    },
+    "entry_class": "B",
+    "lab_seconds": 32000.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 58,
+    "reason": "Requires Engine research 3/6 \u00b7 Engine <= 100d cliff",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 11,
+    "value": 1978.3,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 222.56
+   },
+   {
+    "cost": {
+     "kryptonite": 614400,
+     "metal": 614400,
+     "pig_iron": 0,
+     "spice": 409600
+    },
+    "entry_class": "B",
+    "lab_seconds": 64000.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 59,
+    "reason": "Requires Engine research 3/6 \u00b7 Engine <= 100d cliff",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 12,
+    "value": 1879.4,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 105.72
+   },
+   {
+    "cost": {
+     "kryptonite": 1228800,
+     "metal": 1228800,
+     "pig_iron": 0,
+     "spice": 819200
+    },
+    "entry_class": "B",
+    "lab_seconds": 128000.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 60,
+    "reason": "Requires Engine research 3/6 \u00b7 Engine <= 100d cliff",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 13,
+    "value": 1785.4,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 50.21
+   },
+   {
+    "cost": {
+     "kryptonite": 89600,
+     "metal": 102400,
+     "pig_iron": 0,
+     "spice": 25600
+    },
+    "entry_class": "B",
+    "lab_seconds": 9904.8,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 61,
+    "reason": "After Rocket engine 8 \u00b7 Engine <= 100d cliff",
+    "research_key": "r4",
+    "research_name": "Rocket engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 4,
+    "target_level": 9,
+    "value": 125.0,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 45.43
+   },
+   {
+    "cost": {
+     "kryptonite": 2457600,
+     "metal": 2457600,
+     "pig_iron": 0,
+     "spice": 1638400
+    },
+    "entry_class": "B",
+    "lab_seconds": 256000.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 62,
+    "reason": "Requires Engine research 3/6 \u00b7 Engine <= 100d cliff",
+    "research_key": "r5",
+    "research_name": "Diffusion engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 5,
+    "target_level": 14,
+    "value": 1696.1,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 23.85
+   },
+   {
+    "cost": {
+     "kryptonite": 179200,
+     "metal": 204800,
+     "pig_iron": 0,
+     "spice": 51200
+    },
+    "entry_class": "B",
+    "lab_seconds": 19809.5,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 63,
+    "reason": "After Rocket engine 9 \u00b7 Engine <= 100d cliff",
+    "research_key": "r4",
+    "research_name": "Rocket engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 4,
+    "target_level": 10,
+    "value": 118.8,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 21.59
+   },
+   {
+    "cost": {
+     "kryptonite": 358400,
+     "metal": 409600,
+     "pig_iron": 0,
+     "spice": 102400
+    },
+    "entry_class": "B",
+    "lab_seconds": 39619.0,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 64,
+    "reason": "After Rocket engine 10 \u00b7 Engine <= 100d cliff",
+    "research_key": "r4",
+    "research_name": "Rocket engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 4,
+    "target_level": 11,
+    "value": 112.8,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 10.25
+   },
+   {
+    "cost": {
+     "kryptonite": 716800,
+     "metal": 819200,
+     "pig_iron": 0,
+     "spice": 204800
+    },
+    "entry_class": "B",
+    "lab_seconds": 79238.1,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 65,
+    "reason": "After Rocket engine 11 \u00b7 Engine <= 100d cliff",
+    "research_key": "r4",
+    "research_name": "Rocket engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 4,
+    "target_level": 12,
+    "value": 107.2,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 4.87
+   },
+   {
+    "cost": {
+     "kryptonite": 1433600,
+     "metal": 1638400,
+     "pig_iron": 0,
+     "spice": 409600
+    },
+    "entry_class": "B",
+    "lab_seconds": 158476.2,
+    "missing": {
+     "kryptonite": 0,
+     "metal": 0,
+     "pig_iron": 0,
+     "spice": 0
+    },
+    "position": 66,
+    "reason": "After Rocket engine 12 \u00b7 Engine <= 100d cliff",
+    "research_key": "r4",
+    "research_name": "Rocket engine",
+    "resource_eta_seconds": null,
+    "state": "blocked",
+    "target_id": 4,
+    "target_level": 13,
+    "value": 101.8,
+    "value_basis": "study 15y net SB (under 100d cliff)",
+    "value_per_lab_hour": 2.31
+   }
+  ],
   "server_boot_id": "<volatile>",
   "space_pass_status": {
    "attempted_claims": {},
@@ -10965,6 +12756,7 @@
       "spice": 250000
      },
      "current_level": 0,
+     "duration_seconds": null,
      "name": "Black hole research",
      "research_href": null,
      "research_id": 15,
@@ -10982,6 +12774,7 @@
       "spice": 0
      },
      "current_level": 0,
+     "duration_seconds": null,
      "name": "Defense systems",
      "research_href": "indexInternal.es?action=internalBuildItem&researchID=10&sid=REDACTED",
      "research_id": 10,
@@ -10999,6 +12792,7 @@
       "spice": 800
      },
      "current_level": 2,
+     "duration_seconds": null,
      "name": "Diffusion engine",
      "research_href": null,
      "research_id": 5,
@@ -11016,6 +12810,7 @@
       "spice": 12800
      },
      "current_level": 5,
+     "duration_seconds": null,
      "name": "Energy technology",
      "research_href": "indexInternal.es?action=internalBuildItem&researchID=2&sid=REDACTED",
      "research_id": 2,
@@ -11033,6 +12828,7 @@
       "spice": 2000
      },
      "current_level": 3,
+     "duration_seconds": null,
      "name": "Engine research",
      "research_href": "indexInternal.es?action=internalBuildItem&researchID=3&sid=REDACTED",
      "research_id": 3,
@@ -11050,6 +12846,7 @@
       "spice": 300
      },
      "current_level": 0,
+     "duration_seconds": null,
      "name": "Graviton technology",
      "research_href": "indexInternal.es?action=internalBuildItem&researchID=13&sid=REDACTED",
      "research_id": 13,
@@ -11067,6 +12864,7 @@
       "spice": 0
      },
      "current_level": 4,
+     "duration_seconds": null,
      "name": "Mining technology",
      "research_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=REDACTED",
      "research_id": 1,
@@ -11084,6 +12882,7 @@
       "spice": 10000
      },
      "current_level": 0,
+     "duration_seconds": null,
      "name": "Particle analyzer",
      "research_href": null,
      "research_id": 12,
@@ -11101,6 +12900,7 @@
       "spice": 1600
      },
      "current_level": 4,
+     "duration_seconds": null,
      "name": "Rocket engine",
      "research_href": "indexInternal.es?action=internalBuildItem&researchID=4&sid=REDACTED",
      "research_id": 4,
@@ -11118,6 +12918,7 @@
       "spice": 0
      },
      "current_level": 0,
+     "duration_seconds": null,
      "name": "Shield technology",
      "research_href": "indexInternal.es?action=internalBuildItem&researchID=9&sid=REDACTED",
      "research_id": 9,
@@ -11135,6 +12936,7 @@
       "spice": 1200
      },
      "current_level": 2,
+     "duration_seconds": null,
      "name": "Spy technology",
      "research_href": "indexInternal.es?action=internalBuildItem&researchID=7&sid=REDACTED",
      "research_id": 7,
@@ -11152,6 +12954,7 @@
       "spice": 500
      },
      "current_level": 0,
+     "duration_seconds": null,
      "name": "Targeting systems",
      "research_href": null,
      "research_id": 11,
@@ -11169,6 +12972,7 @@
       "spice": 20000
      },
      "current_level": 0,
+     "duration_seconds": null,
      "name": "Teleportation",
      "research_href": null,
      "research_id": 14,
@@ -11186,6 +12990,7 @@
       "spice": 8000
      },
      "current_level": 3,
+     "duration_seconds": null,
      "name": "Warp engine",
      "research_href": null,
      "research_id": 6,
@@ -11203,6 +13008,7 @@
       "spice": 0
      },
      "current_level": 0,
+     "duration_seconds": null,
      "name": "Weapons technology",
      "research_href": "indexInternal.es?action=internalBuildItem&researchID=8&sid=REDACTED",
      "research_id": 8,
@@ -11538,6 +13344,29 @@
    "planet_limit": null,
    "read_ts": 1700000000.0,
    "shop_extra": null
+  },
+  "urplasma": {
+   "active": false,
+   "active_finish_ts": null,
+   "active_remaining_seconds": null,
+   "balance": null,
+   "balance_source": null,
+   "balance_ts": null,
+   "global_balance": null,
+   "global_balance_source": null,
+   "global_balance_ts": null,
+   "lab_active_kind": null,
+   "lab_active_label": null,
+   "lab_decision_line": "Required unlock preempts Urplasma share",
+   "last_completed_ts": null,
+   "ledger_reset_ts": 1700000000.0,
+   "next_label": "Engine research Lv. 4",
+   "r_seconds": 0.0,
+   "realized_share": null,
+   "runs_completed": 0,
+   "target_share": 0.3,
+   "u_seconds": 0.0,
+   "urplasma_earned": 0
   }
  }
 }

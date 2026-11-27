@@ -7,6 +7,7 @@ from backend.core.settings.schema import (
     DEFAULT_SHIPYARD_TARGETS,
     SettingSpec,
 )
+from backend.core.settings.specs_research import RESEARCH_SPECS
 
 ECONOMY_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -149,6 +150,7 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
             "P1 research step; requires allow_research enabled."
         ),
     ),
+    *RESEARCH_SPECS,
     SettingSpec(
         key="allow_shipyard",
         title="Autonomous Shipyard Construction",

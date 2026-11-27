@@ -99,6 +99,8 @@ def compute_snapshot_sync_flags(ctx: BridgeContext, *, include_buildings: bool, 
         cur_res_busy = any(q.category == "research" for q in ctx.last_state.active_queues)
         if cur_b8 <= 0 or cur_res_busy:
             need_research = False
+        elif ctx.research_offers_stale and ctx.strategy_config.allow_research:
+            need_research = True
         if cur_b9 <= 0:
             need_shipyard = False
         if (
@@ -286,6 +288,13 @@ def commit_recorded_state_metadata(
     pid_sig = safe_api_int(active_p.planet_id) if active_p is not None else 0
     res_sig = tuple(sorted((game_data.safe_key(k), safe_api_int(v)) for k, v in (merged.researches or {}).items()))
     res_busy = any(q.category == "research" for q in merged.active_queues)
+    prev_res_busy = prev is not None and any(q.category == "research" for q in prev.active_queues)
+    if res_busy:
+        ctx.research_offers_stale = True
+    elif fetched_research:
+        ctx.research_offers_stale = False
+    elif prev_res_busy or (merged.research_offers and not any(o.research_href for o in merged.research_offers)):
+        ctx.research_offers_stale = True
     if fetched_research:
         ctx.last_research_sync_at = now
         ctx.last_research_sync_sig = (b8_lvl, res_sig, res_busy)

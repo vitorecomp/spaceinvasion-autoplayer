@@ -294,6 +294,8 @@ def resolve_tick_once_fetch_flags(
         else should_fetch_planet_buildings(ctx, include_buildings=True, now_mono=now_mono)
     )
     inc_h = False if planets_only else should_fetch_home_page(ctx, now_mono=now_mono)
+    res_busy_cached = ctx.last_state is not None and any(q.category == "research" for q in ctx.last_state.active_queues)
+    stale_idle_res = ctx.strategy_config.allow_research and ctx.research_offers_stale and not res_busy_cached
     inc_r = (
         False
         if (fast_resume or hostile_docked)
@@ -301,7 +303,8 @@ def resolve_tick_once_fetch_flags(
             permit.allowed_sync == "research"
             if permit.active
             else (
-                ctx.last_research_sync_at <= 0.0
+                stale_idle_res
+                or ctx.last_research_sync_at <= 0.0
                 or (now_mono - ctx.last_research_sync_at) >= BridgeConstants.RESEARCH_SYNC_TTL_S
             )
         )

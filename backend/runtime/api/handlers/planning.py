@@ -9,6 +9,7 @@ from backend.combat.cargo import plan_escape_flight
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
+from backend.planner.research_program import select_lab_planet
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.handlers._planning_views import (
@@ -21,6 +22,11 @@ from backend.runtime.api.handlers._planning_views import (
     resolve_plan_fetch_flags,
     resolve_tick_once_fetch_flags,
     run_tick_once_post_syncs,
+)
+from backend.runtime.api.handlers._research_queue import (
+    ResearchQueueParams,
+    handle_research_queue,
+    maybe_refresh_post_run_research,
 )
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
@@ -221,6 +227,8 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
             ctx, fast_resume=fast_resume, permit=permit, now_mono=session.now_mono
         )
         client = session.get_client()
+        lab_hint = select_lab_planet(ctx.last_state) if (inc_r and ctx.last_state is not None) else None
+        req_res_pid = int(lab_hint.planet_id) if lab_hint is not None else None
         with post_gate_sync_scope(permit), tick_sync_budget_scope() as budget:
             state = bridge.state_cache.read_snapshot(
                 client,
@@ -230,6 +238,7 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
                 include_home=eff_inc_h,
                 return_home=False,
                 priority="normal",
+                research_planet_id=req_res_pid,
             )
             obs_active, obs_home = read_client_snapshot_flags(client)
             act_b, act_r, act_s = read_client_snapshot_fetch_flags(
@@ -242,6 +251,18 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
                 fetched_shipyard=act_s,
                 fetched_home=bool(eff_inc_h and obs_home),
                 observed_active_planet=obs_active,
+            )
+            state, act_r = maybe_refresh_post_run_research(
+                bridge,
+                client,
+                state,
+                act_r=act_r,
+                fast_resume=fast_resume,
+                act_b=act_b,
+                act_s=act_s,
+                eff_inc_h=eff_inc_h,
+                obs_home=obs_home,
+                obs_active=obs_active,
             )
             state = run_tick_once_post_syncs(
                 bridge,
@@ -280,7 +301,15 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
 
 
 def register_planning_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register all 7 session/planning/read-view API commands on `registry`."""
+    """Register all session/planning/read-view API commands on `registry`."""
+    registry.command(
+        "research_queue",
+        needs_browser=False,
+        needs_browser_fn=lambda p: bool(p.refresh),
+        mutates=False,
+        summary="Return the ordered, numbered Class A/B research queue and Urplasma lab-share ledger.",
+        params=ResearchQueueParams,
+    )(handle_research_queue)
     registry.command(
         "ensure_session",
         needs_browser=True,
