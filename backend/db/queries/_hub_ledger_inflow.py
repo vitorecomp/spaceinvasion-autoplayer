@@ -151,9 +151,32 @@ def _parse_duration_text_seconds(raw: str) -> float:
     return total if matched and total > 0.0 else 0.0
 
 
+def extract_inspection_map(details: Mapping[str, object]) -> Mapping[str, object]:
+    """Return nested `details['inspection']` mapping when present, else `{}`."""
+    insp = details.get("inspection")
+    return insp if isinstance(insp, Mapping) else {}
+
+
+def extract_escape_cargo(details: Mapping[str, object]) -> Mapping[str, object] | None:
+    """Return `escape_cargo` dict from top-level `details_json` or nested `details_json['inspection']`."""
+    esc = details.get("escape_cargo")
+    if isinstance(esc, Mapping):
+        return esc
+    nested = extract_inspection_map(details).get("escape_cargo")
+    return nested if isinstance(nested, Mapping) else None
+
+
 def parse_escape_rt_seconds(details: Mapping[str, object], reason: str) -> float:
-    """Extract round-trip duration in seconds from `details_json` or `reason` text."""
+    """Extract round-trip duration in seconds from `details_json` (or nested `inspection`) or `reason` text."""
+    explicit = parse_explicit_escape_rt_seconds(details, reason)
+    return explicit if explicit is not None else _DEFAULT_ESCAPE_RT_S
+
+
+def parse_explicit_escape_rt_seconds(details: Mapping[str, object], reason: str) -> float | None:
+    """Extract explicit round-trip duration in seconds from `details_json` / `reason`, or ``None``."""
     rt_val = to_float(details.get("flight_seconds_round_trip"), 0.0)
+    if rt_val <= 0.0:
+        rt_val = to_float(extract_inspection_map(details).get("flight_seconds_round_trip"), 0.0)
     if rt_val > 0.0:
         return rt_val
     plan_raw = details.get("plan")
@@ -169,7 +192,7 @@ def parse_escape_rt_seconds(details: Mapping[str, object], reason: str) -> float
             parsed = _parse_duration_text_seconds(m_tilde.group(1))
             if parsed > 0.0:
                 return parsed
-    return _DEFAULT_ESCAPE_RT_S
+    return None
 
 
 def eval_stock_boundary(
@@ -313,7 +336,10 @@ __all__ = [
     "build_hub_ship_inflow_hours",
     "copy_res",
     "eval_stock_boundary",
+    "extract_escape_cargo",
+    "extract_inspection_map",
     "parse_escape_rt_seconds",
+    "parse_explicit_escape_rt_seconds",
     "parse_ship_order_spend",
     "resolve_ship_key",
     "zero_res",

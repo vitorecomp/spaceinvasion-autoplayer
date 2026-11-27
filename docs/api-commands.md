@@ -685,6 +685,7 @@ Dispatch recyclers to harvest a rubble field.
 | `target_coords` | `object` | No | `None` | — |
 | `quantity` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
+| `reason` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
 

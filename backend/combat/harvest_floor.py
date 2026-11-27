@@ -14,10 +14,15 @@ from backend.combat.flight import (
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
 )
+from backend.core._rubble_pace import (
+    RUBBLE_EVENT_HIGH_VALUE_MIN,
+    RUBBLE_EVENT_SHORT_RT_MAX_SECONDS,
+    resolve_rubble_pace_state,
+)
 from backend.core.catalog import safe_finite_float, safe_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
-from backend.core.event_rules import resolve_rubblefields_event_state
+from backend.core.event_rules import find_rubble_space_pass_task, resolve_rubblefields_event_state
 from backend.core.galaxy_budget import (
     resolve_recycle_galaxy_hit_price_res,
     should_reject_recycle_by_galaxy_hit_price,
@@ -138,6 +143,8 @@ def _event_exempt_recycle_coords(
     in_flight_rec: set[str],
     per_rec_cap: int,
     miner_spec: int,
+    yardstick: _YardstickSnapProto | None = None,
+    cost_gate: RecycleCostGate | None = None,
 ) -> set[str]:
     ev = resolve_rubblefields_event_state(state, cfg)
     ev_rem = safe_int(ev.get("remaining"), 0) if bool(ev.get("active")) and bool(ev.get("bypass_low_cap")) else 0
@@ -146,34 +153,46 @@ def _event_exempt_recycle_coords(
         ev_rem = min(ev_rem, max(0, ev_cap - len(in_flight_rec)))
     if ev_rem <= 0:
         return set()
-    ev_cands: list[tuple[float, str]] = []
+    rs = getattr(state, "raid_stats", None) or {}
+    sp_status = rs.get("space_pass_status") if isinstance(rs, Mapping) else None
+    ref_now = max(0.0, safe_finite_float(getattr(state, "timestamp", 0.0), 0.0))
+    pace = resolve_rubble_pace_state(
+        ev,
+        sp_status,
+        find_rubble_space_pass_task(sp_status),
+        in_flight_rec=len(in_flight_rec),
+        now_ts=ref_now if ref_now > 0.0 else 0.0,
+    )
+    pace_behind = bool(pace.get("pace_behind", False))
+    ev_cands: list[tuple[float, float, str]] = []
     for nc, known in debris_targets:
         if known <= 0:
             continue
-        best_ft = min(
-            (
-                res[1]
-                for rp in rec_planets
-                if (
-                    res := _colony_debris_eval(
-                        state,
-                        rp,
-                        nc,
-                        known,
-                        per_rec_cap=per_rec_cap,
-                        miner_spec=miner_spec,
-                        debris_count=len(debris_targets),
-                    )
-                )
-                is not None
-                and res[3]
-            ),
-            default=None,
-        )
-        if best_ft is not None:
-            ev_cands.append((best_ft, nc))
-    ev_cands.sort()
-    return {nc for _ft, nc in ev_cands[:ev_rem]}
+        is_valuable = known >= RUBBLE_EVENT_HIGH_VALUE_MIN
+        best_cand: tuple[float, float] | None = None
+        for rp in rec_planets:
+            res = _colony_debris_eval(
+                state, rp, nc, known, per_rec_cap=per_rec_cap, miner_spec=miner_spec, debris_count=len(debris_targets)
+            )
+            if res is None or not res[3]:
+                continue
+            rph, ft, exp_rubble, _full_clear = res
+            if not is_valuable and ft > RUBBLE_EVENT_SHORT_RT_MAX_SECONDS + 1e-6:
+                continue
+            if not is_valuable and not pace_behind:
+                if cost_gate is not None and cost_gate.rejects(
+                    known_debris=known, exp_rubble=exp_rubble, is_event=False, is_tutorial=False
+                ):
+                    continue
+                floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
+                if floor > 0.0 and rph < floor - 1e-6:
+                    continue
+            if best_cand is None or (-rph, ft) < (-best_cand[0], best_cand[1]):
+                best_cand = (rph, ft)
+        if best_cand is not None:
+            ev_cands.append((best_cand[0], best_cand[1], nc))
+    ev_cands.sort(key=lambda item: (-item[0], item[1], item[2]))
+    return {nc for _rph, _ft, nc in ev_cands[:ev_rem]}
 
 
 def _collect_debris_targets(state: GameState, own_coords: set[str], in_flight_rec: set[str]) -> list[tuple[str, int]]:
@@ -321,6 +340,8 @@ def summarize_recycle_rejections(
 
     miner_spec = safe_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec))
+    _, _price_res, est_pages_rec, _page_threshold = extract_recycle_page_cost_params(state, cfg)
+    cost_gate = extract_recycle_cost_gate(state, cfg)
     ev_exempt = _event_exempt_recycle_coords(
         state,
         cfg,
@@ -329,9 +350,9 @@ def summarize_recycle_rejections(
         in_flight_rec=in_flight_rec,
         per_rec_cap=per_rec_cap,
         miner_spec=miner_spec,
+        yardstick=yardstick,
+        cost_gate=cost_gate,
     )
-    _, _price_res, est_pages_rec, _page_threshold = extract_recycle_page_cost_params(state, cfg)
-    cost_gate = extract_recycle_cost_gate(state, cfg)
     is_tut = bool(getattr(state, "tutorial", None) is not None and not getattr(state.tutorial, "can_complete", False))
     floor_cnt, floor_val_day, page_cnt, pages_saved_h = 0, 0.0, 0, 0.0
 

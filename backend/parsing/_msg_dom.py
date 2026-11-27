@@ -44,15 +44,41 @@ def is_folder_counter_node(el: Tag | BeautifulSoup | None) -> bool:
     return "messagebox" in cls_tokens or (eid.startswith("msg-") and "info" in cls_tokens)
 
 
+def is_msg_toolbar_node(el: Tag | BeautifulSoup | None) -> bool:
+    """Return True for SpaceInvasion ``.msg-top`` / ``.msg-top-cell`` top action toolbar chrome."""
+    if not isinstance(el, Tag):
+        return False
+    cls_tokens = {tok.lower() for tok in attr_tokens(el, "class")}
+    if "msg-top" in cls_tokens or "msg-top-cell" in cls_tokens:
+        return True
+    if el.name == "tr" and el.select_one(".msg-top, .msg-top-cell") is not None:
+        return not any(
+            isinstance(cb, Tag) and not is_select_all_checkbox(cb)
+            for cb in el.find_all("input", attrs={"type": re.compile(r"^checkbox$", re.IGNORECASE)})
+        )
+    return False
+
+
 def is_select_all_checkbox(inp: Tag) -> bool:
     nm = attr_str(inp, "name").strip().lower()
     cid = attr_str(inp, "id").strip().lower()
-    if nm == "check" or cid == "check":
+    if nm in ("check", "checktop") or cid in ("check", "checktop"):
         return True
     for attr in ("name", "id", "class", "onclick", "onchange", "title"):
         txt = attr_str(inp, attr).lower()
         if any(
-            tok in txt for tok in ("allmessages", "checkall", "selectall", "markall", "toggleall", "all_msg", "setall")
+            tok in txt
+            for tok in (
+                "checktop",
+                "js-msg-all",
+                "allmessages",
+                "checkall",
+                "selectall",
+                "markall",
+                "toggleall",
+                "all_msg",
+                "setall",
+            )
         ):
             return True
     return False
@@ -134,6 +160,12 @@ def strip_own_planet_header_dom(soup: BeautifulSoup) -> None:
                         parent_tbl.decompose()
                         continue
             node.decompose()
+    for node in list(soup.select(".msg-top, .msg-top-cell")):
+        parent_tr = node.find_parent("tr")
+        if isinstance(parent_tr, Tag) and is_msg_toolbar_node(parent_tr):
+            parent_tr.decompose()
+            continue
+        node.decompose()
     for node in list(soup.select("[id]")):
         if is_folder_counter_node(node):
             node.decompose()
@@ -161,7 +193,7 @@ def group_table_message_blocks(soup: BeautifulSoup) -> list[str]:
             continue
         header_indices: list[int] = []
         for idx, tr in enumerate(direct_rows):
-            if id(tr) in seen_tr_ids:
+            if id(tr) in seen_tr_ids or is_msg_toolbar_node(tr):
                 continue
             cbs = [
                 cb
@@ -186,7 +218,8 @@ def group_table_message_blocks(soup: BeautifulSoup) -> list[str]:
             for r_idx in range(start_idx, end_idx):
                 tr = direct_rows[r_idx]
                 if r_idx > start_idx and (
-                    tr.find("select") is not None
+                    is_msg_toolbar_node(tr)
+                    or tr.find("select") is not None
                     or tr.find("input", attrs={"type": re.compile(r"^(?:submit|button)$", re.IGNORECASE)}) is not None
                 ):
                     if not extract_spy_coords(tr.get_text(" ", strip=True)):

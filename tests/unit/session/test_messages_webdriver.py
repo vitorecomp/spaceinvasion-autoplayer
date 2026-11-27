@@ -166,9 +166,16 @@ def _elem_matches_part(el: _FakeWebElement, part: str) -> bool:
         return el.tag_name == "input" and (el.get_attribute("type") or "") == "checkbox"
     if p == 'input[name^="check_"]':
         return el.tag_name == "input" and (el.get_attribute("name") or "").startswith("check_")
-    if p == 'input[name="check"]':
-        return el.tag_name == "input" and (el.get_attribute("name") or "") == "check"
-    if p == 'input[type="submit"]':
+    if p in ('input[name="check"]', 'input[name="checkTop"]'):
+        target = p.split('"')[1]
+        return el.tag_name == "input" and (el.get_attribute("name") or "") == target
+    if p in ("input.js-msg-all-top", "input.js-msg-all"):
+        cls = set(str(el.get_attribute("class") or "").split())
+        return el.tag_name == "input" and p.split(".", 1)[1] in cls
+    if p in ('input[type="submit"]', 'input[name="todoTopGo"]'):
+        if p.startswith('input[name="'):
+            target = p.split('"')[1]
+            return el.tag_name == "input" and (el.get_attribute("name") or "") == target
         return el.tag_name == "input" and (el.get_attribute("type") or "") == "submit"
     if p == 'button[type="submit"]':
         return el.tag_name == "button" and (el.get_attribute("type") or "") == "submit"
@@ -694,3 +701,117 @@ def test_popup_switch_failure_never_closes_main_window_and_sweeps_stray_popups()
     assert drv_stray.current_window_handle == "win-main"
     assert drv_stray.active_frame == "F_Hauptframe"
     assert any("closed 2 stray popup" in w for w in client_stray.last_message_ui_warnings)
+
+
+def test_real_msg_top_bar_select_all_and_single_checkbox_cap_never_alldeleted() -> None:
+    from pathlib import Path
+
+    fixture_path = Path(__file__).resolve().parents[2] / "fixtures" / "internal_messages_fleet_top_bar_sanitized.html"
+    real_html = fixture_path.read_text(encoding="utf-8")
+
+    # 1) Live top-bar DOM (`checkTop` / `js-msg-all-top` + `todo_top` + `todoTopGo`) deletes via 1 select-all click
+    drv_top = _FakeMessageDriver(real_html)
+    cb_rows: dict[str, _FakeWebElement] = {}
+    for mid in ("9901001", "9901002", "9901003", "9901004"):
+        cb_rows[mid] = _FakeWebElement("input", attrs={"type": "checkbox", "name": f"check_{mid}", "value": "1"})
+
+    def _on_check_top(_el: _FakeWebElement) -> None:
+        for cb in cb_rows.values():
+            cb._selected = True
+
+    cb_check_top = _FakeWebElement(
+        "input",
+        attrs={"type": "checkbox", "name": "checkTop", "value": "1", "class": "js-msg-all-top"},
+        on_click=_on_check_top,
+    )
+    cb_bottom_all = _FakeWebElement("input", attrs={"type": "checkbox", "id": "check", "name": "check"})
+    sel_top = _FakeWebElement(
+        "select",
+        attrs={"name": "todo_top", "class": "msg-top__select"},
+        options=[("READ", "Mark read"), ("DELETED", "Delete"), ("ALLDELETED", "Delete all")],
+    )
+    sel_bot = _FakeWebElement(
+        "select",
+        attrs={"name": "todo"},
+        options=[("READ", "Mark read"), ("DELETED", "Delete"), ("ALLDELETED", "Delete all")],
+    )
+    btn_top = _FakeWebElement(
+        "input",
+        attrs={"type": "submit", "name": "todoTopGo", "value": "Proceed"},
+        on_click=lambda _el: drv_top.set_main_html("<html><body><form name='messages'>Empty</form></body></html>"),
+    )
+    btn_bot = _FakeWebElement("input", attrs={"type": "submit", "value": "Proceed"})
+    form = _FakeWebElement(
+        "form",
+        attrs={"name": "messages"},
+        children=[cb_check_top, sel_top, btn_top, *cb_rows.values(), cb_bottom_all, sel_bot, btn_bot],
+    )
+    drv_top.elements = [form, cb_check_top, sel_top, btn_top, *cb_rows.values(), cb_bottom_all, sel_bot, btn_bot]
+    cli_top = _make_client(drv_top)
+    ok_top, _ = cli_top.delete_messages_on_current_page(
+        ["9901001", "9901002", "9901003", "9901004"],
+        all_on_page_persisted=True,
+    )
+    assert ok_top is True
+    assert cb_check_top.click_count == 1
+    assert all(cb.click_count == 0 for cb in cb_rows.values())
+    assert cb_bottom_all.click_count == 0
+    assert sel_top.selected_value == "DELETED"
+    assert sel_bot.selected_value == "DELETED"
+    assert btn_top.click_count == 1
+    assert btn_bot.click_count == 0
+    assert cli_top.last_delete_single_clicks == 0
+    assert cli_top.last_deleted_server_msg_ids == ("9901001", "9901002", "9901003", "9901004")
+
+    # 2) Partial/mixed page with 28 persisted IDs + 2 unpersisted rows caps single-checkbox clicks at 20
+    persisted_ids = [str(7000 + i) for i in range(28)]
+    unpersisted_ids = ["7998", "7999"]
+    all_ids = [*persisted_ids, *unpersisted_ids]
+    rows_html = "".join(f'<tr><td><input type="checkbox" name="check_{mid}" value="1"></td></tr>' for mid in all_ids)
+    cap_html = f'<html><body><form name="messages"><table>{rows_html}</table><select name="todo"><option value="DELETED">Delete</option><option value="ALLDELETED">Delete all</option></select><input type="submit" value="Proceed"></form></body></html>'
+    drv_cap = _FakeMessageDriver(cap_html)
+    cap_cbs = [
+        _FakeWebElement("input", attrs={"type": "checkbox", "name": f"check_{mid}", "value": "1"}) for mid in all_ids
+    ]
+    cap_sel = _FakeWebElement(
+        "select", attrs={"name": "todo"}, options=[("DELETED", "Delete"), ("ALLDELETED", "Delete all")]
+    )
+    cap_sub = _FakeWebElement(
+        "input",
+        attrs={"type": "submit", "value": "Proceed"},
+        on_click=lambda _el: drv_cap.set_main_html("<html><body><form name='messages'>8 left</form></body></html>"),
+    )
+    cap_form = _FakeWebElement("form", attrs={"name": "messages"}, children=[*cap_cbs, cap_sel, cap_sub])
+    drv_cap.elements = [cap_form, *cap_cbs, cap_sel, cap_sub]
+    cli_cap = _make_client(drv_cap)
+    ok_cap, _ = cli_cap.delete_messages_on_current_page(persisted_ids, all_on_page_persisted=False)
+    assert ok_cap is True
+    assert cli_cap.last_delete_single_clicks == 20
+    assert len(cli_cap.last_deleted_server_msg_ids) == 20
+    assert sum(cb.click_count for cb in cap_cbs) == 20
+    assert all(not cb.is_selected() for cb in cap_cbs[20:])
+    assert cap_sel.selected_value == "DELETED"
+
+    # 3) Default expand_collapsed_messages_on_page cap is 4 reports max per tick
+    spio_rows = "".join(
+        f'<tr><td><input type="checkbox" name="check_{800 + i}" value="1"></td>'
+        f'<td><a href="#" onclick="showSpionageReport({800 + i});">Espionage report [02:380:{i + 1:02d}]</a></td></tr>'
+        for i in range(7)
+    )
+    drv_exp = _FakeMessageDriver(f'<html><body><form name="messages"><table>{spio_rows}</table></form></body></html>')
+    exp_links = [
+        _FakeWebElement(
+            "a",
+            attrs={"onclick": f"showSpionageReport({800 + i});"},
+            on_click=lambda _el, k=i: drv_exp.open_popup(
+                f"win-sp-{k}", f"<html><body>Espionage report [02:380:{k + 1:02d}] Pig iron: 100</body></html>"
+            ),
+        )
+        for i in range(7)
+    ]
+    drv_exp.elements = exp_links
+    cli_exp = _make_client(drv_exp)
+    merged_exp = cli_exp.expand_collapsed_messages_on_page(folder_type="spio")
+    assert merged_exp is not None
+    assert cli_exp.last_expand_fetch_count == 4
+    assert sum(el.click_count for el in exp_links) == 4

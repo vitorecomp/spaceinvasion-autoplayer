@@ -3018,7 +3018,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-rubble_event_enabled",
           "title": "Rubblefields Event Week Optimization",
           "boundsLabel": "default: true · boolean",
-          "description": "When Rubblefields week is active and the Space Pass 'Recycle 100 full rubblefields' task is below goal, ranks debris fields emptyable in one flight nearest-first, counts finished clears from recycle reports, and reverts automatically once the goal is reached.",
+          "description": "When Rubblefields week is active and the Space Pass 'Recycle 100 full rubblefields' task is below goal, qualifies fields worth >= 100k or <= 6h RT, ranks by value per slot-hour first (re-enabling short cheap clears when pace falls behind 36h before end), counts finished clears from recycle reports, and reverts automatically once the goal is reached.",
           "control": "checkbox",
           "defaultValue": true
         },

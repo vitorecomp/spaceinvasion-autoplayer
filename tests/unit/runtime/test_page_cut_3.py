@@ -550,3 +550,134 @@ def test_fast_resume_held_until_action_or_120s_planets_only_and_lockfree_plan(
             holder.join(timeout=2.0)
     finally:
         bridge_nf.close()
+
+
+def test_message_sync_hard_caps_under_lock_folder_expand_clicks_and_18s_budget(tmp_path: Path) -> None:
+    mono = [80_000.0]
+    opened_folders: list[str] = []
+    expand_caps_seen: list[int] = []
+    delete_invocations: list[tuple[list[str], bool, int]] = []
+    advance_on_open: dict[str, float] = {}
+
+    def _make_html(folder: str) -> str:
+        if folder == "spio":
+            rows = "".join(
+                f'<tr><td><input type="checkbox" name="check_{3100 + i}" value="1"></td>'
+                f"<td>2026-11-27 01:00:0{i}</td><td>System</td>"
+                f'<td><a href="#" onclick="showSpionageReport({3100 + i});">Espionage report [02:380:{i + 1:02d}]</a></td></tr>'
+                for i in range(6)
+            )
+            return f'<html><body><form name="messages"><table>{rows}</table></form></body></html>'
+        if folder == "fleet":
+            persisted = "".join(
+                f'<tr><td><input type="checkbox" name="check_{4100 + i}" value="1"></td>'
+                f"<td>2026-11-27 01:00:00</td><td>System</td>"
+                f'<td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read={4100 + i}">#PP [02:380:12] transport report</a></td></tr>'
+                for i in range(25)
+            )
+            unexpanded = (
+                '<tr><td><input type="checkbox" name="check_4999" value="1"></td>'
+                "<td>2026-11-27 00:50:00</td><td>System</td>"
+                '<td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=4999">Spacia [02:72:13] battle report</a></td></tr>'
+            )
+            return f'<html><body><form name="messages"><table>{persisted}{unexpanded}</table></form></body></html>'
+        return (
+            '<html><body><form name="messages"><table>'
+            '<tr><td><input type="checkbox" name="check_5001" value="1"></td>'
+            "<td>2026-11-27 01:00:00</td><td>System</td>"
+            '<td><a href="#" onclick="showBattleReport(5001);">Battle report [02:380:09]</a></td></tr>'
+            "</table></form></body></html>"
+        )
+
+    class _CapClient:
+        driver = None
+        last_expand_fetch_count: int = 0
+        last_delete_single_clicks: int = 0
+        last_deleted_server_msg_ids: tuple[str, ...] = ()
+
+        def __init__(self) -> None:
+            self._folder = ""
+
+        def open_messages(self, folder: str = "", **_kw: object) -> str:
+            self._folder = folder or "inbox"
+            opened_folders.append(self._folder)
+            if self._folder in advance_on_open:
+                mono[0] += advance_on_open[self._folder]
+            return _make_html(self._folder)
+
+        def expand_collapsed_messages_on_page(self, *, max_fetches: int = 4, **_kw: object) -> str | None:
+            expand_caps_seen.append(max_fetches)
+            if self._folder == "spio":
+                taken = min(4, max_fetches)
+                self.last_expand_fetch_count = taken
+                rows = "".join(
+                    f'<tr><td><input type="checkbox" name="check_{3100 + i}" value="1"></td>'
+                    f'<td data-si-expanded="1">Espionage report [02:380:{i + 1:02d}] Pig iron: 100 Metal: 50</td></tr>'
+                    if i < taken
+                    else f'<tr><td><input type="checkbox" name="check_{3100 + i}" value="1"></td>'
+                    f'<td><a href="#" onclick="showSpionageReport({3100 + i});">Espionage report [02:380:{i + 1:02d}]</a></td></tr>'
+                    for i in range(6)
+                )
+                return f'<html><body><form name="messages"><table>{rows}</table></form></body></html>'
+            self.last_expand_fetch_count = 0
+            return None
+
+        def delete_messages_on_current_page(
+            self,
+            server_msg_ids: list[str] = (),  # type: ignore[assignment]
+            *,
+            all_on_page_persisted: bool = False,
+            max_checkbox_clicks: int = 20,
+            **_kw: object,
+        ) -> tuple[bool, str]:
+            chosen = list(server_msg_ids) if all_on_page_persisted else list(server_msg_ids)[:max_checkbox_clicks]
+            self.last_delete_single_clicks = 0 if all_on_page_persisted else len(chosen)
+            self.last_deleted_server_msg_ids = tuple(chosen)
+            delete_invocations.append((chosen, bool(all_on_page_persisted), int(max_checkbox_clicks)))
+            return True, "<html><body>Empty</body></html>"
+
+    bridge = _make_bridge(tmp_path)
+    try:
+        with (
+            patch("backend.runtime.bridge._intel_spio_sync.time.monotonic", side_effect=lambda: mono[0]),
+            patch("backend.runtime.bridge._message_hygiene.time.monotonic", side_effect=lambda: mono[0]),
+        ):
+            cli = _CapClient()
+            # 1) Tick 1: urgent `spio` + 2 non-urgent due folders (`battle`, `fleet`) -> opens ONLY urgent + 1 non-urgent (`battle`); `fleet` waits!
+            bridge.intel_sync.sync_spio_if_unread(
+                cli,  # type: ignore[arg-type]
+                _sample_state(unread={"spio": 6, "battle": 1, "fleet": 26, "total": 33}),
+            )
+            assert opened_folders == ["spio", "battle"]
+            assert expand_caps_seen[0] == 4
+
+            # 2) Tick 2: `spio` & `battle` on cooldown; `fleet` opens now, NEVER expands >0, NEVER deletes unexpanded `4999`, caps partial delete to 20 rows, and ONLY marks those 20 rows deleted in DB!
+            mono[0] += 30.0
+            opened_folders.clear()
+            delete_invocations.clear()
+            bridge.intel_sync.sync_spio_if_unread(
+                cli,  # type: ignore[arg-type]
+                _sample_state(unread={"fleet": 26, "total": 26}),
+            )
+            assert opened_folders == ["fleet"]
+            assert len(delete_invocations) == 1
+            del_ids, del_all, del_cap = delete_invocations[0]
+            assert del_all is False and del_cap == 20 and len(del_ids) == 20 and "4999" not in del_ids
+            assert bridge.ctx.db is not None
+            msg_rows = bridge.ctx.db.get_game_messages(folder_type="fleet", limit=50)
+            deleted_sids = {str(r["server_msg_id"]) for r in msg_rows if r["deleted_in_game"]}
+            assert len(deleted_sids) == 20 and "4999" not in deleted_sids
+
+            # 3) 18s wall/monotonic cap: slow first folder stops subsequent folders and delete cleanly for next tick
+            mono[0] += 4000.0
+            opened_folders.clear()
+            delete_invocations.clear()
+            advance_on_open["spio"] = 19.0
+            bridge.intel_sync.sync_spio_if_unread(
+                cli,  # type: ignore[arg-type]
+                _sample_state(unread={"spio": 2, "battle": 1, "fleet": 5, "total": 8}),
+            )
+            assert opened_folders == ["spio"]
+            assert delete_invocations == []
+    finally:
+        bridge.close()

@@ -14,7 +14,13 @@ from backend.core.catalog import SHIP_SLUG_BY_KEY, resolve_unit
 from backend.core.coords import extract_coords_from_text, flight_time_factor, normalize_coords
 from backend.core.model import GameState
 from backend.db.models import ActionHistory
-from backend.db.queries._hub_ledger_inflow import copy_res, parse_ship_order_spend, zero_res
+from backend.db.queries._hub_ledger_inflow import (
+    copy_res,
+    extract_escape_cargo,
+    extract_inspection_map,
+    parse_ship_order_spend,
+    zero_res,
+)
 from backend.db.queries._hub_lender_inflows import parse_json_mapping
 from backend.db.repos._helpers import to_float, to_int
 
@@ -83,11 +89,12 @@ def parse_keeps_reserve(text: str) -> int | None:
 
 
 def _extract_ships(details: Mapping[str, object], reason: str, plan_rsn: str) -> dict[str, int]:
-    raw_ships = details.get("ships")
-    if isinstance(raw_ships, Mapping):
-        parsed = {str(k).lower(): max(0, to_int(v, 0)) for k, v in raw_ships.items() if to_int(v, 0) > 0}
-        if parsed:
-            return parsed
+    for container in (details, extract_inspection_map(details)):
+        raw_ships = container.get("ships")
+        if isinstance(raw_ships, Mapping):
+            parsed = {str(k).lower(): max(0, to_int(v, 0)) for k, v in raw_ships.items() if to_int(v, 0) > 0}
+            if parsed:
+                return parsed
     for txt in (plan_rsn, reason):
         out: dict[str, int] = {}
         for qty_s, sk_raw in _SHIP_COUNT_RE.findall(txt):
@@ -102,7 +109,7 @@ def estimate_action_fuel_spice(
     kind: str, details: Mapping[str, object], reason: str, orig_coords: str, dest_coords: str
 ) -> int:
     """Estimate Spice fuel burned by an executed fleet dispatch (exact `escape_cargo.fuel` first)."""
-    esc = details.get("escape_cargo")
+    esc = extract_escape_cargo(details)
     if isinstance(esc, Mapping) and (logged := to_int(esc.get("fuel"), -1)) >= 0:
         return logged
     if not orig_coords or not dest_coords:
@@ -134,8 +141,17 @@ def _resolve_transport_dest(
     coords_to_pid: Mapping[str, int],
     meta: Mapping[int, tuple[str, str]],
 ) -> tuple[int, str]:
+    insp = extract_inspection_map(det)
     dpid = to_int(det.get("target_planet_id"), 0) or to_int(tid, 0)
-    dest_c = normalize_coords(str(det.get("target_coords") or ""))
+    dest_c = ""
+    for raw_dest in (
+        det.get("target_coords"),
+        det.get("dest_coords"),
+        insp.get("dest_coords"),
+        insp.get("target_coords"),
+    ):
+        if raw_dest and (dest_c := normalize_coords(str(raw_dest))):
+            break
     if not dest_c:
         for txt in (message, plan_rsn, reason):
             if m_arr := _ARROW_COORDS_RE.search(txt):
@@ -251,7 +267,8 @@ def _process_action_row(
         rm["target_name"],
         rm["target_level"],
     )
-    orig_c = normalize_coords(str(det.get("origin_coords") or pc_r or ""))
+    insp = extract_inspection_map(det)
+    orig_c = normalize_coords(str(det.get("origin_coords") or insp.get("origin_coords") or pc_r or ""))
     opid = to_int(det.get("origin_planet_id"), 0) or to_int(pid_r, 0) or coords_to_pid.get(orig_c, 0)
     if not orig_c and opid in meta:
         orig_c = meta[opid][0]

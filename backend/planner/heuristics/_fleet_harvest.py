@@ -71,10 +71,17 @@ def _evaluate_debris_work_items(
     debris_count = len(debris_entries)
     miner_spec_rec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec_rec))
-    ev_choices, ev_anchor = select_rubblefields_event_choices(
-        state, cfg, ctx, debris_entries, yardstick=yardstick, per_rec_cap=per_rec_cap, miner_spec=miner_spec_rec
-    )
     cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now)
+    ev_choices, ev_anchor = select_rubblefields_event_choices(
+        state,
+        cfg,
+        ctx,
+        debris_entries,
+        yardstick=yardstick,
+        per_rec_cap=per_rec_cap,
+        miner_spec=miner_spec_rec,
+        cost_gate=cost_gate,
+    )
 
     items: list[_HarvestWorkItem] = []
     for entry in debris_entries:
@@ -84,7 +91,8 @@ def _evaluate_debris_work_items(
                 _RecycleCandidate(c.planet, c.qty, c.exp_rubble, c.flight_s, c.rph, c.can_exec, False)
                 for c in ev_sel.candidates
             ]
-            sort_rph = max(ev_sel.candidates[0].rph, ev_anchor - ev_sel.nearest_flight_s * 1e-3)
+            best_ev_rph = ev_sel.candidates[0].rph
+            sort_rph = (max(best_ev_rph, ev_anchor) + best_ev_rph) if ev_sel.priority_boost else best_ev_rph
             items.append(_HarvestWorkItem(-sort_rph, "RECYCLE", debris=_DebrisWorkPayload(entry, cands, is_event=True)))
             continue
         rec_cands: list[_RecycleCandidate] = []
@@ -225,7 +233,6 @@ def _assign_recycle_item(
                 reason=ev_rsn,
             ),
             0 if soft_s11.get(c.planet.planet_id, 0) >= c.qty else 1,
-            c.flight_s if payload.is_event else -c.rph,
             -c.rph,
             -c.exp_rubble,
             c.planet.planet_id,
@@ -261,7 +268,7 @@ def _assign_recycle_item(
     return (
         (
             0 if best_rc.can_exec else 1,
-            best_rc.flight_s if payload.is_event else -best_rc.rph,
+            -best_rc.rph,
             -best_rc.exp_rubble,
             best_rc.flight_s,
         ),

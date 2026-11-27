@@ -12,7 +12,12 @@ from weakref import WeakKeyDictionary
 from backend.parsing import InboxMessage
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
-from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
+from backend.runtime.bridge._helpers_sig import supports_kwarg
+from backend.runtime.bridge._message_budget import (
+    MESSAGE_DELETE_MAX_CLICKS,
+    MESSAGE_EXPAND_MAX_FETCHES,
+    MessageSyncBudget,
+)
 from backend.runtime.bridge._message_hygiene import (
     normalize_message_folder,
     note_folder_deleted,
@@ -26,6 +31,21 @@ _STRAY_POPUP_RE = re.compile(r"closed\s+(\d+)\s+stray\s+popup", re.IGNORECASE | 
 _HANDLE_READ_ERRORS: tuple[type[BaseException], ...] = (AttributeError, *BRIDGE_RUNTIME_ERRORS)
 _MAIN_HANDLE_LOCK = threading.Lock()
 _MAIN_WINDOW_HANDLE_BY_CTX: WeakKeyDictionary[BridgeContext, str] = WeakKeyDictionary()
+
+
+@runtime_checkable
+class _HasExpandFetchCount(Protocol):
+    @property
+    def last_expand_fetch_count(self) -> int: ...
+
+
+@runtime_checkable
+class _HasDeleteTelemetry(Protocol):
+    @property
+    def last_delete_single_clicks(self) -> int: ...
+
+    @property
+    def last_deleted_server_msg_ids(self) -> tuple[str, ...]: ...
 
 
 @runtime_checkable
@@ -113,20 +133,50 @@ def expand_messages_html(
     folder_type: str = "",
     known_server_msg_ids: Collection[str] = (),
     priority: str = "normal",
+    max_fetches: int = MESSAGE_EXPAND_MAX_FETCHES,
+    deadline_mono: float | None = None,
+    clock_fn: Callable[[], float] | None = None,
+    budget: MessageSyncBudget | None = None,
 ) -> str:
     """Invoke `client.expand_collapsed_messages_on_page` with supported optional kwargs."""
     if client is None or not is_real_method_fn(client, "expand_collapsed_messages_on_page"):
         return html
+    eff_max = max(0, int(max_fetches))
+    eff_deadline = deadline_mono
+    eff_clock = clock_fn
+    if budget is not None:
+        if budget.time_expired() or budget.remaining_expands <= 0:
+            return html
+        eff_max = min(eff_max, budget.remaining_expands)
+        if eff_deadline is None:
+            eff_deadline = budget.deadline_mono
+        if eff_clock is None:
+            eff_clock = budget.clock_fn
+    if eff_max <= 0:
+        return html
     try:
         fn = client.expand_collapsed_messages_on_page
         kwargs: dict[str, object] = {}
+        if supports_kwarg(fn, "max_fetches"):
+            kwargs["max_fetches"] = eff_max
         if supports_kwarg(fn, "folder_type"):
             kwargs["folder_type"] = folder_type
         if supports_kwarg(fn, "known_server_msg_ids"):
             kwargs["known_server_msg_ids"] = known_server_msg_ids
         if supports_kwarg(fn, "priority"):
             kwargs["priority"] = priority
+        if supports_kwarg(fn, "deadline_mono"):
+            kwargs["deadline_mono"] = eff_deadline
+        if supports_kwarg(fn, "clock_fn"):
+            kwargs["clock_fn"] = eff_clock
         expanded = fn(**kwargs)  # type: ignore[arg-type]
+        if budget is not None:
+            used = (
+                max(0, int(client.last_expand_fetch_count))
+                if isinstance(client, _HasExpandFetchCount)
+                else (1 if isinstance(expanded, str) and expanded.strip() else 0)
+            )
+            budget.remaining_expands = max(0, budget.remaining_expands - used)
         if isinstance(expanded, str) and expanded.strip():
             return expanded
     except (RateLimitError, AntiBotChallengeError):
@@ -175,6 +225,32 @@ def raise_message_ui_warning_notice(
         _LOGGER.warning("Failed to record message UI warning notification", exc_info=True)
 
 
+def _mark_deleted_game_messages(
+    ctx: BridgeContext,
+    *,
+    persisted_uids: Sequence[str],
+    target_msgs: Sequence[InboxMessage],
+    all_complete: bool,
+    deleted_ids: tuple[str, ...],
+) -> None:
+    if ctx.db is None or not persisted_uids:
+        return
+    if deleted_ids:
+        del_set = set(deleted_ids)
+        uids = [m.msg_uid for m in target_msgs if m.msg_uid and m.server_msg_id in del_set]
+        if uids:
+            ctx.db.mark_game_messages_deleted(uids)
+        elif all_complete and len(deleted_ids) >= len(target_msgs):
+            ctx.db.mark_game_messages_deleted(persisted_uids)
+        return
+    if all_complete:
+        ctx.db.mark_game_messages_deleted(persisted_uids)
+    else:
+        complete_uids = [m.msg_uid for m in target_msgs if m.msg_uid]
+        if complete_uids:
+            ctx.db.mark_game_messages_deleted(complete_uids)
+
+
 def delete_persisted_messages_on_page(
     ctx: BridgeContext,
     client: GameBrowserClient | None,
@@ -189,8 +265,11 @@ def delete_persisted_messages_on_page(
     delete_after_persist: bool,
     force_delete: bool = False,
     now_mono: float | None = None,
+    budget: MessageSyncBudget | None = None,
 ) -> tuple[bool, str]:
     """Batch-delete persisted/known messages on `internalMessages` once thresholds or force allow."""
+    if budget is not None and budget.time_expired():
+        return False, html
     complete_msgs = [
         m for m in messages if bool(m.body_complete) or (bool(m.server_msg_id) and m.server_msg_id in known_ids)
     ]
@@ -198,10 +277,16 @@ def delete_persisted_messages_on_page(
     batch_ready = should_batch_delete_folder(
         ctx, folder_type, row_count=len(complete_msgs), now_mono=now_mono, force=force_delete
     )
+    eff_click_cap = (
+        max(0, min(MESSAGE_DELETE_MAX_CLICKS, budget.remaining_checkbox_clicks))
+        if budget is not None
+        else MESSAGE_DELETE_MAX_CLICKS
+    )
     can_delete = (
         delete_after_persist
         and batch_ready
         and bool(complete_msgs)
+        and (all_complete or eff_click_cap > 0)
         and (
             ctx.db is None
             or (all_complete and len(persisted_uids) == len(messages))
@@ -212,22 +297,36 @@ def delete_persisted_messages_on_page(
     )
     if not can_delete or client is None:
         return False, html
-    server_ids = [m.server_msg_id for m in complete_msgs if m.server_msg_id]
+    target_msgs = complete_msgs if all_complete else complete_msgs[:eff_click_cap]
+    server_ids = [m.server_msg_id for m in target_msgs if m.server_msg_id]
     if not all_complete and not server_ids:
         return False, html
     deleted = False
     post_html = html
+    deleted_ids: tuple[str, ...] = ()
     try:
-        raw_res = call_with_optional_priority(
-            client.delete_messages_on_current_page,
-            server_ids,
-            all_on_page_persisted=all_complete,
-            priority=priority,
-        )
+        fn = client.delete_messages_on_current_page
+        kwargs: dict[str, object] = {"all_on_page_persisted": all_complete}
+        if supports_kwarg(fn, "priority"):
+            kwargs["priority"] = priority
+        if supports_kwarg(fn, "max_checkbox_clicks"):
+            kwargs["max_checkbox_clicks"] = eff_click_cap
+        if budget is not None:
+            if supports_kwarg(fn, "deadline_mono"):
+                kwargs["deadline_mono"] = budget.deadline_mono
+            if supports_kwarg(fn, "clock_fn"):
+                kwargs["clock_fn"] = budget.clock_fn
+        raw_res = fn(server_ids, **kwargs)  # type: ignore[arg-type]
         if isinstance(raw_res, tuple) and len(raw_res) == 2:
             deleted = bool(raw_res[0])
             if isinstance(raw_res[1], str) and raw_res[1]:
                 post_html = raw_res[1]
+        if isinstance(client, _HasDeleteTelemetry):
+            if budget is not None:
+                budget.remaining_checkbox_clicks = max(
+                    0, budget.remaining_checkbox_clicks - max(0, int(client.last_delete_single_clicks))
+                )
+            deleted_ids = tuple(client.last_deleted_server_msg_ids or ())
     except (RateLimitError, AntiBotChallengeError):
         raise
     except BRIDGE_RUNTIME_ERRORS:
@@ -235,13 +334,13 @@ def delete_persisted_messages_on_page(
         deleted = False
     if deleted:
         note_folder_deleted(ctx, folder_type, now_mono=now_mono)
-    if deleted and ctx.db is not None and persisted_uids:
-        if all_complete:
-            ctx.db.mark_game_messages_deleted(persisted_uids)
-        else:
-            complete_uids = [m.msg_uid for m in complete_msgs if m.msg_uid]
-            if complete_uids:
-                ctx.db.mark_game_messages_deleted(complete_uids)
+        _mark_deleted_game_messages(
+            ctx,
+            persisted_uids=persisted_uids,
+            target_msgs=target_msgs,
+            all_complete=all_complete,
+            deleted_ids=deleted_ids,
+        )
     return deleted, post_html
 
 

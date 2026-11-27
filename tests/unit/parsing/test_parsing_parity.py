@@ -301,3 +301,31 @@ def test_incomplete_spy_report_with_resources_retained() -> None:
     assert not msg.body_complete
     assert msg.spy_report is not None
     assert msg.spy_report.resources.total() == 26_000
+
+
+def test_live_fleet_msg_top_bar_ignored_and_all_rows_preserve_server_ids() -> None:
+    """Ensure BitMeUp's `.msg-top-cell` / `checkTop` toolbar never parses as a fake inbox row."""
+    from bs4 import BeautifulSoup
+
+    from backend.parsing._msg_dom import group_table_message_blocks, is_select_all_checkbox
+    from backend.session.client._messages_plan import plan_message_expansions
+
+    fixture_path = Path(__file__).resolve().parents[2] / "fixtures" / "internal_messages_fleet_top_bar_sanitized.html"
+    html = fixture_path.read_text(encoding="utf-8")
+
+    soup = BeautifulSoup(html, "html.parser")
+    top_cb = soup.select_one('input[name="checkTop"]')
+    assert top_cb is not None and is_select_all_checkbox(top_cb) is True
+    assert len(group_table_message_blocks(soup)) == 4
+
+    msgs = parsing.parse_inbox_messages_html(html, folder_type="fleet", exclude_coords=(OWN_COORDS,))
+    assert len(msgs) == 4
+    assert all(m.server_msg_id for m in msgs)
+    assert [(m.server_msg_id, m.category, m.body_complete) for m in msgs] == [
+        ("9901001", "fleet_transport", True),
+        ("9901002", "fleet_return", True),
+        ("9901003", "fleet_transport", True),
+        ("9901004", "battle_report", False),
+    ]
+    tasks = plan_message_expansions(html, folder_type="fleet", max_reads=12)
+    assert [(t.server_msg_id, t.kind) for t in tasks] == [("9901004", "read_link")]

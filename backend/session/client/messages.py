@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 import logging
 import re
+import time
 
 from backend.core.coercion import coerce_int
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -124,7 +125,10 @@ class MessageInboxOps:
         return out
 
     def _compute_expand_read_cap(self, max_fetches: int) -> int:
-        cap = max(1, min(25, coerce_int(max_fetches, 12)))
+        raw = coerce_int(max_fetches, 4)
+        if raw <= 0:
+            return 0
+        cap = max(1, min(25, raw))
         try:
             avail = max(1, self._state.page_limiter.available_budget("normal") - 2)
             return max(1, min(cap, avail))
@@ -143,13 +147,20 @@ class MessageInboxOps:
     def expand_collapsed_messages_on_page(
         self,
         *,
-        max_fetches: int = 12,
+        max_fetches: int = 4,
         folder_type: str = "",
         known_server_msg_ids: Collection[str] = (),
         priority: str = "normal",
+        deadline_mono: float | None = None,
+        clock_fn: Callable[[], float] | None = None,
     ) -> str | None:
         """Read unpersisted collapsed messages via ordinary WebDriver clicks/hovers (zero injected fetch)."""
+        now_fn = time.monotonic if clock_fn is None else clock_fn
         self._state.last_message_ui_warnings = ()
+        self._state.last_expand_fetch_count = 0
+        cap_reads = self._compute_expand_read_cap(max_fetches)
+        if cap_reads <= 0 or (deadline_mono is not None and now_fn() >= deadline_mono):
+            return None
         warnings: list[str] = []
         with self._state.driver_lock:
             try:
@@ -166,7 +177,6 @@ class MessageInboxOps:
                     self._state.last_message_ui_warnings = tuple(warnings)
                 return None
 
-        cap_reads = self._compute_expand_read_cap(max_fetches)
         tasks = plan_message_expansions(
             list_html,
             folder_type=folder_type,
@@ -179,7 +189,12 @@ class MessageInboxOps:
             return None
 
         captured: dict[str, str] = {}
+        fetches_done = 0
         for task in tasks:
+            if deadline_mono is not None and now_fn() >= deadline_mono:
+                break
+            fetches_done += 1
+            self._state.last_expand_fetch_count = fetches_done
             try:
                 payload, warn = self._execute_expand_task(task, priority=priority)
             except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
@@ -206,6 +221,9 @@ class MessageInboxOps:
         server_msg_ids: Sequence[str] = (),
         *,
         all_on_page_persisted: bool = False,
+        max_checkbox_clicks: int = 20,
+        deadline_mono: float | None = None,
+        clock_fn: Callable[[], float] | None = None,
         priority: str = "normal",
     ) -> tuple[bool, str]:
         """Delete persisted messages via ordinary WebDriver checkbox/dropdown/submit interaction."""
@@ -214,6 +232,9 @@ class MessageInboxOps:
             self._frames,
             server_msg_ids=server_msg_ids,
             all_on_page_persisted=all_on_page_persisted,
+            max_checkbox_clicks=max_checkbox_clicks,
+            deadline_mono=deadline_mono,
+            clock_fn=clock_fn,
             priority=priority,
         )
         if warnings:

@@ -14,6 +14,7 @@ from backend.combat.flight import (
 from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
+from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, hub_convoy_hulls_available, load_hub_convoy_hulls
@@ -134,6 +135,7 @@ def _build_colony_convoy(
     reserve_local_starbase: bool = False,
     loan_locks: Resources | None = None,
     policy: tuple[bool, Mapping[str, float] | None, float | None] = (False, None, None),
+    rubble_week: bool = False,
 ) -> PlannedAction | None:
     hub_id, hub_name, norm_hub = hub_meta
     skip_spice, resource_weights, rem_end_h = policy
@@ -153,7 +155,9 @@ def _build_colony_convoy(
     surp_s = 0 if skip_spice else surp_s
     if surp_m + surp_k + surp_s < max(1, min_load):
         return None
-    avail_hulls = hub_convoy_hulls_available(_uncommitted_colony_ships(planet, p1_ships, raid_ships), planet.ships)
+    avail_hulls = hub_convoy_hulls_available(
+        _uncommitted_colony_ships(planet, p1_ships, raid_ships), planet.ships, rubble_week=rubble_week
+    )
     if not avail_hulls:
         return None
     max_cap = fleet_cargo_capacity(avail_hulls, miner_spec_level=miner_spec)
@@ -245,6 +249,7 @@ def plan_hub_convoys(
     )
     skip_spice, pack_weights = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=eff_plan, now_ts=now_ts)
     policy = (skip_spice, pack_weights, rem_end_h)
+    rubble_week = bool(resolve_rubblefields_event_state(state, cfg, now_ts=now_ts).get("active"))
     out: list[PlannedAction] = []
     for planet in state.planets or ():
         if (
@@ -269,6 +274,7 @@ def plan_hub_convoys(
                 reserve_local_starbase=planet.planet_id in local_s16_pids,
                 loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
                 policy=policy,
+                rubble_week=rubble_week,
             )
         ) is not None:
             out.append(act)

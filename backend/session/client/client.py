@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable
 import logging
 
 from backend.core.coercion import fmt_compact_int, safe_key
@@ -318,34 +318,6 @@ class GameBrowserClient(ClientCompatMixin):
     def open_alien_page(self, action: str = "internalAlien", *, priority: str = "interactive") -> str:
         with page_purpose("alien", rank=RANK_PAGE_KIND):
             return open_alien_page_impl(self._state, self._frames, action, priority=priority)
-
-    def expand_collapsed_messages_on_page(
-        self,
-        *,
-        max_fetches: int = 12,
-        folder_type: str = "",
-        known_server_msg_ids: Collection[str] = (),
-        priority: str = "normal",
-    ) -> str | None:
-        with page_purpose("messages", rank=RANK_PAGE_KIND):
-            return self._messages.expand_collapsed_messages_on_page(
-                max_fetches=max_fetches,
-                folder_type=folder_type,
-                known_server_msg_ids=known_server_msg_ids,
-                priority=priority,
-            )
-
-    def delete_messages_on_current_page(
-        self,
-        server_msg_ids: Sequence[str] = (),
-        *,
-        all_on_page_persisted: bool = False,
-        priority: str = "normal",
-    ) -> tuple[bool, str]:
-        with page_purpose("messages", rank=RANK_PAGE_KIND):
-            return self._messages.delete_messages_on_current_page(
-                server_msg_ids, all_on_page_persisted=all_on_page_persisted, priority=priority
-            )
 
     def read_planets_overview(self, *, refresh: bool = False, priority: str = "normal") -> GameState:
         with page_purpose("state", rank=RANK_PAGE_KIND):

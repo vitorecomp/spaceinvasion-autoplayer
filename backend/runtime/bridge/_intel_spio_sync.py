@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 import logging
 import time
 
@@ -20,6 +21,7 @@ from backend.runtime.bridge._intel_messages import (
 )
 from backend.runtime.bridge._intel_messages_ops import sync_session_main_window_handle
 from backend.runtime.bridge._ledgers_universe import get_universe_status
+from backend.runtime.bridge._message_budget import MessageSyncBudget, create_message_sync_budget
 from backend.runtime.bridge._message_hygiene import (
     can_open_secondary_folder,
     clear_pending_battle_sync,
@@ -37,6 +39,19 @@ from backend.session.client import GameBrowserClient, RateLimitError
 _LOGGER = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class _FolderSyncCtx:
+    ctx: BridgeContext
+    state_cache: StateCacheService
+    client: GameBrowserClient
+    now: float
+    own_coords: set[str]
+    priority: str
+    force: bool
+    on_transport_delivery_fn: Callable[[InboxMessage], None] | None
+    budget: MessageSyncBudget | None
+
+
 def _is_rubble_goal_open(ctx: BridgeContext) -> bool:
     try:
         base_rs: dict[str, object] = {"universe_status": get_universe_status(ctx)}
@@ -49,99 +64,81 @@ def _is_rubble_goal_open(ctx: BridgeContext) -> bool:
 
 
 def _open_and_ingest_folder(
-    ctx: BridgeContext,
-    state_cache: StateCacheService,
-    client: GameBrowserClient,
+    fs: _FolderSyncCtx,
     folder: str,
     *,
-    now: float,
-    own_coords: set[str],
-    priority: str,
-    force_delete: bool = False,
     expected_unread: int = 0,
-    on_transport_delivery_fn: Callable[[InboxMessage], None] | None,
 ) -> tuple[str, list[SpyReport], int, bool, str]:
     norm_ft = normalize_message_folder(folder)
     api_arg = "" if norm_ft == "inbox" else norm_ft
-    sync_session_main_window_handle(ctx, client)
-    raw_html = call_with_optional_priority(client.open_messages, api_arg, priority=priority)
+    sync_session_main_window_handle(fs.ctx, fs.client)
+    raw_html = call_with_optional_priority(fs.client.open_messages, api_arg, priority=fs.priority)
     html = raw_html if isinstance(raw_html, str) else ""
-    note_folder_read(ctx, norm_ft, now_mono=now)
+    note_folder_read(fs.ctx, norm_ft, now_mono=fs.now)
     if norm_ft == "spio":
-        ctx.last_spio_sync_at = now
+        fs.ctx.last_spio_sync_at = fs.now
     reports, ingested, deleted, post_html = ingest_page_messages_for_ctx(
-        ctx,
-        state_cache,
-        client,
+        fs.ctx,
+        fs.state_cache,
+        fs.client,
         html,
         folder_type=norm_ft,
-        own_coords=own_coords,
-        priority=priority,
-        force_delete=force_delete,
-        now_mono=now,
-        on_transport_delivery_fn=on_transport_delivery_fn,
+        own_coords=fs.own_coords,
+        priority=fs.priority,
+        force_delete=fs.force,
+        now_mono=fs.now,
+        on_transport_delivery_fn=fs.on_transport_delivery_fn,
+        budget=fs.budget,
     )
     if not deleted and expected_unread > 0:
-        note_folder_synced_unread(ctx, norm_ft, expected_unread)
+        note_folder_synced_unread(fs.ctx, norm_ft, expected_unread)
     if norm_ft == "spio" or reports:
-        ctx.pending_spy_sync = False
+        fs.ctx.pending_spy_sync = False
     if norm_ft == "battle":
-        clear_pending_battle_sync(ctx)
+        clear_pending_battle_sync(fs.ctx)
     return html, reports, ingested, deleted, post_html
 
 
 def _sync_discovered_secondary_folders(
-    ctx: BridgeContext,
-    state_cache: StateCacheService,
-    client: GameBrowserClient,
+    fs: _FolderSyncCtx,
     *,
     folder_links: Sequence[tuple[str, int]],
     opened: set[str],
-    now: float,
     spio_urgent: bool,
     battle_urgent: bool,
     rubble_goal_open: bool,
-    force: bool,
-    own_coords: set[str],
-    priority: str,
-    on_transport_delivery_fn: Callable[[InboxMessage], None] | None,
 ) -> tuple[int, bool, str]:
     added = 0
     any_del = False
     last_post = ""
     opened_extra = 0
     for ftype, ucnt in folder_links:
-        if opened_extra >= 3 or ctx.rate_limit_remaining() > 0.0:
+        if (
+            opened_extra >= 3
+            or fs.ctx.rate_limit_remaining() > 0.0
+            or (fs.budget is not None and fs.budget.time_expired())
+        ):
             break
         norm_ft = normalize_message_folder(ftype)
         if norm_ft in opened:
             continue
         if not can_open_secondary_folder(
-            ctx,
+            fs.ctx,
             norm_ft,
             ucnt,
-            now_mono=now,
+            now_mono=fs.now,
             spio_urgent=spio_urgent,
             battle_urgent=battle_urgent,
-            force=force,
+            force=fs.force,
             rubble_goal_open=rubble_goal_open,
         ):
+            continue
+        if fs.budget is not None and not fs.budget.try_open_folder(norm_ft):
             continue
         opened.add(norm_ft)
         opened_extra += 1
         try:
-            _html, _reps, f_ing, f_del, f_post = _open_and_ingest_folder(
-                ctx,
-                state_cache,
-                client,
-                norm_ft,
-                now=now,
-                own_coords=own_coords,
-                priority=priority,
-                force_delete=force,
-                expected_unread=ucnt,
-                on_transport_delivery_fn=on_transport_delivery_fn,
-            )
+            _html, _reps, f_ing, f_del, f_post = _open_and_ingest_folder(fs, norm_ft, expected_unread=ucnt)
             added += f_ing
             if f_del:
                 any_del = True
@@ -174,35 +171,17 @@ def _resolve_sync_client(
 
 
 def _sync_primary_folder(
-    ctx: BridgeContext,
-    state_cache: StateCacheService,
-    client: GameBrowserClient,
+    fs: _FolderSyncCtx,
     norm_ft: str,
     *,
     opened: set[str],
     discovered_links: list[tuple[str, int]],
-    now: float,
     unread_total: int,
     folder_unread: int,
     allow_inbox_fallback: bool,
-    force: bool,
-    own_coords: set[str],
-    priority: str,
-    on_transport_delivery_fn: Callable[[InboxMessage], None] | None,
 ) -> tuple[int, bool, str]:
     try:
-        html, _reps, f_ing, f_del, f_post = _open_and_ingest_folder(
-            ctx,
-            state_cache,
-            client,
-            norm_ft,
-            now=now,
-            own_coords=own_coords,
-            priority=priority,
-            force_delete=force,
-            expected_unread=folder_unread,
-            on_transport_delivery_fn=on_transport_delivery_fn,
-        )
+        html, _reps, f_ing, f_del, f_post = _open_and_ingest_folder(fs, norm_ft, expected_unread=folder_unread)
     except (RateLimitError, AntiBotChallengeError):
         raise
     except BRIDGE_RUNTIME_ERRORS:
@@ -222,21 +201,13 @@ def _sync_primary_folder(
         and norm_ft in ("spio", "battle")
         and unread_total > 0
         and "inbox" not in opened
-        and (force or folder_cooldown_elapsed(ctx, "inbox", now_mono=now))
+        and (fs.force or folder_cooldown_elapsed(fs.ctx, "inbox", now_mono=fs.now))
+        and (fs.budget is None or fs.budget.try_open_folder("inbox"))
     ):
         opened.add("inbox")
         try:
             inb_html, _ir, inb_ing, inb_del, inb_post = _open_and_ingest_folder(
-                ctx,
-                state_cache,
-                client,
-                "inbox",
-                now=now,
-                own_coords=own_coords,
-                priority=priority,
-                force_delete=force,
-                expected_unread=unread_total,
-                on_transport_delivery_fn=on_transport_delivery_fn,
+                fs, "inbox", expected_unread=unread_total
             )
             total_ing += inb_ing
             if inb_del:
@@ -254,51 +225,39 @@ def _sync_primary_folder(
 
 
 def _sync_due_primary_folders(
-    ctx: BridgeContext,
-    state_cache: StateCacheService,
-    client: GameBrowserClient,
+    fs: _FolderSyncCtx,
     *,
     due_folders: Sequence[str],
     unread_map: Mapping[str, int],
     unread_total: int,
     opened: set[str],
     discovered_links: list[tuple[str, int]],
-    now: float,
-    force: bool,
-    own_coords: set[str],
-    priority: str,
-    on_transport_delivery_fn: Callable[[InboxMessage], None] | None,
 ) -> tuple[int, bool, str]:
     accounted_explicit = sum(
         max(0, safe_api_int(v, 0)) for k, v in unread_map.items() if str(k or "").strip().lower() not in ("", "total")
     )
-    allow_inbox_fallback = bool(force or unread_total > accounted_explicit)
+    allow_inbox_fallback = bool(fs.force or unread_total > accounted_explicit)
     total_ingested = 0
     any_deleted = False
     last_post_html = ""
     for ftype in due_folders:
-        if ctx.rate_limit_remaining() > 0.0:
+        if fs.ctx.rate_limit_remaining() > 0.0 or (fs.budget is not None and fs.budget.time_expired()):
             break
         norm_ft = normalize_message_folder(ftype)
         if norm_ft in opened:
             continue
+        if fs.budget is not None and not fs.budget.try_open_folder(norm_ft):
+            continue
         opened.add(norm_ft)
         folder_unread = max(0, safe_api_int(unread_map.get(norm_ft, unread_total if norm_ft == "inbox" else 0), 0))
         p_ing, p_del, p_post = _sync_primary_folder(
-            ctx,
-            state_cache,
-            client,
+            fs,
             norm_ft,
             opened=opened,
             discovered_links=discovered_links,
-            now=now,
             unread_total=unread_total,
             folder_unread=folder_unread,
             allow_inbox_fallback=allow_inbox_fallback,
-            force=force,
-            own_coords=own_coords,
-            priority=priority,
-            on_transport_delivery_fn=on_transport_delivery_fn,
         )
         total_ingested += p_ing
         any_deleted = any_deleted or p_del
@@ -320,9 +279,10 @@ def sync_spio_if_unread_for_ctx(
     on_persist_runtime_state: Callable[[], None] | None = None,
 ) -> int:
     """Sync unread message folders under per-folder cadence (`spio` urgent, `battle` 5m, `fleet` 30m/60m)."""
+    tick_clock = time.monotonic
     unread_map = state.unread_messages or {}
     unread_total = max(0, safe_api_int(unread_map.get("total", 0), 0))
-    now = time.monotonic()
+    now = float(tick_clock())
 
     if ctx.last_spio_sync_at <= 0.0 and not folder_cooldown_elapsed(ctx, "spio", now_mono=now):
         note_folder_read(ctx, "spio", now_mono=0.0)
@@ -346,39 +306,38 @@ def sync_spio_if_unread_for_ctx(
     if resolved_client is None:
         return 0
 
-    own_coords = own_planet_coords_for_ctx(ctx, state)
+    budget = create_message_sync_budget(
+        force=force, spio_urgent=spio_urgent, battle_urgent=battle_urgent, clock_fn=tick_clock
+    )
+    fs = _FolderSyncCtx(
+        ctx=ctx,
+        state_cache=state_cache,
+        client=resolved_client,
+        now=now,
+        own_coords=own_planet_coords_for_ctx(ctx, state),
+        priority=priority,
+        force=force,
+        on_transport_delivery_fn=on_transport_delivery_fn,
+        budget=budget,
+    )
     opened: set[str] = set()
     discovered_links: list[tuple[str, int]] = []
     total_ingested, any_deleted, last_post_html = _sync_due_primary_folders(
-        ctx,
-        state_cache,
-        resolved_client,
+        fs,
         due_folders=due_folders,
         unread_map=unread_map,
         unread_total=unread_total,
         opened=opened,
         discovered_links=discovered_links,
-        now=now,
-        force=force,
-        own_coords=own_coords,
-        priority=priority,
-        on_transport_delivery_fn=on_transport_delivery_fn,
     )
-    if discovered_links:
+    if discovered_links and (budget is None or not budget.time_expired()):
         sec_ing, sec_del, sec_post = _sync_discovered_secondary_folders(
-            ctx,
-            state_cache,
-            resolved_client,
+            fs,
             folder_links=discovered_links,
             opened=opened,
-            now=now,
             spio_urgent=spio_urgent,
             battle_urgent=battle_urgent,
             rubble_goal_open=rubble_goal_open,
-            force=force,
-            own_coords=own_coords,
-            priority=priority,
-            on_transport_delivery_fn=on_transport_delivery_fn,
         )
         total_ingested += sec_ing
         any_deleted = any_deleted or sec_del
