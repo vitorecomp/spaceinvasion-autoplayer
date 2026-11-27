@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core._model_codec import game_state_from_dict
-from backend.core.coords import normalize_coords
+from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.model import GameState, PlanetState
 from backend.db.models import ActionHistory, LatestStateHot, PlanetSnapshot, RuntimeEvent, StateSnapshot
 from backend.db.queries._hub_ledger_inflow import (
@@ -19,7 +19,10 @@ from backend.db.queries._hub_ledger_inflow import (
     HubStockPoint,
     build_hub_ship_inflow_hours,
     copy_res,
+    extract_escape_cargo,
+    extract_inspection_map,
     parse_escape_rt_seconds,
+    parse_explicit_escape_rt_seconds,
     parse_ship_order_spend,
 )
 from backend.db.queries._hub_lender_inflows import parse_json_mapping
@@ -28,6 +31,38 @@ from backend.db.repos._helpers import round_ts, to_float, to_int
 _CARGO_LOOKBACK_S: float = 172_800.0
 _SNAPSHOT_PAD_S: float = 7_200.0
 _BRACKET_COORDS_RE = re.compile(r"\[(\d{1,2}:\d{1,3}:\d{1,2})\]")
+_DEST_TAG_RE = re.compile(r"\[Dest:\s*(\d{1,2}:\d{1,3}:\d{1,2})\]", re.IGNORECASE | re.ASCII)
+
+
+def _is_hub_recall_origin(*, opid: int, hub_pid: int, orig_c: str, hub_coords: str) -> bool:
+    if opid > 0 and opid != hub_pid:
+        return False
+    if orig_c and hub_coords and orig_c != hub_coords:
+        return False
+    return opid == hub_pid or (bool(hub_coords) and orig_c == hub_coords) or (opid == 0 and not orig_c)
+
+
+def _extract_flight_dest_coords(
+    det: Mapping[str, object], insp: Mapping[str, object], tname_r: object, rsn_r: object
+) -> str:
+    for raw_dc in (
+        det.get("dest_coords"),
+        det.get("target_coords"),
+        insp.get("dest_coords"),
+        insp.get("target_coords"),
+    ):
+        if isinstance(raw_dc, str) and (dest_c := normalize_coords(raw_dc)):
+            return dest_c
+    rsn_s = str(rsn_r or "")
+    if m_d := _DEST_TAG_RE.search(rsn_s):
+        return normalize_coords(m_d.group(1))
+    tname_s = str(tname_r or "")
+    if dest_c := normalize_coords(extract_coords_from_text(tname_s)):
+        return dest_c
+    for cand in (tname_s, rsn_s):
+        if m_b := _BRACKET_COORDS_RE.search(cand):
+            return normalize_coords(m_b.group(1))
+    return ""
 
 
 def _select_hub_planet(gs: GameState) -> PlanetState | None:
@@ -95,7 +130,14 @@ def _load_recall_timestamps(
 ) -> list[tuple[float, str]]:
     out: list[tuple[float, str]] = []
     act_rows = session.execute(
-        select(ActionHistory.ts, ActionHistory.target_name, ActionHistory.reason, ActionHistory.details_json).where(
+        select(
+            ActionHistory.ts,
+            ActionHistory.planet_id,
+            ActionHistory.planet_coords,
+            ActionHistory.target_name,
+            ActionHistory.reason,
+            ActionHistory.details_json,
+        ).where(
             ActionHistory.kind == "RECALL_FLEET",
             ActionHistory.executed == 1,
             ActionHistory.dry_run == 0,
@@ -103,19 +145,14 @@ def _load_recall_timestamps(
             ActionHistory.ts <= fetch_hi,
         )
     ).all()
-    for ts_r, tname_r, rsn_r, det_r in act_rows:
+    for ts_r, pid_r, pc_r, tname_r, rsn_r, det_r in act_rows:
         det = parse_json_mapping(det_r)
-        orig_c = normalize_coords(str(det.get("origin_coords") or ""))
-        opid = to_int(det.get("planet_id"), 0)
-        if opid not in (0, hub_pid) and orig_c and hub_coords and orig_c != hub_coords:
+        insp = extract_inspection_map(det)
+        orig_c = normalize_coords(str(det.get("origin_coords") or insp.get("origin_coords") or pc_r or ""))
+        opid = to_int(pid_r, 0) or to_int(det.get("planet_id"), 0)
+        if not _is_hub_recall_origin(opid=opid, hub_pid=hub_pid, orig_c=orig_c, hub_coords=hub_coords):
             continue
-        dest_c = ""
-        for cand in (det.get("dest_coords"), tname_r, rsn_r):
-            if m_b := _BRACKET_COORDS_RE.search(str(cand or "")):
-                dest_c = normalize_coords(m_b.group(1))
-                break
-        if not dest_c and isinstance(det.get("dest_coords"), str):
-            dest_c = normalize_coords(str(det.get("dest_coords")))
+        dest_c = _extract_flight_dest_coords(det, insp, tname_r, rsn_r)
         out.append((to_float(ts_r, 0.0), dest_c))
 
     ev_rows = session.execute(
@@ -129,9 +166,16 @@ def _load_recall_timestamps(
         det = parse_json_mapping(det_r)
         opid = to_int(det.get("planet_id"), 0)
         orig_c = normalize_coords(str(det.get("origin_coords") or ""))
-        if opid not in (0, hub_pid) and orig_c and hub_coords and orig_c != hub_coords:
+        if not _is_hub_recall_origin(opid=opid, hub_pid=hub_pid, orig_c=orig_c, hub_coords=hub_coords):
             continue
-        out.append((to_float(ts_r, 0.0), normalize_coords(str(det.get("dest_coords") or ""))))
+        dest_c = normalize_coords(str(det.get("dest_coords") or ""))
+        rts = to_float(ts_r, 0.0)
+        if any(
+            abs(existing_ts - rts) <= 5.0 and (not dest_c or existing_dest == dest_c)
+            for existing_ts, existing_dest in out
+        ):
+            continue
+        out.append((rts, dest_c))
     out.sort(key=lambda item: item[0])
     return out
 
@@ -164,26 +208,27 @@ def load_hub_cargo_flights(
     for ts_r, tname_r, rsn_r, det_r in esc_rows:
         lts = to_float(ts_r, 0.0)
         det = parse_json_mapping(det_r)
-        esc_raw = det.get("escape_cargo")
+        esc_raw = extract_escape_cargo(det)
         if not isinstance(esc_raw, Mapping):
             continue
-        cargo = copy_res(esc_raw.get("cargo") if isinstance(esc_raw.get("cargo"), Mapping) else None)
+        raw_cargo = esc_raw.get("cargo")
+        cargo = copy_res(raw_cargo if isinstance(raw_cargo, Mapping) else None)
         if not any(cargo.values()):
             continue
-        ret_ts = lts + parse_escape_rt_seconds(det, str(rsn_r or ""))
-        dest_c = normalize_coords(str(det.get("target_coords") or ""))
-        if not dest_c:
-            for cand in (tname_r, rsn_r):
-                if m_b := _BRACKET_COORDS_RE.search(str(cand or "")):
-                    dest_c = normalize_coords(m_b.group(1))
-                    break
+        explicit_rt = parse_explicit_escape_rt_seconds(det, str(rsn_r or ""))
+        ret_ts = lts + (explicit_rt if explicit_rt is not None else parse_escape_rt_seconds(det, str(rsn_r or "")))
+        insp = extract_inspection_map(det)
+        dest_c = _extract_flight_dest_coords(det, insp, tname_r, rsn_r)
         for idx, (rec_ts, rec_dest) in enumerate(recalls):
-            if idx in used_rec or rec_ts < lts or rec_ts >= ret_ts:
+            if idx in used_rec or rec_ts < lts:
+                continue
+            if explicit_rt is not None and rec_ts >= ret_ts:
                 continue
             if dest_c and rec_dest and dest_c != rec_dest:
                 continue
             used_rec.add(idx)
-            ret_ts = min(ret_ts, max(rec_ts + 1.0, 2.0 * rec_ts - lts))
+            mirrored = max(rec_ts + 1.0, 2.0 * rec_ts - lts)
+            ret_ts = min(ret_ts, mirrored) if explicit_rt is not None else mirrored
             break
         flights.append(HubCargoFlightEvent(launch_ts=lts, return_ts=ret_ts, cargo=cargo))
     return flights

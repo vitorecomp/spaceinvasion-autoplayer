@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import datetime as dt
 import json
 
@@ -721,3 +722,282 @@ def test_convoy_lane_no_hull_double_count_and_post_convoy_reserve(pg_dsn: str) -
     }
     assert conv["left_above_step_totals"] == expected_step_ex
     assert conv["left_above_step_mk"] == expected_step_ex["metal"] + expected_step_ex["kryptonite"]
+
+
+def _seed_hub_escape_fixture(
+    pg_dsn: str,
+    *,
+    t0: float,
+    t_end: float,
+    snap_points: Sequence[tuple[float, dict[str, int]]],
+    actions: Sequence[ActionHistory],
+    events: Sequence[RuntimeEvent] = (),
+) -> None:
+    hub_pid, hub_c, dest_c = 12476, "02:380:12", "02:380:08"
+    bld = {"b1": 1, "b2": 1, "b5": 1, "b8": 12}
+    state_json = {
+        "universe_id": 31,
+        "user_id": 1,
+        "nickname": "cmdr",
+        "timestamp": t_end,
+        "speedup_factor": 20.0,
+        "researches": {"r1": 0},
+        "specs": {"miner": 0},
+        "planets": [
+            {"planet_id": hub_pid, "coords": hub_c, "name": "Hub", "planet_type": "normal", "buildings": bld},
+            {"planet_id": 12478, "coords": dest_c, "name": "Moon", "planet_type": "normal", "buildings": bld},
+        ],
+    }
+    engine = create_db_engine(pg_dsn, pool_size=1, max_overflow=0)
+    try:
+        with Session(engine) as s:
+            s.add(
+                LatestStateHot(id=1, source_snapshot_id=1, ts=t_end, planet_count=2, state_json=json.dumps(state_json))
+            )
+            for ts_p, res_p in snap_points:
+                s.add(
+                    PlanetSnapshot(
+                        ts=ts_p,
+                        planet_id=hub_pid,
+                        coords=hub_c,
+                        name="Hub",
+                        planet_type="normal",
+                        temperature=0,
+                        fields_used=50,
+                        fields_max=200,
+                        pig_iron=res_p["pig_iron"],
+                        metal=res_p["metal"],
+                        kryptonite=res_p["kryptonite"],
+                        spice=res_p["spice"],
+                        energy_produced=1000,
+                        energy_used=500,
+                        buildings_json=json.dumps(bld),
+                        ships_json="{}",
+                        defense_json="{}",
+                        economy_rates_json=json.dumps({"resource1": 0, "resource2": 0, "resource3": 0, "resource4": 0}),
+                        researches_json=json.dumps({"r1": 0}),
+                    )
+                )
+            s.add_all(list(actions))
+            s.add_all(list(events))
+            s.commit()
+    finally:
+        engine.dispose()
+
+
+def test_hub_ledger_reads_live_standing_save_surplus_row(pg_dsn: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Seed an exact live standing-save row (`mode: surplus` under `inspection.escape_cargo`, row 12009 shape)."""
+    t0 = 1_795_744_800.0
+    launch_ts = t0 + 2483.841
+    t_end = t0 + 21_600.0
+    hub_c, dest_c = "02:380:12", "02:380:08"
+    live_details = {
+        "plan": {
+            "seq": None,
+            "tag": "other",
+            "kind": "ESCAPE_FLIGHT",
+            "age_s": 48.8,
+            "ready": True,
+            "reason": (
+                "Standing starbase save: 72x Imperial starbase -> [02:380:08] at 100% "
+                "(~3h 24m RT, hub surplus above reserve) [Standing save] [Ships: 72x s16] "
+                "[Speed: 100%] [RT: 12247s] [Reserve: M=30094000 K=20060000 S=5506800]"
+            ),
+            "priority": "P1",
+        },
+        "adaptive": True,
+        "inspection": {
+            "ships": {"s16": 72},
+            "speed_pct": 100,
+            "dest_coords": dest_c,
+            "escape_cargo": {
+                "fuel": 12_240,
+                "mode": "surplus",
+                "cargo": {"metal": 0, "spice": 60_469_812, "pig_iron": 0, "kryptonite": 0},
+                "reserve": {"metal": 30_094_000, "spice": 5_506_800, "pig_iron": 0, "kryptonite": 20_060_000},
+                "capacity": 252_000_000,
+                "stock_before": {"metal": 9_076_851, "spice": 65_988_852, "pig_iron": 325_474, "kryptonite": 2_422_158},
+            },
+            "origin_coords": hub_c,
+        },
+        "plan_run_id": 81,
+    }
+    base_res = {"pig_iron": 325_474, "metal": 9_076_851, "kryptonite": 2_422_158}
+    _seed_hub_escape_fixture(
+        pg_dsn,
+        t0=t0,
+        t_end=t_end,
+        snap_points=[
+            (t0, {**base_res, "spice": 65_988_852}),
+            (launch_ts + 120.0, {**base_res, "spice": 5_506_800}),
+            (t_end, {**base_res, "spice": 65_976_612}),
+        ],
+        actions=[
+            ActionHistory(
+                ts=launch_ts,
+                source="cmd",
+                command="escape",
+                kind="ESCAPE_FLIGHT",
+                planet_id=12476,
+                planet_coords=hub_c,
+                target_name=f"Save -> {dest_c}",
+                executed=1,
+                dry_run=0,
+                reason=str(live_details["plan"]["reason"]),  # type: ignore[index]
+                details_json=json.dumps(live_details),
+            ),
+            # Unrelated colony recall (`planet_id=12478`, row 11481 shape) MUST NOT clip the hub save flight:
+            ActionHistory(
+                ts=launch_ts + 80.0,
+                source="cmd",
+                command="recall_fleet",
+                kind="RECALL_FLEET",
+                planet_id=12478,
+                planet_coords=dest_c,
+                target_name=f"Recall Escape flight -> {hub_c}",
+                executed=1,
+                dry_run=0,
+                reason=f"Auto-recall P0 escape [Origin: {dest_c}] [Dest: {hub_c}]",
+                details_json=json.dumps({"inspection": {"origin_coords": dest_c, "dest_coords": hub_c}}),
+            ),
+        ],
+        events=[
+            RuntimeEvent(
+                ts=launch_ts + 80.0,
+                kind="escape_recalled",
+                source="escape_recall",
+                details_json=json.dumps({"planet_id": 12478, "origin_coords": dest_c, "dest_coords": hub_c}),
+            )
+        ],
+    )
+    since_iso = dt.datetime.fromtimestamp(t0, tz=dt.timezone.utc).isoformat()
+    until_iso = dt.datetime.fromtimestamp(t_end, tz=dt.timezone.utc).isoformat()
+    assert main(["--dsn", pg_dsn, "--since", since_iso, "--until", until_iso, "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    hub_tot = payload["hub"]["totals"]
+    assert hub_tot["out_flow"]["standing_save_cargo"]["spice"] == 60_469_812
+    assert hub_tot["in_flow"]["save_cargo_in"]["spice"] == 60_469_812
+    # Still airborne at launch + 1800s (colony recall at +80s did NOT clip RT=12247s):
+    eng = create_db_engine(pg_dsn, pool_size=1, max_overflow=0)
+    try:
+        with Session(eng) as s:
+            mid_hub = query_hub_ledger(s, since_ts=t0, until_ts=launch_ts + 1800.0)["hub"]["totals"]
+            assert mid_hub["in_flight_save_cargo_end"]["spice"] == 60_469_812
+            assert mid_hub["in_flow"]["save_cargo_in"]["spice"] == 0
+    finally:
+        eng.dispose()
+    assert hub_tot["out_flow"]["standing_save_cargo"]["spice"] == 60_469_812
+    assert hub_tot["in_flow"]["save_cargo_in"]["spice"] == 60_469_812
+    assert hub_tot["out_flow"]["fuel"]["spice"] == 12_240
+    assert hub_tot["unexplained"]["spice"] == 0
+
+    assert main(["--dsn", pg_dsn, "--since", since_iso, "--until", until_iso]) == 0
+    txt_out = capsys.readouterr().out
+    assert "IN: save cargo returned" in txt_out and "OUT: standing-save cargo" in txt_out and "60.47M" in txt_out
+
+
+def test_hub_ledger_reads_live_p0_escape_full_and_recalled_landing_timing(pg_dsn: str) -> None:
+    """P0 escape (`mode: full` under `inspection.escape_cargo`) returns only when recalled fleet lands (`2*rec - lts`)."""
+    t0 = 1_795_755_000.0
+    launch_ts = t0 + 466.623  # ~04:57:46Z (row 12133 shape)
+    recall_ts = launch_ts + 473.629  # ~05:05:40Z (row 12139 / event 196)
+    land_ts = 2.0 * recall_ts - launch_ts  # +947.258s after launch (~05:13:34Z)
+    hub_c, dest_c = "02:380:12", "02:379:05"
+    p0_cargo = {"pig_iron": 3_792_603, "metal": 12_384_029, "kryptonite": 7_146_945, "spice": 7_943_761}
+    p0_details = {
+        "plan": {
+            "seq": None,
+            "tag": "other",
+            "cost": p0_cargo,
+            "kind": "ESCAPE_FLIGHT",
+            "age_s": 59.2,
+            "ready": True,
+            "reason": "Packed PigIron=3,792,946, Metal=12,384,029, Krypt=7,146,945, Spice=7,943,761 into 401 ships",
+            "priority": "P0",
+        },
+        "adaptive": True,
+        "inspection": {
+            "ships": {"s1": 6, "s3": 329, "s10": 10, "s11": 33, "s14": 2},
+            "dest_coords": dest_c,
+            "escape_cargo": {
+                "fuel": 1_358,
+                "mode": "full",
+                "cargo": p0_cargo,
+                "capacity": 83_126_580,
+                "stock_before": {**p0_cargo, "spice": p0_cargo["spice"] + 1_358},
+            },
+            "origin_coords": hub_c,
+        },
+        "plan_run_id": 82,
+    }
+    recall_details = {
+        "inspection": {
+            "flight_id": "119398686",
+            "dest_coords": dest_c,
+            "origin_coords": hub_c,
+            "remaining_outbound_s": 4184.0,
+        }
+    }
+    empty_res = {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0}
+    start_res = {**p0_cargo, "spice": p0_cargo["spice"] + 1_358}
+    _seed_hub_escape_fixture(
+        pg_dsn,
+        t0=t0,
+        t_end=land_ts + 300.0,
+        snap_points=[(t0, start_res), (recall_ts + 30.0, empty_res), (land_ts + 120.0, p0_cargo)],
+        actions=[
+            ActionHistory(
+                ts=launch_ts,
+                source="cmd",
+                command="escape",
+                kind="ESCAPE_FLIGHT",
+                planet_id=12476,
+                planet_coords=hub_c,
+                target_name=f"Save -> {dest_c}",
+                executed=1,
+                dry_run=0,
+                reason=str(p0_details["plan"]["reason"]),  # type: ignore[index]
+                details_json=json.dumps(p0_details),
+            ),
+            ActionHistory(
+                ts=recall_ts,
+                source="cmd",
+                command="recall_fleet",
+                kind="RECALL_FLEET",
+                planet_id=12476,
+                planet_coords=hub_c,
+                target_name=f"Recall Escape flight -> {dest_c}",
+                executed=1,
+                dry_run=0,
+                reason=f"Auto-recall P0 escape [Origin: {hub_c}] [Dest: {dest_c}]",
+                details_json=json.dumps(recall_details),
+            ),
+        ],
+        events=[
+            RuntimeEvent(
+                ts=recall_ts - 0.008,
+                kind="escape_recalled",
+                source="escape_recall",
+                details_json=json.dumps({"planet_id": 12476, "origin_coords": hub_c, "dest_coords": dest_c}),
+            )
+        ],
+    )
+    eng = create_db_engine(pg_dsn, pool_size=1, max_overflow=0)
+    try:
+        with Session(eng) as s:
+            # 1) After recall_ts but BEFORE mirrored return landing (recall_ts + 60s): still OUT, NOT returned yet
+            mid_rep = query_hub_ledger(s, since_ts=t0, until_ts=recall_ts + 60.0)
+            mid_tot = mid_rep["hub"]["totals"]
+            assert mid_tot["out_flow"]["standing_save_cargo"] == p0_cargo
+            assert mid_tot["in_flow"]["save_cargo_in"] == empty_res
+            assert mid_tot["in_flight_save_cargo_end"] == p0_cargo
+            assert mid_tot["out_flow"]["fuel"]["spice"] == 1_358
+
+            # 2) After mirrored landing (land_ts + 120s): returned cleanly, 0 unexplained across all 4 resources
+            end_rep = query_hub_ledger(s, since_ts=t0, until_ts=land_ts + 120.0)
+            end_tot = end_rep["hub"]["totals"]
+            assert end_tot["in_flow"]["save_cargo_in"] == p0_cargo
+            assert end_tot["in_flight_save_cargo_end"] == empty_res
+            assert end_tot["unexplained"] == empty_res
+    finally:
+        eng.dispose()
