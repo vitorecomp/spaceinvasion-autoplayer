@@ -210,14 +210,14 @@ def test_24h_outbound_cap_enforced_in_and_out_of_event(monkeypatch: pytest.Monke
         assert not any(far_coords in t for t in rec_targets)
 
 
-def test_rubblefields_week_ranks_nearest_single_shot_skips_partial_and_respects_gates() -> None:
+def test_rubblefields_week_ranks_value_single_shot_skips_partial_and_respects_gates() -> None:
     now_ts = _berlin_ts(2026, 11, 28)
     p1 = _colony(101, "02:380:12", b10=9, ships={"s11": 5})  # 5 * per_rec_cap <= 150k -> 200k is partial!
     targets = (
         _debris("02:380:14", pig=200_000),  # partial (> 5 * s11 cap) -> skipped!
-        _debris("02:385:04", pig=50_000),  # farther single-shot (needs 3 s11)
-        _debris("02:380:13", pig=18_000),  # nearest single-shot (needs 1 s11)
-        _debris("02:382:05", pig=35_000),  # middle single-shot (needs 2 s11)
+        _debris("02:385:04", pig=50_000),  # highest res/h single-shot (needs 2 s11)
+        _debris("02:380:13", pig=18_000),  # nearest but lower res/h (needs 1 s11)
+        _debris("02:382:05", pig=35_000),  # second highest res/h single-shot (needs 2 s11)
     )
     # 1) When calendar says Spacia-Raid (even though Space Pass already shows Rubblefields task), do NOT activate!
     spacia_st = GameState(
@@ -234,8 +234,8 @@ def test_rubblefields_week_ranks_nearest_single_shot_skips_partial_and_respects_
     spacia_acts = plan_actions(spacia_st, config=_cfg(), now_ts=now_ts)
     assert all("Rubblefields event:" not in a.reason for a in spacia_acts if a.kind == "RECYCLE")
 
-    # 2) During Rubblefields week with l_hi=4 (low_cap=0): bypasses low_cap & floor, picks nearest single-shot first,
-    #    skips partial 120k field, and caps total slots at (remaining=3 - in_flight=1) = 2!
+    # 2) During Rubblefields week with l_hi=4 (low_cap=0): bypasses low_cap & floor, picks highest res/h single-shot first,
+    #    skips partial 200k field, and caps total slots at (remaining=3 - in_flight=1) = 2!
     in_flight = (
         QueueJob(
             category="fleet",
@@ -262,7 +262,7 @@ def test_rubblefields_week_ranks_nearest_single_shot_skips_partial_and_respects_
     ev_acts = plan_actions(ev_st, config=_cfg(rubble_event_bypass_low_cap=True), now_ts=now_ts)
     ev_rec = [a for a in ev_acts if a.kind == "RECYCLE" and a.reason.startswith("Rubblefields event:")]
     assert len(ev_rec) == 2
-    assert "02:380:13" in ev_rec[0].target_name
+    assert "02:385:04" in ev_rec[0].target_name
     assert "02:382:05" in ev_rec[1].target_name
     assert all(a.executable_now is True for a in ev_rec)
     assert not any("02:380:14" in a.target_name for a in ev_rec)
@@ -286,6 +286,61 @@ def test_rubblefields_week_ranks_nearest_single_shot_skips_partial_and_respects_
     )
     done_acts = plan_actions(done_st, config=_cfg(), now_ts=now_ts)
     assert all("Rubblefields event:" not in a.reason for a in done_acts if a.kind == "RECYCLE")
+
+
+def test_rubblefields_eligibility_big_fields_and_pace_guard() -> None:
+    from datetime import timezone as _tz
+
+    # Night UTC quiet hours (`04:00Z` -> `05:00` Berlin, `view-price` rejects tiny `< 150k` unless pace is behind).
+    now_ts = datetime(2026, 11, 29, 4, 0, tzinfo=_tz.utc).timestamp()
+    p1 = _colony(101, "02:380:12", b10=9, ships={"s11": 80})
+    targets = (
+        _debris("02:300:05", pig=1_500_000),  # >= 250k (needs 60 s11), > 6h RT -> STILL eligible (>= 100k)!
+        _debris("02:290:05", pig=80_000),  # < 100k AND > 6h RT -> excluded!
+        _debris("02:380:13", pig=1_200),  # < 100k, <= 6h RT, cheap (< night view-price)
+    )
+    # 1) On pace (`done=80/100` in 53h -> 1.51/h >= 20/79h=0.25/h): 1.5M gets 60 s11, <100k/>6h excluded, cheap held.
+    on_pace_rs = _rubble_stats(active_slug="rubblefields", sp_done=80, goal=100, sp_read_ts=now_ts - 60.0)
+    on_pace_st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=now_ts,
+        active_planet_id=101,
+        planets=(p1,),
+        researches={"r4": 8, "r5": 8, "r6": 8, "r15": 0},
+        raid_targets=targets,
+        raid_stats=on_pace_rs,
+    )
+    cfg_night = _cfg(
+        recycle_hit_price_enabled=True,
+        operator_quiet_hours_utc="03:00-13:30",
+        rubble_event_max_concurrent_slots=12,
+    )
+    acts_on = plan_actions(on_pace_st, config=cfg_night, now_ts=now_ts)
+    ev_on = [a for a in acts_on if a.kind == "RECYCLE" and a.reason.startswith("Rubblefields event:")]
+    assert len(ev_on) == 1
+    assert "02:300:05" in ev_on[0].target_name
+    assert ev_on[0].target_level == 60  # all 60 docked Recyclers needed to clear 1.5M in one flight
+
+    # 2) Behind pace (`done=10/100` in 53h -> 0.19/h < 90/79h=1.14/h): short cheap <= 6h clear allowed again up to cap!
+    behind_rs = _rubble_stats(active_slug="rubblefields", sp_done=10, goal=100, sp_read_ts=now_ts - 60.0)
+    behind_st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Cmdr",
+        timestamp=now_ts,
+        active_planet_id=101,
+        planets=(p1,),
+        researches={"r4": 8, "r5": 8, "r6": 8, "r15": 0},
+        raid_targets=targets,
+        raid_stats=behind_rs,
+    )
+    acts_behind = plan_actions(behind_st, config=cfg_night, now_ts=now_ts)
+    ev_behind = [a for a in acts_behind if a.kind == "RECYCLE" and a.reason.startswith("Rubblefields event:")]
+    by_coord = {a.target_name.split()[-1]: a for a in ev_behind}
+    assert list(by_coord.keys()) == ["02:300:05", "02:380:13"]  # value-first; 02:290:05 (<100k, >6h) stays excluded!
+    assert "02:290:05" not in by_coord
 
 
 def test_validate_config_patch_for_new_event_and_floor_settings() -> None:

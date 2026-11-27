@@ -66,7 +66,7 @@ EVENT_RULES: dict[str, EventRuleSpec] = {
         slug=EVENT_RUBBLEFIELDS,
         label="Rubblefields",
         rubble_event_mode=True,
-        summary="Prioritize nearest single-flight full rubblefield clears until Space Pass goal is met.",
+        summary="Prioritize highest value/slot-hour (>=100k or <=6h RT) single-flight rubblefield clears with Space Pass pace guard.",
     ),
 }
 

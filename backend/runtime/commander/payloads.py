@@ -11,6 +11,7 @@ from backend.core.escape_recall import build_recall_fleet_command_payload
 from backend.core.model import PlannedAction, Resources
 from backend.core.standing_save import is_standing_save_reason, parse_escape_ships_note, parse_escape_speed_note
 from backend.parsing.trade import decode_merchant_target_id
+from backend.runtime.commander._payloads_alien import build_alien_action_payload
 from backend.runtime.commander._types import FLEET_ACTION_KINDS, PlannedActionCmdLike
 from backend.runtime.commander.errors import (
     safe_cmd_int,
@@ -23,8 +24,6 @@ _TAction = TypeVar("_TAction", bound=PlannedActionCmdLike)
 
 _COORD_TRIPLE_RE = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
 _GAL_SYS_RE = re.compile(r"(\d{1,2}):(\d{1,3})", re.ASCII)
-_ALIEN_COORDS_RE = re.compile(r"g=(\d+),s=(\d+)", re.ASCII)
-_ALIEN_SHIP_PAIR_RE = re.compile(r"s?(\d+)\s*[:=]\s*(\d+)", re.ASCII)
 _STATION_SHIP_TOKEN_RE = re.compile(r"\b(\d{1,9})\s*x\s*(s\d{1,3})\b", re.IGNORECASE | re.ASCII)
 _INT_KEY_RE = re.compile(r"-?\d{1,18}", re.ASCII)
 _VALID_STATION_SHIP_KEYS: frozenset[str] = frozenset({f"s{i}" for i in range(1, 17)} - {"s9"})
@@ -219,13 +218,16 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
         gal, sys_num = (int(gs_m.group(1)), int(gs_m.group(2))) if gs_m else (1, 1)
         return {"command": "scan_galaxy", "galaxy": gal, "system": sys_num, "planet_id": pid, "dry_run": dry_run}
     if action.kind in ("SPY", "RECYCLE"):
-        return {
+        sr_payload: dict[str, object] = {
             "command": action.kind.lower(),
             "target_coords": coords_or_name,
             "quantity": max(1, safe_cmd_int(action.target_level, 1)),
             "planet_id": pid,
             "dry_run": dry_run,
         }
+        if action.kind == "RECYCLE" and (rec_reason := safe_cmd_str(action.reason).strip()):
+            sr_payload["reason"] = rec_reason
+        return sr_payload
     if action.kind == "TRANSPORT":
         cost_obj = action.cost
         payload_tr: dict[str, object] = {
@@ -263,32 +265,7 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
     if action.kind in ("COLONIZE", "ATTACK"):
         return {"command": action.kind.lower(), "target_coords": coords_or_name, "planet_id": pid, "dry_run": dry_run}
     if action.kind in ("ALIEN_ATTACK", "ALIEN_PROBE"):
-        raw_t = str(action.target_name or "").strip()
-        m_al = _ALIEN_COORDS_RE.search(raw_t) or _GAL_SYS_RE.search(raw_t)
-        if not m_al:
-            raise ValueError(f"{action.kind} action missing valid g=,s= coordinates: {raw_t!r}")
-        is_probe = action.kind == "ALIEN_PROBE"
-        payload_al: dict[str, object] = {
-            "command": "alien_attack",
-            "galaxy": int(m_al.group(1)),
-            "system": int(m_al.group(2)),
-            "dry_run": True if is_probe else dry_run,
-        }
-        if is_probe:
-            payload_al["probe"] = True
-            return payload_al
-        if pid > 0:
-            payload_al["planet_id"] = pid
-        if ";" in raw_t:
-            _, ship_part = raw_t.split(";", 1)
-            ships_al = {
-                str(int(m_sp.group(1))): int(m_sp.group(2))
-                for m_sp in _ALIEN_SHIP_PAIR_RE.finditer(ship_part)
-                if int(m_sp.group(1)) > 0 and int(m_sp.group(2)) > 0
-            }
-            if ships_al:
-                payload_al["ships"] = ships_al
-        return payload_al
+        return build_alien_action_payload(action, pid, dry_run=dry_run)
     return None
 
 

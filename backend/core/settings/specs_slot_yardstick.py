@@ -134,10 +134,11 @@ SLOT_YARDSTICK_SPECS: tuple[SettingSpec, ...] = (
         default=True,
         control="checkbox",
         bounds_label="default: true · boolean",
-        summary="Prioritize nearest single-flight full rubblefield clears during Rubblefields event weeks.",
+        summary="Prioritize value-ranked single-flight full rubblefield clears during Rubblefields event weeks.",
         mechanics_help=(
             "When Rubblefields week is active and the Space Pass 'Recycle 100 full rubblefields' task is "
-            "below goal, ranks debris fields emptyable in one flight nearest-first, counts finished clears "
+            "below goal, qualifies fields worth >= 100k or <= 6h RT, ranks by value per slot-hour first "
+            "(re-enabling short cheap clears when pace falls behind 36h before end), counts finished clears "
             "from recycle reports, and reverts automatically once the goal is reached."
         ),
     ),

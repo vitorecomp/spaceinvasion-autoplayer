@@ -107,8 +107,14 @@ def spare_fill_hulls(chosen: Mapping[str, int], docked_rest: Mapping[str, int]) 
 def hub_convoy_hulls_available(
     uncommitted: Mapping[str, object] | None,
     docked: Mapping[str, object] | None = None,
+    *,
+    rubble_week: bool = False,
 ) -> dict[str, int]:
-    """Return hulls usable for a Hub convoy (`s3 -> s2 -> s1`, or `s11` only when no other cargo hull is docked)."""
+    """Return hulls usable for a Hub convoy (`s3 -> s2 -> s1`, or `s11` only when no other cargo hull is docked).
+
+    During an active Rubblefields week, Recyclers (`s11`) are kept docked up to `RECYCLER_TRANSPORT_RESERVE`
+    so colonies retain Recyclers for debris clears instead of draining down to zero.
+    """
     if not isinstance(uncommitted, Mapping):
         return {}
     ref_docked = docked if isinstance(docked, Mapping) else uncommitted
@@ -116,7 +122,12 @@ def hub_convoy_hulls_available(
         return {
             key: cnt for key in HUB_CONVOY_HULL_ORDER if (cnt := max(0, coerce_int(uncommitted.get(key, 0), 0))) > 0
         }
-    rec_cnt = max(0, coerce_int(uncommitted.get(RECYCLER_KEY, 0), 0))
+    rec_uncommitted = max(0, coerce_int(uncommitted.get(RECYCLER_KEY, 0), 0))
+    if rubble_week:
+        docked_rec = max(0, coerce_int(ref_docked.get(RECYCLER_KEY, 0), 0))
+        rec_cnt = min(rec_uncommitted, max(0, docked_rec - RECYCLER_TRANSPORT_RESERVE))
+    else:
+        rec_cnt = rec_uncommitted
     return {RECYCLER_KEY: rec_cnt} if rec_cnt > 0 else {}
 
 

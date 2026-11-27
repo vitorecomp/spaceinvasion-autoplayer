@@ -334,3 +334,35 @@ def test_hub_convoy_works_in_ai_planner_hybrid_mode_and_plan_order_loans_keep_wo
     assert convoys[0].target_id == HUB_ID
     summary = summarize_hub_convoy(st, hybrid_cfg, actions=fleet_acts)
     assert summary["waiting_colonies"] == 0
+
+
+def test_hub_convoy_reserves_recyclers_during_rubblefields_week() -> None:
+    hub = _planet(HUB_ID, "02:380:12", name="Hub", lab=12)
+    # Colony 102 owns <= 20 Recyclers and 0 Transmitters/transports -> keeps all 20 docked for debris clears!
+    small_rec_col = _planet(102, "02:381:02", resources=Resources(0, 600_000, 400_000, 300_000), ships={"s11": 20})
+    # Colony 103 owns 50 Recyclers -> reserves 20, ships only surplus 30 (750k cap)!
+    surplus_rec_col = _planet(103, "02:381:03", resources=Resources(0, 900_000, 600_000, 300_000), ships={"s11": 50})
+    rubble_stats = {
+        "event_calendar": {
+            "active_event": "rubblefields",
+            "entries": [
+                {
+                    "slug": "rubblefields",
+                    "name": "Rubblefields",
+                    "start_date": "2026-11-27",
+                    "end_date": "2026-12-03",
+                    "active": True,
+                }
+            ],
+        },
+        "space_pass_status": {
+            "read_ts": 1_795_745_116.0,
+            "tasks": [{"name": "Recycle 100 full rubblefields", "done": 13, "goal": 100, "free_collected": False}],
+        },
+    }
+    st = _state(hub, small_rec_col, surplus_rec_col, raid_stats=rubble_stats)
+    convoys = _convoys(plan_actions(st, config=_cfg(), now_ts=1_795_754_121.0))
+    by_pid = {c.planet_id: c for c in convoys}
+    assert 102 not in by_pid
+    assert 103 in by_pid
+    assert "30x s11" in by_pid[103].reason or "29x s11" in by_pid[103].reason or "28x s11" in by_pid[103].reason

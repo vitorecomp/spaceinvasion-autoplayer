@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import time
 from zoneinfo import ZoneInfo
@@ -14,11 +14,14 @@ from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAct
 from backend.db.config_store import save_strategy_config
 from backend.db.models.messages import RecycleReport
 from backend.db.queries._rubble_event import is_full_rubble_report, query_rubble_event_clears_since
+from backend.db.queries.telemetry_summary import query_raid_stats_detailed
 from backend.planner.heuristics import plan_actions
 from backend.planner.plan_eval import build_plan_eval_sample
 from backend.runtime.bridge import GameApiBridge
 from backend.runtime.bridge._event_calendar import is_rubble_space_pass_recheck_due, mark_rubble_goal_recheck_done
 from backend.runtime.bridge._ledgers_universe import record_universe_status
+from backend.runtime.commander.payloads import action_to_command_payload
+from backend.session.executor import ExecutionResult
 
 _BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -283,5 +286,118 @@ def test_dashboard_combat_overview_and_plan_eval_parity(tmp_path: Path) -> None:
         sample = build_plan_eval_sample(st, acts, config=bridge.ctx.strategy_config, now_ts=now_ts)
         assert sample["empire"]["event_rubble"]["active_event"] == "spacia_raid"
         assert sample["empire"]["slot_yardstick"]["R_hi"] == 200_000.0
+    finally:
+        bridge.close()
+
+
+class _StubRecycleExec:
+    last_observed_active_planet_id = None
+    last_observed_active_planet_confirmed = None
+
+    def __init__(self) -> None:
+        self.dispatched_reasons: list[str] = []
+
+    def execute_action(self, client: object, state: GameState, action: PlannedAction, **_kw: object) -> ExecutionResult:
+        del client, state
+        self.dispatched_reasons.append(action.reason)
+        return ExecutionResult(
+            executed=True,
+            dry_run=False,
+            action=action,
+            message=f"Dispatched recycler harvest ({action.target_level}x s11) to [02:007:04] from [02:380:12].",
+        )
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_cmd_recycle_preserves_rubble_event_marker_through_commander_and_night_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    night_ts = datetime(2026, 11, 29, 4, 0, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr("backend.runtime.bridge._exec_preflight.time.time", lambda: night_ts)
+    real_reason = (
+        "Rubblefields event: Harvest ~1,200 rubble at 02:007:04 with 1 Recycler(s) (1x clear · 05:41:00 RT · 211 res/h)"
+    )
+
+    bridge = _make_bridge(
+        tmp_path,
+        allow_raids=True,
+        allow_galaxy_scan=True,
+        recycle_hit_price_enabled=True,
+        operator_quiet_hours_utc="03:00-13:30",
+        rubble_event_bypass_low_cap=True,
+    )
+    try:
+        st = _state(night_ts)
+        st = GameState(
+            universe_id=st.universe_id,
+            user_id=st.user_id,
+            nickname=st.nickname,
+            timestamp=night_ts,
+            active_planet_id=st.active_planet_id,
+            planets=st.planets,
+            researches=st.researches,
+            raid_targets=(
+                {
+                    "coords": "02:007:04",
+                    "owner": "",
+                    "planet_name": "",
+                    "status_color": "free",
+                    "is_inactive": False,
+                    "is_spacia": False,
+                    "has_debris": True,
+                    "debris": {"pig_iron": 1_200, "metal": 0, "kryptonite": 0, "spice": 0},
+                },
+            ),
+        )
+        bridge.state_cache.record_state(st, fetched_home=True)
+
+        class _FakeClient:
+            def read_full_snapshot(self, **_kw: object) -> GameState:
+                return st
+
+        class _FakeSession:
+            def resolve_fleet_command_state(self, pid: int | None, *, is_spy: bool = False) -> GameState:
+                del pid, is_spy
+                return st
+
+            def exec_client(self, planned: PlannedAction) -> object:
+                del planned
+                return _FakeClient()
+
+        monkeypatch.setattr(
+            "backend.runtime.api.handlers._exec_fleet.run_browser_command",
+            lambda _bridge, _cmd, _flags, runner: runner(_FakeSession()),
+        )
+        stub_exec = _StubRecycleExec()
+        bridge.ctx.live_executor = stub_exec  # type: ignore[assignment]
+
+        # 1) Commander payload preserves exact planner "Rubblefields event:" reason into /command recycle.
+        ev_action = PlannedAction(
+            priority="P2",
+            kind="RECYCLE",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=11,
+            target_level=1,
+            target_name="Rubble -> 02:007:04",
+            reason=real_reason,
+            executable_now=True,
+        )
+        cmd_payload = action_to_command_payload(ev_action, dry_run=False)
+        assert cmd_payload["reason"] == real_reason
+
+        res_ev = bridge.handle_command(cmd_payload)
+        assert res_ev["executed"] is True, res_ev
+        assert stub_exec.dispatched_reasons == [real_reason]
+        with bridge.ctx.db._store.repositories() as repos:  # noqa: SLF001
+            sy = query_raid_stats_detailed(repos.session, now=time.time() + 5.0)["slot_yardstick_history"]
+        assert any(r["target_coords"] == "02:007:04" and r["slot_class"] == "event" for r in sy["recent_classes"])
+
+        # 2) Plain API recycle call without Rubblefields event marker keeps "API recycle command" & hits night gate.
+        res_plain = bridge.handle_command(
+            {"command": "recycle", "target_coords": "02:007:04", "planet_id": 101, "quantity": 1}
+        )
+        assert res_plain["executed"] is False
+        assert "quiet-hours galaxy-hit price gate" in str(res_plain["message"])
     finally:
         bridge.close()
