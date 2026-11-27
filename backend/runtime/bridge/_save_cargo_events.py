@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import logging
-import time
 
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
@@ -13,6 +12,7 @@ from backend.core.model import GameState
 from backend.core.standing_save import is_standing_save_reason
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
+from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.session.executor import ExecutionResult
 
 _LOGGER = logging.getLogger(__name__)
@@ -65,7 +65,13 @@ def build_escape_left_behind_details(state: GameState, res: ExecutionResult) -> 
     }
 
 
-def record_escape_left_behind(ctx: BridgeContext, state: GameState, res: ExecutionResult) -> None:
+def record_escape_left_behind(
+    ctx: BridgeContext,
+    state: GameState,
+    res: ExecutionResult,
+    *,
+    now_ts: float | None = None,
+) -> None:
     """Append one `escape_left_behind` row per live P0 escape from the hub (counting the uncovered tail)."""
     details = build_escape_left_behind_details(state, res)
     if details is None:
@@ -76,12 +82,11 @@ def record_escape_left_behind(ctx: BridgeContext, state: GameState, res: Executi
         f"Hub escape left behind M={left_map.get('metal', 0):,} K={left_map.get('kryptonite', 0):,} "
         f"S={left_map.get('spice', 0):,} Pig={left_map.get('pig_iron', 0):,}"
     )
+    eff_ts = resolve_bridge_now_wall(ctx, state, now_ts)
     try:
         from backend.runtime.bridge._ledgers_plan_eval import record_runtime_event
 
-        record_runtime_event(
-            ctx, "escape_left_behind", source="save_cargo", message=msg, details=details, ts=time.time()
-        )
+        record_runtime_event(ctx, "escape_left_behind", source="save_cargo", message=msg, details=details, ts=eff_ts)
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.debug("Failed to record escape_left_behind runtime event", exc_info=True)
 

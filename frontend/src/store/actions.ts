@@ -18,6 +18,7 @@ import { buildDashboardPollUrl, mergeDashboardDeltaResponse } from "./dashboardD
 import { normalizePageKey } from "./persistence";
 import { createViewRefreshActions } from "./refreshActions";
 import { ConsoleActions, ConsoleStore, UiPrefs } from "./types";
+import { resolveApiPortLabel } from "../utils/instanceMeta";
 
 const HOT_RELOAD_GUARD_KEY = "si_hot_reload_guard";
 const HOT_RELOAD_GUARD_TTL_MS = 15_000;
@@ -137,9 +138,7 @@ export function createConsoleActions(
     const rt = store.getRuntimeSnapshot();
     const wasOnline = snap.apiOnline;
     store.setApiOnline(online);
-    const port = snap.dashboard?.health?.debug_port
-      ? "8787"
-      : (typeof window !== "undefined" && window.location.port) || "8787";
+    const port = resolveApiPortLabel(snap.dashboard?.instance_meta);
 
     if (online) {
       const recovered = !wasOnline && rt.reconnectAttempts > 0;

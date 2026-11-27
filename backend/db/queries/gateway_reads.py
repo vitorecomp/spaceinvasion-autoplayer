@@ -34,6 +34,26 @@ from backend.db.repos._helpers import (
 from backend.db.repos.intel import spy_target_to_dto
 
 
+def _to_action_history_dto(r: ActionHistory) -> ActionHistoryRecord:
+    return ActionHistoryRecord(
+        id=to_int(r.id, 0),
+        ts=to_float(r.ts, 0.0),
+        source=r.source,
+        command=r.command,
+        priority=r.priority,
+        kind=r.kind,
+        planet_id=to_int(r.planet_id, 0) if r.planet_id is not None else None,
+        planet_coords=r.planet_coords,
+        target_id=to_int(r.target_id, 0) if r.target_id is not None else None,
+        target_name=r.target_name,
+        target_level=to_int(r.target_level, 0) if r.target_level is not None else None,
+        executed=bool(r.executed),
+        dry_run=bool(r.dry_run),
+        reason=r.reason,
+        message=r.message,
+    )
+
+
 def query_executed_transport_actions(
     session: Session,
     *,
@@ -57,26 +77,28 @@ def query_executed_transport_actions(
         .scalars()
         .all()
     )
-    return tuple(
-        ActionHistoryRecord(
-            id=to_int(r.id, 0),
-            ts=to_float(r.ts, 0.0),
-            source=r.source,
-            command=r.command,
-            priority=r.priority,
-            kind=r.kind,
-            planet_id=to_int(r.planet_id, 0) if r.planet_id is not None else None,
-            planet_coords=r.planet_coords,
-            target_id=to_int(r.target_id, 0) if r.target_id is not None else None,
-            target_name=r.target_name,
-            target_level=to_int(r.target_level, 0) if r.target_level is not None else None,
-            executed=bool(r.executed),
-            dry_run=bool(r.dry_run),
-            reason=r.reason,
-            message=r.message,
-        )
-        for r in rows
+    return tuple(_to_action_history_dto(r) for r in rows)
+
+
+def query_executed_escape_actions(
+    session: Session,
+    *,
+    since_ts: float,
+    until_ts: float | None = None,
+    limit: int = 40,
+) -> tuple[ActionHistoryRecord, ...]:
+    """List recent executed live `ESCAPE_FLIGHT` actions (newest first) for battle loss context."""
+    lim = clamp_limit(limit, 40, max_limit=200)
+    stmt = select(ActionHistory).where(
+        ActionHistory.kind == "ESCAPE_FLIGHT",
+        ActionHistory.executed == 1,
+        ActionHistory.dry_run == 0,
+        ActionHistory.ts >= to_float(since_ts, 0.0),
     )
+    if until_ts is not None:
+        stmt = stmt.where(ActionHistory.ts <= to_float(until_ts, 0.0))
+    rows = session.execute(stmt.order_by(ActionHistory.ts.desc(), ActionHistory.id.desc()).limit(lim)).scalars().all()
+    return tuple(_to_action_history_dto(r) for r in rows)
 
 
 def query_battle_debris_fallbacks(
@@ -333,6 +355,7 @@ __all__ = [
     "query_active_blocked_targets",
     "query_active_debris_targets_raw",
     "query_battle_debris_fallbacks",
+    "query_executed_escape_actions",
     "query_executed_transport_actions",
     "query_latest_assistant_pack_claim_ts",
     "query_latest_own_researches_and_nick",

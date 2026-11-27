@@ -135,7 +135,10 @@ def test_docker_backend_builds_ui_into_opt_and_compose_preserves_pg_stats() -> N
         assert (REPO_ROOT / "backend" / "ui" / icon).is_file()
 
     compose = (REPO_ROOT / "podman-compose.yml").read_text(encoding="utf-8")
-    assert "./data/postgres:/var/lib/postgresql/data" in compose
+    assert (
+        "${SPACEINVASION_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data" in compose
+        or "./data/postgres:/var/lib/postgresql/data" in compose
+    )
     assert "shared_preload_libraries=pg_stat_statements" in compose
     assert "pg_stat_statements.track=all" in compose
     assert 'SPACEINVASION_UI_DIR: "/opt/spaceinvasion-ui"' in compose

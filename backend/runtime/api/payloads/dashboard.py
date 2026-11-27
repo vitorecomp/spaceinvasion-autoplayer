@@ -5,36 +5,19 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
-from backend.runtime.api.payloads._events import (
-    EventCalendarData as EventCalendarData,
-)
-from backend.runtime.api.payloads._events import (
-    EventCalendarEntryData as EventCalendarEntryData,
-)
-from backend.runtime.api.payloads._events import (
-    SpecialEventItem as SpecialEventItem,
-)
+from backend.runtime.api.payloads._events import EventCalendarData as EventCalendarData
+from backend.runtime.api.payloads._events import EventCalendarEntryData as EventCalendarEntryData
+from backend.runtime.api.payloads._events import SpecialEventItem as SpecialEventItem
 from backend.runtime.api.payloads._meta import OPT, JsonDict
-from backend.runtime.api.payloads._settings_schema import (
-    SettingGroupSchemaPayload as SettingGroupSchemaPayload,
-)
-from backend.runtime.api.payloads._settings_schema import (
-    SettingItemSchemaPayload as SettingItemSchemaPayload,
-)
-from backend.runtime.api.payloads._settings_schema import (
-    SettingOptionPayload as SettingOptionPayload,
-)
-from backend.runtime.api.payloads._settings_schema import (
-    SettingsSchemaPayload as SettingsSchemaPayload,
-)
-from backend.runtime.api.payloads._starbases import (
-    StarbaseShipyardQueueData as StarbaseShipyardQueueData,
-)
-from backend.runtime.api.payloads._starbases import (
-    StarbaseStatusData as StarbaseStatusData,
-)
+from backend.runtime.api.payloads._settings_schema import SettingGroupSchemaPayload as SettingGroupSchemaPayload
+from backend.runtime.api.payloads._settings_schema import SettingItemSchemaPayload as SettingItemSchemaPayload
+from backend.runtime.api.payloads._settings_schema import SettingOptionPayload as SettingOptionPayload
+from backend.runtime.api.payloads._settings_schema import SettingsSchemaPayload as SettingsSchemaPayload
+from backend.runtime.api.payloads._starbases import StarbaseShipyardQueueData as StarbaseShipyardQueueData
+from backend.runtime.api.payloads._starbases import StarbaseStatusData as StarbaseStatusData
 from backend.runtime.api.payloads.alien import AlienStatusData
 from backend.runtime.api.payloads.gate import GateLedgerEventData
+from backend.runtime.api.payloads.instances import InstanceMetaData
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.merchant import MerchantStatusData
 from backend.runtime.api.payloads.planners import FieldConflictItem, PlannerJobsStatusPayload
@@ -384,6 +367,7 @@ class DashboardPayload:
         default_factory=lambda: NotificationsState(unread_count=0, items=[]),
         metadata=OPT,
     )
+    instance_meta: InstanceMetaData | None = field(default=None, metadata=OPT)
     delta: bool = field(default=False, metadata=OPT)
     snapshot_generation: int | None = field(default=None, metadata=OPT)
     published_at: float | None = field(default=None, metadata=OPT)

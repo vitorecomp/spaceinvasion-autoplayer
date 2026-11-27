@@ -85,7 +85,7 @@
    "msg_date_text": "2026-11-17 14:10:44",
    "msg_uid": "id:9004",
    "parsed_data": {
-    "attacker": "",
+    "attacker": "GoldenPilot",
     "attacker_lost_spice": 0,
     "battle_id": "",
     "coords": "03:122:05",
@@ -94,7 +94,7 @@
      "pig_iron": 1200
     },
     "debris_spice_eq": 440.0,
-    "defender": "",
+    "defender": "SleeperThree",
     "defender_lost_spice": 0,
     "has_debris": true,
     "loot": {
@@ -206,7 +206,7 @@
    "msg_date_text": "2026-11-17 14:10:44",
    "msg_uid": "id:9004",
    "parsed_data": {
-    "attacker": "",
+    "attacker": "GoldenPilot",
     "attacker_lost_spice": 0,
     "battle_id": "",
     "coords": "03:122:05",
@@ -215,7 +215,7 @@
      "pig_iron": 1200
     },
     "debris_spice_eq": 440.0,
-    "defender": "",
+    "defender": "SleeperThree",
     "defender_lost_spice": 0,
     "has_debris": true,
     "loot": {

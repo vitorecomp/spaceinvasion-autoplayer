@@ -20,7 +20,6 @@ from backend.runtime.bridge._lifecycle_gates import (
     ack_gate_notifications_locked,
     get_last_gate_cleared_ts,
     record_gate_pause,
-    resolve_login_gate_message,
 )
 from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_adaptive_idle_buckets,
@@ -30,6 +29,7 @@ from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_timers_and_slots,
     hydrate_transport_and_spend_ledgers,
 )
+from backend.runtime.bridge._lifecycle_instance import record_login_pause_for_ctx
 from backend.runtime.bridge._merchant_window import should_skip_merchant_validation_notif
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
 from backend.runtime.bridge.merchant_status import get_merchant_status
@@ -224,28 +224,7 @@ class BridgeLifecycleService:
 
     def record_login_pause(self, exc: BaseException | str, *, account: str | None = None) -> None:
         """Auto-pause automation when manual browser login / universe selection is required."""
-        ctx = self._ctx
-        if isinstance(exc, UniverseMismatchError) or is_universe_mismatch_blocked(ctx):
-            return
-        if account is not None and str(account).strip():
-            ctx.account = str(account).strip()
-        msg = resolve_login_gate_message(ctx, exc)
-        record_gate_pause(
-            ctx,
-            self.persist_runtime_state,
-            flag_key="login_blocked",
-            msg_key="login_message",
-            message=msg,
-            title="Login / Universe Selection Required",
-            help_prompt=(
-                "Page refreshes and automation are paused while awaiting manual sign-in. "
-                "Log in and join the target universe in Chrome (noVNC :7900), then click Resume."
-            ),
-            severity="error",
-            category="login_gate",
-            action_kind="LOGIN_REQUIRED",
-            dedupe_key="login:gate",
-        )
+        record_login_pause_for_ctx(self._ctx, self.persist_runtime_state, exc, account=account)
 
     def ack_captcha_notifications_locked(self) -> None:
         """Acknowledge unread CAPTCHA/anti-bot notifications after operator resume."""

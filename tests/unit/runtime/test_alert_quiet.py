@@ -98,24 +98,34 @@ def _new_bridge(dsn: str, td: Path, *, cfg: StrategyConfig | None = None, write_
     )
 
 
-def _defense_battle_msg(*, msg_uid: str, battle_id: str, attacker: str, coords: str = "02:380:12") -> InboxMessage:
+def _defense_battle_msg(
+    *,
+    msg_uid: str,
+    battle_id: str,
+    attacker: str,
+    coords: str = "02:380:12",
+    loot: dict[str, int] | None = None,
+    outcome: str = "loss",
+) -> InboxMessage:
     return InboxMessage(
         msg_uid=msg_uid,
         server_msg_id=battle_id,
         folder_type="battle",
         category="battle_report",
         coords=coords,
+        msg_date_text="2026-11-26 10:15:00",
         subject=f"Combat report [{coords}]",
         parsed_data={
             "battle_id": battle_id,
             "coords": coords,
             "attacker": attacker,
             "defender": "Hero",
-            "outcome": "loss",
+            "outcome": outcome,
             "rounds": 2,
             "defender_lost_spice": 0,
             "attacker_lost_spice": 120_000,
-            "loot_spice_eq": 0.0,
+            "loot": dict(loot) if loot is not None else {},
+            "loot_spice_eq": float(sum(loot.values())) if loot else 0.0,
         },
     )
 
@@ -243,7 +253,7 @@ def test_per_mode_dispatch_counts_for_spy_recalled_and_landed_attack(mode: str, 
             clock.advance(600.0)
             bridge.state_cache.record_state(replace(base_state, fleet_alerts=(), timestamp=clock()), fetched_home=True)
 
-            # 3. Second ATTACK (escape already launched so 0 docked mobile ships) -> lands -> battle report ingested.
+            # 3. Second ATTACK (escape already launched so 0 docked mobile ships) -> lands -> battle report (>1M stolen).
             clock.advance(60.0)
             landed_atk = FleetAlert(
                 mission="ATTACK",
@@ -265,7 +275,15 @@ def test_per_mode_dispatch_counts_for_spy_recalled_and_landed_attack(mode: str, 
             bridge.state_cache.record_state(replace(base_state, fleet_alerts=(), timestamp=clock()), fetched_home=True)
             record_defense_battle_reports_on_ingest(
                 bridge.ctx,
-                [_defense_battle_msg(msg_uid=f"bat:{mode}:1", battle_id="7701", attacker="RealFoe")],
+                [
+                    _defense_battle_msg(
+                        msg_uid=f"bat:{mode}:1",
+                        battle_id="7701",
+                        attacker="RealFoe",
+                        outcome="win",
+                        loot={"pig_iron": 600_000, "metal": 500_000},
+                    )
+                ],
                 excl={"02:380:12", "02:380:13"},
                 now_ts=clock(),
             )
@@ -273,26 +291,32 @@ def test_per_mode_dispatch_counts_for_spy_recalled_and_landed_attack(mode: str, 
             bridge.close()
 
     assert len(calls) == expected_count
-    if mode == "landed":
-        assert "Defense battle on" in str(calls[0]["title"])
-        assert "RealFoe" in str(calls[0]["message"])
+    if mode in ("landed", "all"):
+        loss_call = calls[-1]
+        assert loss_call["priority"] == "low"
+        assert "Defense loss" in str(loss_call["title"])
+        assert "RealFoe" in str(loss_call["message"])
 
-    # DB hostile lifecycle logging (hostile_alert_detected & hostile_alert_resolved) remains active in EVERY mode.
+    # DB hostile lifecycle + attack_loss logging remains active in EVERY mode.
     with psycopg.connect(dsn, autocommit=True) as conn:
         detected_cnt = int(
             conn.execute("SELECT COUNT(*) FROM runtime_events WHERE kind = 'hostile_alert_detected'").fetchone()[0]
         )
+        loss_cnt = int(conn.execute("SELECT COUNT(*) FROM runtime_events WHERE kind = 'attack_loss'").fetchone()[0])
         resolved_rows = conn.execute(
             "SELECT details_json FROM runtime_events WHERE kind = 'hostile_alert_resolved' ORDER BY id ASC"
         ).fetchall()
     assert detected_cnt == 2
+    assert loss_cnt == 1
     outcomes = {(row[0] if isinstance(row[0], dict) else json.loads(str(row[0])))["outcome"] for row in resolved_rows}
     assert outcomes == {"recalled", "landed"}
 
 
-def test_landed_mode_urgent_under_5m_unescaped_attack_and_harmless_suppression() -> None:
+def test_urgent_under_5m_unescaped_alert_in_all_mode_only_and_suppressed_in_landed() -> None:
+    """`<5m, no escape` urgent phone alert fires only in `all` mode (suppressed in `landed`), per operator rule."""
     harness = get_shared_pg_harness()
-    dsn = harness.create_database(prefix="aq_urgent", from_template=True)
+    dsn_landed = harness.create_database(prefix="aq_landed_no_urg", from_template=True)
+    dsn_all = harness.create_database(prefix="aq_all_urg", from_template=True)
     base_ts = datetime(2026, 11, 26, 12, 0, 0, tzinfo=_BERLIN).timestamp()
     clock = _FakeClock(base_ts)
     calls: list[dict[str, object]] = []
@@ -301,12 +325,6 @@ def test_landed_mode_urgent_under_5m_unescaped_attack_and_harmless_suppression()
         calls.append(dict(kwargs))
         return True, None
 
-    cfg = StrategyConfig(
-        allow_fleetsave=False,
-        operator_alert_repeat_minutes=15,
-        operator_alert_idle_minutes=0,
-        operator_alert_hostile_mode="landed",
-    )
     env = {"SPACEINVASION_ALERT_WEBHOOK_URL": _FAKE_NTFY_URL, "SPACEINVASION_UNIVERSE": "RETRO"}
     with patch.dict(os.environ, env, clear=False), tempfile.TemporaryDirectory(prefix="si_aq_urg_") as td:
         td_path = Path(td)
@@ -348,47 +366,77 @@ def test_landed_mode_urgent_under_5m_unescaped_attack_and_harmless_suppression()
             fleet_alerts=(harmless, atk_row),
             timestamp=clock(),
         )
-        bridge = _new_bridge(dsn, td_path, cfg=cfg)
+        # In `landed` mode: <5m unescaped attack sends 0 urgent phone alerts.
+        cfg_landed = StrategyConfig(
+            allow_fleetsave=False,
+            operator_alert_repeat_minutes=15,
+            operator_alert_idle_minutes=0,
+            operator_alert_hostile_mode="landed",
+        )
+        b_landed = _new_bridge(dsn_landed, td_path / "landed", cfg=cfg_landed)
+        try:
+            bind_operator_alert_hooks(b_landed.ctx, sender=_sender, clock=clock, sync_dispatch=True)
+            b_landed.state_cache.record_state(st_600, fetched_home=True)
+            clock.advance(360.0)
+            st_240_l = replace(st_600, fleet_alerts=(atk_row,), timestamp=clock())
+            b_landed.state_cache.record_state(st_240_l, fetched_home=True)
+            assert calls == []
+        finally:
+            b_landed.close()
+
+        # In `all` mode: initial HOSTILE ATTACK at 10m + 1 URGENT HOSTILE (<5m, no escape) at 4m + reload dedupe.
+        clock = _FakeClock(base_ts)
+        calls.clear()
+        cfg_all = StrategyConfig(
+            allow_fleetsave=False,
+            operator_alert_repeat_minutes=15,
+            operator_alert_idle_minutes=0,
+            operator_alert_hostile_mode="all",
+        )
+        st_600 = replace(st_600, timestamp=clock())
+        bridge = _new_bridge(dsn_all, td_path / "all", cfg=cfg_all)
         try:
             bind_operator_alert_hooks(bridge.ctx, sender=_sender, clock=clock, sync_dispatch=True)
-            # At 10m remaining (plus harmless TRANSPORT at 2m): 0 phone alerts.
+            # At 10m remaining (plus harmless TRANSPORT at 2m): 2 initial detections (ATTACK + TRANSPORT), no urgent yet.
             bridge.state_cache.record_state(st_600, fetched_home=True)
-            assert calls == []
+            assert len(calls) == 2
+            assert not any("URGENT HOSTILE" in str(c["title"]) for c in calls)
 
             # Advance to 4m remaining (< 5m) with ships still docked and allow_fleetsave=False -> 1 urgent alert.
             clock.advance(360.0)
             st_240 = replace(st_600, fleet_alerts=(atk_row,), timestamp=clock())
             bridge.state_cache.record_state(st_240, fetched_home=True)
-            assert len(calls) == 1
-            assert "URGENT HOSTILE ATTACK" in str(calls[0]["title"])
-            assert "allow_fleetsave=false" in str(calls[0]["message"])
+            assert len(calls) == 3
+            assert "URGENT HOSTILE ATTACK" in str(calls[2]["title"])
+            assert calls[2]["priority"] == "urgent"
+            assert "allow_fleetsave=false" in str(calls[2]["message"])
 
             # Subsequent poll at 3m left -> no duplicate.
             clock.advance(60.0)
             evaluate_operator_alerts(bridge.ctx, now_ts=clock())
-            assert len(calls) == 1
+            assert len(calls) == 3
         finally:
             bridge.close()
 
-            # Hot reload before impact -> urgent_alerted survives in PG meta -> still 0 duplicates.
-        bridge2 = _new_bridge(dsn, td_path, cfg=cfg, write_cfg=False)
+        # Hot reload before impact -> urgent_alerted survives in PG meta -> still 0 duplicates.
+        bridge2 = _new_bridge(dsn_all, td_path / "all", cfg=cfg_all, write_cfg=False)
         try:
             bind_operator_alert_hooks(bridge2.ctx, sender=_sender, clock=clock, sync_dispatch=True)
             clock.advance(30.0)
             evaluate_operator_alerts(bridge2.ctx, now_ts=clock())
-            assert len(calls) == 1
+            assert len(calls) == 3
         finally:
             bridge2.close()
 
-    # Additional <5m subcases under landed mode:
-    # (a) Escaped planet (only s9 solar cells left, 0 mobile cargo ships) -> 0 alerts at 4m.
-    # (b) allow_fleetsave=True with docked s16 and full fleet slots (2/2) -> 1 alert explaining slot block.
+    # Additional <5m subcases under `all` mode:
+    # (a) Escaped planet (only s9 solar cells left, 0 mobile cargo ships) -> 1 initial HOSTILE, 0 urgent at 4m.
+    # (b) allow_fleetsave=True with docked s16 and full fleet slots (2/2) -> 1 urgent alert explaining slot block.
     dsn2 = harness.create_database(prefix="aq_slots", from_template=True)
     cfg_slots = StrategyConfig(
         allow_fleetsave=True,
         operator_alert_repeat_minutes=15,
         operator_alert_idle_minutes=0,
-        operator_alert_hostile_mode="landed",
+        operator_alert_hostile_mode="all",
     )
     with patch.dict(os.environ, env, clear=False), tempfile.TemporaryDirectory(prefix="si_aq_slot_") as td2:
         bridge_s = _new_bridge(dsn2, Path(td2), cfg=cfg_slots)
@@ -421,8 +469,10 @@ def test_landed_mode_urgent_under_5m_unescaped_attack_and_harmless_suppression()
                 timestamp=clock(),
             )
             bridge_s.state_cache.record_state(st_esc, fetched_home=True)
-            assert calls == []
+            assert len(calls) == 1
+            assert not any("URGENT HOSTILE" in str(c["title"]) for c in calls)
 
+            calls.clear()
             busy_p = _planet(101, "StarHub", "02:380:12", ships={"s16": 4})
             full_jobs = (
                 QueueJob(
@@ -453,8 +503,10 @@ def test_landed_mode_urgent_under_5m_unescaped_attack_and_harmless_suppression()
                 timestamp=clock(),
             )
             bridge_s.state_cache.record_state(st_full, fetched_home=True)
-            assert len(calls) == 1
-            assert "all fleet slots full (2/2)" in str(calls[0]["message"])
+            assert any(
+                "URGENT HOSTILE ATTACK" in str(c["title"]) and "all fleet slots full (2/2)" in str(c["message"])
+                for c in calls
+            )
         finally:
             bridge_s.close()
 
