@@ -126,6 +126,7 @@ class StrategyConfig:
     allow_fleet_research: bool = True
     research_urplasma_lab_share: float = 0.30
     research_max_idle_minutes: float = 10.0
+    research_lab_upgrade_defer_hours: float = 24.0
     allow_shipyard: bool = True
     allow_multi_planet: bool = True
     allow_fleetsave: bool = False

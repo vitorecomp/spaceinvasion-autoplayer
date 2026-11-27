@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import re
 import time
+from typing import Protocol, runtime_checkable
 
 from backend.core.action_priority import is_high_value_action
 from backend.core.escape_recall import (
@@ -32,6 +33,12 @@ _QUEUE_UNIT_RE = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _INT_KEY_RE = re.compile(r"-?\d{1,18}", re.ASCII)
+
+
+@runtime_checkable
+class _FinishTsQueueJob(Protocol):
+    @property
+    def finish_ts(self) -> float | None: ...
 
 
 def parse_queue_timer_seconds(text: str) -> float | None:
@@ -307,36 +314,49 @@ def _compute_base_wakeup_seconds(
             return min(cap_s, max(floor_s, QUIET_FILLER_WAKE_SECONDS)), "quiet-hours spy report wake"
         return min(floor_s, FILLER_WAKE_SECONDS), "awaiting spy report & next batch"
 
-    cand_waits: list[tuple[float, str]] = []
+    cand_waits: list[tuple[float, str, bool]] = []
     fsc_vals = [
         fv for v in (fleet_slot_cooldowns or {}).values() if (fv := safe_finite_float(v)) is not None and fv > 0.0
     ]
     if slot_busy_seen or fsc_vals:
         slot_s = min(fsc_vals) + 2.0 if fsc_vals else max(floor_s, 90.0)
-        cand_waits.append((slot_s, "fleet slot cooldown / returning ships"))
+        cand_waits.append((slot_s, "fleet slot cooldown / returning ships", False))
 
     if next_action is not None:
         t_lbl = safe_cmd_str(next_action.target_name, next_action.kind)
         if "[Hold: fleet slots busy / returning]" in safe_cmd_str(next_action.reason):
-            cand_waits.append((max(floor_s, 90.0), f"fleet slots returning ({t_lbl})"))
+            cand_waits.append((max(floor_s, 90.0), f"fleet slots returning ({t_lbl})", False))
         else:
             w_sec = safe_finite_float(next_action.wait_seconds)
             if w_sec is not None and w_sec > 0.0:
-                cand_waits.append((w_sec + 2.0, f"build/resource timer for {t_lbl}"))
+                cand_waits.append((w_sec + 2.0, f"build/resource timer for {t_lbl}", False))
 
     if state is not None:
         queues = state.active_queues
         b_q_cnt = sum(1 for q in queues if q.category == "building")
+        now_wall = time.time()
         for q in queues:
             q_cat = safe_cmd_str(q.category).lower()
             if q_cat not in ("fleet", "research") and not (q_cat == "building" and b_q_cnt >= 5):
                 continue
-            q_rem = parse_queue_timer_seconds(f"{q.remaining_text or ''} {q.name or ''}")
-            if q_rem is not None and q_rem > 0.0:
-                cand_waits.append((q_rem + 2.0, f"{q_cat} queue completion ({safe_cmd_str(q.name, q_cat)})"))
+            fin_ts = safe_finite_float(q.finish_ts) if isinstance(q, _FinishTsQueueJob) else None
+            if fin_ts is not None and fin_ts > 0.0:
+                q_rem: float | None = max(0.0, fin_ts - now_wall)
+            else:
+                q_rem = parse_queue_timer_seconds(f"{q.remaining_text or ''} {q.name or ''}")
+            if q_rem is not None and (q_rem > 0.0 or (q_cat == "research" and fin_ts is not None and fin_ts > 0.0)):
+                cand_waits.append(
+                    (
+                        max(2.0, q_rem + 2.0),
+                        f"{q_cat} queue completion ({safe_cmd_str(q.name, q_cat)})",
+                        q_cat == "research",
+                    )
+                )
 
     if cand_waits:
-        best_s, best_reason = min(cand_waits, key=lambda item: item[0])
+        best_s, best_reason, is_research_wake = min(cand_waits, key=lambda item: item[0])
+        if is_research_wake:
+            return min(max(2.0, best_s), cap_s), best_reason
         return min(max(floor_s, best_s), cap_s), best_reason
     return min(cap_s, max(floor_s, IDLE_WAKE_MIN_SECONDS)), "idle (nothing ready)"
 

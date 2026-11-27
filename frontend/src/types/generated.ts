@@ -665,6 +665,7 @@ export interface StrategyConfigData {
   allow_fleet_research?: boolean;
   research_urplasma_lab_share?: number;
   research_max_idle_minutes?: number;
+  research_lab_upgrade_defer_hours?: number;
   allow_shipyard?: boolean;
   allow_multi_planet?: boolean;
   allow_fleetsave?: boolean;
@@ -2635,6 +2636,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "min"
         },
         {
+          "key": "research_lab_upgrade_defer_hours",
+          "id": "cfg-research_lab_upgrade_defer_hours",
+          "title": "Defer Long Research for Lab Upgrade (Hours)",
+          "boundsLabel": "default: 24 · 0–168 h",
+          "description": "A research keeps the duration divisor of the Research lab level it started with, and levels above the 100-day speedup cutoff scale inversely with lab level alone. When the active plan or building queue schedules a higher Research lab level on the hub within this horizon (hours) and shorter startable entries exist, run the shorter entries first. Set to 0 to disable.",
+          "control": "number",
+          "defaultValue": 24.0,
+          "min": 0.0,
+          "max": 168.0,
+          "step": 1.0,
+          "unit": "h"
+        },
+        {
           "key": "allow_shipyard",
           "id": "cfg-allow_shipyard",
           "title": "Autonomous Shipyard Construction",
@@ -3893,6 +3907,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_fleet_research",
     "research_urplasma_lab_share",
     "research_max_idle_minutes",
+    "research_lab_upgrade_defer_hours",
     "allow_shipyard",
     "allow_transmitter",
     "allow_free_building_upgrades",
@@ -4067,6 +4082,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "storage_warn_ratio": 0.85,
     "research_urplasma_lab_share": 0.3,
     "research_max_idle_minutes": 10.0,
+    "research_lab_upgrade_defer_hours": 24.0,
     "starbase_min_weapons_factory_level": 13,
     "starbase_first_squadron": 3,
     "starbase_shipyard_max_planets": 0,

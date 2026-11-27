@@ -38,10 +38,12 @@ from backend.planner._urplasma_co import (
     select_planned_co_research_action as select_planned_co_research_action,
 )
 from backend.planner.research_queue import (
+    DEFAULT_LAB_UPGRADE_DEFER_HOURS,
     DEFAULT_MAX_IDLE_MINUTES,
     DEFAULT_URPLASMA_DURATION_S,
     ResearchQueueEntry,
     build_research_queue,
+    next_planned_lab_upgrade_eta_seconds,
     select_normal_research_candidate,
 )
 
@@ -446,25 +448,45 @@ def _pick_candidate_never_idle(
     state: GameState,
     config: object,
     *,
+    lab: PlanetState,
     busy: bool,
     max_idle_m: float,
     space_pass_status: Mapping[str, object] | None,
     planned_research_rows: Sequence[Mapping[str, object]] | None,
+    ai_plan_result: Mapping[str, object] | None,
     existing_plan: Sequence[PlannedAction],
     eff_now: float,
 ) -> tuple[ResearchQueueEntry | None, ResearchQueueEntry | None, float | None, str]:
+    defer_h = max(
+        0.0,
+        coerce_finite_float(
+            getattr(config, "research_lab_upgrade_defer_hours", DEFAULT_LAB_UPGRADE_DEFER_HOURS),
+            DEFAULT_LAB_UPGRADE_DEFER_HOURS,
+        ),
+    )
+    next_lab_eta_s = next_planned_lab_upgrade_eta_seconds(state, lab, ai_plan_result, now_ts=eff_now)
     queue = build_research_queue(
         state, config, planned_research_rows=planned_research_rows, existing_plan=existing_plan, now_ts=eff_now
     )
     picked, wait_blocker, wait_s, pick_why = select_normal_research_candidate(
-        queue, max_idle_minutes=max_idle_m, space_pass_status=space_pass_status, now_ts=eff_now
+        queue,
+        max_idle_minutes=max_idle_m,
+        space_pass_status=space_pass_status,
+        next_higher_lab_eta_s=next_lab_eta_s,
+        lab_upgrade_defer_hours=defer_h,
+        now_ts=eff_now,
     )
     if not busy and existing_plan:
         pad_q = build_research_queue(
             state, config, planned_research_rows=planned_research_rows, existing_plan=(), now_ts=eff_now
         )
         pad_entry, _pw, _ps, pad_why = select_normal_research_candidate(
-            pad_q, max_idle_minutes=max_idle_m, space_pass_status=space_pass_status, now_ts=eff_now
+            pad_q,
+            max_idle_minutes=max_idle_m,
+            space_pass_status=space_pass_status,
+            next_higher_lab_eta_s=next_lab_eta_s,
+            lab_upgrade_defer_hours=defer_h,
+            now_ts=eff_now,
         )
         if pad_entry is not None and (
             picked is None
@@ -521,7 +543,6 @@ def plan_balanced_lab_research(
     now_ts: float | None = None,
 ) -> tuple[PlannedAction | None, dict[str, object]]:
     """Arbitrate single global research slot between numbered Class A/B queue and extraction."""
-    _ = ai_plan_result
     eff_now = float(now_ts) if now_ts is not None else time.time()
     share, max_idle_m, u_s, r_s, du_s, realized, meta = _init_lab_meta(state, config, urplasma_lab_ledger)
     if not bool(getattr(config, "allow_research", True)):
@@ -536,10 +557,12 @@ def plan_balanced_lab_research(
     picked_entry, waiting_blocker, wait_s, pick_why = _pick_candidate_never_idle(
         state,
         config,
+        lab=lab,
         busy=busy,
         max_idle_m=max_idle_m,
         space_pass_status=space_pass_status,
         planned_research_rows=planned_research_rows,
+        ai_plan_result=ai_plan_result,
         existing_plan=existing_plan,
         eff_now=eff_now,
     )

@@ -10724,6 +10724,97 @@ class TestApiAndCommander(unittest.TestCase):
             finally:
                 bridge.close()
 
+    def test_research_wakeup_after_operator_command_and_api_restart(self) -> None:
+        from dataclasses import replace as dc_replace
+        import time as _real_time
+
+        from backend.core.model import EnergyBalance, GameState, PlanetState, QueueJob, Resources
+        from backend.parsing import apply_action_page_offers_and_queues
+        from backend.runtime import commander
+
+        now_wall = _real_time.time()
+        # 1) Operator command confirmation page (`internalResearch` with `sicntbar-1-1`) stamps QueueJob finish_ts
+        base_st = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="OpWake",
+            active_planet_id=12476,
+            planets=(
+                PlanetState(
+                    planet_id=12476,
+                    name="Hub",
+                    coords="02:380:12",
+                    planet_type="normal",
+                    temperature=22,
+                    fields_used=50,
+                    fields_max=200,
+                    resources=Resources(1_000_000, 1_000_000, 1_000_000, 1_000_000),
+                    storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+                    energy=EnergyBalance(500, 200),
+                    buildings={"b8": 13},
+                ),
+            ),
+            researches={"r5": 11},
+            timestamp=now_wall,
+        )
+        after_html = (
+            "<html><body>"
+            '<table class="ecoshadow"><tr>'
+            "<td>Diffusion engine (Level 12)</td>"
+            '<td><span id="sicntbar-1-1">00:00:45</span><span id="sicntbar-1-2">0%</span>'
+            "<a href=\"javascript:handleAbortRequest('research', 'indexInternal.es?action=internalBuildItem&researchListID=1');\">Cancel</a></td>"
+            "</tr></table>"
+            '<table><tr><td><a href="indexInternal.es?action=internalDetail&type=research&id=5">Diffusion engine</a> '
+            "Required: 0 Pig iron 614.400 Metal 614.400 Kryptonite 409.600 Spice <span>In research</span></td></tr></table>"
+            "</body></html>"
+        )
+        _, merged_q, _, _ = apply_action_page_offers_and_queues(
+            list(base_st.planets),
+            0,
+            base_st,
+            action_kind="RESEARCH",
+            action_target_id=5,
+            page_html=after_html,
+            merged_queues=[],
+            include_buildings=False,
+            include_research=True,
+            include_shipyard=False,
+            tutorial=None,
+            research_offers=(),
+        )
+        res_jobs = [q for q in merged_q if q.category == "research"]
+        self.assertEqual(len(res_jobs), 1)
+        self.assertEqual(res_jobs[0].remaining_text, "00:00:45")
+        self.assertIsNotNone(res_jobs[0].finish_ts)
+        st_op = dc_replace(base_st, active_queues=tuple(merged_q))
+        wake_op, reason_op = commander.compute_next_wakeup_seconds(
+            st_op, None, [], min_interval_s=120.0, max_idle_s=900.0
+        )
+        # Wakes at research end + 2s (~47s), NOT clamped up to min_interval_s=120s!
+        self.assertIn("research queue completion", reason_op)
+        self.assertGreater(wake_op, 44.0)
+        self.assertLess(wake_op, 50.0)
+
+        # 2) Simulated API restart during research: persisted remaining_text is stale (00:30:00) while finish_ts is +18s
+        st_restarted = dc_replace(
+            base_st,
+            active_queues=(
+                QueueJob(
+                    category="research",
+                    name="Diffusion engine",
+                    target_level=12,
+                    remaining_text="00:30:00",
+                    finish_ts=_real_time.time() + 18.0,
+                ),
+            ),
+        )
+        wake_restart, reason_restart = commander.compute_next_wakeup_seconds(
+            st_restarted, None, [], min_interval_s=120.0, max_idle_s=900.0
+        )
+        self.assertIn("research queue completion", reason_restart)
+        self.assertGreater(wake_restart, 18.0)
+        self.assertLess(wake_restart, 22.0)
+
 
 if __name__ == "__main__":
     unittest.main()

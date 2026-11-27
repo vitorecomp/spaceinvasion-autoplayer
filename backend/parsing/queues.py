@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import re
 import time
 
@@ -9,7 +10,7 @@ from bs4 import BeautifulSoup, Tag
 
 from backend.core.coercion import coerce_bounded_int, coerce_finite_float
 from backend.core.coords import normalize_coord_triple
-from backend.core.model import BUILDING_ID_BY_NAME, QueueJob
+from backend.core.model import BUILDING_ID_BY_NAME, QueueJob, ResearchOffer
 from backend.core.redaction import redact_text
 from backend.parsing._common import (
     HMS_TIMER_RE,
@@ -183,6 +184,36 @@ def parse_research_queue_timer(
         return ("", None, None, detail)
     ref_now = coerce_finite_float(now_ts, time.time(), overflow_cap=None) if now_ts is not None else time.time()
     return (format_hms_seconds(rem_s), rem_s, round(ref_now + rem_s, 3), detail)
+
+
+def build_active_research_queue_jobs(
+    html: str,
+    active_offers: Sequence[ResearchOffer],
+    prior_queues: Sequence[QueueJob] = (),
+    *,
+    now_ts: float | None = None,
+) -> list[QueueJob]:
+    """Build active research ``QueueJob`` objects with countdown timers from ``internalResearch``."""
+    r_rem_txt, r_rem_s, r_fin_ts, r_det = parse_research_queue_timer(html, now_ts=now_ts)
+    prev_home_res = next((q for q in prior_queues if q.category == "research"), None)
+    if r_fin_ts is None and prev_home_res is not None:
+        r_rem_txt = r_rem_txt or prev_home_res.remaining_text
+        r_rem_s = prev_home_res.remaining_seconds
+        r_fin_ts = prev_home_res.finish_ts
+        r_det = r_det or prev_home_res.detail
+    return [
+        QueueJob(
+            category="research",
+            name=o.name,
+            target_level=o.target_level,
+            remaining_text=r_rem_txt,
+            remaining_seconds=r_rem_s,
+            finish_ts=r_fin_ts,
+            queue_slot=1,
+            detail=r_det or "Researching",
+        )
+        for o in active_offers
+    ]
 
 
 def _outer_row_for_seed(seed: Tag) -> Tag | None:

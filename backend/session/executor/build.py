@@ -6,6 +6,7 @@ import contextlib
 
 from backend.core import catalog
 from backend.core.ship_timing import clamp_ship_build_quantity
+from backend.parsing import parse_header_resources
 from backend.parsing.models import GameState
 from backend.parsing.overview import parse_home_metadata
 from backend.parsing.pages import parse_buildings_page, parse_research_page, parse_unit_factory_page
@@ -231,7 +232,22 @@ class BuildOps:
         def _ready(page_html: str) -> bool:
             offers = parse_research_page(page_html, state.researches)
             match = next((o for o in offers if o.research_id == act.target_id), None)
-            return bool(match and match.can_research)
+            if match is None or not match.can_research:
+                return False
+            if act.target_level is not None and match.target_level != act.target_level:
+                return False
+            live_res = parse_header_resources(page_html)
+            if live_res is not None and not match.cost.is_zero() and not live_res.can_afford(match.cost):
+                return False
+            if not act.cost.is_zero() and not match.cost.is_zero():
+                if (
+                    match.cost.pig_iron > act.cost.pig_iron
+                    or match.cost.metal > act.cost.metal
+                    or match.cost.kryptonite > act.cost.kryptonite
+                    or match.cost.spice > act.cost.spice
+                ):
+                    return False
+            return True
 
         after_html, err = self._selector.click_dom_link_with_retry(client, act, html, css, _ready)
         if err is not None:
