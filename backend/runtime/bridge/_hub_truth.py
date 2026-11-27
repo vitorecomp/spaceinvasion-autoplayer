@@ -12,8 +12,17 @@ from weakref import WeakKeyDictionary
 
 from backend.core.coercion import coerce_finite_float
 from backend.core.config import StrategyConfig
+from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import effective_now_ts
-from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.core.model import (
+    GameState,
+    PlanetState,
+    PlannedAction,
+    Resources,
+    classify_queue_mission,
+    is_in_flight_fleet_job,
+    normalize_planet_type,
+)
 from backend.core.starbase_hub_truth import (
     HUB_TRUTH_MIN_COMPLETE_HOURS,
     HUB_TRUTH_TRAILING_HOURS,
@@ -51,6 +60,9 @@ class HubInflowHourLike(Protocol):
     def in_flight_cargo_end(self) -> Mapping[str, float]: ...
 
 
+_EscapeQueueSig = tuple[tuple[str, float, float, float, float], ...]
+
+
 @dataclass
 class _HubTruthRuntime:
     series_mono: float = -1.0
@@ -59,6 +71,7 @@ class _HubTruthRuntime:
     hold: HubTruthHold | None = None
     hold_loaded: bool = False
     reserve_by_hub: dict[int, Resources] = field(default_factory=dict)
+    last_hub_escape_sig: _EscapeQueueSig | None = None
 
 
 _LOCK = threading.Lock()
@@ -100,6 +113,54 @@ def _latest_in_flight_cargo(hours: Sequence[HubInflowHourLike]) -> dict[str, flo
     if not isinstance(raw, Mapping):
         return dict.fromkeys(_RES_KEYS, 0.0)
     return {rk: max(0.0, coerce_finite_float(raw.get(rk), 0.0)) for rk in _RES_KEYS}
+
+
+def _live_hub_escape_queue_cargo(
+    state: GameState, hub_coords: str
+) -> tuple[dict[str, float], int, bool, _EscapeQueueSig]:
+    """Sum live `q.cargo` across our own airborne hub `ESCAPE_FLIGHT` queues (outbound and returning)."""
+    totals = dict.fromkeys(_RES_KEYS, 0.0)
+    hub_c = normalize_coords(hub_coords)
+    if not hub_c:
+        return totals, 0, False, ()
+    count = 0
+    all_have_cargo = True
+    sig_items: list[tuple[str, float, float, float, float]] = []
+    for q in state.active_queues:
+        if not is_in_flight_fleet_job(q) or classify_queue_mission(q) != "ESCAPE_FLIGHT":
+            continue
+        if normalize_coords(q.origin_coords) != hub_c:
+            continue
+        count += 1
+        q_name = str(q.name or "")
+        if q.cargo is None:
+            all_have_cargo = False
+            sig_items.append((q_name, -1.0, -1.0, -1.0, -1.0))
+            continue
+        vals = (
+            max(0.0, coerce_finite_float(q.cargo.pig_iron, 0.0)),
+            max(0.0, coerce_finite_float(q.cargo.metal, 0.0)),
+            max(0.0, coerce_finite_float(q.cargo.kryptonite, 0.0)),
+            max(0.0, coerce_finite_float(q.cargo.spice, 0.0)),
+        )
+        for rk, val in zip(_RES_KEYS, vals, strict=True):
+            totals[rk] += val
+        sig_items.append((q_name, vals[0], vals[1], vals[2], vals[3]))
+    sig_items.sort()
+    return totals, count, all_have_cargo, tuple(sig_items)
+
+
+def _resolve_hub_in_flight_cargo(
+    state: GameState, hub: PlanetState, hours: Sequence[HubInflowHourLike]
+) -> dict[str, float]:
+    """Return airborne hub escape/save cargo for the stock term: live `active_queues` first, PG ledger fallback."""
+    ledger_cargo = _latest_in_flight_cargo(hours)
+    q_cargo, q_count, all_have_cargo, _ = _live_hub_escape_queue_cargo(state, hub.coords)
+    if q_count > 0:
+        if all_have_cargo:
+            return q_cargo
+        return {rk: max(q_cargo[rk], ledger_cargo[rk]) for rk in _RES_KEYS}
+    return ledger_cargo
 
 
 def _hub_planet(state: GameState) -> PlanetState | None:
@@ -179,7 +240,7 @@ def evaluate_hub_truth(
         inflow_per_hour=inflow,
         now_ts=now_ts,
         hub_reserved=reserve,
-        hub_in_flight=_latest_in_flight_cargo(hours),
+        hub_in_flight=_resolve_hub_in_flight_cargo(state, hub, hours),
         prev_hold=rt.hold,
         pig_build_value=_active_ai_pig_value_meq(ctx),
         pig_headroom=empire_pig_headroom(state),
@@ -198,12 +259,23 @@ def evaluate_hub_truth(
     }
 
 
-def _refresh_series(ctx: BridgeContext, rt: _HubTruthRuntime, hub_pid: int, *, wall: float, mono: float) -> None:
+def _refresh_series(
+    ctx: BridgeContext,
+    rt: _HubTruthRuntime,
+    hub_pid: int,
+    *,
+    wall: float,
+    mono: float,
+    escape_sig: _EscapeQueueSig,
+) -> None:
+    sig_changed = rt.last_hub_escape_sig is not None and rt.last_hub_escape_sig != escape_sig
     fresh = (
-        rt.series_hub_pid == hub_pid
+        not sig_changed
+        and rt.series_hub_pid == hub_pid
         and rt.series_mono >= 0.0
         and 0.0 <= mono - rt.series_mono < HUB_TRUTH_SERIES_REFRESH_SECONDS
     )
+    rt.last_hub_escape_sig = escape_sig
     if fresh or ctx.db is None:
         return
     rt.series_mono, rt.series_hub_pid = mono, hub_pid
@@ -236,7 +308,8 @@ def refresh_hub_truth_for_ctx(
     rt = _rt(ctx)
     wall = effective_now_ts(state, now_ts=now_ts)
     mono = time.monotonic() if now_mono is None else float(now_mono)
-    _refresh_series(ctx, rt, int(hub.planet_id), wall=wall, mono=mono)
+    _, _, _, escape_sig = _live_hub_escape_queue_cargo(state, hub.coords)
+    _refresh_series(ctx, rt, int(hub.planet_id), wall=wall, mono=mono, escape_sig=escape_sig)
     return evaluate_hub_truth(ctx, state, rt.hours, now_ts=wall)
 
 
