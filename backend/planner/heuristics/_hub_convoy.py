@@ -18,6 +18,7 @@ from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, hub_convoy_hulls_available, load_hub_convoy_hulls
+from backend.planner._late_game_policy import colony_reserve_max_wait_seconds
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner._starbase_gather import idle_colony_shipyard_pids
 from backend.planner._starbase_prices import STARBASE_RECIPE
@@ -64,9 +65,21 @@ def _colony_surplus_and_reserve(
     *,
     reserve_local_starbase: bool = False,
     loan_locks: Resources | None = None,
+    max_wait_seconds: float | None = None,
+    state: GameState | None = None,
 ) -> tuple[int, int, int, int, str]:
-    resv = _planet_next_build_reserve(planet, existing_plan, priority_resource_need)
-    label = _planet_next_build_label(planet, existing_plan, priority_resource_need)
+    resv = _planet_next_build_reserve(
+        planet,
+        existing_plan,
+        priority_resource_need,
+        max_wait_seconds=max_wait_seconds,
+        state=state,
+    )
+    label = (
+        ""
+        if (max_wait_seconds is not None and resv.is_zero())
+        else _planet_next_build_label(planet, existing_plan, priority_resource_need)
+    )
     locks = loan_locks or Resources()
     resv_m, resv_k, resv_s = (
         max(0, resv.metal) + max(0, locks.metal) + (int(STARBASE_RECIPE[1]) if reserve_local_starbase else 0),
@@ -136,6 +149,7 @@ def _build_colony_convoy(
     loan_locks: Resources | None = None,
     policy: tuple[bool, Mapping[str, float] | None, float | None] = (False, None, None),
     rubble_week: bool = False,
+    max_wait_seconds: float | None = None,
 ) -> PlannedAction | None:
     hub_id, hub_name, norm_hub = hub_meta
     skip_spice, resource_weights, rem_end_h = policy
@@ -151,6 +165,8 @@ def _build_colony_convoy(
         spice_floor,
         reserve_local_starbase=reserve_local_starbase,
         loan_locks=loan_locks,
+        max_wait_seconds=max_wait_seconds,
+        state=state,
     )
     surp_s = 0 if skip_spice else surp_s
     if surp_m + surp_k + surp_s < max(1, min_load):
@@ -250,6 +266,11 @@ def plan_hub_convoys(
     skip_spice, pack_weights = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=eff_plan, now_ts=now_ts)
     policy = (skip_spice, pack_weights, rem_end_h)
     rubble_week = bool(resolve_rubblefields_event_state(state, cfg, now_ts=now_ts).get("active"))
+    reserve_max_wait_s = colony_reserve_max_wait_seconds(
+        payback_window_days=getattr(cfg, "payback_window_days", 14.0),
+        valuation_mode=getattr(cfg, "planner_valuation", "starbase"),
+        has_end_date=(rem_end_h is not None),
+    )
     out: list[PlannedAction] = []
     for planet in state.planets or ():
         if (
@@ -275,6 +296,7 @@ def plan_hub_convoys(
                 loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
                 policy=policy,
                 rubble_week=rubble_week,
+                max_wait_seconds=reserve_max_wait_s,
             )
         ) is not None:
             out.append(act)
@@ -310,6 +332,12 @@ def summarize_hub_convoy(
             local_s16_pids = idle_colony_shipyard_pids(state, cfg, hub_pid=hub.planet_id, now_ts=now_ts)
             loan_blocked = convoy_blocked_by_hub_loan(state, cfg, hub=hub, p1_transports=p1_tr, now_ts=now_ts)
             skip_spice, _ = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=actions, now_ts=now_ts)
+            rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=now_ts)
+            reserve_max_wait_s = colony_reserve_max_wait_seconds(
+                payback_window_days=getattr(cfg, "payback_window_days", 14.0),
+                valuation_mode=getattr(cfg, "planner_valuation", "starbase"),
+                has_end_date=(rem_end_h is not None),
+            )
             for planet in state.planets or ():
                 if (
                     planet.planet_id == hub.planet_id
@@ -325,6 +353,8 @@ def summarize_hub_convoy(
                     spice_floor,
                     reserve_local_starbase=planet.planet_id in local_s16_pids,
                     loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_tr),
+                    max_wait_seconds=reserve_max_wait_s,
+                    state=state,
                 )
                 surp_tot = surp_m + surp_k + (0 if skip_spice else surp_s)
                 if surp_tot < min_load:

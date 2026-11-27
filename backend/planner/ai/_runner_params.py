@@ -15,6 +15,10 @@ from backend.planner._accelerator_payback import (
     AcceleratorPaybackConfigLike,
     accelerator_payback_settings_effective_key,
 )
+from backend.planner._late_game_policy import (
+    resolve_late_game_horizon_defaults,
+    sync_late_game_horizon_into_params,
+)
 from backend.planner.ai._end_date import account_end_settings_effective_key, sync_end_date_into_params
 from backend.planner.ai._payback import (
     DEFAULT_PAYBACK_WINDOW_DAYS,
@@ -48,6 +52,8 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
         if isinstance(base_spare, Mapping)
         else {r: 10.0 for r in RESOURCE_KEYS}
     )
+    explicit_weeks = False
+    explicit_discount = False
     if isinstance(raw_params, Mapping):
         for raw_key, raw_val in raw_params.items():
             key = UPPER_AI_PARAM_ALIASES.get(str(raw_key), str(raw_key))
@@ -58,6 +64,10 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
                 merged[key] = None
             elif raw_val is not None:
                 merged[key] = raw_val
+                if key == "reward_weeks":
+                    explicit_weeks = True
+                elif key == "weekly_discount":
+                    explicit_discount = True
 
     merged["reward_weeks"] = coerce_int(merged["reward_weeks"], 26)
     merged["weekly_discount"] = coerce_finite_float(merged["weekly_discount"], 0.90)
@@ -92,6 +102,17 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
         365.0, max(0.0, coerce_finite_float(merged.get("payback_window_days"), DEFAULT_PAYBACK_WINDOW_DAYS))
     )
     merged["account_end_utc"] = normalize_account_end_utc(merged.get("account_end_utc", ""), strict=False)
+    eff_weeks, eff_disc = resolve_late_game_horizon_defaults(
+        coerce_finite_float(merged["payback_window_days"], DEFAULT_PAYBACK_WINDOW_DAYS),
+        valuation_mode=str(merged["planner_valuation"]),
+        has_end_date=bool(merged["account_end_utc"]),
+        current_weeks=coerce_int(merged["reward_weeks"], 26),
+        current_discount=coerce_finite_float(merged["weekly_discount"], 0.90),
+        explicit_weeks=explicit_weeks,
+        explicit_discount=explicit_discount,
+    )
+    merged["reward_weeks"] = eff_weeks
+    merged["weekly_discount"] = eff_disc
     if "warm_start_genes" in merged:
         parsed_warm = _parse_warm_start_genes(merged.get("warm_start_genes"))
         if parsed_warm is not None:
@@ -239,6 +260,8 @@ def sync_ai_policy_params(target: dict[str, object], cfg: object, active_ai: Map
     if isinstance(cfg, AcceleratorPaybackConfigLike):
         target["ai_accelerator_payback_enabled"] = accelerator_payback_settings_effective_key(cfg)
     sync_end_date_into_params(target, cfg)
+    if isinstance(cfg, PaybackConfigLike):
+        sync_late_game_horizon_into_params(target)
     prev_prices = extract_prev_starbase_prices(active_ai)
     if prev_prices is not None:
         target["prev_starbase_prices"] = prev_prices

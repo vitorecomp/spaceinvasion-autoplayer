@@ -2226,13 +2226,28 @@ export interface MenuRefreshPayload {
   [key: string]: any;
 }
 
+export interface ShopUpgradeItemPayload {
+  upgrade_id?: number | null;
+  category?: string;
+  title?: string;
+  description?: string;
+  price?: number | null;
+  bought?: number | null;
+  max_limit?: number | null;
+  control_href?: string;
+  disabled?: boolean;
+  [key: string]: any;
+}
+
 export interface ShopInspectPayload {
   ok?: boolean;
   command?: string;
   action?: string;
   title?: string;
+  urplasma_shown?: number | null;
   global_urplasma?: number | null;
   uni_urplasma?: number | null;
+  upgrades?: ShopUpgradeItemPayload[];
   html_bytes?: number;
   html?: string;
   [key: string]: any;

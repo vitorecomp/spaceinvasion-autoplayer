@@ -38,8 +38,14 @@ def strategy_from_genes(
     )
 
 
-def path_fitness_key(run: Mapping[str, object]) -> tuple[float, float]:
-    """Return GA comparison tuple ``(discounted_reward, -hours)`` preserving ``inf``."""
+def path_fitness_key(run: Mapping[str, object]) -> tuple[float, ...]:
+    """Return GA comparison tuple maximizing discounted net Starbases (when active) or reward."""
+    if "discounted_net_starbases" in run:
+        return (
+            _raw_float(run["discounted_net_starbases"]),
+            _raw_float(run["discounted_reward"]),
+            -_raw_float(run["hours"]),
+        )
     return (_raw_float(run["discounted_reward"]), -_raw_float(run["hours"]))
 
 
@@ -72,7 +78,7 @@ def tune_path_strategy(
             results[token] = simulator.run(strategy_from_genes("tuned", genes, revalue_every_steps))
         return results[token]
 
-    def pick_parent(population: npt.NDArray[np.float64], keys: list[tuple[float, float]]) -> npt.NDArray[np.float64]:
+    def pick_parent(population: npt.NDArray[np.float64], keys: list[tuple[float, ...]]) -> npt.NDArray[np.float64]:
         contenders = rng.integers(0, size, size=max(1, int(tournament_size)))
         winner = max((int(idx) for idx in contenders), key=lambda idx: keys[idx])
         row: npt.NDArray[np.float64] = population[winner]
@@ -94,16 +100,18 @@ def tune_path_strategy(
             best_genes, best_result = population[order[0]].copy(), runs[order[0]]
         rewards = np.array([_raw_float(run["discounted_reward"]) for run in runs], dtype=np.float64)
         stuck = sum(1 for run in runs if run["status"] == "stuck")
-        history.append(
-            {
-                "generation": generation,
-                "best_reward": float(rewards[order[0]]),
-                "mean_reward": float(rewards.mean()),
-                "paths_that_got_stuck": int(stuck),
-                "best_so_far_reward": _raw_float(best_result["discounted_reward"]),
-                "simulations_so_far": len(results),
-            }
-        )
+        gen_entry: dict[str, object] = {
+            "generation": generation,
+            "best_reward": float(rewards[order[0]]),
+            "mean_reward": float(rewards.mean()),
+            "paths_that_got_stuck": int(stuck),
+            "best_so_far_reward": _raw_float(best_result["discounted_reward"]),
+            "simulations_so_far": len(results),
+        }
+        if "discounted_net_starbases" in best_result:
+            gen_entry["best_net_starbases"] = _raw_float(runs[order[0]].get("discounted_net_starbases", 0.0))
+            gen_entry["best_so_far_net_starbases"] = _raw_float(best_result["discounted_net_starbases"])
+        history.append(gen_entry)
         if progress_cb is not None:
             progress_cb("tuning_ga", p0 + (p1 - p0) * (generation / float(total_gens)))
         if generation == int(generations):

@@ -73,6 +73,23 @@ class MenuRefreshPayload:
 
 
 @dataclass(frozen=True)
+class ShopUpgradeItemPayload:
+    """Single upgrade entry parsed from the `internalShop` Upgrades tab (`cat=upgrade`)."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    upgrade_id: int | None = field(default=None, metadata=OPT)
+    category: str = field(default="upgrade", metadata=OPT)
+    title: str = field(default="", metadata=OPT)
+    description: str = field(default="", metadata=OPT)
+    price: int | None = field(default=None, metadata=OPT)
+    bought: int | None = field(default=None, metadata=OPT)
+    max_limit: int | None = field(default=None, metadata=OPT)
+    control_href: str = field(default="", metadata=OPT)
+    disabled: bool = field(default=False, metadata=OPT)
+
+
+@dataclass(frozen=True)
 class ShopInspectPayload:
     """Response envelope for read-only `shop_inspect` command."""
 
@@ -82,7 +99,9 @@ class ShopInspectPayload:
     command: str = field(default="shop_inspect", metadata=OPT)
     action: str = field(default="internalShop", metadata=OPT)
     title: str = field(default="", metadata=OPT)
+    urplasma_shown: int | None = field(default=None, metadata=OPT)
     global_urplasma: int | None = field(default=None, metadata=OPT)
     uni_urplasma: int | None = field(default=None, metadata=OPT)
+    upgrades: list[ShopUpgradeItemPayload] = field(default_factory=list, metadata=OPT)
     html_bytes: int = field(default=0, metadata=OPT)
     html: str = field(default="", metadata=OPT)

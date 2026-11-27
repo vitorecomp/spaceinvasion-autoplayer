@@ -91,6 +91,7 @@ from backend.runtime.api.payloads.navigate import (
     PageFrameInfo,
     PageFramesPayload,
     ShopInspectPayload,
+    ShopUpgradeItemPayload,
 )
 from backend.runtime.api.payloads.planners import (
     ConfigOptimizerActiveRun,
@@ -289,6 +290,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     NavigatePayload,
     MenuLinkItem,
     MenuRefreshPayload,
+    ShopUpgradeItemPayload,
     ShopInspectPayload,
 )
 

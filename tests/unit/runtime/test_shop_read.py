@@ -13,7 +13,7 @@ import pytest
 from selenium.common.exceptions import NoSuchElementException
 
 from backend.core.model import EnergyBalance, FleetAlert, GameState, PlanetState, Resources
-from backend.parsing import parse_shop_inspect_summary
+from backend.parsing import parse_shop_inspect_summary, parse_shop_upgrades
 from backend.runtime.api.handlers import build_command_registry
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge import MENU_ACTION_DENYLIST, ModularGameApiBridge
@@ -355,9 +355,10 @@ def test_shop_inspect_real_client_exact_one_navi_click_and_missing_link(pg_dsn: 
 def test_parse_shop_inspect_summary_formats() -> None:
     s1 = parse_shop_inspect_summary(
         "<html><body><h1>Shop Center</h1><script>var global=999999; uni=888888;</script>"
-        "<p>1.250 Global Urplasma / 340 Uni Urplasma</p></body></html>"
+        "<p>Global Urplasma: 1.250 | Uni Urplasma: 340</p></body></html>"
     )
     assert s1.title == "Shop Center"
+    assert s1.urplasma_shown is None
     assert s1.global_urplasma == 1250
     assert s1.uni_urplasma == 340
 
@@ -365,8 +366,84 @@ def test_parse_shop_inspect_summary_formats() -> None:
         "<html><head><title>Plain Shop</title></head><body><div>No balance shown</div></body></html>"
     )
     assert s2.title == "Plain Shop"
+    assert s2.urplasma_shown is None
     assert s2.global_urplasma is None
     assert s2.uni_urplasma is None
+
+    # Black Friday task prose ("Use a total of 15.000 Global Urplasma ...") must never match as balance.
+    s3 = parse_shop_inspect_summary(
+        "<html><head><title>Spaceinvasion</title></head><body>"
+        '<div class="se" id="se" data-balance="0">'
+        '<div class="se-x se-bar"><span class="se-bar-t">Urplasma</span>'
+        '<span class="se-bal"><i class="se-upi"></i>0</span></div>'
+        '<div class="se-x se-task"><b>Buy a total of 15.000 Urplasma</b></div>'
+        '<div class="se-x se-task"><b>Use a total of 15.000 Global Urplasma (not Universe specific)</b></div>'
+        '</div><script>window.seShop={"opts":[],"balance":0};</script></body></html>'
+    )
+    assert s3.urplasma_shown == 0
+    assert s3.global_urplasma is None
+    assert s3.uni_urplasma is None
+
+
+def test_parse_shop_upgrades_and_inspect_returns_id1_and_id2(pg_dsn: str) -> None:
+    secret_sid = "LIVE_SHOP_SID_55123"
+    live_style_html = (
+        "<html><head><title>Spaceinvasion</title></head><body>"
+        '<div class="se" id="se" data-balance="0">'
+        '<div class="se-x se-bar"><span class="se-bar-t">Urplasma</span><span class="se-bal">0</span></div>'
+        '<section class="se-sec" data-sec="angebote">'
+        '<div class="se-x se-task"><b>Use a total of 15.000 Global Urplasma (not Universe specific)</b></div>'
+        "</section>"
+        '<section class="se-sec" data-sec="upgrades"><div class="se-tiles">'
+        '<div class="se-x se-tile"><b>More planet fields</b><span>+10 building fields on all planets</span>'
+        '<div class="se-tile-row"><span class="se-cnt">0 / 20</span>'
+        f'<button class="se-btn se-btn--up" data-p="300" data-t="More planet fields" '
+        f'data-v="+10 building fields on all planets" '
+        f'data-url="indexInternal.es?action=internalShop&amp;subAction=buy&amp;key=k1&amp;sid={secret_sid}&amp;cat=upgrade&amp;id=1">300</button>'
+        "</div></div>"
+        '<div class="se-x se-tile"><b>Expand your empire</b><span>One additional planet to colonize</span>'
+        '<div class="se-tile-row"><span class="se-cnt">0 / 3</span>'
+        f'<button class="se-btn se-btn--up" data-p="1200" data-t="Expand your empire" '
+        f'data-v="One additional planet to colonize" '
+        f'data-url="indexInternal.es?action=internalShop&amp;subAction=buy&amp;key=k1&amp;sid={secret_sid}&amp;cat=upgrade&amp;id=2">1.200</button>'
+        "</div></div>"
+        '<div class="se-x se-tile"><b>Maxed upgrade</b><span>Done</span>'
+        '<div class="se-tile-row"><span class="se-cnt">3 / 3</span>'
+        f'<button class="se-btn se-btn--up" data-p="500" '
+        f'data-url="indexInternal.es?action=internalShop&amp;subAction=buy&amp;sid={secret_sid}&amp;cat=upgrade&amp;id=9">500</button>'
+        "</div></div>"
+        "</div></section></div></body></html>"
+    )
+    parsed = parse_shop_upgrades(live_style_html)
+    assert [item.upgrade_id for item in parsed] == [1, 2, 9]
+    assert parsed[0].title == "More planet fields"
+    assert parsed[0].price == 300
+    assert (parsed[0].bought, parsed[0].max_limit) == (0, 20)
+    assert parsed[1].title == "Expand your empire"
+    assert parsed[1].price == 1200
+    assert (parsed[1].bought, parsed[1].max_limit) == (0, 3)
+    assert parsed[2].disabled is True
+
+    client = _RecordingFakeClient(live_style_html)
+    lim = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    registry = build_command_registry()
+    with _open_bridge(pg_dsn, client=client, limiter=lim) as (br, factory):
+        res = registry.dispatch(br._facade, {"command": "shop_inspect"}, browser_lock=_TrackingLock())
+        assert factory.calls == 1
+        assert res["urplasma_shown"] == 0
+        assert res["global_urplasma"] is None
+        assert res["uni_urplasma"] is None
+        upgrades = res["upgrades"]
+        assert isinstance(upgrades, list) and len(upgrades) == 3
+        u1, u2 = upgrades[0], upgrades[1]
+        assert isinstance(u1, dict) and u1["upgrade_id"] == 1 and u1["price"] == 300
+        assert (u1["bought"], u1["max_limit"]) == (0, 20)
+        assert "cat=upgrade&id=1" in str(u1["control_href"])
+        assert isinstance(u2, dict) and u2["upgrade_id"] == 2 and u2["price"] == 1200
+        assert (u2["bought"], u2["max_limit"]) == (0, 3)
+        assert "cat=upgrade&id=2" in str(u2["control_href"])
+        assert secret_sid not in json.dumps(res)
+        assert "sid=REDACTED" in str(u1["control_href"])
 
 
 def test_shop_inspect_yields_to_gates_pause_and_hostile_with_zero_browser_calls(pg_dsn: str) -> None:

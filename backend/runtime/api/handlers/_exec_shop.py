@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from selenium.common.exceptions import NoSuchElementException
 
 from backend.core.hostile_fast import has_active_hostile_attack
-from backend.parsing import parse_shop_inspect_summary
+from backend.parsing import ShopUpgradeItem, parse_shop_inspect_summary, parse_shop_upgrades
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.registry import CommandRegistry
@@ -22,6 +22,20 @@ from backend.session.auth import SpaceInvasionAuthError
 @dataclass(frozen=True)
 class ShopInspectParams:
     """Parameters for read-only operator `shop_inspect` command (clicks nothing inside shop)."""
+
+
+def _upgrade_item_to_dict(item: ShopUpgradeItem) -> dict[str, object]:
+    return {
+        "upgrade_id": item.upgrade_id,
+        "category": item.category,
+        "title": item.title,
+        "description": item.description,
+        "price": item.price,
+        "bought": item.bought,
+        "max_limit": item.max_limit,
+        "control_href": str(redact_api_payload(item.control_href) or ""),
+        "disabled": item.disabled,
+    }
 
 
 def _ensure_shop_inspect_allowed(bridge: BrowserBridgeFacade) -> None:
@@ -63,14 +77,17 @@ def cmd_shop_inspect(bridge: BrowserBridgeFacade, _params: ShopInspectParams) ->
             ) from exc
         safe_html = str(redact_api_payload(raw_html) or "")
         summary = parse_shop_inspect_summary(safe_html)
+        upgrades = [_upgrade_item_to_dict(item) for item in parse_shop_upgrades(safe_html)]
         return sanitize_json_dict(
             {
                 "ok": True,
                 "command": "shop_inspect",
                 "action": "internalShop",
                 "title": summary.title,
+                "urplasma_shown": summary.urplasma_shown,
                 "global_urplasma": summary.global_urplasma,
                 "uni_urplasma": summary.uni_urplasma,
+                "upgrades": upgrades,
                 "html_bytes": len(safe_html),
                 "html": safe_html,
             }
@@ -85,7 +102,7 @@ def register_shop_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> No
         "shop_inspect",
         needs_browser=True,
         mutates=False,
-        summary="Open Navi internalShop with one click, read main frame once, and return redacted HTML and balances.",
+        summary="Open Navi internalShop with one click, read main frame once, and return redacted HTML, balance, and upgrades.",
         params=ShopInspectParams,
     )(cmd_shop_inspect)
 
