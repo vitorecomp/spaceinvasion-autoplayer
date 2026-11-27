@@ -11,7 +11,7 @@ import pytest
 
 from backend.core.config import StrategyConfig, save_strategy_config
 from backend.core.hostile_alerts import STARBASE_VALUE_WEIGHTS_META_KEY
-from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, Resources
+from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, QueueJob, Resources
 from backend.core.starbase_hub_truth import HUB_TRUTH_META_KEY
 from backend.runtime.bridge import GameApiBridge
 from backend.runtime.bridge._hub_truth import (
@@ -55,6 +55,7 @@ def _make_state(
     *,
     hub_res: Resources,
     unlocked: bool = True,
+    active_queues: tuple[QueueJob, ...] = (),
 ) -> GameState:
     hub = PlanetState(
         planet_id=12476,
@@ -91,6 +92,7 @@ def _make_state(
         active_planet_id=12476,
         planets=(hub, col),
         researches={"r1": 14, "r2": 10, "r15": 2 if unlocked else 0, "r8": 12},
+        active_queues=active_queues,
     )
 
 
@@ -138,26 +140,71 @@ def _seed_hub_history(
             ts=t0 + h * HOUR_S + 600.0,
         )
     if with_airborne_save and hours >= 2:
+        save_reason = (
+            "Standing starbase save: 72x Imperial starbase -> [02:380:08] at 100% "
+            "(~3h 24m RT, hub surplus above reserve) [Standing save] [Ships: 72x s16] "
+            "[Speed: 100%] [RT: 12247s] [Reserve: M=30094000 K=20060000 S=5506800]"
+        )
         db.record_action(
             source="commander",
             command="escape_flight",
             action=PlannedAction(
-                priority="P0",
+                priority="P1",
                 kind="ESCAPE_FLIGHT",
                 planet_id=12476,
                 planet_coords="02:380:12",
-                target_name="Standing save [02:380:14]",
-                reason="Standing save ~4h RT",
+                target_name="Save -> 02:380:08",
+                reason=save_reason,
             ),
             executed=True,
             dry_run=False,
             message="Launched standing save",
             details={
-                "flight_seconds_round_trip": 14_400.0,
-                "target_coords": "02:380:14",
-                "escape_cargo": {"cargo": dict(save_cargo), "fuel": 80_000},
+                "plan": {"reason": save_reason},
+                "inspection": {
+                    "ships": {"s16": 72},
+                    "speed_pct": 100,
+                    "origin_coords": "02:380:12",
+                    "dest_coords": "02:380:08",
+                    "escape_cargo": {
+                        "fuel": 80_000,
+                        "mode": "surplus",
+                        "cargo": dict(save_cargo),
+                        "reserve": {"pig_iron": 0, "metal": 30_094_000, "kryptonite": 20_060_000, "spice": 5_506_800},
+                        "capacity": 252_000_000,
+                        "stock_before": {
+                            "pig_iron": 100_000,
+                            "metal": 30_000_000,
+                            "kryptonite": 12_000_000,
+                            "spice": 65_000_000,
+                        },
+                    },
+                },
+                "plan_run_id": 81,
             },
             ts=save_launch,
+        )
+        # An unrelated colony recall shortly after launch must never clip the hub's standing save.
+        db.record_action(
+            source="commander",
+            command="recall_fleet",
+            action=PlannedAction(
+                priority="P0",
+                kind="RECALL_FLEET",
+                planet_id=12470,
+                planet_coords="02:380:06",
+                target_name="Recall Escape flight -> 02:380:12",
+                reason="API recall_fleet command [Recall P0 escape] [Origin: 02:380:06] [Dest: 02:380:12]",
+            ),
+            executed=True,
+            dry_run=False,
+            message="Recalled colony escape",
+            details={
+                "plan": {"reason": "Recall colony escape"},
+                "inspection": {"origin_coords": "02:380:06", "dest_coords": "02:380:12"},
+                "plan_run_id": 81,
+            },
+            ts=save_launch + 900.0,
         )
 
     last_state: GameState | None = None
@@ -302,3 +349,298 @@ def test_bridge_pg_end_to_end_cache_reserve_restart_cold_start_and_dashboard(
         assert isinstance(persisted, Mapping) and persisted["binding"] == "metal"
     finally:
         bridge2.close()
+
+
+@pytest.mark.parametrize("offset_s", [0.0, -YEAR_S, YEAR_S])
+def test_live_nested_escape_rows_and_active_queue_guard_keep_stock_and_binding_neutral(
+    tmp_path: Path, offset_s: float
+) -> None:
+    """#880/#895: live `details_json.inspection.escape_cargo` rows and `active_queues` guard keep hub stock & binding neutral."""
+    t0 = BASE_TS + offset_s
+    bridge = _make_bridge(tmp_path)
+    try:
+        db = bridge.ctx.db
+        assert db is not None
+        db.record_ai_planner_run(
+            {
+                "summary": {
+                    "valuation": "starbase",
+                    "prices": {"pig_iron": 0.49, "metal": 1.0, "kryptonite": 0.25, "spice": 0.20},
+                },
+                "actions": [],
+            },
+            set_active=True,
+            ts=t0,
+        )
+        sb_cost = {"pig_iron": 0, "metal": 3_000_000, "kryptonite": 2_000_000, "spice": 500_000}
+        order_hours = [1, 3, 5, 7, 9, 11]
+        for h in order_hours:
+            db.record_action(
+                source="commander",
+                command="build_ship",
+                action=PlannedAction(
+                    priority="P2",
+                    kind="BUILD_SHIP",
+                    planet_id=12476,
+                    planet_coords="02:380:12",
+                    target_id=16,
+                    target_name="Imperial starbase",
+                    target_level=1,
+                    reason="[Starbase Sink] Ordered 1x Imperial starbase",
+                ),
+                executed=True,
+                dry_run=False,
+                message="Ordered 1x Imperial starbase",
+                details={"quantity": 1, "cost": dict(sb_cost)},
+                ts=t0 + h * HOUR_S + 600.0,
+            )
+
+        # 1. Exact live 27 Nov 02:41:23 UTC standing-save row (`mode: surplus`, 60.47M Spice).
+        save_launch = t0 + 9.5 * HOUR_S
+        save_cargo = {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 60_469_812}
+        save_reason = (
+            "Standing starbase save: 72x Imperial starbase -> [02:380:08] at 100% "
+            "(~3h 24m RT, hub surplus above reserve) [Standing save] [Ships: 72x s16] "
+            "[Speed: 100%] [RT: 12247s] [Reserve: M=30094000 K=20060000 S=5506800]"
+        )
+        db.record_action(
+            source="commander",
+            command="escape_flight",
+            action=PlannedAction(
+                priority="P1",
+                kind="ESCAPE_FLIGHT",
+                planet_id=12476,
+                planet_coords="02:380:12",
+                target_name="Save -> 02:380:08",
+                reason=save_reason,
+            ),
+            executed=True,
+            dry_run=False,
+            message="Launched standing save",
+            details={
+                "plan": {"reason": save_reason},
+                "inspection": {
+                    "ships": {"s16": 72},
+                    "speed_pct": 100,
+                    "origin_coords": "02:380:12",
+                    "dest_coords": "02:380:08",
+                    "escape_cargo": {
+                        "fuel": 12_240,
+                        "mode": "surplus",
+                        "cargo": dict(save_cargo),
+                        "reserve": {"metal": 30_094_000, "spice": 5_506_800, "pig_iron": 0, "kryptonite": 20_060_000},
+                        "capacity": 252_000_000,
+                        "stock_before": {
+                            "metal": 45_000_000,
+                            "spice": 65_988_852,
+                            "pig_iron": 325_474,
+                            "kryptonite": 26_000_000,
+                        },
+                    },
+                },
+                "plan_run_id": 81,
+            },
+            ts=save_launch,
+        )
+
+        # 2. Exact live 27 Nov 04:57:46 UTC P0 escape (`mode: full`, bracketless target, no [RT:] tag) + 05:05:40 recall.
+        p0_launch = t0 + 11.75 * HOUR_S
+        p0_recall = t0 + 11.90 * HOUR_S
+        p0_return = 2.0 * p0_recall - p0_launch  # t0 + 12.05h (still flying home at t0 + 12.0h)
+        p0_cargo = {"pig_iron": 3_792_603, "metal": 12_384_029, "kryptonite": 7_146_945, "spice": 7_943_761}
+        db.record_action(
+            source="commander",
+            command="escape_flight",
+            action=PlannedAction(
+                priority="P0",
+                kind="ESCAPE_FLIGHT",
+                planet_id=12476,
+                planet_coords="02:380:12",
+                target_name="Save -> 02:379:05",
+                reason="Packed PigIron=3,772,946, Metal=12,384,029, Krypt=7,138,357, Spice=7,943,512 into 401 ships",
+            ),
+            executed=True,
+            dry_run=False,
+            message="Launched P0 escape",
+            details={
+                "plan": {"reason": "P0 emergency escape"},
+                "inspection": {
+                    "ships": {"s3": 329, "s11": 33},
+                    "origin_coords": "02:380:12",
+                    "dest_coords": "02:379:05",
+                    "escape_cargo": {
+                        "fuel": 1_358,
+                        "mode": "full",
+                        "cargo": dict(p0_cargo),
+                        "capacity": 83_126_580,
+                        "stock_before": dict(p0_cargo),
+                    },
+                },
+                "plan_run_id": 81,
+            },
+            ts=p0_launch,
+        )
+        db.record_action(
+            source="commander",
+            command="recall_fleet",
+            action=PlannedAction(
+                priority="P0",
+                kind="RECALL_FLEET",
+                planet_id=12476,
+                planet_coords="02:380:12",
+                target_name="Recall Escape flight -> 02:379:05",
+                reason="API recall_fleet command [Recall P0 escape] [Origin: 02:380:12] [Dest: 02:379:05]",
+            ),
+            executed=True,
+            dry_run=False,
+            message="Recalled P0 escape",
+            details={
+                "plan": {"reason": "Recall P0 escape"},
+                "inspection": {"origin_coords": "02:380:12", "dest_coords": "02:379:05"},
+                "plan_run_id": 81,
+            },
+            ts=p0_recall,
+        )
+
+        # High K supply (>13u K) with pad Spice drawn down to ~5.5M by the two flights:
+        # any missed airborne Spice immediately flips binding from kryptonite -> spice.
+        eval_ts = t0 + 12.0 * HOUR_S
+        snap_times = [t0 + idx * 1800.0 for idx in range(25)]
+        snap_times.append(p0_return + 60.0)
+        states_by_ts: dict[float, GameState] = {}
+        for ts in snap_times:
+            eh = (ts - t0) / HOUR_S
+            orders_done = sum(1 for h in order_hours if t0 + h * HOUR_S + 600.0 <= ts)
+            p = int(round(4_000_000 + 200_000 * eh))
+            m = int(round(45_000_000 + 4_800_000 * eh - orders_done * 3_000_000))
+            k = int(round(20_000_000 + 2_200_000 * eh - orders_done * 2_000_000))
+            s = int(round(58_000_000 + 1_600_000 * eh - orders_done * 500_000))
+            if ts >= save_launch:
+                s -= save_cargo["spice"] + 12_240
+            if p0_launch <= ts < p0_return:
+                p -= p0_cargo["pig_iron"]
+                m -= p0_cargo["metal"]
+                k -= p0_cargo["kryptonite"]
+                s -= p0_cargo["spice"] + 1_358
+            elif ts >= p0_return:
+                s -= 1_358
+            st = _make_state(ts, hub_res=Resources(max(0, p), max(0, m), max(0, k), max(0, s)))
+            db.record_state_snapshot(st, planet_min_interval_seconds=0.0, rank_min_interval_seconds=0.0)
+            states_by_ts[ts] = st
+
+        # (a) Pure PG ledger path (empty active_queues): both nested live flights counted, Spice never binds.
+        eval_st = states_by_ts[eval_ts]
+        res_pg = refresh_hub_truth_for_ctx(bridge.ctx, eval_st, now_mono=10_000.0)
+        assert res_pg is not None
+        assert res_pg["binding"] == "kryptonite"
+        assert res_pg["raw_binding"] == "kryptonite"
+        assert res_pg["in_flight"] == {
+            "pig_iron": float(p0_cargo["pig_iron"]),
+            "metal": float(p0_cargo["metal"]),
+            "kryptonite": float(p0_cargo["kryptonite"]),
+            "spice": float(save_cargo["spice"] + p0_cargo["spice"]),
+        }
+        assert cast(Mapping[str, float], res_pg["inflow_per_hour"])["spice"] > 1_000_000.0
+        assert cast(Mapping[str, float], res_pg["stock_units"])["spice"] > 130.0
+        base_stock_u = dict(cast(Mapping[str, float], res_pg["stock_units"]))
+
+        # (b) Live active_queues stock-term guard inside the 5-min PG cache window:
+        # a sudden un-cached hub escape drains 10M M + 8M K + 2M S off the pad while colony escapes and
+        # returning Attack raid loot are also in active_queues. Hub stock_units stay flat and non-hub/raid queues are ignored.
+        extra_m, extra_k, extra_s = 10_000_000, 8_000_000, 2_000_000
+        hub0 = eval_st.planets[0]
+        sudden_escape_st = replace(
+            eval_st,
+            planets=(
+                replace(
+                    hub0,
+                    resources=Resources(
+                        hub0.resources.pig_iron,
+                        hub0.resources.metal - extra_m,
+                        hub0.resources.kryptonite - extra_k,
+                        hub0.resources.spice - extra_s,
+                    ),
+                ),
+                eval_st.planets[1],
+            ),
+            active_queues=(
+                QueueJob(
+                    category="fleet",
+                    name="Escape flight ↩ [02:380:08] #TA Planet",
+                    detail="Returning · 72 Imperial starbase",
+                    origin_coords="02:380:12",
+                    cargo=Resources(0, 0, 0, save_cargo["spice"]),
+                ),
+                QueueJob(
+                    category="fleet",
+                    name="Escape flight ↩ [02:379:05] #TT Planet",
+                    detail="Returning · 401 ships",
+                    origin_coords="02:380:12",
+                    cargo=Resources(p0_cargo["pig_iron"], p0_cargo["metal"], p0_cargo["kryptonite"], p0_cargo["spice"]),
+                ),
+                QueueJob(
+                    category="fleet",
+                    name="Escape flight → [02:379:06] #TB Planet",
+                    detail="Outbound · 200 Transmitter",
+                    origin_coords="02:380:12",
+                    cargo=Resources(0, extra_m, extra_k, extra_s),
+                ),
+                # Must be IGNORED: colony escape (wrong origin) and returning hub Attack loot (not hub stock).
+                QueueJob(
+                    category="fleet",
+                    name="Escape flight → [02:380:12] Hub",
+                    detail="Outbound · 50 Recycler",
+                    origin_coords="02:380:06",
+                    cargo=Resources(0, 50_000_000, 50_000_000, 50_000_000),
+                ),
+                QueueJob(
+                    category="fleet",
+                    name="Attack ↩ [02:247:14] Spacia Planet",
+                    detail="Returning · 45 Transmitter",
+                    origin_coords="02:380:12",
+                    cargo=Resources(500_000, 5_000_000, 5_000_000, 5_000_000),
+                ),
+            ),
+        )
+        res_q = refresh_hub_truth_for_ctx(bridge.ctx, sudden_escape_st, now_mono=10_030.0)
+        assert res_q is not None
+        assert res_q["binding"] == "kryptonite"
+        assert res_q["in_flight"] == {
+            "pig_iron": float(p0_cargo["pig_iron"]),
+            "metal": float(p0_cargo["metal"] + extra_m),
+            "kryptonite": float(p0_cargo["kryptonite"] + extra_k),
+            "spice": float(save_cargo["spice"] + p0_cargo["spice"] + extra_s),
+        }
+        q_stock_u = cast(Mapping[str, float], res_q["stock_units"])
+        assert q_stock_u["metal"] == pytest.approx(base_stock_u["metal"], abs=1e-3)
+        assert q_stock_u["kryptonite"] == pytest.approx(base_stock_u["kryptonite"], abs=1e-3)
+        assert q_stock_u["spice"] == pytest.approx(base_stock_u["spice"], abs=1e-3)
+
+        # (c) After the recalled P0 escape lands back on the hub, active_queues drops it and cache refreshes immediately:
+        # zero double-count, only the still-airborne standing save remains in `in_flight`.
+        landed_st = replace(
+            states_by_ts[p0_return + 60.0],
+            active_queues=(
+                QueueJob(
+                    category="fleet",
+                    name="Escape flight ↩ [02:380:08] #TA Planet",
+                    detail="Returning · 72 Imperial starbase",
+                    origin_coords="02:380:12",
+                    cargo=Resources(0, 0, 0, save_cargo["spice"]),
+                ),
+            ),
+        )
+        res_landed = refresh_hub_truth_for_ctx(bridge.ctx, landed_st, now_mono=10_060.0)
+        assert res_landed is not None
+        assert res_landed["binding"] == "kryptonite"
+        assert res_landed["in_flight"] == {
+            "pig_iron": 0.0,
+            "metal": 0.0,
+            "kryptonite": 0.0,
+            "spice": float(save_cargo["spice"]),
+        }
+        landed_stock_u = cast(Mapping[str, float], res_landed["stock_units"])
+        assert landed_stock_u["metal"] == pytest.approx(base_stock_u["metal"], abs=0.2)
+        assert landed_stock_u["kryptonite"] == pytest.approx(base_stock_u["kryptonite"], abs=0.2)
+    finally:
+        bridge.close()
