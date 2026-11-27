@@ -23,6 +23,7 @@ from backend.core.model import (
 from backend.parsing._common import tag_text
 from backend.parsing._inbox_classify import extract_message_folder_links
 from backend.parsing.pages import (
+    build_active_research_queue_jobs,
     parse_building_queue,
     parse_buildings_page,
     parse_research_page,
@@ -296,7 +297,7 @@ def apply_action_page_offers_and_queues(
             updated_overview = replace(updated_overview, researches=ov_res)
         active_res = [o for o in parsed_offers if o.active]
         if active_res:
-            res_jobs = [QueueJob(category="research", name=o.name, target_level=o.target_level) for o in active_res]
+            res_jobs = build_active_research_queue_jobs(page_html, active_res, merged_queues)
             merged_queues = [q for q in merged_queues if q.category != "research"] + res_jobs
         elif parsed_offers or (action_kind == "CANCEL_RESEARCH" and parse_running_research_row(page_html) is None):
             merged_queues = [q for q in merged_queues if q.category != "research"]

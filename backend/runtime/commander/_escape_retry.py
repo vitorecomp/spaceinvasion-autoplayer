@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 import re
+import time
+from typing import Protocol, runtime_checkable
 
 from backend.core.action_priority import action_value_tier
 from backend.core.coercion import parse_game_int
@@ -22,6 +24,12 @@ _QUEUE_UNIT_RE = re.compile(
     r"(?:(\d+)\s*h\s*)?(?:(\d+)\s*m(?:in)?\s*)?(\d+)\s*s\b",
     re.IGNORECASE | re.ASCII,
 )
+
+
+@runtime_checkable
+class _FinishTsQueueJob(Protocol):
+    @property
+    def finish_ts(self) -> float | None: ...
 
 
 def parse_queue_timer_seconds(text: str) -> float | None:
@@ -238,24 +246,32 @@ def collect_queue_waits(
         and "return" not in (safe_cmd_str(q.detail).lower() if isinstance(q, QueueJob) else "")
         for q in queues
     )
+    now_wall = time.time()
     for q in queues:
         q_cat = safe_cmd_str(q.category).lower()
         if q_cat not in ("fleet", "research") and not (q_cat == "building" and b_q_cnt >= 5):
             continue
-        q_rem = parse_queue_timer_seconds(f"{q.remaining_text or ''} {q.name or ''}")
+        fin_ts = safe_finite_float(q.finish_ts) if isinstance(q, _FinishTsQueueJob) else None
+        if fin_ts is not None and fin_ts > 0.0:
+            q_rem: float | None = max(0.0, fin_ts - now_wall)
+        else:
+            q_rem = parse_queue_timer_seconds(f"{q.remaining_text or ''} {q.name or ''}")
         if q_rem is None and q_cat == "fleet" and isinstance(q, QueueJob):
             q_rem_raw = safe_finite_float(q.remaining_seconds)
             if q_rem_raw is not None and q_rem_raw > 0.0:
                 q_rem = q_rem_raw
-        if q_rem is not None and q_rem > 0.0:
-            if q_cat == "fleet" and (has_open_hostile or fuel_shortfall_seen or has_outbound_escape):
+        if q_rem is not None and (q_rem > 0.0 or (q_cat == "research" and fin_ts is not None and fin_ts > 0.0)):
+            wait_lbl = f"{q_cat} queue completion ({safe_cmd_str(q.name, q_cat)})"
+            if q_cat == "research":
+                fast_waits.append((max(2.0, q_rem + 2.0), wait_lbl))
+            elif q_cat == "fleet" and (has_open_hostile or fuel_shortfall_seen or has_outbound_escape):
                 fast_waits.append(
                     (
                         max(FAST_ESCAPE_MIN_SECONDS, q_rem + 2.0),
                         f"hostile/fuel fleet landing ({safe_cmd_str(q.name, q_cat)})",
                     )
                 )
-            cand_waits.append((q_rem + 2.0, f"{q_cat} queue completion ({safe_cmd_str(q.name, q_cat)})"))
+            cand_waits.append((max(2.0, q_rem + 2.0), wait_lbl))
 
 
 __all__ = [
