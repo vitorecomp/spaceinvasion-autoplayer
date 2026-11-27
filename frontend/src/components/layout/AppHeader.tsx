@@ -13,6 +13,11 @@ import {
   useNotifications,
 } from "../../store";
 import { PAGE_TITLES } from "../../types/api";
+import {
+  formatInstanceUniverseLabel,
+  resolveInstanceSwitchHref,
+  resolveNovncPortLabel,
+} from "../../utils/instanceMeta";
 
 function fmtClock(tsSec: unknown): string {
   if (!tsSec) return "SYNC --:--:--";
@@ -88,9 +93,10 @@ export const AppHeader: React.FC = () => {
   const nextPlanet = canCyclePlanets
     ? planets[(activePlanetIdx >= 0 ? activePlanetIdx + 1 : 0) % planets.length]
     : null;
-  const universeText = dashboard
-    ? `U${gs.universe_id || 31} · ${gs.nickname || "COMMANDER"}`
-    : "U31 · COMMANDER";
+  const instanceMeta = dashboard?.instance_meta || null;
+  const instancesList = Array.isArray(instanceMeta?.instances) ? instanceMeta.instances : [];
+  const activeInstanceName = String(instanceMeta?.instance || "default");
+  const universeText = formatInstanceUniverseLabel(dashboard);
   const clockText = fmtClock(gs.timestamp);
 
   const tempVal = safeFiniteNumber(activePlanet?.temperature, null);
@@ -211,10 +217,11 @@ export const AppHeader: React.FC = () => {
     dashboard?.health?.novnc_url ||
     dashboard?.bot_control?.novnc_url ||
     null;
+  const novncPort = resolveNovncPortLabel(novncUrl, instanceMeta);
   const captchaMsg =
     dashboard?.bot_control?.captcha_message ||
     (novncUrl
-      ? "CAPTCHA / Security verification active in Chrome. Open the Game Browser (:7900), solve the challenge manually, then click Resume."
+      ? `CAPTCHA / Security verification active in Chrome. Open the Game Browser (:${novncPort}), solve the challenge manually, then click Resume.`
       : "CAPTCHA / Security verification active in Chrome (:9222). Automation is paused and waiting passively — solve it manually in Chrome, then click Resume.");
   const loginMsg =
     dashboard?.bot_control?.login_message ||
@@ -246,6 +253,41 @@ export const AppHeader: React.FC = () => {
           <span className="ruler-node tabular" id="hud-universe">
             {universeText}
           </span>
+          {instancesList.length > 1 ? (
+            <>
+              <span className="ruler-sep" aria-hidden="true" />
+              <div className="ruler-instance-switcher">
+                <label className="ruler-colony-label tabular" htmlFor="instance-switch">
+                  INSTANCE
+                </label>
+                <select
+                  id="instance-switch"
+                  className="ruler-instance-select tabular"
+                  aria-label="Universe Switch"
+                  value={activeInstanceName}
+                  onChange={(e) => {
+                    const chosen = instancesList.find((item) => item.name === e.target.value);
+                    if (!chosen) return;
+                    const target = resolveInstanceSwitchHref(chosen);
+                    if (target && typeof window !== "undefined") {
+                      window.location.assign(target);
+                    }
+                  }}
+                >
+                  {instancesList.map((entry) => {
+                    const labelParts = [entry.name];
+                    if (entry.universe) labelParts.push(entry.universe);
+                    if (entry.universe_id) labelParts.push(`U${entry.universe_id}`);
+                    return (
+                      <option key={entry.name} value={entry.name}>
+                        {labelParts.join(" · ")} (:{entry.api_port})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </>
+          ) : null}
           <span className="ruler-sep" aria-hidden="true" />
           <span className="ruler-node tabular" id="hud-clock">
             {clockText}
@@ -405,7 +447,7 @@ export const AppHeader: React.FC = () => {
               id="btn-captcha-open-novnc"
               style={{ textDecoration: "none" }}
             >
-              Open Game Browser (:7900)
+              Open Game Browser (:{novncPort})
             </a>
           ) : null}
           <button

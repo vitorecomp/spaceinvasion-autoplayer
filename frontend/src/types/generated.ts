@@ -491,6 +491,24 @@ export interface SpacePassTaskPayload {
   [key: string]: any;
 }
 
+export interface SpacePassClaimHoldPayload {
+  held?: boolean;
+  task_name?: string;
+  period?: string;
+  rewards?: string[];
+  reason?: string;
+  latest_claim_ts?: number | null;
+  latest_claim_utc?: string | null;
+  convertible_starbases?: number;
+  window_capacity_starbases?: number;
+  yard_capacity_24h_starbases?: number;
+  paired_warehouse_starbases?: number;
+  next_metal_wh_starbases_added?: number;
+  threshold_starbases?: number;
+  dashboard_line?: string;
+  [key: string]: any;
+}
+
 export interface SpacePassStatusPayload {
   enabled?: boolean;
   today_day_key?: string;
@@ -501,6 +519,7 @@ export interface SpacePassStatusPayload {
   tasks?: SpacePassTaskPayload[];
   claimed_keys?: string[];
   attempted_claims?: Record<string, string>;
+  claim_hold?: SpacePassClaimHoldPayload | null;
   [key: string]: any;
 }
 
@@ -1577,6 +1596,8 @@ export interface RaidStatsPayload {
   battle_reports?: Array<Record<string, any>>;
   hub_convoy?: Record<string, any>;
   hub_lender?: Record<string, any>;
+  hub_truth?: Record<string, any>;
+  starbase_value_weights?: Record<string, number>;
   slot_yardstick_history?: Record<string, any>;
   bash_blocks?: Array<Record<string, any>>;
   blocked_targets?: Record<string, Record<string, any>>;
@@ -1823,6 +1844,8 @@ export interface AlienStatusData {
 
 export interface MerchantStatusData {
   active?: boolean;
+  activation_source?: string | null;
+  duration_seconds?: number | null;
   first_seen_ts?: number | null;
   last_seen_ts?: number | null;
   started_ts?: number | null;
@@ -1831,6 +1854,8 @@ export interface MerchantStatusData {
   last_error?: string;
   cooldown_until_ts?: number | null;
   last_read_ts?: number | null;
+  over_cap_trades_honored?: boolean | null;
+  over_cap_probe_note?: string;
   rates?: Record<string, number>;
   trades_24h?: number;
   given?: Record<string, number>;
@@ -1996,6 +2021,28 @@ export interface CommanderFlowData {
   quiet_hours_utc?: string;
 }
 
+export interface InstanceEntryData {
+  name: string;
+  universe?: string;
+  universe_id?: number | null;
+  api_port?: number;
+  frontend_port?: number;
+  novnc_port?: number;
+  pg_port?: number;
+  console_url?: string;
+  frontend_url?: string;
+  novnc_url?: string;
+}
+
+export interface InstanceMetaData {
+  instance?: string;
+  universe?: string;
+  universe_id?: number | null;
+  api_port?: number;
+  novnc_port?: number;
+  instances?: InstanceEntryData[];
+}
+
 export interface DashboardPayload {
   ok?: boolean;
   code_version?: string | null;
@@ -2050,6 +2097,7 @@ export interface DashboardPayload {
   latest_gate?: GateLedgerEventData | null;
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
+  instance_meta?: InstanceMetaData | null;
   delta?: boolean;
   snapshot_generation?: number | null;
   published_at?: number | null;

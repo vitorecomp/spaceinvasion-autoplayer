@@ -189,6 +189,57 @@ podman exec spaceinvasion_postgres pg_dump -U spaceinvasion -Fc "${SPACEINVASION
 
 ---
 
+## Second account
+
+Run a second isolated instance (separate Chrome/noVNC container, PostgreSQL database, compose project, port set, and data directory) alongside your default `RETRO` stack without restarting or disturbing default `spaceinvasion_*` containers.
+
+### Day-0 checklist
+
+1. Copy the secret-free template `.env.instance.example` to git-ignored `.env.si2` and set unique instance values:
+   - `SPACEINVASION_INSTANCE=si2`, `SPACEINVASION_ENV_FILE=.env.si2`, `SPACEINVASION_DATA_DIR=./data/si2`, `SPACEINVASION_ACCOUNT=si2`
+   - Disjoint ports: `SPACEINVASION_PG_PORT=5434`, `SPACEINVASION_NOVNC_PORT=7901`, `SPACEINVASION_API_PORT=8788`, `SPACEINVASION_FRONTEND_PORT=5174`
+   - Isolated database: `SPACEINVASION_PG_DB=spaceinvasion_si2` and `SPACEINVASION_DB_NAME=spaceinvasion_si2`
+   - Credentials & target universe: `SPACEINVASION_EMAIL`, `SPACEINVASION_PASSWORD`, `SPACEINVASION_UNIVERSE` (and optional `SPACEINVASION_UNIVERSE_ID`).
+   - Fresh-DB guard note: whenever `SPACEINVASION_UNIVERSE_ID`, numeric `SPACEINVASION_UNIVERSE`, a `_u<N>` database suffix, portal `UniverseOption`, or `scripts/instances.json` identifies the expected universe, starting against the wrong browser universe refuses automation and stops before stamping the fresh database.
+   - Specialization auto-click note: leave `SPACEINVASION_SPECIALIZATION` blank on Day-0 if choosing in-game manually, or set it (`miner`, `fleeter`, `researcher`) once ready.
+   - Webhook alert titles automatically carry `[<instance> · <universe>]` when `SPACEINVASION_INSTANCE` is set; default `RETRO` titles stay unchanged.
+2. Register both instances in git-ignored `scripts/instances.json` (`./scripts:/app/scripts:z` is mounted in already-running `spaceinvasion_api`, so the live Console **Universe Switch** header selector updates without recreating containers):
+
+```bash
+.venv/bin/python3 scripts/register_instance.py --from-env-file .env --from-env-file .env.si2
+```
+
+3. Start **only** the second compose project (do **not** pass `--force-recreate` against the default project):
+
+```bash
+podman-compose -p si2 --env-file .env.si2 up -d
+```
+
+4. Complete BitMeUp sign-in once in browser #2 (`http://127.0.0.1:7901/vnc.html?autoconnect=true&resize=scale`), enter your target universe, open `http://127.0.0.1:8788` (or `:5174`), and monitor your primary `RETRO` stack (`:7900` / `:8787`) for **10 minutes** to confirm both sessions stay signed in cleanly side by side.
+5. **Back-out / rollback**: stop and remove only the second stack (`./data/si2` and `RETRO` remain untouched):
+
+```bash
+podman-compose -p si2 --env-file .env.si2 down
+.venv/bin/python3 scripts/register_instance.py --remove si2
+```
+
+### Per-instance commands (`si2` example)
+
+```bash
+curl -s http://127.0.0.1:8788/health
+curl -s http://127.0.0.1:8788/bot_status
+podman-compose -p si2 --env-file .env.si2 logs -f game_api commander
+podman exec si2_postgres env PGOPTIONS="-c default_transaction_read_only=on" psql -U spaceinvasion -d spaceinvasion_si2
+podman-compose -p si2 --env-file .env.si2 down
+```
+
+### Shared code & measured host footprint
+
+- **Shared `./backend` hot-reload**: every instance bind-mounts `./backend:/app/backend:z` and `./bin:/app/bin:z` with `--reload`. Any backend edit reloads all running instances simultaneously; run any new Alembic migrations against each instance's PostgreSQL database independently.
+- **Measured per-instance load (`podman stats --no-stream`)**: one 5-container stack consumes **~3.06 GB RAM** and **~1.57 vCPU** total (`browser`: ~1.61 GB / 88.2%, `game_api`: ~846 MB / 52.5%, `postgres`: ~327 MB / 2.6%, `frontend`: ~157 MB / 2.2%, `commander`: ~119 MB / 12.2%), well within this host's `195 GiB` available RAM (`236 GiB` total).
+
+---
+
 ## 6. Quality Gates & Verification
 
 ```bash

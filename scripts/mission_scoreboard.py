@@ -661,9 +661,18 @@ def format_scoreboard(scoreboard: Mapping[str, object]) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
-    parser.add_argument("--since", default=None, help="start UTC date/time (ISO 8601; default: --days back)")
+    parser.add_argument(
+        "--judge", action="store_true", help="print `[since, until)` vs 24 h earlier landing-judgment scoreboard"
+    )
+    parser.add_argument(
+        "--since", default=None, help="start UTC date/time (ISO 8601; default: --days back, or --hours with --judge)"
+    )
     parser.add_argument("--until", default=None, help="end UTC date/time (ISO 8601; default: now)")
     parser.add_argument("--days", type=int, default=7, help="UTC days to show when --since is omitted (default: 7)")
+    parser.add_argument(
+        "--hours", type=float, default=None, help="lookback hours ending at --until for --judge (default: 12)"
+    )
+    parser.add_argument("--hub-planet-id", type=int, default=None, help="override hub planet ID for --judge")
     parser.add_argument(
         "--dsn",
         default=None,
@@ -679,17 +688,35 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_judge_window(args: argparse.Namespace, until: float) -> tuple[float, float]:
+    if args.since:
+        since = parse_utc(args.since)
+    else:
+        hrs = 12.0 if args.hours is None else float(args.hours)
+        if not math.isfinite(hrs) or hrs <= 0.0:
+            raise ValueError("--hours must be positive")
+        since = until - hrs * 3600.0
+    if not (math.isfinite(since) and math.isfinite(until)) or since >= until:
+        raise ValueError("--since must be strictly earlier than --until")
+    return since, until
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
     args = build_parser().parse_args(argv)
     try:
         until = parse_utc(args.until) if args.until else dt.datetime.now(dt.timezone.utc).timestamp()
-        since = parse_utc(args.since) if args.since else default_since_for_days(until, int(args.days))
-        days = build_utc_days(since, until)
+        if args.judge:
+            judge_since, until = _resolve_judge_window(args, until)
+            days: list[Period] = []
+        else:
+            judge_since = 0.0
+            since = parse_utc(args.since) if args.since else default_since_for_days(until, int(args.days))
+            days = build_utc_days(since, until)
     except ValueError as exc:
         LOG.error("%s", exc)
         return EXIT_USAGE
-    if not days:
+    if not args.judge and not days:
         LOG.error("--since must be strictly earlier than --until")
         return EXIT_USAGE
     try:
@@ -707,6 +734,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         with psycopg.connect(dsn, connect_timeout=int(args.connect_timeout), autocommit=True) as conn:
             conn.execute("SET default_transaction_read_only = on")
+            if args.judge:
+                from scripts._mission_scoreboard_judge import build_judge_board
+                from scripts._mission_scoreboard_judge_fmt import emit_judge_json, format_judge_board
+
+                board = build_judge_board(conn, since=judge_since, until=until, hub_planet_id=args.hub_planet_id)
+                _emit(emit_judge_json(board) if args.json else format_judge_board(board))
+                return EXIT_OK
             scoreboard = build_scoreboard(conn, days, until=until)
     except psycopg.Error as exc:
         LOG.error("database error: %s", str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__)

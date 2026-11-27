@@ -1,6 +1,7 @@
-import React, { Profiler } from "react";
+import React, { Profiler, useEffect } from "react";
 import "./utils/formatters";
-import { ConsoleProvider, useActivePage } from "./store";
+import { ConsoleProvider, useActivePage, useDashboard } from "./store";
+import { formatDocumentTitle } from "./utils/instanceMeta";
 import { AppHeader } from "./components/layout/AppHeader";
 import { AppSidebar } from "./components/layout/AppSidebar";
 import { HelpAlertModal } from "./components/modals/HelpAlertModal";
@@ -113,9 +114,20 @@ const ActivePageStage: React.FC<{ onPageRender?: React.ProfilerOnRenderCallback 
   );
 };
 
+const DocumentTitleSync: React.FC = () => {
+  const dashboard = useDashboard();
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = formatDocumentTitle(dashboard);
+    }
+  }, [dashboard]);
+  return null;
+};
+
 export const App: React.FC<AppProps> = ({ disableInitialFetch = false, onPageRender }) => {
   return (
     <ConsoleProvider disableInitialFetch={disableInitialFetch}>
+      <DocumentTitleSync />
       <div className="hud-canvas">
         <div className="app-layout">
           <AppSidebar />

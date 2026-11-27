@@ -27,6 +27,7 @@ from backend.runtime.cli_support import maybe_reexec_venv, safe_cli_str  # noqa:
 maybe_reexec_venv(_REPO_ROOT)
 
 from backend.core import catalog as game_data  # noqa: E402
+from backend.core.instances import resolve_account_name, resolve_env_file_path  # noqa: E402
 from backend.core.redaction import redact_sensitive  # noqa: E402
 from backend.session.auth import (  # noqa: E402
     DEFAULT_SESSIONS_DIR,
@@ -68,8 +69,17 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mode", choices=("browser", "http"), default="browser", help="Login transport: 'browser' or 'http'."
     )
-    parser.add_argument("--env-file", type=Path, default=Path(".env"), help="Path to the .env file (default: .env).")
-    parser.add_argument("--account", default="default", help="Named account profile (e.g. ALT).")
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=resolve_env_file_path(),
+        help="Path to the .env file (default: SPACEINVASION_ENV_FILE or .env).",
+    )
+    parser.add_argument(
+        "--account",
+        default=resolve_account_name(),
+        help="Named account profile (default: SPACEINVASION_ACCOUNT or default).",
+    )
     parser.add_argument(
         "--session-dir",
         type=Path,

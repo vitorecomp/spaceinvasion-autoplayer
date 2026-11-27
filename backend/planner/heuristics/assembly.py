@@ -285,6 +285,27 @@ def _append_auxiliary_plan_actions(
             plan.append(act)
 
 
+def _append_post_throttle_actions(
+    plan: list[PlannedAction],
+    state_for_plan: GameState,
+    cfg: StrategyConfig,
+    *,
+    merchant_status: Mapping[str, object] | None,
+    space_pass_status: Mapping[str, object] | None,
+    now_ts: float | None,
+) -> None:
+    plan.extend(
+        merchant.plan_merchant_actions(
+            state_for_plan, cfg, existing_plan=plan, merchant_status=merchant_status, now_ts=now_ts
+        )
+    )
+    plan.extend(
+        space_pass.plan_space_pass_claim_actions(
+            state_for_plan, cfg, space_pass_status=space_pass_status, merchant_status=merchant_status, now_ts=now_ts
+        )
+    )
+
+
 def plan_actions(
     state: GameState,
     *,
@@ -364,15 +385,8 @@ def plan_actions(
             if throttle_act is not None:
                 plan.append(throttle_act)
 
-    plan.extend(
-        merchant.plan_merchant_actions(
-            state_for_plan, cfg, existing_plan=plan, merchant_status=merchant_status, now_ts=now_ts
-        )
-    )
-    plan.extend(
-        space_pass.plan_space_pass_claim_actions(
-            state_for_plan, cfg, space_pass_status=space_pass_status, now_ts=now_ts
-        )
+    _append_post_throttle_actions(
+        plan, state_for_plan, cfg, merchant_status=merchant_status, space_pass_status=space_pass_status, now_ts=now_ts
     )
 
     plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)

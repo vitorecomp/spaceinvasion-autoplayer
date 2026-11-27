@@ -65,6 +65,7 @@ from backend.runtime.api.payloads.dashboard import (
     UniverseStatusData,
 )
 from backend.runtime.api.payloads.gate import GateLedgerEventData
+from backend.runtime.api.payloads.instances import InstanceEntryData, InstanceMetaData
 from backend.runtime.api.payloads.intel import (
     ColonyAttemptCoordStats,
     ColonyAttemptItem,
@@ -111,6 +112,7 @@ from backend.runtime.api.payloads.research import (
     CancelResearchResponse,
 )
 from backend.runtime.api.payloads.space_pass import (
+    SpacePassClaimHoldPayload,
     SpacePassClaimInspection,
     SpacePassClaimResponse,
     SpacePassControlPayload,
@@ -223,6 +225,8 @@ __all__ = [
     "GateLedgerEventData",
     "HealthPayload",
     "HourlyProductionPoint",
+    "InstanceEntryData",
+    "InstanceMetaData",
     "LootRecycleBucket",
     "LootRecycleSummary",
     "MenuLinkItem",
@@ -265,6 +269,7 @@ __all__ = [
     "ShipLedgerPayload",
     "ShipLedgerShipCount",
     "ShipLedgerSummary",
+    "SpacePassClaimHoldPayload",
     "SpacePassClaimInspection",
     "SpacePassClaimResponse",
     "SpacePassControlPayload",

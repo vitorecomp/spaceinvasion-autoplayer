@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import Final
 
 from backend.combat.simulator import simulate_combat_matchup
 from backend.core.model import GameState
@@ -14,134 +12,31 @@ from backend.runtime.api.handlers._planners_helpers import (
     parse_sim_target_coords,
     validate_ai_get_payload,
     validate_ai_run_payload,
+    validate_co_activate_run_payload,
     validate_co_run_payload,
     validate_co_update_planet_payload,
     validate_field_conflict_payload,
     validate_fleet_planner_payload,
 )
+from backend.runtime.api.handlers._planners_params import (
+    _UNSET,
+    AiPlannerGetParams,
+    AiPlannerRunParams,
+    ConfigOptimizerActivateRunParams,
+    ConfigOptimizerGetParams,
+    ConfigOptimizerRunParams,
+    ConfigOptimizerSetSpecializationsParams,
+    ConfigOptimizerUpdatePlanetParams,
+    ConfigOptimizerYearlyProjectionParams,
+    FleetPlannerGetParams,
+    PlannerJobsStatusParams,
+    ResolveFieldConflictParams,
+    SimulateCombatParams,
+)
 from backend.runtime.api.registry import CommandRegistry
-from backend.runtime.api.validation import ApiRequestError, FieldBounds
+from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_validation import parse_sim_count_map, validate_strict_float
-
-
-class _UnsetType:
-    """Deterministic sentinel distinguishing omitted JSON keys from explicit `null`."""
-
-    def __repr__(self) -> str:
-        return "UNSET"
-
-
-_UNSET: Final[_UnsetType] = _UnsetType()
-
-
-@dataclass(frozen=True)
-class PlannerJobsStatusParams:
-    """Parameters for inspecting background Config Optimizer and AI-Planner jobs."""
-
-
-@dataclass(frozen=True)
-class ConfigOptimizerGetParams:
-    """Parameters for reading active Config Optimizer state and recent run history."""
-
-    limit: int = field(default=20, metadata={"bounds": FieldBounds(min_val=1, max_val=200)})
-
-
-@dataclass(frozen=True)
-class ConfigOptimizerSetSpecializationsParams:
-    """Parameters for locking or clearing per-planet Config Optimizer specializations."""
-
-    planet_specializations: object = None
-    replace: object = False
-
-
-@dataclass(frozen=True)
-class ConfigOptimizerUpdatePlanetParams:
-    """Parameters for manually overriding target buildings on a single Config Optimizer planet."""
-
-    target_buildings: object = None
-    slot: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=100)})
-    planet_id: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=-1000, max_val=2**63 - 1)})
-    coords: object = None
-    fields_max_override: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=2000)})
-    locked_specialization: object = None
-    planet_name: object = None
-    lock_for_ga: object = False
-    auto_warehouses: object = False
-    auto_replan_ai: object = True
-
-
-@dataclass(frozen=True)
-class ConfigOptimizerYearlyProjectionParams:
-    """Parameters for computing multi-year ships/week ramp projection from active Config Optimizer."""
-
-    horizon_years: object = 5
-
-
-@dataclass(frozen=True)
-class ConfigOptimizerRunParams:
-    """Parameters for starting or synchronously running a Config Optimizer job."""
-
-    params: object = None
-    auto_replan_ai: object = True
-    sync: object = False
-    trigger_source: object = "manual"
-
-
-@dataclass(frozen=True)
-class AiPlannerGetParams:
-    """Parameters for querying active AI-Planner timeline, graph, and adaptive execution status."""
-
-    window_size: int = field(default=40, metadata={"bounds": FieldBounds(min_val=5, max_val=200)})
-    week: int | None = field(default=None, metadata={"bounds": FieldBounds(min_val=1, max_val=520)})
-    planet_id: object = None
-    page: int = field(default=1, metadata={"bounds": FieldBounds(min_val=1, max_val=100_000)})
-    page_size: int = field(default=50, metadata={"bounds": FieldBounds(min_val=5, max_val=500)})
-    search: object = ""
-    limit: int = field(default=20, metadata={"bounds": FieldBounds(min_val=1, max_val=200)})
-
-
-@dataclass(frozen=True)
-class AiPlannerRunParams:
-    """Parameters for starting or synchronously running an AI-Planner job."""
-
-    params: object = None
-    sync: object = False
-    refresh: object = False
-    auto_run_config_if_missing: object = True
-    trigger_source: object = "manual"
-
-
-@dataclass(frozen=True)
-class ResolveFieldConflictParams:
-    """Parameters for resolving a pending field-capacity conflict (`demolish` or `keep_reserve`)."""
-
-    conflict_key: object = None
-    decision: object = None
-    action: object = None
-    sync: object = False
-    candidate_building_key: object = None
-    building_key: object = None
-
-
-@dataclass(frozen=True)
-class FleetPlannerGetParams:
-    """Parameters for evaluating the Fleet & Attack Planner graph and spare ship budget."""
-
-    config: object = None
-
-
-@dataclass(frozen=True)
-class SimulateCombatParams:
-    """Parameters for running the 1:1 zero-rapidfire SpaceInvasion combat simulator."""
-
-    attacker_ships: object = None
-    defender_ships: object = None
-    defender_defense: object = None
-    defender_researches: object = None
-    target_resources: object = None
-    target_coords: object = None
-    safety_margin: object = _UNSET
 
 
 def _handle_planner_jobs_status(bridge: BridgeApiFacade, _params: PlannerJobsStatusParams) -> dict[str, object]:
@@ -223,6 +118,24 @@ def _handle_config_optimizer_run(bridge: BridgeApiFacade, params: ConfigOptimize
     res = bridge.config_optimizer_run(normalized)
     bridge.publish_snapshot()
     return sanitize_json_dict({"ok": True, "command": "config_optimizer_run", **res})
+
+
+def _handle_config_optimizer_activate_run(
+    bridge: BridgeApiFacade,
+    params: ConfigOptimizerActivateRunParams,
+) -> dict[str, object]:
+    """Preview (`dry_run=True` default) or activate a stored Config Optimizer run and replan AI."""
+    normalized = validate_co_activate_run_payload(
+        run_id=params.run_id,
+        dry_run=params.dry_run,
+        auto_replan_ai=params.auto_replan_ai,
+        sync=params.sync,
+        trigger_source=params.trigger_source,
+    )
+    res = bridge.config_optimizer_activate_run(normalized)
+    if not normalized["dry_run"]:
+        bridge.publish_snapshot()
+    return sanitize_json_dict({"ok": True, "command": "config_optimizer_activate_run", **res})
 
 
 def _handle_ai_planner_get(bridge: BridgeApiFacade, params: AiPlannerGetParams) -> dict[str, object]:
@@ -310,7 +223,7 @@ def _handle_simulate_combat(bridge: BridgeApiFacade, params: SimulateCombatParam
 
 
 def register_planner_handlers(registry: CommandRegistry[BridgeApiFacade]) -> None:
-    """Register all 11 non-browser planner and combat simulator commands."""
+    """Register all 12 non-browser planner and combat simulator commands."""
     registry.command(
         "planner_jobs_status",
         needs_browser=False,
@@ -353,6 +266,13 @@ def register_planner_handlers(registry: CommandRegistry[BridgeApiFacade]) -> Non
         summary="Start or synchronously execute a Config Optimizer run.",
         params=ConfigOptimizerRunParams,
     )(_handle_config_optimizer_run)
+    registry.command(
+        "config_optimizer_activate_run",
+        needs_browser=False,
+        mutates=True,
+        summary="Preview (dry_run=true default) or re-activate a stored Config Optimizer run with its pins and trigger AI replan.",
+        params=ConfigOptimizerActivateRunParams,
+    )(_handle_config_optimizer_activate_run)
     registry.command(
         "ai_planner_get",
         needs_browser=False,

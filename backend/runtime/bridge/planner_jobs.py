@@ -14,6 +14,7 @@ from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, sanitize_json_dict
 from backend.runtime.bridge._planner_jobs_ai_runner import start_ai_planner_job
 from backend.runtime.bridge._planner_jobs_ai_views import handle_ai_planner_get, handle_ai_planner_run
+from backend.runtime.bridge._planner_jobs_co_activate import handle_config_optimizer_activate_run
 from backend.runtime.bridge._planner_jobs_co_runner import start_config_optimizer_job
 from backend.runtime.bridge._planner_jobs_co_views import (
     handle_config_optimizer_get,
@@ -226,6 +227,16 @@ class PlannerJobService:
     def config_optimizer_run(self, payload: Mapping[str, object]) -> dict[str, object]:
         """Validate and launch a Config Optimizer background or synchronous run."""
         return handle_config_optimizer_run(payload, start_co_fn=self._start_co_job)
+
+    def config_optimizer_activate_run(self, payload: Mapping[str, object]) -> dict[str, object]:
+        """Preview (`dry_run=True` default) or activate a stored Config Optimizer run and replan AI."""
+        return handle_config_optimizer_activate_run(
+            self._ctx,
+            self._names,
+            payload,
+            start_ai_fn=self.start_ai_planner_job,
+            on_publish_snapshot=self._on_publish_snapshot,
+        )
 
     def ai_planner_get(self, payload: Mapping[str, object]) -> dict[str, object]:
         """Return the `ai_planner_get` response including timeline, smelting, adaptive status, and DAG."""

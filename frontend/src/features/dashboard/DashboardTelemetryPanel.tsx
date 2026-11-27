@@ -2,6 +2,7 @@ import React from "react";
 import type {
   CommanderFlowData,
   GateLedgerEventData,
+  SpacePassClaimHoldPayload,
   StarbaseStatusData,
 } from "../../types/api";
 import { finiteNum, fmtInt, fmtRate } from "../../utils/formatters";
@@ -123,6 +124,7 @@ export interface DashboardTelemetryPanelProps {
   latestGate?: GateLedgerEventData | null;
   commanderFlow?: CommanderFlowData | null;
   starbases?: StarbaseStatusData | null;
+  spacePassClaimHold?: SpacePassClaimHoldPayload | null;
 }
 
 function fmtEndHours(val: unknown): string {
@@ -160,6 +162,7 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
   latestGate = null,
   commanderFlow = null,
   starbases = null,
+  spacePassClaimHold = null,
 }) => {
   const gateEntry = normalizeGateEntry(latestGate);
   const flowWakeTitle = commanderFlow?.current_wake_reason || undefined;
@@ -289,6 +292,16 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
             {starbases.account_end_utc} · {fmtEndHours(starbases.end_hours_left)} ·{" "}
             expected starbases {starbases.expected_starbases_at_end ?? "—"} (docked{" "}
             {fmtInt(starbases.docked ?? 0)} · q {fmtInt(starbases.queued ?? 0)})
+          </span>
+        </div>
+      ) : null}
+      {spacePassClaimHold ? (
+        <div className="dash-latest-gate tabular" id="dash-space-pass-hold">
+          <span className="dash-latest-gate-tag">{spacePassClaimHold.held ? "PASS HOLD" : "PASS READY"}</span>
+          <span>
+            {spacePassClaimHold.task_name || "Assistant pack"} · {spacePassClaimHold.reason || "—"}
+            {spacePassClaimHold.latest_claim_utc ? ` · latest claim ${spacePassClaimHold.latest_claim_utc}` : ""}
+            {spacePassClaimHold.dashboard_line ? ` · ${spacePassClaimHold.dashboard_line}` : ""}
           </span>
         </div>
       ) : null}

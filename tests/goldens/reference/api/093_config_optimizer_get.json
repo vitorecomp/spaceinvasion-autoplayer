@@ -32,6 +32,8 @@
      1,
      2
     ],
+    "horizon_objective": "net_ships",
+    "horizon_years": null,
     "manual_planet_configs": {},
     "max_planets": 3,
     "min_fleet_per_planet": {
@@ -82,6 +84,7 @@
     "reserved_floors_by_planet": {},
     "specialization_switch_threshold_pct": 0.5,
     "target_ship_key": "s16",
+    "teleporter_all_planets": false,
     "warehouse_hours_of_production": 24.0
    },
    "reserved_floors": {},
@@ -183,6 +186,8 @@
       1,
       2
      ],
+     "horizon_objective": "net_ships",
+     "horizon_years": null,
      "manual_planet_configs": {},
      "max_planets": 3,
      "min_fleet_per_planet": {
@@ -233,6 +238,7 @@
      "reserved_floors_by_planet": {},
      "specialization_switch_threshold_pct": 0.5,
      "target_ship_key": "s16",
+     "teleporter_all_planets": false,
      "warehouse_hours_of_production": 24.0
     },
     "planet_names": {
@@ -1391,6 +1397,8 @@
     4,
     8
    ],
+   "horizon_objective": "net_ships",
+   "horizon_years": 15,
    "manual_planet_configs": {},
    "max_planets": 11,
    "min_fleet_per_planet": {
@@ -1439,6 +1447,7 @@
    "reserved_floors_by_planet": {},
    "specialization_switch_threshold_pct": 0.5,
    "target_ship_key": "s16",
+   "teleporter_all_planets": true,
    "warehouse_hours_of_production": 24.0
   },
   "job": {
@@ -1490,6 +1499,8 @@
       1,
       2
      ],
+     "horizon_objective": "net_ships",
+     "horizon_years": null,
      "manual_planet_configs": {},
      "max_planets": 3,
      "min_fleet_per_planet": {
@@ -1540,6 +1551,7 @@
      "reserved_floors_by_planet": {},
      "specialization_switch_threshold_pct": 0.5,
      "target_ship_key": "s16",
+     "teleporter_all_planets": false,
      "warehouse_hours_of_production": 24.0
     },
     "reserved_floors": {},

@@ -16,6 +16,7 @@ from backend.db.migrations import BASELINE_REVISION, NO_BACKUP, BackupOption, ge
 from backend.db.queries import (
     query_db_summary,
     query_db_verify,
+    query_latest_assistant_pack_claim_info,
     query_latest_assistant_pack_claim_ts,
     query_newest_snapshot_universe,
 )
@@ -200,6 +201,18 @@ class RuntimeDatabaseGateway(
             "recent_actions": [recent_action_to_dict(a) for a in rec.recent_actions],
             "spy_targets": spy_dicts,
         }
+
+    def get_latest_assistant_pack_claim_info(
+        self,
+        *,
+        now_ts: float | None = None,
+        window_seconds: float = 31.0 * 24.0 * 3600.0,
+    ) -> tuple[float, float | None] | None:
+        """Return `(ts, duration_seconds)` of last executed live `SPACE_PASS_CLAIM` granting an Assistant pack."""
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        since_ts = max(0.0, eff_now - max(0.0, float(window_seconds)))
+        with self._store.session() as session:
+            return query_latest_assistant_pack_claim_info(session, since_ts=since_ts, now_ts=eff_now)
 
     def get_latest_assistant_pack_claim_ts(
         self,

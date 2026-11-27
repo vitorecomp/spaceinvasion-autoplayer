@@ -30,8 +30,9 @@ from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_timers_and_slots,
     hydrate_transport_and_spend_ledgers,
 )
+from backend.runtime.bridge._merchant_window import should_skip_merchant_validation_notif
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
-from backend.runtime.bridge.merchant_status import get_merchant_status, is_merchant_post_end_open_failure
+from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.operator_alerts import notify_speed_bonus_state
 from backend.runtime.bridge.universe_guard import (
     UniverseMismatchError,
@@ -229,6 +230,9 @@ class BridgeLifecycleService:
         if account is not None and str(account).strip():
             ctx.account = str(account).strip()
         msg = resolve_login_gate_message(ctx, exc)
+        from backend.core.instances import resolve_novnc_port
+
+        novnc_port = resolve_novnc_port(ctx.novnc_url)
         record_gate_pause(
             ctx,
             self.persist_runtime_state,
@@ -238,7 +242,7 @@ class BridgeLifecycleService:
             title="Login / Universe Selection Required",
             help_prompt=(
                 "Page refreshes and automation are paused while awaiting manual sign-in. "
-                "Log in and join the target universe in Chrome (noVNC :7900), then click Resume."
+                f"Log in and join the target universe in Chrome (noVNC :{novnc_port}), then click Resume."
             ),
             severity="error",
             category="login_gate",
@@ -289,7 +293,7 @@ class BridgeLifecycleService:
             return None
         if res.executed and res.validated or res.action.kind == "SPECIALIZATION_SPEND":
             return None
-        if res.action.kind == "MERCHANT_TRADE" and is_merchant_post_end_open_failure(
+        if res.action.kind == "MERCHANT_TRADE" and should_skip_merchant_validation_notif(
             get_merchant_status(self._ctx), res, now_ts=time.time()
         ):
             return None

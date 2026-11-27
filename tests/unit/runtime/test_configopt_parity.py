@@ -88,6 +88,8 @@ def _make_state() -> GameState:
 
 def _fast_params(**overrides: object) -> dict[str, object]:
     base: dict[str, object] = {
+        "horizon_years": None,
+        "teleporter_all_planets": False,
         "catalogue_grid_size": 512,
         "catalogue_priority_steps": 2,
         "hill_climb_step_sizes": [1, 2],

@@ -88,7 +88,7 @@ def test_generate_docs_check_passes_with_zero_drift() -> None:
     assert "`planner_mode`" in settings_md
     assert "`min_colony_fields`" in settings_md
     cmd_headings = [line for line in api_md.splitlines() if line.startswith("## `")]
-    assert len(cmd_headings) == 80
+    assert len(cmd_headings) == 81
 
 
 def test_core_docs_have_zero_stale_tokens_and_cover_all_42_tables() -> None:
@@ -135,7 +135,10 @@ def test_docker_backend_builds_ui_into_opt_and_compose_preserves_pg_stats() -> N
         assert (REPO_ROOT / "backend" / "ui" / icon).is_file()
 
     compose = (REPO_ROOT / "podman-compose.yml").read_text(encoding="utf-8")
-    assert "./data/postgres:/var/lib/postgresql/data" in compose
+    assert (
+        "${SPACEINVASION_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data" in compose
+        or "./data/postgres:/var/lib/postgresql/data" in compose
+    )
     assert "shared_preload_libraries=pg_stat_statements" in compose
     assert "pg_stat_statements.track=all" in compose
     assert 'SPACEINVASION_UI_DIR: "/opt/spaceinvasion-ui"' in compose

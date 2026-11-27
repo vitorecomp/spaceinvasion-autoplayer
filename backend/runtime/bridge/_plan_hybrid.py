@@ -256,23 +256,30 @@ def _finalize_hybrid_plan(
         *throttle_actions,
     ]
     pre.extend(plan_teleporter_pair_actions(enriched_state, cfg, existing_plan=pre))
+    m_status = get_merchant_status(ctx, now_ts=now_wall)
     m_acts = plan_merchant_actions(
         enriched_state,
         cfg,
         existing_plan=pre,
-        merchant_status=get_merchant_status(ctx, now_ts=now_wall),
+        merchant_status=m_status,
         ai_plan_result=active_plan_result,
         now_ts=now_wall,
     )
+    sp_status = get_space_pass_status(ctx, now_ts=now_wall)
     sp_acts = plan_space_pass_claim_actions(
-        enriched_state, cfg, space_pass_status=get_space_pass_status(ctx, now_ts=now_wall), now_ts=now_wall
+        enriched_state,
+        cfg,
+        space_pass_status=sp_status,
+        merchant_status=m_status,
+        ai_plan_result=active_plan_result,
+        now_ts=now_wall,
     )
-    spec_act = plan_specialization_action(
-        enriched_state, specialization_status=get_specialization_planner_status(ctx, now_ts=now_wall), now_ts=now_wall
+    spec_status = get_specialization_planner_status(ctx, now_ts=now_wall)
+    spec_act = plan_specialization_action(enriched_state, specialization_status=spec_status, now_ts=now_wall)
+    all_acts = [*pre, *m_acts, *sp_acts, *([spec_act] if spec_act is not None else [])]
+    return dedupe_and_sort_hybrid_actions(
+        enriched_state, hold_hostile_locked_fleet_actions(enriched_state, all_acts, now_ts=now_wall)
     )
-    extra = [spec_act] if spec_act is not None else []
-    filtered = hold_hostile_locked_fleet_actions(enriched_state, [*pre, *m_acts, *sp_acts, *extra], now_ts=now_wall)
-    return dedupe_and_sort_hybrid_actions(enriched_state, filtered)
 
 
 def _persist_hybrid_post_plan_state(
@@ -334,42 +341,34 @@ def review_queue_metal_status(
     gate = evaluate_gate_fn(enriched, ctx.strategy_config)
     in_ai_planner = gate.get("effective_planner_mode") == "ai_planner"
     merged, _ = merge_manual_queue_actions(
-        enriched,
-        [],
-        pending_mq,
-        config=ctx.strategy_config,
-        reconcile_metal_production=not in_ai_planner,
+        enriched, [], pending_mq, config=ctx.strategy_config, reconcile_metal_production=not in_ai_planner
     )
     p_acts = [a for a in merged if a.planet_id == planet.planet_id]
     bf_throttle = next(
         (a for a in p_acts if a.manual_queue_id is None and a.kind == "THROTTLE_BUILDING" and a.target_id == 2),
         None,
     )
-    deferred_metal = next(
-        (
-            a
-            for a in p_acts
-            if a.manual_queue_id is not None and "[Metal production queued after" in str(a.reason or "")
-        ),
-        None,
+    deferred_metal = any(
+        a.manual_queue_id is not None and "[Metal production queued after" in str(a.reason or "") for a in p_acts
     )
     pinned_needs_metal = any(a.manual_queue_id is not None and safe_api_int(a.missing.metal, 0) > 0 for a in p_acts)
-    summary_txt = ""
-    scheduled_pct: int | None = None
+    scheduled_pct = safe_api_int(bf_throttle.target_level, cur_b2_pct) if bf_throttle is not None else None
     if in_ai_planner and pinned_needs_metal:
         summary_txt = "Blast furnace controlled exclusively by AI-Planner (+ 100% Metal overflow guard)"
-    elif bf_throttle is not None:
-        scheduled_pct = safe_api_int(bf_throttle.target_level, cur_b2_pct)
-        if scheduled_pct > 0:
-            summary_txt = f"Metal production scheduled: Blast furnace {cur_b2_pct}% -> {scheduled_pct}%"
-        else:
-            summary_txt = "Blast furnace held at 0% until earlier Pig iron item completes"
-    elif deferred_metal is not None:
+    elif scheduled_pct is not None:
+        summary_txt = (
+            f"Metal production scheduled: Blast furnace {cur_b2_pct}% -> {scheduled_pct}%"
+            if scheduled_pct > 0
+            else "Blast furnace held at 0% until earlier Pig iron item completes"
+        )
+    elif deferred_metal:
         summary_txt = "Metal production queued after earlier Pig iron item completes"
     elif pinned_needs_metal and b2_lvl <= 0:
         summary_txt = "Warning: pinned item needs Metal, and Colony has no Blast furnace (b2=0)"
     elif pinned_needs_metal and cur_b2_pct > 0:
         summary_txt = f"Metal production active (Blast furnace {cur_b2_pct}%)"
+    else:
+        summary_txt = ""
     return {
         "checked": True,
         "planet_id": planet.planet_id,
@@ -392,7 +391,7 @@ def record_manual_queue_metal_review(
     """Compute per-planet Blast furnace Metal production reviews across `queue_items`."""
     if ctx.last_state is None or not queue_items:
         return []
-    seen_pids: list[int] = list(dict.fromkeys(safe_api_int(item.get("planet_id"), 0) for item in queue_items))
+    seen_pids = dict.fromkeys(safe_api_int(item.get("planet_id"), 0) for item in queue_items)
     return [
         review_queue_metal_status(ctx, ledgers, pid, queue_items, evaluate_gate_fn=evaluate_gate_fn)
         for pid in seen_pids

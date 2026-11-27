@@ -18,6 +18,7 @@ from backend.core.hostile_alerts import (
 )
 from backend.core.model import GameState, count_allocated_normal_planets
 from backend.core.planet_limit import PROGRAM_PHASE_LATCH_META_KEY
+from backend.core.starbase_hub_truth import HUB_TRUTH_META_KEY
 from backend.core.target_blocks import is_cant_be_attacked_reason, utc_hour_bounds
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
@@ -27,6 +28,7 @@ from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._hostile_lifecycle import get_enemy_spy_watch_until_ts, get_hostile_impact_cooldowns
+from backend.runtime.bridge._hub_truth import refresh_hub_truth_for_ctx
 from backend.runtime.bridge._ledgers_building_upgrades import get_building_upgrade_status
 from backend.runtime.bridge._ledgers_fleet import observed_fleet_slot_limits
 from backend.runtime.bridge._ledgers_queue_enrich import enrich_active_queues
@@ -223,6 +225,41 @@ def merge_colony_candidates_if_needed(ctx: BridgeContext, state: GameState, cfg:
     return replace(state, raid_targets=tuple(ordered_rt)) if added_any else state
 
 
+def _attach_starbase_value_weights(
+    ctx: BridgeContext,
+    state: GameState,
+    existing_rs: object,
+    base_rs: dict[str, object],
+) -> None:
+    """Attach program-phase latch, fast hub-truth weights, and fallback Starbase valuation weights."""
+    pre_enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
+    if sync_program_phase_latch(ctx, pre_enriched, ctx.strategy_config):
+        base_rs[PROGRAM_PHASE_LATCH_META_KEY] = True
+    else:
+        base_rs.pop(PROGRAM_PHASE_LATCH_META_KEY, None)
+    latch_state = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
+    sb_weights: dict[str, float] | None = None
+    hub_truth = refresh_hub_truth_for_ctx(ctx, latch_state)
+    if hub_truth is not None:
+        base_rs[HUB_TRUTH_META_KEY] = hub_truth
+        raw_ht_w = hub_truth.get("weights")
+        sb_weights = coerce_resource_weights(raw_ht_w if isinstance(raw_ht_w, Mapping) else None)
+    else:
+        base_rs.pop(HUB_TRUTH_META_KEY, None)
+    if sb_weights is None and str(ctx.strategy_config.planner_valuation or "starbase").strip().lower() == "starbase":
+        ai_rec = get_active_ai_planner(ctx)
+        if isinstance(ai_rec, Mapping):
+            ai_sum = ai_rec.get("summary")
+            if not isinstance(ai_sum, Mapping) and isinstance(ai_res := ai_rec.get("result"), Mapping):
+                ai_sum = ai_res.get("summary")
+            if isinstance(ai_sum, Mapping):
+                sb_weights = coerce_resource_weights(ai_sum.get("prices"))
+    if sb_weights:
+        base_rs[STARBASE_VALUE_WEIGHTS_META_KEY] = sb_weights
+    else:
+        base_rs.pop(STARBASE_VALUE_WEIGHTS_META_KEY, None)
+
+
 def attach_raid_stats(
     ctx: BridgeContext,
     state: GameState,
@@ -295,24 +332,7 @@ def attach_raid_stats(
         base_rs[ESCAPE_RECALL_CONFIRM_PENDING_META_KEY] = True
     else:
         base_rs.pop(ESCAPE_RECALL_CONFIRM_PENDING_META_KEY, None)
-    sb_weights: dict[str, float] | None = None
-    if str(ctx.strategy_config.planner_valuation or "starbase").strip().lower() == "starbase":
-        ai_rec = get_active_ai_planner(ctx)
-        if isinstance(ai_rec, Mapping):
-            ai_sum = ai_rec.get("summary")
-            if not isinstance(ai_sum, Mapping) and isinstance(ai_res := ai_rec.get("result"), Mapping):
-                ai_sum = ai_res.get("summary")
-            if isinstance(ai_sum, Mapping):
-                sb_weights = coerce_resource_weights(ai_sum.get("prices"))
-    if sb_weights:
-        base_rs[STARBASE_VALUE_WEIGHTS_META_KEY] = sb_weights
-    else:
-        base_rs.pop(STARBASE_VALUE_WEIGHTS_META_KEY, None)
-    pre_enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
-    if sync_program_phase_latch(ctx, pre_enriched, ctx.strategy_config):
-        base_rs[PROGRAM_PHASE_LATCH_META_KEY] = True
-    else:
-        base_rs.pop(PROGRAM_PHASE_LATCH_META_KEY, None)
+    _attach_starbase_value_weights(ctx, state, existing_rs, base_rs)
     enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
     enriched = merge_colony_candidates_if_needed(ctx, enriched, ctx.strategy_config)
     return enrich_active_queues(ctx, enriched, on_persist_runtime_state=on_persist_runtime_state)

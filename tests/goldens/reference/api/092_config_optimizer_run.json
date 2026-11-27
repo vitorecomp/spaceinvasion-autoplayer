@@ -12,7 +12,9 @@
     "hill_climb_step_sizes": [
      1,
      2
-    ]
+    ],
+    "horizon_years": null,
+    "teleporter_all_planets": false
    },
    "sync": true
   },
@@ -135,6 +137,8 @@
      1,
      2
     ],
+    "horizon_objective": "net_ships",
+    "horizon_years": null,
     "manual_planet_configs": {},
     "max_planets": 3,
     "min_fleet_per_planet": {
@@ -185,6 +189,7 @@
     "reserved_floors_by_planet": {},
     "specialization_switch_threshold_pct": 0.5,
     "target_ship_key": "s16",
+    "teleporter_all_planets": false,
     "warehouse_hours_of_production": 24.0
    },
    "planet_names": {

@@ -12,6 +12,7 @@ import sys
 import time
 from urllib.parse import parse_qs, urlparse
 
+from backend.core.instances import build_runtime_instance_meta, resolve_api_port
 from backend.core.redaction import format_clean_error
 from backend.runtime.api._http_helpers import (
     HttpApiBridge,
@@ -109,6 +110,25 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:
         return
 
+    def _build_dashboard_instance_meta(self, dash_body: Mapping[str, object]) -> dict[str, object] | None:
+        state_obj = dash_body.get("state")
+        uni_obj = dash_body.get("universe_status")
+        health_obj = dash_body.get("health")
+        raw_uid = state_obj.get("universe_id") if isinstance(state_obj, Mapping) else None
+        uid = int(raw_uid) if isinstance(raw_uid, int) and not isinstance(raw_uid, bool) and raw_uid > 0 else None
+        uname = str(uni_obj.get("universe_name") or "").strip() if isinstance(uni_obj, Mapping) else ""
+        novnc_raw = dash_body.get("novnc_url") or (
+            health_obj.get("novnc_url") if isinstance(health_obj, Mapping) else None
+        )
+        novnc_url = str(novnc_raw).strip() if novnc_raw else None
+        bound_port = int(self.server.server_address[1]) if isinstance(self.server, ThreadingHTTPServer) else 8787
+        return build_runtime_instance_meta(
+            api_port=resolve_api_port(fallback=bound_port),
+            novnc_url=novnc_url,
+            universe_id=uid,
+            universe_name=uname,
+        )
+
     def _dispatch_get(self, path: str, query: str) -> None:
         if path in UI_ASSETS:
             filename, ctype = UI_ASSETS[path]
@@ -158,7 +178,11 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
                 )
             else:
                 dash_body = self.bridge.dashboard(refresh=ref)
-            self._send_json(HTTPStatus.OK, {**dash_body, **ui_assets})
+            extra_meta = self._build_dashboard_instance_meta(dash_body)
+            payload_out = {**dash_body, **ui_assets}
+            if extra_meta is not None:
+                payload_out["instance_meta"] = extra_meta
+            self._send_json(HTTPStatus.OK, payload_out)
             return
         if path == "/state":
             qs = parse_qs(query)

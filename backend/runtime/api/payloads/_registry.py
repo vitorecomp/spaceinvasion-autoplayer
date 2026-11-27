@@ -64,6 +64,7 @@ from backend.runtime.api.payloads.dashboard import (
     UniverseStatusData,
 )
 from backend.runtime.api.payloads.gate import GateLedgerEventData
+from backend.runtime.api.payloads.instances import InstanceEntryData, InstanceMetaData
 from backend.runtime.api.payloads.intel import (
     ColonyAttemptCoordStats,
     ColonyAttemptItem,
@@ -104,6 +105,7 @@ from backend.runtime.api.payloads.planners import (
 )
 from backend.runtime.api.payloads.research import CancelResearchInspection, CancelResearchResponse
 from backend.runtime.api.payloads.space_pass import (
+    SpacePassClaimHoldPayload,
     SpacePassClaimInspection,
     SpacePassClaimResponse,
     SpacePassControlPayload,
@@ -180,6 +182,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     SpacePassRuntimePayload,
     SpacePassControlPayload,
     SpacePassTaskPayload,
+    SpacePassClaimHoldPayload,
     SpacePassStatusPayload,
     SpacePassClaimInspection,
     SpacePassClaimResponse,
@@ -268,6 +271,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     EventCalendarData,
     UniverseStatusData,
     CommanderFlowData,
+    InstanceEntryData,
+    InstanceMetaData,
     DashboardPayload,
     FeedbackState,
     SettingOptionPayload,

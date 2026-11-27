@@ -18,6 +18,7 @@ from backend.runtime.bridge._helpers_sig import compute_ui_assets_state, dashboa
 from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._lifecycle_gates import get_latest_gate_event, sync_gate_resuming_state
 from backend.runtime.bridge._space_pass import get_space_pass_status
+from backend.runtime.bridge._space_pass_hold import attach_space_pass_claim_hold
 from backend.runtime.bridge._views_cache import (
     resolve_cached_action_graph_for_dashboard,
     resolve_cached_plan_for_dashboard,
@@ -43,12 +44,12 @@ from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
 _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
     (
-        "state config plan action_graph building_resource_requests manual_queue notifications "
-        "transmitter_status building_upgrades synth_status universe_status game_statistics "
-        "starbases space_pass_status specialization merchant_status teleporter operator_alerts latest_gate "
-        "galaxy_sweep universe_research_max current_hourly_production loot_recycle_summary "
-        "optimizer_summary config_optimizer_goals buildings_eta planet_economies furnace_toggles_24h "
-        "commander_flow combat ranking db_summary planner_status custom_planet_names"
+        "state config plan action_graph building_resource_requests manual_queue notifications transmitter_status "
+        "building_upgrades synth_status universe_status game_statistics starbases space_pass_status specialization "
+        "merchant_status teleporter operator_alerts latest_gate galaxy_sweep universe_research_max "
+        "current_hourly_production loot_recycle_summary optimizer_summary config_optimizer_goals buildings_eta "
+        "planet_economies furnace_toggles_24h commander_flow combat ranking db_summary "
+        "planner_status custom_planet_names"
     ).split()
 )
 
@@ -69,9 +70,7 @@ def _assemble_dashboard_envelope(
     current_url: object,
 ) -> dict[str, object]:
     tm_status = (
-        hooks.on_get_transmitter_status()
-        if hooks.on_get_transmitter_status is not None
-        else dict(ctx.transmitter_state_mem)
+        hooks.on_get_transmitter_status() if hooks.on_get_transmitter_status else dict(ctx.transmitter_state_mem)
     )
     bu_status = (
         hooks.on_get_building_upgrade_status()
@@ -84,20 +83,20 @@ def _assemble_dashboard_envelope(
         if hooks.on_get_game_statistics is not None
         else (dict(ctx.game_statistics_mem) if isinstance(ctx.game_statistics_mem, Mapping) else None)
     )
-    sw_state = (
-        hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state is not None else dict(ctx.galaxy_sweep_mem)
-    )
+    sw_state = hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state else dict(ctx.galaxy_sweep_mem)
     ai_rec = hooks.on_get_active_ai_planner() if hooks.on_get_active_ai_planner is not None else ctx.active_ai_cache
     raw_ai_sum = ai_rec.get("summary") if isinstance(ai_rec, Mapping) else None
     ai_sum = raw_ai_sum if isinstance(raw_ai_sum, Mapping) else None
+    m_pub_status = get_merchant_public_status(ctx)
+    sp_status = get_space_pass_status(ctx)
+    attach_space_pass_claim_hold(ctx, dash_state, ai_rec=ai_rec, merchant_status=m_pub_status, sp_status=sp_status)
     sync_gate_resuming_state(ctx)
+    health = build_dashboard_embedded_health(ctx, port_open=port_open, in_game=in_game, current_url=current_url)
     return sanitize_json_dict(
         {
             "ok": True,
             "server_boot_id": SERVER_BOOT_ID,
-            "health": build_dashboard_embedded_health(
-                ctx, port_open=port_open, in_game=in_game, current_url=current_url
-            ),
+            "health": health,
             "bot_control": dict(ctx.bot_control),
             "custom_planet_names": dict(custom_names),
             "planner_mode": eff_mode,
@@ -113,10 +112,10 @@ def _assemble_dashboard_envelope(
             "synth_status": synth_status,
             "universe_status": get_universe_status(ctx),
             "alien_status": get_alien_status(ctx),
-            "merchant_status": get_merchant_public_status(ctx),
+            "merchant_status": m_pub_status,
             "game_statistics": game_stats,
             "starbases": summarize_starbases(dash_state, ctx.strategy_config, ai_planner_summary=ai_sum),
-            "space_pass_status": get_space_pass_status(ctx),
+            "space_pass_status": sp_status,
             "specialization": get_specialization_dashboard_status(ctx),
             "teleporter": get_teleporter_status(ctx),
             "operator_alerts": get_operator_alerts_status(ctx),
