@@ -10,6 +10,7 @@ from typing import Protocol, runtime_checkable
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.model import normalize_planet_type
 from backend.planner._slot_saturation import is_slot_saturation_enabled
+from backend.planner.config_optimizer._horizon_report import execute_horizon_optimizer
 from backend.planner.config_optimizer._protocols import (
     PlanetLike,
     as_int_dict,
@@ -115,12 +116,19 @@ def _prepare_normalized_config(
     return cfg, misc_by_slot_int
 
 
+def _effective_misc_levels(cfg: Mapping[str, object]) -> dict[str, int]:
+    misc = as_int_dict(cfg["misc_building_levels"])
+    if cfg.get("horizon_years") is not None and bool(cfg.get("teleporter_all_planets", True)):
+        misc["b18"] = max(1, misc.get("b18", 0))
+    return misc
+
+
 def _build_roster_and_research(
     state: OptimizerStateLike,
     cfg: Mapping[str, object],
     misc_by_slot_int: Mapping[int, Mapping[str, int]],
     universe_research_max: Mapping[str, int] | None,
-) -> PreparedInputs:
+) -> tuple[PreparedInputs, dict[str, int]]:
     owned_normal: list[PlanetLike] = [
         p for p in (state.planets or ()) if normalize_planet_type(p.planet_type) == "normal"
     ]
@@ -140,7 +148,7 @@ def _build_roster_and_research(
     uni_max = {key: max(own_researches[key], max(0, coerce_int(uni_src.get(key, 0), 0))) for key in own_researches}
     min_fleet = as_int_dict(cfg["min_fleet_per_planet"])
     opt_max = as_int_dict(cfg["optimized_building_max_levels"])
-    misc_lvls = as_int_dict(cfg["misc_building_levels"])
+    misc_lvls = _effective_misc_levels(cfg)
     required_research = research_requirements(
         [
             map_str(cfg, "target_ship_key", "s16"),
@@ -154,15 +162,18 @@ def _build_roster_and_research(
         uni_max, own_researches, required_research, map_float(cfg, "research_percent_of_universe_max", 100.0)
     )
     planned_levels = {map_str(row, "key", ""): map_int(row, "planned_level", 0) for row in planned_rows}
-    return PreparedInputs(roster_planets, len(owned_normal), own_researches, uni_max, planned_rows, planned_levels)
+    return (
+        PreparedInputs(roster_planets, len(owned_normal), own_researches, uni_max, planned_rows, planned_levels),
+        required_research,
+    )
 
 
-def _build_production_model(
+def _build_planet_plans_for_run(
     state: OptimizerStateLike,
     cfg: Mapping[str, object],
     misc_by_slot_int: Mapping[int, Mapping[str, int]],
     prepared: PreparedInputs,
-) -> tuple[float, list[dict[str, object]], EmpireProductionModel]:
+) -> tuple[float, dict[str, object], list[dict[str, object]]]:
     speedup = _resolve_speedup(state, cfg)
     acct_ctx: dict[str, object] = {
         "speedup_factor": speedup,
@@ -174,7 +185,7 @@ def _build_production_model(
         prepared.roster_planets,
         owned_count=prepared.owned_count,
         optimized_max_levels=opt_max,
-        misc_levels=as_int_dict(cfg["misc_building_levels"]),
+        misc_levels=_effective_misc_levels(cfg),
         misc_levels_by_slot=misc_by_slot_int,
         min_fleet=as_int_dict(cfg["min_fleet_per_planet"]),
         central_planet_slot=map_int(cfg, "central_planet_slot", 1),
@@ -195,25 +206,32 @@ def _build_production_model(
         opt_max,
         allow_demolition=bool(cfg["allow_demolition"]),
     )
-    annotate_planet_plans_solar_config(
-        planet_plans,
-        cfg,
-        r2_energy_tech=map_int(acct_ctx, "r2_energy_tech", 0),
-    )
-    planet_contexts: list[dict[str, object]] = [
+    annotate_planet_plans_solar_config(planet_plans, cfg, r2_energy_tech=map_int(acct_ctx, "r2_energy_tech", 0))
+    return speedup, acct_ctx, planet_plans
+
+
+def _build_production_model(
+    state: OptimizerStateLike,
+    cfg: Mapping[str, object],
+    misc_by_slot_int: Mapping[int, Mapping[str, int]],
+    prepared: PreparedInputs,
+) -> tuple[float, list[dict[str, object]], EmpireProductionModel]:
+    speedup, acct_ctx, planet_plans = _build_planet_plans_for_run(state, cfg, misc_by_slot_int, prepared)
+    opt_max = as_int_dict(cfg["optimized_building_max_levels"])
+    p_ctxs: list[dict[str, object]] = [
         {
             **acct_ctx,
-            "slot_index": plan["slot_index"],
-            "planet_id": plan["planet_id"],
-            "coords": plan["coords"],
-            "planet_status": plan["planet_status"],
-            "planet_temperature_c": plan["temperature_c"],
+            "slot_index": p["slot_index"],
+            "planet_id": p["planet_id"],
+            "coords": p["coords"],
+            "planet_status": p["planet_status"],
+            "planet_temperature_c": p["temperature_c"],
         }
-        for plan in planet_plans
+        for p in planet_plans
     ]
     model = EmpireProductionModel(
         planet_plans,
-        planet_contexts,
+        p_ctxs,
         optimized_keys=tuple(opt_max),
         target_ship_key=map_str(cfg, "target_ship_key", "s16"),
         month_days=map_float(cfg, "production_month_days", 30.0),
@@ -318,7 +336,23 @@ def run_config_optimizer(
         progress_cb("preparing", 0.02)
 
     cfg, misc_by_slot_int = _prepare_normalized_config(params, planet_names)
-    prepared = _build_roster_and_research(state, cfg, misc_by_slot_int, universe_research_max)
+    prepared, required_research = _build_roster_and_research(state, cfg, misc_by_slot_int, universe_research_max)
+    if cfg.get("horizon_years") is not None:
+        speedup, _acct_ctx, planet_plans = _build_planet_plans_for_run(state, cfg, misc_by_slot_int, prepared)
+        result = execute_horizon_optimizer(
+            t0=t0,
+            cfg=cfg,
+            speedup=speedup,
+            prepared=prepared,
+            planet_plans=planet_plans,
+            required_research=required_research,
+            previous_result=previous_result,
+            progress_cb=progress_cb,
+        )
+        if progress_cb is not None:
+            progress_cb("completed", 1.0)
+        return result
+
     speedup, planet_plans, production_model = _build_production_model(state, cfg, misc_by_slot_int, prepared)
 
     if progress_cb is not None:

@@ -21,8 +21,11 @@ from backend.planner.config_optimizer.constants import (
     _SPECIALIZATION_ALIASES,
     _UPPER_PARAM_ALIASES,
     DEFAULT_CONFIG_OPTIMIZER_PARAMS,
+    HORIZON_YEARS_MAX,
+    HORIZON_YEARS_MIN,
     MAX_PLANET_NAME_LENGTH,
     SPECIALIZATION_ALLOWED_BUILDINGS,
+    VALID_HORIZON_OBJECTIVES,
     VALID_PLANET_SPECIALIZATIONS,
 )
 
@@ -262,13 +265,61 @@ def _apply_param_override(merged: dict[str, object], key: str, raw_val: object) 
         merged[key] = raw_val
 
 
+def normalize_horizon_years(raw: object) -> int | None:
+    """Normalize ``horizon_years`` (`None` or `0` = legacy steady-state; integer `1..50` = horizon mode)."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        raise ValueError("horizon_years must be None, 0, or an integer between 1 and 50")
+    if isinstance(raw, float):
+        if not math.isfinite(raw) or int(raw) != raw:
+            raise ValueError(f"horizon_years must be an integer between {HORIZON_YEARS_MIN} and {HORIZON_YEARS_MAX}")
+        val = int(raw)
+    elif isinstance(raw, int):
+        val = raw
+    elif isinstance(raw, str):
+        txt = raw.strip().lower()
+        if txt in ("", "none", "null", "off", "unbounded"):
+            return None
+        try:
+            val = int(txt)
+        except ValueError as exc:
+            raise ValueError(f"Invalid horizon_years {raw!r}: expected None, 0, or 1..{HORIZON_YEARS_MAX}") from exc
+    else:
+        raise ValueError(f"Invalid horizon_years {raw!r}: expected None, 0, or 1..{HORIZON_YEARS_MAX}")
+    if val == 0:
+        return None
+    if val < HORIZON_YEARS_MIN or val > HORIZON_YEARS_MAX:
+        raise ValueError(f"horizon_years must be between {HORIZON_YEARS_MIN} and {HORIZON_YEARS_MAX} (or 0/None)")
+    return val
+
+
+def normalize_horizon_objective(raw: object) -> str:
+    """Normalize ``horizon_objective`` into ``'net_ships'`` (Obj A) or ``'end_rate'`` (Obj B)."""
+    if raw is None or raw == "":
+        return "net_ships"
+    txt = str(raw).strip().lower()
+    aliases = {
+        "a": "net_ships",
+        "net": "net_ships",
+        "net_ships": "net_ships",
+        "b": "end_rate",
+        "rate": "end_rate",
+        "end_rate": "end_rate",
+    }
+    mapped = aliases.get(txt)
+    if mapped not in VALID_HORIZON_OBJECTIVES:
+        raise ValueError(f"Invalid horizon_objective {raw!r}: choose one of {VALID_HORIZON_OBJECTIVES}")
+    return mapped
+
+
 def _normalize_params(raw_params: Mapping[str, object] | None) -> dict[str, object]:
     """Merge user/DB parameter overrides onto ``DEFAULT_CONFIG_OPTIMIZER_PARAMS``."""
     merged: dict[str, object] = copy.deepcopy(DEFAULT_CONFIG_OPTIMIZER_PARAMS)
     if isinstance(raw_params, Mapping):
         for raw_key, raw_val in raw_params.items():
             key = _UPPER_PARAM_ALIASES.get(str(raw_key), str(raw_key))
-            if raw_val is None and key in merged:
+            if raw_val is None and key in merged and key != "horizon_years":
                 continue
             _apply_param_override(merged, key, raw_val)
 
@@ -301,6 +352,9 @@ def _normalize_params(raw_params: Mapping[str, object] | None) -> dict[str, obje
     merged["preserve_previous_specializations"] = bool(merged.get("preserve_previous_specializations", True))
     merged["ai_slot_saturation_enabled"] = safe_cfg_bool(merged.get("ai_slot_saturation_enabled"), True)
     merged["ai_accelerator_payback_enabled"] = safe_cfg_bool(merged.get("ai_accelerator_payback_enabled"), True)
+    merged["horizon_years"] = normalize_horizon_years(merged.get("horizon_years"))
+    merged["horizon_objective"] = normalize_horizon_objective(merged.get("horizon_objective"))
+    merged["teleporter_all_planets"] = safe_cfg_bool(merged.get("teleporter_all_planets"), True)
     merged["specialization_switch_threshold_pct"] = (
         max(0.0, min(100.0, raw_thresh)) if math.isfinite(raw_thresh) else 0.5
     )

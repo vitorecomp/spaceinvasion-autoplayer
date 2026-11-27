@@ -111,6 +111,7 @@ from backend.runtime.api.payloads.research import (
     CancelResearchResponse,
 )
 from backend.runtime.api.payloads.space_pass import (
+    SpacePassClaimHoldPayload,
     SpacePassClaimInspection,
     SpacePassClaimResponse,
     SpacePassControlPayload,
@@ -265,6 +266,7 @@ __all__ = [
     "ShipLedgerPayload",
     "ShipLedgerShipCount",
     "ShipLedgerSummary",
+    "SpacePassClaimHoldPayload",
     "SpacePassClaimInspection",
     "SpacePassClaimResponse",
     "SpacePassControlPayload",

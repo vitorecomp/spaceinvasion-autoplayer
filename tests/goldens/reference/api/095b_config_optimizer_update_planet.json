@@ -36,6 +36,8 @@
      1,
      2
     ],
+    "horizon_objective": "net_ships",
+    "horizon_years": null,
     "manual_planet_configs": {
      "20003": {
       "auto_warehouses": false,
@@ -102,6 +104,7 @@
     "reserved_floors_by_planet": {},
     "specialization_switch_threshold_pct": 0.5,
     "target_ship_key": "s16",
+    "teleporter_all_planets": false,
     "warehouse_hours_of_production": 24.0
    },
    "reserved_floors": {},
@@ -203,6 +206,8 @@
       1,
       2
      ],
+     "horizon_objective": "net_ships",
+     "horizon_years": null,
      "manual_planet_configs": {
       "20003": {
        "auto_warehouses": false,
@@ -269,6 +274,7 @@
      "reserved_floors_by_planet": {},
      "specialization_switch_threshold_pct": 0.5,
      "target_ship_key": "s16",
+     "teleporter_all_planets": false,
      "warehouse_hours_of_production": 24.0
     },
     "planet_names": {
@@ -1509,6 +1515,8 @@
      1,
      2
     ],
+    "horizon_objective": "net_ships",
+    "horizon_years": null,
     "manual_planet_configs": {
      "20003": {
       "auto_warehouses": false,
@@ -1575,6 +1583,7 @@
     "reserved_floors_by_planet": {},
     "specialization_switch_threshold_pct": 0.5,
     "target_ship_key": "s16",
+    "teleporter_all_planets": false,
     "warehouse_hours_of_production": 24.0
    },
    "planet_names": {

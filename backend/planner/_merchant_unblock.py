@@ -6,8 +6,14 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 
 from backend.core.config import StrategyConfig
+from backend.core.merchant_status import MERCHANT_OVER_CAP_PROBE_TAG
 from backend.core.model import GameState, PlanetState, PlannedAction
-from backend.parsing.trade import TRADE_RES_KEY_TO_ID, TRADE_RES_LABELS, encode_merchant_target_id
+from backend.parsing.trade import (
+    TRADE_RES_KEY_TO_ID,
+    TRADE_RES_LABELS,
+    encode_merchant_target_id,
+    expected_trade_receive,
+)
 from backend.planner._merchant_inflow import (
     ALL_RESOURCE_KEYS,
     action_queue_free_within_horizon,
@@ -73,9 +79,6 @@ def _unblock_single_leg(
         )
         if give_amt <= 0 or recv_amt < missing_amt:
             continue
-        other_missing = any(remaining_missing[k] > 0 for k in ALL_RESOURCE_KEYS if k != to_key)
-        if spice_value_fraction(from_key, give_amt, rates) < min_unblock_spice and other_missing:
-            continue
         spare_by_key[from_key] = max(0, avail_spare - give_amt)
         virtual_stock[from_key] = max(0, virtual_stock[from_key] - give_amt)
         virtual_stock[to_key] += recv_amt
@@ -96,6 +99,56 @@ def _unblock_single_leg(
     return None
 
 
+def _stage_unblock_step(
+    planet: PlanetState,
+    *,
+    act: PlannedAction,
+    target_keys: tuple[str, ...],
+    spare_by_key: dict[str, int],
+    virtual_stock: dict[str, int],
+    rates: Mapping[str, float],
+    min_unblock_spice: Fraction,
+    multi_source: bool,
+    storage_cap_ratio: float,
+    max_step_trades: int,
+) -> tuple[list[PlannedAction], dict[str, int], dict[str, int]] | None:
+    """Stage all missing-resource legs for `act`; commit only if EVERY leg resolves within `max_step_trades`."""
+    remaining_missing = {k: res_amount(act.missing, k) for k in ALL_RESOURCE_KEYS}
+    ordered_targets = sorted(
+        [k for k in target_keys if remaining_missing[k] > 0],
+        key=lambda k: (-spice_value(k, float(remaining_missing[k]), rates), TRADE_RES_KEY_TO_ID[k]),
+    )
+    if not ordered_targets or len(ordered_targets) > max_step_trades:
+        return None
+    tmp_spare = dict(spare_by_key)
+    tmp_vstock = dict(virtual_stock)
+    tmp_rem = dict(remaining_missing)
+    act_label = _format_action_label(act)
+    step_trades: list[PlannedAction] = []
+    for to_key in ordered_targets:
+        if len(step_trades) >= max_step_trades or not any(tmp_spare.values()):
+            return None
+        trade = _unblock_single_leg(
+            planet,
+            act_label=act_label,
+            to_key=to_key,
+            missing_amt=tmp_rem[to_key],
+            remaining_missing=tmp_rem,
+            spare_by_key=tmp_spare,
+            virtual_stock=tmp_vstock,
+            rates=rates,
+            min_unblock_spice=min_unblock_spice,
+            multi_source=multi_source,
+            storage_cap_ratio=storage_cap_ratio,
+        )
+        if trade is None:
+            return None
+        step_trades.append(trade)
+    if any(v > 0 for v in tmp_rem.values()):
+        return None
+    return step_trades, tmp_spare, tmp_vstock
+
+
 def emit_unblock_trades(
     state: GameState,
     planets: Sequence[PlanetState],
@@ -112,7 +165,7 @@ def emit_unblock_trades(
     unblock_min_give: int,
     storage_cap_ratio: float,
 ) -> list[PlannedAction]:
-    """Emit P1 unblock trades (multi-resource with 10-min queue gate, or legacy Pig-iron-only)."""
+    """Emit P1 unblock trades only when every missing leg of the waiting step is covered in the plan."""
     actions: list[PlannedAction] = []
     min_unblock_spice = spice_value_fraction("pig_iron", unblock_min_give, rates)
     spice_reserve = max(0, int(cfg.merchant_spice_reserve))
@@ -150,28 +203,86 @@ def emit_unblock_trades(
                 shipyard_rem_by_pid=ship_rem,
             ):
                 continue
-            act_label = _format_action_label(act)
-            remaining_missing = {k: res_amount(act.missing, k) for k in ALL_RESOURCE_KEYS}
-            ordered_targets = sorted(
-                [k for k in target_keys if remaining_missing[k] > 0],
-                key=lambda k: (-spice_value(k, float(remaining_missing[k]), rates), TRADE_RES_KEY_TO_ID[k]),
+            staged = _stage_unblock_step(
+                planet,
+                act=act,
+                target_keys=target_keys,
+                spare_by_key=spare_by_key,
+                virtual_stock=virtual_stocks[pid],
+                rates=rates,
+                min_unblock_spice=min_unblock_spice,
+                multi_source=multi_source,
+                storage_cap_ratio=storage_cap_ratio,
+                max_step_trades=max_trades - len(actions),
             )
-            for to_key in ordered_targets:
-                if len(actions) >= max_trades or not any(spare_by_key.values()):
-                    break
-                trade = _unblock_single_leg(
-                    planet,
-                    act_label=act_label,
-                    to_key=to_key,
-                    missing_amt=remaining_missing[to_key],
-                    remaining_missing=remaining_missing,
-                    spare_by_key=spare_by_key,
-                    virtual_stock=virtual_stocks[pid],
-                    rates=rates,
-                    min_unblock_spice=min_unblock_spice,
-                    multi_source=multi_source,
-                    storage_cap_ratio=storage_cap_ratio,
-                )
-                if trade is not None:
-                    actions.append(trade)
+            if staged is None:
+                continue
+            step_trades, spare_by_key, next_vstock = staged
+            virtual_stocks[pid].update(next_vstock)
+            actions.extend(step_trades)
     return actions
+
+
+def build_over_cap_probe_action(
+    planets: Sequence[PlanetState],
+    cfg: StrategyConfig,
+    *,
+    p01_needs: Mapping[int, Mapping[str, int]],
+    rates: Mapping[str, float],
+    virtual_stocks: dict[int, dict[str, int]],
+    hold_all: bool,
+) -> PlannedAction | None:
+    """Emit one small P1 probe when a resource already sits at/above storage cap and over-cap support is unprobed."""
+    floors = {
+        "pig_iron": max(0, int(cfg.merchant_pig_floor)),
+        "metal": 0,
+        "kryptonite": 0,
+        "spice": max(0, int(cfg.merchant_spice_reserve)),
+    }
+    for planet in planets:
+        pid = int(planet.planet_id)
+        vstock = virtual_stocks.get(pid, {})
+        needs = p01_needs.get(pid, {})
+        over_cap_keys = [
+            k
+            for k in ALL_RESOURCE_KEYS
+            if res_amount(planet.storage, k) > 0 and vstock.get(k, 0) >= res_amount(planet.storage, k)
+        ]
+        if not over_cap_keys:
+            continue
+        donors = sorted(
+            [
+                k
+                for k in ALL_RESOURCE_KEYS
+                if k not in over_cap_keys
+                and (k != "pig_iron" or not hold_all)
+                and (vstock.get(k, 0) - max(0, int(needs.get(k, 0))) - floors[k]) > 0
+            ],
+            key=lambda k: (0 if k != "spice" else 1, -vstock.get(k, 0), TRADE_RES_KEY_TO_ID[k]),
+        )
+        for to_key in over_cap_keys:
+            to_id = TRADE_RES_KEY_TO_ID[to_key]
+            for from_key in donors:
+                from_id = TRADE_RES_KEY_TO_ID[from_key]
+                avail = vstock[from_key] - max(0, int(needs.get(from_key, 0))) - floors[from_key]
+                want_give = give_needed_for_receive(500, float(rates[from_key]), float(rates[to_key]))
+                give_amt = want_give if avail >= want_give else avail
+                recv_amt = expected_trade_receive(give_amt, from_id, to_id, rates) if give_amt > 0 else 0
+                if give_amt <= 0 or recv_amt < 50:
+                    continue
+                vstock[from_key] = max(0, vstock[from_key] - give_amt)
+                vstock[to_key] += recv_amt
+                flab, tlab = TRADE_RES_LABELS[from_id], TRADE_RES_LABELS[to_id]
+                return PlannedAction(
+                    priority="P1",
+                    kind="MERCHANT_TRADE",
+                    planet_id=pid,
+                    planet_coords=planet.coords,
+                    target_id=encode_merchant_target_id(from_id, to_id),
+                    target_name=f"{flab} -> {tlab} {MERCHANT_OVER_CAP_PROBE_TAG}",
+                    target_level=give_amt,
+                    cost=resources_for_key(from_key, give_amt),
+                    reason=f"Merchant: {give_amt:,} {flab} -> {recv_amt:,} {tlab} at [{planet.coords}] {MERCHANT_OVER_CAP_PROBE_TAG}",
+                    executable_now=True,
+                )
+    return None

@@ -30,8 +30,9 @@ from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_timers_and_slots,
     hydrate_transport_and_spend_ledgers,
 )
+from backend.runtime.bridge._merchant_window import should_skip_merchant_validation_notif
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
-from backend.runtime.bridge.merchant_status import get_merchant_status, is_merchant_post_end_open_failure
+from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.operator_alerts import notify_speed_bonus_state
 from backend.runtime.bridge.universe_guard import (
     UniverseMismatchError,
@@ -289,7 +290,7 @@ class BridgeLifecycleService:
             return None
         if res.executed and res.validated or res.action.kind == "SPECIALIZATION_SPEND":
             return None
-        if res.action.kind == "MERCHANT_TRADE" and is_merchant_post_end_open_failure(
+        if res.action.kind == "MERCHANT_TRADE" and should_skip_merchant_validation_notif(
             get_merchant_status(self._ctx), res, now_ts=time.time()
         ):
             return None

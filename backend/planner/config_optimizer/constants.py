@@ -28,12 +28,15 @@ VALID_PLANET_SPECIALIZATIONS: tuple[str, ...] = (
     "spice_shipyard",
 )
 SPECIALIZATION_ALLOWED_BUILDINGS: dict[str, frozenset[str]] = {
-    "metal": frozenset({"b1", "b2", "b5"}),
-    "kryptonite": frozenset({"b3", "b5"}),
-    "spice": frozenset({"b4", "b5"}),
+    "metal": frozenset({"b1", "b2", "b5", "b17"}),
+    "kryptonite": frozenset({"b3", "b5", "b17"}),
+    "spice": frozenset({"b4", "b5", "b17"}),
     "shipyard": frozenset({"b9", "b17", "b5"}),
     "spice_shipyard": frozenset({"b4", "b5", "b9", "b17"}),
 }
+HORIZON_YEARS_MIN = 1
+HORIZON_YEARS_MAX = 50
+VALID_HORIZON_OBJECTIVES: tuple[str, ...] = ("net_ships", "end_rate")
 _SPECIALIZATION_ALIASES: dict[str, str] = {
     "auto": "auto",
     "metal": "metal",
@@ -130,6 +133,9 @@ DEFAULT_CONFIG_OPTIMIZER_PARAMS: dict[str, object] = {
     "specialization_switch_threshold_pct": 0.5,
     "ai_slot_saturation_enabled": True,
     "ai_accelerator_payback_enabled": True,
+    "horizon_years": 15,
+    "horizon_objective": "net_ships",
+    "teleporter_all_planets": True,
 }
 
 MAX_PLANET_NAME_LENGTH = 48
@@ -168,4 +174,7 @@ _UPPER_PARAM_ALIASES: dict[str, str] = {
     "MANUAL_PLANET_CONFIGS": "manual_planet_configs",
     "PRESERVE_PREVIOUS_SPECIALIZATIONS": "preserve_previous_specializations",
     "SPECIALIZATION_SWITCH_THRESHOLD_PCT": "specialization_switch_threshold_pct",
+    "HORIZON_YEARS": "horizon_years",
+    "HORIZON_OBJECTIVE": "horizon_objective",
+    "TELEPORTER_ALL_PLANETS": "teleporter_all_planets",
 }

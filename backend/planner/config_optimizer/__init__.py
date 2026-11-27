@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from backend.planner.config_optimizer._horizon_tables import HorizonTables
+from backend.planner.config_optimizer._horizon_tables_build import build_horizon_tables
 from backend.planner.config_optimizer._search_catalogue import (
     balanced_score,
     build_design_catalogues,
@@ -47,13 +49,18 @@ from backend.planner.config_optimizer.constants import (
     _TECH_BONUS_PCT_BY_KEY,
     _UPPER_PARAM_ALIASES,
     DEFAULT_CONFIG_OPTIMIZER_PARAMS,
+    HORIZON_YEARS_MAX,
+    HORIZON_YEARS_MIN,
     MAX_PLANET_NAME_LENGTH,
     PRODUCTION_FLOW_KEYS,
     RESOURCE_KEYS,
     SPECIALIZATION_ALLOWED_BUILDINGS,
+    VALID_HORIZON_OBJECTIVES,
     VALID_PLANET_SPECIALIZATIONS,
     WAREHOUSE_KEYS,
 )
+from backend.planner.config_optimizer.horizon_search import HorizonSearchResult, run_horizon_search
+from backend.planner.config_optimizer.horizon_sim import HorizonSimOutcome, simulate_horizon
 from backend.planner.config_optimizer.model import (
     EmpireProductionModel,
     build_planet_plan,
@@ -78,6 +85,8 @@ from backend.planner.config_optimizer.params import (
     _resolve_planet_specialization,
     _safe_speedup,
     check_optimizer_settings,
+    normalize_horizon_objective,
+    normalize_horizon_years,
     normalize_manual_planet_configs_map,
     normalize_planet_name,
     normalize_planet_names_map,
@@ -128,6 +137,11 @@ from backend.planner.config_optimizer.tech_graph import (
 __all__ = [
     "DEFAULT_CONFIG_OPTIMIZER_PARAMS",
     "EmpireProductionModel",
+    "HORIZON_YEARS_MAX",
+    "HORIZON_YEARS_MIN",
+    "HorizonSearchResult",
+    "HorizonSimOutcome",
+    "HorizonTables",
     "MAX_PLANET_NAME_LENGTH",
     "PRODUCTION_FLOW_KEYS",
     "RESOURCE_KEYS",
@@ -136,6 +150,7 @@ __all__ = [
     "SolarVsFusionComparison",
     "TECH_GRAPH",
     "TechnologyRequirementGraph",
+    "VALID_HORIZON_OBJECTIVES",
     "VALID_PLANET_SPECIALIZATIONS",
     "WAREHOUSE_KEYS",
     "_MINE_BUILDING_TO_RESOURCE",
@@ -168,6 +183,7 @@ __all__ = [
     "apply_manual_planet_override",
     "balanced_score",
     "build_design_catalogues",
+    "build_horizon_tables",
     "build_monotonic_base_times",
     "build_planet_plan",
     "build_planet_plans",
@@ -189,6 +205,8 @@ __all__ = [
     "improve_design",
     "largest_costs",
     "last_level_build_time",
+    "normalize_horizon_objective",
+    "normalize_horizon_years",
     "normalize_manual_planet_configs_map",
     "normalize_planet_name",
     "normalize_planet_names_map",
@@ -211,10 +229,12 @@ __all__ = [
     "resource_peaks",
     "run_config_optimizer",
     "run_genetic_algorithm",
+    "run_horizon_search",
     "same_planet_building_requirements",
     "search_best_configuration",
     "search_in_rounds",
     "shipyard_time_divisor",
+    "simulate_horizon",
     "smallest_limit",
     "solar_advantage_reason",
     "solar_cell_cost",

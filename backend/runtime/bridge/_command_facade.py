@@ -294,6 +294,9 @@ class BridgeCommandFacade(_CommandFacadeIntelMixin):
     def config_optimizer_run(self, payload: Mapping[str, object]) -> dict[str, object]:
         return self._jobs.config_optimizer_run(payload)
 
+    def config_optimizer_activate_run(self, payload: Mapping[str, object]) -> dict[str, object]:
+        return self._jobs.config_optimizer_activate_run(payload)
+
     def ai_planner_get(self, payload: Mapping[str, object]) -> dict[str, object]:
         return self._jobs.ai_planner_get(payload)
 

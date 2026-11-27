@@ -10,9 +10,11 @@ from backend.db.queries import (
     query_commander_flow_metrics,
     query_discovery_refusal_state,
     query_galaxy_scan_count_since,
+    query_hub_ship_inflow_hourly,
     query_latest_runtime_event,
     query_recent_own_battle_debris_systems,
 )
+from backend.db.queries.hub_ledger import HubShipInflowSeries
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _loads_dict, _loads_list
 
 
@@ -154,6 +156,13 @@ class _PlanEvalGatewayMixin(_GatewayCore):
         eff_now = float(now_ts) if now_ts is not None else time.time()
         with self._store.session() as session:
             return query_discovery_refusal_state(session, now=eff_now)
+
+    def get_hub_ship_inflow(self, *, hub_planet_id: int, since_ts: float, until_ts: float) -> HubShipInflowSeries:
+        """Return the hub's hourly realized net-for-ships inflow series (in-flight cargo counted as stock)."""
+        with self._store.session() as session:
+            return query_hub_ship_inflow_hourly(
+                session, since_ts=since_ts, until_ts=until_ts, bucket_seconds=3600, hub_planet_id=hub_planet_id
+            )
 
 
 __all__ = ["_PlanEvalGatewayMixin"]
