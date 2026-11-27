@@ -102,6 +102,7 @@ def _annotate_horizon_metadata(
         summary["horizon_completed_all"] = bool(out.completed_all)
         summary["steady_pig_leftover_pct"] = pig_pct
         summary["teleporter_all_planets"] = bool(cfg["teleporter_all_planets"])
+        summary["shipyard_planets_count"] = int(hres.shipyard_planets_count)
         summary["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
     search_s = result.get("search")
     if isinstance(search_s, dict):
@@ -109,6 +110,8 @@ def _annotate_horizon_metadata(
         search_s["horizon_years"] = hres.horizon_years
         search_s["horizon_objective"] = hres.objective
         search_s["evaluations"] = int(hres.evaluations)
+        search_s["shipyard_planets_count"] = int(hres.shipyard_planets_count)
+        search_s["polished_seeds"] = int(hres.polished_seeds)
     result["description"] = (
         f"Horizon-bounded Config Optimizer result ({hres.horizon_years}y, objective={hres.objective}, "
         "hard built-level and reserved-floor preservation)."

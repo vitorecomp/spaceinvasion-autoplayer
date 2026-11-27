@@ -105,3 +105,19 @@ def map_str(mapping: Mapping[str, object], key: str, default: str = "") -> str:
     """Read a string from an untyped dictionary with fallback ``default``."""
     raw = mapping.get(key)
     return default if raw is None else str(raw)
+
+
+def extract_reserved_floors(raw: object) -> dict[str, dict[str, int]]:
+    """Coerce a nested ``planet_key -> building_key -> int`` floor mapping."""
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(pk): as_int_dict(bmap) for pk, bmap in raw.items() if isinstance(bmap, Mapping)}
+
+
+def extract_step_sizes(raw: object) -> tuple[int, ...]:
+    """Coerce hill-climb step sizes into a non-empty positive integer tuple."""
+    if isinstance(raw, (list, tuple)):
+        steps = tuple(max(1, coerce_int(item, 1)) for item in raw)
+        if steps:
+            return steps
+    return (1, 2, 4, 8)
