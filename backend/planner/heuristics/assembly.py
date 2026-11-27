@@ -341,6 +341,7 @@ def plan_actions(
         priority_resource_need=priority_resource_need,
         alien_status=alien_status,
         resource_weights=resource_weights,
+        space_pass_status=space_pass_status,
     )
     _append_auxiliary_plan_actions(
         plan,
@@ -390,11 +391,5 @@ def plan_actions(
     )
 
     plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)
-    plan.sort(
-        key=lambda a: (
-            _PRIORITY_RANK.get(a.priority, 9),
-            0 if a.executable_now else 1,
-            plan_band_subrank(a),
-        )
-    )
+    plan.sort(key=lambda a: (_PRIORITY_RANK.get(a.priority, 9), 0 if a.executable_now else 1, plan_band_subrank(a)))
     return attach_save_cargo_reserves(state, attach_action_etas(state, dedupe_actions(plan)), cfg)

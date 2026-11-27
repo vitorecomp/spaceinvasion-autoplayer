@@ -2,32 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 import time
 from typing import cast
 
 import requests
 
-from backend.core.action_priority import (
-    ai_tick_rank_key,
-    collect_waiting_raid_coords,
-    extract_attack_rph,
-)
+from backend.core.action_priority import ai_tick_rank_key, collect_waiting_raid_coords, extract_attack_rph
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState as ModelGameState
 from backend.core.model import PlannedAction, Resources, is_asteroid_planet, normalize_planet_type
-from backend.core.model import (
-    game_state_from_dict as model_game_state_from_dict,
-)
+from backend.core.model import game_state_from_dict as model_game_state_from_dict
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
-from backend.planner.heuristics import (
-    _count_planet_building_queues,
-    merge_manual_queue_actions,
-    plan_actions,
-)
+from backend.planner.heuristics import _count_planet_building_queues, merge_manual_queue_actions, plan_actions
 from backend.runtime.commander._executor_hostile import (
+    build_urgent_p0_escape_actions,
     filter_hostile_locked_candidates,
     has_hostile_attack_in_state,
 )
@@ -46,10 +37,7 @@ from backend.runtime.commander.errors import (
     safe_cmd_str,
     safe_finite_float,
 )
-from backend.runtime.commander.payloads import (
-    hold_busy_fleet_slots,
-    planned_action_from_dict,
-)
+from backend.runtime.commander.payloads import hold_busy_fleet_slots, planned_action_from_dict
 from backend.runtime.commander_client import GameApiError
 
 ActionDedupKey = tuple[str, int, int | None, int | None, str]
@@ -253,8 +241,14 @@ def compute_tick_actions(
     merchant_status: Mapping[str, object] | None = None,
     space_pass_status: Mapping[str, object] | None = None,
     specialization_status: Mapping[str, object] | None = None,
+    attempted_keys: Collection[ActionDedupKey] | None = None,
 ) -> list[PlannedAction]:
-    """Compute tick actions via remote AI plan or local heuristic strategy + manual queue."""
+    """Compute tick actions via urgent P0 escape short-circuit, remote AI plan, or local heuristics."""
+    urgent_p0 = build_urgent_p0_escape_actions(
+        cur_st, cfg, active_fsc=active_fsc, manual_queue=mq_items, attempted_keys=attempted_keys
+    )
+    if urgent_p0:
+        return urgent_p0
     if is_ai_planner:
         try:
             plan_resp = api.send_command({"command": "plan", "refresh": False})
@@ -353,6 +347,7 @@ class TickPlanContext:
     merchant_status: Mapping[str, object] | None = None
     space_pass_status: Mapping[str, object] | None = None
     specialization_status: Mapping[str, object] | None = None
+    attempted_keys: set[ActionDedupKey] = field(default_factory=set)
 
     def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
         return compute_tick_actions(
@@ -371,6 +366,7 @@ class TickPlanContext:
             merchant_status=self.merchant_status,
             space_pass_status=self.space_pass_status,
             specialization_status=self.specialization_status,
+            attempted_keys=self.attempted_keys,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:

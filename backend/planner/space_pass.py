@@ -12,10 +12,17 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
 from backend.planner._space_pass_hold import (
     CLAIM_HOLD_CAPACITY_RATIO,
-    CLAIM_HOLD_DEADLINE_BUFFER_SECONDS,
     build_space_pass_claim_hold_summary,
     evaluate_task_claim_hold,
+)
+from backend.planner._space_pass_rewards import (
+    CLAIM_HOLD_DEADLINE_BUFFER_SECONDS,
+    CLAIM_HOLD_HARD_RELEASE_BUFFER_SECONDS,
+    has_multi_production_reward,
+    is_held_space_pass_reward,
     is_timed_assistant_reward,
+    parse_research_reduction_seconds,
+    plan_claim_hold_research_action,
 )
 
 _BERLIN_TZ = ZoneInfo("Europe/Berlin")
@@ -122,7 +129,7 @@ def plan_space_pass_claim_actions(
             continue
         if len(_eligible_free_controls(task)) != 1:
             continue
-        if is_timed_assistant_reward(task):
+        if is_held_space_pass_reward(task):
             dec = evaluate_task_claim_hold(
                 state,
                 cfg,
@@ -177,7 +184,7 @@ def held_space_pass_task_keys(
             continue
         name, period = str(task.get("name") or "").strip(), str(task.get("period") or "").strip()
         done, goal = _opt_nonneg_int(task.get("done")), _opt_nonneg_int(task.get("goal"))
-        if not name or done is None or goal is None or goal <= 0 or done < goal or not is_timed_assistant_reward(task):
+        if not name or done is None or goal is None or goal <= 0 or done < goal or not is_held_space_pass_reward(task):
             continue
         if state is None:
             held.add(_task_key(period, name))
@@ -198,9 +205,14 @@ def held_space_pass_task_keys(
 __all__ = [
     "CLAIM_HOLD_CAPACITY_RATIO",
     "CLAIM_HOLD_DEADLINE_BUFFER_SECONDS",
+    "CLAIM_HOLD_HARD_RELEASE_BUFFER_SECONDS",
     "build_space_pass_claim_hold_summary",
     "evaluate_task_claim_hold",
+    "has_multi_production_reward",
     "held_space_pass_task_keys",
+    "is_held_space_pass_reward",
     "is_timed_assistant_reward",
+    "parse_research_reduction_seconds",
+    "plan_claim_hold_research_action",
     "plan_space_pass_claim_actions",
 ]

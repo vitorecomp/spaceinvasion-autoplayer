@@ -12,7 +12,7 @@ from backend.core.action_priority import action_value_tier
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import PlannedAction
 from backend.core.redaction import format_clean_error, redact_sensitive
-from backend.runtime.commander._executor_hostile import select_tick_candidate
+from backend.runtime.commander._executor_hostile import prepare_urgent_tick_actions, select_tick_candidate
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
     TickPlanContext,
@@ -161,6 +161,7 @@ def execute_tick_batch(
     active_fsc: dict[int, float],
     recompute: _RecomputeFn,
     on_telemetry: Callable[[Mapping[str, object]], None] | None = None,
+    attempted_keys_ref: set[ActionDedupKey] | None = None,
 ) -> _BatchResult:
     outcomes: list[dict[str, object]] = []
     actual_action: PlannedAction | None = None
@@ -170,14 +171,16 @@ def execute_tick_batch(
     raid_attempted_in_tick = False
     max_failures = max(6, max_actions * 2)
     streak_max = max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2)))
-    attempted_keys: set[ActionDedupKey] = set()
+    attempted_keys: set[ActionDedupKey] = attempted_keys_ref if attempted_keys_ref is not None else set()
     built_planets: set[int] = set()
     ordered_shipyards: set[int] = set()
     allow_parallel = bool(live and max_actions > 1 and cfg.allow_multi_planet)
     parallel_cap = max_actions + max(0, len(state.planets))
 
     while True:
-        only_parallel = acted >= max_actions
+        actions, only_parallel = prepare_urgent_tick_actions(
+            state, actions, cfg, active_fsc, cur_mq, attempted_keys, acted=acted, max_actions=max_actions
+        )
         if (only_parallel and (not allow_parallel or acted >= parallel_cap)) or failed_attempts >= max_failures:
             break
         reserve_raid = (
@@ -332,6 +335,7 @@ def run_commander_tick(
         active_fsc=active_fsc,
         recompute=plan_ctx.recompute,
         on_telemetry=plan_ctx.on_telemetry,
+        attempted_keys_ref=plan_ctx.attempted_keys,
     )
 
     if actual_action is None and actions:

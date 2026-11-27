@@ -27,6 +27,10 @@ class ClientSessionState:
     last_galaxy_step_clicks: int = 0
     last_snapshot_observed_active_planet: bool = True
     last_snapshot_observed_home: bool = True
+    last_snapshot_short_circuited_for_hostile: bool = False
+    last_snapshot_fetched_buildings: bool = False
+    last_snapshot_fetched_research: bool = False
+    last_snapshot_fetched_shipyard: bool = False
     last_home_daily_bonus_present: bool | None = None
     last_tutorial_escape_capture: dict[str, object] | None = None
     last_building_upgrades: dict[int, dict[str, object]] | None = None
@@ -39,6 +43,13 @@ class ClientSessionState:
     dom_healthy_epoch: int = 0
     reset_frame_on_close: bool = True
     hooks: ClientFacadeHooks | None = None
+
+    def reset_snapshot_fetch_flags(self) -> None:
+        """Reset per-snapshot fetch tracking before collecting a live empire snapshot."""
+        self.last_snapshot_short_circuited_for_hostile = False
+        self.last_snapshot_fetched_buildings = False
+        self.last_snapshot_fetched_research = False
+        self.last_snapshot_fetched_shipyard = False
 
     def pace(self, *, priority: str = "normal", cost: int = 1) -> float:
         return self.page_limiter.acquire(

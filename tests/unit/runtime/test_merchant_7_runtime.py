@@ -21,6 +21,7 @@ from backend.parsing.trade import DEFAULT_TRADE_RATES, encode_merchant_target_id
 from backend.runtime.bridge import GameApiBridge
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks, apply_transmitter_and_throttle_effects
 from backend.runtime.bridge._space_pass import record_space_pass_observed
+from backend.runtime.bridge._space_pass_hold import plan_bridge_space_pass_and_research
 from backend.runtime.bridge.merchant_status import (
     get_merchant_public_status,
     get_merchant_status,
@@ -263,5 +264,119 @@ def test_claim_hold_suppresses_notifications_and_exposes_dashboard_hold(
             {"active": True, "started_ts": t_now, "duration_seconds": 86_400.0}, now_ts=t_now + 86_400.0 - 600.0
         )
         assert ms_chk["active"] is False
+    finally:
+        bridge.close()
+
+
+@pytest.mark.parametrize("day_shift", [-365 * _DAY, 0.0, 365 * _DAY])
+def test_claim_hold_2_rubblefields_runtime_silence_dashboard_and_self_solving(
+    tmp_path: Path,
+    pg_dsn: str,
+    day_shift: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    t_now = datetime(2026, 11, 27, 12, 0, tzinfo=_BERLIN).timestamp() + day_shift
+    monkeypatch.setattr(time, "time", lambda: t_now)
+    start_dt = datetime.fromtimestamp(t_now, tz=_BERLIN)
+    end_cal = start_dt.date() + timedelta(days=6)
+    period_iso = f"{start_dt.date().isoformat()} - {end_cal.isoformat()}"
+    end_ts = (datetime.combine(end_cal, datetime.min.time(), tzinfo=_BERLIN) + timedelta(days=1)).timestamp()
+
+    bridge = GameApiBridge(db_url=pg_dsn, log_dir=tmp_path)
+    try:
+        assert bridge.ctx.db is not None
+        st = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="tester",
+            planets=(
+                PlanetState(
+                    planet_id=12476,
+                    name="#PP",
+                    coords="02:380:12",
+                    planet_type="normal",
+                    temperature=20,
+                    fields_used=223,
+                    fields_max=236,
+                    resources=Resources(pig_iron=12_000_000, metal=11_349_214, kryptonite=7_070_658, spice=5_000_000),
+                    storage=Resources(pig_iron=102_400_000, metal=51_200_000, kryptonite=102_400_000, spice=25_600_000),
+                    energy=EnergyBalance(produced=5000, used=1000),
+                    buildings={"b8": 12, "b9": 13, "b12": 9, "b13": 10, "b14": 8, "b17": 2},
+                ),
+            ),
+            active_planet_id=12476,
+            researches={"r1": 13, "r2": 11, "r6": 10, "r7": 12, "r13": 10, "r14": 6, "r15": 2},
+            research_offers=(),
+            active_queues=(),
+            timestamp=t_now,
+            speedup_factor=20.0,
+        )
+        bridge.ctx.last_state = st
+        bridge.ctx.db.record_state_snapshot(st)
+        parsed_doc = {
+            "runtime": {"text": "06:12:00:00", "seconds": int(end_ts - t_now + 86_400)},
+            "tasks": [
+                {
+                    "index": 0,
+                    "period": period_iso,
+                    "name": "Rubblefields",
+                    "done": 100,
+                    "goal": 100,
+                    "free_rewards": ["2x Multi-Production (24 hours)", "research time reduction (3 days)"],
+                    "controls": [{"index": 0, "row": "free", "forbidden": False, "text": "Collect", "tag": "a"}],
+                    "free_collected": False,
+                }
+            ],
+        }
+        sp_status = record_space_pass_observed(bridge.ctx, parsed_doc, ts=t_now)
+        assert bridge.ctx.db.get_notifications(status=None, limit=50) == []
+
+        dash = bridge.get_dashboard()
+        hold = dash["space_pass_status"]["claim_hold"]
+        assert hold["held"] is True
+        assert hold["task_name"] == "Rubblefields"
+        assert "multi-production + 3.0d research cut" in hold["dashboard_line"]
+        assert "hard release" in hold["dashboard_line"]
+
+        # Inside 36h release window: hybrid helper starts affordable planned r1 L14 instead of leaving lab idle.
+        in_win = end_ts - 35 * 3600.0
+        from backend.core.model import ResearchOffer
+
+        st_win = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="tester",
+            planets=st.planets,
+            active_planet_id=12476,
+            researches=st.researches,
+            research_offers=(
+                ResearchOffer(
+                    research_id=1,
+                    research_key="r1",
+                    name="Mining technology",
+                    current_level=13,
+                    target_level=14,
+                    cost=Resources(pig_iron=8_192_000, kryptonite=4_096_000),
+                    can_research=True,
+                    status_text="Research level 14",
+                    active=False,
+                    research_href="indexInternal.es?action=internalBuildItem&researchID=1",
+                ),
+            ),
+            active_queues=(),
+            timestamp=in_win,
+            speedup_factor=20.0,
+        )
+        acts = plan_bridge_space_pass_and_research(
+            st_win,
+            bridge.ctx.strategy_config,
+            space_pass_status=sp_status,
+            merchant_status=None,
+            ai_plan_result={"steps": [{"kind": "RESEARCH", "key": "r1", "target_level": 14}]},
+            existing_plan=(),
+            now_ts=in_win,
+        )
+        assert len(acts) == 1
+        assert acts[0].kind == "RESEARCH" and acts[0].target_id == 1 and acts[0].target_level == 14
     finally:
         bridge.close()

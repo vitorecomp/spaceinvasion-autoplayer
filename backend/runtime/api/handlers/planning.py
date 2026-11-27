@@ -7,6 +7,7 @@ import time
 
 from backend.combat.cargo import plan_escape_flight
 from backend.core.config import StrategyConfig, normalize_planner_mode
+from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
@@ -17,16 +18,16 @@ from backend.runtime.api.handlers._planning_views import (
     handle_buildings_eta,
     handle_combat_overview,
     parse_planner_mode_override,
+    resolve_plan_fetch_flags,
+    resolve_tick_once_fetch_flags,
+    run_tick_once_post_syncs,
 )
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
-from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._gate_hygiene import (
     PostGateSyncPermit,
     build_post_gate_sync_eligibility,
-    consume_post_gate_tick_sync,
     has_post_gate_deferred_syncs,
-    is_post_gate_sync_allowed,
     plan_post_gate_tick_sync,
     post_gate_sync_scope,
 )
@@ -36,15 +37,9 @@ from backend.runtime.bridge._helpers import (
     parse_command_int,
     sanitize_json_dict,
 )
-from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
-from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
-from backend.runtime.bridge._space_pass import sync_space_pass_if_due
-from backend.runtime.bridge._state_freshness import (
-    should_fetch_home_page,
-    should_fetch_planet_buildings,
-    should_fetch_safety_research,
-)
-from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
+from backend.runtime.bridge._hostile_watch import read_client_snapshot_fetch_flags, read_client_snapshot_flags
+from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
+from backend.runtime.bridge._tick_sync_budget import tick_sync_budget_scope
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import RateLimitError
 
@@ -145,49 +140,41 @@ def _cmd_plan(bridge: BrowserBridgeFacade, params: PlanParams) -> dict[str, obje
             return _build_plan_response(bridge, fast_state, override_cfg=override_cfg, serialize_with_state=False)
 
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
-        fast_resume = is_post_gate_fast_resume(bridge.ctx)
-        planets_only = fast_resume and not session.force_refresh and can_use_fast_resume_planets_only(bridge.ctx)
-        eff_inc_b = (
-            False
-            if planets_only
-            else (
-                True
-                if session.force_refresh
-                else should_fetch_planet_buildings(bridge.ctx, include_buildings=True, now_mono=session.now_mono)
-            )
+        fast_resume, eff_inc_b, eff_inc_h, safety_lab_pid = resolve_plan_fetch_flags(
+            bridge.ctx, force_refresh=session.force_refresh, now_mono=session.now_mono
         )
-        eff_inc_h = (
-            False
-            if planets_only
-            else (True if session.force_refresh else should_fetch_home_page(bridge.ctx, now_mono=session.now_mono))
-        )
-        safety_lab_pid = None if planets_only else should_fetch_safety_research(bridge.ctx, now_mono=session.now_mono)
-        state = session.cached_or_fetch(
-            include_buildings=eff_inc_b,
-            include_research=safety_lab_pid is not None,
-            include_shipyard=False,
-            include_home=eff_inc_h,
-            priority="normal",
-            research_planet_id=safety_lab_pid,
-        )
-        if (
-            not fast_resume
-            and bridge.sync_spio_if_unread_ex(
-                None,
-                state,
+        with tick_sync_budget_scope() as budget:
+            state = session.cached_or_fetch(
+                include_buildings=eff_inc_b,
+                include_research=safety_lab_pid is not None,
+                include_shipyard=False,
+                include_home=eff_inc_h,
                 priority="normal",
-                get_client=session.get_client,
-                ignore_auth_error=not session.force_refresh,
+                research_planet_id=safety_lab_pid,
             )
-            > 0
-        ):
-            state = bridge.state_cache.record_state(
-                state,
-                fetched_buildings=bridge.ctx.last_buildings_fetched,
-                fetched_home=False,
-                observed_active_planet=False,
-                update_snapshot_ts=False,
-            )
+            if (
+                not fast_resume
+                and not has_active_hostile_attack(state)
+                and budget.run_messages(
+                    bridge.ctx,
+                    state,
+                    lambda: bridge.sync_spio_if_unread_ex(
+                        None,
+                        state,
+                        priority="normal",
+                        get_client=session.get_client,
+                        ignore_auth_error=not session.force_refresh,
+                    ),
+                )
+                > 0
+            ):
+                state = bridge.state_cache.record_state(
+                    state,
+                    fetched_buildings=bridge.ctx.last_buildings_fetched,
+                    fetched_home=False,
+                    observed_active_planet=False,
+                    update_snapshot_ts=False,
+                )
         return _build_plan_response(bridge, state, override_cfg=override_cfg, serialize_with_state=True)
 
     return run_browser_command(bridge, "plan", {"refresh": bool(params.refresh), "dry_run": params.dry_run}, _run_live)
@@ -230,28 +217,11 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
             if (not fast_resume and has_post_gate_deferred_syncs(ctx))
             else PostGateSyncPermit()
         )
-        planets_only = fast_resume and can_use_fast_resume_planets_only(ctx)
-        eff_inc_b = (
-            False
-            if planets_only
-            else should_fetch_planet_buildings(ctx, include_buildings=True, now_mono=session.now_mono)
+        eff_inc_b, eff_inc_h, inc_r, inc_s = resolve_tick_once_fetch_flags(
+            ctx, fast_resume=fast_resume, permit=permit, now_mono=session.now_mono
         )
-        eff_inc_h = False if planets_only else should_fetch_home_page(ctx, now_mono=session.now_mono)
         client = session.get_client()
-        inc_r = (
-            False
-            if fast_resume
-            else (
-                permit.allowed_sync == "research"
-                if permit.active
-                else (
-                    ctx.last_research_sync_at <= 0.0
-                    or (session.now_mono - ctx.last_research_sync_at) >= BridgeConstants.RESEARCH_SYNC_TTL_S
-                )
-            )
-        )
-        inc_s = False if fast_resume else (permit.allowed_sync == "shipyard" if permit.active else False)
-        with post_gate_sync_scope(permit):
+        with post_gate_sync_scope(permit), tick_sync_budget_scope() as budget:
             state = bridge.state_cache.read_snapshot(
                 client,
                 include_buildings=eff_inc_b,
@@ -262,42 +232,28 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
                 priority="normal",
             )
             obs_active, obs_home = read_client_snapshot_flags(client)
+            act_b, act_r, act_s = read_client_snapshot_fetch_flags(
+                client, requested_buildings=eff_inc_b, requested_research=inc_r, requested_shipyard=inc_s
+            )
             state = bridge.state_cache.record_state(
                 state,
-                fetched_buildings=eff_inc_b,
-                fetched_research=inc_r,
-                fetched_shipyard=inc_s,
+                fetched_buildings=act_b,
+                fetched_research=act_r,
+                fetched_shipyard=act_s,
                 fetched_home=bool(eff_inc_h and obs_home),
                 observed_active_planet=obs_active,
             )
-            if not fast_resume:
-                if bridge.sync_spio_if_unread(client, state, priority="normal") > 0:
-                    state = bridge.state_cache.record_state(
-                        state,
-                        fetched_buildings=ctx.last_buildings_fetched,
-                        fetched_research=inc_r,
-                        fetched_shipyard=inc_s,
-                        fetched_home=False,
-                        observed_active_planet=False,
-                        update_snapshot_ts=False,
-                    )
-                if not params.dry_run:
-                    from backend.runtime.bridge.specialization import sync_specialization_if_due
-
-                    sp_read = bool(
-                        is_post_gate_sync_allowed("space_pass")
-                        and sync_space_pass_if_due(ctx, client, priority="normal")
-                    )
-                    spec_read = sync_specialization_if_due(ctx, client, state, priority="normal")
-                    tp_read = bool(
-                        is_post_gate_sync_allowed("teleporter")
-                        and sync_teleporter_status_if_due(ctx, client, state, priority="normal")
-                    )
-                    if sp_read or spec_read or tp_read:
-                        bridge.publish_snapshot()
-                if permit.active:
-                    consume_post_gate_tick_sync(ctx, permit)
-                    bridge.lifecycle.persist_runtime_state()
+            state = run_tick_once_post_syncs(
+                bridge,
+                client,
+                state,
+                fast_resume=fast_resume,
+                act_r=act_r,
+                act_s=act_s,
+                dry_run=params.dry_run,
+                permit=permit,
+                budget=budget,
+            )
         actions = bridge.plan_with_context(state)
         ready = next((a for a in actions if a.executable_now), None)
         if ready is None:

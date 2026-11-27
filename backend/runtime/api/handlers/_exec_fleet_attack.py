@@ -12,6 +12,7 @@ from backend.combat.simulator import simulate_raid_outcome
 from backend.combat.specs import BASE_ACTIVE_ATTACKS_24H, plunder_percent_for_specs, spacia_attack_limit_for_specs
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
+from backend.core.hostile_fast import is_urgent_hostile_escape_command
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.core.raid_ships import format_raid_fleet_note, raid_hulls_docked
 from backend.core.standing_save import (
@@ -30,6 +31,7 @@ from backend.runtime.api.handlers._exec_fleet_helpers import (
     check_attack_slot_status,
     check_target_protection_cooldown,
     lookup_target_slot_and_row,
+    resolve_escape_target_coords,
 )
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
@@ -305,27 +307,12 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
         ):
             if val_f is not None and not isinstance(val_f, str):
                 raise ApiRequestError(f"'escape_flight' field '{field_n}' must be a string.")
-        state = session.resolve_fleet_command_state(pid, is_spy=False)
+        urgent_pre = (not params.dry_run) and is_urgent_hostile_escape_command(
+            bridge.ctx.last_state, pid, reason=params.reason
+        )
+        state = session.resolve_fleet_command_state(pid, is_spy=False, allow_warm_hostile=urgent_pre)
         planet = bridge.ctx.resolve_planet(state, pid)
-        t_coords = ""
-        tc_str = params.target_coords.strip() if isinstance(params.target_coords, str) else ""
-        tn_str = params.target_name.strip() if isinstance(params.target_name, str) else ""
-        if tc_str:
-            m_tc = re.search(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", tc_str, re.ASCII)
-            if not m_tc:
-                raise ApiRequestError("'escape_flight' field 'target_coords' must contain GG:SSS:PP.")
-            t_coords = normalize_coords(m_tc.group(0))
-        elif tn_str:
-            m_tn = re.search(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", tn_str, re.ASCII)
-            if m_tn:
-                t_coords = normalize_coords(m_tn.group(0))
-        if not t_coords:
-            m_origin = re.search(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", str(planet.coords or ""), re.ASCII)
-            t_coords = (
-                f"{int(m_origin.group(1)):02d}:{int(m_origin.group(2)):03d}:{(int(m_origin.group(3)) % 16) + 1:02d}"
-                if m_origin
-                else "01:001:02"
-            )
+        t_coords = resolve_escape_target_coords(params.target_coords, params.target_name, planet.coords)
         esc_reason = (
             bounded_api_str(params.reason.strip(), default="API escape_flight command")
             if isinstance(params.reason, str) and params.reason.strip()
@@ -361,13 +348,16 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
             executable_now=bool(params.dry_run or bridge.ctx.strategy_config.allow_fleetsave),
         )
         live_client = session.get_client() if params.dry_run else session.exec_client(planned)
+        urgent_exec = (not params.dry_run) and is_urgent_hostile_escape_command(
+            state, planet.planet_id, reason=esc_reason
+        )
         return bridge.execute_and_summarize_browser(
             "escape_flight",
             live_client,
             state,
             planned,
             dry_run=params.dry_run,
-            return_home=not params.dry_run,
+            return_home=False if urgent_exec else (not params.dry_run),
         )
 
     return run_browser_command(bridge, "escape_flight", {"dry_run": params.dry_run, "refresh": params.refresh}, _run)
