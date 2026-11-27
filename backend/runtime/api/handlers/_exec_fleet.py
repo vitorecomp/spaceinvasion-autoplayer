@@ -100,7 +100,10 @@ def _validate_live_spy_target(
 ) -> tuple[dict[str, object] | None, PlannedAction]:
     ctx = bridge.ctx
     if ctx.strategy_config.spy_reserved_slots_only:
-        max_spy_sl = effective_non_escape_slots(bridge.max_fleet_slots_for_planet_locked(planet), planet, state=state)
+        col_res = max(0, safe_api_int(ctx.strategy_config.colony_escape_reserved_slots, 1))
+        max_spy_sl = effective_non_escape_slots(
+            bridge.max_fleet_slots_for_planet_locked(planet), planet, state=state, colony_reserved=col_res
+        )
         spy_cap = min(max_spy_sl, max(0, safe_api_int(ctx.strategy_config.reserved_spy_slots, 1)))
         spy_used = count_in_flight_spy_fleets_for_planet(state, planet)
         if spy_used >= spy_cap:

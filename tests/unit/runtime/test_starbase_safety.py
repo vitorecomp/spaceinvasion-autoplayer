@@ -480,10 +480,16 @@ def test_task_d_timing_window_hub_first_and_unparsable_destination() -> None:
 def test_task_f_slot_reservation_with_starbases_and_task_g_tutorial_capture() -> None:
     hub = _planet(301, "Hub", "02:380:12", b8=10, b10=13, s16=27)  # physical slots = 14
     col = _planet(302, "Col", "02:380:13", b8=2, b10=13, s16=0)
+    tiny = _planet(303, "Tiny", "02:380:14", b8=0, b10=0, s16=0)
     assert escape_reserved_slots_for_planet(hub) == 1
-    assert escape_reserved_slots_for_planet(col) == 0
+    assert escape_reserved_slots_for_planet(col) == 1
+    assert escape_reserved_slots_for_planet(col, colony_reserved=0) == 0
+    assert escape_reserved_slots_for_planet(hub, colony_reserved=0) == 1
+    assert escape_reserved_slots_for_planet(tiny, physical_slots=1) == 0
     assert effective_non_escape_slots(14, hub) == 13
-    assert effective_non_escape_slots(14, col) == 14
+    assert effective_non_escape_slots(14, col) == 13
+    assert effective_non_escape_slots(14, col, colony_reserved=0) == 14
+    assert effective_non_escape_slots(1, tiny) == 1
 
     in_flight_13 = tuple(
         QueueJob(

@@ -2855,6 +2855,7 @@ class TestStrategyPlanner(unittest.TestCase):
             max_planets=4,
             min_colony_fields=300,
             reserved_spy_slots=1,
+            colony_escape_reserved_slots=0,
         )
         acts = plan_actions(st, config=cfg, now_ts=2000.0)
         # SPY (#1) is P1 strictly ahead of ATTACK (P2)
@@ -3027,6 +3028,7 @@ class TestStrategyPlanner(unittest.TestCase):
             max_planets=4,
             min_colony_fields=300,
             reserved_spy_slots=1,
+            colony_escape_reserved_slots=0,
         )
 
         # 1. Verify strict 4-tier ordering AND unified ATTACK/RECYCLE interleaving in priority mode
@@ -3632,6 +3634,7 @@ class TestStrategyPlanner(unittest.TestCase):
             allow_shipyard=True,
             allow_transport=False,
             reserved_spy_slots=0,
+            colony_escape_reserved_slots=0,
             shipyard_targets={"small-fighter": 30},
         )
         acts_iso = plan_actions(st_isolated, config=cfg_iso, now_ts=2000.0)
@@ -4897,6 +4900,7 @@ class TestStrategyPlanner(unittest.TestCase):
             allow_galaxy_scan=True,
             reserved_spy_slots=1,
             spy_reserved_slots_only=True,
+            colony_escape_reserved_slots=0,
         )
 
         # 1. With 0 SPY in flight and 3 spy targets (planner emits top 2 SPY actions):

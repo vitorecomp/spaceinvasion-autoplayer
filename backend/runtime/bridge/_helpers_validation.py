@@ -58,6 +58,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "starbase_first_squadron": (0, 1000, False),
     "starbase_shipyard_max_planets": (0, 50, False),
     "starbase_save_min_docked": (1, 1000, False),
+    "colony_escape_reserved_slots": (0, 5, False),
     "solar_cells_max_per_planet": (0, 100_000, False),
     "rubble_event_max_concurrent_slots": (0, 100, False),
 }

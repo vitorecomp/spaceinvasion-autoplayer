@@ -7,7 +7,24 @@ import math
 import re
 import time
 
-from backend.core._hostile_slots import hub_has_permanent_escape_reserve, resolve_hub_planet_id
+from backend.core._hostile_slots import (
+    DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS as DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS,
+)
+from backend.core._hostile_slots import (
+    effective_non_escape_slots as effective_non_escape_slots,
+)
+from backend.core._hostile_slots import (
+    escape_hold_target_label as escape_hold_target_label,
+)
+from backend.core._hostile_slots import (
+    escape_reserved_slots_for_planet as escape_reserved_slots_for_planet,
+)
+from backend.core._hostile_slots import (
+    hub_has_permanent_escape_reserve as hub_has_permanent_escape_reserve,
+)
+from backend.core._hostile_slots import (
+    resolve_hub_planet_id as resolve_hub_planet_id,
+)
 from backend.core._model_types import FleetAlert, GameState, PlanetState, Resources
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import normalize_coords
@@ -179,26 +196,6 @@ def planet_has_docked_starbases(planet: PlanetState | None) -> bool:
 def empire_has_starbases(state: GameState | None) -> bool:
     """Return True when any planet in ``state`` currently holds docked Imperial starbases."""
     return bool(state is not None and any(planet_has_docked_starbases(p) for p in state.planets))
-
-
-def escape_reserved_slots_for_planet(
-    planet: PlanetState | None, *, state: GameState | None = None, physical_slots: int | None = None
-) -> int:
-    """Reserve one escape slot on planets with docked starbases and permanently on the starbase hub."""
-    if planet_has_docked_starbases(planet) or hub_has_permanent_escape_reserve(
-        state, planet, physical_slots=physical_slots
-    ):
-        return 1
-    return 0
-
-
-def effective_non_escape_slots(
-    physical_slots: int, planet: PlanetState | None, *, state: GameState | None = None
-) -> int:
-    """Return usable fleet slots for non-escape missions after reserving any emergency escape slot."""
-    return max(
-        0, int(physical_slots) - escape_reserved_slots_for_planet(planet, state=state, physical_slots=physical_slots)
-    )
 
 
 def resolve_starbase_hub_planet_id(state: GameState) -> int | None:

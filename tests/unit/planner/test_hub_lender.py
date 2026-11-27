@@ -48,6 +48,7 @@ def _cfg(**overrides: object) -> StrategyConfig:
         "hub_lender_convoy_cooldown_seconds": 3600,
         "payback_window_days": 14.0,
         "reserved_spy_slots": 0,
+        "colony_escape_reserved_slots": 0,
     }
     base.update(overrides)
     return StrategyConfig(**base)  # type: ignore[arg-type]

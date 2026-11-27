@@ -17,6 +17,7 @@ from backend.core.alien_status import (
 )
 from backend.core.config import StrategyConfig
 from backend.core.coords import galaxy_sector_distance, parse_coords
+from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -160,7 +161,9 @@ def _hole_required_ship_ids(hole: Mapping[str, object]) -> dict[int, int]:
     return out
 
 
-def _pick_attack_origin(state: GameState, *, target_galaxy: int, target_system: int) -> PlanetState | None:
+def _pick_attack_origin(
+    state: GameState, *, target_galaxy: int, target_system: int, colony_reserved: int = 1
+) -> PlanetState | None:
     normal: list[PlanetState] = [p for p in state.planets if _norm_planet_type(p) not in _NON_COLONIES]
     if not normal:
         return None
@@ -174,7 +177,8 @@ def _pick_attack_origin(state: GameState, *, target_galaxy: int, target_system: 
             if parsed is not None
             else float("inf")
         )
-        max_sl = 1 + max(0, planet.building_level(10))
+        phys_sl = 1 + max(0, planet.building_level(10))
+        max_sl = effective_non_escape_slots(phys_sl, planet, state=state, colony_reserved=colony_reserved)
         used_sl = count_in_flight_fleets_for_planet(state, planet)
         free_tie = 0 if (max_sl - used_sl) > 0 else 1
         active_tie = 0 if (active_pid is not None and planet.planet_id == active_pid) else 1
@@ -282,7 +286,8 @@ def plan_alien_attack_action(
     hole, planned_ships = best_pick
     best_g = _safe_strategy_int(hole.get("galaxy"), 0)
     best_s = _safe_strategy_int(hole.get("system"), 0)
-    origin = _pick_attack_origin(state, target_galaxy=best_g, target_system=best_s)
+    col_esc_res = max(0, _safe_strategy_int(getattr(cfg, "colony_escape_reserved_slots", 1), 1))
+    origin = _pick_attack_origin(state, target_galaxy=best_g, target_system=best_s, colony_reserved=col_esc_res)
     if origin is None:
         return None
 
@@ -314,7 +319,9 @@ def plan_alien_probe_action(
     now_ts: float | None = None,
 ) -> PlannedAction | None:
     """Return a P2 `ALIEN_PROBE` action for the nearest un-verdicted Black Hole class."""
-    _ = config
+    col_esc_res = (
+        max(0, _safe_strategy_int(getattr(config, "colony_escape_reserved_slots", 1), 1)) if config is not None else 1
+    )
     ref_now = _resolve_now_ts(state, now_ts)
     status = normalize_alien_status(alien_status, now_ts=ref_now)
     if not is_wave_window_active(status, now_ts=ref_now):
@@ -345,7 +352,7 @@ def plan_alien_probe_action(
         s = _safe_strategy_int(hole.get("system"), 0)
         if g <= 0 or s <= 0:
             continue
-        origin = _pick_attack_origin(state, target_galaxy=g, target_system=s)
+        origin = _pick_attack_origin(state, target_galaxy=g, target_system=s, colony_reserved=col_esc_res)
         if origin is None:
             continue
         parsed = parse_coords(origin.coords)

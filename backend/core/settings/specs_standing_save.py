@@ -66,6 +66,27 @@ STANDING_SAVE_SPECS: tuple[SettingSpec, ...] = (
             "Accepts integers 1 to 1000."
         ),
     ),
+    SettingSpec(
+        key="colony_escape_reserved_slots",
+        title="Reserved Colony P0 Escape Fleet Slots",
+        group="combat",
+        kind="int",
+        default=1,
+        min_value=0,
+        max_value=5,
+        step=1,
+        unit="slots",
+        control="number",
+        bounds_label="default: 1 · 0–5 slots",
+        summary="Fleet slots kept free on every 2+-slot colony exclusively for P0 emergency escape.",
+        mechanics_help=(
+            "Number of concurrent fleet slots held back on every colony with at least 2 physical slots "
+            "exclusively for P0 emergency escape flights (standing starbase saves and all other missions "
+            "respect this reserve; only a P0 escape may take the reserved slot). Default 1 keeps 1 slot "
+            "open everywhere; set 0 to let colonies without starbases use all physical slots while planets "
+            "with docked starbases and the hub retain 1. Accepts integers 0 to 5."
+        ),
+    ),
 )
 
 __all__ = ["STANDING_SAVE_SPECS"]

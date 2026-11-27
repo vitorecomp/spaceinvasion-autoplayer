@@ -255,3 +255,58 @@ def test_navigate_internal_synth_passively_persists_synth_status(pg_dsn: str, tm
         assert s_status["energy"] == 910
     finally:
         bridge.close()
+
+
+def test_synth_over_budget_check_logs_quiet_info_without_action_aborted_warning(
+    pg_dsn: str, tmp_path: Path, caplog: object
+) -> None:
+    import logging
+    from typing import Any, cast
+
+    from tests.unit.parsing.test_synth_over_budget import _FakeSynthClient, _html as over_budget_synth_html
+
+    class _OverBudgetClient(_FakeSynthClient):
+        last_snapshot_observed_active_planet = False
+        last_session_refreshed = False
+
+        def __init__(self, html_text: str) -> None:
+            super().__init__(html_text)
+            self.driver.current_url = "https://w1-spaceinvasion.bitmeup.com/indexInternal.es?action=internalSynth"  # type: ignore[attr-defined]
+
+    client = _OverBudgetClient(over_budget_synth_html())
+
+    @contextmanager
+    def _client_factory(_port: int) -> Iterator[Any]:
+        yield client
+
+    bridge = ModularGameApiBridge(
+        db_path=pg_dsn,
+        log_dir=tmp_path / "logs",
+        client_factory=_client_factory,
+        ensure_session_fn=lambda: None,
+    )
+    try:
+        bridge.state_cache.record_state(_sample_state(), fetched_buildings=True, fetched_home=True)
+        assert bridge.handle_command({"command": "update_config", "config": {"allow_synth_nodes": True}})["ok"] is True
+
+        cap = cast(Any, caplog)
+        with cap.at_level(logging.INFO, logger="backend.runtime.bridge.lifecycle"):
+            res = bridge.handle_command({"command": "synth_place", "dry_run": False})
+
+        assert res["ok"] is True
+        assert res["executed"] is False
+        assert res["validated"] is True
+        assert "over budget 6, switched off" in str(res["message"])
+        assert bridge.lifecycle.get_notifications_summary_locked()["items"] == []
+        assert any(rec.levelno == logging.INFO and "switched off" in rec.getMessage() for rec in cap.records)
+
+        # Parse/abort failures still raise a persistent action_aborted warning.
+        client._html = "<html><body>broken</body></html>"
+        res_fail = bridge.handle_command({"command": "synth_place", "dry_run": False})
+        assert res_fail["executed"] is False
+        notifs = bridge.lifecycle.get_notifications_summary_locked()["items"]
+        assert isinstance(notifs, list) and len(notifs) == 1
+        assert notifs[0]["category"] == "action_aborted"
+        assert notifs[0]["severity"] == "warning"
+    finally:
+        bridge.close()

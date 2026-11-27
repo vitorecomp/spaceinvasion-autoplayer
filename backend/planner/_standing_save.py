@@ -11,7 +11,9 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import (
+    DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS,
     effective_non_escape_slots,
+    escape_hold_target_label,
     order_escape_planets,
     plan_ready_escape_targets,
     resolve_hostile_locked_planet_ids,
@@ -30,7 +32,6 @@ from backend.core.standing_save import (
     format_escape_ships_note,
     format_escape_speed_note,
     pick_nearest_own_save_target,
-    planet_has_active_hostile_attack,
 )
 
 STANDING_SAVE_MAX_SLOTS_PER_PLANET: int = 2
@@ -132,6 +133,7 @@ def _format_standing_save_hold_suffix(
     used_slots: int,
     normal_max: int,
     phys_max: int,
+    hold_target_label: str = "starbase escape",
 ) -> str:
     if not allow_save:
         return " [Hold: allow_fleetsave=false in Config]"
@@ -149,7 +151,11 @@ def _format_standing_save_hold_suffix(
         return f" [Hold: insufficient Spice fuel ({res_spice} < {min_spice})]"
     if not has_normal_slot:
         if normal_max < phys_max and used_slots < phys_max:
-            return f" [Hold: Fleet slot reserved for starbase Escape ({used_slots}/{phys_max} in flight, 1 reserved)]"
+            res_n = phys_max - normal_max
+            return (
+                f" [Hold: Fleet slot reserved for {hold_target_label} ({used_slots}/{phys_max} in flight, "
+                f"{res_n} reserved)]"
+            )
         return f" [Hold: Fleet slots full ({used_slots}/{phys_max} in flight)]"
     return ""
 
@@ -167,6 +173,7 @@ def _build_planet_standing_save_action(
     allow_multi: bool,
     ref_now: float,
     fleet_slot_limits: Mapping[int, int] | None,
+    colony_escape_reserved: int = DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS,
     locked_planet_ids: frozenset[int] = frozenset(),
 ) -> PlannedAction | None:
     docked_s16 = starbase_count(planet)
@@ -195,11 +202,10 @@ def _build_planet_standing_save_action(
             now_ts=ref_now,
         )
     phys_max = _resolve_phys_slots(state, planet, fleet_slot_limits)
-    normal_max = effective_non_escape_slots(phys_max, planet, state=state)
+    normal_max = effective_non_escape_slots(phys_max, planet, state=state, colony_reserved=colony_escape_reserved)
     used_slots = count_in_flight_fleets_for_planet(state, planet)
-    under_attack = planet_has_active_hostile_attack(state, planet, now_ts=ref_now)
-    save_slot_cap = normal_max if under_attack else phys_max
-    has_normal_slot = used_slots < save_slot_cap
+    has_normal_slot = used_slots < normal_max
+    hold_target_label = escape_hold_target_label(planet, state=state, physical_slots=phys_max)
     save_cap_reached = in_flight_saves >= STANDING_SAVE_MAX_SLOTS_PER_PLANET
     merging_soon = (
         in_flight_saves > 0 and soonest_ret_s is not None and soonest_ret_s <= STANDING_SAVE_MERGE_WINDOW_SECONDS
@@ -232,6 +238,7 @@ def _build_planet_standing_save_action(
         used_slots=used_slots,
         normal_max=normal_max,
         phys_max=phys_max,
+        hold_target_label=hold_target_label,
     )
 
     return PlannedAction(
@@ -290,6 +297,9 @@ def plan_standing_starbase_save_actions(
     warp_lvl = max(0, coerce_int((state.researches or {}).get("r6", 0), 0))
     allow_save = bool(getattr(cfg, "allow_fleetsave", False))
     allow_multi = bool(getattr(cfg, "allow_multi_planet", True))
+    colony_esc_res = max(
+        0, coerce_int(getattr(cfg, "colony_escape_reserved_slots", DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS), 1)
+    )
 
     prepared_pids = _prepared_save_planet_ids(state, existing_plan, ref_now=ref_now)
     locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=ref_now)
@@ -317,6 +327,7 @@ def plan_standing_starbase_save_actions(
             allow_multi=allow_multi,
             ref_now=ref_now,
             fleet_slot_limits=fleet_slot_limits,
+            colony_escape_reserved=colony_esc_res,
             locked_planet_ids=locked_pids,
         )
         if act is not None:

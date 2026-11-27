@@ -1735,6 +1735,7 @@ class TestSweepAndTransmitter(unittest.TestCase):
             min_colony_fields=300,
             max_planets=11,
             reserved_spy_slots=1,
+            colony_escape_reserved_slots=0,
         )
         acts = plan_actions(st, config=cfg, now_ts=now)
         cols = [a for a in acts if a.kind == "COLONIZE"]

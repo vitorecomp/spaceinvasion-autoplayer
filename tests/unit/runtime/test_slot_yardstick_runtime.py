@@ -24,6 +24,7 @@ def _cfg(**overrides: object) -> StrategyConfig:
         "allow_transport": True,
         "allow_multi_planet": True,
         "reserved_spy_slots": 1,
+        "colony_escape_reserved_slots": 0,
         "slot_yardstick_enabled": True,
         "slot_reserve_sigma": 2.0,
         "harvest_floor_raid_share": 0.0,

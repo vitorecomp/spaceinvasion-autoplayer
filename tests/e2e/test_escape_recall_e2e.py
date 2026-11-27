@@ -170,3 +170,106 @@ class EscapeRecallE2ETests(unittest.TestCase):
             self.assertTrue(live_sb["ok"] and live_sb["executed"])
             self.assertIn("starbase_standing_save_enabled", str(live_sb.get("operator_note") or ""))
             self.assertEqual(srv.recalled_flight_ids, [p0_fid, sb_fid])
+
+    def test_e2e_colony_reserved_slot_and_landed_escape_recall_blocked_by_followup(self) -> None:
+        clock = FakeClock(initial=datetime(2026, 11, 26, 5, 0, 0, tzinfo=timezone.utc).timestamp())
+        srv = _escape_recall_server(clock)
+        # Fill 5 of 6 physical slots on #TG (102, b10=5 -> 1 reserved for P0 escape).
+        srv.own_fadata_rows = [
+            json.dumps(
+                {
+                    "id": 7100 + i,
+                    "t": 7200,
+                    "a": "RECYCLE",
+                    "start": "[02:379:06] #TG",
+                    "dest": f"[02:381:{i:02d}] Debris",
+                    "tt": "2x Recycler",
+                }
+            )
+            for i in range(1, 6)
+        ]
+        cfg = StrategyConfig(
+            allow_fleetsave=True,
+            allow_multi_planet=True,
+            allow_raids=True,
+            starbase_standing_save_enabled=False,
+            colony_escape_reserved_slots=1,
+            operator_quiet_hours_utc="03:30-13:30",
+        )
+        with E2ETestHarness(server=srv, config=cfg) as h:
+            assert h.bridge is not None
+            h.api.get_state(include_buildings=False)
+
+            # Non-escape attack on #TG at 5/6 slots is blocked by the P0 escape reserve.
+            blk = h.api.send_command(
+                {"command": "attack", "planet_id": 102, "target_coords": "02:381:09", "dry_run": False}
+            )
+            self.assertFalse(blk.get("executed"))
+            self.assertIn("reserved for p0 escape", str(blk.get("message") or "").lower())
+
+            # Wave 1 (300s) and follow-up Wave 2 (700s) attack #TG -> P0 escape takes the reserved 6th slot.
+            w2_row = json.dumps(
+                {
+                    "id": 9912,
+                    "t": 700,
+                    "a": "ATTACK",
+                    "start": "[02:378:02] EnemyBase2",
+                    "dest": "[02:379:06] #TG",
+                    "user": [9002, "EnemyTwo"],
+                    "tt": "80x Battleship",
+                }
+            )
+            srv.enemy_fadata_rows = [
+                json.dumps(
+                    {
+                        "id": 9911,
+                        "t": 300,
+                        "a": "ATTACK",
+                        "start": "[02:378:01] EnemyBase",
+                        "dest": "[02:379:06] #TG",
+                        "user": [9001, "EnemyOne"],
+                        "tt": "100x Battleship",
+                    }
+                ),
+                w2_row,
+            ]
+            clock.advance(5.0)
+            h.api.send_command({"command": "plan", "refresh": True})
+            tick_esc = h.api.send_command({"command": "tick_once", "dry_run": False})
+            self.assertTrue(tick_esc["ok"] and tick_esc["executed"])
+            p0_fid = str(srv.launched_fleets[0]["flight_id"])
+
+            # Jump past Wave 1 arrival (+315s): Wave 1 landed, but Wave 2 is STILL open -> NO recall!
+            srv.enemy_fadata_rows = [w2_row]
+            clock.advance(315.0)
+            p_mid1 = h.api.send_command({"command": "plan", "refresh": True})
+            self.assertEqual([a for a in p_mid1["actions"] if a["kind"] == "RECALL_FLEET"], [])
+            clock.advance(45.0)
+            p_mid2 = h.api.send_command({"command": "plan", "refresh": True})
+            self.assertEqual([a for a in p_mid2["actions"] if a["kind"] == "RECALL_FLEET"], [])
+
+            # Jump past Wave 2 arrival (+710s past the last t=700 reading) -> clear home read #1 (still pending), then #2 (+40s) -> RECALL!
+            srv.enemy_fadata_rows = []
+            clock.advance(710.0)
+            p_after1 = h.api.send_command({"command": "plan", "refresh": True})
+            self.assertEqual([a for a in p_after1["actions"] if a["kind"] == "RECALL_FLEET"], [])
+            clock.advance(40.0)
+            p_after2 = h.api.send_command({"command": "plan", "refresh": True})
+            recs = [a for a in p_after2["actions"] if a["kind"] == "RECALL_FLEET"]
+            self.assertEqual(len(recs), 1)
+            self.assertTrue(recs[0]["executable_now"])
+            self.assertIn("attack landed", str(recs[0]["reason"]).lower())
+
+            tick_rec = h.api.send_command({"command": "tick_once", "dry_run": False})
+            self.assertTrue(tick_rec["ok"] and tick_rec["executed"])
+            self.assertEqual(tick_rec["action"]["kind"], "RECALL_FLEET")
+            self.assertTrue(tick_rec.get("confirmed_returning"))
+            self.assertEqual(srv.recalled_flight_ids, [p0_fid])
+
+            pg_url = str(h.bridge.ctx.resolved_postgres_url or "")
+            with psycopg.connect(pg_url) as conn, conn.cursor() as cur:
+                cur.execute("SELECT message, details_json FROM runtime_events WHERE kind = 'escape_recalled'")
+                rows = cur.fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][1]["reason"], "landed")
+            self.assertIn("landed", rows[0][0].lower())

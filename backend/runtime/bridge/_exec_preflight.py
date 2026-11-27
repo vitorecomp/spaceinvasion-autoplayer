@@ -6,10 +6,8 @@ from collections.abc import Callable
 from dataclasses import replace
 import logging
 import math
-import re
 import time
 
-from backend.combat.cargo import fleet_cargo_capacity
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.galaxy_budget import (
@@ -17,7 +15,11 @@ from backend.core.galaxy_budget import (
     RECYCLE_PREFLIGHT_CACHE_SECONDS,
     SPACIA_FRESH_SPY_SKIP_SECONDS,
 )
-from backend.core.hostile_alerts import effective_non_escape_slots, escape_reserved_slots_for_planet
+from backend.core.hostile_alerts import (
+    effective_non_escape_slots,
+    escape_hold_target_label,
+    escape_reserved_slots_for_planet,
+)
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -54,7 +56,6 @@ from backend.session.client._protocols import SELENIUM_NAV_ERRORS
 from backend.session.executor._missions_quick_spy import ensure_planet_for_spy_preflight
 
 _LOGGER = logging.getLogger(__name__)
-_COORDS_3_RE = re.compile(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", re.ASCII)
 _ATTACK_SHIP_KEYS: tuple[str, ...] = ("s1", "s2", "s3", "s4", "s5", "s6", "s7", "s12", "s13")
 _SHIP_MISSING_LABELS: dict[str, str] = {"s8": "Colony ship (s8)", "s10": "spy probes (s10)", "s11": "recyclers (s11)"}
 _PREFLIGHT_SWITCH_ERRORS: tuple[type[BaseException], ...] = SELENIUM_NAV_ERRORS + (AttributeError,)
@@ -142,7 +143,10 @@ def check_spy_reserved_slots_preflight(
     )
     if spy_planet is None:
         return None
-    max_spy_sl = effective_non_escape_slots(max_fleet_slots_for_planet(ctx, spy_planet), spy_planet, state=state)
+    col_res = max(0, safe_api_int(ctx.strategy_config.colony_escape_reserved_slots, 1))
+    max_spy_sl = effective_non_escape_slots(
+        max_fleet_slots_for_planet(ctx, spy_planet), spy_planet, state=state, colony_reserved=col_res
+    )
     spy_cap = min(max_spy_sl, max(0, safe_api_int(ctx.strategy_config.reserved_spy_slots, 1)))
     spy_used = count_in_flight_spy_fleets_for_planet(state, spy_planet)
     if spy_used < spy_cap:
@@ -174,14 +178,16 @@ def _check_origin_ships_and_slots(
     if ship_key == "attack" and sum(max(0, safe_api_int(origin.ships.get(k, 0), 0)) for k in _ATTACK_SHIP_KEYS) <= 0:
         return f"Aborted: no stationed combat or transport ships on [{origin.coords}]."
     phys_sl = max_fleet_slots_for_planet(ctx, origin)
+    col_res = max(0, safe_api_int(ctx.strategy_config.colony_escape_reserved_slots, 1))
     use_phys = allow_escape_last_slot(state, origin, planned)
-    max_sl = phys_sl if use_phys else effective_non_escape_slots(phys_sl, origin, state=state)
+    max_sl = phys_sl if use_phys else effective_non_escape_slots(phys_sl, origin, state=state, colony_reserved=col_res)
     used_sl = count_in_flight_fleets_for_planet(state, origin)
     cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
     if used_sl >= max_sl or cd_rem > 0.0:
-        if max_sl < phys_sl and cd_rem <= 0.0:
-            return f"Aborted: fleet slot reserved for starbase escape on [{origin.coords}] ({used_sl}/{phys_sl} in flight)."
-        return f"Aborted: no free fleet slot on [{origin.coords}] ({used_sl}/{max_sl} in flight)."
+        if used_sl < phys_sl and max_sl < phys_sl and cd_rem <= 0.0:
+            lbl = escape_hold_target_label(origin, state=state, physical_slots=phys_sl)
+            return f"Aborted: fleet slot reserved for {lbl} on [{origin.coords}] ({used_sl}/{phys_sl} in flight)."
+        return f"Aborted: no free fleet slot on [{origin.coords}] ({used_sl}/{phys_sl} in flight)."
     return None
 
 
@@ -195,15 +201,6 @@ def _fetch_live_galaxy_slot(
     intel_sync.persist_galaxy_scan(t_gal, t_sys, live_slots)
     intel_sync.persist_galaxy_slots(live_slots, refresh_targets=True)
     return True, next((s for s in live_slots if normalize_coords(s.coords) == norm_target), None)
-
-
-def _extract_target_coords(planned: PlannedAction) -> tuple[int, int, int, str] | None:
-    tname = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
-    match = _COORDS_3_RE.search(tname)
-    if not match:
-        return None
-    t_gal, t_sys, t_pos = int(match.group(1)), int(match.group(2)), int(match.group(3))
-    return t_gal, t_sys, t_pos, f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}"
 
 
 def check_fleet_origin_slots_preflight(
@@ -220,7 +217,8 @@ def check_fleet_origin_slots_preflight(
     is_col = planned.kind == "COLONIZE" and cfg.allow_colonize
     origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
     phys_o = max_fleet_slots_for_planet(ctx, origin)
-    has_res = escape_reserved_slots_for_planet(origin, state=state, physical_slots=phys_o) > 0
+    col_res = max(0, safe_api_int(cfg.colony_escape_reserved_slots, 1))
+    has_res = escape_reserved_slots_for_planet(origin, state=state, physical_slots=phys_o, colony_reserved=col_res) > 0
     starbase_other = (
         planned.kind in ("SPY", "ATTACK", "RECYCLE", "ALIEN_ATTACK") and has_res
     ) or is_standing_save_action(planned)
@@ -247,7 +245,7 @@ def check_hostile_live_galaxy_preflight(
         return None
     tname = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
     reason = game_data.safe_key(planned.reason) if planned.reason is not None else ""
-    coords_tuple = _extract_target_coords(planned)
+    coords_tuple = _preflight_cache.extract_target_coords(planned)
     if coords_tuple is None or "free slot" in tname.lower() or "free slot" in reason.lower():
         return None
     t_gal, t_sys, _t_pos, norm_target = coords_tuple
@@ -339,7 +337,7 @@ def check_recycle_live_galaxy_preflight(
     rec_err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s11")
     if rec_err is not None:
         return planned, build_abort_response(ctx, cmd, planned, state, rec_err, serialize_action_fn=serialize_action_fn)
-    coords_tuple = _extract_target_coords(planned)
+    coords_tuple = _preflight_cache.extract_target_coords(planned)
     if coords_tuple is None:
         return planned, None
     t_gal, t_sys, _t_pos, norm_target = coords_tuple
@@ -388,11 +386,5 @@ def check_recycle_live_galaxy_preflight(
         msg = f"Aborted: live galaxy check confirmed [{norm_target}] is clean (no debris field); cleared stale debris flag."
         return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
     if cmd != "recycle":
-        live_tot = _preflight_cache.debris_total_from_slot(live_slot)
-        if live_tot > 0:
-            miner_lvl = safe_api_int((state.specs or {}).get("miner", 0), 0)
-            per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_lvl))
-            needed_rec = max(1, math.ceil(live_tot / per_rec_cap))
-            if safe_api_int(planned.target_level, 0) > needed_rec:
-                planned = replace(planned, target_level=needed_rec)
+        planned = _preflight_cache.trim_recycle_action_for_live_debris(state, planned, live_slot)
     return planned, None

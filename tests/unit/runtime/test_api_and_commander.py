@@ -6432,6 +6432,8 @@ class TestApiAndCommander(unittest.TestCase):
                 self.assertTrue(res_live["executed"])
 
                 # 3. Verify 4-tier fleet slot holds: b10=2 (3 slots), 1 in flight -> 2 free slots.
+                # Opt out of default P0 escape reserve to exercise 4-tier slot holds across all 3 physical slots.
+                bridge.handle_command({"command": "update_config", "config": {"colony_escape_reserved_slots": 0}})
                 # SPY reserves 1 -> TRANSPORT gets 1 -> COLONIZE, RECYCLE, ATTACK all held!
                 sample_actions = [
                     PlannedAction(
@@ -6934,8 +6936,13 @@ class TestApiAndCommander(unittest.TestCase):
                 self.assertTrue(held_iso[2].executable_now)  # Planet 102 free (0/3)
 
                 # Tier #3.5 STATION reservation on origin planet:
-                # Planet 101 with 1/2 used (1 free slot) & reserved_spy_slots=0 -> STATION gets the slot, ATTACK on 101 is held!
-                bridge.handle_command({"command": "update_config", "config": {"reserved_spy_slots": 0}})
+                # Planet 101 with 1/2 used (1 free slot) & reserved_spy_slots=0, colony_escape_reserved_slots=0 -> STATION gets the slot, ATTACK on 101 is held!
+                bridge.handle_command(
+                    {
+                        "command": "update_config",
+                        "config": {"reserved_spy_slots": 0, "colony_escape_reserved_slots": 0},
+                    }
+                )
                 st_one_free = GameState(
                     universe_id=31,
                     user_id=1,
@@ -9891,6 +9898,7 @@ class TestApiAndCommander(unittest.TestCase):
                     allow_galaxy_scan=True,
                     reserved_spy_slots=1,
                     spy_reserved_slots_only=False,
+                    colony_escape_reserved_slots=0,
                 ),
                 cfg_path,
             )

@@ -1008,7 +1008,7 @@
     "planet_id": 20002,
     "planet_name": "Golden Forge",
     "priority": "P2",
-    "reason": "Inactive raid ~18,000 res (1h 17m RT \u00b7 13,998 res/h) (ratio 3.024489795918367x) [Hold: all free fleet slots on this colony fly better raids this cycle] [Fleet: 3x s1] [Hold: Fleet slot reserved for Transport (0/3 in flight, 1 reserved)]",
+    "reason": "Inactive raid ~18,000 res (1h 17m RT \u00b7 13,998 res/h) (ratio 3.024489795918367x) [Hold: all free fleet slots on this colony fly better raids this cycle] [Fleet: 3x s1] [Hold: Fleet slot reserved for Transport (0/2 in flight, 1 reserved)]",
     "target_id": null,
     "target_level": null,
     "target_name": "03:120:03 (DormantOne)",

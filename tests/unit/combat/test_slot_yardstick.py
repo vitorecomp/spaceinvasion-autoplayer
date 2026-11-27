@@ -175,7 +175,18 @@ def test_summarize_slot_yardstick_history_fallback_and_legacy_switch() -> None:
         raid_stats={"slot_yardstick_history": history},
     )
 
-    snap = summarize_slot_yardstick(st, StrategyConfig(slot_yardstick_enabled=True, slot_reserve_sigma=2.0))
+    # Default colony_escape_reserved_slots=1 reserves 1 P0 escape slot on every 2+-slot colony (max_slots=8).
+    snap_def = summarize_slot_yardstick(st, StrategyConfig(slot_yardstick_enabled=True, slot_reserve_sigma=2.0))
+    c101_def = snap_def.colony_for(101)
+    assert c101_def is not None
+    assert c101_def.max_slots == 8
+    assert c101_def.low_cap == 4
+    assert snap_def.colony_for(102).low_cap == 8
+    assert snap_def.colony_for(103).low_cap == 6
+
+    snap = summarize_slot_yardstick(
+        st, StrategyConfig(slot_yardstick_enabled=True, slot_reserve_sigma=2.0, colony_escape_reserved_slots=0)
+    )
     c101 = snap.colony_for(101)
     c102 = snap.colony_for(102)
     c103 = snap.colony_for(103)
@@ -190,7 +201,7 @@ def test_summarize_slot_yardstick_history_fallback_and_legacy_switch() -> None:
     assert c101.R_hi == 200_000.0
     assert c101.cap_active is True
 
-    # Quiet colony keeps all slots (L_hi = 0, no spy probes -> low_cap = 9).
+    # Quiet colony keeps all non-escape slots (L_hi = 0, no spy probes -> low_cap = 9 when colony reserve=0).
     assert c102.L_hi == 0.0
     assert c102.peak_hi == 0
     assert c102.low_cap == 9
@@ -203,12 +214,12 @@ def test_summarize_slot_yardstick_history_fallback_and_legacy_switch() -> None:
     assert c103.peak_hi == 1
     assert c103.low_cap == 7
 
-    # Legacy off-switch disables cap cleanly.
+    # Legacy off-switch disables cap cleanly (respecting default reserve=1 unless overridden).
     off_snap = summarize_slot_yardstick(st, StrategyConfig(slot_yardstick_enabled=False))
     assert off_snap.colony_for(101).cap_active is False
-    assert off_snap.colony_for(101).low_cap == 9
+    assert off_snap.colony_for(101).low_cap == 8
 
-    # No history (<5 empire rows) -> no cap applies.
+    # No history (<5 empire rows) -> no cap applies (respecting default reserve=1).
     no_hist_st = GameState(
         universe_id=31,
         user_id=1,
@@ -222,7 +233,7 @@ def test_summarize_slot_yardstick_history_fallback_and_legacy_switch() -> None:
     no_hist_snap = summarize_slot_yardstick(no_hist_st, StrategyConfig())
     assert no_hist_snap.colony_for(101).R_hi is None
     assert no_hist_snap.colony_for(101).cap_active is False
-    assert no_hist_snap.colony_for(101).low_cap == 9
+    assert no_hist_snap.colony_for(101).low_cap == 8
 
 
 def test_in_flight_attack_never_counts_as_low_class() -> None:

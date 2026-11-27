@@ -24,6 +24,12 @@ _MISSION_RE = re.compile(r"\[Mission:\s*([^\]]+)\]", re.IGNORECASE | re.ASCII)
 _MIN_REM_RE = re.compile(r"\[MinRem:\s*([0-9]+(?:\.[0-9]+)?)\]", re.IGNORECASE | re.ASCII)
 _ALERT_RE = re.compile(r"\[Alert:\s*([^\]]+)\]", re.IGNORECASE | re.ASCII)
 _LAUNCHED_RE = re.compile(r"\[Launched:\s*([0-9]+(?:\.[0-9]+)?)\]", re.IGNORECASE | re.ASCII)
+_OUTCOME_RE = re.compile(r"\[Outcome:\s*([a-z0-9_-]{1,32})\]", re.IGNORECASE | re.ASCII)
+_RECALL_REASON_LABELS: dict[str, str] = {
+    "recalled": "hostile alert recalled",
+    "landed": "attack landed",
+    "expired": "hostile alert expired",
+}
 
 
 def format_recall_fleet_reason(
@@ -35,15 +41,20 @@ def format_recall_fleet_reason(
     alert_key: str = "",
     launched_ts: float = 0.0,
     clear_reads: int = 0,
+    resolved_reason: str = "recalled",
     expected_mission: str | None = "Escape flight",
     min_remaining_seconds: float | None = None,
     prefix: str | None = None,
 ) -> str:
     """Format a deterministic `RECALL_FLEET` action reason embedding strict verification metadata."""
+    clean_out = str(resolved_reason or "recalled").strip().lower()
+    if clean_out not in _RECALL_REASON_LABELS:
+        clean_out = "recalled"
+    out_label = _RECALL_REASON_LABELS[clean_out]
     head = (
         prefix.strip()
         if isinstance(prefix, str) and prefix.strip()
-        else f"{ESCAPE_RECALL_REASON_PREFIX} hostile alert recalled ({int(clear_reads)}/{ESCAPE_RECALL_CONFIRM_HOME_READS} clear home reads)"
+        else f"{ESCAPE_RECALL_REASON_PREFIX} {out_label} ({int(clear_reads)}/{ESCAPE_RECALL_CONFIRM_HOME_READS} clear home reads)"
     )
     parts = [head, RECALL_FLEET_MARKER]
     fid = str(flight_id or "").strip()
@@ -65,6 +76,8 @@ def format_recall_fleet_reason(
         parts.append(f"[Alert: {clean_ak}]")
     if launched_ts > 0.0:
         parts.append(f"[Launched: {round(float(launched_ts), 3)}]")
+    if prefix is None or not prefix.strip():
+        parts.append(f"[Outcome: {clean_out}]")
     return " ".join(parts)
 
 
@@ -92,6 +105,8 @@ def parse_recall_fleet_meta(reason: object) -> dict[str, object]:
         ts_v = coerce_finite_float(m_l.group(1), 0.0)
         if ts_v > 0.0:
             out["launched_ts"] = ts_v
+    if m_out := _OUTCOME_RE.search(txt):
+        out["resolved_reason"] = m_out.group(1).strip().lower()
     return out
 
 
