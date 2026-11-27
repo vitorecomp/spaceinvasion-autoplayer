@@ -159,10 +159,12 @@ def _compute_action_duration_seconds(
         rkey = resolve_research_key(raw_tid, raw_tname)
         tgt_lvl = max(0, safe_eta_int(raw_tlvl, 0))
         if rkey is not None and tgt_lvl > 0:
-            stats = research_level_stats(RESEARCH_BY_ID[rkey], tgt_lvl)
-            base_s = safe_finite_float(stats.get("base_time_s", 0.0), 0.0)
-            return cap_eta_float(research_seconds(base_s, min(lab_lvl, 1_000_000), speedup))
-        return 0.0
+            info = RESEARCH_BY_ID.get(rkey)
+            if isinstance(info, Mapping):
+                stats = research_level_stats(info, tgt_lvl)
+                base_s = safe_finite_float(stats.get("base_time_s", 0.0), 0.0)
+                return cap_eta_float(research_seconds(base_s, min(lab_lvl, 1_000_000), speedup))
+        return max(0.0, safe_finite_float(action_field(action, "duration_seconds", 0.0), 0.0))
     if kind in ("BUILD_SHIP", "BUILD_DEFENSE", "DEFENSE"):
         is_ship = kind == "BUILD_SHIP"
         slug = resolve_unit_slug(

@@ -48,6 +48,17 @@ def _res_to_dict(res: Resources) -> dict[str, int]:
     }
 
 
+def _res_tuple(res: Resources | None) -> tuple[int, int, int, int]:
+    if res is None:
+        return (0, 0, 0, 0)
+    return (
+        max(0, _safe_strategy_int(res.pig_iron, 0)),
+        max(0, _safe_strategy_int(res.metal, 0)),
+        max(0, _safe_strategy_int(res.kryptonite, 0)),
+        max(0, _safe_strategy_int(res.spice, 0)),
+    )
+
+
 def is_hub_lender_qualified(state: GameState | None, cfg: StrategyConfig) -> tuple[PlanetState | None, bool]:
     """Return `(hub, active)` when `hub_lender_enabled` and hub `b9 >= starbase_min_weapons_factory_level`."""
     if state is None or not bool(getattr(cfg, "hub_lender_enabled", True)):
@@ -111,9 +122,10 @@ def compute_hub_lendable_resources(
     existing_plan: Sequence[PlannedAction] = (),
     horizon_reserve: Resources | None = None,
     state: GameState | None = None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
     now_ts: float | None = None,
 ) -> Resources:
-    """Return `stock - P0/P1 needs - listed s16 orders - horizon_reserve - cushion - fuel` across all 4 resources."""
+    """Return `stock - P0/P1/research needs - listed s16 orders - horizon_reserve - cushion - fuel`."""
     filtered_plan = [
         act
         for act in existing_plan
@@ -121,20 +133,17 @@ def compute_hub_lendable_resources(
     ]
     resv = list(_collect_p01_reserved_by_planet(filtered_plan).get(hub.planet_id, [0, 0, 0, 0]))
     _reserve_listed_hub_starbase_orders(hub, cfg, existing_plan, resv, state=state, now_ts=now_ts)
-    h_resv = horizon_reserve or Resources()
-    h_vals = (max(0, h_resv.pig_iron), max(0, h_resv.metal), max(0, h_resv.kryptonite), max(0, h_resv.spice))
-    cur_vals = (
-        max(0, _safe_strategy_int(hub.resources.pig_iron, 0)),
-        max(0, _safe_strategy_int(hub.resources.metal, 0)),
-        max(0, _safe_strategy_int(hub.resources.kryptonite, 0)),
-        max(0, _safe_strategy_int(hub.resources.spice, 0)),
-    )
-    sto_vals = (
-        max(0, _safe_strategy_int(hub.storage.pig_iron, 0)),
-        max(0, _safe_strategy_int(hub.storage.metal, 0)),
-        max(0, _safe_strategy_int(hub.storage.kryptonite, 0)),
-        max(0, _safe_strategy_int(hub.storage.spice, 0)),
-    )
+    if state is not None:
+        from backend.planner._urplasma_co import compute_hub_research_reserved_total
+
+        res_tot = compute_hub_research_reserved_total(
+            state, cfg, planned_research_rows=planned_research_rows, existing_plan=filtered_plan, now_ts=now_ts
+        )
+        for idx, amt in enumerate(_res_tuple(res_tot)):
+            resv[idx] += amt
+    h_vals = _res_tuple(horizon_reserve)
+    cur_vals = _res_tuple(hub.resources)
+    sto_vals = _res_tuple(hub.storage)
     fuel_reserve = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
     lend: list[int] = []
     for idx in range(4):
@@ -169,10 +178,8 @@ def hub_loan_locked_resources(
             continue
         t_c = normalize_coords(extract_coords_from_text(_safe_strategy_str(act.target_name)))
         if act.target_id == planet.planet_id or (norm_c and t_c == norm_c):
-            vals[0] += max(0, int(act.cost.pig_iron))
-            vals[1] += max(0, int(act.cost.metal))
-            vals[2] += max(0, int(act.cost.kryptonite))
-            vals[3] += max(0, int(act.cost.spice))
+            for idx, amt in enumerate(_res_tuple(act.cost)):
+                vals[idx] += amt
     return Resources(*vals)
 
 

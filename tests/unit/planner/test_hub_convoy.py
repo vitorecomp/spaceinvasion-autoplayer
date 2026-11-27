@@ -11,11 +11,13 @@ from backend.core.model import (
     QueueJob,
     Resources,
 )
+from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, hub_convoy_hulls_available
 from backend.planner.heuristics import (
     plan_actions,
     plan_fleet_and_attack_actions,
     summarize_hub_convoy,
 )
+from backend.planner.heuristics._hub_convoy_helpers import hub_convoy_reason_ships
 from backend.planner.plan_eval import build_plan_eval_sample
 from backend.planner.provenance import PLAN_TAG_HUB_CONVOY, PLAN_TAGS, classify_plan_reason
 
@@ -366,3 +368,187 @@ def test_hub_convoy_reserves_recyclers_during_rubblefields_week() -> None:
     assert 102 not in by_pid
     assert 103 in by_pid
     assert "30x s11" in by_pid[103].reason or "29x s11" in by_pid[103].reason or "28x s11" in by_pid[103].reason
+
+
+def test_hub_convoy_few_s1_s2_do_not_hide_s11_pool_and_enforces_min_load() -> None:
+    """Live 27 Nov regression: a few docked s1/s2 must not mask s11 above reserve, and load must reach min_load."""
+    hub = _planet(
+        HUB_ID,
+        "02:380:12",
+        name="Hub",
+        lab=12,
+        resources=Resources(12_700_000, 3_000_000, 6_110_000, 5_640_000),
+    )
+    hub = PlanetState(
+        **{
+            **hub.__dict__,
+            "storage": Resources(51_200_000, 51_200_000, 102_400_000, 25_600_000),
+        }
+    )
+    rubble_stats = {
+        "event_calendar": {
+            "active_event": "rubblefields",
+            "entries": [
+                {
+                    "slug": "rubblefields",
+                    "name": "Rubblefields",
+                    "start_date": "2026-11-27",
+                    "end_date": "2026-12-03",
+                    "active": True,
+                }
+            ],
+        },
+        "space_pass_status": {
+            "read_ts": 1_795_755_000.0,
+            "tasks": [{"name": "Recycle 100 full rubblefields", "done": 25, "goal": 100, "free_collected": False}],
+        },
+    }
+    save_q = QueueJob(
+        category="fleet",
+        name="Escape flight ↩ [02:380:08] #TA Planet",
+        detail="Returning · 74 Imperial starbase",
+        origin_coords="02:380:12",
+        cargo=Resources(0, 0, 0, 65_939_030),
+    )
+    # #TC live shape: 4x s1 + 3x s2 (95k) + 90x s11 (70 above 20 reserve = 1.75M) -> must ship ~1.79M, NOT 92k.
+    col_tc = _planet(
+        102,
+        "02:379:04",
+        b9=5,
+        resources=Resources(400_000, 180_000, 2_410_000, 50_000),
+        ships={"s1": 4, "s2": 3, "s11": 90},
+    )
+    # #TB live shape: 9x s1 + 4x s2 (145k) + 31x s11 (11 above 20 = 275k) -> combined >= 420k (>= 400k usable).
+    col_tb = _planet(
+        103,
+        "02:380:06",
+        b9=5,
+        resources=Resources(3_600_000, 1_490_000, 2_110_000, 1_430_000),
+        ships={"s1": 9, "s2": 4, "s11": 31},
+    )
+    # Micro-convoy blocked: 3x s2 (75k) + 20x s11 (0 above reserve) on uncapped 50M warehouse -> < 400k -> wait.
+    col_micro = _planet(
+        104,
+        "02:380:08",
+        b9=5,
+        resources=Resources(6_000_000, 1_000_000, 2_000_000, 400_000),
+        ships={"s2": 3, "s11": 20},
+    )
+    # Capped warehouse exception: 1.5M / 1.6M Metal (93.8% >= 85%) with 24x s11 (4 spare = 97k < 400k) -> relieves cap!
+    col_capped = PlanetState(
+        **{
+            **_planet(
+                105,
+                "02:378:04",
+                b9=5,
+                resources=Resources(300_000, 1_500_000, 200_000, 770_000),
+                ships={"s11": 24},
+            ).__dict__,
+            "storage": Resources(3_200_000, 1_600_000, 3_200_000, 800_000),
+        }
+    )
+    # Capped Spice ONLY (770k / 800k = 96%) while hub skip_spice=True and Metal is uncapped (34%) -> stays blocked!
+    col_spice_only_cap = PlanetState(
+        **{
+            **_planet(
+                106,
+                "02:378:08",
+                b9=5,
+                resources=Resources(200_000, 550_000, 120_000, 770_000),
+                ships={"s11": 22},
+            ).__dict__,
+            "storage": Resources(3_200_000, 1_600_000, 1_600_000, 800_000),
+        }
+    )
+    st = _state(
+        hub,
+        col_tc,
+        col_tb,
+        col_micro,
+        col_capped,
+        col_spice_only_cap,
+        queues=(save_q,),
+        raid_stats=rubble_stats,
+    )
+    convoys = _convoys(plan_actions(st, config=_cfg(), now_ts=1_795_765_000.0))
+    by_pid = {c.planet_id: c for c in convoys}
+
+    # All convoys skip Spice because hub has 5.64M + 65.94M standing-save Spice >= 95% of 25.6M storage.
+    for c in convoys:
+        assert c.cost.spice == 0
+
+    # #TC unmasked s11 above the 20 reserve (keeps >= 20 docked for rubble clears) + primary hulls -> > 1.7M load!
+    assert 102 in by_pid
+    tc_load = by_pid[102].cost.metal + by_pid[102].cost.kryptonite
+    assert tc_load >= 1_700_000
+    tc_ships = hub_convoy_reason_ships(by_pid[102].reason)
+    assert 60 <= tc_ships.get("s11", 0) <= 90 - RECYCLER_TRANSPORT_RESERVE
+
+    # #TB combines 4x s2 + 9x s1 + s11 above reserve to reach >= 400k min_load!
+    assert 103 in by_pid
+    tb_load = by_pid[103].cost.metal + by_pid[103].cost.kryptonite
+    assert tb_load >= 400_000
+    tb_ships = hub_convoy_reason_ships(by_pid[103].reason)
+    assert 1 <= tb_ships.get("s11", 0) <= 31 - RECYCLER_TRANSPORT_RESERVE
+
+    # Uncapped micro-convoy blocked; capped Metal warehouse relieved; Spice-only cap ignored when skip_spice=True.
+    assert 104 not in by_pid
+    assert 105 in by_pid and by_pid[105].cost.metal > 0 and by_pid[105].cost.metal < 200_000
+    assert 106 not in by_pid
+
+    # Direct leaf check: committed primary hulls (docked s2=2, uncommitted s2=0) must never hide spare s11!
+    assert hub_convoy_hulls_available(
+        {"s11": 90},
+        {"s2": 2, "s11": 90},
+        rubble_week=True,
+        min_primary_capacity=412_372,
+        cap_of=lambda k: {"s3": 250_000, "s2": 25_000, "s1": 5_000, "s11": 25_000}[k],
+    ) == {"s11": 70}
+
+
+def test_hub_convoy_reserve_20_keeps_rubble_clear_pool_while_shipping_above_reserve() -> None:
+    """Colonies pinned at RECYCLER_TRANSPORT_RESERVE (20) keep their 20 s11 for up to 5 concurrent rubble clears."""
+    hub = _planet(HUB_ID, "02:380:12", name="Hub", lab=12)
+    rubble_stats = {
+        "event_calendar": {
+            "active_event": "rubblefields",
+            "entries": [
+                {
+                    "slug": "rubblefields",
+                    "name": "Rubblefields",
+                    "start_date": "2026-11-27",
+                    "end_date": "2026-12-03",
+                    "active": True,
+                }
+            ],
+        },
+        "space_pass_status": {
+            "read_ts": 1_795_755_000.0,
+            "tasks": [{"name": "Recycle 100 full rubblefields", "done": 25, "goal": 100, "free_collected": False}],
+        },
+    }
+    # 6 colonies pinned at 20 s11 keep all 20 docked for debris runs (matches live 2.5h peak 15-20 s11 on active cols).
+    pinned = [
+        _planet(
+            200 + i,
+            f"02:381:0{i + 1}",
+            resources=Resources(4_000_000, 600_000, 2_000_000, 300_000),
+            ships={"s11": 20},
+        )
+        for i in range(6)
+    ]
+    # Colony with 37 s11 (17 spare = 425k raw / 412k usable >= 400k) ships surplus while keeping 20 docked.
+    above = _planet(
+        210,
+        "02:379:04",
+        resources=Resources(4_000_000, 600_000, 2_000_000, 300_000),
+        ships={"s11": 37},
+    )
+    st = _state(hub, *pinned, above, raid_stats=rubble_stats)
+    convoys = _convoys(plan_actions(st, config=_cfg(), now_ts=1_795_765_000.0))
+    by_pid = {c.planet_id: c for c in convoys}
+    for i in range(6):
+        assert (200 + i) not in by_pid
+    assert 210 in by_pid
+    assert "17x s11" in by_pid[210].reason
+    assert (by_pid[210].cost.metal + by_pid[210].cost.kryptonite + by_pid[210].cost.spice) >= 400_000

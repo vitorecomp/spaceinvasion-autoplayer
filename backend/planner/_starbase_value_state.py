@@ -8,7 +8,16 @@ import time
 from backend.core.account_end import effective_horizon_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
-from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.core.coords import normalize_coords
+from backend.core.model import (
+    GameState,
+    PlanetState,
+    PlannedAction,
+    Resources,
+    classify_queue_mission,
+    is_in_flight_fleet_job,
+    normalize_planet_type,
+)
 from backend.core.starbase_hub_truth import hub_truth_weights_from_raid_stats
 from backend.core.starbase_value import (
     DEFAULT_STARBASE_WINDOW_HOURS,
@@ -254,6 +263,37 @@ def compute_state_starbase_value(
     )
 
 
+def _hub_in_flight_escape_spice(state: GameState, hub: object) -> int:
+    """Return Spice currently riding in the hub's own standing-save or escape holds."""
+    hub_coords = normalize_coords(str(getattr(hub, "coords", "") or ""))
+    queue_spice = 0
+    q_count = 0
+    all_have_cargo = True
+    if hub_coords:
+        for q in getattr(state, "active_queues", None) or ():
+            if not is_in_flight_fleet_job(q) or classify_queue_mission(q) != "ESCAPE_FLIGHT":
+                continue
+            if normalize_coords(str(getattr(q, "origin_coords", "") or "")) != hub_coords:
+                continue
+            q_count += 1
+            cargo = getattr(q, "cargo", None)
+            if cargo is None:
+                all_have_cargo = False
+            else:
+                queue_spice += max(0, coerce_int(getattr(cargo, "spice", 0), 0))
+    if q_count > 0 and all_have_cargo:
+        return queue_spice
+
+    ht_spice = 0
+    found = hub_truth_weights_from_raid_stats(getattr(state, "raid_stats", None))
+    if found is not None:
+        _, payload = found
+        raw_if = payload.get("in_flight")
+        if isinstance(raw_if, Mapping):
+            ht_spice = max(0, int(round(coerce_finite_float(raw_if.get("spice"), 0.0))))
+    return max(queue_spice, ht_spice) if q_count > 0 else ht_spice
+
+
 def hub_convoy_starbase_policy(
     state: GameState,
     cfg: StrategyConfig,
@@ -269,7 +309,8 @@ def hub_convoy_starbase_policy(
         return False, None
     sto_s = max(0, coerce_int(getattr(getattr(hub, "storage", None), "spice", 0), 0))
     res_s = max(0, coerce_int(getattr(getattr(hub, "resources", None), "spice", 0), 0))
-    return (sto_s > 0 and res_s * 100 >= sto_s * int(spice_full_pct)), sb_val.weights.as_mapping()
+    eff_s = res_s + _hub_in_flight_escape_spice(state, hub)
+    return (sto_s > 0 and eff_s * 100 >= sto_s * int(spice_full_pct)), sb_val.weights.as_mapping()
 
 
 __all__ = ["compute_state_starbase_value", "empire_pig_headroom", "hub_convoy_starbase_policy"]

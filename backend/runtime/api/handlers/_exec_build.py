@@ -268,7 +268,7 @@ def _build_cancel_research_action(state: GameState, research_id: int, level: int
     cat_info = game_data.RESEARCH_BY_ID.get(rkey)
     cat_name = str(cat_info.get("name") or "").strip() if isinstance(cat_info, Mapping) else ""
     state_name = str(state.research_names.get(rkey) or "").strip()
-    rname = state_name or cat_name
+    rname = state_name or cat_name or ("Urplasma-extraction" if research_id == 16 else "")
     if not rname:
         raise ApiRequestError(f"Unknown research_id {research_id}.", field="research_id")
     queue_pid = resolve_research_planet_id_from_state(state)
@@ -292,7 +292,7 @@ def _build_cancel_research_action(state: GameState, research_id: int, level: int
 def _cmd_cancel_research(bridge: BrowserBridgeFacade, params: CancelResearchParams) -> dict[str, object]:
     rkey = f"r{params.research_id}"
     cached = bridge.ctx.last_state
-    known_in_state = cached is not None and rkey in (cached.research_names or {})
+    known_in_state = (cached is not None and rkey in (cached.research_names or {})) or params.research_id == 16
     if rkey not in game_data.RESEARCH_BY_ID and not known_in_state:
         raise ApiRequestError(f"Unknown research_id {params.research_id}.", field="research_id")
 

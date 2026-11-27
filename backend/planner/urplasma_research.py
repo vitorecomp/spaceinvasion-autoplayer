@@ -442,22 +442,46 @@ def _resolve_busy_next_label(
     return ""
 
 
-def plan_balanced_lab_research(
+def _pick_candidate_never_idle(
     state: GameState,
     config: object,
     *,
-    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
-    urplasma_lab_ledger: Mapping[str, object] | None = None,
-    space_pass_status: Mapping[str, object] | None = None,
-    ai_plan_result: Mapping[str, object] | None = None,
-    existing_plan: Sequence[PlannedAction] = (),
-    research_queue_busy: bool | None = None,
-    lab_planet: PlanetState | None = None,
-    now_ts: float | None = None,
-) -> tuple[PlannedAction | None, dict[str, object]]:
-    """Arbitrate single global research slot between numbered Class A/B queue and extraction."""
-    _ = ai_plan_result
-    eff_now = float(now_ts) if now_ts is not None else time.time()
+    busy: bool,
+    max_idle_m: float,
+    space_pass_status: Mapping[str, object] | None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None,
+    existing_plan: Sequence[PlannedAction],
+    eff_now: float,
+) -> tuple[ResearchQueueEntry | None, ResearchQueueEntry | None, float | None, str]:
+    queue = build_research_queue(
+        state, config, planned_research_rows=planned_research_rows, existing_plan=existing_plan, now_ts=eff_now
+    )
+    picked, wait_blocker, wait_s, pick_why = select_normal_research_candidate(
+        queue, max_idle_minutes=max_idle_m, space_pass_status=space_pass_status, now_ts=eff_now
+    )
+    if not busy and existing_plan:
+        pad_q = build_research_queue(
+            state, config, planned_research_rows=planned_research_rows, existing_plan=(), now_ts=eff_now
+        )
+        pad_entry, _pw, _ps, pad_why = select_normal_research_candidate(
+            pad_q, max_idle_minutes=max_idle_m, space_pass_status=space_pass_status, now_ts=eff_now
+        )
+        if pad_entry is not None and (
+            picked is None
+            or (
+                (pad_entry.research_key, pad_entry.target_level) != (picked.research_key, picked.target_level)
+                and pad_entry.position < picked.position
+            )
+        ):
+            return pad_entry, wait_blocker, wait_s, f"{pad_why}; started against build reserve (lab never idle)"
+    return picked, wait_blocker, wait_s, pick_why
+
+
+def _init_lab_meta(
+    state: GameState,
+    config: object,
+    urplasma_lab_ledger: Mapping[str, object] | None,
+) -> tuple[float, float, float, float, float, float | None, dict[str, object]]:
     share = resolve_urplasma_lab_share(config)
     max_idle_m = max(
         0.0,
@@ -480,6 +504,26 @@ def plan_balanced_lab_research(
         "decision": "",
         "next_label": "",
     }
+    return share, max_idle_m, u_s, r_s, du_s, realized, meta
+
+
+def plan_balanced_lab_research(
+    state: GameState,
+    config: object,
+    *,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    urplasma_lab_ledger: Mapping[str, object] | None = None,
+    space_pass_status: Mapping[str, object] | None = None,
+    ai_plan_result: Mapping[str, object] | None = None,
+    existing_plan: Sequence[PlannedAction] = (),
+    research_queue_busy: bool | None = None,
+    lab_planet: PlanetState | None = None,
+    now_ts: float | None = None,
+) -> tuple[PlannedAction | None, dict[str, object]]:
+    """Arbitrate single global research slot between numbered Class A/B queue and extraction."""
+    _ = ai_plan_result
+    eff_now = float(now_ts) if now_ts is not None else time.time()
+    share, max_idle_m, u_s, r_s, du_s, realized, meta = _init_lab_meta(state, config, urplasma_lab_ledger)
     if not bool(getattr(config, "allow_research", True)):
         return None, meta
     busy = research_program.is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
@@ -489,11 +533,15 @@ def plan_balanced_lab_research(
     req_pending, req_act = resolve_required_unlock_research_action(
         state, config, lab_planet=lab, existing_plan=existing_plan, now_ts=eff_now
     )
-    queue = build_research_queue(
-        state, config, planned_research_rows=planned_research_rows, existing_plan=existing_plan, now_ts=eff_now
-    )
-    picked_entry, waiting_blocker, wait_s, pick_why = select_normal_research_candidate(
-        queue, max_idle_minutes=max_idle_m, space_pass_status=space_pass_status, now_ts=eff_now
+    picked_entry, waiting_blocker, wait_s, pick_why = _pick_candidate_never_idle(
+        state,
+        config,
+        busy=busy,
+        max_idle_m=max_idle_m,
+        space_pass_status=space_pass_status,
+        planned_research_rows=planned_research_rows,
+        existing_plan=existing_plan,
+        eff_now=eff_now,
     )
     co_lbl = f"{picked_entry.research_name} L{picked_entry.target_level}" if picked_entry is not None else ""
     pct_txt = (

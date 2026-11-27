@@ -14,7 +14,7 @@ from backend.core.hostile_alerts import (
     extract_escape_resource_weights,
     pack_escape_cargo,
 )
-from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
+from backend.core.model import EnergyBalance, GameState, PlanetState, QueueJob, Resources
 from backend.core.starbase_hub_truth import (
     HUB_TRUTH_META_KEY,
     HubTruthHold,
@@ -146,7 +146,8 @@ def test_hysteresis_holds_one_hour_beyond_band_and_is_clock_invariant(offset_s: 
     assert hub_truth_hold_from_mapping({"binding": "unobtainium"}) is None
 
 
-def test_pig_rule_keeps_pig_for_builds_when_kryptonite_binds_and_smelts_when_metal_binds() -> None:
+def test_pig_rule_scales_with_metal_weight_so_k_binding_never_stops_furnaces() -> None:
+    # AI-Planner reserve-guard ratio (0.49 < 0.5) scales with w_metal -> K-binding never triggers 2*w0 >= w1.
     k_bind = compute_hub_truth_weights(
         hub_stock={"metal": 10.8 * M, "kryptonite": 4.6 * M, "spice": 62.9 * M},
         inflow_per_hour={"metal": 4.77 * M, "kryptonite": 1.99 * M, "spice": 2.42 * M},
@@ -155,7 +156,32 @@ def test_pig_rule_keeps_pig_for_builds_when_kryptonite_binds_and_smelts_when_met
         pig_headroom=0.0,
     )
     assert k_bind.binding == "kryptonite" and k_bind.weights.metal < 0.4
-    assert pig_smelting_unprofitable(k_bind.weights.as_tuple())
+    assert k_bind.weights.pig_iron == pytest.approx(k_bind.weights.metal * 0.49, abs=1e-5)
+    assert 2.0 * k_bind.weights.pig_iron < k_bind.weights.metal
+    assert not pig_smelting_unprofitable(k_bind.weights.as_tuple())
+
+    # Even under extreme Metal surplus (tiny w_metal where 6-decimal rounding would tie 2*w0 == w1), stay < 0.5*w_metal.
+    extreme_k = compute_hub_truth_weights(
+        hub_stock={"metal": 500.0 * M, "kryptonite": 2.0 * M, "spice": 62.9 * M},
+        inflow_per_hour={"metal": 10.0 * M, "kryptonite": 0.5 * M, "spice": 2.0 * M},
+        now_ts=BASE_TS,
+        pig_build_value=0.489992,
+        pig_headroom=0.0,
+    )
+    assert extreme_k.binding == "kryptonite" and extreme_k.weights.metal > 0.0
+    assert 2.0 * extreme_k.weights.pig_iron < extreme_k.weights.metal
+    assert not pig_smelting_unprofitable(extreme_k.weights.as_tuple())
+
+    # Genuinely Pig-scarce AI ratio (>= 0.5) still flags smelting unprofitable under K-binding.
+    k_scarce = compute_hub_truth_weights(
+        hub_stock={"metal": 10.8 * M, "kryptonite": 4.6 * M, "spice": 62.9 * M},
+        inflow_per_hour={"metal": 4.77 * M, "kryptonite": 1.99 * M, "spice": 2.42 * M},
+        now_ts=BASE_TS,
+        pig_build_value=0.73,
+        pig_headroom=0.0,
+    )
+    assert pig_smelting_unprofitable(k_scarce.weights.as_tuple())
+
     m_bind = compute_hub_truth_weights(
         hub_stock={"metal": 1.2 * M, "kryptonite": 16.0 * M, "spice": 35.0 * M},
         inflow_per_hour={"metal": 2.37 * M, "kryptonite": 2.52 * M, "spice": 1.85 * M},
@@ -424,12 +450,114 @@ def test_all_three_operational_consumers_follow_hub_truth_weights() -> None:
     )
     assert packed_k.kryptonite == 5_000_000 and packed_k.metal == 0
     assert packed_m.metal == 5_000_000 and packed_m.kryptonite == 0
-    # 3. Blast furnace: idle colony stays OFF when K binds (2*0.49 >= 0.25), turns ON for Starbases when M binds.
+    # 3. Blast furnace: under K-binding with scaled pig_build_value=0.49 (< 0.5), colony keeps smelting (no false
+    #    2*w0 >= w1 shutdown); only a genuinely Pig-scarce AI ratio (>= 0.5) holds the furnace off.
+    k_scarce = compute_hub_truth_weights(
+        hub_stock=hub_k.resources,
+        inflow_per_hour={"metal": 4.77 * M, "kryptonite": 1.99 * M, "spice": 2.42 * M},
+        now_ts=BASE_TS,
+        pig_build_value=0.73,
+        pig_headroom=0.0,
+    )
+    state_k_scarce = replace(
+        base_state,
+        raid_stats={
+            HUB_TRUTH_META_KEY: {**k_scarce.as_mapping(), "hub_planet_id": 12476},
+            STARBASE_VALUE_WEIGHTS_META_KEY: k_scarce.weights.as_mapping(),
+        },
+    )
     furn_k = plan_ai_blast_furnace_throttles(
         state_k, (), (), cfg, now_ts=BASE_TS, enable_surplus_smelting=True, idle_complete_pids=(12470,)
+    )
+    furn_k_scarce = plan_ai_blast_furnace_throttles(
+        state_k_scarce, (), (), cfg, now_ts=BASE_TS, enable_surplus_smelting=True, idle_complete_pids=(12470,)
     )
     furn_m = plan_ai_blast_furnace_throttles(
         state_m, (), (), cfg, now_ts=BASE_TS, enable_surplus_smelting=True, idle_complete_pids=(12470,)
     )
-    assert not any(a.planet_id == 12470 and a.target_level == 100 for a in furn_k)
+    assert any(a.planet_id == 12470 and a.target_level == 100 for a in furn_k)
+    assert not any(a.planet_id == 12470 and a.target_level == 100 for a in furn_k_scarce)
     assert any(a.planet_id == 12470 and a.target_level == 100 for a in furn_m)
+
+
+@pytest.mark.parametrize("offset_s", [0.0, -YEAR_S, YEAR_S])
+def test_skip_spice_counts_standing_save_holds_via_active_queues_and_hub_truth(offset_s: float) -> None:
+    """`hub_convoy_starbase_policy` skips Spice when hub pad + standing-save holds >= 95% of hub Spice storage."""
+    hub_pad_low = replace(
+        _planet(12476, "02:380:12", resources=Resources(60_000, 1_310_000, 6_110_000, 5_640_000)),
+        storage=Resources(51_200_000, 51_200_000, 102_400_000, 25_600_000),
+    )
+    col = _planet(12470, "02:380:06", resources=Resources(4_000_000, 500_000, 2_000_000, 1_500_000))
+    cfg = StrategyConfig(max_planets=2, starbase_program_enabled=True, starbase_value_enabled=True)
+    ts = BASE_TS + offset_s
+    base = GameState(
+        universe_id=31,
+        user_id=103603,
+        nickname="Cmdr",
+        timestamp=ts,
+        speedup_factor=20.0,
+        active_planet_id=12476,
+        planets=(hub_pad_low, col),
+        researches={"r1": 14, "r2": 10, "r15": 2, "r8": 12},
+    )
+    # Pad alone (5.64M / 25.6M = 22%) does not skip Spice.
+    skip_plain, _ = hub_convoy_starbase_policy(base, cfg, hub_pad_low, now_ts=ts)
+    assert skip_plain is False
+
+    # Active standing-save queue carrying 97.2M Spice from hub -> effective 102.8M >= 95% of 25.6M -> skips Spice.
+    st_queue = replace(
+        base,
+        active_queues=(
+            QueueJob(
+                category="fleet",
+                name="Escape flight ↩ [02:380:08] #TA Planet",
+                detail="Returning · 74 Imperial starbase",
+                origin_coords="02:380:12",
+                cargo=Resources(0, 0, 0, 65_939_030),
+            ),
+            QueueJob(
+                category="fleet",
+                name="Escape flight → [02:380:08] #TA Planet",
+                detail="Outbound · 12 Imperial starbase",
+                origin_coords="02:380:12",
+                cargo=Resources(0, 0, 0, 31_248_956),
+            ),
+        ),
+    )
+    skip_q, _ = hub_convoy_starbase_policy(st_queue, cfg, hub_pad_low, now_ts=ts)
+    assert skip_q is True
+
+    # Fallback to hub_truth.in_flight.spice when active_queues has no hub escape rows.
+    ht = compute_hub_truth_weights(
+        hub_stock=hub_pad_low.resources,
+        inflow_per_hour={"metal": 1.8 * M, "kryptonite": 1.5 * M, "spice": 2.0 * M},
+        hub_in_flight={"spice": 97_187_986.0},
+        now_ts=ts,
+        pig_build_value=0.49,
+    )
+    st_ht = replace(base, raid_stats={HUB_TRUTH_META_KEY: {**ht.as_mapping(), "hub_planet_id": 12476}})
+    skip_ht, _ = hub_convoy_starbase_policy(st_ht, cfg, hub_pad_low, now_ts=ts)
+    assert skip_ht is True
+
+    # Non-hub colony escapes and returning Attack raid loot are NOT hub standing-save Spice.
+    st_other = replace(
+        base,
+        active_queues=(
+            QueueJob(
+                category="fleet",
+                name="Escape flight → [02:380:12] Hub",
+                detail="Outbound · 50 Recycler",
+                origin_coords="02:380:06",
+                cargo=Resources(0, 0, 0, 50_000_000),
+            ),
+            QueueJob(
+                category="fleet",
+                name="Attack ↩ [02:303:03] Spacia",
+                detail="Returning · 45 Transmitter",
+                origin_coords="02:380:12",
+                cargo=Resources(0, 0, 0, 50_000_000),
+            ),
+        ),
+    )
+    skip_other, _ = hub_convoy_starbase_policy(st_other, cfg, hub_pad_low, now_ts=ts)
+    assert skip_other is False

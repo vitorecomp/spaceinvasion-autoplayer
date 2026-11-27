@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import re
 
-from backend.core.model import PlanetState, PlannedAction
+from backend.combat.flight import format_flight_duration
+from backend.core import catalog
+from backend.core.model import PlanetState, PlannedAction, Resources
+from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 
 HUB_CONVOY_PREFIX: str = "Hub convoy:"
@@ -79,3 +82,64 @@ def _collect_p1_transport_commitments(
             for sk, qty in parsed_ships.items():
                 s_buf[sk] = s_buf.get(sk, 0) + qty
     return ships_by_pid, res_by_pid
+
+
+def convoy_usable_capacity(raw_cap: int, fuel_reserve: int) -> int:
+    """Return cargo capacity after subtracting convoy fuel headroom (`min(cap//10, max(fuel_reserve, 3%))`)."""
+    cap = max(0, int(raw_cap))
+    if cap <= 0:
+        return 0
+    return max(0, cap - min(cap // 10, max(int(fuel_reserve), int(cap * 0.03))))
+
+
+def min_raw_cap_for_usable(min_load: int, fuel_reserve: int) -> int:
+    """Return the smallest raw fleet capacity whose `convoy_usable_capacity` is at least `min_load`."""
+    need = max(0, int(min_load))
+    if need <= 0:
+        return 0
+    return max(min(need + max(0, int(fuel_reserve)), -(-need * 10 // 9)), -(-need * 100 // 97))
+
+
+def convoy_relieves_capped_storage(planet: PlanetState, cargo: Resources, warn_ratio: float) -> bool:
+    """Return True when `cargo` removes any resource sitting at or above `warn_ratio` of warehouse storage."""
+    for rk in ("metal", "kryptonite", "spice"):
+        if _safe_strategy_int(getattr(cargo, rk, 0), 0) <= 0:
+            continue
+        sto = _safe_strategy_int(getattr(planet.storage, rk, 0), 0)
+        if sto > 0 and _safe_strategy_int(getattr(planet.resources, rk, 0), 0) >= sto * warn_ratio:
+            return True
+    return False
+
+
+def _build_convoy_reason(
+    load_res: Resources,
+    load_tot: int,
+    norm_orig: str,
+    kept_total: int,
+    build_label: str,
+    spice_floor: int,
+    chosen_ships: Mapping[str, int],
+    *,
+    flight_s: float = 0.0,
+    rph: float = 0.0,
+) -> str:
+    parts = [
+        f"{_fmt_convoy_amt(v)} {lbl}"
+        for k, lbl in (("metal", "Metal"), ("kryptonite", "Kryptonite"), ("spice", "Spice"))
+        if (v := getattr(load_res, k)) > 0
+    ]
+    keep_note = (
+        f", keeps {_fmt_convoy_amt(kept_total)} for {build_label}"
+        if build_label
+        else f", keeps {_fmt_convoy_amt(spice_floor)} Spice floor"
+    )
+    ship_desc = ", ".join(f"{chosen_ships[k]}x {k}" for k in TRANSPORT_HULL_NAMING_ORDER if chosen_ships.get(k, 0) > 0)
+    rph_note = (
+        f" ({format_flight_duration(flight_s)} RT · {catalog.fmt_compact_int(round(rph), grouped=True)} res/h)"
+        if (flight_s > 0.0 and rph > 0.0)
+        else ""
+    )
+    return (
+        f"{HUB_CONVOY_PREFIX} {_fmt_convoy_amt(load_tot)} ({', '.join(parts)}) "
+        f"from [{norm_orig}]{keep_note} [{ship_desc}]{rph_note}"
+    )

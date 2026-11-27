@@ -247,3 +247,225 @@ def test_command_research_id_16_and_ledger_and_config_reset() -> None:
             assert "Research lab" in ref_b["action"]["reason"]
     finally:
         http.close()
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_r16_urplasma_in_first_waiting_and_running_through_hybrid_dashboard_and_cancel_research() -> None:
+    """End-to-end #978 regression: r16 in first, waiting, running + cancel_research tail through hybrid & dashboard."""
+    from dataclasses import replace as dc_replace
+    from backend.core.model import PlannedAction
+    from backend.planner.ai.problem import build_path_problem
+    from backend.planner.ai.transport_needs import compute_early_transport_needs
+    from backend.planner.eta import attach_action_etas
+
+    clock = FrozenClock(GOLDEN_EPOCH)
+    fake_planets = {
+        100: {
+            "planet_id": 100,
+            "name": "Hub",
+            "coords": "02:380:12",
+            "planet_type": "normal",
+            "temperature": 20,
+            "fields_max": 260,
+            "resources": [10_000, 10_000, 10_000, 10_000],
+            "storage": [50_000_000, 50_000_000, 50_000_000, 50_000_000],
+            "energy": {"produced": 500, "used": 200},
+            "buildings": {"b1": 10, "b2": 10, "b3": 10, "b4": 10, "b5": 5, "b8": 12},
+            "ships": {},
+            "defense": {},
+        },
+        101: {
+            "planet_id": 101,
+            "name": "Colony",
+            "coords": "02:380:08",
+            "planet_type": "normal",
+            "temperature": 20,
+            "fields_max": 260,
+            "resources": [1_000_000, 1_000_000, 1_000_000, 1_000_000],
+            "storage": [50_000_000, 50_000_000, 50_000_000, 50_000_000],
+            "energy": {"produced": 500, "used": 200},
+            "buildings": {"b1": 10, "b2": 10, "b3": 10, "b4": 10, "b5": 5, "b8": 0},
+            "ships": {},
+            "defense": {},
+        },
+    }
+    offers = [
+        {
+            "research_id": 1,
+            "name": "Mining technology",
+            "target_level": 14,
+            "cost": [8_192_000, 0, 4_096_000, 0],
+            "can_research": False,
+            "status_text": "Not enough resources",
+        },
+        {
+            "research_id": 16,
+            "name": "Urplasma-extraction",
+            "target_level": 3,
+            "cost": [0, 0, 0, 0],
+            "can_research": True,
+        },
+    ]
+    server = FakeSpaceInvasionServer(
+        planets=fake_planets, clock=clock, researches={"r1": 13, "r16": 2}, research_offers=offers
+    )
+    cfg = dc_replace(
+        build_config(),
+        planner_mode="ai_planner",
+        allow_research=True,
+        allow_multi_planet=True,
+        research_urplasma_lab_share=0.50,
+    )
+    http = requests.Session()
+    http.trust_env = False
+    try:
+        with E2ETestHarness(server=server, config=cfg, clock=clock) as h:
+            ctx = h.bridge.ctx
+
+            # Seed an active AI plan with a waiting Building ahead AND Mining 14 waiting resources so r16 triggers.
+            ctx.active_ai_cache = {
+                "steps": [
+                    {
+                        "seq": 1,
+                        "kind": "BUILD",
+                        "planet_id": 100,
+                        "planet_coords": "02:380:12",
+                        "entity_key": "b1",
+                        "entity_name": "Pig iron mine",
+                        "target_level": 11,
+                    },
+                    {
+                        "seq": 2,
+                        "kind": "RESEARCH",
+                        "entity_key": "r1",
+                        "entity_name": "Mining technology",
+                        "target_level": 14,
+                    },
+                ],
+                "summary": {},
+            }
+
+            def _refresh_state() -> GameState:
+                dash_r = h.bridge.dashboard(refresh=True)
+                assert dash_r.get("ok") is True
+                assert ctx.last_state is not None
+                return ctx.last_state
+
+            # 1) r16 FIRST (lab idle, all valued entries waiting resources -> r16 selected executable_now=True).
+            state_idle = _refresh_state()
+            plan_r1 = http.post(f"{h.base_url}/command", json={"command": "plan"}, timeout=15.0)
+            assert plan_r1.status_code == 200
+            plan_rows_1 = plan_r1.json()["actions"]
+            r16_first = [a for a in plan_rows_1 if a["kind"] == "RESEARCH" and a["target_id"] == 16]
+            assert len(r16_first) == 1 and r16_first[0]["executable_now"] is True
+            # Explicitly exercise compute_early_transport_needs + attach_action_etas + problem builder with r16 ready & waiting.
+            r16_ready_action = PlannedAction(
+                priority="P1",
+                kind="RESEARCH",
+                planet_id=100,
+                planet_coords="02:380:12",
+                target_id=16,
+                target_name="Urplasma-extraction",
+                target_level=3,
+                executable_now=True,
+                duration_seconds=93_600.0,
+                reason="Urplasma ready check",
+            )
+            target_cfg = {
+                "schema_version": 1,
+                "planets": [
+                    {"index": 0, "planet_id": 100, "coords": "02:380:12", "role": "hub", "target_levels": {"b8": 12}}
+                ],
+                "research_target": {"r1": 14},
+            }
+            compute_early_transport_needs(state_idle, [r16_ready_action])
+            attach_action_etas(state_idle, [r16_ready_action])
+            build_path_problem(state_idle, target_cfg)
+            assert http.get(f"{h.base_url}/dashboard", timeout=15.0).status_code == 200
+
+            # 2) r16 WAITING (non-executable / delayed -> zero KeyError in transport needs, ETAs & dashboard).
+            server.research_offers = [
+                offers[0],
+                {
+                    "research_id": 16,
+                    "name": "Urplasma-extraction",
+                    "target_level": 3,
+                    "cost": [0, 0, 0, 0],
+                    "can_research": False,
+                    "status_text": "Cooldown / offer blocked",
+                },
+            ]
+            state_remote = _refresh_state()
+            plan_r2 = http.post(f"{h.base_url}/command", json={"command": "plan"}, timeout=15.0)
+            assert plan_r2.status_code == 200
+            r16_wait = [a for a in plan_r2.json()["actions"] if a["kind"] == "RESEARCH" and a["target_id"] == 16]
+            assert len(r16_wait) == 1 and r16_wait[0]["executable_now"] is False
+            r16_wait_action = dc_replace(r16_ready_action, executable_now=False, reason="Urplasma waiting check")
+            compute_early_transport_needs(state_remote, [r16_wait_action])
+            attach_action_etas(state_remote, [r16_wait_action])
+            assert http.get(f"{h.base_url}/dashboard", timeout=15.0).status_code == 200
+
+            # Restore offer 16 ready.
+            server.research_offers = offers
+
+            # 3) Exact #978 cancel_research tail: Mining 14 running -> cancel_research -> lab freed -> r16 proposed on tail!
+            server.running_research = {
+                "planet_id": 100,
+                "planet_coords": "02:380:12",
+                "name": "Mining technology",
+                "research_id": 1,
+                "level": 14,
+                "remaining_seconds": 1_200_000,
+            }
+            server.research_offers = [
+                {
+                    "research_id": 1,
+                    "name": "Mining technology",
+                    "target_level": 14,
+                    "cost": [8_192_000, 0, 4_096_000, 0],
+                    "can_research": False,
+                    "status_text": "Research in progress",
+                },
+                {
+                    "research_id": 16,
+                    "name": "Urplasma-extraction",
+                    "target_level": 3,
+                    "cost": [0, 0, 0, 0],
+                    "can_research": False,
+                    "status_text": "Research in progress",
+                },
+            ]
+            _refresh_state()
+            cancel_res = http.post(
+                f"{h.base_url}/command",
+                json={"command": "cancel_research", "research_id": 1, "level": 14, "dry_run": False},
+                timeout=15.0,
+            )
+            assert cancel_res.status_code == 200, cancel_res.text
+            assert cancel_res.json()["ok"] is True and cancel_res.json()["executed"] is True
+
+            # 4) r16 RUNNING + plan + dashboard + cancel_research(research_id=16) dry_run.
+            server.running_research = {
+                "planet_id": 100,
+                "planet_coords": "02:380:12",
+                "name": "Urplasma-extraction",
+                "research_id": 16,
+                "level": 1,
+                "remaining_seconds": 93_600,
+            }
+            state_r16_run = _refresh_state()
+            plan_r3 = http.post(f"{h.base_url}/command", json={"command": "plan"}, timeout=15.0)
+            assert plan_r3.status_code == 200
+            assert not any(a["kind"] == "RESEARCH" and a["executable_now"] for a in plan_r3.json()["actions"])
+            compute_early_transport_needs(state_r16_run, [])
+            build_path_problem(state_r16_run, target_cfg)
+            dash_r16 = http.get(f"{h.base_url}/dashboard", timeout=15.0)
+            assert dash_r16.status_code == 200
+            cancel_r16 = http.post(
+                f"{h.base_url}/command",
+                json={"command": "cancel_research", "research_id": 16, "level": 1, "dry_run": True},
+                timeout=15.0,
+            )
+            assert cancel_r16.status_code == 200 and cancel_r16.json()["ok"] is True
+    finally:
+        http.close()

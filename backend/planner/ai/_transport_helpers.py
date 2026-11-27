@@ -41,6 +41,11 @@ class _RatesHolder(Protocol):
     rates: object
 
 
+@runtime_checkable
+class _DurationHolder(Protocol):
+    duration_seconds: object
+
+
 def select_lab_planet_index(state: GameStateLike, normal_planets: Sequence[PlanetLike]) -> int:
     """Return index of the highest-level Research lab normal planet (or ``-1`` if none)."""
     if not normal_planets:
@@ -61,7 +66,12 @@ def make_base_hours_fn() -> Callable[[str, int], float]:
 
     def _base_hours(key: str, level: int) -> float:
         if key not in base_times_cache:
-            info = game_data.BUILDING_BY_ID[int(key[1:])] if key.startswith("b") else game_data.RESEARCH_BY_ID[key]
+            info = (
+                game_data.BUILDING_BY_ID.get(int(key[1:])) if key.startswith("b") else game_data.RESEARCH_BY_ID.get(key)
+            )
+            if not isinstance(info, Mapping):
+                base_times_cache[key] = {}
+                return 0.0
             levels_map = info.get("levels") or {}
             top_level = max(int(info.get("max_table_level") or len(levels_map)), level)
             base_times_cache[key] = build_monotonic_base_times(levels_map, top_level)
@@ -259,6 +269,11 @@ def process_rule_a_actions(
                 exec_dur_by_pid[pid] = max(exec_dur_by_pid.get(pid, 0.0), dur_s)
             elif act.kind == "RESEARCH" and act.target_id is not None and act.target_level:
                 rkey = f"r{int(act.target_id)}"
+                if rkey not in game_data.RESEARCH_BY_ID:
+                    dur_raw = act.duration_seconds if isinstance(act, _DurationHolder) else None
+                    if dur_raw is not None:
+                        exec_res_dur = max(exec_res_dur, max(0.0, coerce_finite_float(dur_raw, 0.0)))
+                    continue
                 eff_researches[rkey] = max(eff_researches.get(rkey, 0), int(act.target_level))
                 dur_s = game_data.research_seconds(
                     base_hours_fn(rkey, int(act.target_level)) * 3600.0, planet.building_level(8), speedup

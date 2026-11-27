@@ -267,6 +267,9 @@ def test_bridge_pg_end_to_end_cache_reserve_restart_cold_start_and_dashboard(
         assert first is not None and second is not None and third is not None
         assert query_calls == 2
         assert first["binding"] == "kryptonite"
+        w_first = cast(Mapping[str, float], first["weights"])
+        assert w_first["pig_iron"] == pytest.approx(w_first["metal"] * 0.489, abs=1e-5)
+        assert 2.0 * w_first["pig_iron"] < w_first["metal"]
         assert first["complete_hours"] == 12
         assert first["in_flight"] == {
             "pig_iron": 0.0,
