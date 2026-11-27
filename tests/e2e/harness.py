@@ -418,6 +418,8 @@ class FakeSpaceInvasionServer:
         self.extra_menu_items: tuple[tuple[str, str], ...] = tuple(
             (str(a), str(lbl)) for a, lbl in (extra_menu_items or ())
         )
+        self.shop_global_urplasma: int = 1250
+        self.shop_uni_urplasma: int = 340
         self.space_pass: Optional[dict[str, Any]] = (
             {
                 **space_pass,
@@ -1010,7 +1012,23 @@ class FakeSpaceInvasionServer:
                 self._render_teleporter_detail_html(ap, sq_amp),
             )
 
+        if action == "internalShop":
+            return url, self._render_shop_html()
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
+
+    def _render_shop_html(self) -> str:
+        sid_q = f"sid={self.sid}"
+        return (
+            "<html><head><title>Urplasma Shop</title></head>"
+            '<body><div class="shop-header">'
+            f'<span data-global-urplasma="{int(self.shop_global_urplasma)}">'
+            f"Global Urplasma: {int(self.shop_global_urplasma)}</span> "
+            f'<span data-uni-urplasma="{int(self.shop_uni_urplasma)}">'
+            f"Uni Urplasma: {int(self.shop_uni_urplasma)}</span>"
+            f'</div><a href="indexInternal.es?action=internalShop&amp;{sid_q}">Urplasma Shop</a>'
+            "</body></html>"
+        )
 
     def _render_teleporter_detail_html(self, ap: dict[str, Any], sq_amp: str) -> str:
         tp = self.teleporter_pages.get(int(ap["planet_id"]), {})

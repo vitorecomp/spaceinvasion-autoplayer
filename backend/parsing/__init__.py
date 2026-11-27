@@ -93,6 +93,10 @@ from backend.parsing.pages import (
     parse_running_research_row,
     parse_unit_factory_page,
 )
+from backend.parsing.shop import (
+    ShopInspectSummary,
+    parse_shop_inspect_summary,
+)
 from backend.parsing.space_pass import (
     SpacePassControl,
     SpacePassData,
@@ -183,6 +187,7 @@ __all__ = [
     "RunningResearchRow",
     "SHIP_SLUG_BY_KEY",
     "SPECIALIZATION_CONTROL_SELECTOR",
+    "ShopInspectSummary",
     "SpacePassControl",
     "SpacePassData",
     "SpacePassRow",
@@ -249,6 +254,7 @@ __all__ = [
     "parse_research_queue_timer",
     "parse_running_research_row",
     "parse_send_fleet_mission_block",
+    "parse_shop_inspect_summary",
     "parse_space_pass",
     "parse_space_pass_with_blocks",
     "parse_specialization_page",

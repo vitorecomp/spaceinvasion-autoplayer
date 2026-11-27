@@ -160,7 +160,8 @@ curl -s -X POST http://127.0.0.1:8787/command -H 'Content-Type: application/json
   - `GET /ui-version` — Compiled UI bundle hash/version.
   - `GET /state` — Published empire state snapshot (lock-free).
   - `GET /dashboard` — Consolidated Operator Console payload (lock-free).
-  - `POST /command` — Executes any of the 60 declarative commands documented in the generated [API Command Reference](./api-commands.md).
+  - `POST /command` — Executes any of the declarative commands documented in the generated [API Command Reference](./api-commands.md).
+  - **Urplasma Shop (`shop_inspect`)**: Operators may read the Urplasma shop HTML, title, and balances read-only via `shop_inspect`; nothing is ever bought, no shop controls are clicked, and no automated planner or executor path may call it.
 
 Quick read-only checks:
 

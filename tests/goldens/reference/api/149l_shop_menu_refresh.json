@@ -1,0 +1,84 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "menu_refresh"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "added": [
+   {
+    "action": "internalShop",
+    "text": "Urplasma Shop"
+   }
+  ],
+  "command": "menu_refresh",
+  "html_bytes": 1485,
+  "links": [
+   {
+    "action": "internalMessages",
+    "text": "no new messages"
+   },
+   {
+    "action": "internalMessages",
+    "text": "Spying (0)"
+   },
+   {
+    "action": "internalHome",
+    "text": "Command central"
+   },
+   {
+    "action": "internalBuildings",
+    "text": "Buildings"
+   },
+   {
+    "action": "internalEconomy",
+    "text": "Industry"
+   },
+   {
+    "action": "internalResearch",
+    "text": "Research"
+   },
+   {
+    "action": "internalWeaponFactory",
+    "text": "Weapons factory"
+   },
+   {
+    "action": "internalDefense",
+    "text": "Defence"
+   },
+   {
+    "action": "internalFleet",
+    "text": "Fleet commands"
+   },
+   {
+    "action": "internalSynth",
+    "text": "Synth"
+   },
+   {
+    "action": "internalUniverse",
+    "text": "Overview"
+   },
+   {
+    "action": "internalShop",
+    "text": "Urplasma Shop"
+   },
+   {
+    "action": "internalSpacePass",
+    "text": "Space-Pass"
+   },
+   {
+    "action": "internalSpecs",
+    "text": "Specialization"
+   },
+   {
+    "action": "internalTrade",
+    "text": "Merchant"
+   }
+  ],
+  "ok": true,
+  "removed": []
+ }
+}
