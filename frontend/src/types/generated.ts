@@ -701,6 +701,7 @@ export interface StrategyConfigData {
   operator_alert_repeat_minutes?: number;
   operator_alert_idle_minutes?: number;
   operator_alert_hostile_mode?: string;
+  operator_alert_loss_min_resources?: number;
   operator_quiet_hours_utc?: string;
   quiet_hours_galaxy_hit_budget?: number;
   hot_planet_solar_temp_threshold?: number;
@@ -3346,23 +3347,35 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-operator_alert_hostile_mode",
           "title": "Hostile Fleet Phone Alert Mode",
           "boundsLabel": "default: landed · all | landed | off",
-          "description": "'landed' suppresses enemy spy, attack detection, reminder, harmless enemy, and recalled-attack phone alerts, sending only one webhook when an attack actually lands (defense battle report) and one urgent webhook if a P0 escape could not launch while an attack is under 5 minutes from impact. 'all' restores full enemy detection and repeat reminders. 'off' disables all hostile-fleet and defense-battle phone webhooks. Never affects P0 escape execution, runtime_events, gate/idle alerts, or speed-bonus alerts.",
+          "description": "'landed' suppresses enemy spy, attack detection, reminder, harmless enemy, recalled-attack, and <5m no-escape phone alerts, sending ONLY a low-priority phone alert when a defense battle steals more than 'operator_alert_loss_min_resources' (or if the stolen amount cannot be parsed). 'all' sends immediate enemy spy, attack detection, repeat reminders, <5m no-escape urgent alerts, and defense-loss phone alerts. 'off' disables all hostile-fleet and defense-loss phone webhooks. Never affects P0 escape execution, console notifications, runtime_events (failed escapes, attack_loss), gate/idle alerts, or speed-bonus alerts.",
           "control": "select",
           "defaultValue": "landed",
           "options": [
             {
               "value": "landed",
-              "label": "landed — Defense battle & failed <5m escape only (default)"
+              "label": "landed — Defense loss alerts above threshold only (default)"
             },
             {
               "value": "all",
-              "label": "all — Immediate enemy spy, attack detection & reminders"
+              "label": "all — Spies, attacks, <5m no-escape, reminders & defense losses"
             },
             {
               "value": "off",
-              "label": "off — Suppress all hostile-fleet & defense phone alerts"
+              "label": "off — Suppress all hostile-fleet & defense-loss phone alerts"
             }
           ]
+        },
+        {
+          "key": "operator_alert_loss_min_resources",
+          "id": "cfg-operator_alert_loss_min_resources",
+          "title": "Defense Loss Phone Alert Min Resources",
+          "boundsLabel": "default: 1,000,000 · >= 0",
+          "description": "When a battle report in which we are the defender shows a total sum of stolen Pig iron, Metal, Kryptonite, and Spice strictly greater than this threshold, the bot sends one low-priority phone webhook alert under 'landed' or 'all' hostile modes (or 'amount unknown' if stolen resources cannot be parsed). Below or equal to this threshold, no phone alert is sent. Every defense battle still writes one 'attack_loss' runtime_events row and one console notification regardless of threshold or mode.",
+          "control": "number",
+          "defaultValue": 1000000,
+          "min": 0,
+          "max": 1000000000000,
+          "step": 50000
         },
         {
           "key": "operator_quiet_hours_utc",
@@ -3722,6 +3735,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "operator_alert_repeat_minutes",
     "operator_alert_idle_minutes",
     "operator_alert_hostile_mode",
+    "operator_alert_loss_min_resources",
     "operator_quiet_hours_utc",
     "quiet_hours_galaxy_hit_budget",
     "space_pass_status_enabled",
@@ -3846,6 +3860,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "page_view_limit_per_minute": 60,
     "operator_alert_repeat_minutes": 30,
     "operator_alert_idle_minutes": 60,
+    "operator_alert_loss_min_resources": 1000000,
     "quiet_hours_galaxy_hit_budget": 300,
     "merchant_pig_floor": 500000,
     "merchant_min_trade": 3000000,

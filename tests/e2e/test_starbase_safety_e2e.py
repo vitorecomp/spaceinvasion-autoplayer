@@ -700,13 +700,11 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             srv.unread_messages["battle"] = 1
             srv.unread_messages["total"] = 1
             clock.advance(670.0)
-            # One single state fetch post-impact bypasses 5m battle cooldown, alerts phone, and resolves alert!
+            # One single state fetch post-impact bypasses 5m battle cooldown, logs attack_loss + notice, and resolves alert!
             h.api.get_state(include_buildings=False)
             self.assertEqual(srv.unread_messages["battle"], 0)
-            self.assertTrue(
-                any("Defended (attacker repelled)" in str(c["message"]) for c in phone_calls),
-                phone_calls,
-            )
+            # 0-loot defended report sends no phone message; attack_loss event + console notification stay recorded.
+            self.assertFalse(any("Defense battle on" in str(c["title"]) for c in phone_calls), phone_calls)
 
             # Still locked until arrival + 300s; advances past +300s unlocks cleanly.
             mid_lock_plan = h.api.send_command({"command": "plan", "refresh": False})["actions"]
@@ -715,11 +713,16 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             with psycopg.connect(pg_url, autocommit=True) as conn:
                 ev_rows = conn.execute(
                     "SELECT kind, details_json FROM runtime_events "
-                    "WHERE kind IN ('hostile_alert_detected', 'hostile_alert_resolved') ORDER BY id ASC"
+                    "WHERE kind IN ('hostile_alert_detected', 'hostile_alert_resolved', 'attack_loss') ORDER BY id ASC"
                 ).fetchall()
+                loss_notifs = int(
+                    conn.execute("SELECT COUNT(*) FROM ui_notifications WHERE category = 'attack_loss'").fetchone()[0]
+                )
             kinds = [r[0] for r in ev_rows]
             self.assertIn("hostile_alert_detected", kinds)
             self.assertIn("hostile_alert_resolved", kinds)
+            self.assertIn("attack_loss", kinds)
+            self.assertGreaterEqual(loss_notifs, 1)
             raw_res = [r[1] for r in ev_rows if r[0] == "hostile_alert_resolved"][-1]
             res_det = raw_res if isinstance(raw_res, dict) else json.loads(str(raw_res))
             self.assertEqual(res_det["outcome"], "landed")
