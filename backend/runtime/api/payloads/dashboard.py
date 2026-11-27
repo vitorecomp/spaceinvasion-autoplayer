@@ -13,6 +13,8 @@ from backend.runtime.api.payloads._settings_schema import SettingGroupSchemaPayl
 from backend.runtime.api.payloads._settings_schema import SettingItemSchemaPayload as SettingItemSchemaPayload
 from backend.runtime.api.payloads._settings_schema import SettingOptionPayload as SettingOptionPayload
 from backend.runtime.api.payloads._settings_schema import SettingsSchemaPayload as SettingsSchemaPayload
+from backend.runtime.api.payloads._starbases import PadReserveData as PadReserveData
+from backend.runtime.api.payloads._starbases import PadReserveResourcesData as PadReserveResourcesData
 from backend.runtime.api.payloads._starbases import StarbaseShipyardQueueData as StarbaseShipyardQueueData
 from backend.runtime.api.payloads._starbases import StarbaseStatusData as StarbaseStatusData
 from backend.runtime.api.payloads.alien import AlienStatusData
@@ -357,6 +359,7 @@ class DashboardPayload:
     alien_status: AlienStatusData = field(default_factory=AlienStatusData, metadata=OPT)
     merchant_status: MerchantStatusData = field(default_factory=MerchantStatusData, metadata=OPT)
     starbases: StarbaseStatusData = field(default_factory=StarbaseStatusData, metadata=OPT)
+    pad_reserve: PadReserveData | None = field(default=None, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
     teleporter: TeleporterStatusData = field(default_factory=TeleporterStatusData, metadata=OPT)

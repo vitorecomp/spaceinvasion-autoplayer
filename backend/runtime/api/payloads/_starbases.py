@@ -41,3 +41,28 @@ class StarbaseStatusData:
     account_end_utc: str = field(default="", metadata=OPT)
     end_hours_left: float | None = field(default=None, metadata=OPT)
     expected_starbases_at_end: int | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class PadReserveResourcesData:
+    """Resource bundle stored for one component of a hub pad reserve."""
+
+    pig_iron: int = field(default=0, metadata=OPT)
+    metal: int = field(default=0, metadata=OPT)
+    kryptonite: int = field(default=0, metadata=OPT)
+    spice: int = field(default=0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class PadReserveData:
+    """Hub standing-save pad reserve breakdown (`working`, `manual_queue`, `research`, `total`)."""
+
+    planet_id: int | None = field(default=None, metadata=OPT)
+    planet_coords: str = field(default="", metadata=OPT)
+    flight_seconds: float = field(default=0.0, metadata=OPT)
+    has_standing_save: bool = field(default=False, metadata=OPT)
+    working: PadReserveResourcesData = field(default_factory=PadReserveResourcesData, metadata=OPT)
+    manual_queue: PadReserveResourcesData = field(default_factory=PadReserveResourcesData, metadata=OPT)
+    research: PadReserveResourcesData = field(default_factory=PadReserveResourcesData, metadata=OPT)
+    other: PadReserveResourcesData = field(default_factory=PadReserveResourcesData, metadata=OPT)
+    total: PadReserveResourcesData = field(default_factory=PadReserveResourcesData, metadata=OPT)

@@ -1795,6 +1795,25 @@ export interface StarbaseStatusData {
   expected_starbases_at_end?: number | null;
 }
 
+export interface PadReserveResourcesData {
+  pig_iron?: number;
+  metal?: number;
+  kryptonite?: number;
+  spice?: number;
+}
+
+export interface PadReserveData {
+  planet_id?: number | null;
+  planet_coords?: string;
+  flight_seconds?: number;
+  has_standing_save?: boolean;
+  working?: PadReserveResourcesData;
+  manual_queue?: PadReserveResourcesData;
+  research?: PadReserveResourcesData;
+  other?: PadReserveResourcesData;
+  total?: PadReserveResourcesData;
+}
+
 export interface AlienStatusHoleData {
   hole_id: number;
   galaxy: number;
@@ -2092,6 +2111,7 @@ export interface DashboardPayload {
   alien_status?: AlienStatusData;
   merchant_status?: MerchantStatusData;
   starbases?: StarbaseStatusData;
+  pad_reserve?: PadReserveData | null;
   space_pass_status?: SpacePassStatusPayload | null;
   specialization?: SpecializationStatusData | null;
   teleporter?: TeleporterStatusData;

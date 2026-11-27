@@ -728,4 +728,46 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       );
     });
   });
+
+  it("renders #dash-pad-reserve breakdown (working, manual queue, research, total) and hides when null", async () => {
+    const dashWithPadReserve = createBaseDashboard({
+      pad_reserve: {
+        planet_id: 101,
+        planet_coords: "02:380:12",
+        flight_seconds: 9360,
+        has_standing_save: true,
+        working: { pig_iron: 0, metal: 6_000_000, kryptonite: 4_000_000, spice: 500_000 },
+        manual_queue: { pig_iron: 0, metal: 13_100_000, kryptonite: 13_100_000, spice: 0 },
+        research: { pig_iron: 0, metal: 1_200_000, kryptonite: 800_000, spice: 200_000 },
+        other: { pig_iron: 0, metal: 0, kryptonite: 0, spice: 0 },
+        total: { pig_iron: 0, metal: 20_300_000, kryptonite: 17_900_000, spice: 700_000 },
+      },
+    });
+    const { container } = render(
+      <SeededConsole page="dashboard" dashboard={dashWithPadReserve}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await waitFor(() => {
+      const el = container.querySelector("#dash-pad-reserve");
+      expect(el).not.toBeNull();
+      const text = el?.textContent || "";
+      expect(text).toContain("PAD RESERVE");
+      expect(text).toContain("02:380:12");
+      expect(text).toContain("total M 20.30M K 17.90M S 700.0k");
+      expect(text).toContain("working M 6.00M K 4.00M S 500.0k");
+      expect(text).toContain("manual queue M 13.10M K 13.10M");
+      expect(text).toContain("research M 1.20M K 800.0k S 200.0k");
+    });
+
+    const dashWithoutPadReserve = createBaseDashboard({ pad_reserve: null });
+    const { container: emptyContainer } = render(
+      <SeededConsole page="dashboard" dashboard={dashWithoutPadReserve}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await waitFor(() => {
+      expect(emptyContainer.querySelector("#dash-pad-reserve")).toBeNull();
+    });
+  });
 });

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 
 from backend.core.config import StrategyConfig
-from backend.core.model import GameState, PlanetState
+from backend.core.model import GameState, PlanetState, Resources
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner import alien_wave_rules, merchant, space_pass, specialization, starbase_program, teleporter_program
 from backend.planner._escape_recall import plan_escape_recall_actions
@@ -325,6 +325,7 @@ def plan_actions(
     space_pass_status: Mapping[str, object] | None = None,
     specialization_status: Mapping[str, object] | None = None,
     resource_weights: Mapping[str, float] | None = None,
+    extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
 ) -> list[PlannedAction]:
     """Generate an ETA-annotated action plan via the configured planner (`priority` or `ai_planner`)."""
     cfg = config or StrategyConfig()
@@ -392,4 +393,5 @@ def plan_actions(
 
     plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)
     plan.sort(key=lambda a: (_PRIORITY_RANK.get(a.priority, 9), 0 if a.executable_now else 1, plan_band_subrank(a)))
-    return attach_save_cargo_reserves(state, attach_action_etas(state, dedupe_actions(plan)), cfg)
+    acts = attach_action_etas(state, dedupe_actions(plan))
+    return attach_save_cargo_reserves(state, acts, cfg, extra_reserves=extra_reserves)

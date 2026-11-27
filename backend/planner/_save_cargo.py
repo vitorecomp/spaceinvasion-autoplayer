@@ -1,8 +1,8 @@
-"""Attach the hub working reserve to standing starbase SAVE actions so they carry the surplus (`save-cargo`)."""
+"""Attach the hub working reserve (+ manual queue + registered research reserves) to standing SAVE flights."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import replace
 
 from backend.core.coercion import coerce_finite_float, coerce_int
@@ -10,17 +10,49 @@ from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import resolve_starbase_hub_planet_id
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.core.save_cargo import (
-    compute_save_cargo_reserve,
-    format_save_reserve_note,
+    PadReserveBreakdown,
+    compute_pad_reserve_breakdown,
+    normalize_extra_reserves_mapping,
+    normalize_pad_reserve_source,
     parse_save_reserve_note,
     parse_save_rt_note,
+    replace_save_reserve_note,
+    resources_to_dict,
 )
 from backend.core.standing_save import is_standing_save_reason
+from backend.planner._pad_reserve import (
+    compute_manual_queue_pad_reserve_costs,
+    has_active_hub_standing_save_state,
+)
 from backend.planner._starbase_capacity import evaluate_starbase_capacity
 
 _SPENDING_KINDS: frozenset[str] = frozenset({"BUILD", "RESEARCH", "BUILD_SHIP", "DEMOLISH_BUILDING"})
 _FUEL_ONLY_TXT = "RT, fuel only)"
 _SURPLUS_TXT = "RT, hub surplus above reserve)"
+
+
+def register_pad_reserve(
+    reserves: MutableMapping[str, list[Resources]] | None,
+    source: str,
+    cost: Resources | Iterable[Resources],
+) -> dict[str, list[Resources]]:
+    """Register one or more extra pad-reserve costs under a labeled ``source`` (e.g. ``\"research\"``)."""
+    out: dict[str, list[Resources]] = (
+        {str(k): list(v) for k, v in reserves.items()} if isinstance(reserves, Mapping) else {}
+    )
+    key = normalize_pad_reserve_source(source)
+    items: list[Resources]
+    if isinstance(cost, Resources):
+        items = [cost] if not cost.is_zero() else []
+    elif isinstance(cost, Iterable) and not isinstance(cost, (str, bytes, Mapping)):
+        items = [c for c in cost if isinstance(c, Resources) and not c.is_zero()]
+    else:
+        items = []
+    if items:
+        out.setdefault(key, []).extend(items)
+        if isinstance(reserves, MutableMapping):
+            reserves.setdefault(key, []).extend(items)
+    return out
 
 
 def forecast_starbases_per_hour(
@@ -29,12 +61,7 @@ def forecast_starbases_per_hour(
     *,
     existing_plan: Sequence[PlannedAction] = (),
 ) -> float:
-    """Starbases the hub may order per hour: the starbase program's demand or the yards' capacity, if higher.
-
-    Income alone (`potential_s16_per_day`, ~18/day today) under-reads the hub: convoys and loot feed it,
-    and 24 h of orders showed 33 starbases. The yards' live capacity (55/day on the hub) bounds what can
-    be turned into hulls during the flight, so the larger of demand and capacity is the safe forecast.
-    """
+    """Starbases the hub may order per hour: the starbase program's demand or the yards' capacity, if higher."""
     try:
         snap = evaluate_starbase_capacity(state, cfg, existing_plan=existing_plan)
     except (ArithmeticError, TypeError, ValueError, KeyError):
@@ -50,11 +77,18 @@ def _planned_hub_costs(
     actions: Sequence[PlannedAction],
     hub_id: int,
     flight_seconds: float,
+    *,
+    exclude_manual: bool = True,
+    exclude_research: bool = False,
 ) -> list[Resources]:
     costs: list[Resources] = []
     for act in actions:
+        if exclude_manual and act.manual_queue_id is not None:
+            continue
         kind = str(act.kind or "").strip().upper()
         if kind not in _SPENDING_KINDS or coerce_int(act.planet_id, 0) != hub_id:
+            continue
+        if exclude_research and kind == "RESEARCH":
             continue
         if kind == "BUILD_SHIP" and coerce_int(act.target_id, 0) == 16:
             continue  # starbase orders are already counted by the forecast
@@ -68,25 +102,79 @@ def _planned_hub_costs(
     return costs
 
 
+def _hub_pad_reserve_breakdown(
+    state: GameState,
+    pool: Sequence[PlannedAction],
+    cfg: StrategyConfig,
+    *,
+    hub_id: int,
+    flight_seconds: float,
+    include_working: bool,
+    extra_costs: Iterable[Resources] = (),
+    extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
+    manual_queue: Sequence[Mapping[str, object]] = (),
+    s16_per_hour: float | None = None,
+) -> PadReserveBreakdown:
+    extra_map = normalize_extra_reserves_mapping(extra_reserves, extra_costs=extra_costs)
+    mq_costs = compute_manual_queue_pad_reserve_costs(
+        state,
+        hub_id,
+        cfg,
+        manual_queue=manual_queue,
+        actions=pool,
+        flight_seconds=flight_seconds,
+    )
+    eff_rate = (
+        forecast_starbases_per_hour(state, cfg, existing_plan=pool)
+        if (include_working and s16_per_hour is None)
+        else (float(s16_per_hour) if s16_per_hour is not None else 0.0)
+    )
+    planned = (
+        _planned_hub_costs(
+            pool,
+            hub_id,
+            flight_seconds,
+            exclude_manual=True,
+            exclude_research="research" in extra_map,
+        )
+        if include_working
+        else []
+    )
+    return compute_pad_reserve_breakdown(
+        s16_per_hour=eff_rate,
+        flight_seconds=flight_seconds,
+        planned_costs=planned,
+        manual_queue_costs=mq_costs,
+        extra_reserves=extra_reserves,
+        extra_costs=extra_costs,
+        include_working=include_working,
+    )
+
+
 def attach_save_cargo_reserves(
     state: GameState,
     actions: Sequence[PlannedAction],
     cfg: StrategyConfig,
     *,
     extra_plan: Sequence[PlannedAction] = (),
+    extra_costs: Iterable[Resources] = (),
+    extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
+    manual_queue: Sequence[Mapping[str, object]] = (),
+    replace_existing: bool = False,
 ) -> list[PlannedAction]:
-    """Add `[Reserve: ...]` to the hub's standing-save actions; without it the flight stays fuel only."""
+    """Add/update `[Reserve: ...]` on the hub's standing-save actions (including manual queue and extra reserves)."""
     out = list(actions)
     hub_id = resolve_starbase_hub_planet_id(state)
     if hub_id is None:
         return out
+    has_updates = bool(replace_existing or manual_queue or extra_reserves or extra_costs)
     hub_idx = [
         i
         for i, act in enumerate(out)
         if act.kind == "ESCAPE_FLIGHT"
         and coerce_int(act.planet_id, 0) == int(hub_id)
         and is_standing_save_reason(act.reason)
-        and parse_save_reserve_note(act.reason) is None
+        and (has_updates or parse_save_reserve_note(act.reason) is None)
     ]
     if not hub_idx:
         return out
@@ -97,14 +185,78 @@ def attach_save_cargo_reserves(
         rt_s = parse_save_rt_note(act.reason)
         if rt_s is None or rt_s <= 0.0:
             continue
-        reserve = compute_save_cargo_reserve(
-            s16_per_hour=s16_per_hour,
+        bd = _hub_pad_reserve_breakdown(
+            state,
+            pool,
+            cfg,
+            hub_id=int(hub_id),
             flight_seconds=rt_s,
-            planned_costs=_planned_hub_costs(pool, int(hub_id), rt_s),
+            include_working=True,
+            extra_costs=extra_costs,
+            extra_reserves=extra_reserves,
+            manual_queue=manual_queue,
+            s16_per_hour=s16_per_hour,
         )
-        rsn = str(act.reason or "").replace(_FUEL_ONLY_TXT, _SURPLUS_TXT, 1)
-        out[i] = replace(act, reason=f"{rsn} {format_save_reserve_note(reserve)}")
+        new_reason = replace_save_reserve_note(
+            act.reason,
+            bd.standing_save_reserve(),
+            fuel_only_marker=_FUEL_ONLY_TXT,
+            surplus_marker=_SURPLUS_TXT,
+        )
+        out[i] = replace(act, reason=new_reason)
     return out
 
 
-__all__ = ["attach_save_cargo_reserves", "forecast_starbases_per_hour"]
+def summarize_hub_pad_reserve(
+    state: GameState | None,
+    actions: Sequence[PlannedAction],
+    cfg: StrategyConfig,
+    *,
+    extra_plan: Sequence[PlannedAction] = (),
+    extra_costs: Iterable[Resources] = (),
+    extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
+    manual_queue: Sequence[Mapping[str, object]] = (),
+) -> dict[str, object] | None:
+    """Return dashboard breakdown `{working, manual_queue, research, other, total}` for the hub pad reserve."""
+    if state is None:
+        return None
+    hub_id = resolve_starbase_hub_planet_id(state)
+    if hub_id is None:
+        return None
+    hub = next((p for p in (state.planets or ()) if coerce_int(p.planet_id, 0) == int(hub_id)), None)
+    if hub is None:
+        return None
+    pool = [*extra_plan, *actions]
+    has_save, flight_s = has_active_hub_standing_save_state(state, hub, pool, cfg)
+    bd = _hub_pad_reserve_breakdown(
+        state,
+        pool,
+        cfg,
+        hub_id=int(hub_id),
+        flight_seconds=flight_s,
+        include_working=has_save,
+        extra_costs=extra_costs,
+        extra_reserves=extra_reserves,
+        manual_queue=manual_queue,
+    )
+    if not has_save and bd.total.is_zero():
+        return None
+    return {
+        "planet_id": int(hub.planet_id),
+        "planet_coords": str(hub.coords or ""),
+        "flight_seconds": round(float(flight_s), 1),
+        "has_standing_save": bool(has_save),
+        "working": resources_to_dict(bd.working),
+        "manual_queue": resources_to_dict(bd.manual_queue),
+        "research": resources_to_dict(bd.research),
+        "other": resources_to_dict(bd.other),
+        "total": resources_to_dict(bd.total),
+    }
+
+
+__all__ = [
+    "attach_save_cargo_reserves",
+    "forecast_starbases_per_hour",
+    "register_pad_reserve",
+    "summarize_hub_pad_reserve",
+]
