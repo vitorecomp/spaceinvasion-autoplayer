@@ -258,14 +258,35 @@ def dispatch_planner_job(
     return {"ok": True, "command": command, "job": initial_or_busy}
 
 
+def register_planner_proc_cancel(ctx: BridgeContext, job_id: str, cancel_fn: Callable[[], None]) -> bool:
+    """Register a child-process cancel hook under `planner_jobs_lock`, returning False if closed."""
+    with ctx.planner_jobs_lock:
+        if ctx.planner_closed:
+            return False
+        ctx.planner_proc_cancels[job_id] = cancel_fn
+        return True
+
+
+def unregister_planner_proc_cancel(ctx: BridgeContext, job_id: str) -> None:
+    """Remove a child-process cancel hook once the subprocess exits."""
+    with ctx.planner_jobs_lock:
+        ctx.planner_proc_cancels.pop(job_id, None)
+
+
 def close_planner_workers(ctx: BridgeContext, *, join_timeout_s: float = 10.0) -> None:
-    """Signal planner workers to abort and join all running worker threads before DB close."""
+    """Signal planner workers and spawned child processes to abort and join before DB close."""
     cur = threading.current_thread()
     deadline = time.monotonic() + max(0.0, float(join_timeout_s))
     while True:
         with ctx.planner_jobs_lock:
             ctx.planner_closed = True
+            cancels = list(ctx.planner_proc_cancels.values())
             active = [t for t in ctx.planner_threads.values() if t is not cur and t.is_alive()]
+        for cancel_fn in cancels:
+            try:
+                cancel_fn()
+            except OSError:
+                pass
         if not active:
             return
         rem = deadline - time.monotonic()
@@ -284,5 +305,7 @@ __all__ = [
     "finish_planner_worker_cancelled",
     "finish_planner_worker_error",
     "launch_tracked_planner_thread",
+    "register_planner_proc_cancel",
+    "unregister_planner_proc_cancel",
     "update_job_progress",
 ]
