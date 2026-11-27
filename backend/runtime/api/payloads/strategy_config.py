@@ -61,6 +61,8 @@ class StrategyConfigData:
     attack_min_res_per_hour: float = field(default=0.0, metadata=OPT)
     recycle_min_res_per_hour: float = field(default=0.0, metadata=OPT)
     fleet_save_fuel_reserve_spice: int = field(default=500, metadata=OPT)
+    escape_fuel_pad_floor_spice: int = field(default=500, metadata=OPT)
+    escape_fuel_lookahead_minutes: int = field(default=60, metadata=OPT)
     action_batch_interval_seconds: int = field(default=120, metadata=OPT)
     max_actions_per_hour: int = field(default=60, metadata=OPT)
     tick_build_streak_max: int = field(default=2, metadata=OPT)

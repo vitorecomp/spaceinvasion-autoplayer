@@ -33,6 +33,8 @@
   "combat_safety_margin": 1.4,
   "discovery_max_scan_age_hours": 24,
   "discovery_spies_per_hour": 10,
+  "escape_fuel_lookahead_minutes": 60,
+  "escape_fuel_pad_floor_spice": 500,
   "event_calendar_enabled": true,
   "fleet_research_targets": {},
   "fleet_save_fuel_reserve_spice": 500,
@@ -497,6 +499,8 @@
   "combat_safety_margin": 1.4,
   "discovery_max_scan_age_hours": 24,
   "discovery_spies_per_hour": 10,
+  "escape_fuel_lookahead_minutes": 60,
+  "escape_fuel_pad_floor_spice": 500,
   "event_calendar_enabled": true,
   "fleet_research_targets": {},
   "fleet_save_fuel_reserve_spice": 500,
@@ -711,8 +715,8 @@
    "cost": {
     "kryptonite": 74000,
     "metal": 96000,
-    "pig_iron": 68448,
-    "spice": 30500
+    "pig_iron": 68948,
+    "spice": 30000
    },
    "duration_seconds": 0.0,
    "duration_text": "Instant",
@@ -736,7 +740,7 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "priority": "P0",
-   "reason": "Packed PigIron=68,448, Metal=96,000, Krypt=74,000, Spice=30,500 into 63 ships",
+   "reason": "Packed PigIron=68,948, Metal=96,000, Krypt=74,000, Spice=30,000 into 63 ships",
    "status": "queued",
    "target_id": null,
    "target_level": null,

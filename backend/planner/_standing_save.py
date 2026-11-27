@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import math
 import time
 
 from backend.combat.flight import format_flight_duration
+from backend.combat.fuel import estimate_escape_fuel_spice
 from backend.core._inflight import parse_ship_counts_text
-from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.coercion import coerce_finite_float, coerce_int, fmt_compact_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import (
@@ -27,12 +29,14 @@ from backend.core.standing_save import (
     STANDING_SAVE_REASON_PREFIX,
     STARBASE_SAVE_DEFAULT_MIN_DOCKED,
     STARBASE_SAVE_DEFAULT_RT_HOURS,
-    choose_standing_save_speed_pct,
+    choose_standing_save_speed_decision,
     estimate_starbase_round_trip_seconds,
     format_escape_ships_note,
     format_escape_speed_note,
     pick_nearest_own_save_target,
 )
+from backend.core.wave_predict import predict_next_hostile_wave_timestamps
+from backend.planner.eta import estimate_planet_hourly_economy
 
 STANDING_SAVE_MAX_SLOTS_PER_PLANET: int = 2
 STANDING_SAVE_MERGE_WINDOW_SECONDS: float = 600.0
@@ -148,7 +152,11 @@ def _format_standing_save_hold_suffix(
         wait_m = max(1, int(round(soonest_ret_s / 60.0)))
         return f" [Hold: standing SAVE returning in ~{wait_m}m; newly docked s16 will consolidate on relaunch]"
     if not has_fuel:
-        return f" [Hold: insufficient Spice fuel ({res_spice} < {min_spice})]"
+        missing_f = max(1, int(min_spice) - int(res_spice))
+        return (
+            f" [Hold: Not enough Spice fuel — missing {fmt_compact_int(missing_f)} Spice "
+            f"(need {fmt_compact_int(min_spice)}, have {fmt_compact_int(res_spice)})]"
+        )
     if not has_normal_slot:
         if normal_max < phys_max and used_slots < phys_max:
             res_n = phys_max - normal_max
@@ -158,6 +166,56 @@ def _format_standing_save_hold_suffix(
             )
         return f" [Hold: Fleet slots full ({used_slots}/{phys_max} in flight)]"
     return ""
+
+
+def _resolve_standing_save_speed(
+    state: GameState,
+    planet: PlanetState,
+    *,
+    p_coords: str,
+    t_coords: str,
+    in_flight_saves: int,
+    warp_lvl: int,
+    target_rt_h: float,
+    quiet_window: str,
+    ref_now: float,
+) -> tuple[int, float, str]:
+    if in_flight_saves > 0:
+        return 100, estimate_starbase_round_trip_seconds(p_coords, t_coords, warp_level=warp_lvl, speed_pct=100), ""
+    predicted_waves, _cadence_s = predict_next_hostile_wave_timestamps(
+        state, planet, now_ts=ref_now, horizon_seconds=48.0 * 3600.0
+    )
+    speed_dec = choose_standing_save_speed_decision(
+        p_coords,
+        t_coords,
+        warp_level=warp_lvl,
+        target_rt_hours=target_rt_h,
+        quiet_hours_utc=quiet_window,
+        now_ts=ref_now,
+        predicted_wave_ts=predicted_waves,
+    )
+    return speed_dec.speed_pct, speed_dec.est_rt_seconds, speed_dec.wave_note
+
+
+def _compute_standing_save_fuel_wait(
+    state: GameState,
+    planet: PlanetState,
+    *,
+    eff_min_spice: int,
+    res_spice: int,
+) -> tuple[bool, Resources, float | None]:
+    has_fuel = res_spice >= eff_min_spice
+    if has_fuel:
+        return True, Resources(), None
+    miss_s = max(0, eff_min_spice - res_spice)
+    wait_s: float | None = None
+    if miss_s > 0:
+        spice_rate_hr = max(
+            0.0, coerce_finite_float(estimate_planet_hourly_economy(state, planet).get("spice_per_hr"), 0.0)
+        )
+        if spice_rate_hr > 0.0:
+            wait_s = round(max(1.0, min(86_400.0 * 30.0, math.ceil(miss_s / (spice_rate_hr / 3600.0)))), 1)
+    return False, Resources(spice=miss_s), wait_s
 
 
 def _build_planet_standing_save_action(
@@ -189,18 +247,17 @@ def _build_planet_standing_save_action(
 
     pid = int(planet.planet_id)
     in_flight_saves, soonest_ret_s = _in_flight_starbase_saves_for_planet(state, planet, ref_now=ref_now)
-    if in_flight_saves > 0:
-        speed_pct = 100
-        est_rt_s = estimate_starbase_round_trip_seconds(p_coords, t_coords, warp_level=warp_lvl, speed_pct=100)
-    else:
-        speed_pct, est_rt_s = choose_standing_save_speed_pct(
-            p_coords,
-            t_coords,
-            warp_level=warp_lvl,
-            target_rt_hours=target_rt_h,
-            quiet_hours_utc=quiet_window,
-            now_ts=ref_now,
-        )
+    speed_pct, est_rt_s, wave_note = _resolve_standing_save_speed(
+        state,
+        planet,
+        p_coords=p_coords,
+        t_coords=t_coords,
+        in_flight_saves=in_flight_saves,
+        warp_lvl=warp_lvl,
+        target_rt_h=target_rt_h,
+        quiet_window=quiet_window,
+        ref_now=ref_now,
+    )
     phys_max = _resolve_phys_slots(state, planet, fleet_slot_limits)
     normal_max = effective_non_escape_slots(phys_max, planet, state=state, colony_reserved=colony_escape_reserved)
     used_slots = count_in_flight_fleets_for_planet(state, planet)
@@ -210,20 +267,25 @@ def _build_planet_standing_save_action(
     merging_soon = (
         in_flight_saves > 0 and soonest_ret_s is not None and soonest_ret_s <= STANDING_SAVE_MERGE_WINDOW_SECONDS
     )
+    req_fuel = estimate_escape_fuel_spice(
+        {"s16": docked_s16}, origin_coords=p_coords, dest_coords=t_coords, researches=state.researches
+    )
+    eff_min_spice = max(min_spice, req_fuel)
     res_spice = max(0, coerce_int(planet.resources.spice, 0))
-    has_fuel = res_spice >= min_spice
+    has_fuel, missing_res, wait_s = _compute_standing_save_fuel_wait(
+        state, planet, eff_min_spice=eff_min_spice, res_spice=res_spice
+    )
     allow_planet = allow_multi or state.active_planet_id is None or pid == int(state.active_planet_id)
     can_exec = (
         allow_save and allow_planet and has_normal_slot and has_fuel and not save_cap_reached and not merging_soon
     )
 
-    ships_note = format_escape_ships_note({"s16": docked_s16})
-    speed_note = format_escape_speed_note(speed_pct)
-    dur_txt = format_flight_duration(est_rt_s)
     reason = (
         f"{STANDING_SAVE_REASON_PREFIX} {docked_s16}x Imperial starbase -> [{t_coords}] "
-        f"at {speed_pct}% (~{dur_txt} RT, fuel only) "
-        f"{STANDING_SAVE_MARKER} {ships_note} {speed_note} {format_save_rt_note(est_rt_s)}"
+        f"at {speed_pct}% (~{format_flight_duration(est_rt_s)} RT, fuel only) "
+        f"{STANDING_SAVE_MARKER} {format_escape_ships_note({'s16': docked_s16})} "
+        f"{format_escape_speed_note(speed_pct)} {format_save_rt_note(est_rt_s)}"
+        + (f" [{wave_note}]" if wave_note else "")
     ) + _format_standing_save_hold_suffix(
         allow_save=allow_save,
         allow_planet=allow_planet,
@@ -233,7 +295,7 @@ def _build_planet_standing_save_action(
         soonest_ret_s=soonest_ret_s,
         has_fuel=has_fuel,
         res_spice=res_spice,
-        min_spice=min_spice,
+        min_spice=eff_min_spice,
         has_normal_slot=has_normal_slot,
         used_slots=used_slots,
         normal_max=normal_max,
@@ -250,7 +312,8 @@ def _build_planet_standing_save_action(
         target_level=speed_pct,
         target_name=f"Save -> {t_coords} [{docked_s16}x s16 @ {speed_pct}%]",
         cost=Resources(),
-        missing=Resources(),
+        missing=missing_res,
+        wait_seconds=wait_s,
         reason=reason,
         executable_now=can_exec,
     )
@@ -292,8 +355,8 @@ def plan_standing_starbase_save_actions(
         ),
     )
     quiet_window = str(getattr(cfg, "operator_quiet_hours_utc", "") or "")
-    fuel_reserve = max(0, coerce_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
-    min_spice = min(fuel_reserve, 50)
+    pad_floor_cfg = max(0, coerce_int(getattr(cfg, "escape_fuel_pad_floor_spice", 500), 500))
+    min_spice = min(pad_floor_cfg, 50)
     warp_lvl = max(0, coerce_int((state.researches or {}).get("r6", 0), 0))
     allow_save = bool(getattr(cfg, "allow_fleetsave", False))
     allow_multi = bool(getattr(cfg, "allow_multi_planet", True))

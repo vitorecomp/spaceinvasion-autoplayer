@@ -34,6 +34,7 @@ from backend.parsing import GalaxySlot, parse_galaxy_system_html
 from backend.runtime.bridge import _exec_preflight_cache as _preflight_cache
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
 from backend.runtime.bridge._exec_preflight_hostile import (
     check_yellow_attack_view_price_abort_msg as _check_yellow_attack_view_price_abort_msg,
 )
@@ -118,6 +119,7 @@ def build_abort_response(
                 busy_markers=BridgeConstants.FLEET_SLOT_BUSY_MARKERS,
                 stage="preflight",
             )
+        record_starbase_escape_abort_notification(ctx, cmd=cmd, action=aborted_act, message=abort_msg, state=state)
     return sanitize_json_dict(
         {
             "ok": True,

@@ -374,15 +374,22 @@ def pack_escape_cargo(
     capacity: int,
     *,
     fuel_reserve_spice: int = 500,
+    pad_fuel_floor_spice: int | None = None,
     resource_weights: object = None,
 ) -> Resources:
     """Pack escape M/K/S cargo first by ``resource_weights`` (else Metal -> Kryp -> Spice), then leftover Pig."""
     cap = max(0, coerce_int(capacity, 0))
     fuel_reserve = max(0, coerce_int(fuel_reserve_spice, 0))
+    raw_spice = max(0, coerce_int(resources.spice, 0))
+    if pad_fuel_floor_spice is None:
+        avail_spice = max(0, raw_spice - fuel_reserve)
+    else:
+        pad_floor = max(0, coerce_int(pad_fuel_floor_spice, 0))
+        avail_spice = max(0, raw_spice - fuel_reserve - pad_floor)
     avail: dict[str, int] = {
         "metal": max(0, coerce_int(resources.metal, 0)),
         "kryptonite": max(0, coerce_int(resources.kryptonite, 0)),
-        "spice": max(0, max(0, coerce_int(resources.spice, 0)) - fuel_reserve),
+        "spice": avail_spice,
         "pig_iron": max(0, coerce_int(resources.pig_iron, 0)),
     }
     weights = coerce_resource_weights(resource_weights, zero_pig=True)

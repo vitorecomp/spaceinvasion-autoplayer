@@ -187,21 +187,43 @@ def _compute_action_duration_seconds(
     return 0.0
 
 
+def _instant_action_eta(action: object) -> dict[str, object]:
+    pre_wait = safe_finite_float(action_field(action, "wait_seconds", 0.0), 0.0)
+    if pre_wait > 0.0 and not bool(action_field(action, "executable_now", False)):
+        wait_s = cap_eta_float(pre_wait)
+        wait_h = cap_eta_float(wait_s / 3600.0)
+        miss_map = extract_resource_map(action_field(action, "missing", None)) or {}
+        bn = next((rk for rk in ETA_RESOURCE_KEYS if int(miss_map.get(rk, 0) or 0) > 0), None)
+        eta_lbl = format_eta(wait_h, zero_label="Ready")
+        return {
+            "wait_hours": round(wait_h, 6),
+            "wait_seconds": round_seconds(wait_s),
+            "wait_eta": eta_lbl,
+            "duration_seconds": 0.0,
+            "duration_text": "Instant",
+            "total_hours": round(wait_h, 6),
+            "total_seconds": round_seconds(wait_s),
+            "total_eta": eta_lbl,
+            "eta_bottleneck": bn,
+        }
+    return {
+        "wait_hours": 0.0,
+        "wait_seconds": 0.0,
+        "wait_eta": "Ready",
+        "duration_seconds": 0.0,
+        "duration_text": "Instant",
+        "total_hours": 0.0,
+        "total_seconds": 0.0,
+        "total_eta": "Ready",
+        "eta_bottleneck": None,
+    }
+
+
 def compute_action_eta(state: GameState, action: object) -> dict[str, object]:
     """Compute resource wait ETA, action duration, and total completion ETA for one planned action."""
     kind = safe_eta_str(action_field(action, "kind", "")).strip().upper()
     if kind in INSTANT_ACTION_KINDS:
-        return {
-            "wait_hours": 0.0,
-            "wait_seconds": 0.0,
-            "wait_eta": "Ready",
-            "duration_seconds": 0.0,
-            "duration_text": "Instant",
-            "total_hours": 0.0,
-            "total_seconds": 0.0,
-            "total_eta": "Ready",
-            "eta_bottleneck": None,
-        }
+        return _instant_action_eta(action)
 
     planet = resolve_planet_for_eta(state, action)
     if planet is not None:

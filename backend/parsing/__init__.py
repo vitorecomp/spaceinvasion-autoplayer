@@ -23,6 +23,7 @@ from backend.parsing.alien_scanner import parse_alien_scanner
 from backend.parsing.fleet_page import (
     extract_internal_fleet_planet_coords,
     format_station_ships_spec,
+    parse_internal_fleet_docked_ships,
     parse_internal_fleet_slot_status,
     parse_send_fleet_mission_block,
     parse_station_ships_spec,
@@ -250,6 +251,7 @@ __all__ = [
     "parse_header_urplasma_balance",
     "parse_home_metadata",
     "parse_inbox_messages_html",
+    "parse_internal_fleet_docked_ships",
     "parse_internal_fleet_slot_status",
     "parse_menu_messages",
     "parse_menu_status",

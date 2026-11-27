@@ -16,6 +16,7 @@ from backend.runtime.bridge._browser_restart_state import (
 )
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
 from backend.runtime.bridge._gate_hygiene import build_hygiene_runtime_payload, has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
 from backend.runtime.bridge._hostile_unseen_ttl import has_persisted_hostile_lifecycle_state
@@ -269,22 +270,29 @@ class BridgeLifecycleService:
     ) -> dict[str, object] | None:
         """Create a persistent notification on unexpected action failures (never on target protection)."""
         db = self._ctx.db
-        if db is None or res.dry_run:
+        if db is None or res.dry_run or (res.executed and res.validated) or res.action.kind == "SPECIALIZATION_SPEND":
             return None
-        if res.executed and res.validated or res.action.kind == "SPECIALIZATION_SPEND":
-            return None
+        sb_err = record_starbase_escape_abort_notification(
+            self._ctx,
+            cmd=cmd,
+            action=res.action,
+            message=res.message,
+            validation_error=res.validation_error or "",
+            executed=res.executed,
+            validated=res.validated,
+            dry_run=res.dry_run,
+            details=res.details if isinstance(res.details, Mapping) else None,
+        )
+        if sb_err is not None:
+            return sb_err
         if res.action.kind == "MERCHANT_TRADE" and should_skip_merchant_validation_notif(
             get_merchant_status(self._ctx), res, now_ts=time.time()
         ):
             return None
         if res.action.kind == "ALIEN_ATTACK" and isinstance(res.details, Mapping):
-            raw_flight_err = res.details.get("last_alien_flight_error")
-            if isinstance(raw_flight_err, str) and raw_flight_err.strip():
-                return None
-            if (
-                is_attack_zone_issue_text(res.details.get("issue"))
-                or is_attack_zone_issue_text(res.validation_error)
-                or is_attack_zone_issue_text(res.message)
+            raw_fe = res.details.get("last_alien_flight_error")
+            if (isinstance(raw_fe, str) and raw_fe.strip()) or any(
+                is_attack_zone_issue_text(x) for x in (res.details.get("issue"), res.validation_error, res.message)
             ):
                 return None
         msg_s = bounded_api_str(res.message, default="")
@@ -310,40 +318,33 @@ class BridgeLifecycleService:
         pcoords_s = bounded_api_str(act.planet_coords if act is not None else "", default="")
         tname_s = bounded_api_str(act.target_name if act is not None else kind_s, default=kind_s)
         val_err = bounded_api_str(res.validation_error or "", default="")
-        combined_l = f"{msg_l} {val_err.lower()}"
         raw_tcd = res.target_cooldown_seconds
         has_tcd = raw_tcd is not None and math.isfinite(raw_tcd) and raw_tcd > 0.0
-        if has_tcd or any(kw in combined_l for kw in _PROTECTION_KEYWORDS):
-            cd_hours = round(float(raw_tcd) / 3600.0, 2) if (has_tcd and raw_tcd is not None) else 6.0
-            prot_msg = f"[API] {kind_s} target protected ({tname_s}): {val_err or msg_s} (cooldown={cd_hours:g}h)"
-            _LOGGER.info("%s", redact_text(prot_msg))
-            return None
-
-        if res.executed and not res.validated:
-            severity = "error"
-            category = "action_validation"
-            title = f"Validation failed after {kind_s}: {tname_s}"
-            help_prompt = (
-                f"{val_err or msg_s} Please inspect [{pcoords_s or 'active colony'}] in Chrome (:9222) "
-                "to verify whether the action took effect or needs manual intervention."
+        if has_tcd or any(kw in f"{msg_l} {val_err.lower()}" for kw in _PROTECTION_KEYWORDS):
+            cd_h = round(float(raw_tcd) / 3600.0, 2) if (has_tcd and raw_tcd is not None) else 6.0
+            _LOGGER.info(
+                "%s",
+                redact_text(f"[API] {kind_s} target protected ({tname_s}): {val_err or msg_s} (cooldown={cd_h:g}h)"),
             )
+            return None
+        loc_hint = pcoords_s or "active colony"
+        if res.executed and not res.validated:
+            sev, cat = "error", "action_validation"
+            title = f"Validation failed after {kind_s}: {tname_s}"
+            help_p = f"{val_err or msg_s} Please inspect [{loc_hint}] in Chrome (:9222) to verify whether the action took effect or needs manual intervention."
             dkey = f"valfail:{kind_s}:{pcoords_s}:{tname_s}"
         else:
-            severity = "warning"
-            category = "action_aborted"
+            sev, cat = "warning", "action_aborted"
             title = f"{kind_s} could not execute: {tname_s}"
-            help_prompt = (
-                f"{msg_s} Please check [{pcoords_s or 'active colony'}] in Chrome (:9222) if operator action is needed, "
-                "or acknowledge to dismiss."
-            )
+            help_p = f"{msg_s} Please check [{loc_hint}] in Chrome (:9222) if operator action is needed, or acknowledge to dismiss."
             dkey = f"abort:{kind_s}:{pcoords_s}:{tname_s}"
         try:
             created = db.create_or_bump_notification(
                 title=title,
                 message=msg_s or val_err or "Action did not pass post-execution validation.",
-                help_prompt=help_prompt,
-                severity=severity,
-                category=category,
+                help_prompt=help_p,
+                severity=sev,
+                category=cat,
                 action_kind=kind_s,
                 planet_coords=pcoords_s,
                 target_name=tname_s,

@@ -16,8 +16,8 @@
     "cost": {
      "kryptonite": 70487,
      "metal": 96000,
-     "pig_iron": 71961,
-     "spice": 30500
+     "pig_iron": 72461,
+     "spice": 30000
     },
     "duration_seconds": 0.0,
     "duration_text": "Instant",
@@ -36,7 +36,7 @@
     "planet_id": 20001,
     "planet_name": "Golden Prime",
     "priority": "P0",
-    "reason": "Packed PigIron=71,961, Metal=96,000, Krypt=70,487, Spice=30,500 into 63 ships",
+    "reason": "Packed PigIron=72,461, Metal=96,000, Krypt=70,487, Spice=30,000 into 63 ships",
     "target_id": null,
     "target_level": null,
     "target_name": "Save -> 03:120:11",

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import math
 from typing import Protocol
 
+from backend.combat.fuel import estimate_escape_fuel_spice
 from backend.core.catalog import (
     SHIP_SLUG_BY_KEY,
     fmt_compact_int,
@@ -52,6 +53,9 @@ class EscapeFlightPlan:
     duration_hint: str
     feasible: bool
     reason: str
+    needed_fuel_spice: int = 0
+    missing_fuel_spice: int = 0
+    pad_fuel_floor_spice: int = 0
 
 
 def _safe_fleet_int(value: object, default: int = 0) -> int:
@@ -90,11 +94,26 @@ def fleet_cargo_capacity(ships: Mapping[str, int], *, miner_spec_level: int = 0)
     return total
 
 
+def _collect_escape_ships(planet: PlanetState, *, save_solar_cells: bool) -> dict[str, int]:
+    ships_to_save: dict[str, int] = {}
+    for key, count in planet.ships.items():
+        cnt = _safe_fleet_int(count, 0)
+        if cnt <= 0:
+            continue
+        key_s = safe_key(key)
+        if key_s != "s9" or save_solar_cells:
+            ships_to_save[key_s] = cnt
+    return ships_to_save
+
+
 def plan_escape_flight(
     planet: PlanetState,
     *,
     target_coords: str,
     fuel_reserve_spice: int = 500,
+    pad_fuel_floor_spice: int | None = None,
+    researches: Mapping[str, object] | None = None,
+    min_launch_fuel_spice: int | None = None,
     duration_hint: str = "next_login",
     save_solar_cells: bool = False,
     resource_weights: object = None,
@@ -107,17 +126,7 @@ def plan_escape_flight(
     p_coords_s = safe_key(planet.coords)
     t_coords_s = safe_key(target_coords)
     dur_hint_s = safe_key(duration_hint)
-
-    ships_to_save: dict[str, int] = {}
-    for key, count in planet.ships.items():
-        cnt = _safe_fleet_int(count, 0)
-        if cnt <= 0:
-            continue
-        key_s = safe_key(key)
-        if key_s == "s9" and not save_solar_cells:
-            continue
-        ships_to_save[key_s] = cnt
-
+    ships_to_save = _collect_escape_ships(planet, save_solar_cells=save_solar_cells)
     cap = fleet_cargo_capacity(ships_to_save)
     if not ships_to_save or cap <= 0:
         return EscapeFlightPlan(
@@ -132,9 +141,21 @@ def plan_escape_flight(
             feasible=False,
             reason="No mobile ships with cargo capacity stationed on planet",
         )
-
+    est_fuel = estimate_escape_fuel_spice(
+        ships_to_save, origin_coords=p_coords_s, dest_coords=t_coords_s, researches=researches
+    )
+    eff_pad_floor = (
+        max(0, _safe_fleet_int(pad_fuel_floor_spice, 0)) if pad_fuel_floor_spice is not None else fuel_reserve
+    )
     res_spice = _safe_fleet_int(planet.resources.spice, 0)
-    if res_spice < min(fuel_reserve, 50) and cap > 0:
+    req_launch = (
+        max(0, _safe_fleet_int(min_launch_fuel_spice, 0))
+        if min_launch_fuel_spice is not None
+        else min(fuel_reserve, 50)
+    )
+    if res_spice < req_launch and cap > 0:
+        missing_spice = max(1, req_launch - res_spice)
+        reason = f"Insufficient Spice for escape-flight fuel ({fmt_compact_int(res_spice)} available, need {fmt_compact_int(req_launch)}, missing {fmt_compact_int(missing_spice)})"
         return EscapeFlightPlan(
             planet_id=planet.planet_id,
             planet_coords=p_coords_s,
@@ -145,13 +166,17 @@ def plan_escape_flight(
             fuel_reserved_spice=fuel_reserve,
             duration_hint=dur_hint_s,
             feasible=False,
-            reason=f"Insufficient Spice for escape-flight fuel ({fmt_compact_int(res_spice)} available)",
+            reason=reason,
+            needed_fuel_spice=req_launch,
+            missing_fuel_spice=missing_spice,
+            pad_fuel_floor_spice=eff_pad_floor,
         )
 
     cargo = pack_escape_cargo(
         planet.resources,
         cap,
         fuel_reserve_spice=fuel_reserve,
+        pad_fuel_floor_spice=pad_fuel_floor_spice,
         resource_weights=resource_weights,
     )
     ship_cnt_str = fmt_compact_int(sum(ships_to_save.values()))
@@ -166,6 +191,9 @@ def plan_escape_flight(
         duration_hint=dur_hint_s,
         feasible=True,
         reason=f"Packed {cargo.format_short()} into {ship_cnt_str} ships",
+        needed_fuel_spice=est_fuel,
+        missing_fuel_spice=0,
+        pad_fuel_floor_spice=eff_pad_floor,
     )
 
 

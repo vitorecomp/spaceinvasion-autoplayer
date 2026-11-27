@@ -76,6 +76,7 @@ def compute_save_cargo_reserve(
     s16_per_hour: float,
     flight_seconds: float,
     planned_costs: Iterable[Resources] = (),
+    pad_fuel_floor_spice: int = 0,
 ) -> Resources:
     """Working stock kept on the hub for the flight (Pig iron is reported as 0: it is never loaded)."""
     n_s16 = expected_starbases_during_flight(s16_per_hour, flight_seconds)
@@ -87,6 +88,7 @@ def compute_save_cargo_reserve(
         metal += max(0, coerce_int(cost.metal, 0))
         kryptonite += max(0, coerce_int(cost.kryptonite, 0))
         spice += max(0, coerce_int(cost.spice, 0))
+    spice = max(spice, max(0, coerce_int(pad_fuel_floor_spice, 0)))
     return Resources(pig_iron=0, metal=metal, kryptonite=kryptonite, spice=spice)
 
 
@@ -96,17 +98,21 @@ def pack_save_surplus_cargo(
     capacity: int,
     *,
     fuel_spice: int = 0,
+    pad_fuel_floor_spice: int = 0,
 ) -> Resources:
     """Fill the hold with stock above ``reserve``: Kryptonite -> Metal -> Spice, Pig iron never.
 
     The live fuel takes hold space and is never cargo; a smaller hold than planned simply packs less.
+    Never takes planetary Spice below ``pad_fuel_floor_spice``.
     """
     fuel = max(0, coerce_int(fuel_spice, 0))
+    pad_floor = max(0, coerce_int(pad_fuel_floor_spice, 0))
+    eff_spice_reserve = max(pad_floor, max(0, coerce_int(reserve.spice, 0)))
     room = max(0, coerce_int(capacity, 0) - fuel)
     avail = {
         "metal": max(0, coerce_int(stock.metal, 0) - max(0, coerce_int(reserve.metal, 0))),
         "kryptonite": max(0, coerce_int(stock.kryptonite, 0) - max(0, coerce_int(reserve.kryptonite, 0))),
-        "spice": max(0, coerce_int(stock.spice, 0) - fuel - max(0, coerce_int(reserve.spice, 0))),
+        "spice": max(0, coerce_int(stock.spice, 0) - fuel - eff_spice_reserve),
     }
     takes = {"metal": 0, "kryptonite": 0, "spice": 0}
     for rkey in SAVE_CARGO_PACK_ORDER:
@@ -217,6 +223,7 @@ def compute_pad_reserve_breakdown(
     extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
     extra_costs: Iterable[Resources] = (),
     include_working: bool = True,
+    pad_fuel_floor_spice: int = 0,
 ) -> PadReserveBreakdown:
     """Compute working + manual_queue + research + other pad-reserve components and total."""
     working = (
@@ -224,6 +231,7 @@ def compute_pad_reserve_breakdown(
             s16_per_hour=s16_per_hour,
             flight_seconds=flight_seconds,
             planned_costs=planned_costs,
+            pad_fuel_floor_spice=pad_fuel_floor_spice,
         )
         if include_working
         else Resources()

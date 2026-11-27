@@ -13,6 +13,14 @@ from backend.core.escape_recall import (
 )
 from backend.core.hostile_alerts import ENEMY_SPY_WATCH_UNTIL_META_KEY, is_enemy_spy_alert
 from backend.core.model import FleetAlert, GameState
+from backend.runtime.commander._escape_retry import (
+    FAST_ESCAPE_MIN_SECONDS,
+    collect_escape_fuel_shortfall_waits,
+    collect_queue_waits,
+)
+from backend.runtime.commander._escape_retry import (
+    parse_queue_timer_seconds as parse_queue_timer_seconds,
+)
 from backend.runtime.commander._types import (
     BotControlSnapshot,
     CommanderConfigLike,
@@ -26,29 +34,7 @@ from backend.runtime.commander.errors import (
     safe_finite_float,
 )
 
-_QUEUE_HMS_RE = re.compile(r"\b(\d{1,3}):(\d{2}):(\d{2})\b", re.ASCII)
-_QUEUE_UNIT_RE = re.compile(
-    r"(?:(\d+)\s*h\s*)?(?:(\d+)\s*m(?:in)?\s*)?(\d+)\s*s\b",
-    re.IGNORECASE | re.ASCII,
-)
 _INT_KEY_RE = re.compile(r"-?\d{1,18}", re.ASCII)
-
-
-def parse_queue_timer_seconds(text: str) -> float | None:
-    """Parse ``HH:MM:SS`` or ``Xh Ym Zs`` countdown text into seconds."""
-    if not text:
-        return None
-    m_hms = _QUEUE_HMS_RE.search(text)
-    if m_hms:
-        return float(int(m_hms.group(1)) * 3600 + int(m_hms.group(2)) * 60 + int(m_hms.group(3)))
-    m_u = _QUEUE_UNIT_RE.search(text)
-    if m_u:
-        hours = int(m_u.group(1) or 0)
-        mins = int(m_u.group(2) or 0)
-        secs = int(m_u.group(3) or 0)
-        total = float(hours * 3600 + mins * 60 + secs)
-        return total if total > 0.0 else None
-    return None
 
 
 def _parse_int_float_map(
@@ -308,6 +294,7 @@ def _compute_base_wakeup_seconds(
         return min(floor_s, FILLER_WAKE_SECONDS), "awaiting spy report & next batch"
 
     cand_waits: list[tuple[float, str]] = []
+    fast_waits, fuel_shortfall_seen = collect_escape_fuel_shortfall_waits(state, outcomes)
     fsc_vals = [
         fv for v in (fleet_slot_cooldowns or {}).values() if (fv := safe_finite_float(v)) is not None and fv > 0.0
     ]
@@ -318,26 +305,40 @@ def _compute_base_wakeup_seconds(
     if next_action is not None:
         t_lbl = safe_cmd_str(next_action.target_name, next_action.kind)
         if "[Hold: fleet slots busy / returning]" in safe_cmd_str(next_action.reason):
-            cand_waits.append((max(floor_s, 90.0), f"fleet slots returning ({t_lbl})"))
+            if next_action.kind == "ESCAPE_FLIGHT" and fsc_vals:
+                fast_waits.append((max(FAST_ESCAPE_MIN_SECONDS, min(fsc_vals) + 2.0), f"escape slot freeing ({t_lbl})"))
+            else:
+                cand_waits.append((max(floor_s, 90.0), f"fleet slots returning ({t_lbl})"))
         else:
             w_sec = safe_finite_float(next_action.wait_seconds)
             if w_sec is not None and w_sec > 0.0:
-                cand_waits.append((w_sec + 2.0, f"build/resource timer for {t_lbl}"))
+                if next_action.kind == "ESCAPE_FLIGHT":
+                    fast_waits.append(
+                        (max(FAST_ESCAPE_MIN_SECONDS, w_sec + 2.0), f"escape fuel/retry timer for {t_lbl}")
+                    )
+                else:
+                    cand_waits.append((w_sec + 2.0, f"build/resource timer for {t_lbl}"))
 
     if state is not None:
-        queues = state.active_queues
-        b_q_cnt = sum(1 for q in queues if q.category == "building")
-        for q in queues:
-            q_cat = safe_cmd_str(q.category).lower()
-            if q_cat not in ("fleet", "research") and not (q_cat == "building" and b_q_cnt >= 5):
-                continue
-            q_rem = parse_queue_timer_seconds(f"{q.remaining_text or ''} {q.name or ''}")
-            if q_rem is not None and q_rem > 0.0:
-                cand_waits.append((q_rem + 2.0, f"{q_cat} queue completion ({safe_cmd_str(q.name, q_cat)})"))
+        collect_queue_waits(
+            state,
+            fuel_shortfall_seen=fuel_shortfall_seen,
+            cand_waits=cand_waits,
+            fast_waits=fast_waits,
+        )
 
+    best_cand_eff: float | None = None
+    best_cand_reason = ""
     if cand_waits:
-        best_s, best_reason = min(cand_waits, key=lambda item: item[0])
-        return min(max(floor_s, best_s), cap_s), best_reason
+        best_s, best_cand_reason = min(cand_waits, key=lambda item: item[0])
+        best_cand_eff = min(max(floor_s, best_s), cap_s)
+    if fast_waits:
+        best_fast_s, best_fast_reason = min(fast_waits, key=lambda item: item[0])
+        fast_eff = min(max(FAST_ESCAPE_MIN_SECONDS, best_fast_s), cap_s)
+        if best_cand_eff is None or fast_eff <= best_cand_eff:
+            return fast_eff, best_fast_reason
+    if best_cand_eff is not None:
+        return best_cand_eff, best_cand_reason
     return min(cap_s, max(floor_s, IDLE_WAKE_MIN_SECONDS)), "idle (nothing ready)"
 
 

@@ -23,11 +23,16 @@ from backend.core.target_blocks import is_cant_be_attacked_reason, utc_hour_boun
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._escape_fuel_runtime import attach_escape_fuel_raid_stats
 from backend.runtime.bridge._escape_recall import get_ready_escape_recalls, has_pending_escape_recall_confirmation
 from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
-from backend.runtime.bridge._hostile_lifecycle import get_enemy_spy_watch_until_ts, get_hostile_impact_cooldowns
+from backend.runtime.bridge._hostile_lifecycle import (
+    get_enemy_spy_watch_until_ts,
+    get_hostile_impact_cooldowns,
+    resolve_bridge_now_wall,
+)
 from backend.runtime.bridge._hub_truth import refresh_hub_truth_for_ctx
 from backend.runtime.bridge._ledgers_building_upgrades import get_building_upgrade_status
 from backend.runtime.bridge._ledgers_fleet import observed_fleet_slot_limits, observed_fleet_slots_filled_map
@@ -338,6 +343,7 @@ def attach_raid_stats(
     else:
         base_rs.pop(ESCAPE_RECALL_CONFIRM_PENDING_META_KEY, None)
     _attach_starbase_value_weights(ctx, state, existing_rs, base_rs)
+    attach_escape_fuel_raid_stats(ctx, base_rs, now_ts=resolve_bridge_now_wall(ctx, state))
     enriched = replace(state, raid_stats=base_rs) if base_rs != existing_rs else state
     enriched = merge_colony_candidates_if_needed(ctx, enriched, ctx.strategy_config)
     return enrich_active_queues(ctx, enriched, on_persist_runtime_state=on_persist_runtime_state)

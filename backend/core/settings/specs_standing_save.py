@@ -21,7 +21,9 @@ STANDING_SAVE_SPECS: tuple[SettingSpec, ...] = (
             "planned hub builds and research inside the flight, plus a 500,000 Spice fuel buffer; Kryptonite, "
             "then Metal, then Spice; Pig iron never); elsewhere fuel only. Flies "
             "to the nearest other own planet at the visible speed step (100%..10%) whose round trip best "
-            "matches starbase_save_round_trip_hours (or clears operator_quiet_hours_utc end). Uses a normal fleet "
+            "matches starbase_save_round_trip_hours (or clears operator_quiet_hours_utc end) while avoiding returning "
+            "within +/-10 minutes of the next expected hostile alert wave (taking the step furthest away if none "
+            "avoids it). Uses a normal fleet "
             "slot so the reserved escape slot stays open for P0 emergency escape, and suppresses one-way colony-to-hub "
             "STATION gathers so colony-built starbases save in place. Active when the account owns >= 1 starbase. "
             "Boolean toggle."
@@ -89,4 +91,46 @@ STANDING_SAVE_SPECS: tuple[SettingSpec, ...] = (
     ),
 )
 
-__all__ = ["STANDING_SAVE_SPECS"]
+ESCAPE_FUEL_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        key="escape_fuel_pad_floor_spice",
+        title="Planetary Escape Pad Fuel Floor",
+        group="combat",
+        kind="int",
+        default=500,
+        min_value=0,
+        max_value=1_000_000_000_000,
+        step=500,
+        unit="Spice",
+        control="number",
+        bounds_label="default: 500 · >= 0 Spice",
+        summary="Hard minimum Spice left on every planet before any flight loads Spice cargo.",
+        mechanics_help=(
+            "Hard minimum Spice floor kept on the origin planet whenever any cargo-loading flight (P0 escape, "
+            "standing starbase save, hub convoy, transport, or loan) packs Spice. Effective pad floor is "
+            "`max(escape_fuel_pad_floor_spice, ceil(1.5 * escape_fuel))` across all docked ships and own "
+            "fleets due to land within `escape_fuel_lookahead_minutes`. Accepts integers >= 0."
+        ),
+    ),
+    SettingSpec(
+        key="escape_fuel_lookahead_minutes",
+        title="Escape Fuel Landing Lookahead (min)",
+        group="combat",
+        kind="int",
+        default=60,
+        min_value=0,
+        max_value=720,
+        step=5,
+        unit="min",
+        control="number",
+        bounds_label="default: 60 · 0–720 min",
+        summary="Minutes ahead that arriving own fleets are included in a planet's 1.5x escape fuel floor.",
+        mechanics_help=(
+            "Lookahead window (minutes) for own fleets due to land on a planet (returning saves, raids, harvests, "
+            "and incoming convoys/stationings) whose 100%-speed escape fuel x 1.5 is reserved on the pad "
+            "alongside docked ships. Accepts integers 0 to 720."
+        ),
+    ),
+)
+
+__all__ = ["ESCAPE_FUEL_SPECS", "STANDING_SAVE_SPECS"]

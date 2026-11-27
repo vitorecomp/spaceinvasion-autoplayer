@@ -9,6 +9,7 @@ import re
 from backend.combat.flight import normalize_coords
 from backend.core import catalog
 from backend.core.config import StrategyConfig
+from backend.core.escape_fuel import resolve_pad_fuel_floor_spice
 from backend.core.model import GameState, PlanetState, Resources, is_in_flight_fleet_job
 from backend.core.transport_hulls import transport_hulls_available
 from backend.planner.heuristics._cargo_helpers import _adaptive_execution_enabled
@@ -341,6 +342,10 @@ def _collect_transport_demands(
     return demands
 
 
+def _res_vec(res: Resources) -> list[int]:
+    return [max(0, res.pig_iron), max(0, res.metal), max(0, res.kryptonite), max(0, res.spice)]
+
+
 def _build_donor_pools(
     normal_planets: Sequence[PlanetState],
     p01_reserved_by_pid: Mapping[int, list[int]],
@@ -348,6 +353,7 @@ def _build_donor_pools(
     lendable_cost_by_pid: Mapping[int, list[int]],
     fuel_reserve: int,
     *,
+    pad_fuel_floors: Mapping[int, int] | None = None,
     exclude_pids: frozenset[int] | set[int] = frozenset(),
 ) -> _DonorPools:
     """Compute remaining donor transport ships, spare surpluses, and plan-order lendable pools."""
@@ -361,18 +367,11 @@ def _build_donor_pools(
         if not c_ships:
             continue
         resv = p01_reserved_by_pid.get(p.planet_id, [0, 0, 0, 0])
-        cur_vals = [
-            max(0, p.resources.pig_iron),
-            max(0, p.resources.metal),
-            max(0, p.resources.kryptonite),
-            max(0, p.resources.spice),
-        ]
-        sto_vals = [
-            max(0, p.storage.pig_iron),
-            max(0, p.storage.metal),
-            max(0, p.storage.kryptonite),
-            max(0, p.storage.spice),
-        ]
+        pad_floor = resolve_pad_fuel_floor_spice(
+            None, p, None, pad_fuel_floors=pad_fuel_floors, fallback_floor=fuel_reserve
+        )
+        cur_vals = _res_vec(p.resources)
+        sto_vals = _res_vec(p.storage)
         surp: list[int] = []
         lend: list[int] = [0, 0, 0, 0]
         lendable_cost = lendable_cost_by_pid.get(p.planet_id)
@@ -385,7 +384,7 @@ def _build_donor_pools(
         for idx_r in range(4):
             near_cap = sto_vals[idx_r] > 0 and cur_vals[idx_r] >= int(sto_vals[idx_r] * 0.85)
             cushion = 0 if near_cap else min(int(cur_vals[idx_r] * 0.10), 5_000)
-            extra = fuel_reserve if idx_r == 3 else 0
+            extra = pad_floor if idx_r == 3 else 0
             spare_r = 0 if donor_prio_vals[idx_r] > 0 else max(0, cur_vals[idx_r] - resv[idx_r] - cushion - extra)
             surp.append(spare_r)
             if lendable_cost is not None:

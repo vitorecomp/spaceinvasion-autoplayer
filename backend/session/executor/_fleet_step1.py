@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 
 from bs4 import BeautifulSoup, Tag
@@ -19,13 +19,15 @@ from selenium.webdriver.common.by import By
 from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
-from backend.parsing.fleet_page import (
-    extract_internal_fleet_planet_coords,
-    parse_internal_fleet_slot_status,
-)
+from backend.parsing.fleet_page import extract_internal_fleet_planet_coords, parse_internal_fleet_slot_status
 from backend.parsing.models import GameState
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
 from backend.session.executor._dom import mark_frame_nav, safe_click, set_text_input_value
+from backend.session.executor._escape_fuel_ops import (
+    refresh_step1_live_ships,
+    resolve_live_escape_ships,
+    sync_eff_ships_out,
+)
 from backend.session.executor._planet_state import record_observed_planet
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult, call_with_interactive_priority
@@ -316,17 +318,27 @@ def submit_step1_form(
     coords_s: str,
     navigate_and_select_fn: NavigateAndSelectFn,
     build_updated_state_fn: BuildUpdatedStateFn,
+    all_docked_on_dispatch: bool = False,
+    eff_ships_out: dict[str, int] | None = None,
 ) -> tuple[str | None, tuple[int, int] | None, ExecutionResult | None]:
     """Fill Step 1 ship counts, target coords, checkboxes, and click Continue (with stale retry)."""
-    dom = parse_step1_dom(fleet_html)
+    cur_ships = resolve_live_escape_ships(fleet_html, ships_to_send, all_docked_on_dispatch=all_docked_on_dispatch)
+    sync_eff_ships_out(eff_ships_out, cur_ships)
     slot_status = parse_internal_fleet_slot_status(fleet_html)
+    if all_docked_on_dispatch and not cur_ships:
+        return (
+            None,
+            slot_status,
+            ExecutionResult(False, False, action, f"Aborted: no stationed mobile ships on [{coords_s}]."),
+        )
+    dom = parse_step1_dom(fleet_html)
     client._switch_frame("F_Hauptframe")
     nav_token1: str | None = None
     paced1 = False
 
     for attempt in range(2):
         try:
-            if not _fill_step1_ships(client, dom, ships_to_send):
+            if not _fill_step1_ships(client, dom, cur_ships):
                 new_dom, slot_status, did_force_reconfirm, abort = _handle_missing_step1_ships(
                     ctx,
                     client,
@@ -340,9 +352,17 @@ def submit_step1_form(
                     build_updated_state_fn=build_updated_state_fn,
                 )
                 if abort is not None:
+                    if mission_kind == "ESCAPE" and cur_ships:
+                        abort = replace(abort, details={**(abort.details or {}), "ships": dict(cur_ships)})
                     return None, slot_status, abort
                 if new_dom is not None:
                     dom = new_dom
+                    cur_ships = refresh_step1_live_ships(
+                        str(client.driver.page_source or ""),
+                        cur_ships,
+                        all_docked_on_dispatch=all_docked_on_dispatch,
+                        eff_ships_out=eff_ships_out,
+                    )
                     continue
             _fill_step1_target_controls(
                 client,

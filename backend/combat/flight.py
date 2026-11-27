@@ -17,7 +17,6 @@ from backend.core.bash_arrivals import BASH_LAUNCH_SKEW_SECONDS, BASH_WINDOW_SEC
 from backend.core.catalog import (
     SHIP_SLUG_BY_KEY,
     fmt_compact_int,
-    resolve_unit,
     safe_finite_float,
     safe_int,
     safe_key,
@@ -32,6 +31,13 @@ from backend.core.coords import (
 )
 from backend.core.coords import (
     flight_distance as flight_distance_units,
+)
+from backend.core.flight_math import (
+    ENGINE_RESEARCH_BY_NAME,
+    FLIGHT_SECONDS_SCALE,
+    estimate_fleet_flight_seconds,
+    fleet_effective_speed,
+    ship_effective_speed,
 )
 
 __all__ = [
@@ -56,90 +62,10 @@ __all__ = [
     "ship_effective_speed",
 ]
 
-ENGINE_RESEARCH_BY_NAME: dict[str, str] = {
-    "rocket engine": "r4",
-    "diffusion engine": "r5",
-    "warp engine": "r6",
-}
-
 DEFAULT_UNKNOWN_DEBRIS_RESOURCES: int = 25_000
-
-# One-way flight seconds are `FLIGHT_SECONDS_SCALE * flight_time_factor / sqrt(speed)`.
-FLIGHT_SECONDS_SCALE: float = 1000.0
 MAX_RAID_OUTBOUND_SECONDS: float = 86_400.0
 
 _STATION_SHIP_TOKEN_RE = re.compile(r"\b(\d{1,9})\s*x\s*(s\d{1,3})\b", re.IGNORECASE | re.ASCII)
-
-
-def ship_effective_speed(
-    ship_key: object,
-    researches: Mapping[str, object] | None = None,
-) -> float:
-    """Return effective SpaceInvasion ship speed (`base_speed * (1 + 0.10 * engine_level)`)."""
-    key_s = safe_key(ship_key)
-    slug = SHIP_SLUG_BY_KEY.get(key_s, key_s)
-    info = resolve_unit("ships", slug)
-    if not info:
-        return 0.0
-    stats = info.get("stats")
-    if not isinstance(stats, Mapping):
-        return 0.0
-    base_speed = float(max(0, safe_int(stats.get("speed", 0), 0)))
-    if base_speed <= 0.0:
-        return 0.0
-    eng_name = str(stats.get("engine") or "").strip().lower()
-    r_key = ENGINE_RESEARCH_BY_NAME.get(eng_name)
-    eng_lvl = 0
-    if r_key and isinstance(researches, Mapping):
-        eng_lvl = min(10_000, max(0, safe_int(researches.get(r_key, 0), 0)))
-    return base_speed * (1.0 + 0.10 * eng_lvl)
-
-
-def fleet_effective_speed(
-    ships: Mapping[str, int],
-    researches: Mapping[str, object] | None = None,
-) -> float:
-    """Return the slowest mobile ship's effective speed in a multi-ship fleet."""
-    if not isinstance(ships, Mapping):
-        return 0.0
-    slowest: float | None = None
-    for key, count in ships.items():
-        if safe_int(count, 0) <= 0:
-            continue
-        key_s = safe_key(key)
-        if key_s in ("s9", "solar-cells"):
-            continue
-        spd = ship_effective_speed(key_s, researches)
-        if spd > 0.0 and (slowest is None or spd < slowest):
-            slowest = spd
-    return float(slowest or 0.0)
-
-
-def estimate_fleet_flight_seconds(
-    origin_coords: object,
-    target_coords: object,
-    ships: Mapping[str, int],
-    *,
-    researches: Mapping[str, object] | None = None,
-    round_trip: bool = True,
-) -> float:
-    """Estimate a fleet's flight time in seconds (round trip by default) with the measured law.
-
-    One way takes `1000 * flight_time_factor(origin, target) / sqrt(speed)` seconds, `speed` being
-    the engine-boosted speed of the slowest hull. The time falls with the square root of the speed:
-    a Recycler (3,600) needs 1.58 times as long as a Large transport (9,000), not 2.5 times. Between
-    neighbouring systems the live server takes 37.8 minutes for a Transmitter, 44.7 for a Large
-    transport, 57.8 for a Small transport and 70.8 for a Recycler (Rocket and Diffusion engine 8).
-
-    Until 2026-11-21 this function computed `10 + 4765 * distance / speed`, which was 1.5 to 5.6
-    times too short for the flights measured.
-    """
-    speed = fleet_effective_speed(ships, researches)
-    if speed <= 0.0:
-        speed = 3000.0
-    one_way_s = FLIGHT_SECONDS_SCALE * flight_time_factor(origin_coords, target_coords) / math.sqrt(speed)
-    total_s = (2.0 * one_way_s) if round_trip else one_way_s
-    return round(max(1.0, total_s), 2)
 
 
 def estimate_resource_per_hour(total_resources: object, flight_seconds: object) -> float:
