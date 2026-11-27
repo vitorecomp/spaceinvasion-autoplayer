@@ -31,6 +31,9 @@ class ClientSessionState:
     last_tutorial_escape_capture: dict[str, object] | None = None
     last_building_upgrades: dict[int, dict[str, object]] | None = None
     last_message_ui_warnings: tuple[str, ...] = ()
+    last_expand_fetch_count: int = 0
+    last_delete_single_clicks: int = 0
+    last_deleted_server_msg_ids: tuple[str, ...] = ()
     main_window_handle: str = ""
     driver_lock: threading.RLock = field(default_factory=threading.RLock)
     dom_healthy_epoch: int = 0

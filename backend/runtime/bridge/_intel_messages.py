@@ -25,6 +25,7 @@ from backend.runtime.bridge._intel_messages_ops import (
     record_session_main_window_handle,
     sync_session_main_window_handle,
 )
+from backend.runtime.bridge._message_budget import MessageSyncBudget
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.client import GameBrowserClient
 
@@ -286,6 +287,7 @@ def ingest_page_messages_for_ctx(
     force_delete: bool = False,
     now_mono: float | None = None,
     on_transport_delivery_fn: Callable[[InboxMessage], None] | None = None,
+    budget: MessageSyncBudget | None = None,
 ) -> tuple[list[SpyReport], int, bool, str]:
     """Parse, persist, trigger side-effects, and batch-delete persisted inbox messages on one page."""
     if not isinstance(html, str) or not html.strip():
@@ -305,6 +307,7 @@ def ingest_page_messages_for_ctx(
         folder_type=folder_type,
         known_server_msg_ids=known_ids,
         priority=priority,
+        budget=budget,
     )
     record_session_main_window_handle(ctx, client)
     messages = parse_inbox_messages_html(eff_html, folder_type=folder_type, exclude_coords=excl)
@@ -345,6 +348,7 @@ def ingest_page_messages_for_ctx(
         delete_after_persist=delete_after_persist,
         force_delete=force_delete,
         now_mono=now_mono,
+        budget=budget,
     )
     raise_message_ui_warning_notice(ctx, client, folder_type=folder_type)
     ingested_count = max(len(reports_to_persist), len(newly_inserted))

@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup, Tag
 
 from backend.parsing._common import attr_str, tag_text
 from backend.parsing._inbox_classify import detect_inbox_flags
-from backend.parsing._msg_dom import INNER_MESSAGE_BODY_RE, extract_element_msg_id
+from backend.parsing._msg_dom import INNER_MESSAGE_BODY_RE, extract_element_msg_id, is_msg_toolbar_node
 
 SPIO_CALL_RE = re.compile(r"showSpionageReport\s*\(\s*['\"]?(\d{1,20})['\"]?", re.IGNORECASE | re.ASCII)
 BATTLE_CALL_RE = re.compile(r"showBattleReport\s*\(\s*['\"]?(\d{1,20})['\"]?", re.IGNORECASE | re.ASCII)
@@ -36,7 +36,7 @@ class MessageExpandTask:
 def _should_expand_read_row(row_text: str, folder_type: str) -> bool:
     low = row_text.lower()
     f_low = (folder_type or "").strip().lower()
-    _, _, _, is_recycle, is_fleet_station, is_fleet_return = detect_inbox_flags(
+    _is_spy, _is_counter_spy, is_battle, is_recycle, is_fleet_station, is_fleet_return = detect_inbox_flags(
         low=low,
         subj_low=low,
         body_for_parse=row_text,
@@ -51,12 +51,12 @@ def _should_expand_read_row(row_text: str, folder_type: str) -> bool:
     if any(tok in low for tok in ("transport", "delivered", "geliefert", "liefert")):
         return False
     if f_low == "fleet":
-        return is_recycle or any(tok in low for tok in ("coloniz", "kolonisier"))
+        return is_recycle or is_battle or any(tok in low for tok in ("coloniz", "kolonisier"))
     return True
 
 
 def _extract_row_task(tr: Tag, *, folder_type: str, known_ids: Collection[str]) -> MessageExpandTask | None:
-    if tr.find("tr") is not None:
+    if tr.find("tr") is not None or is_msg_toolbar_node(tr):
         return None
     if tr.select_one('[data-si-expanded="1"], .si-expanded-body, #json-element') is not None:
         return None
@@ -166,7 +166,10 @@ def extract_opened_read_body(page_html: str) -> str:
             return ntxt
     form = soup.select_one('form[name="messages"]')
     if isinstance(form, Tag):
-        for ctrl in form.select('input[type="checkbox"], select[name="todo"]'):
+        for bad_top in form.select(".msg-top, .msg-top-cell"):
+            if isinstance(bad_top, Tag):
+                bad_top.decompose()
+        for ctrl in form.select('input[type="checkbox"], select[name="todo"], select[name="todo_top"]'):
             if isinstance(ctrl, Tag):
                 row_tr = ctrl.find_parent("tr")
                 if isinstance(row_tr, Tag) and row_tr.select_one(".nachricht") is None:

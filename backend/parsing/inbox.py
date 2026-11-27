@@ -33,6 +33,7 @@ from backend.parsing._msg_dom import (
     extract_element_msg_id,
     group_table_message_blocks,
     is_folder_counter_node,
+    is_msg_toolbar_node,
     strip_own_planet_header_dom,
 )
 from backend.parsing.models import InboxMessage, JsonObject, SpyReport
@@ -159,6 +160,10 @@ def _classify_and_parse_inbox_block(
     exclude_coords: Collection[str] = frozenset(),
 ) -> InboxMessage | None:
     soup = BeautifulSoup(block_html or "", "html.parser")
+    if is_msg_toolbar_node(soup) or (
+        soup.select_one(".msg-top, .msg-top-cell") is not None and soup.select_one('input[name^="check_"]') is None
+    ):
+        return None
     text = tag_text(soup).strip()
     if not text or len(text) < 4 or re.fullmatch(r"\d[\d.]*\s*/\s*\d[\d.]*", text):
         return None
@@ -256,7 +261,7 @@ def parse_inbox_messages_html(
         for el in soup.select(
             "div.message, div.msg, tr.message, tr.msg, tr[id^='msg'], div[id^='msg'], [data-msg-id], [data-message-id]"
         )
-        if not is_folder_counter_node(el)
+        if not is_folder_counter_node(el) and not is_msg_toolbar_node(el)
     ]
     for el in containers:
         if el.name == "tr":

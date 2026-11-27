@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sanitized internalMessages fleet top-bar fixture</title></head>
+<body>
+<div class="info" id="msg-normal"><span class="counter">0 / 0</span></div>
+<div class="info" id="msg-alliance"><span class="counter">0 / 0</span></div>
+<div class="info" id="msg-spio"><span class="counter">0 / 0</span></div>
+<div class="info" id="msg-battle"><span class="counter">0 / 0</span></div>
+<div class="info" id="msg-fleet"><span class="counter">0 / 4</span></div>
+<div class="info" id="msg-admin"><span class="counter">0 / 0</span></div>
+
+<form name="messages" action="indexInternal.es?action=internalMessages&amp;type=fleet&amp;sid=TEST_SID" method="POST" style="display:inline">
+  <input type="hidden" name="sid" value="TEST_SID">
+  <input type="hidden" name="limit_friends" value="">
+  <input type="hidden" name="limit_ignore" value="">
+  <table border="0" width="700" cellspacing="0" cellpadding="0">
+    <tbody>
+      <tr>
+        <td class="rahmen msg-top-cell" colspan="6">
+          <div class="msg-top">
+            <label class="msg-top__all">
+              <input type="checkbox" name="checkTop" value="1" class="js-msg-all-top" data-bound="1"> &nbsp;All
+            </label>
+            <select name="todo_top" class="msg-top__select">
+              <option value="READ">Mark as read</option>
+              <option value="UNREAD">Mark as unread</option>
+              <option value="DELETED">Delete</option>
+              <optgroup label="all repots">
+                <option value="ALLREAD">mark all as readed</option>
+                <option value="ALLDELETED">Delete all messages (except favourites)</option>
+              </optgroup>
+            </select>
+            <input type="submit" name="todoTopGo" value="Proceed" class="msg-top__btn planet">
+            <span class="msg-top__pager"></span>
+          </div>
+        </td>
+      </tr>
+      <tr>
+        <td class="rahmen" width="15">&nbsp;</td>
+        <td class="rahmen" width="20">&nbsp;</td>
+        <td class="rahmen">&nbsp;<b>Received on:</b></td>
+        <td class="rahmen" width="180">&nbsp;<b>From:</b></td>
+        <td class="rahmen" width="250">&nbsp;<b>Subject:</b></td>
+        <td class="rahmen" width="35">&nbsp;</td>
+      </tr>
+      <tr class="hover-ui">
+        <td class="nachricht mfav-cell" width="15">
+          <span class="mfav" data-mfav="9901001" role="button"></span>
+          <input type="checkbox" name="check_9901001" value="1">
+        </td>
+        <th class="nachricht" width="20"><img src="img/mail.gif" width="15" height="15"></th>
+        <td class="nachricht"><div style="padding:5px">2026-11-27 01:12:02</div></td>
+        <td class="nachricht" width="180">&nbsp;System</td>
+        <td class="nachricht" width="250">&nbsp;<a class="bau" href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=9901001&amp;sid=TEST_SID">#PP Planet [02:380:12] transport report</a></td>
+        <th class="nachricht" width="35"><img src="img/trash.gif" width="15" height="15" onclick="deleteMessage(9901001, 'fleet', '0', '', '')"></th>
+      </tr>
+      <tr class="hover-ui">
+        <td class="nachricht mfav-cell" width="15">
+          <span class="mfav" data-mfav="9901002" role="button"></span>
+          <input type="checkbox" name="check_9901002" value="1">
+        </td>
+        <th class="nachricht" width="20"><img src="img/mail.gif" width="15" height="15"></th>
+        <td class="nachricht"><div style="padding:5px">2026-11-27 01:11:56</div></td>
+        <td class="nachricht" width="180">&nbsp;System</td>
+        <td class="nachricht" width="250">&nbsp;<a class="bau" href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=9901002&amp;sid=TEST_SID">#TF Planet [02:381:04] fleet return</a></td>
+        <th class="nachricht" width="35"><img src="img/trash.gif" width="15" height="15" onclick="deleteMessage(9901002, 'fleet', '0', '', '')"></th>
+      </tr>
+      <tr class="hover-ui">
+        <td class="nachricht mfav-cell" width="15">
+          <span class="mfav" data-mfav="9901003" role="button"></span>
+          <input type="checkbox" name="check_9901003" value="1">
+        </td>
+        <th class="nachricht" width="20"><img src="img/mail.gif" width="15" height="15"></th>
+        <td class="nachricht"><div style="padding:5px">2026-11-27 01:07:09</div></td>
+        <td class="nachricht" width="180">&nbsp;System</td>
+        <td class="nachricht" width="250">&nbsp;<a class="bau" href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=9901003&amp;sid=TEST_SID">Colony A [02:378:08] transport report</a></td>
+        <th class="nachricht" width="35"><img src="img/trash.gif" width="15" height="15" onclick="deleteMessage(9901003, 'fleet', '0', '', '')"></th>
+      </tr>
+      <tr class="hover-ui">
+        <td class="nachricht mfav-cell" width="15">
+          <span class="mfav" data-mfav="9901004" role="button"></span>
+          <input type="checkbox" name="check_9901004" value="1">
+        </td>
+        <th class="nachricht" width="20"><img src="img/mail.gif" width="15" height="15"></th>
+        <td class="nachricht"><div style="padding:5px">2026-11-26 16:34:21</div></td>
+        <td class="nachricht" width="180">&nbsp;System</td>
+        <td class="nachricht" width="250">&nbsp;<a class="bau" href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=9901004&amp;sid=TEST_SID">Spacia [02:72:13] battle report</a></td>
+        <th class="nachricht" width="35"><img src="img/trash.gif" width="15" height="15" onclick="deleteMessage(9901004, 'fleet', '0', '', '')"></th>
+      </tr>
+      <tr>
+        <td class="nachricht" width="15"><input type="checkbox" id="check" name="check" value="Check" onclick="AllMessages(this.form);"></td>
+        <td class="nachricht" width="220" colspan="2">&nbsp;All</td>
+        <td class="nachricht" width="150">&nbsp;<b>4 Message(s)</b></td>
+        <td class="nachricht" width="315" colspan="2" align="right">&nbsp;</td>
+      </tr>
+      <tr>
+        <td class="rahmen" colspan="6">
+          <select name="todo">
+            <option value="READ" class="planet">Mark as read</option>
+            <option value="UNREAD" class="planet">Mark as unread</option>
+            <option value="DELETED" class="planet">Delete</option>
+            <optgroup label="all repots">
+              <option value="ALLREAD" class="planet">mark all as readed</option>
+              <option value="ALLDELETED" class="planet">Delete all messages (except favourites)</option>
+            </optgroup>
+          </select>
+          <input class="planet" type="submit" value="Proceed">
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</form>
+</body>
+</html>
