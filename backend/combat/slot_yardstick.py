@@ -264,6 +264,7 @@ def _evaluate_colonies(
     rs_limits: Mapping[str, object],
     reserved_spy_by_pid: Mapping[int, int] | None,
     res_spy_cfg: int,
+    colony_escape_reserved: int = 1,
     in_high_map: Mapping[int, int],
     in_low_map: Mapping[int, int],
     in_event_map: Mapping[int, int],
@@ -278,7 +279,7 @@ def _evaluate_colonies(
         fallback_slots = 1 + max(0, p.building_level(10))
         raw_limit = limits_map.get(pid, rs_limits.get(str(pid), fallback_slots))
         physical_slots = max(0, safe_int(raw_limit, fallback_slots))
-        max_slots = effective_non_escape_slots(physical_slots, p, state=state)
+        max_slots = effective_non_escape_slots(physical_slots, p, state=state, colony_reserved=colony_escape_reserved)
         if reserved_spy_by_pid is not None and pid in reserved_spy_by_pid:
             eff_spy = max(0, safe_int(reserved_spy_by_pid[pid], 0))
         else:
@@ -408,6 +409,7 @@ def summarize_slot_yardstick(
         rs_limits=_as_mapping(rs.get("fleet_slot_limits")),
         reserved_spy_by_pid=reserved_spy_by_pid,
         res_spy_cfg=max(0, safe_int(getattr(eff_cfg, "reserved_spy_slots", 1), 1)),
+        colony_escape_reserved=max(0, safe_int(getattr(eff_cfg, "colony_escape_reserved_slots", 1), 1)),
         in_high_map=in_high_map,
         in_low_map=in_low_map,
         in_event_map=in_event_map,

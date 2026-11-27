@@ -9,7 +9,11 @@ import time
 from backend.combat.flight import BashTracker, normalize_coords
 from backend.combat.simulator import CombatReport
 from backend.core.config import StrategyConfig
-from backend.core.hostile_alerts import effective_non_escape_slots, resolve_hostile_locked_planet_ids
+from backend.core.hostile_alerts import (
+    DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS,
+    effective_non_escape_slots,
+    resolve_hostile_locked_planet_ids,
+)
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -141,6 +145,7 @@ class _FleetContext:
     own_fleet_in_flight: bool
     slot_limit_by_pid: dict[int, int]
     own_raids: dict[str, list[_OwnRaid]]
+    colony_escape_reserved_slots: int = DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS
 
     @property
     def tutorial_fight_pending(self) -> bool:
@@ -167,22 +172,19 @@ class _FleetContext:
         return self.slot_limit_by_pid.get(p_obj.planet_id, default_fleet_slot_limit(p_obj))
 
     def max_slots_for(self, p_obj: PlanetState) -> int:
-        """Non-escape fleet slots for planning, reserving 1 slot on starbase planets and the hub."""
-        return effective_non_escape_slots(self.physical_max_slots_for(p_obj), p_obj, state=self.state)
+        """Non-escape fleet slots for planning, reserving P0/starbase escape slot(s)."""
+        return effective_non_escape_slots(
+            self.physical_max_slots_for(p_obj),
+            p_obj,
+            state=self.state,
+            colony_reserved=self.colony_escape_reserved_slots,
+        )
 
     def used_slots_for(self, p_obj: PlanetState) -> int:
         return self.used_slots_by_pid.get(p_obj.planet_id, count_in_flight_fleets_for_planet(self.state, p_obj))
 
     def used_spy_slots_for(self, p_obj: PlanetState) -> int:
         return self.used_spy_slots_by_pid.get(p_obj.planet_id, count_in_flight_spy_fleets_for_planet(self.state, p_obj))
-
-
-def _planet_attack_ships(planet: PlanetState, *, allow_starbases: bool = False) -> dict[str, int]:
-    return {
-        k: max(0, _safe_strategy_int(planet.ships.get(k, 0), 0))
-        for k in _COMBAT_AND_RAID_SHIP_KEYS
-        if (allow_starbases or k != "s16") and _safe_strategy_int(planet.ships.get(k, 0), 0) > 0
-    }
 
 
 def _select_probe_planet(
@@ -203,22 +205,8 @@ def _select_probe_planet(
             return designated, None, False, False
         has_probes = _safe_strategy_int(designated.ships.get("s10", 0), 0) > 0
         return designated, designated, has_probes, not has_probes
-    probe_planet = (
-        active
-        if _norm_planet_type(active) != "raid"
-        and active.planet_id not in locked_pids
-        and _safe_strategy_int(active.ships.get("s10", 0), 0) > 0
-        else next(
-            (
-                p
-                for p in state.planets
-                if _norm_planet_type(p) != "raid"
-                and p.planet_id not in locked_pids
-                and _safe_strategy_int(p.ships.get("s10", 0), 0) > 0
-            ),
-            None,
-        )
-    )
+    cands = [p for p in (active, *state.planets) if _norm_planet_type(p) != "raid" and p.planet_id not in locked_pids]
+    probe_planet = next((p for p in cands if _safe_strategy_int(p.ships.get("s10", 0), 0) > 0), None)
     return None, probe_planet, probe_planet is not None, False
 
 
@@ -236,10 +224,6 @@ def _iter_eligible_planets(
     return eligible
 
 
-def _has_s8(planet: PlanetState) -> bool:
-    return _norm_planet_type(planet) != "raid" and _safe_strategy_int(planet.ships.get("s8", 0), 0) > 0
-
-
 def _collect_ship_pools(
     state: GameState,
     active: PlanetState,
@@ -252,9 +236,18 @@ def _collect_ship_pools(
     attack_eligible = _iter_eligible_planets(state, active, undersized_pids, locked_pids)
     non_raid_eligible = [c for c in attack_eligible if _norm_planet_type(c) != "raid"]
     allow_starbases = bool(getattr(cfg, "starbases_fly_missions", False))
-    attack_planets = [
-        (c, s) for c in attack_eligible if (s := _planet_attack_ships(c, allow_starbases=allow_starbases))
-    ]
+    attack_keys = (
+        _COMBAT_AND_RAID_SHIP_KEYS if allow_starbases else tuple(k for k in _COMBAT_AND_RAID_SHIP_KEYS if k != "s16")
+    )
+    attack_planets: list[tuple[PlanetState, dict[str, int]]] = []
+    for c in attack_eligible:
+        ships_c = {
+            k: max(0, _safe_strategy_int(c.ships.get(k, 0), 0))
+            for k in attack_keys
+            if _safe_strategy_int(c.ships.get(k, 0), 0) > 0
+        }
+        if ships_c:
+            attack_planets.append((c, ships_c))
     non_raid_atk = next(((c, s) for c, s in attack_planets if _norm_planet_type(c) != "raid"), None)
     fallback_origin = (
         (non_raid_eligible[0], {}) if non_raid_eligible else (attack_planets[0] if attack_planets else (active, {}))
@@ -264,7 +257,13 @@ def _collect_ship_pools(
         state, active, cfg, locked_pids=locked_pids
     )
     recycler_planets = [c for c in non_raid_eligible if _safe_strategy_int(c.ships.get("s11", 0), 0) > 0]
-    s8_cands = [p for p in (active, *state.planets) if p.planet_id not in locked_pids and _has_s8(p)]
+    s8_cands = [
+        p
+        for p in (active, *state.planets)
+        if p.planet_id not in locked_pids
+        and _norm_planet_type(p) != "raid"
+        and _safe_strategy_int(p.ships.get("s8", 0), 0) > 0
+    ]
     colony_planet = s8_cands[0] if s8_cands else None
     s8_pool: list[tuple[PlanetState, int]] = []
     seen_s8: set[int] = set()
@@ -393,4 +392,5 @@ def _build_fleet_context(
         own_fleet_in_flight=used_fleet_slots > 0,
         slot_limit_by_pid=fleet_slot_limits(state, raid_stats),
         own_raids=own_raids_by_target(stats_sources),
+        colony_escape_reserved_slots=max(0, _safe_strategy_int(getattr(cfg, "colony_escape_reserved_slots", 1), 1)),
     )

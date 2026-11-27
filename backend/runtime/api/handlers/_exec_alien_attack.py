@@ -18,7 +18,7 @@ from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._alien_status import record_alien_scan_result
 from backend.runtime.bridge._context_init import BridgeConstants
-from backend.runtime.bridge._helpers import redact_api_payload, sanitize_json_dict
+from backend.runtime.bridge._helpers import redact_api_payload, safe_api_int, sanitize_json_dict
 from backend.session.executor import (
     execute_alien_scan_impl,
     format_alien_attack_spec,
@@ -66,12 +66,15 @@ class AlienAttackParams:
 
 def _free_fleet_slots_by_pid(bridge: BrowserBridgeFacade, state: GameState) -> dict[int, int]:
     now_mono = time.monotonic()
+    col_res = max(0, safe_api_int(bridge.ctx.strategy_config.colony_escape_reserved_slots, 1))
     out: dict[int, int] = {}
     for planet in state.planets:
         pid = int(planet.planet_id or 0)
         if pid <= 0:
             continue
-        max_sl = effective_non_escape_slots(bridge.max_fleet_slots_for_planet_locked(planet), planet, state=state)
+        max_sl = effective_non_escape_slots(
+            bridge.max_fleet_slots_for_planet_locked(planet), planet, state=state, colony_reserved=col_res
+        )
         used_sl = count_in_flight_fleets_for_planet(state, planet)
         cd_rem = float(bridge.ctx.fleet_slot_cooldown_until.get(pid, 0.0)) - now_mono
         out[pid] = 0 if cd_rem > 0.0 else max(0, max_sl - used_sl)

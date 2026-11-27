@@ -9,7 +9,6 @@ from backend.core.coords import normalize_coords
 from backend.core.escape_recall import (
     ESCAPE_RECALL_CONFIRM_HOME_READS,
     ESCAPE_RECALL_CONFIRM_MIN_GAP_SECONDS,
-    parse_recall_fleet_meta,
 )
 from backend.core.hostile_alerts import (
     alert_remaining_seconds,
@@ -26,12 +25,13 @@ from backend.runtime.bridge._escape_recall_io import (
     ER_LOCK,
     ESCAPE_RECALL_LEDGER_META_KEY,
     TrackedP0Escape,
-    emit_escape_recalled_event,
     entry_to_dict,
     er_rt,
     hydrate_escape_recall_payload,
+    mark_escape_attack_landed,
     persist_escape_ledger,
     prune_entries_locked,
+    record_escape_recall_outcome,
     serialize_escape_recall_payload,
 )
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
@@ -151,26 +151,29 @@ def _planet_attack_flags(
     state: GameState,
     planet_id: int,
     eff_now: float,
-) -> tuple[bool, bool]:
+) -> tuple[bool, str, float]:
+    """Return ``(has_active_attack, latest_active_key, max_active_arrival_ts)`` for `planet_id`."""
     has_active = False
+    best_key = ""
+    max_arr = 0.0
     for rec in hl.active_attacks.values():
         if is_attack_alert_active(rec.alert, now_ts=eff_now) and (not rec.target_pids or planet_id in rec.target_pids):
+            if not has_active or rec.arrival_ts >= max_arr:
+                best_key = rec.key
+                max_arr = max(max_arr, rec.arrival_ts)
             has_active = True
-            break
-    if not has_active:
-        hub_id = resolve_starbase_hub_planet_id(state)
-        for alert in state.fleet_alerts or ():
-            if not is_hostile_attack_alert(alert) or not is_attack_alert_active(alert, now_ts=eff_now):
-                continue
-            targets = resolve_alert_target_planets(state, alert, hub_planet_id=hub_id)
-            if not targets or any(int(p.planet_id) == planet_id for p in targets):
-                has_active = True
-                break
-
-    has_impact = hl.impact_cooldown_until_by_pid.get(planet_id, 0.0) > eff_now or any(
-        (not rec.target_pids or planet_id in rec.target_pids) for rec in hl.pending_battle_checks.values()
-    )
-    return has_active, has_impact
+    hub_id = resolve_starbase_hub_planet_id(state)
+    for alert in state.fleet_alerts or ():
+        if not is_hostile_attack_alert(alert) or not is_attack_alert_active(alert, now_ts=eff_now):
+            continue
+        targets = resolve_alert_target_planets(state, alert, hub_planet_id=hub_id)
+        if not targets or any(int(p.planet_id) == planet_id for p in targets):
+            arr = safe_api_float(alert.arrival_ts, 0.0)
+            if not has_active or arr >= max_arr:
+                best_key = alert_watch_key(alert)
+                max_arr = max(max_arr, arr)
+            has_active = True
+    return has_active, best_key, max_arr
 
 
 def _advance_entry_on_home_locked(
@@ -183,28 +186,48 @@ def _advance_entry_on_home_locked(
     eff_now: float,
 ) -> tuple[bool, bool]:
     """Return ``(should_drop, changed)`` for one tracked P0 escape entry."""
-    has_active, has_impact = _planet_attack_flags(hl, state, ent.planet_id, eff_now)
-    alert_still_active = ent.alert_key in hl.active_attacks
-    alert_pending_battle = ent.alert_key in hl.pending_battle_checks
-    impact_window = ent.alert_arrival_ts > 0.0 and eff_now >= (ent.alert_arrival_ts - _IMPACT_EDGE_SKEW_S)
-
-    if alert_pending_battle or has_impact or (impact_window and not ent.resolved_recalled):
-        return True, True
-    if not fetched_home:
-        return False, False
+    has_active, act_key, act_arr = _planet_attack_flags(hl, state, ent.planet_id, eff_now)
     changed = False
-    if ent.alert_key in rec_set and not impact_window and not ent.resolved_recalled:
-        ent.resolved_recalled = True
-        changed = True
-    if not ent.resolved_recalled:
-        return (not alert_still_active), (not alert_still_active) or changed
     if has_active:
         if ent.clear_valid_home_reads != 0 or ent.last_clear_home_ts != 0.0:
             ent.clear_valid_home_reads = 0
             ent.first_clear_home_ts = 0.0
             ent.last_clear_home_ts = 0.0
             changed = True
+        if ent.resolved_reason or ent.resolved_recalled:
+            ent.resolved_reason = ""
+            ent.resolved_recalled = False
+            changed = True
+        if act_key and (act_key != ent.alert_key or act_arr > ent.alert_arrival_ts):
+            ent.alert_key = act_key
+            ent.alert_arrival_ts = round(act_arr, 3)
+            changed = True
         return False, changed
+    if not fetched_home:
+        return False, changed
+
+    impact_window = ent.alert_arrival_ts > 0.0 and eff_now >= (ent.alert_arrival_ts - _IMPACT_EDGE_SKEW_S)
+    arrival_passed = ent.alert_arrival_ts > 0.0 and eff_now >= ent.alert_arrival_ts
+    if not ent.resolved_reason:
+        if ent.alert_key in rec_set and not impact_window:
+            ent.resolved_reason = "recalled"
+            ent.resolved_recalled = True
+            changed = True
+        elif arrival_passed:
+            ent.resolved_reason = (
+                "landed"
+                if (ent.alert_key in hl.pending_battle_checks or ent.planet_id in hl.impact_cooldown_until_by_pid)
+                else "expired"
+            )
+            changed = True
+        elif ent.alert_arrival_ts <= 0.0 and ent.alert_key in hl.expired_unseen_keys:
+            ent.resolved_reason = "expired"
+            changed = True
+        else:
+            return False, changed
+    if ent.resolved_reason != "recalled" and ent.alert_arrival_ts > 0.0 and eff_now < ent.alert_arrival_ts:
+        return False, changed
+
     if ent.clear_valid_home_reads == 0:
         ent.clear_valid_home_reads = 1
         ent.first_clear_home_ts = round(eff_now, 3)
@@ -261,13 +284,15 @@ def has_pending_escape_recall_confirmation(
     *,
     now_wall: float | None = None,
 ) -> bool:
-    """Return True when a recalled P0 escape is awaiting its 2nd valid `internalHome` confirmation read."""
+    """Return True when a resolved P0 escape is awaiting its 2nd valid `internalHome` confirmation read."""
     eff_now = resolve_bridge_now_wall(ctx, state or ctx.last_state, now_wall)
     rt = er_rt(ctx)
     with ER_LOCK:
         prune_entries_locked(rt.entries, eff_now)
         return any(
-            ent.resolved_recalled and 0 < ent.clear_valid_home_reads < ESCAPE_RECALL_CONFIRM_HOME_READS
+            bool(ent.resolved_reason)
+            and 0 < ent.clear_valid_home_reads < ESCAPE_RECALL_CONFIRM_HOME_READS
+            and (ent.resolved_reason == "recalled" or ent.alert_arrival_ts <= 0.0 or eff_now >= ent.alert_arrival_ts)
             for ent in rt.entries.values()
         )
 
@@ -288,102 +313,17 @@ def get_ready_escape_recalls(
         prune_entries_locked(rt.entries, eff_now)
         with HL_LOCK:
             for ent in rt.entries.values():
-                if not ent.resolved_recalled or ent.clear_valid_home_reads < ESCAPE_RECALL_CONFIRM_HOME_READS:
+                if not ent.resolved_reason or ent.clear_valid_home_reads < ESCAPE_RECALL_CONFIRM_HOME_READS:
+                    continue
+                if ent.resolved_reason != "recalled" and ent.alert_arrival_ts > 0.0 and eff_now < ent.alert_arrival_ts:
                     continue
                 if eff_st is not None:
-                    has_active, has_impact = _planet_attack_flags(hl, eff_st, ent.planet_id, eff_now)
-                    if has_active or has_impact:
+                    has_active, _, _ = _planet_attack_flags(hl, eff_st, ent.planet_id, eff_now)
+                    if has_active:
                         continue
                 ready.append(entry_to_dict(ent))
     ready.sort(key=lambda d: (safe_api_float(d.get("launched_ts"), 0.0), str(d.get("entry_key") or "")))
     return ready
-
-
-def record_escape_recall_outcome(
-    ctx: BridgeContext,
-    state: GameState,
-    res: ExecutionResult,
-    *,
-    dry_run: bool,
-    now_ts: float | None = None,
-) -> None:
-    """Consume tracked P0 escape entry after live recall/refusal and log `escape_recalled` event."""
-    if dry_run or res.action.kind != "RECALL_FLEET":
-        return
-    eff_now = resolve_bridge_now_wall(ctx, state, now_ts)
-    det = res.details if isinstance(res.details, Mapping) else {}
-    meta = parse_recall_fleet_meta(res.action.reason)
-    fid = str(det.get("flight_id") or meta.get("flight_id") or "").strip()
-    meta_ak = str(meta.get("alert_key") or "").strip()
-    pid = safe_api_int(res.action.planet_id, 0)
-    orig = normalize_coords(
-        str(det.get("origin_coords") or meta.get("origin_coords") or res.action.planet_coords or "")
-    )
-    dest = normalize_coords(str(det.get("dest_coords") or meta.get("dest_coords") or ""))
-
-    matched: TrackedP0Escape | None = None
-    should_consume = bool(
-        res.executed or det.get("already_returning") or det.get("too_close_to_turnaround") or det.get("refused")
-    )
-    rt = er_rt(ctx)
-    with ER_LOCK:
-        for ek, ent in list(rt.entries.items()):
-            id_hit = bool(fid and ent.flight_id and ent.flight_id == fid)
-            sig_hit = bool(
-                (meta_ak and ent.alert_key == meta_ak)
-                or (orig and dest and ent.origin_coords == orig and ent.dest_coords == dest)
-            )
-            if id_hit or sig_hit:
-                matched = ent
-                if should_consume:
-                    rt.entries.pop(ek, None)
-                    rt.updated_ts = round(eff_now, 3)
-                break
-    if matched is not None and should_consume:
-        persist_escape_ledger(ctx, eff_now)
-    if not res.executed:
-        return
-
-    det_ships = det.get("ships")
-    ships_src: Mapping[str, object] = (
-        det_ships if isinstance(det_ships, Mapping) else (matched.ships if matched else {})
-    )
-    ships = {
-        str(k): int(v)
-        for k, v in ships_src.items()
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and int(v) > 0
-    }
-    ship_count = sum(ships.values())
-    rem_s = safe_api_float(det.get("remaining_outbound_s"), -1.0)
-    eff_rem_s: float | None = round(rem_s, 3) if rem_s >= 0.0 else None
-    lts = matched.launched_ts if matched is not None else safe_api_float(meta.get("launched_ts"), 0.0)
-    sec_flown: float | None = round(max(0.0, eff_now - lts), 3) if lts > 0.0 and eff_now >= lts else None
-    saved_sh: float | None = (
-        round(ship_count * (2.0 * eff_rem_s) / 3600.0, 3) if (eff_rem_s is not None and ship_count > 0) else None
-    )
-    eff_pid = (
-        matched.planet_id
-        if matched is not None
-        else (pid if pid > 0 else next((p.planet_id for p in state.planets if normalize_coords(p.coords) == orig), 0))
-    )
-    event_details: dict[str, object] = {
-        "alert_key": (matched.alert_key if matched is not None else meta_ak) or None,
-        "flight_id": fid or (matched.flight_id if matched is not None else None),
-        "planet_id": eff_pid or None,
-        "origin_coords": orig or (matched.origin_coords if matched is not None else None),
-        "dest_coords": dest or (matched.dest_coords if matched is not None else None),
-        "seconds_flown": sec_flown,
-        "remaining_outbound_s": eff_rem_s,
-        "ships": ships,
-        "ship_count": ship_count,
-        "saved_ship_hours_est": saved_sh,
-    }
-    emit_escape_recalled_event(
-        ctx,
-        message=str(res.message or f"Recalled escape flight {fid}"),
-        details=event_details,
-        eff_now=eff_now,
-    )
 
 
 __all__ = [
@@ -392,6 +332,7 @@ __all__ = [
     "get_ready_escape_recalls",
     "has_pending_escape_recall_confirmation",
     "hydrate_escape_recall_payload",
+    "mark_escape_attack_landed",
     "record_escape_recall_outcome",
     "record_p0_escape_launched",
     "serialize_escape_recall_payload",

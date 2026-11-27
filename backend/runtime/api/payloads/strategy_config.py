@@ -115,6 +115,7 @@ class StrategyConfigData:
     starbase_standing_save_enabled: bool = field(default=True, metadata=OPT)
     starbase_save_round_trip_hours: float = field(default=8.0, metadata=OPT)
     starbase_save_min_docked: int = field(default=1, metadata=OPT)
+    colony_escape_reserved_slots: int = field(default=1, metadata=OPT)
     hub_lender_enabled: bool = field(default=True, metadata=OPT)
     hub_lender_convoy_cooldown_seconds: int = field(default=3600, metadata=OPT)
     hub_lender_reserve_mode: str = field(default="binding", metadata=OPT)

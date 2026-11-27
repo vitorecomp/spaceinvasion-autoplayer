@@ -750,6 +750,7 @@ export interface StrategyConfigData {
   starbase_standing_save_enabled?: boolean;
   starbase_save_round_trip_hours?: number;
   starbase_save_min_docked?: number;
+  colony_escape_reserved_slots?: number;
   hub_lender_enabled?: boolean;
   hub_lender_convoy_cooldown_seconds?: number;
   hub_lender_reserve_mode?: string;
@@ -3278,6 +3279,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 1000,
           "step": 1,
           "unit": "ships"
+        },
+        {
+          "key": "colony_escape_reserved_slots",
+          "id": "cfg-colony_escape_reserved_slots",
+          "title": "Reserved Colony P0 Escape Fleet Slots",
+          "boundsLabel": "default: 1 · 0–5 slots",
+          "description": "Number of concurrent fleet slots held back on every colony with at least 2 physical slots exclusively for P0 emergency escape flights (standing starbase saves and all other missions respect this reserve; only a P0 escape may take the reserved slot). Default 1 keeps 1 slot open everywhere; set 0 to let colonies without starbases use all physical slots while planets with docked starbases and the hub retain 1. Accepts integers 0 to 5.",
+          "control": "number",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 5,
+          "step": 1,
+          "unit": "slots"
         }
       ]
     },
@@ -3751,6 +3765,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_standing_save_enabled",
     "starbase_save_round_trip_hours",
     "starbase_save_min_docked",
+    "colony_escape_reserved_slots",
     "action_batch_interval_seconds",
     "max_actions_per_hour",
     "tick_build_streak_max",
@@ -3877,6 +3892,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "fleet_save_fuel_reserve_spice": 500,
     "starbase_save_round_trip_hours": 8.0,
     "starbase_save_min_docked": 1,
+    "colony_escape_reserved_slots": 1,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,
     "tick_build_streak_max": 2,

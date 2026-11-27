@@ -402,7 +402,13 @@ def test_raid_planet_hub_convoy_collects_loot_and_raids_launch_using_own_slots()
         active_queues=(one_flight,),
         raid_targets=(spacia_near_raid,),
     )
-    cfg = _base_cfg(allow_raids=True, allow_transport=True, hub_convoy_enabled=True, hub_convoy_spice_floor=100_000)
+    cfg = _base_cfg(
+        allow_raids=True,
+        allow_transport=True,
+        hub_convoy_enabled=True,
+        hub_convoy_spice_floor=100_000,
+        colony_escape_reserved_slots=0,
+    )
 
     # Target discovery includes raid-colony coords so nearby targets get short raid reach from the raid base.
     disc_origins, _ref_ships = raid_origins_and_reference_ships(st_free)

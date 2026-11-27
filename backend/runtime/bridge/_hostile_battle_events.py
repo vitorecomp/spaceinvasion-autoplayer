@@ -75,6 +75,35 @@ def _resolve_defense_coords(msg: InboxMessage, excl: set[str]) -> str:
     return mc
 
 
+def _build_landed_battle_event(
+    matched: WatchedAttackRecord | None,
+    *,
+    def_coords: str,
+    msg_key: str,
+    parsed: Mapping[str, object],
+    eff_now: float,
+) -> tuple[str, str, dict[str, object]]:
+    det: dict[str, object] = alert_details_base(matched) if matched is not None else {"target_coords": def_coords}
+    raw_out = str(parsed.get("outcome") or "").strip().lower()
+    def_won = raw_out == "loss"
+    det.update(
+        {
+            "outcome": "landed",
+            "resolved_ts": round(eff_now, 3),
+            "battle_msg_uid": msg_key,
+            "battle_id": str(parsed.get("battle_id") or ""),
+            "battle_outcome": raw_out,
+            "defender_won": def_won,
+            "defender_lost_spice": safe_api_int(parsed.get("defender_lost_spice"), 0),
+            "attacker_lost_spice": safe_api_int(parsed.get("attacker_lost_spice"), 0),
+            "loot_spice_eq": safe_api_float(parsed.get("loot_spice_eq"), 0.0),
+            "loot": dict(loot_raw) if isinstance(loot_raw := parsed.get("loot"), Mapping) else {},
+        }
+    )
+    msg_text = f"Hostile attack landed at [{def_coords or '?'}] ({'defended' if def_won else raw_out or 'battle'})"
+    return "hostile_alert_resolved", msg_text, det
+
+
 def record_defense_battle_reports_on_ingest(
     ctx: BridgeContext,
     messages: Sequence[InboxMessage],
@@ -110,6 +139,7 @@ def record_defense_battle_reports_on_ingest(
         resolved_key = f"resolved:{msg_key}"[:160]
         attacker_s = redact_text(str(parsed.get("attacker") or ""))[:64]
         matched: WatchedAttackRecord | None = None
+        lock_pids: tuple[int, ...] = ()
         should_log_resolved = False
         with HL_LOCK:
             pid = coord_to_pid.get(def_coords, 0)
@@ -130,29 +160,23 @@ def record_defense_battle_reports_on_ingest(
                 should_log_resolved = True
         to_notify.append((msg, def_coords, matched))
         if should_log_resolved and (matched is not None or msg_key):
-            det: dict[str, object] = (
-                alert_details_base(matched) if matched is not None else {"target_coords": def_coords}
+            events_to_log.append(
+                _build_landed_battle_event(
+                    matched,
+                    def_coords=def_coords,
+                    msg_key=msg_key,
+                    parsed=parsed,
+                    eff_now=eff_now,
+                )
             )
-            raw_out = str(parsed.get("outcome") or "").strip().lower()
-            def_won = raw_out == "loss"
-            det.update(
-                {
-                    "outcome": "landed",
-                    "resolved_ts": round(eff_now, 3),
-                    "battle_msg_uid": msg_key,
-                    "battle_id": str(parsed.get("battle_id") or ""),
-                    "battle_outcome": raw_out,
-                    "defender_won": def_won,
-                    "defender_lost_spice": safe_api_int(parsed.get("defender_lost_spice"), 0),
-                    "attacker_lost_spice": safe_api_int(parsed.get("attacker_lost_spice"), 0),
-                    "loot_spice_eq": safe_api_float(parsed.get("loot_spice_eq"), 0.0),
-                    "loot": dict(loot_raw) if isinstance(loot_raw := parsed.get("loot"), Mapping) else {},
-                }
+            from backend.runtime.bridge._escape_recall import mark_escape_attack_landed
+
+            mark_escape_attack_landed(
+                ctx,
+                alert_key=matched.key if matched is not None else "",
+                planet_ids=lock_pids,
+                now_ts=eff_now,
             )
-            msg_text = (
-                f"Hostile attack landed at [{def_coords or '?'}] ({'defended' if def_won else raw_out or 'battle'})"
-            )
-            events_to_log.append(("hostile_alert_resolved", msg_text, det))
     for kind, msg_s, det in events_to_log:
         emit_lifecycle_event(ctx, kind, msg_s, det, eff_now=eff_now)
     if to_notify:

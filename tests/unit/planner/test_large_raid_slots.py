@@ -158,6 +158,7 @@ CFG = StrategyConfig(
     allow_transport=False,
     allow_shipyard=False,
     reserved_spy_slots=1,
+    colony_escape_reserved_slots=0,
 )
 # A rich target with a fresh spy report, and one that still needs a probe: the colony has a probe to send.
 TARGETS = (_target("02:380:15", 40_000_000), _target("02:380:05", 0, spied=False))

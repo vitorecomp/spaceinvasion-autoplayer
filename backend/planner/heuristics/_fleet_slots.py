@@ -15,7 +15,7 @@ from backend.combat.slot_yardstick import (
 )
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import is_rubble_event_action
-from backend.core.hostile_alerts import escape_reserved_slots_for_planet
+from backend.core.hostile_alerts import escape_hold_target_label
 from backend.core.model import GameState, PlanetState
 from backend.core.raid_slots import is_large_raid, is_priority_raid_slot_action
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
@@ -33,10 +33,11 @@ _KT = TypeVar("_KT", _SpySortKey, _ColonySpySortKey)
 
 def _append_slot_full_or_escape_hold(rsn: str, ctx: _FleetContext, p_obj: PlanetState, used_slots: int) -> str:
     phys_max = ctx.physical_max_slots_for(p_obj)
-    if escape_reserved_slots_for_planet(p_obj, state=ctx.state, physical_slots=phys_max) > 0 and used_slots < phys_max:
-        if "reserved for starbase escape" in rsn.lower():
+    if ctx.max_slots_for(p_obj) < phys_max and used_slots < phys_max:
+        lbl = escape_hold_target_label(p_obj, state=ctx.state, physical_slots=phys_max)
+        if f"reserved for {lbl.lower()}" in rsn.lower():
             return rsn
-        return f"{rsn} [Hold: Fleet slot reserved for starbase Escape ({used_slots}/{phys_max} in flight, 1 reserved)]"
+        return f"{rsn} [Hold: Fleet slot reserved for {lbl} ({used_slots}/{phys_max} in flight, 1 reserved)]"
     if "in flight" not in rsn.lower() and "in transit" not in rsn.lower():
         return f"{rsn} [Hold: Fleet slots full ({used_slots}/{phys_max} in flight)]"
     return rsn

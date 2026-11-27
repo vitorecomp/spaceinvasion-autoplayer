@@ -455,7 +455,7 @@ class TestTier1R2(unittest.TestCase):
             }
         }
         planets = _r2_default_planets()
-        planets[12476]["buildings"]["b10"] = 2
+        planets[12476]["buildings"]["b10"] = 3  # 4 slots: 1 escape reserve + 1 spy reserve + 1 flying + 1 attack
         srv = FakeSpaceInvasionServer(planets=planets, spy_reports=spy_reports)
         cfg = StrategyConfig(allow_galaxy_scan=True, allow_raids=True)
         with E2ETestHarness(server=srv, config=cfg) as h:

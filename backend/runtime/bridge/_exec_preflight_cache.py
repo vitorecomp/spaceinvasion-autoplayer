@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
+import math
+import re
 import time
 
+from backend.combat.cargo import fleet_cargo_capacity
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords, parse_coords
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
@@ -17,6 +21,30 @@ from backend.parsing import GalaxySlot
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_preflight_hostile import resolve_view_price_state_source
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+
+_COORDS_3_RE = re.compile(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", re.ASCII)
+
+
+def extract_target_coords(planned: PlannedAction) -> tuple[int, int, int, str] | None:
+    tname = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
+    match = _COORDS_3_RE.search(tname)
+    if not match:
+        return None
+    t_gal, t_sys, t_pos = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    return t_gal, t_sys, t_pos, f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}"
+
+
+def trim_recycle_action_for_live_debris(
+    state: GameState, planned: PlannedAction, live_slot: GalaxySlot
+) -> PlannedAction:
+    """Cap automated `RECYCLE` count to what live debris on `live_slot` actually needs."""
+    live_tot = debris_total_from_slot(live_slot)
+    if live_tot <= 0:
+        return planned
+    miner_lvl = safe_api_int((state.specs or {}).get("miner", 0), 0)
+    per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_lvl))
+    needed_rec = max(1, math.ceil(live_tot / per_rec_cap))
+    return replace(planned, target_level=needed_rec) if safe_api_int(planned.target_level, 0) > needed_rec else planned
 
 
 def _debris_total_from_mapping(row: Mapping[str, object]) -> int:
@@ -231,8 +259,10 @@ __all__ = [
     "cache_single_system_slots",
     "check_recycle_hit_price_abort_msg",
     "debris_total_from_slot",
+    "extract_target_coords",
     "lookup_attack_target_row",
     "lookup_cached_system_slot",
     "lookup_known_debris_total",
     "lookup_spacia_latest_spy_ts",
+    "trim_recycle_action_for_live_debris",
 ]

@@ -285,14 +285,20 @@ class BridgeLifecycleService:
                 return None
         msg_s = bounded_api_str(res.message, default="")
         msg_l = msg_s.lower()
+        quiet_markers = (
+            "hourly action rate cap",
+            "no free fleet slot",
+            "too many fleets",
+            *BridgeConstants.FLEET_SLOT_BUSY_MARKERS,
+        )
         if (
             msg_l.startswith("no-op:")
             or (res.validated and msg_l.startswith("skipped:"))
-            or "hourly action rate cap" in msg_l
-            or "no free fleet slot" in msg_l
-            or "too many fleets" in msg_l
-            or any(marker in msg_l for marker in BridgeConstants.FLEET_SLOT_BUSY_MARKERS)
+            or any(m in msg_l for m in quiet_markers)
         ):
+            return None
+        if res.action.kind == "SYNTH_PLACE_NODES" and res.validated and msg_l.startswith("checked synth network:"):
+            _LOGGER.info("%s", redact_text(f"[API] SYNTH_PLACE_NODES: {msg_s}"))
             return None
 
         act = res.action
@@ -305,12 +311,8 @@ class BridgeLifecycleService:
         has_tcd = raw_tcd is not None and math.isfinite(raw_tcd) and raw_tcd > 0.0
         if has_tcd or any(kw in combined_l for kw in _PROTECTION_KEYWORDS):
             cd_hours = round(float(raw_tcd) / 3600.0, 2) if (has_tcd and raw_tcd is not None) else 6.0
-            _LOGGER.info(
-                "%s",
-                redact_text(
-                    f"[API] {kind_s} target protected ({tname_s}): {val_err or msg_s} (cooldown={cd_hours:g}h)"
-                ),
-            )
+            prot_msg = f"[API] {kind_s} target protected ({tname_s}): {val_err or msg_s} (cooldown={cd_hours:g}h)"
+            _LOGGER.info("%s", redact_text(prot_msg))
             return None
 
         if res.executed and not res.validated:

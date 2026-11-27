@@ -99,6 +99,7 @@ CFG = StrategyConfig(
     allow_transport=False,
     allow_shipyard=False,
     reserved_spy_slots=0,
+    colony_escape_reserved_slots=0,
 )
 
 

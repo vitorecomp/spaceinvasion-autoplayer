@@ -254,12 +254,11 @@ def allow_escape_last_slot(
     *,
     now_ts: float | None = None,
 ) -> bool:
-    """Return True when ``action`` may use the planet's last fleet slot (P0 escape or unattacked standing save)."""
+    """Return True only when ``action`` is a P0 emergency/manual escape (standing save respects the reserve)."""
+    del state, planet, now_ts
     if str(getattr(action, "kind", "") or "").strip().upper() != "ESCAPE_FLIGHT":
         return False
-    if not is_standing_save_action(action):
-        return True
-    return not planet_has_active_hostile_attack(state, planet, now_ts=now_ts)
+    return not is_standing_save_action(action)
 
 
 __all__ = [

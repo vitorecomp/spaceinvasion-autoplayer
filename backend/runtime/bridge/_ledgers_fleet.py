@@ -101,7 +101,7 @@ def max_fleet_slots_for_planet(ctx: BridgeContext, planet: PlanetState | None) -
 def planner_max_fleet_slots_for_planet(
     ctx: BridgeContext, planet: PlanetState | None, *, state: GameState | None = None
 ) -> int:
-    """Return usable non-escape fleet slots for `planet` (reserving 1 slot on starbase planets and the hub)."""
+    """Return usable non-escape fleet slots for `planet` (reserving P0/starbase escape slot(s))."""
     if state is not None:
         eff_state: GameState | None = state
     else:
@@ -109,7 +109,13 @@ def planner_max_fleet_slots_for_planet(
             eff_state = ctx.last_state
         except AttributeError:
             eff_state = None
-    return effective_non_escape_slots(max_fleet_slots_for_planet(ctx, planet), planet, state=eff_state)
+    try:
+        col_res = max(0, safe_api_int(ctx.strategy_config.colony_escape_reserved_slots, 1))
+    except AttributeError:
+        col_res = 1
+    return effective_non_escape_slots(
+        max_fleet_slots_for_planet(ctx, planet), planet, state=eff_state, colony_reserved=col_res
+    )
 
 
 def observed_fleet_slot_limits(ctx: BridgeContext, state: GameState) -> dict[str, int]:

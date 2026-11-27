@@ -36,6 +36,7 @@ from backend.runtime.bridge._escape_recall import (
     record_escape_recall_outcome,
     record_p0_escape_launched,
 )
+from backend.runtime.bridge._hostile_battle_events import record_defense_battle_reports_on_ingest
 from backend.runtime.bridge._hostile_lifecycle import HL_LOCK, hl_rt
 from backend.runtime.bridge._state_freshness import should_fetch_home_page
 from backend.runtime.bridge.operator_alerts import bind_operator_alert_hooks
@@ -555,7 +556,9 @@ def test_auto_recall_n2_home_reads_reattack_reset_and_never_standing_save() -> N
             bridge.close()
 
 
-def test_never_auto_recalls_on_landed_impact_or_expired_unseen() -> None:
+def test_auto_recalls_after_landed_or_expired_blocked_before_arrival_and_by_followup() -> None:
+    from backend.parsing.inbox import InboxMessage
+
     pg = get_shared_pg_harness()
     dsn = pg.create_database()
     cfg = StrategyConfig(allow_fleetsave=True)
@@ -566,10 +569,6 @@ def test_never_auto_recalls_on_landed_impact_or_expired_unseen() -> None:
         bridge = _new_bridge(dsn, Path(td), cfg=cfg)
         try:
             bind_operator_alert_hooks(bridge.ctx, clock=lambda: now_box[0])
-            # Case A: Attack lands (reaches arrival_ts) -> entry dropped, never recalled.
-            atk = _attack_alert(base_ts + 300.0)
-            st_atk = _state(base_ts, alerts=(atk,))
-            bridge.state_cache.record_state(st_atk, fetched_home=True)
             p0_act = PlannedAction(
                 priority="P0",
                 kind="ESCAPE_FLIGHT",
@@ -579,6 +578,12 @@ def test_never_auto_recalls_on_landed_impact_or_expired_unseen() -> None:
                 reason="Escape flight packs 100,000 res [Ships: 18x s4, 20x s11]",
                 executable_now=True,
             )
+
+            # Case A: Attack lands (arrival_ts passed) -> waits for arrival, then N=2 clear home reads >=30s apart
+            # emit RECALL_FLEET (even during 5m post-impact lock!) and log `escape_recalled` with `reason="landed"`.
+            atk = _attack_alert(base_ts + 300.0)
+            st_atk = _state(base_ts, alerts=(atk,))
+            bridge.state_cache.record_state(st_atk, fetched_home=True)
             p0_res = ExecutionResult(
                 executed=True,
                 dry_run=False,
@@ -593,16 +598,95 @@ def test_never_auto_recalls_on_landed_impact_or_expired_unseen() -> None:
             )
             assert record_p0_escape_launched(bridge.ctx, st_atk, p0_res, now_ts=base_ts + 5.0) is not None
 
-            # Jump past arrival_ts -> landed + impact cooldown.
-            now_box[0] = base_ts + 305.0
-            bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
-            now_box[0] = base_ts + 350.0
+            # Before arrival (inside -15s edge skew): must NOT recall or count clear reads early.
+            now_box[0] = base_ts + 292.0
             bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
             assert get_ready_escape_recalls(bridge.ctx, now_ts=now_box[0]) == []
 
-            # Case B: Alert expired_unseen (removed from hl.active_attacks before fetched_home=True) -> never recalled.
+            # Defense battle report arrives after impact -> marks landed; N=1 clear read at +305s -> pending only.
+            now_box[0] = base_ts + 305.0
+            def_msg = InboxMessage(
+                folder_type="battle",
+                msg_uid="b_landed_1",
+                category="battle_report",
+                subject="Defense battle at [02:379:06]",
+                body_text="Attacker EnemyOne vs Defender TestPlayer",
+                coords="02:379:06",
+                parsed_data={
+                    "defender": "TestPlayer",
+                    "attacker": "EnemyOne",
+                    "outcome": "loss",
+                    "battle_id": "99011",
+                    "defender_lost_spice": 0,
+                    "attacker_lost_spice": 0,
+                    "loot_spice_eq": 0.0,
+                    "loot": {},
+                },
+            )
+            record_defense_battle_reports_on_ingest(
+                bridge.ctx, (def_msg,), excl={"02:379:06", "02:380:12"}, now_ts=now_box[0]
+            )
+            bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
+            assert has_pending_escape_recall_confirmation(bridge.ctx, now_wall=now_box[0]) is True
+            assert get_ready_escape_recalls(bridge.ctx, now_ts=now_box[0]) == []
+
+            # Follow-up wave during confirmation stops & resets the landed recall cleanly!
+            now_box[0] = base_ts + 320.0
+            wave2 = replace(_attack_alert(base_ts + 600.0, attacker="WaveTwo"), row_id=502)
+            st_w2 = bridge.state_cache.record_state(_state(now_box[0], alerts=(wave2,)), fetched_home=True)
+            assert get_ready_escape_recalls(bridge.ctx, st_w2, now_ts=now_box[0]) == []
+
+            # Even at +345s while WaveTwo is STILL open, recall stays blocked!
+            now_box[0] = base_ts + 345.0
+            bridge.state_cache.record_state(_state(now_box[0], alerts=(wave2,)), fetched_home=True)
+            assert get_ready_escape_recalls(bridge.ctx, now_ts=now_box[0]) == []
+
+            # Once WaveTwo's arrival passes (+605s, +640s >= 30s apart, still inside impact cooldown): READY!
+            now_box[0] = base_ts + 605.0
+            bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
+            assert get_ready_escape_recalls(bridge.ctx, now_ts=now_box[0]) == []
+            now_box[0] = base_ts + 640.0
+            st_landed2 = bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
+            ready_l = get_ready_escape_recalls(bridge.ctx, st_landed2, now_ts=now_box[0])
+            assert len(ready_l) == 1
+            assert ready_l[0]["resolved_reason"] == "landed"
+
+            # Open follow-up alert injected on state during plan_actions ALSO blocks RECALL_FLEET immediately.
+            wave3 = replace(_attack_alert(base_ts + 900.0, attacker="WaveThree"), row_id=503)
+            acts_blocked = plan_actions(
+                replace(st_landed2, fleet_alerts=(wave3,), raid_stats={PENDING_ESCAPE_RECALLS_META_KEY: ready_l}),
+                config=cfg,
+                now_ts=now_box[0],
+            )
+            assert [a for a in acts_blocked if a.kind == "RECALL_FLEET"] == []
+
+            # With zero open waves, planner emits P1 RECALL_FLEET EVEN inside the 5m post-impact lock (+640s < +900s)!
+            acts_l = plan_actions(
+                replace(st_landed2, raid_stats={PENDING_ESCAPE_RECALLS_META_KEY: ready_l}),
+                config=cfg,
+                now_ts=now_box[0],
+            )
+            rec_l = [a for a in acts_l if a.kind == "RECALL_FLEET"]
+            assert len(rec_l) == 1 and rec_l[0].executable_now is True and "attack landed" in rec_l[0].reason.lower()
+            res_ok = ExecutionResult(
+                executed=True,
+                dry_run=False,
+                action=rec_l[0],
+                message="Recalled escape flight 220002001",
+                details={
+                    "flight_id": "220002001",
+                    "origin_coords": "02:379:06",
+                    "dest_coords": "02:380:12",
+                    "ships": {"s4": 18, "s11": 20},
+                    "remaining_outbound_s": 1800.0,
+                },
+            )
+            record_escape_recall_outcome(bridge.ctx, st_landed2, res_ok, dry_run=False, now_ts=now_box[0])
+
+            # Case B: Alert removed before arrival_ts without home confirmation (expired_unseen) MUST NOT recall
+            # until its arrival_ts actually passes, after which N=2 clear home reads recall with `reason="expired"`.
             now_box[0] = base_ts + 1000.0
-            atk_u = _attack_alert(now_box[0] + 900.0, attacker="GhostAttacker")
+            atk_u = replace(_attack_alert(now_box[0] + 900.0, attacker="GhostAttacker"), row_id=504)
             st_u = _state(now_box[0], alerts=(atk_u,))
             bridge.state_cache.record_state(st_u, fetched_home=True)
             p0_res2 = ExecutionResult(
@@ -619,7 +703,7 @@ def test_never_auto_recalls_on_landed_impact_or_expired_unseen() -> None:
             )
             assert record_p0_escape_launched(bridge.ctx, st_u, p0_res2, now_ts=now_box[0] + 5.0) is not None
 
-            # Simulate alert-ttl clearing active_attacks as expired_unseen without a home read.
+            # Transient clear BEFORE arrival_ts (+1100 < +1900): stays empty (never jumps the gun before arrival!).
             hl = hl_rt(bridge.ctx)
             with HL_LOCK:
                 hl.active_attacks.clear()
@@ -628,8 +712,82 @@ def test_never_auto_recalls_on_landed_impact_or_expired_unseen() -> None:
             now_box[0] += 40.0
             bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
             assert get_ready_escape_recalls(bridge.ctx, now_ts=now_box[0]) == []
+
+            # Once +1900 arrival_ts has passed (+1905, +1940): resolves as "expired" and becomes ready!
+            now_box[0] = base_ts + 1905.0
+            bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
+            assert get_ready_escape_recalls(bridge.ctx, now_ts=now_box[0]) == []
+            now_box[0] = base_ts + 1940.0
+            st_exp = bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
+            ready_exp = get_ready_escape_recalls(bridge.ctx, st_exp, now_ts=now_box[0])
+            assert len(ready_exp) == 1 and ready_exp[0]["resolved_reason"] == "expired"
+            acts_exp = plan_actions(
+                replace(st_exp, raid_stats={PENDING_ESCAPE_RECALLS_META_KEY: ready_exp}),
+                config=cfg,
+                now_ts=now_box[0],
+            )
+            rec_exp = [a for a in acts_exp if a.kind == "RECALL_FLEET"]
+            assert len(rec_exp) == 1 and "hostile alert expired" in rec_exp[0].reason.lower()
+            record_escape_recall_outcome(
+                bridge.ctx,
+                st_exp,
+                ExecutionResult(
+                    executed=True,
+                    dry_run=False,
+                    action=rec_exp[0],
+                    message="Recalled escape flight 220002002",
+                    details={"flight_id": "220002002", "remaining_outbound_s": 900.0},
+                ),
+                dry_run=False,
+                now_ts=now_box[0],
+            )
+
+            # Case C: Untimed alert expires via UNSEEN_TTL (900s) -> recalls as "expired" after N=2 clear reads.
+            now_box[0] = base_ts + 3000.0
+            atk_untimed = FleetAlert(
+                mission="ATTACK",
+                hostile=True,
+                summary="Untimed attack on 02:379:06",
+                target_coords="02:379:06",
+                origin_coords="02:378:01",
+                attacker="NoTimer",
+                attacker_id=9002,
+                remaining_seconds=None,
+                arrival_ts=0.0,
+                row_id=505,
+            )
+            st_ut = _state(now_box[0], alerts=(atk_untimed,))
+            bridge.state_cache.record_state(st_ut, fetched_home=True)
+            p0_res3 = ExecutionResult(
+                executed=True,
+                dry_run=False,
+                action=p0_act,
+                message="Dispatched escape flight",
+                details={
+                    "flight_id": "220002003",
+                    "origin_coords": "02:379:06",
+                    "dest_coords": "02:380:12",
+                    "ships": {"s4": 18, "s11": 20},
+                },
+            )
+            assert record_p0_escape_launched(bridge.ctx, st_ut, p0_res3, now_ts=now_box[0] + 2.0) is not None
+            now_box[0] += 910.0
+            bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
+            now_box[0] += 35.0
+            st_ut2 = bridge.state_cache.record_state(_state(now_box[0], alerts=()), fetched_home=True)
+            ready_ut = get_ready_escape_recalls(bridge.ctx, st_ut2, now_ts=now_box[0])
+            assert len(ready_ut) == 1 and ready_ut[0]["resolved_reason"] == "expired"
         finally:
             bridge.close()
+
+        with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT message, details_json FROM runtime_events WHERE kind = 'escape_recalled' ORDER BY ts ASC"
+            )
+            evs = cur.fetchall()
+        assert len(evs) == 2
+        assert evs[0][1]["reason"] == "landed" and "landed" in evs[0][0].lower()
+        assert evs[1][1]["reason"] == "expired" and "expired" in evs[1][0].lower()
 
 
 def test_restart_survival_escape_recalled_event_and_already_returning_drop() -> None:

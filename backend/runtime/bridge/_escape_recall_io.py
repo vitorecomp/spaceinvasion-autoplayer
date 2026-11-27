@@ -9,6 +9,8 @@ import threading
 from weakref import WeakKeyDictionary
 
 from backend.core.coords import normalize_coords
+from backend.core.escape_recall import parse_recall_fleet_meta
+from backend.core.model import GameState
 from backend.core.standing_save import normalize_escape_ships
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
@@ -19,6 +21,7 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
+from backend.session.executor import ExecutionResult
 
 _LOGGER = logging.getLogger(__name__)
 ESCAPE_RECALL_LEDGER_META_KEY: str = "escape_recall_ledger"
@@ -27,7 +30,7 @@ MAX_ESCAPE_ENTRY_AGE_SECONDS: float = 86400.0
 
 @dataclass
 class TrackedP0Escape:
-    """In-flight P0 escape flight eligible for auto-recall when its enemy alert is confirmed recalled."""
+    """In-flight P0 escape flight eligible for auto-recall after feint recall, landing, or alert expiry."""
 
     entry_key: str
     alert_key: str
@@ -42,6 +45,7 @@ class TrackedP0Escape:
     clear_valid_home_reads: int = 0
     first_clear_home_ts: float = 0.0
     last_clear_home_ts: float = 0.0
+    resolved_reason: str = ""
 
 
 @dataclass
@@ -75,6 +79,7 @@ def entry_to_dict(ent: TrackedP0Escape) -> dict[str, object]:
         "flight_id": ent.flight_id,
         "launched_ts": round(float(ent.launched_ts), 3),
         "resolved_recalled": bool(ent.resolved_recalled),
+        "resolved_reason": str(ent.resolved_reason or ""),
         "clear_valid_home_reads": int(ent.clear_valid_home_reads),
         "first_clear_home_ts": round(float(ent.first_clear_home_ts), 3),
         "last_clear_home_ts": round(float(ent.last_clear_home_ts), 3),
@@ -99,6 +104,10 @@ def entry_from_mapping(raw: object) -> TrackedP0Escape | None:
         ships = normalize_escape_ships(raw.get("ships"))
     except ValueError:
         return None
+    res_flag = bool(raw.get("resolved_recalled", False))
+    res_rsn = str(raw.get("resolved_reason") or ("recalled" if res_flag else "")).strip().lower()
+    if res_rsn not in ("", "recalled", "landed", "expired"):
+        res_rsn = ""
     return TrackedP0Escape(
         entry_key=ek,
         alert_key=ak,
@@ -109,10 +118,11 @@ def entry_from_mapping(raw: object) -> TrackedP0Escape | None:
         ships=ships,
         flight_id=fid,
         launched_ts=lts,
-        resolved_recalled=bool(raw.get("resolved_recalled", False)),
+        resolved_recalled=res_flag,
         clear_valid_home_reads=max(0, safe_api_int(raw.get("clear_valid_home_reads"), 0)),
         first_clear_home_ts=max(0.0, safe_api_float(raw.get("first_clear_home_ts"), 0.0)),
         last_clear_home_ts=max(0.0, safe_api_float(raw.get("last_clear_home_ts"), 0.0)),
+        resolved_reason=res_rsn,
     )
 
 
@@ -217,6 +227,149 @@ def emit_escape_recalled_event(
         _LOGGER.debug("Failed to record escape_recalled runtime event", exc_info=True)
 
 
+def emit_recall_outcome_event(
+    ctx: BridgeContext,
+    state: GameState,
+    res: ExecutionResult,
+    *,
+    matched: TrackedP0Escape | None,
+    meta: Mapping[str, object],
+    fid: str,
+    orig: str,
+    dest: str,
+    eff_now: float,
+) -> None:
+    """Build metrics and emit the `escape_recalled` runtime event with recall reason."""
+    det = res.details if isinstance(res.details, Mapping) else {}
+    det_ships = det.get("ships")
+    ships_src: Mapping[str, object] = (
+        det_ships if isinstance(det_ships, Mapping) else (matched.ships if matched else {})
+    )
+    ships = {
+        str(k): int(v)
+        for k, v in ships_src.items()
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and int(v) > 0
+    }
+    ship_count = sum(ships.values())
+    rem_s = safe_api_float(det.get("remaining_outbound_s"), -1.0)
+    eff_rem_s: float | None = round(rem_s, 3) if rem_s >= 0.0 else None
+    lts = matched.launched_ts if matched is not None else safe_api_float(meta.get("launched_ts"), 0.0)
+    sec_flown: float | None = round(max(0.0, eff_now - lts), 3) if lts > 0.0 and eff_now >= lts else None
+    saved_sh: float | None = (
+        round(ship_count * (2.0 * eff_rem_s) / 3600.0, 3) if (eff_rem_s is not None and ship_count > 0) else None
+    )
+    pid = safe_api_int(res.action.planet_id, 0)
+    eff_pid = (
+        matched.planet_id
+        if matched is not None
+        else (pid if pid > 0 else next((p.planet_id for p in state.planets if normalize_coords(p.coords) == orig), 0))
+    )
+    meta_ak = str(meta.get("alert_key") or "").strip()
+    recall_reason = (
+        str((matched.resolved_reason if matched is not None else "") or meta.get("resolved_reason") or "manual")
+        .strip()
+        .lower()
+    )
+    event_details: dict[str, object] = {
+        "reason": recall_reason,
+        "alert_key": (matched.alert_key if matched is not None else meta_ak) or None,
+        "flight_id": fid or (matched.flight_id if matched is not None else None),
+        "planet_id": eff_pid or None,
+        "origin_coords": orig or (matched.origin_coords if matched is not None else None),
+        "dest_coords": dest or (matched.dest_coords if matched is not None else None),
+        "seconds_flown": sec_flown,
+        "remaining_outbound_s": eff_rem_s,
+        "ships": ships,
+        "ship_count": ship_count,
+        "saved_ship_hours_est": saved_sh,
+    }
+    base_msg = str(res.message or f"Recalled escape flight {fid}").strip()
+    msg_out = base_msg if recall_reason in base_msg.lower() else f"{base_msg} [reason: {recall_reason}]"
+    emit_escape_recalled_event(ctx, message=msg_out, details=event_details, eff_now=eff_now)
+
+
+def mark_escape_attack_landed(
+    ctx: BridgeContext,
+    *,
+    alert_key: str = "",
+    planet_ids: Sequence[int] = (),
+    now_ts: float | None = None,
+) -> bool:
+    """Mark tracked P0 escape entries as ``landed`` when a defense battle report confirms impact."""
+    pids = {int(p) for p in planet_ids if int(p) > 0}
+    if not alert_key and not pids:
+        return False
+    eff_now = resolve_bridge_now_wall(ctx, ctx.last_state, now_ts)
+    changed = False
+    rt = er_rt(ctx)
+    with ER_LOCK:
+        for ent in rt.entries.values():
+            key_hit = bool(alert_key and ent.alert_key == alert_key)
+            pid_hit = bool(
+                ent.planet_id in pids
+                and not ent.resolved_reason
+                and (ent.alert_arrival_ts <= 0.0 or eff_now >= (ent.alert_arrival_ts - 60.0))
+            )
+            if not (key_hit or pid_hit):
+                continue
+            ent.resolved_reason = "landed"
+            if ent.alert_arrival_ts > eff_now:
+                ent.alert_arrival_ts = round(eff_now, 3)
+            changed = True
+        if changed:
+            rt.updated_ts = round(eff_now, 3)
+    if changed:
+        persist_escape_ledger(ctx, eff_now)
+    return changed
+
+
+def record_escape_recall_outcome(
+    ctx: BridgeContext,
+    state: GameState,
+    res: ExecutionResult,
+    *,
+    dry_run: bool,
+    now_ts: float | None = None,
+) -> None:
+    """Consume tracked P0 escape entry after live recall/refusal and log `escape_recalled` event."""
+    if dry_run or res.action.kind != "RECALL_FLEET":
+        return
+    eff_now = resolve_bridge_now_wall(ctx, state, now_ts)
+    det = res.details if isinstance(res.details, Mapping) else {}
+    meta = parse_recall_fleet_meta(res.action.reason)
+    fid = str(det.get("flight_id") or meta.get("flight_id") or "").strip()
+    meta_ak = str(meta.get("alert_key") or "").strip()
+    orig = normalize_coords(
+        str(det.get("origin_coords") or meta.get("origin_coords") or res.action.planet_coords or "")
+    )
+    dest = normalize_coords(str(det.get("dest_coords") or meta.get("dest_coords") or ""))
+
+    matched: TrackedP0Escape | None = None
+    should_consume = bool(
+        res.executed or det.get("already_returning") or det.get("too_close_to_turnaround") or det.get("refused")
+    )
+    rt = er_rt(ctx)
+    with ER_LOCK:
+        for ek, ent in list(rt.entries.items()):
+            id_hit = bool(fid and ent.flight_id and ent.flight_id == fid)
+            sig_hit = bool(
+                (meta_ak and ent.alert_key == meta_ak)
+                or (orig and dest and ent.origin_coords == orig and ent.dest_coords == dest)
+            )
+            if id_hit or sig_hit:
+                matched = ent
+                if should_consume:
+                    rt.entries.pop(ek, None)
+                    rt.updated_ts = round(eff_now, 3)
+                break
+    if matched is not None and should_consume:
+        persist_escape_ledger(ctx, eff_now)
+    if res.executed:
+        emit_recall_outcome_event(
+            ctx, state, res, matched=matched, meta=meta, fid=fid, orig=orig, dest=dest, eff_now=eff_now
+        )
+
+
 __all__ = [
     "ER_LOCK",
     "ESCAPE_RECALL_LEDGER_META_KEY",
@@ -224,11 +377,14 @@ __all__ = [
     "EscapeRecallRuntime",
     "TrackedP0Escape",
     "emit_escape_recalled_event",
+    "emit_recall_outcome_event",
     "entry_from_mapping",
     "entry_to_dict",
     "er_rt",
     "hydrate_escape_recall_payload",
+    "mark_escape_attack_landed",
     "persist_escape_ledger",
     "prune_entries_locked",
+    "record_escape_recall_outcome",
     "serialize_escape_recall_payload",
 ]

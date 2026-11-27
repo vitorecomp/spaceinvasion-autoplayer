@@ -27,6 +27,7 @@ from backend.core.model import (
 )
 from backend.core.quiet_hours import seconds_until_quiet_window_ends
 from backend.core.standing_save import (
+    STANDING_SAVE_MARKER,
     choose_standing_save_speed_pct,
     estimate_starbase_round_trip_seconds,
     is_standing_save_action,
@@ -260,14 +261,15 @@ def test_standing_save_uses_normal_slot_preserves_reserved_escape_slot_and_p0_ov
     acts_12 = plan_standing_starbase_save_actions(_state((hub, col), active_queues=flights_12), cfg, now_ts=_BASE_TS)
     assert len(acts_12) == 1 and acts_12[0].executable_now is True
 
-    # 13/14 in flight with NO active attack alert -> standing save takes the 14th slot immediately (#732).
+    # 13/14 in flight with NO active attack alert -> standing save ALSO respects the reserved escape slot (holds at 13/14)!
     flights_13 = (
         *flights_12,
         QueueJob(category="fleet", name="Attack -> 02:381:13", remaining_seconds=600.0, origin_coords="02:380:12"),
     )
     st_13 = _state((hub, col), active_queues=flights_13)
     acts_13 = plan_standing_starbase_save_actions(st_13, cfg, now_ts=_BASE_TS)
-    assert len(acts_13) == 1 and acts_13[0].executable_now is True
+    assert len(acts_13) == 1 and acts_13[0].executable_now is False
+    assert "reserved for starbase escape" in acts_13[0].reason.lower()
 
     # 14/14 in flight -> physically full -> standing save holds cleanly.
     flights_14 = (
@@ -673,12 +675,20 @@ def test_save_slot_tonight_replay_permanent_hub_reserve_p0_slot_and_blocked_coun
     )
     st_first = replace(st_first, raid_stats={"fleet_slot_limits": {"12476": 14, "12472": 11}})
 
-    # 1. Replay of tonight's 03:17 UTC reading (13/14 busy, 51 docked): standing save IS immediately executable!
-    saves = plan_standing_starbase_save_actions(st_first, cfg, now_ts=now_ts, fleet_slot_limits={12476: 14, 12472: 11})
-    assert len(saves) == 1
-    assert saves[0].executable_now is True
-    assert parse_escape_ships_note(saves[0].reason) == {"s16": 51}
-    assert parse_escape_speed_note(saves[0].reason) == 30
+    # 1. At 13/14 busy with 51 docked: standing save respects the 14th slot (`escape-slot`) and holds!
+    saves_13 = plan_standing_starbase_save_actions(
+        st_first, cfg, now_ts=now_ts, fleet_slot_limits={12476: 14, 12472: 11}
+    )
+    assert len(saves_13) == 1
+    assert saves_13[0].executable_now is False
+    assert "reserved for starbase escape" in saves_13[0].reason.lower()
+    assert parse_escape_ships_note(saves_13[0].reason) == {"s16": 51}
+    assert parse_escape_speed_note(saves_13[0].reason) == 30
+
+    # At 12/14 busy: 13th slot is normal -> standing save IS immediately executable.
+    st_12 = replace(st_first, active_queues=flights_13[:12])
+    saves = plan_standing_starbase_save_actions(st_12, cfg, now_ts=now_ts, fleet_slot_limits={12476: 14, 12472: 11})
+    assert len(saves) == 1 and saves[0].executable_now is True
 
     harness = get_shared_pg_harness()
     dsn = harness.create_database(prefix="sb_save_slot", from_template=True)
@@ -688,17 +698,33 @@ def test_save_slot_tonight_replay_permanent_hub_reserve_p0_slot_and_blocked_coun
             bridge.ctx.strategy_config = cfg
             bridge.ctx.observed_fleet_slot_base_offset = 0
             bridge.ctx.observed_fleet_slots_by_pid = {12476: (14, 14), 12472: (11, 11)}
-            bridge.ctx.last_state = st_first
+            bridge.ctx.last_state = st_12
 
-            # Bridge slot holds & execution preflight MUST both allow the 51x s16 standing save at 13/14.
-            held_first = apply_fleet_slot_holds(bridge.ctx, st_first, list(saves), cfg=cfg)
+            # Bridge slot holds & execution preflight allow the 51x s16 standing save at 12/14,
+            # while at 13/14 BOTH hold and abort so slot 14 stays strictly reserved for P0 escape!
+            held_first = apply_fleet_slot_holds(bridge.ctx, st_12, list(saves), cfg=cfg)
             assert held_first[0].executable_now is True
             assert (
                 check_fleet_origin_slots_preflight(
-                    bridge.ctx, "escape_flight", st_first, held_first[0], serialize_action_fn=lambda a, _s=None: {}
+                    bridge.ctx, "escape_flight", st_12, held_first[0], serialize_action_fn=lambda a, _s=None: {}
                 )
                 is None
             )
+            held_13 = apply_fleet_slot_holds(bridge.ctx, st_first, [replace(saves[0], executable_now=True)], cfg=cfg)
+            assert held_13[0].executable_now is False
+            assert "reserved for starbase escape" in held_13[0].reason.lower()
+            pref_13_save = check_fleet_origin_slots_preflight(
+                bridge.ctx,
+                "escape_flight",
+                st_first,
+                replace(saves[0], executable_now=True),
+                serialize_action_fn=lambda a, _s=None: {},
+            )
+            assert (
+                pref_13_save is not None
+                and "reserved for starbase escape" in str(pref_13_save.get("message") or "").lower()
+            )
+            bridge.ctx.last_state = st_first
 
             # 2. Once all 51 starbases are away in flight (docked=0, in_flight=51):
             #    Hub STILL keeps 1 slot permanently reserved (13/14 cap for raids/transports), colony keeps 0 reserve (11/11).
@@ -719,8 +745,10 @@ def test_save_slot_tonight_replay_permanent_hub_reserve_p0_slot_and_blocked_coun
             )
             assert escape_reserved_slots_for_planet(hub_away, state=st_away, physical_slots=14) == 1
             assert effective_non_escape_slots(14, hub_away, state=st_away) == 13
-            assert escape_reserved_slots_for_planet(col, state=st_away, physical_slots=11) == 0
-            assert effective_non_escape_slots(11, col, state=st_away) == 11
+            assert escape_reserved_slots_for_planet(col, state=st_away, physical_slots=11) == 1
+            assert effective_non_escape_slots(11, col, state=st_away) == 10
+            assert escape_reserved_slots_for_planet(col, state=st_away, physical_slots=11, colony_reserved=0) == 0
+            assert effective_non_escape_slots(11, col, state=st_away, colony_reserved=0) == 11
 
             hub_attack = PlannedAction(
                 priority="P2",
@@ -839,5 +867,178 @@ def test_save_slot_tonight_replay_permanent_hub_reserve_p0_slot_and_blocked_coun
             assert len(evs2) == 2
             stages = {e["details"]["stage"] for e in evs2 if isinstance(e.get("details"), dict)}
             assert stages == {"plan", "execute"}
+        finally:
+            bridge.close()
+
+
+def test_colony_escape_slot_reserve_holds_all_missions_allows_p0_and_zero_fallback() -> None:
+    from backend.runtime.bridge._exec_preflight import check_fleet_origin_slots_preflight
+    from backend.runtime.bridge._ledgers_fleet import apply_fleet_slot_holds
+
+    now_ts = _BASE_TS + 5_000.0
+    hub = _planet(101, "Hub", "02:380:12", b8=12, b10=13, ships={"s16": 5})  # phys=14
+    col = _planet(102, "Col", "02:380:08", b8=0, b10=10, ships={"s1": 10, "s8": 1, "s10": 5, "s11": 5, "s16": 2})
+    tiny = _planet(103, "Tiny", "02:380:09", b8=0, b10=0, ships={"s10": 2})  # phys=1 (<2 -> never reduced to 0)
+    assert effective_non_escape_slots(1, tiny) == 1
+
+    col_flights_10 = tuple(
+        QueueJob(
+            category="fleet", name=f"Recycle -> 02:381:{i:02d}", remaining_seconds=600.0, origin_coords="02:380:08"
+        )
+        for i in range(1, 11)
+    )
+    st_base = replace(
+        _state((hub, col, tiny), active_planet_id=102, active_queues=col_flights_10, timestamp=now_ts),
+        raid_stats={"fleet_slot_limits": {"101": 14, "102": 11, "103": 1}},
+    )
+    cfg = StrategyConfig(allow_fleetsave=True, allow_transport=True, allow_colonize=True, allow_raids=True)
+
+    harness = get_shared_pg_harness()
+    dsn = harness.create_database(prefix="esc_slot", from_template=True)
+    with tempfile.TemporaryDirectory(prefix="si_esc_slot_") as td:
+        bridge = GameApiBridge(debug_port=0, db_path=dsn, log_dir=Path(td))
+        try:
+            bridge.ctx.strategy_config = cfg
+            bridge.ctx.observed_fleet_slot_base_offset = 0
+            bridge.ctx.observed_fleet_slots_by_pid = {101: (14, 14), 102: (10, 11), 103: (0, 1)}
+            bridge.ctx.last_state = st_base
+
+            mission_samples = [
+                PlannedAction(
+                    "P2",
+                    "ATTACK",
+                    102,
+                    "02:380:08",
+                    target_name="Attack [02:381:01] Spacia",
+                    reason="Raid",
+                    executable_now=True,
+                ),
+                PlannedAction(
+                    "P2",
+                    "RECYCLE",
+                    102,
+                    "02:380:08",
+                    target_name="Recycle [02:381:02]",
+                    reason="Harvest",
+                    executable_now=True,
+                ),
+                PlannedAction(
+                    "P1",
+                    "SPY",
+                    102,
+                    "02:380:08",
+                    target_name="Spy [02:381:03]",
+                    reason="Probe",
+                    executable_now=True,
+                ),
+                PlannedAction(
+                    "P2",
+                    "TRANSPORT",
+                    102,
+                    "02:380:08",
+                    target_name="Transport [02:380:12]",
+                    reason="Convoy",
+                    executable_now=True,
+                ),
+                PlannedAction(
+                    "P1",
+                    "STATION",
+                    102,
+                    "02:380:08",
+                    target_name="Station [02:380:12]",
+                    reason="Relocate",
+                    executable_now=True,
+                ),
+                PlannedAction(
+                    "P1",
+                    "COLONIZE",
+                    102,
+                    "02:380:08",
+                    target_name="Colonize [02:381:04]",
+                    reason="Expand",
+                    executable_now=True,
+                ),
+                PlannedAction(
+                    "P1",
+                    "ALIEN_ATTACK",
+                    102,
+                    "02:380:08",
+                    target_name="g=2,s=381",
+                    reason="Alien wave",
+                    executable_now=True,
+                ),
+                PlannedAction(
+                    "P1",
+                    "ESCAPE_FLIGHT",
+                    102,
+                    "02:380:08",
+                    target_name="Escape -> [02:380:12]",
+                    reason=f"Save starbases {STANDING_SAVE_MARKER} [Fleet: 2x s16]",
+                    executable_now=True,
+                ),
+            ]
+            held = apply_fleet_slot_holds(bridge.ctx, st_base, mission_samples, cfg=cfg)
+            for act_held in held:
+                assert act_held.executable_now is False
+                assert (
+                    "reserved for p0 escape" in act_held.reason.lower()
+                    or "reserved for starbase escape" in act_held.reason.lower()
+                )
+            for raw_act in mission_samples:
+                cmd = "escape_flight" if raw_act.kind == "ESCAPE_FLIGHT" else raw_act.kind.lower()
+                abort = check_fleet_origin_slots_preflight(
+                    bridge.ctx, cmd, st_base, raw_act, serialize_action_fn=lambda a, _s=None: {}
+                )
+                assert abort is not None and "reserved for" in str(abort.get("message") or "").lower()
+
+            # P0 hostile escape DOES take the reserved 11th slot!
+            atk_col = FleetAlert(
+                mission="ATTACK",
+                hostile=True,
+                attacker="Raider",
+                summary="Enemy Attack -> [02:380:08]",
+                target_coords="02:380:08",
+                remaining_seconds=600.0,
+                arrival_ts=now_ts + 600.0,
+                row_id=901,
+                source="fadata",
+            )
+            st_atk = replace(st_base, fleet_alerts=(atk_col,))
+            p0_esc = next(
+                a
+                for a in plan_actions(st_atk, config=cfg, now_ts=now_ts)
+                if a.kind == "ESCAPE_FLIGHT" and a.priority == "P0"
+            )
+            assert p0_esc.executable_now is True
+            assert apply_fleet_slot_holds(bridge.ctx, st_atk, [p0_esc], cfg=cfg)[0].executable_now is True
+            assert (
+                check_fleet_origin_slots_preflight(
+                    bridge.ctx, "escape_flight", st_atk, p0_esc, serialize_action_fn=lambda a, _s=None: {}
+                )
+                is None
+            )
+
+            # Setting colony_escape_reserved_slots=0 restores 11/11 on non-starbase colony while Hub retains 1.
+            col_no_sb = replace(col, ships={"s1": 10, "s10": 5, "s11": 5})
+            st_no_sb = replace(st_base, planets=(hub, col_no_sb, tiny))
+            cfg_zero = replace(cfg, colony_escape_reserved_slots=0, reserved_spy_slots=0)
+            bridge.ctx.strategy_config = cfg_zero
+            raid_col = PlannedAction(
+                "P2",
+                "ATTACK",
+                102,
+                "02:380:08",
+                target_name="Attack [02:381:01] Spacia",
+                reason="Raid",
+                executable_now=True,
+            )
+            assert apply_fleet_slot_holds(bridge.ctx, st_no_sb, [raid_col], cfg=cfg_zero)[0].executable_now is True
+            assert (
+                check_fleet_origin_slots_preflight(
+                    bridge.ctx, "attack", st_no_sb, raid_col, serialize_action_fn=lambda a, _s=None: {}
+                )
+                is None
+            )
+            assert effective_non_escape_slots(14, hub, state=st_no_sb, colony_reserved=0) == 13
         finally:
             bridge.close()

@@ -34,6 +34,7 @@ from backend.planner.heuristics._fleet_helper_builds import (
 from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_scan_plan import _plan_tutorial_recycle_result
 from backend.planner.heuristics._fleet_slots import (
+    _append_slot_full_or_escape_hold,
     _apply_strict_spy_slot_gating,
     _gate_colonize_tier,
     _gate_station_tier,
@@ -90,8 +91,7 @@ def _gate_hub_convoys(
         is_low_hc = slots.is_low_value_for(exec_p, kind="TRANSPORT", priority="P2", rph=hc_rph)
         if can_hc and slot_idx >= max_hc:
             can_hc = False
-            if "in flight" not in rsn.lower():
-                rsn += f" [Hold: Fleet slots full ({slot_idx}/{max_hc} in flight)]"
+            rsn = _append_slot_full_or_escape_hold(rsn, ctx, exec_p, slot_idx)
         elif can_hc and spy_res > 0 and slot_idx >= max_hc - spy_res:
             can_hc = False
             if "reserved for spy" not in rsn.lower():
