@@ -5,6 +5,7 @@ from __future__ import annotations
 import heapq
 
 from backend.core.coercion import coerce_int
+from backend.planner.ai._late_game_horizon import accrue_weekly_starbase_flows
 from backend.planner.ai._sim_queries import SimMutableState
 from backend.planner.ai._sim_smelting import SmeltingTracker
 from backend.planner.ai._sim_transport import TransportScheduler
@@ -135,6 +136,16 @@ class RolloutEngine:
                 bucket[3] += r3 * span
             cursor = boundary
             week += 1
+        if data.late_game_horizon:
+            accrue_weekly_starbase_flows(
+                sim.weekly_starbase_flows,
+                totals=sim.totals,
+                founded=sim.founded,
+                attack_now=sim.attack_now,
+                start_hour=start_hour,
+                end_hour=end_hour,
+                reward_weeks=data.reward_weeks,
+            )
 
     def _advance_planet_stocks(self, sim: SimMutableState, elapsed: float) -> None:
         count = self._data.planet_count
@@ -219,6 +230,12 @@ class RolloutEngine:
             sim.need[pos] -= cost[pos]
             if self._final.in_horizon[step]:
                 sim.horizon_need[pos] = max(0.0, sim.horizon_need[pos] - cost[pos])
+        if data.late_game_horizon:
+            wk = int(sim.clock // PATH_HOURS_PER_WEEK)
+            if 0 <= wk < data.reward_weeks:
+                wk_cost = sim.weekly_build_cost[wk]
+                for pos in range(4):
+                    wk_cost[pos] += cost[pos]
         hours = sim.duration(step)
         sim.started[step] = True
         if self._transport.planet_earmark_step[dst] == step:

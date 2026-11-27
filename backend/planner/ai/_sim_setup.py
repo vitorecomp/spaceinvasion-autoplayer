@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import safe_cfg_bool
+from backend.planner._late_game_policy import is_late_game_horizon_hours
 from backend.planner.ai._end_date import build_capped_horizon_suffix, is_teleporter_experiment_step
 from backend.planner.ai._payback_sim import build_sim_payback_setup
 from backend.planner.ai._problem_queues import DEFAULT_FALLBACK_TIME_FACTOR, build_initial_blast_furnace
@@ -132,12 +133,7 @@ def _prepare_rates_and_setup(
         resource_keys=RESOURCE_KEYS,
     )
     rates_t: _RatesT = build_capped_horizon_suffix(
-        args_t[3],
-        args_t[4],
-        PATH_HOURS_PER_WEEK,
-        game_data.MERCHANT_RATES_IN_SPICE,
-        RESOURCE_KEYS,
-        horizon_cap_hours,
+        args_t[3], args_t[4], PATH_HOURS_PER_WEEK, game_data.MERCHANT_RATES_IN_SPICE, RESOURCE_KEYS, horizon_cap_hours
     )
     atk_t = compute_sim_attack_vectors(planets, attack_income, slot_attack_income, args_t[2], problem=problem)
     pb_t = build_sim_payback_setup(
@@ -315,6 +311,8 @@ def _assemble_sim_problem_data(
         is_teleporter_exempt=tuple(is_teleporter_experiment_step(s) for s in steps),
         has_end_date=bool(has_end_date),
         account_end_utc=str(account_end_utc or ""),
+        t0_price_weights=pb_t[1],
+        late_game_horizon=is_late_game_horizon_hours(pb_t[2], valuation_mode=pb_t[0], has_end_date=bool(has_end_date)),
     )
 
 

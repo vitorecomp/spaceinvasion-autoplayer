@@ -81,84 +81,59 @@ class EmpirePathSimulator:
         self._load_start()
 
     def _bind_static(self, data: SimProblemData, final: FinalMetrics) -> None:
-        self.spare_percent = data.spare_percent
-        self.keep = data.keep
+        self.spare_percent, self.keep = data.spare_percent, data.keep
         self.fleet_command_center_level = data.fleet_command_center_level
-        self.reward_weeks = data.reward_weeks
-        self.weekly_discount = data.weekly_discount
+        self.reward_weeks, self.weekly_discount = data.reward_weeks, data.weekly_discount
         self.transport_dispatch_delay_minutes = data.transport_dispatch_delay_minutes
-        self.dispatch_delay_hours = data.dispatch_delay_hours
-        self.horizon_hours = data.horizon_hours
-        self.week_weights = data.week_weights
-        self.suffix_discounted_hours = data.suffix_discounted_hours
-        self.merchant_rates = data.merchant_rates
-        self.valuation_mode = data.valuation_mode
-        self.price_weights = data.price_weights
-        self.payback_window_hours = data.payback_window_hours
-        self.payback_econ_building = data.payback_econ_building
-        self.is_economy_step = data.is_economy_step
-        self.is_payback_extra = data.is_payback_extra
-        self.step_capacity_gain = data.step_capacity_gain
+        self.dispatch_delay_hours, self.horizon_hours = data.dispatch_delay_hours, data.horizon_hours
+        self.week_weights, self.suffix_discounted_hours = data.week_weights, data.suffix_discounted_hours
+        self.merchant_rates, self.valuation_mode = data.merchant_rates, data.valuation_mode
+        self.price_weights, self.t0_price_weights = data.price_weights, data.t0_price_weights
+        self.late_game_horizon, self.payback_window_hours = data.late_game_horizon, data.payback_window_hours
+        self.payback_econ_building, self.is_economy_step = data.payback_econ_building, data.is_economy_step
+        self.is_payback_extra, self.step_capacity_gain = data.is_payback_extra, data.step_capacity_gain
         self.accelerator_payback_enabled = data.accelerator_payback_enabled
         self.step_shipyard_gain = data.step_shipyard_gain
-        self.is_teleporter_prereq = data.is_teleporter_prereq
-        self.is_teleporter_exempt = data.is_teleporter_exempt
-        self.has_end_date = data.has_end_date
-        self.account_end_utc = data.account_end_utc
+        self.is_teleporter_prereq, self.is_teleporter_exempt = data.is_teleporter_prereq, data.is_teleporter_exempt
+        self.has_end_date, self.account_end_utc = data.has_end_date, data.account_end_utc
         self._required_target_step_count = data.required_target_step_count
-        self.problem = data.problem
-        self.planets = data.planets
-        self.steps = data.steps
-        self.speedup = data.speedup
-        self.fixed_attack = data.fixed_attack
-        self.slot_attack = data.slot_attack
-        self.attack = data.attack
-        self.lab_planet = data.lab_planet
-        self.central_planet = data.central_planet
-        self.planet_count = data.planet_count
-        self.research_queue = data.research_queue
-        self.queue_count = data.queue_count
-        self.temperature = data.temperature
-        self.fields_max = data.fields_max
+        self.problem, self.planets, self.steps = data.problem, data.planets, data.steps
+        self.speedup, self.fixed_attack, self.slot_attack, self.attack = (
+            data.speedup,
+            data.fixed_attack,
+            data.slot_attack,
+            data.attack,
+        )
+        self.lab_planet, self.central_planet = data.lab_planet, data.central_planet
+        self.planet_count, self.research_queue, self.queue_count = (
+            data.planet_count,
+            data.research_queue,
+            data.queue_count,
+        )
+        self.temperature, self.fields_max = data.temperature, data.fields_max
         self.model_transport_travel_requested = data.model_transport_travel_requested
         self.model_transport_travel = data.model_transport_travel
-        self.initial_jobs = data.initial_jobs
-        self.initial_arrivals = data.initial_arrivals
+        self.initial_jobs, self.initial_arrivals = data.initial_jobs, data.initial_arrivals
         self.initial_blast_furnace = data.initial_blast_furnace
-        self.kind = data.kind
-        self.step_planet = data.step_planet
-        self.key = data.key
-        self.level_to = data.level_to
-        self.cost = data.cost
-        self.cost_floor = data.cost_floor
-        self.cost_spice_eq = data.cost_spice_eq
-        self.base_hours = data.base_hours
-        self.queue = data.queue
-        self.pay_planet = data.pay_planet
-        self.requires = data.requires
-        self.warehouse_levels = data.warehouse_levels
-        self.chain_steps = data.chains.chain_steps
-        self.step_chain = data.chains.step_chain
-        self.build_chains = data.chains.build_chains
-        self.demolish_chains = data.chains.demolish_chains
-        self.ship_chains = data.chains.ship_chains
-        self.colonize_step = data.chains.colonize_step
+        self.kind, self.step_planet, self.key, self.level_to = data.kind, data.step_planet, data.key, data.level_to
+        self.cost, self.cost_floor, self.cost_spice_eq = data.cost, data.cost_floor, data.cost_spice_eq
+        self.base_hours, self.queue, self.pay_planet = data.base_hours, data.queue, data.pay_planet
+        self.requires, self.warehouse_levels = data.requires, data.warehouse_levels
+        self.chain_steps, self.step_chain = data.chains.chain_steps, data.chains.step_chain
+        self.build_chains, self.demolish_chains = data.chains.build_chains, data.chains.demolish_chains
+        self.ship_chains, self.colonize_step = data.chains.ship_chains, data.chains.colonize_step
         self.research_chains = data.chains.research_chains
         self._target_step_count = data.chains.target_step_count
         self.research_dependents = data.chains.research_dependents
-        self.final_levels = final.final_levels
-        self.final_solar = final.final_solar
+        self.final_levels, self.final_solar = final.final_levels, final.final_solar
         self.final_building_divisor = final.final_building_divisor
         self.final_shipyard_divisor = final.final_shipyard_divisor
         self.final_research_divisor = final.final_research_divisor
         self.final_research_no_speedup_divisor = final.final_research_no_speedup_divisor
-        self.final_output = final.final_output
-        self.final_fleet_slots = final.final_fleet_slots
-        self.final_supply = final.final_supply
-        self.final_output_total = final.final_output_total
+        self.final_output, self.final_fleet_slots = final.final_output, final.final_fleet_slots
+        self.final_supply, self.final_output_total = final.final_supply, final.final_output_total
         self.final_net_output_total = final.final_net_output_total
-        self.in_horizon = final.in_horizon
-        self.horizon_need_init = final.horizon_need_init
+        self.in_horizon, self.horizon_need_init = final.in_horizon, final.horizon_need_init
         self.reward_ceiling_spice_eq_per_hour = final.reward_ceiling_spice_eq_per_hour
         self.reward_upper_bound = final.reward_upper_bound
 
@@ -235,6 +210,10 @@ class EmpirePathSimulator:
     def wait_hours(self, stock: Sequence[float], step: int) -> float:
         return self._queries.wait_hours(self, stock, step)
 
+    def set_price_weights(self, weights: Vec4) -> None:
+        self.price_weights = weights
+        self._data.price_weights = weights
+
     def lower_bounds(self) -> list[tuple[str, float]]:
         """Reset to start state and compute theoretical completion-hour lower bounds."""
         self._load_start()
@@ -243,10 +222,12 @@ class EmpirePathSimulator:
     def _load_start(self) -> None:
         data = self._data
         count = data.planet_count
+        self.set_price_weights(data.t0_price_weights)
         self.clock: float = 0.0
         self.stock: list[float] = [0.0, 0.0, 0.0, 0.0]
         self.planet_stock: list[list[float]] = []
         self._queries.init_start_stocks(self)
+        self.initial_stock_vec4: Vec4 = (self.stock[0], self.stock[1], self.stock[2], self.stock[3])
         self.levels: list[dict[str, int]] = [int_mapping(p.get("levels")) for p in data.planets]
         self.research: dict[str, int] = int_mapping(data.problem.get("research_levels"))
         self.solar: list[int] = [
@@ -301,6 +282,8 @@ class EmpirePathSimulator:
         self.run_limit_hours: float = self.horizon_hours
         self.horizon_need: list[float] = list(self.horizon_need_init)
         self.weekly_resources: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(self.reward_weeks)]
+        self.weekly_starbase_flows: list[list[float]] = [[0.0, 0.0, 0.0, 0.0, 0.0] for _ in range(self.reward_weeks)]
+        self.weekly_build_cost: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(self.reward_weeks)]
         self.loot_collected: list[float] = [0.0, 0.0, 0.0, 0.0]
         self.spare_diverted: list[float] = [0.0, 0.0, 0.0, 0.0]
         self.start_fleet_slots: int = self.fleet_slots

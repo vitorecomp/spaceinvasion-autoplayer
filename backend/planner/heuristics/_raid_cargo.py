@@ -9,8 +9,11 @@ import math
 from backend.combat._loot_split import s3_unit_cost_value
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.specs import plunder_percent_for_specs
+from backend.core.coercion import coerce_finite_float
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
+from backend.planner._late_game_policy import skip_priority_need_for_wait
+from backend.planner.eta import compute_action_eta
 from backend.planner.heuristics._common import (
     _resources_from_dict,
     _safe_strategy_int,
@@ -93,12 +96,34 @@ def _max_affordable(resources: Resources, unit_cost: Resources) -> int:
     return max(0, limit or 0)
 
 
+def _wait_action_exceeds_limit(act: PlannedAction, max_wait_seconds: float, state: GameState | None) -> bool:
+    if act.wait_seconds is None:
+        return True
+    wait_s = coerce_finite_float(act.wait_seconds, 0.0)
+    if wait_s > max_wait_seconds + 1e-6:
+        return True
+    if (
+        wait_s <= 0.0
+        and not act.missing.is_zero()
+        and _safe_strategy_str(act.wait_eta) == "Ready"
+        and state is not None
+    ):
+        eta_ws = compute_action_eta(state, act).get("wait_seconds")
+        return eta_ws is None or coerce_finite_float(eta_ws, 0.0) > max_wait_seconds + 1e-6
+    return False
+
+
 def _planet_next_build_reserve(
     planet: PlanetState,
     existing_plan: Sequence[PlannedAction],
     priority_resource_need: Mapping[int, object] | None,
+    *,
+    max_wait_seconds: float | None = None,
+    state: GameState | None = None,
 ) -> Resources:
     listed = [0, 0, 0, 0]
+    skipped_long_wait = False
+    kept_short_wait = False
     for act in existing_plan:
         if act.planet_id != planet.planet_id or act.priority not in _RESERVE_PRIORITIES:
             continue
@@ -106,6 +131,11 @@ def _planet_next_build_reserve(
             continue
         if act.kind == "RESEARCH" and "running" in _safe_strategy_str(act.reason).lower():
             continue
+        if act.kind == "WAIT_RESOURCES" and max_wait_seconds is not None:
+            if _wait_action_exceeds_limit(act, max_wait_seconds, state):
+                skipped_long_wait = True
+                continue
+            kept_short_wait = True
         mult = max(1, _safe_strategy_int(act.target_level, 1)) if act.kind == "BUILD_SHIP" else 1
         listed[0] += max(0, _safe_strategy_int(act.cost.pig_iron, 0)) * mult
         listed[1] += max(0, _safe_strategy_int(act.cost.metal, 0)) * mult
@@ -115,19 +145,25 @@ def _planet_next_build_reserve(
     need_reserve = [0, 0, 0, 0]
     if isinstance(priority_resource_need, Mapping) and planet.planet_id in priority_resource_need:
         raw_need = priority_resource_need[planet.planet_id]
-        need_res = (
-            raw_need
-            if isinstance(raw_need, Resources)
-            else (_resources_from_dict(raw_need) if isinstance(raw_need, Mapping) else Resources())
-        )
-        if not need_res.is_zero():
-            stock = planet.resources
-            need_reserve = [
-                (max(0, stock.pig_iron) + max(0, need_res.pig_iron)) if need_res.pig_iron > 0 else 0,
-                (max(0, stock.metal) + max(0, need_res.metal)) if need_res.metal > 0 else 0,
-                (max(0, stock.kryptonite) + max(0, need_res.kryptonite)) if need_res.kryptonite > 0 else 0,
-                (max(0, stock.spice) + max(0, need_res.spice)) if need_res.spice > 0 else 0,
-            ]
+        if not skip_priority_need_for_wait(
+            raw_need,
+            max_wait_seconds=max_wait_seconds,
+            skipped_long_wait=skipped_long_wait,
+            kept_short_wait=kept_short_wait,
+        ):
+            need_res = (
+                raw_need
+                if isinstance(raw_need, Resources)
+                else (_resources_from_dict(raw_need) if isinstance(raw_need, Mapping) else Resources())
+            )
+            if not need_res.is_zero():
+                stock = planet.resources
+                need_reserve = [
+                    (max(0, stock.pig_iron) + max(0, need_res.pig_iron)) if need_res.pig_iron > 0 else 0,
+                    (max(0, stock.metal) + max(0, need_res.metal)) if need_res.metal > 0 else 0,
+                    (max(0, stock.kryptonite) + max(0, need_res.kryptonite)) if need_res.kryptonite > 0 else 0,
+                    (max(0, stock.spice) + max(0, need_res.spice)) if need_res.spice > 0 else 0,
+                ]
     return Resources(
         pig_iron=max(listed[0], need_reserve[0]),
         metal=max(listed[1], need_reserve[1]),

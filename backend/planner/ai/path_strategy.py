@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from backend.planner.ai._late_game_horizon import compute_dynamic_horizon_weights
 from backend.planner.ai._payback_sim import colony_passes_payback
 from backend.planner.ai._sim_types import (
     Blocker,
@@ -99,6 +100,8 @@ class PathStrategy:
         self.research_gains = {}
         self.critical = [False] * sim.queue_count
         self.needs_speed = [False] * sim.queue_count
+        if sim.late_game_horizon:
+            sim.set_price_weights(sim.t0_price_weights)
         self.merchant_values = sim.price_weights
         self.values = self.merchant_values
         self.income_value = 0.0
@@ -109,6 +112,11 @@ class PathStrategy:
         """Re-evaluate critical queues, scarcity weights, and next review cadence."""
         if self.rule == "cheapest":
             return PATH_NEVER, len(sim.steps) + 1, False
+        old_price_w = sim.price_weights
+        if sim.late_game_horizon:
+            dyn_w = compute_dynamic_horizon_weights(sim, sim.t0_price_weights)
+            sim.set_price_weights(dyn_w)
+            self.merchant_values = dyn_w
         work, slow_work = sim.queue_work()
         bounded = sim.run_limit_hours < PATH_NEVER
         missing = sim.horizon_missing_resources() if bounded else sim.missing_resources()
@@ -160,6 +168,10 @@ class PathStrategy:
             or needs_speed != self.needs_speed
             or moved(income_value, self.income_value)
             or any(moved(new, old) for new, old in zip(new_values, self.values, strict=False))
+            or (
+                sim.late_game_horizon
+                and any(moved(new, old) for new, old in zip(sim.price_weights, old_price_w, strict=False))
+            )
         )
         if changed:
             self.critical, self.needs_speed = critical, needs_speed
