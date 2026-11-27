@@ -27,6 +27,7 @@ from backend.core.browser_restart import (
 )
 from backend.core.config import StrategyConfig, strategy_config_from_dict
 from backend.core.model import (
+    BuildingOffer,
     EnergyBalance,
     FleetAlert,
     GameState,
@@ -999,3 +1000,108 @@ def test_clock_shift_plus_minus_365_days(shift_days: float) -> None:
     assert res["scheduled_due"] is True
     assert res["scheduled_ready"] is True
     assert len(res["daily_schedule_preview"]) == 3
+
+
+def test_manual_queue_only_blocks_restart_when_executable_or_running(pg_dsn: str) -> None:
+    """Manual queue items waiting for resources/slots do NOT block restart; executable/running ones DO."""
+    import psycopg
+
+    from backend.session.limiter import PageViewLimiter
+
+    now = 1_750_000_000.0
+    bridge = GameApiBridge(
+        debug_port=0,
+        db_path=pg_dsn,
+        db_backend="postgres",
+        page_limiter=PageViewLimiter(min_delay_range=(0.0, 0.0), max_views_per_minute=1000),
+    )
+    try:
+        bridge.ctx.browser_restart.boot_ts = now - 3600.0
+        bridge.ctx.browser_restart.timer_anchor_ts = now - 9 * 3600.0
+        assert bridge.ctx.db is not None
+
+        def _hub_state(*, metal: int, active_builds: tuple[QueueJob, ...] = ()) -> GameState:
+            hub = PlanetState(
+                planet_id=101,
+                name="Hub",
+                coords="02:380:01",
+                planet_type="normal",
+                resources=Resources(50_000, metal, 50_000, 5_000_000),
+                energy=EnergyBalance(500, 100),
+                temperature=15,
+                fields_used=50,
+                fields_max=250,
+                storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+                buildings={"b7": 12, "b8": 12},
+                building_offers=(
+                    BuildingOffer(
+                        building_id=8,
+                        name="Research lab",
+                        current_level=12,
+                        target_level=13,
+                        cost=Resources(0, 3_280_000, 0, 1_230_000),
+                        can_build=metal >= 3_280_000,
+                        status_text="" if metal >= 3_280_000 else "Insufficient resources",
+                    ),
+                ),
+            )
+            return GameState(
+                universe_id=31,
+                user_id=999,
+                nickname="tester",
+                active_planet_id=101,
+                planets=(hub,),
+                active_queues=active_builds,
+                timestamp=now,
+            )
+
+        # 1. Enqueue Research lab 13..14 while hub lacks Metal (1.6M < 3.28M): must NOT block restart.
+        enq = bridge.ctx.db.enqueue_manual_command(
+            kind="BUILD",
+            planet_id=101,
+            planet_coords="02:380:01",
+            target_id=8,
+            target_name="Research lab",
+            target_level=13,
+            priority="P1",
+        )
+        qid = int(enq["id"])
+        assert qid > 0
+        bridge.ctx.last_state = _hub_state(metal=1_600_000)
+
+        st_waiting = build_browser_restart_status(bridge.ctx, now_ts=now)
+        assert st_waiting["conditions"]["no_browser_work_or_sweep"] is True
+        assert st_waiting["manual_eligible"] is True
+        assert st_waiting["scheduled_ready"] is True
+        assert not any("manual queue" in str(b) for b in st_waiting["blockers"])
+
+        # 2. Metal arrives, but building queue is already full (5/5): still waiting, must NOT block.
+        full_q = tuple(
+            QueueJob(
+                category="building", name=f"Job {i}", detail="up", origin_coords="02:380:01", finish_ts=now + 600.0
+            )
+            for i in range(5)
+        )
+        bridge.ctx.last_state = _hub_state(metal=5_000_000, active_builds=full_q)
+        st_full = build_browser_restart_status(bridge.ctx, now_ts=now)
+        assert st_full["conditions"]["no_browser_work_or_sweep"] is True
+        assert st_full["manual_eligible"] is True
+
+        # 3. Queue frees up while hub can afford Research lab 13 (executable_now=True): MUST block.
+        bridge.ctx.last_state = _hub_state(metal=5_000_000, active_builds=())
+        st_exec = build_browser_restart_status(bridge.ctx, now_ts=now)
+        assert st_exec["conditions"]["no_browser_work_or_sweep"] is False
+        assert st_exec["manual_eligible"] is False
+        assert st_exec["scheduled_ready"] is False
+        assert any("manual queue has 1 executable/running item(s)" in str(b) for b in st_exec["blockers"])
+
+        # 4. Mark row as running in DB even while state lacks resources: MUST block while being executed.
+        bridge.ctx.last_state = _hub_state(metal=1_600_000)
+        with psycopg.connect(pg_dsn, autocommit=True) as conn:
+            conn.execute("UPDATE manual_queue SET status = 'running' WHERE id = %s", (qid,))
+        st_running = build_browser_restart_status(bridge.ctx, now_ts=now)
+        assert st_running["conditions"]["no_browser_work_or_sweep"] is False
+        assert st_running["manual_eligible"] is False
+        assert any("manual queue has 1 executable/running item(s)" in str(b) for b in st_running["blockers"])
+    finally:
+        bridge.close()

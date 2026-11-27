@@ -273,6 +273,17 @@ def _build_fleet_research_candidate(
     return can_exec, (1 if unmet else 0), tier, catalog.spice_equivalent(cost), rid_num, act
 
 
+def _existing_research_managed_by_queue(existing_plan: Sequence[PlannedAction] | None) -> bool:
+    return any(
+        a.kind == "RESEARCH"
+        and (
+            str(a.reason or "").startswith(("Urplasma-extraction:", "Horizon optimizer:", "#"))
+            or (a.priority == "P2" and not a.executable_now)
+        )
+        for a in (existing_plan or ())
+    )
+
+
 def _plan_fleet_research_actions(
     state: GameState,
     config: StrategyConfig,
@@ -313,6 +324,8 @@ def _plan_fleet_research_actions(
         state, config, non_raid_planets, active_res_inc, rem_end_h=rem_end_h, lab_b8=lab_b8
     )
     lock_active, allowed_goals = pre_colony_research_gate(state, config, active_res_inc)
+    if not lock_active and _existing_research_managed_by_queue(existing_plan):
+        return []
     if lock_active:
         desired = {rk: max(desired.get(rk, 0), lvl) for rk, lvl in allowed_goals.items() if lvl > 0}
         for rk in ("r4", "r3"):
@@ -365,7 +378,4 @@ def _plan_fleet_research_actions(
 
     ready_candidates.sort(key=lambda pair: pair[0])
     waiting_candidates.sort(key=lambda pair: pair[0])
-    out_research: list[PlannedAction] = [act for _, act in ready_candidates]
-    for _, wait_act in waiting_candidates[:3]:
-        out_research.append(wait_act)
-    return out_research
+    return [act for _, act in ready_candidates] + [act for _, act in waiting_candidates[:3]]

@@ -528,6 +528,8 @@ export const DashboardView: React.FC = () => {
           padReserve={dashboard?.pad_reserve ?? null}
           browserRestart={dashboard?.browser_restart ?? dashboard?.bot_control?.browser_restart ?? null}
           effNowSec={effNowSec}
+          urplasma={dashboard?.urplasma ?? null}
+          researchQueue={dashboard?.research_queue ?? null}
         />
 
         <DashboardColonyPanel

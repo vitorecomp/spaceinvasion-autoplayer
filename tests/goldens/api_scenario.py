@@ -540,6 +540,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("149l_shop_menu_refresh", "menu_refresh"),
     _cmd("149m_shop_inspect", "shop_inspect"),
     _cmd("149n_restart_browser_dry", "restart_browser", dry_run=True),
+    _cmd("149o_research_queue", "research_queue"),
 )
 
 

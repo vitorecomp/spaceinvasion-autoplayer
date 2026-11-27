@@ -663,6 +663,8 @@ export interface StrategyConfigData {
   auto_throttle_blast_furnace?: boolean;
   allow_research?: boolean;
   allow_fleet_research?: boolean;
+  research_urplasma_lab_share?: number;
+  research_max_idle_minutes?: number;
   allow_shipyard?: boolean;
   allow_multi_planet?: boolean;
   allow_fleetsave?: boolean;
@@ -2087,6 +2089,60 @@ export interface UniverseStatusData {
   event_calendar?: EventCalendarData | null;
 }
 
+export interface ResearchQueueItemData {
+  position?: number;
+  research_key?: string;
+  target_id?: number;
+  research_name?: string;
+  target_level?: number;
+  lab_seconds?: number;
+  cost?: ResourceBundle;
+  value?: number;
+  value_per_lab_hour?: number;
+  entry_class?: string;
+  state?: string;
+  missing?: ResourceBundle;
+  resource_eta_seconds?: number | null;
+  reason?: string;
+  value_basis?: string;
+}
+
+export interface UrplasmaStatusData {
+  balance?: number | null;
+  balance_ts?: number | null;
+  balance_source?: string | null;
+  global_balance?: number | null;
+  global_balance_ts?: number | null;
+  global_balance_source?: string | null;
+  runs_completed?: number;
+  urplasma_earned?: number;
+  active?: boolean;
+  active_finish_ts?: number | null;
+  active_remaining_seconds?: number | null;
+  last_completed_ts?: number | null;
+  u_seconds?: number;
+  r_seconds?: number;
+  target_share?: number;
+  realized_share?: number | null;
+  ledger_reset_ts?: number | null;
+  lab_active_kind?: string | null;
+  lab_active_label?: string | null;
+  lab_decision_line?: string;
+  next_label?: string;
+}
+
+export interface ResearchQueueResponse {
+  ok?: boolean;
+  command?: string;
+  queue?: ResearchQueueItemData[];
+  ledger?: UrplasmaStatusData;
+  lab_planet_id?: number | null;
+  lab_planet_name?: string;
+  lab_level?: number;
+  max_idle_minutes?: number;
+  [key: string]: any;
+}
+
 export interface CommanderFlowData {
   actions_per_hour?: number;
   raids_per_hour?: number;
@@ -2170,6 +2226,8 @@ export interface DashboardPayload {
   building_upgrades?: Record<string, any> | null;
   synth_status?: Record<string, any> | null;
   universe_status?: UniverseStatusData;
+  urplasma?: UrplasmaStatusData;
+  research_queue?: ResearchQueueItemData[];
   alien_status?: AlienStatusData;
   merchant_status?: MerchantStatusData;
   starbases?: StarbaseStatusData;
@@ -2549,6 +2607,31 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "Spends Fleet Planner soft spare resources (ai_resource_spare_pct, after reserving the next waiting P1 AI-Planner step) on P2 RESEARCH upgrades to auto-unlock recursive prerequisites for configured shipyard_targets hulls and reach fleet_research_targets levels (r3–r15). Holds the Research lab whenever AI-Planner has a ready or next-waiting P1 research step; requires allow_research enabled.",
           "control": "checkbox",
           "defaultValue": true
+        },
+        {
+          "key": "research_urplasma_lab_share",
+          "id": "cfg-research_urplasma_lab_share",
+          "title": "Urplasma Research Lab Share",
+          "boundsLabel": "default: 0.30 · 0.00–1.00",
+          "description": "Target share (0.00–1.00) of cumulative Research lab busy time allocated to Urplasma-extraction (research id 16, b8 >= 10, 0 resources, 10 Urplasma per 24–48 h run). Required unlock researches preempt first; remaining slots balance cumulative extraction time u against normal research time r (starts extraction when owed >= half of next run, or never-idle fallback while share > 0). 0 disables extraction; changing restarts the cumulative ledger. Never spends Urplasma.",
+          "control": "number",
+          "defaultValue": 0.3,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05
+        },
+        {
+          "key": "research_max_idle_minutes",
+          "id": "cfg-research_max_idle_minutes",
+          "title": "Max Research Lab Idle Wait (Minutes)",
+          "boundsLabel": "default: 10 · 0–1440 min",
+          "description": "Longest duration in minutes that an idle Research lab may wait for the next waiting_resources queue entry's resources to accumulate before starting a lower affordable queue entry (up to 4x ETA, or any length when ETA is unknown or > 2 h) or falling back to free Urplasma-extraction.",
+          "control": "number",
+          "defaultValue": 10.0,
+          "min": 0.0,
+          "max": 1440.0,
+          "step": 1.0,
+          "unit": "min"
         },
         {
           "key": "allow_shipyard",
@@ -3807,6 +3890,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "storage_warn_ratio",
     "allow_research",
     "allow_fleet_research",
+    "research_urplasma_lab_share",
+    "research_max_idle_minutes",
     "allow_shipyard",
     "allow_transmitter",
     "allow_free_building_upgrades",
@@ -3979,6 +4064,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "blast_pig_iron_max_share": 0.7,
     "hot_planet_solar_temp_threshold": 40,
     "storage_warn_ratio": 0.85,
+    "research_urplasma_lab_share": 0.3,
+    "research_max_idle_minutes": 10.0,
     "starbase_min_weapons_factory_level": 13,
     "starbase_first_squadron": 3,
     "starbase_shipyard_max_planets": 0,

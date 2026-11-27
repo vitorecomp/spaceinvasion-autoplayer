@@ -20,6 +20,7 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._helpers_validation import validate_config_patch
+from backend.runtime.bridge.urplasma_status import reset_urplasma_lab_share_ledger
 
 
 @dataclass(frozen=True)
@@ -157,6 +158,8 @@ def _commit_config_update_locked(
         )
         if merged_hand is not None:
             bridge.ctx.db.save_meta_json(CONFIG_HAND_SET_KEYS_META_KEY, merged_hand)
+    if abs(float(new_cfg.research_urplasma_lab_share) - float(prev_cfg.research_urplasma_lab_share)) > 1e-9:
+        reset_urplasma_lab_share_ledger(bridge.ctx, target_share=float(new_cfg.research_urplasma_lab_share))
     bridge.ctx.invalidate_dashboard_cache()
     if _galaxy_scan_config_key(new_cfg) != _galaxy_scan_config_key(prev_cfg):
         bridge.ctx.smart_sweep_summary_ts = 0.0

@@ -46,8 +46,20 @@ class EventCalendarData:
     special_events: list[SpecialEventItem] = field(default_factory=list, metadata=OPT)
 
 
+@dataclass(frozen=True)
+class UniverseStatusData:
+    """Persisted daily planet-limit and event-calendar status parsed from `internalUniverse`."""
+
+    day: str = field(default="", metadata=OPT)
+    planet_limit: int | None = field(default=None, metadata=OPT)
+    shop_extra: int | None = field(default=None, metadata=OPT)
+    read_ts: float = field(default=0.0, metadata=OPT)
+    event_calendar: EventCalendarData | None = field(default=None, metadata=OPT)
+
+
 __all__ = [
     "EventCalendarData",
     "EventCalendarEntryData",
     "SpecialEventItem",
+    "UniverseStatusData",
 ]

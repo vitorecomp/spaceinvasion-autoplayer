@@ -181,16 +181,42 @@ def _cmd_research(bridge: BrowserBridgeFacade, params: ResearchParams) -> dict[s
         rid = parse_command_int("research_id", params.research_id, min_val=1, max_val=2**31 - 1)
         assert rid is not None
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
-        want_res_fetch = bool(params.dry_run or session.force_refresh)
-        req_res_pid = pid
         cached_st = bridge.ctx.last_state
         res_busy_cached = cached_st is not None and any(q.category == "research" for q in cached_st.active_queues)
-        if req_res_pid is None and cached_st is not None and not res_busy_cached:
+        target_p = (
+            next((p for p in cached_st.planets if int(p.planet_id) == pid), None)
+            if (cached_st is not None and pid is not None)
+            else None
+        )
+        if cached_st is not None and pid is None:
             from backend.planner.research_program import select_lab_planet
 
-            lab_hint = select_lab_planet(cached_st)
-            if lab_hint is not None:
-                req_res_pid = int(lab_hint.planet_id)
+            target_p = select_lab_planet(cached_st)
+        target_has_lab = target_p is not None and target_p.building_level(8) >= 1
+        prereqs_ok = True
+        if target_p is not None and cached_st is not None:
+            from backend.core import catalog as game_data
+
+            req_lookup = "urplasma-extraction" if rid == 16 else f"r{rid}"
+            prereqs_ok = not game_data.missing_prerequisites(
+                "research", req_lookup, buildings=target_p.buildings, researches=cached_st.researches
+            )
+        stale_res = (
+            target_has_lab
+            and prereqs_ok
+            and (
+                bridge.ctx.research_offers_stale
+                or (
+                    cached_st is not None
+                    and not res_busy_cached
+                    and (not cached_st.research_offers or not any(o.research_href for o in cached_st.research_offers))
+                )
+            )
+        )
+        want_res_fetch = bool(params.dry_run or session.force_refresh or (not params.dry_run and stale_res))
+        req_res_pid = pid
+        if req_res_pid is None and not res_busy_cached and target_p is not None and int(target_p.planet_id) > 0:
+            req_res_pid = int(target_p.planet_id)
         state = session.cached_or_fetch(
             include_buildings=False,
             include_research=want_res_fetch,

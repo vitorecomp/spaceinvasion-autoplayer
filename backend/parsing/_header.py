@@ -41,6 +41,12 @@ _UNREAD_BANNER_RE = re.compile(
     r"(?:You\s+have|Du\s+hast)\s+(?:<[^>]+>\s*)*(\d+)(?:\s*<[^>]+>)*\s+(?:unread\s+Messages?|ungelesene\s+Nachrichten?)",
     re.IGNORECASE,
 )
+_URPLASMA_IDT_TEXT_RE = re.compile(r"\burplasma\b[^\d]{0,12}(\d+(?:[.,]\d{3})*|\d+)", re.IGNORECASE | re.ASCII)
+_URPLASMA_LABEL_RE = re.compile(
+    r"\bUrplasma(?:\s+balance)?\s*[:\-]\s*(\d+(?:[.,]\d{3})*|\d+)", re.IGNORECASE | re.ASCII
+)
+_URPLASMA_JS_RE = re.compile(r"\b(?:var\s+|let\s+|const\s+)?urplasma\s*[:=]\s*(\d+)\b", re.IGNORECASE | re.ASCII)
+_URPLASMA_COST_HINTS: tuple[str, ...] = ("activate for", "aktivieren", "cost", "required", "buy", "kaufen", "booster")
 _HEADER_RESS_IDS: tuple[tuple[str, str], ...] = (
     ("roheisen", "pig_iron"),
     ("metall", "metal"),
@@ -136,6 +142,44 @@ def parse_header_unread_counts(html: str) -> dict[str, int]:
     elif counts:
         counts["total"] = sum(v for k, v in counts.items() if k != "total" and v > 0)
     return counts
+
+
+def parse_header_urplasma_balance(html: str) -> int | None:
+    """Extract Uni Urplasma balance from an already-loaded SpaceInvasion page (`internalTransmitter` or header/nav)."""
+    if not isinstance(html, str) or "urplasma" not in html.lower():
+        return None
+    m_js = _URPLASMA_JS_RE.search(html)
+    if m_js:
+        val = parse_game_int(m_js.group(1))
+        if val >= 0:
+            return val
+    soup = BeautifulSoup(html, "html.parser")
+    for anchor in soup.select('a.idt-srcpick__opt[href*="idtSrc=3"], a[href*="idtSrc=3"]'):
+        if isinstance(anchor, Tag):
+            m_idt = _URPLASMA_IDT_TEXT_RE.search(tag_text(anchor))
+            if m_idt:
+                return max(0, parse_game_int(m_idt.group(1)))
+    for node in soup.select("#urplasma, #urplasma-balance, .urplasma-balance, [data-urplasma]"):
+        if not isinstance(node, Tag) or node.find_parent("form", id="tradeForm") is not None:
+            continue
+        raw_attr = node.get("data-urplasma")
+        raw_txt = str(raw_attr) if isinstance(raw_attr, str) and raw_attr.strip().isdigit() else tag_text(node)
+        m_lbl = re.search(r"(\d+(?:[.,]\d{3})*|\d+)", raw_txt, re.ASCII)
+        if m_lbl:
+            return max(0, parse_game_int(m_lbl.group(1)))
+    for container in soup.find_all(["div", "span", "td", "p", "a"]):
+        if not isinstance(container, Tag):
+            continue
+        if container.find_parent("form", id="tradeForm") is not None or container.find_parent("button") is not None:
+            continue
+        txt = tag_text(container)
+        low_t = txt.lower()
+        if "urplasma" not in low_t or len(txt) > 96 or any(tok in low_t for tok in _URPLASMA_COST_HINTS):
+            continue
+        m_bal = _URPLASMA_LABEL_RE.search(txt)
+        if m_bal:
+            return max(0, parse_game_int(m_bal.group(1)))
+    return None
 
 
 def apply_header_overlay_to_state(
@@ -271,4 +315,5 @@ __all__ = [
     "apply_page_header_overlay_to_planets",
     "parse_header_resources",
     "parse_header_unread_counts",
+    "parse_header_urplasma_balance",
 ]

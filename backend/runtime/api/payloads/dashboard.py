@@ -9,6 +9,7 @@ from backend.runtime.api.payloads._browser_restart import BrowserRestartStatusDa
 from backend.runtime.api.payloads._events import EventCalendarData as EventCalendarData
 from backend.runtime.api.payloads._events import EventCalendarEntryData as EventCalendarEntryData
 from backend.runtime.api.payloads._events import SpecialEventItem as SpecialEventItem
+from backend.runtime.api.payloads._events import UniverseStatusData as UniverseStatusData
 from backend.runtime.api.payloads._meta import OPT, JsonDict
 from backend.runtime.api.payloads._settings_schema import SettingGroupSchemaPayload as SettingGroupSchemaPayload
 from backend.runtime.api.payloads._settings_schema import SettingItemSchemaPayload as SettingItemSchemaPayload
@@ -24,6 +25,7 @@ from backend.runtime.api.payloads.instances import InstanceMetaData
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.merchant import MerchantStatusData
 from backend.runtime.api.payloads.planners import FieldConflictItem, PlannerJobsStatusPayload
+from backend.runtime.api.payloads.research import ResearchQueueItemData, UrplasmaStatusData
 from backend.runtime.api.payloads.space_pass import SpacePassStatusPayload
 from backend.runtime.api.payloads.specialization import SpecializationStatusData
 from backend.runtime.api.payloads.state import (
@@ -281,17 +283,6 @@ class GalaxySweepPayload:
 
 
 @dataclass(frozen=True)
-class UniverseStatusData:
-    """Persisted daily planet-limit and event-calendar status parsed from `internalUniverse`."""
-
-    day: str = field(default="", metadata=OPT)
-    planet_limit: int | None = field(default=None, metadata=OPT)
-    shop_extra: int | None = field(default=None, metadata=OPT)
-    read_ts: float = field(default=0.0, metadata=OPT)
-    event_calendar: EventCalendarData | None = field(default=None, metadata=OPT)
-
-
-@dataclass(frozen=True)
 class CommanderFlowData:
     """Rolling 24h Commander throughput, raid ready-to-launch wait, sweep deferral, and live wake telemetry."""
 
@@ -360,6 +351,8 @@ class DashboardPayload:
     building_upgrades: JsonDict | None = field(default=None, metadata=OPT)
     synth_status: JsonDict | None = field(default=None, metadata=OPT)
     universe_status: UniverseStatusData = field(default_factory=UniverseStatusData, metadata=OPT)
+    urplasma: UrplasmaStatusData = field(default_factory=UrplasmaStatusData, metadata=OPT)
+    research_queue: list[ResearchQueueItemData] = field(default_factory=list, metadata=OPT)
     alien_status: AlienStatusData = field(default_factory=AlienStatusData, metadata=OPT)
     merchant_status: MerchantStatusData = field(default_factory=MerchantStatusData, metadata=OPT)
     starbases: StarbaseStatusData = field(default_factory=StarbaseStatusData, metadata=OPT)

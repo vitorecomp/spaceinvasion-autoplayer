@@ -113,7 +113,13 @@ from backend.runtime.api.payloads.planners import (
     YearlyShipsSummaryRow,
     YearlyShipsWeekPoint,
 )
-from backend.runtime.api.payloads.research import CancelResearchInspection, CancelResearchResponse
+from backend.runtime.api.payloads.research import (
+    CancelResearchInspection,
+    CancelResearchResponse,
+    ResearchQueueItemData,
+    ResearchQueueResponse,
+    UrplasmaStatusData,
+)
 from backend.runtime.api.payloads.space_pass import (
     SpacePassClaimHoldPayload,
     SpacePassClaimInspection,
@@ -286,6 +292,9 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     SpecialEventItem,
     EventCalendarData,
     UniverseStatusData,
+    ResearchQueueItemData,
+    UrplasmaStatusData,
+    ResearchQueueResponse,
     CommanderFlowData,
     InstanceEntryData,
     InstanceMetaData,

@@ -124,6 +124,8 @@ class StrategyConfig:
     auto_throttle_blast_furnace: bool = True
     allow_research: bool = True
     allow_fleet_research: bool = True
+    research_urplasma_lab_share: float = 0.30
+    research_max_idle_minutes: float = 10.0
     allow_shipyard: bool = True
     allow_multi_planet: bool = True
     allow_fleetsave: bool = False

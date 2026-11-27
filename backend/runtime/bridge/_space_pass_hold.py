@@ -101,19 +101,24 @@ def plan_bridge_space_pass_and_research(
     ai_plan_result: Mapping[str, object] | None,
     existing_plan: Sequence[PlannedAction],
     now_ts: float,
+    allow_claim_hold_research: bool = True,
 ) -> list[PlannedAction]:
     """Emit claim-hold self-solving `RESEARCH` (if any) and eligible `SPACE_PASS_CLAIM` actions."""
     out: list[PlannedAction] = []
     if (
-        res_act := plan_claim_hold_research_action(
-            state,
-            cfg,
-            space_pass_status=space_pass_status,
-            ai_plan_result=ai_plan_result,
-            existing_plan=existing_plan,
-            now_ts=now_ts,
+        allow_claim_hold_research
+        and (
+            res_act := plan_claim_hold_research_action(
+                state,
+                cfg,
+                space_pass_status=space_pass_status,
+                ai_plan_result=ai_plan_result,
+                existing_plan=existing_plan,
+                now_ts=now_ts,
+            )
         )
-    ) is not None:
+        is not None
+    ):
         out.append(res_act)
     out.extend(
         plan_space_pass_claim_actions(

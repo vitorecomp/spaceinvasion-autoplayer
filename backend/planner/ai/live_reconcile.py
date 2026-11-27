@@ -9,9 +9,10 @@ from typing import cast
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_int
 from backend.core.model import GameState as LegacyGameState
-from backend.core.model import PlannedAction
+from backend.core.model import PlanetState, PlannedAction
 from backend.planner import research_program, starbase_program
 from backend.planner._spy_safety_research import plan_spy_safety_research_action, spy_safety_research_needed
+from backend.planner._urplasma_co import merge_ai_plan_research_rows
 from backend.planner.ai._end_date import resolve_end_date_filter_params, step_kept_under_end_date
 from backend.planner.ai._reconcile_fields import (
     _field_conflict_candidates,
@@ -31,6 +32,10 @@ from backend.planner.ai._reconcile_steps import reconcile_build_step, reconcile_
 from backend.planner.ai._types import GameStateLike, PlanetLike, ResearchOfferLike
 from backend.planner.ai.live_fill import plan_live_fill_actions
 from backend.planner.eta import attach_action_etas
+from backend.planner.urplasma_research import (
+    plan_balanced_lab_research,
+    resolve_urplasma_lab_share,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _FILL_RECOVERABLE_ERRORS = (ValueError, TypeError, KeyError, LookupError, ArithmeticError, AttributeError)
@@ -156,8 +161,22 @@ def _merge_starbase_program_actions(
     state: GameStateLike,
     config: ReadConfigLike,
     actions: list[PlannedAction],
+    *,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
-    sb_actions = starbase_program.plan_starbase_program_actions(state, config, existing_plan=actions)
+    from backend.planner._urplasma_co import compute_hub_research_reserved_total
+
+    sb_res_cost = compute_hub_research_reserved_total(
+        cast(LegacyGameState, state),
+        config,
+        planned_research_rows=planned_research_rows,
+        existing_plan=actions,
+        now_ts=now_ts,
+    )
+    sb_actions = starbase_program.plan_starbase_program_actions(
+        state, config, existing_plan=actions, reserved_cost=sb_res_cost, now_ts=now_ts
+    )
     if not sb_actions:
         return actions
     sb_build_keys = {
@@ -178,21 +197,117 @@ def _merge_starbase_program_actions(
     return actions
 
 
+def _finalize_reconciled_actions(
+    state: GameStateLike,
+    plan_result: Mapping[str, object],
+    config: ReadConfigLike,
+    actions: list[PlannedAction],
+    *,
+    prog_active: bool,
+    spy_safety_active: bool,
+    research_queue_busy: bool,
+    in_flight_research: Mapping[str, int],
+    lab_planet: PlanetLike | None,
+    sb_active: bool,
+    planned_research_rows: Sequence[Mapping[str, object]] | None,
+    urplasma_lab_ledger: Mapping[str, object] | None,
+    space_pass_status: Mapping[str, object] | None,
+    now_ts: float | None,
+) -> list[PlannedAction]:
+    if not prog_active and not spy_safety_active and not (research_queue_busy or in_flight_research):
+        lab_b8 = max(0, lab_planet.building_level(8)) if lab_planet is not None else 0
+        merged_rows = merge_ai_plan_research_rows(plan_result, planned_research_rows)
+        has_opt_res = any(a.kind == "RESEARCH" and "Horizon optimizer" in str(a.reason or "") for a in actions)
+        if (
+            has_opt_res
+            or bool(planned_research_rows)
+            or (
+                urplasma_lab_ledger is not None
+                and (bool(merged_rows) or (resolve_urplasma_lab_share(config) > 0.0 and lab_b8 >= 10))
+            )
+        ):
+            bal_act, _bal_meta = plan_balanced_lab_research(
+                cast(LegacyGameState, state),
+                config,
+                planned_research_rows=merged_rows,
+                urplasma_lab_ledger=urplasma_lab_ledger,
+                space_pass_status=space_pass_status,
+                ai_plan_result=plan_result,
+                existing_plan=actions,
+                research_queue_busy=False,
+                lab_planet=cast(PlanetState, lab_planet) if lab_planet is not None else None,
+                now_ts=now_ts,
+            )
+            # Single Research Planner authority (#965): never leave raw AI RESEARCH steps to launch standalone.
+            actions = [a for a in actions if a.kind != "RESEARCH"]
+            if bal_act is not None:
+                actions.append(bal_act)
+    if sb_active:
+        actions = _merge_starbase_program_actions(
+            state, config, actions, planned_research_rows=planned_research_rows, now_ts=now_ts
+        )
+    if actions and bool(config.ai_adaptive_execution):
+        try:
+            actions.extend(plan_live_fill_actions(state, plan_result, config, actions))
+        except _FILL_RECOVERABLE_ERRORS as exc:
+            _LOGGER.warning("AI-Planner live fill rule failed; continuing with core actions: %s", exc)
+    if actions:
+        actions = _attach_etas(state, actions)
+    return actions
+
+
+def _reconcile_program_research(
+    state: GameStateLike,
+    config: ReadConfigLike,
+    *,
+    prog_active: bool,
+    spy_safety_active: bool,
+    research_queue_busy: bool,
+    in_flight_research: Mapping[str, int],
+    lab_planet: PlanetLike | None,
+    actions: list[PlannedAction],
+) -> bool:
+    if prog_active:
+        if (
+            prog_action := research_program.plan_program_research_action(
+                state,
+                config,
+                research_queue_busy=research_queue_busy or bool(in_flight_research),
+                lab_planet=lab_planet,
+            )
+        ) is not None:
+            actions.append(prog_action)
+        return True
+    if spy_safety_active and not (research_queue_busy or in_flight_research):
+        if (
+            spy_act := plan_spy_safety_research_action(state, config, research_queue_busy=False, lab_planet=lab_planet)
+        ) is not None:
+            actions.append(spy_act)
+            return True
+    return False
+
+
 def reconcile_live_ai_actions(
     state: GameStateLike,
     plan_result: Mapping[str, object],
     config: ReadConfigLike,
+    *,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    urplasma_lab_ledger: Mapping[str, object] | None = None,
+    space_pass_status: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
 ) -> tuple[list[PlannedAction], list[dict[str, object]]]:
     """Map a saved AI-Planner sequential plan onto live causally ready ``PlannedAction``s."""
     prog_active = research_program.program_blocks_other_research(state, config)
     sb_active = starbase_program.program_unlock_active(state, config)
     spy_safety_active = spy_safety_research_needed(state)
-    steps = plan_result.get("steps") if isinstance(plan_result, Mapping) else None
-    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
-        if not (prog_active or sb_active or spy_safety_active):
-            return [], []
-        steps = ()
-    if not steps and not prog_active and not sb_active and not spy_safety_active:
+    has_opt_or_ledger = bool(planned_research_rows) or (
+        urplasma_lab_ledger is not None and resolve_urplasma_lab_share(config) > 0.0
+    )
+    urplasma_pending = not prog_active and not spy_safety_active and has_opt_or_ledger
+    raw_steps = plan_result.get("steps") if isinstance(plan_result, Mapping) else None
+    steps = raw_steps if isinstance(raw_steps, Sequence) and not isinstance(raw_steps, (str, bytes)) else ()
+    if not steps and not (prog_active or sb_active or spy_safety_active or urplasma_pending):
         return [], []
 
     planets_by_id, planets_by_coords, non_raid_planets = index_planets(state.planets or ())
@@ -212,29 +327,16 @@ def reconcile_live_ai_actions(
     field_conflicts: list[dict[str, object]] = []
     handled_planets: set[int] = set()
     handled_shipyard_planets: set[int] = set()
-    handled_research = False
-    if prog_active:
-        handled_research = True
-        if (
-            prog_action := research_program.plan_program_research_action(
-                state,
-                config,
-                research_queue_busy=research_queue_busy or bool(in_flight_research),
-                lab_planet=lab_planet,
-            )
-        ) is not None:
-            actions.append(prog_action)
-    elif spy_safety_active and not (research_queue_busy or in_flight_research):
-        if (
-            spy_act := plan_spy_safety_research_action(
-                state,
-                config,
-                research_queue_busy=False,
-                lab_planet=lab_planet,
-            )
-        ) is not None:
-            actions.append(spy_act)
-            handled_research = True
+    handled_research = _reconcile_program_research(
+        state,
+        config,
+        prog_active=prog_active,
+        spy_safety_active=spy_safety_active,
+        research_queue_busy=research_queue_busy,
+        in_flight_research=in_flight_research,
+        lab_planet=lab_planet,
+        actions=actions,
+    )
 
     rem_end_h = resolve_remaining_end_hours(state, config)
     pb_win_d = resolve_end_date_filter_params(config)[0]
@@ -266,16 +368,22 @@ def reconcile_live_ai_actions(
                 payback_window_days=pb_win_d,
             )
 
-    if sb_active:
-        actions = _merge_starbase_program_actions(state, config, actions)
-
-    if actions and bool(config.ai_adaptive_execution):
-        try:
-            actions.extend(plan_live_fill_actions(state, plan_result, config, actions))
-        except _FILL_RECOVERABLE_ERRORS as exc:
-            _LOGGER.warning("AI-Planner live fill rule failed; continuing with core actions: %s", exc)
-    if actions:
-        actions = _attach_etas(state, actions)
+    actions = _finalize_reconciled_actions(
+        state,
+        plan_result,
+        config,
+        actions,
+        prog_active=prog_active,
+        spy_safety_active=spy_safety_active,
+        research_queue_busy=research_queue_busy,
+        in_flight_research=in_flight_research,
+        lab_planet=lab_planet,
+        sb_active=sb_active,
+        planned_research_rows=planned_research_rows,
+        urplasma_lab_ledger=urplasma_lab_ledger,
+        space_pass_status=space_pass_status,
+        now_ts=now_ts,
+    )
     return actions, field_conflicts
 
 

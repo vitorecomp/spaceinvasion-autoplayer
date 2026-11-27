@@ -6,12 +6,20 @@ Tagged ``@pytest.mark.invariants``. Ensures ``redact_sensitive`` scrubs transien
 
 from __future__ import annotations
 
-import unittest
+import ast
 from pathlib import Path
+import unittest
 
 import pytest
 
+from backend.core.config import StrategyConfig
+from backend.core.model import EnergyBalance, GameState, PlanetState, ResearchOffer, Resources
 from backend.core.redaction import redact_sensitive
+from backend.planner.urplasma_research import (
+    URPLASMA_EXTRACTION_ID,
+    plan_balanced_lab_research,
+    plan_urplasma_research_action,
+)
 from backend.runtime.bridge import MENU_ACTION_DENYLIST
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -100,3 +108,77 @@ class TestSecurityInvariants(unittest.TestCase):
                 if "shop_inspect" in text or "internalShop" in text:
                     offenders.append(str(path.relative_to(_REPO_ROOT)))
         self.assertEqual(offenders, [], f"Automated path references shop_inspect/internalShop: {offenders}")
+
+    def test_never_spend_urplasma_static_and_behavioral_invariant(self) -> None:
+        """Planner, executor, and commander modules never open internalShop or spend Urplasma."""
+        repo_root = Path(__file__).resolve().parents[2]
+        forbidden_tokens = ("internalShop", "shop_inspect", "buy_urplasma", "spend_urplasma")
+        for sub in (
+            repo_root / "backend" / "planner",
+            repo_root / "backend" / "session" / "exec_ops",
+            repo_root / "backend" / "session" / "executor",
+            repo_root / "backend" / "runtime" / "commander",
+        ):
+            for py_path in sorted(sub.rglob("*.py")):
+                text = py_path.read_text(encoding="utf-8")
+                tree = ast.parse(text)
+                literals = [
+                    node.value
+                    for node in ast.walk(tree)
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                ]
+                for lit in literals:
+                    for tok in forbidden_tokens:
+                        self.assertNotIn(
+                            tok.lower(),
+                            lit.lower(),
+                            f"Forbidden Urplasma/shop literal {lit!r} found in {py_path.relative_to(repo_root)}",
+                        )
+        deny_lower = {k.lower() for k in MENU_ACTION_DENYLIST}
+        self.assertIn("shop", deny_lower)
+        self.assertIn("urplasma", deny_lower)
+
+        planet = PlanetState(
+            planet_id=100,
+            name="Hub",
+            coords="02:380:12",
+            planet_type="normal",
+            temperature=20,
+            fields_used=50,
+            fields_max=250,
+            resources=Resources(10_000_000, 10_000_000, 10_000_000, 10_000_000),
+            storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+            energy=EnergyBalance(500, 200),
+            buildings={"b8": 12},
+        )
+        offer = ResearchOffer(
+            research_id=URPLASMA_EXTRACTION_ID,
+            research_key="r16",
+            name="Urplasma-extraction",
+            current_level=3,
+            target_level=4,
+            cost=Resources(),
+            can_research=True,
+            status_text="Available",
+            research_href="indexInternal.es?action=internalResearch&research=16",
+        )
+        st = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="Op",
+            active_planet_id=100,
+            planets=(planet,),
+            researches={"r2": 10, "r4": 8, "r6": 10, "r13": 10, "r14": 6, "r15": 2, "r16": 3},
+            research_offers=(offer,),
+            timestamp=0.0,
+        )
+        cfg = StrategyConfig(research_urplasma_lab_share=1.0, max_planets=1, allow_colonize=False)
+        act_direct = plan_urplasma_research_action(st, cfg)
+        act_bal, _meta = plan_balanced_lab_research(st, cfg)
+        for act in (act_direct, act_bal):
+            assert act is not None
+            self.assertEqual(act.kind, "RESEARCH")
+            self.assertEqual(act.target_id, URPLASMA_EXTRACTION_ID)
+            self.assertTrue(act.cost.is_zero())
+            self.assertTrue(act.missing.is_zero())
+            self.assertNotIn("shop", str(act.action_href or "").lower())

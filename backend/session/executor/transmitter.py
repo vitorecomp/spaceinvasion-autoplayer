@@ -7,6 +7,7 @@ import contextlib
 
 from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction
+from backend.parsing._header import parse_header_urplasma_balance
 from backend.parsing.account_pages import parse_daily_login_bonus, parse_transmitter_page
 from backend.parsing.models import GameState
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
@@ -134,8 +135,10 @@ class TransmitterOps:
             or free_after < free_before
             or (bool(reward_txt) and (reward_txt != prev_reward or after_date != prev_date))
         )
+        after_bal = parse_header_urplasma_balance(after_html) if after_html else None
+        bal = after_bal if after_bal is not None else info.get("urplasma_balance")
         if not spin_verified:
-            self.last_transmitter_info = meta_fn({**after_info, "activated": False})
+            self.last_transmitter_info = meta_fn({**after_info, "activated": False, "urplasma_balance": bal})
             return ExecutionResult(
                 executed=False,
                 dry_run=False,
@@ -147,7 +150,9 @@ class TransmitterOps:
                 validated=False,
                 validation_error=f"Free spin count unchanged ({free_before} -> {free_after}).",
             )
-        self.last_transmitter_info = meta_fn({**after_info, "activated": True, "before_free_spins": free_before})
+        self.last_transmitter_info = meta_fn(
+            {**after_info, "activated": True, "before_free_spins": free_before, "urplasma_balance": bal}
+        )
         self._ctx.executed_timestamps.append(self._ctx.clock())
         updated_state = self._refresh_post_spin_state(client, state, eff_act, after_html)
         bonus_prefix = "Collected daily login bonus on Command Central; " if daily_collected else ""
@@ -210,6 +215,8 @@ class TransmitterOps:
             hw_pid,
             multi_planet,
         )
+        info = dict(info)
+        info["urplasma_balance"] = parse_header_urplasma_balance(html)
         if multi_planet and hw_pid is not None and html:
             obs_tm_pid = extract_selected_planet_id(html, "internalTransmitter")
             if obs_tm_pid is not None and obs_tm_pid != hw_pid:

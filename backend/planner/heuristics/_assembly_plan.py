@@ -8,7 +8,6 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.planner import alien_wave_rules, research_program, starbase_program
 from backend.planner._escape_recall import plan_escape_recall_actions
-from backend.planner._space_pass_rewards import plan_claim_hold_research_action
 from backend.planner._spy_safety_research import plan_spy_safety_research_action
 from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner.heuristics._assembly_guards import (
@@ -47,6 +46,7 @@ from backend.planner.heuristics._tutorial_tasks import (
 from backend.planner.heuristics._types import PlannedAction
 from backend.planner.heuristics.fleet_missions import _plan_combat_and_raid_actions
 from backend.planner.heuristics.tutorial import _plan_tutorial_fleet_milestones
+from backend.planner.urplasma_research import plan_balanced_lab_research
 
 
 def _append_alien_wave_actions(
@@ -242,8 +242,12 @@ def _append_plan_research_actions(
     *,
     research_queue_busy: bool,
     space_pass_status: Mapping[str, object] | None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None,
+    urplasma_lab_ledger: Mapping[str, object] | None,
     now_ts: float | None,
 ) -> None:
+    if any(a.kind == "RESEARCH" and "Opening table" in str(a.reason or "") for a in plan):
+        return
     if (
         prog_act := research_program.plan_program_research_action(state, cfg, research_queue_busy=research_queue_busy)
     ) is not None:
@@ -255,17 +259,19 @@ def _append_plan_research_actions(
         plan[:] = [a for a in plan if a.kind != "RESEARCH"]
         plan.append(spy_res_act)
         return
-    hold_res_act = plan_claim_hold_research_action(
+    balanced_act, _meta = plan_balanced_lab_research(
         state,
         cfg,
+        planned_research_rows=planned_research_rows,
+        urplasma_lab_ledger=urplasma_lab_ledger,
         space_pass_status=space_pass_status,
-        existing_plan=[a for a in plan if a.priority in ("P0", "P1")],
+        existing_plan=plan,
         research_queue_busy=False,
         now_ts=now_ts,
     )
-    if hold_res_act is not None:
+    if balanced_act is not None:
         plan[:] = [a for a in plan if a.kind != "RESEARCH"]
-        plan.append(hold_res_act)
+        plan.append(balanced_act)
 
 
 def _build_pre_throttle_plan(
@@ -280,6 +286,8 @@ def _build_pre_throttle_plan(
     alien_status: Mapping[str, object] | None = None,
     resource_weights: Mapping[str, float] | None = None,
     space_pass_status: Mapping[str, object] | None = None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    urplasma_lab_ledger: Mapping[str, object] | None = None,
 ) -> tuple[list[PlannedAction], list[PlanetState]]:
     plan: list[PlannedAction] = []
     active = state.active_planet()
@@ -319,6 +327,8 @@ def _build_pre_throttle_plan(
         plan,
         research_queue_busy=research_queue_busy,
         space_pass_status=space_pass_status,
+        planned_research_rows=planned_research_rows,
+        urplasma_lab_ledger=urplasma_lab_ledger,
         now_ts=now_ts,
     )
     plan.extend(

@@ -16,6 +16,7 @@ import {
 } from "../../utils/formatters";
 import { BuildingInspector } from "../buildings/BuildingInspector";
 import { ResearchEtaTable } from "./ResearchEtaTable";
+import { ResearchQueuePanel } from "./ResearchQueuePanel";
 import { UniverseResearchPane } from "./UniverseResearchPane";
 
 export interface ResearchViewProps {
@@ -286,6 +287,11 @@ export const ResearchView: React.FC<ResearchViewProps> = ({ hidden }) => {
             </div>
           </div>
         </div>
+
+        <ResearchQueuePanel
+          queue={dashboard?.research_queue ?? []}
+          urplasma={dashboard?.urplasma ?? null}
+        />
 
         {/* Research Technologies Split Workspace */}
         <div className="split-workspace" hidden={isUniverseResearchTab}>

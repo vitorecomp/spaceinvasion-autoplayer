@@ -64,6 +64,7 @@ Generated automatically from `CommandRegistry`.
 | `recycler_results` | No | No | `RecyclerResultsParams` | Return recycle reports, active debris targets, and inbox messages. |
 | `rename_planet` | No | Yes | `RenamePlanetParams` | Set or clear custom display names for one or more owned planets. |
 | `research` | Yes | Yes | `ResearchParams` | Start a research upgrade on the specified planet. |
+| `research_queue` | No | No | `ResearchQueueParams` | Return the ordered, numbered Class A/B research queue and Urplasma lab-share ledger. |
 | `resolve_field_conflict` | No | Yes | `ResolveFieldConflictParams` | Resolve a pending colony field-capacity conflict. |
 | `restart_browser` | No | Yes | `RestartBrowserParams` | Inspect the 4 preconditions or safely restart the browser container via CDP Browser.close. |
 | `scan_galaxy` | Yes | Yes | `ScanGalaxyParams` | Scan a single galaxy sector and persist slots and debris fields. |
@@ -719,6 +720,14 @@ Start a research upgrade on the specified planet.
 | `research_id` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
+| `refresh` | `bool` | No | `False` | — |
+
+## `research_queue`
+
+Return the ordered, numbered Class A/B research queue and Urplasma lab-share ledger.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 | `refresh` | `bool` | No | `False` | — |
 
 ## `resolve_field_conflict`

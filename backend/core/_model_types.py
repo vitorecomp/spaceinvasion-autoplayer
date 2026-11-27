@@ -150,6 +150,7 @@ class ResearchOffer:
     status_text: str
     research_href: str | None = None
     active: bool = False
+    duration_seconds: float | None = None
 
 
 @dataclass(frozen=True)

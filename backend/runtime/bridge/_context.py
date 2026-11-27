@@ -137,6 +137,7 @@ class BridgeContext:
         self.active_planet_confirmed: bool = False
         self.last_research_sync_at: float = 0.0
         self.last_research_sync_sig: tuple[int, tuple[tuple[str, int], ...], bool] | None = None
+        self.research_offers_stale: bool = False
         self.last_shipyard_sync_at: float = 0.0
         self.last_shipyard_sync_sig: tuple[int, int, tuple[tuple[str, int], ...]] | None = None
         self.last_spio_sync_at: float = 0.0

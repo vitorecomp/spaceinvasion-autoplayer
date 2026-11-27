@@ -491,6 +491,41 @@
    "wait_seconds": 0.0
   },
   {
+   "action_href": "indexInternal.es?action=internalBuildItem&researchID=5&sid=goldensid0001",
+   "cost": {
+    "kryptonite": 76800,
+    "metal": 76800,
+    "pig_iron": 0,
+    "spice": 51200
+   },
+   "duration_seconds": 3200.0,
+   "duration_text": "53m 20s",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "RESEARCH",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P2",
+   "reason": "#3 Diffusion engine 9",
+   "target_id": 5,
+   "target_level": 9,
+   "target_name": "Diffusion engine",
+   "total_eta": "53m",
+   "total_hours": 0.888889,
+   "total_seconds": 3200.0,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
    "action_href": "indexInternal.es?action=internalBuildItem&buildingID=12&sid=goldensid0001#12",
    "cost": {
     "kryptonite": 0,
@@ -1331,41 +1366,6 @@
    "wait_seconds": 0.0
   },
   {
-   "action_href": "indexInternal.es?action=internalBuildItem&researchID=1&sid=goldensid0001",
-   "cost": {
-    "kryptonite": 1024000,
-    "metal": 0,
-    "pig_iron": 2048000,
-    "spice": 0
-   },
-   "duration_seconds": 60952.39,
-   "duration_text": "16h 55m",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "RESEARCH",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P3",
-   "reason": "+2% Pig/Kryp/Spice across 5 planet(s): +496.8 Spice-eq/h (1374.1h payback)",
-   "target_id": 1,
-   "target_level": 12,
-   "target_name": "Mining technology",
-   "total_eta": "16.9h",
-   "total_hours": 16.931218,
-   "total_seconds": 60952.39,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": null,
    "cost": {
     "kryptonite": 3000,
@@ -1473,41 +1473,6 @@
   {
    "action_href": null,
    "cost": {
-    "kryptonite": 0,
-    "metal": 40000,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 714.29,
-   "duration_text": "11m 54s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "RESEARCH",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P3",
-   "reason": "Tech step (4/5) toward Phoenix",
-   "target_id": 10,
-   "target_level": 5,
-   "target_name": "Defense systems",
-   "total_eta": "12m",
-   "total_hours": 0.198413,
-   "total_seconds": 714.29,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
     "kryptonite": 25000,
     "metal": 25000,
     "pig_iron": 0,
@@ -1574,41 +1539,6 @@
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 256000,
-    "metal": 64000,
-    "pig_iron": 0,
-    "spice": 38400
-   },
-   "duration_seconds": 7238.1,
-   "duration_text": "2h 00m",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "RESEARCH",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P3",
-   "reason": "Tech step (7/8) toward Stealth bomber",
-   "target_id": 7,
-   "target_level": 8,
-   "target_name": "Spy technology",
-   "total_eta": "2.0h",
-   "total_hours": 2.010583,
-   "total_seconds": 7238.1,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
   }
  ],
  "summary": {
@@ -1616,21 +1546,21 @@
    "ATTACK": 1,
    "BUILD": 15,
    "BUILD_SHIP": 13,
-   "RESEARCH": 3,
+   "RESEARCH": 1,
    "SHIP": 5,
    "THROTTLE_BUILDING": 1,
    "WAIT_RESOURCES": 8
   },
   "by_planet_id": {
-   "20001": 20,
+   "20001": 18,
    "20002": 10,
    "20003": 8,
    "20004": 8
   },
   "by_priority": {
    "P1": 1,
-   "P2": 37,
-   "P3": 8
+   "P2": 38,
+   "P3": 5
   },
   "executable_now": 18,
   "first_executable": {
@@ -1640,6 +1570,6 @@
    "target_level": 0,
    "target_name": "Blast furnace 0%"
   },
-  "total": 46
+  "total": 44
  }
 }

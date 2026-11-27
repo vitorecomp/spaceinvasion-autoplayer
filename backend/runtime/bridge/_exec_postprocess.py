@@ -33,6 +33,7 @@ from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.ledgers import record_throttle_execution
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
+from backend.runtime.bridge.urplasma_status import apply_urplasma_postprocess_effects
 from backend.session.executor import ActionExecutor, ExecutionResult
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2}):(\d{1,3})", re.ASCII)
@@ -72,10 +73,10 @@ def apply_live_economy_and_galaxy_effects(
 ) -> None:
     """Persist observed economy rates and galaxy slots/scans after a live execution."""
     try:
-        raw_rates = executor.last_economy_rates
+        raw_rates: object = executor.last_economy_rates
     except AttributeError:
         raw_rates = {}
-    for pid, rates in (raw_rates or {}).items():
+    for pid, rates in (raw_rates if isinstance(raw_rates, Mapping) else {}).items():
         if rates:
             ctx.economy_rates[int(pid)] = dict(rates)
             ctx.economy_sync_timestamps[int(pid)] = time.time()
@@ -83,10 +84,10 @@ def apply_live_economy_and_galaxy_effects(
                 coords = next((p.coords for p in state.planets if p.planet_id == int(pid)), "")
                 ctx.db.save_economy_rates(int(pid), coords, dict(rates))
     try:
-        raw_slots = executor.last_galaxy_slots
+        raw_slots: object = executor.last_galaxy_slots
     except AttributeError:
         raw_slots = []
-    gal_slots = list(raw_slots or ())
+    gal_slots = list(raw_slots or ()) if isinstance(raw_slots, list | tuple) else []
     if gal_slots:
         intel_sync.persist_galaxy_slots(gal_slots)
         executor.last_galaxy_slots = []
@@ -108,6 +109,7 @@ def apply_transmitter_and_throttle_effects(
     res: ExecutionResult,
 ) -> None:
     """Record transmitter activations and blast-furnace throttle/overflow pause timestamps."""
+    apply_urplasma_postprocess_effects(ctx, executor, state, res)
     if res.action.kind == "ACTIVATE_TRANSMITTER":
         try:
             tm_info: object = executor.last_transmitter_info
@@ -159,29 +161,26 @@ def apply_transmitter_and_throttle_effects(
             bu_info: object = executor.last_building_upgrade_info
         except AttributeError:
             bu_info = None
-        bu_map: Mapping[str, object] | None = bu_info if isinstance(bu_info, Mapping) else None
-        if bu_map is not None and bool(bu_map.get("attempted", False)):
-            raw_bid = bu_map.get("building_id") if bu_map.get("building_id") is not None else res.action.target_id
-            bid_val = safe_api_int(raw_bid, 0) or None
-            raw_upgrades = bu_map.get("upgrades")
-            upgrades_arg = raw_upgrades if isinstance(raw_upgrades, Mapping) else None
-            reason_val = str(bu_map.get("reason") or res.validation_error or res.message or "")
+        if isinstance(bu_info, Mapping) and bool(bu_info.get("attempted", False)):
+            raw_bid = bu_info.get("building_id") if bu_info.get("building_id") is not None else res.action.target_id
+            raw_up = bu_info.get("upgrades")
             hooks.on_record_building_upgrade_attempt(
-                succeeded=bool(res.executed and bu_map.get("activated", False)),
-                building_id=bid_val,
-                reason="" if res.executed else reason_val,
-                upgrades=upgrades_arg,
+                succeeded=bool(res.executed and bu_info.get("activated", False)),
+                building_id=safe_api_int(raw_bid, 0) or None,
+                reason="" if res.executed else str(bu_info.get("reason") or res.validation_error or res.message or ""),
+                upgrades=raw_up if isinstance(raw_up, Mapping) else None,
             )
 
     if res.executed and res.action.kind == "THROTTLE_BUILDING":
+        act = res.action
         record_throttle_execution(
             ctx,
             lifecycle.persist_runtime_state,
             state,
-            planet_id=res.action.planet_id,
-            target_id=res.action.target_id,
-            target_level=res.action.target_level,
-            reason=res.action.reason,
+            planet_id=act.planet_id,
+            target_id=act.target_id,
+            target_level=act.target_level,
+            reason=act.reason,
         )
 
 
@@ -336,11 +335,7 @@ def record_action_and_manual_queue(
         details=details,
     )
     maybe_record_discovery_refusal_pause_event(
-        ctx,
-        action=res.action,
-        executed=res.executed,
-        message=res.message,
-        dry_run=dry_run,
+        ctx, action=res.action, executed=res.executed, message=res.message, dry_run=dry_run
     )
     if res.executed and not dry_run:
         if manual_queue_id is not None and hooks.on_record_manual_queue_completion is not None:

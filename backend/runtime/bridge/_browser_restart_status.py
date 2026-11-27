@@ -10,6 +10,7 @@ from backend.core.model import GameState, PlannedAction
 from backend.core.page_purpose import PAGE_LEDGER
 from backend.core.standing_save import is_standing_save_action
 from backend.planner._standing_save import plan_standing_starbase_save_actions
+from backend.planner.heuristics import merge_manual_queue_actions
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int
 from backend.runtime.bridge.merchant_status import get_merchant_mem_status, get_merchant_status
@@ -52,6 +53,64 @@ def _collect_restart_relevant_actions(ctx: BridgeContext, state: GameState | Non
     return actions
 
 
+def _rows_with_status(raw: object, expected: str) -> list[dict[str, object]]:
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        return []
+    out: list[dict[str, object]] = []
+    for row in raw:
+        if not isinstance(row, Mapping):
+            continue
+        raw_st = str(row.get("status") or "pending").strip().lower() or "pending"
+        if raw_st == expected:
+            out.append(dict(row))
+    return out
+
+
+def _count_executable_or_running_manual_queue(
+    ctx: BridgeContext,
+    state: GameState | None,
+    *,
+    mem_only: bool,
+) -> int:
+    if mem_only or ctx.db is None:
+        return 0
+    try:
+        running_rows = _rows_with_status(ctx.db.get_manual_queue(status="running", limit=50), "running")
+        ready_rows = _rows_with_status(ctx.db.get_manual_queue(status="ready", limit=50), "ready")
+        pending_rows = _rows_with_status(ctx.db.get_manual_queue(status="pending", limit=200), "pending")
+    except BRIDGE_RUNTIME_ERRORS:
+        return 0
+
+    running_ids = {safe_api_int(r.get("id"), 0) for r in running_rows if safe_api_int(r.get("id"), 0) > 0}
+    running_cnt = len(running_rows) if not running_ids else len(running_ids)
+
+    candidate_rows: list[dict[str, object]] = []
+    seen_ids: set[int] = set(running_ids)
+    for row in pending_rows + [{**r, "status": "pending"} for r in ready_rows]:
+        rid = safe_api_int(row.get("id"), 0)
+        if rid > 0 and rid in seen_ids:
+            continue
+        if rid > 0:
+            seen_ids.add(rid)
+        candidate_rows.append(row)
+
+    if not candidate_rows:
+        return running_cnt
+    if state is None or not state.planets:
+        ready_unseen = sum(1 for r in ready_rows if safe_api_int(r.get("id"), 0) not in running_ids)
+        return running_cnt + ready_unseen
+
+    merged, _auto_done = merge_manual_queue_actions(
+        state,
+        (),
+        candidate_rows,
+        config=ctx.strategy_config,
+        reconcile_metal_production=False,
+    )
+    exec_cnt = sum(1 for act in merged if act.manual_queue_id is not None and bool(act.executable_now))
+    return running_cnt + exec_cnt
+
+
 def build_browser_restart_status(
     ctx: BridgeContext,
     *,
@@ -67,12 +126,7 @@ def build_browser_restart_status(
     cfg = ctx.strategy_config
     state = ctx.last_state
 
-    pending_mq = 0
-    if not mem_only and ctx.db is not None:
-        try:
-            pending_mq = len(ctx.db.get_manual_queue(status="pending", limit=200))
-        except BRIDGE_RUNTIME_ERRORS:
-            pending_mq = 0
+    pending_mq = _count_executable_or_running_manual_queue(ctx, state, mem_only=mem_only)
     merch = get_merchant_mem_status(ctx, now_ts=now) if mem_only else get_merchant_status(ctx, now_ts=now)
     direct_lock_other = 1 if (ctx.lock.locked() and ctx.inflight_browser_waiters == 0 and not br.in_progress) else 0
     other_waiters = max(0, int(ctx.inflight_browser_waiters)) + direct_lock_other

@@ -90,6 +90,8 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "starbase_save_round_trip_hours": (1.0, 48.0),
     "merchant_pig_keep_hours": (0.0, 168.0),
     "transport_dispatch_delay_minutes": (0.0, 1440.0),
+    "research_urplasma_lab_share": (0.0, 1.0),
+    "research_max_idle_minutes": (0.0, 1440.0),
 }
 
 _CONFIG_BOOL_KEYS: tuple[str, ...] = (
