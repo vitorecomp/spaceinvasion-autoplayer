@@ -22,6 +22,7 @@ from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
 from backend.runtime.bridge._space_pass import get_space_pass_mem_status, get_space_pass_status
+from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
 from backend.runtime.bridge.browser_restart import build_browser_restart_status
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -301,6 +302,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "space_pass_status": get_space_pass_status(ctx),
             "specialization": get_specialization_planner_status(ctx),
             "galaxy_sweep": sw_state,
+            "sweep_value": sweep_value_decision_for_ctx(ctx),
             "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config, ai_planner_summary=ai_sum),
             "alien_status": get_alien_status(ctx),
             "merchant_status": get_merchant_public_status(ctx),

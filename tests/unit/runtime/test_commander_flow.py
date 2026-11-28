@@ -171,42 +171,51 @@ def test_endless_sweep_365_overdue_caps_one_block_no_chaining_quiet_hold_and_own
     try:
         # Fixed reference timestamp: 2026-11-25 14:00:00 UTC (outside 03:00-07:00 quiet hours)
         now_ts = parse_utc("2026-11-25T14:00:00Z")
+        quiet_ts = parse_utc("2026-11-25T04:00:00Z")
         bridge.ctx.last_state = _make_state(now_ts)
         assert bridge.ctx.db is not None
 
-        # Seed 365/400 systems overdue (>= 2x of 60m = 120m) and 35 fresh (10m)
+        # Seed 345 overdue systems (>= 1.5x of 72h Rubblefields-OFF floor = 108h = 388,800s -> 400,000s)
+        # and mark fresh scans before a baseline gate clear at 03:45Z so galaxy_views_since_gate starts at 0.
         for sys_i in range(1, 401):
-            age_s = 600.0 if sys_i <= 35 else 7200.0
-            bridge.ctx.db.record_galaxy_scan(2, sys_i, [], ts=now_ts - age_s)
+            ts_scan = (quiet_ts - 1200.0) if (sys_i <= 35 or sys_i >= 380) else (now_ts - 400_000.0)
+            bridge.ctx.db.record_galaxy_scan(2, sys_i, [], ts=ts_scan)
+        with (
+            patch("backend.runtime.bridge._lifecycle_gates.time.time", return_value=quiet_ts - 900.0),
+            patch("backend.runtime.bridge.lifecycle.time.time", return_value=quiet_ts - 900.0),
+        ):
+            bridge.record_antibot_pause(AntiBotChallengeError("Seed baseline"))
+            bridge.handle_command({"command": "bot_control", "paused": False, "captcha_solved": True})
+        bridge.ctx.invalidate_dashboard_cache()
 
-        # Own-battle-only debris in system 02:036 vs external debris in 02:037
+        # Own-battle-only debris in system 02:379 (dist 1 from 380) vs external debris in 02:378 (dist 2)
         with psycopg.connect(pg_dsn, autocommit=True) as conn:
             conn.execute(
                 "INSERT INTO battle_reports (ts, msg_uid, target_coords, outcome, pig_iron, metal, kryptonite, spice, "
                 "loot_spice_eq, attacker_lost_spice, defender_lost_spice, debris_pig_iron, debris_metal, "
                 "debris_spice_eq, rounds, raw_text) VALUES "
-                "(%s, 'own1', '02:036:05', 'win', 1, 1, 1, 1, 4, 0, 0, 50000, 20000, 10000, 1, 'ok'), "
-                "(%s, 'own2', '02:037:05', 'win', 1, 1, 1, 1, 4, 0, 0, 50000, 20000, 10000, 1, 'ok')",
+                "(%s, 'own1', '02:379:05', 'win', 1, 1, 1, 1, 4, 0, 0, 50000, 20000, 10000, 1, 'ok'), "
+                "(%s, 'own2', '02:378:05', 'win', 1, 1, 1, 1, 4, 0, 0, 50000, 20000, 10000, 1, 'ok')",
                 (now_ts - 1200.0, now_ts - 1200.0),
             )
             conn.execute(
                 "INSERT INTO galaxy_slots (coords, galaxy, system, position, has_debris, last_scanned_ts) VALUES "
-                "('02:036:05', 2, 36, 5, 1, %s), ('02:037:05', 2, 37, 5, 1, %s), ('02:037:09', 2, 37, 9, 1, %s) "
+                "('02:379:05', 2, 379, 5, 1, %s), ('02:378:05', 2, 378, 5, 1, %s), ('02:378:09', 2, 378, 9, 1, %s) "
                 "ON CONFLICT (coords) DO UPDATE SET has_debris = EXCLUDED.has_debris, last_scanned_ts = EXCLUDED.last_scanned_ts",
-                (now_ts - 7200.0, now_ts - 7200.0, now_ts - 7200.0),
+                (now_ts - 400_000.0, now_ts - 400_000.0, now_ts - 400_000.0),
             )
 
         selected = select_stale_home_systems_locked(
             bridge.ctx,
             galaxy=2,
-            start_system=36,
+            start_system=1,
             max_count=10,
             now_ts=now_ts,
             age_multiplier=1.5,
             require_previously_scanned=True,
         )
-        assert (2, 36) not in selected  # skipped: only fresh debris is from our own battle
-        assert (2, 37) in selected  # kept: external debris at 02:037:09
+        assert (2, 379) not in selected  # skipped: only fresh debris is from our own battle
+        assert (2, 378) in selected  # kept: external debris at 02:378:09, selected nearest-first from colonies
         assert len(selected) == 10
 
         ready_raid = PlannedAction(
