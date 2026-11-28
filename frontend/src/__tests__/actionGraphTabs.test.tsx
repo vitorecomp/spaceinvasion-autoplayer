@@ -1065,7 +1065,10 @@ describe("ActionGraph 4-Tab Workspace", () => {
     });
     assertPanelHasDetailedDocs("ag-flt-control-panel", 50, "btn-flt-help-toggle");
     expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("combat_safety_margin");
-    expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("home_galaxy_sweeps_per_day");
+    expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("home_galaxy_block_size");
+    expect(document.getElementById("ag-flt-control-panel")?.textContent).not.toContain(
+      "home_galaxy_sweeps_per_day"
+    );
     expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("strategic_sweep_budget");
     expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("attack_min_res_per_hour");
     expect(document.getElementById("ag-flt-control-panel")?.textContent).toContain("recycle_min_res_per_hour");

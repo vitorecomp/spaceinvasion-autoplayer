@@ -7,9 +7,19 @@ import random
 import re
 import time
 
-from backend.core.page_cost import evaluate_sweep_view_price_cadence, should_defer_sweep_by_view_price
+from backend.combat.sweep_value import (
+    AUTO_SWEEP_GATE_VIEW_BRAKE,
+    RUBBLE_OFF_MIN_AGE_MINUTES,
+    evaluate_debris_backlog_coverage,
+    evaluate_sweep_age_floor,
+)
+from backend.core.page_cost import should_defer_sweep_by_view_price
+from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._gate_hygiene import post_gate_sweep_cooldown_remaining
+from backend.runtime.bridge._gate_page_floor import resolve_galaxy_views_since_gate
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
 
@@ -125,43 +135,138 @@ def sweep_view_price_source(ctx: BridgeContext) -> object | None:
     return ctx.last_state
 
 
-def base_galaxy_block_max_age_minutes(ctx: BridgeContext, default_minutes: int = 4320) -> int:
-    """Clamp configured `galaxy_block_max_age_minutes` inside `[5, 10080]`."""
-    return max(5, min(10080, safe_api_int(ctx.strategy_config.galaxy_block_max_age_minutes, default_minutes)))
+def base_galaxy_block_max_age_minutes(ctx: BridgeContext, default_minutes: int = RUBBLE_OFF_MIN_AGE_MINUTES) -> int:
+    """Return effective self-tuning base floor in minutes (`4320` RubbleOFF, `720` RubbleON)."""
+    _ = default_minutes
+    info = evaluate_sweep_age_floor(sweep_view_price_source(ctx), ctx.strategy_config)
+    return max(60, safe_api_int(info.get("floor_minutes"), RUBBLE_OFF_MIN_AGE_MINUTES))
 
 
 def scaled_sweep_max_age_seconds(
     ctx: BridgeContext,
     *,
-    default_minutes: int = 4320,
+    default_minutes: int = RUBBLE_OFF_MIN_AGE_MINUTES,
     now_ts: float | None = None,
 ) -> float:
-    """Return effective sweep staleness threshold in seconds, scaled dynamically by `view_price_res(h)`."""
-    base_mins = base_galaxy_block_max_age_minutes(ctx, default_minutes=default_minutes)
-    cadence = evaluate_sweep_view_price_cadence(
-        sweep_view_price_source(ctx),
-        ctx.strategy_config,
-        block_systems=400,
-        base_max_age_minutes=base_mins,
-        now_ts=now_ts,
-    )
-    eff_mins = max(base_mins, safe_api_int(cadence.get("scaled_max_age_minutes"), base_mins))
-    return float(eff_mins) * 60.0
+    """Return effective sweep staleness threshold in seconds from Rubblefields state & `view_price_res(h)`."""
+    _ = default_minutes
+    info = evaluate_sweep_age_floor(sweep_view_price_source(ctx), ctx.strategy_config, now_ts=now_ts)
+    return float(safe_api_float(info.get("effective_max_age_seconds"), float(RUBBLE_OFF_MIN_AGE_MINUTES * 60)))
 
 
 def check_sweep_view_price_deferral(
     ctx: BridgeContext,
     *,
-    default_minutes: int = 4320,
+    default_minutes: int = RUBBLE_OFF_MIN_AGE_MINUTES,
     now_ts: float | None = None,
 ) -> tuple[bool, str]:
-    """Return `(True, reason)` when `400 * view_price_res(h)` exceeds expected newly discovered loot."""
+    """Return `(True, reason)` when `400 * view_price_res(h)` exceeds newly discovered sweep value."""
+    _ = default_minutes
+    src = sweep_view_price_source(ctx)
+    info = evaluate_sweep_age_floor(src, ctx.strategy_config, now_ts=now_ts)
+    floor_mins = max(60, safe_api_int(info.get("floor_minutes"), RUBBLE_OFF_MIN_AGE_MINUTES))
     return should_defer_sweep_by_view_price(
-        sweep_view_price_source(ctx),
+        src,
         ctx.strategy_config,
         block_systems=400,
-        base_max_age_minutes=base_galaxy_block_max_age_minutes(ctx, default_minutes=default_minutes),
+        base_max_age_minutes=floor_mins,
         now_ts=now_ts,
+    )
+
+
+def sweep_debris_backlog_status_for_ctx(ctx: BridgeContext) -> dict[str, object]:
+    """Evaluate empire known unharvested debris coverage vs `2.5` days of Recycler capacity."""
+    deb_map = ctx.galaxy_debris_amounts
+    if not deb_map and ctx.db is not None:
+        try:
+            deb_map = ctx.db.get_galaxy_debris_amounts()
+        except BRIDGE_RUNTIME_ERRORS:
+            deb_map = {}
+    raids = (
+        ctx.last_state.raid_targets
+        if (ctx.last_state is not None and ctx.last_state.raid_targets)
+        else ctx.raid_targets
+    )
+    return evaluate_debris_backlog_coverage(
+        ctx.last_state,
+        galaxy_debris_amounts=deb_map,
+        raid_targets=raids,
+    )
+
+
+def sweep_value_decision_for_ctx(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
+    """Build operator-facing live `sweep-value` status and pause reason for `/bot_status` and logs."""
+    eff_now = float(now_ts) if now_ts is not None else time.time()
+    cfg = ctx.strategy_config
+    cleared_ts = get_last_gate_cleared_ts(ctx)
+    prob_rem = post_gate_sweep_cooldown_remaining(ctx, last_gate_cleared_ts=cleared_ts, now_ts=eff_now)
+    quiet_active = is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=eff_now)
+    views_since = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=cleared_ts)
+    gate_braked = views_since >= AUTO_SWEEP_GATE_VIEW_BRAKE
+    backlog = sweep_debris_backlog_status_for_ctx(ctx)
+    backlog_paused = bool(backlog.get("paused"))
+    backlog_days = float(safe_api_float(backlog.get("backlog_days"), 0.0))
+    threshold_days = float(safe_api_float(backlog.get("threshold_days"), 2.5))
+    total_s11 = safe_api_int(backlog.get("total_recyclers"), 0)
+    daily_cap = safe_api_int(backlog.get("daily_capacity_res"), 0)
+    known_res = safe_api_int(backlog.get("known_debris_res"), 0)
+    fields = safe_api_int(backlog.get("field_count"), 0)
+
+    src = sweep_view_price_source(ctx)
+    age_info = evaluate_sweep_age_floor(src, cfg, now_ts=eff_now)
+    rubble_on = bool(age_info.get("rubble_event_active"))
+    floor_min = safe_api_int(age_info.get("floor_minutes"), RUBBLE_OFF_MIN_AGE_MINUTES)
+    eff_max_age_min = max(floor_min, safe_api_int(age_info.get("effective_max_age_minutes"), floor_min))
+    vp_deferred, vp_reason = check_sweep_view_price_deferral(ctx, now_ts=eff_now)
+
+    if not bool(cfg.allow_galaxy_scan):
+        decision = "disabled: allow_galaxy_scan=false"
+    elif prob_rem > 0.0:
+        decision = f"paused: post-gate probation ({round(prob_rem)}s remaining)"
+    elif quiet_active:
+        decision = "paused: quiet hours (UTC)"
+    elif gate_braked:
+        decision = f"paused: gate brake ({views_since}/{AUTO_SWEEP_GATE_VIEW_BRAKE} galaxy views since gate)"
+    elif backlog_paused:
+        decision = (
+            f"paused: backlog covers {backlog_days:.2f}d of Recycler capacity "
+            f"({known_res:,} res across {fields} fields >= {threshold_days:.1f}d of {total_s11} s11 at {daily_cap:,}/d)"
+        )
+    elif vp_deferred:
+        decision = f"paused: {vp_reason}"
+    else:
+        decision = f"active: nearest-first (>={eff_max_age_min}m floor, {backlog_days:.2f}d backlog, {views_since}/{AUTO_SWEEP_GATE_VIEW_BRAKE} views)"
+
+    paused = (
+        not bool(cfg.allow_galaxy_scan)
+        or prob_rem > 0.0
+        or quiet_active
+        or gate_braked
+        or backlog_paused
+        or vp_deferred
+    )
+    return sanitize_json_dict(
+        {
+            "decision": decision,
+            "paused": paused,
+            "allow_galaxy_scan": bool(cfg.allow_galaxy_scan),
+            "backlog_paused": backlog_paused,
+            "backlog_days": round(backlog_days, 2),
+            "threshold_days": round(threshold_days, 2),
+            "known_debris_res": known_res,
+            "field_count": fields,
+            "total_recyclers": total_s11,
+            "daily_capacity_res": daily_cap,
+            "galaxy_views_since_gate": views_since,
+            "gate_view_brake": AUTO_SWEEP_GATE_VIEW_BRAKE,
+            "gate_view_braked": gate_braked,
+            "rubble_event_active": rubble_on,
+            "floor_minutes": floor_min,
+            "effective_max_age_minutes": eff_max_age_min,
+            "quiet_hours_active": quiet_active,
+            "post_gate_probation_remaining_s": round(prob_rem, 1),
+            "view_price_deferred": vp_deferred,
+        }
     )
 
 
@@ -173,6 +278,8 @@ __all__ = [
     "make_coverage_plan",
     "make_sample_targets",
     "scaled_sweep_max_age_seconds",
+    "sweep_debris_backlog_status_for_ctx",
     "sweep_skip_payload",
+    "sweep_value_decision_for_ctx",
     "sweep_view_price_source",
 ]

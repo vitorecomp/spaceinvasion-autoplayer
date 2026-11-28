@@ -313,10 +313,19 @@ def ingest_page_messages_for_ctx(
     messages = parse_inbox_messages_html(eff_html, folder_type=folder_type, exclude_coords=excl)
     page_spy_reports = _extract_page_spy_reports(eff_html, messages, folder_type=folder_type, excl=excl)
 
+    # Never persist unexpanded `recycle_report` list-row headers as 0/0/0/0 stubs or clear debris until read.
+    persistable_messages = [
+        m
+        for m in messages
+        if bool(m.body_complete)
+        or m.category != "recycle_report"
+        or (bool(m.server_msg_id) and m.server_msg_id in known_ids)
+    ]
+
     persisted_uids: list[str] = []
-    newly_inserted: list[InboxMessage] = list(messages)
-    if ctx.db is not None and messages:
-        persisted_uids, newly_inserted = ctx.db.record_game_messages(messages)
+    newly_inserted: list[InboxMessage] = list(persistable_messages)
+    if ctx.db is not None and persistable_messages:
+        persisted_uids, newly_inserted = ctx.db.record_game_messages(persistable_messages)
 
     reports_to_persist = _select_reports_to_persist(
         ctx,

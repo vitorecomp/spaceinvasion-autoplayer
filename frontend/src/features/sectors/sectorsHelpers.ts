@@ -125,7 +125,6 @@ export function buildGalaxyStats(
 }
 
 export interface SavedScannerSettings {
-  homeRuns: number;
   homeBlockSize: number;
   homeBlockInterval: number;
   homeMinDelay: number;
@@ -139,7 +138,6 @@ export function matchesSavedScannerSettings(
   cand: SavedScannerSettings
 ): boolean {
   return (
-    cand.homeRuns === saved.homeRuns &&
     cand.homeBlockSize === saved.homeBlockSize &&
     Math.abs(cand.homeBlockInterval - saved.homeBlockInterval) < 1e-6 &&
     Math.abs(cand.homeMinDelay - saved.homeMinDelay) < 1e-6 &&
@@ -169,14 +167,6 @@ export function resolveSavedScannerSettings(
     5
   );
   return {
-    homeRuns: clampInt(
-      summary.saved_home_galaxy_sweeps_per_day ??
-        (!isPreviewPayload ? summary.home_galaxy_sweeps_per_day : undefined) ??
-        cfg?.home_galaxy_sweeps_per_day,
-      2,
-      0,
-      24
-    ),
     homeBlockSize: clampInt(
       summary.saved_home_galaxy_block_size ??
         (!isPreviewPayload ? summary.home_galaxy_block_size : undefined) ??

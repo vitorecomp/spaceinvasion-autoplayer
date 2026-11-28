@@ -6,6 +6,11 @@ from collections.abc import Callable, Collection, Mapping
 import time
 
 from backend.combat.scanner import build_home_galaxy_sweep_targets, resolve_home_galaxy
+from backend.combat.sweep_value import (
+    RUBBLE_OFF_MIN_AGE_MINUTES,
+    colony_systems_for_galaxy,
+    select_nearest_stale_systems,
+)
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._intel_sectors import (
@@ -26,11 +31,11 @@ from backend.runtime.bridge._sweep_guards import (
 AUTO_SWEEP_MAX_SYSTEMS_PER_TICK: int = 10
 AUTO_SWEEP_OVERDUE_MULTIPLIER: float = 1.5
 AUTO_SWEEP_FILLER_FLOOR_MULTIPLIER: float = 1.5
-DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES: int = 4320
+DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES: int = RUBBLE_OFF_MIN_AGE_MINUTES
 
 
 def galaxy_block_max_age_seconds(ctx: BridgeContext, *, now_ts: float | None = None) -> float:
-    """Return effective minimum staleness age in seconds, never shorter than configured `[5, 10080]` base."""
+    """Return effective minimum staleness age in seconds (`>= 72h` RubbleOFF, `>= 12h` RubbleON)."""
     return scaled_sweep_max_age_seconds(ctx, default_minutes=DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES, now_ts=now_ts)
 
 
@@ -83,7 +88,7 @@ def select_stale_home_systems_locked(
     ctx: BridgeContext,
     *,
     galaxy: int,
-    start_system: int,
+    start_system: int = 1,
     max_count: int,
     now_ts: float,
     age_multiplier: float = 1.0,
@@ -91,31 +96,34 @@ def select_stale_home_systems_locked(
     scanned_systems_override: Mapping[str, float] | None = None,
     own_battle_debris_systems: Collection[tuple[int, int]] | None = None,
 ) -> list[tuple[int, int]]:
-    """Select up to `max_count` stale systems in `galaxy`, skipping own-battle-only debris systems."""
+    """Select up to `max_count` nearest-to-colonies stale systems in `galaxy`, skipping own-battle-only debris."""
+    _ = start_system
     limit = max(0, min(400, int(max_count)))
     if limit <= 0:
         return []
     scanned = scanned_systems_override if scanned_systems_override is not None else get_scanned_systems_for_ctx(ctx)
     own_br_sys = _resolve_own_battle_debris_systems(ctx, now_ts=now_ts, override=own_battle_debris_systems)
     cutoff_ts = now_ts - (galaxy_block_max_age_seconds(ctx, now_ts=now_ts) * max(1.0, float(age_multiplier)))
-    start_s = max(1, min(400, int(start_system)))
-    targets: list[tuple[int, int]] = []
-    for offset in range(400):
-        sys_num = ((start_s - 1 + offset) % 400) + 1
+    colony_systems = colony_systems_for_galaxy(ctx.last_state, galaxy)
+
+    def _eligible(sys_num: int) -> bool:
         prev_ts = _scanned_ts_for_system(scanned, galaxy, sys_num)
         if prev_ts > 0.0 and (galaxy, sys_num) in own_br_sys:
-            continue
-        if _is_system_stale(
+            return False
+        return _is_system_stale(
             scanned,
             galaxy,
             sys_num,
             cutoff_ts=cutoff_ts,
             require_previously_scanned=require_previously_scanned,
-        ):
-            targets.append((galaxy, sys_num))
-            if len(targets) >= limit:
-                break
-    return targets
+        )
+
+    return select_nearest_stale_systems(
+        galaxy=galaxy,
+        max_count=limit,
+        colony_systems=colony_systems,
+        is_eligible_fn=_eligible,
+    )
 
 
 def has_stale_home_systems_locked(
@@ -175,7 +183,7 @@ def has_overdue_auto_sweep_locked(
     sweep_mode: str | None = None,
     sw_state: Mapping[str, object] | None = None,
 ) -> bool:
-    """Return True when a previously scanned block is >=1.5x `galaxy_block_max_age_minutes` old."""
+    """Return True when a previously scanned block is >=1.5x the effective `sweep-value` floor old."""
     eff_mode = (sweep_mode or "").strip().lower()
     home_gal = _home_galaxy_for_need(ctx)
     if eff_mode == "home":
