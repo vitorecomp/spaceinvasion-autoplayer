@@ -146,6 +146,7 @@ def _execute_and_summarize_tick(
     rt_state.fast_recovery_after_timeout = False
     need_buildings = False if fast_recovery else _should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
     effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
+    control_stops: list[str] = []
     state, actual_action, actual_result, next_action, outcomes = run_commander_tick(
         api,
         live=effective_live,
@@ -169,6 +170,7 @@ def _execute_and_summarize_tick(
         seconds_since_last_valid_home_observation=snapshot.seconds_since_last_valid_home_observation,
         home_observation_known=snapshot.home_observation_known,
         logger=logger,
+        on_control_stop=control_stops.append,
     )
     rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
         rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn()
@@ -181,7 +183,7 @@ def _execute_and_summarize_tick(
         actual_result=actual_result,
         next_action=next_action,
         outcomes=outcomes,
-        run_loop=run_loop,
+        run_loop=run_loop and not control_stops,
         eff_min_interval_s=eff_min_interval_s,
         eff_max_idle_s=eff_max_idle_s,
         fleet_slot_cooldowns=snapshot.fleet_slot_cooldowns,
@@ -192,6 +194,8 @@ def _execute_and_summarize_tick(
         enemy_spy_watch_active=snapshot.enemy_spy_watch_active,
         on_wake_computed=lambda ws, wr: report_commander_telemetry_safe(api, wake_seconds=ws, wake_reason=wr),
     )
+    if control_stops:
+        return max(3.0, min(8.0, eff_min_interval_s)) if run_loop else None
     return maybe_trigger_scheduled_browser_restart(
         api,
         snapshot=snapshot,

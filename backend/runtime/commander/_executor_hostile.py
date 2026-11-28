@@ -22,7 +22,7 @@ from backend.core.model import FleetAlert, GameState, PlannedAction, game_state_
 from backend.core.redaction import format_clean_error
 from backend.core.standing_save import is_standing_save_action
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
-from backend.runtime.commander.errors import safe_finite_float
+from backend.runtime.commander.errors import is_automation_paused_or_gated, safe_finite_float
 from backend.runtime.commander_client import GameApiError
 
 _LOGGER = logging.getLogger("backend.runtime.commander")
@@ -345,6 +345,8 @@ def select_batch_candidate_with_home_refresh(
     if not live or acted <= 0 or ready is None or (ready.priority == "P0" and ready.kind == "ESCAPE_FLIGHT"):
         return state, actions, ready
     if not is_mid_batch_home_check_due(state, home_obs):
+        return state, actions, ready
+    if is_automation_paused_or_gated(api):
         return state, actions, ready
     try:
         home_res = api.send_command({"command": "home_check"})
