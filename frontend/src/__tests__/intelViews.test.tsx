@@ -1077,17 +1077,16 @@ describe("Combat, Intel & Ranking React Feature Modules", () => {
     });
 
     // Edit 3-mode scanner controls -> schedules live strategic queue preview & saves via Apply Scanner
-    const runsInput = container.querySelector("#sec-home-runs-per-day") as HTMLInputElement;
+    expect(container.querySelector("#sec-home-runs-per-day")).toBeNull();
+    expect(container.querySelector("#sec-home-readout")?.textContent).toContain("sweep-value");
     const budgetInput = container.querySelector("#sec-strategic-budget") as HTMLInputElement;
     const intervalInput = container.querySelector("#sec-strategic-interval") as HTMLInputElement;
     const minSpaciaInput = container.querySelector("#sec-strategic-min-spacia") as HTMLInputElement;
-    expect(runsInput).not.toBeNull();
     expect(budgetInput).not.toBeNull();
     expect(intervalInput).not.toBeNull();
     expect(minSpaciaInput).not.toBeNull();
     expect(container.querySelectorAll("svg").length).toBe(0);
 
-    fireEvent.change(runsInput, { target: { value: "4" } });
     fireEvent.change(budgetInput, { target: { value: "80" } });
     fireEvent.change(intervalInput, { target: { value: "90" } });
     fireEvent.change(minSpaciaInput, { target: { value: "3" } });
@@ -1098,7 +1097,6 @@ describe("Combat, Intel & Ranking React Feature Modules", () => {
           (c) =>
             c.command === "scanned_sectors" &&
             c.queue_mode === "strategic" &&
-            c.preview_home_sweeps_per_day === 4 &&
             c.preview_strategic_budget === 80 &&
             c.preview_min_interval_minutes === 90 &&
             c.preview_min_spacia === 3
@@ -1112,7 +1110,7 @@ describe("Combat, Intel & Ranking React Feature Modules", () => {
         commandCalls.some(
           (c) =>
             c.command === "update_config" &&
-            c.config?.home_galaxy_sweeps_per_day === 4 &&
+            c.config?.home_galaxy_sweeps_per_day === undefined &&
             c.config?.strategic_sweep_budget === 80 &&
             c.config?.strategic_sweep_min_interval_minutes === 90 &&
             c.config?.strategic_sweep_min_spacia === 3

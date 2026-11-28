@@ -10,6 +10,7 @@ import time
 
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
+from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, pick_due_worker_sweep_mode_locked
 from backend.runtime.bridge._sweep_need import check_auto_sweep_blocked_locked
 from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
@@ -138,6 +139,7 @@ def run_galaxy_sweep_worker_loop(
     if ctx.sweep_stop_event.wait(random.uniform(4.0, 12.0)):
         return
     next_idle_probe_mono = 0.0
+    last_logged_decision = ""
     while not ctx.sweep_stop_event.is_set():
         evaluate_operator_alerts(ctx)
         chosen_mode: str | None = None
@@ -152,6 +154,11 @@ def run_galaxy_sweep_worker_loop(
                 manual_home = bool(sw.get("home_manual_active"))
                 manual_uni = bool(sw.get("universe_manual_active"))
                 tut_scan_hold = _tutorial_fleet_scan_pending(ctx) and not (manual_home or manual_uni)
+                sv_status = sweep_value_decision_for_ctx(ctx, now_ts=now_ts)
+                sv_decision = str(sv_status.get("decision") or "")
+                if sv_decision and sv_decision != last_logged_decision and not (manual_home or manual_uni):
+                    last_logged_decision = sv_decision
+                    _LOGGER.info("sweep-value %s", sv_decision)
                 auto_blocked, _, _ = check_auto_sweep_blocked_locked(
                     ctx,
                     is_manual=manual_home or manual_uni,
