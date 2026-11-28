@@ -712,6 +712,7 @@ export interface StrategyConfigData {
   operator_alert_loss_min_resources?: number;
   operator_quiet_hours_utc?: string;
   quiet_hours_galaxy_hit_budget?: number;
+  gate_probation_minutes?: number;
   hot_planet_solar_temp_threshold?: number;
   min_free_fields_warning?: number;
   min_colony_fields?: number;
@@ -1565,6 +1566,21 @@ export interface BrowserRestartStatusData {
   last_error?: string | null;
 }
 
+export interface GateProbationData {
+  active?: boolean;
+  enabled?: boolean;
+  minutes?: number;
+  cleared_ts?: number | null;
+  until_ts?: number | null;
+  until_hhmm_utc?: string;
+  remaining_seconds?: number;
+  elapsed_seconds?: number | null;
+  label?: string;
+  reason?: string;
+  hostile_override_planet_ids?: number[];
+  [key: string]: any;
+}
+
 export interface BotControlPayload {
   paused?: boolean;
   mode_override?: string | null;
@@ -1576,6 +1592,9 @@ export interface BotControlPayload {
   resuming_from_gate?: boolean | null;
   resuming_started_ts?: number | null;
   resuming_until_ts?: number | null;
+  last_gate_cleared_ts?: number | null;
+  seconds_since_gate_cleared?: number | null;
+  gate_probation?: GateProbationData | null;
   space_pass_status?: SpacePassStatusPayload | null;
   specialization?: SpecializationStatusData | null;
   alien_status?: AlienStatusData | null;
@@ -3898,6 +3917,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "hits"
         },
         {
+          "key": "gate_probation_minutes",
+          "id": "cfg-gate_probation_minutes",
+          "title": "Post-Gate Probation Window (Minutes After Clear)",
+          "boundsLabel": "default: 45 · 0–240 min (0 = off)",
+          "description": "After gate_cleared, keep automation in quiet probation for this many minutes so P0 escapes and recalls, standing starbase saves, due research starts, and already-payable builds still run as usual while optional loops (galaxy sweeps, spying, raids, debris harvests, routine transports, loans, convoys, furnace throttles, and message hygiene) wait and filler wake uses the quiet-hours interval (300s). An open hostile attack alert overrides probation for that planet. Accepts integers 0 to 240 (0 disables).",
+          "control": "number",
+          "defaultValue": 45,
+          "min": 0,
+          "max": 240,
+          "step": 5,
+          "unit": "min"
+        },
+        {
           "key": "space_pass_status_enabled",
           "id": "cfg-space_pass_status_enabled",
           "title": "Daily Space Pass Status Check",
@@ -4259,6 +4291,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "operator_alert_loss_min_resources",
     "operator_quiet_hours_utc",
     "quiet_hours_galaxy_hit_budget",
+    "gate_probation_minutes",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
     "merchant_auto",
@@ -4391,6 +4424,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "operator_alert_idle_minutes": 60,
     "operator_alert_loss_min_resources": 1000000,
     "quiet_hours_galaxy_hit_budget": 300,
+    "gate_probation_minutes": 45,
     "merchant_pig_floor": 500000,
     "merchant_min_trade": 3000000,
     "merchant_spice_reserve": 2000000,
