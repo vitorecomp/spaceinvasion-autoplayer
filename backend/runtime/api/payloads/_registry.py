@@ -102,6 +102,9 @@ from backend.runtime.api.payloads.navigate import (
     PioneerPathPayload,
     PioneerTaskPayload,
     PioneerTierPayload,
+    ShopBalanceSnapshotPayload,
+    ShopClaimFreePayload,
+    ShopClaimReceivedPayload,
     ShopInspectPayload,
     ShopUpgradeItemPayload,
 )
@@ -323,6 +326,9 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     MissionConfirmControlPayload,
     MissionsInspectPayload,
     HomeCheckPayload,
+    ShopBalanceSnapshotPayload,
+    ShopClaimReceivedPayload,
+    ShopClaimFreePayload,
 )
 
 __all__ = ["PAYLOAD_MODELS"]
