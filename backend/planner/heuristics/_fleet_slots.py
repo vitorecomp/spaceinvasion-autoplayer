@@ -374,6 +374,7 @@ def _gate_station_tier(
         priority_resource_need=priority_resource_need,
         p1_transports=p1_transports,
         raid_s3_by_pid=raid_s3_by_pid,
+        yardstick=slots.yardstick,
         now_ts=ctx.ref_now,
     )
     return _gate_transfer_tier(
