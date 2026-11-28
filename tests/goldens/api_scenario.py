@@ -271,6 +271,29 @@ def _enable_inventory_inspect(server: FakeSpaceInvasionServer, _clock: FakeClock
     server.economy_inventory_loaded_html = None
 
 
+def _enable_populated_inventory_activate(server: FakeSpaceInvasionServer, _clock: FakeClock) -> None:
+    server.hostile_alerts = []
+    sq = server.sid
+    server.economy_inventory_loaded_html = (
+        "<center>"
+        "<div><div>multi production stock <span>Capacity 1/10</span></div><div><table><tbody><tr>"
+        '<td><table><tbody><tr><td colspan="4"><table><tbody><tr><td>Normal Multi Production</td></tr></tbody></table></td></tr>'
+        "<tr><td>Amount</td><td>factor</td><td>Duration</td><td></td></tr>"
+        '<tr class="nachricht hover-gray"><td>1</td><td>x5</td><td>1 D 00:00:00</td>'
+        f'<td><input class="form" onclick="location.href=\'indexInternal.es?sid={sq}&amp;action=internalEconomy&amp;enableProd=195721\';" type="button" value="activate"/></td></tr>'
+        "</tbody></table></td></tr></tbody></table></div></div>"
+        "<div><div>alien bonus stock <span>Capacity 2/10</span></div><div><table><tbody><tr>"
+        '<td><table><tbody><tr><td colspan="4"><table><tbody><tr><td>Alien Spice Cap</td></tr></tbody></table></td></tr>'
+        "<tr><td>amount</td><td>Bonus</td><td></td></tr>"
+        '<tr class="nachricht hover-gray"><td>1</td><td>+10%</td>'
+        f'<td><input class="form" onclick="location.href=\'indexInternal.es?sid={sq}&amp;action=internalEconomy&amp;enableAlienBonus=2898\';" type="button" value="activate"/></td></tr>'
+        '<tr class="nachricht hover-gray"><td>1</td><td>+30%</td>'
+        f'<td><input class="form" onclick="location.href=\'indexInternal.es?sid={sq}&amp;action=internalEconomy&amp;enableAlienBonus=2897\';" type="button" value="activate"/></td></tr>'
+        "</tbody></table></td></tr></tbody></table></div></div>"
+        "</center>"
+    )
+
+
 def build_config() -> StrategyConfig:
     # max_planets equals the colony count, so the live AI-Planner gate is open once a path exists.
     return StrategyConfig(
@@ -568,6 +591,11 @@ API_STEPS: tuple[ApiStep, ...] = (
         case="149s_inventory_inspect",
         command={"command": "inventory_inspect"},
         before=_enable_inventory_inspect,
+    ),
+    ApiStep(
+        case="149t_inventory_activate_dry",
+        command={"command": "inventory_activate", "item": "Alien Spice Cap +10%"},
+        before=_enable_populated_inventory_activate,
     ),
 )
 

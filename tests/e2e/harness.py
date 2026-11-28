@@ -2995,6 +2995,17 @@ class FakeWebElement:
                 self._driver._navigate_frame(target_frame, href)
             return
 
+        if (
+            tag_name == "input"
+            and str(self._tag.get("type") or "").lower() == "button"
+            and self._tag.find_parent(id="setting-multi") is not None
+        ):
+            onclick_raw = str(self._tag.get("onclick") or "")
+            m_href = re.search(r"location\.href\s*=\s*['\"]([^'\"]+)['\"]", onclick_raw)
+            if m_href and frame is not None:
+                self._driver._navigate_frame("F_Hauptframe", m_href.group(1))
+                return
+
         is_start_fleet_btn = (
             tag_name == "input"
             and str(self._tag.get("type") or "").lower() == "button"

@@ -90,16 +90,19 @@ from backend.runtime.api.payloads.intel import (
     ShipLedgerSummary,
     UniverseResearchMaxRow,
 )
+from backend.runtime.api.payloads.inventory import (
+    EcoOverviewTimersPayload,
+    InventoryActivatePayload,
+    InventoryInspectPayload,
+    InventoryStockRowPayload,
+    InventoryStockSectionPayload,
+)
 from backend.runtime.api.payloads.merchant import (
     MerchantStatusData,
     MerchantTradeResponse,
 )
 from backend.runtime.api.payloads.navigate import (
-    EcoOverviewTimersPayload,
     HomeCheckPayload,
-    InventoryInspectPayload,
-    InventoryStockRowPayload,
-    InventoryStockSectionPayload,
     MenuLinkItem,
     MenuRefreshPayload,
     MissionConfirmControlPayload,
@@ -258,6 +261,7 @@ __all__ = [
     "HomeCheckPayload",
     "HourlyProductionPoint",
     "InstanceEntryData",
+    "InventoryActivatePayload",
     "InventoryInspectPayload",
     "InventoryStockRowPayload",
     "InventoryStockSectionPayload",
