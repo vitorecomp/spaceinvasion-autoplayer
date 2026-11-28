@@ -49,7 +49,45 @@ def _render_shop_planet_select(active_planet_id: int, planet_ids: tuple[int, ...
     )
 
 
+def _render_live_retro_shop_resbar(active_planet_id: int, planet_ids: tuple[int, ...] = (12472, 12476)) -> str:
+    if not planet_ids:
+        return '<div id="resBar"></div>'
+    rows = []
+    for idx, pid in enumerate(planet_ids):
+        cls = ' class="bg-sel-grad-green"' if pid == active_planet_id else ""
+        coords = f"02:38{idx}:06"
+        url = f"indexInternal.es?action=internalShop&amp;sid=REDACTED&amp;newPlanet={pid}"
+        rows.append(
+            f"<tr{cls}>"
+            f'<td onclick="location.href=\'{url}\';"><img src="/img/p.png"/></td>'
+            f"<td onclick=\"location.href='{url}';\"> [{coords}] Planet {pid} </td>"
+            "</tr>"
+        )
+    active_idx = planet_ids.index(active_planet_id) if active_planet_id in planet_ids else 0
+    return (
+        '<div id="resBar">'
+        "<table onmouseover=\"document.getElementById('planet-chooser').style.display='block';\" "
+        "onmouseout=\"document.getElementById('planet-chooser').style.display='none';\">"
+        "<tbody>"
+        f'<tr><td><div class="ecoshadow chat_background"> 02:38{active_idx}:06 Planet {active_planet_id} </div></td></tr>'
+        '<tr><td><div style="position:relative;"><div id="planet-chooser" style="display:none;">'
+        f"<table><tbody>{''.join(rows)}</tbody></table>"
+        "</div></div></td></tr>"
+        "</tbody></table>"
+        f'<div style="display:none;">{_render_shop_planet_select(active_planet_id, planet_ids=planet_ids)}</div>'
+        "</div>"
+    )
+
+
 def _swap_shop_planet_html(html: str, new_pid: int, planet_ids: tuple[int, ...] = (12472, 12476)) -> str:
+    if 'id="resBar"' in html:
+        retro_bar = _render_live_retro_shop_resbar(new_pid, planet_ids=planet_ids)
+        return re.sub(
+            r'<div id="resBar">[\s\S]*?<form\b[^>]*\bname="fselect"[\s\S]*?</form></div></div>',
+            retro_bar,
+            html,
+            count=1,
+        )
     rep = _render_shop_planet_select(new_pid, planet_ids=planet_ids)
     return re.sub(r'<form\b[^>]*\bname="fselect"[\s\S]*?</form>', rep, html, count=1)
 
@@ -190,7 +228,14 @@ class _ShopTagElement:
         return str(val)
 
     def is_displayed(self) -> bool:
-        return "display:none" not in str(self._tag.get("style") or "").replace(" ", "").lower()
+        cur: Tag | None = self._tag
+        while isinstance(cur, Tag):
+            if cur.has_attr("hidden"):
+                return False
+            if "display:none" in str(cur.get("style") or "").replace(" ", "").lower():
+                return False
+            cur = cur.parent if isinstance(cur.parent, Tag) else None
+        return True
 
     def find_elements(self, _by: str, selector: str) -> list[_ShopTagElement]:
         out: list[_ShopTagElement] = []
@@ -221,7 +266,7 @@ class _ShopTagElement:
                 self._driver.frames["F_Hauptframe"]["html"] = _strip_shop_modals(
                     self._driver.frames["F_Hauptframe"]["html"]
                 )
-        elif self._kind.startswith("planet-option:"):
+        elif self._kind.startswith(("planet-option:", "chooser-planet:")):
             if self._driver.block_planet_switch_error:
                 raise ElementClickInterceptedException(self._driver.block_planet_switch_error)
             if self._driver.intercept_planet_until_reload and self._driver.shop_reloads < 2:
@@ -379,6 +424,7 @@ class _ShopClaimDriver:
         after_top_html: str | None = None,
         block_planet_switch_error: str | None = None,
         intercept_planet_until_reload: bool = False,
+        block_chooser_hover: bool = False,
         post_click_exc: BaseException | None = None,
         post_click_polls_before_exc: int = 1,
     ) -> None:
@@ -395,6 +441,8 @@ class _ShopClaimDriver:
         self.top_html = '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
         self.block_planet_switch_error = block_planet_switch_error
         self.intercept_planet_until_reload = intercept_planet_until_reload
+        self.block_chooser_hover = block_chooser_hover
+        self.native_hovers: list[str] = []
         self.post_click_exc = post_click_exc
         self.post_click_polls_before_exc = post_click_polls_before_exc
         self.claim_clicked = False
@@ -476,18 +524,38 @@ class _ShopClaimDriver:
         out: list[object] = []
         for node in soup.select(value):
             if isinstance(node, Tag):
-                kind = (
-                    "close-ctrl:close"
-                    if (
-                        node.has_attr("data-close")
-                        or node.has_attr("data-dismiss")
-                        or "close" in " ".join(str(x) for x in (node.get("class") or [])).lower()
-                        or " ".join(node.get_text(" ", strip=True).split()).lower() in ("close", "abort", "×")
-                    )
-                    else f"el:{node.name}"
+                oc = str(node.get("onclick") or "")
+                m_chooser = (
+                    re.search(r"newplanet=(\d+)", oc, re.IGNORECASE)
+                    if node.find_parent(id="planet-chooser") is not None
+                    else None
                 )
+                if m_chooser is not None:
+                    kind = f"chooser-planet:{int(m_chooser.group(1))}"
+                elif (
+                    node.has_attr("data-close")
+                    or node.has_attr("data-dismiss")
+                    or "close" in " ".join(str(x) for x in (node.get("class") or [])).lower()
+                    or " ".join(node.get_text(" ", strip=True).split()).lower() in ("close", "abort", "×")
+                ):
+                    kind = "close-ctrl:close"
+                else:
+                    kind = f"el:{node.name}"
                 out.append(_ShopTagElement(self, frame_key, kind, node))
         return out
+
+    def execute(self, driver_command: str, params: dict[str, object] | None = None) -> None:
+        if driver_command == "moveToElement" and isinstance(params, dict):
+            el = params.get("element")
+            if isinstance(el, _ShopTagElement):
+                cls_s = " ".join(str(x) for x in (el._tag.get("class") or []))
+                self.native_hovers.append(cls_s or el._kind)
+                if not self.block_chooser_hover and self.current_frame == "F_Hauptframe":
+                    soup = BeautifulSoup(self.frames["F_Hauptframe"]["html"], "html.parser")
+                    pc = soup.find(id="planet-chooser")
+                    if isinstance(pc, Tag):
+                        pc["style"] = "display:block;"
+                        self.frames["F_Hauptframe"]["html"] = str(soup)
 
     def find_element(self, by: str, value: str) -> object:
         if value in ("F_Navi", "F_Hauptframe"):
@@ -1017,3 +1085,79 @@ def test_shop_claim_free_refuses_bad_item_gates_pause_and_hostile_zero_browser_c
         with pytest.raises(UniverseMismatchError):
             br_mm.handle_command({"command": "shop_claim_free", "item": "black_friday_gift"})
         assert fac_mm.calls == 0 and drv_mm.native_clicks == []
+
+
+def test_shop_claim_free_live_retro_hidden_fselect_uses_planet_chooser_and_fails_loudly_when_blocked(
+    pg_dsn: str,
+) -> None:
+    from backend.parsing.missions import parse_header_planet_options
+
+    registry = build_command_registry()
+    retro_initial = _LIVE_CAPTURE_OFFERS_HTML.replace(_SHOP_HEADER_FSELECT, _render_live_retro_shop_resbar(12472))
+    retro_after = _AFTER_BF_CLAIMED_HTML.replace(_SHOP_HEADER_FSELECT, _render_live_retro_shop_resbar(12472))
+
+    # 1) Live RETRO DOM (<div style="display:none;"><form name="fselect"> + #planet-chooser):
+    #    hovers .chat_background and clicks #planet-chooser td[onclick] cleanly without false UNVERIFIED alerts.
+    drv_ok = _ShopClaimDriver(initial_shop_html=retro_initial, after_claim_html=retro_after)
+    lim_ok = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    with _open_bridge(pg_dsn, client=GameBrowserClient(drv_ok, page_limiter=lim_ok), limiter=lim_ok) as (br_ok, _fo):
+        res_ok = registry.dispatch(
+            br_ok._facade,
+            {"command": "shop_claim_free", "item": "black_friday_gift", "dry_run": False},
+            browser_lock=_TrackingLock(),
+        )
+        assert res_ok["ok"] is True and res_ok["cleanup_ok"] is True and res_ok["planet_switch_verified"] is True
+        assert res_ok["cleanup_method"] == "frame_reload" and res_ok["critical_alert"] is False
+        assert res_ok["warning"] == ""
+        assert any("chat_background" in h for h in drv_ok.native_hovers)
+        assert ("F_Hauptframe", "chooser-planet:12476") in drv_ok.native_clicks
+        assert ("F_Hauptframe", "chooser-planet:12472") in drv_ok.native_clicks
+        assert drv_ok.active_planet_id == 12472
+
+    # 2) Same live RETRO DOM when #planet-chooser hover is blocked & <form name="fselect"> is display:none ->
+    #    refuses hidden <select> fake-click and fails loudly (ok=False, critical_alert=True, CRITICAL UNVERIFIED).
+    drv_hid = _ShopClaimDriver(
+        initial_shop_html=retro_initial,
+        after_claim_html=retro_after,
+        block_chooser_hover=True,
+    )
+    lim_hid = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    with _open_bridge(
+        pg_dsn, client=GameBrowserClient(drv_hid, page_limiter=lim_hid), limiter=lim_hid, last_state=_sample_state()
+    ) as (br_h, _fh):
+        res_h = registry.dispatch(
+            br_h._facade,
+            {"command": "shop_claim_free", "item": "black_friday_gift", "dry_run": False},
+            browser_lock=_TrackingLock(),
+        )
+        assert res_h["ok"] is False and res_h["cleanup_ok"] is False and res_h["planet_switch_verified"] is False
+        assert res_h["critical_alert"] is True
+        assert "CRITICAL" in str(res_h["warning"]) and "UNVERIFIED" in str(res_h["warning"])
+        assert br_h.ctx.active_planet_confirmed is False
+
+    # 3) Chooser cell click intercepted -> loud CRITICAL + UNVERIFIED as before.
+    drv_int = _ShopClaimDriver(
+        initial_shop_html=retro_initial,
+        after_claim_html=retro_after,
+        block_planet_switch_error="ElementClickInterceptedException: overlay intercepts #planet-chooser cell",
+    )
+    lim_int = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    with _open_bridge(pg_dsn, client=GameBrowserClient(drv_int, page_limiter=lim_int), limiter=lim_int) as (br_i, _fi):
+        res_i = registry.dispatch(
+            br_i._facade,
+            {"command": "shop_claim_free", "item": "black_friday_gift", "dry_run": False},
+            browser_lock=_TrackingLock(),
+        )
+        assert res_i["ok"] is False and res_i["planet_switch_verified"] is False and res_i["critical_alert"] is True
+
+    # 4) Parser fallback skips form[name="fleet"] target selects and parses #planet-chooser when fselect is absent.
+    chooser_only_html = (
+        '<form name="fleet"><select name="planet"><option value="999">Fleet Target</option></select></form>'
+        + re.sub(
+            r'<div style="display:none;"><form\b[^>]*\bname="fselect"[\s\S]*?</form></div>',
+            "",
+            _render_live_retro_shop_resbar(12476),
+        )
+    )
+    parsed_opts = parse_header_planet_options(chooser_only_html)
+    assert [(o.planet_id, o.selected) for o in parsed_opts] == [(12472, False), (12476, True)]
