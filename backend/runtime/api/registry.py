@@ -10,6 +10,7 @@ from typing import Any, Generic, TypeVar, Union, get_args, get_origin, get_type_
 
 from backend.core.catalog.json_sanitize import PreSanitizedJsonDict, sanitize_json_tree
 from backend.core.page_purpose import RANK_COMMAND, page_purpose
+from backend.runtime._lock_timing import current_browser_cmd_timing, timed_cmd_phase
 from backend.runtime.api.validation import (
     ApiRequestError,
     FieldBounds,
@@ -124,24 +125,28 @@ class CommandRegistry(Generic[B]):
         needs_browser_now = (
             bool(spec.needs_browser_fn(parsed_params)) if spec.needs_browser_fn is not None else spec.needs_browser
         )
+        if (cmd_rec := current_browser_cmd_timing()) is not None:
+            cmd_rec.cmd = cmd
+            cmd_rec.is_browser_cmd = bool(needs_browser_now)
         lock_ctx: AbstractContextManager[object] = (
             browser_lock if (needs_browser_now and browser_lock is not None) else nullcontext()
         )
-        with lock_ctx, page_purpose(cmd, rank=RANK_COMMAND):
+        with lock_ctx, page_purpose(cmd, rank=RANK_COMMAND), timed_cmd_phase("handler_s"):
             result = spec.handler(bridge, parsed_params)
 
-        if isinstance(result, PreSanitizedJsonDict):
-            if "ok" in result and "command" in result:
-                return result
-            out = PreSanitizedJsonDict(result)
-            out.setdefault("ok", True)
-            out.setdefault("command", cmd)
-            return out
-        shaped: dict[str, object] = dict(result)
-        shaped.setdefault("ok", True)
-        shaped.setdefault("command", cmd)
-        sanitized: dict[str, object] = sanitize_json_tree(shaped)
-        return sanitized
+        with timed_cmd_phase("post_serialize_s"):
+            if isinstance(result, PreSanitizedJsonDict):
+                if "ok" in result and "command" in result:
+                    return result
+                out = PreSanitizedJsonDict(result)
+                out.setdefault("ok", True)
+                out.setdefault("command", cmd)
+                return out
+            shaped: dict[str, object] = dict(result)
+            shaped.setdefault("ok", True)
+            shaped.setdefault("command", cmd)
+            sanitized: dict[str, object] = sanitize_json_tree(shaped)
+            return sanitized
 
 
 def command(
