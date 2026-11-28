@@ -102,20 +102,6 @@ def idle_shipyard_planet_ids(state: GameStateCmdLike) -> frozenset[int]:
     return frozenset(pid for pid, model in models.items() if pid > 0 and not model.is_busy)
 
 
-def _ai_tick_rank(
-    act: PlannedActionCmdLike,
-    built_pids: set[int],
-    idle_shipyard_pids: frozenset[int] = frozenset(),
-    waiting_raid_coords: frozenset[str] = frozenset(),
-) -> tuple[int, int, int, float, int]:
-    return ai_tick_rank_key(
-        act,
-        built_pids,
-        idle_shipyard_pids=idle_shipyard_pids,
-        waiting_raid_coords=waiting_raid_coords,
-    )
-
-
 def next_build_streak(act: PlannedActionCmdLike, current_streak: int) -> int:
     """Update consecutive ``PARALLEL_BUILD_KINDS`` streak after an executed/attempted pick; P0 never counts."""
     if _PRIO_RANK.get(str(act.priority or "").upper(), 9) == 0:
@@ -136,6 +122,8 @@ def pick_next_ready_action(
     reserve_raid_slot: bool = False,
     hostile_locked_pids: frozenset[int] = frozenset(),
     hostile_locked_coords: frozenset[str] = frozenset(),
+    state: GameStateCmdLike | None = None,
+    recycle_floor_rph: float | None = None,
 ) -> PlannedAction | None:
     """Select the next executable, unattempted action for the current tick."""
     candidates = [a for a in cur_actions if a.executable_now and action_dedup_key(a) not in attempted]
@@ -165,10 +153,13 @@ def pick_next_ready_action(
     waiting_raids = collect_waiting_raid_coords(cur_actions)
     p0_candidates = [a for a in candidates if _PRIO_RANK.get(str(a.priority or "").upper(), 9) == 0]
     if p0_candidates:
-        return (
-            p0_candidates[0]
-            if not is_ai_planner
-            else min(p0_candidates, key=lambda act: _ai_tick_rank(act, built_pids, idle_shipyard_pids, waiting_raids))
+        if not is_ai_planner:
+            return p0_candidates[0]
+        return min(
+            p0_candidates,
+            key=lambda a: ai_tick_rank_key(
+                a, built_pids, idle_shipyard_pids=idle_shipyard_pids, waiting_raid_coords=waiting_raids
+            ),
         )
     if reserve_raid_slot:
         raid_candidates = [a for a in candidates if a.kind == "ATTACK"]
@@ -181,7 +172,17 @@ def pick_next_ready_action(
             pool = non_builds
     if not is_ai_planner:
         return pool[0]
-    return min(pool, key=lambda act: _ai_tick_rank(act, built_pids, idle_shipyard_pids, waiting_raids))
+    return min(
+        pool,
+        key=lambda a: ai_tick_rank_key(
+            a,
+            built_pids,
+            idle_shipyard_pids=idle_shipyard_pids,
+            waiting_raid_coords=waiting_raids,
+            recycle_floor_rph=recycle_floor_rph,
+            state=state,
+        ),
+    )
 
 
 def sync_active_planet_economy(
