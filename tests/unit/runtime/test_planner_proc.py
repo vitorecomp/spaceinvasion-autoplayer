@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import json
 import os
 from pathlib import Path
 import queue
@@ -18,6 +19,7 @@ from backend.db.store import DatabaseStore
 from backend.runtime.bridge.bridge import GameApiBridge
 
 REPO_ROOT_DIR = Path(__file__).resolve().parents[3]
+_PLANNER_PROC_DB_DSN_ENV = "SPACEINVASION_PLANNER_PROC_DB_DSN"
 
 
 def _make_empire_state(num_planets: int = 4) -> GameState:
@@ -102,6 +104,7 @@ def tracked_popen(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, object]
     procs: list[subprocess.Popen[bytes]] = []
     cmds: list[list[str]] = []
     envs: list[dict[str, str]] = []
+    stdins: list[bytes] = []
     spawned_q: queue.Queue[subprocess.Popen[bytes]] = queue.Queue()
     progress_q: queue.Queue[str] = queue.Queue()
 
@@ -110,10 +113,21 @@ def tracked_popen(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, object]
         cmd_list = [str(x) for x in raw_cmd] if isinstance(raw_cmd, (list, tuple)) else [str(raw_cmd)]
         raw_env = kwargs.get("env")
         env_map = {str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {}
+        raw_stdin = kwargs.get("stdin")
+        stdin_bytes = b""
+        if raw_stdin is not None:
+            try:
+                pos = raw_stdin.tell()  # type: ignore[attr-defined]
+                raw_stdin.seek(0)  # type: ignore[attr-defined]
+                stdin_bytes = bytes(raw_stdin.read())  # type: ignore[attr-defined]
+                raw_stdin.seek(pos)  # type: ignore[attr-defined]
+            except (AttributeError, OSError):
+                stdin_bytes = b""
         proc = real_popen(*args, **kwargs)  # type: ignore[call-overload]
         procs.append(proc)
         cmds.append(cmd_list)
         envs.append(env_map)
+        stdins.append(stdin_bytes)
         spawned_q.put(proc)
         return proc
 
@@ -122,6 +136,7 @@ def tracked_popen(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, object]
         "procs": procs,
         "cmds": cmds,
         "envs": envs,
+        "stdins": stdins,
         "spawned_q": spawned_q,
         "progress_q": progress_q,
     }
@@ -401,6 +416,203 @@ def test_ai_bootstrap_and_memory_fallback_run_in_spawned_child(
         assert co_resp["ok"] is True
         _join_active_planner_threads(mem_bridge, timeout_s=30.0)
         assert len(tracked_popen["procs"]) == 2  # type: ignore[arg-type]
+        assert mem_bridge.handle_command({"command": "config_optimizer_get"})["active"]["run_id"] == 1
+    finally:
+        mem_bridge.close()
+
+
+_SEAM_SITECUSTOMIZE_CODE = """\
+import json
+import os
+
+from backend.core import model as _core_model
+from backend.db.store import DatabaseStore
+
+_CAPTURE_PATH = os.environ.get("SI_TEST_DSN_CAPTURE", "")
+_TARGET_DSN = os.environ.get("SI_TEST_FAKE_DSN", "")
+_REAL_DSN = os.environ.get("SI_TEST_REAL_DSN", "")
+_ENV_KEY = os.environ.get("SI_TEST_DSN_ENV_KEY", "")
+
+
+def _record(event):
+    if not _CAPTURE_PATH:
+        return
+    with open(_CAPTURE_PATH, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(event) + "\\n")
+
+
+_orig_gs_from_dict = _core_model.game_state_from_dict
+
+
+def _wrapped_gs_from_dict(raw):
+    _record({"stage": "job_start", "env_present": _ENV_KEY in os.environ, "pid": os.getpid()})
+    return _orig_gs_from_dict(raw)
+
+
+_core_model.game_state_from_dict = _wrapped_gs_from_dict
+
+_orig_from_dsn_cm = DatabaseStore.__dict__["from_dsn"]
+
+
+@classmethod
+def _wrapped_from_dsn(cls, dsn, *args, **kwargs):
+    _record({"stage": "from_dsn", "dsn": dsn, "env_present": _ENV_KEY in os.environ, "pid": os.getpid()})
+    if _TARGET_DSN and dsn == _TARGET_DSN and _REAL_DSN:
+        return _orig_from_dsn_cm.__func__(cls, _REAL_DSN, *args, **kwargs)
+    if os.environ.get("SI_TEST_FAIL_ON_FROM_DSN") == "1":
+        raise RuntimeError(f"Simulated PG auth/connect failure for {dsn}")
+    return _orig_from_dsn_cm.__func__(cls, dsn, *args, **kwargs)
+
+
+DatabaseStore.from_dsn = _wrapped_from_dsn
+"""
+
+
+def _install_child_dsn_seam(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    fake_dsn: str,
+    real_pg_dsn: str = "",
+    fail_on_from_dsn: bool = False,
+) -> Path:
+    seam_dir = tmp_path / "child_seam"
+    seam_dir.mkdir(parents=True, exist_ok=True)
+    (seam_dir / "sitecustomize.py").write_text(_SEAM_SITECUSTOMIZE_CODE, encoding="utf-8")
+    capture_path = tmp_path / "dsn_capture.jsonl"
+    monkeypatch.setenv("PYTHONPATH", f"{seam_dir}{os.pathsep}{REPO_ROOT_DIR}")
+    monkeypatch.setenv("SI_TEST_DSN_CAPTURE", str(capture_path))
+    monkeypatch.setenv("SI_TEST_FAKE_DSN", fake_dsn)
+    monkeypatch.setenv("SI_TEST_REAL_DSN", real_pg_dsn)
+    monkeypatch.setenv("SI_TEST_DSN_ENV_KEY", _PLANNER_PROC_DB_DSN_ENV)
+    monkeypatch.setenv("SI_TEST_FAIL_ON_FROM_DSN", "1" if fail_on_from_dsn else "0")
+    return capture_path
+
+
+def _patch_bridge_postgres_url(monkeypatch: pytest.MonkeyPatch, bridge: GameApiBridge, dsn: str) -> None:
+    assert bridge.ctx.db is not None
+    db_obj = bridge.ctx.db
+    orig_prop = type(db_obj).postgres_url
+    monkeypatch.setattr(
+        type(db_obj),
+        "postgres_url",
+        property(lambda self: dsn if self is db_obj else (orig_prop.fget(self) if orig_prop.fget else "")),
+    )
+
+
+def _read_seam_events(capture_path: Path) -> list[dict[str, object]]:
+    if not capture_path.is_file():
+        return []
+    return [json.loads(line) for line in capture_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_escaped_pg_password_reaches_child_persistence_via_env_not_request_file(
+    tmp_path: Path, pg_dsn: str, tracked_popen: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    escaped_dsn = "postgresql://spaceinvasion:p%40ss%23word%2F1%3A2%253+x@db.example:5433/si"
+    capture_path = _install_child_dsn_seam(tmp_path, monkeypatch, fake_dsn=escaped_dsn, real_pg_dsn=pg_dsn)
+    bridge = _make_bridge(tmp_path, pg_dsn, num_planets=4)
+    _patch_bridge_postgres_url(monkeypatch, bridge, escaped_dsn)
+    # Name-override env vars must never alter the DSN forwarded to child persistence.
+    monkeypatch.setenv("SPACEINVASION_DB_NAME", "other_ignored_db")
+    try:
+        resp = bridge.handle_command(
+            {
+                "command": "config_optimizer_run",
+                "sync": False,
+                "refresh": False,
+                "auto_replan_ai": True,
+                "params": {"catalogue_grid_size": 150, "ga_population_size": 6, "ga_generations": 3},
+            }
+        )
+        assert resp["ok"] is True
+        _join_active_planner_threads(bridge, timeout_s=60.0)
+        assert _PLANNER_PROC_DB_DSN_ENV not in os.environ
+
+        status = bridge.handle_command({"command": "planner_jobs_status"})
+        assert status["config_optimizer_job"]["status"] == "completed", status["config_optimizer_job"]
+        assert status["ai_planner_job"]["status"] == "completed", status["ai_planner_job"]
+
+        envs: list[dict[str, str]] = tracked_popen["envs"]  # type: ignore[assignment]
+        stdins: list[bytes] = tracked_popen["stdins"]  # type: ignore[assignment]
+        assert len(envs) == 2 and len(stdins) == 2
+        for env in envs:
+            assert env.get(_PLANNER_PROC_DB_DSN_ENV) == escaped_dsn
+        for stdin_bytes in stdins:
+            stdin_text = stdin_bytes.decode("utf-8")
+            stdin_obj = json.loads(stdin_text)
+            assert "db_dsn" not in stdin_obj
+            for secret_tok in ("p%40ss", "p@ss", "%23word", "%253+x", "db.example"):
+                assert secret_tok not in stdin_text
+
+        events = _read_seam_events(capture_path)
+        job_starts = [ev for ev in events if ev.get("stage") == "job_start"]
+        from_dsn_calls = [ev for ev in events if ev.get("stage") == "from_dsn"]
+        assert len(job_starts) >= 2
+        assert all(ev.get("env_present") is False for ev in job_starts)
+        assert len(from_dsn_calls) == 2
+        assert [ev.get("dsn") for ev in from_dsn_calls] == [escaped_dsn, escaped_dsn]
+        assert all(ev.get("env_present") is False for ev in from_dsn_calls)
+        assert bridge.handle_command({"command": "config_optimizer_get"})["active"]["run_id"] >= 1
+        assert bridge.handle_command({"command": "ai_planner_get"})["has_plan"] is True
+    finally:
+        bridge.close()
+
+
+def test_planner_proc_child_error_redacts_escaped_dsn_and_empty_dsn_clears_env(
+    tmp_path: Path, pg_dsn: str, tracked_popen: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    escaped_dsn = "postgresql://spaceinvasion:p%40ss%23word%2F1%3A2%253+x@db.example:5433/si"
+    capture_path = _install_child_dsn_seam(tmp_path, monkeypatch, fake_dsn="", fail_on_from_dsn=True)
+    bridge = _make_bridge(tmp_path, pg_dsn, num_planets=4)
+    _patch_bridge_postgres_url(monkeypatch, bridge, escaped_dsn)
+    try:
+        resp = bridge.handle_command(
+            {
+                "command": "config_optimizer_run",
+                "sync": False,
+                "refresh": False,
+                "auto_replan_ai": False,
+                "params": {"catalogue_grid_size": 120, "ga_population_size": 6, "ga_generations": 3},
+            }
+        )
+        assert resp["ok"] is True
+        _join_active_planner_threads(bridge, timeout_s=45.0)
+        job = bridge.handle_command({"command": "planner_jobs_status"})["config_optimizer_job"]
+        assert job["status"] == "error", job
+        err = str(job.get("error") or "")
+        assert "spaceinvasion:***@db.example:5433/si" in err
+        for secret_tok in ("p%40ss", "p@ss", "%23word", "%253+x"):
+            assert secret_tok not in err
+    finally:
+        bridge.close()
+
+    # Empty/absent DSN on parent omits/clears child env var and persists inline in memory.
+    mem_dir = tmp_path / "mem_empty_dsn"
+    mem_dir.mkdir(parents=True, exist_ok=True)
+    mem_bridge = _make_bridge(mem_dir, pg_dsn, num_planets=3)
+    if mem_bridge.ctx.db is not None:
+        mem_bridge.ctx.db.close()
+    mem_bridge.ctx.db = None
+    mem_bridge.ctx.resolved_postgres_url = ""
+    monkeypatch.setenv(_PLANNER_PROC_DB_DSN_ENV, escaped_dsn)
+    try:
+        before_calls = len([ev for ev in _read_seam_events(capture_path) if ev.get("stage") == "from_dsn"])
+        resp2 = mem_bridge.handle_command(
+            {
+                "command": "config_optimizer_run",
+                "sync": False,
+                "refresh": False,
+                "auto_replan_ai": False,
+                "params": {"catalogue_grid_size": 120, "ga_population_size": 6, "ga_generations": 3},
+            }
+        )
+        assert resp2["ok"] is True
+        _join_active_planner_threads(mem_bridge, timeout_s=45.0)
+        envs: list[dict[str, str]] = tracked_popen["envs"]  # type: ignore[assignment]
+        assert _PLANNER_PROC_DB_DSN_ENV not in envs[-1]
+        after_calls = len([ev for ev in _read_seam_events(capture_path) if ev.get("stage") == "from_dsn"])
+        assert after_calls == before_calls
         assert mem_bridge.handle_command({"command": "config_optimizer_get"})["active"]["run_id"] == 1
     finally:
         mem_bridge.close()

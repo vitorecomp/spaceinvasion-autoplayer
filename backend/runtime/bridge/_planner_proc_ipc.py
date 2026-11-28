@@ -14,7 +14,7 @@ import time
 from typing import BinaryIO
 
 from backend.core.coercion import coerce_int
-from backend.core.env import get_env, get_process_env, scrub_configured_webhook
+from backend.core.env import PLANNER_PROC_DB_DSN_ENV, get_env, get_process_env, scrub_configured_webhook
 from backend.db.dsn import redact_db_url
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
@@ -50,7 +50,7 @@ def resolve_planner_child_mem_mb() -> int:
     return max(0, parsed)
 
 
-def build_planner_child_env() -> dict[str, str]:
+def build_planner_child_env(db_dsn: str = "") -> dict[str, str]:
     """Build single-thread BLAS / bounded-arena subprocess environment."""
     env = get_process_env()
     for key, value in _SINGLE_THREAD_BLAS_ENV:
@@ -61,6 +61,11 @@ def build_planner_child_env() -> dict[str, str]:
         env["PYTHONPATH"] = repo_root
     elif repo_root not in existing_pp.split(os.pathsep):
         env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{existing_pp}"
+    eff_dsn = str(db_dsn or "").strip()
+    if eff_dsn:
+        env[PLANNER_PROC_DB_DSN_ENV] = eff_dsn
+    else:
+        env.pop(PLANNER_PROC_DB_DSN_ENV, None)
     return env
 
 
@@ -324,7 +329,7 @@ def run_planner_job_in_subprocess(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             cwd=str(REPO_ROOT_DIR),
-            env=build_planner_child_env(),
+            env=build_planner_child_env(db_dsn=resolve_planner_db_dsn(ctx)),
             pass_fds=(res_w, cancel_r),
         )
         req_file.close()
