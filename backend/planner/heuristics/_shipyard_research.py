@@ -211,7 +211,8 @@ def _build_fleet_research_candidate(
     r_name = str(r_info.get("name") or rk)
     offer = research_offers.get(rk)
 
-    if offer is not None and catalog.safe_optional_int(offer.target_level, None) == next_lvl:
+    use_offer = offer is not None and not bool(offer.active) and not offer.cost.is_zero()
+    if use_offer and offer is not None and catalog.safe_optional_int(offer.target_level, None) == next_lvl:
         cost = offer.cost
         can_offer = bool(offer.can_research)
         raw_href = _safe_strategy_str(offer.research_href) or None

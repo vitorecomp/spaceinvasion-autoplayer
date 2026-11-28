@@ -194,7 +194,12 @@ def _manual_research_cost_and_dur(
     step_lvl = eff_cur + 1
     sim_r_lvl[rid] = step_lvl
     r_off = next((o for o in (state.research_offers or ()) if o.research_key == rkey), None)
-    if r_off is not None and coerce_optional_int(r_off.target_level, None) == step_lvl and not r_off.cost.is_zero():
+    if (
+        r_off is not None
+        and not bool(r_off.active)
+        and coerce_optional_int(r_off.target_level, None) == step_lvl
+        and not r_off.cost.is_zero()
+    ):
         cost = r_off.cost
     else:
         cost = _res_from_cost_dict(research_level_stats(r_info, step_lvl).get("cost"))

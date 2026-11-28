@@ -116,7 +116,11 @@ def plan_spy_safety_research_action(
         ),
         None,
     )
-    offer_cost = _as_resources(matching_offer.cost) if matching_offer is not None else Resources()
+    offer_cost = (
+        _as_resources(matching_offer.cost)
+        if (matching_offer is not None and not bool(matching_offer.active))
+        else Resources()
+    )
     cost = (
         offer_cost
         if not offer_cost.is_zero()
