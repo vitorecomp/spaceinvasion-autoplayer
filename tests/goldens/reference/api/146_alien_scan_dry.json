@@ -56,6 +56,7 @@
   },
   "alien_partial": false,
   "command": "alien_scan",
+  "enemy_spy_watch_active": false,
   "hole_count": 2,
   "holes": [
    {
@@ -90,6 +91,7 @@
    }
   ],
   "holes_partial": false,
-  "ok": true
+  "ok": true,
+  "seconds_since_last_valid_home_observation": 60.0
  }
 }

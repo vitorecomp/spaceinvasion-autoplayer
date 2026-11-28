@@ -47,6 +47,7 @@
   },
   "command": "escape_flight",
   "dry_run": true,
+  "enemy_spy_watch_active": false,
   "executed": false,
   "html": "<html><body><form id=\"fav_form\" action=\"indexInternal.es?action=internalFleet&sid=REDACTED\" method=\"POST\"><input type=\"submit\" value=\"Save Fav\"/></form><form id=\"send_fleet_form\" action=\"indexInternal.es?action=internalSendFleet&step=launch&sid=REDACTED\" method=\"POST\"><label><input type=\"radio\" name=\"speed\" value=\"1\"/> 10%</label><label><input type=\"radio\" name=\"speed\" value=\"10\" checked=\"checked\"/> 100%</label><label><input type=\"radio\" id=\"mission_1\" name=\"mission\" value=\"1\"/> Attack</label><label><input type=\"radio\" id=\"mission_2\" name=\"mission\" value=\"2\"/> Recycle</label><label><input type=\"radio\" id=\"mission_3\" name=\"mission\" value=\"3\"/> Transport</label><label><input type=\"radio\" id=\"mission_5\" name=\"mission\" value=\"5\"/> Escape flight</label><label><input type=\"radio\" id=\"mission_6\" name=\"mission\" value=\"6\"/> Spying</label><input type=\"text\" name=\"roheisen\" value=\"0\"/><input type=\"text\" name=\"metall\" value=\"0\"/><input type=\"text\" name=\"kryptonit\" value=\"0\"/><input type=\"text\" name=\"spice\" value=\"0\"/><input type=\"submit\" value=\"Launch Fleet\"/></form></body></html>",
   "inspection": {
@@ -135,6 +136,7 @@
   "origin_coords": "03:120:07",
   "origin_planet_id": 20001,
   "page_text": "10% 100% Attack Recycle Transport Escape flight Spying",
+  "seconds_since_last_valid_home_observation": 0.0,
   "validated": true,
   "validation_error": null
  }

@@ -10,6 +10,7 @@
  "response": {
   "action": "internalUniverse",
   "command": "missions_inspect",
+  "enemy_spy_watch_active": false,
   "html_bytes": 563,
   "ok": true,
   "panel_html": "<div class=\"menu-panel\" id=\"uni-tab-missions\" style=\"display: block; max-height: 0px;\"><table><tbody><tr><td class=\"rahmen\"><span>Missions in the BITMEUP network</span></td></tr><tr><td class=\"chat_background\"><div id=\"uni-quests\"><div class=\"bmu-me-missions\"><div class=\"bmu-q-bar\">Choose a mission! \u00b7 250 Bits</div><div class=\"bmu-q-card\" data-b64=\"REDACTED\" data-token=\"REDACTED\"><a href=\"https://bmu.example/quests?sid=REDACTED&amp;key=REDACTED&amp;token=REDACTED&amp;auth=REDACTED\">Debris Harvest 20 Bits</a></div></div></div></td></tr></tbody></table></div>",
@@ -101,6 +102,7 @@
    "sid",
    "token"
   ],
+  "seconds_since_last_valid_home_observation": 0.0,
   "tab": "Missions",
   "timed_out": false,
   "title": "Missions in the BITMEUP network"

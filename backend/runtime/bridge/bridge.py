@@ -15,6 +15,7 @@ from backend.runtime.bridge._context import BridgeContext, ClientFactory
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import sanitize_json_dict
+from backend.runtime.bridge._hostile_lifecycle import apply_home_observation_fields
 from backend.runtime.bridge._ledgers_plan_eval import record_boot_event
 from backend.runtime.bridge._snapshot_rebuilder import (
     configure_snapshot_rebuild_interval,
@@ -215,8 +216,8 @@ class ModularGameApiBridge:
         """Dispatch a `POST /command` JSON payload via `CommandRegistry` with lock-aware locking."""
         raw_cmd = payload.get("command") if isinstance(payload, Mapping) else None
         cmd_norm = raw_cmd.strip().lower() if isinstance(raw_cmd, str) else ""
+        spec = self.registry.get(cmd_norm) if cmd_norm else None
         if cmd_norm and is_universe_mismatch_blocked(self.ctx) and cmd_norm != "bot_control":
-            spec = self.registry.get(cmd_norm)
             if spec is not None and (spec.needs_browser or spec.mutates):
                 raise_if_automation_blocked(self.ctx)
         if (
@@ -230,6 +231,11 @@ class ModularGameApiBridge:
         resp = self.registry.dispatch(self._facade, payload, browser_lock=self.ctx.tracked_browser_lock)
         if cmd_norm in ("plan", "tick_once"):
             self.planner_jobs.maybe_trigger_ai_drift_replan()
+        if spec is not None and spec.needs_browser and isinstance(resp, Mapping):
+            if isinstance(resp, PreSanitizedJsonDict):
+                apply_home_observation_fields(resp, self.ctx)
+                return resp
+            return sanitize_json_dict(apply_home_observation_fields(dict(resp), self.ctx))
         return resp if isinstance(resp, PreSanitizedJsonDict) else sanitize_json_dict(resp)
 
     def publish_snapshot(self) -> PublishedBridgeSnapshot:
