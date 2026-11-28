@@ -21,7 +21,13 @@ from backend.runtime.bridge._intel_messages import (
 )
 from backend.runtime.bridge._intel_messages_ops import sync_session_main_window_handle
 from backend.runtime.bridge._ledgers_universe import get_universe_status
-from backend.runtime.bridge._message_budget import MessageSyncBudget, create_message_sync_budget
+from backend.runtime.bridge._message_budget import (
+    OVERDUE_FLEET_CATCHUP_MAX_SECONDS,
+    MessageSyncBudget,
+    create_message_sync_budget,
+    is_overdue_fleet_catchup_active,
+    update_and_check_recent_recycle_fleet,
+)
 from backend.runtime.bridge._message_hygiene import (
     can_open_secondary_folder,
     clear_pending_battle_sync,
@@ -61,6 +67,22 @@ def _is_rubble_goal_open(ctx: BridgeContext) -> bool:
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.debug("Failed to check Rubblefields Space Pass goal state", exc_info=True)
         return False
+
+
+def is_overdue_fleet_sync_due(
+    ctx: BridgeContext,
+    state: GameState | None,
+    *,
+    now_mono: float | None = None,
+) -> bool:
+    """Return True when unread `fleet` messages exist and the 30m/60m `fleet` cooldown has elapsed."""
+    if state is None:
+        return False
+    now = time.monotonic() if now_mono is None else float(now_mono)
+    if safe_api_int((state.unread_messages or {}).get("fleet", 0), 0) <= 0:
+        return False
+    rubble_or_recycle = _is_rubble_goal_open(ctx) or update_and_check_recent_recycle_fleet(ctx, state, now_mono=now)
+    return folder_cooldown_elapsed(ctx, "fleet", now_mono=now, rubble_goal_open=rubble_or_recycle)
 
 
 def _open_and_ingest_folder(
@@ -265,6 +287,27 @@ def _sync_due_primary_folders(
     return total_ingested, any_deleted, last_post_html
 
 
+def _resolve_sync_folders_for_tick(
+    ctx: BridgeContext,
+    state: GameState,
+    unread_map: Mapping[str, int],
+    *,
+    now: float,
+    force: bool,
+) -> tuple[bool, bool, list[str], bool, bool]:
+    catchup_fleet = (not force) and is_overdue_fleet_catchup_active()
+    rubble_goal_open = _is_rubble_goal_open(ctx) or update_and_check_recent_recycle_fleet(ctx, state, now_mono=now)
+    if catchup_fleet:
+        fleet_ok = max(0, safe_api_int(unread_map.get("fleet", 0), 0)) > 0 and folder_cooldown_elapsed(
+            ctx, "fleet", now_mono=now, rubble_goal_open=rubble_goal_open
+        )
+        return True, rubble_goal_open, (["fleet"] if fleet_ok else []), False, False
+    due_folders, spio_urgent, battle_urgent = select_due_message_folders(
+        ctx, unread_map, now_mono=now, force=force, rubble_goal_open=rubble_goal_open
+    )
+    return False, rubble_goal_open, due_folders, spio_urgent, battle_urgent
+
+
 def sync_spio_if_unread_for_ctx(
     ctx: BridgeContext,
     state_cache: StateCacheService,
@@ -287,13 +330,8 @@ def sync_spio_if_unread_for_ctx(
     if ctx.last_spio_sync_at <= 0.0 and not folder_cooldown_elapsed(ctx, "spio", now_mono=now):
         note_folder_read(ctx, "spio", now_mono=0.0)
 
-    rubble_goal_open = _is_rubble_goal_open(ctx)
-    due_folders, spio_urgent, battle_urgent = select_due_message_folders(
-        ctx,
-        unread_map,
-        now_mono=now,
-        force=force,
-        rubble_goal_open=rubble_goal_open,
+    catchup_fleet, rubble_goal_open, due_folders, spio_urgent, battle_urgent = _resolve_sync_folders_for_tick(
+        ctx, state, unread_map, now=now, force=force
     )
     if not due_folders:
         if unread_total < ctx.last_synced_unread_total:
@@ -307,7 +345,11 @@ def sync_spio_if_unread_for_ctx(
         return 0
 
     budget = create_message_sync_budget(
-        force=force, spio_urgent=spio_urgent, battle_urgent=battle_urgent, clock_fn=tick_clock
+        force=force,
+        spio_urgent=spio_urgent,
+        battle_urgent=battle_urgent,
+        max_seconds=OVERDUE_FLEET_CATCHUP_MAX_SECONDS if catchup_fleet else None,
+        clock_fn=tick_clock,
     )
     fs = _FolderSyncCtx(
         ctx=ctx,
@@ -330,7 +372,7 @@ def sync_spio_if_unread_for_ctx(
         opened=opened,
         discovered_links=discovered_links,
     )
-    if discovered_links and (budget is None or not budget.time_expired()):
+    if discovered_links and (not catchup_fleet) and (budget is None or not budget.time_expired()):
         sec_ing, sec_del, sec_post = _sync_discovered_secondary_folders(
             fs,
             folder_links=discovered_links,

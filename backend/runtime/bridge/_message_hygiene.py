@@ -12,6 +12,7 @@ from weakref import WeakKeyDictionary
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
+from backend.runtime.bridge._message_budget import normalize_folder_key_simple, order_due_message_folders
 
 MESSAGE_FOLDER_COOLDOWN_SECONDS: float = 300.0
 FLEET_FOLDER_COOLDOWN_RUBBLE_OPEN_SECONDS: float = 1800.0
@@ -51,10 +52,7 @@ def _msg_rt(ctx: BridgeContext) -> _MessageHygieneRuntime:
 
 def normalize_message_folder(folder: str) -> str:
     """Normalize a SpaceInvasion message folder key (`''` / `'all'` -> `'inbox'`)."""
-    cleaned = str(folder or "").strip().lower()
-    if not cleaned or cleaned == "all":
-        return "inbox"
-    return cleaned
+    return normalize_folder_key_simple(folder)
 
 
 def is_header_only_folder(folder: str) -> bool:
@@ -256,6 +254,13 @@ def select_due_message_folders(
     ]
     if battle_urgent and "battle" not in chosen:
         chosen.insert(0, "battle")
+    chosen = order_due_message_folders(
+        chosen,
+        all_folders=_KNOWN_FOLDER_ORDER,
+        spio_urgent=spio_urgent,
+        battle_urgent=battle_urgent,
+        last_read_at_fn=lambda ft: folder_last_read_at(ctx, ft),
+    )
 
     accounted = sum(v for v in explicit.values() if v > 0)
     if unread_total > accounted:
@@ -287,13 +292,9 @@ def can_open_secondary_folder(
         return True
     if is_header_only_folder(key):
         return False
+    spio_u = key == "spio" and spio_urgent
     return _folder_is_due(
-        ctx,
-        key,
-        unread_count,
-        now_mono=now_mono,
-        spio_urgent=(key == "spio" and spio_urgent),
-        rubble_goal_open=rubble_goal_open,
+        ctx, key, unread_count, now_mono=now_mono, spio_urgent=spio_u, rubble_goal_open=rubble_goal_open
     )
 
 

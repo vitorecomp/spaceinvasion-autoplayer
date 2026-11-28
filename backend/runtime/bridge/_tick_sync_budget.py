@@ -21,6 +21,7 @@ from backend.runtime.bridge._gate_hygiene import (
 )
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
 from backend.runtime.bridge._lock_timing import timed_state_phase
+from backend.runtime.bridge._message_budget import overdue_fleet_catchup_scope
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -168,6 +169,10 @@ def run_post_state_record_syncs(
     if has_active_hostile_attack(merged):
         budget.mark_hostile()
         return merged
+    from backend.runtime.bridge._intel_spio_sync import is_overdue_fleet_sync_due
+    from backend.runtime.bridge._space_pass import sync_space_pass_if_due
+    from backend.runtime.bridge.specialization import sync_specialization_if_due
+
     if (
         sync_spio_fn is not None
         and budget.run_messages(ctx, merged, lambda: sync_spio_fn(client, merged, "normal")) > 0
@@ -181,8 +186,30 @@ def run_post_state_record_syncs(
             observed_active_planet=False,
             update_snapshot_ts=False,
         )
-    from backend.runtime.bridge._space_pass import sync_space_pass_if_due
-    from backend.runtime.bridge.specialization import sync_specialization_if_due
+    elif (
+        sync_spio_fn is not None
+        and (not budget.message_sync_ran)
+        and (not budget.hostile_abort)
+        and (not include_buildings)
+        and (not has_active_hostile_attack(merged))
+        and ctx.rate_limit_remaining() <= 0.0
+        and is_overdue_fleet_sync_due(ctx, merged)
+    ):
+        views_before = _safe_total_views(ctx)
+        with overdue_fleet_catchup_scope():
+            catchup_ingested = int(sync_spio_fn(client, merged, "normal") or 0)
+        if catchup_ingested > 0 or _safe_total_views(ctx) > views_before:
+            budget.message_sync_ran = True
+        if catchup_ingested > 0:
+            merged = record_state_fn(
+                merged,
+                fetched_buildings=include_buildings,
+                fetched_research=need_research,
+                fetched_shipyard=need_shipyard,
+                fetched_home=False,
+                observed_active_planet=False,
+                update_snapshot_ts=False,
+            )
 
     if is_post_gate_sync_allowed("space_pass"):
         budget.run_panel(
