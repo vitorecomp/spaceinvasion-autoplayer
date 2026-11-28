@@ -769,6 +769,7 @@ export interface StrategyConfigData {
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
   rubble_event_max_concurrent_slots?: number;
+  recycler_transport_reserve?: number;
   teleporter_pair_auto?: boolean;
   shipyard_targets?: Record<string, number>;
   fleet_research_targets?: Record<string, number>;
@@ -3357,6 +3358,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "slots"
         },
         {
+          "key": "recycler_transport_reserve",
+          "id": "cfg-recycler_transport_reserve",
+          "title": "Recycler Transport Reserve",
+          "boundsLabel": "default: 20 · 0–10,000 ships",
+          "description": "Keeps up to this many docked Recyclers (s11) per colony out of routine TRANSPORT and Hub convoy hull pools. During an active Rubblefields event, the effective reserve drops to 0 on planets with a ready rubble flight while non-P0/P1 transports, stations, and convoys still withhold s11 whenever a ready rubble flight yields higher resources per slot-hour.",
+          "control": "number",
+          "defaultValue": 20,
+          "min": 0,
+          "max": 10000,
+          "step": 1,
+          "unit": "ships"
+        },
+        {
           "key": "raid_cargo_auto",
           "id": "cfg-raid_cargo_auto",
           "title": "Auto-Grow Raid Transmitter Fleet",
@@ -4089,6 +4103,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
     "rubble_event_max_concurrent_slots",
+    "recycler_transport_reserve",
     "raid_cargo_auto",
     "raid_cargo_fill_share",
     "raid_cargo_max_transmitters",
@@ -4233,6 +4248,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "harvest_floor_raid_share": 0.0,
     "harvest_floor_r_hi_share": 0.0,
     "rubble_event_max_concurrent_slots": 0,
+    "recycler_transport_reserve": 20,
     "raid_cargo_fill_share": 0.5,
     "raid_cargo_max_transmitters": 600,
     "raid_cargo_fast_payback_hours": 6.0,

@@ -174,6 +174,26 @@ SLOT_YARDSTICK_SPECS: tuple[SettingSpec, ...] = (
             "the remaining Space Pass goal within free colony fleet slots."
         ),
     ),
+    SettingSpec(
+        key="recycler_transport_reserve",
+        title="Recycler Transport Reserve",
+        group="combat",
+        kind="int",
+        default=20,
+        min_value=0,
+        max_value=10_000,
+        step=1,
+        unit="ships",
+        control="number",
+        bounds_label="default: 20 · 0–10,000 ships",
+        summary="Docked Recyclers (s11) kept out of routine cargo transports and convoys.",
+        mechanics_help=(
+            "Keeps up to this many docked Recyclers (s11) per colony out of routine TRANSPORT and Hub convoy "
+            "hull pools. During an active Rubblefields event, the effective reserve drops to 0 on planets "
+            "with a ready rubble flight while non-P0/P1 transports, stations, and convoys still withhold s11 "
+            "whenever a ready rubble flight yields higher resources per slot-hour."
+        ),
+    ),
 )
 
 __all__ = ["SLOT_YARDSTICK_SPECS"]
