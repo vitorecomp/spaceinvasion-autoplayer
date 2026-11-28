@@ -46,16 +46,17 @@ def _build_plan_cache_key(
 ) -> tuple[object, ...]:
     with ctx.planner_jobs_lock:
         ai_job_sig = (ctx.ai_planner_job.get("run_id"), ctx.ai_planner_job.get("updated_ts"))
+    scanned_vals = list(ctx.scanned_systems.values())
     scanned_sig: object = (
-        (len(ctx.scanned_systems), max(ctx.scanned_systems.values(), default=0.0))
+        (len(scanned_vals), max(scanned_vals, default=0.0))
         if db_tok is not None
-        else tuple(sorted(ctx.scanned_systems.items()))
+        else tuple(sorted(list(ctx.scanned_systems.items())))
     )
-    throttle_sig = tuple(sorted((int(pid), round(float(ts), 1)) for pid, ts in ctx.throttle_timestamps.items()))
-    overflow_sig = tuple(sorted(int(pid) for pid in ctx.metal_overflow_paused_planets))
-    fleet_cd_sig = tuple(sorted(int(pid) for pid, ts in ctx.fleet_slot_cooldown_until.items() if ts > now_mono))
+    throttle_sig = tuple(sorted((int(pid), round(float(ts), 1)) for pid, ts in list(ctx.throttle_timestamps.items())))
+    overflow_sig = tuple(sorted(int(pid) for pid in list(ctx.metal_overflow_paused_planets)))
+    fleet_cd_sig = tuple(sorted(int(pid) for pid, ts in list(ctx.fleet_slot_cooldown_until.items()) if ts > now_mono))
     target_blk_sig = tuple(
-        sorted((str(c), round(float(u), 1), str(r)) for c, (u, r) in ctx.target_blocks.items() if u > now_wall)
+        sorted((str(c), round(float(u), 1), str(r)) for c, (u, r) in list(ctx.target_blocks.items()) if u > now_wall)
     )
     ai_mem_sig = None if db_tok is not None else freeze_sig_tree(ctx.active_ai_plan_mem)
     bu_mem_sig = None if db_tok is not None else freeze_sig_tree(ctx.building_upgrade_state_mem)
@@ -96,8 +97,8 @@ def _build_plan_cache_key(
         overflow_sig,
         fleet_cd_sig,
         ctx.observed_fleet_slot_base_offset,
-        tuple(sorted(ctx.observed_fleet_slots_by_pid.items())),
-        tuple(sorted(ctx.observed_fleet_slots_filled_by_pid.items())),
+        tuple(sorted(list(ctx.observed_fleet_slots_by_pid.items()))),
+        tuple(sorted(list(ctx.observed_fleet_slots_filled_by_pid.items()))),
         target_blk_sig,
         plan_actions,
         plan_fleet_and_attack_actions,
@@ -214,7 +215,8 @@ def resolve_cached_static_for_dashboard(
         attach_combat_planner_summaries,
     )
     if ctx.dash_static_cache_json is None or not safe_sig_eq(ctx.dash_static_cache_key, static_key):
-        ranking = build_ranking_evolution(display_state, ctx.rank_samples) if display_state is not None else None
+        rank_samples_snap = list(ctx.rank_samples)
+        ranking = build_ranking_evolution(display_state, rank_samples_snap) if display_state is not None else None
         buildings_eta = build_buildings_eta(display_state) if display_state is not None else None
         planet_economies = (
             {str(p.planet_id): estimate_planet_hourly_economy(display_state, p) for p in display_state.planets}
@@ -225,7 +227,7 @@ def resolve_cached_static_for_dashboard(
             build_combat_overview(
                 display_state,
                 safety_margin=ctx.strategy_config.combat_safety_margin,
-                history=ctx.rank_samples,
+                history=rank_samples_snap,
             )
             if display_state is not None
             else None
@@ -361,8 +363,8 @@ def build_fast_dashboard_cache_key(
         int(now_wall // 3600),
         jobs_sig,
         len(ctx.scanned_systems),
-        sum(1 for ts in ctx.fleet_slot_cooldown_until.values() if ts > now_mono),
-        sum(1 for u, _ in ctx.target_blocks.values() if u > now_wall),
+        sum(1 for ts in list(ctx.fleet_slot_cooldown_until.values()) if ts > now_mono),
+        sum(1 for u, _ in list(ctx.target_blocks.values()) if u > now_wall),
         len(ctx.metal_overflow_paused_planets),
         freeze_sig_tree(ctx.game_statistics_mem),
         bool(ctx.browser_restart.in_progress),

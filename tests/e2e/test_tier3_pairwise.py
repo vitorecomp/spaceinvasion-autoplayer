@@ -446,6 +446,8 @@ class TestTier3Pairwise(unittest.TestCase):
         srv = FakeSpaceInvasionServer(planets=planets_dict, active_planet_id=101, speedup_factor=5.0)
         with E2ETestHarness(server=srv, config=cfg) as h:
             h.api.get_state(include_buildings=True)
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = h.get_dashboard(refresh=0)
             planet_ids = {p["planet_id"] for p in dash["state"]["planets"]}
             self.assertEqual(planet_ids, {101, 102})
@@ -459,6 +461,8 @@ class TestTier3Pairwise(unittest.TestCase):
         cfg = StrategyConfig(allow_galaxy_scan=True)
         with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
             h.api.get_state(include_buildings=True)
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash_ok = h.get_dashboard(refresh=0)
             self.assertGreater(len(dash_ok["plan"]), 0)
             _verify_eta_fields(self, dash_ok["plan"][0])
@@ -479,6 +483,7 @@ class TestTier3Pairwise(unittest.TestCase):
             self.assertTrue(health["in_game"])
             self.assertTrue(health.get("rate_limited"))
 
+            h.bridge.publish_snapshot()
             dash_rl = h.get_dashboard(refresh=0)
             self.assertTrue(dash_rl["health"]["rate_limited"])
             self.assertTrue(dash_rl["health"]["in_game"])
@@ -756,6 +761,8 @@ class TestTier3Pairwise(unittest.TestCase):
         srv = FakeSpaceInvasionServer(speedup_factor=5.0)
         with E2ETestHarness(server=srv) as h:
             h.api.get_state(include_buildings=True)
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = h.get_dashboard(refresh=0)
             all_rows = dash["plan"]
             ready_rows = [a for a in all_rows if a.get("executable_now")]
@@ -830,6 +837,8 @@ class TestTier3Pairwise(unittest.TestCase):
             self.assertEqual(met_after["wait_eta"], "—")
 
             # Dashboard also reflects persisted 0% rate + updated ETAs
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = h.get_dashboard(refresh=0)
             self.assertEqual(dash["state"]["planets"][0]["economy_rates"].get("resource2"), 0)
 

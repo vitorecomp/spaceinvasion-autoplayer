@@ -696,6 +696,7 @@ def test_lender_research_program_convoy_furnace_and_teleporter_r14_exempt(tmp_pa
         assert isinstance(sb, dict) and sb["account_end_utc"] == END_ISO
         assert sb["end_hours_left"] == pytest.approx(12.0, abs=0.05)
         assert isinstance(sb["expected_starbases_at_end"], int)
+        bridge.publish_snapshot()
         dash = bridge.get_dashboard()
         dash_sb = dash.get("starbases")
         assert isinstance(dash_sb, dict) and dash_sb["account_end_utc"] == END_ISO

@@ -10,6 +10,7 @@ from typing import Protocol
 
 from backend.core.config import StrategyConfig
 from backend.runtime.bridge._helpers import ensure_debug_browser_ready, safe_api_int
+from backend.runtime.bridge._lock_timing import acquire_timed_lock, timed_lock
 from backend.session.client import GameBrowserClient, PageViewLimiter
 
 ClientFactory = Callable[[int], AbstractContextManager[GameBrowserClient]]
@@ -28,11 +29,12 @@ class TrackedBrowserLock:
         self._target = target
 
     def __enter__(self) -> None:
-        with self._target.state_lock:
+        with timed_lock(self._target.state_lock, name="state_lock", caller="TrackedBrowserLock.enter"):
             self._target.inflight_browser_waiters += 1
         acquired = False
         try:
-            acquired = self._target.lock.acquire()
+            acquire_timed_lock(self._target.lock, name="browser_lock", caller="TrackedBrowserLock.enter")
+            acquired = True
         finally:
             if not acquired:
                 with self._target.state_lock:
@@ -42,7 +44,7 @@ class TrackedBrowserLock:
         try:
             self._target.lock.release()
         finally:
-            with self._target.state_lock:
+            with timed_lock(self._target.state_lock, name="state_lock", caller="TrackedBrowserLock.exit"):
                 self._target.inflight_browser_waiters = max(0, self._target.inflight_browser_waiters - 1)
 
 

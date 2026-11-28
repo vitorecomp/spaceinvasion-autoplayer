@@ -527,6 +527,8 @@ def test_missions_inspect_recording_client_calls_redaction_and_console_events(pg
         assert tiers[2]["state"] == "Locked" and "500 Urplasma" in tiers[2]["rewards"]
         assert tiers[3]["state"] == "Locked" and "1.000 Urplasma" in tiers[3]["rewards"]
 
+        br.dashboard()
+        br.wait_for_snapshot_rebuild()
         dash = br.dashboard()
         uni_st = dash["universe_status"]
         assert isinstance(uni_st, dict)

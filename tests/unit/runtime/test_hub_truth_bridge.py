@@ -281,6 +281,7 @@ def test_bridge_pg_end_to_end_cache_reserve_restart_cold_start_and_dashboard(
 
         # 3. Dashboard payload exposes hub_truth next to starbase_value_weights (matching weights).
         bridge.ctx.last_state = live_state
+        bridge.publish_snapshot()
         dash = bridge.get_dashboard(refresh=False)
         dash_state = cast(Mapping[str, object], dash["state"])
         dash_rs = cast(Mapping[str, object], dash_state["raid_stats"])

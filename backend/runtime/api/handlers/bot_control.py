@@ -177,7 +177,7 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
             record_runtime_event(bridge.ctx, EVENT_GATE_CLEARED, source="api")
         if paused_in is not None:
             notify_operator_pause_state(bridge.ctx, paused=paused_in, was_gated=was_gated)
-    bridge.publish_snapshot()
+    bridge.publish_bot_control_snapshot()
     return sanitize_json_dict({"ok": True, "command": "bot_control", "bot_control": ctrl_copy})
 
 
@@ -257,7 +257,7 @@ def _handle_notification_ack(bridge: BridgeApiFacade, params: NotificationAckPar
             raise ApiRequestError(f"Notification #{nid} not found.")
         summary = bridge.lifecycle.get_notifications_summary_locked()
 
-    bridge.publish_snapshot()
+    bridge.publish_section_snapshot({"notifications": summary})
     return sanitize_json_dict(
         {
             "ok": True,
@@ -283,7 +283,7 @@ def _handle_notifications_ack_all(bridge: BridgeApiFacade, params: Notifications
         )
         summary = bridge.lifecycle.get_notifications_summary_locked()
 
-    bridge.publish_snapshot()
+    bridge.publish_section_snapshot({"notifications": summary})
     return sanitize_json_dict(
         {
             "ok": True,

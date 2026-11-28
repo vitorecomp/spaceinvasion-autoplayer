@@ -690,6 +690,7 @@ def test_telemetry_raid_wait_galaxy_views_since_gate_persistence_and_scoreboard_
     bridge2 = _make_bridge(tmp_path, pg_dsn=pg_dsn)
     try:
         note_galaxy_views(2)  # +2 views in new boot -> 4 persisted + 2 = 6!
+        bridge2.publish_snapshot()
         dash2 = bridge2.dashboard(refresh=False)
         cf2 = cast(dict[str, object], dash2["commander_flow"])
         assert cf2["galaxy_views_since_gate"] == 6
@@ -700,6 +701,7 @@ def test_telemetry_raid_wait_galaxy_views_since_gate_persistence_and_scoreboard_
             command_context("galaxy_sweep"),
         ):
             bridge2.record_antibot_pause(AntiBotChallengeError("Turnstile 2"))
+        bridge2.publish_snapshot()
         lg2 = cast(dict[str, object], bridge2.dashboard(refresh=False)["latest_gate"])
         assert lg2["galaxy_views_since_gate"] == 6
     finally:

@@ -565,6 +565,7 @@ class BuildingUpgradesTests(unittest.TestCase):
             bridge.ledgers.record_building_upgrades_observed_locked(
                 {bid: {"active": 0, "max": 5, "has_free_link": True} for bid in (1, 2, 3, 4, 5)}
             )
+            bridge.publish_snapshot()
 
             dash = bridge.dashboard(refresh=False)
             self.assertIn("building_upgrades", dash)

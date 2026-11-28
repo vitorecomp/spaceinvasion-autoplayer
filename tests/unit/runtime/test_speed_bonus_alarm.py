@@ -196,6 +196,8 @@ def test_bridge_carries_speed_bonus_in_state_snapshots_dashboard_and_partial_pol
             assert reloaded is not None and reloaded.speed_bonus == sb
 
             # Dashboard state payload includes speed_bonus.
+            bridge.dashboard(refresh=False)
+            bridge.wait_for_snapshot_rebuild()
             dash = bridge.dashboard(refresh=False)
             dash_sb = dash["state"]["speed_bonus"]
             assert dash_sb["active"] is True
@@ -207,6 +209,7 @@ def test_bridge_carries_speed_bonus_in_state_snapshots_dashboard_and_partial_pol
             # Recording an inactive speed bonus automatically surfaces one alarm on dashboard, then clears when healthy.
             sb_inactive = _make_sb(active=False, active_factor=None, active_until_ts=None, active_until_text=None)
             bridge.state_cache.record_state(_make_state(sb_inactive), fetched_home=True, observed_active_planet=True)
+            bridge.publish_snapshot()
             dash_alarm = bridge.dashboard(refresh=False)
             assert dash_alarm["notifications"]["unread_count"] == 1
             assert dash_alarm["notifications"]["items"][0]["category"] == SPEED_BONUS_ALARM_CATEGORY
@@ -216,6 +219,7 @@ def test_bridge_carries_speed_bonus_in_state_snapshots_dashboard_and_partial_pol
                 fetched_home=True,
                 observed_active_planet=True,
             )
+            bridge.publish_snapshot()
             dash_cleared = bridge.dashboard(refresh=False)
             assert dash_cleared["notifications"]["unread_count"] == 0
             assert dash_cleared["notifications"]["items"] == []

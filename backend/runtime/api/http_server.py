@@ -37,6 +37,12 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import compute_ui_assets_state
+from backend.runtime.bridge._lock_timing import (
+    bot_command_summary_scope,
+    http_raw_dashboard_scope,
+    log_slow_http_get,
+)
+from backend.runtime.bridge.snapshot import PreSanitizedJsonDict, SnapshotBackedDashboardDict
 from backend.runtime.logs import append_api_log
 from backend.runtime.postgres_ctl import is_container_runtime
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -61,6 +67,8 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
 
     bridge: HttpApiBridge
     ui_dir: Path
+    _last_sent_status: int = 0
+    _last_sent_bytes: int = 0
 
     def _send_bytes(
         self,
@@ -70,6 +78,8 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         content_type: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> None:
+        self._last_sent_status = int(status)
+        self._last_sent_bytes = len(raw)
         try:
             self.send_response(status)
             if content_type is not None:
@@ -96,7 +106,7 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         *,
         extra_headers: Mapping[str, str] | None = None,
     ) -> None:
-        clean_body = sanitize_finite_json(dict(body))
+        clean_body = body if isinstance(body, PreSanitizedJsonDict) else sanitize_finite_json(dict(body))
         raw = json.dumps(clean_body, allow_nan=False).encode("utf-8")
         self._send_bytes(status, raw, content_type="application/json; charset=utf-8", extra_headers=extra_headers)
 
@@ -177,9 +187,18 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
                     client_section_versions=c_ver, since_minute_bucket=s_min, since_loot_hour=s_loot
                 )
             else:
-                dash_body = self.bridge.dashboard(refresh=ref)
+                with http_raw_dashboard_scope(not ref):
+                    dash_body = self.bridge.dashboard(refresh=ref)
             extra_meta = self._build_dashboard_instance_meta(dash_body)
-            payload_out = {**dash_body, **ui_assets}
+            if isinstance(dash_body, SnapshotBackedDashboardDict):
+                raw = dash_body.encode_http_response_bytes(ui_assets, extra_meta)
+                self._send_bytes(HTTPStatus.OK, raw, content_type="application/json; charset=utf-8")
+                return
+            payload_out: dict[str, object] = (
+                PreSanitizedJsonDict({**dash_body, **ui_assets})
+                if isinstance(dash_body, PreSanitizedJsonDict)
+                else {**dash_body, **ui_assets}
+            )
             if extra_meta is not None:
                 payload_out["instance_meta"] = extra_meta
             self._send_json(HTTPStatus.OK, payload_out)
@@ -193,6 +212,9 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        t0 = time.perf_counter()
+        self._last_sent_status = 0
+        self._last_sent_bytes = 0
         try:
             self._dispatch_get(parsed.path, parsed.query)
         except (ValueError, ApiRequestError) as exc:
@@ -231,6 +253,13 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 {"ok": False, "error": format_clean_error(redact_api_payload(exc), max_chars=1024)},
             )
+        finally:
+            log_slow_http_get(
+                parsed.path,
+                status=self._last_sent_status,
+                elapsed_s=time.perf_counter() - t0,
+                size_bytes=self._last_sent_bytes,
+            )
 
     def _log_post_command(self, path: str, status: int, payload: object, body: Mapping[str, object]) -> None:
         log_dir = self.bridge.log_dir
@@ -248,7 +277,7 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
                 path=path,
                 status=int(status),
                 payload=log_payload,
-                response=sanitize_json_dict(body),
+                response=body if isinstance(body, PreSanitizedJsonDict) else sanitize_json_dict(body),
             )
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.debug("Failed to append API log entry", exc_info=True)
@@ -264,9 +293,11 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         status_code = HTTPStatus.OK
         body: dict[str, object] = {}
         extra_headers: dict[str, str] | None = None
+        bot_summary = (self.headers.get("X-SpaceInvasion-Summary") or "").strip().lower() == "bot"
         try:
             payload = read_post_body_json(self.rfile, self.headers.get("Content-Length"))
-            body = self.bridge.handle_command(payload)
+            with bot_command_summary_scope(bot_summary):
+                body = self.bridge.handle_command(payload)
         except RequestTooLargeError as exc:
             status_code = HTTPStatus.REQUEST_ENTITY_TOO_LARGE
             body = {"ok": False, "error": redact_api_payload(exc)}

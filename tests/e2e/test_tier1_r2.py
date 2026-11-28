@@ -266,6 +266,8 @@ class TestTier1R2(unittest.TestCase):
             self.assertTrue(health["in_game"], f"Rate limit must preserve in_game=True: {health}")
             self.assertTrue(health.get("rate_limited"))
 
+            requests.get(f"{h.base_url}/dashboard?refresh=0", timeout=5.0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = requests.get(f"{h.base_url}/dashboard?refresh=0", timeout=5.0).json()
             self.assertTrue(dash["health"]["in_game"])
             self.assertTrue(dash["health"].get("rate_limited"))

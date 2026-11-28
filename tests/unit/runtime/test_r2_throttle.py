@@ -3755,6 +3755,8 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
                         bridge_0.ctx.last_state, 1, 12476, allow_live_verify=True
                     ).executable_now
                 )
+                bridge_0.dashboard(refresh=False)
+                bridge_0.wait_for_snapshot_rebuild()
                 dash0 = bridge_0.dashboard(refresh=False)
                 self.assertIn("research", [q["category"] for q in dash0["state"]["active_queues"]])
 

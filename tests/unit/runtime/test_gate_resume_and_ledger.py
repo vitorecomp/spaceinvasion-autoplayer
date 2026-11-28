@@ -144,6 +144,7 @@ def test_resuming_from_gate_lifecycle_expiry_action_clear_and_restart(tmp_path: 
                 bc_exp = bridge2.get_bot_control()
                 assert "resuming_from_gate" not in bc_exp
                 assert is_post_gate_fast_resume(bridge2.ctx) is False
+                bridge2.publish_snapshot()
                 dash_exp = bridge2.dashboard(refresh=False)
                 assert "resuming_from_gate" not in cast(dict[str, object], dash_exp["bot_control"])
 
@@ -375,6 +376,8 @@ def test_gate_detected_details_ledger_and_dashboard_latest_gate(tmp_path: Path) 
                 assert det2["seconds_since_previous_gate_cleared"] == 120.0
                 assert det2["pages_since_previous_gate"] == 3
                 assert det2["pages_last_hour"] == 5
+                bridge2.dashboard(refresh=False)
+                bridge2.wait_for_snapshot_rebuild()
                 lg2 = cast(dict[str, object], bridge2.dashboard(refresh=False)["latest_gate"])
                 assert lg2["command_kind"] == "galaxy_sweep"
                 assert lg2["requested_page"] == "internalGalaxy(2:15)"
@@ -453,6 +456,7 @@ def test_http_end_to_end_gate_ledger_and_resume_clear_on_executed_build() -> Non
         assert r_build.status_code == 200
         assert r_build.json()["executed"] is True
         assert "resuming_from_gate" not in http.get(f"{h.base_url}/bot_status", timeout=10.0).json()
+        h.bridge.publish_snapshot()
         dash_after = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=10.0).json()
         assert "resuming_from_gate" not in dash_after["bot_control"]
         assert dash_after["latest_gate"]["command_kind"] == "plan"

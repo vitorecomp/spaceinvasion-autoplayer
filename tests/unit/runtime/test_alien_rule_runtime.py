@@ -53,6 +53,8 @@ def test_periodic_alien_scan_navi_guard_6h_throttle_and_surface_exposure() -> No
         assert r_no_navi.status_code == 200
         assert float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0)) == alien_before
 
+        http.get(f"{h.base_url}/dashboard", timeout=10.0)
+        h.bridge.wait_for_snapshot_rebuild()
         dash0 = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
         bs0 = http.get(f"{h.base_url}/bot_status", timeout=10.0).json()
         assert dash0["alien_status"]["navi_has_alien"] is False
@@ -74,6 +76,8 @@ def test_periodic_alien_scan_navi_guard_6h_throttle_and_surface_exposure() -> No
         alien_after_first = float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0))
         assert alien_after_first == alien_before + 2.0
 
+        http.get(f"{h.base_url}/dashboard", timeout=10.0)
+        h.bridge.wait_for_snapshot_rebuild()
         dash1 = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
         bs1 = http.get(f"{h.base_url}/bot_status", timeout=10.0).json()
         busy1 = build_bot_control_busy_fallback(h.bridge.ctx)
@@ -105,6 +109,7 @@ def test_periodic_alien_scan_navi_guard_6h_throttle_and_surface_exposure() -> No
             == 200
         )
         assert float(PAGE_LEDGER.snapshot()["by_purpose"].get("alien", 0.0)) == alien_after_first + 2.0
+        h.bridge.publish_snapshot()
         dash2 = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
         assert float(dash2["alien_status"]["last_scan_ts"]) > first_scan_ts
 
@@ -172,6 +177,8 @@ def test_alien_flight_error_blocks_hole_6h_and_dedupes_notification_and_commande
             assert err_body["executed"] is False
             assert "Not enough fuel for flight" in err_body["message"]
 
+        http.get(f"{h.base_url}/dashboard", timeout=10.0)
+        h.bridge.wait_for_snapshot_rebuild()
         dash_err = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
         block_until = float(dash_err["alien_status"]["hole_blocks"]["2:380"])
         assert abs(block_until - (clock.time() + 21_600.0)) < 10.0
@@ -213,6 +220,7 @@ def test_alien_flight_error_blocks_hole_6h_and_dedupes_notification_and_commande
             f.get("mission") == "alien_attack" and f.get("target_coords") == "03:125:00" for f in srv.launched_fleets
         )
 
+        h.bridge.publish_snapshot()
         dash_post = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
         assert int(dash_post["alien_status"]["attacks_used"]) == 1
         hole_3_125 = [
@@ -316,6 +324,8 @@ def test_alien_attack_zone_issue_blocks_entire_scanner_class_with_single_notific
         assert act1 is not None and act1.target_name == "g=3,s=125"
         assert res1 is not None and res1["executed"] is False
 
+        http.get(f"{h.base_url}/dashboard", timeout=10.0)
+        h.bridge.wait_for_snapshot_rebuild()
         dash1 = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
         assert "1" in dash1["alien_status"]["blocked_classes"]
         assert dash1["alien_status"]["class_verdicts"]["1"]["verdict"] == "blocked_zone"
@@ -433,6 +443,8 @@ def test_alien_probe_unassembled_all_blocked_single_notification_and_partial_sca
             )
         assert act2 is not None and act2.kind == "ALIEN_PROBE" and act2.target_name == "g=2,s=380"
 
+        http.get(f"{h.base_url}/dashboard", timeout=10.0)
+        h.bridge.wait_for_snapshot_rebuild()
         dash = http.get(f"{h.base_url}/dashboard", timeout=10.0).json()
         assert dash["alien_status"]["class_verdicts"]["0"]["verdict"] == "blocked_zone"
         assert dash["alien_status"]["class_verdicts"]["1"]["verdict"] == "blocked_zone"

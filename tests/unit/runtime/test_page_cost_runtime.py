@@ -165,6 +165,8 @@ def test_db_7d_page_cost_query_and_dashboard_combat_overview_parity(tmp_path: Pa
         st = bridge.ledgers.attach_raid_stats(_state(now_ts))
         bridge.state_cache.record_state(st, fetched_home=True)
 
+        bridge.dashboard(refresh=False)
+        bridge.wait_for_snapshot_rebuild()
         dash = bridge.dashboard(refresh=False)
         ov = bridge.handle_command({"command": "combat_overview", "refresh": False})
         for payload in (dash, ov):
@@ -179,6 +181,7 @@ def test_db_7d_page_cost_query_and_dashboard_combat_overview_parity(tmp_path: Pa
 
         # Toggling off via update_config immediately clears page-cost rejections.
         bridge.handle_command({"command": "update_config", "config": {"flight_page_cost_enabled": False}})
+        bridge.publish_snapshot()
         dash_off = bridge.dashboard(refresh=False)
         assert dash_off["combat"]["slot_yardstick"]["page_cost_enabled"] is False
         assert dash_off["combat"]["slot_yardstick"]["rejected_by_page_cost"]["RECYCLE"] == 0
