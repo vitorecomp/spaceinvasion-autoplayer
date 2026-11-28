@@ -92,7 +92,9 @@ def _build_inflight_ship_alias_map() -> dict[str, str]:
 
 
 _INFLIGHT_SHIP_ALIAS_TO_KEY: dict[str, str] = _build_inflight_ship_alias_map()
-_INFLIGHT_LEG_PREFIX_RE = re.compile(r"^\s*(?:outbound|returning|in\s+flight|flight)\b\s*(?:[·•:\-|]\s*)?", re.I)
+_INFLIGHT_LEG_PREFIX_RE = re.compile(
+    r"^\s*(?:outbound|returning|one[\s\-]?way|in\s+flight|flight)\b\s*(?:[·•:\-|]\s*)?", re.I
+)
 _INFLIGHT_PART_SPLIT_RE = re.compile(r"(?:(?<!\d),|,(?!\d{3}(?!\d))|[;|\n])+")
 _INFLIGHT_SHIP_NUM_FIRST_RE = re.compile(r"^\s*([0-9][0-9.,']*)(?:\s*[xX×]\s*|\s+)([A-Za-zÀ-ÿ0-9_\-\s]{1,48})\s*$")
 _INFLIGHT_SHIP_NAME_FIRST_RE = re.compile(r"^\s*([A-Za-zÀ-ÿ0-9_\-\s]{1,48}?)\s*[:=xX×]\s*([0-9][0-9.,']*)\s*$")

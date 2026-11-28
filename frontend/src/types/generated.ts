@@ -754,6 +754,7 @@ export interface StrategyConfigData {
   starbase_shipyard_max_planets?: number;
   starbase_queue_horizon_hours?: number;
   starbases_fly_missions?: boolean;
+  station_combat_hulls_enabled?: boolean;
   starbase_standing_save_enabled?: boolean;
   starbase_save_round_trip_hours?: number;
   starbase_save_min_docked?: number;
@@ -3154,6 +3155,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": false
         },
         {
+          "key": "station_combat_hulls_enabled",
+          "id": "cfg-station_combat_hulls_enabled",
+          "title": "Station Combat Hulls to Colonies",
+          "boundsLabel": "default: false · boolean",
+          "description": "Disabled by default under escape-everything doctrine: stationed colony fighters cannot defend an uncontested raid, consume fleet slots and Spice escaping, and split combat mass. Enable to restore legacy combat hull stationing alongside Recycler work transfers. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
           "key": "spy_dispatch_planet_id",
           "id": "cfg-spy_dispatch_planet_id",
           "title": "Designated Spy Dispatch Colony",
@@ -4048,6 +4058,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "reserved_spy_slots",
     "spy_reserved_slots_only",
     "starbases_fly_missions",
+    "station_combat_hulls_enabled",
     "spy_dispatch_planet_id",
     "allow_pvp_in_az",
     "combat_safety_margin",
@@ -4145,6 +4156,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_transport",
     "spy_reserved_slots_only",
     "starbases_fly_missions",
+    "station_combat_hulls_enabled",
     "allow_pvp_in_az",
     "slot_yardstick_enabled",
     "flight_page_cost_enabled",
