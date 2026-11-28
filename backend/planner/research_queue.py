@@ -327,7 +327,7 @@ def _make_step_entry(
     r_name = str((catalog.RESEARCH_BY_ID.get(rkey) or {}).get("name") or rkey)
     tid = int(rkey[1:])
     live_off = offers_map.get(rkey) if lvl == cur_lvl + 1 else None
-    live_s = _offer_duration_seconds(live_off, lvl)
+    live_s = None if bool(getattr(live_off, "active", False)) else _offer_duration_seconds(live_off, lvl)
     dur_s = live_s if live_s is not None else research_program.research_level_hours(lab_b8, speedup, rkey, lvl) * 3600.0
     if rem_end_h is not None and (dur_s / 3600.0) > rem_end_h:
         return None

@@ -312,6 +312,7 @@ def resolve_program_step_cost(
                 break
     if (
         matching_offer is not None
+        and not bool(matching_offer.active)
         and coerce_int(matching_offer.target_level, next_level) == next_level
         and not (off_cost := _as_resources(matching_offer.cost)).is_zero()
     ):

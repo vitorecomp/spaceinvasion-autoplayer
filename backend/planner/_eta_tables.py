@@ -24,7 +24,7 @@ from backend.core.catalog import (
     safe_optional_int,
 )
 from backend.core.catalog.formulas import research_seconds
-from backend.core.model import GameState, PlanetState
+from backend.core.model import GameState, PlanetState, ResearchOffer
 from backend.planner._eta_helpers import (
     ETA_RESOURCE_KEYS,
     building_category,
@@ -197,6 +197,22 @@ def _capped_research_seconds(stats: Mapping[str, object], lab_level: int, speedu
     return cap_eta_float(research_seconds(base_s, lab_level, speedup))
 
 
+def _resolve_research_offer_cost(
+    offer: ResearchOffer | None,
+    nxt_lvl: int,
+    stats_next: Mapping[str, object],
+) -> Mapping[str, object]:
+    if (
+        offer is not None
+        and not bool(offer.active)
+        and not offer.cost.is_zero()
+        and safe_eta_int(offer.target_level, -1) == nxt_lvl
+    ):
+        return res_dict(offer.cost)
+    st_cost = stats_next.get("cost")
+    return st_cost if isinstance(st_cost, Mapping) else {}
+
+
 def build_research_eta_rows(
     state: GameState,
     target: PlanetState,
@@ -221,11 +237,7 @@ def build_research_eta_rows(
         nxt_lvl = cur_lvl + 1
         offer = r_offers.get(rkey)
         stats_next = research_level_stats(info, nxt_lvl)
-        if offer is not None and not offer.cost.is_zero() and safe_eta_int(offer.target_level, -1) == nxt_lvl:
-            raw_cost: Mapping[str, object] = res_dict(offer.cost)
-        else:
-            st_cost = stats_next.get("cost")
-            raw_cost = st_cost if isinstance(st_cost, Mapping) else {}
+        raw_cost = _resolve_research_offer_cost(offer, nxt_lvl, stats_next)
         cost = {rk: safe_nonneg_int(raw_cost.get(rk, 0), 0) for rk in ETA_RESOURCE_KEYS}
         missing = {rk: max(0, cost[rk] - int(res_have.get(rk, 0) or 0)) for rk in ETA_RESOURCE_KEYS}
         missing_total = sum(missing.values())
