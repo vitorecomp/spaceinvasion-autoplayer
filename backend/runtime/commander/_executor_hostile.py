@@ -119,6 +119,7 @@ def select_tick_candidate(
         reserve_raid_slot=reserve_raid,
         hostile_locked_pids=locked_pids,
         hostile_locked_coords=locked_coords,
+        state=state,
     )
 
 
