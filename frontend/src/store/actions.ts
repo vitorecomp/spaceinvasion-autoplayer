@@ -476,9 +476,7 @@ export function createConsoleActions(
     try {
       const vData = await rawApiGet("/ui-version", 2500);
       if (applyVersionSnapshot(vData)) return;
-      const wasOffline = !store.getSnapshot().apiOnline;
       setApiStatus(true);
-      if (wasOffline) await loadDashboard({ refresh: false, preserveConfig: true });
     } catch (err: any) {
       const msg = err?.name === "AbortError" ? "timeout" : err?.message || "unreachable";
       setApiStatus(false, msg);
