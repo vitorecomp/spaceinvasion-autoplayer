@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+import contextlib
 import math
 from typing import Any, Optional
 
@@ -79,11 +80,21 @@ class GameApiClient:
         )
         self.bot_summary = bool(bot_summary)
         self._session = requests.Session()
+        self._automation_depth: int = 0
         _configure_http_session_pools(self._session)
 
     def _endpoint_timeout(self, read_timeout: float) -> tuple[float, float]:
         eff_read = max(0.05, float(read_timeout))
         return (min(DEFAULT_CONNECT_TIMEOUT_S, eff_read), eff_read)
+
+    @contextlib.contextmanager
+    def automation_scope(self) -> Iterator[None]:
+        """Tag outbound `/command` calls from this client as autonomous Commander requests."""
+        self._automation_depth += 1
+        try:
+            yield
+        finally:
+            self._automation_depth = max(0, self._automation_depth - 1)
 
     def close(self) -> None:
         _close_http_session(self._session)
@@ -114,11 +125,15 @@ class GameApiClient:
         return game_state_from_dict(data)
 
     def send_command(self, payload: dict[str, Any]) -> dict[str, Any]:
-        headers = {"X-SpaceInvasion-Summary": "bot"} if self.bot_summary else None
+        headers: dict[str, str] = {}
+        if self.bot_summary:
+            headers["X-SpaceInvasion-Summary"] = "bot"
+        if self._automation_depth > 0:
+            headers["X-SpaceInvasion-Automation"] = "commander"
         resp = self._session.post(
             f"{self.base_url}/command",
             json=payload,
-            headers=headers,
+            headers=headers or None,
             timeout=self._endpoint_timeout(self.command_timeout),
         )
         return self._decode(resp)
