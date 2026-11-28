@@ -101,7 +101,67 @@ class ChosenSynthNode:
     percent: float = 0.0
 
 
+SYNTH_UPGRADE_MAX_TIER: int = 30
+SYNTH_UPGRADE_BASE_COST: int = 10_000
+
+
+def _build_synth_upgrade_tier_costs() -> tuple[int, ...]:
+    costs: list[int] = [SYNTH_UPGRADE_BASE_COST]
+    for _ in range(2, SYNTH_UPGRADE_MAX_TIER + 1):
+        costs.append((costs[-1] * 3) // 2)
+    return tuple(costs)
+
+
+_SYNTH_UPGRADE_COSTS: tuple[int, ...] = _build_synth_upgrade_tier_costs()
+
+
+def synth_upgrade_tier_cost(tier: int) -> int:
+    """Return canonical Synth energy price for Node Upgrade `tier` (1..30)."""
+    if isinstance(tier, bool) or not isinstance(tier, int) or tier < 1 or tier > SYNTH_UPGRADE_MAX_TIER:
+        raise ValueError(f"Synth upgrade tier must be 1..{SYNTH_UPGRADE_MAX_TIER}, got {tier!r}")
+    return _SYNTH_UPGRADE_COSTS[tier - 1]
+
+
+def synth_upgrade_tier_table() -> dict[int, int]:
+    """Return `{tier: synth_energy_cost}` for all 30 Synth Node Upgrade tiers."""
+    return {idx: cost for idx, cost in enumerate(_SYNTH_UPGRADE_COSTS, start=1)}
+
+
+def next_synth_upgrade_tier(current_tier: int, energy: int) -> tuple[int | None, int | None, bool]:
+    """Return `(next_tier, next_cost, affordable)` from `current_tier` (0..30) and Synth `energy`."""
+    cur = max(0, min(SYNTH_UPGRADE_MAX_TIER, int(current_tier)))
+    if cur >= SYNTH_UPGRADE_MAX_TIER:
+        return None, None, False
+    nxt = cur + 1
+    cost = _SYNTH_UPGRADE_COSTS[nxt - 1]
+    return nxt, cost, int(energy) >= cost
+
+
+def plan_affordable_synth_upgrade_tiers(
+    current_tier: int,
+    energy: int,
+    *,
+    max_tiers: int = SYNTH_UPGRADE_MAX_TIER,
+) -> list[tuple[int, int]]:
+    """Return sequential `(tier, cost)` steps affordable from `current_tier` up to `max_tiers`."""
+    rem_energy = max(0, int(energy))
+    cur = max(0, min(SYNTH_UPGRADE_MAX_TIER, int(current_tier)))
+    limit = max(0, min(SYNTH_UPGRADE_MAX_TIER, int(max_tiers)))
+    steps: list[tuple[int, int]] = []
+    while len(steps) < limit and cur < SYNTH_UPGRADE_MAX_TIER:
+        nxt = cur + 1
+        cost = _SYNTH_UPGRADE_COSTS[nxt - 1]
+        if rem_energy < cost:
+            break
+        steps.append((nxt, cost))
+        rem_energy -= cost
+        cur = nxt
+    return steps
+
+
 __all__ = [
+    "SYNTH_UPGRADE_BASE_COST",
+    "SYNTH_UPGRADE_MAX_TIER",
     "ChosenSynthNode",
     "SynthItem",
     "SynthNode",
@@ -109,4 +169,8 @@ __all__ = [
     "SynthProductionPerDay",
     "SynthSkill",
     "SynthState",
+    "next_synth_upgrade_tier",
+    "plan_affordable_synth_upgrade_tiers",
+    "synth_upgrade_tier_cost",
+    "synth_upgrade_tier_table",
 ]

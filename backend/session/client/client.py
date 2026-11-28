@@ -34,6 +34,7 @@ from backend.session.client._protocols import (
 )
 from backend.session.client._shop_claim import ShopFreeClaimResult, claim_free_shop_offer_impl
 from backend.session.client._state import ClientSessionState
+from backend.session.client._synth_upgrade import SynthUpgradeResult, upgrade_synth_tiers_impl
 from backend.session.client._universe_missions import (
     MISSIONS_WAIT_TIMEOUT_SECONDS,
     MissionCardClickResult,
@@ -273,6 +274,13 @@ class GameBrowserClient(ClientCompatMixin):
         """Inspect or claim one strictly free offer on `internalShop` Offers tab."""
         s, g, f = self._state, self._guards, self._frames
         return claim_free_shop_offer_impl(s, g, f, navigate_menu_fn=self.navigate_menu, item=item, dry_run=dry_run)
+
+    def upgrade_synth_tiers(
+        self, *, max_tiers: int = 30, dry_run: bool = True, open_page: bool = True
+    ) -> SynthUpgradeResult:
+        """Open `internalSynth` Upgrades tab, inspect guards, and optionally purchase affordable tiers."""
+        s, g, f, nav = self._state, self._guards, self._frames, self.navigate_menu
+        return upgrade_synth_tiers_impl(s, g, f, nav, max_tiers=max_tiers, dry_run=dry_run, open_page=open_page)
 
     def open_galaxy_with_coords(
         self,

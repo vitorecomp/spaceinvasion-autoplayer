@@ -19,6 +19,7 @@ from backend.runtime.api.handlers._exec_shop import register_shop_handlers
 from backend.runtime.api.handlers._exec_shop_claim import register_shop_claim_handlers
 from backend.runtime.api.handlers._exec_space_pass import register_space_pass_handlers
 from backend.runtime.api.handlers._exec_synth import register_synth_handlers
+from backend.runtime.api.handlers._exec_synth_upgrade import register_synth_upgrade_handlers
 from backend.runtime.api.handlers._exec_teleporter import register_teleporter_handlers
 from backend.runtime.api.handlers.exec_specialization import register_specialization_handlers
 from backend.runtime.api.registry import CommandRegistry
@@ -30,6 +31,7 @@ def register_execution_handlers(registry: CommandRegistry[BrowserBridgeFacade]) 
     register_alien_handlers(registry)
     register_alien_attack_handlers(registry)
     register_synth_handlers(registry)
+    register_synth_upgrade_handlers(registry)
     register_build_handlers(registry)
     register_economy_handlers(registry)
     register_fleet_core_handlers(registry)

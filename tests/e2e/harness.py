@@ -48,6 +48,7 @@ import backend.session.executor as executor_mod
 import backend.combat.flight as fleet_mod
 import backend.combat._rank_history as rank_history_mod
 from backend.core import catalog as game_data
+from backend.core.synth import SYNTH_UPGRADE_MAX_TIER, synth_upgrade_tier_cost
 import backend.core.teleporter_status as teleporter_status_core_mod
 import backend.db.storage as storage_mod
 import backend.planner.heuristics._fleet_context as fleet_ctx_mod
@@ -431,6 +432,20 @@ class FakeSpaceInvasionServer:
         self.universe_hub_enabled: bool = False
         self.universe_missions_loaded_html: Optional[str] = None
         self.economy_inventory_loaded_html: Optional[str] = None
+        self.synth_tier: int = 0
+        self.synth_energy: int = 500
+        self.synth_total_points: int = 2
+        self.synth_used: int = 0
+        self.synth_free: int = 2
+        self.synth_deleted: bool = False
+        self.synth_delete_left: int = 0
+        self.synth_active_nodes: list[int] = []
+        self.synth_inactive_nodes: list[int] = []
+        self.synth_nodes: Optional[list[dict[str, Any]]] = None
+        self.synth_items: Optional[dict[str, Any]] = None
+        self.synth_tier_cost_tamper: Optional[dict[int, str]] = None
+        self.synth_row_currency_tamper: Optional[dict[int, str]] = None
+        self.synth_post_upgrade_urplasma_drop: int = 0
         self.space_pass: Optional[dict[str, Any]] = (
             {
                 **space_pass,
@@ -1039,7 +1054,7 @@ class FakeSpaceInvasionServer:
             return url, self._render_alien_html(action, sq_amp, qs=qs, form_data=form_data)
 
         if action == "internalSynth":
-            return url, self._render_synth_html()
+            return self._handle_synth_page(url, qs, sq_amp)
 
         if action == "internalSpacePass":
             ap = self._active_planet()
@@ -1308,14 +1323,49 @@ class FakeSpaceInvasionServer:
         )
         return url, html
 
-    def _render_synth_html(self) -> str:
+    def _apply_synth_save(self, pending_ids: Sequence[int]) -> None:
+        cleaned = [int(nid) for nid in pending_ids if isinstance(nid, int) and nid > 0]
+        if not cleaned:
+            return
+        for nid in cleaned:
+            if nid not in self.synth_active_nodes:
+                self.synth_active_nodes.append(nid)
+            if nid in self.synth_inactive_nodes:
+                self.synth_inactive_nodes.remove(nid)
+        self.synth_used = len(self.synth_active_nodes) + len(self.synth_inactive_nodes)
+        self.synth_free = int(self.synth_total_points) - self.synth_used
+        self.action_log.append({"action": "synth_place", "nodes": cleaned})
+
+    def _handle_synth_page(self, url: str, qs: dict[str, list[str]], sq_amp: str) -> tuple[str, str]:
+        if "synthup" in qs and not self.synth_deleted and self.synth_tier < SYNTH_UPGRADE_MAX_TIER:
+            nxt = self.synth_tier + 1
+            cost = synth_upgrade_tier_cost(nxt)
+            if self.synth_energy >= cost:
+                self.synth_energy -= cost
+                self.synth_tier = nxt
+                self.synth_total_points += 1
+                if self.synth_inactive_nodes:
+                    restored = self.synth_inactive_nodes.pop(0)
+                    if restored not in self.synth_active_nodes:
+                        self.synth_active_nodes.append(restored)
+                self.synth_used = len(self.synth_active_nodes) + len(self.synth_inactive_nodes)
+                self.synth_free = int(self.synth_total_points) - self.synth_used
+                if self.synth_post_upgrade_urplasma_drop > 0:
+                    self.shop_global_urplasma = max(
+                        0, int(self.shop_global_urplasma) - int(self.synth_post_upgrade_urplasma_drop)
+                    )
+                self.action_log.append({"action": "synth_upgrade", "tier": nxt, "cost": cost})
+        switcher = self._planet_switcher_html("internalSynth")
+        return url, self._render_synth_html(switcher=switcher, sq_amp=sq_amp)
+
+    def _render_synth_html(self, *, switcher: str = "", sq_amp: str = "") -> str:
         sid_js = json.dumps(self.menu_sid_js_value())
-        nodes = [
+        nodes = self.synth_nodes or [
             {"id": 0, "name": "root", "parent": [], "children": [1], "grade": 0},
             {"id": 1, "name": "fusion_up", "parent": [0], "children": [2], "grade": 0},
             {"id": 2, "name": "prod_up", "parent": [1], "children": [], "grade": 0},
         ]
-        items = {
+        items = self.synth_items or {
             "fusion_up": {
                 "descr": "Increase fusion plant energy output by %1.",
                 "category": "economy",
@@ -1329,12 +1379,72 @@ class FakeSpaceInvasionServer:
                 "rule": {},
             },
         }
-        points = {"points": 2, "used": 0, "free": 2, "deleted": False, "deleteLeft": 0}
+        skills = [
+            *[[int(nid), 1, 0] for nid in self.synth_active_nodes],
+            *[[int(nid), 0, 0] for nid in self.synth_inactive_nodes],
+        ]
+        self.synth_used = len(skills)
+        self.synth_free = int(self.synth_total_points) - self.synth_used
+        points = {
+            "points": int(self.synth_total_points),
+            "used": int(self.synth_used),
+            "free": int(self.synth_free),
+            "synth": int(self.synth_tier),
+            "deleted": bool(self.synth_deleted),
+            "deleteLeft": int(self.synth_delete_left),
+        }
+        nxt_tier = self.synth_tier + 1 if self.synth_tier < SYNTH_UPGRADE_MAX_TIER else None
+        tamper_costs = self.synth_tier_cost_tamper or {}
+        tamper_curr = self.synth_row_currency_tamper or {}
+        rows_html: list[str] = []
+        for t in range(1, SYNTH_UPGRADE_MAX_TIER + 1):
+            cost_val = synth_upgrade_tier_cost(t)
+            cost_txt = tamper_costs.get(t, f"{cost_val:,}".replace(",", "."))
+            curr_extra = tamper_curr.get(t, "")
+            opacity = ' style=";"' if t <= self.synth_tier + 1 else ' style="opacity: 0.6;"'
+            if nxt_tier is not None and t == nxt_tier:
+                if self.synth_energy >= cost_val and not self.synth_deleted:
+                    btn_html = (
+                        '<button class="btn save-cta glow" style="background: var(--ui-color);" '
+                        f"onclick=\"location.href='indexInternal.es?action=internalSynth&amp;synthup=1{sq_amp}';\">"
+                        "Upgrade</button>"
+                    )
+                else:
+                    btn_html = '<button class="btn save-cta" style="background: #555;">Upgrade</button>'
+            else:
+                btn_html = ""
+            rows_html.append(
+                f'<tr class="nachricht hover-gray"{opacity}>'
+                f'<td align="center" style="font-size: 14px; font-weight: bolder;"> Tier {t} </td>'
+                f'<td align="right"><table><tbody><tr><td style="font-size: 14px;"> {cost_txt} {curr_extra}</td>'
+                '<td><img src="/images/synth/synth.png" style="width: 30px;"/></td></tr></tbody></table></td>'
+                f'<td align="center">{btn_html}</td></tr>'
+            )
+        bal_html = (
+            f'<div style="display:none;"><span data-global-urplasma="{int(self.shop_global_urplasma)}">'
+            f"{int(self.shop_global_urplasma)}</span></div>"
+        )
         return (
-            "<html><body><script>window.SI_TPL = window.SI_TPL || {};"
+            f"<html><body>{switcher}{bal_html}"
+            '<div class="synth-tabs">'
+            '<button class="synth-tab is-active" id="tab-network">Network</button>'
+            '<button class="synth-tab" id="tab-upgrades">Upgrades</button>'
+            "</div>"
+            '<section class="synth-panel show" id="panel-network">'
+            '<button id="save-path-center">Save</button>'
+            "</section>"
+            '<section class="synth-panel" id="panel-upgrades" style="display:none;">'
+            "<div>Each development tier costs more Synth Energy.</div>"
+            '<div class="upassi-entry">'
+            f'<a class="btn-activate" href="indexInternal.es?action=internalSynth&amp;activateSynthAssi=1{sq_amp}">activate</a>'
+            "</div>"
+            f"<table><tbody>{''.join(rows_html)}</tbody></table>"
+            "</section>"
+            "<script>window.SI_TPL = window.SI_TPL || {};"
             f"SI_TPL.synth={{beta:false,sid:{sid_js},nodes:{json.dumps(nodes)},"
-            f"items:{json.dumps(items)},skills:[],points:{json.dumps(points)},res:[500,0,0,0,0,0]}};"
-            '</script><button id="save-path-center">Save</button></body></html>'
+            f"items:{json.dumps(items)},skills:{json.dumps(skills)},points:{json.dumps(points)},"
+            f"res:[{int(self.synth_energy)},0,0,0,0,0]}};"
+            "</script></body></html>"
         )
 
     def _handle_space_pass_page(
@@ -3067,6 +3177,42 @@ class FakeWebElement:
                         panel.append(BeautifulSoup(loaded_inv, "html.parser"))
                 self._driver._sync_frame_dom(frame)
                 return
+            if tag_name == "button" and str(self._tag.get("id") or "") == "tab-upgrades" and frame is not None:
+                for tb in frame.soup.select(".synth-tab"):
+                    cls_t = [str(c) for c in (tb.get("class") or []) if str(c) != "is-active"]
+                    tb["class"] = " ".join(cls_t)
+                b_cls = [str(c) for c in (self._tag.get("class") or []) if str(c) != "is-active"]
+                self._tag["class"] = " ".join([*b_cls, "is-active"])
+                p_net = frame.soup.find(id="panel-network")
+                if p_net is not None:
+                    p_net["class"] = " ".join([str(c) for c in (p_net.get("class") or []) if str(c) != "show"])
+                    p_net["style"] = "display:none;"
+                    frame.hidden_ids.add("panel-network")
+                p_upg = frame.soup.find(id="panel-upgrades")
+                if p_upg is not None:
+                    u_cls = [str(c) for c in (p_upg.get("class") or []) if str(c) != "show"]
+                    p_upg["class"] = " ".join([*u_cls, "show"])
+                    p_upg["style"] = "display:block;"
+                    frame.hidden_ids.discard("panel-upgrades")
+                self._driver._sync_frame_dom(frame)
+                return
+            if tag_name == "button" and str(self._tag.get("id") or "") == "save-path-center" and frame is not None:
+                raw_pend = frame.window_vars.get("__siSynthPending")
+                pending_nodes = [int(x) for x in raw_pend] if isinstance(raw_pend, list) else []
+                self._driver.server._apply_synth_save(pending_nodes)
+                frame.window_vars.pop("__siSynthPending", None)
+                sq_s = self._driver.server.sid_query()
+                sq_a = f"&{sq_s}" if sq_s else ""
+                self._driver._navigate_frame("F_Hauptframe", f"indexInternal.es?action=internalSynth{sq_a}")
+                return
+            if tag_name == "button" and self._tag.find_parent("form") is None:
+                m_loc = re.search(
+                    r"""location\.href\s*=\s*['"]([^'"]+)['"]""",
+                    str(self._tag.get("onclick") or ""),
+                )
+                if m_loc:
+                    self._driver._navigate_frame("F_Hauptframe", m_loc.group(1))
+                    return
             form = self._tag.find_parent("form")
             if form is not None:
                 form_action = str(
@@ -3643,6 +3789,26 @@ class FakeDriver:
                 return {"clicked": "fn"}
             if "json-element" in text and "window.si.result.planets" in text:
                 return None
+
+        if "path.pendingOrder" in text and "save-path-center" in text and frame is not None:
+            pend = [int(x) for x in (frame.window_vars.get("__siSynthPending") or [])]
+            return {"ok": True, "pending_order": pend, "pending_set": pend, "save_ready": True}
+        if "path.handleLeftClick" in text and "arguments[0]" in text and frame is not None:
+            if "preexisting_pending" in text:
+                pend = list(frame.window_vars.get("__siSynthPending") or [])
+                if pend:
+                    return {"ok": False, "reason": "preexisting_pending", "pending": pend}
+                return {"ok": True}
+            if "path.handleLeftClick(nid)" in text and args and isinstance(args[0], (int, str)):
+                nid = int(args[0])
+                active = set(self.server.synth_active_nodes)
+                if nid <= 0 or nid in active:
+                    return {"ok": False, "reason": "already_active_or_root", "node_id": nid}
+                pend = list(frame.window_vars.get("__siSynthPending") or [])
+                if nid not in pend:
+                    pend.append(nid)
+                frame.window_vars["__siSynthPending"] = pend
+                return {"ok": True}
 
         m_id_chk = re.search(r"document\.getElementById\(\s*['\"]([^'\"]+)['\"]\s*\)", text)
         if m_id_chk:

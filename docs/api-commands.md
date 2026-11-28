@@ -85,6 +85,7 @@ Generated automatically from `CommandRegistry`.
 | `sync_messages` | Yes | Yes | `SyncMessagesParams` | Ingest spy, battle, fleet, and inbox messages into PostgreSQL and clean processed pages. |
 | `sync_planet_names` | Yes | Yes | `SyncPlanetNamesParams` | Sync custom planet display names to SpaceInvasion internalSettings. |
 | `synth_place` | Yes | Yes | `SynthPlaceParams` | Inspect the Synth network and place free Synth points onto highest-value production nodes. |
+| `synth_upgrade` | Yes | Yes | `SynthUpgradeParams` | Inspect internalSynth Upgrades tab or buy affordable Node Upgrade tiers (1..30, dry_run defaults to true) and place restored/free Synth nodes. |
 | `teleporter_inspect` | Yes | Yes | `TeleporterInspectParams` | Inspect Teleporter (b18) status, redacted DOM HTML, or activate a >=50k free portal (dry_run defaults to true). |
 | `teleporter_jump` | Yes | Yes | `TeleporterJumpParams` | Dry-run or execute one Teleporter fleet jump between two portals (dry_run defaults to true). |
 | `throttle_building` | Yes | Yes | `ThrottleBuildingParams` | Adjust a mine or power plant production percentage (0..100 in steps of 10). |
@@ -939,6 +940,15 @@ Inspect the Synth network and place free Synth points onto highest-value product
 | --- | --- | :---: | --- | --- |
 | `dry_run` | `bool` | No | `True` | — |
 | `refresh` | `bool` | No | `False` | — |
+
+## `synth_upgrade`
+
+Inspect internalSynth Upgrades tab or buy affordable Node Upgrade tiers (1..30, dry_run defaults to true) and place restored/free Synth nodes.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `dry_run` | `bool` | No | `True` | — |
+| `max_tiers` | `int` | No | `30` | min=1, max=30 |
 
 ## `teleporter_inspect`
 

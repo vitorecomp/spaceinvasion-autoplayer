@@ -173,6 +173,11 @@ from backend.runtime.api.payloads.statistics import (
     RaidStatsPayload,
     RaidTargetPayload,
 )
+from backend.runtime.api.payloads.synth import (
+    SynthUpgradePayload,
+    SynthUpgradePlanItemPayload,
+    SynthUpgradeStepPayload,
+)
 from backend.runtime.api.payloads.teleporter import (
     TeleporterCandidateData,
     TeleporterInspectResponse,
@@ -338,6 +343,9 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     InventoryStockRowPayload,
     InventoryStockSectionPayload,
     InventoryInspectPayload,
+    SynthUpgradePlanItemPayload,
+    SynthUpgradeStepPayload,
+    SynthUpgradePayload,
 )
 
 __all__ = ["PAYLOAD_MODELS"]
