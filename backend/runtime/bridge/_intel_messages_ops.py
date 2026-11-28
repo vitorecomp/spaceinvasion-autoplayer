@@ -59,17 +59,23 @@ class _HasMainWindowHandle(Protocol):
     main_window_handle: str
 
 
+def _read_window_handles(client: GameBrowserClient | None) -> list[str]:
+    if client is None:
+        return []
+    try:
+        drv = client.driver
+        if drv is not None and isinstance(drv.window_handles, (list, tuple)):
+            return [h for h in drv.window_handles if isinstance(h, str) and h.strip()]
+    except _HANDLE_READ_ERRORS:
+        pass
+    return []
+
+
 def sync_session_main_window_handle(ctx: BridgeContext, client: GameBrowserClient | None) -> None:
     """Apply the bridge's pinned main window handle onto `client` (or record it once on first read)."""
     if client is None or not isinstance(client, _HasMainWindowHandle):
         return
-    handles: list[str] = []
-    try:
-        drv = client.driver
-        if drv is not None and isinstance(drv.window_handles, (list, tuple)):
-            handles = [h for h in drv.window_handles if isinstance(h, str) and h.strip()]
-    except _HANDLE_READ_ERRORS:
-        handles = []
+    handles = _read_window_handles(client)
     with _MAIN_HANDLE_LOCK:
         saved = str(_MAIN_WINDOW_HANDLE_BY_CTX.get(ctx, "") or "").strip()
     if saved and (not handles or saved in handles):
@@ -85,13 +91,7 @@ def record_session_main_window_handle(ctx: BridgeContext, client: GameBrowserCli
     """Persist the session's initial main game window handle once (updating only if Chrome replaced it)."""
     if client is None:
         return
-    handles: list[str] = []
-    try:
-        drv = client.driver
-        if drv is not None and isinstance(drv.window_handles, (list, tuple)):
-            handles = [h for h in drv.window_handles if isinstance(h, str) and h.strip()]
-    except _HANDLE_READ_ERRORS:
-        handles = []
+    handles = _read_window_handles(client)
     with _MAIN_HANDLE_LOCK:
         saved = str(_MAIN_WINDOW_HANDLE_BY_CTX.get(ctx, "") or "").strip()
     if saved and (not handles or saved in handles):
@@ -125,6 +125,10 @@ def record_session_main_window_handle(ctx: BridgeContext, client: GameBrowserCli
         client.main_window_handle = cand
 
 
+def _supported_kwargs(fn: Callable[..., object], pairs: Sequence[tuple[str, object]]) -> dict[str, object]:
+    return {k: v for k, v in pairs if supports_kwarg(fn, k)}
+
+
 def expand_messages_html(
     client: GameBrowserClient | None,
     html: str,
@@ -156,19 +160,17 @@ def expand_messages_html(
         return html
     try:
         fn = client.expand_collapsed_messages_on_page
-        kwargs: dict[str, object] = {}
-        if supports_kwarg(fn, "max_fetches"):
-            kwargs["max_fetches"] = eff_max
-        if supports_kwarg(fn, "folder_type"):
-            kwargs["folder_type"] = folder_type
-        if supports_kwarg(fn, "known_server_msg_ids"):
-            kwargs["known_server_msg_ids"] = known_server_msg_ids
-        if supports_kwarg(fn, "priority"):
-            kwargs["priority"] = priority
-        if supports_kwarg(fn, "deadline_mono"):
-            kwargs["deadline_mono"] = eff_deadline
-        if supports_kwarg(fn, "clock_fn"):
-            kwargs["clock_fn"] = eff_clock
+        kwargs = _supported_kwargs(
+            fn,
+            (
+                ("max_fetches", eff_max),
+                ("folder_type", folder_type),
+                ("known_server_msg_ids", known_server_msg_ids),
+                ("priority", priority),
+                ("deadline_mono", eff_deadline),
+                ("clock_fn", eff_clock),
+            ),
+        )
         expanded = fn(**kwargs)  # type: ignore[arg-type]
         if budget is not None:
             used = (
@@ -266,12 +268,15 @@ def delete_persisted_messages_on_page(
     force_delete: bool = False,
     now_mono: float | None = None,
     budget: MessageSyncBudget | None = None,
+    known_only: bool = False,
 ) -> tuple[bool, str]:
     """Batch-delete persisted/known messages on `internalMessages` once thresholds or force allow."""
     if budget is not None and budget.time_expired():
         return False, html
     complete_msgs = [
-        m for m in messages if bool(m.body_complete) or (bool(m.server_msg_id) and m.server_msg_id in known_ids)
+        m
+        for m in messages
+        if (bool(m.server_msg_id) and m.server_msg_id in known_ids) or ((not known_only) and bool(m.body_complete))
     ]
     all_complete = len(complete_msgs) == len(messages)
     batch_ready = should_batch_delete_folder(
@@ -306,16 +311,10 @@ def delete_persisted_messages_on_page(
     deleted_ids: tuple[str, ...] = ()
     try:
         fn = client.delete_messages_on_current_page
-        kwargs: dict[str, object] = {"all_on_page_persisted": all_complete}
-        if supports_kwarg(fn, "priority"):
-            kwargs["priority"] = priority
-        if supports_kwarg(fn, "max_checkbox_clicks"):
-            kwargs["max_checkbox_clicks"] = eff_click_cap
+        opt_pairs: list[tuple[str, object]] = [("priority", priority), ("max_checkbox_clicks", eff_click_cap)]
         if budget is not None:
-            if supports_kwarg(fn, "deadline_mono"):
-                kwargs["deadline_mono"] = budget.deadline_mono
-            if supports_kwarg(fn, "clock_fn"):
-                kwargs["clock_fn"] = budget.clock_fn
+            opt_pairs.extend((("deadline_mono", budget.deadline_mono), ("clock_fn", budget.clock_fn)))
+        kwargs = {"all_on_page_persisted": all_complete, **_supported_kwargs(fn, opt_pairs)}
         raw_res = fn(server_ids, **kwargs)  # type: ignore[arg-type]
         if isinstance(raw_res, tuple) and len(raw_res) == 2:
             deleted = bool(raw_res[0])
@@ -344,7 +343,53 @@ def delete_persisted_messages_on_page(
     return deleted, post_html
 
 
+def delete_known_messages_before_expand(
+    ctx: BridgeContext,
+    client: GameBrowserClient | None,
+    html: str,
+    *,
+    parse_messages_fn: Callable[[str], Sequence[InboxMessage]],
+    is_real_method_fn: Callable[[GameBrowserClient | None, str], bool],
+    folder_type: str = "",
+    known_ids: Collection[str] = (),
+    priority: str,
+    delete_after_persist: bool,
+    force_delete: bool = False,
+    now_mono: float | None = None,
+    budget: MessageSyncBudget | None = None,
+) -> tuple[bool, str]:
+    """Delete already-ingested (`known_ids`) messages on the next visit before expanding new rows."""
+    if not delete_after_persist or not known_ids or (budget is not None and budget.time_expired()):
+        return False, html
+    pre_messages = parse_messages_fn(html)
+    known_uids = [m.msg_uid for m in pre_messages if m.msg_uid and m.server_msg_id and m.server_msg_id in known_ids]
+    if not known_uids:
+        return False, html
+    prev_w = tuple(client.last_message_ui_warnings or ()) if isinstance(client, _HasMessageUiWarnings) else ()
+    deleted, post_html = delete_persisted_messages_on_page(
+        ctx,
+        client,
+        html,
+        pre_messages,
+        known_uids,
+        is_real_method_fn=is_real_method_fn,
+        folder_type=folder_type,
+        known_ids=known_ids,
+        priority=priority,
+        delete_after_persist=delete_after_persist,
+        force_delete=force_delete,
+        now_mono=now_mono,
+        budget=budget,
+        known_only=True,
+    )
+    after_w = tuple(client.last_message_ui_warnings or ()) if isinstance(client, _HasMessageUiWarnings) else ()
+    if after_w != prev_w:
+        raise_message_ui_warning_notice(ctx, client, folder_type=folder_type)
+    return deleted, post_html
+
+
 __all__ = [
+    "delete_known_messages_before_expand",
     "delete_persisted_messages_on_page",
     "expand_messages_html",
     "raise_message_ui_warning_notice",

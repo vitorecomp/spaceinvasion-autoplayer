@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlparse
 from backend.core.config import StrategyConfig
 from backend.core.model import EnergyBalance, GameState, PlanetState, QueueJob, Resources
 from backend.db.config_store import save_strategy_config
+from backend.parsing import parse_inbox_messages_html
 from backend.runtime.bridge import GameApiBridge
 from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer
 
@@ -335,3 +336,221 @@ def test_slow_light_get_state_runs_bounded_fleet_catchup_respects_buildings_and_
         assert h.bridge is not None and h.bridge.ctx.db is not None
         fleet_rows = h.bridge.ctx.db.get_game_messages(folder_type="fleet", limit=20)
         assert any(str(r.get("server_msg_id")) == "8801001" for r in fleet_rows)
+
+
+def test_budget_expired_expand_deletes_already_ingested_on_next_visit_first(tmp_path: Path) -> None:
+    """When `expand` hits the 18s cap before delete, next visit deletes ingested `known_ids` FIRST."""
+    mono = [40_000.0]
+    ops: list[tuple[str, int, bool]] = []
+    recycle_ids = ("9901", "9902", "9903", "9904", "9905")
+    return_ids = tuple(f"98{i:02d}" for i in range(1, 22))
+    deleted_ids: set[str] = set()
+    expanded_ids: set[str] = set()
+
+    def _render_fleet() -> str:
+        rows: list[str] = []
+        for sid in return_ids:
+            if sid in deleted_ids:
+                continue
+            rows.append(
+                f"<tr><td><input type='checkbox' name='check_{sid}' value='1'></td>"
+                f"<td>2026-11-28 15:00:00</td><td>System</td>"
+                f"<td><a href='indexInternal.es?action=internalMessages&amp;type=fleet&amp;read={sid}'>"
+                f"#PP [02:380:12] transport report</a></td></tr>"
+            )
+        for sid in recycle_ids:
+            if sid in deleted_ids:
+                continue
+            exp = (
+                "<div class='si-expanded-body' data-si-expanded='1'>"
+                "Your fleet (5 Recycler) from planet Hub [02:380:12] reached Spacia [02:380:01] "
+                "and processed 10.000 Pig iron, 5.000 Metal, 0 Kryptonite, 0 Spice.</div>"
+                if sid in expanded_ids
+                else ""
+            )
+            rows.append(
+                f"<tr><td><input type='checkbox' name='check_{sid}' value='1'></td>"
+                f"<td>2026-11-28 15:05:00</td><td>System</td>"
+                f"<td><a href='indexInternal.es?action=internalMessages&amp;type=fleet&amp;read={sid}'>"
+                f"Space rubble [02:380:01] recycling report</a>{exp}</td></tr>"
+            )
+        return (
+            "<html><body><form name='messages'>"
+            "<input type='checkbox' name='checkTop' value='1' class='js-msg-all-top'>"
+            f"<table>{''.join(rows)}</table>"
+            "<select name='todo_top'><option value='DELETED'>Delete</option></select>"
+            "<input type='submit' name='todoTopGo' value='Proceed'></form></body></html>"
+        )
+
+    class _NextVisitDeleteClient:
+        driver = None
+        last_expand_fetch_count = 0
+        last_delete_single_clicks = 0
+        last_deleted_server_msg_ids: tuple[str, ...] = ()
+        last_message_ui_warnings: tuple[str, ...] = ()
+
+        def open_messages(self, folder: str = "", **_kw: object) -> str:
+            assert folder == "fleet"
+            mono[0] += 2.0
+            return _render_fleet()
+
+        def expand_collapsed_messages_on_page(
+            self,
+            *,
+            max_fetches: int = 4,
+            known_server_msg_ids: object = (),
+            **_kw: object,
+        ) -> str | None:
+            known = {str(x) for x in (known_server_msg_ids or ())}
+            cands = [
+                sid for sid in recycle_ids if sid not in deleted_ids and sid not in expanded_ids and sid not in known
+            ][:max_fetches]
+            expanded_ids.update(cands)
+            self.last_expand_fetch_count = len(cands)
+            ops.append(("expand", len(cands), False))
+            # Slow WebDriver expansion consumes remaining 18s budget before post-expand delete!
+            mono[0] += 17.0
+            return _render_fleet() if cands else None
+
+        def delete_messages_on_current_page(
+            self,
+            server_msg_ids: list[str] = (),  # type: ignore[assignment]
+            *,
+            all_on_page_persisted: bool = False,
+            max_checkbox_clicks: int = 20,
+            **_kw: object,
+        ) -> tuple[bool, str]:
+            chosen = list(server_msg_ids) if all_on_page_persisted else list(server_msg_ids)[:max_checkbox_clicks]
+            assert "9905" not in chosen or all_on_page_persisted
+            deleted_ids.update(chosen)
+            self.last_delete_single_clicks = 0 if all_on_page_persisted else len(chosen)
+            self.last_deleted_server_msg_ids = tuple(chosen)
+            ops.append(("delete", len(chosen), bool(all_on_page_persisted)))
+            mono[0] += 1.5
+            return True, _render_fleet()
+
+    cli = _NextVisitDeleteClient()
+    bridge = _make_bridge(tmp_path, cli)
+    try:
+        with patch("time.monotonic", side_effect=lambda: mono[0]):
+            # Visit 1: 4 expands expire the 18s budget -> persists 4 recycles + 21 transports, 0 deletes yet.
+            bridge.intel_sync.sync_spio_if_unread(
+                cli,  # type: ignore[arg-type]
+                _state_with(unread={"fleet": 26, "total": 26}),
+            )
+            assert [op[0] for op in ops] == ["expand"]
+            assert deleted_ids == set()
+            assert bridge.ctx.db is not None
+            saved_rec = {str(r.get("server_msg_id")) for r in bridge.ctx.db.get_recycle_reports(limit=20)}
+            assert {"9901", "9902", "9903", "9904"}.issubset(saved_rec) and "9905" not in saved_rec
+
+            # Visit 2: NEXT visit deletes 20 known IDs FIRST before spending time on the remaining unexpanded `9905`!
+            ops.clear()
+            mono[0] += 3700.0
+            bridge.intel_sync.sync_spio_if_unread(
+                cli,  # type: ignore[arg-type]
+                _state_with(unread={"fleet": 26, "total": 26}),
+            )
+            assert ops[0] == ("delete", 20, False)
+            assert ops[1] == ("expand", 1, False)
+            assert len(deleted_ids) == 20 and "9905" not in deleted_ids
+            saved_rec2 = {str(r.get("server_msg_id")) for r in bridge.ctx.db.get_recycle_reports(limit=20)}
+            assert "9905" in saved_rec2
+
+            # Visit 3: Remaining 6 messages are now ALL in `known_ids` -> pre-expand delete clears all 6 via checkTop!
+            ops.clear()
+            mono[0] += 3700.0
+            bridge.intel_sync.sync_spio_if_unread(
+                cli,  # type: ignore[arg-type]
+                _state_with(unread={"fleet": 6, "total": 6}),
+            )
+            assert ops == [("delete", 6, True), ("expand", 0, False)]
+            assert len(deleted_ids) == 26
+    finally:
+        bridge.close()
+
+
+def test_next_visit_predelete_all_known_unblocks_page2_recycle_in_same_visit(tmp_path: Path) -> None:
+    """When Page 1 holds all `known_ids`, pre-delete clears Page 1 via `checkTop` so Page 2 expands right away."""
+    mono = [60_000.0]
+    ops: list[tuple[str, list[str], bool]] = []
+    on_page1 = [True]
+    p2_expanded = [False]
+
+    def _html() -> str:
+        if on_page1[0]:
+            rows = "".join(
+                f"<tr><td><input type='checkbox' name='check_{7100 + i}' value='1'></td>"
+                f"<td>2026-11-28 16:00:0{i}</td><td>System</td>"
+                f"<td>#PP [02:380:12] transport report</td></tr>"
+                for i in range(10)
+            )
+        else:
+            exp = (
+                "<div class='si-expanded-body' data-si-expanded='1'>"
+                "Your fleet (860 Recycler) from planet Hub [02:380:12] reached Spacia [02:380:09] "
+                "and processed 2.000.000 Pig iron, 1.500.000 Metal, 500.000 Kryptonite, 100.000 Spice.</div>"
+                if p2_expanded[0]
+                else ""
+            )
+            rows = (
+                "<tr><td><input type='checkbox' name='check_7201' value='1'></td>"
+                "<td>2026-11-28 15:40:00</td><td>System</td>"
+                f"<td><a href='indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=7201'>"
+                f"Space rubble [02:380:09] recycling report</a>{exp}</td></tr>"
+            )
+        return f"<html><body><form name='messages'><table>{rows}</table></form></body></html>"
+
+    class _PagedClient:
+        driver = None
+        last_expand_fetch_count = 0
+        last_delete_single_clicks = 0
+        last_deleted_server_msg_ids: tuple[str, ...] = ()
+        last_message_ui_warnings: tuple[str, ...] = ()
+
+        def open_messages(self, folder: str = "", **_kw: object) -> str:
+            assert folder == "fleet"
+            mono[0] += 1.0
+            return _html()
+
+        def expand_collapsed_messages_on_page(self, **_kw: object) -> str | None:
+            if on_page1[0] or p2_expanded[0]:
+                self.last_expand_fetch_count = 0
+                return None
+            p2_expanded[0] = True
+            self.last_expand_fetch_count = 1
+            ops.append(("expand", ["7201"], False))
+            mono[0] += 2.0
+            return _html()
+
+        def delete_messages_on_current_page(
+            self,
+            server_msg_ids: list[str] = (),  # type: ignore[assignment]
+            *,
+            all_on_page_persisted: bool = False,
+            **_kw: object,
+        ) -> tuple[bool, str]:
+            ops.append(("delete", list(server_msg_ids), bool(all_on_page_persisted)))
+            if on_page1[0]:
+                on_page1[0] = False
+                self.last_deleted_server_msg_ids = tuple(server_msg_ids)
+                return True, _html()
+            return False, _html()
+
+    cli = _PagedClient()
+    bridge = _make_bridge(tmp_path, cli)
+    try:
+        assert bridge.ctx.db is not None
+        seed_msgs = parse_inbox_messages_html(_html(), folder_type="fleet")
+        bridge.ctx.db.record_game_messages(seed_msgs)
+        with patch("time.monotonic", side_effect=lambda: mono[0]):
+            bridge.intel_sync.sync_spio_if_unread(
+                cli,  # type: ignore[arg-type]
+                _state_with(unread={"fleet": 11, "total": 11}),
+            )
+            assert ops[0] == ("delete", [f"710{i}" for i in range(10)], True)
+            assert ops[1] == ("expand", ["7201"], False)
+            rec = bridge.ctx.db.get_recycle_reports(limit=10)
+            assert any(str(r.get("server_msg_id")) == "7201" and r.get("recycler_count") == 860 for r in rec)
+    finally:
+        bridge.close()
