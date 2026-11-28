@@ -13,6 +13,7 @@ import time
 from weakref import WeakKeyDictionary
 
 from backend.core.redaction import redact_text
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_page_floor import (
     arm_galaxy_views_since_gate,
@@ -329,7 +330,7 @@ def build_post_gate_sync_eligibility(ctx: BridgeContext) -> dict[str, bool]:
     ap = st.active_planet() if st is not None else None
     b8 = ap.building_level(8) if ap is not None else 1
     b9 = ap.building_level(9) if ap is not None else 1
-    res_busy = bool(st is not None and any(q.category == "research" for q in (st.active_queues or ())))
+    res_busy = bool(st is not None and is_research_slot_busy(st, now_ts=time.time()))
     return {
         "research": bool(cfg.allow_research and b8 > 0 and not res_busy),
         "shipyard": bool(cfg.allow_shipyard and b9 > 0),

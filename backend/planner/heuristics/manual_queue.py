@@ -8,6 +8,7 @@ from dataclasses import replace
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, Resources
+from backend.core.research_queue_state import active_research_queue_jobs
 from backend.planner._save_cargo import attach_save_cargo_reserves
 from backend.planner.eta import attach_action_etas
 from backend.planner.heuristics._common import (
@@ -213,9 +214,7 @@ def merge_manual_queue_actions(
     planets_by_id = {p.planet_id: p for p in state.planets}
     planets_by_coords = {_normalize_manual_coords(p.coords): p for p in state.planets if p.coords}
 
-    r_queued_total = sum(
-        1 for q in (getattr(state, "active_queues", ()) or ()) if getattr(q, "category", "") == "research"
-    )
+    r_queued_total = len(active_research_queue_jobs(state))
     has_cmd = catalog.safe_int((getattr(state, "specs", None) or {}).get("construction_commander", 0), 0) > 0
 
     sorted_items = sorted(

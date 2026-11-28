@@ -59,12 +59,14 @@ def _resolve_ref_now(state: object, now_ts: float | None) -> float:
 
 
 def _job_remaining_seconds(job: object, ref_now: float) -> float | None:
+    fin = coerce_optional_finite_float(getattr(job, "finish_ts", None))
+    if fin is not None and fin > 0.0:
+        if ref_now > 0.0 and fin <= ref_now:
+            return 0.0
+        return max(0.0, fin - ref_now) if ref_now > 0.0 else None
     rem = coerce_optional_finite_float(getattr(job, "remaining_seconds", None))
     if rem is not None:
         return max(0.0, rem)
-    fin = coerce_optional_finite_float(getattr(job, "finish_ts", None))
-    if fin is not None and fin > 0.0:
-        return max(0.0, fin - ref_now)
     return None
 
 

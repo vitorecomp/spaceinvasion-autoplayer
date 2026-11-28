@@ -10,6 +10,7 @@ from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import merge_hostile_attack_alerts
 from backend.core.model import GameState, PlanetState, QueueJob, ResearchOffer
+from backend.core.research_queue_state import active_research_queue_jobs, is_queue_job_finished
 from backend.core.shipyard_ledger import is_shipyard_queue_job
 from backend.planner.heuristics import _resources_from_dict
 from backend.runtime.bridge._context import BridgeContext
@@ -74,7 +75,12 @@ def _rebuild_suppressed_research_offers(
     return tuple(rebuilt)
 
 
-def merge_cached_offers_into_state(prev: GameState | None, state: GameState) -> GameState:
+def merge_cached_offers_into_state(
+    prev: GameState | None,
+    state: GameState,
+    *,
+    now_ts: float | None = None,
+) -> GameState:
     """Carry forward unchanged building, shipyard, and research offers from `prev` into `state`."""
     if prev is None:
         return state
@@ -125,7 +131,7 @@ def merge_cached_offers_into_state(prev: GameState | None, state: GameState) -> 
         and state.active_planet_id == prev.active_planet_id
         and cur_b8 == prev_b8
     ):
-        if any(q.category == "research" for q in state.active_queues):
+        if active_research_queue_jobs(state, now_ts=now_ts):
             res_offers = prev.research_offers
         elif any(o.active for o in prev.research_offers):
             res_offers = _rebuild_suppressed_research_offers(state, prev.research_offers)
@@ -180,22 +186,11 @@ def carry_forward_prev_queues_and_metadata(
                 if fetched_research and state.research_offers:
                     refreshed_cats.add("research")
                 cur_cats = {q.category for q in queues} | refreshed_cats
-                now_wall = time.time()
                 extra_q = [
                     q
                     for q in prev.active_queues
                     if q.category not in cur_cats
-                    and not (
-                        q.category == "building"
-                        and (
-                            (q.finish_ts is not None and safe_api_float(q.finish_ts, 0.0) <= now_wall)
-                            or (
-                                q.finish_ts is None
-                                and q.remaining_seconds is not None
-                                and safe_api_float(q.remaining_seconds, 0.0) <= 0.0
-                            )
-                        )
-                    )
+                    and not (q.category in ("building", "research") and is_queue_job_finished(q, eff_now))
                 ]
                 if extra_q:
                     queues = tuple(list(queues) + extra_q)
