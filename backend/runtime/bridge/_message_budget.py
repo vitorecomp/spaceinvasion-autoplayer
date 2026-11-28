@@ -2,16 +2,97 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+import threading
 import time
+from weakref import WeakKeyDictionary
 
-from backend.runtime.bridge._message_hygiene import normalize_message_folder
+from backend.core.model import GameState, classify_queue_mission, is_in_flight_fleet_job
+from backend.runtime.bridge._context import BridgeContext
 
 MESSAGE_SYNC_MAX_NON_URGENT_FOLDERS: int = 1
 MESSAGE_EXPAND_MAX_FETCHES: int = 4
 MESSAGE_DELETE_MAX_CLICKS: int = 20
 MESSAGE_SYNC_MAX_SECONDS: float = 18.0
+OVERDUE_FLEET_CATCHUP_MAX_SECONDS: float = 12.0
+RECENT_RECYCLE_GRACE_SECONDS: float = 3600.0
+
+_OVERDUE_FLEET_CATCHUP: ContextVar[bool] = ContextVar("overdue_fleet_catchup", default=False)
+_RECENT_RECYCLE_LOCK = threading.Lock()
+_RECENT_RECYCLE_AT_BY_CTX: WeakKeyDictionary[BridgeContext, float] = WeakKeyDictionary()
+
+
+def has_active_recycle_fleet(state: GameState | None) -> bool:
+    """Return True when any in-flight `RECYCLE` fleet exists in `state.active_queues`."""
+    if state is None:
+        return False
+    return any(
+        is_in_flight_fleet_job(q) and classify_queue_mission(q) == "RECYCLE" for q in (state.active_queues or ())
+    )
+
+
+def update_and_check_recent_recycle_fleet(
+    ctx: BridgeContext,
+    state: GameState | None,
+    *,
+    now_mono: float | None = None,
+) -> bool:
+    """Record active `RECYCLE` fleets and keep the returning grace window open for 1h after arrival."""
+    now = time.monotonic() if now_mono is None else float(now_mono)
+    active = has_active_recycle_fleet(state)
+    with _RECENT_RECYCLE_LOCK:
+        if active:
+            _RECENT_RECYCLE_AT_BY_CTX[ctx] = now
+            return True
+        last_ts = float(_RECENT_RECYCLE_AT_BY_CTX.get(ctx, 0.0))
+    return last_ts > 0.0 and 0.0 <= (now - last_ts) <= RECENT_RECYCLE_GRACE_SECONDS
+
+
+def order_due_message_folders(
+    chosen: Sequence[str],
+    *,
+    all_folders: Sequence[str],
+    spio_urgent: bool,
+    battle_urgent: bool,
+    last_read_at_fn: Callable[[str], float],
+) -> list[str]:
+    """Keep urgent `spio`/`battle` first and order due non-urgent folders stalest-read-first."""
+    out = list(chosen)
+    if len(out) <= 1:
+        return out
+    order_idx = {str(ft): idx for idx, ft in enumerate(all_folders)}
+    out.sort(
+        key=lambda ft: (
+            0 if ((ft == "spio" and spio_urgent) or (ft == "battle" and battle_urgent)) else 1,
+            float(last_read_at_fn(ft)),
+            order_idx.get(ft, len(order_idx)),
+        )
+    )
+    return out
+
+
+def is_overdue_fleet_catchup_active() -> bool:
+    """Return True inside a bounded overdue-fleet floor catchup pass."""
+    return bool(_OVERDUE_FLEET_CATCHUP.get())
+
+
+@contextmanager
+def overdue_fleet_catchup_scope() -> Iterator[None]:
+    """Scope one bounded overdue-fleet floor pass after snapshot sync budget elapsed."""
+    tok = _OVERDUE_FLEET_CATCHUP.set(True)
+    try:
+        yield
+    finally:
+        _OVERDUE_FLEET_CATCHUP.reset(tok)
+
+
+def normalize_folder_key_simple(folder: str) -> str:
+    """Normalize a SpaceInvasion folder name without importing `_message_hygiene`."""
+    cleaned = str(folder or "").strip().lower()
+    return "inbox" if (not cleaned or cleaned == "all") else cleaned
 
 
 @dataclass
@@ -38,7 +119,7 @@ class MessageSyncBudget:
         """Consume a non-urgent folder slot when due, rejecting folders past budget or deadline."""
         if self.time_expired():
             return False
-        key = normalize_message_folder(folder)
+        key = normalize_folder_key_simple(folder)
         urgent = (key == "spio" and self.spio_urgent) or (key == "battle" and self.battle_urgent)
         if not urgent:
             if self.non_urgent_opened >= self.max_non_urgent_folders:
@@ -52,16 +133,18 @@ def create_message_sync_budget(
     force: bool = False,
     spio_urgent: bool = False,
     battle_urgent: bool = False,
+    max_seconds: float | None = None,
     clock_fn: Callable[[], float] | None = None,
 ) -> MessageSyncBudget | None:
     """Build the default 1-non-urgent / 4-expand / 20-click / 18s tick budget (or None when forced)."""
     if force:
         return None
     now_fn = time.monotonic if clock_fn is None else clock_fn
+    cap_seconds = MESSAGE_SYNC_MAX_SECONDS if max_seconds is None else max(0.0, float(max_seconds))
     return MessageSyncBudget(
         spio_urgent=spio_urgent,
         battle_urgent=battle_urgent,
-        deadline_mono=float(now_fn()) + MESSAGE_SYNC_MAX_SECONDS,
+        deadline_mono=float(now_fn()) + cap_seconds,
         clock_fn=now_fn,
     )
 
@@ -72,5 +155,13 @@ __all__ = [
     "MESSAGE_SYNC_MAX_NON_URGENT_FOLDERS",
     "MESSAGE_SYNC_MAX_SECONDS",
     "MessageSyncBudget",
+    "OVERDUE_FLEET_CATCHUP_MAX_SECONDS",
+    "RECENT_RECYCLE_GRACE_SECONDS",
     "create_message_sync_budget",
+    "has_active_recycle_fleet",
+    "is_overdue_fleet_catchup_active",
+    "normalize_folder_key_simple",
+    "order_due_message_folders",
+    "overdue_fleet_catchup_scope",
+    "update_and_check_recent_recycle_fleet",
 ]
