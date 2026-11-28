@@ -192,13 +192,15 @@ def sync_active_planet_economy(
     include_buildings: bool,
     cfg: CommanderConfigLike,
     economy_sync_timestamps: Mapping[int, float] | None,
+    skip_sync: bool = False,
     now_fn: Callable[[], float] = time.time,
 ) -> GameStateCmdLike:
     """Refresh Blast Furnace economy rate via ``sync_economy`` when stale or missing."""
     active = state.active_planet()
     has_hostile_alert = has_hostile_attack_in_state(state)
     if (
-        not live
+        skip_sync
+        or not live
         or has_hostile_alert
         or economy_sync_timestamps is None
         or active is None

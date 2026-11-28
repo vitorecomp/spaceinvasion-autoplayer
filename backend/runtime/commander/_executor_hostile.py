@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
-from backend.core.hostile_alerts import effective_now_ts, is_hostile_attack_alert, resolve_hostile_locked_planet_ids
+from backend.core.hostile_alerts import (
+    effective_now_ts,
+    empire_has_starbases,
+    is_hostile_attack_alert,
+    resolve_hostile_locked_planet_ids,
+)
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import FleetAlert, GameState, PlannedAction
 from backend.core.standing_save import is_standing_save_action
-from backend.runtime.commander._types import GameStateCmdLike
+from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
 
 LOCKED_FLEET_KINDS: frozenset[str] = frozenset(
     {"ATTACK", "ALIEN_ATTACK", "RECYCLE", "SPY", "TRANSPORT", "STATION", "COLONIZE", "EXPEDITION", "TRANSFER"}
 )
+HOME_REFRESH_RETURN_KINDS: frozenset[str] = frozenset({"SPY", "RECYCLE", "COLONIZE", "CLAIM_TUTORIAL"})
+_HOME_ALERT_COOLDOWN_S: float = 30.0
+_HOME_SPY_WATCH_COOLDOWN_S: float = 60.0
+_HOME_STARBASE_COOLDOWN_S: float = 300.0
+_HOME_DEFAULT_COOLDOWN_S: float = 600.0
 
 
 def resolve_locked_pids_and_coords(state: GameStateCmdLike) -> tuple[frozenset[int], frozenset[str]]:
@@ -187,3 +197,123 @@ def prepare_urgent_tick_actions(
     has_urgent = has_ready_p0_escape_in_actions(actions, attempted_keys)
     only_parallel = acted >= max_actions and not (has_urgent and max_actions > 1)
     return actions, only_parallel
+
+
+def home_observation_cooldown_seconds(state: GameStateCmdLike, *, enemy_spy_watch_active: bool = False) -> float:
+    """Return `internalHome` polling cadence matching bridge state-freshness guards."""
+    if has_hostile_attack_in_state(state):
+        return _HOME_ALERT_COOLDOWN_S
+    if enemy_spy_watch_active:
+        return _HOME_SPY_WATCH_COOLDOWN_S
+    if isinstance(state, GameState) and empire_has_starbases(state):
+        return _HOME_STARBASE_COOLDOWN_S
+    return _HOME_DEFAULT_COOLDOWN_S
+
+
+def initial_home_check_mono(
+    state: GameStateCmdLike,
+    *,
+    batch_start_mono: float,
+    home_obs_age_s: float | None,
+    enemy_spy_watch_active: bool = False,
+) -> float:
+    """Estimate monotonic timestamp of the latest valid `internalHome` read at batch start."""
+    if home_obs_age_s is None or home_obs_age_s < 0.0:
+        return batch_start_mono
+    cooldown = home_observation_cooldown_seconds(state, enemy_spy_watch_active=enemy_spy_watch_active)
+    return batch_start_mono if home_obs_age_s >= cooldown else batch_start_mono - home_obs_age_s
+
+
+def should_reserve_raid(
+    *, only_parallel: bool, raid_attempted_in_tick: bool, tier1_before_raid: int, max_actions: int, acted: int
+) -> bool:
+    """Return True when the final slot in a multi-action batch should be held for a P2 raid."""
+    return (
+        not only_parallel
+        and not raid_attempted_in_tick
+        and (tier1_before_raid >= 2 or (max_actions > 1 and acted == max_actions - 1))
+    )
+
+
+def select_batch_candidate_with_home_refresh(
+    api: CommanderApiLike,
+    state: GameStateCmdLike,
+    actions: list[PlannedAction],
+    cfg: StrategyConfig,
+    active_fsc: Mapping[int, float],
+    cur_mq: Sequence[Mapping[str, object]] | None,
+    attempted_keys: set[tuple[str, int, int | None, int | None, str]],
+    built_planets: set[int],
+    ordered_shipyards: set[int],
+    *,
+    live: bool,
+    acted: int,
+    max_actions: int,
+    is_ai_planner: bool,
+    only_parallel: bool,
+    allow_parallel: bool,
+    parallel_cap: int,
+    build_streak: int,
+    streak_max: int,
+    raid_attempted_in_tick: bool,
+    tier1_before_raid: int,
+    enemy_spy_watch_active: bool,
+    last_home_mono: float,
+    recompute: Callable[[GameStateCmdLike, Sequence[Mapping[str, object]] | None], list[PlannedAction]],
+    monotonic_fn: Callable[[], float],
+) -> tuple[GameStateCmdLike, list[PlannedAction], PlannedAction | None, float]:
+    """Select the next candidate and refresh `internalHome` mid-batch before 2nd+ actions when due."""
+    reserve_raid = should_reserve_raid(
+        only_parallel=only_parallel,
+        raid_attempted_in_tick=raid_attempted_in_tick,
+        tier1_before_raid=tier1_before_raid,
+        max_actions=max_actions,
+        acted=acted,
+    )
+    ready = select_tick_candidate(
+        state,
+        actions,
+        attempted_keys,
+        built_planets,
+        ordered_shipyards,
+        is_ai_planner=is_ai_planner,
+        only_parallel=only_parallel,
+        build_streak=build_streak,
+        streak_max=streak_max,
+        reserve_raid=reserve_raid,
+    )
+    if not live or acted <= 0 or ready is None or (ready.priority == "P0" and ready.kind == "ESCAPE_FLIGHT"):
+        return state, actions, ready, last_home_mono
+    cooldown = home_observation_cooldown_seconds(state, enemy_spy_watch_active=enemy_spy_watch_active)
+    if (monotonic_fn() - last_home_mono) < cooldown:
+        return state, actions, ready, last_home_mono
+    refreshed = api.get_state(include_buildings=False)
+    next_home_mono = monotonic_fn()
+    if not isinstance(refreshed, GameStateCmdLike):
+        return state, actions, ready, next_home_mono
+    actions = recompute(refreshed, cur_mq)
+    actions, next_only_parallel = prepare_urgent_tick_actions(
+        refreshed, actions, cfg, active_fsc, cur_mq, attempted_keys, acted=acted, max_actions=max_actions
+    )
+    if next_only_parallel and (not allow_parallel or acted >= parallel_cap):
+        return refreshed, actions, None, next_home_mono
+    next_reserve = should_reserve_raid(
+        only_parallel=next_only_parallel,
+        raid_attempted_in_tick=raid_attempted_in_tick,
+        tier1_before_raid=tier1_before_raid,
+        max_actions=max_actions,
+        acted=acted,
+    )
+    next_ready = select_tick_candidate(
+        refreshed,
+        actions,
+        attempted_keys,
+        built_planets,
+        ordered_shipyards,
+        is_ai_planner=is_ai_planner,
+        only_parallel=next_only_parallel,
+        build_streak=build_streak,
+        streak_max=streak_max,
+        reserve_raid=next_reserve,
+    )
+    return refreshed, actions, next_ready, next_home_mono

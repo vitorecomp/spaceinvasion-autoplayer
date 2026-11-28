@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict
 import logging
 from pathlib import Path
 import random
 
 from backend.core.coercion import fmt_compact_int
-from backend.core.model import normalize_planet_type
+from backend.core.model import PlannedAction, normalize_planet_type
 from backend.core.redaction import redact_sensitive
+from backend.runtime.commander._executor_plan import (
+    ActionDedupKey,
+    action_dedup_key,
+    idle_shipyard_planet_ids,
+    pick_next_ready_action,
+)
 from backend.runtime.commander._types import (
     PARALLEL_BUILD_KINDS,
     GameStateCmdLike,
@@ -18,7 +25,7 @@ from backend.runtime.commander._types import (
 )
 from backend.runtime.commander.errors import safe_cmd_int, safe_cmd_str
 from backend.runtime.commander.wakeup import compute_next_wakeup_seconds
-from backend.runtime.logs import append_tick_logs, format_action_summary
+from backend.runtime.logs import append_tick_logs, format_action_summary, pick_next_action
 
 LOGGER = logging.getLogger("backend.runtime.commander")
 _PARALLEL_BUILD_COMMANDS: frozenset[str] = frozenset({"build", "demolish_building"})
@@ -204,3 +211,34 @@ def summarize_and_log_tick(
             outcomes=outcomes,
         )
     return loop_sleep
+
+
+def build_waiting_result(action: PlannedAction, *, live: bool) -> dict[str, object]:
+    """Build a canonical non-executed wait outcome dictionary for a blocked top action."""
+    return {
+        "ok": True,
+        "executed": False,
+        "dry_run": not live,
+        "message": redact_sensitive(f"Waiting: {safe_cmd_str(action.target_name)} ({safe_cmd_str(action.reason)})"),
+        "action": redact_sensitive(asdict(action)),
+    }
+
+
+def finalize_tick_next_action(
+    state: GameStateCmdLike,
+    actions: Sequence[PlannedAction],
+    actual_action: PlannedAction | None,
+    *,
+    after_live: bool,
+    is_ai_planner: bool,
+) -> PlannedAction | None:
+    """Compute the final `next_action` summary after tick execution finishes."""
+    next_action = pick_next_action(actions, actual_action, after_live_execution=after_live)
+    skip_keys: set[ActionDedupKey] = (
+        {action_dedup_key(actual_action)} if (not after_live and actual_action is not None) else set()
+    )
+    idle_pids = idle_shipyard_planet_ids(state) if is_ai_planner else frozenset()
+    best_ready = pick_next_ready_action(
+        actions, skip_keys, set(), is_ai_planner=is_ai_planner, idle_shipyard_pids=idle_pids
+    )
+    return best_ready if best_ready is not None else next_action

@@ -141,6 +141,9 @@ def parse_bot_control_snapshot(
         browser_restart is not None and browser_restart.get("in_progress")
     )
 
+    raw_home_age = safe_finite_float(bot_ctrl.get("seconds_since_last_valid_home_observation"))
+    home_obs_age_s = raw_home_age if raw_home_age is not None and raw_home_age >= 0.0 else None
+
     return BotControlSnapshot(
         captcha_blocked=captcha_blocked,
         captcha_message=captcha_message,
@@ -164,6 +167,7 @@ def parse_bot_control_snapshot(
         specialization_status=specialization_status,
         strategy_config_raw=strategy_config_raw,
         enemy_spy_watch_active=bool(bot_ctrl.get("enemy_spy_watch_active", False)),
+        seconds_since_last_valid_home_observation=home_obs_age_s,
         browser_restart_in_progress=br_in_progress,
         browser_restart=browser_restart,
     )

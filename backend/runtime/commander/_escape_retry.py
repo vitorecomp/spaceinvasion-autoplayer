@@ -12,9 +12,29 @@ from backend.core.coercion import parse_game_int
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState, PlannedAction, QueueJob
-from backend.runtime.commander._executor_plan import ActionDedupKey, action_dedup_key, next_build_streak
-from backend.runtime.commander._types import GameStateCmdLike
+from backend.runtime.commander._executor_hostile import should_reserve_raid as should_reserve_raid
+from backend.runtime.commander._executor_plan import (
+    ActionDedupKey,
+    action_dedup_key,
+    decode_matching_state,
+    next_build_streak,
+)
+from backend.runtime.commander._types import (
+    FLEET_ACTION_KINDS,
+    PARALLEL_BUILD_KINDS,
+    CommanderApiLike,
+    GameStateCmdLike,
+)
 from backend.runtime.commander.errors import safe_cmd_int, safe_cmd_str, safe_finite_float
+
+_STATUS_RECOMPUTE_KEYS: tuple[str, ...] = (
+    "building_upgrades",
+    "transmitter_status",
+    "alien_status",
+    "merchant_status",
+    "space_pass_status",
+    "specialization",
+)
 
 FAST_ESCAPE_MIN_SECONDS: float = 1.0
 _FUEL_NEED_RE = re.compile(r"\bneed\s+([0-9][0-9.,]*)", re.IGNORECASE | re.ASCII)
@@ -105,17 +125,6 @@ def record_escape_attempt(
         executed = bool(res_dict.get("executed"))
         need_fuel = 0 if executed else _extract_escape_shortfall_need(res_dict)
         escape_attempts[esc_pid] = (dkey_ready, pre_ships, pre_spice, need_fuel, executed)
-
-
-def should_reserve_raid(
-    *, only_parallel: bool, raid_attempted_in_tick: bool, tier1_before_raid: int, max_actions: int, acted: int
-) -> bool:
-    """Return True when the final slot in a multi-action batch should be held for a P2 raid."""
-    return (
-        not only_parallel
-        and not raid_attempted_in_tick
-        and (tier1_before_raid >= 2 or (max_actions > 1 and acted == max_actions - 1))
-    )
 
 
 def update_tick_counters(
@@ -274,14 +283,80 @@ def collect_queue_waits(
             cand_waits.append((max(2.0, q_rem + 2.0), wait_lbl))
 
 
+def handle_failed_execution(
+    ready: PlannedAction,
+    res_dict: Mapping[str, object],
+    state: GameStateCmdLike,
+    actions: list[PlannedAction],
+    cur_mq: Sequence[Mapping[str, object]] | None,
+    active_fsc: dict[int, float],
+    recompute: Callable[[GameStateCmdLike, Sequence[Mapping[str, object]] | None], list[PlannedAction]],
+) -> tuple[GameStateCmdLike, list[PlannedAction]]:
+    """Apply state updates and slot cooldowns after a non-executed command result."""
+    fail_msg_l = safe_cmd_str(res_dict.get("message", "")).lower()
+    raw_st = res_dict.get("state")
+    if ready.kind in FLEET_ACTION_KINDS and (
+        "no ship input fields found on internalfleet" in fail_msg_l or "nofleet" in fail_msg_l
+    ):
+        if (pid_busy := safe_cmd_int(ready.planet_id, 0)) > 0:
+            active_fsc[pid_busy] = max(active_fsc.get(pid_busy, 0.0), 90.0)
+        if isinstance(raw_st, Mapping):
+            state = decode_matching_state(raw_st, state)
+        return state, recompute(state, cur_mq)
+    if isinstance(raw_st, Mapping):
+        state = decode_matching_state(raw_st, state)
+        return state, recompute(state, cur_mq)
+    if any(isinstance(res_dict.get(k), Mapping) for k in _STATUS_RECOMPUTE_KEYS):
+        return state, recompute(state, cur_mq)
+    return state, actions
+
+
+def _has_parallel_build_candidate(
+    actions: Sequence[PlannedAction], built_pids: set[int], attempted: set[ActionDedupKey]
+) -> bool:
+    return any(
+        a.executable_now
+        and a.kind in PARALLEL_BUILD_KINDS
+        and safe_cmd_int(a.planet_id, 0) > 0
+        and safe_cmd_int(a.planet_id, 0) not in built_pids
+        and action_dedup_key(a) not in attempted
+        for a in actions
+    )
+
+
+def record_executed_side_effects(
+    ready: PlannedAction,
+    res_dict: Mapping[str, object],
+    api: CommanderApiLike,
+    state: GameStateCmdLike,
+    actions: Sequence[PlannedAction],
+    built_planets: set[int],
+    ordered_shipyards: set[int],
+    attempted_keys: set[ActionDedupKey],
+    can_refresh_parallel: bool,
+) -> GameStateCmdLike:
+    """Update built-planet / shipyard tracking and decode or refresh state after live execution."""
+    if ready.kind in PARALLEL_BUILD_KINDS and (pid_built := safe_cmd_int(ready.planet_id, 0)) > 0:
+        built_planets.add(pid_built)
+    elif ready.kind == "BUILD_SHIP" and (pid_ship := safe_cmd_int(ready.planet_id, 0)) > 0:
+        ordered_shipyards.add(pid_ship)
+    raw_st = res_dict.get("state")
+    if isinstance(raw_st, Mapping):
+        return decode_matching_state(raw_st, state)
+    need_refresh = can_refresh_parallel or _has_parallel_build_candidate(actions, built_planets, attempted_keys)
+    return api.get_state(include_buildings=False) if need_refresh else state
+
+
 __all__ = [
     "FAST_ESCAPE_MIN_SECONDS",
     "collect_escape_fuel_shortfall_waits",
     "collect_queue_waits",
+    "handle_failed_execution",
     "init_tick_batch_flags",
     "parse_queue_timer_seconds",
     "prepare_ready_attempt",
     "record_escape_attempt",
+    "record_executed_side_effects",
     "should_reserve_raid",
     "unlock_escape_retry_keys",
     "update_tick_counters",
