@@ -37,6 +37,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._ledgers_transmitter import observe_transmitter_html
 from backend.runtime.bridge._ledgers_universe import ingest_universe_page_for_ctx
 from backend.runtime.bridge._space_pass import record_space_pass_observed
 from backend.runtime.bridge.specialization import observe_specialization_html
@@ -47,6 +48,10 @@ from backend.session.executor import ActionExecutor
 _DIRECT_URL_FALLBACK_ACTIONS: frozenset[str] = frozenset(
     "internalStatistics internalToplist internalUniverse internalSettings "
     "internalAlienScan internalAlienShop internalAlienBossRanking".split()
+)
+_PLANET_SELECT_ACTIONS: frozenset[str] = frozenset(
+    "internalBuildings internalEconomy internalResearch "
+    "internalWeaponFactory internalTransmitter internalSpacePass".split()
 )
 
 
@@ -110,7 +115,8 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
     if action == "internalHome":
         low_h = html.lower()
         if not is_server_rate_limit_html(html) and "bitmeup-login" not in low_h and "sip-tab-universe" not in low_h:
-            bridge.note_daily_login_bonus_seen_locked(present=bool(parse_daily_login_bonus(html).get("present", False)))
+            db_info = parse_daily_login_bonus(html)
+            bridge.note_daily_login_bonus_seen_locked(present=bool(db_info.get("present", False)), daily_info=db_info)
             return parse_home_metadata(html)[0]
         return None
     if action == "internalFleet" and ctx.last_state is not None:
@@ -125,20 +131,14 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
             bridge.record_observed_fleet_slots_locked(nav_fp, nav_slots[0], filled=nav_slots[1], state=ctx.last_state)
             bridge.lifecycle.persist_runtime_state()
         return nav_fp.planet_id if (nav_fp is not None and nav_fc) else None
-    if action == "internalSpacePass" and html:
-        if (parsed_sp := parse_space_pass(html)) is not None:
-            record_space_pass_observed(ctx, parsed_sp)
-            bridge.publish_snapshot()
-    if action == "internalSpecs" and html and observe_specialization_html(ctx, html):
+    if action == "internalSpacePass" and (parsed_sp := parse_space_pass(html)) is not None:
+        record_space_pass_observed(ctx, parsed_sp)
         bridge.publish_snapshot()
-    if action in (
-        "internalBuildings",
-        "internalEconomy",
-        "internalResearch",
-        "internalWeaponFactory",
-        "internalTransmitter",
-        "internalSpacePass",
-    ):
+    elif action == "internalSpecs" and observe_specialization_html(ctx, html):
+        bridge.publish_snapshot()
+    elif action == "internalTransmitter" and observe_transmitter_html(ctx, html) is not None:
+        bridge.publish_snapshot()
+    if action in _PLANET_SELECT_ACTIONS:
         return GameBrowserClient._extract_selected_planet_id(html, action)
     return None
 

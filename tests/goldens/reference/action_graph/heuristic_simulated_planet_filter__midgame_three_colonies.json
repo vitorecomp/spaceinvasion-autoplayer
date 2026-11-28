@@ -151,6 +151,7 @@
   "strategic_sweep_min_spacia": 2,
   "teleporter_pair_auto": true,
   "tick_build_streak_max": 2,
+  "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
   "transport_dispatch_delay_minutes": 30.0
  },
  "changed_keys": [
@@ -441,6 +442,7 @@
   "strategic_sweep_min_spacia": 2,
   "teleporter_pair_auto": true,
   "tick_build_streak_max": 2,
+  "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
   "transport_dispatch_delay_minutes": 30.0
  },
  "ga_summary": null,

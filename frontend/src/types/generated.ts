@@ -679,6 +679,7 @@ export interface StrategyConfigData {
   allow_colonize?: boolean;
   allow_transport?: boolean;
   allow_transmitter?: boolean;
+  transmitter_hold_deadline_utc?: string;
   allow_free_building_upgrades?: boolean;
   allow_synth_nodes?: boolean;
   space_pass_status_enabled?: boolean;
@@ -2807,9 +2808,18 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "id": "cfg-allow_transmitter",
           "title": "Daily Free Interdimensional Transmitter Spin",
           "boundsLabel": "default: false · boolean",
-          "description": "Schedules P2 ACTIVATE_TRANSMITTER to collect the daily login bonus and spin every available free Interdimensional Transmitter charge (up to 10 spins per Europe/Berlin server day), strictly guarded by _freeSpins >= 1 and idtSrc == 1 so zero paid Urplasma is ever spent. Boolean toggle.",
+          "description": "Schedules P2 ACTIVATE_TRANSMITTER to collect the daily login bonus and spin available free Interdimensional Transmitter charges (up to 10 spins per Europe/Berlin server day, or 40/day at <=15/hour when today's last reward matches the best 14-day multiplier or within 24h of expiry), strictly guarded against paid Urplasma spins.",
           "control": "checkbox",
           "defaultValue": false
+        },
+        {
+          "key": "transmitter_hold_deadline_utc",
+          "id": "cfg-transmitter_hold_deadline_utc",
+          "title": "Transmitter Gift Spin Hold Deadline (UTC)",
+          "boundsLabel": "default: 2026-12-06T22:59Z · ISO UTC",
+          "description": "ISO-8601 UTC timestamp (or empty to disable deadline flush) marking gift/event Transmitter expiry. On non-multiplier days (or below the 14-day best multiplier), only charges above the gift reserve are spun; while today's last reward matches the 14-day best multiplier (>=2x) or within 24 hours before this deadline (or an earlier page expiry), held gift spins release up to 40/day at <=15/hour.",
+          "control": "text",
+          "defaultValue": "2026-12-06T22:59Z"
         },
         {
           "key": "allow_free_building_upgrades",
@@ -4116,6 +4126,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "research_lab_upgrade_defer_hours",
     "allow_shipyard",
     "allow_transmitter",
+    "transmitter_hold_deadline_utc",
     "allow_free_building_upgrades",
     "allow_synth_nodes",
     "shipyard_targets",
@@ -4357,6 +4368,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "transport_dispatch_delay_minutes": 30.0
   },
   "text_defaults": {
+    "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
     "operator_quiet_hours_utc": "",
     "account_end_utc": ""
   }

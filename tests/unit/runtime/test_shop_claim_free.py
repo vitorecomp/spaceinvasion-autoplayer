@@ -720,6 +720,39 @@ def test_shop_claim_free_live_claims_both_items_and_logs_telemetry(pg_dsn: str) 
         assert "se-thanks" in str(acts[0]["details_json"])
         notifs = br.ctx.db.get_notifications(limit=10)
         assert any(n["category"] == "shop_claim_free" and n["severity"] == "info" for n in notifs)
+        tm_after = br.ledgers.get_transmitter_status_locked()
+        assert tm_after["free_spins_remaining"] == 25
+        assert tm_after["transmitter_hold_reserve_spins"] == 25
+        assert tm_after["held_spins"] == 25
+
+    # 1b) If today already spun on a (x3) multiplier day, shop_claim_free wakes due=True the same day.
+    drv_bf_3x = _ShopClaimDriver(
+        initial_shop_html=_LIVE_CAPTURE_OFFERS_HTML,
+        after_claim_html=_AFTER_BF_CLAIMED_HTML,
+    )
+    lim_bf_3x = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    cli_bf_3x = GameBrowserClient(drv_bf_3x, page_limiter=lim_bf_3x, detach_on_close=True)
+    with _open_bridge(pg_dsn, client=cli_bf_3x, limiter=lim_bf_3x) as (br3x, _factory3x):
+        for i in range(3):
+            br3x.ledgers.note_transmitter_activation_locked(
+                activated=True,
+                free_spins=2 - i,
+                reward="906360 Spice (x3)",
+                daily_bonus_checked=True,
+                daily_bonus_collected=True,
+            )
+        assert br3x.ledgers.get_transmitter_status_locked()["due"] is False
+        res_3x = registry.dispatch(
+            br3x._facade,
+            {"command": "shop_claim_free", "item": "black_friday_gift", "dry_run": False},
+            browser_lock=_TrackingLock(),
+        )
+        assert res_3x["ok"] is True and res_3x["received"]["transmitter_games"] == 25  # type: ignore[index]
+        tm_3x = br3x.ledgers.get_transmitter_status_locked()
+        assert tm_3x["free_spins_remaining"] == 25
+        assert tm_3x["spendable_spins"] == 25
+        assert tm_3x["held_spins"] == 0
+        assert tm_3x["due"] is True
 
     # 2) Live expansion_tier_1 claim (expShopBuy(1, 0, '') -> #se-modal confirming Free -> claim + cleanup).
     drv_exp = _ShopClaimDriver(

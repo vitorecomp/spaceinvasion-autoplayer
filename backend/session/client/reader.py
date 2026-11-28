@@ -283,12 +283,15 @@ class StateSnapshotReader:
                 now_ts=time.time(),
             )
             speed_bonus = parse_speed_bonus(home_html)
-            self._state.last_home_daily_bonus_present = bool(parse_daily_login_bonus(home_html).get("present", False))
+            daily_info = parse_daily_login_bonus(home_html)
+            self._state.last_home_daily_bonus_present = bool(daily_info.get("present", False))
+            self._state.last_home_daily_bonus_info = dict(daily_info)
             self._state.last_tutorial_escape_capture = build_tutorial_escape_capture(
                 home_html, tutorial, origin_coords=orig_c
             )
             return tutorial, active_pid, speedup, speed_bonus, newbie, queues, alerts
         self._state.last_home_daily_bonus_present = None
+        self._state.last_home_daily_bonus_info = None
         self._state.last_tutorial_escape_capture = None
         return None, extract_selected_planet_id(raw_main_html, main_url), None, None, False, (), ()
 
