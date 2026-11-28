@@ -34,6 +34,8 @@ from backend.session.client._protocols import (
 from backend.session.client._state import ClientSessionState
 from backend.session.client._universe_missions import (
     MISSIONS_WAIT_TIMEOUT_SECONDS,
+    MissionCardClickResult,
+    click_universe_mission_card_impl,
     open_universe_missions_tab_impl,
 )
 from backend.session.client.frames import FrameNavigator
@@ -265,10 +267,17 @@ class GameBrowserClient(ClientCompatMixin):
     def open_universe_missions_tab(self, *, timeout_seconds: float = MISSIONS_WAIT_TIMEOUT_SECONDS) -> str:
         """Click the visible `Missions` tab on `internalUniverse` once and wait until `#uni-quests` loads."""
         return open_universe_missions_tab_impl(
+            self._state, self._guards, switch_frame_fn=self._switch_frame, timeout_seconds=timeout_seconds
+        )
+
+    def open_universe_mission_card(self, card_title: str, before_html: str) -> MissionCardClickResult:
+        """Click one pre-verified daily mission card once and return post-click frame HTML + dismissed alert."""
+        return click_universe_mission_card_impl(
             self._state,
             self._guards,
             switch_frame_fn=self._switch_frame,
-            timeout_seconds=timeout_seconds,
+            card_title=card_title,
+            before_html=before_html,
         )
 
     def open_galaxy_with_coords(

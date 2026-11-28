@@ -14,6 +14,19 @@ from bs4 import BeautifulSoup, Tag
 from backend.core.coercion import coerce_int
 from backend.core.redaction import redact_text
 from backend.parsing._common import attr_str, collapse_ws, tag_text
+from backend.parsing._missions_card import (
+    ALLOWED_MISSIONS_OPEN_CARDS,
+    DailyMissionCardSpec,
+    DailyMissionsCounter,
+    MissionCardClickTargetInspection,
+    OpenedMissionControlSpec,
+    OpenedMissionDialogExtraction,
+    extract_opened_mission_content,
+    inspect_missions_card_target,
+    parse_daily_missions_counter,
+    text_has_mission_price_or_currency,
+    validate_missions_open_card_param,
+)
 from backend.parsing._missions_redact import (
     MissionRedactionSummary,
     MissionsPanelState,
@@ -321,13 +334,24 @@ def pioneer_path_to_special_event(
 
 
 __all__ = [
+    "ALLOWED_MISSIONS_OPEN_CARDS",
+    "DailyMissionCardSpec",
+    "DailyMissionsCounter",
+    "MissionCardClickTargetInspection",
     "MissionRedactionSummary",
     "MissionsPanelState",
+    "OpenedMissionControlSpec",
+    "OpenedMissionDialogExtraction",
     "PioneerPathInfo",
     "PioneerTaskInfo",
     "PioneerTierInfo",
+    "extract_opened_mission_content",
+    "inspect_missions_card_target",
+    "parse_daily_missions_counter",
     "parse_missions_panel_state",
     "parse_pioneer_path",
     "pioneer_path_to_special_event",
     "redact_mission_panel_content",
+    "text_has_mission_price_or_currency",
+    "validate_missions_open_card_param",
 ]
