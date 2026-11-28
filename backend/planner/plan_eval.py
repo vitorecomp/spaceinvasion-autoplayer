@@ -34,10 +34,11 @@ from backend.planner.starbase_program import summarize_starbase_shipyards, summa
 
 RESOURCE_KEYS: tuple[str, ...] = ("pig_iron", "metal", "kryptonite", "spice")
 
-# docs/specifications/02-economy-and-formulas.md REQ-ECO-031: a mine keeps 5% of its output once the
-# warehouse of its resource is full, so 95% of the nominal rate is lost for as long as it stays full.
+# Live measurement on 28 Nov 2026 (n=715 hub Spice, n=345/152 colony Spice, n=96/49 colony Kryptonite,
+# n=49 colony Pig iron above-cap snapshot pairs: p25 = median = p75 = 0): a mine yields 0 once its
+# warehouse is full, so 100% of nominal output is lost while stock stays at or above the cap.
 STORAGE_FULL_RATIO: float = 0.99
-STORAGE_FULL_LOST_SHARE: float = 0.95
+STORAGE_FULL_LOST_SHARE: float = 1.0
 
 _BUILDER_LANE_KINDS: frozenset[str] = frozenset({"BUILD", "WAIT_RESOURCES", "DEMOLISH_BUILDING"})
 _MAX_REASON_LEN: int = 160

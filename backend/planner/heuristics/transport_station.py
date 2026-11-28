@@ -19,6 +19,7 @@ from backend.core.model import (
     is_undersized_fresh_colony,
 )
 from backend.planner._starbase_gather import plan_starbase_gather_actions
+from backend.planner._storage_truth_weights import resolve_hub_spice_skip_planet_id
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int
 from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
 from backend.planner.heuristics._escape_reserve import plan_colony_escape_station_actions
@@ -121,16 +122,7 @@ def plan_interplanet_transports(
     priority_resource_need: Mapping[int, object] | None = None,
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
 ) -> list[PlannedAction]:
-    """Plan own-planet resource `TRANSPORT` shipments (Fleet Priority #2: after `SPY`, before `COLONIZE`).
-
-    With `ai_adaptive_execution` on (Plan v4 plan-order pooling), AI-Planner needs are served in plan
-    order, and a colony whose own next plan step still waits for resources lends what it holds back for
-    that step to a colony whose waiting step comes earlier in the plan (`AI_PLAN_ORDER_LOAN_TAG` in the
-    reason). A loan is only used when spare stock cannot cover the need, it covers only the borrower's
-    own waiting building step, and it never touches what the lender keeps for a step it can already pay,
-    for research, for the cushion, or for fuel. It is not flown for an amount the borrower makes itself
-    before the cargo could land.
-    """
+    """Plan own-planet `TRANSPORT` shipments (Fleet Priority #2; Plan v4 plan-order pooling)."""
     if not getattr(cfg, "allow_transport", False) or not getattr(cfg, "allow_multi_planet", True):
         return []
     rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=now_ts)
@@ -143,12 +135,11 @@ def plan_interplanet_transports(
     eff_plan = filter_plan_for_end_date(
         existing_plan, rem_end_h=rem_end_h, teleporter_auto=bool(getattr(cfg, "teleporter_pair_auto", True))
     )
-    min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
-    undersized_pids = {
-        p.planet_id for p in (state.planets or ()) if is_undersized_fresh_colony(p, state, min_colony_fields)
+    min_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
+    hostile_locked = resolve_hostile_locked_planet_ids(state, now_ts=now_ts)
+    blocked_pids = hostile_locked | {
+        p.planet_id for p in (state.planets or ()) if is_undersized_fresh_colony(p, state, min_fields)
     }
-    hostile_locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=now_ts)
-    blocked_pids = undersized_pids | hostile_locked_pids
     miner_spec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     fuel_reserve = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
     norm_prio_needs, norm_prio_meta = _normalize_priority_needs(priority_resource_need)
@@ -170,14 +161,14 @@ def plan_interplanet_transports(
         norm_prio_needs,
         plan_ctx,
         fuel_reserve,
-        hostile_locked_pids,
+        hostile_locked,
         planned_research_rows,
         now_ts,
         ready_rubble=ready_rubble,
     )
     lender_loans: list[PlannedAction] = []
     served_pids: set[int] = set()
-    if lender_active and hub_planet is not None and hub_planet.planet_id not in hostile_locked_pids:
+    if lender_active and hub_planet is not None and hub_planet.planet_id not in hostile_locked:
         lender_loans, served_pids = plan_hub_lender_loans(
             state,
             cfg,
@@ -199,10 +190,18 @@ def plan_interplanet_transports(
     planned_trips = _plan_pass1_trips(
         state, rem_demands, pools, planet_by_id, plan_ctx, miner_spec=miner_spec, ready_rubble_rph=ready_rubble
     )
+    skip_hub_pid = resolve_hub_spice_skip_planet_id(state, cfg, existing_plan=eff_plan, now_ts=now_ts)
     out_transports: list[PlannedAction] = list(lender_loans)
     for trip in planned_trips:
+        skip_s = skip_hub_pid is not None and trip.dest.planet_id == skip_hub_pid
         cargo, chosen_ships, cargo_tot, extra_added = _top_up_trip_cargo(
-            trip, pools, miner_spec=miner_spec, fuel_reserve=fuel_reserve, state=state, ready_rubble_rph=ready_rubble
+            trip,
+            pools,
+            miner_spec=miner_spec,
+            fuel_reserve=fuel_reserve,
+            state=state,
+            ready_rubble_rph=ready_rubble,
+            skip_spice=skip_s,
         )
         out_transports.append(_format_transport_action(state, trip, cargo, chosen_ships, cargo_tot, extra_added))
     return out_transports

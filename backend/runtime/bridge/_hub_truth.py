@@ -39,6 +39,8 @@ from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
 
 HUB_TRUTH_SERIES_REFRESH_SECONDS: float = 300.0
 HUB_TRUTH_HOLD_META_KEY: str = "hub_truth_hold"
+HUB_TRUTH_WEIGHT_HISTORY_META_KEY: str = "hub_truth_weight_history"
+HUB_TRUTH_WEIGHT_HISTORY_HOURS: int = 24
 _RES_KEYS: tuple[str, str, str, str] = ("pig_iron", "metal", "kryptonite", "spice")
 _LOG = logging.getLogger(__name__)
 
@@ -69,6 +71,8 @@ class _HubTruthRuntime:
     hours: tuple[HubInflowHourLike, ...] = ()
     hold: HubTruthHold | None = None
     hold_loaded: bool = False
+    weight_history: dict[int, dict[str, float]] = field(default_factory=dict)
+    weight_history_loaded: bool = False
     reserve_by_hub: dict[int, Resources] = field(default_factory=dict)
     last_hub_escape_sig: _EscapeQueueSig | None = None
 
@@ -212,6 +216,42 @@ def _series_payload(hours: Sequence[HubInflowHourLike]) -> list[dict[str, object
     return out
 
 
+def _update_trailing_weights(
+    ctx: BridgeContext,
+    rt: _HubTruthRuntime,
+    weights: Mapping[str, float],
+    *,
+    now_ts: float,
+) -> dict[str, float]:
+    """Record live hub-truth weights per hour bucket (24h rolling) and return their mean."""
+    if not rt.weight_history_loaded:
+        rt.weight_history_loaded = True
+        raw_saved = ctx.db.load_meta_json(HUB_TRUTH_WEIGHT_HISTORY_META_KEY) if ctx.db is not None else None
+        if isinstance(raw_saved, Mapping):
+            for k_str, raw_row in raw_saved.items():
+                if str(k_str).isdigit() and isinstance(raw_row, Mapping):
+                    rt.weight_history[int(k_str)] = {
+                        rk: max(0.0, coerce_finite_float(raw_row.get(rk), 0.0)) for rk in _RES_KEYS
+                    }
+    bucket = max(0, int(coerce_finite_float(now_ts, 0.0) // 3600.0))
+    cur = {rk: round(max(0.0, coerce_finite_float(weights.get(rk), 0.0)), 6) for rk in _RES_KEYS}
+    prev = rt.weight_history.get(bucket)
+    changed = prev is None or any(abs(cur[rk] - prev.get(rk, 0.0)) >= 0.01 for rk in _RES_KEYS)
+    rt.weight_history[bucket] = cur
+    cutoff = bucket - HUB_TRUTH_WEIGHT_HISTORY_HOURS + 1
+    for old_b in [b for b in rt.weight_history if b < cutoff]:
+        rt.weight_history.pop(old_b, None)
+        changed = True
+    if changed and ctx.db is not None:
+        ctx.db.save_meta_json(
+            HUB_TRUTH_WEIGHT_HISTORY_META_KEY,
+            {str(b): vals for b, vals in sorted(rt.weight_history.items())},
+            ts=now_ts,
+        )
+    count = float(len(rt.weight_history)) or 1.0
+    return {rk: round(sum(row.get(rk, 0.0) for row in rt.weight_history.values()) / count, 6) for rk in _RES_KEYS}
+
+
 def evaluate_hub_truth(
     ctx: BridgeContext,
     state: GameState,
@@ -247,8 +287,10 @@ def evaluate_hub_truth(
     if ctx.db is not None and result.hold != rt.hold:
         ctx.db.save_meta_json(HUB_TRUTH_HOLD_META_KEY, result.hold.as_mapping(), ts=now_ts)
     rt.hold = result.hold
+    trailing_w = _update_trailing_weights(ctx, rt, result.weights.as_mapping(), now_ts=now_ts)
     return {
         **result.as_mapping(),
+        "trailing_weights": trailing_w,
         "hub_planet_id": hub_pid,
         "reserve_known": reserve is not None,
         "trailing_hours": HUB_TRUTH_TRAILING_HOURS,

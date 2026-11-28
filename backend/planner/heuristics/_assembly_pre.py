@@ -7,7 +7,7 @@ import math
 
 from backend.core import catalog
 from backend.core.config import StrategyConfig
-from backend.core.model import BuildingOffer, GameState, PlanetState
+from backend.core.model import BuildingOffer, GameState, PlanetState, Resources
 from backend.planner.heuristics._actions import _make_build_action
 from backend.planner.heuristics._common import (
     _apply_queue_cap_if_full,
@@ -15,14 +15,15 @@ from backend.planner.heuristics._common import (
     _norm_planet_type,
     _offer_map,
     _planet_has_free_building_fields,
-    _safe_strategy_float,
     _safe_strategy_int,
     _safe_strategy_str,
 )
 from backend.planner.heuristics._queues import (
     _building_job_matches_planet,
+    _count_planet_building_queues,
     _eff_level,
     _effective_building_levels_and_energy,
+    _max_build_slots,
 )
 from backend.planner.heuristics._types import (
     _WAREHOUSE_BY_RESOURCE,
@@ -33,6 +34,12 @@ from backend.planner.heuristics._types import (
     SPICE_MINE,
     THERMOSOLAR_PLANT,
     PlannedAction,
+)
+from backend.planner.storage_truth import (
+    compute_landing_cargo_by_planet,
+    compute_structural_storage_weights,
+    evaluate_planet_storage_truth,
+    format_storage_truth_reason,
 )
 
 
@@ -161,32 +168,112 @@ def append_storage_overflow_guard(
     queue_full: bool,
     allow_remote: bool,
     plan: list[PlannedAction],
+    cfg: StrategyConfig | None = None,
+    landing_cargo: Mapping[int, Resources] | None = None,
+    weights: Mapping[str, float] | None = None,
+    starbase_active: bool | None = None,
+    allow_imminent_4h: bool = True,
+    now_ts: float | None = None,
 ) -> None:
     if ptype_now in ("asteroid", "raid"):
         return
-    for res_key, raw_ratio in planet.storage_fill_ratios().items():
-        ratio = _safe_strategy_float(raw_ratio, 0.0)
-        if ratio < warn_ratio:
+    eff_cfg = cfg or StrategyConfig(storage_warn_ratio=warn_ratio, allow_multi_planet=allow_remote)
+    landing = landing_cargo if landing_cargo is not None else compute_landing_cargo_by_planet(state)
+    eff_weights: Mapping[str, float]
+    if weights is None or starbase_active is None:
+        eff_weights, eff_sb = compute_structural_storage_weights(
+            state, eff_cfg, existing_plan=plan, landing_cargo=landing, now_ts=now_ts
+        )
+    else:
+        eff_weights, eff_sb = weights, starbase_active
+    decisions = evaluate_planet_storage_truth(
+        state,
+        planet,
+        eff_cfg,
+        weights=eff_weights,
+        starbase_active=eff_sb,
+        landing_for_planet=landing.get(planet.planet_id),
+        existing_plan=plan,
+        in_flight_levels=eff_buildings,
+        storage_warn_ratio=warn_ratio,
+        allow_imminent_4h=allow_imminent_4h,
+    )
+    existing_wh = {
+        int(a.target_id)
+        for a in plan
+        if a.planet_id == planet.planet_id and a.kind in ("BUILD", "WAIT_RESOURCES") and a.target_id is not None
+    }
+    for dec in decisions:
+        if not dec.approved or dec.warehouse_id in existing_wh:
             continue
-        wh_id, wh_name = _WAREHOUSE_BY_RESOURCE[res_key]
-        if not _is_building_allowed_on_planet(planet, wh_id, offers):
+        if not _is_building_allowed_on_planet(planet, dec.warehouse_id, offers):
             continue
         plan.append(
             _apply_queue_cap_if_full(
                 _make_build_action(
                     "P1",
                     planet,
-                    wh_id,
-                    wh_name,
-                    f"{res_key.replace('_', ' ').title()} storage at {ratio * 100:.0f}% (5% cap risk)",
+                    dec.warehouse_id,
+                    dec.warehouse_name,
+                    format_storage_truth_reason(dec),
                     offers,
-                    effective_level=_eff_level(planet, eff_buildings, wh_id),
+                    effective_level=dec.current_level,
                     researches=state.researches,
                     allow_remote_colony_build=allow_remote,
                 ),
                 queue_full,
             )
         )
+
+
+def append_storage_truth_guards(
+    state: GameState,
+    active: PlanetState,
+    planets_to_check: Sequence[PlanetState],
+    *,
+    warn_ratio: float,
+    cfg: StrategyConfig,
+    plan: list[PlannedAction],
+    allow_imminent_4h: bool = True,
+    now_ts: float | None = None,
+) -> None:
+    """Apply `storage-truth` payback-gated warehouse guards ahead of P2/P3 economy steps."""
+    landing = compute_landing_cargo_by_planet(state)
+    weights, sb_active = compute_structural_storage_weights(
+        state, cfg, existing_plan=plan, landing_cargo=landing, now_ts=now_ts
+    )
+    wh_acts: list[PlannedAction] = []
+    for planet in planets_to_check:
+        is_active = planet.planet_id == active.planet_id
+        offers = _offer_map(planet)
+        eff_buildings, _ = _effective_building_levels_and_energy(state, planet, is_active_planet=is_active)
+        queue_full = _count_planet_building_queues(state, planet, is_active_planet=is_active) >= _max_build_slots(
+            planet, state
+        )
+        before = len(plan)
+        append_storage_overflow_guard(
+            state,
+            planet,
+            offers,
+            eff_buildings,
+            ptype_now=_norm_planet_type(planet),
+            warn_ratio=warn_ratio,
+            queue_full=queue_full,
+            allow_remote=cfg.allow_multi_planet and not is_active,
+            plan=plan,
+            cfg=cfg,
+            landing_cargo=landing,
+            weights=weights,
+            starbase_active=sb_active,
+            allow_imminent_4h=allow_imminent_4h,
+            now_ts=now_ts,
+        )
+        if len(plan) > before:
+            wh_acts.extend(plan[before:])
+            del plan[before:]
+    if wh_acts:
+        insert_idx = next((i for i, a in enumerate(plan) if a.priority not in ("P0", "P1")), len(plan))
+        plan[insert_idx:insert_idx] = wh_acts
 
 
 def append_warehouse_guards_and_cap_expansions(
