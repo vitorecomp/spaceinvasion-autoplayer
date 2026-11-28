@@ -427,6 +427,8 @@ class FakeSpaceInvasionServer:
         )
         self.shop_global_urplasma: int = 1250
         self.shop_uni_urplasma: int = 340
+        self.universe_hub_enabled: bool = False
+        self.universe_missions_loaded_html: Optional[str] = None
         self.space_pass: Optional[dict[str, Any]] = (
             {
                 **space_pass,
@@ -1069,7 +1071,86 @@ class FakeSpaceInvasionServer:
         if action == "internalShop":
             return url, self._render_shop_html()
 
+        if action == "internalUniverse" and self.universe_hub_enabled:
+            return url, self._render_universe_hub_html()
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
+
+    def _render_universe_hub_html(self) -> str:
+        pio_view = {
+            "active": True,
+            "pending": True,
+            "tiers": [
+                {
+                    "id": 1,
+                    "key": "erste-schritte",
+                    "name": "First Steps",
+                    "completed": False,
+                    "locked": False,
+                    "running": False,
+                    "claimable": False,
+                    "tasks": [{"key": "chapter", "label": "Complete chapter 1", "goal": 1, "value": 0, "done": False}],
+                    "rewards": [
+                        {"type": "up", "label": "250 Urplasma", "short": "250"},
+                        {"type": "idt", "label": "10x Int. Transmitter Free-Game", "short": "10x"},
+                    ],
+                },
+                {
+                    "id": 2,
+                    "key": "aufsteiger",
+                    "name": "Climber",
+                    "completed": False,
+                    "locked": True,
+                    "running": False,
+                    "claimable": False,
+                    "tasks": [{"key": "chapter", "label": "Complete chapter 3", "goal": 3, "value": 0, "done": False}],
+                    "rewards": [{"type": "up", "label": "500 Urplasma", "short": "500"}],
+                },
+                {
+                    "id": 3,
+                    "key": "veteran",
+                    "name": "Veteran",
+                    "completed": False,
+                    "locked": True,
+                    "running": False,
+                    "claimable": False,
+                    "tasks": [{"key": "chapter", "label": "Complete chapter 5", "goal": 5, "value": 0, "done": False}],
+                    "rewards": [{"type": "up", "label": "500 Urplasma", "short": "500"}],
+                },
+            ],
+            "startsAt": 1789077600,
+            "endsAt": 1798757999,
+            "now": 1795828951,
+            "universe": "RETRO",
+        }
+        return (
+            "<html><head><title>Overview and events</title></head><body>"
+            '<nav id="spaceinvasion-menu" class="ecoshadow rows-1">'
+            '<button class="menu__item is-active" data-targetid="uni-tab-events" data-uid="1">Events</button>'
+            '<button class="menu__item" data-targetid="uni-tab-missions" data-uid="2">Missions</button>'
+            '<button class="menu__item" data-targetid="uni-tab-overview" data-uid="3">Universe overview</button>'
+            "</nav>"
+            '<div id="uni-tab-events" class="menu-panel is-visible" style="display: block;">'
+            '<div class="pio" id="pionier-box">'
+            '<div class="pio__title">Pioneer Path</div>'
+            '<span class="pio__cd" id="pio-cd">Ends in <b>33 d 21:37:28</b></span>'
+            '<div class="pio__sub" id="pio-sub">Mebula Legends launch event</div>'
+            '<a class="pio__play" href="https://mebulalegends.bitmeup.com" id="pio-play" target="_blank">Play Mebula Legends</a>'
+            '<div class="pio__tiers">'
+            '<div class="pio__tier" data-tier="1"><span class="pio__num">1</span><span class="pio__tname">First Steps</span><span class="pio__tstate">Open</span></div>'
+            '<div class="pio__tier" data-tier="2"><span class="pio__num">2</span><span class="pio__tname">Climber</span><span class="pio__tstate">Locked</span></div>'
+            '<div class="pio__tier" data-tier="3"><span class="pio__num">3</span><span class="pio__tname">Veteran</span><span class="pio__tstate">Locked</span></div>'
+            "</div>"
+            f"<script>window.__pio={{view:{json.dumps(pio_view)},txt:{{}},ajax:'indexInternal.es?action=internalPionier&sid={self.sid}'}};</script>"
+            "</div></div>"
+            '<div id="uni-tab-missions" class="menu-panel" style="display: block; max-height: 0px;">'
+            '<table><tbody><tr><td class="rahmen"><span>Missions in the BITMEUP network</span></td></tr>'
+            '<tr><td class="chat_background"><div id="uni-quests">'
+            '<div id="uni-q-strip" style="display:none;"></div>'
+            '<div class="uq__wait" id="uni-q-wait">Loading missions …</div>'
+            '<div hidden="" id="uni-q-none">No missions are available for this account right now.</div>'
+            "</div></td></tr></tbody></table></div></body></html>"
+        )
 
     def _render_shop_html(self) -> str:
         sid_q = f"sid={self.sid}"
@@ -2892,6 +2973,25 @@ class FakeWebElement:
             if abort_btn_url:
                 self._driver._top_extra_html.clear()
                 self._driver._navigate_frame("F_Hauptframe", abort_btn_url)
+                return
+            if (
+                tag_name == "button"
+                and str(self._tag.get("data-targetid") or "") == "uni-tab-missions"
+                and frame is not None
+            ):
+                quests = frame.soup.find(id="uni-quests")
+                if quests is not None:
+                    sq = self._driver.server.sid
+                    loaded_inner = self._driver.server.universe_missions_loaded_html or (
+                        '<div class="bmu-me-missions">'
+                        '<div class="bmu-q-bar">Choose a mission! · 250 Bits</div>'
+                        f'<div class="bmu-q-card" data-token="bmuTokGolden123" data-b64="QWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY=">'
+                        f'<a href="https://bmu.example/quests?sid={sq}&amp;key=GOLDEN_KEY_77&amp;token=GOLDEN_TOK_88&amp;auth=GOLDEN_AUTH_99">'
+                        "Debris Harvest 20 Bits</a></div></div>"
+                    )
+                    quests.clear()
+                    quests.append(BeautifulSoup(loaded_inner, "html.parser"))
+                    self._driver._sync_frame_dom(frame)
                 return
             form = self._tag.find_parent("form")
             if form is not None:

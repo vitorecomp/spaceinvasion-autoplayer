@@ -13,6 +13,7 @@ from bs4.element import Tag
 from backend.core.event_rules import canonical_special_event_key, normalize_event_slug
 from backend.core.redaction import redact_text
 from backend.parsing._common import attr_str, collapse_ws, tag_text
+from backend.parsing.missions import parse_pioneer_path, pioneer_path_to_special_event
 
 _BERLIN_TZ = ZoneInfo("Europe/Berlin")
 _ARROW_SEP = r"(?:->|→|–|-)"
@@ -330,6 +331,13 @@ def parse_universe_events(html: object, *, ref_ts: float | None = None) -> dict[
         sd, ed = item.get("start_date"), item.get("end_date")
         if not item.get("active") and isinstance(sd, str) and isinstance(ed, str) and sd <= today_iso <= ed:
             item["active"] = True
+
+    pioneer = parse_pioneer_path(html)
+    pioneer_ev = pioneer_path_to_special_event(pioneer, ref_ts=eff_ts) if pioneer is not None else None
+    if pioneer_ev is not None:
+        existing_keys = {str(item.get("key") or "") for item in special_events}
+        if str(pioneer_ev.get("key") or "") not in existing_keys:
+            special_events.append(pioneer_ev)
 
     out: dict[str, object] = {
         "active_event": active_entry["slug"] if active_entry else None,

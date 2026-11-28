@@ -2379,6 +2379,58 @@ export interface ShopInspectPayload {
   [key: string]: any;
 }
 
+export interface PioneerTaskPayload {
+  key?: string;
+  label?: string;
+  goal?: number | null;
+  value?: number | null;
+  done?: boolean;
+  [key: string]: any;
+}
+
+export interface PioneerTierPayload {
+  tier?: number;
+  key?: string;
+  name?: string;
+  state?: string;
+  locked?: boolean;
+  running?: boolean;
+  completed?: boolean;
+  claimable?: boolean;
+  tasks?: PioneerTaskPayload[];
+  rewards?: string[];
+  [key: string]: any;
+}
+
+export interface PioneerPathPayload {
+  present?: boolean;
+  title?: string;
+  subtitle?: string;
+  universe?: string;
+  ends_in?: string;
+  starts_at?: number | null;
+  ends_at?: number | null;
+  active?: boolean;
+  tiers?: PioneerTierPayload[];
+  [key: string]: any;
+}
+
+export interface MissionsInspectPayload {
+  ok?: boolean;
+  command?: string;
+  action?: string;
+  tab?: string;
+  title?: string;
+  timed_out?: boolean;
+  html_bytes?: number;
+  panel_html?: string;
+  panel_text?: string;
+  redacted_tokens?: string[];
+  redacted_count?: number;
+  pioneer_path?: PioneerPathPayload | null;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [
