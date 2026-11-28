@@ -74,6 +74,9 @@ def _run_modular_api_session(*, timeout: float = 600.0) -> dict[str, object]:
 
         h = stack.enter_context(harness)
         for step in API_STEPS:
+            if step.case == "141_get_dashboard":
+                _send(http, h.base_url, step, server, clock, timeout)
+                h.bridge.wait_for_snapshot_rebuild()
             out[step.case] = _send(http, h.base_url, step, server, clock, timeout)
         out["150_fake_game_side_effects"] = _fake_game_side_effects(server)
     return out

@@ -262,6 +262,8 @@ class TestTier4Workflows(unittest.TestCase):
         with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
             h.api.get_state(include_buildings=True)
             # Phase 1: b2=100% drains Pig net negative -> Pig builds blocked with eta_bottleneck='pig_iron'
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash1 = h.get_dashboard(refresh=0)
             blocked_pig = [
                 a
@@ -284,6 +286,7 @@ class TestTier4Workflows(unittest.TestCase):
             assert b1_act is not None
             self.assertNotEqual(b1_act["wait_eta"], "—")
 
+            h.bridge.publish_snapshot()
             dash2 = h.get_dashboard(refresh=0)
             self.assertEqual(dash2["state"]["planets"][0]["economy_rates"].get("resource2"), 0)
 
@@ -577,6 +580,8 @@ class TestTier4Workflows(unittest.TestCase):
             )
             self.assertIn(rl_resp.status_code, (429, 503))
             self.assertTrue(rl_resp.json().get("rate_limited"))
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash_rl = h.get_dashboard(refresh=0)
             self.assertTrue(dash_rl["health"]["in_game"])
             self.assertTrue(dash_rl["health"]["rate_limited"])
@@ -648,6 +653,8 @@ class TestTier4Workflows(unittest.TestCase):
             self.assertEqual(esc["cost"]["spice"], 0)
             self.assertEqual(esc["cost"]["pig_iron"], 0)
 
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash_hostile = h.get_dashboard(refresh=0)
             hostile_alerts = [a for a in dash_hostile["state"].get("fleet_alerts", []) if a.get("hostile")]
             self.assertGreaterEqual(len(hostile_alerts), 1)

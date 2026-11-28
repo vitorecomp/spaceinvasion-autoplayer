@@ -254,16 +254,21 @@ def _make_research_action(
 
     p_coords_s = _safe_strategy_str(planet.coords)
     reason_s = _safe_strategy_str(reason)
+    levels_raw = (info or {}).get("levels")
+    lvl_entry = levels_raw.get(nxt_lvl) if isinstance(levels_raw, Mapping) else None
+    wiki_cost = _resources_from_dict(lvl_entry.get("cost", {}) if isinstance(lvl_entry, Mapping) else {})
     if offer is not None:
         offer_tgt = catalog.safe_optional_int(offer.target_level, None)
+        eff_cost = wiki_cost if (bool(offer.active) or offer.cost.is_zero()) else offer.cost
         can_exec = (
             allowed
             and prereqs_ok
             and allow_live
             and offer_tgt == nxt_lvl
             and bool(offer.can_research)
+            and not bool(offer.active)
             and not research_queue_busy
-            and bool(planet.resources.can_afford(offer.cost))
+            and bool(planet.resources.can_afford(eff_cost))
         )
         return PlannedAction(
             priority=priority,
@@ -273,16 +278,13 @@ def _make_research_action(
             target_id=catalog.safe_optional_int(offer.research_id, rid_num),
             target_name=name,
             target_level=offer_tgt if offer_tgt is not None else nxt_lvl,
-            cost=offer.cost,
-            missing=planet.resources.missing(offer.cost),
+            cost=eff_cost,
+            missing=planet.resources.missing(eff_cost),
             reason=f"{reason_s}{block_note}",
             executable_now=can_exec,
             action_href=(_safe_strategy_str(offer.research_href) or None) if can_exec else None,
         )
 
-    levels_raw = (info or {}).get("levels")
-    lvl_entry = levels_raw.get(nxt_lvl) if isinstance(levels_raw, Mapping) else None
-    wiki_cost = _resources_from_dict(lvl_entry.get("cost", {}) if isinstance(lvl_entry, Mapping) else {})
     return PlannedAction(
         priority=priority,
         kind="RESEARCH",

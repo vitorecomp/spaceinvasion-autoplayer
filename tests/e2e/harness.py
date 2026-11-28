@@ -3877,11 +3877,18 @@ class E2ETestHarness:
         if self.server_thread is not None:
             self.server_thread.join(timeout=2.0)
             self.server_thread = None
-        if self.bridge is not None and self.bridge._db is not None:
-            try:
-                self.bridge._db.close()
-            except Exception:
-                pass
+        if self.bridge is not None:
+            close_fn = getattr(self.bridge, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+            elif self.bridge._db is not None:
+                try:
+                    self.bridge._db.close()
+                except Exception:
+                    pass
         self.bridge = None
 
     def restart_bridge(self) -> None:

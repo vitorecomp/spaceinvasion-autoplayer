@@ -271,6 +271,8 @@ def test_dashboard_combat_overview_and_plan_eval_parity(tmp_path: Path) -> None:
         st = bridge.ledgers.attach_raid_stats(_state(now_ts))
         bridge.state_cache.record_state(st, fetched_home=True)
 
+        bridge.dashboard(refresh=False)
+        bridge.wait_for_snapshot_rebuild()
         dash = bridge.dashboard(refresh=False)
         overview = bridge.handle_command({"command": "combat_overview", "refresh": False})
         for payload in (dash, overview):

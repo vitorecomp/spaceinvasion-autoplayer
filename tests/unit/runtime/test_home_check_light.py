@@ -153,11 +153,21 @@ def test_home_check_single_page_refresh_updates_alerts_without_planets_sync_or_s
             clock.advance(5.0)
             views_before = len(srv.page_view_log)
             assert h.bridge is not None
-            with patch.object(
-                h.bridge.planner_jobs,
-                "maybe_trigger_ai_drift_replan",
-                wraps=h.bridge.planner_jobs.maybe_trigger_ai_drift_replan,
-            ) as drift_spy:
+            h.bridge.publish_snapshot()
+            snap_before = h.bridge.ctx.snapshot_publisher.current()
+            stats_before = h.bridge.get_snapshot_rebuild_stats()
+            with (
+                patch.object(
+                    h.bridge.planner_jobs,
+                    "maybe_trigger_ai_drift_replan",
+                    wraps=h.bridge.planner_jobs.maybe_trigger_ai_drift_replan,
+                ) as drift_spy,
+                patch.object(
+                    h.bridge.views,
+                    "publish_snapshot",
+                    wraps=h.bridge.views.publish_snapshot,
+                ) as pub_spy,
+            ):
                 resp = http.post(f"{h.base_url}/command", json={"command": "home_check"}, timeout=10.0)
             assert resp.status_code == 200
             body = resp.json()
@@ -174,6 +184,11 @@ def test_home_check_single_page_refresh_updates_alerts_without_planets_sync_or_s
             delta_views = srv.page_view_log[views_before:]
             assert [v["action"] for v in delta_views] == ["internalHome"]
             assert drift_spy.call_count == 0
+            assert pub_spy.call_count == 0
+            assert h.bridge.ctx.snapshot_dirty is True
+            assert h.bridge.ctx.snapshot_publisher.current() is snap_before
+            stats_after = h.bridge.get_snapshot_rebuild_stats()
+            assert int(stats_after["dirty_seq"]) > int(stats_before["dirty_seq"])  # type: ignore[arg-type]
 
             # Read-only home_check does not mark live mutating command timestamps.
             assert h.bridge.ctx.last_live_command_mono <= 0.0

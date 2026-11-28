@@ -209,8 +209,13 @@ def _resolve_research_execution(
     reason: str,
 ) -> tuple[Resources, bool, str | None, str, int | None]:
     if not bool(config.ai_adaptive_execution):
-        if offer is not None and coerce_int(offer.target_level, target_level) == target_level:
-            cost = coerce_resources_obj(offer.cost)
+        if (
+            offer is not None
+            and not bool(offer.active)
+            and coerce_int(offer.target_level, target_level) == target_level
+            and not resources_is_zero(offer_cost := coerce_resources_obj(offer.cost))
+        ):
+            cost = offer_cost
             can_exec = (
                 (not research_queue_busy)
                 and bool(offer.can_research)
@@ -227,8 +232,14 @@ def _resolve_research_execution(
     allow_research = config_allow_research(config)
     is_lab_active = state.active_planet_id is not None and int(lab_planet.planet_id) == int(state.active_planet_id)
     is_remote_lab = state.active_planet_id is not None and int(lab_planet.planet_id) != int(state.active_planet_id)
-    if is_lab_active and offer is not None and coerce_int(offer.target_level, target_level) == target_level:
-        cost = coerce_resources_obj(offer.cost)
+    if (
+        is_lab_active
+        and offer is not None
+        and not bool(offer.active)
+        and coerce_int(offer.target_level, target_level) == target_level
+        and not resources_is_zero(offer_cost := coerce_resources_obj(offer.cost))
+    ):
+        cost = offer_cost
         can_exec = bool(
             allow_research
             and (not research_queue_busy)

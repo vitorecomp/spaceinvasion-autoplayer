@@ -82,6 +82,8 @@ def test_dashboard_combat_overview_and_config_validation(tmp_path: Path) -> None
         st = _sample_state()
         bridge.state_cache.record_state(st, fetched_home=True)
 
+        bridge.dashboard(refresh=False)
+        bridge.wait_for_snapshot_rebuild()
         dash = bridge.dashboard(refresh=False)
         combat = dash["combat"]
         assert isinstance(combat, dict)
@@ -288,6 +290,8 @@ def test_battle_reports_in_db_drive_raid_cargo_payback_and_hybrid_rank(tmp_path:
         bridge.ctx.db.record_ai_planner_run({"steps": [], "meta_parameters": {}}, set_active=True, ts=now)
         bridge.ctx.active_ai_cache = None
         bridge.ctx.auto_handoff_last_ts = now
+        bridge.dashboard(refresh=False)
+        bridge.wait_for_snapshot_rebuild()
         dash = bridge.dashboard(refresh=False)
         assert dash["combat"]["raid_cargo"] == rc
         assert bridge.ctx.last_state is not None

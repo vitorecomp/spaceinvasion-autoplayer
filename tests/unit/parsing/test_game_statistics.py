@@ -163,6 +163,7 @@ def test_bridge_persists_game_statistics_on_existing_reads_into_dashboard_and_pl
 
         # 1) Navigate side effect parses `internalStatistics` with no extra page load.
         _process_navigate_side_effects(bridge._facade, "internalStatistics", _OVERALL_HTML)
+        bridge.publish_snapshot()
         dash = bridge.dashboard(refresh=False)
         gs_dash = dash["game_statistics"]
         assert isinstance(gs_dash, dict)
@@ -205,6 +206,7 @@ def test_bridge_persists_game_statistics_on_existing_reads_into_dashboard_and_pl
         bridge.ctx.client_factory = lambda _port: _FakeClient()  # type: ignore[assignment]
         synced, _ = try_sync_live_research_records(bridge._facade)
         assert synced is True
+        bridge.publish_snapshot()
         assert bridge.dashboard(refresh=False)["game_statistics"]["battles_won"] == 170  # type: ignore[index]
     finally:
         bridge.close()

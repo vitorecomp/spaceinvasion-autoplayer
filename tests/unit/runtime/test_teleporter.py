@@ -235,6 +235,8 @@ def test_teleporter_api_daily_sync_inspect_safety_and_jump_e2e() -> None:
         http.post(f"{h.base_url}/command", json={"command": "plan", "refresh": True}, timeout=15.0)
         assert sum(1 for v in server.page_view_log if v["action"] == "internalDetail") == 2
 
+        http.get(f"{h.base_url}/dashboard?refresh=0", timeout=10.0)
+        h.bridge.wait_for_snapshot_rebuild()
         dash = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=10.0).json()
         tp = dash["teleporter"]
         assert tp["total_built"] == 2
@@ -246,6 +248,7 @@ def test_teleporter_api_daily_sync_inspect_safety_and_jump_e2e() -> None:
         clock.advance(86_400.0)
         server.teleporter_pages[HOME_ID]["particles"] = 45_000  # +15,000 in 24h -> 625.0/h!
         http.post(f"{h.base_url}/command", json={"command": "plan", "refresh": True}, timeout=15.0)
+        h.bridge.publish_snapshot()
         tp2 = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=10.0).json()["teleporter"]
         assert tp2["planets"][str(HOME_ID)]["particles_per_hour"] == pytest.approx(625.0, abs=0.5)
         assert tp2["planets"][str(HOME_ID)]["hours_to_50k"] == pytest.approx(8.0, abs=0.05)

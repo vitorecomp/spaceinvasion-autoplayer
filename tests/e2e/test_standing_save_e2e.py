@@ -148,6 +148,8 @@ class StandingSaveE2ETests(unittest.TestCase):
             h.api.get_state(include_buildings=True)
             assert h.bridge.ctx.last_state is not None
             self.assertEqual(home_refresh_cooldown_seconds(h.bridge.ctx.last_state), 600.0)
+            h.bridge.get_dashboard(refresh=False)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = h.bridge.get_dashboard(refresh=False)
             sb_sum = (
                 (dash.get("plan_eval_sample") or {}).get("empire", {}).get("starbases") or dash.get("starbases") or {}

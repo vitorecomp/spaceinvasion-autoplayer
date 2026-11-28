@@ -272,6 +272,8 @@ def test_non_rotation_event_sends_one_phone_alert_persists_across_restart_and_sh
         assert all("No bot action taken." in body for _t, body in sent_alerts)
 
         # Dashboard payload exposes both special events cleanly.
+        bridge1.get_dashboard()
+        bridge1.wait_for_snapshot_rebuild()
         dash = bridge1.get_dashboard()
         uni_cal = dash["universe_status"]["event_calendar"]
         assert isinstance(uni_cal, dict)

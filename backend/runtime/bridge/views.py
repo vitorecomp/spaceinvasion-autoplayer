@@ -3,23 +3,26 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-import json
-import time
 
 from backend.core.model import GameState, PlannedAction
-from backend.core.page_purpose import command_context
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._gate_hygiene import (
-    consume_post_gate_tick_sync,
-    post_gate_sync_scope,
-    resolve_dashboard_sync_plan,
-)
 from backend.runtime.bridge._helpers import sanitize_finite_json
-from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
-from backend.runtime.bridge._intel_messages import extract_client_current_url
-from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
-from backend.runtime.bridge._views_assembly import build_dashboard_payload_from_state, extract_snapshot_sections
-from backend.runtime.bridge._views_cache import build_fast_dashboard_cache_key, refresh_cached_dashboard_envelope
+from backend.runtime.bridge._lock_timing import is_http_raw_dashboard, timed_lock
+from backend.runtime.bridge._snapshot_rebuilder import (
+    current_dirty_seq,
+    finish_snapshot_publish,
+    get_http_meta_hint,
+    get_rebuild_coordinator,
+    is_snapshot_dirty,
+    record_http_meta_hint,
+    schedule_background_snapshot_rebuild,
+)
+from backend.runtime.bridge._views_assembly import (
+    build_busy_dashboard_overlay,
+    build_dashboard_payload_from_state,
+    extract_snapshot_sections,
+)
+from backend.runtime.bridge._views_fetch import fetch_live_dashboard_snapshot_locked, read_connection_meta
 from backend.runtime.bridge._views_health import (
     ViewHooks,
     build_bot_control_busy_fallback,
@@ -27,14 +30,15 @@ from backend.runtime.bridge._views_health import (
     build_health_payload_lock_free,
     probe_health_with_client_locked,
 )
-from backend.runtime.bridge.browser_restart import build_browser_restart_status
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.bridge.planet_names import PlanetNameService
-from backend.runtime.bridge.snapshot import PublishedBridgeSnapshot, build_dashboard_delta_response
+from backend.runtime.bridge.snapshot import (
+    PublishedBridgeSnapshot,
+    SnapshotBackedDashboardDict,
+    build_dashboard_delta_response,
+)
 from backend.runtime.bridge.state_cache import StateCacheService
-from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
-from backend.session.client import RateLimitError
 
 
 class DashboardViewService:
@@ -139,22 +143,41 @@ class DashboardViewService:
             return bool(self._hooks.on_is_galaxy_scan_blocking())
         return bool(self._ctx.sweep_in_progress and self._ctx.strategy_config.galaxy_scan_block_other_actions)
 
+    def _read_connection_meta(self) -> tuple[bool, bool, object]:
+        return read_connection_meta(self._ctx)
+
+    def _is_snapshot_dirty(self) -> bool:
+        return is_snapshot_dirty(self._ctx, legacy_flag=bool(self._ctx.snapshot_dirty))
+
+    def _schedule_background_rebuild(self) -> bool:
+        return schedule_background_snapshot_rebuild(
+            self._ctx,
+            is_dirty_fn=self._is_snapshot_dirty,
+            rebuild_fn=lambda: self.publish_snapshot(record_cooldown=True),
+        )
+
+    def record_http_meta_hint(self, ui_assets: Mapping[str, str], instance_meta: Mapping[str, object] | None) -> None:
+        """Remember HTTP wrapper metadata so background rebuilds pre-warm exact JSON bytes."""
+        record_http_meta_hint(self._ctx, ui_assets, instance_meta)
+
     def publish_snapshot(
         self,
         *,
         dashboard_payload: Mapping[str, object] | None = None,
+        record_cooldown: bool = False,
+        refresh_live: tuple[bool, bool, object] | None = None,
     ) -> PublishedBridgeSnapshot:
-        """Build and atomically publish an immutable `PublishedBridgeSnapshot` without `ctx.lock`."""
+        """Build and publish an immutable snapshot under `coord.build_lock` (never `ctx.state_lock`)."""
         ctx = self._ctx
-        with ctx.state_lock:
-            port_open = ctx.is_browser_port_open()
-            rate_rem = ctx.page_limiter.rate_limit_remaining()
-            cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
-            in_game = (
-                port_open
-                and not cap_blocked
-                and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
-            )
+        with get_rebuild_coordinator(ctx).build_lock:
+            target_seq = current_dirty_seq(ctx)
+            with timed_lock(ctx.state_lock, name="state_lock", caller="publish_snapshot.meta"):
+                port_open, in_game, current_url = (
+                    refresh_live if refresh_live is not None else self._read_connection_meta()
+                )
+                health_dict = build_health_payload_lock_free(ctx, include_busy_if_locked=False)
+                bot_ctrl_dict = build_bot_control_payload_locked(ctx, self._hooks)
+
             dash_dict: Mapping[str, object] = (
                 dashboard_payload
                 if isinstance(dashboard_payload, Mapping)
@@ -164,27 +187,50 @@ class DashboardViewService:
                     self._names,
                     self._lifecycle,
                     self._hooks,
-                    refresh=False,
+                    refresh=refresh_live is not None,
                     port_open=port_open,
                     in_game=in_game,
-                    current_url=ctx.last_url,
+                    current_url=current_url,
                 )
             )
-            health_dict = build_health_payload_lock_free(ctx, include_busy_if_locked=False)
-            bot_ctrl_dict = build_bot_control_payload_locked(ctx, self._hooks)
             raw_state = dash_dict.get("state")
-            state_dict: Mapping[str, object] = raw_state if isinstance(raw_state, Mapping) else {}
             sections, prod_rows, loot_rows = extract_snapshot_sections(dash_dict)
             snap = ctx.snapshot_publisher.publish(
                 health=health_dict,
                 bot_control=bot_ctrl_dict,
-                state=state_dict,
+                state=raw_state if isinstance(raw_state, Mapping) else {},
                 sections=sections,
                 hourly_production_history=prod_rows,
                 loot_recycle_hourly=loot_rows,
+                full_payload=dash_dict,
+                pre_warm_http=get_http_meta_hint(ctx),
             )
-            ctx.snapshot_dirty = False
+            ctx.snapshot_dirty = not finish_snapshot_publish(
+                ctx, target_seq=target_seq, record_cooldown=record_cooldown
+            )
             return snap
+
+    def publish_bot_control_snapshot(self) -> PublishedBridgeSnapshot:
+        """Fast-publish `bot_control` + `health` without rebuilding planner state."""
+        ctx = self._ctx
+        if ctx.snapshot_publisher.current() is None:
+            return self.publish_snapshot(record_cooldown=False)
+        with timed_lock(ctx.state_lock, name="state_lock", caller="publish_bot_control_snapshot"):
+            bot_ctrl_summary = sanitize_finite_json(dict(ctx.bot_control))
+            bot_status = build_bot_control_payload_locked(ctx, self._hooks)
+            health_status = build_health_payload_lock_free(ctx, include_busy_if_locked=False)
+        return ctx.snapshot_publisher.publish_sections(
+            {"bot_control": bot_status},
+            health_status=health_status,
+            full_overrides={"bot_control": bot_ctrl_summary},
+            pre_warm_http=get_http_meta_hint(ctx),
+        )
+
+    def publish_section_snapshot(self, updates: Mapping[str, object]) -> PublishedBridgeSnapshot:
+        """Fast-publish named snapshot sections without rebuilding planner state."""
+        if self._ctx.snapshot_publisher.current() is None:
+            return self.publish_snapshot(record_cooldown=False)
+        return self._ctx.snapshot_publisher.publish_sections(updates)
 
     def build_db_backend_status(self, *, include_ping: bool = False) -> dict[str, object]:
         """Build the `db_backend` diagnostic mapping for health and DB endpoints."""
@@ -201,92 +247,34 @@ class DashboardViewService:
         finally:
             ctx.lock.release()
         if antibot_hit:
-            self.publish_snapshot()
+            self.publish_snapshot(record_cooldown=False)
         return payload
 
     def get_bot_control(self) -> dict[str, object]:
-        """Serve `/bot_status` lock-free when busy and under `ctx.state_lock` when idle."""
+        """Serve `/bot_status` lock-free when busy and under short `ctx.state_lock` when idle."""
         ctx = self._ctx
         evaluate_operator_alerts(ctx)
         if ctx.lock.locked() or ctx.browser_restart.in_progress:
             return build_bot_control_busy_fallback(ctx)
-        with ctx.state_lock:
+        with timed_lock(ctx.state_lock, name="state_lock", caller="get_bot_control"):
             return build_bot_control_payload_locked(ctx, self._hooks)
 
     def _fetch_live_dashboard_snapshot_locked(self) -> tuple[bool, bool, object, bool]:
-        ctx = self._ctx
-        port_open = ctx.is_browser_port_open()
-        rate_rem = ctx.page_limiter.rate_limit_remaining()
-        cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
-        sweep_blocking = self._is_sweep_blocking()
-        in_game = (
-            port_open
-            and not cap_blocked
-            and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
+        return fetch_live_dashboard_snapshot_locked(
+            self._ctx,
+            self._state_cache,
+            self._lifecycle,
+            sweep_blocking=self._is_sweep_blocking(),
         )
-        current_url: object = ctx.last_url
-        can_probe = port_open and rate_rem <= 0.0 and not cap_blocked and not sweep_blocking
-        if can_probe and not ctx.browser_restart.in_progress:
-            fast_resume = is_post_gate_fast_resume(ctx)
-            if fast_resume and ctx.last_state is not None and (time.monotonic() - ctx.last_snapshot_at) <= 60.0:
-                return port_open, True, current_url, sweep_blocking
-            eff_inc = not (fast_resume and can_use_fast_resume_planets_only(ctx))
-            inc_r, inc_s, permit = resolve_dashboard_sync_plan(ctx, fast_resume=fast_resume)
-            with command_context("dashboard", overwrite=False), post_gate_sync_scope(permit):
-                try:
-                    with ctx.client_factory(ctx.debug_port) as client:
-                        snap = self._state_cache.read_snapshot(
-                            client,
-                            include_buildings=eff_inc,
-                            include_research=inc_r,
-                            include_shipyard=inc_s,
-                            include_home=eff_inc,
-                            return_home=False,
-                            priority="normal",
-                        )
-                        obs_active, obs_home = read_client_snapshot_flags(client)
-                        self._state_cache.record_state(
-                            snap,
-                            fetched_buildings=eff_inc,
-                            fetched_research=inc_r,
-                            fetched_shipyard=inc_s,
-                            fetched_home=bool(eff_inc and obs_home),
-                            observed_active_planet=obs_active,
-                        )
-                        if not fast_resume and permit.active:
-                            consume_post_gate_tick_sync(ctx, permit)
-                            self._lifecycle.persist_runtime_state()
-                        current_url = extract_client_current_url(client)
-                        ctx.last_url = str(current_url) if current_url else None
-                        in_game = True
-                except RateLimitError as exc:
-                    ctx.record_server_rate_limit(exc)
-                    in_game = port_open
-                except AntiBotChallengeError as exc:
-                    self._lifecycle.record_antibot_pause(exc)
-                    in_game = False
-                except SpaceInvasionAuthError:
-                    in_game = False
-        return port_open, in_game, current_url, sweep_blocking
 
     def _dashboard_busy_fallback(self) -> dict[str, object]:
         ctx = self._ctx
-        cached_dash = ctx.last_dashboard_payload
-        if isinstance(cached_dash, Mapping):
-            fallback: dict[str, object] = dict(cached_dash)
-            fallback["bot_control"] = sanitize_finite_json(dict(ctx.bot_control))
-            fallback["browser_restart"] = sanitize_finite_json(build_browser_restart_status(ctx, mem_only=True))
-            fallback["busy"] = True
-            return fallback
-        with ctx.state_lock:
-            port_open = ctx.is_browser_port_open()
-            rate_rem = ctx.page_limiter.rate_limit_remaining()
-            cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
-            in_game = (
-                port_open
-                and not cap_blocked
-                and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
-            )
+        snap = ctx.snapshot_publisher.current()
+        base = snap.full_payload if snap is not None else ctx.last_dashboard_payload
+        if isinstance(base, Mapping):
+            return build_busy_dashboard_overlay(ctx, base)
+        port_open, in_game, current_url = self._read_connection_meta()
+        with get_rebuild_coordinator(ctx).build_lock:
             cold_res = build_dashboard_payload_from_state(
                 ctx,
                 self._state_cache,
@@ -296,83 +284,49 @@ class DashboardViewService:
                 refresh=False,
                 port_open=port_open,
                 in_game=in_game,
-                current_url=ctx.last_url,
+                current_url=current_url,
             )
         cold_res["busy"] = True
         return cold_res
 
+    def _wrap_dash(self, snap: PublishedBridgeSnapshot) -> dict[str, object]:
+        if is_http_raw_dashboard():
+            return SnapshotBackedDashboardDict(snap.full_payload, snap, on_http_meta=self.record_http_meta_hint)
+        return snap.clone_full_payload()
+
     def dashboard(self, *, refresh: bool = False) -> dict[str, object]:
-        """Return full legacy dashboard payload (lock-free on `refresh=False`, browser fetch on `refresh=True`)."""
+        """Serve cached snapshot on `refresh=False` (rebuilding off-path if dirty); fetch live on `refresh=True`."""
         ctx = self._ctx
         if not refresh:
+            snap = ctx.snapshot_publisher.current()
             if ctx.lock.locked() or ctx.browser_restart.in_progress:
+                if snap is not None and self._is_snapshot_dirty():
+                    self._schedule_background_rebuild()
                 return self._dashboard_busy_fallback()
-
+            if snap is not None:
+                if self._is_snapshot_dirty():
+                    self._schedule_background_rebuild()
+                return self._wrap_dash(snap)
             if (ctx.last_state is None or ctx.last_snapshot_at < 0.0) and ctx.lock.acquire(blocking=False):
                 try:
                     if ctx.last_state is None or ctx.last_snapshot_at < 0.0:
                         self._fetch_live_dashboard_snapshot_locked()
                 finally:
                     ctx.lock.release()
-
-            with ctx.state_lock:
-                port_open = ctx.is_browser_port_open()
-                rate_rem = ctx.page_limiter.rate_limit_remaining()
-                cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
-                in_game = (
-                    port_open
-                    and not cap_blocked
-                    and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
-                )
-                fast_key = build_fast_dashboard_cache_key(
-                    ctx, self._names, port_open=port_open, in_game=in_game, rate_limited=rate_rem > 0.0
-                )
-                if ctx.dash_full_cache_json is not None and ctx.dash_full_cache_key == fast_key:
-                    return refresh_cached_dashboard_envelope(
-                        ctx, ctx.dash_full_cache_json, port_open=port_open, in_game=in_game
-                    )
-                result = build_dashboard_payload_from_state(
-                    ctx,
-                    self._state_cache,
-                    self._names,
-                    self._lifecycle,
-                    self._hooks,
-                    refresh=False,
-                    port_open=port_open,
-                    in_game=in_game,
-                    current_url=ctx.last_url,
-                )
-                post_key = build_fast_dashboard_cache_key(
-                    ctx, self._names, port_open=port_open, in_game=in_game, rate_limited=rate_rem > 0.0
-                )
-                ctx.dash_full_cache_key = post_key
-                ctx.dash_full_cache_json = json.dumps(result, allow_nan=False)
-            self.publish_snapshot(dashboard_payload=result)
+            snap = self.publish_snapshot()
             if self._hooks.on_maybe_trigger_ai_drift_replan is not None:
                 self._hooks.on_maybe_trigger_ai_drift_replan()
-            return result
+            return self._wrap_dash(snap)
 
         with ctx.tracked_browser_lock:
             port_open, in_game, current_url, sweep_blocking = self._fetch_live_dashboard_snapshot_locked()
-            with ctx.state_lock:
-                result = build_dashboard_payload_from_state(
-                    ctx,
-                    self._state_cache,
-                    self._names,
-                    self._lifecycle,
-                    self._hooks,
-                    refresh=True,
-                    port_open=port_open,
-                    in_game=in_game,
-                    current_url=current_url,
-                )
-            self.publish_snapshot(dashboard_payload=result)
-            if sweep_blocking:
-                sweep_msg = "Galaxy scan in progress — wait for scan to finish, or Pause / disable Galaxy Scan first."
-                result = {**result, "sweep_deferred_refresh": True, "sweep_message": sweep_msg}
+            snap = self.publish_snapshot(refresh_live=(port_open, in_game, current_url))
         if self._hooks.on_maybe_trigger_ai_drift_replan is not None:
             self._hooks.on_maybe_trigger_ai_drift_replan()
-        return result
+        if sweep_blocking:
+            sweep_msg = "Galaxy scan in progress — wait for scan to finish, or Pause / disable Galaxy Scan first."
+            return {**snap.full_payload, "sweep_deferred_refresh": True, "sweep_message": sweep_msg}
+        return self._wrap_dash(snap)
 
     get_dashboard = dashboard
 
@@ -385,8 +339,10 @@ class DashboardViewService:
     ) -> dict[str, object]:
         """Serve Phase 4.3 versioned dashboard delta lock-free from `ctx.snapshot_publisher`."""
         snap = self._ctx.snapshot_publisher.current()
-        if snap is None or self._ctx.snapshot_dirty:
+        if snap is None:
             snap = self.publish_snapshot()
+        elif self._is_snapshot_dirty():
+            self._schedule_background_rebuild()
         return build_dashboard_delta_response(
             snap,
             client_section_versions=client_section_versions,

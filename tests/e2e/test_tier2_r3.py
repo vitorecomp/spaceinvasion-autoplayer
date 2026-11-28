@@ -280,6 +280,8 @@ class TestTier2R3(unittest.TestCase):
         srv = FakeSpaceInvasionServer(planets={})
         with E2ETestHarness(server=srv) as h:
             self.assertEqual(h.api.send_command({"command": "plan"})["actions"], [])
+            requests.get(f"{h.base_url}/dashboard?refresh=0", timeout=5.0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = requests.get(f"{h.base_url}/dashboard?refresh=0", timeout=5.0).json()
             self.assertEqual(dash["plan"], [])
 
@@ -353,6 +355,8 @@ class TestTier2R3(unittest.TestCase):
             )
             self.assertTrue(res["executed"])
             plan = h.api.send_command({"command": "plan"})["actions"]
+            requests.get(f"{h.base_url}/dashboard?refresh=0", timeout=5.0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = requests.get(f"{h.base_url}/dashboard?refresh=0", timeout=5.0).json()
 
             # Metal-missing actions should report blocked wait_eta="—" with eta_bottleneck="metal"
@@ -395,6 +399,8 @@ class TestTier2R3(unittest.TestCase):
             tick = h.api.send_command({"command": "tick_once", "dry_run": True})
             self.assertTrue(tick["ok"])
             _verify_eta_fields_present(self, tick["action"])
+            requests.get(f"{h.base_url}/dashboard?refresh=0", timeout=5.0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = requests.get(f"{h.base_url}/dashboard?refresh=0", timeout=5.0).json()
             self.assertNotIn("deadbeef1234cafe", json.dumps(dash["plan"]))
             api_jsonl = (h.log_dir / "game_api.jsonl").read_text(encoding="utf-8")

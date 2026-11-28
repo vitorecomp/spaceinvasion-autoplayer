@@ -147,6 +147,7 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
     ctx = bridge.ctx
     if html and action == "internalUniverse":
         ingest_universe_page_for_ctx(ctx, html, state=ctx.last_state, source="nav:internalUniverse")
+        ctx.invalidate_dashboard_cache()
     if html and action == "internalStatistics":
         nav_stats = parse_game_statistics(html)
         if has_game_statistics(nav_stats):
@@ -181,6 +182,7 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
         upgrades = parse_building_upgrades(html)
         if upgrades is not None:
             bridge.record_building_upgrades_observed_locked(upgrades)
+            ctx.invalidate_dashboard_cache()
         rates = parse_economy_rates(html)
         if rates and ctx.last_state is not None:
             valid_pid = (

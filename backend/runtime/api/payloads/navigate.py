@@ -158,8 +158,20 @@ class PioneerPathPayload:
 
 
 @dataclass(frozen=True)
+class MissionConfirmControlPayload:
+    """Clickable confirm/submit control discovered inside opened mission UI (never clicked)."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    tag: str = field(default="", metadata=OPT)
+    text: str = field(default="", metadata=OPT)
+    input_type: str = field(default="", metadata=OPT)
+    safe_target: str = field(default="", metadata=OPT)
+
+
+@dataclass(frozen=True)
 class MissionsInspectPayload:
-    """Response envelope for read-only `missions_inspect` command."""
+    """Response envelope for `missions_inspect` (default read-only, or guarded `open_card`)."""
 
     _ts_open_record: ClassVar[bool] = True
 
@@ -175,6 +187,20 @@ class MissionsInspectPayload:
     redacted_tokens: list[str] = field(default_factory=list, metadata=OPT)
     redacted_count: int = field(default=0, metadata=OPT)
     pioneer_path: PioneerPathPayload | None = field(default=None, metadata=OPT)
+    open_card: str = field(default="", metadata=OPT)
+    card_clicked: bool = field(default=False, metadata=OPT)
+    opened_detected: bool = field(default=False, metadata=OPT)
+    opened_html: str = field(default="", metadata=OPT)
+    opened_text: str = field(default="", metadata=OPT)
+    panel_after_html: str = field(default="", metadata=OPT)
+    panel_after_text: str = field(default="", metadata=OPT)
+    daily_counter_before: str = field(default="", metadata=OPT)
+    daily_counter_after: str = field(default="", metadata=OPT)
+    card_picked_or_changed: bool = field(default=False, metadata=OPT)
+    confirm_controls: list[MissionConfirmControlPayload] = field(default_factory=list, metadata=OPT)
+    action_recorded: bool = field(default=False, metadata=OPT)
+    notification_id: int | None = field(default=None, metadata=OPT)
+    message: str = field(default="", metadata=OPT)
 
 
 @dataclass(frozen=True)

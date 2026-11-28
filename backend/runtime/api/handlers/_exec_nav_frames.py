@@ -290,7 +290,7 @@ def cmd_home_check(bridge: BrowserBridgeFacade, _params: HomeCheckParams) -> dic
                 record_tutorial_escape_capture(ctx, tut_cap)
                 raise SpaceInvasionAuthError("Home check returned an invalid or logged-out internalHome page.")
             updated = _refresh_home_state_locked(bridge, ret_html, tut_cap=tut_cap)
-        bridge.publish_snapshot()
+        ctx.invalidate_dashboard_cache()
         alerts_out = [sanitize_json_dict(asdict(fa)) for fa in (updated.fleet_alerts or ())]
         queues_out = [sanitize_json_dict(asdict(qj)) for qj in (updated.active_queues or ())]
         has_attack = any(is_hostile_attack_alert(fa) for fa in (updated.fleet_alerts or ()))

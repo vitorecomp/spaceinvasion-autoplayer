@@ -707,6 +707,7 @@ def test_furnace_toggles_24h_dashboard_counter(tmp_path: Path) -> None:
                 }
             )
         assert resp["executed"] is True
+        bridge.publish_snapshot()
         dash = bridge.get_dashboard()
         assert dash["furnace_toggles_24h"] == {"12454": 2, "12476": 1}
         assert dash["planet_economies"]["12454"]["furnace_toggles_24h"] == 2
