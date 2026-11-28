@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import logging
 
 import requests
@@ -22,6 +22,7 @@ from backend.core.model import FleetAlert, GameState, PlannedAction, game_state_
 from backend.core.redaction import format_clean_error
 from backend.core.standing_save import is_standing_save_action
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
+from backend.runtime.commander.errors import safe_finite_float
 from backend.runtime.commander_client import GameApiError
 
 _LOGGER = logging.getLogger("backend.runtime.commander")
@@ -29,7 +30,6 @@ _LOGGER = logging.getLogger("backend.runtime.commander")
 LOCKED_FLEET_KINDS: frozenset[str] = frozenset(
     {"ATTACK", "ALIEN_ATTACK", "RECYCLE", "SPY", "TRANSPORT", "STATION", "COLONIZE", "EXPEDITION", "TRANSFER"}
 )
-HOME_REFRESH_RETURN_KINDS: frozenset[str] = frozenset({"SPY", "RECYCLE", "COLONIZE", "CLAIM_TUTORIAL"})
 _HOME_ALERT_COOLDOWN_S: float = 30.0
 _HOME_SPY_WATCH_COOLDOWN_S: float = 150.0
 _HOME_STARBASE_COOLDOWN_S: float = 300.0
@@ -219,18 +219,51 @@ def home_observation_cooldown_seconds(state: GameStateCmdLike, *, enemy_spy_watc
     return _HOME_DEFAULT_COOLDOWN_S
 
 
-def initial_home_check_mono(
+@dataclass
+class ApiHomeObservationState:
+    """Latest server-reported valid home observation age and enemy-SPY watch state."""
+
+    known: bool = False
+    age_s: float | None = None
+    enemy_spy_watch_active: bool = False
+
+    def update_from_response(self, resp: Mapping[str, object] | None, *, assume_zero_if_absent: bool = False) -> None:
+        if not isinstance(resp, Mapping):
+            return
+        if "enemy_spy_watch_active" in resp:
+            self.enemy_spy_watch_active = bool(resp.get("enemy_spy_watch_active"))
+        if "seconds_since_last_valid_home_observation" not in resp:
+            if assume_zero_if_absent:
+                self.known = True
+                self.age_s = 0.0
+            return
+        self.known = True
+        raw_age = resp.get("seconds_since_last_valid_home_observation")
+        if raw_age is None:
+            self.age_s = None
+            return
+        parsed = safe_finite_float(raw_age)
+        self.age_s = parsed if parsed is not None and parsed >= 0.0 else None
+
+
+def seed_home_obs(known: bool, age_s: float | None, enemy_spy_watch_active: bool) -> ApiHomeObservationState:
+    """Build initial API home-observation state from a `/bot_status` or explicit test seed."""
+    return ApiHomeObservationState(
+        known=known or (age_s is not None),
+        age_s=age_s,
+        enemy_spy_watch_active=enemy_spy_watch_active,
+    )
+
+
+def is_mid_batch_home_check_due(
     state: GameStateCmdLike,
-    *,
-    batch_start_mono: float,
-    home_obs_age_s: float | None,
-    enemy_spy_watch_active: bool = False,
-) -> float:
-    """Estimate monotonic timestamp of the latest valid `internalHome` read at batch start."""
-    if home_obs_age_s is None or home_obs_age_s < 0.0:
-        return batch_start_mono
-    cooldown = home_observation_cooldown_seconds(state, enemy_spy_watch_active=enemy_spy_watch_active)
-    return batch_start_mono if home_obs_age_s >= cooldown else batch_start_mono - home_obs_age_s
+    home_obs: ApiHomeObservationState,
+) -> bool:
+    """Return True when API-reported home observation age is missing or meets cooldown."""
+    if not home_obs.known:
+        return False
+    cooldown = home_observation_cooldown_seconds(state, enemy_spy_watch_active=home_obs.enemy_spy_watch_active)
+    return home_obs.age_s is None or home_obs.age_s < 0.0 or home_obs.age_s >= cooldown
 
 
 def _apply_home_check_response(state: GameStateCmdLike, home_res: Mapping[str, object]) -> GameStateCmdLike:
@@ -286,11 +319,9 @@ def select_batch_candidate_with_home_refresh(
     streak_max: int,
     raid_attempted_in_tick: bool,
     tier1_before_raid: int,
-    enemy_spy_watch_active: bool,
-    last_home_mono: float,
+    home_obs: ApiHomeObservationState,
     recompute: Callable[[GameStateCmdLike, Sequence[Mapping[str, object]] | None], list[PlannedAction]],
-    monotonic_fn: Callable[[], float],
-) -> tuple[GameStateCmdLike, list[PlannedAction], PlannedAction | None, float]:
+) -> tuple[GameStateCmdLike, list[PlannedAction], PlannedAction | None]:
     """Select the next candidate and refresh `internalHome` mid-batch before 2nd+ actions when due."""
     reserve_raid = should_reserve_raid(
         only_parallel=only_parallel,
@@ -312,10 +343,9 @@ def select_batch_candidate_with_home_refresh(
         reserve_raid=reserve_raid,
     )
     if not live or acted <= 0 or ready is None or (ready.priority == "P0" and ready.kind == "ESCAPE_FLIGHT"):
-        return state, actions, ready, last_home_mono
-    cooldown = home_observation_cooldown_seconds(state, enemy_spy_watch_active=enemy_spy_watch_active)
-    if (monotonic_fn() - last_home_mono) < cooldown:
-        return state, actions, ready, last_home_mono
+        return state, actions, ready
+    if not is_mid_batch_home_check_due(state, home_obs):
+        return state, actions, ready
     try:
         home_res = api.send_command({"command": "home_check"})
     except (requests.RequestException, GameApiError) as exc:
@@ -329,14 +359,14 @@ def select_batch_candidate_with_home_refresh(
         )
         _LOGGER.warning("[CMD] Mid-batch home_check failed: %s", format_clean_error(err_msg))
         raise GameApiError(err_msg)
-    next_home_mono = monotonic_fn()
+    home_obs.update_from_response(home_res, assume_zero_if_absent=True)
     refreshed = _apply_home_check_response(state, home_res)
     actions = recompute(refreshed, cur_mq)
     actions, next_only_parallel = prepare_urgent_tick_actions(
         refreshed, actions, cfg, active_fsc, cur_mq, attempted_keys, acted=acted, max_actions=max_actions
     )
     if next_only_parallel and (not allow_parallel or acted >= parallel_cap):
-        return refreshed, actions, None, next_home_mono
+        return refreshed, actions, None
     next_reserve = should_reserve_raid(
         only_parallel=next_only_parallel,
         raid_attempted_in_tick=raid_attempted_in_tick,
@@ -356,4 +386,4 @@ def select_batch_candidate_with_home_refresh(
         streak_max=streak_max,
         reserve_raid=next_reserve,
     )
-    return refreshed, actions, next_ready, next_home_mono
+    return refreshed, actions, next_ready

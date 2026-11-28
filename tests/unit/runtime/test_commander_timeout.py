@@ -459,9 +459,17 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
     )
 
     class _SlowBatchEscapeApi:
-        def __init__(self, *, action_duration_s: float) -> None:
+        def __init__(
+            self,
+            *,
+            action_duration_s: float,
+            initial_home_obs_age_s: float = 0.0,
+            enemy_spy_watch_active: bool = False,
+        ) -> None:
             self.action_duration_s = action_duration_s
-            self.mono = 1000.0
+            self.home_obs_age_s = initial_home_obs_age_s
+            self.enemy_spy_watch_active = enemy_spy_watch_active
+            self.bot_ctrl_calls = 0
             self.get_state_calls: list[bool] = []
             self.commands: list[str] = []
 
@@ -469,7 +477,13 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
             return {"ok": True}
 
         def get_bot_control(self) -> dict[str, object]:
-            return {"paused": False, "captcha_blocked": False}
+            self.bot_ctrl_calls += 1
+            return {
+                "paused": False,
+                "captcha_blocked": False,
+                "enemy_spy_watch_active": self.enemy_spy_watch_active,
+                "seconds_since_last_valid_home_observation": self.home_obs_age_s,
+            }
 
         def get_state(self, *, include_buildings: bool = True) -> GameState:
             self.get_state_calls.append(include_buildings)
@@ -479,6 +493,7 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
             cmd = str(payload.get("command") or "")
             self.commands.append(cmd)
             if cmd == "home_check":
+                self.home_obs_age_s = 0.0
                 return {
                     "ok": True,
                     "command": "home_check",
@@ -486,6 +501,8 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
                     "hostile_attack": True,
                     "fleet_alerts": [asdict(hostile_alert)],
                     "active_queues": [],
+                    "enemy_spy_watch_active": True,
+                    "seconds_since_last_valid_home_observation": 0.0,
                 }
             if cmd == "plan":
                 acts = (
@@ -493,11 +510,29 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
                     if "transport" in self.commands
                     else [asdict(transport_1), asdict(transport_2)]
                 )
-                return {"ok": True, "effective_planner_mode": "ai_planner", "actions": acts}
-            self.mono += self.action_duration_s
+                return {
+                    "ok": True,
+                    "effective_planner_mode": "ai_planner",
+                    "actions": acts,
+                    "enemy_spy_watch_active": self.enemy_spy_watch_active,
+                    "seconds_since_last_valid_home_observation": self.home_obs_age_s,
+                }
+            self.home_obs_age_s += self.action_duration_s
             if cmd == "escape_flight":
-                return {"ok": True, "executed": True, "state": asdict(st_under_attack)}
-            return {"ok": True, "executed": True, "state": asdict(st_calm)}
+                return {
+                    "ok": True,
+                    "executed": True,
+                    "state": asdict(st_under_attack),
+                    "enemy_spy_watch_active": self.enemy_spy_watch_active,
+                    "seconds_since_last_valid_home_observation": self.home_obs_age_s,
+                }
+            return {
+                "ok": True,
+                "executed": True,
+                "state": asdict(st_calm),
+                "enemy_spy_watch_active": self.enemy_spy_watch_active,
+                "seconds_since_last_valid_home_observation": self.home_obs_age_s,
+            }
 
         def close(self) -> None:
             return
@@ -505,16 +540,15 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
     cfg = StrategyConfig(planner_mode="ai_planner", max_planets=2, allow_fleetsave=True)
 
     # Start 250s into the 300s starbase home cooldown; a 65s transport reaches 315s >= 300s before transport #2.
-    api_slow = _SlowBatchEscapeApi(action_duration_s=65.0)
+    api_slow = _SlowBatchEscapeApi(action_duration_s=65.0, initial_home_obs_age_s=250.0)
     _, _, _, _, outcomes_slow = run_commander_tick(
         api_slow,
         live=True,
         max_actions=5,
         config=cfg,
         include_buildings=False,
-        home_obs_age_s=250.0,
-        monotonic_fn=lambda: api_slow.mono,
     )
+    assert api_slow.bot_ctrl_calls == 0
     assert api_slow.get_state_calls == [False]
     assert api_slow.commands.count("home_check") == 1
     assert "escape_flight" in api_slow.commands
@@ -522,7 +556,7 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
     assert any(o.get("executed") for o in outcomes_slow)
 
     # Negative control: 20s transport reaches 270s < 300s, so zero extra mid-batch home_check call happens.
-    api_fast = _SlowBatchEscapeApi(action_duration_s=20.0)
+    api_fast = _SlowBatchEscapeApi(action_duration_s=20.0, initial_home_obs_age_s=250.0)
     execute_tick_batch(
         api_fast,
         st_calm,
@@ -534,14 +568,15 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
         is_ai_planner=True,
         active_fsc={},
         recompute=lambda _st, _mq: [transport_2],
-        home_obs_age_s=250.0,
-        monotonic_fn=lambda: api_fast.mono,
     )
+    assert api_fast.bot_ctrl_calls == 0
     assert api_fast.get_state_calls == []
     assert api_fast.commands == ["transport", "transport"]
 
     # Enemy-spy-watch uses 150s mid-batch bound: 10s + 55s = 65s < 150s skips home_check; 100s + 55s = 155s >= 150s runs home_check.
-    api_watch_below = _SlowBatchEscapeApi(action_duration_s=55.0)
+    api_watch_below = _SlowBatchEscapeApi(
+        action_duration_s=55.0, initial_home_obs_age_s=10.0, enemy_spy_watch_active=True
+    )
     run_commander_tick(
         api_watch_below,
         live=True,
@@ -549,14 +584,13 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
         config=cfg,
         include_buildings=False,
         enemy_spy_watch_active=True,
-        home_obs_age_s=10.0,
-        monotonic_fn=lambda: api_watch_below.mono,
     )
+    assert api_watch_below.bot_ctrl_calls == 0
     assert api_watch_below.get_state_calls == [False]
     assert "home_check" not in api_watch_below.commands
     assert api_watch_below.commands.count("transport") == 2
 
-    api_watch = _SlowBatchEscapeApi(action_duration_s=55.0)
+    api_watch = _SlowBatchEscapeApi(action_duration_s=55.0, initial_home_obs_age_s=100.0, enemy_spy_watch_active=True)
     run_commander_tick(
         api_watch,
         live=True,
@@ -564,9 +598,8 @@ def test_mid_batch_home_refresh_prevents_p0_escape_delay_across_slow_actions() -
         config=cfg,
         include_buildings=False,
         enemy_spy_watch_active=True,
-        home_obs_age_s=100.0,
-        monotonic_fn=lambda: api_watch.mono,
     )
+    assert api_watch.bot_ctrl_calls == 0
     assert api_watch.get_state_calls == [False]
     assert api_watch.commands.count("home_check") == 1
     assert "escape_flight" in api_watch.commands

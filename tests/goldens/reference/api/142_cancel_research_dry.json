@@ -55,6 +55,7 @@
   "cancel_text": null,
   "command": "cancel_research",
   "dry_run": true,
+  "enemy_spy_watch_active": false,
   "executed": false,
   "has_cancel_anchor": false,
   "inspection": {
@@ -128,6 +129,7 @@
   "ok": true,
   "other_anchor_hrefs": [],
   "row_text": null,
+  "seconds_since_last_valid_home_observation": 0.0,
   "validated": true,
   "validation_error": null
  }

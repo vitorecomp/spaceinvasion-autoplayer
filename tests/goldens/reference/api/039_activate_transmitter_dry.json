@@ -47,6 +47,7 @@
   },
   "command": "activate_transmitter",
   "dry_run": true,
+  "enemy_spy_watch_active": false,
   "executed": false,
   "manual_queue": [],
   "message": "[DRY-RUN] Would execute ACTIVATE_TRANSMITTER: Interdimensional Transmitter on [03:120:07].",
@@ -91,6 +92,7 @@
    "unread_count": 0
   },
   "ok": true,
+  "seconds_since_last_valid_home_observation": 0.0,
   "transmitter_status": {
    "activations_today": 0,
    "activations_today_day": "",
