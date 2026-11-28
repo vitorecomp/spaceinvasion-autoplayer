@@ -17,6 +17,15 @@ from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._hostile_lifecycle import apply_home_observation_fields
 from backend.runtime.bridge._ledgers_plan_eval import record_boot_event
+from backend.runtime.bridge._lock_timing import (
+    browser_cmd_timing_scope,
+    current_browser_cmd_timing,
+    is_bot_command_summary,
+    log_slow_browser_cmd,
+    note_browser_cmd_views,
+    timed_cmd_phase,
+    timing_perf_counter,
+)
 from backend.runtime.bridge._snapshot_rebuilder import (
     configure_snapshot_rebuild_interval,
     get_snapshot_rebuild_stats,
@@ -214,29 +223,47 @@ class ModularGameApiBridge:
 
     def handle_command(self, payload: object) -> dict[str, object]:
         """Dispatch a `POST /command` JSON payload via `CommandRegistry` with lock-aware locking."""
-        raw_cmd = payload.get("command") if isinstance(payload, Mapping) else None
-        cmd_norm = raw_cmd.strip().lower() if isinstance(raw_cmd, str) else ""
-        spec = self.registry.get(cmd_norm) if cmd_norm else None
-        if cmd_norm and is_universe_mismatch_blocked(self.ctx) and cmd_norm != "bot_control":
-            if spec is not None and (spec.needs_browser or spec.mutates):
-                raise_if_automation_blocked(self.ctx)
-        if (
-            cmd_norm == "escape_flight"
-            and isinstance(payload, Mapping)
-            and not bool(payload.get("dry_run", False))
-            and self.ctx.sweep_in_progress
-            and self.ctx.strategy_config.allow_fleetsave
-        ):
-            self.galaxy_sweep.preempt_galaxy_sweep_if_running("Preempted by P0 emergency Escape Flight.")
-        resp = self.registry.dispatch(self._facade, payload, browser_lock=self.ctx.tracked_browser_lock)
-        if cmd_norm in ("plan", "tick_once"):
-            self.planner_jobs.maybe_trigger_ai_drift_replan()
-        if spec is not None and spec.needs_browser and isinstance(resp, Mapping):
-            if isinstance(resp, PreSanitizedJsonDict):
-                apply_home_observation_fields(resp, self.ctx)
-                return resp
-            return sanitize_json_dict(apply_home_observation_fields(dict(resp), self.ctx))
-        return resp if isinstance(resp, PreSanitizedJsonDict) else sanitize_json_dict(resp)
+        had_outer_timing = current_browser_cmd_timing() is not None
+        t0 = timing_perf_counter()
+        with browser_cmd_timing_scope() as cmd_rec:
+            note_browser_cmd_views(self.ctx.page_limiter, is_start=True)
+            try:
+                raw_cmd = payload.get("command") if isinstance(payload, Mapping) else None
+                cmd_norm = raw_cmd.strip().lower() if isinstance(raw_cmd, str) else ""
+                spec = self.registry.get(cmd_norm) if cmd_norm else None
+                if cmd_norm and is_universe_mismatch_blocked(self.ctx) and cmd_norm != "bot_control":
+                    if spec is not None and (spec.needs_browser or spec.mutates):
+                        raise_if_automation_blocked(self.ctx)
+                if (
+                    cmd_norm == "escape_flight"
+                    and isinstance(payload, Mapping)
+                    and not bool(payload.get("dry_run", False))
+                    and self.ctx.sweep_in_progress
+                    and self.ctx.strategy_config.allow_fleetsave
+                ):
+                    self.galaxy_sweep.preempt_galaxy_sweep_if_running("Preempted by P0 emergency Escape Flight.")
+                resp = self.registry.dispatch(self._facade, payload, browser_lock=self.ctx.tracked_browser_lock)
+                if cmd_norm in ("plan", "tick_once"):
+                    self.planner_jobs.maybe_trigger_ai_drift_replan()
+                if spec is not None and spec.needs_browser and isinstance(resp, Mapping):
+                    if isinstance(resp, PreSanitizedJsonDict):
+                        apply_home_observation_fields(resp, self.ctx)
+                        return resp
+                    with timed_cmd_phase("post_serialize_s"):
+                        return sanitize_json_dict(apply_home_observation_fields(dict(resp), self.ctx))
+                if isinstance(resp, PreSanitizedJsonDict):
+                    return resp
+                with timed_cmd_phase("post_serialize_s"):
+                    return sanitize_json_dict(resp)
+            finally:
+                note_browser_cmd_views(self.ctx.page_limiter, is_start=False)
+                if not had_outer_timing:
+                    log_slow_browser_cmd(
+                        cmd_rec,
+                        status=200,
+                        elapsed_s=timing_perf_counter() - t0,
+                        bot_summary=is_bot_command_summary(),
+                    )
 
     def publish_snapshot(self) -> PublishedBridgeSnapshot:
         return self.views.publish_snapshot()

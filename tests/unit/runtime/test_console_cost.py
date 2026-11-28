@@ -359,8 +359,7 @@ def test_slow_http_get_and_lock_wait_emit_structured_warnings(
         try:
             assert held.wait(timeout=5.0)
             with caplog.at_level(logging.WARNING):
-                bc = h.bridge.get_bot_control()
-            assert bc["ok"] is True
+                h.bridge.views.publish_bot_control_snapshot()
         finally:
             t.join(timeout=5.0)
 

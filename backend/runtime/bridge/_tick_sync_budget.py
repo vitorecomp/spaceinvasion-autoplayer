@@ -10,13 +10,46 @@ import time
 
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
+from backend.core.page_purpose import command_context
+from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import (
     PostGateSyncPermit,
     consume_post_gate_tick_sync,
     is_post_gate_sync_allowed,
+    post_gate_sync_scope,
 )
-from backend.session.client import GameBrowserClient
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
+from backend.runtime.bridge._lock_timing import timed_state_phase
+from backend.runtime.logs import append_crash_debug_log
+from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.client import GameBrowserClient, RateLimitError
+
+STATE_FETCH_ERRORS: tuple[type[Exception], ...] = (SpaceInvasionAuthError, *BRIDGE_RUNTIME_ERRORS)
+
+
+def handle_live_state_fetch_error(
+    ctx: BridgeContext,
+    exc: BaseException,
+    *,
+    on_antibot_pause: Callable[[AntiBotChallengeError], None],
+    on_publish_snapshot: Callable[[], None] | None,
+) -> None:
+    """Apply rate-limit, anti-bot pause, and crash-log side effects for live state read errors."""
+    if isinstance(exc, RateLimitError):
+        ctx.record_server_rate_limit(exc)
+        if ctx.log_dir is not None:
+            append_crash_debug_log(component="api_server.get_state", event="rate_limit", error=exc)
+    elif isinstance(exc, AntiBotChallengeError):
+        on_antibot_pause(exc)
+        if on_publish_snapshot is not None:
+            on_publish_snapshot()
+        if ctx.log_dir is not None:
+            append_crash_debug_log(component="api_server.get_state", event="antibot_challenge", error=exc)
+    elif isinstance(exc, STATE_FETCH_ERRORS):
+        if ctx.log_dir is not None and not isinstance(exc, (ApiRequestError, GalaxyScanInProgressError)):
+            append_crash_debug_log(component="api_server.get_state", event="state_error", error=exc)
+
 
 SYNC_BUDGET_MAX_SECONDS_PER_TICK: float = 20.0
 SYNC_DEFER_PANEL_AFTER_SECONDS: float = 8.0
@@ -191,27 +224,29 @@ def record_live_snapshot_and_post_syncs(
         requested_research=requested_research,
         requested_shipyard=requested_shipyard,
     )
-    merged = record_state_fn(
-        raw_snap,
-        fetched_buildings=act_b,
-        fetched_research=act_r,
-        fetched_shipyard=act_s,
-        fetched_home=bool(include_home and obs_home),
-        observed_active_planet=obs_active,
-    )
-    return run_post_state_record_syncs(
-        ctx,
-        client,
-        merged,
-        fast_resume=fast_resume,
-        include_buildings=act_b,
-        need_research=act_r,
-        need_shipyard=act_s,
-        sync_spio_fn=sync_spio_fn,
-        record_state_fn=record_state_fn,
-        post_gate_permit=permit,
-        persist_runtime_fn=persist_runtime_fn,
-    )
+    with timed_state_phase("record_state_s"):
+        merged = record_state_fn(
+            raw_snap,
+            fetched_buildings=act_b,
+            fetched_research=act_r,
+            fetched_shipyard=act_s,
+            fetched_home=bool(include_home and obs_home),
+            observed_active_planet=obs_active,
+        )
+    with timed_state_phase("post_syncs_s"):
+        return run_post_state_record_syncs(
+            ctx,
+            client,
+            merged,
+            fast_resume=fast_resume,
+            include_buildings=act_b,
+            need_research=act_r,
+            need_shipyard=act_s,
+            sync_spio_fn=sync_spio_fn,
+            record_state_fn=record_state_fn,
+            post_gate_permit=permit,
+            persist_runtime_fn=persist_runtime_fn,
+        )
 
 
 _ACTIVE_TICK_BUDGET: ContextVar[TickSyncBudget | None] = ContextVar("tick_sync_budget", default=None)
@@ -262,14 +297,73 @@ def tick_sync_budget_scope(
         _ACTIVE_TICK_BUDGET.reset(tok)
 
 
+def run_live_state_fetch_locked(
+    ctx: BridgeContext,
+    *,
+    include_buildings: bool,
+    include_home: bool,
+    need_research: bool,
+    need_shipyard: bool,
+    fast_resume: bool,
+    post_gate_permit: PostGateSyncPermit | None,
+    research_planet_id: int | None,
+    read_snapshot_fn: Callable[..., GameState],
+    sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
+    record_state_fn: Callable[..., GameState],
+    persist_runtime_fn: Callable[[], None] | None,
+    on_antibot_pause: Callable[[AntiBotChallengeError], None],
+    on_publish_snapshot: Callable[[], None] | None,
+) -> GameState:
+    """Execute live browser state read + budgeted post-syncs with standardized error handling."""
+    permit = post_gate_permit or PostGateSyncPermit()
+    with command_context("get_state", overwrite=False), post_gate_sync_scope(permit), tick_sync_budget_scope():
+        try:
+            with ctx.client_factory(ctx.debug_port) as client:
+                state = read_snapshot_fn(
+                    client,
+                    include_buildings=include_buildings,
+                    include_research=need_research,
+                    include_shipyard=need_shipyard,
+                    include_home=include_home,
+                    return_home=False,
+                    priority="normal",
+                    research_planet_id=research_planet_id,
+                )
+                return record_live_snapshot_and_post_syncs(
+                    ctx,
+                    client,
+                    state,
+                    requested_buildings=include_buildings,
+                    requested_research=need_research,
+                    requested_shipyard=need_shipyard,
+                    include_home=include_home,
+                    fast_resume=fast_resume,
+                    permit=permit,
+                    sync_spio_fn=sync_spio_fn,
+                    record_state_fn=record_state_fn,
+                    persist_runtime_fn=persist_runtime_fn,
+                )
+        except STATE_FETCH_ERRORS as exc:
+            handle_live_state_fetch_error(
+                ctx,
+                exc,
+                on_antibot_pause=on_antibot_pause,
+                on_publish_snapshot=on_publish_snapshot,
+            )
+            raise
+
+
 __all__ = [
+    "STATE_FETCH_ERRORS",
     "SYNC_BUDGET_MAX_SECONDS_PER_TICK",
     "SYNC_DEFER_PANEL_AFTER_SECONDS",
     "SYNC_MAX_BACKGROUND_PANELS_PER_TICK",
     "TickSyncBudget",
     "active_or_new_tick_sync_budget",
     "current_tick_sync_budget",
+    "handle_live_state_fetch_error",
     "record_live_snapshot_and_post_syncs",
+    "run_live_state_fetch_locked",
     "run_post_state_record_syncs",
     "tick_sync_budget_scope",
 ]

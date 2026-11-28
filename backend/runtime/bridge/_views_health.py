@@ -331,9 +331,12 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
         fallback["busy"] = True
         fallback["galaxy_sweep_in_progress"] = sw_active
         fallback["galaxy_scan_blocking"] = sw_blocking
+        fallback["enemy_spy_watch_active"] = bool(is_enemy_spy_watch_active(ctx))
         fallback["seconds_since_last_valid_home_observation"] = resolve_seconds_since_last_valid_home_observation(ctx)
         fallback["browser_restart_in_progress"] = bool(ctx.browser_restart.in_progress)
         fallback["browser_restart"] = build_browser_restart_status(ctx, mem_only=True)
+        if "strategy_config" not in fallback:
+            fallback["strategy_config"] = asdict(ctx.strategy_config)
         raw_fb_sw = fallback.get("galaxy_sweep")
         fb_sw = dict(raw_fb_sw) if isinstance(raw_fb_sw, Mapping) else {}
         fb_sw["in_progress"] = sw_active
@@ -365,6 +368,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
             "browser_restart": build_browser_restart_status(ctx, mem_only=True),
             "p0_escape_flight_ready": False,
+            "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
             "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
             "scanned_systems": dict(ctx.scanned_systems),
             "throttle_cooldowns": {},
@@ -383,6 +387,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "teleporter": get_teleporter_mem_status(ctx),
             "operator_alerts": get_operator_alerts_status(ctx),
             "galaxy_sweep": {"in_progress": sw_active, "blocking_other_actions": sw_blocking},
+            "strategy_config": asdict(ctx.strategy_config),
         }
     )
 
