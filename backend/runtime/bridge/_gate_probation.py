@@ -1,0 +1,150 @@
+"""Bridge post-gate quiet probation helpers, `/bot_status` metrics, and hostile-alert carry merge."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+import time
+
+from backend.core.coercion import coerce_finite_float
+from backend.core.config import StrategyConfig
+from backend.core.gate_probation import (
+    GateProbationStatus,
+    compute_gate_probation_status,
+    filter_actions_for_gate_probation,
+    resolve_seconds_since_gate_cleared,
+)
+from backend.core.hostile_alerts import merge_hostile_attack_alerts
+from backend.core.model import GameState, PlannedAction
+from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
+from backend.runtime.bridge._hostile_lifecycle import peek_carried_hostile_alerts, resolve_bridge_now_wall
+from backend.runtime.bridge._ledgers_plan_eval import EVENT_GATE_CLEARED
+from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts, set_last_gate_cleared_ts
+
+
+def resolve_ctx_last_gate_cleared_ts(ctx: BridgeContext) -> float:
+    """Return last gate-clear UNIX timestamp from runtime state or persisted `gate_cleared` ledger."""
+    cleared = get_last_gate_cleared_ts(ctx)
+    if cleared > 0.0:
+        return cleared
+    if ctx.db is not None:
+        try:
+            prev_ev = ctx.db.get_latest_runtime_event(kinds=(EVENT_GATE_CLEARED,))
+            if isinstance(prev_ev, Mapping):
+                ev_ts = safe_api_float(prev_ev.get("ts"), 0.0)
+                if ev_ts > 0.0:
+                    set_last_gate_cleared_ts(ctx, ev_ts)
+                    return ev_ts
+        except BRIDGE_RUNTIME_ERRORS:
+            return 0.0
+    return 0.0
+
+
+def _resolve_alert_epoch_now(
+    ctx: BridgeContext,
+    base_state: GameState,
+    now_ts: float | None = None,
+) -> float:
+    st_val = coerce_finite_float(base_state.timestamp, 0.0)
+    raw_now = coerce_finite_float(now_ts, 0.0)
+    if raw_now <= 0.0 or (st_val > 0.0 and abs(st_val - raw_now) > 86400.0):
+        return resolve_bridge_now_wall(ctx, base_state, None)
+    return raw_now
+
+
+def merge_ctx_hostile_state(
+    ctx: BridgeContext,
+    state: GameState | None,
+    *,
+    now_ts: float | None = None,
+) -> GameState | None:
+    """Merge carried hostile attack alerts into `state` so open alerts still override probation on partial polls."""
+    base_state = state if state is not None else ctx.last_state
+    if not isinstance(base_state, GameState):
+        return None
+    eff_now = _resolve_alert_epoch_now(ctx, base_state, now_ts)
+    carried = peek_carried_hostile_alerts(ctx, base_state, now_ts=eff_now)
+    if not carried:
+        return base_state
+    merged_alerts = merge_hostile_attack_alerts(
+        base_state.fleet_alerts or (),
+        carried,
+        fetched_home=False,
+        now_ts=eff_now,
+    )
+    return replace(base_state, fleet_alerts=merged_alerts)
+
+
+def get_ctx_gate_probation_status(
+    ctx: BridgeContext,
+    *,
+    state: GameState | None = None,
+    cfg: StrategyConfig | None = None,
+    now_ts: float | None = None,
+    actions: Sequence[PlannedAction] = (),
+) -> GateProbationStatus:
+    """Evaluate active post-gate probation window and hostile-alert overrides for `ctx`."""
+    eff_cfg = cfg or ctx.strategy_config
+    eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
+    cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx)
+    eff_state = merge_ctx_hostile_state(ctx, state, now_ts=now_ts)
+    return compute_gate_probation_status(
+        cleared_ts,
+        eff_cfg.gate_probation_minutes,
+        now_ts=eff_now,
+        state=eff_state,
+        actions=actions,
+        captcha_blocked=bool(ctx.bot_control.get("captcha_blocked")),
+        login_blocked=bool(ctx.bot_control.get("login_blocked")),
+    )
+
+
+def is_ctx_gate_probation_active(
+    ctx: BridgeContext,
+    *,
+    state: GameState | None = None,
+    cfg: StrategyConfig | None = None,
+    now_ts: float | None = None,
+) -> bool:
+    """Return True iff `ctx` is currently inside an unexpired post-gate probation window."""
+    return get_ctx_gate_probation_status(ctx, state=state, cfg=cfg, now_ts=now_ts).active
+
+
+def build_bot_control_probation_fields(
+    ctx: BridgeContext,
+    *,
+    now_ts: float | None = None,
+) -> dict[str, object]:
+    """Build `/bot_status` and `bot_control` probation fields including `seconds_since_gate_cleared`."""
+    eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
+    cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx)
+    status = get_ctx_gate_probation_status(ctx, now_ts=now_ts)
+    return {
+        "last_gate_cleared_ts": round(cleared_ts, 3) if cleared_ts > 0.0 else None,
+        "seconds_since_gate_cleared": resolve_seconds_since_gate_cleared(cleared_ts, now_ts=eff_now),
+        "gate_probation": status.to_payload(),
+    }
+
+
+def apply_ctx_gate_probation_to_plan(
+    ctx: BridgeContext,
+    state: GameState | None,
+    actions: Sequence[PlannedAction],
+    *,
+    cfg: StrategyConfig | None = None,
+    now_ts: float | None = None,
+) -> list[PlannedAction]:
+    """Filter optional actions from `actions` when `ctx` is inside post-gate probation."""
+    status = get_ctx_gate_probation_status(ctx, state=state, cfg=cfg, now_ts=now_ts, actions=actions)
+    return filter_actions_for_gate_probation(actions, status)
+
+
+__all__ = [
+    "apply_ctx_gate_probation_to_plan",
+    "build_bot_control_probation_fields",
+    "get_ctx_gate_probation_status",
+    "is_ctx_gate_probation_active",
+    "merge_ctx_hostile_state",
+    "resolve_ctx_last_gate_cleared_ts",
+]

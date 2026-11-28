@@ -186,6 +186,7 @@ def test_endless_sweep_365_overdue_caps_one_block_no_chaining_quiet_hold_and_own
         ):
             bridge.record_antibot_pause(AntiBotChallengeError("Seed baseline"))
             bridge.handle_command({"command": "bot_control", "paused": False, "captcha_solved": True})
+        bridge.handle_command({"command": "update_config", "config": {"gate_probation_minutes": 0}})
         bridge.ctx.invalidate_dashboard_cache()
 
         # Own-battle-only debris in system 02:379 (dist 1 from 380) vs external debris in 02:378 (dist 2)
