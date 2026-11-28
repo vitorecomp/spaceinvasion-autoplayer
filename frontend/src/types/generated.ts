@@ -2571,6 +2571,8 @@ export interface InventoryStockRowPayload {
   control_target: string;
   at_max: boolean;
   raw_cells?: string[];
+  subsection: string;
+  action_param: string;
   [key: string]: any;
 }
 
@@ -2599,6 +2601,39 @@ export interface InventoryInspectPayload {
   multi_production_stock?: InventoryStockSectionPayload | null;
   alien_bonus_stock?: InventoryStockSectionPayload | null;
   rows?: InventoryStockRowPayload[];
+  raw_redacted_html?: string;
+  cleanup_ok?: boolean;
+  cleanup_method?: string;
+  planet_switch_verified?: boolean;
+  cleanup_error?: string;
+  warning?: string;
+  critical_alert?: boolean;
+  action_recorded?: boolean;
+  notification_id?: number | null;
+  message?: string;
+  [key: string]: any;
+}
+
+export interface InventoryActivatePayload {
+  ok?: boolean;
+  command?: string;
+  item?: string;
+  dry_run?: boolean;
+  executed?: boolean;
+  would_click?: boolean;
+  matched_row?: InventoryStockRowPayload | null;
+  control_text?: string;
+  control_target?: string;
+  action_param?: string;
+  count_before?: number | null;
+  count_after?: number | null;
+  consumed_or_decremented?: boolean;
+  timer_started?: boolean;
+  activated_or_changed?: boolean;
+  confirm_handled?: string;
+  confirm_text?: string;
+  eco_overview_before?: EcoOverviewTimersPayload | null;
+  eco_overview_after?: EcoOverviewTimersPayload | null;
   raw_redacted_html?: string;
   cleanup_ok?: boolean;
   cleanup_method?: string;
