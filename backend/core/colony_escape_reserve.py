@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import math
 import time
+from typing import Protocol
 
 from backend.core import catalog
 from backend.core._colony_escape_reserve_helpers import (
@@ -336,6 +337,19 @@ def station_has_unreserved_hull(ships: Mapping[str, int], reason: object, reserv
     )
 
 
+class _KindReasonLike(Protocol):
+    @property
+    def kind(self) -> str: ...
+
+    @property
+    def reason(self) -> str: ...
+
+
+def is_colony_escape_reserve_station(action: _KindReasonLike) -> bool:
+    """Return True when `action` is a `[Colony escape reserve]` `STATION` deployment."""
+    return str(action.kind or "").strip().upper() == "STATION" and COLONY_ESCAPE_RESERVE_TAG in str(action.reason or "")
+
+
 __all__ = [
     "COLONY_ESCAPE_RESERVE_BATCH_MAX",
     "COLONY_ESCAPE_RESERVE_DEFAULT_MAX",
@@ -354,6 +368,7 @@ __all__ = [
     "compute_colony_escape_reserves",
     "compute_reserves_for_planets",
     "extract_colony_peak_mks",
+    "is_colony_escape_reserve_station",
     "reserved_s3_for_planet",
     "resolve_colony_reserve_hub_planet_id",
     "station_has_unreserved_hull",
