@@ -316,6 +316,9 @@ class BotControlSnapshot:
     enemy_spy_watch_active: bool = False
     browser_restart_in_progress: bool = False
     browser_restart: dict[str, object] | None = None
+    last_gate_cleared_ts: float | None = None
+    seconds_since_gate_cleared: float | None = None
+    gate_probation: dict[str, object] | None = None
 
 
 @dataclass

@@ -68,6 +68,7 @@
    "galaxy_scan_refresh_pct": 0,
    "galaxy_sweep_interval_seconds": 270,
    "galaxy_sweep_pages": 100,
+   "gate_probation_minutes": 45,
    "harvest_floor_r_hi_share": 0.0,
    "harvest_floor_raid_share": 0.0,
    "home_galaxy_block_interval_minutes": 5.0,

@@ -52,9 +52,7 @@ def _msg_rt(ctx: BridgeContext) -> _MessageHygieneRuntime:
 def normalize_message_folder(folder: str) -> str:
     """Normalize a SpaceInvasion message folder key (`''` / `'all'` -> `'inbox'`)."""
     cleaned = str(folder or "").strip().lower()
-    if not cleaned or cleaned == "all":
-        return "inbox"
-    return cleaned
+    return "inbox" if (not cleaned or cleaned == "all") else cleaned
 
 
 def is_header_only_folder(folder: str) -> bool:
@@ -214,8 +212,11 @@ def select_due_message_folders(
     now_mono: float,
     force: bool = False,
     rubble_goal_open: bool = False,
+    probation_active: bool = False,
 ) -> tuple[list[str], bool, bool]:
-    """Select folders eligible to open based on per-folder cadence, new spy urgency, and batch windows."""
+    """Select eligible folders based on per-folder cadence, new spy urgency, and batch windows."""
+    if probation_active and not force:
+        return [], False, False
     umap = unread_map or {}
     explicit: dict[str, int] = {}
     for raw_k, raw_v in umap.items():
@@ -280,9 +281,9 @@ def can_open_secondary_folder(
 ) -> bool:
     """Return True when a folder link discovered on a messages page is eligible to open."""
     _ = battle_urgent
+    key = normalize_message_folder(folder)
     if unread_count <= 0:
         return False
-    key = normalize_message_folder(folder)
     if force:
         return True
     if is_header_only_folder(key):

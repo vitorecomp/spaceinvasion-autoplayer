@@ -289,6 +289,7 @@ def run_commander_tick(
     merchant_status: Mapping[str, object] | None = None,
     space_pass_status: Mapping[str, object] | None = None,
     specialization_status: Mapping[str, object] | None = None,
+    last_gate_cleared_ts: float | None = None,
     logger: logging.Logger = LOGGER,
 ) -> _TickResult:
     """Fetch state via HTTP, compute planned actions, and dispatch ready commands."""
@@ -317,6 +318,7 @@ def run_commander_tick(
         merchant_status=merchant_status,
         space_pass_status=space_pass_status,
         specialization_status=specialization_status,
+        last_gate_cleared_ts=last_gate_cleared_ts,
     )
     actions = plan_ctx.recompute(state, manual_queue)
     if (
@@ -357,14 +359,9 @@ def run_commander_tick(
     skip_keys: set[ActionDedupKey] = (
         {action_dedup_key(actual_action)} if (not after_live and actual_action is not None) else set()
     )
+    idle_pids = idle_shipyard_planet_ids(state) if plan_ctx.is_ai_planner else frozenset()
     best_ready = pick_next_ready_action(
-        actions,
-        skip_keys,
-        set(),
-        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
-        idle_shipyard_pids=idle_shipyard_planet_ids(state)
-        if normalize_planner_mode(cfg.planner_mode) == "ai_planner"
-        else frozenset(),
+        actions, skip_keys, set(), is_ai_planner=plan_ctx.is_ai_planner, idle_shipyard_pids=idle_pids
     )
     if best_ready is not None:
         next_action = best_ready

@@ -72,7 +72,7 @@ from backend.runtime.api.payloads.dashboard import (
     TutorialTaskItem,
     UniverseStatusData,
 )
-from backend.runtime.api.payloads.gate import GateLedgerEventData
+from backend.runtime.api.payloads.gate import GateLedgerEventData, GateProbationData
 from backend.runtime.api.payloads.instances import InstanceEntryData, InstanceMetaData
 from backend.runtime.api.payloads.intel import (
     ColonyAttemptCoordStats,
@@ -240,6 +240,7 @@ __all__ = [
     "GameStatePayload",
     "GameStatisticsPayload",
     "GateLedgerEventData",
+    "GateProbationData",
     "HealthPayload",
     "HourlyProductionPoint",
     "InstanceEntryData",

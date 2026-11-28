@@ -14,6 +14,7 @@ from backend.runtime.bridge._gate_hygiene import (
     post_gate_sync_scope,
     resolve_dashboard_sync_plan,
 )
+from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import sanitize_finite_json
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._intel_messages import extract_client_current_url
@@ -274,7 +275,9 @@ class DashboardViewService:
         cached_dash = ctx.last_dashboard_payload
         if isinstance(cached_dash, Mapping):
             fallback: dict[str, object] = dict(cached_dash)
-            fallback["bot_control"] = sanitize_finite_json(dict(ctx.bot_control))
+            fallback["bot_control"] = sanitize_finite_json(
+                {**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)}
+            )
             fallback["browser_restart"] = sanitize_finite_json(build_browser_restart_status(ctx, mem_only=True))
             fallback["busy"] = True
             return fallback

@@ -14,6 +14,7 @@ from backend.combat.scanner import (
 from backend.core.model import GameState
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._gate_probation import is_ctx_gate_probation_active
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._intel_sectors import (
     call_get_galaxy_sector_intel,
@@ -347,7 +348,11 @@ def pick_due_worker_sweep_mode_locked(
     if not bool(cfg.allow_galaxy_scan):
         return None
     held, _rem = is_post_gate_sweep_hold_active(ctx, now_ts=now_ts)
-    if held or is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=now_ts):
+    if (
+        held
+        or is_ctx_gate_probation_active(ctx, now_ts=now_ts)
+        or is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=now_ts)
+    ):
         return None
 
     runs_per_day = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))

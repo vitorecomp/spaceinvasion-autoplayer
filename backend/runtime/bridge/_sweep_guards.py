@@ -16,6 +16,7 @@ from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._commander_flow import is_consecutive_auto_sweep_blocked
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import post_gate_sweep_cooldown_remaining
+from backend.runtime.bridge._gate_probation import get_ctx_gate_probation_status
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 from backend.runtime.bridge._sweep_format import check_sweep_view_price_deferral, sweep_skip_payload
@@ -157,6 +158,13 @@ def evaluate_auto_sweep_blocked_locked(
         return (
             True,
             f"Deferred automatic galaxy sweep ({rem:.0f}s remaining in 10-minute post-gate cooldown).",
+            True,
+        )
+    prob = get_ctx_gate_probation_status(ctx, now_ts=eff_now)
+    if prob.active:
+        return (
+            True,
+            f"Deferred automatic galaxy sweep during post-gate probation until {prob.until_hhmm_utc} UTC ({prob.remaining_seconds:.0f}s remaining).",
             True,
         )
     if is_quiet_hours_utc(ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now):

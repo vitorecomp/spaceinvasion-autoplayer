@@ -12,6 +12,7 @@ import requests
 from backend.core.action_priority import ai_tick_rank_key, collect_waiting_raid_coords, extract_attack_rph
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
+from backend.core.gate_probation import apply_tick_gate_probation
 from backend.core.model import GameState as ModelGameState
 from backend.core.model import PlannedAction, Resources, is_asteroid_planet, normalize_planet_type
 from backend.core.model import game_state_from_dict as model_game_state_from_dict
@@ -242,6 +243,7 @@ def compute_tick_actions(
     space_pass_status: Mapping[str, object] | None = None,
     specialization_status: Mapping[str, object] | None = None,
     attempted_keys: Collection[ActionDedupKey] | None = None,
+    last_gate_cleared_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via urgent P0 escape short-circuit, remote AI plan, or local heuristics."""
     urgent_p0 = build_urgent_p0_escape_actions(
@@ -249,6 +251,13 @@ def compute_tick_actions(
     )
     if urgent_p0:
         return urgent_p0
+    eff_now = time.time()
+
+    def _prob(acts: list[PlannedAction]) -> list[PlannedAction]:
+        return apply_tick_gate_probation(
+            cur_st, cfg.gate_probation_minutes, acts, last_gate_cleared_ts=last_gate_cleared_ts, now_ts=eff_now
+        )
+
     if is_ai_planner:
         try:
             plan_resp = api.send_command({"command": "plan", "refresh": False})
@@ -260,20 +269,19 @@ def compute_tick_actions(
             ):
                 parsed_ai = [act for item in raw_actions if (act := planned_action_from_dict(item)) is not None]
                 if parsed_ai:
-                    return hold_busy_fleet_slots(parsed_ai, active_fsc, re_sort_priority=False)
+                    return _prob(hold_busy_fleet_slots(parsed_ai, active_fsc, re_sort_priority=False))
         except (requests.RequestException, GameApiError) as plan_exc:
             exc_txt = safe_cmd_str(plan_exc)
             if compute_rate_limit_backoff(exc_txt) is not None or is_captcha_error(exc_txt):
                 raise
 
     st_for_plan = _to_legacy_state(cur_st)
-    now_wall = time.time()
     raw_base = plan_actions(
         st_for_plan,
         config=cfg,
         scanned_systems=dict(scanned_systems) if scanned_systems is not None else None,
         throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
-        now_ts=now_wall,
+        now_ts=eff_now,
         transmitter_status=dict(transmitter_status) if transmitter_status is not None else None,
         building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
         synth_status=dict(synth_status) if synth_status is not None else None,
@@ -285,8 +293,8 @@ def compute_tick_actions(
     base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
     if mq_items:
         merged_raw, _ = merge_manual_queue_actions(st_for_plan, raw_base, list(mq_items), config=cfg)
-        return hold_busy_fleet_slots([to_canonical_action(a) for a in merged_raw], active_fsc, re_sort_priority=False)
-    return base
+        base = hold_busy_fleet_slots([to_canonical_action(a) for a in merged_raw], active_fsc, re_sort_priority=False)
+    return _prob(base)
 
 
 def should_refresh_buildings_for_wait(
@@ -347,6 +355,7 @@ class TickPlanContext:
     merchant_status: Mapping[str, object] | None = None
     space_pass_status: Mapping[str, object] | None = None
     specialization_status: Mapping[str, object] | None = None
+    last_gate_cleared_ts: float | None = None
     attempted_keys: set[ActionDedupKey] = field(default_factory=set)
 
     def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
@@ -367,6 +376,7 @@ class TickPlanContext:
             space_pass_status=self.space_pass_status,
             specialization_status=self.specialization_status,
             attempted_keys=self.attempted_keys,
+            last_gate_cleared_ts=self.last_gate_cleared_ts,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
