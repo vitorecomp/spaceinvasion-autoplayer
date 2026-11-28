@@ -15,6 +15,7 @@ from backend.runtime.bridge._context import BridgeContext, ClientFactory
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import sanitize_json_dict
+from backend.runtime.bridge._helpers_sig import is_commander_automation_request
 from backend.runtime.bridge._ledgers_plan_eval import record_boot_event
 from backend.runtime.bridge.execution import ActionExecutionService
 from backend.runtime.bridge.galaxy_sweep import GalaxySweepService
@@ -218,6 +219,7 @@ class ModularGameApiBridge:
             cmd_norm == "escape_flight"
             and isinstance(payload, Mapping)
             and not bool(payload.get("dry_run", False))
+            and not (is_commander_automation_request() and bool(self.ctx.bot_control.get("paused")))
             and self.ctx.sweep_in_progress
             and self.ctx.strategy_config.allow_fleetsave
         ):

@@ -36,7 +36,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_finite_json,
     sanitize_json_dict,
 )
-from backend.runtime.bridge._helpers_sig import compute_ui_assets_state
+from backend.runtime.bridge._helpers_sig import automation_caller_scope, compute_ui_assets_state
 from backend.runtime.logs import append_api_log
 from backend.runtime.postgres_ctl import is_container_runtime
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -266,7 +266,8 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         extra_headers: dict[str, str] | None = None
         try:
             payload = read_post_body_json(self.rfile, self.headers.get("Content-Length"))
-            body = self.bridge.handle_command(payload)
+            with automation_caller_scope(self.headers.get("X-SpaceInvasion-Automation")):
+                body = self.bridge.handle_command(payload)
         except RequestTooLargeError as exc:
             status_code = HTTPStatus.REQUEST_ENTITY_TOO_LARGE
             body = {"ok": False, "error": redact_api_payload(exc)}

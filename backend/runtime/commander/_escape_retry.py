@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict
+import logging
 import re
 import time
 from typing import Protocol, runtime_checkable
@@ -12,9 +14,23 @@ from backend.core.coercion import parse_game_int
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState, PlannedAction, QueueJob
-from backend.runtime.commander._executor_plan import ActionDedupKey, action_dedup_key, next_build_streak
-from backend.runtime.commander._types import GameStateCmdLike
-from backend.runtime.commander.errors import safe_cmd_int, safe_cmd_str, safe_finite_float
+from backend.core.redaction import redact_sensitive
+from backend.runtime.commander._executor_plan import (
+    ActionDedupKey,
+    action_dedup_key,
+    decode_matching_state,
+    idle_shipyard_planet_ids,
+    next_build_streak,
+    pick_next_ready_action,
+)
+from backend.runtime.commander._types import PARALLEL_BUILD_KINDS, GameStateCmdLike
+from backend.runtime.commander.errors import (
+    is_automation_paused_or_gated,
+    safe_cmd_int,
+    safe_cmd_str,
+    safe_finite_float,
+)
+from backend.runtime.logs import pick_next_action
 
 FAST_ESCAPE_MIN_SECONDS: float = 1.0
 _FUEL_NEED_RE = re.compile(r"\bneed\s+([0-9][0-9.,]*)", re.IGNORECASE | re.ASCII)
@@ -135,6 +151,87 @@ def update_tick_counters(
     next_streak = build_streak if only_parallel else next_build_streak(ready, build_streak)
     should_break = bool(res_dict.get("captcha_gate") or res_dict.get("paused") or res_dict.get("rate_limited"))
     return cur_mq, next_streak, should_break
+
+
+def apply_live_result_without_rpc(
+    ready: PlannedAction,
+    res_dict: Mapping[str, object],
+    state: GameStateCmdLike,
+    built_planets: set[int],
+    ordered_shipyards: set[int],
+) -> tuple[GameStateCmdLike, bool]:
+    """Update local batch state from `res_dict` without issuing extra HTTP/browser calls."""
+    is_probe_done = ready.kind == "ALIEN_PROBE" and bool(res_dict.get("validated"))
+    executed = bool(res_dict.get("executed"))
+    if executed:
+        if ready.kind in PARALLEL_BUILD_KINDS and (pid_built := safe_cmd_int(ready.planet_id, 0)) > 0:
+            built_planets.add(pid_built)
+        elif ready.kind == "BUILD_SHIP" and (pid_ship := safe_cmd_int(ready.planet_id, 0)) > 0:
+            ordered_shipyards.add(pid_ship)
+    raw_st = res_dict.get("state")
+    next_state = decode_matching_state(raw_st, state) if isinstance(raw_st, Mapping) else state
+    return next_state, bool(executed or is_probe_done)
+
+
+def should_stop_batch_for_control(
+    api: object,
+    *,
+    live: bool,
+    stop_early: bool,
+    res_dict: Mapping[str, object] | None = None,
+    on_control_stop: Callable[[str], None] | None = None,
+    logger: logging.Logger | None = None,
+) -> bool:
+    """Check response stop flags and `/bot_status` pause/gates before continuing a live batch."""
+    if stop_early:
+        if on_control_stop is not None and (
+            res_dict is None or bool(res_dict.get("paused")) or bool(res_dict.get("captcha_gate"))
+        ):
+            on_control_stop("paused")
+        return True
+    if live and is_automation_paused_or_gated(api, logger=logger):
+        if on_control_stop is not None:
+            on_control_stop("paused")
+        return True
+    return False
+
+
+def build_waiting_result(action: PlannedAction | None, *, live: bool, paused_stop: bool = False) -> dict[str, object]:
+    """Build a canonical wait or mid-tick pause outcome dictionary."""
+    if paused_stop:
+        msg = "Paused via control UI; stopped before dispatching queued action."
+        res: dict[str, object] = {"ok": True, "executed": False, "paused": True, "dry_run": not live, "message": msg}
+    else:
+        assert action is not None
+        res = {
+            "ok": True,
+            "executed": False,
+            "dry_run": not live,
+            "message": redact_sensitive(f"Waiting: {safe_cmd_str(action.target_name)} ({safe_cmd_str(action.reason)})"),
+        }
+    if action is not None:
+        res["action"] = redact_sensitive(asdict(action))
+    return res
+
+
+def pick_tick_next_action(
+    state: GameStateCmdLike,
+    actions: Sequence[PlannedAction],
+    actual_action: PlannedAction | None,
+    *,
+    after_live: bool,
+    is_ai_planner: bool,
+) -> PlannedAction | None:
+    """Compute the final `next_action` after tick execution finishes or stops."""
+    next_action = pick_next_action(actions, actual_action, after_live_execution=after_live)
+    skip_keys: set[ActionDedupKey] = (
+        {action_dedup_key(actual_action)} if (not after_live and actual_action is not None) else set()
+    )
+    idle_pids = idle_shipyard_planet_ids(state) if is_ai_planner else frozenset()
+    best_ready = pick_next_ready_action(
+        actions, skip_keys, set(), is_ai_planner=is_ai_planner, idle_shipyard_pids=idle_pids
+    )
+    return best_ready if best_ready is not None else next_action
 
 
 def init_tick_batch_flags(
@@ -276,13 +373,17 @@ def collect_queue_waits(
 
 __all__ = [
     "FAST_ESCAPE_MIN_SECONDS",
+    "apply_live_result_without_rpc",
+    "build_waiting_result",
     "collect_escape_fuel_shortfall_waits",
     "collect_queue_waits",
     "init_tick_batch_flags",
     "parse_queue_timer_seconds",
+    "pick_tick_next_action",
     "prepare_ready_attempt",
     "record_escape_attempt",
     "should_reserve_raid",
+    "should_stop_batch_for_control",
     "unlock_escape_retry_keys",
     "update_tick_counters",
 ]

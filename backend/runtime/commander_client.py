@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+import contextlib
 import math
 from typing import Any, Optional
 
@@ -61,7 +62,17 @@ class GameApiClient:
         self.base_url = base_url.rstrip("/")
         self.timeout = _safe_api_timeout(timeout, 30.0)
         self._session = requests.Session()
+        self._automation_depth: int = 0
         _configure_http_session_pools(self._session)
+
+    @contextlib.contextmanager
+    def automation_scope(self) -> Iterator[None]:
+        """Tag outbound `/command` calls from this client as autonomous Commander requests."""
+        self._automation_depth += 1
+        try:
+            yield
+        finally:
+            self._automation_depth = max(0, self._automation_depth - 1)
 
     def close(self) -> None:
         _close_http_session(self._session)
@@ -90,11 +101,19 @@ class GameApiClient:
         return game_state_from_dict(data)
 
     def send_command(self, payload: dict[str, Any]) -> dict[str, Any]:
-        resp = self._session.post(
-            f"{self.base_url}/command",
-            json=payload,
-            timeout=self.timeout,
-        )
+        if self._automation_depth > 0:
+            resp = self._session.post(
+                f"{self.base_url}/command",
+                json=payload,
+                headers={"X-SpaceInvasion-Automation": "commander"},
+                timeout=self.timeout,
+            )
+        else:
+            resp = self._session.post(
+                f"{self.base_url}/command",
+                json=payload,
+                timeout=self.timeout,
+            )
         return self._decode(resp)
 
     def report_commander_telemetry(
