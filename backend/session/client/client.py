@@ -32,6 +32,10 @@ from backend.session.client._protocols import (
     safe_positive_timeout,
 )
 from backend.session.client._state import ClientSessionState
+from backend.session.client._universe_missions import (
+    MISSIONS_WAIT_TIMEOUT_SECONDS,
+    open_universe_missions_tab_impl,
+)
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.galaxy import GalaxyNavigator
 from backend.session.client.guards import PageGuardChecker
@@ -257,6 +261,15 @@ class GameBrowserClient(ClientCompatMixin):
 
     def navigate_menu(self, action: str, *, priority: str = "normal") -> str:
         return self._frames.navigate_menu(action, priority=priority, open_galaxy_fn=self.open_galaxy)
+
+    def open_universe_missions_tab(self, *, timeout_seconds: float = MISSIONS_WAIT_TIMEOUT_SECONDS) -> str:
+        """Click the visible `Missions` tab on `internalUniverse` once and wait until `#uni-quests` loads."""
+        return open_universe_missions_tab_impl(
+            self._state,
+            self._guards,
+            switch_frame_fn=self._switch_frame,
+            timeout_seconds=timeout_seconds,
+        )
 
     def open_galaxy_with_coords(
         self,

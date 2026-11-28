@@ -28,7 +28,6 @@ from backend.planner.heuristics._cargo_helpers import (
 )
 from backend.planner.heuristics._common import (
     _norm_planet_type,
-    _resources_from_dict,
     _safe_strategy_int,
     _safe_strategy_str,
 )
@@ -36,7 +35,15 @@ from backend.planner.heuristics._end_date import (
     clamp_shipyard_target_for_end_date,
     resolve_end_date_shipyard_targets,
 )
-from backend.planner.heuristics._queues import queued_solar_cells_for_planet
+from backend.planner.heuristics._shipyard_quota_guards import (
+    count_empire_or_infra_quota_owned,
+    count_station_and_escape_inflight,
+    hold_for_local_or_sink_guard,
+    hub_starbase_metal_kryp_shortfall,
+    resolve_ship_offer_meta,
+    skip_forbidden_planetary_solar,
+    urgent_ship_flags_from_state,
+)
 from backend.planner.heuristics._tutorial_tasks import _tutorial_target_ship_ids
 from backend.planner.heuristics._types import (
     _SLUG_TO_SHIP_KEY,
@@ -47,7 +54,6 @@ from backend.planner.heuristics._types import (
 )
 
 _IN_FLIGHT_HOLD_SHIP_IDS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 16})
-_EMPIRE_SCOPE_QUOTA_SLUGS: frozenset[str] = frozenset({"colony-ship"})
 
 
 def _extract_planet_flight_info(
@@ -78,12 +84,17 @@ class _ShipQuotaCtx:
     adaptive: bool
     flying_here: Mapping[str, object]
     empire_in_flight: Mapping[str, object]
+    station_escape_in_flight: Mapping[str, int]
     planet_model: PlanetShipyardQueueModel
     planet_models: Mapping[int, PlanetShipyardQueueModel]
     empire_unfinished: Mapping[int, int]
     detail_ok: bool
     infra_slugs: set[str]
     configured_floor: Mapping[str, int] | None
+    existing_plan: Sequence[PlannedAction] = ()
+    hub_shortfall: tuple[bool, int | None] = (False, None)
+    urg_s10: bool = False
+    urg_tr: bool = False
     rem_end_h: float | None = None
 
 
@@ -94,45 +105,30 @@ def _count_ship_quota_owned(
     skey: str,
     sid_num: int,
     offer: UnitOffer | None,
-) -> tuple[int, int | None]:
-    state, planet = ctx.state, ctx.planet
-    if ship_slug in _EMPIRE_SCOPE_QUOTA_SLUGS:
-        empire_planets = [p for p in (state.planets or ()) if _norm_planet_type(p) != "raid"]
-        if _norm_planet_type(planet) != "raid" and all(p.planet_id != planet.planet_id for p in empire_planets):
-            empire_planets.append(planet)
-        docked = sum(
-            max(
-                0,
-                _safe_strategy_int(
-                    p.ships.get(skey, offer.owned if (p.planet_id == planet.planet_id and offer is not None) else 0), 0
-                ),
-            )
-            for p in empire_planets
-        )
-        queued = max(0, _safe_strategy_int(ctx.empire_unfinished.get(sid_num, 0), 0))
-        if planet.planet_id not in ctx.planet_models:
-            queued += max(0, _safe_strategy_int(ctx.planet_model.unfinished_by_ship.get(sid_num, 0), 0))
-        in_flight = max(0, _safe_strategy_int(ctx.empire_in_flight.get(skey, 0), 0)) if ctx.adaptive else 0
-        return docked + queued + in_flight, None
-
-    docked = max(0, _safe_strategy_int(planet.ships.get(skey, offer.owned if offer is not None else 0), 0))
-    queued = max(0, _safe_strategy_int(ctx.planet_model.unfinished_by_ship.get(sid_num, 0), 0))
-    solar_cap: int | None = None
-    if skey == catalog.SOLAR_CELL_KEY:
-        queued = max(
-            queued,
-            queued_solar_cells_for_planet(state, planet, is_active_planet=(planet.planet_id == state.active_planet_id)),
-        )
-        if catalog.solar_cells_planet_enabled(ctx.config, planet.planet_id):
-            solar_cap = catalog.resolve_solar_params(ctx.config).max_per_planet
-    in_flight = max(0, _safe_strategy_int(ctx.flying_here.get(skey, 0), 0)) if ctx.adaptive else 0
-    return docked + queued + in_flight, solar_cap
+) -> tuple[int, int | None, bool]:
+    return count_empire_or_infra_quota_owned(
+        state=ctx.state,
+        planet=ctx.planet,
+        config=ctx.config,
+        ship_slug=ship_slug,
+        skey=skey,
+        sid_num=sid_num,
+        offer=offer,
+        adaptive=ctx.adaptive,
+        flying_here=ctx.flying_here,
+        empire_in_flight=ctx.empire_in_flight,
+        station_escape_in_flight=ctx.station_escape_in_flight,
+        planet_model=ctx.planet_model,
+        planet_models=ctx.planet_models,
+        empire_unfinished=ctx.empire_unfinished,
+        infra_slugs=ctx.infra_slugs,
+        configured_floor=ctx.configured_floor,
+    )
 
 
 def _format_shipyard_reason_and_qty(
     *,
     planet: PlanetState,
-    ship_slug: str,
     ship_name: str,
     owned: int,
     target_cnt: int,
@@ -141,8 +137,7 @@ def _format_shipyard_reason_and_qty(
     hold_for_in_flight: bool,
     missing_b: Sequence[Mapping[str, object]],
     can_exec: bool,
-    infra_slugs: set[str],
-    configured_floor: Mapping[str, int] | None,
+    is_infra: bool,
 ) -> tuple[str, int]:
     ship_reason = (
         f"Fleet build target ({catalog.fmt_compact_int(owned)}/{catalog.fmt_compact_int(target_cnt)} {ship_name})"
@@ -158,36 +153,11 @@ def _format_shipyard_reason_and_qty(
         ship_reason += f" (requires {first_req['name']} {cur_s}/{req_s})"
 
     order_qty = 1
-    if configured_floor is not None and ship_slug in infra_slugs and owned >= configured_floor.get(ship_slug, 0):
+    if is_infra:
         ship_reason += f" {AI_INFRA_CARGO_TAG}"
         if can_exec:
             order_qty = max(1, min(need, INFRA_TRANSPORT_MAX_BATCH, _max_affordable_units(planet.resources, cost)))
     return ship_reason, order_qty
-
-
-def _resolve_ship_offer_meta(
-    ship_slug: str,
-    offer: UnitOffer | None,
-) -> tuple[str, Resources]:
-    if offer is not None:
-        return _safe_strategy_str(offer.name) or ship_slug, offer.cost
-    info = catalog.resolve_unit("ships", ship_slug) or {}
-    return str(info.get("name") or ship_slug), _resources_from_dict(info.get("base_cost", {}))
-
-
-def _skip_forbidden_planetary_solar(
-    planet: PlanetState,
-    config: StrategyConfig,
-    ship_slug: str,
-    tutorial_ship_ids: set[int],
-) -> bool:
-    return (
-        ship_slug == "solar-cells"
-        and _norm_planet_type(planet) != "asteroid"
-        and bool(getattr(config, "forbid_planetary_solar", False))
-        and not catalog.solar_cells_planet_enabled(config, planet.planet_id)
-        and 9 not in tutorial_ship_ids
-    )
 
 
 def _build_shipyard_target_action(
@@ -196,7 +166,7 @@ def _build_shipyard_target_action(
     target_cnt: int,
 ) -> tuple[PlannedAction | None, bool, int]:
     state, planet = ctx.state, ctx.planet
-    if target_cnt <= 0 or _skip_forbidden_planetary_solar(planet, ctx.config, ship_slug, ctx.tutorial_ship_ids):
+    if target_cnt <= 0 or skip_forbidden_planetary_solar(planet, ctx.config, ship_slug, ctx.tutorial_ship_ids):
         return None, False, 0
     skey = _SLUG_TO_SHIP_KEY.get(ship_slug)
     if not skey or len(skey) > 8 or not skey[1:].isascii() or not skey[1:].isdigit():
@@ -208,14 +178,16 @@ def _build_shipyard_target_action(
     ):
         return None, False, sid_num
 
-    owned, solar_cap = _count_ship_quota_owned(ctx, ship_slug=ship_slug, skey=skey, sid_num=sid_num, offer=offer)
+    owned, solar_cap, is_infra = _count_ship_quota_owned(
+        ctx, ship_slug=ship_slug, skey=skey, sid_num=sid_num, offer=offer
+    )
     if solar_cap is not None:
         target_cnt = min(target_cnt, solar_cap)
     need = target_cnt - owned
     if need <= 0:
         return None, False, sid_num
 
-    ship_name, cost = _resolve_ship_offer_meta(ship_slug, offer)
+    ship_name, cost = resolve_ship_offer_meta(ship_slug, offer)
     missing = planet.resources.missing(cost)
     missing_b: list[Mapping[str, object]] = [
         m
@@ -240,7 +212,6 @@ def _build_shipyard_target_action(
     )
     ship_reason, order_qty = _format_shipyard_reason_and_qty(
         planet=planet,
-        ship_slug=ship_slug,
         ship_name=ship_name,
         owned=owned,
         target_cnt=target_cnt,
@@ -249,8 +220,7 @@ def _build_shipyard_target_action(
         hold_for_in_flight=hold_for_in_flight,
         missing_b=missing_b,
         can_exec=can_exec,
-        infra_slugs=ctx.infra_slugs,
-        configured_floor=ctx.configured_floor,
+        is_infra=is_infra,
     )
     if ctx.rem_end_h is not None:
         order_qty = clamp_shipyard_target_for_end_date(
@@ -258,23 +228,31 @@ def _build_shipyard_target_action(
         )
         if order_qty <= 0:
             return None, False, sid_num
-    return (
-        PlannedAction(
-            priority="P2",
-            kind="BUILD_SHIP",
-            planet_id=planet.planet_id,
-            planet_coords=_safe_strategy_str(planet.coords),
-            target_id=sid_num,
-            target_name=ship_name,
-            target_level=order_qty,
-            cost=cost,
-            missing=missing,
-            reason=ship_reason,
-            executable_now=can_exec,
-        ),
-        can_exec,
-        sid_num,
+    act = PlannedAction(
+        priority="P2",
+        kind="BUILD_SHIP",
+        planet_id=planet.planet_id,
+        planet_coords=_safe_strategy_str(planet.coords),
+        target_id=sid_num,
+        target_name=ship_name,
+        target_level=order_qty,
+        cost=cost,
+        missing=missing,
+        reason=ship_reason,
+        executable_now=can_exec,
     )
+    if act.executable_now and not is_infra and sid_num not in ctx.tutorial_ship_ids:
+        act = hold_for_local_or_sink_guard(
+            act,
+            planet=planet,
+            existing_plan=ctx.existing_plan,
+            hub_shortfall=ctx.hub_shortfall,
+            urg_s10=ctx.urg_s10,
+            urg_tr=ctx.urg_tr,
+            cost=cost,
+            qty=order_qty,
+        )
+    return act, act.executable_now, sid_num
 
 
 def _plan_shipyard_target_entries(
@@ -291,13 +269,25 @@ def _plan_shipyard_target_entries(
     now_ts: float | None = None,
     planet_models: Mapping[int, PlanetShipyardQueueModel] | None = None,
     empire_unfinished: Mapping[int, int] | None = None,
+    existing_plan: Sequence[PlannedAction] = (),
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    hub_shortfall: tuple[bool, int | None] | None = None,
 ) -> list[PlannedAction]:
     rem_end_h = resolve_remaining_end_hours(state, config, now_ts=now_ts)
     tutorial_ship_ids = _tutorial_target_ship_ids(state)
     flying_here, empire_in_flight, detail_ok = _extract_planet_flight_info(flights, planet.planet_id, adaptive=adaptive)
+    station_escape_in_flight = {} if adaptive else count_station_and_escape_inflight(state)
     if planet_models is None or empire_unfinished is None:
         planet_models, empire_unfinished = empire_shipyard_queue_models(state, now_ts=now_ts)
     planet_model = planet_models.get(planet.planet_id) or simulate_planet_shipyard_queue(state, planet, now_ts=now_ts)
+    eff_shortfall = (
+        hub_shortfall
+        if hub_shortfall is not None
+        else hub_starbase_metal_kryp_shortfall(
+            state, config, existing_plan, planned_research_rows=planned_research_rows, now_ts=now_ts
+        )
+    )
+    urg_s10, urg_tr = urgent_ship_flags_from_state(state)
     q_ctx = _ShipQuotaCtx(
         state=state,
         planet=planet,
@@ -307,12 +297,17 @@ def _plan_shipyard_target_entries(
         adaptive=adaptive,
         flying_here=flying_here,
         empire_in_flight=empire_in_flight,
+        station_escape_in_flight=station_escape_in_flight,
         planet_model=planet_model,
         planet_models=planet_models,
         empire_unfinished=empire_unfinished,
         detail_ok=detail_ok,
         infra_slugs=infra_slugs,
         configured_floor=configured_floor,
+        existing_plan=existing_plan,
+        hub_shortfall=eff_shortfall,
+        urg_s10=urg_s10,
+        urg_tr=urg_tr,
         rem_end_h=rem_end_h,
     )
     out_ships: list[PlannedAction] = []
@@ -345,6 +340,9 @@ def _plan_planet_shipyard_targets(
     now_ts: float | None = None,
     planet_models: Mapping[int, PlanetShipyardQueueModel] | None = None,
     empire_unfinished: Mapping[int, int] | None = None,
+    existing_plan: Sequence[PlannedAction] = (),
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    hub_shortfall: tuple[bool, int | None] | None = None,
 ) -> list[PlannedAction]:
     """Emit Shipyard `BUILD_SHIP` target actions for a single non-raid planet with Weapons factory."""
     if planet.building_level(WEAPONS_FACTORY) < 1 or not config.allow_shipyard or _norm_planet_type(planet) == "raid":
@@ -384,4 +382,7 @@ def _plan_planet_shipyard_targets(
         now_ts=now_ts,
         planet_models=planet_models,
         empire_unfinished=empire_unfinished,
+        existing_plan=existing_plan,
+        planned_research_rows=planned_research_rows,
+        hub_shortfall=hub_shortfall,
     )

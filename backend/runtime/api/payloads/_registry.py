@@ -93,9 +93,13 @@ from backend.runtime.api.payloads.merchant import MerchantStatusData, MerchantTr
 from backend.runtime.api.payloads.navigate import (
     MenuLinkItem,
     MenuRefreshPayload,
+    MissionsInspectPayload,
     NavigatePayload,
     PageFrameInfo,
     PageFramesPayload,
+    PioneerPathPayload,
+    PioneerTaskPayload,
+    PioneerTierPayload,
     ShopInspectPayload,
     ShopUpgradeItemPayload,
 )
@@ -311,6 +315,10 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     MenuRefreshPayload,
     ShopUpgradeItemPayload,
     ShopInspectPayload,
+    PioneerTaskPayload,
+    PioneerTierPayload,
+    PioneerPathPayload,
+    MissionsInspectPayload,
 )
 
 __all__ = ["PAYLOAD_MODELS"]

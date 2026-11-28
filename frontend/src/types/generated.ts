@@ -699,6 +699,7 @@ export interface StrategyConfigData {
   fleet_save_fuel_reserve_spice?: number;
   escape_fuel_pad_floor_spice?: number;
   escape_fuel_lookahead_minutes?: number;
+  colony_escape_reserve_max_per_planet?: number;
   action_batch_interval_seconds?: number;
   max_actions_per_hour?: number;
   tick_build_streak_max?: number;
@@ -753,6 +754,7 @@ export interface StrategyConfigData {
   starbase_shipyard_max_planets?: number;
   starbase_queue_horizon_hours?: number;
   starbases_fly_missions?: boolean;
+  station_combat_hulls_enabled?: boolean;
   starbase_standing_save_enabled?: boolean;
   starbase_save_round_trip_hours?: number;
   starbase_save_min_docked?: number;
@@ -2378,6 +2380,58 @@ export interface ShopInspectPayload {
   [key: string]: any;
 }
 
+export interface PioneerTaskPayload {
+  key?: string;
+  label?: string;
+  goal?: number | null;
+  value?: number | null;
+  done?: boolean;
+  [key: string]: any;
+}
+
+export interface PioneerTierPayload {
+  tier?: number;
+  key?: string;
+  name?: string;
+  state?: string;
+  locked?: boolean;
+  running?: boolean;
+  completed?: boolean;
+  claimable?: boolean;
+  tasks?: PioneerTaskPayload[];
+  rewards?: string[];
+  [key: string]: any;
+}
+
+export interface PioneerPathPayload {
+  present?: boolean;
+  title?: string;
+  subtitle?: string;
+  universe?: string;
+  ends_in?: string;
+  starts_at?: number | null;
+  ends_at?: number | null;
+  active?: boolean;
+  tiers?: PioneerTierPayload[];
+  [key: string]: any;
+}
+
+export interface MissionsInspectPayload {
+  ok?: boolean;
+  command?: string;
+  action?: string;
+  tab?: string;
+  title?: string;
+  timed_out?: boolean;
+  html_bytes?: number;
+  panel_html?: string;
+  panel_text?: string;
+  redacted_tokens?: string[];
+  redacted_count?: number;
+  pioneer_path?: PioneerPathPayload | null;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [
@@ -3101,6 +3155,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": false
         },
         {
+          "key": "station_combat_hulls_enabled",
+          "id": "cfg-station_combat_hulls_enabled",
+          "title": "Station Combat Hulls to Colonies",
+          "boundsLabel": "default: false · boolean",
+          "description": "Disabled by default under escape-everything doctrine: stationed colony fighters cannot defend an uncontested raid, consume fleet slots and Spice escaping, and split combat mass. Enable to restore legacy combat hull stationing alongside Recycler work transfers. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
           "key": "spy_dispatch_planet_id",
           "id": "cfg-spy_dispatch_planet_id",
           "title": "Designated Spy Dispatch Colony",
@@ -3528,6 +3591,19 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "max": 5,
           "step": 1,
           "unit": "slots"
+        },
+        {
+          "key": "colony_escape_reserve_max_per_planet",
+          "id": "cfg-colony_escape_reserve_max_per_planet",
+          "title": "Max Colony Escape Reserve Transmitters per Planet",
+          "boundsLabel": "default: 25 · 0–500 ships",
+          "description": "Per non-hub normal planet, reserves N = min(cap, ceil(max(current_MKS, max_24h_MKS) / s3_cargo)) Transmitters (s3) that never fly on raids, transports, Hub convoys, lender loans, or non-reserve stationings and never count against raid_cargo_max_transmitters. Only P0 ESCAPE_FLIGHT launches all docked s3 and returns home. Paced on the Hub above starbase stock reserves (0 disables; hub uses starbases). Accepts 0 to 500.",
+          "control": "number",
+          "defaultValue": 25,
+          "min": 0,
+          "max": 500,
+          "step": 1,
+          "unit": "ships"
         }
       ]
     },
@@ -3982,6 +4058,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "reserved_spy_slots",
     "spy_reserved_slots_only",
     "starbases_fly_missions",
+    "station_combat_hulls_enabled",
     "spy_dispatch_planet_id",
     "allow_pvp_in_az",
     "combat_safety_margin",
@@ -4020,6 +4097,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_save_round_trip_hours",
     "starbase_save_min_docked",
     "colony_escape_reserved_slots",
+    "colony_escape_reserve_max_per_planet",
     "action_batch_interval_seconds",
     "max_actions_per_hour",
     "tick_build_streak_max",
@@ -4078,6 +4156,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_transport",
     "spy_reserved_slots_only",
     "starbases_fly_missions",
+    "station_combat_hulls_enabled",
     "allow_pvp_in_az",
     "slot_yardstick_enabled",
     "flight_page_cost_enabled",
@@ -4153,6 +4232,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_save_round_trip_hours": 8.0,
     "starbase_save_min_docked": 1,
     "colony_escape_reserved_slots": 1,
+    "colony_escape_reserve_max_per_planet": 25,
     "action_batch_interval_seconds": 120,
     "max_actions_per_hour": 60,
     "tick_build_streak_max": 2,

@@ -89,6 +89,30 @@ STANDING_SAVE_SPECS: tuple[SettingSpec, ...] = (
             "with docked starbases and the hub retain 1. Accepts integers 0 to 5."
         ),
     ),
+    SettingSpec(
+        key="colony_escape_reserve_max_per_planet",
+        title="Max Colony Escape Reserve Transmitters per Planet",
+        group="combat",
+        kind="int",
+        default=25,
+        min_value=0,
+        max_value=500,
+        step=1,
+        unit="ships",
+        control="number",
+        bounds_label="default: 25 · 0–500 ships",
+        summary=(
+            "Maximum Transmitters (s3) reserved per non-hub colony for P0 hostile escape, sized from its "
+            "24h peak Metal + Kryptonite + Spice stock (0 disables)."
+        ),
+        mechanics_help=(
+            "Per non-hub normal planet, reserves N = min(cap, ceil(max(current_MKS, max_24h_MKS) / s3_cargo)) "
+            "Transmitters (s3) that never fly on raids, transports, Hub convoys, lender loans, or non-reserve "
+            "stationings and never count against raid_cargo_max_transmitters. Only P0 ESCAPE_FLIGHT launches all "
+            "docked s3 and returns home. Paced on the Hub above starbase stock reserves (0 disables; hub uses "
+            "starbases). Accepts 0 to 500."
+        ),
+    ),
 )
 
 ESCAPE_FUEL_SPECS: tuple[SettingSpec, ...] = (

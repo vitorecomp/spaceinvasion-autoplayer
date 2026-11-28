@@ -183,6 +183,7 @@ class StrategyConfig:
     fleet_save_fuel_reserve_spice: int = 500
     escape_fuel_pad_floor_spice: int = 500
     escape_fuel_lookahead_minutes: int = 60
+    colony_escape_reserve_max_per_planet: int = 25
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60
     tick_build_streak_max: int = 2
@@ -248,6 +249,7 @@ class StrategyConfig:
     starbase_shipyard_max_planets: int = 0
     starbase_queue_horizon_hours: float = 12.0
     starbases_fly_missions: bool = False
+    station_combat_hulls_enabled: bool = False
     starbase_standing_save_enabled: bool = True
     starbase_save_round_trip_hours: float = 8.0
     starbase_save_min_docked: int = 1

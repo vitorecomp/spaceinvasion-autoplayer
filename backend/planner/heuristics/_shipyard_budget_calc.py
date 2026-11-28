@@ -15,6 +15,7 @@ from backend.planner.heuristics._common import (
     _safe_strategy_int,
     _safe_strategy_str,
 )
+from backend.planner.heuristics._shipyard_quota_guards import count_station_and_escape_inflight
 from backend.planner.heuristics._types import _BUDGET_RES_KEYS, INFRA_TRANSPORT_INCOME_SHARE
 
 
@@ -56,6 +57,11 @@ def _collect_empire_stock_and_urgent_hulls(
         total_s10 += max(0, _safe_strategy_int(emp_flying.get("s10", 0), 0))
         total_transports += max(0, _safe_strategy_int(emp_flying.get("s1", 0), 0))
         total_transports += max(0, _safe_strategy_int(emp_flying.get("s2", 0), 0))
+    else:
+        st_esc = count_station_and_escape_inflight(state)
+        total_s10 += max(0, _safe_strategy_int(st_esc.get("s10", 0), 0))
+        total_transports += max(0, _safe_strategy_int(st_esc.get("s1", 0), 0))
+        total_transports += max(0, _safe_strategy_int(st_esc.get("s2", 0), 0))
     return empire_stock, total_s10, total_transports
 
 

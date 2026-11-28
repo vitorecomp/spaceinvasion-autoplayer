@@ -15,14 +15,10 @@ from backend.runtime.bridge._planner_jobs_persist import (
     persist_ai_planner_result,
     persist_config_optimizer_result,
 )
-from backend.runtime.bridge._planner_proc_ipc import (
-    resolve_planner_db_dsn,
-    run_planner_job_in_subprocess,
-)
+from backend.runtime.bridge._planner_proc_ipc import run_planner_job_in_subprocess
 
 
 def build_co_child_request(
-    ctx: BridgeContext,
     *,
     snap_state: GameState,
     uni_max: Mapping[str, int],
@@ -35,7 +31,6 @@ def build_co_child_request(
     """Serialize Config Optimizer inputs into a pure JSON child payload."""
     return {
         "kind": "config_optimizer",
-        "db_dsn": resolve_planner_db_dsn(ctx),
         "state": game_state_to_dict(snap_state),
         "uni_max": {str(k): int(v) for k, v in uni_max.items()},
         "params": dict(base_params),
@@ -47,7 +42,6 @@ def build_co_child_request(
 
 
 def build_ai_child_request(
-    ctx: BridgeContext,
     *,
     display_state: GameState,
     target_config: Mapping[str, object] | None,
@@ -66,7 +60,6 @@ def build_ai_child_request(
     """Serialize AI-Planner inputs into a pure JSON child payload."""
     return {
         "kind": "ai_planner",
-        "db_dsn": resolve_planner_db_dsn(ctx),
         "state": game_state_to_dict(display_state),
         "target_config": dict(target_config) if isinstance(target_config, Mapping) else None,
         "config_run_id": int(config_run_id) if config_run_id is not None else None,
@@ -106,7 +99,6 @@ def run_co_in_subprocess(
 ) -> tuple[int, Mapping[str, object] | None, float]:
     """Run Config Optimizer in a spawned subprocess and persist or refresh caches."""
     req = build_co_child_request(
-        ctx,
         snap_state=snap_state,
         uni_max=uni_max,
         base_params=base_params,
@@ -162,7 +154,6 @@ def run_ai_in_subprocess(
 ) -> tuple[int, Mapping[str, object] | None, float]:
     """Run AI-Planner (plus optional CO bootstrap) in a spawned subprocess."""
     req = build_ai_child_request(
-        ctx,
         display_state=display_state,
         target_config=target_config,
         config_run_id=config_run_id,

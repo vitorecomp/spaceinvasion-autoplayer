@@ -11,6 +11,7 @@ from backend.combat.raid_fleet import select_raid_fleet
 from backend.combat.simulator import simulate_raid_outcome
 from backend.combat.specs import BASE_ACTIVE_ATTACKS_24H, plunder_percent_for_specs, spacia_attack_limit_for_specs
 from backend.core import catalog as game_data
+from backend.core.colony_escape_reserve import reserved_s3_for_planet
 from backend.core.coords import normalize_coords
 from backend.core.hostile_fast import is_urgent_hostile_escape_command
 from backend.core.model import GameState, PlannedAction, Resources
@@ -263,7 +264,8 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
         plunder_pct = plunder_percent_for_specs(state.specs)
         report = _target_report(target_row, norm_target, is_spacia)
         allow_starbases = bool(bridge.ctx.strategy_config.starbases_fly_missions)
-        docked = raid_hulls_docked(planet.ships, allow_starbases=allow_starbases)
+        resv_s3 = reserved_s3_for_planet(state, bridge.ctx.strategy_config, planet.planet_id)
+        docked = raid_hulls_docked(planet.ships, allow_starbases=allow_starbases, reserved_s3=resv_s3)
         fleet = (
             select_raid_fleet(
                 docked,

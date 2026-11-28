@@ -14,7 +14,7 @@ from typing import TextIO
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.core.coercion import sanitize_json_tree
-from backend.core.env import scrub_configured_webhook
+from backend.core.env import PLANNER_PROC_DB_DSN_ENV, pop_env, scrub_configured_webhook
 from backend.core.redaction import redact_sensitive
 from backend.db.dsn import redact_db_url
 from backend.runtime._planner_proc_jobs import ChildCancelledError, run_ai_job, run_co_job
@@ -91,6 +91,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute one Config Optimizer or AI-Planner child request and write NDJSON events."""
     args = _parse_args(argv)
+    db_dsn = pop_env(PLANNER_PROC_DB_DSN_ENV, "").strip()
     cancel_event = threading.Event()
     write_lock = threading.Lock()
     res_stream = os.fdopen(args.result_fd, "w", encoding="utf-8", buffering=1)
@@ -110,9 +111,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError("Planner worker request must be a JSON object.")
         kind = str(req_obj.get("kind") or "")
         if kind == "config_optimizer":
-            done = run_co_job(req_obj, cancel_event, emit)
+            done = run_co_job(req_obj, cancel_event, emit, db_dsn=db_dsn)
         elif kind == "ai_planner":
-            done = run_ai_job(req_obj, cancel_event, emit)
+            done = run_ai_job(req_obj, cancel_event, emit, db_dsn=db_dsn)
         else:
             raise ValueError(f"Unsupported planner worker job kind: {kind!r}")
         emit(done)

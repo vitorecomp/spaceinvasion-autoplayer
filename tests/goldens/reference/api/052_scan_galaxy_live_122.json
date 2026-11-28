@@ -836,6 +836,25 @@
      "today_day_key": "2023-11-14",
      "total_activations": 0
     },
+    "colony_escape_hub_raid_24h": {
+     "by_planet": {},
+     "window_hours": 24
+    },
+    "colony_escape_reserve_orders": {
+     "hub_orders": [],
+     "ordered_1h": 0,
+     "ordered_72h": 0,
+     "staged_balance_72h": 0,
+     "stationed_72h": 0
+    },
+    "colony_peak_mks_24h": {
+     "03:120:07": 201000,
+     "03:120:11": 46900,
+     "03:121:04": 7200,
+     "20001": 201000,
+     "20002": 46900,
+     "20003": 7200
+    },
     "escape_fuel_lookahead_minutes": 60,
     "escape_fuel_pad_floor_spice": 500,
     "event_calendar": {

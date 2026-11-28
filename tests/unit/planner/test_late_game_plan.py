@@ -457,6 +457,7 @@ def test_colony_reserve_2h_guard_sweeps_long_wait_protects_short_wait_loans_and_
         hub_convoy_enabled=True,
         hub_convoy_min_load=400_000,
         hub_convoy_spice_floor=100_000,
+        colony_escape_reserve_max_per_planet=0,
         starbase_program_enabled=True,
         starbase_first_squadron=3,
         planner_valuation="starbase",

@@ -26,7 +26,7 @@ from backend.planner.heuristics._assembly_rank import (
     _PRIORITY_RANK,
     _append_post_throttle_actions,
     dedupe_actions,
-    fleet_subrank,
+    fleet_action_sort_key,
     plan_band_subrank,
 )
 from backend.planner.heuristics._building_upgrades import plan_building_upgrade_action
@@ -37,6 +37,8 @@ from backend.planner.heuristics._cargo_helpers import (
     plan_raid_cargo_actions,
 )
 from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _ship_offer_map
+from backend.planner.heuristics._escape_reserve import plan_colony_escape_build_actions
+from backend.planner.heuristics._shipyard_quota_guards import collect_empire_shipyard_targets
 from backend.planner.heuristics._types import PlannedAction
 from backend.planner.heuristics.blast_furnace import _plan_blast_furnace_throttle
 from backend.planner.heuristics.fleet_missions import _plan_combat_and_raid_actions
@@ -60,36 +62,44 @@ def _append_shipyard_target_actions(
     *,
     transport_demand: Mapping[str, object] | None,
     raid_cargo_acts: Sequence[PlannedAction],
+    existing_plan: Sequence[PlannedAction] = (),
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
     now_ts: float | None,
 ) -> None:
-    rc_pids = {a.planet_id for a in raid_cargo_acts}
     active_pid = getattr(active, "planet_id", None)
     planets_for_ships = list(state_for_plan.planets) if cfg.allow_multi_planet else ([active] if active else [])
     planets_for_ships.sort(key=lambda p: 0 if p.planet_id == active_pid else 1)
     q_models, emp_unfinished = empire_shipyard_queue_models(state_for_plan, now_ts=now_ts)
-    flights_now: Mapping[str, object] | None = None
-    infra_targets: Mapping[int, Mapping[str, int]] | None = None
-    if _adaptive_execution_enabled(cfg):
-        flights_now = _in_flight_ship_counts(state_for_plan)
-        infra_targets = compute_infra_transport_targets(
+    adaptive = _adaptive_execution_enabled(cfg)
+    flights_now = _in_flight_ship_counts(state_for_plan) if adaptive else None
+    infra_targets = (
+        compute_infra_transport_targets(
             state_for_plan, cfg, transport_demand, in_flight_counts=flights_now, now_ts=now_ts
         )
-    for planet in planets_for_ships:
-        target_ships = _plan_planet_shipyard_targets(
-            state_for_plan,
-            planet,
-            _ship_offer_map(planet),
-            cfg,
-            transport_demand=transport_demand if _adaptive_execution_enabled(cfg) else None,
-            in_flight_counts=flights_now,
-            infra_transport_targets=infra_targets,
+        if adaptive
+        else None
+    )
+    actions.extend(
+        collect_empire_shipyard_targets(
+            planets_for_ships,
+            rc_pids={a.planet_id for a in raid_cargo_acts},
+            state_for_plan=state_for_plan,
+            cfg=cfg,
+            existing_plan=existing_plan,
+            planned_research_rows=planned_research_rows,
             now_ts=now_ts,
-            planet_models=q_models,
-            empire_unfinished=emp_unfinished,
+            plan_planet_fn=_plan_planet_shipyard_targets,
+            offer_map_fn=_ship_offer_map,
+            extra_kwargs={
+                "transport_demand": transport_demand if adaptive else None,
+                "in_flight_counts": flights_now,
+                "infra_transport_targets": infra_targets,
+                "now_ts": now_ts,
+                "planet_models": q_models,
+                "empire_unfinished": emp_unfinished,
+            },
         )
-        if planet.planet_id in rc_pids:
-            target_ships = [a for a in target_ships if not (a.kind == "BUILD_SHIP" and a.target_id == 3)]
-        actions.extend(target_ships)
+    )
 
 
 def _append_alien_fleet_actions(
@@ -102,23 +112,11 @@ def _append_alien_fleet_actions(
     priority_resource_need: Mapping[int, object] | None,
     now_ts: float | None,
 ) -> None:
-    alien_atk_act = alien_wave_rules.plan_alien_attack_action(
-        state_for_plan,
-        cfg,
-        alien_status=alien_status,
-        now_ts=now_ts,
-    )
-    if alien_atk_act is not None:
-        actions.append(alien_atk_act)
-    alien_probe_act = alien_wave_rules.plan_alien_probe_action(
-        state_for_plan,
-        cfg,
-        alien_status=alien_status,
-        now_ts=now_ts,
-    )
-    if alien_probe_act is not None:
-        actions.append(alien_probe_act)
-    alien_warship_act = alien_wave_rules.plan_alien_warship_action(
+    for fn in (alien_wave_rules.plan_alien_attack_action, alien_wave_rules.plan_alien_probe_action):
+        act = fn(state_for_plan, cfg, alien_status=alien_status, now_ts=now_ts)
+        if act is not None:
+            actions.append(act)
+    w_act = alien_wave_rules.plan_alien_warship_action(
         state_for_plan,
         cfg,
         alien_status=alien_status,
@@ -126,13 +124,11 @@ def _append_alien_fleet_actions(
         priority_resource_need=priority_resource_need,
         now_ts=now_ts,
     )
-    if alien_warship_act is not None:
+    if w_act is not None:
         actions[:] = [
-            a
-            for a in actions
-            if not (a.kind == "BUILD_SHIP" and a.planet_id == alien_warship_act.planet_id and a.target_id == 5)
+            a for a in actions if not (a.kind == "BUILD_SHIP" and a.planet_id == w_act.planet_id and a.target_id == 5)
         ]
-        actions.append(alien_warship_act)
+        actions.append(w_act)
 
 
 def _init_fleet_escape_and_save(
@@ -188,6 +184,9 @@ def plan_fleet_and_attack_actions(
         resource_weights=resource_weights,
     )
     actions.extend(raid_cargo_acts)
+    actions.extend(
+        plan_colony_escape_build_actions(state_for_plan, cfg, existing_plan=[*existing_plan, *actions], now_ts=now_ts)
+    )
     combined_context = [*existing_plan, *actions]
     actions.extend(
         _plan_combat_and_raid_actions(
@@ -211,6 +210,8 @@ def plan_fleet_and_attack_actions(
         cfg,
         transport_demand=transport_demand,
         raid_cargo_acts=raid_cargo_acts,
+        existing_plan=[*combined_context, *actions],
+        planned_research_rows=planned_research_rows,
         now_ts=now_ts,
     )
     _append_alien_fleet_actions(
@@ -222,7 +223,6 @@ def plan_fleet_and_attack_actions(
         priority_resource_need=priority_resource_need,
         now_ts=now_ts,
     )
-
     _append_auxiliary_plan_actions(
         actions,
         state_for_plan,
@@ -258,15 +258,17 @@ def _finalize_fleet_and_attack_actions(
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
 ) -> list[PlannedAction]:
     if spare_budget is not None:
-        actions = filter_shipyard_actions_by_spare_budget(state_for_plan, actions, spare_budget)
-    actions = hold_hostile_locked_fleet_actions(state_for_plan, actions, now_ts=now_ts)
-    actions.sort(
-        key=lambda a: (
-            _PRIORITY_RANK.get(a.priority, 9),
-            -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
-            fleet_subrank(a),
+        actions = filter_shipyard_actions_by_spare_budget(
+            state_for_plan,
+            actions,
+            spare_budget,
+            existing_plan=existing_plan,
+            config=cfg,
+            planned_research_rows=planned_research_rows,
+            now_ts=now_ts,
         )
-    )
+    actions = hold_hostile_locked_fleet_actions(state_for_plan, actions, now_ts=now_ts)
+    actions.sort(key=fleet_action_sort_key)
     return attach_save_cargo_reserves_with_research(
         state,
         attach_action_etas(state, dedupe_actions(actions)),
@@ -289,20 +291,20 @@ def _append_auxiliary_plan_actions(
     now_ts: float | None,
     include_specialization: bool = True,
 ) -> None:
-    candidates: list[PlannedAction | None] = [
-        _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status),
-        plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts),
-        _plan_synth_action(state_for_plan, cfg, synth_status=synth_status),
-    ]
-    if include_specialization:
-        candidates.append(
+    plan.extend(
+        act
+        for act in (
+            _plan_transmitter_action(state_for_plan, cfg, transmitter_status=transmitter_status),
+            plan_building_upgrade_action(state_for_plan, cfg, building_upgrades=building_upgrades, now_ts=now_ts),
+            _plan_synth_action(state_for_plan, cfg, synth_status=synth_status),
             specialization.plan_specialization_action(
                 state_for_plan, specialization_status=specialization_status, now_ts=now_ts
             )
+            if include_specialization
+            else None,
         )
-    for act in candidates:
-        if act is not None:
-            plan.append(act)
+        if act is not None
+    )
 
 
 def plan_actions(

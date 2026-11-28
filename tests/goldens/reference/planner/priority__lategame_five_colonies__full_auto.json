@@ -561,41 +561,6 @@
    "wait_seconds": 0.0
   },
   {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 3000,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 200
-   },
-   "duration_seconds": 5.0,
-   "duration_text": "5s",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P2",
-   "reason": "Fleet build target (6/10 Spy probe)",
-   "target_id": 10,
-   "target_level": 1,
-   "target_name": "Spy probe",
-   "total_eta": "1m",
-   "total_hours": 0.001389,
-   "total_seconds": 5.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
    "action_href": "indexInternal.es?action=internalBuildItem&researchID=5&sid=goldensid0001",
    "cost": {
     "kryptonite": 76800,
@@ -731,6 +696,76 @@
    "total_eta": "15m",
    "total_hours": 0.244009,
    "total_seconds": 878.43,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 25000,
+    "metal": 25000,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 1770.83,
+   "duration_text": "29m 31s",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "BUILD_SHIP",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:11",
+   "planet_id": 20002,
+   "priority": "P2",
+   "reason": "[Colony escape reserve] 5 Transmitters locally on [03:120:11] (Golden Forge; deficit 5/5)",
+   "target_id": 3,
+   "target_level": 5,
+   "target_name": "Transmitter",
+   "total_eta": "30m",
+   "total_hours": 0.491898,
+   "total_seconds": 1770.83,
+   "wait_eta": "Ready",
+   "wait_hours": 0.0,
+   "wait_seconds": 0.0
+  },
+  {
+   "action_href": null,
+   "cost": {
+    "kryptonite": 25000,
+    "metal": 25000,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 206.6,
+   "duration_text": "3m 27s",
+   "eta_bottleneck": null,
+   "executable_now": true,
+   "kind": "BUILD_SHIP",
+   "manual_queue_id": null,
+   "manual_sort_rank": null,
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "priority": "P2",
+   "reason": "[Colony escape reserve] 7 Transmitters on [03:120:07] for [03:121:04] (Golden Outpost, deficit 5/5; paced 10/h, 0 ordered last 1h, backlog 7)",
+   "target_id": 3,
+   "target_level": 7,
+   "target_name": "Transmitter",
+   "total_eta": "3m",
+   "total_hours": 0.057388,
+   "total_seconds": 206.6,
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
@@ -1054,41 +1089,6 @@
    "action_href": null,
    "cost": {
     "kryptonite": 25000,
-    "metal": 25000,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 29.51,
-   "duration_text": "30s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P2",
-   "reason": "Fleet build target (0/6 Transmitter) (hold while own fleet is in transit)",
-   "target_id": 3,
-   "target_level": 1,
-   "target_name": "Transmitter",
-   "total_eta": "1m",
-   "total_hours": 0.008198,
-   "total_seconds": 29.51,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 25000,
     "metal": 35000,
     "pig_iron": 0,
     "spice": 0
@@ -1158,321 +1158,6 @@
   {
    "action_href": null,
    "cost": {
-    "kryptonite": 2000,
-    "metal": 4000,
-    "pig_iron": 0,
-    "spice": 100
-   },
-   "duration_seconds": 53.33,
-   "duration_text": "53s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P2",
-   "reason": "Fleet build target (0/12 Small fighter)",
-   "target_id": 4,
-   "target_level": 1,
-   "target_name": "Small fighter",
-   "total_eta": "1m",
-   "total_hours": 0.014815,
-   "total_seconds": 53.33,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 10000,
-    "metal": 25000,
-    "pig_iron": 0,
-    "spice": 1500
-   },
-   "duration_seconds": 329.17,
-   "duration_text": "5m 29s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P2",
-   "reason": "Fleet build target (0/6 Starcruiser)",
-   "target_id": 6,
-   "target_level": 1,
-   "target_name": "Starcruiser",
-   "total_eta": "5m",
-   "total_hours": 0.091435,
-   "total_seconds": 329.17,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 25000,
-    "metal": 25000,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 354.17,
-   "duration_text": "5m 54s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P2",
-   "reason": "Fleet build target (0/6 Transmitter)",
-   "target_id": 3,
-   "target_level": 1,
-   "target_name": "Transmitter",
-   "total_eta": "6m",
-   "total_hours": 0.09838,
-   "total_seconds": 354.17,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 2000,
-    "metal": 4000,
-    "pig_iron": 0,
-    "spice": 100
-   },
-   "duration_seconds": 71.11,
-   "duration_text": "1m 11s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:121:04",
-   "planet_id": 20003,
-   "priority": "P2",
-   "reason": "Fleet build target (0/12 Small fighter)",
-   "target_id": 4,
-   "target_level": 1,
-   "target_name": "Small fighter",
-   "total_eta": "1m",
-   "total_hours": 0.019753,
-   "total_seconds": 71.11,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 3000,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 200
-   },
-   "duration_seconds": 6.67,
-   "duration_text": "7s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:121:04",
-   "planet_id": 20003,
-   "priority": "P2",
-   "reason": "Fleet build target (0/10 Spy probe)",
-   "target_id": 10,
-   "target_level": 1,
-   "target_name": "Spy probe",
-   "total_eta": "1m",
-   "total_hours": 0.001852,
-   "total_seconds": 6.67,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 10000,
-    "metal": 25000,
-    "pig_iron": 0,
-    "spice": 1500
-   },
-   "duration_seconds": 438.89,
-   "duration_text": "7m 19s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:121:04",
-   "planet_id": 20003,
-   "priority": "P2",
-   "reason": "Fleet build target (0/6 Starcruiser)",
-   "target_id": 6,
-   "target_level": 1,
-   "target_name": "Starcruiser",
-   "total_eta": "7m",
-   "total_hours": 0.121914,
-   "total_seconds": 438.89,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 2000,
-    "metal": 4000,
-    "pig_iron": 0,
-    "spice": 100
-   },
-   "duration_seconds": 106.67,
-   "duration_text": "1m 47s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:124:09",
-   "planet_id": 20004,
-   "priority": "P2",
-   "reason": "Fleet build target (0/12 Small fighter)",
-   "target_id": 4,
-   "target_level": 1,
-   "target_name": "Small fighter",
-   "total_eta": "2m",
-   "total_hours": 0.02963,
-   "total_seconds": 106.67,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 3000,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 200
-   },
-   "duration_seconds": 10.0,
-   "duration_text": "10s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:124:09",
-   "planet_id": 20004,
-   "priority": "P2",
-   "reason": "Fleet build target (0/10 Spy probe)",
-   "target_id": 10,
-   "target_level": 1,
-   "target_name": "Spy probe",
-   "total_eta": "1m",
-   "total_hours": 0.002778,
-   "total_seconds": 10.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 5000,
-    "metal": 10000,
-    "pig_iron": 2000,
-    "spice": 0
-   },
-   "duration_seconds": 316.67,
-   "duration_text": "5m 17s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:124:09",
-   "planet_id": 20004,
-   "priority": "P2",
-   "reason": "Fleet build target (0/4 Recycler)",
-   "target_id": 11,
-   "target_level": 1,
-   "target_name": "Recycler",
-   "total_eta": "5m",
-   "total_hours": 0.087963,
-   "total_seconds": 316.67,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
     "kryptonite": 15000,
     "metal": 20000,
     "pig_iron": 10000,
@@ -1510,7 +1195,7 @@
   "by_kind": {
    "ATTACK": 1,
    "BUILD": 15,
-   "BUILD_SHIP": 14,
+   "BUILD_SHIP": 5,
    "RESEARCH": 1,
    "SHIP": 1,
    "THROTTLE_BUILDING": 1,
@@ -1519,16 +1204,16 @@
   },
   "by_planet_id": {
    "20001": 16,
-   "20002": 11,
-   "20003": 8,
-   "20004": 8
+   "20002": 8,
+   "20003": 5,
+   "20004": 5
   },
   "by_priority": {
    "P1": 4,
-   "P2": 38,
+   "P2": 29,
    "P3": 1
   },
-  "executable_now": 22,
+  "executable_now": 23,
   "first_executable": {
    "kind": "TRANSPORT",
    "planet_id": 20002,
@@ -1536,6 +1221,6 @@
    "target_level": null,
    "target_name": "Transport -> 03:120:07 (Golden Prime)"
   },
-  "total": 43
+  "total": 34
  }
 }

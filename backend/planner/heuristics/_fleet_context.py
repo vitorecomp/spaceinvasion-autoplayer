@@ -8,6 +8,7 @@ import time
 
 from backend.combat.flight import BashTracker, normalize_coords
 from backend.combat.simulator import CombatReport
+from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import (
     DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS,
@@ -54,8 +55,6 @@ from backend.planner.heuristics._types import _COMBAT_AND_RAID_SHIP_KEYS
 
 @dataclass(frozen=True)
 class _TargetSlot:
-    """Lightweight galaxy slot satisfying `GalaxySlotLike` without importing `combat.fleet`."""
-
     coords: str
     position: int
     name: str = ""
@@ -187,6 +186,16 @@ class _FleetContext:
         return self.used_spy_slots_by_pid.get(p_obj.planet_id, count_in_flight_spy_fleets_for_planet(self.state, p_obj))
 
 
+def _planet_attack_ships(planet: PlanetState, *, allow_starbases: bool = False, reserved_s3: int = 0) -> dict[str, int]:
+    resv = max(0, reserved_s3)
+    return {
+        k: v
+        for k in _COMBAT_AND_RAID_SHIP_KEYS
+        if (allow_starbases or k != "s16")
+        and (v := max(0, _safe_strategy_int(planet.ships.get(k, 0), 0)) - (resv if k == "s3" else 0)) > 0
+    }
+
+
 def _select_probe_planet(
     state: GameState,
     active: PlanetState,
@@ -236,23 +245,17 @@ def _collect_ship_pools(
     attack_eligible = _iter_eligible_planets(state, active, undersized_pids, locked_pids)
     non_raid_eligible = [c for c in attack_eligible if _norm_planet_type(c) != "raid"]
     allow_starbases = bool(getattr(cfg, "starbases_fly_missions", False))
-    attack_keys = (
-        _COMBAT_AND_RAID_SHIP_KEYS if allow_starbases else tuple(k for k in _COMBAT_AND_RAID_SHIP_KEYS if k != "s16")
-    )
-    attack_planets: list[tuple[PlanetState, dict[str, int]]] = []
-    for c in attack_eligible:
-        ships_c = {
-            k: max(0, _safe_strategy_int(c.ships.get(k, 0), 0))
-            for k in attack_keys
-            if _safe_strategy_int(c.ships.get(k, 0), 0) > 0
-        }
-        if ships_c:
-            attack_planets.append((c, ships_c))
+    resv_fn = compute_colony_escape_reserves(state, cfg, now_ts=now_ts).reserved_docked_on
+    attack_planets = [
+        (c, s)
+        for c in attack_eligible
+        if (s := _planet_attack_ships(c, allow_starbases=allow_starbases, reserved_s3=resv_fn(c.planet_id)))
+    ]
     non_raid_atk = next(((c, s) for c, s in attack_planets if _norm_planet_type(c) != "raid"), None)
-    fallback_origin = (
+    fallback = (
         (non_raid_eligible[0], {}) if non_raid_eligible else (attack_planets[0] if attack_planets else (active, {}))
     )
-    origin, attack_ships = non_raid_atk if non_raid_atk is not None else fallback_origin
+    origin, attack_ships = non_raid_atk if non_raid_atk is not None else fallback
     designated_spy_planet, probe_planet, has_probes, designated_missing_probes = _select_probe_planet(
         state, active, cfg, locked_pids=locked_pids
     )
@@ -312,11 +315,12 @@ def _build_fleet_context(
 ) -> _FleetContext | None:
     """Assemble fleet inventory, colony counts, and Bash state; return `None` if nothing can run."""
     ref_now = _safe_strategy_float(now_ts, time.time()) if now_ts is not None else time.time()
-    tut_fight = _tutorial_fight_task(state)
-    tut_spy = _tutorial_spy_task(state)
-    tut_escape = _tutorial_escape_task(state)
-    tut_recycle = _tutorial_recycle_task(state)
-    tut_colonize = _tutorial_colonize_task(state)
+    tut_fight, tut_spy, tut_recycle, tut_colonize = (
+        _tutorial_fight_task(state),
+        _tutorial_spy_task(state),
+        _tutorial_recycle_task(state),
+        _tutorial_colonize_task(state),
+    )
 
     max_planets_cap = _resolve_ctx_max_planets(cfg, state.raid_stats)
     min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
@@ -325,8 +329,6 @@ def _build_fleet_context(
     raw_allocated_normal = sum(1 for p in state.planets if _norm_planet_type(p) == "normal")
     allocated_normal = max(1, raw_allocated_normal - len(undersized_colonies)) if raw_allocated_normal > 0 else 0
     in_flight_col_coords = extract_in_flight_colonize_coords(state)
-    in_flight_recycle_coords = extract_in_flight_recycle_coords(state)
-    in_flight_spy_coords = extract_in_flight_spy_coords(state)
     needed_colonies = max(0, max_planets_cap - allocated_normal)
     open_colony_slots = max(0, needed_colonies - len(in_flight_col_coords))
 
@@ -341,38 +343,34 @@ def _build_fleet_context(
     )
     want_colonize = bool((cfg.allow_colonize or tut_colonize is not None) and open_colony_slots > 0)
 
-    if (
-        not raid_targets
-        and tut_fight is None
-        and tut_spy is None
-        and tut_recycle is None
-        and not want_colonize
-        and not want_colony_probes
-        and not cfg.allow_galaxy_scan
-        and not cfg.allow_raids
-        and not getattr(cfg, "allow_transport", False)
-        and not pools.has_attack_fleet
-        and not pools.can_plan_spy
-        and not pools.has_recyclers
+    if not (
+        raid_targets
+        or any(x is not None for x in (tut_fight, tut_spy, tut_recycle))
+        or want_colonize
+        or want_colony_probes
+        or cfg.allow_galaxy_scan
+        or cfg.allow_raids
+        or getattr(cfg, "allow_transport", False)
+        or pools.has_attack_fleet
+        or pools.can_plan_spy
+        or pools.has_recyclers
     ):
         return None
 
-    scanned_map = _parse_scanned_systems(scanned_systems)
     bash_tracker, latest_battle_by_sys, stats_sources = _hydrate_bash_tracker(state, raid_stats, ref_now)
-    used_fleet_slots = sum(1 for q in (state.active_queues or ()) if is_in_flight_fleet_job(q))
     return _FleetContext(
         state=state,
         ref_now=ref_now,
         tut_fight=tut_fight,
         tut_spy=tut_spy,
-        tut_escape=tut_escape,
+        tut_escape=_tutorial_escape_task(state),
         tut_recycle=tut_recycle,
         tut_colonize=tut_colonize,
         min_colony_fields=min_colony_fields,
         undersized_pids=undersized_pids,
         in_flight_col_coords=in_flight_col_coords,
-        in_flight_recycle_coords=in_flight_recycle_coords,
-        in_flight_spy_coords=in_flight_spy_coords,
+        in_flight_recycle_coords=extract_in_flight_recycle_coords(state),
+        in_flight_spy_coords=extract_in_flight_spy_coords(state),
         needed_colonies=needed_colonies,
         open_colony_slots=open_colony_slots,
         qualified_candidates_count=qualified_count,
@@ -381,7 +379,7 @@ def _build_fleet_context(
         res_spy_cfg_pre=max(0, _safe_strategy_int(getattr(cfg, "reserved_spy_slots", 1), 1)),
         pools=pools,
         raid_targets=raid_targets,
-        scanned_map=scanned_map,
+        scanned_map=_parse_scanned_systems(scanned_systems),
         bash_tracker=bash_tracker,
         latest_battle_by_sys=latest_battle_by_sys,
         stats_sources=stats_sources,
@@ -389,7 +387,7 @@ def _build_fleet_context(
         planet_by_id={p.planet_id: p for p in state.planets},
         used_slots_by_pid={p.planet_id: count_in_flight_fleets_for_planet(state, p) for p in state.planets},
         used_spy_slots_by_pid={p.planet_id: count_in_flight_spy_fleets_for_planet(state, p) for p in state.planets},
-        own_fleet_in_flight=used_fleet_slots > 0,
+        own_fleet_in_flight=any(is_in_flight_fleet_job(q) for q in (state.active_queues or ())),
         slot_limit_by_pid=fleet_slot_limits(state, raid_stats),
         own_raids=own_raids_by_target(stats_sources),
         colony_escape_reserved_slots=max(0, _safe_strategy_int(getattr(cfg, "colony_escape_reserved_slots", 1), 1)),
