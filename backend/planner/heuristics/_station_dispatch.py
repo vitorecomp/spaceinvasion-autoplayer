@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
+from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core._inflight import count_in_flight_ships_by_planet
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
@@ -16,7 +17,13 @@ from backend.core.model import (
 )
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int
 from backend.planner.heuristics._end_date import arrives_before_end
+from backend.planner.heuristics._rubble_spread import (
+    OWN_DEBRIS_PRIORITY_MIN,
+    RUBBLE_SPREAD_COOLDOWN_SECONDS,
+    colony_free_slot_hours,
+)
 from backend.planner.heuristics._station_rules import (
+    STATION_COOLDOWN_SECONDS,
     STATION_TARGET_S11_CAP,
     has_recycler_work,
     owned_combat_total,
@@ -24,6 +31,7 @@ from backend.planner.heuristics._station_rules import (
     planet_has_combat_garrison,
     planet_rec_count,
     station_combat_keys,
+    station_received_within,
     station_received_within_6h,
 )
 from backend.planner.heuristics._types import FLEET_BASE, WEAPONS_FACTORY, PlannedAction
@@ -92,6 +100,11 @@ def select_station_recipients_and_donors(
     *,
     existing_plan: Sequence[PlannedAction] = (),
     now_ts: float | None = None,
+    spread_active: bool = False,
+    target_wave: int = 0,
+    own_debris_by_pid: Mapping[int, int] | None = None,
+    yardstick: SlotYardstickSnapshot | None = None,
+    hub_pid: int | None = None,
 ) -> tuple[list[PlanetState], list[PlanetState], dict[int, int], set[int]]:
     """Select eligible `STATION` recipients, donors, recycler needs, and combat-need planet IDs."""
     min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
@@ -104,6 +117,9 @@ def select_station_recipients_and_donors(
     info = count_in_flight_ships_by_planet(state)
     in_flight_station_dests = extract_in_flight_station_dest_coords(state)
     combat_keys = station_combat_keys(cfg)
+    own_deb_map = own_debris_by_pid or {}
+    rec_goal = max(STATION_TARGET_S11_CAP, int(target_wave)) if spread_active else STATION_TARGET_S11_CAP
+    cd_window = RUBBLE_SPREAD_COOLDOWN_SECONDS if spread_active else STATION_COOLDOWN_SECONDS
     atk_need_pids: set[int] = set()
     rec_need_by_pid: dict[int, int] = {}
     recipients: list[PlanetState] = []
@@ -112,12 +128,23 @@ def select_station_recipients_and_donors(
         if not norm_p or norm_p in in_flight_station_dests or p.building_level(FLEET_BASE) < 1:
             continue
         owned_s11 = owned_recyclers(state, p)
-        want_rec_p = (
-            owned_s11 < 2
-            and not station_received_within_6h(state, p, now_ts=now_ts)
-            and has_recycler_work(state, p, cfg, existing_plan=existing_plan)
-        )
-        rec_need = max(0, STATION_TARGET_S11_CAP - owned_s11) if want_rec_p else 0
+        own_deb = max(0, int(own_deb_map.get(p.planet_id, 0)))
+        if spread_active:
+            want_rec_p = (
+                (hub_pid is None or p.planet_id != hub_pid)
+                and owned_s11 < rec_goal
+                and not station_received_within(state, p, window_s=cd_window, now_ts=now_ts)
+                and (
+                    own_deb >= OWN_DEBRIS_PRIORITY_MIN or has_recycler_work(state, p, cfg, existing_plan=existing_plan)
+                )
+            )
+        else:
+            want_rec_p = (
+                owned_s11 < 2
+                and not station_received_within_6h(state, p, now_ts=now_ts)
+                and has_recycler_work(state, p, cfg, existing_plan=existing_plan)
+            )
+        rec_need = max(0, rec_goal - owned_s11) if want_rec_p else 0
         want_atk_p = bool(combat_keys) and not planet_has_combat_garrison(state, p, combat_keys, inflight_info=info)
         if want_atk_p:
             atk_need_pids.add(p.planet_id)
@@ -126,18 +153,36 @@ def select_station_recipients_and_donors(
             recipients.append(p)
     if not recipients:
         return [], [], {}, set()
-    recipients.sort(
-        key=lambda p: (
-            -p.building_level(FLEET_BASE),
-            owned_recyclers(state, p) + owned_combat_total(state, p, combat_keys, inflight_info=info),
-            p.planet_id,
+    if spread_active:
+        recipients.sort(
+            key=lambda p: (
+                0 if own_deb_map.get(p.planet_id, 0) >= OWN_DEBRIS_PRIORITY_MIN else 1,
+                0 if rec_need_by_pid.get(p.planet_id, 0) > 0 else 1,
+                -round(colony_free_slot_hours(state, p, cfg, yardstick=yardstick), 2),
+                -rec_need_by_pid.get(p.planet_id, 0),
+                -own_deb_map.get(p.planet_id, 0),
+                p.planet_id,
+            )
         )
-    )
+    else:
+        recipients.sort(
+            key=lambda p: (
+                -p.building_level(FLEET_BASE),
+                owned_recyclers(state, p) + owned_combat_total(state, p, combat_keys, inflight_info=info),
+                p.planet_id,
+            )
+        )
     donors = [
         p
         for p in eligible_planets
         if max(0, _safe_strategy_int(p.resources.spice, 0)) >= 500
         and not station_received_within_6h(state, p, now_ts=now_ts)
+        and not (
+            spread_active
+            and hub_pid is not None
+            and p.planet_id != hub_pid
+            and own_deb_map.get(p.planet_id, 0) >= OWN_DEBRIS_PRIORITY_MIN
+        )
         and (
             planet_rec_count(p) >= 4
             or any(

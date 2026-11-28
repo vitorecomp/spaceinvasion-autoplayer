@@ -34,6 +34,7 @@ from backend.core.coords import extract_coords_from_text
 from backend.core.event_rules import find_rubble_space_pass_task, resolve_rubblefields_event_state
 from backend.core.hostile_alerts import effective_now_ts, resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, Resources, is_in_flight_fleet_job
+from backend.core.rubble_withhold import p1_rubble_s11_keep_for_trip
 from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
@@ -271,9 +272,19 @@ def topup_withholds_s11(
     *,
     researches: Mapping[str, int] | None,
     is_p01: bool,
+    state: GameState | None = None,
 ) -> bool:
     """Return True when Pass-2 transport cargo top-up uses `s11` below the donor's ready rubble rate."""
-    if is_p01 or not ready_rph_by_pid or new_ships.get("s11", 0) <= 0:
+    if new_ships.get("s11", 0) <= 0:
+        return False
+    if state is not None:
+        keep = p1_rubble_s11_keep_for_trip(
+            state, donor, dest.coords, researches=researches, transport_ships=new_ships, transport_cargo_tot=topped_tot
+        )
+        docked_s11 = max(0, _safe_strategy_int((donor.ships or {}).get("s11", 0), 0))
+        if keep > 0 and new_ships.get("s11", 0) > max(0, docked_s11 - keep):
+            return True
+    if is_p01 or not ready_rph_by_pid:
         return False
     flight_s = estimate_fleet_flight_seconds(
         donor.coords, dest.coords, new_ships, researches=researches, round_trip=True
@@ -341,7 +352,9 @@ def solve_transport_topup(
                 capped_usable = max(orig_cargo_tot, new_cap - new_buf)
                 topped = top_up_transport_cargo(cargo, need_res, rem_surp_res, dest_free, capped_usable)
                 topped_tot = topped.pig_iron + topped.metal + topped.kryptonite + topped.spice
-        if topup_withholds_s11(ready_rubble_rph, donor, dest, new_ships, topped_tot, researches=res_map, is_p01=is_p01):
+        if topup_withholds_s11(
+            ready_rubble_rph, donor, dest, new_ships, topped_tot, researches=res_map, is_p01=is_p01, state=state
+        ):
             cur_ships = {k: v for k, v in cur_ships.items() if k != "s11"}
             continue
         return topped, new_ships, topped_tot

@@ -13,6 +13,8 @@ from backend.combat.slot_yardstick import (
     is_low_value_flight,
     parse_reason_rph,
 )
+from backend.core.action_priority import is_own_planet_high_value_recycle
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import is_rubble_event_action
 from backend.core.hostile_alerts import escape_hold_target_label
@@ -136,25 +138,19 @@ class _SlotReservations:
         st_res = self.st_res_by_planet.get(p_obj.planet_id, 0)
         if is_large_raid(act):
             eff_res = tr_res = st_res = 0  # first in line: only a colony ship keeps a slot from it
-        slot_ok, rsn_slot = _apply_tier_slot_holds(
-            True,
-            act.reason,
-            ctx,
-            p_obj,
-            0,
-            (
-                ("reserved for spy", "Spy probes", eff_res),
-                ("reserved for transport", "Transport", tr_res),
-                ("reserved for colony", "Colony ship", col_res),
-                ("reserved for station", "Station deployment", st_res),
-            ),
+        elif is_own_planet_high_value_recycle(act, state=ctx.state):
+            tr_res = st_res = 0
+        tiers = (
+            ("reserved for spy", "Spy probes", eff_res),
+            ("reserved for transport", "Transport", tr_res),
+            ("reserved for colony", "Colony ship", col_res),
+            ("reserved for station", "Station deployment", st_res),
         )
+        slot_ok, rsn_slot = _apply_tier_slot_holds(True, act.reason, ctx, p_obj, 0, tiers)
         if not slot_ok:
-            return (
-                replace(act, executable_now=False, reason=rsn_slot)
-                if act.executable_now or rsn_slot != act.reason
-                else act
-            )
+            if act.executable_now or rsn_slot != act.reason:
+                return replace(act, executable_now=False, reason=rsn_slot)
+            return act
         eff_rph = rph if rph is not None else (parse_reason_rph(act.reason) or 0.0)
         if self.is_low_value_for(
             p_obj,
@@ -168,17 +164,13 @@ class _SlotReservations:
             rem_low = self.free_low_slots(ctx, p_obj, dispatched_low=low_dispatched)
             if rem_low is not None and rem_low <= 0 and self.yardstick is not None:
                 col_m = self.yardstick.colony_for(p_obj.planet_id)
-                low_cap_val = col_m.low_cap if col_m is not None else 0
                 rsn_low = act.reason
                 if SLOT_RESERVE_HOLD_NEEDLE not in rsn_low.lower():
-                    rsn_low = (
-                        f"{rsn_low} {format_slot_yardstick_hold_tag(low_cap_val, ctx.max_slots_for(p_obj))}".strip()
-                    )
-                return (
-                    replace(act, executable_now=False, reason=rsn_low)
-                    if (act.executable_now or rsn_low != act.reason)
-                    else act
-                )
+                    tag = format_slot_yardstick_hold_tag(col_m.low_cap if col_m else 0, ctx.max_slots_for(p_obj))
+                    rsn_low = f"{rsn_low} {tag}".strip()
+                if act.executable_now or rsn_low != act.reason:
+                    return replace(act, executable_now=False, reason=rsn_low)
+                return act
         return act
 
 
@@ -227,7 +219,7 @@ def _gate_transfer_tier(
     raw_actions: Sequence[PlannedAction],
     cfg: StrategyConfig,
     ctx: _FleetContext,
-    tiers_fn: Callable[[PlanetState], tuple[tuple[str, str, int], ...]],
+    tiers_fn: Callable[[PlanetState, PlannedAction], tuple[tuple[str, str, int], ...]],
     prior_reserved_fn: Callable[[PlanetState], int],
 ) -> tuple[list[PlannedAction], dict[int, int]]:
     allow_tr = bool(getattr(cfg, "allow_transport", False))
@@ -243,7 +235,7 @@ def _gate_transfer_tier(
             ctx,
             exec_p,
             dispatch_by_pid.get(pid, 0),
-            tiers_fn(exec_p),
+            tiers_fn(exec_p, act),
         )
         if can_go:
             dispatch_by_pid[pid] = dispatch_by_pid.get(pid, 0) + 1
@@ -281,7 +273,7 @@ def _gate_transport_tier(
         raw_transports,
         cfg,
         ctx,
-        lambda p_o: (("reserved for spy", "Spy probes", slots.spy_res_for(ctx, p_o)),),
+        lambda p_o, _act: (("reserved for spy", "Spy probes", slots.spy_res_for(ctx, p_o)),),
         lambda p_o: slots.spy_res_for(ctx, p_o),
     )
 
@@ -374,15 +366,20 @@ def _gate_station_tier(
         priority_resource_need=priority_resource_need,
         p1_transports=p1_transports,
         raid_s3_by_pid=raid_s3_by_pid,
+        yardstick=slots.yardstick,
         now_ts=ctx.ref_now,
     )
     return _gate_transfer_tier(
         raw_stations,
         cfg,
         ctx,
-        lambda p_o: (
+        lambda p_o, act_st: (
             ("reserved for spy", "Spy probes", slots.spy_res_for(ctx, p_o)),
-            ("reserved for transport", "Transport", tr_res_by_planet.get(p_o.planet_id, 0)),
+            (
+                "reserved for transport",
+                "Transport",
+                0 if is_colony_escape_reserve_station(act_st) else tr_res_by_planet.get(p_o.planet_id, 0),
+            ),
             ("reserved for colony", "Colony ship", col_res_by_planet.get(p_o.planet_id, 0)),
         ),
         lambda p_o: (
