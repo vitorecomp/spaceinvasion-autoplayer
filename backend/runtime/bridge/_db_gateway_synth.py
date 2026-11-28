@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 import time
 
 from backend.core.catalog import cap_json_int
+from backend.core.synth import next_synth_upgrade_tier
 from backend.runtime.bridge._db_gateway_common import (
     _clean_str,
     _GatewayCore,
@@ -56,18 +57,25 @@ def normalize_synth_status(raw: object, *, now_ts: float | None = None) -> dict[
     free_opt = _opt_int(data.get("free"))
     energy_opt = _opt_nonneg_int(data.get("energy"))
     deleted = bool(data.get("deleted", False))
+    raw_tier = _opt_nonneg_int(data.get("synth_tier"))
+    eff_tier = raw_tier if raw_tier is not None else (0 if points_opt is not None else None)
 
     checked_today = last_chk_day == today
     failed_today = last_fail_day == today
     has_free = free_opt is not None and free_opt > 0
-    # Refresh once per Europe/Berlin day, or act immediately when stored state shows free points.
+    if eff_tier is not None and energy_opt is not None:
+        nxt_tier, nxt_cost, tier_aff = next_synth_upgrade_tier(eff_tier, energy_opt)
+    else:
+        nxt_tier, nxt_cost, tier_aff = None, None, False
+    upgrade_due = bool((not failed_today) and (not deleted) and tier_aff)
+    # Refresh once per Europe/Berlin day, or act immediately when stored state shows free points or an affordable upgrade.
     # A failed real attempt or active reset suppresses retries for the rest of the day.
     if failed_today or (checked_today and deleted):
         due = False
     elif not checked_today:
         due = True
     else:
-        due = has_free
+        due = has_free or upgrade_due
 
     return {
         "today_day_key": today,
@@ -75,6 +83,10 @@ def normalize_synth_status(raw: object, *, now_ts: float | None = None) -> dict[
         "points": points_opt,
         "used": used_opt,
         "free": free_opt,
+        "synth_tier": eff_tier,
+        "next_upgrade_tier": nxt_tier,
+        "next_upgrade_cost": nxt_cost,
+        "upgrade_due": upgrade_due,
         "over_budget": max(0, -free_opt) if free_opt is not None else 0,
         "active_ids": _clean_id_list(data.get("active_ids")),
         "inactive_ids": _clean_id_list(data.get("inactive_ids")),
@@ -106,6 +118,7 @@ def build_synth_meta_payload(
     error: str = "",
     ts: float,
     inactive_ids: Sequence[int] | None = None,
+    synth_tier: int | None = None,
 ) -> dict[str, object]:
     """Merge a new Synth observation or placement outcome onto `cur` for persistence."""
     today = server_day_key(ts)
@@ -126,6 +139,7 @@ def build_synth_meta_payload(
         "points": _opt_nonneg_int(points) if parsed else _opt_nonneg_int(cur.get("points")),
         "used": _opt_nonneg_int(used) if used is not None else _opt_nonneg_int(cur.get("used")),
         "free": _opt_int(free) if free is not None else _opt_int(cur.get("free")),
+        "synth_tier": _opt_nonneg_int(synth_tier) if synth_tier is not None else _opt_nonneg_int(cur.get("synth_tier")),
         "active_ids": _clean_id_list(active_ids) if active_ids is not None else _clean_id_list(cur.get("active_ids")),
         "inactive_ids": (
             _clean_id_list(inactive_ids) if inactive_ids is not None else _clean_id_list(cur.get("inactive_ids"))
@@ -169,6 +183,7 @@ class _SynthGatewayMixin(_GatewayCore):
         error: str = "",
         ts: float | None = None,
         inactive_ids: Sequence[int] | None = None,
+        synth_tier: int | None = None,
     ) -> dict[str, object]:
         """Persist a Synth page reading or placement outcome into `meta['synth_state']`."""
         eff_now = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
@@ -187,6 +202,7 @@ class _SynthGatewayMixin(_GatewayCore):
             error=error,
             ts=eff_now,
             inactive_ids=inactive_ids,
+            synth_tier=synth_tier,
         )
         self.save_meta_json("synth_state", payload, ts=eff_now)
         return self.get_synth_status(now_ts=eff_now)

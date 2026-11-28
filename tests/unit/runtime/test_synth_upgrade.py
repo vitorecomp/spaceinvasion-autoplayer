@@ -16,6 +16,8 @@ from backend.core.synth import synth_upgrade_tier_cost
 from backend.core.synth_chooser import choose_synth_nodes_for_state, empire_production_per_day
 from backend.parsing.synth import parse_synth_page
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.commander import run_commander_tick
+from backend.runtime.commander_client import GameApiClient
 from tests.e2e.harness import E2ETestHarness, FakeClock, FakeSpaceInvasionServer
 from tests.goldens.api_scenario import HOME_ID, build_planets
 from tests.pg_harness import run_pg_query
@@ -294,3 +296,183 @@ def test_synth_upgrade_finally_logs_critical_on_balance_drop_and_unverified_swit
         assert data["action_recorded"] is True
         assert isinstance(data["notification_id"], int)
         assert any("CRITICAL:" in rec.message for rec in caplog.records if rec.levelno >= logging.CRITICAL)
+
+
+def _fresh_synth_status(h: E2ETestHarness) -> dict[str, Any]:
+    h.bridge.get_dashboard(refresh=False)
+    h.bridge.wait_for_snapshot_rebuild()
+    dash = h.bridge.get_dashboard(refresh=False)
+    assert isinstance(dash["synth_status"], dict)
+    return dict(dash["synth_status"])
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_auto_p2_synth_tick_upgrades_affordable_tiers_and_places_nodes() -> None:
+    srv = _seed_over_budget_server(energy=2_000_000)
+    cfg = StrategyConfig(
+        allow_synth_nodes=True,
+        allow_research=False,
+        allow_shipyard=False,
+        allow_multi_planet=False,
+        space_pass_status_enabled=False,
+        space_pass_auto_claim=False,
+    )
+    with E2ETestHarness(server=srv, config=cfg) as h, GameApiClient(h.base_url) as api:
+        dry_res = api.send_command({"command": "synth_place", "dry_run": True})
+        assert dry_res["executed"] is False
+        assert dry_res["dry_run"] is True
+        assert "Would upgrade 11 Synth tier(s) up to Tier 11" in str(dry_res["message"])
+        assert srv.action_log == []
+
+        dry_status = dry_res["synth_status"]
+        assert dry_status["synth_tier"] == 0
+        assert dry_status["next_upgrade_tier"] == 1
+        assert dry_status["next_upgrade_cost"] == synth_upgrade_tier_cost(1)
+        assert dry_status["upgrade_due"] is True
+        assert dry_status["due"] is True
+
+        plan_before = api.send_command({"command": "plan"})
+        p2_synth = [a for a in plan_before["actions"] if a.get("kind") == "SYNTH_PLACE_NODES"]
+        assert len(p2_synth) == 1
+        assert p2_synth[0]["priority"] == "P2"
+        assert p2_synth[0]["executable_now"] is True
+
+        _, _, _, _, outcomes = run_commander_tick(api, live=True, max_actions=10, config=cfg)
+        assert any(o.get("command") == "synth_place" and o.get("executed") for o in outcomes), outcomes
+
+        upgrade_logs = [e for e in srv.action_log if e.get("action") == "synth_upgrade"]
+        place_logs = [e for e in srv.action_log if e.get("action") == "synth_place"]
+        assert [int(e["tier"]) for e in upgrade_logs] == list(range(1, 12))
+        assert len(place_logs) == 1
+        assert len(place_logs[0]["nodes"]) == 5
+        assert srv.synth_tier == 11
+        assert srv.synth_energy == 2_000_000 - 1_709_926
+        assert srv.synth_inactive_nodes == []
+        assert srv.synth_free == 0
+        assert len(srv.synth_active_nodes) == 19
+
+        st = _fresh_synth_status(h)
+        assert st["synth_tier"] == 11
+        assert st["energy"] == 290_074
+        assert st["free"] == 0
+        assert st["over_budget"] == 0
+        assert st["next_upgrade_tier"] == 12
+        assert st["next_upgrade_cost"] == synth_upgrade_tier_cost(12)
+        assert st["upgrade_due"] is False
+        assert st["due"] is False
+
+        assert h.bridge.ctx.last_state is not None
+        after_html = srv.render_frame("F_Hauptframe", f"indexInternal.es?action=internalSynth&sid={srv.sid}")[1]
+        parsed_after = parse_synth_page(after_html)
+        assert parsed_after is not None
+        assert choose_synth_nodes_for_state(parsed_after, empire_production_per_day(h.bridge.ctx.last_state)) == []
+
+        plan_after = api.send_command({"command": "plan"})
+        assert [a for a in plan_after["actions"] if a.get("kind") == "SYNTH_PLACE_NODES"] == []
+
+        # Same-day energy growth above Tier 12 threshold (864,960) re-arms P2 SYNTH_PLACE_NODES
+        srv.synth_energy = 900_000
+        api.send_command({"command": "navigate", "action": "internalSynth"})
+        st2 = _fresh_synth_status(h)
+        assert st2["last_checked_day"] == st2["today_day_key"]
+        assert st2["free"] == 0
+        assert st2["synth_tier"] == 11
+        assert st2["next_upgrade_tier"] == 12
+        assert st2["next_upgrade_cost"] == synth_upgrade_tier_cost(12)
+        assert st2["upgrade_due"] is True
+        assert st2["due"] is True
+
+        plan_rearmed = api.send_command({"command": "plan"})
+        assert [a.get("priority") for a in plan_rearmed["actions"] if a.get("kind") == "SYNTH_PLACE_NODES"] == ["P2"]
+
+        _, _, _, _, outcomes2 = run_commander_tick(api, live=True, max_actions=10, config=cfg)
+        assert any(o.get("command") == "synth_place" and o.get("executed") for o in outcomes2), outcomes2
+        assert srv.synth_tier == 12
+        assert srv.synth_energy == 900_000 - synth_upgrade_tier_cost(12)
+        assert srv.synth_free == 0
+        assert len(srv.synth_active_nodes) == 20
+        st3 = _fresh_synth_status(h)
+        assert st3["synth_tier"] == 12
+        assert st3["upgrade_due"] is False
+        assert st3["due"] is False
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_auto_synth_tick_safety_abort_marks_failed_and_preserves_guards() -> None:
+    # 1. Automated safety abort (Urplasma currency on tier 1) -> zero clicks + failed day set (no same-day retry loop)
+    srv_bad = _seed_over_budget_server(energy=2_000_000)
+    srv_bad.synth_row_currency_tamper = {1: "Urplasma"}
+    cfg_on = StrategyConfig(allow_synth_nodes=True)
+    with E2ETestHarness(server=srv_bad, config=cfg_on) as h:
+        res = requests.post(f"{h.base_url}/command", json={"command": "synth_place", "dry_run": False}, timeout=20)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["executed"] is False
+        assert srv_bad.action_log == []
+        st_bad = data["synth_status"]
+        assert st_bad["last_failed_day"] == st_bad["today_day_key"]
+        assert bool(st_bad["last_error"])
+        assert st_bad["upgrade_due"] is False
+        assert st_bad["due"] is False
+
+        plan_bad = requests.post(f"{h.base_url}/command", json={"command": "plan"}, timeout=15).json()
+        assert [a for a in plan_bad["actions"] if a.get("kind") == "SYNTH_PLACE_NODES"] == []
+
+    # 2. allow_synth_nodes=False refuses automated upgrade/placement and omits P2 rule even when upgrade_due=True
+    srv_off = _seed_over_budget_server(energy=2_000_000)
+    with E2ETestHarness(server=srv_off, config=StrategyConfig(allow_synth_nodes=False)) as h:
+        requests.post(f"{h.base_url}/command", json={"command": "navigate", "action": "internalSynth"}, timeout=15)
+        st_off = _fresh_synth_status(h)
+        assert st_off["upgrade_due"] is True
+        assert st_off["due"] is True
+        plan_off = requests.post(f"{h.base_url}/command", json={"command": "plan"}, timeout=15).json()
+        assert [a for a in plan_off["actions"] if a.get("kind") == "SYNTH_PLACE_NODES"] == []
+        guarded = requests.post(
+            f"{h.base_url}/command", json={"command": "synth_place", "dry_run": False}, timeout=15
+        ).json()
+        assert guarded["executed"] is False
+        assert "allow_synth_nodes=true" in str(guarded["message"])
+        assert srv_off.action_log == []
+
+    # 3. Energy < 10,000 and free == 0 preserves daily check without upgrade attempt
+    srv_low = _seed_over_budget_server(energy=500, tier=0)
+    srv_low.synth_inactive_nodes = []
+    srv_low.synth_used = 8
+    srv_low.synth_free = 0
+    with E2ETestHarness(server=srv_low, config=cfg_on) as h:
+        res_low = requests.post(
+            f"{h.base_url}/command", json={"command": "synth_place", "dry_run": False}, timeout=15
+        ).json()
+        assert res_low["ok"] is True
+        assert res_low["executed"] is False
+        assert srv_low.action_log == []
+        st_low = res_low["synth_status"]
+        assert st_low["last_checked_day"] == st_low["today_day_key"]
+        assert st_low["next_upgrade_tier"] == 1
+        assert st_low["next_upgrade_cost"] == 10_000
+        assert st_low["upgrade_due"] is False
+        assert st_low["due"] is False
+
+    # 4. Max tier 30 and deleted=True never set upgrade_due=True
+    srv_max = _seed_over_budget_server(energy=50_000_000, tier=30)
+    srv_max.synth_inactive_nodes = []
+    srv_max.synth_total_points = 30
+    srv_max.synth_used = 30
+    srv_max.synth_free = 0
+    with E2ETestHarness(server=srv_max, config=cfg_on) as h:
+        requests.post(f"{h.base_url}/command", json={"command": "navigate", "action": "internalSynth"}, timeout=15)
+        st_max = _fresh_synth_status(h)
+        assert st_max["synth_tier"] == 30
+        assert st_max["next_upgrade_tier"] is None
+        assert st_max["next_upgrade_cost"] is None
+        assert st_max["upgrade_due"] is False
+
+    srv_del = _seed_over_budget_server(energy=2_000_000, tier=0, deleted=True)
+    with E2ETestHarness(server=srv_del, config=cfg_on) as h:
+        requests.post(f"{h.base_url}/command", json={"command": "navigate", "action": "internalSynth"}, timeout=15)
+        st_del = _fresh_synth_status(h)
+        assert st_del["deleted"] is True
+        assert st_del["upgrade_due"] is False
+        assert st_del["due"] is False
+        plan_del = requests.post(f"{h.base_url}/command", json={"command": "plan"}, timeout=15).json()
+        assert [a for a in plan_del["actions"] if a.get("kind") == "SYNTH_PLACE_NODES"] == []

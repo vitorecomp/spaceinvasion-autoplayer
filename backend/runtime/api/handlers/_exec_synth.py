@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from backend.core.model import PlannedAction
+from backend.parsing import parse_synth_page
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.registry import CommandRegistry
@@ -79,6 +80,24 @@ def _cmd_synth_place(bridge: BrowserBridgeFacade, params: SynthPlaceParams) -> d
     return run_browser_command(bridge, "synth_place", {"dry_run": params.dry_run, "refresh": params.refresh}, _run)
 
 
+def record_synth_nav_html(bridge: BrowserBridgeFacade, html: str) -> None:
+    """Parse and persist `internalSynth` page state observed during passive `navigate`."""
+    synth_st = parse_synth_page(html)
+    if synth_st is None:
+        return
+    bridge.record_synth_state_locked(
+        points=synth_st.points.points,
+        used=synth_st.points.used,
+        free=synth_st.points.free,
+        active_ids=synth_st.active_ids,
+        inactive_ids=synth_st.inactive_ids,
+        synth_tier=synth_st.points.synth,
+        energy=synth_st.energy,
+        deleted=synth_st.points.deleted,
+    )
+    bridge.ctx.invalidate_dashboard_cache()
+
+
 def register_synth_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
     """Register `synth_place` onto `registry`."""
     registry.command(
@@ -90,4 +109,4 @@ def register_synth_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> N
     )(_cmd_synth_place)
 
 
-__all__ = ["SynthPlaceParams", "register_synth_handlers"]
+__all__ = ["SynthPlaceParams", "record_synth_nav_html", "register_synth_handlers"]

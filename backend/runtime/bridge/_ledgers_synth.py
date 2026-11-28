@@ -33,6 +33,7 @@ def record_synth_state(
     error: str = "",
     ts: float | None = None,
     inactive_ids: Sequence[int] | None = None,
+    synth_tier: int | None = None,
 ) -> dict[str, object]:
     """Persist Synth reading or placement outcome to DB or in-memory mirror."""
     eff_now = round(safe_api_float(ts, time.time()) if ts is not None else time.time(), 3)
@@ -51,6 +52,7 @@ def record_synth_state(
                 error=error,
                 ts=eff_now,
                 inactive_ids=inactive_ids,
+                synth_tier=synth_tier,
             )
         )
     cur = normalize_synth_status(ctx.synth_state_mem, now_ts=eff_now)
@@ -68,6 +70,7 @@ def record_synth_state(
         error=error,
         ts=eff_now,
         inactive_ids=inactive_ids,
+        synth_tier=synth_tier,
     )
     ctx.synth_state_mem.clear()
     ctx.synth_state_mem.update(payload)
@@ -97,6 +100,7 @@ class _SynthLedgerMixin:
         error: str = "",
         ts: float | None = None,
         inactive_ids: Sequence[int] | None = None,
+        synth_tier: int | None = None,
     ) -> dict[str, object]:
         return record_synth_state(
             self._ctx,
@@ -112,6 +116,7 @@ class _SynthLedgerMixin:
             error=error,
             ts=ts,
             inactive_ids=inactive_ids,
+            synth_tier=synth_tier,
         )
 
 
@@ -153,12 +158,14 @@ def record_synth_execution_outcome(
     raw_used = info.get("used")
     raw_free = info.get("free")
     raw_energy = info.get("energy")
+    raw_tier = info.get("synth_tier")
     on_record_synth_state(
         points=safe_api_int(raw_pts, 0) if raw_pts is not None else None,
         used=safe_api_int(raw_used, 0) if raw_used is not None else None,
         free=safe_api_int(raw_free, 0) if raw_free is not None else None,
         active_ids=_extract_id_seq(info.get("active_ids")),
         inactive_ids=_extract_id_seq(info.get("inactive_ids")),
+        synth_tier=safe_api_int(raw_tier, 0) if raw_tier is not None else None,
         energy=safe_api_int(raw_energy, 0) if raw_energy is not None else None,
         deleted=bool(info.get("deleted", False)),
         placed=placed,
