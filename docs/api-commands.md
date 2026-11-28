@@ -46,6 +46,7 @@ Generated automatically from `CommandRegistry`.
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
 | `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
 | `merchant_trade` | Yes | Yes | `MerchantTradeParams` | Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade on internalTrade. |
+| `missions_inspect` | Yes | No | `MissionsInspectParams` | Open internalUniverse by Navi menu, click Missions tab once, wait up to 15s for #uni-quests, and return redacted panel HTML/text plus parsed Events Pioneer Path data. |
 | `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowlisted, live Navi menu, or allowlisted tool-link page and harvest intel side effects. |
 | `notification_ack` | No | Yes | `NotificationAckParams` | Acknowledge, dismiss, or re-mark a single operator notification. |
 | `notification_get` | No | No | `NotificationGetParams` | Fetch a single operator notification by numeric ID or NTF-XXXX code. |
@@ -529,6 +530,13 @@ Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade 
 | `to` | `int | str` | Yes | — | — |
 | `amount` | `int` | Yes | — | min=1, max=1000000000000 |
 | `dry_run` | `bool` | No | `True` | — |
+
+## `missions_inspect`
+
+Open internalUniverse by Navi menu, click Missions tab once, wait up to 15s for #uni-quests, and return redacted panel HTML/text plus parsed Events Pioneer Path data.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 
 ## `navigate`
 

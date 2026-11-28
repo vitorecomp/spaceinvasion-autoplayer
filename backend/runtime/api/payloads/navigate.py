@@ -105,3 +105,71 @@ class ShopInspectPayload:
     upgrades: list[ShopUpgradeItemPayload] = field(default_factory=list, metadata=OPT)
     html_bytes: int = field(default=0, metadata=OPT)
     html: str = field(default="", metadata=OPT)
+
+
+@dataclass(frozen=True)
+class PioneerTaskPayload:
+    """Single task entry inside an Events tab Pioneer Path tier."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    key: str = field(default="", metadata=OPT)
+    label: str = field(default="", metadata=OPT)
+    goal: int | None = field(default=None, metadata=OPT)
+    value: int | None = field(default=None, metadata=OPT)
+    done: bool = field(default=False, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class PioneerTierPayload:
+    """Single tier entry inside the Events tab Pioneer Path block."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    tier: int = field(default=0, metadata=OPT)
+    key: str = field(default="", metadata=OPT)
+    name: str = field(default="", metadata=OPT)
+    state: str = field(default="", metadata=OPT)
+    locked: bool = field(default=False, metadata=OPT)
+    running: bool = field(default=False, metadata=OPT)
+    completed: bool = field(default=False, metadata=OPT)
+    claimable: bool = field(default=False, metadata=OPT)
+    tasks: list[PioneerTaskPayload] = field(default_factory=list, metadata=OPT)
+    rewards: list[str] = field(default_factory=list, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class PioneerPathPayload:
+    """Parsed read-only Pioneer Path block from `internalUniverse` `#uni-tab-events`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    present: bool = field(default=False, metadata=OPT)
+    title: str = field(default="", metadata=OPT)
+    subtitle: str = field(default="", metadata=OPT)
+    universe: str = field(default="", metadata=OPT)
+    ends_in: str = field(default="", metadata=OPT)
+    starts_at: int | None = field(default=None, metadata=OPT)
+    ends_at: int | None = field(default=None, metadata=OPT)
+    active: bool = field(default=False, metadata=OPT)
+    tiers: list[PioneerTierPayload] = field(default_factory=list, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class MissionsInspectPayload:
+    """Response envelope for read-only `missions_inspect` command."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool = field(default=True, metadata=OPT)
+    command: str = field(default="missions_inspect", metadata=OPT)
+    action: str = field(default="internalUniverse", metadata=OPT)
+    tab: str = field(default="Missions", metadata=OPT)
+    title: str = field(default="", metadata=OPT)
+    timed_out: bool = field(default=False, metadata=OPT)
+    html_bytes: int = field(default=0, metadata=OPT)
+    panel_html: str = field(default="", metadata=OPT)
+    panel_text: str = field(default="", metadata=OPT)
+    redacted_tokens: list[str] = field(default_factory=list, metadata=OPT)
+    redacted_count: int = field(default=0, metadata=OPT)
+    pioneer_path: PioneerPathPayload | None = field(default=None, metadata=OPT)

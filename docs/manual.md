@@ -162,6 +162,7 @@ curl -s -X POST http://127.0.0.1:8787/command -H 'Content-Type: application/json
   - `GET /dashboard` — Consolidated Operator Console payload (lock-free).
   - `POST /command` — Executes any of the declarative commands documented in the generated [API Command Reference](./api-commands.md).
   - **Urplasma Shop (`shop_inspect`)**: Operators may read the Urplasma shop HTML, title, balance shown, and upgrade metadata read-only via `shop_inspect`; nothing is ever bought, no shop controls are clicked, and no automated planner or executor path may call it.
+  - **Daily Missions & Pioneer Path (`missions_inspect`)**: Operators may open `internalUniverse` via Navi menu, click the visible `Missions` tab once, wait up to 15 s for `#uni-quests`, and inspect redacted panel HTML/text alongside Events tab Pioneer Path metadata read-only via `missions_inspect`; no mission cards, claim buttons, or external links are ever clicked, and no automated planner or executor path may call it.
 
 Quick read-only checks:
 
