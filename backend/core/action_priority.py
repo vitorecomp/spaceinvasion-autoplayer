@@ -8,7 +8,8 @@ import re
 from typing import Protocol
 
 from backend.core.coercion import coerce_finite_float, coerce_int
-from backend.core.coords import extract_coords_from_text
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
+from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 
 _PARALLEL_BUILD_KINDS: frozenset[str] = frozenset({"BUILD", "DEMOLISH_BUILDING"})
@@ -152,7 +153,7 @@ def action_value_tier(
         return 1
     if act.manual_queue_id is not None:
         return 1
-    if pr == 1 and kind in _BUILDER_UNBLOCK_P1_KINDS:
+    if pr == 1 and (kind in _BUILDER_UNBLOCK_P1_KINDS or is_colony_escape_reserve_station(act)):
         return 1
     if kind == "ATTACK":
         return 2
@@ -236,6 +237,38 @@ def is_high_value_recycle(act: ActionPriorityLike, *, rph_floor: float | None = 
     return extract_attack_rph(act) >= float(rph_floor) - 1e-6
 
 
+def is_own_planet_high_value_recycle(
+    act: ActionPriorityLike,
+    *,
+    state: object | None = None,
+    rph_floor: float | None = None,
+) -> bool:
+    """Return True when ready `RECYCLE` targets an own-planet debris field at high value (or `P0`/`P1`)."""
+    if str(act.kind or "").strip().upper() != "RECYCLE" or not bool(act.executable_now):
+        return False
+    if str(act.reason or "").startswith(RUBBLE_EVENT_PREFIX):
+        return False
+    eff_floor = (
+        rph_floor
+        if rph_floor is not None
+        else (extract_yardstick_r_hi_floor(state, act.planet_id) if state is not None else None)
+    )
+    prio_u = str(act.priority or "").strip().upper()
+    if not is_high_value_recycle(act, rph_floor=eff_floor) and prio_u not in ("P0", "P1"):
+        return False
+    target_coords = normalize_coords(
+        extract_coords_from_text(str(act.target_name or "")) or extract_coords_from_text(str(act.reason or ""))
+    )
+    if not target_coords:
+        return False
+    planets = getattr(state, "planets", ()) or () if state is not None else ()
+    own_coords = {normalize_coords(getattr(p, "coords", "")) for p in planets if getattr(p, "coords", "")}
+    if not own_coords:
+        origin = normalize_coords(getattr(act, "planet_coords", ""))
+        own_coords = {origin} if origin else set()
+    return target_coords in own_coords
+
+
 def _tier4_subrank(
     act: ActionPriorityLike,
     kind: str,
@@ -282,6 +315,13 @@ def ai_tick_rank_key(
     is_manual = 0 if act.manual_queue_id is not None else 1
     if tier == 0:
         return (0, 0 if kind == "ALERT_HOSTILE" else (1 if kind == "ESCAPE_FLIGHT" else 2), 0, 0.0, 0)
+    eff_floor = (
+        recycle_floor_rph
+        if recycle_floor_rph is not None
+        else (extract_yardstick_r_hi_floor(state, act.planet_id) if (state is not None and kind == "RECYCLE") else None)
+    )
+    if is_own_planet_high_value_recycle(act, state=state, rph_floor=eff_floor):
+        return (1, is_manual, 3, -extract_attack_rph(act), 0)
     if tier == 1:
         if kind == "ESCAPE_FLIGHT":
             return (1, 0, -1, 0.0, 0)
@@ -302,9 +342,9 @@ def ai_tick_rank_key(
             return (1, is_manual, 1, 0.0, 2)
         if kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0.0, 0)
-        if kind == "TRANSPORT":
-            return (1, is_manual, 3, 0.0, 0)
-        return (1, is_manual, 4, 0.0, 0)
+        if kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+            return (1, is_manual, 4, 0.0, 0)
+        return (1, is_manual, 5, 0.0, 0)
     if tier == 2:
         if kind == "BUILD_SHIP" and (
             coerce_int(act.planet_id, 0) in idle_shipyard_pids or is_low_horizon_starbase_sink(act)
@@ -316,15 +356,6 @@ def ai_tick_rank_key(
     if tier == 3:
         return (3, is_manual, 0, 0.0, 0)
     if tier == 4:
-        eff_floor = (
-            recycle_floor_rph
-            if recycle_floor_rph is not None
-            else (
-                extract_yardstick_r_hi_floor(state, act.planet_id)
-                if (state is not None and kind == "RECYCLE")
-                else None
-            )
-        )
         sub, neg_rph = _tier4_subrank(act, kind, recycle_floor_rph=eff_floor)
         return (4, is_manual, sub, neg_rph, 0)
     return (5, is_manual, 0, 0.0, 0)
@@ -338,8 +369,9 @@ __all__ = [
     "extract_attack_rph",
     "extract_yardstick_r_hi_floor",
     "is_emergency_throttle_reason",
-    "is_high_value_recycle",
     "is_high_value_action",
+    "is_high_value_recycle",
     "is_low_horizon_starbase_sink",
+    "is_own_planet_high_value_recycle",
     "is_pre_raid_safety_spy",
 ]

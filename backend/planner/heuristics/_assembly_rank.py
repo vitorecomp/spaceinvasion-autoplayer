@@ -6,7 +6,12 @@ from collections.abc import Mapping, Sequence
 
 from backend.combat.slot_yardstick import parse_reason_rph
 from backend.core import catalog
-from backend.core.action_priority import extract_yardstick_r_hi_floor, is_high_value_recycle
+from backend.core.action_priority import (
+    extract_yardstick_r_hi_floor,
+    is_high_value_recycle,
+    is_own_planet_high_value_recycle,
+)
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, ResearchOffer
 from backend.core.raid_slots import is_large_raid
@@ -110,7 +115,9 @@ def fleet_subrank(
             return (0, 1)
         if act.kind == "SPY":
             return (0, 1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2)
-        if act.kind == "TRANSPORT":
+        if is_own_planet_high_value_recycle(act, state=state, rph_floor=recycle_floor_rph):
+            return (0, 2)
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (0, 3)
         if act.kind == "COLONIZE":
             return (0, 4)
@@ -158,51 +165,44 @@ def fleet_subrank(
     return (0, 0)
 
 
+_P1_KIND_SUBRANK: dict[str, int] = {
+    "CLAIM_TUTORIAL": -2,
+    "ESCAPE_FLIGHT": -1,
+    "RECALL_FLEET": -1,
+    "ABANDON_COLONY": 0,
+    "SPECIALIZATION_SPEND": 1,
+    "MERCHANT_TRADE": 3,
+    "TRANSPORT": 4,
+    "ACTIVATE_TRANSMITTER": 5,
+    "COLONIZE": 6,
+    "ALIEN_ATTACK": 6,
+    "ATTACK": 7,
+    "SCAN_GALAXY": 10,
+}
+
+
 def plan_band_subrank(
-    act: PlannedAction,
-    *,
-    state: object | None = None,
-    recycle_floor_rph: float | None = None,
+    act: PlannedAction, *, state: object | None = None, recycle_floor_rph: float | None = None
 ) -> tuple[int, int]:
     if act.priority == "P1":
-        if act.kind == "CLAIM_TUTORIAL":
-            return (0, -2)
-        if act.kind in ("ESCAPE_FLIGHT", "RECALL_FLEET"):
-            return (0, -1)
-        if act.kind == "ABANDON_COLONY":
-            return (0, 0)
-        if act.kind == "SPECIALIZATION_SPEND":
-            return (0, 1)
+        if (kind_rank := _P1_KIND_SUBRANK.get(act.kind)) is not None:
+            return (0, kind_rank)
         if act.kind == "SPY":
             return (0, 1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2)
-        if act.kind == "MERCHANT_TRADE":
+        if is_own_planet_high_value_recycle(act, state=state, rph_floor=recycle_floor_rph):
             return (0, 3)
-        if act.kind == "TRANSPORT":
+        if is_colony_escape_reserve_station(act):
             return (0, 4)
-        if act.kind == "ACTIVATE_TRANSMITTER":
-            return (0, 4)
-        if act.kind == "COLONIZE":
-            return (0, 5)
-        if act.kind == "ALIEN_ATTACK":
-            return (0, 5)
-        if act.kind == "ATTACK":
-            return (0, 6)
-        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
-            return (0, 7)
-        if (
-            act.kind == "BUILD_SHIP"
-            and catalog.safe_optional_int(act.target_id, None) == 10
-            and (
-                "designated spy" in _safe_strategy_str(act.reason).lower()
-                or "first spy probe" in _safe_strategy_str(act.reason).lower()
-            )
-        ):
-            return (0, 8)
-        if act.kind == "SCAN_GALAXY":
-            return (0, 9)
-        if "negative energy" in _safe_strategy_str(act.reason).lower():
-            return (1, 0)
         rsn_s = _safe_strategy_str(act.reason)
+        rsn_l = rsn_s.lower()
+        if act.kind == "BUILD_SHIP":
+            tid = catalog.safe_optional_int(act.target_id, None)
+            if tid == 8:
+                return (0, 8)
+            if tid == 10 and ("designated spy" in rsn_l or "first spy probe" in rsn_l):
+                return (0, 9)
+        if "negative energy" in rsn_l:
+            return (1, 0)
         if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in rsn_s:
             return (1, 5)
         if act.kind == "RESEARCH" and rsn_s.startswith(("Research program:", "Urplasma-extraction:")):

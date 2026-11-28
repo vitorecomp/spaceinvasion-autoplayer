@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from backend.combat.cargo import fleet_cargo_capacity, pack_transport_cargo, select_transport_ships
 from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
 from backend.core.model import GameState, PlanetState, Resources
+from backend.core.rubble_withhold import trim_pool_for_p1_rubble
 from backend.core.transport_hulls import TRANSPORT_HULL_ORDER, spare_fill_hulls
 from backend.planner.eta import estimate_planet_hourly_economy
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int
@@ -72,6 +73,27 @@ def _evaluate_trip_candidate(
     cand = _TripCandidate(
         rph=rph_c, cargo_tot=cargo_tot_c, donor=donor, cargo=cargo_c, chosen_ships=ships_c, flight_s=flight_c
     )
+    p1_trimmed = trim_pool_for_p1_rubble(
+        state, donor, dest.coords, ships_avail, ships_c, cargo_tot_c, researches=state.researches
+    )
+    if p1_trimmed is not None:
+        if not p1_trimmed:
+            return None
+        return _evaluate_trip_candidate(
+            state,
+            donor,
+            dest,
+            p1_trimmed,
+            avail_vals,
+            need_res,
+            dest_free,
+            urgency=urgency,
+            need_tot=need_tot,
+            miner_spec=miner_spec,
+            rem_end_h=rem_end_h,
+            prefer_fast_override=prefer_fast,
+            raid_s3_reserve=raid_s3_reserve,
+        )
     if (
         ships_c.get("s11", 0) > 0
         and ready_rubble_rph

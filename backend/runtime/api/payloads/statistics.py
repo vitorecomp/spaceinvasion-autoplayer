@@ -50,6 +50,7 @@ class RaidStatsPayload:
     hub_convoy: JsonDict = field(default_factory=dict, metadata=OPT)
     hub_lender: JsonDict = field(default_factory=dict, metadata=OPT)
     hub_truth: JsonDict = field(default_factory=dict, metadata=OPT)
+    value_plan: JsonDict = field(default_factory=dict, metadata=OPT)
     starbase_value_weights: dict[str, float] = field(default_factory=dict, metadata=OPT)
     slot_yardstick_history: JsonDict = field(default_factory=dict, metadata=OPT)
     bash_blocks: list[JsonDict] = field(default_factory=list, metadata=OPT)

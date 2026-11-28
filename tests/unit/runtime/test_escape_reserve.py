@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from backend.core.action_priority import ai_tick_rank_key
 from backend.core.colony_escape_reserve import (
     COLONY_ESCAPE_RESERVE_TAG,
     COLONY_PEAK_MKS_24H_META_KEY,
@@ -41,11 +42,13 @@ from backend.planner.heuristics import (
     plan_colony_escape_station_actions,
     plan_hub_convoys,
 )
+from backend.planner.plan_eval import build_plan_eval_sample
 from backend.planner.provenance import PLAN_TAG_ESCAPE_RESERVE, PLAN_TAGS, classify_plan_reason
 from backend.runtime.api import ApiRequestError
 from backend.runtime.api.payloads.strategy_config import StrategyConfigData
 from backend.runtime.bridge import BridgeContext, GameApiBridge
 from backend.runtime.bridge.plan_assembly import PlanAssemblyService
+from backend.runtime.commander import action_dedup_key, pick_next_ready_action
 from backend.session.executor import ActionExecutor, ExecutionResult
 from tests.pg_harness import get_shared_pg_harness
 
@@ -921,3 +924,362 @@ def test_stacked_escape_fuel_floor_and_live_docked_p0_with_reserve_s3() -> None:
     waiting, extra_s3, _ = compute_colony_waiting_cargo_needs(st_floor, cfg_floor, res_plan, now_ts=BASE_TS)
     assert waiting == {} and extra_s3 == {}
     assert plan_hub_convoys(st_floor, cfg_floor, now_ts=BASE_TS) == []
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_live_shape_reserve_station_p1_transport_slot_priority_and_plan_eval_sample(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live shape: P1 reserve STATION (25/25/11) uses Hub tr_res, beats P2 convoy & >=R_hi RECYCLE, respects spy/escape."""
+    hub = _planet(
+        1,
+        "02:380:12",
+        "Hub",
+        b7=12,
+        b8=12,
+        b9=13,
+        b10=12,
+        resources=Resources(500_000, 8_000_000, 6_000_000, 2_000_000),
+        ships={"s3": 120, "s10": 5, "s11": 80, "s16": 2},
+    )
+    col_37904 = _planet(
+        2,
+        "02:379:04",
+        "#379",
+        b10=5,
+        resources=Resources(0, 1_500_000, 1_500_000, 100_000),
+        ships={"s3": 0, "s11": 40},
+    )
+    col_38104 = _planet(
+        3,
+        "02:381:04",
+        "#381a",
+        b10=5,
+        resources=Resources(0, 200_000, 200_000, 20_000),
+        ships={"s3": 0},
+    )
+    col_38110 = _planet(
+        4,
+        "02:381:10",
+        "#381b",
+        b10=5,
+        resources=Resources(0, 200_000, 200_000, 20_000),
+        ships={"s3": 0},
+    )
+    rs_live = {
+        COLONY_PEAK_MKS_24H_META_KEY: {"2": 6_250_000, "3": 6_250_000, "4": 2_750_000},
+        "slot_yardstick_history": {
+            "empire": {"hi_count_24h": 10, "hi_rt_count": 10, "hi_mean_rt_h": 2.0, "r_hi": 200_000.0, "r_hi_count": 10},
+            "by_planet": {
+                "1": {"hi_count_24h": 10, "hi_rt_count": 10, "hi_mean_rt_h": 2.0, "r_hi": 200_000.0, "r_hi_count": 10},
+                "2": {"hi_count_24h": 10, "hi_rt_count": 10, "hi_mean_rt_h": 2.0, "r_hi": 200_000.0, "r_hi_count": 10},
+            },
+        },
+    }
+    queues_10_of_12 = tuple(
+        QueueJob(
+            "fleet",
+            f"Attack -> [02:382:{i + 1:02d}] Spacia Planet",
+            detail="Outbound · 25 Transmitter",
+            origin_coords="02:380:12",
+            remaining_seconds=900.0 + i,
+        )
+        for i in range(10)
+    )
+    st_10 = _state(
+        hub,
+        col_37904,
+        col_38104,
+        col_38110,
+        queues=queues_10_of_12,
+        raid_stats=rs_live,
+    )
+    cfg_open = _cfg(
+        planner_mode="ai_planner",
+        max_planets=4,
+        reserved_spy_slots=0,
+        allow_raids=True,
+        allow_transport=True,
+        starbase_standing_save_enabled=False,
+        hub_convoy_min_load=50_000,
+    )
+    reserve_stations = plan_colony_escape_station_actions(st_10, cfg_open, now_ts=BASE_TS)
+    assert [(a.priority, a.kind, a.target_id, a.target_name) for a in reserve_stations] == [
+        ("P1", "STATION", 2, "Station -> 02:379:04 25x s3"),
+        ("P1", "STATION", 3, "Station -> 02:381:04 25x s3"),
+        ("P1", "STATION", 4, "Station -> 02:381:10 11x s3"),
+    ]
+    assert all(COLONY_ESCAPE_RESERVE_TAG in a.reason for a in reserve_stations)
+
+    convoys_379 = plan_hub_convoys(st_10, cfg_open, now_ts=BASE_TS)
+    assert any(a.planet_id == 2 and a.kind == "TRANSPORT" and a.priority == "P2" for a in convoys_379)
+
+    boosted_recycle_col = PlannedAction(
+        priority="P2",
+        kind="RECYCLE",
+        planet_id=2,
+        planet_coords="02:379:04",
+        target_id=11,
+        target_level=20,
+        target_name="Rubble -> 02:379:08",
+        reason="Harvest ~1,200,000 rubble at 02:379:08 with 20 Recycler(s) (1h 00m RT · 1,200,000 res/h)",
+        executable_now=True,
+    )
+    hub_wait_transport = PlannedAction(
+        priority="P2",
+        kind="TRANSPORT",
+        planet_id=1,
+        planet_coords="02:380:12",
+        target_id=3,
+        target_name="Loan -> 02:381:04",
+        reason="Build support loan to 02:381:04",
+        executable_now=True,
+    )
+    hub_regular_station = PlannedAction(
+        priority="P2",
+        kind="STATION",
+        planet_id=1,
+        planet_coords="02:380:12",
+        target_id=4,
+        target_name="Station -> 02:381:10",
+        reason="Regular fleet redeploy to 02:381:10",
+        executable_now=True,
+    )
+    hub_large_raid = PlannedAction(
+        priority="P2",
+        kind="ATTACK",
+        planet_id=1,
+        planet_coords="02:380:12",
+        target_id=0,
+        target_name="02:382:09",
+        reason="[Large raid] 25x s3 against Spacia Planet 02:382:09",
+        executable_now=True,
+    )
+    hub_spy = PlannedAction(
+        priority="P2",
+        kind="SPY",
+        planet_id=1,
+        planet_coords="02:380:12",
+        target_name="02:382:07",
+        reason="Scout Spacia 02:382:07 before raiding",
+        executable_now=True,
+    )
+    for resv in reserve_stations:
+        assert ai_tick_rank_key(resv, set(), recycle_floor_rph=200_000.0) < ai_tick_rank_key(
+            boosted_recycle_col, set(), recycle_floor_rph=200_000.0
+        )
+        assert ai_tick_rank_key(resv, set(), recycle_floor_rph=200_000.0) < ai_tick_rank_key(
+            convoys_379[0], set(), recycle_floor_rph=200_000.0
+        )
+
+    p0_esc = PlannedAction(
+        priority="P0",
+        kind="ESCAPE_FLIGHT",
+        planet_id=1,
+        planet_coords="02:380:12",
+        target_name="Escape -> 02:379:04",
+        reason="Hostile attack incoming",
+        executable_now=True,
+    )
+    own_hi_rec = PlannedAction(
+        priority="P2",
+        kind="RECYCLE",
+        planet_id=1,
+        planet_coords="02:380:12",
+        target_id=11,
+        target_level=200,
+        target_name="Rubble -> 02:379:04",
+        reason="Harvest ~10,000,000 rubble at 02:379:04 with 200 Recycler(s) (1h 0m RT · 10,000,000 res/h)",
+        executable_now=True,
+    )
+    p1_tr_ref = PlannedAction(
+        priority="P1",
+        kind="TRANSPORT",
+        planet_id=1,
+        planet_coords="02:380:12",
+        target_id=3,
+        target_name="Loan -> 02:381:04",
+        reason="P1 transport ref",
+        executable_now=True,
+    )
+    assert (
+        ai_tick_rank_key(p0_esc, set(), recycle_floor_rph=200_000.0, state=st_10)
+        < ai_tick_rank_key(own_hi_rec, set(), recycle_floor_rph=200_000.0, state=st_10)
+        < ai_tick_rank_key(reserve_stations[0], set(), recycle_floor_rph=200_000.0, state=st_10)
+    )
+    assert ai_tick_rank_key(reserve_stations[0], set(), recycle_floor_rph=200_000.0, state=st_10) == ai_tick_rank_key(
+        p1_tr_ref, set(), recycle_floor_rph=200_000.0, state=st_10
+    )
+
+    cfg_path = tmp_path / "config.json"
+    save_strategy_config(cfg_open, cfg_path)
+    bridge = GameApiBridge(
+        debug_port=0,
+        config_path=cfg_path,
+        env_file=tmp_path / ".env",
+        log_dir=tmp_path / "logs",
+        db_path=tmp_path / "esc_reserve_live.db",
+    )
+    try:
+        bridge.ctx.observed_fleet_slots_by_pid[1] = (12, 12)
+        injected = [
+            hub_large_raid,
+            hub_spy,
+            hub_wait_transport,
+            hub_regular_station,
+            boosted_recycle_col,
+            *convoys_379,
+            *reserve_stations,
+        ]
+        monkeypatch.setattr(
+            "backend.runtime.bridge._plan_hybrid.plan_fleet_and_attack_actions",
+            lambda *_args, **_kwargs: list(injected),
+        )
+        monkeypatch.setattr(
+            "backend.runtime.bridge._plan_hybrid.plan_ai_blast_furnace_throttles",
+            lambda *_args, **_kwargs: [],
+        )
+        hybrid_ranked = bridge.plan_assembly.plan_hybrid_ai_actions_locked(
+            st_10, {"actions": [], "steps": []}, cfg_open
+        )
+        fleet_order = [a for a in hybrid_ranked if a.kind in ("STATION", "TRANSPORT", "RECYCLE", "ATTACK")]
+        assert [(a.priority, a.kind, a.target_id, COLONY_ESCAPE_RESERVE_TAG in a.reason) for a in fleet_order[:3]] == [
+            ("P1", "STATION", 2, True),
+            ("P1", "STATION", 3, True),
+            ("P1", "STATION", 4, True),
+        ]
+
+        # 10/12 in flight, reserved_spy_slots=0, waiting Hub TRANSPORT & [Large raid]:
+        # reserve STATIONs take the Hub's transport-reserved slot and stay ready, while regular STATION is held.
+        held_open = bridge.ledgers.apply_fleet_slot_holds(st_10, hybrid_ranked, cfg=cfg_open)
+        resv_open = [a for a in held_open if a.kind == "STATION" and COLONY_ESCAPE_RESERVE_TAG in a.reason]
+        assert len(resv_open) == 3 and all(a.executable_now is True for a in resv_open)
+        reg_open = next(a for a in held_open if a.kind == "STATION" and COLONY_ESCAPE_RESERVE_TAG not in a.reason)
+        assert reg_open.executable_now is False
+
+        # Commander drains P1 reserve STATIONs first, strictly ahead of boosted >=R_hi RECYCLE & P2 Hub convoy.
+        picked: list[tuple[str, str, int | None]] = []
+        attempted: set[tuple[str, int, int | None, int | None, str]] = set()
+        while True:
+            nxt = pick_next_ready_action(held_open, attempted, set(), is_ai_planner=True, state=st_10)
+            if nxt is None:
+                break
+            picked.append((nxt.priority, nxt.kind, nxt.target_id))
+            attempted.add(action_dedup_key(nxt))
+        fleet_picks = [p for p in picked if p[1] in ("STATION", "TRANSPORT", "RECYCLE", "ATTACK")]
+        assert fleet_picks[:3] == [("P1", "STATION", 2), ("P1", "STATION", 3), ("P1", "STATION", 4)]
+        assert ("P2", "RECYCLE", 11) in picked and ("P2", "TRANSPORT", 1) in picked and ("P2", "ATTACK", 0) in picked
+        assert picked.index(("P1", "STATION", 2)) < picked.index(("P2", "RECYCLE", 11))
+        assert picked.index(("P1", "STATION", 2)) < picked.index(("P2", "TRANSPORT", 1))
+        assert picked.index(("P1", "STATION", 2)) < picked.index(("P2", "ATTACK", 0))
+
+        # 10/12 with reserved_spy_slots=1: Spy probes reserve still holds reserve STATIONs and records in sample.
+        cfg_spy = replace(cfg_open, reserved_spy_slots=1)
+        held_spy = bridge.ledgers.apply_fleet_slot_holds(st_10, hybrid_ranked, cfg=cfg_spy)
+        resv_spy = [a for a in held_spy if a.kind == "STATION" and COLONY_ESCAPE_RESERVE_TAG in a.reason]
+        assert len(resv_spy) == 3
+        assert all(not a.executable_now and "Spy probes" in a.reason for a in resv_spy)
+        sample_spy = build_plan_eval_sample(
+            st_10, held_spy, fleet_slot_limits={1: 12, 2: 5, 3: 5, 4: 5}, config=cfg_spy, now_ts=BASE_TS
+        )
+        assert sample_spy["empire"]["fleet_actions"]["escape_reserve_station"] == {
+            "n": 3,
+            "ready": 0,
+            "holds": {"fleet slot reserved for spy probes": 3},
+        }
+        assert sample_spy["empire"]["escape_reserve"]["station"]["n"] == 3
+        assert sample_spy["empire"]["escape_reserve"]["station"]["holds"] == {"fleet slot reserved for spy probes": 3}
+
+        # 11/12 with reserved_spy_slots=0: permanent starbase escape slot still holds reserve STATIONs and records.
+        st_11 = replace(
+            st_10,
+            active_queues=(
+                *queues_10_of_12,
+                QueueJob(
+                    "fleet",
+                    "Attack -> [02:382:15] Spacia Planet",
+                    detail="Outbound · 25 Transmitter",
+                    origin_coords="02:380:12",
+                    remaining_seconds=950.0,
+                ),
+            ),
+        )
+        held_esc = bridge.ledgers.apply_fleet_slot_holds(st_11, hybrid_ranked, cfg=cfg_open)
+        resv_esc = [a for a in held_esc if a.kind == "STATION" and COLONY_ESCAPE_RESERVE_TAG in a.reason]
+        assert len(resv_esc) == 3
+        assert all(not a.executable_now and "starbase escape" in a.reason for a in resv_esc)
+        sample_esc = build_plan_eval_sample(
+            st_11, held_esc, fleet_slot_limits={1: 12, 2: 5, 3: 5, 4: 5}, config=cfg_open, now_ts=BASE_TS
+        )
+        assert sample_esc["empire"]["fleet_actions"]["escape_reserve_station"] == {
+            "n": 3,
+            "ready": 0,
+            "holds": {"fleet slot reserved for starbase escape": 3},
+        }
+        assert sample_esc["empire"]["escape_reserve"]["station"]["n"] == 3
+        assert sample_esc["empire"]["escape_reserve"]["station"]["holds"] == {
+            "fleet slot reserved for starbase escape": 3
+        }
+
+        # Yield to ready high-value RECYCLE at an own-planet field: held at 10/12 (1 non-escape free),
+        # and picked strictly after own-planet RECYCLE & before non-own RECYCLE >= R_hi at 9/12 (2 free).
+        held_own_10 = bridge.ledgers.apply_fleet_slot_holds(st_10, [*reserve_stations, own_hi_rec], cfg=cfg_open)
+        assert held_own_10[-1].executable_now is True
+        assert all(
+            not a.executable_now and "higher-yield recycle flight leaves first" in a.reason.lower()
+            for a in held_own_10[:-1]
+        )
+        st_9 = replace(st_10, active_queues=queues_10_of_12[:9])
+        held_own_9 = bridge.ledgers.apply_fleet_slot_holds(
+            st_9, [*reserve_stations, own_hi_rec, boosted_recycle_col, *convoys_379], cfg=cfg_open
+        )
+        assert all(a.executable_now for a in held_own_9[:4])
+        own_picks: list[tuple[str, str]] = []
+        own_attempted: set[tuple[str, int, int | None, int | None, str]] = set()
+        while True:
+            nxt_o = pick_next_ready_action(held_own_9, own_attempted, set(), is_ai_planner=True, state=st_9)
+            if nxt_o is None:
+                break
+            own_picks.append((nxt_o.kind, nxt_o.target_name))
+            own_attempted.add(action_dedup_key(nxt_o))
+        assert own_picks[0] == ("RECYCLE", "Rubble -> 02:379:04")
+        assert own_picks[1] == ("STATION", "Station -> 02:379:04 25x s3")
+        assert own_picks.index(("STATION", "Station -> 02:379:04 25x s3")) < own_picks.index(
+            ("RECYCLE", "Rubble -> 02:379:08")
+        )
+
+        # P1 reserve STATION ties with P1 TRANSPORT and stays ahead of promoted P1 ACTIVATE_TRANSMITTER
+        # in both AI rank key and heuristic plan assembly (`plan_band_subrank`).
+        p1_tm = PlannedAction(
+            priority="P1",
+            kind="ACTIVATE_TRANSMITTER",
+            planet_id=st_9.planets[0].planet_id,
+            planet_coords=st_9.planets[0].coords,
+            target_name="Interdimensional Transmitter",
+            reason="Collect Command Central daily bonus [3x yield day]",
+            executable_now=True,
+        )
+        assert (
+            ai_tick_rank_key(own_hi_rec, set(), state=st_9)
+            < ai_tick_rank_key(reserve_stations[0], set(), state=st_9)
+            < ai_tick_rank_key(p1_tm, set(), state=st_9)
+            < ai_tick_rank_key(boosted_recycle_col, set(), state=st_9)
+        )
+        p1_tr = replace(convoys_379[0], priority="P1")
+        assert (
+            ai_tick_rank_key(reserve_stations[0], set(), state=st_9)[:3]
+            == (ai_tick_rank_key(p1_tr, set(), state=st_9)[:3])
+        )
+        tm_plan = plan_actions(
+            st_9,
+            config=replace(cfg_open, allow_transmitter=True),
+            transmitter_status={"due": True, "yield_multiplier": 3, "free_spins_remaining": 25, "spendable_spins": 25},
+            now_ts=BASE_TS,
+        )
+        tm_resv_idx = next(
+            i for i, a in enumerate(tm_plan) if a.kind == "STATION" and COLONY_ESCAPE_RESERVE_TAG in a.reason
+        )
+        tm_spin_idx = next(i for i, a in enumerate(tm_plan) if a.kind == "ACTIVATE_TRANSMITTER" and a.priority == "P1")
+        assert tm_resv_idx < tm_spin_idx
+    finally:
+        bridge.close()

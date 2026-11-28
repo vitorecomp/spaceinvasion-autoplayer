@@ -9,7 +9,12 @@ import math
 from pathlib import Path
 import threading
 
-from backend.core.action_priority import extract_yardstick_r_hi_floor, is_high_value_recycle
+from backend.core.action_priority import (
+    extract_yardstick_r_hi_floor,
+    is_high_value_recycle,
+    is_own_planet_high_value_recycle,
+)
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.model import GameState, PlannedAction
 from backend.core.raid_slots import extract_slot_rph
 from backend.runtime.bridge._helpers import (
@@ -38,7 +43,9 @@ def fleet_subrank(
             return (1 if "(free slot)" in str(action.target_name or "").lower() else 2, 0)
         if action.kind == "MERCHANT_TRADE":
             return (3, 0)
-        if action.kind == "TRANSPORT":
+        if is_own_planet_high_value_recycle(action, state=state, rph_floor=recycle_floor_rph):
+            return (3, 0)
+        if action.kind == "TRANSPORT" or is_colony_escape_reserve_station(action):
             return (4, 0)
         if action.kind == "COLONIZE":
             return (5, 0)

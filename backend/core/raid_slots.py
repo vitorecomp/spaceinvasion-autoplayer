@@ -18,8 +18,10 @@ from backend.core.action_priority import (
     extract_attack_rph,
     extract_yardstick_r_hi_floor,
     is_high_value_recycle,
+    is_own_planet_high_value_recycle,
 )
 from backend.core.coercion import coerce_finite_float
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.model import PlannedAction
 
 # Note in the reason of a raid that is first in line for a fleet slot of its colony.
@@ -83,6 +85,7 @@ def keep_slots_for_large_raids(
     ready_alien: dict[int, int] = {}
     ready_large_rphs: dict[int, list[float]] = {}
     ready_hi_rubble_rphs: dict[int, list[float]] = {}
+    ready_own_hi_rubble: dict[int, int] = {}
     for act in actions:
         if not act.executable_now:
             continue
@@ -90,9 +93,13 @@ def keep_slots_for_large_raids(
             ready_alien[act.planet_id] = ready_alien.get(act.planet_id, 0) + 1
         elif is_large_raid(act):
             ready_large_rphs.setdefault(act.planet_id, []).append(_extract_slot_rph(act))
-        elif is_high_value_recycle(act, rph_floor=_floor(act.planet_id)):
-            ready_hi_rubble_rphs.setdefault(act.planet_id, []).append(extract_attack_rph(act))
-    if not ready_alien and not ready_large_rphs:
+        else:
+            floor_val = _floor(act.planet_id)
+            if is_high_value_recycle(act, rph_floor=floor_val):
+                ready_hi_rubble_rphs.setdefault(act.planet_id, []).append(extract_attack_rph(act))
+            if is_own_planet_high_value_recycle(act, state=state, rph_floor=floor_val):
+                ready_own_hi_rubble[act.planet_id] = ready_own_hi_rubble.get(act.planet_id, 0) + 1
+    if not ready_alien and not ready_large_rphs and not ready_own_hi_rubble:
         return list(actions)
     out: list[PlannedAction] = []
     for act in actions:
@@ -109,6 +116,17 @@ def keep_slots_for_large_raids(
                 continue
         if not act.executable_now or act.kind not in _WAITING_KINDS or is_priority_raid_slot_action(act):
             out.append(act)
+            continue
+        if is_colony_escape_reserve_station(act):
+            alien_wait = ready_alien.get(pid, 0)
+            own_rec_wait = ready_own_hi_rubble.get(pid, 0)
+            waiting = alien_wait + own_rec_wait
+            if waiting <= 0 or free > waiting:
+                out.append(act)
+                continue
+            marker = EVENT_RUBBLE_HOLD_MARKER if (own_rec_wait > 0 and free > alien_wait) else LARGE_RAID_HOLD_MARKER
+            hold = f"[Hold: {marker} ({used}/{used + free} fleets in flight)]"
+            out.append(replace(act, executable_now=False, reason=f"{act.reason} {hold}".strip()))
             continue
         is_p01_transport = act.kind == "TRANSPORT" and str(act.priority or "").upper() in ("P0", "P1")
         if is_high_value_recycle(act, rph_floor=_floor(pid)):
