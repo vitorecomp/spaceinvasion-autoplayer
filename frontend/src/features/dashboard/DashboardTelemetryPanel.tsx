@@ -3,6 +3,7 @@ import type {
   BrowserRestartStatusData,
   CommanderFlowData,
   GateLedgerEventData,
+  GateProbationData,
   PadReserveData,
   PadReserveResourcesData,
   ResearchQueueItemData,
@@ -151,6 +152,7 @@ export interface DashboardTelemetryPanelProps {
   dashPtsHrText: string;
   dashSpiceHrText: string;
   latestGate?: GateLedgerEventData | null;
+  gateProbation?: GateProbationData | null;
   commanderFlow?: CommanderFlowData | null;
   starbases?: StarbaseStatusData | null;
   spacePassClaimHold?: SpacePassClaimHoldPayload | null;
@@ -207,6 +209,7 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
   dashPtsHrText,
   dashSpiceHrText,
   latestGate = null,
+  gateProbation = null,
   commanderFlow = null,
   starbases = null,
   spacePassClaimHold = null,
@@ -342,6 +345,23 @@ export const DashboardTelemetryPanel: React.FC<DashboardTelemetryPanelProps> = (
             {commanderFlow.quiet_hours_active
               ? ` · QUIET (${commanderFlow.quiet_hours_utc || "UTC"})`
               : ""}
+            {gateProbation?.active
+              ? ` · ${gateProbation.label || `probation until ${gateProbation.until_hhmm_utc || "—"}`} UTC`
+              : ""}
+          </span>
+        </div>
+      ) : null}
+      {gateProbation?.active ? (
+        <div
+          className="dash-latest-gate tabular"
+          id="dash-gate-probation"
+          title={gateProbation.reason || undefined}
+        >
+          <span className="dash-latest-gate-tag">PROBATION</span>
+          <span>
+            {gateProbation.label || `probation until ${gateProbation.until_hhmm_utc || "—"}`} UTC ·{" "}
+            {gateProbation.reason ||
+              "Post-gate probation active after gate clear; optional sweeps, spying, attacks, harvests, transports, loans, convoys, throttles, and message hygiene wait."}
           </span>
         </div>
       ) : null}

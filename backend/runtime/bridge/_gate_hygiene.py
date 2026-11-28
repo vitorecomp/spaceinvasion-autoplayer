@@ -169,15 +169,16 @@ def post_gate_sweep_cooldown_remaining(
     last_gate_cleared_ts: float,
     now_ts: float | None = None,
 ) -> float:
-    """Return remaining seconds of the 10-minute post-gate galaxy sweep hold, or 0.0 when clear."""
-    _ = ctx
+    """Return remaining seconds of the longer post-gate sweep hold (`max(600s, gate_probation_minutes)`)."""
     if last_gate_cleared_ts <= 0.0:
         return 0.0
     now = time.time() if now_ts is None else float(now_ts)
     elapsed = now - last_gate_cleared_ts
     if elapsed < 0.0:
         return 0.0
-    return max(0.0, round(POST_GATE_SWEEP_COOLDOWN_SECONDS - elapsed, 3))
+    prob_min = max(0, min(240, safe_api_int(ctx.strategy_config.gate_probation_minutes, 45)))
+    cooldown_s = max(POST_GATE_SWEEP_COOLDOWN_SECONDS, float(prob_min) * 60.0)
+    return max(0.0, round(cooldown_s - elapsed, 3))
 
 
 def compute_pages_since_previous_gate(ctx: BridgeContext, *, prev_cleared_ts: float) -> int | None:

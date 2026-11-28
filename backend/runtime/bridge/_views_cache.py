@@ -15,9 +15,9 @@ from backend.planner.heuristics import plan_actions, plan_fleet_and_attack_actio
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
+from backend.runtime.bridge._gate_probation import is_ctx_gate_probation_active
 from backend.runtime.bridge._helpers import sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import (
-    dashboard_state_sig,
     freeze_sig_tree,
     redact_action_graph_strings,
     safe_sig_eq,
@@ -25,9 +25,8 @@ from backend.runtime.bridge._helpers_sig import (
     supports_kwarg,
 )
 from backend.runtime.bridge._space_pass import get_space_pass_status
-from backend.runtime.bridge._views_health import ViewHooks, build_dashboard_embedded_health
-from backend.runtime.bridge._views_telemetry import compute_current_hourly_production, count_active_builders
-from backend.runtime.bridge.browser_restart import build_browser_restart_status
+from backend.runtime.bridge._views_health import ViewHooks
+from backend.runtime.bridge._views_telemetry import compute_current_hourly_production
 from backend.runtime.bridge.merchant_status import get_merchant_public_status, get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 
@@ -100,6 +99,7 @@ def _build_plan_cache_key(
         tuple(sorted(list(ctx.observed_fleet_slots_by_pid.items()))),
         tuple(sorted(list(ctx.observed_fleet_slots_filled_by_pid.items()))),
         target_blk_sig,
+        is_ctx_gate_probation_active(ctx, now_ts=now_wall),
         plan_actions,
         plan_fleet_and_attack_actions,
         round(float(ctx.transport_realized_utilization), 4),
@@ -332,67 +332,3 @@ def resolve_cached_action_graph_for_dashboard(
         ctx.dash_ag_cache_json = ag_cache_str
     loaded = json.loads(ag_cache_str)
     return dict(loaded) if isinstance(loaded, Mapping) else {}
-
-
-def build_fast_dashboard_cache_key(
-    ctx: BridgeContext,
-    names: PlanetNameService,
-    *,
-    port_open: bool,
-    in_game: bool,
-    rate_limited: bool,
-) -> tuple[object, ...]:
-    """Build a lightweight memoization key for repeated `dashboard(refresh=False)` reads."""
-    with ctx.planner_jobs_lock:
-        jobs_sig = (
-            ctx.ai_planner_job.get("status"),
-            ctx.ai_planner_job.get("run_id"),
-            ctx.config_opt_job.get("status"),
-            ctx.config_opt_job.get("run_id"),
-        )
-    now_mono, now_wall = time.monotonic(), time.time()
-    return (
-        ctx.db_total_changes_token(),
-        dashboard_state_sig(ctx.last_state, ctx.last_state, ctx.rank_samples),
-        freeze_sig_tree(asdict(ctx.strategy_config)),
-        tuple(sorted(names.get_custom_planet_names_locked().items())),
-        freeze_sig_tree(dict(ctx.bot_control)),
-        bool(ctx.sweep_in_progress),
-        port_open,
-        in_game,
-        rate_limited,
-        ctx.last_url,
-        ctx.dash_cache_state_ref is not None,
-        int(now_wall // 3600),
-        jobs_sig,
-        len(ctx.scanned_systems),
-        sum(1 for ts in list(ctx.fleet_slot_cooldown_until.values()) if ts > now_mono),
-        sum(1 for u, _ in list(ctx.target_blocks.values()) if u > now_wall),
-        len(ctx.metal_overflow_paused_planets),
-        freeze_sig_tree(ctx.game_statistics_mem),
-        bool(ctx.browser_restart.in_progress),
-        ctx.browser_restart.last_attempt_ts,
-        ctx.browser_restart.last_standing_save_launch_ts,
-    )
-
-
-def refresh_cached_dashboard_envelope(
-    ctx: BridgeContext, cached_json: str, *, port_open: bool, in_game: bool
-) -> dict[str, object]:
-    """Return a fresh mutation-isolated copy of a memoized dashboard payload with live health/clock fields."""
-    loaded = json.loads(cached_json)
-    out: dict[str, object] = dict(loaded) if isinstance(loaded, Mapping) else {}
-    out["health"] = sanitize_json_dict(
-        build_dashboard_embedded_health(ctx, port_open=port_open, in_game=in_game, current_url=ctx.last_url)
-    )
-    out["bot_control"] = sanitize_finite_json(dict(ctx.bot_control))
-    out["browser_restart"] = sanitize_finite_json(build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked())))
-    if isinstance((raw_prod := out.get("current_hourly_production")), Mapping):
-        now_ts = time.time()
-        prod = dict(raw_prod)
-        prod["minute_bucket"] = int(now_ts // 60) * 60
-        prod["recorded_at"] = round(now_ts, 3)
-        prod["active_builders"] = count_active_builders(ctx.last_state, now_ts=now_ts)
-        out["current_hourly_production"] = prod
-    ctx.last_dashboard_payload = out
-    return out

@@ -11,6 +11,12 @@ from backend.core.escape_recall import (
     ESCAPE_RECALL_CONFIRM_MIN_GAP_SECONDS,
     ESCAPE_RECALL_CONFIRM_PENDING_META_KEY,
 )
+from backend.core.gate_probation import (
+    PROBATION_HOLD_MARKER,
+    is_coords_hostile_probation_overridden,
+    parse_bot_ctrl_probation_fields,
+    resolve_snapshot_cleared_ts,
+)
 from backend.core.hostile_alerts import ENEMY_SPY_WATCH_UNTIL_META_KEY, is_enemy_spy_alert
 from backend.core.model import FleetAlert, GameState
 from backend.runtime.commander._escape_retry import (
@@ -140,6 +146,7 @@ def parse_bot_control_snapshot(
     br_in_progress = bool(bot_ctrl.get("browser_restart_in_progress", False)) or bool(
         browser_restart is not None and browser_restart.get("in_progress")
     )
+    cleared_ts, sec_since_clear, gate_probation = parse_bot_ctrl_probation_fields(bot_ctrl)
 
     raw_home_age = safe_finite_float(bot_ctrl.get("seconds_since_last_valid_home_observation"))
     home_obs_age_s = raw_home_age if raw_home_age is not None and raw_home_age >= 0.0 else None
@@ -171,6 +178,16 @@ def parse_bot_control_snapshot(
         home_observation_known="seconds_since_last_valid_home_observation" in bot_ctrl,
         browser_restart_in_progress=br_in_progress,
         browser_restart=browser_restart,
+        last_gate_cleared_ts=cleared_ts,
+        seconds_since_gate_cleared=sec_since_clear,
+        gate_probation=gate_probation,
+    )
+
+
+def resolve_snapshot_last_gate_cleared_ts(snapshot: BotControlSnapshot, *, now_ts: float | None = None) -> float | None:
+    """Resolve `last_gate_cleared_ts` from snapshot fields or `seconds_since_gate_cleared`."""
+    return resolve_snapshot_cleared_ts(
+        snapshot.last_gate_cleared_ts, snapshot.seconds_since_gate_cleared, snapshot.gate_probation, now_ts=now_ts
     )
 
 
@@ -237,8 +254,9 @@ def compute_next_wakeup_seconds(
     fleet_slot_cooldowns: Mapping[int, float] | None = None,
     quiet_hours_active: bool = False,
     enemy_spy_watch_active: bool = False,
+    gate_probation_active: bool = False,
 ) -> tuple[float, str]:
-    """Compute dynamic wake seconds: 30s high-value, 60s filler (300s quiet), 300-900s idle/timers (<=60s on SPY watch)."""
+    """Compute dynamic wake seconds: 30s high-value, 60s filler (300s quiet/probation), 300-900s idle (<=60s SPY watch)."""
     spy_watch = _is_enemy_spy_watch_active(state, flag=enemy_spy_watch_active)
     wake_s, wake_reason = _compute_base_wakeup_seconds(
         state,
@@ -248,6 +266,7 @@ def compute_next_wakeup_seconds(
         max_idle_s=max_idle_s,
         fleet_slot_cooldowns=fleet_slot_cooldowns,
         quiet_hours_active=quiet_hours_active,
+        gate_probation_active=gate_probation_active,
     )
     wake_s, wake_reason = _apply_spy_watch_cap(wake_s, wake_reason, active=spy_watch)
     if _is_escape_recall_confirm_pending(state) and wake_s > ESCAPE_RECALL_CONFIRM_MIN_GAP_SECONDS:
@@ -264,6 +283,7 @@ def _compute_base_wakeup_seconds(
     max_idle_s: float = 900.0,
     fleet_slot_cooldowns: Mapping[int, float] | None = None,
     quiet_hours_active: bool = False,
+    gate_probation_active: bool = False,
 ) -> tuple[float, str]:
     floor_s = max(0.01, float(min_interval_s))
     cap_s = max(floor_s, float(max_idle_s))
@@ -284,18 +304,21 @@ def _compute_base_wakeup_seconds(
         t_lbl = safe_cmd_str(next_action.target_name, next_action.kind)
         if is_high_value_action(next_action):
             return min(floor_s, HIGH_VALUE_WAKE_SECONDS), f"high-value batch ({next_action.kind}: {t_lbl})"
-        if quiet_hours_active:
-            return min(
-                cap_s, max(floor_s, QUIET_FILLER_WAKE_SECONDS)
-            ), f"quiet-hours filler ({next_action.kind}: {t_lbl})"
+        slow_prob = gate_probation_active and not is_coords_hostile_probation_overridden(
+            state, next_action.planet_id, next_action.planet_coords
+        )
+        if quiet_hours_active or slow_prob:
+            prefix = "quiet-hours filler" if quiet_hours_active else "post-gate probation filler"
+            return min(cap_s, max(floor_s, QUIET_FILLER_WAKE_SECONDS)), f"{prefix} ({next_action.kind}: {t_lbl})"
         return min(floor_s, FILLER_WAKE_SECONDS), f"filler batch ({next_action.kind}: {t_lbl})"
 
     spy_tier = _executed_spy_tier(outcomes)
     if spy_tier == "high":
         return min(floor_s, HIGH_VALUE_WAKE_SECONDS), "awaiting pre-raid spy report"
     if spy_tier == "filler":
-        if quiet_hours_active:
-            return min(cap_s, max(floor_s, QUIET_FILLER_WAKE_SECONDS)), "quiet-hours spy report wake"
+        if quiet_hours_active or gate_probation_active:
+            lbl = "quiet-hours spy report wake" if quiet_hours_active else "post-gate probation spy report wake"
+            return min(cap_s, max(floor_s, QUIET_FILLER_WAKE_SECONDS)), lbl
         return min(floor_s, FILLER_WAKE_SECONDS), "awaiting spy report & next batch"
 
     cand_waits: list[tuple[float, str]] = []
@@ -344,6 +367,8 @@ def _compute_base_wakeup_seconds(
             return fast_eff, best_fast_reason
     if best_cand_eff is not None:
         return best_cand_eff, best_cand_reason
+    if gate_probation_active or (next_action is not None and PROBATION_HOLD_MARKER in safe_cmd_str(next_action.reason)):
+        return min(cap_s, max(floor_s, IDLE_WAKE_MIN_SECONDS)), "idle (post-gate probation)"
     return min(cap_s, max(floor_s, IDLE_WAKE_MIN_SECONDS)), "idle (nothing ready)"
 
 
