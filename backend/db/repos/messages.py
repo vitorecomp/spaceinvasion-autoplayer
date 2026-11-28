@@ -226,6 +226,16 @@ class MessagesRepository:
             _collect(
                 select(RecycleReport.server_msg_id)
                 .where(RecycleReport.server_msg_id != "")
+                .where(
+                    or_(
+                        RecycleReport.harvested_pig_iron > 0,
+                        RecycleReport.harvested_metal > 0,
+                        RecycleReport.harvested_kryptonite > 0,
+                        RecycleReport.harvested_spice > 0,
+                        RecycleReport.recycler_count > 0,
+                        func.length(RecycleReport.raw_text) >= 120,
+                    )
+                )
                 .order_by(RecycleReport.ts.desc(), RecycleReport.id.desc())
                 .limit(lim)
             )

@@ -468,11 +468,21 @@ def test_galaxy_stepper_counts_every_load_and_need_based_auto_sweep_caps_and_yie
 
         now_ts = 1_700_010_000.0
         bridge.ctx.last_state = _make_state(ts=now_ts)
-        # Mark systems 1..5 fresh (10 min < 45 min) and 6..30 stale (50 min: > 45 min, < 1.5x = 67.5 min even at +500s)
+        # Even with legacy galaxy_block_max_age_minutes=45, Rubblefields OFF enforces the >= 72h (259,200s) floor:
+        # Mark 1..354 and 380..400 fresh (10m) and 355..379 stale at 76h (273,600s: > 72h, < 1.5x = 108h even at +500s).
+        # Nearest-to-colonies (hub 02:380:12) picks 379..370 backward without cross-cluster jumps.
         assert bridge.ctx.db is not None
-        for sys_i in range(1, 31):
-            age_s = 600.0 if sys_i <= 5 else 3000.0
+        for sys_i in range(1, 401):
+            age_s = 273_600.0 if 355 <= sys_i <= 379 else 1200.0
             bridge.ctx.db.record_galaxy_scan(2, sys_i, [], ts=now_ts - age_s)
+        PAGE_LEDGER.reset()
+        with (
+            patch("backend.runtime.bridge._lifecycle_gates.time.time", return_value=now_ts - 900.0),
+            patch("backend.runtime.bridge.lifecycle.time.time", return_value=now_ts - 900.0),
+        ):
+            bridge.record_antibot_pause(AntiBotChallengeError("Seed baseline"))
+            bridge.handle_command({"command": "bot_control", "paused": False, "captcha_solved": True})
+        bridge.ctx.invalidate_dashboard_cache()
 
         with (
             patch("backend.runtime.bridge._sweep_finalize.time.time", return_value=now_ts),
@@ -482,11 +492,11 @@ def test_galaxy_stepper_counts_every_load_and_need_based_auto_sweep_caps_and_yie
             dry = bridge.galaxy_sweep.run_galaxy_sweep(mode="home", dry_run=True, automatic=True, manual=False)
             assert dry["pages_planned"] == 10
             assert [row["sector"] for row in cast(list[dict[str, object]], dry["sample_targets"])] == [
-                "02:006",
-                "02:007",
-                "02:008",
-                "02:009",
-                "02:010",
+                "02:379",
+                "02:378",
+                "02:377",
+                "02:376",
+                "02:375",
             ]
 
             # Automatic sweep defers while P1 is ready and all scanned systems are < 2x max age (90 min)
@@ -508,10 +518,10 @@ def test_galaxy_stepper_counts_every_load_and_need_based_auto_sweep_caps_and_yie
             assert blocked["preempted"] is True
             assert "P1" in str(blocked["message"])
 
-            # Mark 16..30 overdue (100 min >= 2 * 45 min = 90 min) while 6..15 stay at 60 min (< 2x):
-            # 1) Ready P0 STILL blocks even when blocks are >= 2x overdue
-            for sys_i in range(16, 31):
-                bridge.ctx.db.record_galaxy_scan(2, sys_i, [], ts=now_ts - 6000.0)
+            # Mark 355..369 overdue (115h = 414,000s >= 1.5 * 72h = 388,800s) while 370..379 stay at 76h (< 1.5x):
+            # 1) Ready P0 STILL blocks even when blocks are >= 1.5x overdue
+            for sys_i in range(355, 370):
+                bridge.ctx.db.record_galaxy_scan(2, sys_i, [], ts=now_ts - 414_000.0)
             ready_p0 = PlannedAction(
                 priority="P0",
                 kind="FLEET_ESCAPE",
@@ -582,7 +592,7 @@ def test_galaxy_stepper_counts_every_load_and_need_based_auto_sweep_caps_and_yie
                 )
             assert overdue_res["executed"] is True
             assert overdue_res["pages_scanned"] == 10
-            assert scanned_live_coords == [(2, s) for s in range(16, 26)]
+            assert scanned_live_coords == [(2, s) for s in range(369, 359, -1)]
     finally:
         bridge.close()
 
