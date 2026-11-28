@@ -4,18 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from backend.combat.cargo import fleet_cargo_capacity, pack_transport_cargo, select_transport_ships
 from backend.combat.flight import (
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
     format_flight_duration,
+    format_station_ships_spec,
     normalize_coords,
 )
 from backend.core import catalog
 from backend.core.model import GameState, PlanetState, Resources
+from backend.core.rubble_withhold import select_p1_rubble_safe_ships
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER
 from backend.planner.heuristics._common import _safe_strategy_str
+from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._transport_helpers import _PlannedTrip
-from backend.planner.heuristics._types import AI_PLAN_ORDER_LOAN_TAG, PlannedAction
+from backend.planner.heuristics._types import AI_PLAN_ORDER_LOAN_TAG, FLEET_BASE, PlannedAction
 
 HUB_LOAN_PREFIX_TEXT: str = "Hub loan:"
 _RES_DISPLAY: tuple[tuple[str, str], ...] = (
@@ -131,4 +135,92 @@ def format_transport_action(
     )
 
 
-__all__ = ["fmt_loan_amt", "format_loan_action", "format_transport_action"]
+def format_station_action(
+    state: GameState,
+    donor: PlanetState,
+    dest: PlanetState,
+    norm_dest: str,
+    bundle: Mapping[str, int],
+) -> PlannedAction:
+    """Format a P2 one-way `STATION` action carrying `bundle` from `donor` to `dest`."""
+    ship_spec = format_station_ships_spec(bundle)
+    flight_s = estimate_fleet_flight_seconds(
+        donor.coords,
+        norm_dest,
+        bundle,
+        researches=state.researches,
+        round_trip=False,
+    )
+    dur_txt = format_flight_duration(flight_s)
+    dest_slots = fleet_slot_limit(state, dest)
+    return PlannedAction(
+        priority="P2",
+        kind="STATION",
+        planet_id=donor.planet_id,
+        planet_coords=_safe_strategy_str(donor.coords),
+        target_id=dest.planet_id,
+        target_level=sum(bundle.values()),
+        target_name=f"Station -> {norm_dest} ({dest.name}) [{ship_spec}]",
+        reason=(
+            f"One-way deploy {ship_spec} to {dest.name} [{norm_dest}] "
+            f"(b10 L{dest.building_level(FLEET_BASE)}, {dest_slots} independent flight slots · {dur_txt} one-way)"
+        ),
+        executable_now=True,
+    )
+
+
+def pack_and_select_loan_ships(
+    state: GameState,
+    hub: PlanetState,
+    dest: PlanetState,
+    *,
+    want: Resources,
+    avail: Resources,
+    dest_free: Resources,
+    ships: Mapping[str, int],
+    max_cap: int,
+    missing_total: int,
+    miner_spec: int,
+    min_page_cargo: int,
+    prefer_fast_before_recycler: bool,
+    raid_s3_reserve: int,
+) -> tuple[Resources, int, dict[str, int]] | None:
+    """Pack Hub loan cargo and pick rubble-safe ships (re-packing if fast-rubble withholding shrinks hulls)."""
+    cargo = pack_transport_cargo(want, avail, dest_free, max_cap)
+    cargo_tot = cargo.total()
+    if (
+        cargo_tot <= 0
+        or (min_page_cargo > 0 and cargo_tot < min_page_cargo)
+        or (cargo_tot < 500 and cargo_tot < missing_total)
+    ):
+        return None
+    chosen = select_p1_rubble_safe_ships(
+        state,
+        hub,
+        dest.coords,
+        ships,
+        cargo_tot,
+        miner_spec=miner_spec,
+        prefer_fast_before_recycler=prefer_fast_before_recycler,
+        raid_s3_reserve=raid_s3_reserve,
+        select_fn=select_transport_ships,
+        researches=state.researches,
+    )
+    if not chosen:
+        return None
+    eff_cap = fleet_cargo_capacity(chosen, miner_spec_level=miner_spec)
+    if eff_cap < cargo_tot:
+        cargo = pack_transport_cargo(want, avail, dest_free, eff_cap)
+        cargo_tot = cargo.total()
+        if cargo_tot <= 0 or (min_page_cargo > 0 and cargo_tot < min_page_cargo):
+            return None
+    return cargo, cargo_tot, chosen
+
+
+__all__ = [
+    "fmt_loan_amt",
+    "format_loan_action",
+    "format_station_action",
+    "format_transport_action",
+    "pack_and_select_loan_ships",
+]

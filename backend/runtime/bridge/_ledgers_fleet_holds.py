@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
+from backend.core.action_priority import is_own_planet_high_value_recycle
 from backend.core.colony_escape_reserve import (
     compute_reserves_for_planets,
+    is_colony_escape_reserve_station,
     station_has_unreserved_hull,
 )
 from backend.core.config import StrategyConfig
@@ -102,6 +104,7 @@ def _maybe_hold_reason(
     tr_res: int,
     col_res: int,
     st_res: int,
+    own_hi_rec: bool = False,
 ) -> tuple[str, str] | None:
     phys = max_slots if phys_max_slots is None else phys_max_slots
     if used_slots >= max_slots:
@@ -120,13 +123,18 @@ def _maybe_hold_reason(
         )
     if act.kind == "ALIEN_ATTACK" or is_large_raid(act):
         eff_res = tr_res = st_res = 0  # first in line: only a colony ship keeps a slot from it
+    elif own_hi_rec:
+        tr_res = st_res = 0  # own-planet high-value RECYCLE yields to escape/save/spy/colony, never transport/station
     if eff_res > 0 and used_slots >= max_slots - save_res - eff_res:
         return (
             "reserved for spy",
             f"[Hold: Fleet slot reserved for Spy probes ({used_slots}/{max_slots} in flight, {eff_res} reserved)]",
         )
     if (
-        act.kind in ("COLONIZE", "STATION", "ATTACK", "RECYCLE")
+        (
+            act.kind in ("COLONIZE", "ATTACK", "RECYCLE")
+            or (act.kind == "STATION" and not is_colony_escape_reserve_station(act))
+        )
         and tr_res > 0
         and used_slots >= max_slots - save_res - eff_res - tr_res
     ):
@@ -158,12 +166,8 @@ def _maybe_hold_reason(
 def _hold_single_action(act: PlannedAction, *, marker: str, suffix: str) -> tuple[PlannedAction, bool]:
     cur_r = str(act.reason or "")
     cur_l = cur_r.lower()
-    already = (
-        ("in flight" in cur_l or "in transit" in cur_l or "fleet slots" in cur_l)
-        if marker == "full"
-        else (marker in cur_l)
-    )
-    new_r = cur_r if already else f"{cur_r} {suffix}"
+    in_use = "in flight" in cur_l or "in transit" in cur_l or "fleet slots" in cur_l
+    new_r = cur_r if (in_use if marker == "full" else marker in cur_l) else f"{cur_r} {suffix}"
     if act.executable_now or new_r != cur_r:
         return replace(act, executable_now=False, reason=new_r), True
     return act, False
@@ -304,6 +308,7 @@ def _apply_action_slot_hold(
         tr_res=tr_m.get(pid, 0),
         col_res=col_m.get(pid, 0),
         st_res=st_m.get(pid, 0),
+        own_hi_rec=is_own_planet_high_value_recycle(act, state=state),
     )
     return _hold_single_action(act, marker=hold[0], suffix=hold[1]) if hold is not None else (act, False)
 
