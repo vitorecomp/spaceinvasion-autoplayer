@@ -19,6 +19,7 @@ from backend.parsing.missions import (
     inspect_dialog_close_candidates,
     parse_header_planet_options,
 )
+from backend.session.client._messages_dom import hover_element, scroll_into_view
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
@@ -153,14 +154,66 @@ def _active_option_pid(opts: tuple[HeaderPlanetOption, ...]) -> int | None:
     return opts[0].planet_id if opts else None
 
 
-def _locate_header_select(driver: WebDriverLike) -> WebElementLike | None:
-    for sel in ('form[name="fselect"] select[name="planet"]', 'select[name="planet"]'):
+def _find_matching_chooser_cells(driver: WebDriverLike, target_pid: int) -> list[WebElementLike]:
+    target_re = re.compile(rf"newplanet={int(target_pid)}(?!\d)", re.IGNORECASE | re.ASCII)
+    matching: list[WebElementLike] = []
+    try:
+        cells = list(driver.find_elements(By.CSS_SELECTOR, "#planet-chooser [onclick]") or ())
+    except SELENIUM_NAV_ERRORS:
+        return []
+    for cell in cells:
         try:
-            for cand in driver.find_elements(By.CSS_SELECTOR, sel) or ():
-                if _is_displayed_safe(cand):
-                    return cand
+            onclick_s = str(cell.get_attribute("onclick") or "")
         except SELENIUM_NAV_ERRORS:
             continue
+        if target_re.search(onclick_s):
+            matching.append(cell)
+    return matching
+
+
+def _open_and_pick_chooser_cell(driver: WebDriverLike, target_pid: int) -> WebElementLike | None:
+    if not _find_matching_chooser_cells(driver, target_pid):
+        return None
+    triggers: list[WebElementLike] = []
+    for css in ('table[onmouseover*="planet-chooser"] .chat_background', 'table[onmouseover*="planet-chooser"]'):
+        try:
+            triggers = list(driver.find_elements(By.CSS_SELECTOR, css) or ())
+        except SELENIUM_NAV_ERRORS:
+            triggers = []
+        if triggers:
+            break
+    if triggers:
+        scroll_into_view(driver, triggers[0])
+        hover_element(driver, triggers[0])
+    matching = _find_matching_chooser_cells(driver, target_pid)
+    preferred = [c for c in matching if str(c.text or "").strip()] or matching
+    visible = [c for c in preferred if _is_displayed_safe(c)]
+    return visible[0] if visible else None
+
+
+def _select_has_newplanet_option(select_el: WebElementLike) -> bool:
+    try:
+        opts = list(select_el.find_elements(By.TAG_NAME, "option") or ())
+        return any("newplanet=" in str(opt.get_attribute("value") or "").lower() for opt in opts)
+    except SELENIUM_NAV_ERRORS:
+        return False
+
+
+def _locate_header_select(driver: WebDriverLike) -> WebElementLike | None:
+    """Locate header `<select name='planet'>` even inside a hidden `form[name='fselect']` wrapper."""
+    for sel, require_newplanet in (
+        ('form[name="fselect"] select[name="planet"]', False),
+        ('select[name="planet"]', True),
+    ):
+        try:
+            cands = list(driver.find_elements(By.CSS_SELECTOR, sel) or ())
+        except SELENIUM_NAV_ERRORS:
+            continue
+        valid = [c for c in cands if not require_newplanet or _select_has_newplanet_option(c)]
+        if not valid:
+            continue
+        displayed = [c for c in valid if _is_displayed_safe(c)]
+        return displayed[0] if displayed else valid[0]
     return None
 
 
@@ -171,22 +224,37 @@ def _switch_header_planet_once(
 ) -> tuple[bool, int | None, str]:
     driver = state.driver
     frames.switch_frame("F_Hauptframe")
-    select_el = _locate_header_select(driver)
-    if select_el is None:
-        return False, None, "Visible header select[name='planet'] not found."
+    has_chooser = bool(_find_matching_chooser_cells(driver, target.planet_id))
+    has_select = _locate_header_select(driver) is not None
+    if not has_chooser and not has_select:
+        return False, None, "Header planet chooser and select[name='planet'] not found."
     nav_token = frames.mark_frame_navigation("F_Hauptframe")
     state.pace(priority="interactive")
-    if isinstance(select_el, WebElement):
-        Select(select_el).select_by_value(target.option_value)
+    chooser_cell = _open_and_pick_chooser_cell(driver, target.planet_id)
+    if chooser_cell is not None:
+        chooser_cell.click()
     else:
-        matched_opt = None
-        for opt_el in select_el.find_elements(By.TAG_NAME, "option") or ():
-            if str(opt_el.get_attribute("value") or "") == target.option_value:
-                matched_opt = opt_el
-                break
-        if matched_opt is None:
-            return False, None, f"Option for newPlanet={target.planet_id} missing from DOM select."
-        matched_opt.click()
+        select_el = _locate_header_select(driver)
+        if select_el is None:
+            return False, None, "Header planet chooser and select[name='planet'] not found."
+        if not _is_displayed_safe(select_el):
+            msg = (
+                "Header #planet-chooser not visible after hover and select[name='planet'] is hidden."
+                if has_chooser
+                else "Header select[name='planet'] is hidden (not interactable)."
+            )
+            return False, None, msg
+        if isinstance(select_el, WebElement):
+            Select(select_el).select_by_value(target.option_value)
+        else:
+            matched_opt = None
+            for opt_el in select_el.find_elements(By.TAG_NAME, "option") or ():
+                if str(opt_el.get_attribute("value") or "") == target.option_value:
+                    matched_opt = opt_el
+                    break
+            if matched_opt is None:
+                return False, None, f"Option for newPlanet={target.planet_id} missing from DOM select."
+            matched_opt.click()
     updated_html = frames.wait_frame_ready("F_Hauptframe", nav_token=nav_token)
     obs_pid = _active_option_pid(parse_header_planet_options(updated_html))
     if obs_pid != target.planet_id:

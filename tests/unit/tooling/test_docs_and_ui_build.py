@@ -88,7 +88,7 @@ def test_generate_docs_check_passes_with_zero_drift() -> None:
     assert "`planner_mode`" in settings_md
     assert "`min_colony_fields`" in settings_md
     cmd_headings = [line for line in api_md.splitlines() if line.startswith("## `")]
-    assert len(cmd_headings) == 87
+    assert len(cmd_headings) == 88
 
 
 def test_core_docs_have_zero_stale_tokens_and_cover_all_42_tables() -> None:
