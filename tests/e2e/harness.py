@@ -430,6 +430,7 @@ class FakeSpaceInvasionServer:
         self.shop_offers_enabled: bool = False
         self.universe_hub_enabled: bool = False
         self.universe_missions_loaded_html: Optional[str] = None
+        self.economy_inventory_loaded_html: Optional[str] = None
         self.space_pass: Optional[dict[str, Any]] = (
             {
                 **space_pass,
@@ -1819,11 +1820,28 @@ class FakeSpaceInvasionServer:
                 for pct in range(100, -1, -10)
             )
             selects.append(f'<select name="{rk}">{opts}</select>')
+        eco_js = (
+            "<script>window.SI_TPL=window.SI_TPL||{};"
+            f'SI_TPL.ecoOverview={{globalTime:60,sid:"{self.sid}",prodLeft:null,eventLeft:null}};</script>'
+        )
+        inv_nav = (
+            '<nav class="ecoshadow rows-1" data-odd="" id="spaceinvasion-menu">'
+            '<button class="menu__item is-active" data-targetid="setting-settings" data-uid="1">Production Settings</button>'
+            '<button class="menu__item" data-targetid="setting-multi" data-uid="4">Bonus Inventory</button>'
+            "</nav>"
+        )
+        inv_panel = (
+            '<div class="menu-panel" id="setting-multi" style="display: block; max-height: 0px;">'
+            "<center>"
+            "<div><div>multi production stock <span>Capacity 0/10</span></div><div>no multi productions available</div></div>"
+            "<div><div>alien bonus stock <span>Capacity 0/10</span></div><div>no alien bonus items in inventory</div></div>"
+            "</center></div>"
+        )
         return (
-            f"<html><body>{switcher}"
+            f"<html><body>{switcher}{eco_js}{inv_nav}"
             f'<form id="ress" action="indexInternal.es?action=internalEconomy{sq_amp}" method="POST">'
             f"{''.join(selects)}"
-            f'<input type="submit" value="Calculate"/></form></body></html>'
+            f'<input type="submit" value="Calculate"/></form>{inv_panel}</body></html>'
         )
 
     def _galaxy_blackhole_snapshot(self, gal: int, sys_num: int) -> dict[str, Any]:
@@ -3018,6 +3036,36 @@ class FakeWebElement:
                     quests.clear()
                     quests.append(BeautifulSoup(loaded_inner, "html.parser"))
                     self._driver._sync_frame_dom(frame)
+                return
+            if (
+                tag_name == "button"
+                and str(self._tag.get("data-targetid") or "") == "setting-multi"
+                and frame is not None
+            ):
+                nav = frame.soup.select_one("#spaceinvasion-menu")
+                if nav is not None:
+                    for nb in nav.select("button.menu__item"):
+                        raw_nb_cls = nb.get("class")
+                        nb_cls = (
+                            raw_nb_cls.split() if isinstance(raw_nb_cls, str) else [str(c) for c in (raw_nb_cls or [])]
+                        )
+                        nb["class"] = " ".join(c for c in nb_cls if c != "is-active")
+                raw_b_cls = self._tag.get("class")
+                b_cls = raw_b_cls.split() if isinstance(raw_b_cls, str) else [str(c) for c in (raw_b_cls or [])]
+                self._tag["class"] = " ".join([*(c for c in b_cls if c != "is-active"), "is-active"])
+                panel = frame.soup.find(id="setting-multi")
+                if panel is not None:
+                    panel["style"] = "display: block;"
+                    raw_p_cls = panel.get("class")
+                    p_cls = raw_p_cls.split() if isinstance(raw_p_cls, str) else [str(c) for c in (raw_p_cls or [])]
+                    panel["class"] = " ".join(
+                        [*(c for c in p_cls if c not in ("is-open", "is-visible")), "is-open", "is-visible"]
+                    )
+                    loaded_inv = self._driver.server.economy_inventory_loaded_html
+                    if loaded_inv is not None:
+                        panel.clear()
+                        panel.append(BeautifulSoup(loaded_inv, "html.parser"))
+                self._driver._sync_frame_dom(frame)
                 return
             form = self._tag.find_parent("form")
             if form is not None:

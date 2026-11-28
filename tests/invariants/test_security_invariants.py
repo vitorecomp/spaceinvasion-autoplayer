@@ -130,6 +130,23 @@ class TestSecurityInvariants(unittest.TestCase):
                     offenders.append(str(path.relative_to(_REPO_ROOT)))
         self.assertEqual(offenders, [], f"Automated path references missions_inspect/missions tab: {offenders}")
 
+    def test_inventory_read_is_operator_only_no_automated_references(self) -> None:
+        forbidden = (
+            "inventory_inspect",
+            "setting-multi",
+            "_inventory_inspect",
+            "_exec_inventory",
+            "INVENTORY_INSPECT",
+        )
+        offenders: list[str] = []
+        for rel_dir in _DISALLOWED_SHOP_DIRS:
+            root = _REPO_ROOT / rel_dir
+            for path in sorted(root.rglob("*.py")):
+                text = path.read_text(encoding="utf-8")
+                if any(tok in text for tok in forbidden):
+                    offenders.append(str(path.relative_to(_REPO_ROOT)))
+        self.assertEqual(offenders, [], f"Automated path references inventory_inspect/Bonus Inventory: {offenders}")
+
     def test_never_spend_urplasma_static_and_behavioral_invariant(self) -> None:
         """Planner, executor, and commander modules never open internalShop or spend Urplasma."""
         repo_root = Path(__file__).resolve().parents[2]

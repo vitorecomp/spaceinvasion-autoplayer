@@ -33,6 +33,7 @@ _READONLY_LIVE_CMDS = frozenset(
         "menu_refresh",
         "shop_inspect",
         "missions_inspect",
+        "inventory_inspect",
         "home_check",
     }
 )
