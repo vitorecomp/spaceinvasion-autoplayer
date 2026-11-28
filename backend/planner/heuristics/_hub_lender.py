@@ -7,19 +7,12 @@ from dataclasses import dataclass
 import math
 
 from backend.combat.cargo import fleet_cargo_capacity, pack_transport_cargo, select_transport_ships
-from backend.combat.flight import (
-    estimate_fleet_flight_seconds,
-    estimate_resource_per_hour,
-    format_flight_duration,
-    normalize_coords,
-)
-from backend.core import catalog
+from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
 from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
-from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, transport_hulls_available
+from backend.core.transport_hulls import transport_hulls_available
 from backend.planner.eta import compute_action_eta
-from backend.planner.heuristics._common import _safe_strategy_str
 from backend.planner.heuristics._end_date import (
     arrives_before_end,
     lender_end_date_limits,
@@ -55,15 +48,10 @@ from backend.planner.heuristics._hub_lender_pool import (
 )
 from backend.planner.heuristics._hub_lender_reserve import _builder_ready_within
 from backend.planner.heuristics._rubble_fleet_avail import effective_recycler_reserve
+from backend.planner.heuristics._transport_format import format_loan_action
 from backend.planner.heuristics._transport_helpers import _DonorPools
 
 _LOAN_BUFFER_MULT: float = 1.03
-_RES_DISPLAY: tuple[tuple[str, str], ...] = (
-    ("pig_iron", "Pig iron"),
-    ("metal", "Metal"),
-    ("kryptonite", "Kryptonite"),
-    ("spice", "Spice"),
-)
 
 
 @dataclass(frozen=True)
@@ -79,15 +67,6 @@ class _LenderCandidate:
     infinite_wait: bool
     saved_hours: float
     cargo_tot: int
-
-
-def _fmt_loan_amt(value: int) -> str:
-    val = max(0, int(value))
-    if val >= 100_000:
-        return f"{val / 1_000_000.0:.2f}M"
-    if val >= 1_000:
-        return f"{val / 1_000.0:.1f}k"
-    return str(val)
 
 
 def _dest_free_storage(dest: PlanetState, step: PlannedAction) -> Resources:
@@ -130,6 +109,8 @@ def _evaluate_lender_candidate(
     miner_spec: int,
     min_page_cargo: int = 0,
     rem_end_h: float | None = None,
+    prefer_fast_before_recycler: bool = False,
+    raid_s3_reserve: int = 0,
 ) -> _LenderCandidate | None:
     step, is_cap, pb_days, step_label = found
     want = _loan_want(step.missing)
@@ -142,7 +123,13 @@ def _evaluate_lender_candidate(
         or (cargo_tot < 500 and cargo_tot < step.missing.total())
     ):
         return None
-    ships_c = select_transport_ships(hub_ships, cargo_tot, miner_spec_level=miner_spec)
+    ships_c = select_transport_ships(
+        hub_ships,
+        cargo_tot,
+        miner_spec_level=miner_spec,
+        prefer_fast_before_recycler=prefer_fast_before_recycler,
+        raid_s3_reserve=raid_s3_reserve,
+    )
     if not ships_c:
         return None
     eta = compute_action_eta(state, step)
@@ -179,48 +166,6 @@ def _evaluate_lender_candidate(
     )
 
 
-def _format_loan_action(
-    state: GameState,
-    hub: PlanetState,
-    cand: _LenderCandidate,
-    cargo: Resources,
-    chosen_ships: Mapping[str, int],
-    *,
-    flight_s: float,
-    reserve_starbases: int,
-) -> PlannedAction:
-    norm_dest = normalize_coords(cand.dest.coords)
-    parts = [f"{_fmt_loan_amt(val)} {label}" for rk, label in _RES_DISPLAY if (val := getattr(cargo, rk)) > 0]
-    ship_desc = ", ".join(f"{chosen_ships[k]}x {k}" for k in TRANSPORT_HULL_NAMING_ORDER if chosen_ships.get(k, 0) > 0)
-    cargo_tot = cargo.total()
-    dur_txt = format_flight_duration(flight_s)
-    rph_txt = catalog.fmt_compact_int(round(estimate_resource_per_hour(cargo_tot, flight_s)), grouped=True)
-    sb_word = "starbase" if reserve_starbases == 1 else "starbases"
-    if cand.infinite_wait:
-        save_txt = "unblocks idle builder"
-    else:
-        saved_h = max(0.0, cand.wait_hours - flight_s / 7200.0)
-        save_txt = f"saves {saved_h:.1f} h of builder time"
-    reason = (
-        f"{HUB_LOAN_PREFIX} {', '.join(parts)} to [{norm_dest}] for {cand.step_label} "
-        f"({save_txt}; hub keeps {reserve_starbases} {sb_word} of stock) "
-        f"[{ship_desc}] ({dur_txt} RT · {rph_txt} res/h)"
-    )
-    return PlannedAction(
-        priority="P1",
-        kind="TRANSPORT",
-        planet_id=hub.planet_id,
-        planet_coords=_safe_strategy_str(hub.coords),
-        target_id=cand.dest.planet_id,
-        target_level=None,
-        target_name=f"Transport -> {norm_dest} ({cand.dest.name})",
-        cost=cargo,
-        missing=Resources(),
-        reason=reason,
-        executable_now=True,
-    )
-
-
 def _collect_sorted_lender_candidates(
     state: GameState,
     cfg: StrategyConfig,
@@ -235,6 +180,8 @@ def _collect_sorted_lender_candidates(
     miner_spec: int,
     min_page_cargo: int,
     now_ts: float | None,
+    prefer_fast_before_recycler: bool = False,
+    raid_s3_reserve: int = 0,
 ) -> list[_LenderCandidate]:
     max_cap = fleet_cargo_capacity(hub_ships, miner_spec_level=miner_spec)
     ref_now = resolve_now_ts(state, now_ts)
@@ -267,6 +214,8 @@ def _collect_sorted_lender_candidates(
             miner_spec=miner_spec,
             min_page_cargo=min_page_cargo,
             rem_end_h=rem_end_h,
+            prefer_fast_before_recycler=prefer_fast_before_recycler,
+            raid_s3_reserve=raid_s3_reserve,
         )
         if cand is not None:
             candidates.append(cand)
@@ -282,6 +231,66 @@ def _collect_sorted_lender_candidates(
     return candidates
 
 
+def _build_single_hub_loan(
+    state: GameState,
+    hub: PlanetState,
+    cand: _LenderCandidate,
+    rem_ships: dict[str, int],
+    rem_surp: list[int],
+    *,
+    miner_spec: int,
+    min_page_cargo: int,
+    reserve_s16: int,
+    prefer_fast_before_recycler: bool,
+    raid_s3_reserve: int,
+) -> PlannedAction | None:
+    rem_cap = fleet_cargo_capacity(rem_ships, miner_spec_level=miner_spec)
+    if rem_cap <= 0 or sum(rem_surp) <= 0:
+        return None
+    cargo = pack_transport_cargo(cand.want, Resources(*rem_surp), cand.dest_free, rem_cap)
+    cargo_tot = cargo.total()
+    if (
+        cargo_tot <= 0
+        or (min_page_cargo > 0 and cargo_tot < min_page_cargo)
+        or (cargo_tot < 500 and cargo_tot < cand.step.missing.total())
+    ):
+        return None
+    chosen_ships = select_transport_ships(
+        rem_ships,
+        cargo_tot,
+        miner_spec_level=miner_spec,
+        prefer_fast_before_recycler=prefer_fast_before_recycler,
+        raid_s3_reserve=raid_s3_reserve,
+    )
+    if not chosen_ships:
+        return None
+    flight_s = estimate_fleet_flight_seconds(
+        hub.coords, cand.dest.coords, chosen_ships, researches=state.researches, round_trip=True
+    )
+    if not cand.infinite_wait and (flight_s / 3600.0) >= cand.wait_hours - 1e-6:
+        return None
+    for sk, qty in chosen_ships.items():
+        if (left := max(0, rem_ships.get(sk, 0) - qty)) > 0:
+            rem_ships[sk] = left
+        else:
+            rem_ships.pop(sk, None)
+    for idx_r, rk in enumerate(("pig_iron", "metal", "kryptonite", "spice")):
+        rem_surp[idx_r] = max(0, rem_surp[idx_r] - getattr(cargo, rk))
+    return format_loan_action(
+        state,
+        hub,
+        dest=cand.dest,
+        step_label=cand.step_label,
+        wait_hours=cand.wait_hours,
+        infinite_wait=cand.infinite_wait,
+        cargo=cargo,
+        chosen_ships=chosen_ships,
+        flight_s=flight_s,
+        reserve_starbases=reserve_s16,
+        prefix=HUB_LOAN_PREFIX,
+    )
+
+
 def plan_hub_lender_loans(
     state: GameState,
     cfg: StrategyConfig,
@@ -295,6 +304,8 @@ def plan_hub_lender_loans(
     miner_spec: int,
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
     now_ts: float | None = None,
+    prefer_fast_before_recycler: bool = False,
+    raid_s3_reserve: int = 0,
 ) -> tuple[list[PlannedAction], set[int]]:
     """Plan prioritized `P1 TRANSPORT` hub loans and deduct used cargo/hulls from `pools`."""
     reserve_s16, horizon_reserve = compute_hub_horizon_reserve(
@@ -337,45 +348,31 @@ def plan_hub_lender_loans(
         miner_spec=miner_spec,
         min_page_cargo=min_page_cargo,
         now_ts=now_ts,
+        prefer_fast_before_recycler=prefer_fast_before_recycler,
+        raid_s3_reserve=raid_s3_reserve,
     )
     loans: list[PlannedAction] = []
     served_pids: set[int] = set()
+    rem_ships = pools.ships_rem.get(hub.planet_id, {})
+    rem_surp = pools.surplus_rem.get(hub.planet_id, [0, 0, 0, 0])
     for cand in candidates:
-        rem_ships = pools.ships_rem.get(hub.planet_id, {})
-        rem_surp = pools.surplus_rem.get(hub.planet_id, [0, 0, 0, 0])
-        rem_cap = fleet_cargo_capacity(rem_ships, miner_spec_level=miner_spec)
-        if rem_cap <= 0 or sum(rem_surp) <= 0:
+        if not rem_ships or sum(rem_surp) <= 0:
             break
-        cargo = pack_transport_cargo(cand.want, Resources(*rem_surp), cand.dest_free, rem_cap)
-        cargo_tot = cargo.total()
-        if (
-            cargo_tot <= 0
-            or (min_page_cargo > 0 and cargo_tot < min_page_cargo)
-            or (cargo_tot < 500 and cargo_tot < cand.step.missing.total())
-        ):
-            continue
-        chosen_ships = select_transport_ships(rem_ships, cargo_tot, miner_spec_level=miner_spec)
-        if not chosen_ships:
-            continue
-        flight_s = estimate_fleet_flight_seconds(
-            hub.coords, cand.dest.coords, chosen_ships, researches=state.researches, round_trip=True
+        act = _build_single_hub_loan(
+            state,
+            hub,
+            cand,
+            rem_ships,
+            rem_surp,
+            miner_spec=miner_spec,
+            min_page_cargo=min_page_cargo,
+            reserve_s16=reserve_s16,
+            prefer_fast_before_recycler=prefer_fast_before_recycler,
+            raid_s3_reserve=raid_s3_reserve,
         )
-        if not cand.infinite_wait and (flight_s / 3600.0) >= cand.wait_hours - 1e-6:
-            continue
-        for sk, qty in chosen_ships.items():
-            left = max(0, rem_ships.get(sk, 0) - qty)
-            if left > 0:
-                rem_ships[sk] = left
-            else:
-                rem_ships.pop(sk, None)
-        rem_surp[0] = max(0, rem_surp[0] - cargo.pig_iron)
-        rem_surp[1] = max(0, rem_surp[1] - cargo.metal)
-        rem_surp[2] = max(0, rem_surp[2] - cargo.kryptonite)
-        rem_surp[3] = max(0, rem_surp[3] - cargo.spice)
-        loans.append(
-            _format_loan_action(state, hub, cand, cargo, chosen_ships, flight_s=flight_s, reserve_starbases=reserve_s16)
-        )
-        served_pids.add(cand.dest.planet_id)
+        if act is not None:
+            loans.append(act)
+            served_pids.add(cand.dest.planet_id)
     return loans, served_pids
 
 

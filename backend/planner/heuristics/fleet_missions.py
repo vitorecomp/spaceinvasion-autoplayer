@@ -248,6 +248,36 @@ def _finalize_combat_plan(
     )
 
 
+def _plan_pre_raid_and_transport(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    base_slots: _SlotReservations,
+    scanned: object,
+    existing_plan: Sequence[PlannedAction],
+    priority_resource_need: Mapping[int, object] | None,
+    resource_weights: Mapping[str, float] | None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None,
+) -> tuple[list[PlannedAction], dict[int, int], list[tuple[_ColonizeSortKey, PlannedAction]], dict[int, int]]:
+    attack_entries = scanned.attack_entries  # type: ignore[attr-defined]
+    colonize_entries: list[tuple[_ColonizeSortKey, PlannedAction]] = scanned.colonize_actions  # type: ignore[attr-defined]
+    pre_raid_s3 = _raid_s3_by_pid(
+        plan_raid_pairs(state, cfg, ctx, attack_entries, slots=base_slots, resource_weights=resource_weights)
+    )
+    transport_actions, tr_res_by_planet = _gate_transport_tier(
+        state,
+        cfg,
+        ctx,
+        base_slots,
+        existing_plan,
+        priority_resource_need,
+        planned_research_rows,
+        raid_s3_by_pid=pre_raid_s3,
+    )
+    colonize_actions, col_res_by_planet = _gate_colonize_tier(cfg, ctx, base_slots, tr_res_by_planet, colonize_entries)
+    return transport_actions, tr_res_by_planet, colonize_actions, col_res_by_planet
+
+
 def _plan_combat_and_raid_actions(
     state: GameState,
     active: PlanetState,
@@ -280,11 +310,16 @@ def _plan_combat_and_raid_actions(
     )
     all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
     base_slots, yardstick = _build_yardstick_base_slots(state, cfg, ctx, res_spy_cfg, spy_only_res, all_spy_planet_ids)
-    transport_actions, tr_res_by_planet = _gate_transport_tier(
-        state, cfg, ctx, base_slots, existing_plan, priority_resource_need, planned_research_rows
-    )
-    colonize_actions, col_res_by_planet = _gate_colonize_tier(
-        cfg, ctx, base_slots, tr_res_by_planet, scanned.colonize_actions
+    transport_actions, tr_res_by_planet, colonize_actions, col_res_by_planet = _plan_pre_raid_and_transport(
+        state,
+        cfg,
+        ctx,
+        base_slots,
+        scanned,
+        existing_plan,
+        priority_resource_need,
+        resource_weights,
+        planned_research_rows,
     )
     raid_payloads = plan_raid_pairs(
         state,
@@ -318,22 +353,17 @@ def _plan_combat_and_raid_actions(
         p1_transports=transport_actions,
         raid_s3_by_pid=_raid_s3_by_pid(raid_payloads),
     )
-    slots = _SlotReservations(
-        res_spy_cfg,
-        spy_only_res,
-        all_spy_planet_ids,
-        tr_res_by_planet,
-        col_res_by_planet,
-        st_res_by_planet,
-        yardstick=yardstick,
-        rubble_bypass_low_cap=base_slots.rubble_bypass_low_cap,
+    slots = replace(
+        base_slots,
+        tr_res_by_planet=tr_res_by_planet,
+        col_res_by_planet=col_res_by_planet,
+        st_res_by_planet=st_res_by_planet,
     )
     recycle_actions, scored_attacks = _plan_unified_harvest(
         state, cfg, ctx, slots, scanned.debris_entries, scanned.attack_entries, raid_payloads=raid_payloads
     )
     if (tut_rec_result := _plan_tutorial_recycle_result(cfg, ctx, recycle_actions)) is not None:
         return tut_rec_result
-
     return _finalize_combat_plan(
         state,
         cfg,

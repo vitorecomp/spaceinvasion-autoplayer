@@ -21,6 +21,7 @@ from backend.core.raid_slots import is_large_raid, is_priority_raid_slot_action
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _FleetContext, _S8PoolEntry
 from backend.planner.heuristics._fleet_helper_builds import _ColonizeSortKey, _ColonySpySortKey
+from backend.planner.heuristics._fleet_spy_policy import _spy_demand_planet_ids as _spy_demand_planet_ids
 from backend.planner.heuristics._fleet_targets import _SpySortKey
 from backend.planner.heuristics._types import PlannedAction
 from backend.planner.heuristics.transport_station import (
@@ -181,19 +182,6 @@ class _SlotReservations:
         return act
 
 
-def _spy_demand_planet_ids(
-    cfg: StrategyConfig,
-    spy_actions: Sequence[tuple[_SpySortKey, PlannedAction]],
-    colony_spy_actions: Sequence[tuple[_ColonySpySortKey, PlannedAction]],
-) -> set[int]:
-    """Colonies needing the reserved Spy slot (only probes permitted by scan/colonize flags)."""
-    raid_scout_ok = bool(cfg.allow_galaxy_scan)
-    colony_probe_ok = bool(cfg.allow_galaxy_scan or cfg.allow_colonize)
-    return {sa.planet_id for _, sa in spy_actions if sa.executable_now or raid_scout_ok} | {
-        sa.planet_id for _, sa in colony_spy_actions if sa.executable_now or colony_probe_ok
-    }
-
-
 def _gate_strict_spy_list(
     entries: list[tuple[_KT, PlannedAction]],
     ctx: _FleetContext,
@@ -277,6 +265,7 @@ def _gate_transport_tier(
     existing_plan: Sequence[PlannedAction],
     priority_resource_need: Mapping[int, object] | None,
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    raid_s3_by_pid: Mapping[int, int] | None = None,
 ) -> tuple[list[PlannedAction], dict[int, int]]:
     raw_transports = plan_interplanet_transports(
         state,
@@ -285,6 +274,8 @@ def _gate_transport_tier(
         now_ts=ctx.ref_now,
         priority_resource_need=priority_resource_need,
         planned_research_rows=planned_research_rows,
+        raid_s3_by_pid=raid_s3_by_pid,
+        yardstick=slots.yardstick,
     )
     return _gate_transfer_tier(
         raw_transports,
@@ -309,7 +300,7 @@ def _gate_colonize_tier(
     col_count_by_planet: dict[int, int] = {}
     selected: list[tuple[_ColonizeSortKey, PlannedAction]] = []
 
-    def _slot_avail(pl: PlanetState) -> int:
+    def _avail(pl: PlanetState) -> int:
         return max(0, ctx.max_slots_for(pl) - slots.spy_res_for(ctx, pl) - tr_res_by_planet.get(pl.planet_id, 0))
 
     for sk_c, act_c in colonize_actions:
@@ -320,8 +311,7 @@ def _gate_colonize_tier(
                 e
                 for e in pool_left
                 if e.count > 0
-                and ctx.used_slots_for(e.planet) + col_dispatch_by_pid.get(e.planet.planet_id, 0)
-                < _slot_avail(e.planet)
+                and ctx.used_slots_for(e.planet) + col_dispatch_by_pid.get(e.planet.planet_id, 0) < _avail(e.planet)
             ),
             None,
         ) or next((e for e in pool_left if e.count > 0), None)
@@ -349,11 +339,15 @@ def _gate_colonize_tier(
             col_dispatch_by_pid[pid_c] = col_dispatch_by_pid.get(pid_c, 0) + 1
         if cfg.allow_colonize and assign is not None:
             col_count_by_planet[pid_c] = col_count_by_planet.get(pid_c, 0) + 1
-        sort_k = (0 if can_c else 1, sk_c[1], sk_c[2], sk_c[3], sk_c[4])
-        selected.append((sort_k, replace(act_c, executable_now=can_c, reason=rsn_c)))
+        selected.append(
+            (
+                (0 if can_c else 1, sk_c[1], sk_c[2], sk_c[3], sk_c[4]),
+                replace(act_c, executable_now=can_c, reason=rsn_c),
+            )
+        )
 
     col_res_by_planet = {
-        pid_c: min(n_c, ctx.open_colony_slots, max(0, _safe_strategy_int(p_c.ships.get("s8", 0), 0)), _slot_avail(p_c))
+        pid_c: min(n_c, ctx.open_colony_slots, max(0, _safe_strategy_int(p_c.ships.get("s8", 0), 0)), _avail(p_c))
         for pid_c, n_c in col_count_by_planet.items()
         if (p_c := ctx.planet_by_id.get(pid_c)) is not None
     }
