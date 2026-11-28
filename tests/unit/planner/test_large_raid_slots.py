@@ -16,7 +16,13 @@ from types import SimpleNamespace
 from backend.combat.raid_fleet import LARGE_RAID_MIN_LOOT, is_large_raid_loot
 from backend.core.config import StrategyConfig
 from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, QueueJob, Resources
-from backend.core.raid_slots import LARGE_RAID_HOLD_MARKER, LARGE_RAID_NOTE, is_large_raid, keep_slots_for_large_raids
+from backend.core.raid_slots import (
+    EVENT_RUBBLE_HOLD_MARKER,
+    LARGE_RAID_HOLD_MARKER,
+    LARGE_RAID_NOTE,
+    is_large_raid,
+    keep_slots_for_large_raids,
+)
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, plan_fleet_and_attack_actions
 from backend.planner.heuristics._fleet_context import _build_fleet_context
 from backend.planner.heuristics._fleet_slots import _SlotReservations
@@ -292,3 +298,66 @@ def test_the_bridge_keeps_the_slot_of_a_colony_ship_from_a_large_raid() -> None:
     assert out[0] == colony_ship  # it leaves, and does not wait for the raid
     assert out[1].executable_now is False
     assert "[Hold: Fleet slot reserved for Colony ship (2/3 in flight, 1 reserved)]" in out[1].reason
+
+
+def test_the_bridge_does_not_hold_colony_escape_reserve_station_for_large_raid() -> None:
+    reserve_st = replace(
+        _action("STATION", reason="Station 25x s3 to 02:379:04 [Colony escape reserve]"), priority="P1"
+    )
+    regular_st = _action("STATION", reason="Station 5x s3 to 02:381:04")
+    # 1/3 in flight (2 free): regular STATION waits for [Large raid], while reserve STATION stays ready.
+    out_two_free = apply_fleet_slot_holds(
+        SimpleNamespace(observed_fleet_slots_by_pid={HUB: (3, 3)}, observed_fleet_slot_base_offset=0),  # type: ignore[arg-type]
+        _state({"s3": 30}, flights=1),
+        [reserve_st, regular_st, LARGE],
+        cfg=replace(CFG, reserved_spy_slots=0),
+    )
+    assert out_two_free[0].executable_now is True
+    assert out_two_free[1].executable_now is False and LARGE_RAID_HOLD_MARKER in out_two_free[1].reason
+    assert out_two_free[2] == LARGE
+
+    # 2/3 in flight (1 free): reserve STATION still stays ready alongside [Large raid], unlike regular stationing.
+    out_one_free = apply_fleet_slot_holds(
+        SimpleNamespace(observed_fleet_slots_by_pid={HUB: (3, 3)}, observed_fleet_slot_base_offset=0),  # type: ignore[arg-type]
+        _state({"s3": 30}, flights=2),
+        [reserve_st, LARGE],
+        cfg=replace(CFG, reserved_spy_slots=0),
+    )
+    assert out_one_free[0].executable_now is True
+
+    # Emergency ALIEN_ATTACK intercept still claims the last slot ahead of reserve STATION.
+    alien = replace(_action("ALIEN_ATTACK", reason="Intercept alien wave"), priority="P0")
+    out_alien = apply_fleet_slot_holds(
+        SimpleNamespace(observed_fleet_slots_by_pid={HUB: (3, 3)}, observed_fleet_slot_base_offset=0),  # type: ignore[arg-type]
+        _state({"s3": 30}, flights=2),
+        [reserve_st, alien],
+        cfg=replace(CFG, reserved_spy_slots=0),
+    )
+    assert out_alien[0].executable_now is False and LARGE_RAID_HOLD_MARKER in out_alien[0].reason
+    assert out_alien[1].executable_now is True
+
+    # Ready high-value RECYCLE at an own-planet field holds reserve STATION at 1 free slot; non-own >=R_hi does not.
+    st_own = _state({"s3": 30, "s11": 80}, flights=2)
+    own_hi_rec = _action(
+        "RECYCLE",
+        target=f"Rubble -> {HOME}",
+        reason=f"Harvest ~2,000,000 rubble at {HOME} with 80 Recycler(s) (1h 0m RT · 2,000,000 res/h)",
+    )
+    off_hi_rec = _action(
+        "RECYCLE",
+        target="Rubble -> 02:385:09",
+        reason="Harvest ~2,000,000 rubble at 02:385:09 with 80 Recycler(s) (1h 0m RT · 2,000,000 res/h)",
+    )
+    out_own = keep_slots_for_large_raids(
+        [reserve_st, own_hi_rec], {HUB: 2}, {HUB: 3}, state=st_own, recycle_floor_rph=200_000.0
+    )
+    assert out_own[0].executable_now is False and EVENT_RUBBLE_HOLD_MARKER in out_own[0].reason
+    assert out_own[1].executable_now is True
+    out_own_two = keep_slots_for_large_raids(
+        [reserve_st, own_hi_rec], {HUB: 1}, {HUB: 3}, state=st_own, recycle_floor_rph=200_000.0
+    )
+    assert out_own_two[0].executable_now is True and out_own_two[1].executable_now is True
+    out_off = keep_slots_for_large_raids(
+        [reserve_st, off_hi_rec], {HUB: 2}, {HUB: 3}, state=st_own, recycle_floor_rph=200_000.0
+    )
+    assert out_off[0].executable_now is True and out_off[1].executable_now is True
