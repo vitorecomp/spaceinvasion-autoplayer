@@ -6,14 +6,12 @@ from collections.abc import Mapping
 from datetime import datetime
 import math
 
-from backend.combat.cargo import plan_escape_flight
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import (
     alert_remaining_seconds,
     alert_watch_key,
     escape_trigger_info,
-    extract_escape_resource_weights,
     is_attack_alert_active,
     is_harmless_enemy_alert,
     normalize_alert_mission,
@@ -21,12 +19,17 @@ from backend.core.hostile_alerts import (
     resolve_alert_target_planets,
     resolve_hostile_locked_planet_ids,
 )
-from backend.core.model import FleetAlert, GameState, PlanetState, count_in_flight_fleets_for_planet
+from backend.core.model import FleetAlert, GameState, PlanetState
 from backend.core.redaction import redact_text
 from backend.core.settings.schema import VALID_OPERATOR_ALERT_HOSTILE_MODES
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._escape_fuel_runtime import plan_hostile_escape_preview
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
-from backend.runtime.bridge._ledgers_fleet import get_fleet_slot_cooldowns, max_fleet_slots_for_planet
+from backend.runtime.bridge._ledgers_fleet import (
+    effective_used_fleet_slots,
+    get_fleet_slot_cooldowns,
+    max_fleet_slots_for_planet,
+)
 from backend.runtime.bridge._operator_alerts_speed_bonus import _berlin_tz
 from backend.runtime.bridge._operator_alerts_text import AlertRuntimeState, format_alert_duration_hm
 
@@ -91,12 +94,7 @@ def format_planned_escape_clause(
     if state is not None and target_p is not None:
         locked = resolve_hostile_locked_planet_ids(state, now_ts=eff_now)
         dest_c = pick_escape_destination(state, target_p, exclude_pids=locked)
-        esc = plan_escape_flight(
-            target_p,
-            target_coords=dest_c,
-            fuel_reserve_spice=cfg.fleet_save_fuel_reserve_spice,
-            resource_weights=extract_escape_resource_weights(state),
-        )
+        esc = plan_hostile_escape_preview(state, target_p, cfg, now_ts=eff_now, dest_coords=dest_c)
         if not esc.feasible:
             return f"escape blocked ({esc.reason})"
     clk = format_berlin_clock(planned_ts)
@@ -211,24 +209,18 @@ def build_unescaped_attack_reason(
     if state is None:
         return "escape disabled (allow_fleetsave=false)" if not bool(cfg.allow_fleetsave) else None
     locked = resolve_hostile_locked_planet_ids(state, now_ts=eff_now)
-    weights = extract_escape_resource_weights(state)
     cooldowns = get_fleet_slot_cooldowns(ctx)
     block_reason = _active_block_escape_reason(ctx)
     for target_p in resolve_alert_target_planets(state, alert):
         dest_c = pick_escape_destination(state, target_p, exclude_pids=locked)
-        esc = plan_escape_flight(
-            target_p,
-            target_coords=dest_c,
-            fuel_reserve_spice=cfg.fleet_save_fuel_reserve_spice,
-            resource_weights=weights,
-        )
+        esc = plan_hostile_escape_preview(state, target_p, cfg, now_ts=eff_now, dest_coords=dest_c)
         if esc.total_capacity <= 0:
             continue
         if not bool(cfg.allow_fleetsave):
             return "escape disabled (allow_fleetsave=false)"
         if not esc.feasible:
             return f"escape blocked ({esc.reason})"
-        used_slots = count_in_flight_fleets_for_planet(state, target_p)
+        used_slots = effective_used_fleet_slots(ctx, state, target_p)
         max_slots = max_fleet_slots_for_planet(ctx, target_p)
         if used_slots >= max_slots:
             return f"all fleet slots full ({used_slots}/{max_slots})"

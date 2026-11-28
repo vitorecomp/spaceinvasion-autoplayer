@@ -255,9 +255,9 @@ class ActionExecutionService:
             extra_details=fleet_telemetry,
         )
         if not dry_run:
-            persist_fleet_meta = bool(res.observed_fleet_slots_available is not None) or (
-                not res.executed and int(res.action.planet_id or 0) in ctx.fleet_slot_cooldown_until
-            )
+            persist_fleet_meta = (
+                res.observed_fleet_slots_available is not None or res.observed_fleet_slots_filled is not None
+            ) or (not res.executed and int(res.action.planet_id or 0) in ctx.fleet_slot_cooldown_until)
             if res.executed and note_executed_action_for_gate_ledger(ctx, res.action.kind):
                 ctx.invalidate_dashboard_cache()
                 persist_fleet_meta = True
@@ -323,7 +323,7 @@ class ActionExecutionService:
                 return abort_resp
 
         exec_state = state
-        if planned.kind == "ESCAPE_FLIGHT" and self._hooks.on_attach_raid_stats is not None:
+        if planned.kind in ("ESCAPE_FLIGHT", "TRANSPORT") and self._hooks.on_attach_raid_stats is not None:
             exec_state = self._hooks.on_attach_raid_stats(state)
         closed_merchant_res: ExecutionResult | None = None
         if planned.kind == "MERCHANT_TRADE":

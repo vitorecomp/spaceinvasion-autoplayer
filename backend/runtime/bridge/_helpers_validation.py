@@ -49,6 +49,8 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "alien_warship_max": (0, 100_000, False),
     "hot_planet_solar_temp_threshold": (-273, 1000, False),
     "fleet_save_fuel_reserve_spice": (0, 1_000_000_000_000, False),
+    "escape_fuel_pad_floor_spice": (0, 1_000_000_000_000, False),
+    "escape_fuel_lookahead_minutes": (0, 720, False),
     "hub_convoy_spice_floor": (0, 1_000_000_000_000, False),
     "hub_convoy_min_load": (0, 1_000_000_000_000, False),
     "hub_lender_convoy_cooldown_seconds": (0, 86_400, False),
@@ -92,6 +94,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "transport_dispatch_delay_minutes": (0.0, 1440.0),
     "research_urplasma_lab_share": (0.0, 1.0),
     "research_max_idle_minutes": (0.0, 1440.0),
+    "research_lab_upgrade_defer_hours": (0.0, 168.0),
 }
 
 _CONFIG_BOOL_KEYS: tuple[str, ...] = (

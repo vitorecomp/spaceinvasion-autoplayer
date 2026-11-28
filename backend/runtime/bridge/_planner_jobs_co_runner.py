@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import logging
+import subprocess
 import time
 
 from backend.core.catalog import normalize_solar_cells_mode, resolve_solar_params
@@ -45,11 +46,18 @@ from backend.runtime.bridge._planner_jobs_state import (
     list_config_optimizer_runs,
 )
 from backend.runtime.bridge._planner_jobs_telemetry import snapshot_universe_research_max_map
+from backend.runtime.bridge._planner_proc import run_co_in_subprocess
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.state_cache import StateCacheService
 
 _LOGGER = logging.getLogger(__name__)
-WORKER_ERRORS: tuple[type[Exception], ...] = (ApiRequestError, *BRIDGE_RUNTIME_ERRORS)
+WORKER_ERRORS: tuple[type[Exception], ...] = (
+    ApiRequestError,
+    *BRIDGE_RUNTIME_ERRORS,
+    MemoryError,
+    subprocess.SubprocessError,
+)
+_REAL_RUN_CONFIG_OPTIMIZER = co_mod.run_config_optimizer
 
 
 def prepare_config_opt_params(
@@ -123,6 +131,42 @@ def prepare_config_opt_params(
 _prepare_config_opt_params = prepare_config_opt_params
 
 
+def _trigger_auto_replan_ai(
+    ctx: BridgeContext,
+    *,
+    start_ai_fn: Callable[..., dict[str, object]],
+    sync: bool,
+    trigger_source: str,
+    run_id: int,
+    res: Mapping[str, object] | None,
+    handoff_base: str | None,
+    outcome: dict[str, object],
+) -> None:
+    try:
+        ai_resp = start_ai_fn(
+            params=None,
+            sync=sync,
+            trigger_source=f"auto_replan:{trigger_source}",
+            auto_run_config_if_missing=False,
+            override_config_run_id=run_id,
+            override_config_result=res,
+        )
+        outcome["ai_planner_job"] = ai_resp.get("job")
+        if sync and "result" in ai_resp:
+            outcome["ai_planner_result"] = ai_resp["result"]
+        if isinstance(ai_resp, Mapping) and not bool(ai_resp.get("ok", True)) and handoff_base is not None:
+            if not ai_resp.get("closed"):
+                record_auto_handoff_failure(
+                    ctx, trigger_source=handoff_base, error=str(redact_api_payload(ai_resp.get("error") or ""))
+                )
+    except WORKER_ERRORS as ai_exc:
+        _LOGGER.warning("Auto AI-Planner replan after Config Optimizer failed", exc_info=True)
+        ai_err_msg = str(redact_api_payload(ai_exc))
+        outcome["ai_planner_error"] = ai_err_msg
+        if handoff_base is not None and not ctx.planner_closed:
+            record_auto_handoff_failure(ctx, trigger_source=handoff_base, error=ai_err_msg)
+
+
 def _run_config_opt_worker(
     ctx: BridgeContext,
     *,
@@ -145,62 +189,67 @@ def _run_config_opt_worker(
         update_job_progress(ctx, kind="config_optimizer", job_id=job_id, started_ts=started_ts, phase=phase, pct=pct)
 
     handoff_base = handoff_trigger_base(trigger_source)
+    use_subprocess = not sync and co_mod.run_config_optimizer is _REAL_RUN_CONFIG_OPTIMIZER
     t0 = time.monotonic()
     try:
         ensure_planner_not_closed(ctx)
-        res = co_mod.run_config_optimizer(
-            snap_state,
-            universe_research_max=uni_max,
-            params=base_params,
-            planet_names=custom_names,
-            previous_result=previous_result,
-            progress_cb=_progress,
-        )
-        ensure_planner_not_closed(ctx)
-        elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
-        run_id = persist_config_optimizer_result(
-            ctx,
-            res,
-            params=base_params,
-            reserved_floors=merged_floors,
-            trigger_source=str(trigger_source or "manual"),
-            elapsed_ms=elapsed_ms,
-            on_publish_snapshot=None,
-        )
+        res: Mapping[str, object] | None
+        if use_subprocess:
+            run_id, res, elapsed_ms = run_co_in_subprocess(
+                ctx,
+                job_id=job_id,
+                snap_state=snap_state,
+                uni_max=uni_max,
+                base_params=base_params,
+                merged_floors=merged_floors,
+                custom_names=custom_names,
+                previous_result=previous_result,
+                trigger_source=str(trigger_source or "manual"),
+                started_mono=t0,
+                progress_cb=_progress,
+            )
+        else:
+            res = co_mod.run_config_optimizer(
+                snap_state,
+                universe_research_max=uni_max,
+                params=base_params,
+                planet_names=custom_names,
+                previous_result=previous_result,
+                progress_cb=_progress,
+            )
+            ensure_planner_not_closed(ctx)
+            elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
+            run_id = persist_config_optimizer_result(
+                ctx,
+                res,
+                params=base_params,
+                reserved_floors=merged_floors,
+                trigger_source=str(trigger_source or "manual"),
+                elapsed_ms=elapsed_ms,
+                on_publish_snapshot=None,
+            )
         if not (auto_replan_ai and start_ai_fn is not None) and handoff_base is not None and not ctx.planner_closed:
             reset_auto_handoff_failures(ctx)
         final_job, closed_now = finish_job_record(
             ctx, kind="config_optimizer", job_id=job_id, elapsed_ms=elapsed_ms, run_id=run_id
         )
-        outcome["result"] = res
+        if res is not None:
+            outcome["result"] = res
         outcome["run_id"] = run_id
         outcome["job"] = final_job
         if on_publish_snapshot is not None and not closed_now:
             on_publish_snapshot()
         if auto_replan_ai and not closed_now and start_ai_fn is not None:
-            try:
-                ai_resp = start_ai_fn(
-                    params=None,
-                    sync=sync,
-                    trigger_source=f"auto_replan:{trigger_source}",
-                    auto_run_config_if_missing=False,
-                    override_config_run_id=run_id,
-                    override_config_result=res,
-                )
-                outcome["ai_planner_job"] = ai_resp.get("job")
-                if sync and "result" in ai_resp:
-                    outcome["ai_planner_result"] = ai_resp["result"]
-                if isinstance(ai_resp, Mapping) and not bool(ai_resp.get("ok", True)) and handoff_base is not None:
-                    if not ai_resp.get("closed"):
-                        record_auto_handoff_failure(
-                            ctx, trigger_source=handoff_base, error=str(redact_api_payload(ai_resp.get("error") or ""))
-                        )
-            except WORKER_ERRORS as ai_exc:
-                _LOGGER.warning("Auto AI-Planner replan after Config Optimizer failed", exc_info=True)
-                ai_err_msg = str(redact_api_payload(ai_exc))
-                outcome["ai_planner_error"] = ai_err_msg
-                if handoff_base is not None and not ctx.planner_closed:
-                    record_auto_handoff_failure(ctx, trigger_source=handoff_base, error=ai_err_msg)
+            _trigger_auto_replan_ai(
+                ctx,
+                start_ai_fn=start_ai_fn,
+                sync=sync,
+                trigger_source=trigger_source,
+                run_id=run_id,
+                res=res,
+                handoff_base=handoff_base,
+                outcome=outcome,
+            )
     except PlannerJobCancelledError as exc:
         finish_planner_worker_cancelled(
             ctx, kind="config_optimizer", job_id=job_id, started_mono=t0, outcome=outcome, exc=exc

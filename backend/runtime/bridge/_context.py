@@ -154,6 +154,7 @@ class BridgeContext:
         self.metal_overflow_paused_planets: dict[int, float] = {}
         self.fleet_slot_cooldown_until: dict[int, float] = {}
         self.observed_fleet_slots_by_pid: dict[int, tuple[int, int]] = {}
+        self.observed_fleet_slots_filled_by_pid: dict[int, tuple[int, int, float]] = {}
         self.observed_fleet_slot_base_offset: int | None = None
         self.target_blocks: dict[str, tuple[float, str]] = {}
         self.colony_attempt_seen: set[tuple[int, str]] = set()
@@ -213,6 +214,7 @@ class BridgeContext:
         self.smart_sweep_summary_ts: float = 0.0
         self.planner_closed: bool = False
         self.planner_threads: dict[str, threading.Thread] = {}
+        self.planner_proc_cancels: dict[str, Callable[[], None]] = {}
         self.planner_job_seq: int = 0
         self.config_opt_job: dict[str, object] = new_idle_planner_job("config_optimizer")
         self.ai_planner_job: dict[str, object] = new_idle_planner_job("ai_planner")

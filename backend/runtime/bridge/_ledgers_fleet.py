@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 import math
 import time
@@ -10,7 +10,15 @@ import time
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import effective_non_escape_slots
-from backend.core.model import GameState, PlanetState, PlannedAction, is_in_flight_fleet_job
+from backend.core.model import (
+    GameState,
+    PlanetState,
+    PlannedAction,
+    count_in_flight_fleets_for_planet,
+    count_parsed_in_flight_fleets_for_planet,
+    is_in_flight_fleet_job,
+)
+from backend.core.standing_save import is_standing_save_action
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import safe_api_int
@@ -24,6 +32,11 @@ _FLEET_COOLDOWN_KINDS: frozenset[str] = frozenset(
     {"ATTACK", "ALIEN_ATTACK", "SPY", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
 )
 _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+FLEET_SLOTS_FILLED_TTL_SECONDS: float = 1800.0
+
+
+def _is_p0_emergency_escape(act: PlannedAction) -> bool:
+    return act.kind == "ESCAPE_FLIGHT" and str(act.priority or "").upper() == "P0" and not is_standing_save_action(act)
 
 
 def _sort_actions_by_priority(actions: list[PlannedAction]) -> None:
@@ -70,7 +83,7 @@ def apply_fleet_slot_cooldowns(
     changed = False
     out: list[PlannedAction] = []
     for act in actions:
-        if act.kind in _FLEET_COOLDOWN_KINDS and act.planet_id in busy_pids:
+        if act.kind in _FLEET_COOLDOWN_KINDS and act.planet_id in busy_pids and not _is_p0_emergency_escape(act):
             cur_reason = str(act.reason or "")
             new_reason = (
                 cur_reason if "[Hold: fleet slots busy / returning]" in cur_reason else f"{cur_reason}{hold_suffix}"
@@ -129,30 +142,129 @@ def observed_fleet_slot_limits(ctx: BridgeContext, state: GameState) -> dict[str
     return {str(int(p.planet_id)): max_fleet_slots_for_planet(ctx, p) for p in state.planets}
 
 
+def _filled_map(ctx: BridgeContext) -> dict[int, tuple[int, int, float]] | None:
+    try:
+        raw = ctx.observed_fleet_slots_filled_by_pid
+    except AttributeError:
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _resolve_obs_state(ctx: BridgeContext, state: GameState | None) -> GameState | None:
+    if state is not None:
+        return state
+    try:
+        return ctx.last_state
+    except AttributeError:
+        return None
+
+
 def record_observed_fleet_slots(
     ctx: BridgeContext,
     planet: PlanetState | None,
     available: int | None,
+    *,
+    filled: int | None = None,
+    state: GameState | None = None,
+    observed_ts: float | None = None,
+    on_persist_runtime_state: Callable[[], None] | None = None,
 ) -> None:
-    """Record live observed free/total fleet slots on `planet` and infer base-offset when possible."""
-    if planet is None or available is None or isinstance(available, bool):
-        return
-    avail_i = safe_api_int(available, -1)
-    if avail_i < 0:
+    """Record live observed fleet slots (`available` and `filled`) and infer base-offset when possible."""
+    if planet is None:
         return
     pid_i = int(planet.planet_id)
     b10_lvl = max(0, planet.building_level(10))
     changed = False
-    if pid_i > 0 and ctx.observed_fleet_slots_by_pid.get(pid_i) != (b10_lvl, avail_i):
-        ctx.observed_fleet_slots_by_pid[pid_i] = (b10_lvl, avail_i)
-        changed = True
-    if b10_lvl >= 1 and avail_i in (b10_lvl, b10_lvl + 1):
-        new_off = avail_i - b10_lvl
-        if ctx.observed_fleet_slot_base_offset != new_off:
-            ctx.observed_fleet_slot_base_offset = new_off
-            changed = True
+    if available is not None and not isinstance(available, bool):
+        avail_i = safe_api_int(available, -1)
+        if avail_i >= 0:
+            if pid_i > 0 and ctx.observed_fleet_slots_by_pid.get(pid_i) != (b10_lvl, avail_i):
+                ctx.observed_fleet_slots_by_pid[pid_i] = (b10_lvl, avail_i)
+                changed = True
+            if b10_lvl >= 1 and avail_i in (b10_lvl, b10_lvl + 1):
+                new_off = avail_i - b10_lvl
+                if ctx.observed_fleet_slot_base_offset != new_off:
+                    ctx.observed_fleet_slot_base_offset = new_off
+                    changed = True
+    if filled is not None and not isinstance(filled, bool) and pid_i > 0:
+        filled_i = safe_api_int(filled, -1)
+        if filled_i >= 0:
+            eff_state = _resolve_obs_state(ctx, state)
+            parsed_obs = (
+                count_parsed_in_flight_fleets_for_planet(eff_state, planet) if isinstance(eff_state, GameState) else 0
+            )
+            obs_wall = time.time() if observed_ts is None else float(observed_ts)
+            filled_map = _filled_map(ctx)
+            if filled_map is not None:
+                new_entry = (filled_i, parsed_obs, round(obs_wall, 3))
+                if filled_map.get(pid_i) != new_entry:
+                    filled_map[pid_i] = new_entry
+                    changed = True
+        if on_persist_runtime_state is not None:
+            on_persist_runtime_state()
     if changed:
         ctx.invalidate_dashboard_cache()
+
+
+def effective_observed_fleet_slots_filled(
+    ctx: BridgeContext,
+    state: GameState,
+    planet: PlanetState | None,
+    *,
+    now_ts: float | None = None,
+) -> int | None:
+    """Return live `internalFleet` filled-slot count adjusted for queues landed since observation."""
+    if planet is None or int(planet.planet_id) <= 0:
+        return None
+    filled_map = _filled_map(ctx)
+    if filled_map is None:
+        return None
+    entry = filled_map.get(int(planet.planet_id))
+    if not isinstance(entry, tuple) or len(entry) != 3:
+        return None
+    filled_i, parsed_obs, obs_wall = int(entry[0]), int(entry[1]), float(entry[2])
+    if filled_i < 0 or not math.isfinite(obs_wall) or obs_wall <= 0.0:
+        return None
+    wall_now = time.time() if now_ts is None else float(now_ts)
+    st_ts = (
+        float(state.timestamp)
+        if (isinstance(state, GameState) and math.isfinite(state.timestamp) and state.timestamp > 0.0)
+        else 0.0
+    )
+    eff_now = (
+        st_ts
+        if (now_ts is None and st_ts > 0.0 and obs_wall <= st_ts + 60.0 and abs(wall_now - st_ts) > 86400.0)
+        else wall_now
+    )
+    age_s = 0.0 if obs_wall > eff_now + 60.0 else max(0.0, eff_now - obs_wall)
+    if age_s > FLEET_SLOTS_FILLED_TTL_SECONDS:
+        return None
+    parsed_now = count_parsed_in_flight_fleets_for_planet(state, planet)
+    landed_since = max(0, parsed_obs - parsed_now)
+    return max(0, filled_i - landed_since)
+
+
+def effective_used_fleet_slots(
+    ctx: BridgeContext,
+    state: GameState,
+    planet: PlanetState | None,
+    *,
+    now_ts: float | None = None,
+) -> int:
+    """Return larger of parsed queue count and valid live `internalFleet` filled-slot count."""
+    parsed = count_in_flight_fleets_for_planet(state, planet)
+    obs = effective_observed_fleet_slots_filled(ctx, state, planet, now_ts=now_ts)
+    return max(parsed, obs) if obs is not None else parsed
+
+
+def observed_fleet_slots_filled_map(ctx: BridgeContext, state: GameState) -> dict[str, int]:
+    """Return valid observed live filled fleet slots per planet id as strings for planner `raid_stats`."""
+    out: dict[str, int] = {}
+    for planet in state.planets:
+        eff = effective_observed_fleet_slots_filled(ctx, state, planet)
+        if eff is not None:
+            out[str(int(planet.planet_id))] = eff
+    return out
 
 
 def compute_fleet_slot_busy_cooldown_s(state: GameState, planet: PlanetState | None) -> float:
@@ -213,4 +325,5 @@ def apply_fleet_slot_holds(
         phys_slots_fn=max_fleet_slots_for_planet,
         usable_slots_fn=lambda c, p: planner_max_fleet_slots_for_planet(c, p, state=state),
         sort_actions_fn=_sort_actions_by_priority,
+        used_slots_fn=effective_used_fleet_slots,
     )

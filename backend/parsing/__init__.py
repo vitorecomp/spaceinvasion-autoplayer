@@ -6,7 +6,12 @@ Never imports ``combat``, ``db``, ``planner``, ``session``, or ``runtime``.
 
 from __future__ import annotations
 
-from backend.parsing._header import parse_header_resources, parse_header_unread_counts, parse_header_urplasma_balance
+from backend.parsing._header import (
+    apply_action_page_offers_and_queues,
+    parse_header_resources,
+    parse_header_unread_counts,
+    parse_header_urplasma_balance,
+)
 from backend.parsing._inbox_battle_details import classify_battle_report_defender_role
 from backend.parsing._universe_events import parse_universe_events
 from backend.parsing.account_pages import (
@@ -23,6 +28,7 @@ from backend.parsing.alien_scanner import parse_alien_scanner
 from backend.parsing.fleet_page import (
     extract_internal_fleet_planet_coords,
     format_station_ships_spec,
+    parse_internal_fleet_docked_ships,
     parse_internal_fleet_slot_status,
     parse_send_fleet_mission_block,
     parse_station_ships_spec,
@@ -83,6 +89,7 @@ from backend.parsing.overview import (
 from backend.parsing.pages import (
     ABORT_HREF_PREFIX,
     BUY_UPGRADE_CALL_RE,
+    build_active_research_queue_jobs,
     extract_economy_page_text,
     parse_building_queue,
     parse_building_upgrades,
@@ -162,6 +169,7 @@ from backend.parsing.tutorial import parse_tutorial_from_home
 
 __all__ = [
     "ABORT_HREF_PREFIX",
+    "apply_action_page_offers_and_queues",
     "ARROW_NAV_MAX_DISTANCE",
     "AlienAssembledShipRow",
     "AlienScannerHole",
@@ -250,12 +258,14 @@ __all__ = [
     "parse_header_urplasma_balance",
     "parse_home_metadata",
     "parse_inbox_messages_html",
+    "parse_internal_fleet_docked_ships",
     "parse_internal_fleet_slot_status",
     "parse_menu_messages",
     "parse_menu_status",
     "parse_planets_overview_json",
     "parse_research_page",
     "parse_research_queue_timer",
+    "build_active_research_queue_jobs",
     "parse_running_research_row",
     "parse_send_fleet_mission_block",
     "parse_shop_inspect_summary",

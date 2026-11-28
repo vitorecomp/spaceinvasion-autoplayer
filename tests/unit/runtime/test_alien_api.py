@@ -348,12 +348,12 @@ def test_alien_scan_and_attack_api_end_to_end() -> None:
             and "free fleet slot" in busy_live["message"]
         )
 
-        # Live internalFleet with free slot clears cached cooldown and launches.
+        # Live internalFleet with free non-reserved slot (3 total, 1 filled, 1 reserved) clears cooldown and launches.
         orig_render = server._render_fleet_step1_html
         server._render_fleet_step1_html = (  # type: ignore[method-assign]
             lambda ap, sq_amp: orig_render(ap, sq_amp).replace(
                 "</body>",
-                "<div>Fleet bases (available: 2, filled: 1) Only flights from here: [02:380:12]</div></body>",
+                "<div>Fleet bases (available: 3, filled: 1) Only flights from here: [02:380:12]</div></body>",
             )
         )
         try:

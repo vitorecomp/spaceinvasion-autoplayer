@@ -122,7 +122,7 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
         )
         nav_slots = ActionExecutor._parse_internal_fleet_slot_status(html)
         if nav_slots is not None:
-            bridge.record_observed_fleet_slots_locked(nav_fp, nav_slots[0])
+            bridge.record_observed_fleet_slots_locked(nav_fp, nav_slots[0], filled=nav_slots[1], state=ctx.last_state)
             bridge.lifecycle.persist_runtime_state()
         return nav_fp.planet_id if (nav_fp is not None and nav_fc) else None
     if action == "internalSpacePass" and html:

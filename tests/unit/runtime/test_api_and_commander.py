@@ -3542,25 +3542,33 @@ class TestApiAndCommander(unittest.TestCase):
                     bot_st = bridge.get_bot_control()
                     self.assertAlmostEqual(bot_st["fleet_slot_cooldowns"]["12476"], 170.0, places=1)
 
-                    # `plan` & `get_dashboard` hold ESCAPE_FLIGHT / SPY / ATTACK with `[Hold: fleet slots busy / returning]`
+                    # `plan` & `get_dashboard` hold ATTACK / SPY with `[Hold: fleet slots busy / returning]`,
+                    # while hostile P0 ESCAPE_FLIGHT stays exempt from fleet-slot cooldowns (always attempted)
+                    # and non-P0 ESCAPE_FLIGHT remains held.
                     plan_held = bridge.handle_command({"command": "plan"})["actions"]
                     esc_held = [a for a in plan_held if a["kind"] == "ESCAPE_FLIGHT"]
                     self.assertTrue(esc_held)
-                    self.assertFalse(esc_held[0]["executable_now"])
-                    self.assertIn("[Hold: fleet slots busy / returning]", esc_held[0]["reason"])
+                    self.assertEqual(esc_held[0]["priority"], "P0")
+                    self.assertTrue(esc_held[0]["executable_now"])
+                    self.assertNotIn("[Hold: fleet slots busy / returning]", esc_held[0]["reason"])
+                    non_p0_cd = bridge.ledgers.apply_fleet_slot_cooldowns([esc_act])
+                    self.assertFalse(non_p0_cd[0].executable_now)
+                    self.assertIn("[Hold: fleet slots busy / returning]", non_p0_cd[0].reason)
                     for a in plan_held:
-                        if a["kind"] in ("ATTACK", "SPY", "ESCAPE_FLIGHT") and a["planet_id"] == 12476:
+                        if a["kind"] in ("ATTACK", "SPY") and a["planet_id"] == 12476:
                             self.assertFalse(a["executable_now"])
                             self.assertIn("[Hold: fleet slots busy / returning]", a["reason"])
 
                     dash_held = bridge.get_dashboard()
                     dash_esc = next(a for a in dash_held["plan"] if a["kind"] == "ESCAPE_FLIGHT")
-                    self.assertFalse(dash_esc["executable_now"])
-                    self.assertIn("[Hold: fleet slots busy / returning]", dash_esc["reason"])
+                    self.assertTrue(dash_esc["executable_now"])
+                    self.assertNotIn("[Hold: fleet slots busy / returning]", dash_esc["reason"])
 
-                    # Commander also holds fleet actions when `fleet_slot_cooldowns` is active
+                    # Commander holds non-P0 fleet actions while `fleet_slot_cooldowns` is active,
+                    # and still attempts hostile P0 ESCAPE_FLIGHT through cooldowns.
                     cmd_api = MagicMock()
                     cmd_api.get_state.return_value = st_esc
+                    cmd_api.send_command.return_value = {"ok": True, "executed": True, "message": "Escaped"}
                     _, cmd_act, cmd_res, _, _ = commander.run_commander_tick(
                         cmd_api,
                         live=True,
@@ -3569,16 +3577,22 @@ class TestApiAndCommander(unittest.TestCase):
                         include_buildings=True,
                         fleet_slot_cooldowns={12476: 170.0},
                     )
-                    self.assertFalse(cmd_res["executed"])
-                    cmd_api.send_command.assert_not_called()
+                    self.assertIsNotNone(cmd_act)
+                    self.assertEqual(cmd_act.kind, "ESCAPE_FLIGHT")
+                    self.assertEqual(cmd_act.priority, "P0")
+                    self.assertTrue(cmd_res["executed"])
+                    cmd_api.send_command.assert_called_once()
+                    self.assertEqual(cmd_api.send_command.call_args[0][0]["command"], "escape_flight")
 
-                    # After 180s cooldown expires, ESCAPE_FLIGHT unlocks and `escape_flight` returns home & parses tutorialComplete
+                    # After 180s cooldown expires, non-P0 fleets unlock and `escape_flight` returns home & parses tutorialComplete
                     mono_now[0] = 5185.0
                     self.assertEqual(bridge.get_bot_control()["fleet_slot_cooldowns"], {})
+                    non_p0_unlocked = bridge.ledgers.apply_fleet_slot_cooldowns([esc_act])
+                    self.assertTrue(non_p0_unlocked[0].executable_now)
+                    self.assertNotIn("[Hold: fleet slots busy / returning]", non_p0_unlocked[0].reason)
                     plan_unlocked = bridge.handle_command({"command": "plan"})["actions"]
                     esc_unlocked = next(a for a in plan_unlocked if a["kind"] == "ESCAPE_FLIGHT")
                     self.assertTrue(esc_unlocked["executable_now"])
-                    self.assertNotIn("[Hold: fleet slots busy / returning]", esc_unlocked["reason"])
 
                     with patch.object(
                         bridge._live_executor,
@@ -10723,6 +10737,95 @@ class TestApiAndCommander(unittest.TestCase):
                     self.assertNotIn("warm_start_genes", captured_params[-1])
             finally:
                 bridge.close()
+
+    def test_research_wakeup_after_operator_command_and_api_restart(self) -> None:
+        from dataclasses import replace as dc_replace
+        import time as _real_time
+
+        from backend.core.model import EnergyBalance, GameState, PlanetState, QueueJob, Resources
+        from backend.parsing import apply_action_page_offers_and_queues
+        from backend.runtime.commander import compute_next_wakeup_seconds
+
+        now_wall = _real_time.time()
+        # 1) Operator command confirmation page (`internalResearch` with `sicntbar-1-1`) stamps QueueJob finish_ts
+        base_st = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="OpWake",
+            active_planet_id=12476,
+            planets=(
+                PlanetState(
+                    planet_id=12476,
+                    name="Hub",
+                    coords="02:380:12",
+                    planet_type="normal",
+                    temperature=22,
+                    fields_used=50,
+                    fields_max=200,
+                    resources=Resources(1_000_000, 1_000_000, 1_000_000, 1_000_000),
+                    storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+                    energy=EnergyBalance(500, 200),
+                    buildings={"b8": 13},
+                ),
+            ),
+            researches={"r5": 11},
+            timestamp=now_wall,
+        )
+        after_html = (
+            "<html><body>"
+            '<table class="ecoshadow"><tr>'
+            "<td>Diffusion engine (Level 12)</td>"
+            '<td><span id="sicntbar-1-1">00:00:45</span><span id="sicntbar-1-2">0%</span>'
+            "<a href=\"javascript:handleAbortRequest('research', 'indexInternal.es?action=internalBuildItem&researchListID=1');\">Cancel</a></td>"
+            "</tr></table>"
+            '<table><tr><td><a href="indexInternal.es?action=internalDetail&type=research&id=5">Diffusion engine</a> '
+            "Required: 0 Pig iron 614.400 Metal 614.400 Kryptonite 409.600 Spice <span>In research</span></td></tr></table>"
+            "</body></html>"
+        )
+        _, merged_q, _, _ = apply_action_page_offers_and_queues(
+            list(base_st.planets),
+            0,
+            base_st,
+            action_kind="RESEARCH",
+            action_target_id=5,
+            page_html=after_html,
+            merged_queues=[],
+            include_buildings=False,
+            include_research=True,
+            include_shipyard=False,
+            tutorial=None,
+            research_offers=(),
+        )
+        res_jobs = [q for q in merged_q if q.category == "research"]
+        self.assertEqual(len(res_jobs), 1)
+        self.assertEqual(res_jobs[0].remaining_text, "00:00:45")
+        self.assertIsNotNone(res_jobs[0].finish_ts)
+        st_op = dc_replace(base_st, active_queues=tuple(merged_q))
+        wake_op, reason_op = compute_next_wakeup_seconds(st_op, None, [], min_interval_s=120.0, max_idle_s=900.0)
+        # Wakes at research end + 2s (~47s), NOT clamped up to min_interval_s=120s!
+        self.assertIn("research queue completion", reason_op)
+        self.assertGreater(wake_op, 44.0)
+        self.assertLess(wake_op, 50.0)
+
+        # 2) Simulated API restart during research: persisted remaining_text is stale (00:30:00) while finish_ts is +18s
+        st_restarted = dc_replace(
+            base_st,
+            active_queues=(
+                QueueJob(
+                    category="research",
+                    name="Diffusion engine",
+                    target_level=12,
+                    remaining_text="00:30:00",
+                    finish_ts=_real_time.time() + 18.0,
+                ),
+            ),
+        )
+        wake_restart, reason_restart = compute_next_wakeup_seconds(
+            st_restarted, None, [], min_interval_s=120.0, max_idle_s=900.0
+        )
+        self.assertIn("research queue completion", reason_restart)
+        self.assertGreater(wake_restart, 18.0)
+        self.assertLess(wake_restart, 22.0)
 
 
 if __name__ == "__main__":

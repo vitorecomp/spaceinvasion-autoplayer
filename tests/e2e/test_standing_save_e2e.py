@@ -187,10 +187,11 @@ class StandingSaveE2ETests(unittest.TestCase):
             self.assertEqual(p0_launch["ships"], {"s16": 2, "s3": 25, "s1": 15})
             self.assertTrue(bool(p0_launch.get("cargo")))  # P0 emergency escape still packs resources!
 
-            # 5. Return of the 6 starbases after attack clears -> immediate relaunch with ONLY 6 s16 at 40%!
+            # 5. Return of the 6 starbases after attack clears (with accrued fuel) -> immediate relaunch with ONLY 6 s16 at 40%!
             srv.enemy_fadata_rows = []
             srv.own_fadata_rows = []
             srv.planets[101]["ships"] = {"s16": 6, "s3": 25, "s1": 15}
+            srv.planets[101]["resources"][3] = 50_000
             srv.sync_planets_snapshot()
             clock.advance(610.0)
             h.api.send_command({"command": "plan", "refresh": True})

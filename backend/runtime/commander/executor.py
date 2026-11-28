@@ -8,10 +8,17 @@ import logging
 
 import requests
 
-from backend.core.action_priority import action_value_tier
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import PlannedAction
 from backend.core.redaction import format_clean_error, redact_sensitive
+from backend.runtime.commander._escape_retry import (
+    init_tick_batch_flags,
+    prepare_ready_attempt,
+    record_escape_attempt,
+    should_reserve_raid,
+    unlock_escape_retry_keys,
+    update_tick_counters,
+)
 from backend.runtime.commander._executor_hostile import prepare_urgent_tick_actions, select_tick_candidate
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
@@ -19,7 +26,6 @@ from backend.runtime.commander._executor_plan import (
     action_dedup_key,
     decode_matching_state,
     idle_shipyard_planet_ids,
-    next_build_streak,
     pick_next_ready_action,
     should_refresh_buildings_for_wait,
     sync_active_planet_economy,
@@ -169,24 +175,25 @@ def execute_tick_batch(
     after_live = False
     acted = failed_attempts = build_streak = tier1_before_raid = 0
     raid_attempted_in_tick = False
-    max_failures = max(6, max_actions * 2)
-    streak_max = max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2)))
+    max_failures, streak_max, allow_parallel, parallel_cap = init_tick_batch_flags(cfg, live, max_actions, state)
     attempted_keys: set[ActionDedupKey] = attempted_keys_ref if attempted_keys_ref is not None else set()
     built_planets: set[int] = set()
     ordered_shipyards: set[int] = set()
-    allow_parallel = bool(live and max_actions > 1 and cfg.allow_multi_planet)
-    parallel_cap = max_actions + max(0, len(state.planets))
+    escape_attempts: dict[int, tuple[ActionDedupKey, int, int, int, bool]] = {}
 
     while True:
+        unlock_escape_retry_keys(escape_attempts, state, attempted_keys)
         actions, only_parallel = prepare_urgent_tick_actions(
             state, actions, cfg, active_fsc, cur_mq, attempted_keys, acted=acted, max_actions=max_actions
         )
         if (only_parallel and (not allow_parallel or acted >= parallel_cap)) or failed_attempts >= max_failures:
             break
-        reserve_raid = (
-            not only_parallel
-            and not raid_attempted_in_tick
-            and (tier1_before_raid >= 2 or (max_actions > 1 and acted == max_actions - 1))
+        reserve_raid = should_reserve_raid(
+            only_parallel=only_parallel,
+            raid_attempted_in_tick=raid_attempted_in_tick,
+            tier1_before_raid=tier1_before_raid,
+            max_actions=max_actions,
+            acted=acted,
         )
         ready = select_tick_candidate(
             state,
@@ -202,11 +209,13 @@ def execute_tick_batch(
         )
         if ready is None:
             break
-        attempted_keys.add(action_dedup_key(ready))
-        if ready.kind == "ATTACK":
-            raid_attempted_in_tick = True
-        elif not raid_attempted_in_tick and action_value_tier(ready) == 1:
-            tier1_before_raid += 1
+        dkey_ready, pre_s, pre_sp, raid_attempted_in_tick, tier1_before_raid = prepare_ready_attempt(
+            ready,
+            state,
+            attempted_keys,
+            raid_attempted_in_tick=raid_attempted_in_tick,
+            tier1_before_raid=tier1_before_raid,
+        )
         actual_action = ready
         res_dict, sweep_blocked = _send_action_command(api, ready, live=live, acted=acted)
         if sweep_blocked is not None:
@@ -214,33 +223,34 @@ def execute_tick_batch(
             break
         if res_dict is None:
             break
-        raw_mq = res_dict.get("manual_queue")
-        if isinstance(raw_mq, list):
-            cur_mq = [x for x in raw_mq if isinstance(x, Mapping)]
-        if on_telemetry is not None:
-            on_telemetry(res_dict)
+        record_escape_attempt(escape_attempts, ready, dkey_ready, res_dict, pre_s, pre_sp)
+        cur_mq, build_streak, stop_early = update_tick_counters(
+            ready, res_dict, cur_mq, only_parallel=only_parallel, build_streak=build_streak, on_telemetry=on_telemetry
+        )
         actual_result = res_dict
         outcomes.append(res_dict)
         acted += 1
-        if not only_parallel:
-            build_streak = next_build_streak(ready, build_streak)
-        if not live or res_dict.get("captcha_gate") or res_dict.get("paused") or res_dict.get("rate_limited"):
+        if not live or stop_early:
             break
         is_probe_done = ready.kind == "ALIEN_PROBE" and bool(res_dict.get("validated"))
         if not res_dict.get("executed") and not is_probe_done:
             failed_attempts += 1
             state, actions = _handle_failed_execution(ready, res_dict, state, actions, cur_mq, active_fsc, recompute)
             continue
-        if is_probe_done:
-            after_live = True
-            actions = recompute(state, cur_mq)
-            continue
         after_live = True
-        need_par_check = allow_parallel and acted < parallel_cap
-        par_acts = actions if need_par_check else ()
-        state = _record_executed_side_effects(
-            ready, res_dict, api, state, par_acts, built_planets, ordered_shipyards, attempted_keys, acted < max_actions
-        )
+        if not is_probe_done:
+            par_acts = actions if (allow_parallel and acted < parallel_cap) else ()
+            state = _record_executed_side_effects(
+                ready,
+                res_dict,
+                api,
+                state,
+                par_acts,
+                built_planets,
+                ordered_shipyards,
+                attempted_keys,
+                acted < max_actions,
+            )
         actions = recompute(state, cur_mq)
 
     return state, actions, actual_action, actual_result, outcomes, after_live

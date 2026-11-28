@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 import re
 
 from bs4 import BeautifulSoup
 
 from backend.core.bash_arrivals import BASH_RESET_SKEW_BUFFER_SECONDS
-from backend.core.coercion import coerce_int, fmt_compact_int, safe_key
+from backend.core.coercion import coerce_int, fmt_compact_int, parse_game_int, safe_key
 from backend.core.coords import normalize_coords
 from backend.core.target_blocks import cant_be_attacked_block_seconds
 from backend.parsing._common import collapse_ws, tag_text
 from backend.parsing.models import SHIP_SLUG_BY_KEY
+
+_FLEET_SHIPS_ASSIGN_RE = re.compile(r"\bSI_TPL\.fleetShips\s*=\s*\{", re.ASCII)
+_FLEET_SHIPS_JS_ENTRY_RE = re.compile(
+    r"(?:^|[{,])\s*(?:\"([A-Za-z0-9_\[\]-]+)\"|'([A-Za-z0-9_\[\]-]+)'|([A-Za-z0-9_]+))\s*:\s*(?:\"([0-9][0-9.,]*)\"|'([0-9][0-9.,]*)'|([0-9][0-9.,]*))(?=\s*[,}])",
+    re.ASCII,
+)
+_SHIP_INPUT_NUM_RE = re.compile(r"^(?:ship_|ship\[?|s)(\d{1,3})\]?$", re.IGNORECASE | re.ASCII)
+_GAME_COUNT_TEXT_RE = re.compile(r"^\s*\d[\d.,]*\s*$", re.ASCII)
 
 _MISSION_FORBIDDEN_PATTERNS: dict[str, re.Pattern[str]] = {
     "ATTACK": re.compile(
@@ -228,3 +237,118 @@ def extract_internal_fleet_planet_coords(html: str) -> str:
         if m_fs:
             return normalize_coords(m_fs.group(1))
     return ""
+
+
+def _normalize_ship_token(raw_key: object) -> str | None:
+    txt = str(raw_key or "").strip()
+    if m := _SHIP_INPUT_NUM_RE.fullmatch(txt):
+        return f"s{int(m.group(1))}"
+    if txt.isascii() and txt.isdigit():
+        return f"s{int(txt)}"
+    return None
+
+
+def _extract_balanced_brace_object(text: str, open_idx: int, *, max_len: int = 16_384) -> str | None:
+    if open_idx < 0 or open_idx >= len(text) or text[open_idx] != "{":
+        return None
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    limit = min(len(text), open_idx + max_len)
+    for idx in range(open_idx, limit):
+        ch = text[idx]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx : idx + 1]
+    return None
+
+
+def _parse_fleet_ships_tpl_obj(raw_obj: str) -> dict[str, int] | None:
+    try:
+        loaded = json.loads(raw_obj)
+    except ValueError:
+        loaded = None
+    if isinstance(loaded, Mapping):
+        parsed: dict[str, int] = {}
+        for rk, rv in loaded.items():
+            skey = _normalize_ship_token(rk)
+            if skey is None:
+                continue
+            qty = max(0, coerce_int(rv, 0))
+            if qty > 0:
+                parsed[skey] = parsed.get(skey, 0) + qty
+        return parsed
+    stripped = raw_obj.strip()
+    if stripped in ("{}", "{ }"):
+        return {}
+    js_parsed: dict[str, int] = {}
+    matched = False
+    for m_ent in _FLEET_SHIPS_JS_ENTRY_RE.finditer(stripped):
+        raw_k = m_ent.group(1) or m_ent.group(2) or m_ent.group(3)
+        if not raw_k:
+            continue
+        matched = True
+        skey = _normalize_ship_token(raw_k)
+        if skey is None:
+            continue
+        raw_v = m_ent.group(4) or m_ent.group(5) or m_ent.group(6)
+        qty = max(0, parse_game_int(raw_v))
+        if qty > 0:
+            js_parsed[skey] = js_parsed.get(skey, 0) + qty
+    return js_parsed if matched else None
+
+
+def parse_internal_fleet_docked_ships(html: str) -> dict[str, int] | None:
+    """Parse live docked ship counts (`{'s1': 6, 's16': 74, ...}`) from `internalFleet` HTML.
+
+    Prefers `SI_TPL.fleetShips`, then falls back to `<table>` row counts adjacent to `ship_<N>`
+    inputs. Returns `None` when the HTML carries no count metadata at all (e.g. minimal mock DOMs),
+    or a dict (possibly `{}`) when counts were explicitly present.
+    """
+    if not html:
+        return None
+    if m_tpl := _FLEET_SHIPS_ASSIGN_RE.search(html):
+        if (raw_obj := _extract_balanced_brace_object(html, m_tpl.end() - 1)) is not None:
+            if (parsed := _parse_fleet_ships_tpl_obj(raw_obj)) is not None:
+                return parsed
+
+    soup = BeautifulSoup(html, "html.parser")
+    table_counts: dict[str, int] = {}
+    saw_explicit = False
+    for inp in soup.select("input"):
+        skey = _normalize_ship_token(inp.get("name"))
+        if skey is None:
+            continue
+        row = inp.find_parent("tr")
+        if row is not None:
+            cells = row.find_all("td", recursive=False) or row.find_all("td")
+            if cells:
+                lead_txt = cells[0].get_text(" ", strip=True)
+                if _GAME_COUNT_TEXT_RE.fullmatch(lead_txt):
+                    saw_explicit = True
+                    qty = max(0, parse_game_int(lead_txt))
+                    if qty > 0:
+                        table_counts[skey] = table_counts.get(skey, 0) + qty
+                    continue
+        for attr in ("data-max", "data-count", "data-available"):
+            raw_attr = inp.get(attr)
+            if raw_attr is not None and _GAME_COUNT_TEXT_RE.fullmatch(str(raw_attr)):
+                saw_explicit = True
+                qty = max(0, parse_game_int(str(raw_attr)))
+                if qty > 0:
+                    table_counts[skey] = table_counts.get(skey, 0) + qty
+                break
+    return table_counts if saw_explicit else None

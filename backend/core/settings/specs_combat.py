@@ -6,7 +6,7 @@ from backend.core.settings.schema import SettingSpec
 from backend.core.settings.specs_convoy import CONVOY_SPECS
 from backend.core.settings.specs_runtime import RUNTIME_SPECS
 from backend.core.settings.specs_slot_yardstick import SLOT_YARDSTICK_SPECS
-from backend.core.settings.specs_standing_save import STANDING_SAVE_SPECS
+from backend.core.settings.specs_standing_save import ESCAPE_FUEL_SPECS, STANDING_SAVE_SPECS
 
 COMBAT_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -349,7 +349,7 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
     ),
     SettingSpec(
         key="fleet_save_fuel_reserve_spice",
-        title="Escape Flight Spice Fuel Reserve",
+        title="Fleet Hold Fuel Headroom Reserve",
         group="combat",
         kind="int",
         default=500,
@@ -359,13 +359,15 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
         unit="Spice",
         control="number",
         bounds_label="default: 500 · >= 0 Spice",
-        summary="Planetary Spice held back as propellant before packing ESCAPE_FLIGHT cargo.",
+        summary="Minimum cargo-hold fuel headroom floor used alongside the 3% hold-headroom rule.",
         mechanics_help=(
-            "Quantity of planetary Spice held back on the origin colony before loading ESCAPE_FLIGHT "
-            "cargo holds so stationed fleets always retain sufficient propellant to launch the SAVE "
-            "flight and follow-up missions. Accepts integers of 0 or higher."
+            "Minimum Spice capacity held back inside transport, hub convoy, and planned ESCAPE_FLIGHT cargo holds "
+            "alongside the 3% capacity rule (`min(cap // 10, max(reserve, 3%))`). Separate from the planetary "
+            "pad fuel floor (`escape_fuel_pad_floor_spice`), so this can stay at 500 while the pad keeps "
+            "1.5x escape fuel. Accepts integers of 0 or higher."
         ),
     ),
+    *ESCAPE_FUEL_SPECS,
     *STANDING_SAVE_SPECS,
 )
 

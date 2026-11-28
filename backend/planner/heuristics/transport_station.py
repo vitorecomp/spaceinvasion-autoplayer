@@ -10,6 +10,7 @@ from backend.combat.flight import (
     format_station_ships_spec,
     normalize_coords,
 )
+from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
@@ -65,6 +66,18 @@ __all__ = [
     "plan_interplanet_stationing",
     "plan_interplanet_transports",
 ]
+
+
+def _compute_transport_pad_floors(
+    state: GameState,
+    normal_planets: Sequence[PlanetState],
+    cfg: StrategyConfig,
+    *,
+    now_ts: float | None,
+) -> dict[int, int]:
+    return {
+        p.planet_id: compute_planet_escape_fuel_floor(state, p, cfg, now_ts=now_ts).floor_spice for p in normal_planets
+    }
 
 
 def plan_interplanet_transports(
@@ -134,6 +147,7 @@ def plan_interplanet_transports(
         norm_prio_needs,
         plan_ctx.lendable_cost_by_pid,
         fuel_reserve,
+        pad_fuel_floors=_compute_transport_pad_floors(state, normal_planets, cfg, now_ts=now_ts),
         exclude_pids=hostile_locked_pids,
     )
     lender_loans: list[PlannedAction] = []

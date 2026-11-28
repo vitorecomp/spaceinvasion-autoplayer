@@ -174,7 +174,7 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             self.assertEqual(launch["ships"].get("s16"), 27)
             self.assertEqual(
                 launch.get("cargo"),
-                {"pig_iron": 50_000, "metal": 40_000, "kryptonite": 30_000, "spice": 79_500},
+                {"pig_iron": 50_000, "metal": 40_000, "kryptonite": 30_000, "spice": 79_000},
             )
 
     def test_e2e_harmless_recycle_transport_station_phone_only_unknown_escapes_and_cargo_priority(self) -> None:
@@ -654,11 +654,11 @@ class StarbaseSafetyE2ETests(unittest.TestCase):
             save_launch = next(f for f in srv.launched_fleets if f.get("mission") == "5")
             self.assertEqual(save_launch["origin_coords"], "02:379:04")
             self.assertEqual(save_launch["ships"], {"s4": 14, "s11": 22})
-            # Metal (9,454), Kryp (209,616), Spice (243,813) fill first; Pig iron fills only leftover 87,457!
+            # Metal (9,454), Kryp (209,616), Spice (243,313, retaining 500 escape_fuel_pad_floor) fill first; Pig iron fills remaining 87,957!
             self.assertEqual(save_launch["cargo"]["metal"], 9_454)
             self.assertEqual(save_launch["cargo"]["kryptonite"], 209_616)
-            self.assertEqual(save_launch["cargo"]["spice"], 243_813)
-            self.assertEqual(save_launch["cargo"]["pig_iron"], 87_457)
+            self.assertEqual(save_launch["cargo"]["spice"], 243_313)
+            self.assertEqual(save_launch["cargo"]["pig_iron"], 87_957)
 
             # 2. Simulate API bridge reload against the same DB mid-attack -> alert & isolation survive reload.
             pg_url = str(h.bridge.ctx.resolved_postgres_url or "")

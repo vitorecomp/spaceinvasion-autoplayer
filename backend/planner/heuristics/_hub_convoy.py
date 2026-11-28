@@ -10,6 +10,7 @@ from backend.combat.flight import (
     flight_slot_value_per_hour,
     normalize_coords,
 )
+from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import resolve_rubblefields_event_state
@@ -267,6 +268,11 @@ def plan_hub_convoys(
             continue
         if planet.planet_id in loan_blocked or normalize_coords(_safe_strategy_str(planet.coords)) in inflight_origins:
             continue
+        p_spice_floor = max(
+            limits[0],
+            compute_planet_escape_fuel_floor(state, planet, cfg, now_ts=now_ts).floor_spice,
+        )
+        p_limits = (p_spice_floor, limits[1], limits[2], limits[3])
         if (
             act := _build_colony_convoy(
                 state,
@@ -277,7 +283,7 @@ def plan_hub_convoys(
                 p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
                 p1_ships_map.get(planet.planet_id, {}),
                 raid_map.get(planet.planet_id, {}),
-                limits,
+                p_limits,
                 reserve_local_starbase=planet.planet_id in local_s16_pids,
                 loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
                 policy=policy,
@@ -332,12 +338,16 @@ def summarize_hub_convoy(
                     or _norm_planet_type(planet) == "asteroid"
                 ):
                     continue
+                p_spice_floor = max(
+                    spice_floor,
+                    compute_planet_escape_fuel_floor(state, planet, cfg, now_ts=now_ts).floor_spice,
+                )
                 surp_m, surp_k, surp_s, _kept, _lbl = _colony_surplus_and_reserve(
                     planet,
                     actions,
                     None,
                     p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
-                    spice_floor,
+                    p_spice_floor,
                     reserve_local_starbase=planet.planet_id in local_s16_pids,
                     loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_tr),
                     max_wait_seconds=reserve_max_wait_s,

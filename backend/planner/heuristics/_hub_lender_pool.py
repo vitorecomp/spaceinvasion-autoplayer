@@ -7,6 +7,7 @@ import math
 
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
+from backend.core.escape_fuel import resolve_pad_fuel_floor_spice
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, is_in_flight_fleet_job
 from backend.core.page_cost import DEFAULT_PAGE_PRICE_RES, extract_page_cost_economics
 from backend.planner._starbase_counts import STARBASE_SHIP_ID, WEAPONS_FACTORY_ID, _PlanetProto, select_hub_planet
@@ -144,13 +145,12 @@ def compute_hub_lendable_resources(
     h_vals = _res_tuple(horizon_reserve)
     cur_vals = _res_tuple(hub.resources)
     sto_vals = _res_tuple(hub.storage)
-    fuel_reserve = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
+    pad_floor = resolve_pad_fuel_floor_spice(state, hub, cfg, now_ts=now_ts, fallback_floor=500)
     lend: list[int] = []
     for idx in range(4):
         near_cap = sto_vals[idx] > 0 and (cur_vals[idx] * 100) >= (sto_vals[idx] * 85)
         cushion = 0 if near_cap else min(cur_vals[idx] // 10, 5_000)
-        extra = fuel_reserve if idx == 3 else 0
-        lend.append(max(0, cur_vals[idx] - resv[idx] - h_vals[idx] - cushion - extra))
+        lend.append(max(0, cur_vals[idx] - resv[idx] - h_vals[idx] - cushion - (pad_floor if idx == 3 else 0)))
     return Resources(*lend)
 
 

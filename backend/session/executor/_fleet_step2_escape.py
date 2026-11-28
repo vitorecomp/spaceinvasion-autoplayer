@@ -11,6 +11,7 @@ from selenium.common.exceptions import WebDriverException
 
 from backend.core import catalog
 from backend.core.coercion import parse_game_int
+from backend.core.escape_fuel import compute_planet_escape_fuel_floor, resolve_escape_fuel_settings
 from backend.core.hostile_alerts import extract_escape_resource_weights, pack_escape_cargo
 from backend.core.model import PlannedAction
 from backend.core.save_cargo import pack_save_surplus_cargo, resources_to_dict
@@ -156,16 +157,34 @@ def plan_escape_step2_cargo(
     miner_spec = catalog.safe_int((state.specs or {}).get("miner", 0), 0)
     cap = parse_step2_escape_capacity(send_html, send_soup, form_css, ships_to_send, miner_spec_level=miner_spec)
     fuel = parse_step2_escape_fuel(send_html, send_soup, default_reserve_spice=default_fuel_reserve)
+    cfg_floor, lookahead_min = resolve_escape_fuel_settings(state)
+    pad_floor = compute_planet_escape_fuel_floor(
+        state,
+        origin,
+        exclude_ships=ships_to_send,
+        configured_floor_override=cfg_floor,
+        lookahead_minutes_override=lookahead_min,
+    ).floor_spice
     if pack_full:
         packed = pack_escape_cargo(
-            live_res, cap, fuel_reserve_spice=fuel, resource_weights=extract_escape_resource_weights(state)
+            live_res,
+            cap,
+            fuel_reserve_spice=fuel,
+            pad_fuel_floor_spice=pad_floor,
+            resource_weights=extract_escape_resource_weights(state),
         )
         cargo = Resources(
             pig_iron=packed.pig_iron, metal=packed.metal, kryptonite=packed.kryptonite, spice=packed.spice
         )
         return EscapeCargoPlan("full", cargo, live_res, cap, fuel)
     if surplus_reserve is not None:
-        surplus = pack_save_surplus_cargo(live_res, surplus_reserve, cap, fuel_spice=fuel)
+        surplus = pack_save_surplus_cargo(
+            live_res,
+            surplus_reserve,
+            cap,
+            fuel_spice=fuel,
+            pad_fuel_floor_spice=pad_floor,
+        )
         cargo = Resources(pig_iron=0, metal=surplus.metal, kryptonite=surplus.kryptonite, spice=surplus.spice)
         return EscapeCargoPlan("surplus", cargo, live_res, cap, fuel, reserve=surplus_reserve)
     return EscapeCargoPlan("fuel_only", Resources(), live_res, cap, fuel)

@@ -9,7 +9,7 @@ import time
 
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
-from backend.core.model import GameState, PlanetState, PlannedAction, count_in_flight_fleets_for_planet
+from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.core.standing_save import is_standing_save_action
 from backend.planner.heuristics import AI_ALIEN_FLEET_TAG, AI_INFRA_CARGO_TAG, AI_RAID_CARGO_TAG
 from backend.runtime.bridge._browser_restart_state import note_standing_save_launched
@@ -23,7 +23,11 @@ from backend.runtime.bridge._exec_raid_record import record_executed_attack_raid
 from backend.runtime.bridge._helpers import bounded_api_str, redact_api_payload, safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
 from backend.runtime.bridge._hostile_slot_events import record_escape_blocked_no_slot
-from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
+from backend.runtime.bridge._ledgers_fleet import (
+    effective_used_fleet_slots,
+    max_fleet_slots_for_planet,
+    record_observed_fleet_slots,
+)
 from backend.runtime.bridge._ledgers_plan_eval import maybe_record_discovery_refusal_pause_event, safe_action_details
 from backend.runtime.bridge._merchant_sync import record_transmitter_merchant_activation
 from backend.runtime.bridge._save_cargo_events import record_escape_left_behind
@@ -184,29 +188,6 @@ def apply_transmitter_and_throttle_effects(
         )
 
 
-def _record_observed_fleet_slots_fallback(
-    ctx: BridgeContext, planet: PlanetState | None, available: int | None
-) -> None:
-    if planet is None or available is None or isinstance(available, bool):
-        return
-    avail_i = safe_api_int(available, -1)
-    if avail_i < 0:
-        return
-    pid_i = int(planet.planet_id)
-    b10_lvl = max(0, planet.building_level(10))
-    changed = False
-    if pid_i > 0 and ctx.observed_fleet_slots_by_pid.get(pid_i) != (b10_lvl, avail_i):
-        ctx.observed_fleet_slots_by_pid[pid_i] = (b10_lvl, avail_i)
-        changed = True
-    if b10_lvl >= 1 and avail_i in (b10_lvl, b10_lvl + 1):
-        new_off = avail_i - b10_lvl
-        if ctx.observed_fleet_slot_base_offset != new_off:
-            ctx.observed_fleet_slot_base_offset = new_off
-            changed = True
-    if changed:
-        ctx.invalidate_dashboard_cache()
-
-
 def apply_fleet_and_target_block_effects(
     ctx: BridgeContext,
     state_cache: StateCacheService,
@@ -218,12 +199,15 @@ def apply_fleet_and_target_block_effects(
     if res.action.kind not in _FLEET_KINDS:
         return
     pid_f = game_data.cap_json_int(safe_api_int(res.action.planet_id, 0))
+    eff_state = res.updated_state if res.updated_state is not None else state
     origin_p = next((p for p in (state.planets or ()) if p.planet_id == pid_f), None)
-    if res.observed_fleet_slots_available is not None:
-        if hooks.on_record_observed_fleet_slots is not None:
+    if res.observed_fleet_slots_available is not None or res.observed_fleet_slots_filled is not None:
+        if hooks.on_record_observed_fleet_slots is not None and res.observed_fleet_slots_available is not None:
             hooks.on_record_observed_fleet_slots(origin_p, res.observed_fleet_slots_available)
         else:
-            _record_observed_fleet_slots_fallback(ctx, origin_p, res.observed_fleet_slots_available)
+            record_observed_fleet_slots(ctx, origin_p, res.observed_fleet_slots_available)
+        if res.observed_fleet_slots_filled is not None:
+            record_observed_fleet_slots(ctx, origin_p, None, filled=res.observed_fleet_slots_filled, state=eff_state)
     if pid_f > 0:
         if res.executed:
             ctx.fleet_slot_cooldown_until.pop(pid_f, None)
@@ -234,9 +218,19 @@ def apply_fleet_and_target_block_effects(
                 ctx.fleet_slot_cooldown_until[pid_f] = time.monotonic() + cd_dur_s
                 if res.action.kind == "ESCAPE_FLIGHT" and not is_standing_save_action(res.action):
                     phys_s = max_fleet_slots_for_planet(ctx, origin_p)
-                    used_s = count_in_flight_fleets_for_planet(state, origin_p) if origin_p is not None else phys_s
+                    used_s = effective_used_fleet_slots(ctx, state, origin_p) if origin_p is not None else phys_s
+                    obs_f = (
+                        safe_api_int(res.observed_fleet_slots_filled, -1)
+                        if res.observed_fleet_slots_filled is not None
+                        else -1
+                    )
                     record_escape_blocked_no_slot(
-                        ctx, state, planet=origin_p, slots_used=max(used_s, phys_s), slots_max=phys_s, stage="execute"
+                        ctx,
+                        state,
+                        planet=origin_p,
+                        slots_used=max(used_s, obs_f, phys_s),
+                        slots_max=phys_s,
+                        stage="execute",
                     )
 
     sync_target_block_and_debris(ctx, state_cache, state, res)

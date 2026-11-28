@@ -126,6 +126,7 @@ class StrategyConfig:
     allow_fleet_research: bool = True
     research_urplasma_lab_share: float = 0.30
     research_max_idle_minutes: float = 10.0
+    research_lab_upgrade_defer_hours: float = 24.0
     allow_shipyard: bool = True
     allow_multi_planet: bool = True
     allow_fleetsave: bool = False
@@ -180,6 +181,8 @@ class StrategyConfig:
     hub_lender_convoy_cooldown_seconds: int = 3600
     hub_lender_reserve_mode: str = "binding"
     fleet_save_fuel_reserve_spice: int = 500
+    escape_fuel_pad_floor_spice: int = 500
+    escape_fuel_lookahead_minutes: int = 60
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60
     tick_build_streak_max: int = 2

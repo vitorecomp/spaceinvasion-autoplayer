@@ -3177,7 +3177,9 @@ class TestStrategyPlanner(unittest.TestCase):
 
         # 2. allow_transport=True respects donor P1 reserve (<=10k pig_iron), 85% dest storage cap,
         #    Spice fuel reserve (>=2,500 kept on donor), AND tops up spare cargo to optimize the trip!
-        cfg_on = StrategyConfig(allow_transport=True, fleet_save_fuel_reserve_spice=2500)
+        cfg_on = StrategyConfig(
+            allow_transport=True, fleet_save_fuel_reserve_spice=2500, escape_fuel_pad_floor_spice=2500
+        )
         tr_on = plan_interplanet_transports(st, cfg_on, [shortfall_build, donor_reserve_act])
         self.assertEqual(len(tr_on), 1)
         act = tr_on[0]

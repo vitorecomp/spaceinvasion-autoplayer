@@ -7,6 +7,7 @@ import re
 
 from backend.core import catalog
 from backend.core.coords import normalize_coords
+from backend.core.escape_fuel import resolve_escape_fuel_settings
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
 from backend.core.raid_ships import raid_hulls_to_send
@@ -15,6 +16,7 @@ from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_h
 from backend.parsing.fleet_page import parse_station_ships_spec
 from backend.parsing.models import GameState, PlanetState, Resources
 from backend.session.executor._cargo_spec import fleet_cargo_capacity, select_transport_ships
+from backend.session.executor._escape_fuel_ops import apply_transport_pad_floor
 from backend.session.executor._types import ExecutionResult, safe_str
 from backend.session.executor.fleet_dispatch import to_parsing_resources
 
@@ -170,22 +172,14 @@ def compute_transport_cargo_and_ships(
     raw_cost = action.cost
     req_cargo = to_parsing_resources(raw_cost) if isinstance(raw_cost, (Resources, ModelResources)) else Resources()
     if req_cargo is None or req_cargo.is_zero():
-        return (
-            None,
-            {},
-            ExecutionResult(
-                executed=False,
-                dry_run=False,
-                action=action,
-                message="Aborted: Transport cargo is zero.",
-            ),
-        )
+        return None, {}, ExecutionResult(False, False, action, "Aborted: Transport cargo is zero.")
+    cfg_floor, lookahead_min = resolve_escape_fuel_settings(state)
     fuel_reserve = 500
     safe_cargo = Resources(
         pig_iron=min(max(0, req_cargo.pig_iron), max(0, origin.resources.pig_iron)),
         metal=min(max(0, req_cargo.metal), max(0, origin.resources.metal)),
         kryptonite=min(max(0, req_cargo.kryptonite), max(0, origin.resources.kryptonite)),
-        spice=min(max(0, req_cargo.spice), max(0, origin.resources.spice - fuel_reserve)),
+        spice=min(max(0, req_cargo.spice), max(0, origin.resources.spice - cfg_floor)),
     )
     total_units = safe_cargo.pig_iron + safe_cargo.metal + safe_cargo.kryptonite + safe_cargo.spice
     if total_units <= 0:
@@ -193,10 +187,7 @@ def compute_transport_cargo_and_ships(
             None,
             {},
             ExecutionResult(
-                executed=False,
-                dry_run=False,
-                action=action,
-                message=f"Aborted: insufficient surplus resources on [{origin.coords}] to transport.",
+                False, False, action, f"Aborted: insufficient surplus resources on [{origin.coords}] to transport."
             ),
         )
     miner_spec = catalog.safe_int((state.specs or {}).get("miner", 0), 0)
@@ -204,28 +195,36 @@ def compute_transport_cargo_and_ships(
     if reason_s.startswith("Hub convoy:") or "[Explicit hulls:" in reason_s:
         req_ships = parse_station_ships_spec(reason_s)
         ships_to_send = {
-            k: min(cnt, max(0, catalog.safe_int(origin.ships.get(k, 0), 0)))
+            k: cnt_ok
             for k, cnt in req_ships.items()
-            if min(cnt, max(0, catalog.safe_int(origin.ships.get(k, 0), 0))) > 0
+            if (cnt_ok := min(cnt, max(0, catalog.safe_int(origin.ships.get(k, 0), 0)))) > 0
         }
     else:
         ships_to_send = select_transport_ships(
             transport_hulls_available(origin.ships), total_units + fuel_reserve, miner_spec_level=miner_spec
         )
     if not ships_to_send:
-        return (
-            None,
-            {},
-            ExecutionResult(
-                executed=False,
-                dry_run=False,
-                action=action,
-                message=(
-                    f"Aborted: no cargo hulls stationed on [{origin.coords}] (Small or Large transports, "
-                    f"Transmitters, or Recyclers above the reserve of {RECYCLER_TRANSPORT_RESERVE})."
-                ),
-            ),
+        msg = (
+            f"Aborted: no cargo hulls stationed on [{origin.coords}] (Small or Large transports, "
+            f"Transmitters, or Recyclers above the reserve of {RECYCLER_TRANSPORT_RESERVE})."
         )
+        return None, {}, ExecutionResult(False, False, action, msg)
+    safe_cargo, ships_to_send, pad_err = apply_transport_pad_floor(
+        state,
+        origin,
+        action,
+        req_cargo,
+        safe_cargo,
+        ships_to_send,
+        cfg_floor=cfg_floor,
+        lookahead_min=lookahead_min,
+        fuel_reserve=fuel_reserve,
+        miner_spec=miner_spec,
+        reason_s=reason_s,
+    )
+    if pad_err is not None:
+        return None, {}, pad_err
+    total_units = safe_cargo.pig_iron + safe_cargo.metal + safe_cargo.kryptonite + safe_cargo.spice
     cap = fleet_cargo_capacity(ships_to_send, miner_spec_level=miner_spec)
     hold_fuel_buf = min(cap // 10, max(fuel_reserve, int(cap * 0.03))) if cap > 0 else 0
     effective_cap = max(0, cap - hold_fuel_buf)

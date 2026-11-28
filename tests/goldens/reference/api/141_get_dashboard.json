@@ -40,6 +40,8 @@
     "combat_safety_margin": 1.4,
     "discovery_max_scan_age_hours": 24,
     "discovery_spies_per_hour": 10,
+    "escape_fuel_lookahead_minutes": 60,
+    "escape_fuel_pad_floor_spice": 500,
     "event_calendar_enabled": true,
     "fleet_research_targets": {},
     "fleet_save_fuel_reserve_spice": 500,
@@ -103,6 +105,7 @@
     "raid_min_loot_spice_eq": 2500.0,
     "recycle_hit_price_enabled": true,
     "recycle_min_res_per_hour": 0.0,
+    "research_lab_upgrade_defer_hours": 24.0,
     "research_max_idle_minutes": 10.0,
     "research_urplasma_lab_share": 0.3,
     "reserved_spy_slots": 2,
@@ -496,6 +499,8 @@
     "combat_safety_margin": 1.4,
     "discovery_max_scan_age_hours": 24,
     "discovery_spies_per_hour": 10,
+    "escape_fuel_lookahead_minutes": 60,
+    "escape_fuel_pad_floor_spice": 500,
     "event_calendar_enabled": true,
     "fleet_research_targets": {},
     "fleet_save_fuel_reserve_spice": 500,
@@ -559,6 +564,7 @@
     "raid_min_loot_spice_eq": 2500.0,
     "recycle_hit_price_enabled": true,
     "recycle_min_res_per_hour": 0.0,
+    "research_lab_upgrade_defer_hours": 24.0,
     "research_max_idle_minutes": 10.0,
     "research_urplasma_lab_share": 0.3,
     "reserved_spy_slots": 2,
@@ -669,8 +675,8 @@
      "cost": {
       "kryptonite": 70487,
       "metal": 96000,
-      "pig_iron": 71961,
-      "spice": 30500
+      "pig_iron": 72461,
+      "spice": 30000
      },
      "duration_seconds": 0.0,
      "duration_text": "Instant",
@@ -694,7 +700,7 @@
      "planet_id": 20001,
      "planet_name": "Golden Prime",
      "priority": "P0",
-     "reason": "Packed PigIron=71,961, Metal=96,000, Krypt=70,487, Spice=30,500 into 63 ships",
+     "reason": "Packed PigIron=72,461, Metal=96,000, Krypt=70,487, Spice=30,000 into 63 ships",
      "status": "ready",
      "target_id": null,
      "target_level": null,
@@ -6575,6 +6581,8 @@
    "combat_safety_margin": 1.4,
    "discovery_max_scan_age_hours": 24,
    "discovery_spies_per_hour": 10,
+   "escape_fuel_lookahead_minutes": 60,
+   "escape_fuel_pad_floor_spice": 500,
    "event_calendar_enabled": true,
    "fleet_research_targets": {},
    "fleet_save_fuel_reserve_spice": 500,
@@ -6638,6 +6646,7 @@
    "raid_min_loot_spice_eq": 2500.0,
    "recycle_hit_price_enabled": true,
    "recycle_min_res_per_hour": 0.0,
+   "research_lab_upgrade_defer_hours": 24.0,
    "research_max_idle_minutes": 10.0,
    "research_urplasma_lab_share": 0.3,
    "reserved_spy_slots": 2,
@@ -8052,8 +8061,8 @@
     "cost": {
      "kryptonite": 70487,
      "metal": 96000,
-     "pig_iron": 71961,
-     "spice": 30500
+     "pig_iron": 72461,
+     "spice": 30000
     },
     "duration_seconds": 0.0,
     "duration_text": "Instant",
@@ -8072,7 +8081,7 @@
     "planet_id": 20001,
     "planet_name": "Golden Prime",
     "priority": "P0",
-    "reason": "Packed PigIron=71,961, Metal=96,000, Krypt=70,487, Spice=30,500 into 63 ships",
+    "reason": "Packed PigIron=72,461, Metal=96,000, Krypt=70,487, Spice=30,000 into 63 ships",
     "target_id": null,
     "target_level": null,
     "target_name": "Save -> 03:120:11",
@@ -11898,6 +11907,8 @@
      "today_day_key": "2023-11-14",
      "total_activations": 0
     },
+    "escape_fuel_lookahead_minutes": 60,
+    "escape_fuel_pad_floor_spice": 500,
     "event_calendar": {
      "active_end": null,
      "active_event": null,
@@ -11907,6 +11918,7 @@
      "has_boost": false,
      "unknown_rows": []
     },
+    "fleet_save_fuel_reserve_spice": 500,
     "history": [],
     "hostile_watch_first_rem_by_key": {
      "ATTACK||03:120:07": 0.0
@@ -12005,6 +12017,15 @@
     "per_target": {},
     "program_phase_latched": true,
     "raid_shortfalls": [],
+    "recent_hostile_alert_events": [
+     {
+      "first_seen_ts": 1700000060.0,
+      "planet_coords": "03:120:07",
+      "planet_id": 20001,
+      "target_coords": "03:120:07",
+      "ts": 1700000060.0
+     }
+    ],
     "refusal_cap": {
      "cap_expires_ts": 0.0,
      "cap_planets": null,

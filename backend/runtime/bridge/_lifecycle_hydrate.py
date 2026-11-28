@@ -111,6 +111,22 @@ def hydrate_timers_and_slots(
                 if b10_v >= 0 and av_v >= 0:
                     ctx.observed_fleet_slots_by_pid[pid_i] = (b10_v, av_v)
 
+    raw_obs_filled = rt.get("observed_fleet_slots_filled_by_pid")
+    if isinstance(raw_obs_filled, Mapping):
+        for raw_pid_s, raw_tri in raw_obs_filled.items():
+            pid_i = safe_api_int(raw_pid_s, 0)
+            if (
+                pid_i > 0
+                and isinstance(raw_tri, Sequence)
+                and not isinstance(raw_tri, (str, bytes))
+                and len(raw_tri) == 3
+            ):
+                fl_v = safe_api_int(raw_tri[0], -1)
+                ps_v = safe_api_int(raw_tri[1], -1)
+                ts_v = safe_api_float(raw_tri[2], 0.0)
+                if fl_v >= 0 and ps_v >= 0 and ts_v > 0.0 and 0.0 <= (now_wall - ts_v) <= 1800.0:
+                    ctx.observed_fleet_slots_filled_by_pid[pid_i] = (fl_v, ps_v, ts_v)
+
     def _wall_to_mono(wall_key: str) -> float:
         wv = safe_api_float(rt.get(wall_key, 0.0), 0.0)
         if wv <= 0.0:
