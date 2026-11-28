@@ -137,8 +137,9 @@ def resolve_cached_plan_for_dashboard(
         now_wall=now_wall,
     )
     plan_state_in = display_state if display_state is not None else dash_state
-    if not refresh and ctx.dash_plan_cache_val is not None and safe_sig_eq(ctx.dash_plan_cache_key, plan_key):
-        cached_acts, opt_summary, cached_early = ctx.dash_plan_cache_val
+    cached_plan_key, cached_plan_val = ctx.dash_plan_cache_key, ctx.dash_plan_cache_val
+    if not refresh and cached_plan_val is not None and safe_sig_eq(cached_plan_key, plan_key):
+        cached_acts, opt_summary, cached_early = cached_plan_val
         if cached_early:
             ctx.last_early_transport_needs = {int(k): dict(v) for k, v in cached_early.items()}
             ctx.last_early_transport_needs_sig = id(plan_state_in)
@@ -214,7 +215,7 @@ def resolve_cached_static_for_dashboard(
         estimate_planet_hourly_economy,
         attach_combat_planner_summaries,
     )
-    if ctx.dash_static_cache_json is None or not safe_sig_eq(ctx.dash_static_cache_key, static_key):
+    if (static_json := ctx.dash_static_cache_json) is None or not safe_sig_eq(ctx.dash_static_cache_key, static_key):
         rank_samples_snap = list(ctx.rank_samples)
         ranking = build_ranking_evolution(display_state, rank_samples_snap) if display_state is not None else None
         buildings_eta = build_buildings_eta(display_state) if display_state is not None else None
@@ -251,8 +252,9 @@ def resolve_cached_static_for_dashboard(
         )
         ctx.dash_cache_state_ref = ctx.last_state
         ctx.dash_static_cache_key = static_key
-        ctx.dash_static_cache_json = json.dumps(static_clean, allow_nan=False)
-    loaded = json.loads(ctx.dash_static_cache_json)
+        static_json = json.dumps(static_clean, allow_nan=False)
+        ctx.dash_static_cache_json = static_json
+    loaded = json.loads(static_json)
     return dict(loaded) if isinstance(loaded, Mapping) else {}
 
 
@@ -297,7 +299,7 @@ def resolve_cached_action_graph_for_dashboard(
         tuple(actions),
         build_action_graph,
     )
-    if ctx.dash_ag_cache_json is None or not safe_sig_eq(ctx.dash_ag_cache_key, ag_key):
+    if (ag_cache_str := ctx.dash_ag_cache_json) is None or not safe_sig_eq(ctx.dash_ag_cache_key, ag_key):
         eff_state = display_state if display_state is not None else dash_state
         if hooks.on_serialize_action is not None:
             fn_ser = hooks.on_serialize_action
@@ -326,8 +328,9 @@ def resolve_cached_action_graph_for_dashboard(
         }
         ctx.dash_cache_state_ref = ctx.last_state
         ctx.dash_ag_cache_key = ag_key
-        ctx.dash_ag_cache_json = json.dumps(ag_clean, allow_nan=False)
-    loaded = json.loads(ctx.dash_ag_cache_json)
+        ag_cache_str = json.dumps(ag_clean, allow_nan=False)
+        ctx.dash_ag_cache_json = ag_cache_str
+    loaded = json.loads(ag_cache_str)
     return dict(loaded) if isinstance(loaded, Mapping) else {}
 
 
