@@ -21,8 +21,13 @@ from backend.session.http_pools import (
     configure_http_session_pools as _configure_http_session_pools,
 )
 
+DEFAULT_API_TIMEOUT_S: float = 30.0
+DEFAULT_COMMAND_TIMEOUT_S: float = 180.0
+DEFAULT_STATUS_TIMEOUT_S: float = 15.0
+DEFAULT_CONNECT_TIMEOUT_S: float = 5.0
 
-def _safe_api_timeout(raw: Any, default: float = 30.0) -> float:
+
+def _safe_api_timeout(raw: Any, default: float = DEFAULT_API_TIMEOUT_S) -> float:
     if raw is None or isinstance(raw, (bool, Mapping, list, tuple, set, frozenset)):
         return default
     if isinstance(raw, (bytes, bytearray)):
@@ -57,11 +62,26 @@ def _safe_client_text(
 class GameApiClient:
     """Thin HTTP client for the SpaceInvasion local Game API (`127.0.0.1:8787`)."""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:8787", timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8787",
+        timeout: float = DEFAULT_API_TIMEOUT_S,
+        *,
+        command_timeout: float | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
-        self.timeout = _safe_api_timeout(timeout, 30.0)
+        self.timeout = _safe_api_timeout(timeout, DEFAULT_API_TIMEOUT_S)
+        self.command_timeout = (
+            _safe_api_timeout(command_timeout, max(self.timeout, DEFAULT_COMMAND_TIMEOUT_S))
+            if command_timeout is not None
+            else self.timeout
+        )
         self._session = requests.Session()
         _configure_http_session_pools(self._session)
+
+    def _endpoint_timeout(self, read_timeout: float) -> tuple[float, float]:
+        eff_read = max(0.05, float(read_timeout))
+        return (min(DEFAULT_CONNECT_TIMEOUT_S, eff_read), eff_read)
 
     def close(self) -> None:
         _close_http_session(self._session)
@@ -73,18 +93,20 @@ class GameApiClient:
         self.close()
 
     def health(self) -> dict[str, Any]:
-        resp = self._session.get(f"{self.base_url}/health", timeout=self.timeout)
+        status_t = min(DEFAULT_STATUS_TIMEOUT_S, self.timeout)
+        resp = self._session.get(f"{self.base_url}/health", timeout=self._endpoint_timeout(status_t))
         return self._decode(resp)
 
     def get_bot_control(self) -> dict[str, Any]:
-        resp = self._session.get(f"{self.base_url}/bot_status", timeout=self.timeout)
+        status_t = min(DEFAULT_STATUS_TIMEOUT_S, self.timeout)
+        resp = self._session.get(f"{self.base_url}/bot_status", timeout=self._endpoint_timeout(status_t))
         return self._decode(resp)
 
     def get_state(self, *, include_buildings: bool = True) -> GameState:
         flag = "1" if include_buildings else "0"
         resp = self._session.get(
             f"{self.base_url}/state?include_buildings={flag}",
-            timeout=self.timeout,
+            timeout=self._endpoint_timeout(self.timeout),
         )
         data = self._decode(resp)
         return game_state_from_dict(data)
@@ -93,7 +115,7 @@ class GameApiClient:
         resp = self._session.post(
             f"{self.base_url}/command",
             json=payload,
-            timeout=self.timeout,
+            timeout=self._endpoint_timeout(self.command_timeout),
         )
         return self._decode(resp)
 
@@ -116,7 +138,7 @@ class GameApiClient:
             resp = self._session.post(
                 f"{self.base_url}/command",
                 json=payload,
-                timeout=min(5.0, self.timeout),
+                timeout=self._endpoint_timeout(min(5.0, self.timeout)),
             )
             _close_http_response(resp)
         except requests.RequestException:
