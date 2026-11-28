@@ -17,12 +17,19 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     redact_api_payload,
-    safe_api_float,
     safe_api_int,
 )
-from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
-from backend.runtime.bridge._ledgers_universe import effective_max_planets
+from backend.runtime.bridge._planner_jobs_ai_exec import (
+    bootstrap_config_optimizer_for_ai as _bootstrap_co_exec,
+)
+from backend.runtime.bridge._planner_jobs_ai_exec import (
+    run_ai_inline,
+    run_ai_subprocess,
+)
+from backend.runtime.bridge._planner_jobs_ai_exec import (
+    sync_solar_params as _sync_solar_params,
+)
 from backend.runtime.bridge._planner_jobs_co_runner import WORKER_ERRORS
 from backend.runtime.bridge._planner_jobs_handoff import (
     handoff_trigger_base,
@@ -40,8 +47,7 @@ from backend.runtime.bridge._planner_jobs_lifecycle import (
     update_job_progress,
 )
 from backend.runtime.bridge._planner_jobs_persist import (
-    persist_ai_planner_result,
-    persist_config_optimizer_result,
+    persist_config_optimizer_result as persist_config_optimizer_result,
 )
 from backend.runtime.bridge._planner_jobs_state import (
     get_active_ai_planner,
@@ -61,6 +67,9 @@ from backend.session.client import RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
 _REFRESH_ERRORS: tuple[type[Exception], ...] = (SpaceInvasionAuthError, *BRIDGE_RUNTIME_ERRORS)
+_REAL_RUN_AI_PLANNER = ai_mod.run_ai_planner
+_REAL_COMPUTE_ATTACK_TELEMETRY = ai_mod.compute_attack_telemetry
+_REAL_RUN_CONFIG_OPTIMIZER = co_mod.run_config_optimizer
 
 
 def _maybe_refresh_live_state_for_ai(
@@ -110,23 +119,6 @@ def _maybe_refresh_live_state_for_ai(
                 )
 
 
-def _sync_solar_params(target: dict[str, object], cfg: object) -> None:
-    from backend.core.catalog.solar_power import SolarConfigLike, resolve_solar_params
-    from backend.planner.config_optimizer._solar_co import SOLAR_OPT_PARAM_KEYS
-
-    if not isinstance(cfg, SolarConfigLike):
-        return
-    solar = resolve_solar_params(cfg)
-    if solar.mode == "off":
-        for key in SOLAR_OPT_PARAM_KEYS:
-            target.pop(key, None)
-        return
-    target["solar_cells_mode"] = solar.mode
-    target["solar_cells_trial_planet_id"] = solar.trial_planet_id
-    target["solar_vs_fusion_cost_ratio"] = solar.vs_fusion_cost_ratio
-    target["solar_cells_max_per_planet"] = solar.max_per_planet
-
-
 def bootstrap_config_optimizer_for_ai(
     ctx: BridgeContext,
     display_state: GameState,
@@ -138,52 +130,18 @@ def bootstrap_config_optimizer_for_ai(
     base_params: Mapping[str, object],
     progress_cb: Callable[[str, float], None] | None = None,
 ) -> tuple[int, dict[str, object]]:
-    co_params: dict[str, object] = dict(co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS)
-    co_params["max_planets"] = effective_max_planets(ctx, cfg=cfg)
-    _sync_solar_params(co_params, cfg)
-    co_params["pad_generic_colonies"] = bool(base_params.get("pad_generic_colonies", False))
-    co_params["reserved_floors_by_planet"] = reserved_floors
-    co_params["planet_names"] = dict(custom_names)
-    co_params["custom_planet_names"] = dict(custom_names)
-    co_params["catalogue_grid_size"] = min(safe_api_int(co_params.get("catalogue_grid_size", 25000), 25000), 4000)
-    co_params["ga_population_size"] = min(safe_api_int(co_params.get("ga_population_size", 200), 200), 32)
-    co_params["ga_generations"] = min(safe_api_int(co_params.get("ga_generations", 150), 150), 24)
-    t_co = time.monotonic()
-    if progress_cb is not None:
-        co_res = co_mod.run_config_optimizer(
-            display_state, universe_research_max=uni_max, params=co_params, progress_cb=progress_cb
-        )
-    else:
-        co_res = co_mod.run_config_optimizer(display_state, universe_research_max=uni_max, params=co_params)
-    co_elapsed = round((time.monotonic() - t_co) * 1000.0, 2)
-    run_id = persist_config_optimizer_result(
+    """Delegate CO bootstrap while keeping `_planner_jobs_ai_runner` patch points intact."""
+    return _bootstrap_co_exec(
         ctx,
-        co_res,
-        params=co_params,
+        display_state,
+        uni_max=uni_max,
         reserved_floors=reserved_floors,
-        trigger_source="auto_for_ai_planner",
-        elapsed_ms=co_elapsed,
+        custom_names=custom_names,
+        cfg=cfg,
+        base_params=base_params,
+        progress_cb=progress_cb,
+        persist_co_fn=persist_config_optimizer_result,
     )
-    return run_id, dict(co_res)
-
-
-def _compute_ai_telemetry(
-    display_state: GameState,
-    raid_rows: Sequence[Mapping[str, object]],
-    message_rows: Sequence[Mapping[str, object]],
-    realized_loot: Mapping[str, object] | None,
-) -> Mapping[str, object]:
-    if realized_loot is not None:
-        raw_hl = realized_loot.get("hourly_loot")
-        hl_map = dict(raw_hl) if isinstance(raw_hl, Mapping) else None
-        return ai_mod.compute_attack_telemetry(
-            raid_rows,
-            message_rows,
-            state=display_state,
-            realized_hourly_loot=hl_map,
-            realized_missions_per_hour=safe_api_float(realized_loot.get("missions_per_hour"), 0.0),
-        )
-    return ai_mod.compute_attack_telemetry(raid_rows, message_rows, state=display_state)
 
 
 def _run_ai_planner_worker(
@@ -204,55 +162,54 @@ def _run_ai_planner_worker(
     message_rows: Sequence[Mapping[str, object]],
     realized_loot: Mapping[str, object] | None,
     trigger_source: str,
+    sync: bool = True,
     on_publish_snapshot: Callable[[], None] | None,
     outcome: dict[str, object],
 ) -> None:
     def _progress(phase: str, pct: float) -> None:
         update_job_progress(ctx, kind="ai_planner", job_id=job_id, started_ts=started_ts, phase=phase, pct=pct)
 
-    eff_target, eff_co_run_id = target_config, config_run_id
     handoff_base = (
         handoff_trigger_base(trigger_source) if str(trigger_source or "").startswith("auto_replan:") else None
+    )
+    use_subprocess = (
+        not sync
+        and ai_mod.run_ai_planner is _REAL_RUN_AI_PLANNER
+        and ai_mod.compute_attack_telemetry is _REAL_COMPUTE_ATTACK_TELEMETRY
+        and (target_config is not None or co_mod.run_config_optimizer is _REAL_RUN_CONFIG_OPTIMIZER)
     )
     t0 = time.monotonic()
     try:
         ensure_planner_not_closed(ctx)
-        if eff_target is None:
-            _progress("config_optimizer_bootstrap", 5.0)
-            eff_co_run_id, eff_target = bootstrap_config_optimizer_for_ai(
-                ctx,
-                display_state,
-                uni_max=uni_max,
-                reserved_floors=reserved_floors,
-                custom_names=custom_names,
-                cfg=cfg,
-                base_params=base_params,
-                progress_cb=lambda _p, _pct: ensure_planner_not_closed(ctx),
-            )
-            ensure_planner_not_closed(ctx)
-        _progress("attack_telemetry", 10.0)
-        telemetry = _compute_ai_telemetry(display_state, raid_rows, message_rows, realized_loot)
-        ai_kw: dict[str, object] = {"attack_telemetry": telemetry, "params": base_params, "progress_cb": _progress}
-        if supports_kwarg(ai_mod.run_ai_planner, "starbase_config"):
-            ai_kw["starbase_config"] = cfg
-        res = ai_mod.run_ai_planner(display_state, eff_target, **ai_kw)  # type: ignore[arg-type]
-        ensure_planner_not_closed(ctx)
-        elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
-        run_id = persist_ai_planner_result(
+        exec_fn = run_ai_subprocess if use_subprocess else run_ai_inline
+        run_id, res, elapsed_ms = exec_fn(
             ctx,
-            res,
-            config_run_id=eff_co_run_id,
-            params=persisted_params,
-            trigger_source=str(trigger_source or "manual"),
-            elapsed_ms=elapsed_ms,
-            on_publish_snapshot=None,
+            job_id=job_id,
+            display_state=display_state,
+            target_config=target_config,
+            config_run_id=config_run_id,
+            uni_max=uni_max,
+            reserved_floors=reserved_floors,
+            custom_names=custom_names,
+            cfg=cfg,
+            base_params=base_params,
+            persisted_params=persisted_params,
+            raid_rows=raid_rows,
+            message_rows=message_rows,
+            realized_loot=realized_loot,
+            trigger_source=trigger_source,
+            started_mono=t0,
+            progress_cb=_progress,
+            bootstrap_fn=bootstrap_config_optimizer_for_ai,
         )
         final_job, closed_now = finish_job_record(
             ctx, kind="ai_planner", job_id=job_id, elapsed_ms=elapsed_ms, run_id=run_id
         )
         if handoff_base is not None and not closed_now:
             reset_auto_handoff_failures(ctx)
-        outcome["result"], outcome["run_id"], outcome["job"] = res, run_id, final_job
+        if res is not None:
+            outcome["result"] = res
+        outcome["run_id"], outcome["job"] = run_id, final_job
         if on_publish_snapshot is not None and not closed_now:
             on_publish_snapshot()
     except PlannerJobCancelledError as exc:
@@ -332,6 +289,12 @@ def start_ai_planner_job(
         custom_names = names.get_custom_planet_names_locked()
         display_state = names.apply_custom_planet_names_to_state(snap_state, custom_names) or snap_state
         active_co = get_active_config_optimizer(ctx)
+        if override_config_run_id is not None and override_config_result is None and ctx.db is not None:
+            active_run_id = safe_api_int(active_co.get("run_id") if isinstance(active_co, Mapping) else None, 0)
+            if active_run_id != int(override_config_run_id):
+                by_id = ctx.db.get_config_optimizer_run(int(override_config_run_id))
+                if by_id is not None:
+                    active_co = by_id
         active_ai = get_active_ai_planner(ctx)
         raid_rows, message_rows = snapshot_attack_history(ctx, ledgers)
         uni_max = snapshot_universe_research_max_map(state_cache, snap_state)
@@ -374,6 +337,7 @@ def start_ai_planner_job(
             message_rows=message_rows,
             realized_loot=realized_loot,
             trigger_source=trigger_source,
+            sync=sync,
             on_publish_snapshot=on_publish_snapshot,
             outcome=outcome,
         )
