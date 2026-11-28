@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import replace
+import logging
+
+import requests
 
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
@@ -14,16 +18,20 @@ from backend.core.hostile_alerts import (
     resolve_hostile_locked_planet_ids,
 )
 from backend.core.hostile_fast import has_active_hostile_attack
-from backend.core.model import FleetAlert, GameState, PlannedAction
+from backend.core.model import FleetAlert, GameState, PlannedAction, game_state_from_dict
+from backend.core.redaction import format_clean_error
 from backend.core.standing_save import is_standing_save_action
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
+from backend.runtime.commander_client import GameApiError
+
+_LOGGER = logging.getLogger("backend.runtime.commander")
 
 LOCKED_FLEET_KINDS: frozenset[str] = frozenset(
     {"ATTACK", "ALIEN_ATTACK", "RECYCLE", "SPY", "TRANSPORT", "STATION", "COLONIZE", "EXPEDITION", "TRANSFER"}
 )
 HOME_REFRESH_RETURN_KINDS: frozenset[str] = frozenset({"SPY", "RECYCLE", "COLONIZE", "CLAIM_TUTORIAL"})
 _HOME_ALERT_COOLDOWN_S: float = 30.0
-_HOME_SPY_WATCH_COOLDOWN_S: float = 60.0
+_HOME_SPY_WATCH_COOLDOWN_S: float = 150.0
 _HOME_STARBASE_COOLDOWN_S: float = 300.0
 _HOME_DEFAULT_COOLDOWN_S: float = 600.0
 
@@ -201,7 +209,7 @@ def prepare_urgent_tick_actions(
 
 
 def home_observation_cooldown_seconds(state: GameStateCmdLike, *, enemy_spy_watch_active: bool = False) -> float:
-    """Return `internalHome` polling cadence matching bridge state-freshness guards."""
+    """Return mid-batch ``internalHome`` polling cadence (30s alert, 150s enemy SPY watch, 300s starbases, 600s default)."""
     if has_hostile_attack_in_state(state):
         return _HOME_ALERT_COOLDOWN_S
     if enemy_spy_watch_active:
@@ -223,6 +231,26 @@ def initial_home_check_mono(
         return batch_start_mono
     cooldown = home_observation_cooldown_seconds(state, enemy_spy_watch_active=enemy_spy_watch_active)
     return batch_start_mono if home_obs_age_s >= cooldown else batch_start_mono - home_obs_age_s
+
+
+def _apply_home_check_response(state: GameStateCmdLike, home_res: Mapping[str, object]) -> GameStateCmdLike:
+    if not isinstance(state, GameState):
+        return state
+    has_alerts = "fleet_alerts" in home_res
+    has_queues = "active_queues" in home_res
+    decoded = game_state_from_dict(
+        {
+            "fleet_alerts": home_res.get("fleet_alerts") if has_alerts else (),
+            "active_queues": home_res.get("active_queues") if has_queues else (),
+        }
+    )
+    next_alerts = decoded.fleet_alerts if has_alerts else state.fleet_alerts
+    next_queues = decoded.active_queues if has_queues else state.active_queues
+    next_pid = state.active_planet_id
+    obs_pid = coerce_int(home_res.get("observed_active_planet_id"), 0)
+    if obs_pid > 0 and any(p.planet_id == obs_pid for p in state.planets):
+        next_pid = obs_pid
+    return replace(state, fleet_alerts=next_alerts, active_queues=next_queues, active_planet_id=next_pid)
 
 
 def should_reserve_raid(
@@ -288,10 +316,21 @@ def select_batch_candidate_with_home_refresh(
     cooldown = home_observation_cooldown_seconds(state, enemy_spy_watch_active=enemy_spy_watch_active)
     if (monotonic_fn() - last_home_mono) < cooldown:
         return state, actions, ready, last_home_mono
-    refreshed = api.get_state(include_buildings=False)
+    try:
+        home_res = api.send_command({"command": "home_check"})
+    except (requests.RequestException, GameApiError) as exc:
+        _LOGGER.warning("[CMD] Mid-batch home_check failed: %s", format_clean_error(exc))
+        raise
+    if not isinstance(home_res, Mapping) or not bool(home_res.get("ok")):
+        err_msg = (
+            str(home_res.get("error") or "home_check returned an error response.")
+            if isinstance(home_res, Mapping)
+            else "home_check returned an unexpected non-mapping response."
+        )
+        _LOGGER.warning("[CMD] Mid-batch home_check failed: %s", format_clean_error(err_msg))
+        raise GameApiError(err_msg)
     next_home_mono = monotonic_fn()
-    if not isinstance(refreshed, GameStateCmdLike):
-        return state, actions, ready, next_home_mono
+    refreshed = _apply_home_check_response(state, home_res)
     actions = recompute(refreshed, cur_mq)
     actions, next_only_parallel = prepare_urgent_tick_actions(
         refreshed, actions, cfg, active_fsc, cur_mq, attempted_keys, acted=acted, max_actions=max_actions

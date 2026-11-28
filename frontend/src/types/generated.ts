@@ -2432,6 +2432,20 @@ export interface MissionsInspectPayload {
   [key: string]: any;
 }
 
+export interface HomeCheckPayload {
+  ok?: boolean;
+  command?: string;
+  action?: string;
+  observed_active_planet_id?: number | null;
+  hostile_attack?: boolean;
+  fleet_alerts?: FleetAlertItem[];
+  active_queues?: QueueJobData[];
+  enemy_spy_watch_active?: boolean;
+  seconds_since_last_valid_home_observation?: number | null;
+  html_bytes?: number;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [

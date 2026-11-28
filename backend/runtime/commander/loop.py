@@ -310,7 +310,7 @@ def run_commander_loop(
     client: CommanderApiLike = (
         api
         if api is not None
-        else GameApiClient(base_url=opts.api_url, timeout=60.0, command_timeout=opts.command_timeout)
+        else GameApiClient(base_url=opts.api_url, timeout=120.0, command_timeout=opts.command_timeout)
     )
     run_loop = opts.loop and not opts.once
     iv_f = safe_finite_float(opts.interval)
