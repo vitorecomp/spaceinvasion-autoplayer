@@ -322,6 +322,7 @@ def run_commander_tick(
     enemy_spy_watch_active: bool = False,
     seconds_since_last_valid_home_observation: float | None = None,
     home_observation_known: bool = False,
+    last_gate_cleared_ts: float | None = None,
     logger: logging.Logger = LOGGER,
 ) -> _TickResult:
     """Fetch state via HTTP, compute planned actions, and dispatch ready commands."""
@@ -353,6 +354,7 @@ def run_commander_tick(
         space_pass_status=space_pass_status,
         specialization_status=specialization_status,
         on_plan_response=home_obs.update_from_response,
+        last_gate_cleared_ts=last_gate_cleared_ts,
     )
     state, actions = _refresh_wait_actions(
         api, state, plan_ctx.recompute(state, manual_queue), plan_ctx, manual_queue, include_buildings=include_buildings

@@ -136,9 +136,9 @@ def folder_cooldown_elapsed(
     """Return True when `folder` has not been read within its effective cooldown."""
     now = time.monotonic() if now_mono is None else float(now_mono)
     eff_cd = (
-        float(cooldown_seconds)
-        if cooldown_seconds is not None
-        else folder_cooldown_seconds(folder, rubble_goal_open=rubble_goal_open)
+        folder_cooldown_seconds(folder, rubble_goal_open=rubble_goal_open)
+        if cooldown_seconds is None
+        else float(cooldown_seconds)
     )
     last_ts = folder_last_read_at(ctx, folder)
     return last_ts <= 0.0 or (now - last_ts) >= eff_cd
@@ -212,14 +212,17 @@ def select_due_message_folders(
     now_mono: float,
     force: bool = False,
     rubble_goal_open: bool = False,
+    probation_active: bool = False,
 ) -> tuple[list[str], bool, bool]:
-    """Select folders eligible to open based on per-folder cadence, new spy urgency, and batch windows."""
+    """Select eligible folders based on per-folder cadence, new spy urgency, and batch windows."""
+    if probation_active and not force:
+        return [], False, False
     umap = unread_map or {}
-    explicit: dict[str, int] = {}
-    for raw_k, raw_v in umap.items():
-        k = str(raw_k or "").strip().lower()
-        if k and k != "total":
-            explicit[k] = max(0, safe_api_int(raw_v, 0))
+    explicit = {
+        k: max(0, safe_api_int(raw_v, 0))
+        for raw_k, raw_v in umap.items()
+        if (k := str(raw_k or "").strip().lower()) and k != "total"
+    }
     sync_lowered_unread_counters(ctx, explicit)
     unread_total = max(0, safe_api_int(umap.get("total", 0), 0))
     unread_spio = explicit.get("spio", 0)
@@ -236,9 +239,7 @@ def select_due_message_folders(
 
     if force:
         ordered = [ft for ft in _KNOWN_FOLDER_ORDER if explicit.get(ft, 0) > 0]
-        for ft, cnt in explicit.items():
-            if cnt > 0 and ft not in ordered:
-                ordered.append(ft)
+        ordered.extend(ft for ft, cnt in explicit.items() if cnt > 0 and ft not in ordered)
         if not ordered:
             ordered = ["spio"]
         if battle_urgent and "battle" not in ordered:
@@ -285,9 +286,9 @@ def can_open_secondary_folder(
 ) -> bool:
     """Return True when a folder link discovered on a messages page is eligible to open."""
     _ = battle_urgent
+    key = normalize_message_folder(folder)
     if unread_count <= 0:
         return False
-    key = normalize_message_folder(folder)
     if force:
         return True
     if is_header_only_folder(key):
@@ -309,13 +310,11 @@ def _serialize_mono_map(src: Mapping[str, float], now_wall: float, now_mono: flo
 def _hydrate_mono_map(raw_map: object, now_wall: float, now_mono: float) -> dict[str, float]:
     if not isinstance(raw_map, Mapping):
         return {}
-    out: dict[str, float] = {}
-    for raw_k, raw_v in raw_map.items():
-        wv = safe_api_float(raw_v, 0.0)
-        age = now_wall - wv
-        if wv > 0.0 and 0.0 <= age <= 86400.0:
-            out[normalize_message_folder(str(raw_k or ""))] = max(0.001, now_mono - age)
-    return out
+    return {
+        normalize_message_folder(str(raw_k or "")): max(0.001, now_mono - (now_wall - wv))
+        for raw_k, raw_v in raw_map.items()
+        if (wv := safe_api_float(raw_v, 0.0)) > 0.0 and 0.0 <= (now_wall - wv) <= 86400.0
+    }
 
 
 def serialize_message_hygiene_state(ctx: BridgeContext, *, now_wall: float, now_mono: float) -> dict[str, object]:

@@ -20,7 +20,7 @@ from backend.runtime.api.payloads._starbases import PadReserveResourcesData as P
 from backend.runtime.api.payloads._starbases import StarbaseShipyardQueueData as StarbaseShipyardQueueData
 from backend.runtime.api.payloads._starbases import StarbaseStatusData as StarbaseStatusData
 from backend.runtime.api.payloads.alien import AlienStatusData
-from backend.runtime.api.payloads.gate import GateLedgerEventData
+from backend.runtime.api.payloads.gate import GateLedgerEventData, GateProbationData
 from backend.runtime.api.payloads.instances import InstanceMetaData
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.merchant import MerchantStatusData
@@ -90,6 +90,9 @@ class BotControlPayload:
     resuming_from_gate: bool | None = field(default=None, metadata=OPT)
     resuming_started_ts: float | None = field(default=None, metadata=OPT)
     resuming_until_ts: float | None = field(default=None, metadata=OPT)
+    last_gate_cleared_ts: float | None = field(default=None, metadata=OPT)
+    seconds_since_gate_cleared: float | None = field(default=None, metadata=OPT)
+    gate_probation: GateProbationData | None = field(default=None, metadata=OPT)
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
     alien_status: AlienStatusData | None = field(default=None, metadata=OPT)

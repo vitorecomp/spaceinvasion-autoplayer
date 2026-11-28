@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 
 from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import sanitize_finite_json
 from backend.runtime.bridge._lock_timing import is_http_raw_dashboard, timed_lock
 from backend.runtime.bridge._snapshot_rebuilder import (
@@ -216,7 +217,9 @@ class DashboardViewService:
         if ctx.snapshot_publisher.current() is None:
             return self.publish_snapshot(record_cooldown=False)
         with timed_lock(ctx.state_lock, name="state_lock", caller="publish_bot_control_snapshot"):
-            bot_ctrl_summary = sanitize_finite_json(dict(ctx.bot_control))
+            bot_ctrl_summary = sanitize_finite_json(
+                {**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)}
+            )
             bot_status = build_bot_control_payload_locked(ctx, self._hooks)
             health_status = build_health_payload_lock_free(ctx, include_busy_if_locked=False)
         return ctx.snapshot_publisher.publish_sections(

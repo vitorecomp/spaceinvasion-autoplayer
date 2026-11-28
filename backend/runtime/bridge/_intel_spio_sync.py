@@ -3,38 +3,34 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 import logging
 import time
 
 from backend.core.model import GameState
-from backend.parsing import InboxMessage, SpyReport, extract_message_folder_links, parse_unread_banner_count
+from backend.parsing import InboxMessage, parse_unread_banner_count
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
+from backend.runtime.bridge._gate_probation import is_ctx_gate_probation_active
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int
-from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._hostile_battle_events import finalize_pending_battle_sync
-from backend.runtime.bridge._intel_messages import (
-    ingest_page_messages_for_ctx,
-    is_real_client_method,
-    own_planet_coords_for_ctx,
+from backend.runtime.bridge._intel_messages import is_real_client_method, own_planet_coords_for_ctx
+from backend.runtime.bridge._intel_spio_folders import (
+    FolderSyncContext,
+    append_discovered_links,
+    open_and_ingest_folder,
+    sync_discovered_secondary_folders,
 )
-from backend.runtime.bridge._intel_messages_ops import sync_session_main_window_handle
 from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._message_budget import (
     OVERDUE_FLEET_CATCHUP_MAX_SECONDS,
-    MessageSyncBudget,
     create_message_sync_budget,
     is_overdue_fleet_catchup_active,
     update_and_check_recent_recycle_fleet,
 )
 from backend.runtime.bridge._message_hygiene import (
-    can_open_secondary_folder,
-    clear_pending_battle_sync,
     folder_cooldown_elapsed,
     normalize_message_folder,
     note_folder_read,
-    note_folder_synced_unread,
     select_due_message_folders,
 )
 from backend.runtime.bridge._space_pass import get_space_pass_status
@@ -43,19 +39,6 @@ from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class _FolderSyncCtx:
-    ctx: BridgeContext
-    state_cache: StateCacheService
-    client: GameBrowserClient
-    now: float
-    own_coords: set[str]
-    priority: str
-    force: bool
-    on_transport_delivery_fn: Callable[[InboxMessage], None] | None
-    budget: MessageSyncBudget | None
 
 
 def _is_rubble_goal_open(ctx: BridgeContext) -> bool:
@@ -76,100 +59,13 @@ def is_overdue_fleet_sync_due(
     now_mono: float | None = None,
 ) -> bool:
     """Return True when unread `fleet` messages exist and the 30m/60m `fleet` cooldown has elapsed."""
-    if state is None:
+    if state is None or is_ctx_gate_probation_active(ctx, state=state):
         return False
     now = time.monotonic() if now_mono is None else float(now_mono)
     if safe_api_int((state.unread_messages or {}).get("fleet", 0), 0) <= 0:
         return False
     rubble_or_recycle = _is_rubble_goal_open(ctx) or update_and_check_recent_recycle_fleet(ctx, state, now_mono=now)
     return folder_cooldown_elapsed(ctx, "fleet", now_mono=now, rubble_goal_open=rubble_or_recycle)
-
-
-def _open_and_ingest_folder(
-    fs: _FolderSyncCtx,
-    folder: str,
-    *,
-    expected_unread: int = 0,
-) -> tuple[str, list[SpyReport], int, bool, str]:
-    norm_ft = normalize_message_folder(folder)
-    api_arg = "" if norm_ft == "inbox" else norm_ft
-    sync_session_main_window_handle(fs.ctx, fs.client)
-    raw_html = call_with_optional_priority(fs.client.open_messages, api_arg, priority=fs.priority)
-    html = raw_html if isinstance(raw_html, str) else ""
-    note_folder_read(fs.ctx, norm_ft, now_mono=fs.now)
-    if norm_ft == "spio":
-        fs.ctx.last_spio_sync_at = fs.now
-    reports, ingested, deleted, post_html = ingest_page_messages_for_ctx(
-        fs.ctx,
-        fs.state_cache,
-        fs.client,
-        html,
-        folder_type=norm_ft,
-        own_coords=fs.own_coords,
-        priority=fs.priority,
-        force_delete=fs.force,
-        now_mono=fs.now,
-        on_transport_delivery_fn=fs.on_transport_delivery_fn,
-        budget=fs.budget,
-    )
-    if not deleted and expected_unread > 0:
-        note_folder_synced_unread(fs.ctx, norm_ft, expected_unread)
-    if norm_ft == "spio" or reports:
-        fs.ctx.pending_spy_sync = False
-    if norm_ft == "battle":
-        clear_pending_battle_sync(fs.ctx)
-    return html, reports, ingested, deleted, post_html
-
-
-def _sync_discovered_secondary_folders(
-    fs: _FolderSyncCtx,
-    *,
-    folder_links: Sequence[tuple[str, int]],
-    opened: set[str],
-    spio_urgent: bool,
-    battle_urgent: bool,
-    rubble_goal_open: bool,
-) -> tuple[int, bool, str]:
-    added = 0
-    any_del = False
-    last_post = ""
-    opened_extra = 0
-    for ftype, ucnt in folder_links:
-        if (
-            opened_extra >= 3
-            or fs.ctx.rate_limit_remaining() > 0.0
-            or (fs.budget is not None and fs.budget.time_expired())
-        ):
-            break
-        norm_ft = normalize_message_folder(ftype)
-        if norm_ft in opened:
-            continue
-        if not can_open_secondary_folder(
-            fs.ctx,
-            norm_ft,
-            ucnt,
-            now_mono=fs.now,
-            spio_urgent=spio_urgent,
-            battle_urgent=battle_urgent,
-            force=fs.force,
-            rubble_goal_open=rubble_goal_open,
-        ):
-            continue
-        if fs.budget is not None and not fs.budget.try_open_folder(norm_ft):
-            continue
-        opened.add(norm_ft)
-        opened_extra += 1
-        try:
-            _html, _reps, f_ing, f_del, f_post = _open_and_ingest_folder(fs, norm_ft, expected_unread=ucnt)
-            added += f_ing
-            if f_del:
-                any_del = True
-                last_post = f_post or last_post
-        except (RateLimitError, AntiBotChallengeError):
-            raise
-        except BRIDGE_RUNTIME_ERRORS:
-            _LOGGER.debug("Secondary unread folder sync (%s) failed", norm_ft, exc_info=True)
-    return added, any_del, last_post
 
 
 def _resolve_sync_client(
@@ -193,7 +89,7 @@ def _resolve_sync_client(
 
 
 def _sync_primary_folder(
-    fs: _FolderSyncCtx,
+    fs: FolderSyncContext,
     norm_ft: str,
     *,
     opened: set[str],
@@ -203,7 +99,7 @@ def _sync_primary_folder(
     allow_inbox_fallback: bool,
 ) -> tuple[int, bool, str]:
     try:
-        html, _reps, f_ing, f_del, f_post = _open_and_ingest_folder(fs, norm_ft, expected_unread=folder_unread)
+        html, _reps, f_ing, f_del, f_post = open_and_ingest_folder(fs, norm_ft, expected_unread=folder_unread)
     except (RateLimitError, AntiBotChallengeError):
         raise
     except BRIDGE_RUNTIME_ERRORS:
@@ -214,9 +110,7 @@ def _sync_primary_folder(
     any_del = f_del
     last_post = f_post if f_del else ""
     if norm_ft != "inbox" or f_ing == 0:
-        for ft_link, _hr, uc, _tot in extract_message_folder_links(f_post or html):
-            if ft_link and uc > 0:
-                discovered_links.append((ft_link, uc))
+        append_discovered_links(f_post or html, discovered_links)
     if (
         allow_inbox_fallback
         and f_ing == 0
@@ -228,7 +122,7 @@ def _sync_primary_folder(
     ):
         opened.add("inbox")
         try:
-            inb_html, _ir, inb_ing, inb_del, inb_post = _open_and_ingest_folder(
+            inb_html, _ir, inb_ing, inb_del, inb_post = open_and_ingest_folder(
                 fs, "inbox", expected_unread=unread_total
             )
             total_ing += inb_ing
@@ -236,9 +130,7 @@ def _sync_primary_folder(
                 any_del = True
                 last_post = inb_post or last_post
             if inb_ing == 0:
-                for ft_link, _hr, uc, _tot in extract_message_folder_links(inb_post or inb_html):
-                    if ft_link and uc > 0:
-                        discovered_links.append((ft_link, uc))
+                append_discovered_links(inb_post or inb_html, discovered_links)
         except (RateLimitError, AntiBotChallengeError):
             raise
         except BRIDGE_RUNTIME_ERRORS:
@@ -247,7 +139,7 @@ def _sync_primary_folder(
 
 
 def _sync_due_primary_folders(
-    fs: _FolderSyncCtx,
+    fs: FolderSyncContext,
     *,
     due_folders: Sequence[str],
     unread_map: Mapping[str, int],
@@ -295,7 +187,8 @@ def _resolve_sync_folders_for_tick(
     now: float,
     force: bool,
 ) -> tuple[bool, bool, list[str], bool, bool]:
-    catchup_fleet = (not force) and is_overdue_fleet_catchup_active()
+    probation_active = (not force) and is_ctx_gate_probation_active(ctx, state=state)
+    catchup_fleet = (not force) and (not probation_active) and is_overdue_fleet_catchup_active()
     rubble_goal_open = _is_rubble_goal_open(ctx) or update_and_check_recent_recycle_fleet(ctx, state, now_mono=now)
     if catchup_fleet:
         fleet_ok = max(0, safe_api_int(unread_map.get("fleet", 0), 0)) > 0 and folder_cooldown_elapsed(
@@ -303,7 +196,12 @@ def _resolve_sync_folders_for_tick(
         )
         return True, rubble_goal_open, (["fleet"] if fleet_ok else []), False, False
     due_folders, spio_urgent, battle_urgent = select_due_message_folders(
-        ctx, unread_map, now_mono=now, force=force, rubble_goal_open=rubble_goal_open
+        ctx,
+        unread_map,
+        now_mono=now,
+        force=force,
+        rubble_goal_open=rubble_goal_open,
+        probation_active=probation_active,
     )
     return False, rubble_goal_open, due_folders, spio_urgent, battle_urgent
 
@@ -351,7 +249,7 @@ def sync_spio_if_unread_for_ctx(
         max_seconds=OVERDUE_FLEET_CATCHUP_MAX_SECONDS if catchup_fleet else None,
         clock_fn=tick_clock,
     )
-    fs = _FolderSyncCtx(
+    fs = FolderSyncContext(
         ctx=ctx,
         state_cache=state_cache,
         client=resolved_client,
@@ -373,7 +271,7 @@ def sync_spio_if_unread_for_ctx(
         discovered_links=discovered_links,
     )
     if discovered_links and (not catchup_fleet) and (budget is None or not budget.time_expired()):
-        sec_ing, sec_del, sec_post = _sync_discovered_secondary_folders(
+        sec_ing, sec_del, sec_post = sync_discovered_secondary_folders(
             fs,
             folder_links=discovered_links,
             opened=opened,
