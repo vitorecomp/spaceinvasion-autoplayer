@@ -5,8 +5,8 @@
    "cost": {
     "kryptonite": 74000,
     "metal": 96000,
-    "pig_iron": 68448,
-    "spice": 30500
+    "pig_iron": 68948,
+    "spice": 30000
    },
    "duration_seconds": 0.0,
    "duration_text": "Instant",
@@ -24,7 +24,7 @@
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "priority": "P0",
-   "reason": "Packed PigIron=68,448, Metal=96,000, Krypt=74,000, Spice=30,500 into 63 ships",
+   "reason": "Packed PigIron=68,948, Metal=96,000, Krypt=74,000, Spice=30,000 into 63 ships",
    "target_id": null,
    "target_level": null,
    "target_name": "Save -> 03:120:11",

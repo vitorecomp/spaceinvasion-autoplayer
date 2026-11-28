@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 import math
 import threading
+import time
 from weakref import WeakKeyDictionary
 
 from backend.core.coords import normalize_coords
@@ -15,8 +17,9 @@ from backend.core.hostile_alerts import (
     resolve_alert_target_planets,
     resolve_starbase_hub_planet_id,
 )
-from backend.core.model import FleetAlert, GameState, PlanetState
+from backend.core.model import FleetAlert, GameState, PlanetState, PlannedAction
 from backend.core.redaction import redact_text
+from backend.core.standing_save import is_standing_save_action
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
@@ -115,10 +118,102 @@ def record_escape_blocked_no_slot(
             details=details,
             ts=eff_now,
         )
+        ctx.db.create_or_bump_notification(
+            title=f"P0 escape blocked (no free fleet slot) on {pname or 'planet'} [{coords or pid}]"[:180],
+            message=message,
+            help_prompt=(
+                f"{message}. Free a fleet slot in Chrome (:9222) or recall an idle fleet so docked ships can escape."
+            ),
+            severity="error",
+            category="escape_blocked_no_slot",
+            action_kind="ESCAPE_FLIGHT",
+            planet_coords=coords,
+            target_name=f"P0 escape ({attacker})" if attacker else "P0 escape",
+            dedupe_key=f"escape_blocked_no_slot:{alert_key}:{pid}",
+            details=details,
+            ts=eff_now,
+        )
         return True
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.debug("Failed to record escape_blocked_no_slot runtime event", exc_info=True)
         return False
 
 
-__all__ = ["record_escape_blocked_no_slot"]
+_P0_SLOT_HOLD_NEEDLES: tuple[str, ...] = (
+    "[hold: fleet slots",
+    "[hold: fleet slot",
+    "fleet slot cooldown",
+    "fleet slots busy",
+    "no free fleet slot",
+    "fleet bases full",
+    "too many fleets",
+)
+
+
+def note_p0_escape_slot_hold_if_blocked(
+    ctx: BridgeContext,
+    state: GameState,
+    action: PlannedAction,
+    planet: PlanetState | None,
+    *,
+    used_slots: int,
+    phys_slots: int,
+) -> bool:
+    """Emit `escape_blocked_no_slot` + error notification if a P0 escape is held or blocked for slots."""
+    if planet is None:
+        return False
+    rsn_l = str(action.reason or "").lower()
+    held_for_slots = (not action.executable_now) and any(needle in rsn_l for needle in _P0_SLOT_HOLD_NEEDLES)
+    if not action.executable_now and not held_for_slots:
+        return False
+    fsc_map = ctx.fleet_slot_cooldown_until
+    cd_rem = float(fsc_map.get(int(planet.planet_id), 0.0)) - time.monotonic() if isinstance(fsc_map, Mapping) else 0.0
+    if not held_for_slots and used_slots < phys_slots:
+        return False
+    stage = "cooldown" if (cd_rem > 0.0 and used_slots < phys_slots) else "plan"
+    eff_used = max(used_slots, phys_slots) if held_for_slots else used_slots
+    return record_escape_blocked_no_slot(
+        ctx,
+        state,
+        planet=planet,
+        slots_used=eff_used,
+        slots_max=phys_slots,
+        stage=stage,
+    )
+
+
+def record_p0_escape_abort_if_slot_busy(
+    ctx: BridgeContext,
+    state: GameState,
+    action: PlannedAction,
+    abort_msg: str,
+    *,
+    used_slots: int,
+    phys_slots: int,
+    busy_markers: tuple[str, ...],
+    stage: str = "execute",
+) -> bool:
+    """Emit `escape_blocked_no_slot` + error notification if a P0 escape aborted for slots/cooldown."""
+    if action.kind != "ESCAPE_FLIGHT" or is_standing_save_action(action):
+        return False
+    msg_l = str(abort_msg or "").lower()
+    if (
+        not any(m in msg_l for m in busy_markers)
+        and "no free fleet slot" not in msg_l
+        and "fleet slot" not in msg_l
+        and "cooldown" not in msg_l
+    ):
+        return False
+    ori = next((p for p in (state.planets or ()) if p.planet_id == action.planet_id), None)
+    if ori is None:
+        return False
+    return record_escape_blocked_no_slot(
+        ctx, state, planet=ori, slots_used=max(used_slots, phys_slots), slots_max=phys_slots, stage=stage
+    )
+
+
+__all__ = [
+    "note_p0_escape_slot_hold_if_blocked",
+    "record_escape_blocked_no_slot",
+    "record_p0_escape_abort_if_slot_busy",
+]

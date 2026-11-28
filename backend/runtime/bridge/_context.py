@@ -154,6 +154,7 @@ class BridgeContext:
         self.metal_overflow_paused_planets: dict[int, float] = {}
         self.fleet_slot_cooldown_until: dict[int, float] = {}
         self.observed_fleet_slots_by_pid: dict[int, tuple[int, int]] = {}
+        self.observed_fleet_slots_filled_by_pid: dict[int, tuple[int, int, float]] = {}
         self.observed_fleet_slot_base_offset: int | None = None
         self.target_blocks: dict[str, tuple[float, str]] = {}
         self.colony_attempt_seen: set[tuple[int, str]] = set()

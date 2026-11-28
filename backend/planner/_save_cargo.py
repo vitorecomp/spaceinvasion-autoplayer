@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import replace
 
+from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import resolve_starbase_hub_planet_id
@@ -140,6 +141,8 @@ def _hub_pad_reserve_breakdown(
         if include_working
         else []
     )
+    hub_planet = next((p for p in (state.planets or ()) if int(p.planet_id) == int(hub_id)), None)
+    pad_floor = compute_planet_escape_fuel_floor(state, hub_planet, cfg).floor_spice if hub_planet is not None else 0
     return compute_pad_reserve_breakdown(
         s16_per_hour=eff_rate,
         flight_seconds=flight_seconds,
@@ -148,6 +151,7 @@ def _hub_pad_reserve_breakdown(
         extra_reserves=extra_reserves,
         extra_costs=extra_costs,
         include_working=include_working,
+        pad_fuel_floor_spice=pad_floor,
     )
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import time
 
+from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.core.account_end import effective_horizon_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
@@ -139,6 +140,9 @@ def _extract_p01_colony_need_and_hub_lendable(
     hub: PlanetState,
     cfg: StrategyConfig,
     existing_plan: Sequence[PlannedAction],
+    *,
+    state: GameState | None = None,
+    now_ts: float | None = None,
 ) -> tuple[dict[str, int], dict[str, int], int]:
     """Return `(colony_p01_need, hub_lendable, total_p01_pig_need)` from `existing_plan`."""
     col_need = dict.fromkeys(RESOURCE_KEYS, 0)
@@ -156,7 +160,11 @@ def _extract_p01_colony_need_and_hub_lendable(
         elif not act.executable_now:
             for rk in RESOURCE_KEYS:
                 col_need[rk] += max(0, coerce_int(getattr(miss, rk, 0), 0))
-    fuel_resv = max(500, coerce_int(cfg.fleet_save_fuel_reserve_spice, 500))
+    fuel_resv = (
+        compute_planet_escape_fuel_floor(state, hub, cfg, now_ts=now_ts).floor_spice
+        if state is not None
+        else max(500, coerce_int(getattr(cfg, "escape_fuel_pad_floor_spice", 500), 500))
+    )
     hub_lend = {
         rk: max(0, coerce_int(getattr(hub.resources, rk, 0), 0) - hub_resv[rk] - (fuel_resv if rk == "spice" else 0))
         for rk in RESOURCE_KEYS
@@ -237,7 +245,9 @@ def compute_state_starbase_value(
     normal_planets = [p for p in (state.planets or ()) if normalize_planet_type(p) == "normal"]
     gross_pig, furn_pig_cap, kry_hr, spice_hr, spare_pig_raw = _empire_steady_flows(state, normal_planets)
     loot_p, loot_m, loot_k, loot_s = _raid_and_recycle_inflow_24h_per_hour(state, ref_now=ref_now)
-    col_need, hub_lend, p01_pig_need = _extract_p01_colony_need_and_hub_lendable(hub, eff_cfg, existing_plan)
+    col_need, hub_lend, p01_pig_need = _extract_p01_colony_need_and_hub_lendable(
+        hub, eff_cfg, existing_plan, state=state, now_ts=ref_now
+    )
     spare_pig = max(0.0, spare_pig_raw - float(p01_pig_need))
 
     smelt_m_hr = min(0.5 * furn_pig_cap, 0.5 * (gross_pig + loot_p))

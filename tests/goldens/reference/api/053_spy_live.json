@@ -852,6 +852,8 @@
      "today_day_key": "2023-11-14",
      "total_activations": 0
     },
+    "escape_fuel_lookahead_minutes": 60,
+    "escape_fuel_pad_floor_spice": 500,
     "event_calendar": {
      "active_end": null,
      "active_event": null,
@@ -861,6 +863,7 @@
      "has_boost": false,
      "unknown_rows": []
     },
+    "fleet_save_fuel_reserve_spice": 500,
     "history": [],
     "hub_convoy": {
      "flights_24h": 0,

@@ -42,11 +42,9 @@ class LedgerTelemetryService(_LedgersTxBuMixin, _LedgerGameStatsMixin, _SynthLed
         return dict(self._ctx.db.get_galaxy_scans()) if self._ctx.db is not None else dict(self._ctx.scanned_systems)
 
     def get_throttle_cooldowns(self) -> dict[int, float]:
-        return (
-            dict(self._ctx.db.get_last_throttle_timestamps())
-            if self._ctx.db is not None
-            else dict(self._ctx.throttle_timestamps)
-        )
+        if self._ctx.db is not None:
+            return dict(self._ctx.db.get_last_throttle_timestamps())
+        return dict(self._ctx.throttle_timestamps)
 
     def get_throttle_events(self) -> dict[int, dict[str, object]]:
         merged: dict[int, dict[str, object]] = (
@@ -90,8 +88,22 @@ class LedgerTelemetryService(_LedgersTxBuMixin, _LedgerGameStatsMixin, _SynthLed
     def compute_fleet_slot_busy_cooldown_s(self, state: GameState, planet: PlanetState | None) -> float:
         return _fleet.compute_fleet_slot_busy_cooldown_s(state, planet)
 
-    def record_observed_fleet_slots_locked(self, planet: PlanetState | None, available: int | None) -> None:
-        _fleet.record_observed_fleet_slots(self._ctx, planet, available)
+    def record_observed_fleet_slots_locked(
+        self,
+        planet: PlanetState | None,
+        available: int | None,
+        *,
+        filled: int | None = None,
+        state: GameState | None = None,
+    ) -> None:
+        _fleet.record_observed_fleet_slots(
+            self._ctx,
+            planet,
+            available,
+            filled=filled,
+            state=state,
+            on_persist_runtime_state=self._on_persist_runtime_state,
+        )
 
     def max_fleet_slots_for_planet_locked(self, planet: PlanetState | None) -> int:
         return _fleet.max_fleet_slots_for_planet(self._ctx, planet)
@@ -237,19 +249,7 @@ class LedgerTelemetryService(_LedgersTxBuMixin, _LedgerGameStatsMixin, _SynthLed
         cfg: StrategyConfig,
     ) -> None:
         """Remember the live plan for action provenance and store a plan evaluation sample when one is due."""
-        mode = str(gate.get("effective_planner_mode") or "")
-        active_result = gate.get("active_result")
-        active_rec = gate.get("active_rec")
-        _plan_eval.note_live_plan(self._ctx, actions)
-        _plan_eval.record_plan_eval_sample(
-            self._ctx,
-            state,
-            actions,
-            active_plan_result=active_result if (mode == "ai_planner" and isinstance(active_result, Mapping)) else None,
-            active_rec=active_rec if isinstance(active_rec, Mapping) else None,
-            cfg=cfg,
-            planner_mode=mode,
-        )
+        _plan_eval.note_live_plan_with_gate(self._ctx, state, actions, gate=gate, cfg=cfg)
 
     def summarize_adaptive_idle_window_24h_locked(self, now_ts: float | None = None) -> dict[str, object]:
         return _adaptive.summarize_adaptive_idle_window_24h(self._ctx, now_ts)

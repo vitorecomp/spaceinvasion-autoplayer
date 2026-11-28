@@ -129,6 +129,19 @@ def should_fetch_planet_buildings(
     return not is_planet_page_fresh(ctx, active.planet_id, now_mono=now_mono)
 
 
+def has_matured_fleet_queue(state: GameState | None, *, now_wall: float) -> bool:
+    """Return True when any in-flight `fleet` queue job on `state` has reached its arrival time."""
+    if state is None or now_wall <= 0.0:
+        return False
+    for job in state.active_queues or ():
+        if str(job.category or "").strip().lower() != "fleet":
+            continue
+        fin = job.finish_ts
+        if isinstance(fin, (int, float)) and not isinstance(fin, bool) and fin > 0.0 and fin <= now_wall:
+            return True
+    return False
+
+
 def should_fetch_home_page(
     ctx: BridgeContext,
     *,
@@ -141,7 +154,7 @@ def should_fetch_home_page(
         return True
     age = now_mono - ctx.last_home_at
     wall = resolve_bridge_now_wall(ctx, st, now_wall)
-    if has_due_hostile_battle_sync(ctx, now_wall=wall):
+    if has_due_hostile_battle_sync(ctx, now_wall=wall) or has_matured_fleet_queue(st, now_wall=wall):
         return True
     if any(is_hostile_attack_alert(fa) for fa in (st.fleet_alerts or ())):
         if any(

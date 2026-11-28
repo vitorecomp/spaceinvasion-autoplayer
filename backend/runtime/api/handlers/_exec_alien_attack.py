@@ -9,7 +9,7 @@ from typing import Protocol, runtime_checkable
 
 from backend.core.alien_attack import pick_alien_origin_planet
 from backend.core.hostile_alerts import effective_non_escape_slots
-from backend.core.model import GameState, PlanetState, PlannedAction, count_in_flight_fleets_for_planet
+from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.handlers._exec_alien import _validate_ships_mapping
@@ -19,6 +19,7 @@ from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._alien_status import record_alien_scan_result
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import redact_api_payload, safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._ledgers_fleet import effective_used_fleet_slots
 from backend.session.executor import (
     execute_alien_scan_impl,
     format_alien_attack_spec,
@@ -75,7 +76,7 @@ def _free_fleet_slots_by_pid(bridge: BrowserBridgeFacade, state: GameState) -> d
         max_sl = effective_non_escape_slots(
             bridge.max_fleet_slots_for_planet_locked(planet), planet, state=state, colony_reserved=col_res
         )
-        used_sl = count_in_flight_fleets_for_planet(state, planet)
+        used_sl = effective_used_fleet_slots(bridge.ctx, state, planet)
         cd_rem = float(bridge.ctx.fleet_slot_cooldown_until.get(pid, 0.0)) - now_mono
         out[pid] = 0 if cd_rem > 0.0 else max(0, max_sl - used_sl)
     return out
@@ -166,7 +167,7 @@ def _cmd_alien_attack(bridge: BrowserBridgeFacade, params: AlienAttackParams) ->
             )
             if live_slots is not None:
                 avail_slots, filled_slots = live_slots
-                bridge.record_observed_fleet_slots_locked(origin, avail_slots)
+                bridge.record_observed_fleet_slots_locked(origin, avail_slots, filled=filled_slots, state=state)
                 if (avail_slots - filled_slots) > 0:
                     bridge.ctx.fleet_slot_cooldown_until.pop(origin.planet_id, None)
                     slot_free = True

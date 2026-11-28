@@ -7,6 +7,7 @@ import re
 
 from backend.combat.cargo import extract_target_debris_resources
 from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
+from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text
@@ -256,7 +257,7 @@ def has_stock_to_ship_without_hull(
         return False
     p01 = _collect_p01_reserved_by_planet(existing_plan).get(planet.planet_id, [0, 0, 0, 0])
     build_resv = _planet_next_build_reserve(planet, existing_plan, None)
-    fuel_resv = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
+    fuel_resv = compute_planet_escape_fuel_floor(state, planet, cfg).floor_spice
     spice_floor = max(0, _safe_strategy_int(getattr(cfg, "hub_convoy_spice_floor", 100_000), 100_000))
     hub = select_hub_planet(state)
     hub_id = int(hub.planet_id) if hub is not None else 0

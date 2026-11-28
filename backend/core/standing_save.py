@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import math
 import re
+import time
 
 from backend.core import catalog
 from backend.core._model_types import GameState, PlanetState
@@ -191,17 +193,23 @@ def estimate_starbase_round_trip_seconds(
     return round(max(2.0, rt_100 * (100.0 / float(pct))), 2)
 
 
-def choose_standing_save_speed_pct(
-    origin_coords: object,
-    target_coords: object,
-    *,
-    warp_level: int = 0,
-    target_rt_hours: float = STARBASE_SAVE_DEFAULT_RT_HOURS,
-    quiet_hours_utc: str = "",
-    now_ts: float | None = None,
-    available_options: Sequence[int] = STANDING_SAVE_SPEED_OPTIONS,
-) -> tuple[int, float]:
-    """Choose `(speed_pct, est_rt_seconds)` closest to target RT (or past quiet-hours end, capped at 10%)."""
+STANDING_SAVE_MAX_ALLOWED_RT_HOURS: float = 48.0
+DEFAULT_WAVE_AVOID_MARGIN_SECONDS: float = 600.0
+
+
+@dataclass(frozen=True)
+class StandingSaveSpeedDecision:
+    """Result of standing-save speed-step selection with hourly wave avoidance."""
+
+    speed_pct: int
+    est_rt_seconds: float
+    shifted_for_wave: bool = False
+    wave_avoided: bool = True
+    min_wave_gap_seconds: float | None = None
+    wave_note: str = ""
+
+
+def _resolve_speed_opts(available_options: Sequence[int]) -> tuple[int, ...]:
     opts = tuple(
         sorted(
             {
@@ -212,9 +220,27 @@ def choose_standing_save_speed_pct(
             reverse=True,
         )
     )
-    if not opts:
-        opts = STANDING_SAVE_SPEED_OPTIONS
+    return opts or STANDING_SAVE_SPEED_OPTIONS
 
+
+def choose_standing_save_speed_decision(
+    origin_coords: object,
+    target_coords: object,
+    *,
+    warp_level: int = 0,
+    target_rt_hours: float = STARBASE_SAVE_DEFAULT_RT_HOURS,
+    quiet_hours_utc: str = "",
+    now_ts: float | None = None,
+    available_options: Sequence[int] = STANDING_SAVE_SPEED_OPTIONS,
+    predicted_wave_ts: Sequence[float] = (),
+    avoid_margin_seconds: float = DEFAULT_WAVE_AVOID_MARGIN_SECONDS,
+) -> StandingSaveSpeedDecision:
+    """Choose standing-save speed step inside allowed RT range, avoiding ±10m predicted waves.
+
+    If no allowed speed step avoids `±avoid_margin_seconds` around a predicted hostile wave arrival,
+    picks the valid step whose return time lies furthest from any predicted wave and explains why.
+    """
+    opts = _resolve_speed_opts(available_options)
     target_rt_s = max(3600.0, float(target_rt_hours) * 3600.0)
     quiet_rem_s = seconds_until_quiet_window_ends(quiet_hours_utc, now_ts=now_ts)
     min_rt_s = float(quiet_rem_s) if quiet_rem_s is not None else 0.0
@@ -223,13 +249,79 @@ def choose_standing_save_speed_pct(
         pct: estimate_starbase_round_trip_seconds(origin_coords, target_coords, warp_level=warp_level, speed_pct=pct)
         for pct in opts
     }
-    valid = [pct for pct in opts if rt_by_pct[pct] >= min_rt_s]
-    if not valid:
+    valid_min = [pct for pct in opts if rt_by_pct[pct] >= min_rt_s]
+    if not valid_min:
         slowest = min(opts)
-        return slowest, rt_by_pct[slowest]
+        valid_min = [slowest]
     desired_s = max(target_rt_s, min_rt_s)
-    best_pct = min(valid, key=lambda pct: (abs(rt_by_pct[pct] - desired_s), pct))
-    return best_pct, rt_by_pct[best_pct]
+    max_rt_s = max(STANDING_SAVE_MAX_ALLOWED_RT_HOURS * 3600.0, desired_s)
+    allowed = [pct for pct in valid_min if rt_by_pct[pct] <= max_rt_s] or valid_min
+
+    baseline_pct = min(allowed, key=lambda pct: (abs(rt_by_pct[pct] - desired_s), pct))
+    clean_waves = [
+        float(w)
+        for w in predicted_wave_ts
+        if isinstance(w, (int, float)) and not isinstance(w, bool) and math.isfinite(float(w)) and float(w) > 0.0
+    ]
+    margin_s = max(0.0, float(avoid_margin_seconds))
+    if not clean_waves or margin_s <= 0.0:
+        return StandingSaveSpeedDecision(speed_pct=baseline_pct, est_rt_seconds=rt_by_pct[baseline_pct])
+
+    eff_now = (
+        float(now_ts) if (now_ts is not None and math.isfinite(float(now_ts)) and float(now_ts) > 0.0) else time.time()
+    )
+    gap_by_pct = {pct: min(abs((eff_now + rt_by_pct[pct]) - w) for w in clean_waves) for pct in allowed}
+    safe = [pct for pct in allowed if gap_by_pct[pct] > margin_s]
+    if safe:
+        best_pct = min(safe, key=lambda pct: (abs(rt_by_pct[pct] - desired_s), pct))
+        shifted = best_pct != baseline_pct
+        note = f"wave-avoid ±{int(round(margin_s / 60.0))}m ({baseline_pct}%→{best_pct}%)" if shifted else ""
+        return StandingSaveSpeedDecision(
+            speed_pct=best_pct,
+            est_rt_seconds=rt_by_pct[best_pct],
+            shifted_for_wave=shifted,
+            wave_avoided=True,
+            min_wave_gap_seconds=round(gap_by_pct[best_pct], 1),
+            wave_note=note,
+        )
+
+    best_pct = max(allowed, key=lambda pct: (gap_by_pct[pct], -abs(rt_by_pct[pct] - desired_s), -pct))
+    gap_min = max(0, int(round(gap_by_pct[best_pct] / 60.0)))
+    return StandingSaveSpeedDecision(
+        speed_pct=best_pct,
+        est_rt_seconds=rt_by_pct[best_pct],
+        shifted_for_wave=(best_pct != baseline_pct),
+        wave_avoided=False,
+        min_wave_gap_seconds=round(gap_by_pct[best_pct], 1),
+        wave_note=f"no wave-safe step in range; furthest (±{gap_min}m from predicted wave)",
+    )
+
+
+def choose_standing_save_speed_pct(
+    origin_coords: object,
+    target_coords: object,
+    *,
+    warp_level: int = 0,
+    target_rt_hours: float = STARBASE_SAVE_DEFAULT_RT_HOURS,
+    quiet_hours_utc: str = "",
+    now_ts: float | None = None,
+    available_options: Sequence[int] = STANDING_SAVE_SPEED_OPTIONS,
+    predicted_wave_ts: Sequence[float] = (),
+    avoid_margin_seconds: float = DEFAULT_WAVE_AVOID_MARGIN_SECONDS,
+) -> tuple[int, float]:
+    """Choose `(speed_pct, est_rt_seconds)` closest to target RT while avoiding predicted waves / quiet hours."""
+    dec = choose_standing_save_speed_decision(
+        origin_coords,
+        target_coords,
+        warp_level=warp_level,
+        target_rt_hours=target_rt_hours,
+        quiet_hours_utc=quiet_hours_utc,
+        now_ts=now_ts,
+        available_options=available_options,
+        predicted_wave_ts=predicted_wave_ts,
+        avoid_margin_seconds=avoid_margin_seconds,
+    )
+    return dec.speed_pct, dec.est_rt_seconds
 
 
 def planet_has_active_hostile_attack(
@@ -262,12 +354,16 @@ def allow_escape_last_slot(
 
 
 __all__ = [
+    "DEFAULT_WAVE_AVOID_MARGIN_SECONDS",
     "STANDING_SAVE_MARKER",
+    "STANDING_SAVE_MAX_ALLOWED_RT_HOURS",
     "STANDING_SAVE_REASON_PREFIX",
     "STANDING_SAVE_SPEED_OPTIONS",
     "STARBASE_SAVE_DEFAULT_MIN_DOCKED",
     "STARBASE_SAVE_DEFAULT_RT_HOURS",
+    "StandingSaveSpeedDecision",
     "allow_escape_last_slot",
+    "choose_standing_save_speed_decision",
     "choose_standing_save_speed_pct",
     "estimate_starbase_round_trip_seconds",
     "format_escape_ships_note",

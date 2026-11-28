@@ -226,8 +226,12 @@ def _dedup_and_pair_fadata(raw_entries: list[_FaDataEntry]) -> list[_FaDataEntry
         )
         used_ret: set[int] = set()
         for oi in out_idxs:
+            out_rem = dedup_entries[oi].rem_s
+            if out_rem <= 0.0:
+                continue
+            min_ret_s = 2.0 * out_rem - 2.0
             for ri in ret_idxs:
-                if ri not in used_ret and dedup_entries[ri].rem_s > dedup_entries[oi].rem_s:
+                if ri not in used_ret and dedup_entries[ri].rem_s >= min_ret_s:
                     used_ret.add(ri)
                     skip.add(ri)
                     break

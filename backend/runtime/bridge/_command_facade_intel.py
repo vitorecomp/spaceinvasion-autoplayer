@@ -51,8 +51,15 @@ class _CommandFacadeIntelMixin:
     def max_fleet_slots_for_planet_locked(self, planet: PlanetState) -> int:
         return self._ledgers.max_fleet_slots_for_planet_locked(planet)
 
-    def record_observed_fleet_slots_locked(self, planet: PlanetState | None, available: int) -> None:
-        self._ledgers.record_observed_fleet_slots_locked(planet, available)
+    def record_observed_fleet_slots_locked(
+        self,
+        planet: PlanetState | None,
+        available: int | None,
+        *,
+        filled: int | None = None,
+        state: GameState | None = None,
+    ) -> None:
+        self._ledgers.record_observed_fleet_slots_locked(planet, available, filled=filled, state=state)
 
     def note_daily_login_bonus_seen_locked(self, *, present: bool) -> None:
         self._ledgers.note_daily_login_bonus_seen_locked(present)

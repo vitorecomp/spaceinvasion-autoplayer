@@ -3885,7 +3885,7 @@ class TestActionExecutor(unittest.TestCase):
             (25_000_000, {"fleet_met": "18265986", "fleet_kry": "6725847", "fleet_spi": "0", "fleet_roh": "0"}),
             (
                 119_797_780,
-                {"fleet_met": "18265986", "fleet_kry": "29596183", "fleet_spi": "37463408", "fleet_roh": "610358"},
+                {"fleet_met": "18265986", "fleet_kry": "29596183", "fleet_spi": "37462908", "fleet_roh": "610358"},
             ),
         ):
             step2_real_html = (

@@ -352,7 +352,12 @@ def hold_busy_fleet_slots(
     changed = False
     out: list[PlannedAction] = []
     for act in actions:
-        if act.kind in FLEET_ACTION_KINDS and act.planet_id in busy_pids:
+        is_p0_escape = (
+            act.kind == "ESCAPE_FLIGHT"
+            and str(act.priority or "").upper() == "P0"
+            and not is_standing_save_reason(safe_cmd_str(act.reason))
+        )
+        if act.kind in FLEET_ACTION_KINDS and act.planet_id in busy_pids and not is_p0_escape:
             cur_reason = safe_cmd_str(act.reason)
             new_reason = (
                 cur_reason if "[Hold: fleet slots busy / returning]" in cur_reason else f"{cur_reason}{hold_suffix}"

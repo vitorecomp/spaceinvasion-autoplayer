@@ -89,8 +89,17 @@ class MissionRunner:
         act = coerce_action(action)
         planet = find_origin_planet(state, act.planet_id)
         wanted = ships if ships is not None else (parse_escape_ships_note(act.reason) or None)
+        is_standing = is_standing_save_reason(act.reason)
+        is_tutorial = "tutorial" in safe_str(act.reason).lower()
+        all_docked_on_dispatch = (
+            str(act.priority or "").strip().upper() == "P0"
+            and ships is None
+            and wanted is None
+            and not is_standing
+            and not is_tutorial
+        )
         ships_to_send = select_escape_ships(planet, act, wanted=wanted)
-        if not ships_to_send:
+        if not ships_to_send and not all_docked_on_dispatch:
             return ExecutionResult(
                 executed=False,
                 dry_run=False,
@@ -98,7 +107,7 @@ class MissionRunner:
                 message=f"Aborted: no stationed mobile ships on [{safe_str(act.planet_coords)}].",
             )
         eff_speed = normalize_speed_pct(speed_pct) if speed_pct is not None else parse_escape_speed_note(act.reason)
-        eff_pack = bool(pack_cargo) if pack_cargo is not None else (not is_standing_save_reason(act.reason))
+        eff_pack = bool(pack_cargo) if pack_cargo is not None else (not is_standing)
         surplus_reserve = parse_save_reserve_note(act.reason) if not eff_pack else None
         return self._dispatcher.dispatch_fleet_mission(
             client,
@@ -111,6 +120,7 @@ class MissionRunner:
             speed_pct=eff_speed,
             pack_escape_cargo=eff_pack,
             surplus_reserve=surplus_reserve,
+            all_docked_on_dispatch=all_docked_on_dispatch,
         )
 
     def execute_attack(

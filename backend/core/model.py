@@ -140,8 +140,11 @@ def is_in_flight_spy_job(job: QueueJob) -> bool:
     return is_in_flight_fleet_job(job) and classify_queue_mission(job) == "SPY"
 
 
-def count_in_flight_fleets_for_planet(state: GameState, planet: PlanetState | None) -> int:
-    """Count active in-flight fleet slots occupied on ``planet``."""
+FLEET_SLOTS_FILLED_KEY: str = "fleet_slots_filled"
+
+
+def count_parsed_in_flight_fleets_for_planet(state: GameState, planet: PlanetState | None) -> int:
+    """Count active in-flight fleet ``QueueJob`` rows attributed to ``planet``."""
     norm_p = extract_coords_from_text(planet.coords if planet is not None else "")
     count = 0
     for q in state.active_queues:
@@ -151,6 +154,19 @@ def count_in_flight_fleets_for_planet(state: GameState, planet: PlanetState | No
         if not (q_orig and norm_p) or q_orig == norm_p:
             count += 1
     return count
+
+
+def count_in_flight_fleets_for_planet(state: GameState, planet: PlanetState | None) -> int:
+    """Count active in-flight fleet slots occupied on ``planet`` (floored by live fleet-page observation)."""
+    parsed = count_parsed_in_flight_fleets_for_planet(state, planet)
+    if planet is None or not isinstance(rs := state.raid_stats, Mapping):
+        return parsed
+    raw_filled = rs.get(FLEET_SLOTS_FILLED_KEY)
+    if isinstance(raw_filled, Mapping):
+        obs_val = coerce_int(raw_filled.get(str(int(planet.planet_id))), -1)
+        if obs_val >= 0:
+            return max(parsed, obs_val)
+    return parsed
 
 
 def count_in_flight_spy_fleets_for_planet(state: GameState, planet: PlanetState | None) -> int:
@@ -324,6 +340,7 @@ __all__ = [
     "BuildingOffer",
     "DefenseOffer",
     "EnergyBalance",
+    "FLEET_SLOTS_FILLED_KEY",
     "FleetAlert",
     "GameState",
     "PlanetState",
@@ -343,6 +360,7 @@ __all__ = [
     "count_in_flight_fleets_for_planet",
     "count_in_flight_ships_by_planet",
     "count_in_flight_spy_fleets_for_planet",
+    "count_parsed_in_flight_fleets_for_planet",
     "extract_in_flight_colonize_coords",
     "extract_in_flight_raid_colonize_coords",
     "extract_in_flight_recycle_coords",

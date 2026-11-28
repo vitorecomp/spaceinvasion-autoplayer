@@ -696,6 +696,8 @@ export interface StrategyConfigData {
   attack_min_res_per_hour?: number;
   recycle_min_res_per_hour?: number;
   fleet_save_fuel_reserve_spice?: number;
+  escape_fuel_pad_floor_spice?: number;
+  escape_fuel_lookahead_minutes?: number;
   action_batch_interval_seconds?: number;
   max_actions_per_hour?: number;
   tick_build_streak_max?: number;
@@ -3429,9 +3431,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
         {
           "key": "fleet_save_fuel_reserve_spice",
           "id": "cfg-fleet_save_fuel_reserve_spice",
-          "title": "Escape Flight Spice Fuel Reserve",
+          "title": "Fleet Hold Fuel Headroom Reserve",
           "boundsLabel": "default: 500 · >= 0 Spice",
-          "description": "Quantity of planetary Spice held back on the origin colony before loading ESCAPE_FLIGHT cargo holds so stationed fleets always retain sufficient propellant to launch the SAVE flight and follow-up missions. Accepts integers of 0 or higher.",
+          "description": "Minimum Spice capacity held back inside transport, hub convoy, and planned ESCAPE_FLIGHT cargo holds alongside the 3% capacity rule (`min(cap // 10, max(reserve, 3%))`). Separate from the planetary pad fuel floor (`escape_fuel_pad_floor_spice`), so this can stay at 500 while the pad keeps 1.5x escape fuel. Accepts integers of 0 or higher.",
           "control": "number",
           "defaultValue": 500,
           "min": 0,
@@ -3440,11 +3442,37 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "Spice"
         },
         {
+          "key": "escape_fuel_pad_floor_spice",
+          "id": "cfg-escape_fuel_pad_floor_spice",
+          "title": "Planetary Escape Pad Fuel Floor",
+          "boundsLabel": "default: 500 · >= 0 Spice",
+          "description": "Hard minimum Spice floor kept on the origin planet whenever any cargo-loading flight (P0 escape, standing starbase save, hub convoy, transport, or loan) packs Spice. Effective pad floor is `max(escape_fuel_pad_floor_spice, ceil(1.5 * escape_fuel))` across all docked ships and own fleets due to land within `escape_fuel_lookahead_minutes`. Accepts integers >= 0.",
+          "control": "number",
+          "defaultValue": 500,
+          "min": 0,
+          "max": 1000000000000,
+          "step": 500,
+          "unit": "Spice"
+        },
+        {
+          "key": "escape_fuel_lookahead_minutes",
+          "id": "cfg-escape_fuel_lookahead_minutes",
+          "title": "Escape Fuel Landing Lookahead (min)",
+          "boundsLabel": "default: 60 · 0–720 min",
+          "description": "Lookahead window (minutes) for own fleets due to land on a planet (returning saves, raids, harvests, and incoming convoys/stationings) whose 100%-speed escape fuel x 1.5 is reserved on the pad alongside docked ships. Accepts integers 0 to 720.",
+          "control": "number",
+          "defaultValue": 60,
+          "min": 0,
+          "max": 720,
+          "step": 5,
+          "unit": "min"
+        },
+        {
           "key": "starbase_standing_save_enabled",
           "id": "cfg-starbase_standing_save_enabled",
           "title": "Standing Imperial Starbase SAVE Flights",
           "boundsLabel": "default: true · boolean",
-          "description": "Whenever Imperial starbases (s16) are docked on any planet and no emergency SAVE is being prepared there, emits a P1 ESCAPE_FLIGHT carrying only the docked s16 hulls (no other ships). From the hub the holds carry the surplus above a working reserve (starbase forecast x flight time x 1.25, plus planned hub builds and research inside the flight, plus a 500,000 Spice fuel buffer; Kryptonite, then Metal, then Spice; Pig iron never); elsewhere fuel only. Flies to the nearest other own planet at the visible speed step (100%..10%) whose round trip best matches starbase_save_round_trip_hours (or clears operator_quiet_hours_utc end). Uses a normal fleet slot so the reserved escape slot stays open for P0 emergency escape, and suppresses one-way colony-to-hub STATION gathers so colony-built starbases save in place. Active when the account owns >= 1 starbase. Boolean toggle.",
+          "description": "Whenever Imperial starbases (s16) are docked on any planet and no emergency SAVE is being prepared there, emits a P1 ESCAPE_FLIGHT carrying only the docked s16 hulls (no other ships). From the hub the holds carry the surplus above a working reserve (starbase forecast x flight time x 1.25, plus planned hub builds and research inside the flight, plus a 500,000 Spice fuel buffer; Kryptonite, then Metal, then Spice; Pig iron never); elsewhere fuel only. Flies to the nearest other own planet at the visible speed step (100%..10%) whose round trip best matches starbase_save_round_trip_hours (or clears operator_quiet_hours_utc end) while avoiding returning within +/-10 minutes of the next expected hostile alert wave (taking the step furthest away if none avoids it). Uses a normal fleet slot so the reserved escape slot stays open for P0 emergency escape, and suppresses one-way colony-to-hub STATION gathers so colony-built starbases save in place. Active when the account owns >= 1 starbase. Boolean toggle.",
           "control": "checkbox",
           "defaultValue": true
         },
@@ -3971,6 +3999,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "teleporter_pair_auto",
     "allow_fleetsave",
     "fleet_save_fuel_reserve_spice",
+    "escape_fuel_pad_floor_spice",
+    "escape_fuel_lookahead_minutes",
     "starbase_standing_save_enabled",
     "starbase_save_round_trip_hours",
     "starbase_save_min_docked",
@@ -4102,6 +4132,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "hub_convoy_min_load": 400000,
     "hub_lender_convoy_cooldown_seconds": 3600,
     "fleet_save_fuel_reserve_spice": 500,
+    "escape_fuel_pad_floor_spice": 500,
+    "escape_fuel_lookahead_minutes": 60,
     "starbase_save_round_trip_hours": 8.0,
     "starbase_save_min_docked": 1,
     "colony_escape_reserved_slots": 1,

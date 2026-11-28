@@ -24,7 +24,6 @@ from backend.core.model import (
     GameState,
     PlanetState,
     PlannedAction,
-    count_in_flight_fleets_for_planet,
     count_in_flight_spy_fleets_for_planet,
     extract_in_flight_recycle_coords,
     is_in_flight_fleet_job,
@@ -35,6 +34,7 @@ from backend.parsing import GalaxySlot, parse_galaxy_system_html
 from backend.runtime.bridge import _exec_preflight_cache as _preflight_cache
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
 from backend.runtime.bridge._exec_preflight_hostile import (
     check_yellow_attack_view_price_abort_msg as _check_yellow_attack_view_price_abort_msg,
 )
@@ -46,7 +46,14 @@ from backend.runtime.bridge._exec_preflight_hostile import (
 )
 from backend.runtime.bridge._gate_page_floor import is_quiet_hours_optional_galaxy_hit_blocked
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._hostile_slot_events import record_p0_escape_abort_if_slot_busy
 from backend.runtime.bridge._intel_messages import is_real_client_method
+from backend.runtime.bridge._ledgers_fleet import (
+    effective_used_fleet_slots,
+)
+from backend.runtime.bridge._ledgers_fleet import (
+    max_fleet_slots_for_planet as max_fleet_slots_for_planet,
+)
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -61,19 +68,6 @@ _SHIP_MISSING_LABELS: dict[str, str] = {"s8": "Colony ship (s8)", "s10": "spy pr
 _PREFLIGHT_SWITCH_ERRORS: tuple[type[BaseException], ...] = SELENIUM_NAV_ERRORS + (AttributeError,)
 
 SerializeActionFn = Callable[[PlannedAction, GameState | None], dict[str, object]]
-
-
-def max_fleet_slots_for_planet(ctx: BridgeContext, planet: PlanetState | None) -> int:
-    """Return max concurrent fleet slots for `planet` using observed offsets when available."""
-    if planet is None:
-        return 1
-    b10_lvl = max(0, planet.building_level(10))
-    obs_pair = ctx.observed_fleet_slots_by_pid.get(int(planet.planet_id))
-    if obs_pair is not None and obs_pair[0] == b10_lvl:
-        return max(0, int(obs_pair[1]))
-    if ctx.observed_fleet_slot_base_offset is not None:
-        return max(0, b10_lvl + int(ctx.observed_fleet_slot_base_offset))
-    return 1 + b10_lvl
 
 
 def compute_fleet_slot_busy_cooldown_s(ctx: BridgeContext, state: GameState, planet: PlanetState | None) -> float:
@@ -113,6 +107,19 @@ def build_abort_response(
         ctx.db.record_action(
             source=source, command=cmd, action=aborted_act, executed=False, dry_run=False, message=abort_msg
         )
+        ori = next((p for p in (state.planets or ()) if p.planet_id == aborted_act.planet_id), None)
+        if ori is not None:
+            record_p0_escape_abort_if_slot_busy(
+                ctx,
+                state,
+                aborted_act,
+                abort_msg,
+                used_slots=effective_used_fleet_slots(ctx, state, ori),
+                phys_slots=max_fleet_slots_for_planet(ctx, ori),
+                busy_markers=BridgeConstants.FLEET_SLOT_BUSY_MARKERS,
+                stage="preflight",
+            )
+        record_starbase_escape_abort_notification(ctx, cmd=cmd, action=aborted_act, message=abort_msg, state=state)
     return sanitize_json_dict(
         {
             "ok": True,
@@ -181,9 +188,9 @@ def _check_origin_ships_and_slots(
     col_res = max(0, safe_api_int(ctx.strategy_config.colony_escape_reserved_slots, 1))
     use_phys = allow_escape_last_slot(state, origin, planned)
     max_sl = phys_sl if use_phys else effective_non_escape_slots(phys_sl, origin, state=state, colony_reserved=col_res)
-    used_sl = count_in_flight_fleets_for_planet(state, origin)
+    used_sl = effective_used_fleet_slots(ctx, state, origin)
     cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
-    if used_sl >= max_sl or cd_rem > 0.0:
+    if used_sl >= max_sl or (cd_rem > 0.0 and not use_phys):
         if used_sl < phys_sl and max_sl < phys_sl and cd_rem <= 0.0:
             lbl = escape_hold_target_label(origin, state=state, physical_slots=phys_sl)
             return f"Aborted: fleet slot reserved for {lbl} on [{origin.coords}] ({used_sl}/{phys_sl} in flight)."

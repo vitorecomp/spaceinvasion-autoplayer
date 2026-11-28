@@ -8,11 +8,15 @@ import re
 
 from bs4 import BeautifulSoup
 
-from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
-from backend.parsing.fleet_actions import find_newly_dispatched_escape_flight_id
 from backend.parsing.models import GameState, Resources
+from backend.session.executor._escape_fuel_ops import (
+    attach_escape_cargo_details,
+    enrich_escape_or_fuel_abort,
+    resolve_live_escape_ships,
+    resolve_step2_effective_cargo,
+)
 from backend.session.executor._fleet_errors import (
     extract_fleet_server_error,
     extract_mission_forbidden_reason,
@@ -28,14 +32,10 @@ from backend.session.executor._fleet_step1 import (
     submit_step1_form,
 )
 from backend.session.executor._fleet_step2 import submit_step2_launch
-from backend.session.executor._fleet_step2_checks import (
-    build_dispatch_success_result,
-    check_confirm_response_blocks,
-    check_step1_response_blocks,
-)
+from backend.session.executor._fleet_step2_checks import check_step1_response_blocks
+from backend.session.executor._fleet_step2_confirm import finalize_step2_confirm
 from backend.session.executor._fleet_step2_escape import EscapeCargoPlan, plan_escape_step2_cargo
 from backend.session.executor._fleet_step2_inspect import inspect_step2_mission_form
-from backend.session.executor._planet_state import read_overview_from_action_page
 from backend.session.executor._protocols import (
     BrowserClientLike,
     ExecutorContext,
@@ -74,13 +74,6 @@ def _has_step2_form(soup: BeautifulSoup) -> bool:
     )
 
 
-def _attach_escape_cargo_details(res: ExecutionResult, plan: EscapeCargoPlan | None) -> ExecutionResult:
-    """Record what an Escape flight loaded (or would load) and the live stock it was packed from."""
-    if plan is None:
-        return res
-    return replace(res, details={**(res.details or {}), "escape_cargo": plan.as_details()})
-
-
 class FleetMissionDispatcher:
     """Executes the two-step SpaceInvasion fleet dispatch flow with explicit collaborator injection."""
 
@@ -96,6 +89,73 @@ class FleetMissionDispatcher:
         self._navigate_and_select_fn = navigate_and_select_fn
         self._select_planet_fn = select_planet_fn
         self._build_updated_state_fn = build_updated_state_fn
+
+    def _launch_and_confirm_step2(
+        self,
+        client: BrowserClientLike,
+        state: GameState,
+        act: PlannedAction,
+        *,
+        send_html: str,
+        send_soup: BeautifulSoup,
+        form_css: str,
+        mission_kind: str,
+        ships_to_send: Mapping[str, int],
+        tname_s: str,
+        coords_s: str,
+        t_gal: int,
+        t_sys: int,
+        t_pos: int,
+        eff_cargo: Resources | None,
+        slot_status: tuple[int, int] | None,
+        speed_pct: int | None,
+        esc_plan: EscapeCargoPlan | None,
+    ) -> ExecutionResult:
+        nav_token2, step2_abort = submit_step2_launch(
+            self._ctx,
+            client,
+            action=act,
+            send_html=send_html,
+            send_soup=send_soup,
+            form_css=form_css,
+            mission_kind=mission_kind,
+            tname_s=tname_s,
+            cargo_resources=eff_cargo,
+            speed_pct=speed_pct,
+        )
+        if step2_abort is not None:
+            return enrich_escape_or_fuel_abort(
+                step2_abort,
+                state=state,
+                action=act,
+                mission_kind=mission_kind,
+                ships_to_send=ships_to_send,
+                page_html=send_html,
+                send_html=send_html,
+                send_soup=send_soup,
+            )
+        confirm_html = client._wait_frame_ready("F_Hauptframe", nav_token=nav_token2)
+        final_res = finalize_step2_confirm(
+            self._ctx,
+            client,
+            state,
+            act,
+            build_updated_state_fn=self._build_updated_state_fn,
+            confirm_html=confirm_html,
+            ships_to_send=ships_to_send,
+            mission_kind=mission_kind,
+            tname_s=tname_s,
+            coords_s=coords_s,
+            t_gal=t_gal,
+            t_sys=t_sys,
+            t_pos=t_pos,
+            eff_cargo=eff_cargo,
+            slot_status=slot_status,
+            speed_pct=speed_pct,
+            send_html=send_html,
+            send_soup=send_soup,
+        )
+        return attach_escape_cargo_details(final_res, esc_plan) if final_res.executed else final_res
 
     def _run_step2_and_confirm(
         self,
@@ -121,12 +181,7 @@ class FleetMissionDispatcher:
         send_html = client._wait_frame_ready("F_Hauptframe", expected_action="internalSendFleet", nav_token=nav_token1)
         send_soup = BeautifulSoup(send_html or "", "html.parser")
         step1_block_res = check_step1_response_blocks(
-            send_html,
-            send_soup,
-            action=act,
-            mission_kind=mission_kind,
-            tname_s=tname_s,
-            ships_to_send=ships_to_send,
+            send_html, send_soup, action=act, mission_kind=mission_kind, tname_s=tname_s, ships_to_send=ships_to_send
         )
         form_css = pick_send_fleet_form_css(send_soup)
         esc_plan = (
@@ -157,33 +212,41 @@ class FleetMissionDispatcher:
                 cargo_resources=cargo,
                 speed_pct=speed_pct,
             )
-            return _attach_escape_cargo_details(insp, esc_plan) if surplus_reserve is not None else insp
+            return attach_escape_cargo_details(insp, esc_plan) if surplus_reserve is not None else insp
         if step1_block_res is not None:
-            return replace(step1_block_res, dry_run=dry_run) if dry_run else step1_block_res
-        eff_cargo: Resources | None = esc_plan.cargo if esc_plan is not None else cargo
-        nav_token2, step2_abort = submit_step2_launch(
-            self._ctx,
+            blocked_res = replace(step1_block_res, dry_run=dry_run) if dry_run else step1_block_res
+            return enrich_escape_or_fuel_abort(
+                blocked_res,
+                state=state,
+                action=act,
+                mission_kind=mission_kind,
+                ships_to_send=ships_to_send,
+                page_html=send_html,
+                send_html=send_html,
+                send_soup=send_soup,
+            )
+        eff_cargo, tr_abort = resolve_step2_effective_cargo(
+            state,
+            act,
+            mission_kind=mission_kind,
+            send_html=send_html,
+            send_soup=send_soup,
+            ships_to_send=ships_to_send,
+            cargo=cargo,
+            coords_s=coords_s,
+            esc_plan=esc_plan,
+        )
+        if tr_abort is not None:
+            return tr_abort
+        return self._launch_and_confirm_step2(
             client,
-            action=act,
+            state,
+            act,
             send_html=send_html,
             send_soup=send_soup,
             form_css=form_css,
             mission_kind=mission_kind,
-            tname_s=tname_s,
-            cargo_resources=eff_cargo,
-            speed_pct=speed_pct,
-        )
-        if step2_abort is not None:
-            return step2_abort
-
-        confirm_html = client._wait_frame_ready("F_Hauptframe", nav_token=nav_token2)
-        final_res = self._finalize_step2_confirm(
-            client,
-            state,
-            act,
-            confirm_html=confirm_html,
             ships_to_send=ships_to_send,
-            mission_kind=mission_kind,
             tname_s=tname_s,
             coords_s=coords_s,
             t_gal=t_gal,
@@ -192,79 +255,8 @@ class FleetMissionDispatcher:
             eff_cargo=eff_cargo,
             slot_status=slot_status,
             speed_pct=speed_pct,
+            esc_plan=esc_plan,
         )
-        return _attach_escape_cargo_details(final_res, esc_plan) if final_res.executed else final_res
-
-    def _finalize_step2_confirm(
-        self,
-        client: BrowserClientLike,
-        state: GameState,
-        act: PlannedAction,
-        *,
-        confirm_html: str,
-        ships_to_send: Mapping[str, int],
-        mission_kind: str,
-        tname_s: str,
-        coords_s: str,
-        t_gal: int,
-        t_sys: int,
-        t_pos: int,
-        eff_cargo: Resources | None,
-        slot_status: tuple[int, int] | None,
-        speed_pct: int | None,
-    ) -> ExecutionResult:
-        confirm_abort = check_confirm_response_blocks(
-            confirm_html,
-            action=act,
-            mission_kind=mission_kind,
-            tname_s=tname_s,
-            ships_to_send=ships_to_send,
-        )
-        if confirm_abort is not None:
-            return confirm_abort
-
-        self._ctx.executed_timestamps.append(self._ctx.clock())
-        confirm_str = confirm_html if isinstance(confirm_html, str) else ""
-        updated = read_overview_from_action_page(
-            client,
-            state,
-            act.planet_id,
-            confirm_str,
-            deduct_ships=ships_to_send,
-        )
-        updated_state = self._build_updated_state_fn(client, state, act, updated, page_html=confirm_str, is_fleet=True)
-        res = build_dispatch_success_result(
-            action=act,
-            updated_state=updated_state,
-            ships_to_send=ships_to_send,
-            mission_kind=mission_kind,
-            t_gal=t_gal,
-            t_sys=t_sys,
-            t_pos=t_pos,
-            coords_s=coords_s,
-            cargo_resources=eff_cargo,
-            slot_status=slot_status,
-        )
-        det = dict(res.details or {})
-        if speed_pct is not None:
-            det["speed_pct"] = int(speed_pct)
-        if mission_kind == "ESCAPE":
-            orig_c = normalize_coords(coords_s) or coords_s
-            dest_c = f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}"
-            det["origin_coords"] = orig_c
-            det["dest_coords"] = dest_c
-            det["ships"] = {str(k): int(v) for k, v in ships_to_send.items() if int(v) > 0}
-            fid = find_newly_dispatched_escape_flight_id(
-                confirm_str,
-                origin_coords=orig_c,
-                dest_coords=dest_c,
-                ships=ships_to_send,
-            )
-            if fid:
-                det["flight_id"] = fid
-        if det:
-            res = replace(res, details=det)
-        return res
 
     def dispatch_fleet_mission(
         self,
@@ -280,6 +272,7 @@ class FleetMissionDispatcher:
         speed_pct: int | None = None,
         pack_escape_cargo: bool = True,
         surplus_reserve: Resources | ModelResources | None = None,
+        all_docked_on_dispatch: bool = False,
     ) -> ExecutionResult:
         """Dispatch a fleet mission through `internalFleet` Step 1 and `internalSendFleet` Step 2."""
         act = coerce_action(action)
@@ -310,6 +303,11 @@ class FleetMissionDispatcher:
         if origin_abort is not None:
             return origin_abort
 
+        eff_ships: dict[str, int] = resolve_live_escape_ships(
+            fleet_html,
+            ships_to_send,
+            all_docked_on_dispatch=all_docked_on_dispatch,
+        )
         nav_token1, slot_status, step1_abort = submit_step1_form(
             self._ctx,
             client,
@@ -317,7 +315,7 @@ class FleetMissionDispatcher:
             act,
             fleet_html=fleet_html,
             did_force_reconfirm=did_force_reconfirm,
-            ships_to_send=ships_to_send,
+            ships_to_send=eff_ships,
             t_gal=t_gal,
             t_sys=t_sys,
             t_pos=t_pos,
@@ -326,9 +324,18 @@ class FleetMissionDispatcher:
             coords_s=coords_s,
             navigate_and_select_fn=self._navigate_and_select_fn,
             build_updated_state_fn=self._build_updated_state_fn,
+            all_docked_on_dispatch=all_docked_on_dispatch,
+            eff_ships_out=eff_ships,
         )
         if step1_abort is not None:
-            return step1_abort
+            return enrich_escape_or_fuel_abort(
+                step1_abort,
+                state=state,
+                action=act,
+                mission_kind=mission_kind,
+                ships_to_send=eff_ships,
+                page_html=fleet_html,
+            )
 
         return self._run_step2_and_confirm(
             client,
@@ -336,7 +343,7 @@ class FleetMissionDispatcher:
             act,
             nav_token1=nav_token1,
             slot_status=slot_status,
-            ships_to_send=ships_to_send,
+            ships_to_send=eff_ships,
             mission_kind=mission_kind,
             tname_s=tname_s,
             coords_s=coords_s,

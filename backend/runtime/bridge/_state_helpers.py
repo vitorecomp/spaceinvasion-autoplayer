@@ -21,8 +21,10 @@ from backend.runtime.bridge._gate_hygiene import (
 )
 from backend.runtime.bridge._helpers import safe_api_int
 from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
+from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
+    has_matured_fleet_queue,
     should_fetch_home_page,
     should_fetch_planet_buildings,
     should_fetch_safety_research,
@@ -366,11 +368,13 @@ def resolve_get_state_cache_hit(
     cached_state = ctx.last_state
     if cached_state is None:
         return False, safety_lab_pid
+    wall_now = resolve_bridge_now_wall(ctx, cached_state)
     can_hit = (
         (now - ctx.last_snapshot_at) <= BridgeConstants.SNAPSHOT_CACHE_TTL_S
         and (not include_buildings or ctx.last_buildings_fetched or has_docked_hostile_escape_target(cached_state))
         and safety_lab_pid is None
         and (home_fresh or cached_state is not ctx.last_recorded_state_obj)
         and not has_due_hostile_battle_sync(ctx)
+        and not has_matured_fleet_queue(cached_state, now_wall=wall_now)
     )
     return can_hit, safety_lab_pid

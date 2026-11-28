@@ -8,7 +8,6 @@ import logging
 import math
 import time
 
-from backend.combat.cargo import plan_escape_flight
 from backend.core import catalog as game_data
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
@@ -23,6 +22,7 @@ from backend.planner.heuristics import (
     attach_action_etas,
 )
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._escape_fuel_runtime import plan_hostile_escape_preview
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     safe_api_float,
@@ -361,10 +361,8 @@ def has_urgent_p0_escape_flight(ctx: BridgeContext) -> tuple[bool, str]:
             if not launch_now:
                 continue
             other_coords = pick_escape_destination(st, planet, prefer_hub=False)
-            escape = plan_escape_flight(
-                planet,
-                target_coords=other_coords,
-                fuel_reserve_spice=ctx.strategy_config.fleet_save_fuel_reserve_spice,
+            escape = plan_hostile_escape_preview(
+                st, planet, ctx.strategy_config, now_ts=time.time(), dest_coords=other_coords
             )
             if escape.feasible:
                 return True, f"Preempted galaxy scan for P0 hostile Escape Flight on [{planet.coords}]."
