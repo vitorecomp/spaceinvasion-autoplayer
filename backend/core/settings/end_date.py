@@ -14,17 +14,17 @@ _ISO_DATETIME_PREFIX_RE = re.compile(
 )
 
 
-def _parse_iso_end_datetime(raw: str) -> datetime:
+def _parse_iso_end_datetime(raw: str, *, field_name: str = "account_end_utc") -> datetime:
     txt = raw.strip()
     if _DATE_ONLY_RE.match(txt):
         try:
             parsed_date = datetime.fromisoformat(txt)
         except ValueError as exc:
-            raise ValueError(f"Invalid 'account_end_utc' date {raw!r}; expected ISO UTC YYYY-MM-DD.") from exc
+            raise ValueError(f"Invalid {field_name!r} date {raw!r}; expected ISO UTC YYYY-MM-DD.") from exc
         return datetime(parsed_date.year, parsed_date.month, parsed_date.day, 0, 0, 0, tzinfo=timezone.utc)
     if not _ISO_DATETIME_PREFIX_RE.match(txt):
         raise ValueError(
-            "Config field 'account_end_utc' must be empty or ISO UTC (YYYY-MM-DD or YYYY-MM-DDTHH:MM(:SS)Z)."
+            f"Config field {field_name!r} must be empty or ISO UTC (YYYY-MM-DD or YYYY-MM-DDTHH:MM(:SS)Z)."
         )
     iso_norm = txt
     if len(iso_norm) > 5 and iso_norm[-5] in ("+", "-") and ":" not in iso_norm[-5:]:
@@ -32,9 +32,9 @@ def _parse_iso_end_datetime(raw: str) -> datetime:
     try:
         dt = datetime.fromisoformat(iso_norm)
     except ValueError as exc:
-        raise ValueError(f"Invalid 'account_end_utc' timestamp {raw!r}; expected ISO UTC.") from exc
+        raise ValueError(f"Invalid {field_name!r} timestamp {raw!r}; expected ISO UTC.") from exc
     if dt.tzinfo is None:
-        raise ValueError("Config field 'account_end_utc' must specify UTC ('Z' or offset).")
+        raise ValueError(f"Config field {field_name!r} must specify UTC ('Z' or offset).")
     return dt.astimezone(timezone.utc)
 
 
@@ -46,35 +46,41 @@ def format_canonical_utc(dt: datetime) -> str:
     return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def parse_account_end_utc_ts(raw: object) -> float | None:
+def parse_account_end_utc_ts(raw: object, *, field_name: str = "account_end_utc") -> float | None:
     """Parse optional ISO-UTC end date string into Unix seconds (``None`` when empty/unset)."""
     if raw is None:
         return None
     if not isinstance(raw, str):
-        raise ValueError("Config field 'account_end_utc' must be a string (empty or ISO UTC).")
+        raise ValueError(f"Config field {field_name!r} must be a string (empty or ISO UTC).")
     txt = raw.strip()
     if not txt:
         return None
-    return _parse_iso_end_datetime(txt).timestamp()
+    return _parse_iso_end_datetime(txt, field_name=field_name).timestamp()
 
 
-def normalize_account_end_utc(raw: object, *, strict: bool = False) -> str:
-    """Normalize optional ``account_end_utc`` string (``''`` when empty/invalid on non-strict load)."""
+def normalize_account_end_utc(
+    raw: object,
+    *,
+    strict: bool = False,
+    field_name: str = "account_end_utc",
+    default: str = ACCOUNT_END_DEFAULT,
+) -> str:
+    """Normalize optional ISO-UTC timestamp string (returns ``default`` when empty/invalid on non-strict load)."""
     if raw is None:
-        return ACCOUNT_END_DEFAULT
+        return default
     if not isinstance(raw, str):
         if strict:
-            raise ValueError("Config field 'account_end_utc' must be a string (empty or ISO UTC).")
-        return ACCOUNT_END_DEFAULT
+            raise ValueError(f"Config field {field_name!r} must be a string (empty or ISO UTC).")
+        return default
     txt = raw.strip()
     if not txt:
-        return ACCOUNT_END_DEFAULT
+        return ""
     try:
-        dt = _parse_iso_end_datetime(txt)
+        dt = _parse_iso_end_datetime(txt, field_name=field_name)
     except ValueError:
         if strict:
             raise
-        return ACCOUNT_END_DEFAULT
+        return default
     return format_canonical_utc(dt)
 
 

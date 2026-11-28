@@ -68,6 +68,7 @@
     "merchant_status",
     "program_phase_latched",
     "strategy_config",
+    "transmitter_state",
     "universe_status",
     "urplasma_status"
    ],
@@ -518,7 +519,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 12,
+     "meta": 13,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -526,7 +527,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 141
+    "hot_total_rows": 142
    },
    "tutorial_history": [
     {

@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timezone, tzinfo
 from decimal import Decimal
 import json
 import math
 import threading
 import time
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.core.catalog.json_sanitize import safe_key
 from backend.core.redaction import redact_sensitive, redact_text
+from backend.core.transmitter_hold import server_day_key
 from backend.db.store import DatabaseStore
 
 
@@ -85,22 +84,6 @@ def _loads_list(raw: str) -> list[object]:
     except ValueError:
         return []
     return list(parsed) if isinstance(parsed, list) else []
-
-
-def server_day_key(ts: float | None = None) -> str:
-    """Return the SpaceInvasion server calendar date (`YYYY-MM-DD`, Europe/Berlin with UTC fallback)."""
-    eff_ts = _safe_float(ts, time.time()) if ts is not None else time.time()
-    if eff_ts <= 0.0:
-        eff_ts = time.time()
-    tz: tzinfo
-    try:
-        tz = ZoneInfo("Europe/Berlin")
-    except ZoneInfoNotFoundError:
-        tz = timezone.utc
-    try:
-        return datetime.fromtimestamp(eff_ts, tz=tz).strftime("%Y-%m-%d")
-    except (OSError, OverflowError, ValueError):
-        return datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
 
 
 class _GatewayCore:

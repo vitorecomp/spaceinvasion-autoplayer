@@ -32,6 +32,7 @@ class ClientSessionState:
     last_snapshot_fetched_research: bool = False
     last_snapshot_fetched_shipyard: bool = False
     last_home_daily_bonus_present: bool | None = None
+    last_home_daily_bonus_info: dict[str, object] | None = None
     last_observed_urplasma_balance: int | None = None
     last_observed_urplasma_source: str | None = None
     last_tutorial_escape_capture: dict[str, object] | None = None

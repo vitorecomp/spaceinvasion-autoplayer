@@ -6,7 +6,8 @@
   "grants_free_transmitter": false,
   "has_send_daily_login": false,
   "present": false,
-  "tpid_options": []
+  "tpid_options": [],
+  "yield_multiplier": 1
  },
  "home_metadata": {
   "active_planet_id": 20001,
