@@ -80,6 +80,30 @@ class ClientCompatMixin:
         return self._state.last_snapshot_short_circuited_for_hostile
 
     @property
+    def last_snapshot_observed_active_planet(self) -> bool:
+        return self._state.last_snapshot_observed_active_planet
+
+    @last_snapshot_observed_active_planet.setter
+    def last_snapshot_observed_active_planet(self, value: bool) -> None:
+        self._state.last_snapshot_observed_active_planet = value
+
+    @property
+    def last_home_daily_bonus_present(self) -> bool | None:
+        return self._state.last_home_daily_bonus_present
+
+    @last_home_daily_bonus_present.setter
+    def last_home_daily_bonus_present(self, value: bool | None) -> None:
+        self._state.last_home_daily_bonus_present = value
+
+    @property
+    def last_home_daily_bonus_info(self) -> dict[str, object] | None:
+        return self._state.last_home_daily_bonus_info
+
+    @last_home_daily_bonus_info.setter
+    def last_home_daily_bonus_info(self, value: dict[str, object] | None) -> None:
+        self._state.last_home_daily_bonus_info = value
+
+    @property
     def main_window_handle(self) -> str:
         return self._state.main_window_handle
 
