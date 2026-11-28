@@ -262,3 +262,26 @@ def append_negative_energy_guard(
                 queue_full,
             )
         )
+
+
+def _append_post_throttle_actions(
+    plan: list[PlannedAction],
+    state_for_plan: GameState,
+    cfg: StrategyConfig,
+    *,
+    merchant_status: Mapping[str, object] | None,
+    space_pass_status: Mapping[str, object] | None,
+    now_ts: float | None,
+) -> None:
+    from backend.planner import merchant, space_pass
+
+    plan.extend(
+        merchant.plan_merchant_actions(
+            state_for_plan, cfg, existing_plan=plan, merchant_status=merchant_status, now_ts=now_ts
+        )
+    )
+    plan.extend(
+        space_pass.plan_space_pass_claim_actions(
+            state_for_plan, cfg, space_pass_status=space_pass_status, merchant_status=merchant_status, now_ts=now_ts
+        )
+    )
