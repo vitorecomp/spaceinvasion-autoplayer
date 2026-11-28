@@ -181,6 +181,8 @@ def _scrub_secret_tokens(raw: str, categories: set[str], counts: list[int]) -> s
 def _visible_tag_hidden(tag: Tag, boundary: Tag | None = None) -> bool:
     cur: Tag | None = tag
     while isinstance(cur, Tag):
+        if cur.attrs is None:
+            return True
         if cur.has_attr("hidden"):
             return True
         if _DISPLAY_NONE_RE.search(attr_str(cur, "style")):
@@ -193,10 +195,14 @@ def _visible_tag_hidden(tag: Tag, boundary: Tag | None = None) -> bool:
 
 def _extract_visible_panel_text(root: Tag) -> str:
     clone = BeautifulSoup(str(root), "html.parser")
-    for bad in clone.select("script, style"):
-        bad.decompose()
+    for bad in list(clone.select("script, style")):
+        if isinstance(bad, Tag) and bad.attrs is not None:
+            bad.decompose()
     for node in list(clone.find_all(True)):
-        if isinstance(node, Tag) and (node.has_attr("hidden") or _DISPLAY_NONE_RE.search(attr_str(node, "style"))):
+        # Decomposing an ancestor clears descendant `.attrs = None` in BeautifulSoup4.
+        if not isinstance(node, Tag) or node.attrs is None:
+            continue
+        if node.has_attr("hidden") or _DISPLAY_NONE_RE.search(attr_str(node, "style")):
             node.decompose()
     return collapse_ws(clone.get_text(" ", strip=True))
 

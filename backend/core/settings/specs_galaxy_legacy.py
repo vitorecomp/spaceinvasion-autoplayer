@@ -34,7 +34,49 @@ LEGACY_GALAXY_SETTINGS: tuple[SettingSpec, ...] = (
         control="number",
         bounds_label="default: 270 · 30–86400 s",
         summary="Legacy interval retained for backward-compatible profile loading.",
-        mechanics_help="Superseded by `home_galaxy_sweeps_per_day` and `strategic_sweep_min_interval_minutes`.",
+        mechanics_help="Superseded by the self-tuning sweep-value policy and `strategic_sweep_min_interval_minutes`.",
+        show_in_config_page=False,
+    ),
+    SettingSpec(
+        key="home_galaxy_sweeps_per_day",
+        title="Legacy Current Galaxy Sweep Frequency (Runs / Day)",
+        group="galaxy",
+        kind="int",
+        default=2,
+        min_value=0,
+        max_value=24,
+        step=1,
+        unit="runs/day",
+        control="number",
+        bounds_label="default: 2 · 0–24 runs/day",
+        summary="Legacy home-galaxy daily cadence superseded by self-tuning sweep-value.",
+        mechanics_help=(
+            "Superseded by the self-tuning sweep-value rule (nearest-to-colonies stale blocks, "
+            "2.5-day Recycler debris backlog pause, 300 galaxy-views-since-gate brake, 72h Rubblefields-off "
+            "floor, quiet hours & post-gate probation). Ignored by automatic sweeps; retained only for "
+            "manual full-cycle pacing and backward config compatibility."
+        ),
+        show_in_config_page=False,
+    ),
+    SettingSpec(
+        key="galaxy_block_max_age_minutes",
+        title="Legacy Galaxy System Max Age Before Refresh (min)",
+        group="galaxy",
+        kind="int",
+        default=4320,
+        min_value=5,
+        max_value=10080,
+        step=60,
+        unit="min",
+        control="number",
+        bounds_label="default: 4320 · 5–10080 min",
+        summary="Legacy manual staleness threshold superseded by self-tuning sweep-value.",
+        mechanics_help=(
+            "Superseded by the self-tuning sweep-value rule (72h minimum floor when Rubblefields is off, "
+            "12h base floor when Rubblefields is on scaled upward by view_price_res(h), and paused "
+            "while known debris >= 2.5 days of Recycler capacity or galaxy_views_since_gate >= 300). "
+            "Ignored by automatic sweeps; retained for backward config compatibility."
+        ),
         show_in_config_page=False,
     ),
     SettingSpec(

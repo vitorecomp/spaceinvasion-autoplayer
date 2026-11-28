@@ -307,3 +307,16 @@ def _handle_occupied_spy(
         if respy_rph is not None:
             _enqueue_raid_spy_action(coords, norm_coords, tag, target_label, True, respy_rph, cfg, ctx, respy_spies)
     return False
+
+
+def _spy_demand_planet_ids(
+    cfg: StrategyConfig,
+    spy_actions: Sequence[tuple[object, PlannedAction]],
+    colony_spy_actions: Sequence[tuple[object, PlannedAction]],
+) -> set[int]:
+    """Colonies needing the reserved Spy slot (only probes permitted by scan/colonize flags)."""
+    raid_scout_ok = bool(cfg.allow_galaxy_scan)
+    colony_probe_ok = bool(cfg.allow_galaxy_scan or cfg.allow_colonize)
+    return {sa.planet_id for _, sa in spy_actions if sa.executable_now or raid_scout_ok} | {
+        sa.planet_id for _, sa in colony_spy_actions if sa.executable_now or colony_probe_ok
+    }

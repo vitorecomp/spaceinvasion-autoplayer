@@ -14,6 +14,7 @@ from backend.core.model import Resources as ModelResources
 from backend.core.raid_ships import raid_hulls_to_send
 from backend.core.standing_save import parse_escape_ships_note
 from backend.core.transport_hulls import (
+    resolve_transport_exec_prefer_fast,
     resolve_transport_exec_recycler_flags,
     transport_hulls_available,
 )
@@ -24,23 +25,7 @@ from backend.session.executor._escape_fuel_ops import apply_transport_pad_floor
 from backend.session.executor._types import ExecutionResult, safe_str
 from backend.session.executor.fleet_dispatch import to_parsing_resources
 
-_ESCAPE_PREFERRED_ORDER: tuple[str, ...] = (
-    "s1",
-    "s10",
-    "s2",
-    "s4",
-    "s5",
-    "s11",
-    "s3",
-    "s6",
-    "s7",
-    "s8",
-    "s12",
-    "s13",
-    "s14",
-    "s15",
-    "s16",
-)
+_ESCAPE_PREFERRED_ORDER: tuple[str, ...] = tuple("s1 s10 s2 s4 s5 s11 s3 s6 s7 s8 s12 s13 s14 s15 s16".split())
 _OWN_DEST_COORDS_RE = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
 
 
@@ -215,12 +200,15 @@ def compute_transport_cargo_and_ships(
         }
     else:
         avail_tr = transport_hulls_available(
-            origin.ships,
-            reserved_s3=reserved_s3,
-            recycler_reserve=eff_rec_reserve,
-            disallow_recycler=disallow_rec,
+            origin.ships, reserved_s3=reserved_s3, recycler_reserve=eff_rec_reserve, disallow_recycler=disallow_rec
         )
-        ships_to_send = select_transport_ships(avail_tr, total_units + fuel_reserve, miner_spec_level=miner_spec)
+        prefer_fast = resolve_transport_exec_prefer_fast(state, cfg, reason=reason_s)
+        ships_to_send = select_transport_ships(
+            avail_tr,
+            total_units + fuel_reserve,
+            miner_spec_level=miner_spec,
+            prefer_fast_before_recycler=prefer_fast,
+        )
     if not ships_to_send:
         msg = (
             f"Aborted: no cargo hulls stationed on [{origin.coords}] (Small or Large transports, "

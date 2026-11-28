@@ -251,13 +251,17 @@ class DashboardViewService:
         return payload
 
     def get_bot_control(self) -> dict[str, object]:
-        """Serve `/bot_status` lock-free when busy and under short `ctx.state_lock` when idle."""
+        """Serve `/bot_status` lock-free when browser or state lock is busy, and under `ctx.state_lock` when idle."""
         ctx = self._ctx
         evaluate_operator_alerts(ctx)
         if ctx.lock.locked() or ctx.browser_restart.in_progress:
             return build_bot_control_busy_fallback(ctx)
-        with timed_lock(ctx.state_lock, name="state_lock", caller="get_bot_control"):
+        if not ctx.state_lock.acquire(blocking=False):
+            return build_bot_control_busy_fallback(ctx)
+        try:
             return build_bot_control_payload_locked(ctx, self._hooks)
+        finally:
+            ctx.state_lock.release()
 
     def _fetch_live_dashboard_snapshot_locked(self) -> tuple[bool, bool, object, bool]:
         return fetch_live_dashboard_snapshot_locked(

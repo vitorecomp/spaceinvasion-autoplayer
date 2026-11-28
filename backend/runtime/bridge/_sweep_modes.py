@@ -22,10 +22,13 @@ from backend.runtime.bridge._intel_sectors import (
     owned_sweep_galaxies_for_ctx,
 )
 from backend.runtime.bridge._sweep_format import (
+    check_sweep_view_price_deferral,
     count_scanned_in_galaxy,
     make_coverage_plan,
     make_sample_targets,
+    sweep_debris_backlog_status_for_ctx,
 )
+from backend.runtime.bridge._sweep_guards import is_auto_sweep_gate_view_braked
 from backend.runtime.bridge._sweep_need import (
     apply_auto_home_completion_updates,
     has_overdue_strategic_sweep_locked,
@@ -349,14 +352,20 @@ def pick_due_worker_sweep_mode_locked(
     held, _rem = is_post_gate_sweep_hold_active(ctx, now_ts=now_ts)
     if held or is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=now_ts):
         return None
+    braked, _views = is_auto_sweep_gate_view_braked(ctx)
+    if braked:
+        return None
+    if bool(sweep_debris_backlog_status_for_ctx(ctx).get("paused")):
+        return None
+    vp_deferred, _vp_reason = check_sweep_view_price_deferral(ctx, now_ts=now_ts)
+    if vp_deferred:
+        return None
 
-    runs_per_day = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))
-    if runs_per_day > 0:
-        next_home_due = safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0)
-        if now_ts >= next_home_due and has_stale_home_systems_locked(
-            ctx, galaxy=resolve_ctx_home_galaxy(ctx), now_ts=now_ts, overdue_only=overdue_only
-        ):
-            return "home"
+    next_home_due = safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0)
+    if now_ts >= next_home_due and has_stale_home_systems_locked(
+        ctx, galaxy=resolve_ctx_home_galaxy(ctx), now_ts=now_ts, overdue_only=overdue_only
+    ):
+        return "home"
 
     block_iv_s = max(0.0, min(86400.0, safe_api_float(cfg.home_galaxy_block_interval_minutes, 5.0) * 60.0))
     last_done_ts = safe_api_float(sw_state.get("last_sweep_completed_ts"), 0.0)

@@ -22,6 +22,7 @@ from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
 from backend.runtime.bridge._space_pass import get_space_pass_mem_status, get_space_pass_status
+from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
 from backend.runtime.bridge.browser_restart import build_browser_restart_status
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -238,6 +239,10 @@ def _resolve_throttle_cooldowns(ctx: BridgeContext, hooks: ViewHooks) -> dict[in
     return dict(ctx.throttle_timestamps)
 
 
+def _hook_dict(hook: Callable[[], dict[str, object]] | None, fallback: Mapping[str, object]) -> dict[str, object]:
+    return hook() if hook is not None else dict(fallback)
+
+
 def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> dict[str, object]:
     """Build the complete `/bot_status` payload under `ctx.state_lock` (never `ctx.lock`)."""
     sync_gate_resuming_state(ctx)
@@ -259,20 +264,10 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
         if hooks.on_get_fleet_slot_cooldowns is not None
         else get_fleet_slot_cooldowns_for_ctx(ctx)
     )
-    tm_status = (
-        hooks.on_get_transmitter_status()
-        if hooks.on_get_transmitter_status is not None
-        else dict(ctx.transmitter_state_mem)
-    )
-    bu_status = (
-        hooks.on_get_building_upgrade_status()
-        if hooks.on_get_building_upgrade_status is not None
-        else dict(ctx.building_upgrade_state_mem)
-    )
-    synth_status = hooks.on_get_synth_status() if hooks.on_get_synth_status is not None else dict(ctx.synth_state_mem)
-    sw_state = (
-        hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state is not None else dict(ctx.galaxy_sweep_mem)
-    )
+    tm_status = _hook_dict(hooks.on_get_transmitter_status, ctx.transmitter_state_mem)
+    bu_status = _hook_dict(hooks.on_get_building_upgrade_status, ctx.building_upgrade_state_mem)
+    synth_status = _hook_dict(hooks.on_get_synth_status, ctx.synth_state_mem)
+    sw_state = _hook_dict(hooks.on_get_galaxy_sweep_state, ctx.galaxy_sweep_mem)
     manual_queue = ctx.db.get_manual_queue(status="pending", limit=200) if ctx.db is not None else []
     ai_rec = hooks.on_get_active_ai_planner() if hooks.on_get_active_ai_planner is not None else ctx.active_ai_cache
     raw_ai_sum = ai_rec.get("summary") if isinstance(ai_rec, Mapping) else None
@@ -301,6 +296,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "space_pass_status": get_space_pass_status(ctx),
             "specialization": get_specialization_planner_status(ctx),
             "galaxy_sweep": sw_state,
+            "sweep_value": sweep_value_decision_for_ctx(ctx),
             "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config, ai_planner_summary=ai_sum),
             "alien_status": get_alien_status(ctx),
             "merchant_status": get_merchant_public_status(ctx),
@@ -331,9 +327,12 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
         fallback["busy"] = True
         fallback["galaxy_sweep_in_progress"] = sw_active
         fallback["galaxy_scan_blocking"] = sw_blocking
+        fallback["enemy_spy_watch_active"] = bool(is_enemy_spy_watch_active(ctx))
         fallback["seconds_since_last_valid_home_observation"] = resolve_seconds_since_last_valid_home_observation(ctx)
         fallback["browser_restart_in_progress"] = bool(ctx.browser_restart.in_progress)
         fallback["browser_restart"] = build_browser_restart_status(ctx, mem_only=True)
+        if "strategy_config" not in fallback:
+            fallback["strategy_config"] = asdict(ctx.strategy_config)
         raw_fb_sw = fallback.get("galaxy_sweep")
         fb_sw = dict(raw_fb_sw) if isinstance(raw_fb_sw, Mapping) else {}
         fb_sw["in_progress"] = sw_active
@@ -365,6 +364,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
             "browser_restart": build_browser_restart_status(ctx, mem_only=True),
             "p0_escape_flight_ready": False,
+            "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
             "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
             "scanned_systems": dict(ctx.scanned_systems),
             "throttle_cooldowns": {},
@@ -383,6 +383,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "teleporter": get_teleporter_mem_status(ctx),
             "operator_alerts": get_operator_alerts_status(ctx),
             "galaxy_sweep": {"in_progress": sw_active, "blocking_other_actions": sw_blocking},
+            "strategy_config": asdict(ctx.strategy_config),
         }
     )
 

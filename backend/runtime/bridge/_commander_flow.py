@@ -16,9 +16,9 @@ from backend.core.model import PlannedAction
 from backend.core.quiet_hours import is_quiet_hours_utc, normalize_quiet_hours_utc
 from backend.db.queries import EVENT_SWEEP_DEFERRED_TICK
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._gate_page_floor import compute_galaxy_views_since_gate
-from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, sanitize_json_dict
-from backend.runtime.bridge._ledgers_plan_eval import EVENT_GATE_CLEARED, record_runtime_event
+from backend.runtime.bridge._gate_page_floor import resolve_galaxy_views_since_gate
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, sanitize_json_dict
+from backend.runtime.bridge._ledgers_plan_eval import record_runtime_event
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 
 _LOGGER = logging.getLogger(__name__)
@@ -251,14 +251,7 @@ def get_commander_flow_summary(
     raw_deferred = metrics.get("sweep_deferred_ticks_24h")
     db_deferred = int(raw_deferred) if isinstance(raw_deferred, int) and not isinstance(raw_deferred, bool) else 0
     last_cleared_ts = get_last_gate_cleared_ts(ctx)
-    if last_cleared_ts <= 0.0 and ctx.db is not None:
-        try:
-            prev_ev = ctx.db.get_latest_runtime_event(kinds=(EVENT_GATE_CLEARED,))
-            if isinstance(prev_ev, Mapping):
-                last_cleared_ts = safe_api_float(prev_ev.get("ts"), 0.0)
-        except BRIDGE_RUNTIME_ERRORS:
-            last_cleared_ts = 0.0
-    gal_views_since = compute_galaxy_views_since_gate(ctx, prev_cleared_ts=last_cleared_ts, allow_unbounded=True)
+    gal_views_since = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=last_cleared_ts)
     return sanitize_json_dict(
         {
             "actions_per_hour": metrics.get("actions_per_hour", 0.0),

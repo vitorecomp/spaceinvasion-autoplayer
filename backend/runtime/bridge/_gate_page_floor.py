@@ -14,6 +14,8 @@ from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, SERVER_BOOT_ID, safe_api_float, safe_api_int
 
+_EVENT_GATE_CLEARED: str = "gate_cleared"
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -205,6 +207,23 @@ def is_quiet_hours_optional_galaxy_hit_blocked(
     return False, ""
 
 
+def resolve_galaxy_views_since_gate(
+    ctx: BridgeContext,
+    *,
+    last_cleared_ts: float = 0.0,
+) -> int:
+    """Return total galaxy views since the last cleared anti-bot gate (falling back to DB `gate_cleared`)."""
+    eff_cleared = max(0.0, safe_api_float(last_cleared_ts, 0.0))
+    if eff_cleared <= 0.0 and ctx.db is not None:
+        try:
+            prev_ev = ctx.db.get_latest_runtime_event(kinds=(_EVENT_GATE_CLEARED,))
+            if isinstance(prev_ev, Mapping):
+                eff_cleared = max(0.0, safe_api_float(prev_ev.get("ts"), 0.0))
+        except BRIDGE_RUNTIME_ERRORS:
+            eff_cleared = 0.0
+    return int(compute_galaxy_views_since_gate(ctx, prev_cleared_ts=eff_cleared, allow_unbounded=True) or 0)
+
+
 def parse_optional_gate_count(raw: object) -> int | None:
     """Parse an optional non-negative integer gate counter from persisted details JSON."""
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
@@ -221,5 +240,6 @@ __all__ = [
     "parse_optional_gate_count",
     "query_galaxy_views_since_db",
     "query_prior_boots_pages_db",
+    "resolve_galaxy_views_since_gate",
     "serialize_galaxy_views_since_gate",
 ]

@@ -3,14 +3,12 @@ import { fmtInt } from "../../utils/formatters";
 
 export interface SectorsSplitPolicyCardProps {
   homeGalaxy: number;
-  homeRunsInput: string;
   homeBlockSizeInput: string;
   homeBlockIntervalInput: string;
   homeMinDelayInput: string;
   strategicBudgetInput: string;
   strategicIntervalInput: string;
   strategicMinSpaciaInput: string;
-  parsedHomeRuns: number;
   parsedHomeBlockSize: number;
   parsedHomeBlockInterval: number;
   parsedHomeMinDelay: number;
@@ -30,14 +28,12 @@ export interface SectorsSplitPolicyCardProps {
   savingScanner: boolean;
   busyMode: string | null;
   statusReadoutText: string;
-  onHomeRunsChange: (raw: string) => void;
   onHomeBlockSizeChange: (raw: string) => void;
   onHomeBlockIntervalChange: (raw: string) => void;
   onHomeMinDelayChange: (raw: string) => void;
   onStrategicBudgetChange: (raw: string) => void;
   onStrategicIntervalChange: (raw: string) => void;
   onStrategicMinSpaciaChange: (raw: string) => void;
-  onHomeRunsBlur: () => void;
   onHomeBlockSizeBlur: () => void;
   onHomeBlockIntervalBlur: () => void;
   onHomeMinDelayBlur: () => void;
@@ -58,14 +54,12 @@ function formatCompactNumber(val: number): string {
 
 export const SectorsSplitPolicyCard: React.FC<SectorsSplitPolicyCardProps> = ({
   homeGalaxy,
-  homeRunsInput,
   homeBlockSizeInput,
   homeBlockIntervalInput,
   homeMinDelayInput,
   strategicBudgetInput,
   strategicIntervalInput,
   strategicMinSpaciaInput,
-  parsedHomeRuns,
   parsedHomeBlockSize,
   parsedHomeBlockInterval,
   parsedHomeMinDelay,
@@ -85,14 +79,12 @@ export const SectorsSplitPolicyCard: React.FC<SectorsSplitPolicyCardProps> = ({
   savingScanner,
   busyMode,
   statusReadoutText,
-  onHomeRunsChange,
   onHomeBlockSizeChange,
   onHomeBlockIntervalChange,
   onHomeMinDelayChange,
   onStrategicBudgetChange,
   onStrategicIntervalChange,
   onStrategicMinSpaciaChange,
-  onHomeRunsBlur,
   onHomeBlockSizeBlur,
   onHomeBlockIntervalBlur,
   onHomeMinDelayBlur,
@@ -121,9 +113,7 @@ export const SectorsSplitPolicyCard: React.FC<SectorsSplitPolicyCardProps> = ({
   const homeCadence =
     clampedHomeDone > 0
       ? `${homeManualActive ? "Cooldown" : "Block"} [${homeCursorLabel}] · ${clampedHomeDone}/400 (${homePct.toFixed(0)}%) · ${blockTag}`
-      : parsedHomeRuns <= 0
-        ? `Auto OFF · ${blockTag} · ${delayTag}`
-        : `Every ${(24 / parsedHomeRuns).toFixed(1)}h · ${blockTag} · ${delayTag}`;
+      : `Auto sweep-value · nearest-first · >=72h OFF · 2.5d cap · 300 brake · ${blockTag} · ${delayTag}`;
   const homeBtnLabel =
     busyMode === "home" || (sweepInProgress && activeSweepMode === "home")
       ? "Sweeping Home..."
@@ -174,22 +164,9 @@ export const SectorsSplitPolicyCard: React.FC<SectorsSplitPolicyCardProps> = ({
         <div className="sector-mode-card" id="sec-mode-home">
           <div className="sector-mode-head">
             <span className="kpi-label tabular">{`1 · Current Galaxy Sweep (G${homeGalaxy})`}</span>
-            <span className="sector-queue-badge tabular">1–400 ARROWS</span>
+            <span className="sector-queue-badge tabular">NEAREST-FIRST</span>
           </div>
           <div className="sector-split-controls">
-            <label className="sector-split-field tabular" htmlFor="sec-home-runs-per-day">
-              Runs/Day
-              <input
-                type="number"
-                id="sec-home-runs-per-day"
-                min={0}
-                max={24}
-                step={1}
-                value={homeRunsInput}
-                onChange={(e) => onHomeRunsChange(e.target.value)}
-                onBlur={onHomeRunsBlur}
-              />
-            </label>
             <label className="sector-split-field tabular" htmlFor="sec-home-block-size">
               Block (X)
               <input

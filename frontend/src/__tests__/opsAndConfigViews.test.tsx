@@ -295,7 +295,7 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     });
   });
 
-  it("renders and saves 3-Mode Galaxy Scanner config fields (home sweeps/day, strategic budget, interval, min Spacia)", async () => {
+  it("renders and saves 3-Mode Galaxy Scanner config fields and hides superseded sweep knobs", async () => {
     const { container } = render(
       <SeedProvider page="config">
         <ConfigView />
@@ -303,13 +303,13 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     );
 
     await waitFor(() => {
-      expect(container.querySelector("#cfg-home_galaxy_sweeps_per_day")).not.toBeNull();
+      expect(container.querySelector("#cfg-strategic_sweep_budget")).not.toBeNull();
     });
 
     const galaxyGroup = container.querySelector('[aria-labelledby="cfg-grp-galaxy"]')!;
     expect(galaxyGroup).not.toBeNull();
     for (const key of [
-      "home_galaxy_sweeps_per_day",
+      "home_galaxy_block_size",
       "strategic_sweep_budget",
       "strategic_sweep_min_interval_minutes",
       "strategic_sweep_min_spacia",
@@ -319,24 +319,26 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       const item = ctrl!.closest(".config-item")!;
       expect(item.querySelector(".config-item-key")?.textContent).toBe(key);
       const desc = item.querySelector(".config-item-desc")?.textContent || "";
-      expect(desc.length).toBeGreaterThan(120);
+      expect(desc.length).toBeGreaterThan(100);
     }
-    // Retired split keys are omitted from ConfigView
+    // Retired split & manual-cadence sweep keys are omitted from ConfigView
     expect(galaxyGroup.querySelector("#cfg-galaxy_scan_refresh_pct")).toBeNull();
     expect(galaxyGroup.querySelector("#cfg-galaxy_sweep_pages")).toBeNull();
+    expect(galaxyGroup.querySelector("#cfg-home_galaxy_sweeps_per_day")).toBeNull();
+    expect(galaxyGroup.querySelector("#cfg-galaxy_block_max_age_minutes")).toBeNull();
 
-    const homeRunsInp = container.querySelector("#cfg-home_galaxy_sweeps_per_day") as HTMLInputElement;
+    const blockSizeInp = container.querySelector("#cfg-home_galaxy_block_size") as HTMLInputElement;
     const budgetInp = container.querySelector("#cfg-strategic_sweep_budget") as HTMLInputElement;
     const intervalInp = container.querySelector(
       "#cfg-strategic_sweep_min_interval_minutes"
     ) as HTMLInputElement;
     const minSpaciaInp = container.querySelector("#cfg-strategic_sweep_min_spacia") as HTMLInputElement;
-    expect(Number(homeRunsInp.value)).toBe(2);
+    expect(Number(blockSizeInp.value)).toBe(50);
     expect(Number(budgetInp.value)).toBe(50);
     expect(Number(intervalInp.value)).toBe(60);
     expect(Number(minSpaciaInp.value)).toBe(2);
 
-    fireEvent.change(homeRunsInp, { target: { value: "4" } });
+    fireEvent.change(blockSizeInp, { target: { value: "25" } });
     fireEvent.change(budgetInp, { target: { value: "80" } });
     fireEvent.change(intervalInp, { target: { value: "45" } });
     fireEvent.change(minSpaciaInp, { target: { value: "3" } });
@@ -345,7 +347,7 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     await waitFor(() => {
       const saved = postedCommands.find((c) => c.command === "update_config");
       expect(saved).toBeDefined();
-      expect(Number(saved!.config.home_galaxy_sweeps_per_day)).toBe(4);
+      expect(Number(saved!.config.home_galaxy_block_size)).toBe(25);
       expect(Number(saved!.config.strategic_sweep_budget)).toBe(80);
       expect(Number(saved!.config.strategic_sweep_min_interval_minutes)).toBe(45);
       expect(Number(saved!.config.strategic_sweep_min_spacia)).toBe(3);

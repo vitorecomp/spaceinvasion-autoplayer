@@ -162,6 +162,7 @@ curl -s -X POST http://127.0.0.1:8787/command -H 'Content-Type: application/json
   - `GET /dashboard` — Consolidated Operator Console payload (lock-free).
   - `POST /command` — Executes any of the declarative commands documented in the generated [API Command Reference](./api-commands.md).
   - **Urplasma Shop (`shop_inspect`)**: Operators may read the Urplasma shop HTML, title, balance shown, and upgrade metadata read-only via `shop_inspect`; nothing is ever bought, no shop controls are clicked, and no automated planner or executor path may call it.
+  - **Free Shop Offers (`shop_claim_free`)**: Operators may dry-run (`dry_run=true` by default) or claim strictly verified free (`0` / `FREE`) items (`black_friday_gift`, `expansion_tier_1`) via visible Offers tab clicks (`shop_claim_free`), verifying zero price/currency, free/0 confirmation dialogs, and unchanged Urplasma balances before & after claiming.
   - **Daily Missions & Pioneer Path (`missions_inspect`)**: Operators may open `internalUniverse` via Navi menu, click the visible `Missions` tab once, wait up to 15 s for `#uni-quests`, and inspect redacted panel HTML/text alongside Events tab Pioneer Path metadata read-only via `missions_inspect`; by default zero mission cards, claim buttons, or external links are clicked (`open_card` optionally accepts only the whitelisted daily `"Debris Harvest"` card after zero-price verification, never the weekly bar or `"Urplasma Mission"`), and no automated planner or executor path may call it.
 
 Quick read-only checks:

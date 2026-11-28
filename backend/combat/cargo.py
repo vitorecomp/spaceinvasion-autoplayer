@@ -218,12 +218,14 @@ def select_transport_ships(
     cargo_units: int,
     *,
     miner_spec_level: int = 0,
+    prefer_fast_before_recycler: bool = False,
+    raid_s3_reserve: int = 0,
 ) -> dict[str, int]:
     """Select the smallest hull mix able to carry `cargo_units` (`load_transport_hulls`).
 
-    `stationed_ships` holds the hulls the colony may load (`transport_hulls_available`): Small
-    transports first, then the Recyclers above its recycling reserve, and the raid haulers (Large
-    transports, then Transmitters) only when the others cannot carry the load.
+    `stationed_ships` holds the hulls the colony may load (`transport_hulls_available`). Outside
+    active ready-rubble windows, loads `s1 -> s11 -> s2 -> s3`; when
+    `prefer_fast_before_recycler=True`, loads `s1 -> s2 -> unreserved s3 -> s11`.
     """
     if not isinstance(stationed_ships, Mapping) or cargo_units <= 0:
         return {}
@@ -231,6 +233,8 @@ def select_transport_ships(
         stationed_ships,
         int(cargo_units),
         lambda key: fleet_cargo_capacity({key: 1}, miner_spec_level=miner_spec_level),
+        prefer_fast_before_recycler=prefer_fast_before_recycler,
+        raid_s3_reserve=raid_s3_reserve,
     )
 
 

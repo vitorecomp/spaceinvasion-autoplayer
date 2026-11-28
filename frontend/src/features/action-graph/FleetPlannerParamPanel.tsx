@@ -40,7 +40,6 @@ const COMBAT_NUM_KEYS = [
 const LOGISTICS_NUM_KEYS = ["min_colony_fields", "max_planets"] as const;
 
 const SCANNER_NUM_KEYS = [
-  "home_galaxy_sweeps_per_day",
   "home_galaxy_block_size",
   "home_galaxy_block_interval_minutes",
   "home_galaxy_min_page_delay_seconds",

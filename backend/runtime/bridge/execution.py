@@ -38,6 +38,7 @@ from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
 from backend.runtime.bridge._lifecycle_gates import note_executed_action_for_gate_ledger
+from backend.runtime.bridge._lock_timing import timed_cmd_phase
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -369,26 +370,28 @@ class ActionExecutionService:
         record_space_pass_claim_outcome(ctx, client, res, dry_run=dry_run)
         record_specialization_outcome(ctx, res, dry_run=dry_run, state=state)
         record_teleporter_execution_outcome(ctx, res)
-        after_state, after_plan = refresh_after_state_and_plan(
-            ctx,
-            self._state_cache,
-            self._hooks,
-            client,
-            state,
-            res,
-            dry_run=dry_run,
-            return_home=return_home,
-        )
+        with timed_cmd_phase("after_state_s"):
+            after_state, after_plan = refresh_after_state_and_plan(
+                ctx,
+                self._state_cache,
+                self._hooks,
+                client,
+                state,
+                res,
+                dry_run=dry_run,
+                return_home=return_home,
+            )
         self._note_tutorial_done_if_applicable(state, res, after_state, dry_run=dry_run)
         mark_snapshot_dirty_for(ctx)
         ctx.snapshot_dirty = True
-        return build_execution_summary(
-            ctx,
-            self._lifecycle,
-            self._hooks,
-            cmd,
-            res,
-            after_state,
-            after_plan,
-            serialize_action_fn=self._serialize_action,
-        )
+        with timed_cmd_phase("in_handler_serialize_s"):
+            return build_execution_summary(
+                ctx,
+                self._lifecycle,
+                self._hooks,
+                cmd,
+                res,
+                after_state,
+                after_plan,
+                serialize_action_fn=self._serialize_action,
+            )

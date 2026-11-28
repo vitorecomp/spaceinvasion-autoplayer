@@ -60,6 +60,26 @@ class ClientCompatMixin:
         self._state.last_snapshot_observed_home = value
 
     @property
+    def last_galaxy_nav_method(self) -> str:
+        return self._state.last_galaxy_nav_method
+
+    @last_galaxy_nav_method.setter
+    def last_galaxy_nav_method(self, value: str) -> None:
+        self._state.last_galaxy_nav_method = value
+
+    @property
+    def last_galaxy_step_clicks(self) -> int:
+        return self._state.last_galaxy_step_clicks
+
+    @last_galaxy_step_clicks.setter
+    def last_galaxy_step_clicks(self, value: int) -> None:
+        self._state.last_galaxy_step_clicks = value
+
+    @property
+    def last_snapshot_short_circuited_for_hostile(self) -> bool:
+        return self._state.last_snapshot_short_circuited_for_hostile
+
+    @property
     def main_window_handle(self) -> str:
         return self._state.main_window_handle
 
