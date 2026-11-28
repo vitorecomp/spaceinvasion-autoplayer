@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
 
-from backend.combat.cargo import fleet_cargo_capacity, pack_transport_cargo, select_transport_ships
+from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
 from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
@@ -48,7 +48,7 @@ from backend.planner.heuristics._hub_lender_pool import (
 )
 from backend.planner.heuristics._hub_lender_reserve import _builder_ready_within
 from backend.planner.heuristics._rubble_fleet_avail import effective_recycler_reserve
-from backend.planner.heuristics._transport_format import format_loan_action
+from backend.planner.heuristics._transport_format import format_loan_action, pack_and_select_loan_ships
 from backend.planner.heuristics._transport_helpers import _DonorPools
 
 _LOAN_BUFFER_MULT: float = 1.03
@@ -115,23 +115,24 @@ def _evaluate_lender_candidate(
     step, is_cap, pb_days, step_label = found
     want = _loan_want(step.missing)
     dest_free = _dest_free_storage(dest, step)
-    cargo_c = pack_transport_cargo(want, lendable, dest_free, max_cap)
-    cargo_tot = cargo_c.pig_iron + cargo_c.metal + cargo_c.kryptonite + cargo_c.spice
-    if (
-        cargo_tot <= 0
-        or (min_page_cargo > 0 and cargo_tot < min_page_cargo)
-        or (cargo_tot < 500 and cargo_tot < step.missing.total())
-    ):
-        return None
-    ships_c = select_transport_ships(
-        hub_ships,
-        cargo_tot,
-        miner_spec_level=miner_spec,
+    packed = pack_and_select_loan_ships(
+        state,
+        hub,
+        dest,
+        want=want,
+        avail=lendable,
+        dest_free=dest_free,
+        ships=hub_ships,
+        max_cap=max_cap,
+        missing_total=step.missing.total(),
+        miner_spec=miner_spec,
+        min_page_cargo=min_page_cargo,
         prefer_fast_before_recycler=prefer_fast_before_recycler,
         raid_s3_reserve=raid_s3_reserve,
     )
-    if not ships_c:
+    if packed is None:
         return None
+    cargo_c, cargo_tot, ships_c = packed
     eta = compute_action_eta(state, step)
     raw_wait = eta.get("wait_hours")
     infinite_wait = (
@@ -247,23 +248,24 @@ def _build_single_hub_loan(
     rem_cap = fleet_cargo_capacity(rem_ships, miner_spec_level=miner_spec)
     if rem_cap <= 0 or sum(rem_surp) <= 0:
         return None
-    cargo = pack_transport_cargo(cand.want, Resources(*rem_surp), cand.dest_free, rem_cap)
-    cargo_tot = cargo.total()
-    if (
-        cargo_tot <= 0
-        or (min_page_cargo > 0 and cargo_tot < min_page_cargo)
-        or (cargo_tot < 500 and cargo_tot < cand.step.missing.total())
-    ):
-        return None
-    chosen_ships = select_transport_ships(
-        rem_ships,
-        cargo_tot,
-        miner_spec_level=miner_spec,
+    packed = pack_and_select_loan_ships(
+        state,
+        hub,
+        cand.dest,
+        want=cand.want,
+        avail=Resources(*rem_surp),
+        dest_free=cand.dest_free,
+        ships=rem_ships,
+        max_cap=rem_cap,
+        missing_total=cand.step.missing.total(),
+        miner_spec=miner_spec,
+        min_page_cargo=min_page_cargo,
         prefer_fast_before_recycler=prefer_fast_before_recycler,
         raid_s3_reserve=raid_s3_reserve,
     )
-    if not chosen_ships:
+    if packed is None:
         return None
+    cargo, cargo_tot, chosen_ships = packed
     flight_s = estimate_fleet_flight_seconds(
         hub.coords, cand.dest.coords, chosen_ships, researches=state.researches, round_trip=True
     )
