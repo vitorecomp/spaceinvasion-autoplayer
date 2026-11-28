@@ -8,6 +8,7 @@ from backend.core.settings.schema import (
     SettingSpec,
 )
 from backend.core.settings.specs_research import RESEARCH_SPECS
+from backend.core.settings.specs_transmitter import TRANSMITTER_SPECS
 
 ECONOMY_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -174,14 +175,15 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
         default=False,
         control="checkbox",
         bounds_label="default: false · boolean",
-        summary="Claim the daily login bonus and free IDT spins (up to 10 per Europe/Berlin day; never spends Urplasma).",
+        summary="Claim the daily login bonus and free IDT spins (10/day normal, 40/day on best-multiplier days, <=15/h).",
         mechanics_help=(
-            "Schedules P2 ACTIVATE_TRANSMITTER to collect the daily login bonus and spin every "
-            "available free Interdimensional Transmitter charge (up to 10 spins per Europe/Berlin "
-            "server day), strictly guarded by _freeSpins >= 1 and idtSrc == 1 so zero paid "
-            "Urplasma is ever spent. Boolean toggle."
+            "Schedules P2 ACTIVATE_TRANSMITTER to collect the daily login bonus and spin available "
+            "free Interdimensional Transmitter charges (up to 10 spins per Europe/Berlin server day, "
+            "or 40/day at <=15/hour when today's last reward matches the best 14-day multiplier or "
+            "within 24h of expiry), strictly guarded against paid Urplasma spins."
         ),
     ),
+    *TRANSMITTER_SPECS,
     SettingSpec(
         key="allow_free_building_upgrades",
         title="Free Building Upgrades (+3% Output)",

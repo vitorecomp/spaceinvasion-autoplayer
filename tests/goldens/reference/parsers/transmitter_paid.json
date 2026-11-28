@@ -3,13 +3,18 @@
  "button_label": "URPLASMA activate for 20",
  "can_activate_free": false,
  "charges": 0,
+ "expiry_ts": null,
  "free_spins": 0,
  "free_src_href": null,
+ "gift_spins": 0,
+ "gift_src_href": null,
+ "gift_src_id": null,
  "has_form": true,
  "has_urplasma_cost": true,
  "idt_src": 3,
  "latest_date": "",
  "latest_reward": "",
  "needs_src_switch_to_free": false,
- "play_count": 1
+ "play_count": 1,
+ "yield_multiplier": 1
 }

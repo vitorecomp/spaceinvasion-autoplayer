@@ -5,10 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 import contextlib
 from dataclasses import replace
+import re
 
 from selenium.webdriver.common.by import By
 
+from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction
+from backend.core.transmitter_hold import TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED
 from backend.parsing.account_pages import parse_transmitter_page
 from backend.parsing.models import GameState
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
@@ -17,36 +20,58 @@ from backend.session.executor._planet_state import (
     extract_selected_planet_id,
     homeworld_planet_id_from_state,
     pace_client_action,
-    try_build_internal_url,
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
-from backend.session.executor._types import call_with_interactive_priority, safe_str
+from backend.session.executor._transmitter_hold_eval import compute_transmitter_hold_state
+from backend.session.executor._types import ExecutionResult, call_with_interactive_priority, safe_str
 from backend.session.executor.planet_select import PlanetSelector
 
-_TM_DOM_GUARD_JS = (
-    "var form = document.getElementById('tm.form');"
-    "var btn = document.getElementById('tm.submit');"
-    "if (!form || !btn) return {ok: false, reason: 'missing_form_or_btn'};"
-    "var src = form.querySelector('input[name=\"idtSrc\"]');"
-    "var play = document.getElementById('tm.play') || form.querySelector('input[name=\"play\"]');"
-    "var hasUp = Boolean(btn.querySelector('.urplasma-icon-30, .urplasma-base, [class*=\"urplasma\"]'));"
-    "var txt = (btn.innerText || btn.textContent || '').toLowerCase();"
-    "if (src && String(src.value) !== '1') return {ok: false, reason: 'idtSrc=' + src.value};"
-    "if (play && String(play.value) !== '1') play.value = '1';"
-    "if (hasUp || txt.indexOf('urplasma') !== -1 || txt.indexOf('activate for') !== -1) {"
-    "  return {ok: false, reason: 'urplasma_button'};"
-    "}"
-    "return {ok: true};"
-)
-_TM_SUBMIT_FALLBACK_JS = (
-    "var f = document.getElementById('tm.form');"
-    "if (!f) return false;"
-    "var src = f.querySelector('input[name=\"idtSrc\"]');"
-    "if (src && String(src.value) !== '1') return false;"
-    "var p = document.getElementById('tm.play') || f.querySelector('input[name=\"play\"]');"
-    "if (p) p.value = '1';"
-    "f.submit(); return true;"
-)
+_IDT_SRC_QUERY_RE = re.compile(r"\bidtSrc=(\d+)", re.IGNORECASE | re.ASCII)
+
+
+def _resolve_allowed_src_id(allowed_src_id: int) -> int:
+    if not TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED:
+        return 1
+    val = int(allowed_src_id)
+    return 1 if val in (0, 3) else val
+
+
+def _build_tm_dom_guard_js(allowed_src_id: int = 1) -> str:
+    """Build live DOM guard JS ensuring `#tm.submit` never triggers Urplasma spend."""
+    allowed = _resolve_allowed_src_id(allowed_src_id)
+    return (
+        "var form = document.getElementById('tm.form');"
+        "var btn = document.getElementById('tm.submit');"
+        "if (!form || !btn) return {ok: false, reason: 'missing_form_or_btn'};"
+        "var src = form.querySelector('input[name=\"idtSrc\"]');"
+        "var play = document.getElementById('tm.play') || form.querySelector('input[name=\"play\"]');"
+        "var hasUp = Boolean(btn.querySelector('.urplasma-icon-30, .urplasma-base, [class*=\"urplasma\"]'));"
+        "var txt = (btn.innerText || btn.textContent || '').toLowerCase();"
+        f"if (src && (String(src.value) === '3' || String(src.value) !== '{allowed}')) "
+        "return {ok: false, reason: 'idtSrc=' + src.value};"
+        "if (typeof window._freeSpins === 'number' && window._freeSpins <= 0) "
+        "return {ok: false, reason: 'zero_free_spins'};"
+        "if (play && String(play.value) !== '1') play.value = '1';"
+        "if (hasUp || txt.indexOf('urplasma') !== -1 || txt.indexOf('activate for') !== -1 "
+        "|| txt.indexOf('aktivieren') !== -1) {"
+        "  return {ok: false, reason: 'urplasma_button'};"
+        "}"
+        "return {ok: true};"
+    )
+
+
+def _build_tm_submit_fallback_js(allowed_src_id: int = 1) -> str:
+    """Build fallback submit JS gated to non-Urplasma `allowed_src_id`."""
+    allowed = _resolve_allowed_src_id(allowed_src_id)
+    return (
+        "var f = document.getElementById('tm.form');"
+        "if (!f) return false;"
+        "var src = f.querySelector('input[name=\"idtSrc\"]');"
+        f"if (src && (String(src.value) === '3' || String(src.value) !== '{allowed}')) return false;"
+        "var p = document.getElementById('tm.play') || f.querySelector('input[name=\"play\"]');"
+        "if (p) p.value = '1';"
+        "f.submit(); return true;"
+    )
 
 
 def resolve_homeworld_target(
@@ -122,6 +147,39 @@ def navigate_transmitter_on_homeworld(
     return html, None
 
 
+def _click_visible_src_anchor(
+    ctx: ExecutorContext, client: BrowserClientLike, desired_src_id: int
+) -> tuple[bool, str | None]:
+    if desired_src_id in (0, 3):
+        return False, None
+    token = f"idtSrc={desired_src_id}"
+    for sel in ("a.idt-srcpick__opt[href]", "a[href*='idtSrc=']"):
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+            cands = client.driver.find_elements(By.CSS_SELECTOR, sel)
+            if not isinstance(cands, list):
+                continue
+            for el in cands:
+                href = safe_str(el.get_attribute("href") or "").strip()
+                if not href or "idtsrc=3" in href.lower():
+                    continue
+                if f"{token}&" not in href and not href.endswith(token):
+                    continue
+                lbl = ""
+                with contextlib.suppress(AttributeError, *SELENIUM_NAV_ERRORS):
+                    lbl = safe_str(el.text or "").lower()
+                if "urplasma" in lbl:
+                    continue
+                vis = True
+                with contextlib.suppress(AttributeError, *SELENIUM_NAV_ERRORS):
+                    vis = bool(el.is_displayed())
+                if vis:
+                    pace_client_action(ctx, client, priority="interactive")
+                    nav_tok_sw = mark_frame_nav(client, "F_Hauptframe")
+                    safe_click(client, el)
+                    return True, nav_tok_sw
+    return False, None
+
+
 def switch_transmitter_to_free_src(
     ctx: ExecutorContext,
     selector: PlanetSelector,
@@ -130,19 +188,37 @@ def switch_transmitter_to_free_src(
     info: Mapping[str, object],
     hw_pid: int | None,
     multi_planet: bool,
+    *,
+    target_src_href: str | None = None,
+    expected_src_id: int | None = None,
 ) -> tuple[str, dict[str, object]]:
-    """Switch `internalTransmitter` to `idtSrc=1` (free charges) when currently on a paid source."""
+    """Switch `internalTransmitter` to a non-Urplasma source tab by clicking its visible anchor."""
     out_info: dict[str, object] = dict(info)
-    if not (out_info.get("needs_src_switch_to_free") and out_info.get("free_src_href")):
+    current_src = coerce_int(out_info.get("idt_src"), 1)
+    can_target = (
+        target_src_href
+        and expected_src_id not in (None, 0, 3)
+        and (TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED or expected_src_id == 1)
+        and current_src != expected_src_id
+    )
+    if can_target:
+        raw_href = safe_str(target_src_href).strip()
+        desired_src = coerce_int(expected_src_id, 0)
+    elif out_info.get("needs_src_switch_to_free"):
+        charges_v = coerce_int(out_info.get("charges"), 0)
+        fallback_href = out_info.get("free_src_href") if charges_v >= 1 else out_info.get("gift_src_href")
+        raw_href = safe_str(fallback_href or out_info.get("free_src_href") or "").strip()
+        m_src = _IDT_SRC_QUERY_RE.search(raw_href)
+        desired_src = coerce_int(m_src.group(1), 0) if m_src else 0
+    else:
         return html, out_info
-    raw_href = safe_str(out_info["free_src_href"]).strip()
-    built_url = try_build_internal_url(client, raw_href.split("?", 1)[1]) if "?" in raw_href else None
-    target_url = built_url or raw_href
-    pace_client_action(ctx, client, priority="interactive")
-    nav_tok_sw = mark_frame_nav(client, "F_Hauptframe")
+    if not raw_href or "idtsrc=3" in raw_href.lower() or desired_src in (0, 3) or desired_src == current_src:
+        return html, out_info
     with contextlib.suppress(AttributeError):
         client._switch_frame("F_Hauptframe")
-    client.driver.execute_script("location.href = arguments[0];", target_url)
+    clicked, nav_tok_sw = _click_visible_src_anchor(ctx, client, desired_src)
+    if not clicked:
+        return html, out_info
     try:
         html = client._wait_frame_ready("F_Hauptframe", expected_action="internalTransmitter", nav_token=nav_tok_sw)
     except AttributeError:
@@ -156,20 +232,26 @@ def switch_transmitter_to_free_src(
     return html, dict(parse_transmitter_page(html))
 
 
-def check_transmitter_live_dom_guard(client: BrowserClientLike) -> str | None:
+def check_transmitter_live_dom_guard(client: BrowserClientLike, *, allowed_src_id: int = 1) -> str | None:
     """Inspect live `#tm.form` / `#tm.submit` DOM to guarantee zero Urplasma spend."""
     with contextlib.suppress(AttributeError):
         client._switch_frame("F_Hauptframe")
     dom_check: object = None
+    guard_js = _build_tm_dom_guard_js(allowed_src_id)
     with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-        dom_check = client.driver.execute_script(_TM_DOM_GUARD_JS)
+        dom_check = client.driver.execute_script(guard_js)
     if isinstance(dom_check, Mapping) and not dom_check.get("ok", True):
         return f"Live DOM guard blocked Interdimensional Transmitter ({dom_check.get('reason')})."
     return None
 
 
-def click_free_transmitter_submit(ctx: ExecutorContext, client: BrowserClientLike) -> tuple[bool, str]:
-    """Click `#tm.submit` (or guarded `idtSrc=1` JS fallback) and wait for reloaded transmitter HTML."""
+def click_free_transmitter_submit(
+    ctx: ExecutorContext,
+    client: BrowserClientLike,
+    *,
+    allowed_src_id: int = 1,
+) -> tuple[bool, str]:
+    """Click `#tm.submit` (or guarded non-Urplasma JS fallback) and wait for reloaded transmitter HTML."""
     pace_client_action(ctx, client, priority="interactive")
     nav_token = mark_frame_nav(client, "F_Hauptframe")
     clicked = False
@@ -178,8 +260,9 @@ def click_free_transmitter_submit(ctx: ExecutorContext, client: BrowserClientLik
         safe_click(client, btn_el)
         clicked = True
     if not clicked:
+        fallback_js = _build_tm_submit_fallback_js(allowed_src_id)
         with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-            clicked = bool(client.driver.execute_script(_TM_SUBMIT_FALLBACK_JS))
+            clicked = bool(client.driver.execute_script(fallback_js))
     if not clicked:
         return False, ""
     try:
@@ -189,3 +272,86 @@ def click_free_transmitter_submit(ctx: ExecutorContext, client: BrowserClientLik
     except AttributeError:
         after_html = str(client.driver.page_source or "")
     return True, (after_html if isinstance(after_html, str) else "")
+
+
+def tm_abort(action: PlannedAction, err: str) -> ExecutionResult:
+    """Return a validated=False failed `ExecutionResult` for transmitter safety aborts."""
+    return ExecutionResult(
+        executed=False,
+        dry_run=False,
+        action=action,
+        message=f"Aborted: {err}",
+        validated=False,
+        validation_error=err,
+    )
+
+
+def check_transmitter_pre_spin_guards(
+    info: Mapping[str, object],
+    effective_action: PlannedAction,
+    *,
+    daily_bonus_seen: bool,
+    daily_bonus_collected: bool,
+    hold_decision: Mapping[str, object] | None = None,
+) -> ExecutionResult | None:
+    """Block/skip transmitter clicks when zero spendable free charges remain or Urplasma is active."""
+    free_before = coerce_int(info.get("free_spins"), 0)
+    hold_blocks = bool(
+        hold_decision is not None
+        and hold_decision.get("hold_active")
+        and coerce_int(hold_decision.get("spendable_spins"), 0) <= 0
+    )
+    hourly_limited = bool(hold_decision is not None and hold_decision.get("hourly_rate_limited"))
+    daily_limited = bool(hold_decision is not None and hold_decision.get("daily_rate_limited"))
+    if free_before <= 0 or hold_blocks or hourly_limited or daily_limited:
+        if daily_bonus_seen and not daily_bonus_collected:
+            return tm_abort(
+                effective_action,
+                "Daily login bonus popup on Command Central could not be collected "
+                "before checking Interdimensional Transmitter.",
+            )
+        bonus_note = " (daily login bonus collected on Command Central)" if daily_bonus_collected else ""
+        if free_before <= 0:
+            unverified_gift = coerce_int(info.get("gift_spins"), 0) if not TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED else 0
+            gift_note = (
+                f" ({unverified_gift} unverified gift spin(s) on "
+                f"{'idtSrc=' + str(info.get('gift_src_id')) if info.get('gift_src_id') is not None else 'alternate pool'}"
+                " left untouched; idtSrc=1 only)"
+                if unverified_gift > 0
+                else ""
+            )
+            msg = (
+                f"Skipped: 0 free Interdimensional Transmitter charges available today{bonus_note}"
+                f"{gift_note} (Urplasma spin blocked)."
+            )
+        elif hourly_limited or daily_limited:
+            msg = (
+                f"Skipped: Interdimensional Transmitter pacing limit reached{bonus_note} "
+                f"(hourly={bool(hourly_limited)}, daily={bool(daily_limited)})."
+            )
+        else:
+            held = coerce_int(hold_decision.get("held_spins"), 0) if hold_decision is not None else 0
+            msg = (
+                f"Skipped: holding {held} gift Interdimensional Transmitter spin(s){bonus_note} "
+                f"(free={free_before}, spendable=0)."
+            )
+        return ExecutionResult(executed=False, dry_run=False, action=effective_action, message=msg, validated=True)
+    if not info.get("can_activate_free") or info.get("has_urplasma_cost"):
+        return tm_abort(
+            effective_action,
+            "Interdimensional Transmitter spin is not free "
+            f"(idt_src={info.get('idt_src')}, button={info.get('button_label')!r}); blocked to protect Urplasma.",
+        )
+    return None
+
+
+__all__ = [
+    "check_transmitter_live_dom_guard",
+    "check_transmitter_pre_spin_guards",
+    "click_free_transmitter_submit",
+    "compute_transmitter_hold_state",
+    "navigate_transmitter_on_homeworld",
+    "resolve_homeworld_target",
+    "switch_transmitter_to_free_src",
+    "tm_abort",
+]

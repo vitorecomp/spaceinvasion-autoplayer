@@ -37,6 +37,7 @@ from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
+from backend.runtime.bridge._ledgers_transmitter import attach_transmitter_execution_state
 from backend.runtime.bridge._lifecycle_gates import note_executed_action_for_gate_ledger
 from backend.runtime.bridge._lock_timing import timed_cmd_phase
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
@@ -333,6 +334,8 @@ class ActionExecutionService:
             exec_state = replace(state, raid_stats={**state.raid_stats, "merchant_status": ms_now})
             if is_merchant_window_closed(ms_now, now_ts=time.time()):
                 closed_merchant_res = build_merchant_window_closed_result(planned, dry_run=dry_run)
+        elif planned.kind == "ACTIVATE_TRANSMITTER":
+            exec_state = attach_transmitter_execution_state(ctx, exec_state)
 
         executor = ctx.pick_executor(dry_run)
         eff_confirmed = bool(active_planet_confirmed and ctx.active_planet_confirmed)

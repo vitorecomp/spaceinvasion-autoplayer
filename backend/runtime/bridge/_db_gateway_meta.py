@@ -8,8 +8,11 @@ import time
 
 from backend.core.catalog import cap_json_int
 from backend.core.coords import normalize_coords
+from backend.core.transmitter_hold import TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC
 from backend.db.dto import NotificationRecord
+from backend.db.queries.gateway_reads import query_latest_shop_claim_free_ts
 from backend.parsing.statistics import normalize_game_statistics_record
+from backend.runtime.bridge import _transmitter_common as _tx_meta
 from backend.runtime.bridge._building_upgrade_common import (
     build_building_upgrade_attempt_payload,
     build_building_upgrade_observed_payload,
@@ -21,11 +24,6 @@ from backend.runtime.bridge._db_gateway_common import (
     _loads_dict,
     _safe_float,
     _safe_int,
-)
-from backend.runtime.bridge._transmitter_common import (
-    apply_daily_bonus_seen_payload,
-    build_transmitter_record_payload,
-    build_transmitter_status,
 )
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
@@ -201,45 +199,73 @@ class _MetaGatewayMixin(_GatewayCore):
         self.save_meta_json("galaxy_sweep_state", merged, ts=eff_now)
         return self.get_galaxy_sweep_state(now_ts=eff_now)
 
-    def get_transmitter_status(self, *, now_ts: float | None = None) -> dict[str, object]:
-        """Return persisted Interdimensional Transmitter daily free-spin status."""
-        raw = self.load_meta_json("transmitter_state")
-        return build_transmitter_status(raw if isinstance(raw, Mapping) else {}, now_ts=now_ts)
-
-    def record_transmitter_state(
+    def get_transmitter_status(
         self,
         *,
-        activated: bool,
-        free_spins_remaining: int | None = None,
-        reward: str = "",
-        daily_bonus_checked: bool | None = None,
-        daily_bonus_collected: bool | None = None,
-        daily_bonus_available: bool | None = None,
-        ts: float | None = None,
+        now_ts: float | None = None,
+        deadline_utc: str = TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC,
+        boot_recheck: bool = False,
     ) -> dict[str, object]:
-        """Persist Interdimensional Transmitter daily check or activation outcome into `meta`."""
-        cur = self.get_transmitter_status(now_ts=ts)
-        eff_now, payload = build_transmitter_record_payload(
-            cur,
-            activated=activated,
-            free_spins_remaining=free_spins_remaining,
-            reward=reward,
-            daily_bonus_checked=daily_bonus_checked,
-            daily_bonus_collected=daily_bonus_collected,
-            daily_bonus_available=daily_bonus_available,
-            ts=ts,
+        """Return persisted Interdimensional Transmitter daily free-spin and gift-hold status."""
+        raw = self.load_meta_json("transmitter_state")
+        with self._store.session() as session:
+            claim_ts = query_latest_shop_claim_free_ts(session)
+        return _tx_meta.build_transmitter_status(
+            raw if isinstance(raw, Mapping) else {},
+            now_ts=now_ts,
+            deadline_utc=deadline_utc,
+            recheck_after_ts=claim_ts,
+            boot_recheck=boot_recheck,
+        )
+
+    def record_transmitter_state(
+        self, *, ts: float | None = None, deadline_utc: str = TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC, **kwargs: object
+    ) -> dict[str, object]:
+        """Persist Interdimensional Transmitter check or activation outcome into `meta`."""
+        cur = self.get_transmitter_status(now_ts=ts, deadline_utc=deadline_utc)
+        eff_now, payload = _tx_meta.build_transmitter_record_payload(cur, ts=ts, deadline_utc=deadline_utc, **kwargs)  # type: ignore[arg-type]
+        self.save_meta_json("transmitter_state", payload, ts=eff_now)
+        return self.get_transmitter_status(now_ts=eff_now, deadline_utc=deadline_utc)
+
+    def add_transmitter_hold_reserve_spins(
+        self,
+        added_spins: int,
+        *,
+        expiry_ts: float | None = None,
+        ts: float | None = None,
+        deadline_utc: str = TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC,
+    ) -> dict[str, object]:
+        """Raise `transmitter_hold_reserve_spins` and `free_spins_remaining` after claiming gift spins."""
+        cur = self.get_transmitter_status(now_ts=ts, deadline_utc=deadline_utc)
+        eff_now, payload = _tx_meta.build_transmitter_reserve_payload(
+            cur, added_spins, expiry_ts=expiry_ts, ts=ts, deadline_utc=deadline_utc
         )
         self.save_meta_json("transmitter_state", payload, ts=eff_now)
-        return self.get_transmitter_status(now_ts=eff_now)
+        return self.get_transmitter_status(now_ts=eff_now, deadline_utc=deadline_utc)
 
-    def note_daily_login_bonus_seen(self, *, present: bool, ts: float | None = None) -> dict[str, object]:
+    def note_daily_login_bonus_seen(
+        self,
+        *,
+        present: bool,
+        login_streak_day: int | None = None,
+        yield_multiplier: int | None = None,
+        ts: float | None = None,
+        deadline_utc: str = TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC,
+    ) -> dict[str, object]:
         """Record passive observation of the Daily Login Bonus popup without overwriting checks."""
-        cur = self.get_transmitter_status(now_ts=ts)
-        eff_now, changed, payload = apply_daily_bonus_seen_payload(cur, present=present, ts=ts)
+        cur = self.get_transmitter_status(now_ts=ts, deadline_utc=deadline_utc)
+        eff_now, changed, payload = _tx_meta.apply_daily_bonus_seen_payload(
+            cur,
+            present=present,
+            login_streak_day=login_streak_day,
+            yield_multiplier=yield_multiplier,
+            ts=ts,
+            deadline_utc=deadline_utc,
+        )
         if not changed:
             return payload
         self.save_meta_json("transmitter_state", payload, ts=eff_now)
-        return self.get_transmitter_status(now_ts=eff_now)
+        return self.get_transmitter_status(now_ts=eff_now, deadline_utc=deadline_utc)
 
     def get_building_upgrade_status(self, *, now_ts: float | None = None) -> dict[str, object]:
         """Return persisted free Building Upgrade slot status and daily attempt ledger."""

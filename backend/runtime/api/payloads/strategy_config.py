@@ -44,6 +44,7 @@ class StrategyConfigData:
     allow_colonize: bool = field(default=False, metadata=OPT)
     allow_transport: bool = field(default=False, metadata=OPT)
     allow_transmitter: bool = field(default=False, metadata=OPT)
+    transmitter_hold_deadline_utc: str = field(default="2026-12-06T22:59Z", metadata=OPT)
     allow_free_building_upgrades: bool = field(default=False, metadata=OPT)
     allow_synth_nodes: bool = field(default=False, metadata=OPT)
     space_pass_status_enabled: bool = field(default=True, metadata=OPT)

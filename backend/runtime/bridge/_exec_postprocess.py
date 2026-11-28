@@ -113,6 +113,69 @@ def apply_live_economy_and_galaxy_effects(
             intel_sync.persist_galaxy_scan(int(m_sys.group(1)), int(m_sys.group(2)), gal_slots)
 
 
+def _record_transmitter_activation_postprocess(
+    ctx: BridgeContext,
+    hooks: ExecutionHooks,
+    executor: ActionExecutor,
+    res: ExecutionResult,
+) -> None:
+    try:
+        tm_info: object = executor.last_transmitter_info
+    except AttributeError:
+        tm_info = None
+    tm_map: Mapping[str, object] | None = tm_info if isinstance(tm_info, Mapping) else None
+    g = tm_map.get if tm_map is not None else lambda _k, d=None: d
+    free_rem = safe_api_int(g("free_spins"), 0) if g("free_spins") is not None else None
+    raw_sd, raw_ym, raw_exp, raw_psrc = (
+        g("login_streak_day"),
+        g("yield_multiplier"),
+        g("expiry_ts"),
+        g("untracked_gift_pool_src_id"),
+    )
+    pool_spins = safe_api_int(g("untracked_gift_pool_spins"), 0) if g("untracked_gift_pool_spins") is not None else None
+    common_kw: dict[str, object] = {
+        "daily_bonus_checked": bool(g("daily_bonus_checked", True)),
+        "daily_bonus_collected": bool(g("daily_bonus_collected", False)),
+        "daily_bonus_available": False,
+        "login_streak_day": (
+            int(raw_sd) if isinstance(raw_sd, int) and not isinstance(raw_sd, bool) and raw_sd > 0 else None
+        ),
+        "yield_multiplier": (
+            int(raw_ym) if isinstance(raw_ym, int) and not isinstance(raw_ym, bool) and raw_ym >= 1 else None
+        ),
+        "expiry_ts": float(raw_exp) if isinstance(raw_exp, (int, float)) and not isinstance(raw_exp, bool) else None,
+        "untracked_jump_added": safe_api_int(g("untracked_jump_added"), 0),
+        "untracked_gift_pool_spins": pool_spins,
+        "untracked_gift_pool_src_id": (
+            int(raw_psrc) if isinstance(raw_psrc, int) and not isinstance(raw_psrc, bool) and raw_psrc > 0 else None
+        ),
+        "gift_pool_note": str(g("gift_pool_note") or "")
+        if (tm_map is not None and "gift_pool_note" in tm_map)
+        else None,
+        "latest_reward_day": str(g("latest_reward_day") or ""),
+        "history_entries": g("history_entries") if isinstance(g("history_entries"), (list, tuple)) else None,
+    }
+    if res.executed:
+        rew_val = str(g("latest_reward") or "")
+        record_transmitter_merchant_activation(ctx, rew_val)
+        if hooks.on_note_transmitter_activation is not None:
+            hooks.on_note_transmitter_activation(
+                activated=True, free_spins_remaining=free_rem, reward=rew_val, **common_kw
+            )
+    elif (
+        hooks.on_note_transmitter_activation is not None
+        and tm_map is not None
+        and (safe_api_int(tm_map.get("free_spins"), 1) <= 0 or safe_api_int(tm_map.get("spendable_spins"), 1) <= 0)
+        and bool(res.validated)
+    ):
+        hooks.on_note_transmitter_activation(
+            activated=False,
+            free_spins_remaining=free_rem if free_rem is not None else 0,
+            reward=str(g("latest_reward") or ""),
+            **common_kw,
+        )
+
+
 def apply_transmitter_and_throttle_effects(
     ctx: BridgeContext,
     lifecycle: BridgeLifecycleService,
@@ -124,43 +187,7 @@ def apply_transmitter_and_throttle_effects(
     """Record transmitter activations and blast-furnace throttle/overflow pause timestamps."""
     apply_urplasma_postprocess_effects(ctx, executor, state, res)
     if res.action.kind == "ACTIVATE_TRANSMITTER":
-        try:
-            tm_info: object = executor.last_transmitter_info
-        except AttributeError:
-            tm_info = None
-        tm_map: Mapping[str, object] | None = tm_info if isinstance(tm_info, Mapping) else None
-        free_rem_val = (
-            safe_api_int(tm_map.get("free_spins"), 0)
-            if (tm_map is not None and tm_map.get("free_spins") is not None)
-            else None
-        )
-        rew_val = str(tm_map.get("latest_reward") or "") if tm_map is not None else ""
-        db_checked = bool(tm_map.get("daily_bonus_checked", True)) if tm_map is not None else True
-        db_collected = bool(tm_map.get("daily_bonus_collected", False)) if tm_map is not None else False
-        if res.executed:
-            record_transmitter_merchant_activation(ctx, rew_val)
-            if hooks.on_note_transmitter_activation is not None:
-                hooks.on_note_transmitter_activation(
-                    activated=True,
-                    free_spins_remaining=free_rem_val,
-                    reward=rew_val,
-                    daily_bonus_checked=db_checked,
-                    daily_bonus_collected=db_collected,
-                    daily_bonus_available=False,
-                )
-        elif (
-            hooks.on_note_transmitter_activation is not None
-            and tm_map is not None
-            and safe_api_int(tm_map.get("free_spins"), 1) <= 0
-            and bool(res.validated)
-        ):
-            hooks.on_note_transmitter_activation(
-                activated=False,
-                free_spins_remaining=0,
-                daily_bonus_checked=db_checked,
-                daily_bonus_collected=db_collected,
-                daily_bonus_available=False,
-            )
+        _record_transmitter_activation_postprocess(ctx, hooks, executor, res)
 
     try:
         raw_bu_map: object = executor.last_building_upgrades

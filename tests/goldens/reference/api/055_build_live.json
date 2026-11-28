@@ -1418,21 +1418,48 @@
      "spy_targets_count": 9
     },
     "transmitter_status": {
+     "activations_last_hour": 0,
      "activations_today": 0,
      "activations_today_day": "",
+     "best_14d_multiplier": 1,
      "daily_bonus_available": false,
      "daily_bonus_available_day": "",
      "daily_bonus_checked_day": "",
      "daily_bonus_collected_day": "",
+     "daily_spin_cap": 10,
      "due": true,
      "free_spins_remaining": null,
+     "gift_pool_note": "",
+     "held_spins": 0,
+     "hold_active": false,
+     "hold_release_reason": "",
+     "hourly_cooldown_until_ts": 0.0,
+     "hourly_rate_limited": false,
+     "hourly_spin_cap": 15,
      "last_activated_day": "",
      "last_activated_ts": 0.0,
      "last_checked_day": "",
      "last_checked_ts": 0.0,
      "last_reward": "",
+     "login_streak_day": null,
+     "login_streak_day_date": "",
+     "recent_activation_timestamps": [],
+     "spendable_spins": null,
+     "streak_multiplier_history": [
+      {
+       "day": "2023-11-14",
+       "multiplier": 1,
+       "streak_day": null
+      }
+     ],
      "today_day_key": "2023-11-14",
-     "total_activations": 0
+     "total_activations": 0,
+     "transmitter_hold_expiry_ts": null,
+     "transmitter_hold_reserve_spins": 0,
+     "untracked_gift_pool_spins": 0,
+     "untracked_gift_pool_src_id": null,
+     "yield_multiplier": 1,
+     "yield_multiplier_day": "2023-11-14"
     },
     "universe_status": {
      "day": "2023-11-14",

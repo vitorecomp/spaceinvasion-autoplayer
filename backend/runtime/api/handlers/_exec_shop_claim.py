@@ -322,6 +322,12 @@ def _execute_live_claim_with_finally(
         _finalize_shop_claim_finally(bridge, live_client, item=item, state_box=state_box, exc_cur=sys.exc_info()[1])
 
     assert claim_res is not None
+    tx_games = int(claim_res.received.transmitter_games)
+    if bool(claim_res.executed) and bool(claim_res.balance_unchanged) and tx_games > 0:
+        from backend.runtime.bridge._ledgers_transmitter import add_transmitter_hold_reserve_spins
+
+        add_transmitter_hold_reserve_spins(bridge.ctx, tx_games)
+        bridge.publish_snapshot()
     final_cleanup = state_box["cleanup_res"]
     assert isinstance(final_cleanup, MissionPageCleanupResult)
     return build_live_shop_claim_response(claim_res, state_box=state_box, final_cleanup=final_cleanup)

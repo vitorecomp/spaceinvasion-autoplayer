@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import contextlib
+import time
 
 from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction
+from backend.core.transmitter_hold import TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED
 from backend.parsing._header import parse_header_urplasma_balance
+from backend.parsing._transmitter_extras import parse_transmitter_date_day, parse_transmitter_history_entries
 from backend.parsing.account_pages import parse_daily_login_bonus, parse_transmitter_page
 from backend.parsing.models import GameState
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
@@ -19,61 +22,19 @@ from backend.session.executor._planet_state import (
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._transmitter_bonus import collect_daily_login_bonus_impl
+from backend.session.executor._transmitter_hold_eval import compute_post_spin_hold_extras
 from backend.session.executor._transmitter_spin import (
     check_transmitter_live_dom_guard,
+    check_transmitter_pre_spin_guards,
     click_free_transmitter_submit,
+    compute_transmitter_hold_state,
     navigate_transmitter_on_homeworld,
     resolve_homeworld_target,
     switch_transmitter_to_free_src,
+    tm_abort,
 )
 from backend.session.executor._types import ExecutionResult, call_with_interactive_priority, safe_str
 from backend.session.executor.planet_select import PlanetSelector
-
-
-def _tm_abort(action: PlannedAction, err: str) -> ExecutionResult:
-    return ExecutionResult(
-        executed=False,
-        dry_run=False,
-        action=action,
-        message=f"Aborted: {err}",
-        validated=False,
-        validation_error=err,
-    )
-
-
-def _check_pre_spin_guards(
-    info: Mapping[str, object],
-    effective_action: PlannedAction,
-    *,
-    daily_bonus_seen: bool,
-    daily_bonus_collected: bool,
-) -> ExecutionResult | None:
-    free_before = coerce_int(info.get("free_spins"), 0)
-    if free_before <= 0:
-        if daily_bonus_seen and not daily_bonus_collected:
-            return _tm_abort(
-                effective_action,
-                "Daily login bonus popup on Command Central could not be collected "
-                "before checking Interdimensional Transmitter.",
-            )
-        bonus_note = " (daily login bonus collected on Command Central)" if daily_bonus_collected else ""
-        return ExecutionResult(
-            executed=False,
-            dry_run=False,
-            action=effective_action,
-            message=(
-                f"Skipped: 0 free Interdimensional Transmitter charges available today{bonus_note} "
-                "(Urplasma spin blocked)."
-            ),
-            validated=True,
-        )
-    if not info.get("can_activate_free") or info.get("has_urplasma_cost"):
-        return _tm_abort(
-            effective_action,
-            "Interdimensional Transmitter spin is not free "
-            f"(idt_src={info.get('idt_src')}, button={info.get('button_label')!r}); blocked to protect Urplasma.",
-        )
-    return None
 
 
 class TransmitterOps:
@@ -121,6 +82,7 @@ class TransmitterOps:
         *,
         hw_coords: str,
         daily_collected: bool,
+        hold_state: Mapping[str, object],
         meta_fn: Callable[[Mapping[str, object]], dict[str, object]],
     ) -> ExecutionResult:
         free_before = coerce_int(info.get("free_spins"), 0)
@@ -135,10 +97,16 @@ class TransmitterOps:
             or free_after < free_before
             or (bool(reward_txt) and (reward_txt != prev_reward or after_date != prev_date))
         )
+        rew_changed = bool(reward_txt and (reward_txt != prev_reward or after_date != prev_date))
+        hold_extras = compute_post_spin_hold_extras(
+            after_info, after_html, hold_state, spin_verified=spin_verified, rew_changed=rew_changed
+        )
         after_bal = parse_header_urplasma_balance(after_html) if after_html else None
         bal = after_bal if after_bal is not None else info.get("urplasma_balance")
         if not spin_verified:
-            self.last_transmitter_info = meta_fn({**after_info, "activated": False, "urplasma_balance": bal})
+            self.last_transmitter_info = meta_fn(
+                {**after_info, **hold_extras, "activated": False, "urplasma_balance": bal}
+            )
             return ExecutionResult(
                 executed=False,
                 dry_run=False,
@@ -151,7 +119,13 @@ class TransmitterOps:
                 validation_error=f"Free spin count unchanged ({free_before} -> {free_after}).",
             )
         self.last_transmitter_info = meta_fn(
-            {**after_info, "activated": True, "before_free_spins": free_before, "urplasma_balance": bal}
+            {
+                **after_info,
+                **hold_extras,
+                "activated": True,
+                "before_free_spins": free_before,
+                "urplasma_balance": bal,
+            }
         )
         self._ctx.executed_timestamps.append(self._ctx.clock())
         updated_state = self._refresh_post_spin_state(client, state, eff_act, after_html)
@@ -170,6 +144,88 @@ class TransmitterOps:
             validated=True,
         )
 
+    def _select_allowed_pool_src(
+        self,
+        client: BrowserClientLike,
+        html: str,
+        info: dict[str, object],
+        hold_state: Mapping[str, object],
+        hw_pid: int | None,
+        multi_planet: bool,
+    ) -> tuple[str, dict[str, object], int]:
+        spendable = coerce_int(hold_state.get("spendable_spins"), 0)
+        hold_active = bool(hold_state.get("hold_active"))
+        cur_src = coerce_int(info.get("idt_src"), 1)
+        gift_src = coerce_int(info.get("gift_src_id"), 0)
+        if not TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED:
+            if cur_src != 1 and info.get("free_src_href"):
+                html, sw_info = switch_transmitter_to_free_src(
+                    self._ctx,
+                    self._selector,
+                    client,
+                    html,
+                    info,
+                    hw_pid,
+                    multi_planet,
+                    target_src_href=safe_str(info["free_src_href"]),
+                    expected_src_id=1,
+                )
+                info = dict(sw_info)
+            info["urplasma_balance"] = parse_header_urplasma_balance(html)
+            return html, info, 1
+        if spendable > 0:
+            if hold_active and gift_src not in (0, 1, 3) and cur_src == gift_src and info.get("free_src_href"):
+                html, sw_info = switch_transmitter_to_free_src(
+                    self._ctx,
+                    self._selector,
+                    client,
+                    html,
+                    info,
+                    hw_pid,
+                    multi_planet,
+                    target_src_href=safe_str(info["free_src_href"]),
+                    expected_src_id=1,
+                )
+                info = dict(sw_info)
+            elif (
+                not hold_active
+                and (not info.get("can_activate_free") or coerce_int(info.get("charges"), 0) <= 0)
+                and coerce_int(info.get("gift_spins"), 0) > 0
+                and gift_src not in (0, 1, 3)
+                and cur_src != gift_src
+                and info.get("gift_src_href")
+            ):
+                html, sw_info = switch_transmitter_to_free_src(
+                    self._ctx,
+                    self._selector,
+                    client,
+                    html,
+                    info,
+                    hw_pid,
+                    multi_planet,
+                    target_src_href=safe_str(info["gift_src_href"]),
+                    expected_src_id=gift_src,
+                )
+                info = dict(sw_info)
+        info["urplasma_balance"] = parse_header_urplasma_balance(html)
+        obs_src = coerce_int(info.get("idt_src"), 1)
+        obs_gift = coerce_int(info.get("gift_src_id"), 0)
+        allowed_src_id = obs_src if (not hold_active and obs_gift not in (0, 1, 3) and obs_src == obs_gift) else 1
+        return html, info, allowed_src_id
+
+    def _collect_home_bonus(
+        self,
+        client: BrowserClientLike,
+        hw_pid: int | None,
+    ) -> tuple[dict[str, object], bool, bool, bool]:
+        home_raw = call_with_interactive_priority(client.navigate_menu, "internalHome")
+        home_html = home_raw if isinstance(home_raw, str) else ""
+        daily_info = parse_daily_login_bonus(home_html)
+        daily_checked = bool(home_html)
+        daily_seen = bool(daily_info.get("present"))
+        daily_collected = self.collect_daily_login_bonus_on_home(client, hw_pid, daily_info)[0] if daily_seen else False
+        return dict(daily_info), daily_checked, daily_seen, daily_collected
+
     def execute_activate_transmitter(
         self,
         client: BrowserClientLike,
@@ -182,12 +238,7 @@ class TransmitterOps:
         call_with_interactive_priority(client.ensure_in_game)
 
         hw_pid, hw_coords, multi_planet, eff_act = resolve_homeworld_target(state, act)
-        home_raw = call_with_interactive_priority(client.navigate_menu, "internalHome")
-        home_html = home_raw if isinstance(home_raw, str) else ""
-        daily_info = parse_daily_login_bonus(home_html)
-        daily_checked = bool(home_html)
-        daily_seen = bool(daily_info.get("present"))
-        daily_collected = self.collect_daily_login_bonus_on_home(client, hw_pid, daily_info)[0] if daily_seen else False
+        daily_info, daily_checked, daily_seen, daily_collected = self._collect_home_bonus(client, hw_pid)
 
         def _meta(extra: Mapping[str, object]) -> dict[str, object]:
             return {
@@ -204,44 +255,49 @@ class TransmitterOps:
         )
         if nav_err is not None:
             self.last_transmitter_info = _meta({"has_form": False, "free_spins": None, "activated": False})
-            return _tm_abort(eff_act, nav_err)
+            return tm_abort(eff_act, nav_err)
 
-        html, info = switch_transmitter_to_free_src(
-            self._ctx,
-            self._selector,
-            client,
-            html,
-            parse_transmitter_page(html),
-            hw_pid,
-            multi_planet,
+        html, sw_info = switch_transmitter_to_free_src(
+            self._ctx, self._selector, client, html, parse_transmitter_page(html), hw_pid, multi_planet
         )
-        info = dict(info)
-        info["urplasma_balance"] = parse_header_urplasma_balance(html)
+        now_ts = time.time()
+        info = dict(sw_info)
+        hold_state = compute_transmitter_hold_state(
+            state, daily_info, info, daily_collected=daily_collected, now_ts=now_ts
+        )
+        html, info, allowed_src_id = self._select_allowed_pool_src(client, html, info, hold_state, hw_pid, multi_planet)
+        hold_state = compute_transmitter_hold_state(
+            state, daily_info, info, daily_collected=daily_collected, now_ts=now_ts
+        )
+        idle_extra = {
+            **info,
+            **hold_state,
+            "latest_reward_day": parse_transmitter_date_day(info.get("latest_date")),
+            "history_entries": parse_transmitter_history_entries(html) if html else [],
+            "activated": False,
+        }
         if multi_planet and hw_pid is not None and html:
             obs_tm_pid = extract_selected_planet_id(html, "internalTransmitter")
             if obs_tm_pid is not None and obs_tm_pid != hw_pid:
-                self.last_transmitter_info = _meta({**info, "activated": False})
-                return _tm_abort(
+                self.last_transmitter_info = _meta(idle_extra)
+                return tm_abort(
                     eff_act,
                     f"Active planet mismatch on internalTransmitter (observed={obs_tm_pid}, "
                     f"expected Homeworld={hw_pid} [{hw_coords}]); aborted.",
                 )
 
-        self.last_transmitter_info = _meta({**info, "activated": False})
-        pre_res = _check_pre_spin_guards(
-            info,
-            eff_act,
-            daily_bonus_seen=daily_seen,
-            daily_bonus_collected=daily_collected,
+        self.last_transmitter_info = _meta(idle_extra)
+        pre_res = check_transmitter_pre_spin_guards(
+            info, eff_act, daily_bonus_seen=daily_seen, daily_bonus_collected=daily_collected, hold_decision=hold_state
         )
         if pre_res is not None:
             return pre_res
 
-        dom_err = check_transmitter_live_dom_guard(client)
+        dom_err = check_transmitter_live_dom_guard(client, allowed_src_id=allowed_src_id)
         if dom_err is not None:
-            return _tm_abort(eff_act, dom_err)
+            return tm_abort(eff_act, dom_err)
 
-        clicked, after_html = click_free_transmitter_submit(self._ctx, client)
+        clicked, after_html = click_free_transmitter_submit(self._ctx, client, allowed_src_id=allowed_src_id)
         if not clicked:
             return ExecutionResult(
                 executed=False,
@@ -259,5 +315,6 @@ class TransmitterOps:
             after_html,
             hw_coords=hw_coords,
             daily_collected=daily_collected,
+            hold_state=hold_state,
             meta_fn=_meta,
         )
