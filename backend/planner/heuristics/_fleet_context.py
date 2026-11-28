@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import time
 
 from backend.combat.flight import BashTracker, normalize_coords
@@ -24,6 +24,7 @@ from backend.core.model import (
     count_in_flight_spy_fleets_for_planet,
     extract_in_flight_colonize_coords,
     extract_in_flight_recycle_coords,
+    extract_in_flight_recycle_s11_by_coords,
     extract_in_flight_spy_coords,
     is_in_flight_fleet_job,
     is_in_flight_spy_job,
@@ -145,6 +146,7 @@ class _FleetContext:
     slot_limit_by_pid: dict[int, int]
     own_raids: dict[str, list[_OwnRaid]]
     colony_escape_reserved_slots: int = DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS
+    in_flight_recycle_s11: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def tutorial_fight_pending(self) -> bool:
@@ -370,6 +372,7 @@ def _build_fleet_context(
         undersized_pids=undersized_pids,
         in_flight_col_coords=in_flight_col_coords,
         in_flight_recycle_coords=extract_in_flight_recycle_coords(state),
+        in_flight_recycle_s11=extract_in_flight_recycle_s11_by_coords(state, outbound_only=True),
         in_flight_spy_coords=extract_in_flight_spy_coords(state),
         needed_colonies=needed_colonies,
         open_colony_slots=open_colony_slots,

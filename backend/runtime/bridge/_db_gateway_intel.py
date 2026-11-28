@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 import time
 
+from backend.combat.debris_targets import DebrisSelectionStats, select_ranked_debris_indices
 from backend.core.catalog import cap_json_int
 from backend.core.coords import normalize_coords
 from backend.db.dto.serializers import (
@@ -188,39 +189,41 @@ class _IntelGatewayMixin(_GatewayCore):
             )
         self._bump_change()
 
-    def set_target_debris(self, target_coords: str, has_debris: bool) -> None:
+    def set_target_debris(
+        self, target_coords: str, has_debris: bool, *, debris_amounts: tuple[int, int, int, int] | None = None
+    ) -> None:
         """Set or clear the debris flag on `spy_targets`, `galaxy_slots`, and debris metadata."""
         with self._store.repositories() as repos:
-            repos.intel.set_target_debris(target_coords, has_debris=has_debris)
+            repos.intel.set_target_debris(target_coords, has_debris=has_debris, debris_amounts=debris_amounts)
         self._bump_change()
 
-    def get_active_debris_targets(
-        self, *, origin_coords: Iterable[str] = (), limit: int = 100, include_own: bool = False
-    ) -> list[dict[str, object]]:
-        """Rank active debris fields by proximity to `origin_coords`, known debris total, and recency."""
+    def get_active_debris_targets_with_stats(
+        self,
+        *,
+        origin_coords: Iterable[str] = (),
+        researches: Mapping[str, object] | None = None,
+        limit: int = 100,
+        include_own: bool = False,
+    ) -> tuple[list[dict[str, object]], DebrisSelectionStats]:
+        """Rank all active debris fields by circular-distance RPH for `origin_coords` before slicing `[:limit]`."""
         lim = max(1, _safe_int(limit, 100))
-        parsed_origins = [gsp for c in origin_coords if (gsp := _parse_gsp(c)) is not None]
         with self._store.session() as session:
-            rows = query_active_debris_targets_raw(session, include_own=include_own, limit=2000)
+            rows = query_active_debris_targets_raw(session, include_own=True, limit=None)
         lookup = self._build_debris_lookup([r.coords for r in rows if r.coords])
-
-        def _sort_key(rec_idx: int) -> tuple[int, int, int, int, int, float]:
-            rec = rows[rec_idx]
-            d_tup = lookup.get(rec.coords)
-            tot = sum(d_tup) if d_tup is not None else 0
-            p_t = _parse_gsp(rec.coords)
-            if parsed_origins and p_t is not None:
-                tg, tsys, tp = p_t
-                best = min(
-                    (0 if tg == og else 1, abs(tg - og), abs(tsys - osys), abs(tp - opos))
-                    for og, osys, opos in parsed_origins
-                )
-                return (best[0], best[1], best[2], best[3], -tot, -rec.last_scanned_ts)
-            return (0, 0, 0, 0, -tot, -rec.last_scanned_ts)
-
+        kept_cands, stats = select_ranked_debris_indices(
+            rows,
+            lookup,
+            origin_coords=origin_coords,
+            researches=researches,
+            limit=lim,
+            include_own=include_own,
+        )
         out: list[dict[str, object]] = []
-        for idx in sorted(range(len(rows)), key=_sort_key)[:lim]:
-            t = spy_target_to_dict(rows[idx])
+        for cand in kept_cands:
+            rec = rows[cand.index]
+            t = spy_target_to_dict(rec)
+            if bool(rec.is_own_planet) or cand.is_own:
+                t["is_own_planet"] = True
             c = str(t["coords"])
             if t["has_debris"] and c in lookup:
                 dp, dm, dk, ds = lookup[c]
@@ -230,7 +233,24 @@ class _IntelGatewayMixin(_GatewayCore):
                 t["debris_spice"] = ds
                 t["debris_total"] = cap_json_int(dp + dm + dk + ds)
             out.append(t)
-        return out
+        return out, stats
+
+    def get_active_debris_targets(
+        self,
+        *,
+        origin_coords: Iterable[str] = (),
+        researches: Mapping[str, object] | None = None,
+        limit: int = 100,
+        include_own: bool = False,
+    ) -> list[dict[str, object]]:
+        """Rank active debris fields by RPH (circular distance) for `origin_coords`, returning `[:limit]`."""
+        rows, _stats = self.get_active_debris_targets_with_stats(
+            origin_coords=origin_coords,
+            researches=researches,
+            limit=limit,
+            include_own=include_own,
+        )
+        return rows
 
     def get_galaxy_debris_amounts(self) -> dict[str, dict[str, int]]:
         """Return `{norm_coords: {pig_iron, metal, kryptonite, spice, total}}` from galaxy debris meta."""

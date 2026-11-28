@@ -7,7 +7,8 @@ from dataclasses import asdict
 import logging
 import time
 
-from backend.core.coords import normalize_coords
+from backend.combat.debris_targets import compute_post_recycle_debris
+from backend.core.coords import normalize_coords, parse_coords
 from backend.core.model import GameState
 from backend.parsing import InboxMessage, SpyReport, parse_inbox_messages_html, parse_spy_messages_html
 from backend.runtime.bridge._context import BridgeContext
@@ -245,7 +246,6 @@ def _process_newly_inserted_side_effects(
     on_transport_delivery_fn: Callable[[InboxMessage], None] | None,
 ) -> None:
     record_defense_battle_reports_on_ingest(ctx, newly_inserted, excl=excl)
-    own_nick = str(ctx.last_state.nickname or "").strip().lower() if ctx.last_state is not None else ""
     debris_changed = False
     for msg in newly_inserted:
         if msg.category == "fleet_transport" and on_transport_delivery_fn is not None:
@@ -259,18 +259,30 @@ def _process_newly_inserted_side_effects(
         if not mc:
             continue
         parsed = msg.parsed_data if isinstance(msg.parsed_data, Mapping) else {}
-        def_name = str(parsed.get("defender") or "").strip().lower()
-        is_def = bool(mc in excl or (own_nick and def_name == own_nick))
         if msg.category == "battle_report" and bool(parsed.get("has_debris")):
-            if not is_def and mc not in excl:
-                ctx.db.set_target_debris(mc, True)
-                debris_changed = True
+            ctx.db.set_target_debris(mc, True)
+            debris_changed = True
         elif msg.category == "recycle_report":
-            ctx.db.set_target_debris(mc, False)
-            ctx.galaxy_debris_amounts.pop(mc, None)
+            prev_deb = ctx.galaxy_debris_amounts.get(mc)
+            if prev_deb is None:
+                prev_deb = ctx.db.get_galaxy_debris_amounts().get(mc)
+            rpig, rmet, rkry, rspi = compute_post_recycle_debris(parsed, prev_deb, msg.body_text)
+            if (rpig + rmet + rkry + rspi) > 0:
+                ctx.galaxy_debris_amounts[mc] = {
+                    "pig_iron": rpig,
+                    "metal": rmet,
+                    "kryptonite": rkry,
+                    "spice": rspi,
+                }
+                ctx.db.set_target_debris(mc, True, debris_amounts=(rpig, rmet, rkry, rspi))
+            else:
+                ctx.db.set_target_debris(mc, False)
+                ctx.galaxy_debris_amounts.pop(mc, None)
+            if (p_mc := parse_coords(mc, strict_bounds=True)) is not None:
+                ctx.preflight_galaxy_system_cache.pop((p_mc.galaxy, p_mc.system), None)
             debris_changed = True
     if debris_changed:
-        state_cache.refresh_raid_targets_locked(limit=100)
+        state_cache.refresh_raid_targets_locked(limit=None)
 
 
 def ingest_page_messages_for_ctx(

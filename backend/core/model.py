@@ -7,7 +7,7 @@ import dataclasses
 from dataclasses import dataclass
 import re
 
-from backend.core._inflight import count_in_flight_ships_by_planet
+from backend.core._inflight import count_in_flight_ships_by_planet, parse_ship_counts_text
 from backend.core._model_codec import game_state_from_dict, game_state_to_dict
 from backend.core._model_helpers import (
     ASTEROID_ALLOWED_BUILDINGS,
@@ -195,27 +195,36 @@ def is_raid_colony_action(action: PlannedAction | None) -> bool:
     return any(tok in combined for tok in _RAID_COLONIZE_MARKERS)
 
 
+def _has_return_marker(text: str) -> bool:
+    low = text.lower()
+    return "return" in low or "rück" in low or "rueck" in low or "↩" in text
+
+
+def _extract_valid_coords(text: str) -> set[str]:
+    out: set[str] = set()
+    for m in _COORD_TRIPLE_RE.finditer(text):
+        g, s, p = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= g <= 14 and 1 <= s <= 400 and 1 <= p <= 16:
+            out.add(f"{g:02d}:{s:03d}:{p:02d}")
+    return out
+
+
 def is_in_flight_raid_colonize_job(job: QueueJob) -> bool:
     """Return True when an outbound in-flight fleet ``QueueJob`` is founding a raid colony."""
     if not is_in_flight_fleet_job(job):
         return False
-    combined = f"{safe_state_str(job.name)} {safe_state_str(job.detail)}".lower()
-    if "return" in combined or "rück" in combined or "rueck" in combined or "↩" in combined:
+    combined = f"{safe_state_str(job.name)} {safe_state_str(job.detail)}"
+    if _has_return_marker(combined):
         return False
-    return any(tok in combined for tok in _RAID_COLONIZE_MARKERS)
+    return any(tok in combined.lower() for tok in _RAID_COLONIZE_MARKERS)
 
 
 def extract_in_flight_raid_colonize_coords(state: GameState) -> set[str]:
     """Return normalized ``GG:SSS:PP`` coordinates of outbound in-flight ``COLONIZE-RK`` missions."""
     out: set[str] = set()
     for q in state.active_queues:
-        if not is_in_flight_raid_colonize_job(q):
-            continue
-        combined = f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"
-        for m in _COORD_TRIPLE_RE.finditer(combined):
-            g, s, p = int(m.group(1)), int(m.group(2)), int(m.group(3))
-            if 1 <= g <= 14 and 1 <= s <= 400 and 1 <= p <= 16:
-                out.add(f"{g:02d}:{s:03d}:{p:02d}")
+        if is_in_flight_raid_colonize_job(q):
+            out.update(_extract_valid_coords(f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"))
     return out
 
 
@@ -230,13 +239,8 @@ def extract_in_flight_colonize_coords(state: GameState) -> set[str]:
         ):
             continue
         combined = f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"
-        low = combined.lower()
-        if "return" in low or "rück" in low or "rueck" in low or "↩" in combined:
-            continue
-        for m in _COORD_TRIPLE_RE.finditer(combined):
-            g, s, p = int(m.group(1)), int(m.group(2)), int(m.group(3))
-            if 1 <= g <= 14 and 1 <= s <= 400 and 1 <= p <= 16:
-                out.add(f"{g:02d}:{s:03d}:{p:02d}")
+        if not _has_return_marker(combined):
+            out.update(_extract_valid_coords(combined))
     return out
 
 
@@ -244,13 +248,23 @@ def extract_in_flight_recycle_coords(state: GameState) -> set[str]:
     """Return normalized ``GG:SSS:PP`` target coordinates of in-flight ``RECYCLE`` missions."""
     out: set[str] = set()
     for q in state.active_queues:
+        if is_in_flight_fleet_job(q) and classify_queue_mission(q) == "RECYCLE":
+            out.update(_extract_valid_coords(f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"))
+    return out
+
+
+def extract_in_flight_recycle_s11_by_coords(state: GameState, *, outbound_only: bool = True) -> dict[str, int]:
+    """Return ``{coords: total_s11}`` for in-flight ``RECYCLE`` jobs (``-1`` when ship count is unknown)."""
+    out: dict[str, int] = {}
+    for q in state.active_queues:
         if not is_in_flight_fleet_job(q) or classify_queue_mission(q) != "RECYCLE":
             continue
         combined = f"{safe_state_str(q.name)} {safe_state_str(q.detail)}"
-        for m in _COORD_TRIPLE_RE.finditer(combined):
-            g, s, p = int(m.group(1)), int(m.group(2)), int(m.group(3))
-            if 1 <= g <= 14 and 1 <= s <= 400 and 1 <= p <= 16:
-                out.add(f"{g:02d}:{s:03d}:{p:02d}")
+        if outbound_only and _has_return_marker(combined):
+            continue
+        s11 = coerce_int(parse_ship_counts_text(safe_state_str(q.detail)).get("s11", 0), 0)
+        for nc in _extract_valid_coords(combined):
+            out[nc] = -1 if (s11 <= 0 or out.get(nc) == -1) else (out.get(nc, 0) + s11)
     return out
 
 
@@ -364,6 +378,7 @@ __all__ = [
     "extract_in_flight_colonize_coords",
     "extract_in_flight_raid_colonize_coords",
     "extract_in_flight_recycle_coords",
+    "extract_in_flight_recycle_s11_by_coords",
     "extract_in_flight_spy_coords",
     "extract_in_flight_station_dest_coords",
     "game_state_from_dict",

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from backend.combat.cargo import extract_target_debris_resources
+from backend.combat.cargo import extract_target_debris_resources, fleet_cargo_capacity
 from backend.combat.flight import normalize_coords
 from backend.combat.simulator import CombatReport
 from backend.core import catalog
@@ -195,14 +195,23 @@ def _record_target_telemetry_and_debris(
             else raw_blocked_until
         )
         ctx.bash_tracker.record_block(norm_coords, eff_blocked_until, reason=raw_block_reason)
-    if (
-        bool(raw.get("has_debris", False))
-        and ctx.pools.has_recyclers
-        and norm_coords not in seen_recycle_coords
-        and norm_coords not in ctx.in_flight_recycle_coords
-    ):
-        seen_recycle_coords.add(norm_coords)
-        debris_entries.append(_DebrisEntry(norm_coords, owner, pname, extract_target_debris_resources(raw)))
+    if bool(raw.get("has_debris", False)) and ctx.pools.has_recyclers and norm_coords not in seen_recycle_coords:
+        raw_known = extract_target_debris_resources(raw)
+        inflight_s11 = ctx.in_flight_recycle_s11.get(norm_coords, 0)
+        if inflight_s11 == 0:
+            rem_debris = raw_known
+            allow_deb = True
+        elif inflight_s11 > 0 and raw_known > 0:
+            miner_spec = _safe_strategy_int(ctx.state.specs.get("miner", 0), 0)
+            per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec))
+            rem_debris = raw_known - inflight_s11 * per_rec_cap
+            allow_deb = rem_debris > 0
+        else:
+            rem_debris = 0
+            allow_deb = False
+        if allow_deb:
+            seen_recycle_coords.add(norm_coords)
+            debris_entries.append(_DebrisEntry(norm_coords, owner, pname, rem_debris))
     return eff_blocked_until
 
 
@@ -235,7 +244,7 @@ def _collect_target_candidates(
         raw_blocked_until = _record_target_telemetry_and_debris(
             raw, norm_coords, skey, owner, pname, ctx, seen_recycle_coords, debris_entries
         )
-        if norm_coords in ctx.own_coords:
+        if norm_coords in ctx.own_coords or bool(raw.get("is_own_planet", False)):
             continue
 
         is_spacia = bool(raw.get("is_spacia", False))

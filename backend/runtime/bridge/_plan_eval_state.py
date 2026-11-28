@@ -23,6 +23,8 @@ class PlanEvalRuntime:
     last_bucket: int = -1
     field_conflicts: tuple[Mapping[str, object], ...] = ()
     inbound_cargo: dict[int, Resources] | None = None
+    debris_query_stats: dict[str, object] | None = None
+    debris_harvest_funnel: dict[str, object] | None = None
 
 
 __all__ = ["LIVE_PLAN_HISTORY", "PlanEvalRuntime"]
