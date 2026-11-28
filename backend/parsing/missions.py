@@ -27,6 +27,15 @@ from backend.parsing._missions_card import (
     text_has_mission_price_or_currency,
     validate_missions_open_card_param,
 )
+from backend.parsing._missions_card_nav import (
+    DialogCloseInspection,
+    HeaderPlanetOption,
+    has_visible_mission_modal,
+    inspect_dialog_close_candidates,
+    is_safe_dialog_close_tag,
+    parse_header_planet_options,
+    truncate_redacted_html,
+)
 from backend.parsing._missions_redact import (
     MissionRedactionSummary,
     MissionsPanelState,
@@ -337,6 +346,8 @@ __all__ = [
     "ALLOWED_MISSIONS_OPEN_CARDS",
     "DailyMissionCardSpec",
     "DailyMissionsCounter",
+    "DialogCloseInspection",
+    "HeaderPlanetOption",
     "MissionCardClickTargetInspection",
     "MissionRedactionSummary",
     "MissionsPanelState",
@@ -346,12 +357,17 @@ __all__ = [
     "PioneerTaskInfo",
     "PioneerTierInfo",
     "extract_opened_mission_content",
+    "has_visible_mission_modal",
+    "inspect_dialog_close_candidates",
     "inspect_missions_card_target",
+    "is_safe_dialog_close_tag",
     "parse_daily_missions_counter",
+    "parse_header_planet_options",
     "parse_missions_panel_state",
     "parse_pioneer_path",
     "pioneer_path_to_special_event",
     "redact_mission_panel_content",
     "text_has_mission_price_or_currency",
+    "truncate_redacted_html",
     "validate_missions_open_card_param",
 ]
