@@ -198,6 +198,12 @@ class MissionsInspectPayload:
     daily_counter_after: str = field(default="", metadata=OPT)
     card_picked_or_changed: bool = field(default=False, metadata=OPT)
     confirm_controls: list[MissionConfirmControlPayload] = field(default_factory=list, metadata=OPT)
+    raw_redacted_html: str = field(default="", metadata=OPT)
+    cleanup_ok: bool = field(default=True, metadata=OPT)
+    cleanup_method: str = field(default="", metadata=OPT)
+    planet_switch_verified: bool = field(default=True, metadata=OPT)
+    cleanup_error: str = field(default="", metadata=OPT)
+    warning: str = field(default="", metadata=OPT)
     action_recorded: bool = field(default=False, metadata=OPT)
     notification_id: int | None = field(default=None, metadata=OPT)
     message: str = field(default="", metadata=OPT)
@@ -219,3 +225,61 @@ class HomeCheckPayload:
     enemy_spy_watch_active: bool = field(default=False, metadata=OPT)
     seconds_since_last_valid_home_observation: float | None = field(default=None, metadata=OPT)
     html_bytes: int = field(default=0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ShopBalanceSnapshotPayload:
+    """Urplasma and Bits balances read from `internalShop` before/after claiming a free offer."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    urplasma_shown: int | None = field(default=None, metadata=OPT)
+    global_urplasma: int | None = field(default=None, metadata=OPT)
+    uni_urplasma: int | None = field(default=None, metadata=OPT)
+    bits_shown: int | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ShopClaimReceivedPayload:
+    """Parsed received items and free Transmitter game count returned by `shop_claim_free`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    transmitter_games: int = field(default=0, metadata=OPT)
+    items: list[str] = field(default_factory=list, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ShopClaimFreePayload:
+    """Response envelope for guarded `shop_claim_free` command."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool = field(default=True, metadata=OPT)
+    command: str = field(default="shop_claim_free", metadata=OPT)
+    item: str = field(default="", metadata=OPT)
+    dry_run: bool = field(default=True, metadata=OPT)
+    executed: bool = field(default=False, metadata=OPT)
+    would_click: bool = field(default=False, metadata=OPT)
+    card_title: str = field(default="", metadata=OPT)
+    contents: list[str] = field(default_factory=list, metadata=OPT)
+    end_time: str = field(default="", metadata=OPT)
+    control_text: str = field(default="", metadata=OPT)
+    control_target: str = field(default="", metadata=OPT)
+    balances_before: ShopBalanceSnapshotPayload | None = field(default=None, metadata=OPT)
+    balances_after: ShopBalanceSnapshotPayload | None = field(default=None, metadata=OPT)
+    balance_unchanged: bool = field(default=True, metadata=OPT)
+    claimed_or_gone: bool = field(default=False, metadata=OPT)
+    confirm_handled: str = field(default="none", metadata=OPT)
+    confirm_text: str = field(default="", metadata=OPT)
+    received: ShopClaimReceivedPayload | None = field(default=None, metadata=OPT)
+    raw_redacted_html: str = field(default="", metadata=OPT)
+    cleanup_ok: bool = field(default=True, metadata=OPT)
+    cleanup_method: str = field(default="", metadata=OPT)
+    planet_switch_verified: bool = field(default=True, metadata=OPT)
+    cleanup_error: str = field(default="", metadata=OPT)
+    warning: str = field(default="", metadata=OPT)
+    action_recorded: bool = field(default=False, metadata=OPT)
+    notification_id: int | None = field(default=None, metadata=OPT)
+    critical_alert: bool = field(default=False, metadata=OPT)
+    message: str = field(default="", metadata=OPT)

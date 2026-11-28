@@ -127,23 +127,25 @@ def _cmd_ensure_session(bridge: BrowserBridgeFacade, _params: EnsureSessionParam
 
 def _cmd_plan(bridge: BrowserBridgeFacade, params: PlanParams) -> dict[str, object]:
     req_mode = parse_planner_mode_override(params.planner_mode)
-    override_cfg = replace(bridge.ctx.strategy_config, planner_mode=req_mode) if req_mode is not None else None
     if params.refresh is False:
         with bridge.ctx.state_lock:
             cached = bridge.ctx.last_state
-            if cached is None:
-                empty_state = GameState(
-                    universe_id=0,
-                    user_id=0,
-                    nickname="",
-                    timestamp=time.time(),
-                    planets=(),
-                    active_planet_id=None,
-                    researches={},
-                )
-                return _build_plan_response(bridge, empty_state, override_cfg=override_cfg, serialize_with_state=False)
-            fast_state = bridge.state_cache.refresh_cached_economy(cached)
-            return _build_plan_response(bridge, fast_state, override_cfg=override_cfg, serialize_with_state=False)
+            base_cfg = bridge.ctx.strategy_config
+        override_cfg = replace(base_cfg, planner_mode=req_mode) if req_mode is not None else None
+        if cached is None:
+            empty_state = GameState(
+                universe_id=0,
+                user_id=0,
+                nickname="",
+                timestamp=time.time(),
+                planets=(),
+                active_planet_id=None,
+                researches={},
+            )
+            return _build_plan_response(bridge, empty_state, override_cfg=override_cfg, serialize_with_state=False)
+        fast_state = bridge.state_cache.refresh_cached_economy(cached)
+        return _build_plan_response(bridge, fast_state, override_cfg=override_cfg, serialize_with_state=False)
+    override_cfg = replace(bridge.ctx.strategy_config, planner_mode=req_mode) if req_mode is not None else None
 
     def _run_live(session: BrowserCommandSession) -> dict[str, object]:
         fast_resume, eff_inc_b, eff_inc_h, safety_lab_pid = resolve_plan_fetch_flags(

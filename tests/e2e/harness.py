@@ -427,6 +427,7 @@ class FakeSpaceInvasionServer:
         )
         self.shop_global_urplasma: int = 1250
         self.shop_uni_urplasma: int = 340
+        self.shop_offers_enabled: bool = False
         self.universe_hub_enabled: bool = False
         self.universe_missions_loaded_html: Optional[str] = None
         self.space_pass: Optional[dict[str, Any]] = (
@@ -1154,6 +1155,23 @@ class FakeSpaceInvasionServer:
 
     def _render_shop_html(self) -> str:
         sid_q = f"sid={self.sid}"
+        offers_block = ""
+        if self.shop_offers_enabled:
+            offers_block = (
+                '<div id="se" class="se" data-balance="0">'
+                '<div id="se-menu">'
+                '<button type="button" class="se-x se-mi" data-sec="angebote" data-sub="Ends in 9d 14 h">Offers</button>'
+                '<button type="button" class="se-x se-mi se-on" data-sec="urplasma">Urplasma</button>'
+                "</div>"
+                '<section class="se-sec" data-sec="angebote">'
+                '<div class="se-h">Black Friday <span class="se-cd">ends in <b>9d 14:28:10</b></span></div>'
+                '<div class="se-bf"><div class="se-x se-task se-task--free">'
+                "<b>Gift for everyone</b>"
+                '<span class="se-gift-l">25x Int. Transmitter Free-Game<br/>5x Multi-Production (24 hours)</span>'
+                '<div class="se-task-foot">'
+                f'<a class="se-btn se-btn--ok" href="indexInternal.es?action=internalShop&amp;blackfriday=free&amp;{sid_q}">Claim</a>'
+                "</div></div></div></section></div>"
+            )
         return (
             "<html><head><title>Urplasma Shop</title></head>"
             '<body><div class="shop-header">'
@@ -1162,7 +1180,7 @@ class FakeSpaceInvasionServer:
             f'<span data-uni-urplasma="{int(self.shop_uni_urplasma)}">'
             f"Uni Urplasma: {int(self.shop_uni_urplasma)}</span>"
             f'</div><a href="indexInternal.es?action=internalShop&amp;{sid_q}">Urplasma Shop</a>'
-            "</body></html>"
+            f"{offers_block}</body></html>"
         )
 
     def _render_teleporter_detail_html(self, ap: dict[str, Any], sq_amp: str) -> str:
@@ -2973,6 +2991,14 @@ class FakeWebElement:
             if abort_btn_url:
                 self._driver._top_extra_html.clear()
                 self._driver._navigate_frame("F_Hauptframe", abort_btn_url)
+                return
+            if tag_name == "button" and str(self._tag.get("data-sec") or "") == "angebote" and frame is not None:
+                for sec in frame.soup.select("section.se-sec"):
+                    cls = [str(c) for c in (sec.get("class") or []) if str(c) != "se-on"]
+                    if sec.get("data-sec") == "angebote":
+                        cls.append("se-on")
+                    sec["class"] = " ".join(cls)
+                self._driver._sync_frame_dom(frame)
                 return
             if (
                 tag_name == "button"

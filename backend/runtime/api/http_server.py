@@ -14,6 +14,18 @@ from urllib.parse import parse_qs, urlparse
 
 from backend.core.instances import build_runtime_instance_meta, resolve_api_port
 from backend.core.redaction import format_clean_error
+from backend.runtime._lock_timing import (
+    bot_command_summary_scope,
+    browser_cmd_timing_scope,
+    format_state_timing_note,
+    http_raw_dashboard_scope,
+    log_slow_browser_cmd,
+    log_slow_http_get,
+    state_read_timing_scope,
+    timed_cmd_phase,
+    timed_state_phase,
+    timing_perf_counter,
+)
 from backend.runtime.api._http_helpers import (
     HttpApiBridge,
     RequestTooLargeError,
@@ -37,11 +49,6 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import compute_ui_assets_state
-from backend.runtime.bridge._lock_timing import (
-    bot_command_summary_scope,
-    http_raw_dashboard_scope,
-    log_slow_http_get,
-)
 from backend.runtime.bridge.snapshot import PreSanitizedJsonDict, SnapshotBackedDashboardDict
 from backend.runtime.logs import append_api_log
 from backend.runtime.postgres_ctl import is_container_runtime
@@ -69,6 +76,7 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
     ui_dir: Path
     _last_sent_status: int = 0
     _last_sent_bytes: int = 0
+    _last_state_timing_note: str = ""
 
     def _send_bytes(
         self,
@@ -206,15 +214,22 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/state":
             qs = parse_qs(query)
             inc = qs.get("include_buildings", ["1"])[0].lower() not in ("0", "false", "no")
-            self._send_json(HTTPStatus.OK, self.bridge.get_state(include_buildings=inc))
+            with state_read_timing_scope() as st_timing:
+                try:
+                    state_body = self.bridge.get_state(include_buildings=inc)
+                    with timed_state_phase("send_json_s"):
+                        self._send_json(HTTPStatus.OK, state_body)
+                finally:
+                    self._last_state_timing_note = format_state_timing_note(st_timing)
             return
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": redact_api_payload(f"Unknown route {path}")})
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
-        t0 = time.perf_counter()
+        t0 = timing_perf_counter()
         self._last_sent_status = 0
         self._last_sent_bytes = 0
+        self._last_state_timing_note = ""
         try:
             self._dispatch_get(parsed.path, parsed.query)
         except (ValueError, ApiRequestError) as exc:
@@ -257,8 +272,9 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
             log_slow_http_get(
                 parsed.path,
                 status=self._last_sent_status,
-                elapsed_s=time.perf_counter() - t0,
+                elapsed_s=timing_perf_counter() - t0,
                 size_bytes=self._last_sent_bytes,
+                note=self._last_state_timing_note,
             )
 
     def _log_post_command(self, path: str, status: int, payload: object, body: Mapping[str, object]) -> None:
@@ -294,46 +310,55 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         body: dict[str, object] = {}
         extra_headers: dict[str, str] | None = None
         bot_summary = (self.headers.get("X-SpaceInvasion-Summary") or "").strip().lower() == "bot"
-        try:
-            payload = read_post_body_json(self.rfile, self.headers.get("Content-Length"))
-            with bot_command_summary_scope(bot_summary):
-                body = self.bridge.handle_command(payload)
-        except RequestTooLargeError as exc:
-            status_code = HTTPStatus.REQUEST_ENTITY_TOO_LARGE
-            body = {"ok": False, "error": redact_api_payload(exc)}
-        except GalaxyScanInProgressError as exc:
-            status_code = HTTPStatus.CONFLICT
-            body = {
-                "ok": False,
-                "sweep_in_progress": True,
-                "sweep_blocked": True,
-                "error": format_clean_error(redact_api_payload(exc), max_chars=1024),
-            }
-        except (ValueError, ApiRequestError) as exc:
-            status_code = HTTPStatus.BAD_REQUEST
-            body = {"ok": False, "error": redact_api_payload(exc)}
-        except RateLimitError as exc:
-            body, extra_headers = build_rate_limit_response(self.bridge, exc)
-            status_code = HTTPStatus.TOO_MANY_REQUESTS
-        except AntiBotChallengeError as exc:
-            status_code = HTTPStatus.SERVICE_UNAVAILABLE
-            body = build_antibot_response(self.bridge, exc)
-        except SpaceInvasionAuthError as exc:
-            status_code = HTTPStatus.SERVICE_UNAVAILABLE
-            body = {"ok": False, "error": format_clean_error(redact_api_payload(exc), max_chars=1024)}
-        except OSError as exc:
-            if is_client_disconnect_error(exc):
-                self.close_connection = True
-                return
-            status_code = HTTPStatus.INTERNAL_SERVER_ERROR
-            body = {"ok": False, "error": format_clean_error(redact_api_payload(exc), max_chars=1024)}
-        except BRIDGE_RUNTIME_ERRORS as exc:
-            _LOGGER.exception("Unhandled POST /command error")
-            status_code = HTTPStatus.INTERNAL_SERVER_ERROR
-            body = {"ok": False, "error": format_clean_error(redact_api_payload(exc), max_chars=1024)}
+        t0 = timing_perf_counter()
+        with browser_cmd_timing_scope() as cmd_timing:
+            try:
+                payload = read_post_body_json(self.rfile, self.headers.get("Content-Length"))
+                with bot_command_summary_scope(bot_summary):
+                    body = self.bridge.handle_command(payload)
+            except RequestTooLargeError as exc:
+                status_code = HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+                body = {"ok": False, "error": redact_api_payload(exc)}
+            except GalaxyScanInProgressError as exc:
+                status_code = HTTPStatus.CONFLICT
+                body = {
+                    "ok": False,
+                    "sweep_in_progress": True,
+                    "sweep_blocked": True,
+                    "error": format_clean_error(redact_api_payload(exc), max_chars=1024),
+                }
+            except (ValueError, ApiRequestError) as exc:
+                status_code = HTTPStatus.BAD_REQUEST
+                body = {"ok": False, "error": redact_api_payload(exc)}
+            except RateLimitError as exc:
+                body, extra_headers = build_rate_limit_response(self.bridge, exc)
+                status_code = HTTPStatus.TOO_MANY_REQUESTS
+            except AntiBotChallengeError as exc:
+                status_code = HTTPStatus.SERVICE_UNAVAILABLE
+                body = build_antibot_response(self.bridge, exc)
+            except SpaceInvasionAuthError as exc:
+                status_code = HTTPStatus.SERVICE_UNAVAILABLE
+                body = {"ok": False, "error": format_clean_error(redact_api_payload(exc), max_chars=1024)}
+            except OSError as exc:
+                if is_client_disconnect_error(exc):
+                    self.close_connection = True
+                    return
+                status_code = HTTPStatus.INTERNAL_SERVER_ERROR
+                body = {"ok": False, "error": format_clean_error(redact_api_payload(exc), max_chars=1024)}
+            except BRIDGE_RUNTIME_ERRORS as exc:
+                _LOGGER.exception("Unhandled POST /command error")
+                status_code = HTTPStatus.INTERNAL_SERVER_ERROR
+                body = {"ok": False, "error": format_clean_error(redact_api_payload(exc), max_chars=1024)}
 
-        self._log_post_command(parsed.path, int(status_code), payload, body)
-        self._send_json(status_code, body, extra_headers=extra_headers)
+            self._log_post_command(parsed.path, int(status_code), payload, body)
+            with timed_cmd_phase("post_serialize_s"):
+                self._send_json(status_code, body, extra_headers=extra_headers)
+            log_slow_browser_cmd(
+                cmd_timing,
+                status=int(status_code),
+                elapsed_s=timing_perf_counter() - t0,
+                bot_summary=bot_summary,
+            )
 
 
 def create_modular_api_server(

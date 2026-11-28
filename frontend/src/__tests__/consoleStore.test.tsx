@@ -1086,4 +1086,239 @@ describe("Persistent Console Store (useSyncExternalStore + localStorage)", () =>
       sessionStorage.clear();
     }
   });
+
+  it("gates /ui-version polling by document visibility without overlapping in-flight checks", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-28T12:00:00Z"));
+    let visState: DocumentVisibilityState = "hidden";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visState,
+    });
+
+    let uiVersionCalls = 0;
+    let dashCalls = 0;
+    let uiVersionDelayMs = 10;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/ui-version")) {
+          uiVersionCalls += 1;
+          return new Promise<Response>((resolve) => {
+            setTimeout(() => {
+              resolve(
+                new Response(
+                  JSON.stringify({
+                    ok: true,
+                    code_version: "v1",
+                    css_version: "c1",
+                    server_boot_id: "boot-1",
+                  }),
+                  { status: 200, headers: { "Content-Type": "application/json" } }
+                )
+              );
+            }, uiVersionDelayMs);
+          });
+        }
+        if (url.includes("/dashboard")) {
+          dashCalls += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ok: true,
+                generated_at: 1000,
+                bot_control: { captcha_blocked: false },
+                state: { planets: [] },
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            )
+          );
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        );
+      })
+    );
+
+    try {
+      render(
+        <ConsoleProvider enablePersistence={false}>
+          <div>hidden-visibility-test</div>
+        </ConsoleProvider>
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      // Hidden tab must not poll /ui-version or periodic /dashboard timers
+      expect(uiVersionCalls).toBe(0);
+      expect(dashCalls).toBe(1);
+
+      // Becoming visible wakes polling immediately
+      visState = "visible";
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(uiVersionCalls).toBe(1);
+
+      // Slow /ui-version (>1200ms) must not overlap while in flight, and next poll runs 1200ms after END
+      uiVersionDelayMs = 1800;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1150);
+      });
+      expect(uiVersionCalls).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1400);
+      });
+      expect(uiVersionCalls).toBe(2);
+
+      // Hide again: pending /ui-version timers are cancelled
+      visState = "hidden";
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(uiVersionCalls).toBe(2);
+    } finally {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "visible",
+      });
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("schedules /dashboard polls from response END and backs off on slow or failed responses", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-28T12:00:00Z"));
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+
+    const dashStartTimes: number[] = [];
+    let dashDelayMs = 20;
+    let dashStatus = 200;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/ui-version")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                ok: true,
+                code_version: "v1",
+                css_version: "c1",
+                server_boot_id: "boot-1",
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            )
+          );
+        }
+        if (url.includes("/dashboard")) {
+          dashStartTimes.push(Date.now());
+          const delay = dashDelayMs;
+          const status = dashStatus;
+          return new Promise<Response>((resolve) => {
+            setTimeout(() => {
+              resolve(
+                new Response(
+                  JSON.stringify(
+                    status === 200
+                      ? {
+                          ok: true,
+                          generated_at: 1000,
+                          bot_control: { captcha_blocked: false },
+                          state: { planets: [] },
+                        }
+                      : { ok: false, error: "busy" }
+                  ),
+                  { status, headers: { "Content-Type": "application/json" } }
+                )
+              );
+            }, delay);
+          });
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        );
+      })
+    );
+
+    try {
+      render(
+        <ConsoleProvider enablePersistence={false}>
+          <div>dash-backoff-test</div>
+        </ConsoleProvider>
+      );
+      // 1) Initial fast response (20ms) finishes at t=20 -> next poll waits full 5000ms after END (t=5020)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(dashStartTimes).toHaveLength(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4960); // t=5010
+      });
+      expect(dashStartTimes).toHaveLength(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20); // t=5030
+      });
+      expect(dashStartTimes).toHaveLength(2);
+      expect(dashStartTimes[1] - dashStartTimes[0]).toBe(5020);
+
+      // 2) Slow response (1500ms >= 1000ms) -> next poll backs off to 10000ms after END (not 5000ms)
+      dashDelayMs = 1500;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5020); // poll #3 starts at t=10040, finishes at t=11540
+      });
+      expect(dashStartTimes).toHaveLength(3);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1490); // still in flight (t=11540)
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9990); // t=21530 (nearly 10000ms after END)
+      });
+      expect(dashStartTimes).toHaveLength(3);
+      // 3) Next poll #4 returns fast 200 -> resets backoff back to 5000ms after END
+      dashDelayMs = 20;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20); // poll #4 starts at t=21540, clock=21550
+      });
+      expect(dashStartTimes).toHaveLength(4);
+      expect(dashStartTimes[3] - dashStartTimes[2]).toBe(11500);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20); // poll #4 finishes at t=21560, clock=21570
+      });
+      dashStatus = 500;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5020); // poll #5 (500) starts at t=26560, finishes at t=26580
+      });
+      expect(dashStartTimes).toHaveLength(5);
+      expect(dashStartTimes[4] - dashStartTimes[3]).toBe(5020);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000); // only ~6000ms after END -> backed off to 10000ms
+      });
+      expect(dashStartTimes).toHaveLength(5);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4100); // >10000ms after END (t=36580)
+      });
+      expect(dashStartTimes).toHaveLength(6);
+      expect(dashStartTimes[5] - dashStartTimes[4]).toBe(10020);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });

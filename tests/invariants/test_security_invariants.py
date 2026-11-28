@@ -118,6 +118,7 @@ class TestSecurityInvariants(unittest.TestCase):
             "_exec_missions",
             "MISSIONS_INSPECT_CARD",
             "_missions_card",
+            "_missions_cleanup",
             "bmu-q-strip-w",
         )
         offenders: list[str] = []
@@ -132,7 +133,15 @@ class TestSecurityInvariants(unittest.TestCase):
     def test_never_spend_urplasma_static_and_behavioral_invariant(self) -> None:
         """Planner, executor, and commander modules never open internalShop or spend Urplasma."""
         repo_root = Path(__file__).resolve().parents[2]
-        forbidden_tokens = ("internalShop", "shop_inspect", "buy_urplasma", "spend_urplasma")
+        forbidden_tokens = (
+            "internalShop",
+            "shop_inspect",
+            "shop_claim_free",
+            "blackfriday",
+            "expShopBuy",
+            "buy_urplasma",
+            "spend_urplasma",
+        )
         for sub in (
             repo_root / "backend" / "planner",
             repo_root / "backend" / "session" / "exec_ops",

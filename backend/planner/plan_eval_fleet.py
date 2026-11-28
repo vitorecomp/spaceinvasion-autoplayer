@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 import re
 
 from backend.core.coercion import coerce_int
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.coords import extract_coords_from_text
 from backend.core.model import (
     GameState,
@@ -135,6 +136,35 @@ def _res_per_hour(reason: str) -> int | None:
     return int(match.group(1).replace(",", "")) if match else None
 
 
+def _accumulate_hold_counts(holds: Sequence[str], target: dict[str, int]) -> None:
+    for label in holds:
+        target[label] = target.get(label, 0) + 1
+
+
+def summarize_escape_reserve_stations(actions: Sequence[PlannedAction]) -> dict[str, object]:
+    """Summarize planned `[Colony escape reserve]` `STATION` dispatches and any hold reasons."""
+    n = ready = 0
+    holds_cnt: dict[str, int] = {}
+    items: list[dict[str, object]] = []
+    for act in actions:
+        if not is_colony_escape_reserve_station(act):
+            continue
+        n += 1
+        is_ready = bool(act.executable_now)
+        ready += 1 if is_ready else 0
+        act_holds = hold_labels(str(act.reason or ""))
+        _accumulate_hold_counts(act_holds, holds_cnt)
+        items.append(
+            {
+                "from": str(act.planet_coords or ""),
+                "to": str(act.target_name or "")[:_MAX_TARGET_LEN],
+                "ready": is_ready,
+                "holds": act_holds,
+            }
+        )
+    return {"n": n, "ready": ready, "holds": dict(sorted(holds_cnt.items())), "items": items}
+
+
 def summarize_fleet_actions(actions: Sequence[PlannedAction]) -> dict[str, object]:
     """Count the plan's fleet actions by kind, how many can start now, and what holds the others.
 
@@ -153,9 +183,7 @@ def summarize_fleet_actions(actions: Sequence[PlannedAction]) -> dict[str, objec
         cell = counts.setdefault(kind, {"n": 0, "ready": 0})
         cell["n"] += 1
         cell["ready"] += 1 if act.executable_now else 0
-        kind_holds = holds_by_kind.setdefault(kind, {})
-        for label in holds:
-            kind_holds[label] = kind_holds.get(label, 0) + 1
+        _accumulate_hold_counts(holds, holds_by_kind.setdefault(kind, {}))
         if len(rows) < MAX_FLEET_ACTION_ROWS:
             row: dict[str, object] = {
                 "kind": kind,
@@ -164,6 +192,8 @@ def summarize_fleet_actions(actions: Sequence[PlannedAction]) -> dict[str, objec
                 "ready": bool(act.executable_now),
                 "holds": holds,
             }
+            if is_colony_escape_reserve_station(act):
+                row["tag"] = "escape_reserve"
             yield_per_hour = _res_per_hour(reason)
             if yield_per_hour is not None:
                 row["res_per_hour"] = yield_per_hour
@@ -171,7 +201,15 @@ def summarize_fleet_actions(actions: Sequence[PlannedAction]) -> dict[str, objec
     by_kind: dict[str, object] = {
         kind: {**cell, "holds": dict(sorted(holds_by_kind.get(kind, {}).items()))} for kind, cell in counts.items()
     }
-    return {"by_kind": by_kind, "list": rows}
+    out: dict[str, object] = {"by_kind": by_kind, "list": rows}
+    esc_summary = summarize_escape_reserve_stations(actions)
+    if coerce_int(esc_summary.get("n"), 0) > 0:
+        out["escape_reserve_station"] = {
+            "n": esc_summary["n"],
+            "ready": esc_summary["ready"],
+            "holds": esc_summary["holds"],
+        }
+    return out
 
 
 __all__ = [
@@ -182,6 +220,7 @@ __all__ = [
     "fleets_by_origin",
     "hold_labels",
     "mission_of",
+    "summarize_escape_reserve_stations",
     "summarize_fleet",
     "summarize_fleet_actions",
 ]
