@@ -2651,6 +2651,61 @@ export interface InventoryActivatePayload {
   [key: string]: any;
 }
 
+export interface SynthUpgradePlanItemPayload {
+  tier: number;
+  cost: number;
+}
+
+export interface SynthUpgradeStepPayload {
+  tier: number;
+  cost: number;
+  energy_before: number;
+  energy_after: number;
+  control_target: string;
+  confirm_handled: string;
+  confirm_text: string;
+  [key: string]: any;
+}
+
+export interface SynthUpgradePayload {
+  ok?: boolean;
+  command?: string;
+  dry_run?: boolean;
+  executed?: boolean;
+  would_click?: boolean;
+  max_tiers?: number;
+  current_tier_before?: number;
+  current_tier_after?: number;
+  energy_before?: number;
+  energy_after?: number;
+  deleted?: boolean;
+  over_budget_before?: number;
+  over_budget_after?: number;
+  next_tier?: number | null;
+  next_cost?: number | null;
+  affordable?: boolean;
+  planned_tiers?: SynthUpgradePlanItemPayload[];
+  tiers_bought?: number;
+  purchased_tiers?: SynthUpgradeStepPayload[];
+  placed_nodes?: boolean;
+  placed_node_ids?: number[];
+  place_message?: string;
+  balances_before?: ShopBalanceSnapshotPayload | null;
+  balances_after?: ShopBalanceSnapshotPayload | null;
+  balance_unchanged?: boolean;
+  raw_redacted_html?: string;
+  cleanup_ok?: boolean;
+  cleanup_method?: string;
+  planet_switch_verified?: boolean;
+  cleanup_error?: string;
+  warning?: string;
+  action_recorded?: boolean;
+  notification_id?: number | null;
+  critical_alert?: boolean;
+  message?: string;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [

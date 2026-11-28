@@ -36,12 +36,12 @@
   "F_Hauptframe:internalShop": 2,
   "F_Hauptframe:internalSpacePass": 1,
   "F_Hauptframe:internalSpecs": 2,
-  "F_Hauptframe:internalSynth": 1,
+  "F_Hauptframe:internalSynth": 2,
   "F_Hauptframe:internalTrade": 1,
   "F_Hauptframe:internalUniverse": 2,
   "F_Hauptframe:internalWeaponFactory": 3,
   "F_Navi:internalMenu": 3,
   "F_planets:internalPlanetsOverview": 15
  },
- "page_views_total": 75
+ "page_views_total": 76
 }

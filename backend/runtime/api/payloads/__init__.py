@@ -184,6 +184,11 @@ from backend.runtime.api.payloads.statistics import (
     RaidStatsPayload,
     RaidTargetPayload,
 )
+from backend.runtime.api.payloads.synth import (
+    SynthUpgradePayload,
+    SynthUpgradePlanItemPayload,
+    SynthUpgradeStepPayload,
+)
 from backend.runtime.api.payloads.teleporter import (
     TeleporterCandidateData,
     TeleporterInspectResponse,
@@ -342,6 +347,9 @@ __all__ = [
     "StarbaseShipyardQueueData",
     "StarbaseStatusData",
     "StrategyConfigData",
+    "SynthUpgradePayload",
+    "SynthUpgradePlanItemPayload",
+    "SynthUpgradeStepPayload",
     "TeleporterCandidateData",
     "TeleporterInspectResponse",
     "TeleporterJumpResponse",
