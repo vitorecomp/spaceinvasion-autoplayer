@@ -94,6 +94,7 @@ from backend.runtime.api.payloads.navigate import (
     HomeCheckPayload,
     MenuLinkItem,
     MenuRefreshPayload,
+    MissionConfirmControlPayload,
     MissionsInspectPayload,
     NavigatePayload,
     PageFrameInfo,
@@ -319,6 +320,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     PioneerTaskPayload,
     PioneerTierPayload,
     PioneerPathPayload,
+    MissionConfirmControlPayload,
     MissionsInspectPayload,
     HomeCheckPayload,
 )

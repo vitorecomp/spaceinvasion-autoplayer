@@ -110,7 +110,16 @@ class TestSecurityInvariants(unittest.TestCase):
         self.assertEqual(offenders, [], f"Automated path references shop_inspect/internalShop: {offenders}")
 
     def test_missions_read_is_operator_only_no_automated_references(self) -> None:
-        forbidden = ("missions_inspect", "uni-tab-missions", "internalPionier", "_universe_missions", "_exec_missions")
+        forbidden = (
+            "missions_inspect",
+            "uni-tab-missions",
+            "internalPionier",
+            "_universe_missions",
+            "_exec_missions",
+            "MISSIONS_INSPECT_CARD",
+            "_missions_card",
+            "bmu-q-strip-w",
+        )
         offenders: list[str] = []
         for rel_dir in _DISALLOWED_SHOP_DIRS:
             root = _REPO_ROOT / rel_dir

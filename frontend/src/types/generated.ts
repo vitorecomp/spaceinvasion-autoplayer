@@ -2416,6 +2416,14 @@ export interface PioneerPathPayload {
   [key: string]: any;
 }
 
+export interface MissionConfirmControlPayload {
+  tag?: string;
+  text?: string;
+  input_type?: string;
+  safe_target?: string;
+  [key: string]: any;
+}
+
 export interface MissionsInspectPayload {
   ok?: boolean;
   command?: string;
@@ -2429,6 +2437,20 @@ export interface MissionsInspectPayload {
   redacted_tokens?: string[];
   redacted_count?: number;
   pioneer_path?: PioneerPathPayload | null;
+  open_card?: string;
+  card_clicked?: boolean;
+  opened_detected?: boolean;
+  opened_html?: string;
+  opened_text?: string;
+  panel_after_html?: string;
+  panel_after_text?: string;
+  daily_counter_before?: string;
+  daily_counter_after?: string;
+  card_picked_or_changed?: boolean;
+  confirm_controls?: MissionConfirmControlPayload[];
+  action_recorded?: boolean;
+  notification_id?: number | null;
+  message?: string;
   [key: string]: any;
 }
 
