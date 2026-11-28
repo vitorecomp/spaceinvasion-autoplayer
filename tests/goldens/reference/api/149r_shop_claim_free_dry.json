@@ -1,0 +1,55 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "shop_claim_free",
+   "dry_run": true,
+   "item": "black_friday_gift"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action_recorded": false,
+  "balance_unchanged": true,
+  "balances_after": {
+   "bits_shown": null,
+   "global_urplasma": 1250,
+   "uni_urplasma": 340,
+   "urplasma_shown": 0
+  },
+  "balances_before": {
+   "bits_shown": null,
+   "global_urplasma": 1250,
+   "uni_urplasma": 340,
+   "urplasma_shown": 0
+  },
+  "card_title": "Gift for everyone",
+  "claimed_or_gone": false,
+  "command": "shop_claim_free",
+  "confirm_handled": "none",
+  "confirm_text": "",
+  "contents": [
+   "25x Int. Transmitter Free-Game",
+   "5x Multi-Production (24 hours)"
+  ],
+  "control_target": "indexInternal.es?action=internalShop&blackfriday=free&sid=REDACTED",
+  "control_text": "Claim",
+  "critical_alert": false,
+  "dry_run": true,
+  "end_time": "ends in 9d 14:28:10",
+  "executed": false,
+  "item": "black_friday_gift",
+  "message": "Dry run: would click 'Claim' (indexInternal.es?action=internalShop&blackfriday=free&sid=REDACTED) on 'Gift for everyone'.",
+  "notification_id": null,
+  "ok": true,
+  "received": {
+   "items": [
+    "25x Int. Transmitter Free-Game",
+    "5x Multi-Production (24 hours)"
+   ],
+   "transmitter_games": 0
+  },
+  "would_click": true
+ }
+}

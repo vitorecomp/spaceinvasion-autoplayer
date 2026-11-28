@@ -32,14 +32,15 @@ from backend.session.client.frames import FrameNavigator
 _CLOSE_CTRL_CSS = (
     '.bmu-q-modal button, .bmu-q-modal a, .bmu-q-modal [role="button"], .bmu-q-modal [data-dismiss], '
     '.bmu-modal button, .bmu-modal a, [role="dialog"] button, [role="dialog"] a, [role="dialog"] [role="button"], '
+    ".se-modal button, .se-modal [data-close], .se-modal [data-oddsclose], "
     ".ui-dialog button, .ui-dialog .ui-dialog-titlebar-close, .modal button, .modal [data-dismiss]"
 )
 _FORBIDDEN_CLICK_RE = re.compile(
-    r"(?:\b(?:confirm|start|accept|pick|choose|submit|ok|yes|ja|buy|price|cost|urplasma|weekly|spend)\b|[€$£])",
+    r"(?:\b(?:confirm|start|accept|pick|choose|submit|ok|yes|ja|buy|price|cost|urplasma|bits|weekly|spend|claim)\b|[€$£])",
     re.IGNORECASE | re.ASCII,
 )
 _CLOSE_LABELS: frozenset[str] = frozenset(
-    {"close", "schließen", "schliessen", "cancel", "abbrechen", "dismiss", "×", "✕", "✖", "x"}
+    {"close", "schließen", "schliessen", "cancel", "abbrechen", "abort", "dismiss", "×", "✕", "✖", "x"}
 )
 _CLEANUP_NAV_ERRORS: tuple[type[BaseException], ...] = (NoAlertPresentException, AttributeError, *SELENIUM_NAV_ERRORS)
 
@@ -89,7 +90,13 @@ def _matching_close_element(driver: WebDriverLike, spec: DialogCloseInspection) 
         cls = str(el.get_attribute("class") or "").lower()
         href = str(el.get_attribute("href") or "")
         onclick = str(el.get_attribute("onclick") or "")
-        dismiss = str(el.get_attribute("data-dismiss") or el.get_attribute("data-bs-dismiss") or "")
+        dismiss = str(
+            el.get_attribute("data-dismiss")
+            or el.get_attribute("data-bs-dismiss")
+            or el.get_attribute("data-close")
+            or el.get_attribute("data-oddsclose")
+            or ""
+        )
         if _FORBIDDEN_CLICK_RE.search(" ".join((txt, aria, title, href, onclick))):
             continue
         if (
@@ -230,6 +237,7 @@ def cleanup_and_verify_mission_page_impl(
     *,
     navigate_menu_fn: Callable[..., str],
     preferred_planet_id: int | None = None,
+    menu_action: str = "internalUniverse",
 ) -> MissionPageCleanupResult:
     """Leave `F_Hauptframe` clean (dialog close or frame reload) and verify planet switching works."""
     driver = state.driver
@@ -247,7 +255,7 @@ def cleanup_and_verify_mission_page_impl(
             dialog_closed = True
         need_reload = (modal_hf and not closed_hf) or (modal_top and not closed_top) or (not modal_hf and not modal_top)
         if need_reload:
-            navigate_menu_fn("internalUniverse", priority="interactive")
+            navigate_menu_fn(menu_action, priority="interactive")
             methods.append("frame_reload")
             frame_reloaded = True
 
@@ -255,7 +263,7 @@ def cleanup_and_verify_mission_page_impl(
             state, frames, preferred_planet_id=preferred_planet_id
         )
         if not verified and not frame_reloaded:
-            navigate_menu_fn("internalUniverse", priority="interactive")
+            navigate_menu_fn(menu_action, priority="interactive")
             methods.append("frame_reload")
             frame_reloaded = True
             verified, n_opts, p_from, p_to, p_final, sw_err = _verify_planet_switch_cycle(

@@ -28,6 +28,7 @@ from backend.session.client._protocols import (
     safe_bounded_float,
     safe_positive_timeout,
 )
+from backend.session.client._shop_claim import ShopFreeClaimResult, claim_free_shop_offer_impl
 from backend.session.client._state import ClientSessionState
 from backend.session.client._universe_missions import (
     MISSIONS_WAIT_TIMEOUT_SECONDS,
@@ -155,32 +156,12 @@ class GameBrowserClient(ClientCompatMixin):
         self._state.last_galaxy_max_system = value
 
     @property
-    def last_galaxy_nav_method(self) -> str:
-        return self._state.last_galaxy_nav_method
-
-    @last_galaxy_nav_method.setter
-    def last_galaxy_nav_method(self, value: str) -> None:
-        self._state.last_galaxy_nav_method = value
-
-    @property
-    def last_galaxy_step_clicks(self) -> int:
-        return self._state.last_galaxy_step_clicks
-
-    @last_galaxy_step_clicks.setter
-    def last_galaxy_step_clicks(self, value: int) -> None:
-        self._state.last_galaxy_step_clicks = value
-
-    @property
     def last_snapshot_observed_active_planet(self) -> bool:
         return self._state.last_snapshot_observed_active_planet
 
     @last_snapshot_observed_active_planet.setter
     def last_snapshot_observed_active_planet(self, value: bool) -> None:
         self._state.last_snapshot_observed_active_planet = value
-
-    @property
-    def last_snapshot_short_circuited_for_hostile(self) -> bool:
-        return self._state.last_snapshot_short_circuited_for_hostile
 
     @property
     def last_home_daily_bonus_present(self) -> bool | None:
@@ -273,11 +254,26 @@ class GameBrowserClient(ClientCompatMixin):
             s, g, switch_frame_fn=self._switch_frame, card_title=card_title, before_html=before_html
         )
 
-    def cleanup_universe_mission_page(self, *, preferred_planet_id: int | None = None) -> MissionPageCleanupResult:
+    def cleanup_universe_mission_page(
+        self, *, preferred_planet_id: int | None = None, menu_action: str = "internalUniverse"
+    ) -> MissionPageCleanupResult:
         """Close dialog or reload frame by menu click, then verify planet switching works."""
         return cleanup_and_verify_mission_page_impl(
-            self._state, self._frames, navigate_menu_fn=self.navigate_menu, preferred_planet_id=preferred_planet_id
+            self._state,
+            self._frames,
+            navigate_menu_fn=self.navigate_menu,
+            preferred_planet_id=preferred_planet_id,
+            menu_action=menu_action,
         )
+
+    def cleanup_shop_offer_page(self, *, preferred_planet_id: int | None = None) -> MissionPageCleanupResult:
+        """Close dialog or reload `internalShop` by menu click, then verify planet switching."""
+        return self.cleanup_universe_mission_page(preferred_planet_id=preferred_planet_id, menu_action="internalShop")
+
+    def claim_free_shop_offer(self, *, item: str, dry_run: bool = True) -> ShopFreeClaimResult:
+        """Inspect or claim one strictly free offer on `internalShop` Offers tab."""
+        s, g, f = self._state, self._guards, self._frames
+        return claim_free_shop_offer_impl(s, g, f, navigate_menu_fn=self.navigate_menu, item=item, dry_run=dry_run)
 
     def open_galaxy_with_coords(
         self,
