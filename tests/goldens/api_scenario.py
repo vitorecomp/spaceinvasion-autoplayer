@@ -547,6 +547,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("149n_restart_browser_dry", "restart_browser", dry_run=True),
     _cmd("149o_research_queue", "research_queue"),
     ApiStep(case="149p_missions_inspect", command={"command": "missions_inspect"}, before=_enable_universe_hub),
+    _cmd("149q_home_check", "home_check"),
 )
 
 

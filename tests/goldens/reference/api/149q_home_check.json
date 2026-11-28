@@ -1,0 +1,22 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "home_check"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": "internalHome",
+  "active_queues": [],
+  "command": "home_check",
+  "enemy_spy_watch_active": false,
+  "fleet_alerts": [],
+  "hostile_attack": false,
+  "html_bytes": 1713,
+  "observed_active_planet_id": 20001,
+  "ok": true,
+  "seconds_since_last_valid_home_observation": 0.0
+ }
+}

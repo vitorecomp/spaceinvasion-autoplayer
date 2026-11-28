@@ -282,7 +282,7 @@ def _cmd_activate_transmitter(bridge: BrowserBridgeFacade, params: ActivateTrans
 
 
 def register_nav_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register `sync_planet_names`, `navigate`, `page_frames`, `menu_refresh`, `scan_galaxy`, `activate_transmitter`, `sync_messages`."""
+    """Register `sync_planet_names`, `navigate`, `page_frames`, `menu_refresh`, `home_check`, `scan_galaxy`, `activate_transmitter`, `sync_messages`."""
     register_page_frames_handler(registry)
     registry.command(
         "sync_planet_names",
