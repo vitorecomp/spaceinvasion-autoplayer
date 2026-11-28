@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from selenium.common.exceptions import NoSuchElementException
@@ -13,11 +13,13 @@ from backend.parsing import (
     parse_missions_panel_state,
     parse_pioneer_path,
     redact_mission_panel_content,
+    validate_missions_open_card_param,
 )
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
+from backend.runtime.api.handlers._exec_missions_card import open_and_audit_mission_card
 from backend.runtime.api.registry import CommandRegistry
-from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._hostile_lifecycle import get_carried_hostile_alerts, resolve_bridge_now_wall
@@ -34,7 +36,22 @@ from backend.session.limiter import is_server_rate_limit_html
 
 @dataclass(frozen=True)
 class MissionsInspectParams:
-    """Parameters for read-only operator `missions_inspect` command (clicks only internalUniverse + Missions tab)."""
+    """Parameters for `missions_inspect` (`open_card` defaults off/None and clicks no mission card)."""
+
+    open_card: str | None = field(
+        default=None,
+        metadata={
+            "bounds": FieldBounds(
+                max_len=80,
+                allow_empty=True,
+                strip=True,
+                description=(
+                    "Optional daily card title to open once after reading Missions tab "
+                    "(whitelist: 'Debris Harvest'). Default omitted/empty clicks no card."
+                ),
+            )
+        },
+    )
 
 
 @runtime_checkable
@@ -115,8 +132,13 @@ def _ensure_missions_inspect_allowed(bridge: BrowserBridgeFacade) -> None:
         )
 
 
-def cmd_missions_inspect(bridge: BrowserBridgeFacade, _params: MissionsInspectParams) -> dict[str, object]:
-    """Open `internalUniverse` once via menu, click visible `Missions` tab once, wait <=15s, return redacted data."""
+def cmd_missions_inspect(bridge: BrowserBridgeFacade, params: MissionsInspectParams) -> dict[str, object]:
+    """Open `internalUniverse` + visible `Missions` tab; optionally click whitelisted `Debris Harvest` once."""
+    card_target, err_code, err_msg = validate_missions_open_card_param(params.open_card)
+    if err_code is not None:
+        raise ApiRequestError(
+            err_msg or "Invalid open_card parameter.", status_code=400, error_code=err_code, field="open_card"
+        )
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         _ensure_missions_inspect_allowed(bridge)
@@ -159,35 +181,47 @@ def cmd_missions_inspect(bridge: BrowserBridgeFacade, _params: MissionsInspectPa
             )
         redacted = redact_mission_panel_content(panel_state.panel_html)
         pioneer_info = parse_pioneer_path(initial_html) or parse_pioneer_path(loaded_html)
-        return sanitize_json_dict(
-            {
-                "ok": True,
-                "command": "missions_inspect",
-                "action": "internalUniverse",
-                "tab": "Missions",
-                "title": panel_state.panel_title,
-                "timed_out": False,
-                "html_bytes": len(redacted.html),
-                "panel_html": redacted.html,
-                "panel_text": redacted.text,
-                "redacted_tokens": list(redacted.redacted_tokens),
-                "redacted_count": redacted.redacted_count,
-                "pioneer_path": _pioneer_path_to_dict(pioneer_info),
-            }
+        base_payload: dict[str, object] = {
+            "ok": True,
+            "command": "missions_inspect",
+            "action": "internalUniverse",
+            "tab": "Missions",
+            "title": panel_state.panel_title,
+            "timed_out": False,
+            "html_bytes": len(redacted.html),
+            "panel_html": redacted.html,
+            "panel_text": redacted.text,
+            "redacted_tokens": list(redacted.redacted_tokens),
+            "redacted_count": redacted.redacted_count,
+            "pioneer_path": _pioneer_path_to_dict(pioneer_info),
+        }
+        if not card_target:
+            return sanitize_json_dict(base_payload)
+        return open_and_audit_mission_card(
+            bridge,
+            live_client,
+            card_target=card_target,
+            loaded_html=loaded_html,
+            base_payload=base_payload,
+            base_tokens=redacted.redacted_tokens,
+            base_redacted_count=redacted.redacted_count,
         )
 
-    return run_browser_command(bridge, "missions_inspect", {}, _run)
+    cmd_payload: dict[str, object] = {"dry_run": (not card_target)}
+    if card_target:
+        cmd_payload["open_card"] = card_target
+    return run_browser_command(bridge, "missions_inspect", cmd_payload, _run)
 
 
 def register_missions_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register operator-only read-only `missions_inspect` command."""
+    """Register operator-only `missions_inspect` command (default read-only, optional whitelisted card probe)."""
     registry.command(
         "missions_inspect",
         needs_browser=True,
         mutates=False,
         summary=(
             "Open internalUniverse by Navi menu, click Missions tab once, wait up to 15s for #uni-quests, "
-            "and return redacted panel HTML/text plus parsed Events Pioneer Path data."
+            "and return redacted panel HTML/text plus Events Pioneer Path data (optional open_card='Debris Harvest')."
         ),
         params=MissionsInspectParams,
     )(cmd_missions_inspect)
