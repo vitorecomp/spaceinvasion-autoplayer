@@ -7,17 +7,17 @@ from dataclasses import dataclass, field
 import logging
 import time
 
-import requests
-
+from backend.core.action_priority import P1_RECYCLE_STREAK_MAX
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import PlannedAction
-from backend.core.redaction import format_clean_error, redact_sensitive
+from backend.core.redaction import redact_sensitive
 from backend.runtime.commander._escape_retry import (
     handle_failed_execution,
     init_tick_batch_flags,
     prepare_ready_attempt,
     record_escape_attempt,
     record_executed_side_effects,
+    send_action_command,
     unlock_escape_retry_keys,
     update_tick_counters,
 )
@@ -35,17 +35,9 @@ from backend.runtime.commander._executor_plan import (
     should_refresh_buildings_for_wait,
     sync_active_planet_economy,
 )
-from backend.runtime.commander._types import (
-    CommanderApiLike,
-    GameStateCmdLike,
-)
-from backend.runtime.commander.errors import (
-    is_galaxy_scan_busy_error,
-    safe_cmd_str,
-)
-from backend.runtime.commander.payloads import action_to_command_payload
-from backend.runtime.commander.summary import build_waiting_result, finalize_tick_next_action
-from backend.runtime.commander_client import GameApiError
+from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
+from backend.runtime.commander.errors import safe_cmd_str
+from backend.runtime.commander.summary import build_waiting_result, finalize_tick_next_action, next_p1_recycle_streak
 
 LOGGER = logging.getLogger("backend.runtime.commander")
 
@@ -56,32 +48,6 @@ type _BatchResult = tuple[
 type _TickResult = tuple[
     GameStateCmdLike, PlannedAction | None, dict[str, object] | None, PlannedAction | None, list[dict[str, object]]
 ]
-
-
-def _send_action_command(
-    api: CommanderApiLike,
-    ready: PlannedAction,
-    *,
-    live: bool,
-    acted: int,
-) -> tuple[dict[str, object] | None, dict[str, object] | None]:
-    payload = action_to_command_payload(ready, dry_run=not live)
-    try:
-        res = api.send_command(payload)
-    except (requests.RequestException, GameApiError) as cmd_exc:
-        if is_galaxy_scan_busy_error(safe_cmd_str(cmd_exc)) and acted > 0:
-            blocked: dict[str, object] = {
-                "ok": True,
-                "executed": False,
-                "dry_run": not live,
-                "sweep_blocked": True,
-                "message": format_clean_error(safe_cmd_str(cmd_exc)),
-            }
-            return None, blocked
-        raise
-    if not isinstance(res, Mapping):
-        raise GameApiError(f"Expected JSON object from send_command, got {type(res).__name__}")
-    return {str(k): v for k, v in res.items()}, None
 
 
 @dataclass
@@ -116,6 +82,8 @@ class _BatchRunState:
     tier1_before_raid: int = 0
     raid_attempted_in_tick: bool = False
     last_home_mono: float = 0.0
+    p1_recycle_streak: int = 0
+    p1_recycle_streak_ref: list[int] | None = None
 
 
 def _apply_batch_outcome(
@@ -137,6 +105,9 @@ def _apply_batch_outcome(
         only_parallel=only_parallel,
         build_streak=bs.build_streak,
         on_telemetry=bs.on_telemetry,
+    )
+    bs.p1_recycle_streak = next_p1_recycle_streak(
+        bs.p1_recycle_streak, bs.state, ready, res_dict, bs.p1_recycle_streak_ref
     )
     bs.actual_result = res_dict
     bs.outcomes.append(res_dict)
@@ -211,6 +182,7 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
         last_home_mono=bs.last_home_mono,
         recompute=bs.recompute,
         monotonic_fn=bs.monotonic_fn,
+        p1_recycle_streak=bs.p1_recycle_streak,
     )
     if ready is None:
         return False
@@ -222,7 +194,7 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
         tier1_before_raid=bs.tier1_before_raid,
     )
     bs.actual_action = ready
-    res_dict, sweep_blocked = _send_action_command(api, ready, live=bs.live, acted=bs.acted)
+    res_dict, sweep_blocked = send_action_command(api, ready, live=bs.live, acted=bs.acted)
     if sweep_blocked is not None:
         bs.outcomes.append(sweep_blocked)
         return False
@@ -248,6 +220,8 @@ def execute_tick_batch(
     enemy_spy_watch_active: bool = False,
     home_obs_age_s: float | None = None,
     monotonic_fn: Callable[[], float] = time.monotonic,
+    p1_recycle_streak: int = 0,
+    p1_recycle_streak_ref: list[int] | None = None,
 ) -> _BatchResult:
     """Execute one tick's action batch up to limits, controls, and mid-tick home refresh bounds."""
     max_failures, streak_max, allow_parallel, parallel_cap = init_tick_batch_flags(cfg, live, max_actions, state)
@@ -270,6 +244,8 @@ def execute_tick_batch(
         parallel_cap=parallel_cap,
         is_ai_planner=is_ai_planner,
         enemy_spy_watch_active=enemy_spy_watch_active,
+        p1_recycle_streak=p1_recycle_streak,
+        p1_recycle_streak_ref=p1_recycle_streak_ref,
         last_home_mono=initial_home_check_mono(
             state,
             batch_start_mono=monotonic_fn(),
@@ -284,6 +260,32 @@ def execute_tick_batch(
 
 _execute_tick_batch = execute_tick_batch
 _TickPlanContext = TickPlanContext
+
+
+def _refresh_plan_and_log_p0(
+    api: CommanderApiLike,
+    state: GameStateCmdLike,
+    actions: list[PlannedAction],
+    manual_queue: Sequence[Mapping[str, object]] | None,
+    *,
+    include_buildings: bool,
+    plan_ctx: _TickPlanContext,
+    logger: logging.Logger,
+) -> tuple[GameStateCmdLike, list[PlannedAction]]:
+    """Refetch full building state when waiting requires it and log P0 alerts."""
+    if (
+        not include_buildings
+        and not any(a.executable_now for a in actions)
+        and should_refresh_buildings_for_wait(state, actions)
+    ):
+        refetched = api.get_state(include_buildings=True)
+        if isinstance(refetched, GameStateCmdLike):
+            state = refetched
+            actions = plan_ctx.recompute(state, manual_queue)
+    for alert in actions:
+        if alert.priority == "P0":
+            logger.warning("[CMD][P0 ALERT] %s", redact_sensitive(safe_cmd_str(alert.reason)))
+    return state, actions
 
 
 def run_commander_tick(
@@ -309,10 +311,13 @@ def run_commander_tick(
     enemy_spy_watch_active: bool = False,
     home_obs_age_s: float | None = None,
     monotonic_fn: Callable[[], float] = time.monotonic,
+    p1_recycle_streak: int = 0,
+    p1_recycle_streak_ref: list[int] | None = None,
     logger: logging.Logger = LOGGER,
 ) -> _TickResult:
     """Fetch state via HTTP, compute planned actions, and dispatch ready commands."""
     cfg = config or StrategyConfig()
+    is_ai_planner = normalize_planner_mode(cfg.planner_mode) == "ai_planner"
     fetched = api.get_state(include_buildings=include_buildings)
     state: GameStateCmdLike = sync_active_planet_economy(
         api,
@@ -327,7 +332,7 @@ def run_commander_tick(
     plan_ctx = _TickPlanContext(
         api,
         cfg=cfg,
-        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
+        is_ai_planner=is_ai_planner,
         active_fsc=active_fsc,
         scanned_systems=scanned_systems,
         throttle_cooldowns=throttle_cooldowns,
@@ -340,20 +345,10 @@ def run_commander_tick(
         specialization_status=specialization_status,
     )
     actions = plan_ctx.recompute(state, manual_queue)
-    if (
-        not include_buildings
-        and not any(a.executable_now for a in actions)
-        and should_refresh_buildings_for_wait(state, actions)
-    ):
-        refetched = api.get_state(include_buildings=True)
-        if isinstance(refetched, GameStateCmdLike):
-            state = refetched
-            actions = plan_ctx.recompute(state, manual_queue)
-
-    for alert in actions:
-        if alert.priority == "P0":
-            logger.warning("[CMD][P0 ALERT] %s", redact_sensitive(safe_cmd_str(alert.reason)))
-
+    state, actions = _refresh_plan_and_log_p0(
+        api, state, actions, manual_queue, include_buildings=include_buildings, plan_ctx=plan_ctx, logger=logger
+    )
+    streak_box = [p1_recycle_streak] if p1_recycle_streak_ref is None else p1_recycle_streak_ref
     state, actions, actual_action, actual_result, outcomes, after_live = _execute_tick_batch(
         api,
         state,
@@ -362,7 +357,7 @@ def run_commander_tick(
         live=live,
         max_actions=max_actions,
         cfg=cfg,
-        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
+        is_ai_planner=is_ai_planner,
         active_fsc=active_fsc,
         recompute=plan_ctx.recompute,
         on_telemetry=plan_ctx.on_telemetry,
@@ -370,6 +365,8 @@ def run_commander_tick(
         enemy_spy_watch_active=enemy_spy_watch_active,
         home_obs_age_s=home_obs_age_s,
         monotonic_fn=monotonic_fn,
+        p1_recycle_streak=streak_box[0],
+        p1_recycle_streak_ref=streak_box,
     )
 
     if actual_action is None and actions:
@@ -382,7 +379,8 @@ def run_commander_tick(
         actions,
         actual_action,
         after_live=after_live,
-        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
+        is_ai_planner=is_ai_planner,
+        allow_p1_recycle=(streak_box[0] < P1_RECYCLE_STREAK_MAX),
     )
     return state, actual_action, actual_result, next_action, outcomes
 

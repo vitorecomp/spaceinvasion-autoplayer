@@ -8,6 +8,7 @@ import logging
 
 import requests
 
+from backend.core.action_priority import P1_RECYCLE_STREAK_MAX
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
@@ -109,6 +110,7 @@ def select_tick_candidate(
     build_streak: int,
     streak_max: int,
     reserve_raid: bool,
+    p1_recycle_streak: int = 0,
 ) -> PlannedAction | None:
     """Pick the next ready action honoring hostile locks and AI idle-shipyard reservations."""
     from backend.runtime.commander._executor_plan import idle_shipyard_planet_ids, pick_next_ready_action
@@ -128,6 +130,7 @@ def select_tick_candidate(
         hostile_locked_pids=locked_pids,
         hostile_locked_coords=locked_coords,
         state=state,
+        allow_p1_recycle=(p1_recycle_streak < P1_RECYCLE_STREAK_MAX),
     )
 
 
@@ -290,6 +293,7 @@ def select_batch_candidate_with_home_refresh(
     last_home_mono: float,
     recompute: Callable[[GameStateCmdLike, Sequence[Mapping[str, object]] | None], list[PlannedAction]],
     monotonic_fn: Callable[[], float],
+    p1_recycle_streak: int = 0,
 ) -> tuple[GameStateCmdLike, list[PlannedAction], PlannedAction | None, float]:
     """Select the next candidate and refresh `internalHome` mid-batch before 2nd+ actions when due."""
     reserve_raid = should_reserve_raid(
@@ -310,6 +314,7 @@ def select_batch_candidate_with_home_refresh(
         build_streak=build_streak,
         streak_max=streak_max,
         reserve_raid=reserve_raid,
+        p1_recycle_streak=p1_recycle_streak,
     )
     if not live or acted <= 0 or ready is None or (ready.priority == "P0" and ready.kind == "ESCAPE_FLIGHT"):
         return state, actions, ready, last_home_mono
@@ -355,5 +360,6 @@ def select_batch_candidate_with_home_refresh(
         build_streak=build_streak,
         streak_max=streak_max,
         reserve_raid=next_reserve,
+        p1_recycle_streak=p1_recycle_streak,
     )
     return refreshed, actions, next_ready, next_home_mono

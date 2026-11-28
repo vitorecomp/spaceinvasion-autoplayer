@@ -9,7 +9,13 @@ import math
 import time
 
 from backend.core import catalog as game_data
-from backend.core.action_priority import extract_attack_rph, extract_yardstick_r_hi_floor, is_high_value_recycle
+from backend.core.action_priority import (
+    extract_attack_rph,
+    extract_yardstick_r_hi_floor,
+    is_high_value_recycle,
+    is_p1_promoted_recycle,
+    is_rubble_event_week_active,
+)
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
@@ -333,17 +339,25 @@ def hybrid_action_subrank(act: PlannedAction, *, recycle_floor_rph: float | None
     return (0, 0)
 
 
+def _hybrid_sort_key(
+    act: PlannedAction, floors: Mapping[int, float | None], *, ev_on: bool
+) -> tuple[int, int, tuple[int, int], int]:
+    fl = floors.get(act.planet_id) if act.kind == "RECYCLE" else None
+    promo = ev_on and is_p1_promoted_recycle(act, recycle_floor_rph=fl, event_active=True)
+    prio = 1 if promo else _PRIO_RANK.get(act.priority, 9)
+    ready = -1 if act.kind == "ALERT_HOSTILE" else (0 if act.executable_now else 1)
+    sub = (0, 8) if promo else hybrid_action_subrank(act, recycle_floor_rph=fl)
+    rph = -round(extract_attack_rph(act)) * 2 + (0 if act.kind == "TRANSPORT" else 1)
+    tie = rph if (promo or (ev_on and act.priority == "P1" and act.kind == "TRANSPORT")) else 0
+    return (prio, ready, sub, tie)
+
+
 def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedAction]) -> list[PlannedAction]:
     """Sort combined hybrid AI/fleet/throttle actions, deduplicate, and attach ETAs."""
     rs = state.raid_stats
+    ev_on = is_rubble_event_week_active(rs)
     floors = {a.planet_id: extract_yardstick_r_hi_floor(rs, a.planet_id) for a in combined if a.kind == "RECYCLE"}
-    combined.sort(
-        key=lambda a: (
-            _PRIO_RANK.get(a.priority, 9),
-            -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
-            hybrid_action_subrank(a, recycle_floor_rph=floors.get(a.planet_id) if a.kind == "RECYCLE" else None),
-        )
-    )
+    combined.sort(key=lambda a: _hybrid_sort_key(a, floors, ev_on=ev_on))
     deduped: list[PlannedAction] = []
     seen: set[tuple[str, int, int | None, str]] = set()
     for act in combined:
@@ -358,21 +372,15 @@ def has_urgent_p0_escape_flight(ctx: BridgeContext) -> tuple[bool, str]:
     """Return `(True, reason)` if an urgent P0 escape flight should preempt background galaxy sweeps."""
     if not ctx.strategy_config.allow_fleetsave:
         return False, ""
-    st = ctx.last_state
-    if st is not None:
-        targets, _ = plan_ready_escape_targets(
-            st,
-            now_ts=time.time(),
-            first_seen_map=ctx.hostile_watch_first_rem,
-        )
+    if (st := ctx.last_state) is not None:
+        now_t = time.time()
+        targets, _ = plan_ready_escape_targets(st, now_ts=now_t, first_seen_map=ctx.hostile_watch_first_rem)
         for planet, _alert, launch_now in targets:
             if not launch_now:
                 continue
-            other_coords = pick_escape_destination(st, planet, prefer_hub=False)
-            escape = plan_hostile_escape_preview(
-                st, planet, ctx.strategy_config, now_ts=time.time(), dest_coords=other_coords
-            )
-            if escape.feasible:
+            dest_c = pick_escape_destination(st, planet, prefer_hub=False)
+            esc = plan_hostile_escape_preview(st, planet, ctx.strategy_config, now_ts=now_t, dest_coords=dest_c)
+            if esc.feasible:
                 return True, f"Preempted galaxy scan for P0 hostile Escape Flight on [{planet.coords}]."
     if ctx.db is not None:
         try:

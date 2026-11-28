@@ -7,11 +7,14 @@ import re
 import time
 from typing import Protocol, runtime_checkable
 
+import requests
+
 from backend.core.action_priority import action_value_tier
 from backend.core.coercion import parse_game_int
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState, PlannedAction, QueueJob
+from backend.core.redaction import format_clean_error
 from backend.runtime.commander._executor_hostile import should_reserve_raid as should_reserve_raid
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
@@ -25,7 +28,9 @@ from backend.runtime.commander._types import (
     CommanderApiLike,
     GameStateCmdLike,
 )
-from backend.runtime.commander.errors import safe_cmd_int, safe_cmd_str, safe_finite_float
+from backend.runtime.commander.errors import is_galaxy_scan_busy_error, safe_cmd_int, safe_cmd_str, safe_finite_float
+from backend.runtime.commander.payloads import action_to_command_payload
+from backend.runtime.commander_client import GameApiError
 
 _STATUS_RECOMPUTE_KEYS: tuple[str, ...] = (
     "building_upgrades",
@@ -347,6 +352,32 @@ def record_executed_side_effects(
     return api.get_state(include_buildings=False) if need_refresh else state
 
 
+def send_action_command(
+    api: CommanderApiLike,
+    ready: PlannedAction,
+    *,
+    live: bool,
+    acted: int,
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    """Send one action command to `game_api`, suppressing scan-busy error mid-batch."""
+    payload = action_to_command_payload(ready, dry_run=not live)
+    try:
+        res = api.send_command(payload)
+    except (requests.RequestException, GameApiError) as cmd_exc:
+        if is_galaxy_scan_busy_error(safe_cmd_str(cmd_exc)) and acted > 0:
+            return None, {
+                "ok": True,
+                "executed": False,
+                "dry_run": not live,
+                "sweep_blocked": True,
+                "message": format_clean_error(safe_cmd_str(cmd_exc)),
+            }
+        raise
+    if not isinstance(res, Mapping):
+        raise GameApiError(f"Expected JSON object from send_command, got {type(res).__name__}")
+    return {str(k): v for k, v in res.items()}, None
+
+
 __all__ = [
     "FAST_ESCAPE_MIN_SECONDS",
     "collect_escape_fuel_shortfall_waits",
@@ -357,6 +388,7 @@ __all__ = [
     "prepare_ready_attempt",
     "record_escape_attempt",
     "record_executed_side_effects",
+    "send_action_command",
     "should_reserve_raid",
     "unlock_escape_retry_keys",
     "update_tick_counters",

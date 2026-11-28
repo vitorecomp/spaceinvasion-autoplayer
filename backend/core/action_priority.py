@@ -9,13 +9,15 @@ from typing import Protocol
 
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import extract_coords_from_text
-from backend.core.event_rules import RUBBLE_EVENT_PREFIX
+from backend.core.event_rules import RUBBLE_EVENT_PREFIX, resolve_rubblefields_event_state
 
 _PARALLEL_BUILD_KINDS: frozenset[str] = frozenset({"BUILD", "DEMOLISH_BUILDING"})
 _TIER4_ECON_KINDS: frozenset[str] = frozenset(
     {"BUILD", "DEMOLISH_BUILDING", "RESEARCH", "WAIT_RESOURCES", "THROTTLE_BUILDING", "SPACE_PASS_CLAIM"}
 )
 _YARDSTICK_MIN_HISTORY_ROWS: int = 5
+P1_RECYCLE_STREAK_MAX: int = 2
+P1_RECYCLE_R_HI_MULTIPLIER: float = 2.0
 _BUILDER_UNBLOCK_P1_KINDS: frozenset[str] = frozenset(
     {
         "ESCAPE_FLIGHT",
@@ -141,6 +143,10 @@ def action_value_tier(
     *,
     idle_shipyard_pids: frozenset[int] = frozenset(),
     waiting_raid_coords: frozenset[str] = frozenset(),
+    recycle_floor_rph: float | None = None,
+    state: object | None = None,
+    allow_p1_recycle: bool = True,
+    event_active: bool | None = None,
 ) -> int:
     """Classify an action into value tiers 0..5 (0=P0, 1=builder P1/emerg, 2=raid/pre-raid spy/starbase, 3=P1 filler, 4+=P2/P3)."""
     pr = _PRIO_RANK.get(str(act.priority or "").strip().upper(), 9)
@@ -152,6 +158,14 @@ def action_value_tier(
     if act.manual_queue_id is not None:
         return 1
     if pr == 1 and kind in _BUILDER_UNBLOCK_P1_KINDS:
+        return 1
+    if is_p1_promoted_recycle(
+        act,
+        state=state,
+        recycle_floor_rph=recycle_floor_rph,
+        allow_p1_recycle=allow_p1_recycle,
+        event_active=event_active,
+    ):
         return 1
     if kind == "ATTACK":
         return 2
@@ -235,6 +249,33 @@ def is_high_value_recycle(act: ActionPriorityLike, *, rph_floor: float | None = 
     return extract_attack_rph(act) >= float(rph_floor) - 1e-6
 
 
+def is_rubble_event_week_active(state_or_stats: object | None) -> bool:
+    """Return True when `raid_stats.event_calendar` indicates an active Rubblefields event week."""
+    if state_or_stats is None:
+        return False
+    return bool(resolve_rubblefields_event_state(state_or_stats).get("event_active"))
+
+
+def is_p1_promoted_recycle(
+    act: ActionPriorityLike,
+    *,
+    state: object | None = None,
+    recycle_floor_rph: float | None = None,
+    allow_p1_recycle: bool = True,
+    event_active: bool | None = None,
+) -> bool:
+    """Return True when a ready non-prefix RECYCLE >= 2x ``R_hi`` shares P1 transport priority during event week."""
+    if not allow_p1_recycle or str(act.kind or "").strip().upper() != "RECYCLE":
+        return False
+    ev_on = is_rubble_event_week_active(state) if event_active is None else bool(event_active)
+    if not ev_on:
+        return False
+    r_hi = recycle_floor_rph if recycle_floor_rph is not None else extract_yardstick_r_hi_floor(state, act.planet_id)
+    if r_hi is None or not math.isfinite(r_hi) or r_hi <= 0.0:
+        return False
+    return is_high_value_recycle(act, rph_floor=P1_RECYCLE_R_HI_MULTIPLIER * float(r_hi))
+
+
 def _tier4_subrank(
     act: ActionPriorityLike,
     kind: str,
@@ -270,12 +311,19 @@ def ai_tick_rank_key(
     *,
     recycle_floor_rph: float | None = None,
     state: object | None = None,
+    allow_p1_recycle: bool = True,
+    event_active: bool | None = None,
 ) -> tuple[int, int, int, float, int]:
     """Deterministic value-first Commander sort key implementing `#532` pick order."""
+    ev_on = is_rubble_event_week_active(state) if event_active is None else bool(event_active)
     tier = action_value_tier(
         act,
         idle_shipyard_pids=idle_shipyard_pids,
         waiting_raid_coords=waiting_raid_coords,
+        recycle_floor_rph=recycle_floor_rph,
+        state=state,
+        allow_p1_recycle=allow_p1_recycle,
+        event_active=ev_on,
     )
     kind = str(act.kind or "").strip().upper()
     is_manual = 0 if act.manual_queue_id is not None else 1
@@ -301,7 +349,9 @@ def ai_tick_rank_key(
             return (1, is_manual, 1, 0.0, 2)
         if kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0.0, 0)
-        if kind == "TRANSPORT":
+        if kind in ("TRANSPORT", "RECYCLE"):
+            if ev_on:
+                return (1, is_manual, 3, -extract_attack_rph(act), 0 if kind == "TRANSPORT" else 1)
             return (1, is_manual, 3, 0.0, 0)
         return (1, is_manual, 4, 0.0, 0)
     if tier == 2:
@@ -331,6 +381,8 @@ def ai_tick_rank_key(
 
 __all__ = [
     "ActionPriorityLike",
+    "P1_RECYCLE_R_HI_MULTIPLIER",
+    "P1_RECYCLE_STREAK_MAX",
     "action_value_tier",
     "ai_tick_rank_key",
     "collect_waiting_raid_coords",
@@ -340,5 +392,7 @@ __all__ = [
     "is_high_value_recycle",
     "is_high_value_action",
     "is_low_horizon_starbase_sink",
+    "is_p1_promoted_recycle",
     "is_pre_raid_safety_spy",
+    "is_rubble_event_week_active",
 ]

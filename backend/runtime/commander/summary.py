@@ -8,6 +8,11 @@ import logging
 from pathlib import Path
 import random
 
+from backend.core.action_priority import (
+    P1_RECYCLE_STREAK_MAX,
+    is_p1_promoted_recycle,
+    is_rubble_event_week_active,
+)
 from backend.core.coercion import fmt_compact_int
 from backend.core.model import PlannedAction, normalize_planet_type
 from backend.core.redaction import redact_sensitive
@@ -114,6 +119,23 @@ def format_metal_production_tag(planet: PlanetCmdLike | None) -> str:
     return f" | MetalProd={'ON' if b2_pct > 0 else 'OFF'}({b2_pct}%)"
 
 
+def next_p1_recycle_streak(
+    current_streak: int,
+    state: GameStateCmdLike,
+    ready: PlannedAction,
+    res_dict: Mapping[str, object],
+    streak_ref: list[int] | None = None,
+) -> int:
+    """Update consecutive promoted P1 RECYCLE picks (capped at `P1_RECYCLE_STREAK_MAX` to protect P1 transports)."""
+    if not bool(res_dict.get("executed")):
+        return current_streak
+    promoted = current_streak < P1_RECYCLE_STREAK_MAX and is_p1_promoted_recycle(ready, state=state)
+    nxt = (current_streak + 1) if promoted else 0
+    if streak_ref is not None:
+        streak_ref[0] = nxt
+    return nxt
+
+
 def format_tick_summary_lines(
     *,
     tick: int,
@@ -123,6 +145,7 @@ def format_tick_summary_lines(
     actual_result: Mapping[str, object] | None,
     next_action: PlannedActionCmdLike | None,
     outcomes: Sequence[Mapping[str, object]],
+    p1_recycle_streak: int = 0,
 ) -> tuple[str, str, str]:
     """Build the three redacted human-readable summary lines for a completed tick."""
     planet = state.active_planet()
@@ -139,7 +162,14 @@ def format_tick_summary_lines(
         batch_tag = f" | BatchExec={executed_count} (builds {builds_count}, other {other_count})"
     else:
         batch_tag = ""
-    headline = f"[CMD tick {fmt_compact_int(tick)} | {mode_label}] {coords_txt} | {res_str}{metal_tag}{batch_tag}"
+    streak_tag = (
+        f" | P1RecStreak={p1_recycle_streak}/{P1_RECYCLE_STREAK_MAX}"
+        if (p1_recycle_streak > 0 or is_rubble_event_week_active(state))
+        else ""
+    )
+    headline = (
+        f"[CMD tick {fmt_compact_int(tick)} | {mode_label}] {coords_txt} | {res_str}{metal_tag}{batch_tag}{streak_tag}"
+    )
     actual_line = f"  Actual: {format_action_summary(actual_action)} => {msg}"
     next_line = f"  Next:   {format_action_summary(next_action)}"
     return headline, actual_line, next_line
@@ -163,6 +193,7 @@ def summarize_and_log_tick(
     jitter_fn: Callable[[float, float], float] = random.uniform,
     quiet_hours_active: bool = False,
     enemy_spy_watch_active: bool = False,
+    p1_recycle_streak: int = 0,
     on_wake_computed: Callable[[float, str], None] | None = None,
 ) -> float | None:
     """Emit structured summary log lines, compute next wakeup sleep, and append tick logs."""
@@ -174,6 +205,7 @@ def summarize_and_log_tick(
         actual_result=actual_result,
         next_action=next_action,
         outcomes=outcomes,
+        p1_recycle_streak=p1_recycle_streak,
     )
     logger.info("%s", headline)
     logger.info("%s", actual_line)
@@ -231,6 +263,7 @@ def finalize_tick_next_action(
     *,
     after_live: bool,
     is_ai_planner: bool,
+    allow_p1_recycle: bool = True,
 ) -> PlannedAction | None:
     """Compute the final `next_action` summary after tick execution finishes."""
     next_action = pick_next_action(actions, actual_action, after_live_execution=after_live)
@@ -239,6 +272,12 @@ def finalize_tick_next_action(
     )
     idle_pids = idle_shipyard_planet_ids(state) if is_ai_planner else frozenset()
     best_ready = pick_next_ready_action(
-        actions, skip_keys, set(), is_ai_planner=is_ai_planner, idle_shipyard_pids=idle_pids, state=state
+        actions,
+        skip_keys,
+        set(),
+        is_ai_planner=is_ai_planner,
+        idle_shipyard_pids=idle_pids,
+        state=state,
+        allow_p1_recycle=allow_p1_recycle,
     )
     return best_ready if best_ready is not None else next_action

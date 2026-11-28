@@ -333,6 +333,7 @@ class LoopRuntimeState:
     captcha_alert_logged: bool = False
     browser_restart_alert_logged: bool = False
     fast_recovery_after_timeout: bool = False
+    p1_recycle_streak: int = 0
 
 
 @dataclass(frozen=True)

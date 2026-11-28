@@ -124,6 +124,7 @@ def pick_next_ready_action(
     hostile_locked_coords: frozenset[str] = frozenset(),
     state: GameStateCmdLike | None = None,
     recycle_floor_rph: float | None = None,
+    allow_p1_recycle: bool = True,
 ) -> PlannedAction | None:
     """Select the next executable, unattempted action for the current tick."""
     candidates = [a for a in cur_actions if a.executable_now and action_dedup_key(a) not in attempted]
@@ -181,6 +182,7 @@ def pick_next_ready_action(
             waiting_raid_coords=waiting_raids,
             recycle_floor_rph=recycle_floor_rph,
             state=state,
+            allow_p1_recycle=allow_p1_recycle,
         ),
     )
 
