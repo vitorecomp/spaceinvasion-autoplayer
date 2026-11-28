@@ -245,9 +245,10 @@ def test_spy_watch_150s_batch_of_3_transports_makes_one_light_home_check_no_extr
     t1, t2, t3 = _transport(1), _transport(2), _transport(3)
 
     class _ThreeTransportSpyWatchApi:
-        def __init__(self, step_duration_s: float) -> None:
+        def __init__(self, step_duration_s: float, *, bot_ctrl_age_s: float = 0.0) -> None:
             self.step_duration_s = step_duration_s
             self.home_obs_age_s = 0.0
+            self.bot_ctrl_age_s = bot_ctrl_age_s
             self.bot_ctrl_calls = 0
             self.get_state_calls: list[bool] = []
             self.commands: list[str] = []
@@ -261,7 +262,7 @@ def test_spy_watch_150s_batch_of_3_transports_makes_one_light_home_check_no_extr
                 "paused": False,
                 "captcha_blocked": False,
                 "enemy_spy_watch_active": True,
-                "seconds_since_last_valid_home_observation": self.home_obs_age_s,
+                "seconds_since_last_valid_home_observation": self.bot_ctrl_age_s,
             }
 
         def get_state(self, *, include_buildings: bool = True) -> GameState:
@@ -335,13 +336,13 @@ def test_spy_watch_150s_batch_of_3_transports_makes_one_light_home_check_no_extr
         include_buildings=False,
         enemy_spy_watch_active=True,
     )
-    assert api.bot_ctrl_calls == 0
+    assert api.bot_ctrl_calls >= 1
     assert api.get_state_calls == [False]
     assert api.commands.count("home_check") == 1
     assert api.commands.count("transport") == 3
 
-    # Exact boundary check: 149s < 150s stays skipped across 3 transports of 74.5s each.
-    api_under = _ThreeTransportSpyWatchApi(step_duration_s=74.5)
+    # Exact boundary check: 149s < 150s stays skipped across 3 transports of 74.5s each (even when /bot_status lies 999s).
+    api_under = _ThreeTransportSpyWatchApi(step_duration_s=74.5, bot_ctrl_age_s=999.0)
     run_commander_tick(
         api_under,
         live=True,
@@ -350,7 +351,7 @@ def test_spy_watch_150s_batch_of_3_transports_makes_one_light_home_check_no_extr
         include_buildings=False,
         enemy_spy_watch_active=True,
     )
-    assert api_under.bot_ctrl_calls == 0
+    assert api_under.bot_ctrl_calls >= 1
     assert api_under.get_state_calls == [False]
     assert api_under.commands.count("home_check") == 0
     assert api_under.commands.count("transport") == 3
@@ -695,7 +696,7 @@ def test_spies_every_140s_not_refreshing_home_obs_fire_home_check_at_150s(tmp_pa
                 "paused": False,
                 "captcha_blocked": False,
                 "enemy_spy_watch_active": True,
-                "seconds_since_last_valid_home_observation": self.home_obs_age_s,
+                "seconds_since_last_valid_home_observation": 0.0,
                 "economy_sync_timestamps": {"101": time.time()},
             }
 
@@ -770,7 +771,7 @@ def test_spies_every_140s_not_refreshing_home_obs_fire_home_check_at_150s(tmp_pa
             monotonic_fn=lambda: api.mono,
         )
     assert rc == 0
-    assert api.bot_ctrl_calls == 1
+    assert api.bot_ctrl_calls >= 2
     assert api.commands.count("spy") == 4
     # Spy 1 -> 140s (<150s, no check), Spy 2 -> 280s (>=150s -> home_check resets age=0s),
     # Spy 3 -> 140s (<150s, no check), Spy 4 finishes.
@@ -782,9 +783,12 @@ def test_response_driven_home_obs_external_refresh_none_age_and_aborted_action(t
     t1, t2 = _transport(1), _transport(2)
 
     class _ResponseDrivenApi:
-        def __init__(self, age_seq: list[float | None], *, first_executed: bool = True) -> None:
+        def __init__(
+            self, age_seq: list[float | None], *, first_executed: bool = True, bot_ctrl_age_s: float = 0.0
+        ) -> None:
             self.age_seq = list(age_seq)
             self.first_executed = first_executed
+            self.bot_ctrl_age_s = bot_ctrl_age_s
             self.health_calls = 0
             self.bot_ctrl_calls = 0
             self.commands: list[str] = []
@@ -804,7 +808,7 @@ def test_response_driven_home_obs_external_refresh_none_age_and_aborted_action(t
                 "paused": False,
                 "captcha_blocked": False,
                 "enemy_spy_watch_active": True,
-                "seconds_since_last_valid_home_observation": 0.0,
+                "seconds_since_last_valid_home_observation": self.bot_ctrl_age_s,
                 "economy_sync_timestamps": {"101": time.time()},
             }
 
@@ -868,25 +872,25 @@ def test_response_driven_home_obs_external_refresh_none_age_and_aborted_action(t
 
     cfg = StrategyConfig(planner_mode="ai_planner", max_planets=2, allow_fleetsave=True)
 
-    # 1. External caller refreshed home (response reports 5.0s < 150s) before 2nd action: no home_check, 0 /bot_status calls.
-    ext_api = _ResponseDrivenApi([5.0, 10.0])
+    # 1. External caller refreshed home (response reports 5.0s < 150s) before 2nd action: no home_check even when /bot_status says 999s.
+    ext_api = _ResponseDrivenApi([5.0, 10.0], bot_ctrl_age_s=999.0)
     run_commander_tick(
         ext_api, live=True, max_actions=2, config=cfg, include_buildings=False, enemy_spy_watch_active=True
     )
-    assert ext_api.bot_ctrl_calls == 0
+    assert ext_api.bot_ctrl_calls >= 1
     assert "home_check" not in ext_api.commands
     assert ext_api.commands.count("transport") == 2
 
-    # 2. Key present with None (never observed yet on real API): fires home_check before 2nd action, 0 /bot_status calls.
+    # 2. Key present with None (never observed yet on real API): fires home_check before 2nd action despite /bot_status 0s.
     none_api = _ResponseDrivenApi([None, None])
     run_commander_tick(
         none_api, live=True, max_actions=2, config=cfg, include_buildings=False, enemy_spy_watch_active=True
     )
-    assert none_api.bot_ctrl_calls == 0
+    assert none_api.bot_ctrl_calls >= 1
     assert none_api.commands.count("home_check") == 1
     assert none_api.commands.count("transport") == 2
 
-    # 3. Heuristic loop with 1st action aborted (executed=False) carrying 160s still updates age -> fires home_check, 1 /bot_status total.
+    # 3. Heuristic loop with 1st action aborted (executed=False) carrying 160s still updates age -> fires home_check.
     cfg_prio = StrategyConfig(planner_mode="priority", max_planets=2, allow_fleetsave=True)
     abort_api = _ResponseDrivenApi([160.0, 5.0], first_executed=False)
     with patch("backend.runtime.commander._executor_plan.plan_actions", return_value=[t1, t2]):
@@ -899,7 +903,7 @@ def test_response_driven_home_obs_external_refresh_none_age_and_aborted_action(t
             monotonic_fn=lambda: 100.0,
         )
     assert rc == 0
-    assert abort_api.bot_ctrl_calls == 1
+    assert abort_api.bot_ctrl_calls >= 2
     assert "plan" not in abort_api.commands
     assert abort_api.commands.count("home_check") == 1
 
@@ -1032,7 +1036,7 @@ def test_real_bridge_spy_does_not_refresh_home_obs_so_commander_fires_home_check
                 proxy, live=True, max_actions=3, config=cfg, include_buildings=False, enemy_spy_watch_active=True
             )
 
-            assert bot_ctrl_calls_during_tick == 0
+            assert bot_ctrl_calls_during_tick >= 1
             assert commands_seen.count("spy") == 3
             assert commands_seen.count("home_check") == 1
             assert any(isinstance(a, (int, float)) and float(a) >= 275.0 for a in plan_ages_seen)

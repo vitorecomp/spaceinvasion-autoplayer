@@ -13,8 +13,13 @@ from backend.core.model import FleetAlert, GameState, PlannedAction, QueueJob, S
 from backend.parsing import home_origin_coords, parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.validation import ApiRequestError
-from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
-from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
+from backend.runtime.bridge._helpers_sig import (
+    AutomationPausedAbort,
+    build_paused_abort_response,
+    call_with_optional_priority,
+    is_commander_automation_request,
+)
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.logs import append_crash_debug_log
@@ -60,8 +65,18 @@ class BrowserCommandSession:
         self._stack = stack
         self._client: GameBrowserClient | None = None
 
+    def _abort_if_commander_paused(self) -> None:
+        if (
+            not self.dry_run
+            and self.cmd not in _READONLY_LIVE_CMDS
+            and is_commander_automation_request()
+            and bool(self._bridge.ctx.bot_control.get("paused"))
+        ):
+            raise AutomationPausedAbort(self.cmd)
+
     def get_client(self) -> GameBrowserClient:
         """Lazily open and return the Selenium `GameBrowserClient`, enforcing CAPTCHA & sweep guards."""
+        self._abort_if_commander_paused()
         ctx = self._bridge.ctx
         raise_if_automation_blocked(ctx)
         if ctx.bot_control.get("login_blocked"):
@@ -84,6 +99,7 @@ class BrowserCommandSession:
         """Return a live client only when `planned` can and is permitted to execute now."""
         if self.dry_run or not planned.executable_now:
             return None
+        self._abort_if_commander_paused()
         live_exec = self._bridge.ctx.live_executor
         if planned.kind == "ATTACK" and not live_exec.allow_raids:
             return None
@@ -337,7 +353,10 @@ def run_browser_command(
                 now_mono=now_mono,
                 stack=stack,
             )
+            session._abort_if_commander_paused()
             return fn(session)
+    except AutomationPausedAbort:
+        return sanitize_json_dict(build_paused_abort_response(cmd))
     except RateLimitError as exc:
         ctx.record_server_rate_limit(exc)
         if ctx.log_dir is not None:
