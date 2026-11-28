@@ -55,6 +55,12 @@ class BridgeCommandFacade(_CommandFacadeIntelMixin):
     def publish_snapshot(self) -> PublishedBridgeSnapshot:
         return self._views.publish_snapshot()
 
+    def publish_bot_control_snapshot(self) -> PublishedBridgeSnapshot:
+        return self._views.publish_bot_control_snapshot()
+
+    def publish_section_snapshot(self, updates: Mapping[str, object]) -> PublishedBridgeSnapshot:
+        return self._views.publish_section_snapshot(updates)
+
     def health(self) -> dict[str, object]:
         return self._views.health()
 

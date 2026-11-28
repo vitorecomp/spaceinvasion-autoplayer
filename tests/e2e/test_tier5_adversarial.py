@@ -2865,6 +2865,7 @@ class TestTier5Adversarial(unittest.TestCase):
             h.bridge.ctx.bot_control["bad_repr"] = _RaiseStrRepr()
             h.bridge.ctx.bot_control["exc"] = RuntimeError(10**5000, "?password=T5_EXC_PW")
             h.bridge.ctx.bot_control[deep_key] = "ok"
+            h.bridge.publish_snapshot()
 
             for ep in ("/dashboard", "/bot_status"):
                 r = requests.get(f"{h.base_url}{ep}", timeout=5)
@@ -3112,6 +3113,7 @@ class TestTier5Adversarial(unittest.TestCase):
                 for i in range(1, 6)
             )
             h.bridge.ctx.last_state = GameState(31, 1, "u", 1000.0, planets_5, active_planet_id=501)
+            h.bridge.publish_snapshot()
             _ = h.bridge.dashboard(refresh=False)
             t0 = time.perf_counter()
             dash_5 = h.bridge.dashboard(refresh=False)

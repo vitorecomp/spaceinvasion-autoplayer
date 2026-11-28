@@ -13,10 +13,12 @@ from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._hostile_watch import apply_home_html_refresh
+from backend.runtime.bridge._lock_timing import is_bot_command_summary
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._state_freshness import note_planet_page_seen
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_public_status
+from backend.runtime.bridge.snapshot import PreSanitizedJsonDict
 from backend.runtime.bridge.specialization import get_specialization_dashboard_status
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.teleporter_status import get_teleporter_status
@@ -40,7 +42,7 @@ _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
 
 
 def _plan_after(hooks: ExecutionHooks, state: GameState) -> list[PlannedAction]:
-    if hooks.on_plan_with_context is None:
+    if is_bot_command_summary() or hooks.on_plan_with_context is None:
         return []
     actions = hooks.on_plan_with_context(state)
     if hooks.on_apply_fleet_slot_cooldowns is not None:
@@ -345,7 +347,8 @@ def build_execution_summary(
     serialize_action_fn: Callable[[PlannedAction, GameState | None], dict[str, object]],
 ) -> dict[str, object]:
     """Assemble the exact legacy action-execution API response dictionary."""
-    next_action = serialize_action_fn(after_plan[0], after_state) if after_plan else None
+    bot_summary = is_bot_command_summary()
+    next_action = None if bot_summary else (serialize_action_fn(after_plan[0], after_state) if after_plan else None)
     summary: dict[str, object] = {
         "ok": True,
         "command": cmd,
@@ -381,5 +384,6 @@ def build_execution_summary(
         summary["state"] = sanitize_finite_json(asdict(enriched))
     if ctx.db is not None:
         summary["manual_queue"] = sanitize_finite_json(ctx.db.get_manual_queue(status="pending", limit=200))
-        summary["notifications"] = sanitize_finite_json(lifecycle.get_notifications_summary_locked())
-    return sanitize_json_dict(summary)
+        if not bot_summary:
+            summary["notifications"] = sanitize_finite_json(lifecycle.get_notifications_summary_locked())
+    return PreSanitizedJsonDict(sanitize_json_dict(summary))

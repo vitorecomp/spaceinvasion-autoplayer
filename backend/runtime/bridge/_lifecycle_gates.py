@@ -38,6 +38,7 @@ from backend.runtime.bridge._ledgers_plan_eval import (
     EVENT_GATE_DETECTED,
     record_runtime_event,
 )
+from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.postgres_ctl import get_process_env
 
@@ -128,6 +129,9 @@ def clear_gate_resuming(
             rt.post_gate_fast_resume = False
     if clear_deferred_syncs:
         clear_post_gate_deferred_syncs(ctx)
+    if was:
+        ctx.snapshot_dirty = True
+        mark_snapshot_dirty_for(ctx)
     return was
 
 
@@ -368,6 +372,8 @@ def record_gate_pause(
             rt.latest_gate_cache = _copy_gate_entry(entry)
             rt.latest_gate_loaded = True
         persist_fn()
+    ctx.snapshot_dirty = True
+    mark_snapshot_dirty_for(ctx)
     evaluate_operator_alerts(ctx)
 
 

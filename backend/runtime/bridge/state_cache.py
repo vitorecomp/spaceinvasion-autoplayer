@@ -19,6 +19,7 @@ from backend.runtime.bridge._hostile_watch import (
     record_hostile_watch_and_alerts,
     update_home_freshness_after_record,
 )
+from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge._state_freshness import should_fetch_expired_research, should_fetch_home_page
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
@@ -278,6 +279,7 @@ class StateCacheService:
         self._lifecycle.sync_speed_bonus_alarm_locked(merged)
         record_hostile_watch_and_alerts(ctx, merged, fetched_home=fetched_home, now_ts=now_wall)
         ctx.snapshot_dirty = True
+        mark_snapshot_dirty_for(ctx)
         return merged
 
     def _serialize_enriched_state(self, state: GameState, *, sweep_in_progress: bool = False) -> dict[str, object]:

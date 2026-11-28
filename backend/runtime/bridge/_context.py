@@ -45,6 +45,7 @@ from backend.runtime.bridge._helpers import (
     safe_limiter_wait,
 )
 from backend.runtime.bridge._plan_eval_state import PlanEvalRuntime
+from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge.snapshot import SnapshotPublisher
 from backend.session import browser as browser_mod
 from backend.session.auth import DEFAULT_SESSIONS_DIR
@@ -306,7 +307,10 @@ class BridgeContext:
         return bool(browser_mod.is_debug_port_open(self.debug_port, self.debug_host))
 
     def record_rate_limit(self, retry_after: float | None = None) -> float:
-        return float(self.page_limiter.record_rate_limit(retry_after))
+        res = float(self.page_limiter.record_rate_limit(retry_after))
+        self.snapshot_dirty = True
+        mark_snapshot_dirty_for(self)
+        return res
 
     def rate_limit_remaining(self) -> float:
         return float(self.page_limiter.rate_limit_remaining())
@@ -321,18 +325,19 @@ class BridgeContext:
         if rem > 0.0 and req <= rem + 1.0:
             return
         self.page_limiter.record_rate_limit(req)
+        self.snapshot_dirty = True
+        mark_snapshot_dirty_for(self)
 
     def raise_if_rate_limited(self) -> None:
-        """Raise `RateLimitError` immediately if a cooldown window is active."""
-        rem = self.page_limiter.rate_limit_remaining()
-        if rem > 0.0:
-            err = RateLimitError(
-                f"SpaceInvasion rate-limit cooldown active ({rem:.1f}s remaining; retry after {rem:.1f}s).",
-                retry_after=rem,
-                server_throttle=True,
-            )
-            self._recorded_rate_limit_errors.add(err)
-            raise err
+        if (rem := self.page_limiter.rate_limit_remaining()) <= 0.0:
+            return
+        err = RateLimitError(
+            f"SpaceInvasion rate-limit cooldown active ({rem:.1f}s remaining; retry after {rem:.1f}s).",
+            retry_after=rem,
+            server_throttle=True,
+        )
+        self._recorded_rate_limit_errors.add(err)
+        raise err
 
     def build_db_backend_status(self, *, include_ping: bool = False) -> dict[str, object]:
         """Build the `db_backend` diagnostic mapping for health and DB endpoints."""
@@ -364,6 +369,7 @@ class BridgeContext:
         self.dash_full_cache_key = None
         self.dash_full_cache_json = None
         self.snapshot_dirty = True
+        mark_snapshot_dirty_for(self)
 
     def db_total_changes_token(self) -> tuple[int, int, int] | None:
         """Return the database change token used to memoize read-only DB projections."""

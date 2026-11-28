@@ -251,6 +251,7 @@ def test_claim_hold_suppresses_notifications_and_exposes_dashboard_hold(
         # Held task raises ZERO ui_notifications!
         assert bridge.ctx.db.get_notifications(status=None, limit=50) == []
 
+        bridge.publish_snapshot()
         dash = bridge.get_dashboard()
         hold = dash["space_pass_status"]["claim_hold"]
         assert hold["held"] is True
@@ -331,6 +332,7 @@ def test_claim_hold_2_rubblefields_runtime_silence_dashboard_and_self_solving(
         sp_status = record_space_pass_observed(bridge.ctx, parsed_doc, ts=t_now)
         assert bridge.ctx.db.get_notifications(status=None, limit=50) == []
 
+        bridge.publish_snapshot()
         dash = bridge.get_dashboard()
         hold = dash["space_pass_status"]["claim_hold"]
         assert hold["held"] is True

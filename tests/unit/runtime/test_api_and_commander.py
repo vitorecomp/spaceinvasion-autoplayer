@@ -210,6 +210,8 @@ class TestApiAndCommander(unittest.TestCase):
             self.assertTrue(tick_res["dry_run"])
 
             with patch("backend.session.browser.is_debug_port_open", return_value=True):
+                requests.get(f"http://127.0.0.1:{port}/dashboard?refresh=0", timeout=5)
+                bridge.wait_for_snapshot_rebuild()
                 dash = requests.get(f"http://127.0.0.1:{port}/dashboard?refresh=0", timeout=5).json()
             self.assertTrue(dash["ok"])
             self.assertTrue(dash["bot_control"]["paused"])
@@ -2925,6 +2927,7 @@ class TestApiAndCommander(unittest.TestCase):
                     for i in range(1, 6)
                 )
                 bridge.ctx.last_state = GameState(31, 1, "u", 1000.0, planets_5, active_planet_id=101)
+                bridge.publish_snapshot()
                 _ = bridge.dashboard(refresh=False)
                 t0 = time.perf_counter()
                 dash_5 = bridge.dashboard(refresh=False)
@@ -4654,6 +4657,8 @@ class TestApiAndCommander(unittest.TestCase):
             )
             try:
                 bridge.state_cache.record_state(st)
+                bridge.dashboard(refresh=False)
+                bridge.wait_for_snapshot_rebuild()
                 warm = bridge.dashboard(refresh=False)
                 self.assertTrue(warm["ok"])
                 self.assertGreaterEqual(warm["action_graph"]["summary"]["total_nodes"], 15)
@@ -5247,6 +5252,7 @@ class TestApiAndCommander(unittest.TestCase):
                     {"ts": 100.0, "server_points": 1000, "estimated_points": 1000.0},
                     {"ts": 4000.0, "server_points": 1200, "estimated_points": 1200.0},
                 ]
+                bridge.publish_snapshot()
                 d1 = bridge.dashboard(refresh=False)
                 orig_n = len(d1["action_graph"]["nodes"])
                 self.assertGreater(orig_n, 0)
@@ -5273,10 +5279,12 @@ class TestApiAndCommander(unittest.TestCase):
 
                 # Mutate nested raid_stats, raid_targets, and rank_samples[0] in place (R2-2)
                 bridge.ctx.invalidate_dashboard_cache()
+                bridge.publish_snapshot()
                 _ = bridge.dashboard(refresh=False)
                 bridge.ctx.last_state.raid_stats["per_target"]["01:042:08"]["wins"] = 777
                 bridge.ctx.last_state.raid_targets[0]["resources"]["spice"] = 999_888
                 bridge.ctx.rank_samples[0]["server_points"] = 500
+                bridge.publish_snapshot()
                 d3 = bridge.dashboard(refresh=False)
                 self.assertEqual(d3["state"]["raid_stats"]["per_target"]["01:042:08"]["wins"], 777)
                 self.assertEqual(d3["state"]["raid_targets"][0]["resources"]["spice"], 999_888)
@@ -5329,6 +5337,8 @@ class TestApiAndCommander(unittest.TestCase):
                         views_cache_mod, "build_action_graph", wraps=views_cache_mod.build_action_graph
                     ) as mock_bag,
                 ):
+                    bridge2.dashboard(refresh=False)
+                    bridge2.wait_for_snapshot_rebuild()
                     cold_ai = bridge2.dashboard(refresh=False)
                     self.assertEqual(cold_ai["planner_mode"], "ai_planner")
                     self.assertEqual(mock_persist.call_count, 0)
@@ -5601,6 +5611,7 @@ class TestApiAndCommander(unittest.TestCase):
                     st_dem, fetched_buildings=True, fetched_home=True, observed_active_planet=True
                 )
                 bridge.ctx.last_snapshot_at = time.monotonic()
+                bridge.publish_snapshot()
                 d_before = bridge.dashboard(refresh=False)
                 self.assertEqual(d_before["state"]["planets"][0]["buildings"]["b6"], 2)
 
@@ -5657,6 +5668,7 @@ class TestApiAndCommander(unittest.TestCase):
                 self.assertGreaterEqual(mock_inv.call_count, 1)
                 json.dumps(body_live, allow_nan=False)
 
+                bridge.publish_snapshot()
                 d_after = requests.get(f"{base_url}/dashboard?refresh=0", timeout=5).json()
                 self.assertEqual(d_after["state"]["planets"][0]["buildings"]["b6"], 1)
                 json.dumps(body_live, allow_nan=False)
@@ -9796,6 +9808,8 @@ class TestApiAndCommander(unittest.TestCase):
                     "plan_with_summary",
                     wraps=bridge.plan_assembly.plan_with_summary,
                 ) as spy_plan:
+                    bridge.dashboard(refresh=False)
+                    bridge.wait_for_snapshot_rebuild()
                     d1 = bridge.dashboard(refresh=False)
                     d2 = bridge.dashboard(refresh=False)
                     d3 = bridge.dashboard(refresh=False)
@@ -10035,6 +10049,7 @@ class TestApiAndCommander(unittest.TestCase):
                     },
                     set_active=True,
                 )
+                bridge.publish_snapshot()
                 d_pop = bridge.dashboard(refresh=False)
                 g_dash = d_pop["config_optimizer_goals"]
                 self.assertIsNotNone(g_dash)

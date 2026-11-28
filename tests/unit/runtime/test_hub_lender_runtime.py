@@ -197,6 +197,7 @@ def test_db_churn_returned_within_6h_dashboard_plan_eval_and_config_validation(t
 
         bridge.ctx.raid_stats_cache = None
         bridge.ctx.dash_static_cache_json = None
+        bridge.publish_snapshot()
         dash = bridge.dashboard(refresh=False)
         hl_dash = dash["combat"]["hub_lender"]
         assert hl_dash["enabled"] is True

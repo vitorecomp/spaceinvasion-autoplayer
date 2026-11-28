@@ -165,6 +165,7 @@ def test_db_telemetry_and_dashboard_expose_hub_convoy_stats(tmp_path: Path) -> N
             "sent_24h": {"pig_iron": 0, "metal": 600_000, "kryptonite": 400_000, "spice": 200_000},
         }
 
+        bridge.publish_snapshot()
         dash = bridge.dashboard(refresh=False)
         hc_dash = dash["combat"]["hub_convoy"]
         assert hc_dash["flights_24h"] == 1

@@ -172,6 +172,8 @@ def test_space_pass_periodic_sync_exposes_views_purpose_and_plan_eval() -> None:
             assert len(sp_views_2) == 1
 
             # Exposed on /dashboard and /bot_status and persisted in meta.
+            http.get(f"{h.base_url}/dashboard?refresh=0", timeout=10)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=10).json()
             bot_st = http.get(f"{h.base_url}/bot_status", timeout=10).json()
             for payload in (dash["space_pass_status"], bot_st["space_pass_status"]):

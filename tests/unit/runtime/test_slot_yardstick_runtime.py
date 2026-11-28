@@ -237,6 +237,8 @@ def test_execution_persists_yardstick_details_and_db_aggregates_24h(tmp_path: Pa
             }
         )
         bridge.state_cache.record_state(st_with_queues, fetched_home=True)
+        bridge.dashboard(refresh=False)
+        bridge.wait_for_snapshot_rebuild()
         dash = bridge.dashboard(refresh=False)
         sy_dash = dash["combat"]["slot_yardstick"]
         assert len(sy_dash["colonies"]) == 2

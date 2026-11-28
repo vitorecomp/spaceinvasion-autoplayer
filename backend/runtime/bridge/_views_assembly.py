@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 import time
 
+from backend.core.catalog.json_sanitize import PreSanitizedJsonDict
 from backend.core.config import normalize_planner_mode
 from backend.core.model import GameState
 from backend.planner._save_cargo import summarize_hub_pad_reserve
@@ -374,4 +375,16 @@ def extract_snapshot_sections(
         sections,
         _extract_mapping_rows(dash_payload.get("hourly_production_history")),
         _extract_mapping_rows(dash_payload.get("loot_recycle_history")),
+    )
+
+
+def build_busy_dashboard_overlay(ctx: BridgeContext, base: Mapping[str, object]) -> PreSanitizedJsonDict:
+    """Build lock-free busy `/dashboard` response preserving already-sanitized published sections."""
+    return PreSanitizedJsonDict(
+        {
+            **base,
+            "bot_control": sanitize_finite_json(dict(ctx.bot_control)),
+            "browser_restart": sanitize_finite_json(build_browser_restart_status(ctx, mem_only=True)),
+            "busy": True,
+        }
     )

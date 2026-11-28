@@ -8,7 +8,7 @@ from dataclasses import MISSING, dataclass, fields, is_dataclass
 from types import UnionType
 from typing import Any, Generic, TypeVar, Union, get_args, get_origin, get_type_hints
 
-from backend.core.catalog.json_sanitize import sanitize_json_tree
+from backend.core.catalog.json_sanitize import PreSanitizedJsonDict, sanitize_json_tree
 from backend.core.page_purpose import RANK_COMMAND, page_purpose
 from backend.runtime.api.validation import (
     ApiRequestError,
@@ -130,6 +130,13 @@ class CommandRegistry(Generic[B]):
         with lock_ctx, page_purpose(cmd, rank=RANK_COMMAND):
             result = spec.handler(bridge, parsed_params)
 
+        if isinstance(result, PreSanitizedJsonDict):
+            if "ok" in result and "command" in result:
+                return result
+            out = PreSanitizedJsonDict(result)
+            out.setdefault("ok", True)
+            out.setdefault("command", cmd)
+            return out
         shaped: dict[str, object] = dict(result)
         shaped.setdefault("ok", True)
         shaped.setdefault("command", cmd)

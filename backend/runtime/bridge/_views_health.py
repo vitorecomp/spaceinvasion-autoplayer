@@ -243,7 +243,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
     sync_gate_resuming_state(ctx)
     metal_prod = {
         str(pid): safe_api_int(rates.get("resource2", 100), 100) > 0
-        for pid, rates in ctx.economy_rates.items()
+        for pid, rates in list(ctx.economy_rates.items())
         if isinstance(rates, Mapping)
     }
     p0_ready, _ = (
@@ -290,7 +290,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
             "scanned_systems": scanned_sys,
             "throttle_cooldowns": _resolve_throttle_cooldowns(ctx, hooks),
-            "metal_overflow_paused_planets": sorted(int(pid) for pid in ctx.metal_overflow_paused_planets),
+            "metal_overflow_paused_planets": sorted(int(pid) for pid in list(ctx.metal_overflow_paused_planets)),
             "fleet_slot_cooldowns": fleet_cds,
             "economy_sync_timestamps": dict(ctx.economy_sync_timestamps),
             "metal_production_by_planet": metal_prod,
@@ -368,7 +368,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
             "scanned_systems": dict(ctx.scanned_systems),
             "throttle_cooldowns": {},
-            "metal_overflow_paused_planets": sorted(int(pid) for pid in ctx.metal_overflow_paused_planets),
+            "metal_overflow_paused_planets": sorted(int(pid) for pid in list(ctx.metal_overflow_paused_planets)),
             "fleet_slot_cooldowns": {},
             "economy_sync_timestamps": dict(ctx.economy_sync_timestamps),
             "metal_production_by_planet": {},

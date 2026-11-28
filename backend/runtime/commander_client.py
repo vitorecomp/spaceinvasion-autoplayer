@@ -68,6 +68,7 @@ class GameApiClient:
         timeout: float = DEFAULT_API_TIMEOUT_S,
         *,
         command_timeout: float | None = None,
+        bot_summary: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = _safe_api_timeout(timeout, DEFAULT_API_TIMEOUT_S)
@@ -76,6 +77,7 @@ class GameApiClient:
             if command_timeout is not None
             else self.timeout
         )
+        self.bot_summary = bool(bot_summary)
         self._session = requests.Session()
         _configure_http_session_pools(self._session)
 
@@ -112,9 +114,11 @@ class GameApiClient:
         return game_state_from_dict(data)
 
     def send_command(self, payload: dict[str, Any]) -> dict[str, Any]:
+        headers = {"X-SpaceInvasion-Summary": "bot"} if self.bot_summary else None
         resp = self._session.post(
             f"{self.base_url}/command",
             json=payload,
+            headers=headers,
             timeout=self._endpoint_timeout(self.command_timeout),
         )
         return self._decode(resp)

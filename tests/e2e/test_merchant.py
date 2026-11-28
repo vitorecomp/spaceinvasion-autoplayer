@@ -118,6 +118,8 @@ def test_merchant_dry_run_and_live_offer_flow_updates_status_and_plan_eval() -> 
         assert ms_bot["given"]["pig_iron"] == 3_600_000
         assert ms_bot["received"]["metal"] == 1_500_000
 
+        h.get_dashboard(refresh=0)
+        h.bridge.wait_for_snapshot_rebuild()
         dash = h.get_dashboard(refresh=0)
         assert dash["merchant_status"]["active"] is True
         assert dash["merchant_status"]["trades_24h"] == 1
@@ -380,6 +382,8 @@ def test_space_pass_auto_claim_unlocks_merchant_and_tracks_window_and_passive_ex
         assert sweep_1 == pytest.approx(ends_1 - 90 * 60.0, abs=1.0)
 
         # Exposed identically on /dashboard and /bot_status.
+        h.get_dashboard(refresh=0)
+        h.bridge.wait_for_snapshot_rebuild()
         dash = h.get_dashboard(refresh=0)
         assert dash["merchant_status"]["started_ts"] == ms_after["started_ts"]
         assert dash["merchant_status"]["ends_ts_estimate"] == ms_after["ends_ts_estimate"]

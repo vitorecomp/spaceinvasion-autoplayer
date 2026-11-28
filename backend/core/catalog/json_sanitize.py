@@ -295,3 +295,7 @@ def sanitize_json_tree(
         )
 
     return _walk(obj, _depth)
+
+
+class PreSanitizedJsonDict(dict[str, Any]):
+    """Dictionary whose values are already JSON-safe and redacted for HTTP transmission."""

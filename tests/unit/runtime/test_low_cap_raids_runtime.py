@@ -137,6 +137,8 @@ def test_db_48h_recycle_median_gates_low_yield_attack_via_bridge(tmp_path: Path)
 
         st = bridge.ledgers.attach_raid_stats(_state(now_ts))
         bridge.state_cache.record_state(st, fetched_home=True)
+        bridge.dashboard(refresh=False)
+        bridge.wait_for_snapshot_rebuild()
         dash = bridge.dashboard(refresh=False)
         acts = [row for row in (dash.get("plan") or []) if isinstance(row, dict) and row.get("kind") == "ATTACK"]
         by_coord = {str(a.get("target_name", "")).split()[0]: a for a in acts}

@@ -202,6 +202,8 @@ def test_daily_universe_visit_once_per_berlin_day_preserves_research_and_dashboa
         r1 = next(r for r in recs if r["key"] == "r1")
         assert int(r1["server_record_level"]) == 24
 
+        bridge.views.get_dashboard()
+        bridge.wait_for_snapshot_rebuild()
         dash = bridge.views.get_dashboard()
         assert dash["universe_status"] == uni
 

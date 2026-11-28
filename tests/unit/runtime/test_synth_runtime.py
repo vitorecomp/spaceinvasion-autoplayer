@@ -161,6 +161,8 @@ def test_synth_api_command_dashboard_and_action_history(pg_dsn: str, tmp_path: P
         assert stub.clicked_ids == []
 
         # Dashboard and /bot_status expose persisted synth_status.
+        bridge.get_dashboard(refresh=False)
+        bridge.wait_for_snapshot_rebuild()
         dash = bridge.get_dashboard(refresh=False)
         s_status = dash["synth_status"]
         assert isinstance(s_status, dict)
@@ -246,6 +248,8 @@ def test_navigate_internal_synth_passively_persists_synth_status(pg_dsn: str, tm
     try:
         res = bridge.handle_command({"command": "navigate", "action": "internalSynth"})
         assert res["ok"] is True
+        bridge.get_dashboard(refresh=False)
+        bridge.wait_for_snapshot_rebuild()
         s_status = bridge.get_dashboard(refresh=False)["synth_status"]
         assert isinstance(s_status, dict)
         assert s_status["points"] == 4

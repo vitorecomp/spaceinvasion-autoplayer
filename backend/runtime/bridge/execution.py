@@ -38,6 +38,7 @@ from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
 from backend.runtime.bridge._lifecycle_gates import note_executed_action_for_gate_ledger
+from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_status, record_merchant_trade_outcome
@@ -379,8 +380,8 @@ class ActionExecutionService:
             return_home=return_home,
         )
         self._note_tutorial_done_if_applicable(state, res, after_state, dry_run=dry_run)
-        if self._hooks.on_publish_snapshot is not None:
-            self._hooks.on_publish_snapshot()
+        mark_snapshot_dirty_for(ctx)
+        ctx.snapshot_dirty = True
         return build_execution_summary(
             ctx,
             self._lifecycle,

@@ -16,6 +16,11 @@ from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._ledgers_plan_eval import record_boot_event
+from backend.runtime.bridge._snapshot_rebuilder import (
+    configure_snapshot_rebuild_interval,
+    get_snapshot_rebuild_stats,
+    wait_for_snapshot_rebuild,
+)
 from backend.runtime.bridge.execution import ActionExecutionService
 from backend.runtime.bridge.galaxy_sweep import GalaxySweepService
 from backend.runtime.bridge.intel_sync import IntelSyncService
@@ -25,7 +30,7 @@ from backend.runtime.bridge.operator_alerts import wait_for_operator_alerts
 from backend.runtime.bridge.plan_assembly import PlanAssemblyService
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
-from backend.runtime.bridge.snapshot import PublishedBridgeSnapshot
+from backend.runtime.bridge.snapshot import PreSanitizedJsonDict, PublishedBridgeSnapshot
 from backend.runtime.bridge.specialization import check_specialization_env_on_startup
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
@@ -225,10 +230,22 @@ class ModularGameApiBridge:
         resp = self.registry.dispatch(self._facade, payload, browser_lock=self.ctx.tracked_browser_lock)
         if cmd_norm in ("plan", "tick_once"):
             self.planner_jobs.maybe_trigger_ai_drift_replan()
-        return sanitize_json_dict(resp)
+        return resp if isinstance(resp, PreSanitizedJsonDict) else sanitize_json_dict(resp)
 
     def publish_snapshot(self) -> PublishedBridgeSnapshot:
         return self.views.publish_snapshot()
+
+    def configure_snapshot_rebuild_interval(self, min_interval_s: float) -> None:
+        """Configure minimum cooldown between background snapshot rebuilds."""
+        configure_snapshot_rebuild_interval(self.ctx, min_interval_s)
+
+    def get_snapshot_rebuild_stats(self) -> dict[str, object]:
+        """Return read-only snapshot rebuild/coalescing counters."""
+        return get_snapshot_rebuild_stats(self.ctx)
+
+    def wait_for_snapshot_rebuild(self, *, timeout_s: float = 10.0) -> bool:
+        """Wait for any in-flight background snapshot rebuild worker to settle."""
+        return wait_for_snapshot_rebuild(self.ctx, timeout_s=timeout_s)
 
     def health(self) -> dict[str, object]:
         return self.views.health()
