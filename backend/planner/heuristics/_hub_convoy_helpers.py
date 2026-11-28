@@ -6,11 +6,12 @@ from collections.abc import Mapping, Sequence
 import re
 
 from backend.combat.cargo import fleet_cargo_capacity, pack_weighted_resource_budget
-from backend.combat.flight import format_flight_duration
+from backend.combat.flight import estimate_fleet_flight_seconds, flight_slot_value_per_hour, format_flight_duration
 from backend.core import catalog
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_alert_target_planets
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import (
+    RECYCLER_TRANSPORT_RESERVE,
     TRANSPORT_HULL_NAMING_ORDER,
     hub_convoy_hulls_available,
     load_hub_convoy_hulls,
@@ -172,6 +173,8 @@ def _select_guarded_convoy_load(
     reserved_s3: int,
     allow_reserve_s3: bool,
     rubble_week: bool = False,
+    recycler_reserve: int = RECYCLER_TRANSPORT_RESERVE,
+    disallow_recycler: bool = False,
     storage_warn_ratio: float = 0.85,
 ) -> tuple[Resources, int, dict[str, int]] | None:
     """Pack a colony Hub convoy allowing reserve `s3` only while post-load M+K+S stays covered by docked hulls."""
@@ -200,6 +203,8 @@ def _select_guarded_convoy_load(
             min_primary_capacity=min_primary_cap,
             cap_of=_cap_of,
             reserved_s3=res_s3 - k,
+            recycler_reserve=recycler_reserve,
+            disallow_recycler=disallow_recycler,
         )
         if not avail_hulls:
             continue
@@ -228,4 +233,48 @@ def _select_guarded_convoy_load(
             if left_mks > staying_cap:
                 continue
         return load_res, load_tot, chosen_ships
+    return None
+
+
+def select_convoy_load_respecting_rubble(
+    state: GameState,
+    planet: PlanetState,
+    uncommitted: Mapping[str, int],
+    *,
+    norm_orig: str,
+    norm_hub: str,
+    surp: tuple[int, int, int],
+    limits: tuple[int, int, int, int],
+    resource_weights: Mapping[str, float] | None,
+    reserved_s3: int,
+    allow_reserve_s3: bool,
+    rubble_week: bool,
+    recycler_reserve: int,
+    rubble_rph: float,
+    storage_warn_ratio: float,
+) -> tuple[Resources, int, dict[str, int], float] | None:
+    """Pack a convoy load while withholding `s11` if `planet` has a higher-RPH ready rubble flight."""
+    for disallow_rec in (False, True):
+        picked = _select_guarded_convoy_load(
+            planet,
+            uncommitted,
+            surp=surp,
+            limits=limits,
+            resource_weights=resource_weights,
+            reserved_s3=reserved_s3,
+            allow_reserve_s3=allow_reserve_s3,
+            rubble_week=rubble_week,
+            recycler_reserve=recycler_reserve,
+            disallow_recycler=disallow_rec,
+            storage_warn_ratio=storage_warn_ratio,
+        )
+        if picked is None:
+            return None
+        load_res, load_tot, chosen_ships = picked
+        flight_s = estimate_fleet_flight_seconds(
+            norm_orig, norm_hub, chosen_ships, researches=state.researches, round_trip=True
+        )
+        convoy_rph = flight_slot_value_per_hour(load_tot, flight_s)
+        if disallow_rec or chosen_ships.get("s11", 0) <= 0 or rubble_rph <= convoy_rph + 1e-6:
+            return load_res, load_tot, chosen_ships, flight_s
     return None

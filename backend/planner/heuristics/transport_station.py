@@ -23,6 +23,7 @@ from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy
 from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
 from backend.planner.heuristics._escape_reserve import plan_colony_escape_station_actions
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
+from backend.planner.heuristics._rubble_fleet_avail import effective_recycler_reserve, ready_rubble_rph_by_pid
 from backend.planner.heuristics._station_rules import (
     STATION_TARGET_S11_CAP,
     build_station_pools,
@@ -81,6 +82,7 @@ def _prepare_transport_pools(
     hostile_locked_pids: frozenset[int],
     planned_research_rows: Sequence[Mapping[str, object]] | None,
     now_ts: float | None,
+    ready_rubble: Mapping[int, float] | None = None,
 ) -> _DonorPools:
     from backend.planner._urplasma_co import add_lab_research_reserve_to_map
 
@@ -101,6 +103,12 @@ def _prepare_transport_pools(
         },
         exclude_pids=hostile_locked_pids,
         reserved_s3_by_pid={p.planet_id: reserve_plan.reserved_docked_on(p.planet_id) for p in normal_planets},
+        recycler_reserve_by_pid={
+            p.planet_id: effective_recycler_reserve(
+                state, cfg, p.planet_id, ready_rph_by_pid=ready_rubble, now_ts=now_ts
+            )
+            for p in normal_planets
+        },
     )
 
 
@@ -148,17 +156,12 @@ def plan_interplanet_transports(
     hub_planet, lender_active = is_hub_lender_qualified(state, cfg)
     plan_ctx = _build_plan_order_context(cfg, eff_plan, norm_prio_needs, rem_end_h=rem_end_h)
     demands = _collect_transport_demands(
-        normal_planets,
-        eff_plan,
-        inbound_coords,
-        norm_prio_needs,
-        norm_prio_meta,
-        plan_ctx,
-        exclude_pids=blocked_pids,
+        normal_planets, eff_plan, inbound_coords, norm_prio_needs, norm_prio_meta, plan_ctx, exclude_pids=blocked_pids
     )
     if not demands:
         return []
 
+    ready_rubble = ready_rubble_rph_by_pid(state, cfg, now_ts=now_ts)
     pools = _prepare_transport_pools(
         state,
         cfg,
@@ -170,6 +173,7 @@ def plan_interplanet_transports(
         hostile_locked_pids,
         planned_research_rows,
         now_ts,
+        ready_rubble=ready_rubble,
     )
     lender_loans: list[PlannedAction] = []
     served_pids: set[int] = set()
@@ -192,11 +196,13 @@ def plan_interplanet_transports(
         return lender_loans
 
     planet_by_id = {p.planet_id: p for p in normal_planets}
-    planned_trips = _plan_pass1_trips(state, rem_demands, pools, planet_by_id, plan_ctx, miner_spec=miner_spec)
+    planned_trips = _plan_pass1_trips(
+        state, rem_demands, pools, planet_by_id, plan_ctx, miner_spec=miner_spec, ready_rubble_rph=ready_rubble
+    )
     out_transports: list[PlannedAction] = list(lender_loans)
     for trip in planned_trips:
         cargo, chosen_ships, cargo_tot, extra_added = _top_up_trip_cargo(
-            trip, pools, miner_spec=miner_spec, fuel_reserve=fuel_reserve
+            trip, pools, miner_spec=miner_spec, fuel_reserve=fuel_reserve, state=state, ready_rubble_rph=ready_rubble
         )
         out_transports.append(_format_transport_action(state, trip, cargo, chosen_ships, cargo_tot, extra_added))
     return out_transports
@@ -247,11 +253,7 @@ def _pick_station_donor(
         if not bundle:
             continue
         flight_s = estimate_fleet_flight_seconds(
-            d.coords,
-            norm_dest,
-            bundle,
-            researches=state.researches,
-            round_trip=False,
+            d.coords, norm_dest, bundle, researches=state.researches, round_trip=False
         )
         if not arrives_before_end(flight_s, rem_end_h, round_trip=False):
             continue
@@ -364,7 +366,8 @@ def plan_interplanet_stationing(
     if not recipients or not donors:
         return [*gather_actions, *esc_stations]
 
-    donor_pool, donor_keep_min = build_station_pools(state, donors, combat_keys)
+    ready_rubble = ready_rubble_rph_by_pid(state, cfg, now_ts=now_ts)
+    donor_pool, donor_keep_min = build_station_pools(state, donors, combat_keys, ready_rubble_rph=ready_rubble)
     needy_atk_count = len(atk_need_pids)
     out_stations: list[PlannedAction] = []
     for dest in recipients:

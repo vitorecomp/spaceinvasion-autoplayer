@@ -8,7 +8,6 @@ from backend.combat.cargo import (
     fleet_cargo_capacity,
     pack_transport_cargo,
     select_transport_ships,
-    top_up_transport_cargo,
 )
 from backend.combat.flight import (
     estimate_fleet_flight_seconds,
@@ -26,6 +25,10 @@ from backend.planner.heuristics._common import (
     _safe_strategy_str,
 )
 from backend.planner.heuristics._end_date import arrives_before_end
+from backend.planner.heuristics._rubble_fleet_avail import (
+    should_withhold_recycler_for_rubble,
+    solve_transport_topup,
+)
 from backend.planner.heuristics._transport_helpers import (
     _dest_free_for_demand,
     _DonorPools,
@@ -56,6 +59,7 @@ def _evaluate_trip_candidate(
     need_tot: int,
     miner_spec: int,
     rem_end_h: float | None = None,
+    ready_rubble_rph: Mapping[int, float] | None = None,
 ) -> _TripCandidate | None:
     """Evaluate a single donor->dest transport trip candidate and return throughput metrics."""
     max_cap = fleet_cargo_capacity(ships_avail, miner_spec_level=miner_spec)
@@ -72,15 +76,32 @@ def _evaluate_trip_candidate(
     if not ships_c:
         return None
     flight_c = estimate_fleet_flight_seconds(
-        donor.coords,
-        dest.coords,
-        ships_c,
-        researches=state.researches,
-        round_trip=True,
+        donor.coords, dest.coords, ships_c, researches=state.researches, round_trip=True
     )
     if not arrives_before_end(flight_c, rem_end_h, round_trip=True):
         return None
     rph_c = estimate_resource_per_hour(cargo_tot_c, flight_c)
+    if (
+        ships_c.get("s11", 0) > 0
+        and ready_rubble_rph
+        and should_withhold_recycler_for_rubble(ready_rubble_rph, donor.planet_id, rph_c, is_p01=(urgency <= 0))
+    ):
+        ships_no_s11 = {k: v for k, v in ships_avail.items() if k != "s11"}
+        if not ships_no_s11:
+            return None
+        return _evaluate_trip_candidate(
+            state,
+            donor,
+            dest,
+            ships_no_s11,
+            avail_vals,
+            need_res,
+            dest_free,
+            urgency=urgency,
+            need_tot=need_tot,
+            miner_spec=miner_spec,
+            rem_end_h=rem_end_h,
+        )
     return _TripCandidate(
         rph=rph_c,
         cargo_tot=cargo_tot_c,
@@ -110,6 +131,7 @@ def _pick_best_trip_for_demand(
     plan_ctx: _PlanOrderContext,
     *,
     miner_spec: int,
+    ready_rubble_rph: Mapping[int, float] | None = None,
 ) -> tuple[_TripCandidate, bool] | None:
     """Pick the best spare-stock or Plan-v4 plan-order loan candidate for `demand`."""
     dest = demand.dest
@@ -154,6 +176,7 @@ def _pick_best_trip_for_demand(
                 need_tot=need_tot,
                 miner_spec=miner_spec,
                 rem_end_h=plan_ctx.rem_end_h,
+                ready_rubble_rph=ready_rubble_rph,
             )
             if cand is not None and (
                 best_cand is None or (cand.rph, cand.cargo_tot) > (best_cand.rph, best_cand.cargo_tot)
@@ -179,6 +202,7 @@ def _pick_best_trip_for_demand(
                     need_tot=need_tot,
                     miner_spec=miner_spec,
                     rem_end_h=plan_ctx.rem_end_h,
+                    ready_rubble_rph=ready_rubble_rph,
                 )
                 if loan is not None and borrower_rates is not None:
                     one_way_h = loan.flight_s / 7200.0
@@ -233,6 +257,7 @@ def _plan_pass1_trips(
     plan_ctx: _PlanOrderContext,
     *,
     miner_spec: int,
+    ready_rubble_rph: Mapping[int, float] | None = None,
 ) -> list[_PlannedTrip]:
     """Pass 1: satisfy concrete requested shortfalls in strict priority order first."""
     planned_trips: list[_PlannedTrip] = []
@@ -248,6 +273,7 @@ def _plan_pass1_trips(
             planet_by_id,
             plan_ctx,
             miner_spec=miner_spec,
+            ready_rubble_rph=ready_rubble_rph,
         )
         if picked is None:
             continue
@@ -265,6 +291,7 @@ def _plan_pass1_trips(
                 lent_tot=lent_tot,
                 lender_rank=plan_ctx.step_rank_by_pid.get(best_cand.donor.planet_id),
                 borrower_rank=plan_ctx.step_rank_by_pid.get(dest.planet_id),
+                is_p01=(demand.urgency <= 0),
             )
         )
     return planned_trips
@@ -276,6 +303,8 @@ def _top_up_trip_cargo(
     *,
     miner_spec: int,
     fuel_reserve: int,
+    state: GameState | None = None,
+    ready_rubble_rph: Mapping[int, float] | None = None,
 ) -> tuple[Resources, dict[str, int], int, int]:
     """Pass 2: top up a planned transport with remaining spare donor resources."""
     cargo = trip.cargo
@@ -288,33 +317,23 @@ def _top_up_trip_cargo(
         return cargo, chosen_ships, orig_cargo_tot, 0
 
     avail_ships = spare_fill_hulls(chosen_ships, d_rem_ships)
-    raw_fleet_cap = fleet_cargo_capacity(avail_ships, miner_spec_level=miner_spec)
-    hold_fuel_buf = min(raw_fleet_cap // 10, max(fuel_reserve, int(raw_fleet_cap * 0.03))) if raw_fleet_cap > 0 else 0
-    max_usable_cap = max(orig_cargo_tot, raw_fleet_cap - hold_fuel_buf)
-    if max_usable_cap <= orig_cargo_tot:
-        return cargo, chosen_ships, orig_cargo_tot, 0
-
     rem_surp_res = Resources(d_rem_surp[0], d_rem_surp[1], d_rem_surp[2], d_rem_surp[3])
-    topped = top_up_transport_cargo(cargo, trip.need_res, rem_surp_res, trip.dest_free, max_usable_cap)
-    topped_tot = topped.pig_iron + topped.metal + topped.kryptonite + topped.spice
-    if topped_tot <= orig_cargo_tot:
-        return cargo, chosen_ships, orig_cargo_tot, 0
-
-    new_ships = select_transport_ships(avail_ships, topped_tot, miner_spec_level=miner_spec)
-    if not new_ships:
-        return cargo, chosen_ships, orig_cargo_tot, 0
-    new_cap = fleet_cargo_capacity(new_ships, miner_spec_level=miner_spec)
-    new_buf = min(new_cap // 10, max(fuel_reserve, int(new_cap * 0.03))) if new_cap > 0 else 0
-    if topped_tot > max(orig_cargo_tot, new_cap - new_buf):
-        cand_ships = select_transport_ships(avail_ships, topped_tot + new_buf, miner_spec_level=miner_spec)
-        if cand_ships:
-            new_ships = cand_ships
-            new_cap = fleet_cargo_capacity(new_ships, miner_spec_level=miner_spec)
-            new_buf = min(new_cap // 10, max(fuel_reserve, int(new_cap * 0.03))) if new_cap > 0 else 0
-        if topped_tot > max(orig_cargo_tot, new_cap - new_buf):
-            capped_usable = max(orig_cargo_tot, new_cap - new_buf)
-            topped = top_up_transport_cargo(cargo, trip.need_res, rem_surp_res, trip.dest_free, capped_usable)
-            topped_tot = topped.pig_iron + topped.metal + topped.kryptonite + topped.spice
+    topped, new_ships, topped_tot = solve_transport_topup(
+        cargo=cargo,
+        need_res=trip.need_res,
+        dest_free=trip.dest_free,
+        chosen_ships=chosen_ships,
+        avail_ships=avail_ships,
+        rem_surp_res=rem_surp_res,
+        orig_cargo_tot=orig_cargo_tot,
+        miner_spec=miner_spec,
+        fuel_reserve=fuel_reserve,
+        donor=trip.donor,
+        dest=trip.dest,
+        state=state,
+        ready_rubble_rph=ready_rubble_rph,
+        is_p01=trip.is_p01,
+    )
     if topped_tot <= orig_cargo_tot:
         return cargo, chosen_ships, orig_cargo_tot, 0
 
@@ -340,34 +359,22 @@ def _format_transport_action(
 ) -> PlannedAction:
     """Format a finalized inter-planet `TRANSPORT` `PlannedAction`."""
     flight_s = estimate_fleet_flight_seconds(
-        trip.donor.coords,
-        trip.dest.coords,
-        chosen_ships,
-        researches=state.researches,
-        round_trip=True,
+        trip.donor.coords, trip.dest.coords, chosen_ships, researches=state.researches, round_trip=True
     )
     rph = estimate_resource_per_hour(cargo_tot, flight_s)
     norm_dest = normalize_coords(trip.dest.coords)
     ship_desc = ", ".join(f"{chosen_ships[k]}x {k}" for k in TRANSPORT_HULL_NAMING_ORDER if chosen_ships.get(k, 0) > 0)
-    ow_txt = format_flight_duration(flight_s / 2.0)
-    dur_txt = format_flight_duration(flight_s)
+    ow_txt, dur_txt = format_flight_duration(flight_s / 2.0), format_flight_duration(flight_s)
     rph_txt = catalog.fmt_compact_int(round(rph), grouped=True)
-    parts_r: list[str] = []
-    if cargo.pig_iron > 0:
-        parts_r.append(f"{catalog.fmt_compact_int(cargo.pig_iron, grouped=True)}P")
-    if cargo.metal > 0:
-        parts_r.append(f"{catalog.fmt_compact_int(cargo.metal, grouped=True)}M")
-    if cargo.kryptonite > 0:
-        parts_r.append(f"{catalog.fmt_compact_int(cargo.kryptonite, grouped=True)}K")
-    if cargo.spice > 0:
-        parts_r.append(f"{catalog.fmt_compact_int(cargo.spice, grouped=True)}S")
-    res_summary = "/".join(parts_r)
+    res_summary = "/".join(
+        f"{catalog.fmt_compact_int(v, grouped=True)}{lbl}"
+        for v, lbl in ((cargo.pig_iron, "P"), (cargo.metal, "M"), (cargo.kryptonite, "K"), (cargo.spice, "S"))
+        if v > 0
+    )
     fill_note = f" (+{catalog.fmt_compact_int(extra_added, grouped=True)} spare fill)" if extra_added > 0 else ""
     loan_note = (
-        (
-            f" {AI_PLAN_ORDER_LOAN_TAG} lends {catalog.fmt_compact_int(trip.lent_tot, grouped=True)} "
-            f"held for its own step #{trip.lender_rank} to step #{trip.borrower_rank}"
-        )
+        f" {AI_PLAN_ORDER_LOAN_TAG} lends {catalog.fmt_compact_int(trip.lent_tot, grouped=True)} "
+        f"held for its own step #{trip.lender_rank} to step #{trip.borrower_rank}"
         if trip.lent_tot > 0
         else ""
     )

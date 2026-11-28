@@ -65,6 +65,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "colony_escape_reserved_slots": (0, 5, False),
     "solar_cells_max_per_planet": (0, 100_000, False),
     "rubble_event_max_concurrent_slots": (0, 100, False),
+    "recycler_transport_reserve": (0, 10_000, False),
 }
 
 _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {

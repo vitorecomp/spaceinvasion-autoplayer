@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.combat.flight import (
-    estimate_fleet_flight_seconds,
     flight_slot_value_per_hour,
     normalize_coords,
 )
@@ -16,6 +15,7 @@ from backend.core.config import StrategyConfig
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
+from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE
 from backend.planner._late_game_policy import colony_reserve_max_wait_seconds
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner._starbase_gather import idle_colony_shipyard_pids
@@ -36,10 +36,10 @@ from backend.planner.heuristics._hub_convoy_helpers import (
     _collect_p1_transport_commitments,
     _has_open_hostile_alert,
     _planet_next_build_label,
-    _select_guarded_convoy_load,
     convoy_relieves_capped_storage,
     hub_convoy_reason_ships,
     is_hub_convoy_action,
+    select_convoy_load_respecting_rubble,
 )
 from backend.planner.heuristics._hub_lender_pool import (
     convoy_blocked_by_hub_loan,
@@ -47,6 +47,10 @@ from backend.planner.heuristics._hub_lender_pool import (
     in_flight_convoy_origins,
 )
 from backend.planner.heuristics._raid_cargo import _planet_next_build_reserve
+from backend.planner.heuristics._rubble_fleet_avail import (
+    effective_recycler_reserve,
+    ready_rubble_rph_by_pid,
+)
 
 
 def _uncommitted_colony_ships(
@@ -121,6 +125,8 @@ def _build_colony_convoy(
     loan_locks: Resources | None = None,
     policy: tuple[bool, Mapping[str, float] | None, float | None] = (False, None, None),
     rubble_week: bool = False,
+    recycler_reserve: int = RECYCLER_TRANSPORT_RESERVE,
+    rubble_rph: float = 0.0,
     max_wait_seconds: float | None = None,
     storage_warn_ratio: float = 0.85,
     reserved_s3: int = 0,
@@ -151,23 +157,25 @@ def _build_colony_convoy(
     ):
         return None
     uncommitted = _uncommitted_colony_ships(planet, p1_ships, raid_ships)
-    picked = _select_guarded_convoy_load(
+    picked = select_convoy_load_respecting_rubble(
+        state,
         planet,
         uncommitted,
+        norm_orig=norm_orig,
+        norm_hub=norm_hub,
         surp=(surp_m, surp_k, surp_s),
         limits=limits,
         resource_weights=resource_weights,
         reserved_s3=reserved_s3,
         allow_reserve_s3=not _has_open_hostile_alert(state, planet, hub_id=hub_id),
         rubble_week=rubble_week,
+        recycler_reserve=recycler_reserve,
+        rubble_rph=rubble_rph,
         storage_warn_ratio=storage_warn_ratio,
     )
     if picked is None:
         return None
-    load_res, load_tot, chosen_ships = picked
-    flight_s = estimate_fleet_flight_seconds(
-        norm_orig, norm_hub, chosen_ships, researches=state.researches, round_trip=True
-    )
+    load_res, load_tot, chosen_ships, flight_s = picked
     if not arrives_before_end(flight_s, rem_end_h, round_trip=True):
         return None
     reason = _build_convoy_reason(
@@ -238,7 +246,9 @@ def plan_hub_convoys(
     )
     skip_spice, pack_weights = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=eff_plan, now_ts=now_ts)
     policy = (skip_spice, pack_weights, rem_end_h)
-    rubble_week = bool(resolve_rubblefields_event_state(state, cfg, now_ts=now_ts).get("active"))
+    ev_state = resolve_rubblefields_event_state(state, cfg, now_ts=now_ts)
+    rubble_week = bool(ev_state.get("event_active"))
+    ready_rubble = ready_rubble_rph_by_pid(state, cfg, now_ts=now_ts) if rubble_week else {}
     warn_ratio = _resolve_storage_warn_ratio(cfg, None)
     reserve_max_wait_s = colony_reserve_max_wait_seconds(
         payback_window_days=getattr(cfg, "payback_window_days", 14.0),
@@ -276,6 +286,10 @@ def plan_hub_convoys(
                 loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
                 policy=policy,
                 rubble_week=rubble_week,
+                recycler_reserve=effective_recycler_reserve(
+                    state, cfg, planet.planet_id, ready_rph_by_pid=ready_rubble, now_ts=now_ts
+                ),
+                rubble_rph=ready_rubble.get(planet.planet_id, 0.0),
                 max_wait_seconds=reserve_max_wait_s,
                 storage_warn_ratio=warn_ratio,
                 reserved_s3=reserve_plan.reserved_docked_on(planet.planet_id),
