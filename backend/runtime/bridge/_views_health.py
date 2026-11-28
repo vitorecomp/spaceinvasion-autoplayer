@@ -340,7 +340,8 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
         fallback["galaxy_sweep"] = fb_sw
         if "starbases" not in fallback:
             raw_fb_st = snap.state if (snap is not None and isinstance(snap.state, GameState)) else ctx.last_state
-            raw_cache_sum = ctx.active_ai_cache.get("summary") if isinstance(ctx.active_ai_cache, Mapping) else None
+            cached_ai = ctx.active_ai_cache
+            raw_cache_sum = cached_ai.get("summary") if isinstance(cached_ai, Mapping) else None
             fb_ai_sum = raw_cache_sum if isinstance(raw_cache_sum, Mapping) else None
             fallback["starbases"] = summarize_starbases(raw_fb_st, ctx.strategy_config, ai_planner_summary=fb_ai_sum)
         if "alien_status" not in fallback:

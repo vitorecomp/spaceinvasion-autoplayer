@@ -202,15 +202,11 @@ def _compute_live_hourly_prod(static_val: Mapping[str, object], dash_state: Game
 
 
 def _sync_plan_cache_db_token(ctx: BridgeContext, dash_state: GameState | None, plan_cache_hit: bool) -> None:
-    if (
-        dash_state is not None
-        and not plan_cache_hit
-        and isinstance(ctx.dash_plan_cache_key, tuple)
-        and len(ctx.dash_plan_cache_key) >= 5
-    ):
+    cached_key = ctx.dash_plan_cache_key
+    if dash_state is not None and not plan_cache_hit and isinstance(cached_key, tuple) and len(cached_key) >= 5:
         final_db_tok = ctx.db_total_changes_token()
-        if ctx.dash_plan_cache_key[4] != final_db_tok:
-            ctx.dash_plan_cache_key = ctx.dash_plan_cache_key[:4] + (final_db_tok,) + ctx.dash_plan_cache_key[5:]
+        if cached_key[4] != final_db_tok and ctx.dash_plan_cache_key is cached_key:
+            ctx.dash_plan_cache_key = cached_key[:4] + (final_db_tok,) + cached_key[5:]
 
 
 _DerivedSections = tuple[
