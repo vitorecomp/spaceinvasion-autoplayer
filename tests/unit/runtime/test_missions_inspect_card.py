@@ -5,17 +5,26 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+import re
 import time
 
 from bs4 import BeautifulSoup, Tag
 import pytest
-from selenium.common.exceptions import NoAlertPresentException, NoSuchElementException
+from selenium.common.exceptions import (
+    ElementClickInterceptedException,
+    NoAlertPresentException,
+    NoSuchElementException,
+    TimeoutException,
+)
 
 from backend.core.model import EnergyBalance, FleetAlert, GameState, PlanetState, Resources
 from backend.parsing import (
     extract_opened_mission_content,
+    inspect_dialog_close_candidates,
     inspect_missions_card_target,
     parse_daily_missions_counter,
+    parse_header_planet_options,
+    redact_mission_panel_content,
 )
 from backend.runtime.api.handlers import build_command_registry
 from backend.runtime.api.validation import ApiRequestError
@@ -64,12 +73,40 @@ _LIVE_MISSIONS_PANEL_HTML = (
 )
 
 
-def _wrap_uni_doc(panel_html: str, *, extra_body: str = "", include_tab_btn: bool = True) -> str:
+def _render_planet_select(active_planet_id: int, planet_ids: tuple[int, ...] = (12472, 12476)) -> str:
+    opts = []
+    for pid in planet_ids:
+        sel = ' selected="selected"' if pid == active_planet_id else ""
+        opts.append(
+            f'<option value="/indexInternal.es?action=internalUniverse&amp;newPlanet={pid}"{sel}>Planet {pid}</option>'
+        )
+    return (
+        '<form name="fselect" method="post">'
+        '<select name="planet" onchange="location.href=this.value">'
+        f"{''.join(opts)}</select></form>"
+    )
+
+
+def _swap_active_planet_html(html: str, new_pid: int, planet_ids: tuple[int, ...] = (12472, 12476)) -> str:
+    replacement = _render_planet_select(new_pid, planet_ids=planet_ids)
+    return re.sub(r'<form\b[^>]*\bname="fselect"[\s\S]*?</form>', replacement, html, count=1)
+
+
+def _wrap_uni_doc(
+    panel_html: str,
+    *,
+    extra_body: str = "",
+    include_tab_btn: bool = True,
+    active_planet_id: int = 12472,
+    planet_ids: tuple[int, ...] = (12472, 12476),
+) -> str:
     tab_btn = '<button class="menu__item" data-targetid="uni-tab-missions" data-uid="2">Missions</button>'
     if not include_tab_btn:
         tab_btn = ""
+    header = _render_planet_select(active_planet_id, planet_ids=planet_ids) if planet_ids else ""
     return (
         "<html><head><title>Overview and events</title></head><body>"
+        f"{header}"
         '<nav class="ecoshadow rows-1" id="spaceinvasion-menu">'
         '<button class="menu__item is-active" data-targetid="uni-tab-events" data-uid="1">Events</button>'
         f"{tab_btn}</nav>"
@@ -84,15 +121,30 @@ _INITIAL_UNI_HTML = _wrap_uni_doc(
 )
 _LOADED_LIVE_DOC = _wrap_uni_doc(_LIVE_MISSIONS_PANEL_HTML)
 
-_MODAL_AFTER_HTML = _wrap_uni_doc(
+_MODAL_BODY = (
+    '<div class="bmu-q-modal" role="dialog" data-token="CARD_TOK_111">'
+    "<h3>Debris Harvest</h3>"
+    "<p>Collect 1 debris fields completely. Reward: 20 Bits.</p>"
+    '<button type="button" class="bmu-q-confirm">Start mission</button>'
+    '<a class="bmu-q-go" href="https://bmu.example/quest?sid=LIVE_SID_999&amp;key=LIVE_KEY_888&amp;token=LIVE_TOK_777">Confirm link</a>'
+    "</div>"
+)
+_MODAL_WITH_CLOSE_BODY = (
+    '<div class="bmu-q-modal" role="dialog" data-token="CARD_TOK_111">'
+    '<button type="button" class="bmu-q-close" aria-label="Close">×</button>'
+    "<h3>Debris Harvest</h3>"
+    "<p>Collect 1 debris fields completely. Reward: 20 Bits.</p>"
+    '<button type="button" class="bmu-q-confirm">Start mission</button>'
+    '<a class="bmu-q-go" href="https://bmu.example/quest?sid=LIVE_SID_999&amp;key=LIVE_KEY_888&amp;token=LIVE_TOK_777">Confirm link</a>'
+    "</div>"
+)
+_MODAL_AFTER_HTML = _wrap_uni_doc(_LIVE_MISSIONS_PANEL_HTML, extra_body=_MODAL_BODY)
+_MODAL_AFTER_WITH_CLOSE_HTML = _wrap_uni_doc(_LIVE_MISSIONS_PANEL_HTML, extra_body=_MODAL_WITH_CLOSE_BODY)
+_AMBIGUOUS_CLOSE_AFTER_HTML = _wrap_uni_doc(
     _LIVE_MISSIONS_PANEL_HTML,
-    extra_body=(
-        '<div class="bmu-q-modal" role="dialog" data-token="CARD_TOK_111">'
-        "<h3>Debris Harvest</h3>"
-        "<p>Collect 1 debris fields completely. Reward: 20 Bits.</p>"
-        '<button type="button" class="bmu-q-confirm">Start mission</button>'
-        '<a class="bmu-q-go" href="https://bmu.example/quest?sid=LIVE_SID_999&amp;key=LIVE_KEY_888&amp;token=LIVE_TOK_777">Confirm link</a>'
-        "</div>"
+    extra_body=_MODAL_BODY.replace(
+        "</div>",
+        '<button type="button" class="bmu-q-close">Close</button><button type="button" class="bmu-q-cancel">Cancel</button></div>',
     ),
 )
 
@@ -156,6 +208,43 @@ class _SwitchTo:
         return self._driver.active_alert
 
 
+def _classify_tag_kind(node: Tag) -> str:
+    href = str(node.get("href") or "")
+    tid = str(node.get("data-targetid") or "")
+    classes = [str(c) for c in (node.get("class") or [])]
+    txt_lower = " ".join(node.get_text(" ", strip=True).split()).lower()
+    if (node.name or "") == "option":
+        m = re.search(r"newplanet=(\d+)", str(node.get("value") or ""), re.IGNORECASE)
+        if m:
+            return f"planet-option:{int(m.group(1))}"
+    if "internalUniverse" in href:
+        return "internalUniverse"
+    if tid == "uni-tab-missions":
+        return "uni-tab-missions"
+    if "bmu-q-strip-w" in classes:
+        return "weekly:Choose a mission!"
+    if "bmu-q-confirm" in classes or "bmu-q-go" in classes:
+        return f"modal-ctrl:{node.get_text(strip=True)}"
+    if (node.name or "") in ("button", "a") and (
+        "close" in " ".join(classes).lower()
+        or "cancel" in " ".join(classes).lower()
+        or txt_lower in ("×", "close", "cancel")
+    ):
+        return f"close-ctrl:{txt_lower or 'close'}"
+    tn = node.select_one(".bmu-q-strip-t")
+    if isinstance(tn, Tag):
+        return f"card:{' '.join(tn.get_text(' ', strip=True).split())}"
+    return f"el:{node.name}"
+
+
+def _strip_modals_from_html(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    for m in soup.select(".bmu-q-modal, .bmu-modal, [role='dialog'], .modal, .ui-dialog"):
+        if isinstance(m, Tag):
+            m.decompose()
+    return str(soup)
+
+
 class _CardElement:
     def __init__(self, driver: _MissionsCardDriver, frame: str, kind: str, tag: Tag) -> None:
         self._driver = driver
@@ -180,7 +269,7 @@ class _CardElement:
 
     def find_elements(self, _by: str, selector: str) -> list[_CardElement]:
         return [
-            _CardElement(self._driver, self._frame, "sub", ch)
+            _CardElement(self._driver, self._frame, _classify_tag_kind(ch), ch)
             for ch in self._tag.select(selector)
             if isinstance(ch, Tag)
         ]
@@ -188,17 +277,47 @@ class _CardElement:
     def click(self) -> None:
         self._driver.native_clicks.append((self._frame, self._kind))
         if self._kind == "internalUniverse":
-            self._driver.frames["F_Hauptframe"]["html"] = self._driver.initial_html
+            self._driver.reloaded_count += 1
+            self._driver.frames["F_Hauptframe"]["html"] = _swap_active_planet_html(
+                self._driver.initial_html, self._driver.active_planet_id, planet_ids=self._driver.planet_ids
+            )
             self._driver.frames["F_Hauptframe"]["url"] = (
-                "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalUniverse"
+                f"https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalUniverse&newPlanet={self._driver.active_planet_id}"
             )
         elif self._kind == "uni-tab-missions":
-            self._driver.frames["F_Hauptframe"]["html"] = self._driver.loaded_html
+            self._driver.frames["F_Hauptframe"]["html"] = _swap_active_planet_html(
+                self._driver.loaded_html, self._driver.active_planet_id, planet_ids=self._driver.planet_ids
+            )
         elif self._kind == "card:Debris Harvest":
+            self._driver.card_clicked = True
             if self._driver.js_alert_on_click is not None:
                 self._driver.active_alert = _FakeAlert(self._driver.js_alert_on_click)
             else:
-                self._driver.frames["F_Hauptframe"]["html"] = self._driver.after_card_html
+                self._driver.frames["F_Hauptframe"]["html"] = _swap_active_planet_html(
+                    self._driver.after_card_html, self._driver.active_planet_id, planet_ids=self._driver.planet_ids
+                )
+                if self._driver.after_top_html is not None:
+                    self._driver.top_html = self._driver.after_top_html
+        elif self._kind.startswith("close-ctrl:"):
+            if self._frame == "top":
+                self._driver.top_html = '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
+            else:
+                self._driver.frames["F_Hauptframe"]["html"] = _strip_modals_from_html(
+                    self._driver.frames["F_Hauptframe"]["html"]
+                )
+        elif self._kind.startswith("planet-option:"):
+            if self._driver.block_planet_switch_error:
+                raise ElementClickInterceptedException(self._driver.block_planet_switch_error)
+            if self._driver.intercept_planet_until_reload and self._driver.reloaded_count < 2:
+                raise ElementClickInterceptedException("Element <iframe id='F_Hauptframe'> intercepts click")
+            new_pid = int(self._kind.split(":", 1)[1])
+            self._driver.active_planet_id = new_pid
+            self._driver.frames["F_Hauptframe"]["html"] = _swap_active_planet_html(
+                self._driver.frames["F_Hauptframe"]["html"], new_pid, planet_ids=self._driver.planet_ids
+            )
+            self._driver.frames["F_Hauptframe"]["url"] = (
+                f"https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalUniverse&newPlanet={new_pid}"
+            )
         elif self._kind.startswith(("weekly:", "urplasma:", "modal-ctrl:")):
             raise AssertionError(f"Forbidden click recorded on {self._kind}")
 
@@ -210,11 +329,28 @@ class _MissionsCardDriver:
         loaded_html: str = _LOADED_LIVE_DOC,
         after_card_html: str = _MODAL_AFTER_HTML,
         js_alert_on_click: str | None = None,
+        after_top_html: str | None = None,
+        planet_ids: tuple[int, ...] = (12472, 12476),
+        active_planet_id: int = 12472,
+        block_planet_switch_error: str | None = None,
+        intercept_planet_until_reload: bool = False,
+        post_click_exc: BaseException | None = None,
+        post_click_polls_before_exc: int = 1,
     ) -> None:
-        self.initial_html = _INITIAL_UNI_HTML
+        self.planet_ids = planet_ids
+        self.active_planet_id = active_planet_id
+        self.initial_html = _swap_active_planet_html(_INITIAL_UNI_HTML, active_planet_id, planet_ids=planet_ids)
         self.loaded_html = loaded_html
         self.after_card_html = after_card_html
+        self.after_top_html = after_top_html
+        self.top_html = '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
         self.js_alert_on_click = js_alert_on_click
+        self.block_planet_switch_error = block_planet_switch_error
+        self.intercept_planet_until_reload = intercept_planet_until_reload
+        self.post_click_exc = post_click_exc
+        self.post_click_polls_before_exc = post_click_polls_before_exc
+        self.card_clicked = False
+        self.reloaded_count = 0
         self.active_alert: _FakeAlert | None = None
         self.native_clicks: list[tuple[str, str]] = []
         self.current_frame: str | None = None
@@ -240,47 +376,39 @@ class _MissionsCardDriver:
 
     @property
     def page_source(self) -> str:
+        if self.card_clicked and self.post_click_exc is not None and self.current_frame == "F_Hauptframe":
+            if self.post_click_polls_before_exc > 0:
+                self.post_click_polls_before_exc -= 1
+            else:
+                exc = self.post_click_exc
+                self.post_click_exc = None
+                raise exc
         if self.current_frame in self.frames:
             return self.frames[self.current_frame]["html"]
-        return '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
+        return self.top_html
 
     def find_element(self, _by: str, value: str) -> object:
         if value in ("F_Navi", "F_Hauptframe"):
             return _FrameRef(value)
-        frame = self.current_frame or "F_Hauptframe"
-        soup = BeautifulSoup(self.frames[frame]["html"], "html.parser")
+        frame = self.current_frame or "top"
+        html = self.frames[frame]["html"] if frame in self.frames else self.top_html
+        soup = BeautifulSoup(html, "html.parser")
         node = soup.select_one(value) if value.startswith(("a", "#", ".", "[")) else None
         if isinstance(node, Tag):
-            href = str(node.get("href") or "")
-            kind = "internalUniverse" if "internalUniverse" in href else f"el:{node.name}"
-            return _CardElement(self, frame, kind, node)
+            return _CardElement(self, frame, _classify_tag_kind(node), node)
         raise NoSuchElementException(f"Not found: {value!r}")
 
     def find_elements(self, _by: str, selector: str) -> list[object]:
         if not self.current_frame and "frame" in selector:
             return [_FrameRef("F_Navi"), _FrameRef("F_Hauptframe")]
-        frame = self.current_frame or "F_Hauptframe"
-        soup = BeautifulSoup(self.frames[frame]["html"], "html.parser")
-        out: list[object] = []
-        for node in soup.select(selector):
-            if not isinstance(node, Tag):
-                continue
-            href = str(node.get("href") or "")
-            tid = str(node.get("data-targetid") or "")
-            if "internalUniverse" in href:
-                kind = "internalUniverse"
-            elif tid == "uni-tab-missions":
-                kind = "uni-tab-missions"
-            elif "bmu-q-strip-w" in (node.get("class") or []):
-                kind = "weekly:Choose a mission!"
-            elif "bmu-q-confirm" in (node.get("class") or []) or "bmu-q-go" in (node.get("class") or []):
-                kind = f"modal-ctrl:{node.get_text(strip=True)}"
-            elif isinstance((tn := node.select_one(".bmu-q-strip-t")), Tag):
-                kind = f"card:{' '.join(tn.get_text(' ', strip=True).split())}"
-            else:
-                kind = f"el:{node.name}"
-            out.append(_CardElement(self, frame, kind, node))
-        return out
+        frame = self.current_frame or "top"
+        html = self.frames[frame]["html"] if frame in self.frames else self.top_html
+        soup = BeautifulSoup(html, "html.parser")
+        return [
+            _CardElement(self, frame, _classify_tag_kind(node), node)
+            for node in soup.select(selector)
+            if isinstance(node, Tag)
+        ]
 
     def execute_script(self, script: str, *_args: object) -> object:
         if "location.href =" in script:
@@ -369,7 +497,7 @@ def test_missions_inspect_default_clicks_nothing_and_preserves_read_only_shape(p
         cli = GameBrowserClient(drv, page_limiter=lim, detach_on_close=True)
         with _open_bridge(pg_dsn, client=cli, limiter=lim) as (br, fac):
             res = registry.dispatch(br._facade, payload, browser_lock=_TrackingLock())
-            assert fac.calls == 1
+            assert fac.calls == 1 and lim.views_last_60s() == 1
             assert drv.native_clicks == [("F_Navi", "internalUniverse"), ("F_Hauptframe", "uni-tab-missions")]
             assert res["ok"] is True and res["command"] == "missions_inspect"
             assert "open_card" not in res and "card_clicked" not in res
@@ -434,7 +562,8 @@ def test_missions_inspect_open_card_refuses_weekly_bar_markup_and_price_markers(
         assert err.value.error_code == "mission_price_or_urplasma_detected"
         assert drv_pre.native_clicks == [("F_Navi", "internalUniverse"), ("F_Hauptframe", "uni-tab-missions")]
 
-    # Price marker inside post-click dialog/control aborts hard after opening without clicking confirm!
+    # Price marker inside post-click dialog/control aborts hard after opening without clicking confirm,
+    # while finally STILL logs 1 action + 1 error notification with raw HTML, reloads frame, and verifies planet switch!
     priced_modal_doc = _wrap_uni_doc(
         _LIVE_MISSIONS_PANEL_HTML,
         extra_body='<div class="bmu-q-modal" role="dialog"><p>Pay 10 UP</p><button class="bmu-q-confirm">Buy 2.99 €</button></div>',
@@ -451,6 +580,18 @@ def test_missions_inspect_open_card_refuses_weekly_bar_markup_and_price_markers(
             )
         assert err2.value.error_code == "mission_price_or_urplasma_detected"
         assert ("F_Hauptframe", "modal-ctrl:Buy 2.99 €") not in drv_post.native_clicks
+        assert drv_post.reloaded_count == 2 and drv_post.active_planet_id == 12472
+        assert ("F_Hauptframe", "planet-option:12476") in drv_post.native_clicks
+        assert ("F_Hauptframe", "planet-option:12472") in drv_post.native_clicks
+        assert br2.ctx.db is not None
+        acts = run_pg_query(
+            br2.ctx.db,
+            "SELECT kind, executed, dry_run, details_json FROM action_history WHERE kind = 'MISSIONS_INSPECT_CARD'",
+        )
+        assert len(acts) == 1 and int(acts[0]["executed"]) == 1 and int(acts[0]["dry_run"]) == 0
+        assert "bmu-q-modal" in str(acts[0]["details_json"])
+        notifs = br2.ctx.db.get_notifications(limit=10)
+        assert len(notifs) == 1 and notifs[0]["severity"] == "error"
 
     # Direct extraction check for weekly control appearing inside opened modal.
     weekly_modal = _wrap_uni_doc(
@@ -464,39 +605,79 @@ def test_missions_inspect_open_card_refuses_weekly_bar_markup_and_price_markers(
 def test_missions_inspect_open_card_debris_harvest_modal_direct_pick_alert_and_redaction(pg_dsn: str) -> None:
     registry = build_command_registry()
 
-    # 1) Confirm modal opens: returns redacted HTML/text + controls, never clicks confirm, logs 1 action + 1 notification.
-    drv_m = _MissionsCardDriver(after_card_html=_MODAL_AFTER_HTML)
+    # 1) Modal with unambiguous close button: closes dialog cleanly, verifies 12472->12476->12472, logs 1 action + 1 notification.
+    p1 = PlanetState(
+        planet_id=12472,
+        name="P1",
+        coords="02:380:12",
+        planet_type="planet",
+        temperature=20,
+        fields_used=10,
+        fields_max=200,
+        resources=Resources(1000, 500, 300, 100),
+        storage=Resources(100_000, 100_000, 100_000, 100_000),
+        energy=EnergyBalance(100, 50),
+    )
+    p2 = PlanetState(
+        planet_id=12476,
+        name="P2",
+        coords="02:380:13",
+        planet_type="planet",
+        temperature=20,
+        fields_used=10,
+        fields_max=200,
+        resources=Resources(1000, 500, 300, 100),
+        storage=Resources(100_000, 100_000, 100_000, 100_000),
+        energy=EnergyBalance(100, 50),
+    )
+    two_planet_st = GameState(
+        universe_id=31,
+        user_id=100,
+        nickname="tester",
+        timestamp=time.time(),
+        planets=(p1, p2),
+        active_planet_id=12472,
+    )
+    drv_m = _MissionsCardDriver(after_card_html=_MODAL_AFTER_WITH_CLOSE_HTML)
     lim_m = PageViewLimiter(min_delay_range=(0.0, 0.0))
     cli_m = GameBrowserClient(drv_m, page_limiter=lim_m, detach_on_close=True)
-    with _open_bridge(pg_dsn, client=cli_m, limiter=lim_m) as (br, fac):
+    with _open_bridge(pg_dsn, client=cli_m, limiter=lim_m, last_state=two_planet_st) as (br, fac):
         res = registry.dispatch(
             br._facade, {"command": "missions_inspect", "open_card": "Debris Harvest"}, browser_lock=_TrackingLock()
         )
-        assert fac.calls == 1 and lim_m.views_last_60s() == 1
+        assert fac.calls == 1 and lim_m.views_last_60s() == 3
         assert drv_m.native_clicks == [
             ("F_Navi", "internalUniverse"),
             ("F_Hauptframe", "uni-tab-missions"),
             ("F_Hauptframe", "card:Debris Harvest"),
+            ("F_Hauptframe", "close-ctrl:×"),
+            ("F_Hauptframe", "planet-option:12476"),
+            ("F_Hauptframe", "planet-option:12472"),
         ]
-        assert res["card_clicked"] is True and res["opened_detected"] is True
+        assert res["ok"] is True and res["card_clicked"] is True and res["opened_detected"] is True
+        assert res["cleanup_ok"] is True and res["cleanup_method"] == "dialog_close"
+        assert res["planet_switch_verified"] is True and res["warning"] == ""
+        assert drv_m.active_planet_id == 12472 and br.ctx.active_planet_confirmed is True
+        assert "bmu-q-modal" in str(res["raw_redacted_html"])
         assert res["daily_counter_before"] == "0 / 4" and res["daily_counter_after"] == "0 / 4"
         assert "Start mission" in str(res["opened_text"])
         ctrls = res["confirm_controls"]
-        assert isinstance(ctrls, list) and len(ctrls) == 2
+        assert isinstance(ctrls, list) and len(ctrls) == 3
         for secret in ("CARD_TOK_111", "LIVE_SID_999", "LIVE_KEY_888", "LIVE_TOK_777"):
             assert secret not in str(res)
         assert res["action_recorded"] is True and res["notification_id"] is not None
         assert br.ctx.db is not None
         acts = run_pg_query(
             br.ctx.db,
-            "SELECT kind, executed, dry_run, message FROM action_history WHERE kind = 'MISSIONS_INSPECT_CARD'",
+            "SELECT kind, executed, dry_run, message, details_json FROM action_history WHERE kind = 'MISSIONS_INSPECT_CARD'",
         )
         assert len(acts) == 1 and int(acts[0]["executed"]) == 1 and int(acts[0]["dry_run"]) == 0
+        assert "bmu-q-modal" in str(acts[0]["details_json"])
         notifs = br.ctx.db.get_notifications(limit=10)
         assert len(notifs) == 1 and notifs[0]["category"] == "missions_inspect"
         assert "Debris Harvest" in str(notifs[0]["message"]) and "0 / 4 -> 0 / 4" in str(notifs[0]["message"])
 
-    # 2) Direct pick without separate modal updates daily counter 0 / 4 -> 1 / 4.
+    # 2) Direct pick without separate modal updates daily counter 0 / 4 -> 1 / 4 and reloads frame cleanly.
     drv_d = _MissionsCardDriver(after_card_html=_DIRECT_PICK_AFTER_HTML)
     lim_d = PageViewLimiter(min_delay_range=(0.0, 0.0))
     cli_d = GameBrowserClient(drv_d, page_limiter=lim_d, detach_on_close=True)
@@ -504,7 +685,8 @@ def test_missions_inspect_open_card_debris_harvest_modal_direct_pick_alert_and_r
         res2 = registry.dispatch(
             br2._facade, {"command": "missions_inspect", "open_card": "Debris Harvest"}, browser_lock=_TrackingLock()
         )
-        assert res2["card_clicked"] is True and res2["card_picked_or_changed"] is True
+        assert res2["ok"] is True and res2["card_clicked"] is True and res2["card_picked_or_changed"] is True
+        assert res2["cleanup_method"] == "frame_reload" and res2["planet_switch_verified"] is True
         assert res2["daily_counter_before"] == "0 / 4" and res2["daily_counter_after"] == "1 / 4"
         assert "1 / 4" in str(res2["panel_after_text"])
         assert br2.ctx.db is not None
@@ -519,10 +701,150 @@ def test_missions_inspect_open_card_debris_harvest_modal_direct_pick_alert_and_r
         res3 = registry.dispatch(
             br3._facade, {"command": "missions_inspect", "open_card": "Debris Harvest"}, browser_lock=_TrackingLock()
         )
+        assert res3["ok"] is True and res3["cleanup_method"] == "frame_reload"
         assert drv_a.active_alert is not None
         assert drv_a.active_alert.dismissed is True and drv_a.active_alert.accepted is False
         assert "ALERT_SID_555" not in str(res3)
         assert "Alert dialog:" in str(res3["opened_text"])
+
+
+def test_missions_inspect_bs4_nested_hidden_no_crash_and_close_fallback(pg_dsn: str) -> None:
+    nested_hidden_modal = (
+        '<div class="bmu-q-modal" role="dialog" data-token="CARD_TOK_NESTED">'
+        '<div style="display:none"><span hidden=""><i data-x="1">hidden nested</i></span><b>still hidden</b></div>'
+        '<div hidden=""><p style="display:none">outer hidden inner none</p></div>'
+        "<h3>Debris Harvest</h3><p>Visible opened content ?sid=NESTED_SID_321</p>"
+        '<button type="button" class="bmu-q-confirm">Start mission</button>'
+        '<button type="button" class="bmu-q-close">Close</button>'
+        '<button type="button" class="bmu-q-cancel">Cancel</button>'
+        "</div>"
+    )
+    redacted = redact_mission_panel_content(nested_hidden_modal)
+    assert "hidden nested" not in redacted.text and "outer hidden" not in redacted.text
+    assert "Visible opened content" in redacted.text and "NESTED_SID_321" not in redacted.html
+
+    nested_doc = _wrap_uni_doc(_LIVE_MISSIONS_PANEL_HTML, extra_body=nested_hidden_modal)
+    ext = extract_opened_mission_content(_LOADED_LIVE_DOC, nested_doc, card_title="Debris Harvest")
+    assert ext.opened_detected is True and "Visible opened content" in ext.opened_text
+    assert len(parse_header_planet_options(nested_doc)) == 2
+    assert inspect_dialog_close_candidates(nested_doc).unambiguous is False
+
+    # Ambiguous Close+Cancel controls fallback cleanly to normal internalUniverse menu click reload.
+    registry = build_command_registry()
+    drv_nested = _MissionsCardDriver(after_card_html=nested_doc)
+    lim_nested = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    with _open_bridge(pg_dsn, client=GameBrowserClient(drv_nested, page_limiter=lim_nested), limiter=lim_nested) as (
+        br_n,
+        _fn,
+    ):
+        res_n = registry.dispatch(
+            br_n._facade, {"command": "missions_inspect", "open_card": "Debris Harvest"}, browser_lock=_TrackingLock()
+        )
+        assert res_n["ok"] is True and res_n["cleanup_method"] == "frame_reload"
+        assert res_n["planet_switch_verified"] is True and drv_nested.reloaded_count == 2
+        assert "Visible opened content" in str(res_n["opened_text"]) and "NESTED_SID_321" not in str(res_n)
+
+    # Top-window (`default_content()`) modal close works and triggers reload fallback if planet switch is initially blocked.
+    drv_top = _MissionsCardDriver(
+        after_card_html=_LOADED_LIVE_DOC,
+        after_top_html=(
+            '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
+            '<div class="bmu-q-modal" role="dialog"><button type="button" class="close">Close</button></div>'
+        ),
+        intercept_planet_until_reload=True,
+    )
+    lim_top = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    with _open_bridge(pg_dsn, client=GameBrowserClient(drv_top, page_limiter=lim_top), limiter=lim_top) as (br_t, _ft):
+        res_t = registry.dispatch(
+            br_t._facade, {"command": "missions_inspect", "open_card": "Debris Harvest"}, browser_lock=_TrackingLock()
+        )
+        assert res_t["ok"] is True and res_t["planet_switch_verified"] is True
+        assert res_t["cleanup_method"] == "dialog_close+frame_reload"
+        assert ("top", "close-ctrl:close") in drv_top.native_clicks
+
+
+def test_missions_inspect_finally_records_html_on_errors_and_alerts_unverified_switch(pg_dsn: str) -> None:
+    registry = build_command_registry()
+    wait_snap_doc = _wrap_uni_doc(
+        _LIVE_MISSIONS_PANEL_HTML.replace(
+            '<div class="uq__wait" id="uni-q-wait"></div>',
+            '<div class="uq__wait" id="uni-q-wait">Waiting ?sid=WAIT_SID_444</div>',
+        )
+    )
+    # 1) Post-click TimeoutException & TypeError both run finally: record 1 action + 1 error notif with raw redacted HTML.
+    for idx, post_exc in enumerate(
+        (TimeoutException("post-click wait timeout"), TypeError("synthetic post-click parse TypeError")), start=1
+    ):
+        drv = _MissionsCardDriver(after_card_html=wait_snap_doc, post_click_exc=post_exc, post_click_polls_before_exc=1)
+        lim = PageViewLimiter(min_delay_range=(0.0, 0.0))
+        cli = GameBrowserClient(drv, page_limiter=lim, detach_on_close=True)
+        with _open_bridge(pg_dsn, client=cli, limiter=lim) as (br, _fac):
+            with pytest.raises(ApiRequestError) as err:
+                registry.dispatch(
+                    br._facade,
+                    {"command": "missions_inspect", "open_card": "Debris Harvest"},
+                    browser_lock=_TrackingLock(),
+                )
+            assert err.value.error_code == "mission_post_click_error"
+            assert drv.reloaded_count == 2 and drv.active_planet_id == 12472
+            assert br.ctx.db is not None
+            acts = run_pg_query(
+                br.ctx.db,
+                "SELECT id, kind, executed, dry_run, details_json FROM action_history "
+                "WHERE kind = 'MISSIONS_INSPECT_CARD' ORDER BY id ASC",
+            )
+            assert len(acts) == idx and int(acts[-1]["executed"]) == 1 and int(acts[-1]["dry_run"]) == 0
+            details_txt = str(acts[-1]["details_json"])
+            assert "WAIT_SID_444" not in details_txt and "uni-q-wait" in details_txt
+            notifs = br.ctx.db.get_notifications(limit=10)
+            assert len(notifs) == 1 and notifs[0]["severity"] == "error"
+            assert "planet_switch_verified=True" in str(notifs[0]["message"])
+
+    # 2) Blocked planet switch after click -> loud warning in BOTH response AND CRITICAL console notification.
+    drv_blk = _MissionsCardDriver(
+        after_card_html=_MODAL_AFTER_WITH_CLOSE_HTML,
+        block_planet_switch_error="ElementClickInterceptedException: <iframe id='F_Hauptframe'> intercepts point",
+    )
+    lim_blk = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    cli_blk = GameBrowserClient(drv_blk, page_limiter=lim_blk, detach_on_close=True)
+    with _open_bridge(pg_dsn, client=cli_blk, limiter=lim_blk, last_state=_sample_state()) as (br_b, _fb):
+        res_b = registry.dispatch(
+            br_b._facade, {"command": "missions_inspect", "open_card": "Debris Harvest"}, browser_lock=_TrackingLock()
+        )
+        assert res_b["ok"] is False and res_b["cleanup_ok"] is False and res_b["planet_switch_verified"] is False
+        assert "UNVERIFIED" in str(res_b["warning"]) and "CRITICAL" in str(res_b["warning"])
+        assert br_b.ctx.active_planet_confirmed is False
+        assert br_b.ctx.db is not None
+        notifs_b = br_b.ctx.db.get_notifications(limit=10)
+        assert len(notifs_b) == 1 and notifs_b[0]["severity"] == "error"
+        assert "CRITICAL" in str(notifs_b[0]["message"]) and "UNVERIFIED" in str(notifs_b[0]["message"])
+
+    # 3) Single-planet header (<2 options) + post-click price refusal raises with loud UNVERIFIED in error response & notif.
+    one_planet_price_doc = _wrap_uni_doc(
+        _LIVE_MISSIONS_PANEL_HTML,
+        extra_body='<div class="bmu-q-modal" role="dialog"><button class="bmu-q-confirm">Buy 99 Urplasma</button></div>',
+        planet_ids=(12472,),
+    )
+    drv_one = _MissionsCardDriver(
+        loaded_html=_wrap_uni_doc(_LIVE_MISSIONS_PANEL_HTML, planet_ids=(12472,)),
+        after_card_html=one_planet_price_doc,
+        planet_ids=(12472,),
+    )
+    lim_one = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    cli_one = GameBrowserClient(drv_one, page_limiter=lim_one, detach_on_close=True)
+    with _open_bridge(pg_dsn, client=cli_one, limiter=lim_one) as (br_o, _fo):
+        with pytest.raises(ApiRequestError) as err_o:
+            registry.dispatch(
+                br_o._facade,
+                {"command": "missions_inspect", "open_card": "Debris Harvest"},
+                browser_lock=_TrackingLock(),
+            )
+        assert err_o.value.error_code == "mission_price_or_urplasma_detected"
+        assert "CRITICAL" in str(err_o.value) and "UNVERIFIED" in str(err_o.value)
+        assert br_o.ctx.db is not None
+        notifs_o = br_o.ctx.db.get_notifications(limit=10)
+        assert len(notifs_o) == 1 and notifs_o[0]["severity"] == "error"
+        assert "UNVERIFIED" in str(notifs_o[0]["message"])
 
 
 def test_missions_inspect_open_card_refuses_pause_gates_and_hostile_zero_browser_calls(pg_dsn: str) -> None:

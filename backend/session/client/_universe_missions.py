@@ -17,6 +17,7 @@ from backend.parsing.missions import (
     parse_missions_panel_state,
     text_has_mission_price_or_currency,
 )
+from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
@@ -27,10 +28,12 @@ from backend.session.client._protocols import (
 )
 from backend.session.client._state import ClientSessionState
 from backend.session.client.guards import PageGuardChecker
+from backend.session.limiter import RateLimitError
 
 MISSIONS_WAIT_TIMEOUT_SECONDS: float = 15.0
 MISSIONS_CARD_CLICK_WAIT_SECONDS: float = 4.0
 MISSIONS_POLL_INTERVAL_SECONDS: float = 0.2
+_CARD_CLICK_ERRORS: tuple[type[BaseException], ...] = (LookupError, *SELENIUM_NAV_ERRORS)
 _MISSIONS_TAB_SELECTORS: tuple[str, ...] = (
     '#spaceinvasion-menu button.menu__item[data-targetid="uni-tab-missions"]',
     '#spaceinvasion-menu button[data-targetid="uni-tab-missions"]',
@@ -49,10 +52,22 @@ class MissionsPanelTimeoutError(RuntimeError):
 class MissionsCardClickError(RuntimeError):
     """Explicit guardrail refusal or locator failure when opening one daily mission card."""
 
-    def __init__(self, message: str, *, error_code: str = "mission_card_click_failed", status_code: int = 409) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "mission_card_click_failed",
+        status_code: int = 409,
+        clicked: bool = False,
+        after_html: str = "",
+        alert_text: str = "",
+    ) -> None:
         super().__init__(message)
         self.error_code = error_code
         self.status_code = status_code
+        self.clicked = clicked
+        self.after_html = after_html
+        self.alert_text = alert_text
 
 
 @dataclass(frozen=True)
@@ -266,33 +281,70 @@ def click_universe_mission_card_impl(
         driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", target_el)
     except SELENIUM_NAV_ERRORS:
         pass
+    clicked = False
+    last_html = ""
+    last_alert = ""
     try:
-        target_el.click()
-    except UnexpectedAlertPresentException:
-        alert_txt = _dismiss_js_alert_if_present(driver) or ""
-        cur_html = str(driver.page_source or "")
-        _check_frame_stays_on_universe(driver, guards, cur_html)
-        return MissionCardClickResult(after_html=cur_html, alert_text=alert_txt)
+        try:
+            target_el.click()
+            clicked = True
+        except UnexpectedAlertPresentException:
+            clicked = True
+            last_alert = _dismiss_js_alert_if_present(driver) or ""
+            last_html = str(driver.page_source or "")
+            _check_frame_stays_on_universe(driver, guards, last_html)
+            return MissionCardClickResult(after_html=last_html, alert_text=last_alert)
 
-    deadline = client_monotonic() + eff_timeout
-    while True:
-        maybe_alert = _dismiss_js_alert_if_present(driver)
-        if maybe_alert is not None:
-            cur_html = str(driver.page_source or "")
-            _check_frame_stays_on_universe(driver, guards, cur_html)
-            return MissionCardClickResult(after_html=cur_html, alert_text=maybe_alert)
+        deadline = client_monotonic() + eff_timeout
+        while True:
+            maybe_alert = _dismiss_js_alert_if_present(driver)
+            if maybe_alert is not None:
+                last_alert = maybe_alert
+                last_html = str(driver.page_source or "")
+                _check_frame_stays_on_universe(driver, guards, last_html)
+                return MissionCardClickResult(after_html=last_html, alert_text=last_alert)
 
-        switch_frame_fn("F_Hauptframe")
-        cur_html = str(driver.page_source or "")
-        _check_frame_stays_on_universe(driver, guards, cur_html)
-        panel_state = parse_missions_panel_state(cur_html)
-        opened = extract_opened_mission_content(before_html, cur_html, card_title=pre.requested_title)
-        if not panel_state.is_loading and (opened.opened_detected or opened.panel_changed):
-            return MissionCardClickResult(after_html=cur_html, alert_text="")
-        now_mono = client_monotonic()
-        if now_mono >= deadline:
-            return MissionCardClickResult(after_html=cur_html, alert_text="")
-        client_sleep(min(eff_poll, max(0.01, deadline - now_mono)))
+            switch_frame_fn("F_Hauptframe")
+            last_html = str(driver.page_source or "")
+            _check_frame_stays_on_universe(driver, guards, last_html)
+            panel_state = parse_missions_panel_state(last_html)
+            opened = extract_opened_mission_content(before_html, last_html, card_title=pre.requested_title)
+            if not panel_state.is_loading and (opened.opened_detected or opened.panel_changed):
+                return MissionCardClickResult(after_html=last_html, alert_text="")
+            now_mono = client_monotonic()
+            if now_mono >= deadline:
+                return MissionCardClickResult(after_html=last_html, alert_text="")
+            client_sleep(min(eff_poll, max(0.01, deadline - now_mono)))
+    except (AntiBotChallengeError, SpaceInvasionAuthError, RateLimitError):
+        raise
+    except MissionsCardClickError as exc:
+        if clicked and not exc.clicked:
+            raise MissionsCardClickError(
+                str(exc),
+                error_code=exc.error_code,
+                status_code=exc.status_code,
+                clicked=True,
+                after_html=last_html,
+                alert_text=last_alert,
+            ) from exc
+        raise
+    except _CARD_CLICK_ERRORS as exc:
+        if clicked:
+            snap_html = last_html
+            if not snap_html:
+                try:
+                    snap_html = str(driver.page_source or "")
+                except SELENIUM_NAV_ERRORS:
+                    snap_html = ""
+            raise MissionsCardClickError(
+                f"Post-click error after clicking {pre.requested_title!r}: {type(exc).__name__}: {exc}",
+                error_code="mission_post_click_error",
+                status_code=500,
+                clicked=True,
+                after_html=snap_html,
+                alert_text=last_alert,
+            ) from exc
+        raise
 
 
 __all__ = [

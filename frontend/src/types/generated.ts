@@ -2448,6 +2448,12 @@ export interface MissionsInspectPayload {
   daily_counter_after?: string;
   card_picked_or_changed?: boolean;
   confirm_controls?: MissionConfirmControlPayload[];
+  raw_redacted_html?: string;
+  cleanup_ok?: boolean;
+  cleanup_method?: string;
+  planet_switch_verified?: boolean;
+  cleanup_error?: string;
+  warning?: string;
   action_recorded?: boolean;
   notification_id?: number | null;
   message?: string;
