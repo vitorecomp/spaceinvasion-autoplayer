@@ -17,6 +17,7 @@ farther colonies at a lower yield (replay of the sanitized live state, 2026-11-2
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+import re
 
 from backend.core.coercion import coerce_int
 from backend.core.event_rules import resolve_rubblefields_event_state
@@ -24,6 +25,7 @@ from backend.core.event_rules import resolve_rubblefields_event_state
 RECYCLER_KEY: str = "s11"
 RAID_HAULER_KEYS: frozenset[str] = frozenset({"s2", "s3"})
 TRANSPORT_HULL_ORDER: tuple[str, ...] = ("s1", "s11", "s2", "s3")
+RUBBLE_READY_TRANSPORT_HULL_ORDER: tuple[str, ...] = ("s1", "s2", "s3", "s11")
 HUB_CONVOY_HULL_ORDER: tuple[str, ...] = ("s3", "s2", "s1")
 # A transport's hulls are named largest first in its reason text; they are loaded in the order above.
 TRANSPORT_HULL_NAMING_ORDER: tuple[str, ...] = ("s3", "s2", "s1", "s11")
@@ -82,14 +84,33 @@ def load_transport_hulls(
     stationed: Mapping[str, object],
     cargo_units: int,
     cap_of: Callable[[str], int],
+    *,
+    prefer_fast_before_recycler: bool = False,
+    raid_s3_reserve: int = 0,
 ) -> dict[str, int]:
-    """Return the smallest hull mix able to carry `cargo_units`, loaded in `TRANSPORT_HULL_ORDER`.
+    """Return the smallest hull mix able to carry `cargo_units`.
 
-    `cap_of` gives the cargo room of one hull of a type. When the load is too big for Small transports
-    and Recyclers, raid haulers have to fly, and the fleet flies at the speed of its slowest hull. If
-    the Recyclers would then carry less than the raid haulers, they stay behind whenever the faster
-    hulls alone can carry the load: a few Recyclers must not hold the raid haulers away for longer.
+    Normally loads in `TRANSPORT_HULL_ORDER` (`s1 -> s11 -> s2 -> s3`), keeping a few Recyclers
+    from slowing raid haulers. When `prefer_fast_before_recycler=True` (rubble ready at/above
+    yardstick), loads `s1 -> s2 -> unreserved s3 -> s11` first and touches raid-reserved `s3`
+    only if `s1 + s2 + unreserved s3 + s11` still fall short.
     """
+    if prefer_fast_before_recycler:
+        raid_res = max(0, coerce_int(raid_s3_reserve, 0))
+        s3_avail = max(0, coerce_int(stationed.get("s3", 0), 0))
+        if raid_res > 0 and s3_avail > 0:
+            unres_s3 = max(0, s3_avail - raid_res)
+            staged = {k: v for k, v in stationed.items() if k != "s3"}
+            if unres_s3 > 0:
+                staged["s3"] = unres_s3
+            chosen, left = _load_in_order(staged, cargo_units, cap_of, RUBBLE_READY_TRANSPORT_HULL_ORDER)
+            if left > 0 and s3_avail > unres_s3 and (cap_s3 := cap_of("s3")) > 0:
+                extra = min(s3_avail - unres_s3, -(-left // cap_s3))
+                if extra > 0:
+                    chosen["s3"] = chosen.get("s3", 0) + extra
+            return chosen
+        chosen, _left = _load_in_order(stationed, cargo_units, cap_of, RUBBLE_READY_TRANSPORT_HULL_ORDER)
+        return chosen
     chosen, _left = _load_in_order(stationed, cargo_units, cap_of, TRANSPORT_HULL_ORDER)
     recycler_load = chosen.get(RECYCLER_KEY, 0) * cap_of(RECYCLER_KEY) if RECYCLER_KEY in chosen else 0
     hauler_load = sum(count * cap_of(key) for key, count in chosen.items() if key in RAID_HAULER_KEYS)
@@ -207,16 +228,45 @@ def resolve_transport_exec_recycler_flags(
     return eff_resv, disallow
 
 
+_SHIP_KEY_RE = re.compile(r"\b\d+\s*x\s*(s(?:1|2|3|11))\b", re.IGNORECASE | re.ASCII)
+
+
+def resolve_transport_exec_prefer_fast(
+    state: object,
+    cfg: object | None,
+    *,
+    reason: str,
+) -> bool:
+    """Return True when live transport execution should load `s1 -> s2 -> unreserved s3 -> s11`."""
+    if cfg is None or not resolve_rubblefields_event_state(state, cfg).get("event_active"):
+        return False
+    tokens = {m.group(1).lower() for m in _SHIP_KEY_RE.finditer(str(reason or ""))}
+    has_s11 = "s11" in tokens
+    has_other = any(k in tokens for k in ("s1", "s2", "s3"))
+    if has_s11 and not has_other:
+        return False
+    if has_other:
+        return True
+    for raw in getattr(state, "raid_targets", ()) or ():
+        if isinstance(raw, Mapping) and (
+            bool(raw.get("has_debris", False)) or coerce_int(raw.get("debris_total"), 0) > 0
+        ):
+            return True
+    return False
+
+
 __all__ = [
     "HUB_CONVOY_HULL_ORDER",
     "RAID_HAULER_KEYS",
     "RECYCLER_KEY",
     "RECYCLER_TRANSPORT_RESERVE",
+    "RUBBLE_READY_TRANSPORT_HULL_ORDER",
     "TRANSPORT_HULL_NAMING_ORDER",
     "TRANSPORT_HULL_ORDER",
     "hub_convoy_hulls_available",
     "load_hub_convoy_hulls",
     "load_transport_hulls",
+    "resolve_transport_exec_prefer_fast",
     "resolve_transport_exec_recycler_flags",
     "spare_fill_hulls",
     "transport_hulls_available",
