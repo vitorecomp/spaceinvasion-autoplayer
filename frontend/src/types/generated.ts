@@ -2475,6 +2475,52 @@ export interface HomeCheckPayload {
   [key: string]: any;
 }
 
+export interface ShopBalanceSnapshotPayload {
+  urplasma_shown?: number | null;
+  global_urplasma?: number | null;
+  uni_urplasma?: number | null;
+  bits_shown?: number | null;
+  [key: string]: any;
+}
+
+export interface ShopClaimReceivedPayload {
+  transmitter_games?: number;
+  items?: string[];
+  [key: string]: any;
+}
+
+export interface ShopClaimFreePayload {
+  ok?: boolean;
+  command?: string;
+  item?: string;
+  dry_run?: boolean;
+  executed?: boolean;
+  would_click?: boolean;
+  card_title?: string;
+  contents?: string[];
+  end_time?: string;
+  control_text?: string;
+  control_target?: string;
+  balances_before?: ShopBalanceSnapshotPayload | null;
+  balances_after?: ShopBalanceSnapshotPayload | null;
+  balance_unchanged?: boolean;
+  claimed_or_gone?: boolean;
+  confirm_handled?: string;
+  confirm_text?: string;
+  received?: ShopClaimReceivedPayload | null;
+  raw_redacted_html?: string;
+  cleanup_ok?: boolean;
+  cleanup_method?: string;
+  planet_switch_verified?: boolean;
+  cleanup_error?: string;
+  warning?: string;
+  action_recorded?: boolean;
+  notification_id?: number | null;
+  critical_alert?: boolean;
+  message?: string;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [

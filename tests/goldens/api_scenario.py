@@ -260,6 +260,12 @@ def _enable_universe_hub(server: FakeSpaceInvasionServer, _clock: FakeClock) -> 
     server.universe_hub_enabled = True
 
 
+def _enable_shop_offers(server: FakeSpaceInvasionServer, _clock: FakeClock) -> None:
+    server.hostile_alerts = []
+    server.extra_menu_items = (("internalShop", "Urplasma Shop"),)
+    server.shop_offers_enabled = True
+
+
 def build_config() -> StrategyConfig:
     # max_planets equals the colony count, so the live AI-Planner gate is open once a path exists.
     return StrategyConfig(
@@ -548,6 +554,11 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("149o_research_queue", "research_queue"),
     ApiStep(case="149p_missions_inspect", command={"command": "missions_inspect"}, before=_enable_universe_hub),
     _cmd("149q_home_check", "home_check"),
+    ApiStep(
+        case="149r_shop_claim_free_dry",
+        command={"command": "shop_claim_free", "item": "black_friday_gift", "dry_run": True},
+        before=_enable_shop_offers,
+    ),
 )
 
 

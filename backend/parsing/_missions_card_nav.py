@@ -12,16 +12,16 @@ from backend.parsing._missions_redact import _visible_tag_hidden
 
 _MODAL_CSS = (
     ".bmu-q-modal, .bmu-modal, [class*='bmu-q-'][class*='modal'], [class*='bmu-q-'][class*='dlg'], "
-    "[class*='bmu-q-'][class*='dialog'], [class*='bmu-q-'][class*='pop'], .ui-dialog, "
-    "[role='dialog'], .modal, [id*='modal'], [id*='dialog']"
+    "[class*='bmu-q-'][class*='dialog'], [class*='bmu-q-'][class*='pop'], .se-modal, #se-modal, "
+    ".ui-dialog, [role='dialog'], .modal, [id*='modal'], [id*='dialog']"
 )
 _NEW_PLANET_RE = re.compile(r"newplanet=(\d+)", re.IGNORECASE | re.ASCII)
 _FORBIDDEN_CLOSE_RE = re.compile(
-    r"(?:\b(?:confirm|start|accept|pick|choose|submit|ok|yes|ja|buy|price|cost|urplasma|weekly|spend)\b|[€$£])",
+    r"(?:\b(?:confirm|start|accept|pick|choose|submit|ok|yes|ja|buy|price|cost|urplasma|bits|weekly|spend|claim)\b|[€$£])",
     re.IGNORECASE | re.ASCII,
 )
 _CLOSE_TEXT_TOKENS: frozenset[str] = frozenset(
-    {"close", "schließen", "schliessen", "cancel", "abbrechen", "dismiss", "×", "✕", "✖", "x"}
+    {"close", "schließen", "schliessen", "cancel", "abbrechen", "abort", "dismiss", "×", "✕", "✖", "x"}
 )
 _CLOSE_CLASS_RE = re.compile(r"(?:^|[-_\s])(?:close|dismiss)(?:$|[-_\s])", re.IGNORECASE | re.ASCII)
 
@@ -68,7 +68,12 @@ def is_safe_dialog_close_tag(node: Tag) -> bool:
     combined = " ".join(p for p in (txt, aria, title, href, onclick) if p)
     if _FORBIDDEN_CLOSE_RE.search(combined):
         return False
-    has_dismiss = bool(attr_str(node, "data-dismiss") or attr_str(node, "data-bs-dismiss"))
+    has_dismiss = bool(
+        attr_str(node, "data-dismiss")
+        or attr_str(node, "data-bs-dismiss")
+        or attr_str(node, "data-close")
+        or attr_str(node, "data-oddsclose")
+    )
     return bool(
         txt in _CLOSE_TEXT_TOKENS
         or aria in _CLOSE_TEXT_TOKENS
@@ -88,7 +93,8 @@ def inspect_dialog_close_candidates(html: str) -> DialogCloseInspection:
     matches: list[Tag] = []
     for modal in modals:
         for ctrl in modal.select(
-            'button, a, input[type="button"], [role="button"], [data-dismiss], [data-bs-dismiss], .ui-dialog-titlebar-close'
+            'button, a, input[type="button"], [role="button"], '
+            "[data-dismiss], [data-bs-dismiss], [data-close], [data-oddsclose], .ui-dialog-titlebar-close"
         ):
             if not isinstance(ctrl, Tag) or id(ctrl) in seen or _visible_tag_hidden(ctrl, boundary=modal):
                 continue
@@ -106,7 +112,12 @@ def inspect_dialog_close_candidates(html: str) -> DialogCloseInspection:
         close_label=label,
         close_class=" ".join(str(c) for c in (one.get("class") or [])),
         close_id=attr_str(one, "id"),
-        dismiss_attr=attr_str(one, "data-dismiss") or attr_str(one, "data-bs-dismiss"),
+        dismiss_attr=(
+            attr_str(one, "data-dismiss")
+            or attr_str(one, "data-bs-dismiss")
+            or attr_str(one, "data-close")
+            or attr_str(one, "data-oddsclose")
+        ),
     )
 
 
