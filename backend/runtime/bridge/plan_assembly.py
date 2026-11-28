@@ -12,6 +12,7 @@ from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._commander_flow import observe_planned_raids_for_ctx
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._gate_probation import apply_ctx_gate_probation_to_plan
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._hub_truth import note_hub_truth_plan
@@ -200,6 +201,7 @@ class PlanAssemblyService:
                     persist_auto_satisfied=persist_auto,
                     reconcile_metal_production=False,
                 )
+            actions = apply_ctx_gate_probation_to_plan(self._ctx, enriched_state, actions, cfg=cfg)
             if persist_auto:
                 self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
                 note_hub_truth_plan(self._ctx, enriched_state, actions)
@@ -235,6 +237,7 @@ class PlanAssemblyService:
                 persist_auto_satisfied=persist_auto,
                 reconcile_metal_production=True,
             )
+        actions = apply_ctx_gate_probation_to_plan(self._ctx, enriched_state, actions, cfg=cfg, now_ts=now_wall)
         if persist_auto:
             self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
             note_hub_truth_plan(self._ctx, enriched_state, actions)

@@ -533,6 +533,43 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     });
   });
 
+  it("renders #dash-gate-probation with 'probation until HH:MM' and rationale when active", async () => {
+    const dash = createBaseDashboard({
+      bot_control: {
+        paused: false,
+        captcha_blocked: false,
+        seconds_since_gate_cleared: 600,
+        gate_probation: {
+          active: true,
+          enabled: true,
+          minutes: 45,
+          cleared_ts: 1700000000,
+          until_ts: 1700002700,
+          until_hhmm_utc: "22:58",
+          remaining_seconds: 2100,
+          elapsed_seconds: 600,
+          label: "probation until 22:58",
+          reason:
+            "Post-gate probation for 45m after gate clear (35m remaining): P0 escapes/recalls, standing saves, due research, and already-payable builds run as usual; optional sweeps, spies, raids, harvests, transports, loans, convoys, furnace throttles, and message hygiene wait.",
+          hostile_override_planet_ids: [],
+        },
+      },
+    });
+
+    const { container } = render(
+      <SeededConsole page="dashboard" dashboard={dash}>
+        <DashboardView />
+      </SeededConsole>
+    );
+
+    await waitFor(() => {
+      const el = container.querySelector("#dash-gate-probation") as HTMLElement;
+      expect(el).not.toBeNull();
+      expect(el.textContent).toContain("probation until 22:58");
+      expect(el.textContent).toContain("Post-gate probation for 45m after gate clear");
+    });
+  });
+
   it("renders #dash-end-date with UTC date, hours left, and expected starbases when set and hides when unset", async () => {
     const dashWithEnd = createBaseDashboard({
       starbases: {

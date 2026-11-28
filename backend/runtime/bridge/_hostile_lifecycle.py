@@ -191,6 +191,20 @@ def emit_lifecycle_event(
         _LOGGER.debug("Failed to record hostile lifecycle runtime event %s", kind, exc_info=True)
 
 
+def peek_carried_hostile_alerts(
+    ctx: BridgeContext, state: GameState | None = None, *, now_ts: float | None = None
+) -> tuple[FleetAlert, ...]:
+    """Read active carried hostile attack alerts without mutating state or dispatching unseen-TTL alerts."""
+    eff_now = resolve_bridge_now_wall(ctx, state, now_ts)
+    hl = hl_rt(ctx)
+    with HL_LOCK:
+        return tuple(
+            rec.alert
+            for rec in hl.active_attacks.values()
+            if rec.key not in hl.expired_unseen_keys and is_attack_alert_active(rec.alert, now_ts=eff_now)
+        )
+
+
 def get_carried_hostile_alerts(
     ctx: BridgeContext, state: GameState | None = None, *, now_ts: float | None = None
 ) -> tuple[FleetAlert, ...]:

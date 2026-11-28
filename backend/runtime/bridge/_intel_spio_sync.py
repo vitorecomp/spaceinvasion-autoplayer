@@ -11,6 +11,7 @@ from backend.core.model import GameState
 from backend.parsing import InboxMessage, SpyReport, extract_message_folder_links, parse_unread_banner_count
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
+from backend.runtime.bridge._gate_probation import is_ctx_gate_probation_active
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._hostile_battle_events import finalize_pending_battle_sync
@@ -288,12 +289,14 @@ def sync_spio_if_unread_for_ctx(
         note_folder_read(ctx, "spio", now_mono=0.0)
 
     rubble_goal_open = _is_rubble_goal_open(ctx)
+    probation_active = (not force) and is_ctx_gate_probation_active(ctx, state=state)
     due_folders, spio_urgent, battle_urgent = select_due_message_folders(
         ctx,
         unread_map,
         now_mono=now,
         force=force,
         rubble_goal_open=rubble_goal_open,
+        probation_active=probation_active,
     )
     if not due_folders:
         if unread_total < ctx.last_synced_unread_total:

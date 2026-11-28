@@ -15,6 +15,7 @@ from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._commander_flow import get_commander_flow_summary
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
+from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import SERVER_BOOT_ID, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import compute_ui_assets_state, dashboard_state_sig, freeze_sig_tree
 from backend.runtime.bridge._ledgers_universe import get_universe_status
@@ -105,7 +106,7 @@ def _assemble_dashboard_envelope(
             "ok": True,
             "server_boot_id": SERVER_BOOT_ID,
             "health": health,
-            "bot_control": dict(ctx.bot_control),
+            "bot_control": {**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)},
             "custom_planet_names": dict(custom_names),
             "planner_mode": eff_mode,
             "effective_planner_mode": planner_status["effective_planner_mode"],
@@ -383,7 +384,7 @@ def build_busy_dashboard_overlay(ctx: BridgeContext, base: Mapping[str, object])
     return PreSanitizedJsonDict(
         {
             **base,
-            "bot_control": sanitize_finite_json(dict(ctx.bot_control)),
+            "bot_control": sanitize_finite_json({**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)}),
             "browser_restart": sanitize_finite_json(build_browser_restart_status(ctx, mem_only=True)),
             "busy": True,
         }
