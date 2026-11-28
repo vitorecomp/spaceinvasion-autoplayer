@@ -522,6 +522,7 @@ export const DashboardView: React.FC = () => {
           dashPtsHrText={dashPtsHrText}
           dashSpiceHrText={dashSpiceHrText}
           latestGate={dashboard?.latest_gate ?? null}
+          gateProbation={dashboard?.bot_control?.gate_probation ?? null}
           commanderFlow={dashboard?.commander_flow ?? null}
           starbases={dashboard?.starbases ?? null}
           spacePassClaimHold={dashboard?.space_pass_status?.claim_hold ?? null}

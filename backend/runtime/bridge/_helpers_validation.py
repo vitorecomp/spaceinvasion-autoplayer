@@ -30,6 +30,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "operator_alert_idle_minutes": (0, 1440, False),
     "operator_alert_loss_min_resources": (0, 1_000_000_000_000, False),
     "quiet_hours_galaxy_hit_budget": (0, 2000, False),
+    "gate_probation_minutes": (0, 240, False),
     "min_free_fields_warning": (1, 1000, False),
     "min_colony_fields": (50, 600, False),
     "max_planets": (1, 50, False),
