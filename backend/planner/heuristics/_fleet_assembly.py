@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Sequence
+import threading
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
@@ -15,6 +17,49 @@ from backend.planner.heuristics._types import PlannedAction
 
 _KEPT_RAIDS_BEYOND_CAP: int = 3
 _KEPT_LOW_YIELD_RAIDS_BEYOND_CAP: int = 2
+_CANDIDATE_CACHE_MAX: int = 32
+_CANDIDATE_LOCK = threading.RLock()
+_HARVEST_CANDIDATES: OrderedDict[tuple[object, ...], dict[str, int]] = OrderedDict()
+
+
+def _candidate_state_key(state: GameState) -> tuple[object, ...]:
+    ts = float(getattr(state, "collected_at", 0.0) or getattr(state, "timestamp", 0.0) or 0.0)
+    p_sig = tuple((int(p.planet_id), str(p.coords or "")) for p in (state.planets or ()))
+    return (
+        int(state.universe_id),
+        round(ts, 3),
+        p_sig,
+        len(state.raid_targets or ()),
+        len(state.active_queues or ()),
+    )
+
+
+def _record_harvest_candidates(
+    state: GameState,
+    harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]],
+    harvest_cap: int,
+) -> None:
+    counts = {
+        "recycle_total": sum(1 for _, act in harvest_actions if act.kind == "RECYCLE"),
+        "recycle_ready": sum(1 for _, act in harvest_actions if act.kind == "RECYCLE" and act.executable_now),
+        "attack_total": sum(1 for _, act in harvest_actions if act.kind == "ATTACK"),
+        "attack_ready": sum(1 for _, act in harvest_actions if act.kind == "ATTACK" and act.executable_now),
+        "harvest_cap": max(0, int(harvest_cap)),
+    }
+    key = _candidate_state_key(state)
+    with _CANDIDATE_LOCK:
+        _HARVEST_CANDIDATES[key] = counts
+        _HARVEST_CANDIDATES.move_to_end(key)
+        while len(_HARVEST_CANDIDATES) > _CANDIDATE_CACHE_MAX:
+            _HARVEST_CANDIDATES.popitem(last=False)
+
+
+def get_harvest_candidate_counts(state: GameState) -> dict[str, int] | None:
+    """Return pre-cap `(RECYCLE, ATTACK)` candidate counts from the last fleet assembly on `state`."""
+    key = _candidate_state_key(state)
+    with _CANDIDATE_LOCK:
+        found = _HARVEST_CANDIDATES.get(key)
+        return dict(found) if found is not None else None
 
 
 def _keep_harvest_actions(
@@ -116,10 +161,14 @@ def _assemble_fleet_output(
             out_actions.append(colony_ship_build_act)
         if designated_probe_build_act is not None:
             out_actions.append(designated_probe_build_act)
+        harvest_cap = min(12, max(5, 3 * max(len(ctx.pools.attack_planets), len(ctx.pools.recycler_planets), 1)))
         if harvest_actions:
             harvest_actions.sort(key=lambda item: item[0])
-            harvest_cap = min(12, max(5, 3 * max(len(ctx.pools.attack_planets), len(ctx.pools.recycler_planets), 1)))
+            _record_harvest_candidates(state, harvest_actions, harvest_cap)
+            # Bounds emitted harvest rows to match Commander's per-tick `--max-actions 10` loop & page budget.
             out_actions.extend(_keep_harvest_actions(harvest_actions, harvest_cap))
+        else:
+            _record_harvest_candidates(state, (), harvest_cap)
         if tut_boot_scan is not None:
             out_actions.append(tut_boot_scan)
         return out_actions

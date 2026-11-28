@@ -28,6 +28,7 @@ from backend.planner.heuristics._types import (
     AI_INFRA_CARGO_TAG,
     AI_RAID_CARGO_TAG,
     COLONY_ESCAPE_RESERVE_TAG,
+    RUBBLE_FLEET_ORDER_TAG,
     PlannedAction,
 )
 from backend.planner.heuristics.economy import _plan_economy_for_planet
@@ -137,6 +138,8 @@ def fleet_subrank(
             return (0, 5)
         if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn:
             return (0, 6)
+        if RUBBLE_FLEET_ORDER_TAG in rsn and act.kind in ("BUILD", "BUILD_SHIP"):
+            return (0, 7)
         if (rec_sub := _hi_recycle_subrank(act, state=state, recycle_floor_rph=recycle_floor_rph)) is not None:
             return rec_sub
         if act.kind == "SPY":
@@ -229,11 +232,11 @@ def plan_band_subrank(
     if act.kind == "STATION":
         return (4, 5)
     rsn_p2 = _safe_strategy_str(act.reason)
+    if RUBBLE_FLEET_ORDER_TAG in rsn_p2 and act.kind in ("BUILD", "BUILD_SHIP"):
+        return (4, 8)
     if act.kind == "BUILD" and rsn_p2.startswith("Teleporter experiment:"):
         return (4, 9)
-    if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn_p2:
-        return (5, 1)
-    if act.kind == "TRANSPORT":
+    if (act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn_p2) or act.kind == "TRANSPORT":
         return (5, 1)
     if act.kind == "BUILD_SHIP" and rsn_p2.startswith(("Starbase program:", "Starbase sink:")):
         return (5, 2)
@@ -264,9 +267,7 @@ def _append_cross_planet_economy(
         planet_q_full = (
             active_queue_full
             if is_active
-            else (
-                _count_planet_building_queues(state, planet, is_active_planet=False) >= _max_build_slots(planet, state)
-            )
+            else _count_planet_building_queues(state, planet, is_active_planet=False) >= _max_build_slots(planet, state)
         )
         mines, extra_builds, adv = _plan_economy_for_planet(
             state,

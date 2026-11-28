@@ -135,7 +135,11 @@ def _res_per_hour(reason: str) -> int | None:
     return int(match.group(1).replace(",", "")) if match else None
 
 
-def summarize_fleet_actions(actions: Sequence[PlannedAction]) -> dict[str, object]:
+def summarize_fleet_actions(
+    actions: Sequence[PlannedAction],
+    *,
+    candidates: Mapping[str, int] | None = None,
+) -> dict[str, object]:
     """Count the plan's fleet actions by kind, how many can start now, and what holds the others.
 
     `list` keeps the first `MAX_FLEET_ACTION_ROWS` of them in plan order with origin, target, the yield
@@ -171,7 +175,10 @@ def summarize_fleet_actions(actions: Sequence[PlannedAction]) -> dict[str, objec
     by_kind: dict[str, object] = {
         kind: {**cell, "holds": dict(sorted(holds_by_kind.get(kind, {}).items()))} for kind, cell in counts.items()
     }
-    return {"by_kind": by_kind, "list": rows}
+    out: dict[str, object] = {"by_kind": by_kind, "list": rows}
+    if candidates:
+        out["candidates"] = {str(k): max(0, int(v)) for k, v in candidates.items()}
+    return out
 
 
 __all__ = [

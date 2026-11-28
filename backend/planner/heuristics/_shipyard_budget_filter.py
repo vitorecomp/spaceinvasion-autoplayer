@@ -26,6 +26,7 @@ from backend.planner.heuristics._types import (
     AI_INFRA_CARGO_TAG,
     AI_RAID_CARGO_TAG,
     COLONY_ESCAPE_RESERVE_TAG,
+    RUBBLE_FLEET_ORDER_TAG,
     SHIP_SLUG_BY_KEY,
     PlannedAction,
 )
@@ -175,7 +176,12 @@ def _filter_ship_actions(
         unit_c = {rk: float(max(0, _safe_strategy_int(getattr(unit_obj, rk, 0), 0))) for rk in _BUDGET_RES_KEYS}
         need_c = {rk: unit_c[rk] * qty for rk in _BUDGET_RES_KEYS}
         reason_s = _safe_strategy_str(act.reason)
-        if AI_RAID_CARGO_TAG in reason_s or AI_ALIEN_FLEET_TAG in reason_s or COLONY_ESCAPE_RESERVE_TAG in reason_s:
+        if (
+            AI_RAID_CARGO_TAG in reason_s
+            or AI_ALIEN_FLEET_TAG in reason_s
+            or COLONY_ESCAPE_RESERVE_TAG in reason_s
+            or RUBBLE_FLEET_ORDER_TAG in reason_s
+        ):
             continue
         if AI_INFRA_CARGO_TAG in _safe_strategy_str(act.reason):
             fit_units = qty

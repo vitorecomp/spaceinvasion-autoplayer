@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import time
 from zoneinfo import ZoneInfo
 
+from backend.core._rubble_pace import derive_rubble_event_max_concurrent_slots, resolve_rubble_pace_state
 from backend.core.coercion import coerce_finite_float, coerce_int
 
 _BERLIN_TZ = ZoneInfo("Europe/Berlin")
@@ -186,7 +187,7 @@ def resolve_rubblefields_event_state(
         effective_done = min(goal, max(sp_done, report_count_window))
     remaining = max(0, goal - effective_done) if not sp_claimed else 0
     active = bool(is_rubble_week and not sp_claimed and remaining > 0)
-    return {
+    out: dict[str, object] = {
         "calendar_enabled": cal_enabled,
         "enabled": rub_enabled,
         "event_active": is_rubble_week,
@@ -203,6 +204,15 @@ def resolve_rubblefields_event_state(
         "event_start": cal_info.get("start_date"),
         "event_end": cal_info.get("end_date"),
     }
+    if is_rubble_week and max_conc == 0:
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        pace = resolve_rubble_pace_state(out, sp_status, sp_task, now_ts=eff_now)
+        out["max_concurrent_slots"] = derive_rubble_event_max_concurrent_slots(
+            state_or_stats,
+            config=config,
+            pace_behind=bool(pace.get("pace_behind")),
+        )
+    return out
 
 
 def summarize_event_rubble(

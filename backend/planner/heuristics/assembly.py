@@ -7,7 +7,6 @@ from dataclasses import replace
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, Resources
-from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner import alien_wave_rules, specialization, teleporter_program
 from backend.planner._escape_recall import plan_escape_recall_actions
 from backend.planner._standing_save import plan_standing_starbase_save_actions
@@ -29,21 +28,15 @@ from backend.planner.heuristics._assembly_rank import (
     plan_band_sort_key,
 )
 from backend.planner.heuristics._building_upgrades import plan_building_upgrade_action
-from backend.planner.heuristics._cargo_helpers import (
-    _adaptive_execution_enabled,
-    _in_flight_ship_counts,
-    compute_infra_transport_targets,
-    plan_raid_cargo_actions,
-)
-from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _ship_offer_map
+from backend.planner.heuristics._cargo_helpers import plan_raid_cargo_actions
+from backend.planner.heuristics._common import _resolve_storage_warn_ratio
 from backend.planner.heuristics._escape_reserve import plan_colony_escape_build_actions
-from backend.planner.heuristics._shipyard_quota_guards import collect_empire_shipyard_targets
 from backend.planner.heuristics._types import PlannedAction
 from backend.planner.heuristics.blast_furnace import _plan_blast_furnace_throttle
 from backend.planner.heuristics.fleet_missions import _plan_combat_and_raid_actions
 from backend.planner.heuristics.shipyard_budgets import (
+    _append_shipyard_target_actions,
     _plan_fleet_research_actions,
-    _plan_planet_shipyard_targets,
     filter_shipyard_actions_by_spare_budget,
 )
 
@@ -51,54 +44,6 @@ from backend.planner.heuristics.shipyard_budgets import (
 def attach_action_etas(state: GameState, actions: Sequence[PlannedAction]) -> list[PlannedAction]:
     """Attach computed ETA fields to heuristic `PlannedAction` entries."""
     return [a for a in _attach_etas_impl(state, list(actions)) if isinstance(a, PlannedAction)]
-
-
-def _append_shipyard_target_actions(
-    actions: list[PlannedAction],
-    state_for_plan: GameState,
-    active: PlanetState | None,
-    cfg: StrategyConfig,
-    *,
-    transport_demand: Mapping[str, object] | None,
-    raid_cargo_acts: Sequence[PlannedAction],
-    existing_plan: Sequence[PlannedAction] = (),
-    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
-    now_ts: float | None,
-) -> None:
-    active_pid = getattr(active, "planet_id", None)
-    planets_for_ships = list(state_for_plan.planets) if cfg.allow_multi_planet else ([active] if active else [])
-    planets_for_ships.sort(key=lambda p: 0 if p.planet_id == active_pid else 1)
-    q_models, emp_unfinished = empire_shipyard_queue_models(state_for_plan, now_ts=now_ts)
-    adaptive = _adaptive_execution_enabled(cfg)
-    flights_now = _in_flight_ship_counts(state_for_plan) if adaptive else None
-    infra_targets = (
-        compute_infra_transport_targets(
-            state_for_plan, cfg, transport_demand, in_flight_counts=flights_now, now_ts=now_ts
-        )
-        if adaptive
-        else None
-    )
-    actions.extend(
-        collect_empire_shipyard_targets(
-            planets_for_ships,
-            rc_pids={a.planet_id for a in raid_cargo_acts},
-            state_for_plan=state_for_plan,
-            cfg=cfg,
-            existing_plan=existing_plan,
-            planned_research_rows=planned_research_rows,
-            now_ts=now_ts,
-            plan_planet_fn=_plan_planet_shipyard_targets,
-            offer_map_fn=_ship_offer_map,
-            extra_kwargs={
-                "transport_demand": transport_demand if adaptive else None,
-                "in_flight_counts": flights_now,
-                "infra_transport_targets": infra_targets,
-                "now_ts": now_ts,
-                "planet_models": q_models,
-                "empire_unfinished": emp_unfinished,
-            },
-        )
-    )
 
 
 def _append_alien_fleet_actions(
@@ -211,6 +156,7 @@ def plan_fleet_and_attack_actions(
         raid_cargo_acts=raid_cargo_acts,
         existing_plan=[*combined_context, *actions],
         planned_research_rows=planned_research_rows,
+        priority_resource_need=priority_resource_need,
         now_ts=now_ts,
     )
     _append_alien_fleet_actions(

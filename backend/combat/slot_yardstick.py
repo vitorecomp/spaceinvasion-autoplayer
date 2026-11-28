@@ -13,11 +13,18 @@ from backend.combat._slot_yardstick_queue import (
     parse_reason_rph,
     parse_reason_rt_seconds,
 )
+from backend.combat.cargo import extract_target_debris_resources
 from backend.combat.harvest_floor import extract_yardstick_page_cost_meta, summarize_recycle_rejections
+from backend.core._rubble_pace import (
+    RUBBLE_EVENT_HIGH_VALUE_MIN,
+    derive_rubble_slot_reserve_sigma,
+    resolve_rubble_pace_state,
+)
 from backend.core.catalog import safe_finite_float, safe_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
-from backend.core.hostile_alerts import effective_non_escape_slots
+from backend.core.event_rules import find_rubble_space_pass_task, resolve_rubblefields_event_state
+from backend.core.hostile_alerts import effective_non_escape_slots, effective_now_ts
 from backend.core.model import GameState, PlanetState, normalize_planet_type
 from backend.core.page_cost import DEFAULT_PAGE_PRICE_RES, PAGE_COST_TRACKED_KINDS
 from backend.core.redaction import redact_sensitive
@@ -354,6 +361,31 @@ def _snap_with_meta(
     )
 
 
+def _resolve_event_slot_sigma(state: GameState | None, eff_cfg: StrategyConfig, base_sigma: float) -> float:
+    if state is None:
+        return base_sigma
+    eff_now = effective_now_ts(state)
+    ev = resolve_rubblefields_event_state(state, eff_cfg, now_ts=eff_now)
+    if not bool(ev.get("event_active")):
+        return base_sigma
+    rs_ev = _as_mapping(getattr(state, "raid_stats", None))
+    sp_status = rs_ev.get("space_pass_status")
+    sp_task = find_rubble_space_pass_task(sp_status)
+    pace = resolve_rubble_pace_state(ev, sp_status, sp_task, now_ts=eff_now)
+    min_debris = RUBBLE_EVENT_HIGH_VALUE_MIN // 2
+    has_open_debris = any(
+        extract_target_debris_resources(t) >= min_debris
+        for t in (getattr(state, "raid_targets", None) or ())
+        if isinstance(t, Mapping)
+    )
+    return derive_rubble_slot_reserve_sigma(
+        base_sigma,
+        ev,
+        pace_behind=bool(pace.get("pace_behind")),
+        has_open_debris=has_open_debris,
+    )
+
+
 def summarize_slot_yardstick(
     state: GameState | None,
     cfg: StrategyConfig | None = None,
@@ -365,7 +397,8 @@ def summarize_slot_yardstick(
     """Compute per-colony and empire slot-yardstick metrics from `state` and 24h telemetry."""
     eff_cfg = cfg or StrategyConfig()
     enabled = bool(getattr(eff_cfg, "slot_yardstick_enabled", True))
-    sigma = max(0.0, min(5.0, safe_finite_float(getattr(eff_cfg, "slot_reserve_sigma", 2.0), 2.0)))
+    base_sigma = max(0.0, min(5.0, safe_finite_float(getattr(eff_cfg, "slot_reserve_sigma", 2.0), 2.0)))
+    sigma = _resolve_event_slot_sigma(state, eff_cfg, base_sigma)
     floor_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_raid_share", 0.0), 0.0))
     r_hi_share = max(0.0, safe_finite_float(getattr(eff_cfg, "harvest_floor_r_hi_share", 0.0), 0.0))
     pc_meta = extract_yardstick_page_cost_meta(state, eff_cfg)

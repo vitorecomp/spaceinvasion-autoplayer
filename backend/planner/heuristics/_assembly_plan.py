@@ -38,6 +38,7 @@ from backend.planner.heuristics._queues import (
     _max_build_slots,
     _queued_building_counts,
 )
+from backend.planner.heuristics._rubble_fleet_orders import append_rubble_event_fleet_and_wf_orders
 from backend.planner.heuristics._tutorial_tasks import (
     _tutorial_colonize_task,
     _tutorial_fight_task,
@@ -171,6 +172,10 @@ def _append_post_economy_phases(
                 resource_weights=resource_weights,
                 planned_research_rows=planned_research_rows,
             )
+        )
+    if include_combat:
+        append_rubble_event_fleet_and_wf_orders(
+            plan, state, cfg, existing_plan=(), priority_resource_need=priority_resource_need, now_ts=now_ts
         )
     if include_combat:
         _append_alien_wave_actions(

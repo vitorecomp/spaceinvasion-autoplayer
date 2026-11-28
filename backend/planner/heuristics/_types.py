@@ -89,6 +89,7 @@ _PLAN_ORDER_NO_RANK: int = 10**9
 AI_INFRA_CARGO_TAG: str = "[Plan infra cargo target]"
 AI_RAID_CARGO_TAG: str = "[Raid cargo target]"
 AI_ALIEN_FLEET_TAG: str = "[Alien fleet target]"
+RUBBLE_FLEET_ORDER_TAG: str = "[Rubblefields fleet]"
 INFRA_TRANSPORT_INCOME_SHARE: float = 0.25
 INFRA_TRANSPORT_MIN_UTILIZATION: float = 0.5
 INFRA_TRANSPORT_MAX_BATCH: int = 10

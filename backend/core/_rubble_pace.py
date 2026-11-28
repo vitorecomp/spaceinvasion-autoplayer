@@ -7,6 +7,8 @@ from datetime import date, datetime, timezone
 import re
 from zoneinfo import ZoneInfo
 
+from backend.core._hostile_slots import DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS, effective_non_escape_slots
+from backend.core._model_helpers import normalize_planet_type
 from backend.core.coercion import coerce_finite_float, coerce_int
 
 RUBBLE_EVENT_HIGH_VALUE_MIN: int = 100_000
@@ -172,12 +174,83 @@ def resolve_rubble_pace_state(
     }
 
 
+def _empire_non_escape_slots(state_or_stats: object, config: object | None = None) -> int:
+    col_res = max(
+        0,
+        coerce_int(
+            getattr(config, "colony_escape_reserved_slots", DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS)
+            if config is not None
+            else DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS,
+            DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS,
+        ),
+    )
+    planets = getattr(state_or_stats, "planets", None)
+    rs_obj = getattr(state_or_stats, "raid_stats", state_or_stats)
+    rs = rs_obj if isinstance(rs_obj, Mapping) else {}
+    raw_limits = rs.get("fleet_slot_limits")
+    limits = raw_limits if isinstance(raw_limits, Mapping) else {}
+    if planets:
+        total = 0
+        for planet in planets:
+            if normalize_planet_type(planet) == "raid":
+                continue
+            pid = coerce_int(getattr(planet, "planet_id", 0), 0)
+            fallback = 1 + max(0, coerce_int(planet.building_level(10), 0))
+            raw_lim = limits.get(pid, limits.get(str(pid), fallback))
+            phys = max(0, coerce_int(raw_lim, fallback))
+            total += effective_non_escape_slots(phys, planet, state=state_or_stats, colony_reserved=col_res)  # type: ignore[arg-type]
+        return max(0, total)
+    sy = rs.get("slot_yardstick")
+    if isinstance(sy, Mapping):
+        emp = sy.get("empire")
+        if isinstance(emp, Mapping):
+            sy_slots = coerce_int(emp.get("max_slots"), 0)
+            if sy_slots > 0:
+                return sy_slots
+    if limits:
+        phys_sum = sum(max(0, coerce_int(v, 0)) for v in limits.values())
+        if phys_sum > 0:
+            return max(0, phys_sum - max(0, len(limits) - 1) * col_res)
+    return 12
+
+
+def derive_rubble_event_max_concurrent_slots(
+    state_or_stats: object,
+    config: object | None = None,
+    *,
+    pace_behind: bool = False,
+) -> int:
+    """Derive empire Rubblefields concurrent-slot cap from usable non-escape fleet slots and pace."""
+    usable_slots = _empire_non_escape_slots(state_or_stats, config)
+    share = 0.35 if pace_behind else 0.25
+    return max(4, round(float(usable_slots) * share))
+
+
+def derive_rubble_slot_reserve_sigma(
+    base_sigma: float,
+    event_state: Mapping[str, object] | None,
+    *,
+    pace_behind: bool = False,
+    has_open_debris: bool = False,
+) -> float:
+    """Derive effective `slot_reserve_sigma` during an active Rubblefields event (`base_sigma` outside event)."""
+    clamped = max(0.0, min(5.0, float(base_sigma)))
+    if not isinstance(event_state, Mapping) or not bool(event_state.get("event_active")):
+        return clamped
+    if not bool(event_state.get("active")) and not has_open_debris:
+        return clamped
+    target_cap = 0.75 if pace_behind else 1.0
+    return min(clamped, target_cap)
+
+
 __all__ = [
     "RUBBLE_EVENT_BIG_FIELD_MIN",
     "RUBBLE_EVENT_HIGH_VALUE_MIN",
     "RUBBLE_EVENT_SHORT_RT_MAX_SECONDS",
     "RUBBLE_PACE_WARMUP_HOURS",
     "SPACE_PASS_PACE_BUFFER_SECONDS",
+    "derive_rubble_event_max_concurrent_slots",
+    "derive_rubble_slot_reserve_sigma",
     "resolve_rubble_pace_state",
     "resolve_rubble_period_end_epoch",
 ]
