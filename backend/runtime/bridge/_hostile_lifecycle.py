@@ -191,6 +191,20 @@ def emit_lifecycle_event(
         _LOGGER.debug("Failed to record hostile lifecycle runtime event %s", kind, exc_info=True)
 
 
+def peek_carried_hostile_alerts(
+    ctx: BridgeContext, state: GameState | None = None, *, now_ts: float | None = None
+) -> tuple[FleetAlert, ...]:
+    """Read active carried hostile attack alerts without mutating state or dispatching unseen-TTL alerts."""
+    eff_now = resolve_bridge_now_wall(ctx, state, now_ts)
+    hl = hl_rt(ctx)
+    with HL_LOCK:
+        return tuple(
+            rec.alert
+            for rec in hl.active_attacks.values()
+            if rec.key not in hl.expired_unseen_keys and is_attack_alert_active(rec.alert, now_ts=eff_now)
+        )
+
+
 def get_carried_hostile_alerts(
     ctx: BridgeContext, state: GameState | None = None, *, now_ts: float | None = None
 ) -> tuple[FleetAlert, ...]:
@@ -334,20 +348,13 @@ def sync_hostile_lifecycle_on_record(
             )
             existing = hl.active_attacks.get(wkey)
             if existing is None:
-                rec = WatchedAttackRecord(
-                    key=wkey,
-                    alert=alert,
-                    target_pids=target_pids,
-                    target_coords=target_coords,
-                    first_seen_ts=eff_now,
-                    last_seen_ts=eff_now,
-                    arrival_ts=eff_arr,
-                )
+                rec = WatchedAttackRecord(wkey, alert, target_pids, target_coords, eff_now, eff_now, eff_arr)
                 hl.active_attacks[wkey] = rec
+                atk_src = redact_text(str(alert.attacker or "unknown"))
                 events_to_log.append(
                     (
                         "hostile_alert_detected",
-                        f"Hostile attack detected -> [{target_coords or '?'}] by {redact_text(str(alert.attacker or 'unknown'))}",
+                        f"Hostile attack detected -> [{target_coords or '?'}] by {atk_src}",
                         alert_details_base(rec),
                     )
                 )

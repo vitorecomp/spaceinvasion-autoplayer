@@ -28,4 +28,23 @@ class GateLedgerEventData:
     last_executed_action_kinds: list[str] = field(default_factory=list, metadata=OPT)
 
 
-__all__ = ["GateLedgerEventData"]
+@dataclass(frozen=True)
+class GateProbationData:
+    """Active post-gate probation status surfaced in `/bot_status` and `/dashboard`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    active: bool = field(default=False, metadata=OPT)
+    enabled: bool = field(default=True, metadata=OPT)
+    minutes: int = field(default=45, metadata=OPT)
+    cleared_ts: float | None = field(default=None, metadata=OPT)
+    until_ts: float | None = field(default=None, metadata=OPT)
+    until_hhmm_utc: str = field(default="", metadata=OPT)
+    remaining_seconds: float = field(default=0.0, metadata=OPT)
+    elapsed_seconds: float | None = field(default=None, metadata=OPT)
+    label: str = field(default="", metadata=OPT)
+    reason: str = field(default="", metadata=OPT)
+    hostile_override_planet_ids: list[int] = field(default_factory=list, metadata=OPT)
+
+
+__all__ = ["GateLedgerEventData", "GateProbationData"]

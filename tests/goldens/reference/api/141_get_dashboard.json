@@ -62,6 +62,7 @@
     "galaxy_scan_refresh_pct": 0,
     "galaxy_sweep_interval_seconds": 270,
     "galaxy_sweep_pages": 100,
+    "gate_probation_minutes": 45,
     "harvest_floor_r_hi_share": 0.0,
     "harvest_floor_raid_share": 0.0,
     "home_galaxy_block_interval_minutes": 5.0,
@@ -464,6 +465,7 @@
     "galaxy_scan_refresh_pct": 0,
     "galaxy_sweep_interval_seconds": 270,
     "galaxy_sweep_pages": 100,
+    "gate_probation_minutes": 45,
     "harvest_floor_r_hi_share": 0.0,
     "harvest_floor_raid_share": 0.0,
     "home_galaxy_block_interval_minutes": 5.0,
@@ -1659,8 +1661,25 @@
   "bot_control": {
    "captcha_blocked": false,
    "captcha_message": null,
+   "gate_probation": {
+    "active": false,
+    "cleared_ts": null,
+    "elapsed_seconds": null,
+    "enabled": true,
+    "hostile_override_planet_ids": [
+     20001
+    ],
+    "label": "",
+    "minutes": 45,
+    "reason": "",
+    "remaining_seconds": 0.0,
+    "until_hhmm_utc": "",
+    "until_ts": null
+   },
+   "last_gate_cleared_ts": null,
    "mode_override": null,
-   "paused": false
+   "paused": false,
+   "seconds_since_gate_cleared": null
   },
   "browser_restart": {
    "all_conditions_hold": false,
@@ -6384,6 +6403,7 @@
    "galaxy_scan_refresh_pct": 0,
    "galaxy_sweep_interval_seconds": 270,
    "galaxy_sweep_pages": 100,
+   "gate_probation_minutes": 45,
    "harvest_floor_r_hi_share": 0.0,
    "harvest_floor_raid_share": 0.0,
    "home_galaxy_block_interval_minutes": 5.0,

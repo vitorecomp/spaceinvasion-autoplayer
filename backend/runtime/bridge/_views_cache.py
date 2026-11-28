@@ -15,6 +15,10 @@ from backend.planner.heuristics import plan_actions, plan_fleet_and_attack_actio
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
+from backend.runtime.bridge._gate_probation import (
+    build_bot_control_probation_fields,
+    is_ctx_gate_probation_active,
+)
 from backend.runtime.bridge._helpers import sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import (
     dashboard_state_sig,
@@ -100,6 +104,7 @@ def _build_plan_cache_key(
         tuple(sorted(list(ctx.observed_fleet_slots_by_pid.items()))),
         tuple(sorted(list(ctx.observed_fleet_slots_filled_by_pid.items()))),
         target_blk_sig,
+        is_ctx_gate_probation_active(ctx, now_ts=now_wall),
         plan_actions,
         plan_fleet_and_attack_actions,
         round(float(ctx.transport_realized_utilization), 4),
@@ -382,7 +387,7 @@ def refresh_cached_dashboard_envelope(
     out["health"] = sanitize_json_dict(
         build_dashboard_embedded_health(ctx, port_open=port_open, in_game=in_game, current_url=ctx.last_url)
     )
-    out["bot_control"] = sanitize_finite_json(dict(ctx.bot_control))
+    out["bot_control"] = sanitize_finite_json({**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)})
     out["browser_restart"] = sanitize_finite_json(build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked())))
     if isinstance((raw_prod := out.get("current_hourly_production")), Mapping):
         now_ts = time.time()

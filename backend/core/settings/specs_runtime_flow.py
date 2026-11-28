@@ -42,6 +42,27 @@ COMMANDER_FLOW_SPECS: tuple[SettingSpec, ...] = (
             "allowed. Accepts integers from 0 to 2000 hits."
         ),
     ),
+    SettingSpec(
+        key="gate_probation_minutes",
+        title="Post-Gate Probation Window (Minutes After Clear)",
+        group="runtime",
+        kind="int",
+        default=45,
+        min_value=0,
+        max_value=240,
+        step=5,
+        unit="min",
+        control="number",
+        bounds_label="default: 45 · 0–240 min (0 = off)",
+        summary="Minutes after clearing a gate during which optional sweeps, spying, attacks, harvests, transports, loans, convoys, throttles, and message hygiene wait (0 = off).",
+        mechanics_help=(
+            "After gate_cleared, keep automation in quiet probation for this many minutes so P0 escapes and recalls, "
+            "standing starbase saves, due research starts, and already-payable builds still run as usual while "
+            "optional loops (galaxy sweeps, spying, raids, debris harvests, routine transports, loans, convoys, "
+            "furnace throttles, and message hygiene) wait and filler wake uses the quiet-hours interval (300s). "
+            "An open hostile attack alert overrides probation for that planet. Accepts integers 0 to 240 (0 disables)."
+        ),
+    ),
 )
 
 __all__ = ["COMMANDER_FLOW_SPECS"]
