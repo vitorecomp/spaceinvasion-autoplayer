@@ -177,12 +177,16 @@ def _find_research_with_offer(
             reason="API research command (live verify)",
             executable_now=can_exec,
         )
+    eff_cost = offer.cost
+    if (bool(offer.active) or offer.cost.is_zero()) and not allow_zero_cost:
+        eff_cost, _ = _research_wiki_cost(rkey, nxt_lvl, fallback=offer.cost)
     can_exec = (
         offer.can_research
+        and not bool(offer.active)
         and not res_busy
         and planet.building_level(8) >= 1
         and not missing_prereqs
-        and planet.resources.can_afford(offer.cost)
+        and planet.resources.can_afford(eff_cost)
     )
     if (
         not can_exec
@@ -192,11 +196,11 @@ def _find_research_with_offer(
         and planet.building_level(8) >= 1
         and not missing_prereqs
     ):
-        if "not enough" in (offer.status_text or "").lower() and planet.resources.can_afford(offer.cost):
+        if "not enough" in (offer.status_text or "").lower() and planet.resources.can_afford(eff_cost):
             can_exec = True
         elif planet.planet_id != state.active_planet_id:
             wiki_cost, _ = _research_wiki_cost(rkey, nxt_lvl)
-            live_cost = offer.cost if not offer.cost.is_zero() else wiki_cost
+            live_cost = eff_cost if not eff_cost.is_zero() else wiki_cost
             if (allow_zero_cost or not live_cost.is_zero()) and planet.resources.can_afford(live_cost):
                 return PlannedAction(
                     priority="P2",
@@ -226,8 +230,8 @@ def _find_research_with_offer(
         target_id=offer.research_id,
         target_name=offer.name,
         target_level=offer.target_level,
-        cost=offer.cost,
-        missing=planet.resources.missing(offer.cost),
+        cost=eff_cost,
+        missing=planet.resources.missing(eff_cost),
         reason=reason_txt,
         executable_now=can_exec,
         action_href=offer.research_href if can_exec else None,

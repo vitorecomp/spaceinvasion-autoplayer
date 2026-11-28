@@ -15,6 +15,7 @@ from backend.parsing._economy_upgrades import (
     extract_economy_page_text,
     parse_building_upgrades,
 )
+from backend.parsing._research_cards import build_research_offer_from_card
 from backend.parsing.queues import (
     ABORT_HREF_PREFIX,
     build_active_research_queue_jobs,
@@ -168,47 +169,6 @@ def parse_buildings_page(
     return tuple(offers)
 
 
-_TOTAL_RESEARCH_TIME_RE = re.compile(
-    r"(?:total\s+research\s+time|gesamtforschungszeit)\s*:\s*(?:(\d+)\s*[dt]\s+)?(\d{1,3}):(\d{2}):(\d{2})",
-    re.IGNORECASE | re.ASCII,
-)
-
-
-def _parse_research_total_duration_seconds(card_text: str) -> float | None:
-    m_dur = _TOTAL_RESEARCH_TIME_RE.search(card_text)
-    if not m_dur:
-        return None
-    days = coerce_bounded_int(m_dur.group(1) or 0, 0)
-    hours = coerce_bounded_int(m_dur.group(2), 0)
-    mins = coerce_bounded_int(m_dur.group(3), 0)
-    secs = coerce_bounded_int(m_dur.group(4), 0)
-    total = float(days * 86400 + hours * 3600 + mins * 60 + secs)
-    return total if total > 0.0 else None
-
-
-def _extract_research_card_duration(card: Tag | None, anchor: Tag, rid_num: int) -> float | None:
-    detail_re = re.compile(r"action=internalDetail&type=research&id=(\d+)", re.ASCII)
-    cur: Tag | None = card or anchor
-    for _ in range(8):
-        if not isinstance(cur, Tag):
-            break
-        other_ids = {
-            m.group(1).lstrip("0") or "0"
-            for link in cur.find_all("a", href=True)
-            if isinstance(link, Tag)
-            for m in (detail_re.search(attr_str(link, "href")),)
-            if m
-        }
-        if len(other_ids) > 1:
-            break
-        if other_ids == {str(rid_num)}:
-            dur = _parse_research_total_duration_seconds(tag_text(cur))
-            if dur is not None:
-                return dur
-        cur = cur.parent if isinstance(cur.parent, Tag) else None
-    return None
-
-
 def parse_research_page(
     html: str,
     researches: Mapping[str, int] | None = None,
@@ -216,6 +176,7 @@ def parse_research_page(
     """Parse research cards, costs, active status, and ``researchID`` links from ``internalResearch``."""
     soup = BeautifulSoup(html, "html.parser")
     levels: Mapping[str, int] = researches or {}
+    running_row = parse_running_research_row(html)
     seen_ids: set[int] = set()
     offers: list[ResearchOffer] = []
 
@@ -233,59 +194,8 @@ def parse_research_page(
             continue
         seen_ids.add(rid_num)
         card = _find_item_card_row(anchor, "research", "researchID", rid_num)
-        card_text = tag_text(card) if card is not None else name
-        cost = _parse_cost_from_text(card_text)
-        dur_seconds = _extract_research_card_duration(card, anchor, rid_num)
-        rkey = f"r{rid_num}"
-        cur_lvl = max(0, coerce_bounded_int(levels.get(rkey, 0), 0))
-        target_lvl = cur_lvl + 1
-        res_link = card.select_one(f'a[href*="internalBuildItem"][href*="researchID={rid_num}"]') if card else None
-        card_lower = card_text.lower()
-        is_active = any(tok in card_lower for tok in ("cancel", "abort", "in research"))
-        if isinstance(res_link, Tag):
-            link_text = tag_text(res_link)
-            m_lvl = re.search(r"(\d+)", link_text, re.ASCII)
-            if m_lvl:
-                parsed_tgt = coerce_bounded_int(m_lvl.group(1), -1)
-                if parsed_tgt >= 0:
-                    target_lvl = parsed_tgt
-                    cur_lvl = max(cur_lvl, target_lvl - 1)
-            offers.append(
-                ResearchOffer(
-                    research_id=rid_num,
-                    research_key=rkey,
-                    name=name,
-                    current_level=cur_lvl,
-                    target_level=target_lvl,
-                    cost=cost,
-                    can_research=True,
-                    status_text=link_text,
-                    research_href=attr_opt_str(res_link, "href"),
-                    active=is_active,
-                    duration_seconds=dur_seconds,
-                )
-            )
-        else:
-            status = (
-                "In research"
-                if is_active
-                else ("Not enough resources" if "not enough" in card_lower else "Unavailable")
-            )
-            offers.append(
-                ResearchOffer(
-                    research_id=rid_num,
-                    research_key=rkey,
-                    name=name,
-                    current_level=cur_lvl,
-                    target_level=target_lvl,
-                    cost=cost,
-                    can_research=False,
-                    status_text=status,
-                    research_href=None,
-                    active=is_active,
-                    duration_seconds=dur_seconds,
-                )
-            )
+        cost = _parse_cost_from_text(tag_text(card) if card is not None else name)
+        offers.append(build_research_offer_from_card(card, anchor, rid_num, name, levels, running_row, cost=cost))
     return tuple(offers)
 
 
