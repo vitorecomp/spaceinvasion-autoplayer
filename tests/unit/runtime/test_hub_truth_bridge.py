@@ -648,3 +648,48 @@ def test_live_nested_escape_rows_and_active_queue_guard_keep_stock_and_binding_n
         assert landed_stock_u["kryptonite"] == pytest.approx(base_stock_u["kryptonite"], abs=0.2)
     finally:
         bridge.close()
+
+
+def test_hub_truth_persists_rolling_24h_trailing_weights(tmp_path: Path) -> None:
+    """`refresh_hub_truth_for_ctx` keeps rolling 24h max `trailing_weights` and expires samples > 24h old."""
+    bridge = _make_bridge(tmp_path, _cfg())
+    try:
+        t0 = BASE_TS
+        live_k_bind = _seed_hub_history(bridge, t0, hours=12, with_airborne_save=False)
+        res_k = refresh_hub_truth_for_ctx(bridge.ctx, live_k_bind, now_mono=20_000.0)
+        assert res_k is not None
+        assert res_k["binding"] == "kryptonite"
+        tw_k = cast(Mapping[str, float], res_k["trailing_weights"])
+        w_k_at_k_bind = float(cast(Mapping[str, float], res_k["weights"])["kryptonite"])
+        assert tw_k["kryptonite"] == pytest.approx(w_k_at_k_bind, abs=1e-6)
+        assert w_k_at_k_bind > 0.5
+
+        # Flip hub stock so Metal binds sharply -> after 60m hold clears, live w_K drops,
+        # while 24h trailing_weights still preserves the earlier high w_K!
+        m_bind_1 = replace(
+            live_k_bind,
+            timestamp=live_k_bind.timestamp + 60.0,
+            planets=(
+                replace(live_k_bind.planets[0], resources=Resources(100_000, 100_000, 45_000_000, 45_000_000)),
+                live_k_bind.planets[1],
+            ),
+        )
+        refresh_hub_truth_for_ctx(bridge.ctx, m_bind_1, now_mono=20_020.0)
+        m_bind_2 = replace(m_bind_1, timestamp=m_bind_1.timestamp + 3_600.0)
+        res_m = refresh_hub_truth_for_ctx(bridge.ctx, m_bind_2, now_mono=20_040.0)
+        assert res_m is not None
+        assert res_m["binding"] == "metal"
+        w_m = cast(Mapping[str, float], res_m["weights"])
+        tw_m = cast(Mapping[str, float], res_m["trailing_weights"])
+        assert w_m["kryptonite"] < 0.25
+        assert tw_m["kryptonite"] == pytest.approx((w_k_at_k_bind + float(w_m["kryptonite"])) / 2.0, abs=1e-4)
+        assert tw_m["kryptonite"] > 0.5
+
+        # Advance > 24h past the K-binding sample -> expired from rolling window, trailing w_K decays!
+        m_bind_old = replace(m_bind_2, timestamp=live_k_bind.timestamp + 25.0 * HOUR_S)
+        res_old = refresh_hub_truth_for_ctx(bridge.ctx, m_bind_old, now_mono=20_060.0)
+        assert res_old is not None
+        tw_old = cast(Mapping[str, float], res_old["trailing_weights"])
+        assert tw_old["kryptonite"] < 0.25
+    finally:
+        bridge.close()

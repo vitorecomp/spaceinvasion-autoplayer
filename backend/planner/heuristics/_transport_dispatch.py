@@ -4,11 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from backend.combat.cargo import (
-    fleet_cargo_capacity,
-    pack_transport_cargo,
-    select_transport_ships,
-)
+from backend.combat.cargo import fleet_cargo_capacity, pack_transport_cargo, select_transport_ships
 from backend.combat.flight import (
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
@@ -19,16 +15,9 @@ from backend.core import catalog
 from backend.core.model import GameState, PlanetState, Resources
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER, TRANSPORT_HULL_ORDER, spare_fill_hulls
 from backend.planner.eta import estimate_planet_hourly_economy
-from backend.planner.heuristics._common import (
-    _safe_strategy_float,
-    _safe_strategy_int,
-    _safe_strategy_str,
-)
+from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._end_date import arrives_before_end
-from backend.planner.heuristics._rubble_fleet_avail import (
-    should_withhold_recycler_for_rubble,
-    solve_transport_topup,
-)
+from backend.planner.heuristics._rubble_fleet_avail import should_withhold_recycler_for_rubble, solve_transport_topup
 from backend.planner.heuristics._transport_helpers import (
     _dest_free_for_demand,
     _DonorPools,
@@ -305,19 +294,20 @@ def _top_up_trip_cargo(
     fuel_reserve: int,
     state: GameState | None = None,
     ready_rubble_rph: Mapping[int, float] | None = None,
+    skip_spice: bool = False,
 ) -> tuple[Resources, dict[str, int], int, int]:
     """Pass 2: top up a planned transport with remaining spare donor resources."""
-    cargo = trip.cargo
-    chosen_ships = trip.chosen_ships
+    cargo, chosen_ships = trip.cargo, trip.chosen_ships
     orig_cargo_tot = cargo.pig_iron + cargo.metal + cargo.kryptonite + cargo.spice
     d_pid = trip.donor.planet_id
     d_rem_ships = pools.ships_rem.get(d_pid, {})
     d_rem_surp = pools.surplus_rem.get(d_pid, [0, 0, 0, 0])
-    if sum(d_rem_surp) <= 0:
+    eff_spice_surp = 0 if skip_spice else d_rem_surp[3]
+    if d_rem_surp[0] + d_rem_surp[1] + d_rem_surp[2] + eff_spice_surp <= 0:
         return cargo, chosen_ships, orig_cargo_tot, 0
 
     avail_ships = spare_fill_hulls(chosen_ships, d_rem_ships)
-    rem_surp_res = Resources(d_rem_surp[0], d_rem_surp[1], d_rem_surp[2], d_rem_surp[3])
+    rem_surp_res = Resources(d_rem_surp[0], d_rem_surp[1], d_rem_surp[2], eff_spice_surp)
     topped, new_ships, topped_tot = solve_transport_topup(
         cargo=cargo,
         need_res=trip.need_res,
