@@ -172,6 +172,14 @@ class GameBrowserClient(ClientCompatMixin):
         self._state.last_home_daily_bonus_present = value
 
     @property
+    def last_home_daily_bonus_info(self) -> dict[str, object] | None:
+        return self._state.last_home_daily_bonus_info
+
+    @last_home_daily_bonus_info.setter
+    def last_home_daily_bonus_info(self, value: dict[str, object] | None) -> None:
+        self._state.last_home_daily_bonus_info = value
+
+    @property
     def last_observed_urplasma_balance(self) -> int | None:
         return self._state.last_observed_urplasma_balance
 

@@ -239,11 +239,11 @@ def _validate_single_setting(spec: SettingSpec, raw: object, *, strict_bools: bo
     if spec.kind == "str":
         if spec.key == "operator_quiet_hours_utc":
             return _normalize_quiet_hours_setting(raw)
-        if spec.key == "account_end_utc":
+        if spec.key in ("account_end_utc", "transmitter_hold_deadline_utc"):
             if raw is None or raw == "":
                 return ""
             try:
-                return normalize_account_end_utc(raw, strict=True)
+                return normalize_account_end_utc(raw, strict=True, field_name=spec.key)
             except ValueError as exc:
                 raise SettingsValidationError(spec.key, str(exc)) from exc
         if raw is None:

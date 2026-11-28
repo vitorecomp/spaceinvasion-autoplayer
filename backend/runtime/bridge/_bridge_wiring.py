@@ -41,8 +41,9 @@ def _wire_state_and_planning(
     def _sync_spio_hook(client: GameBrowserClient, state: GameState, priority: str) -> int:
         return intel_sync.sync_spio_if_unread(client, state, priority=priority)
 
-    def _on_note_daily_bonus(present: bool) -> None:
-        ledgers.note_daily_login_bonus_seen_locked(present)
+    def _on_note_daily_bonus(present: bool, *, daily_info: object = None) -> None:
+        info = daily_info if isinstance(daily_info, Mapping) else None
+        ledgers.note_daily_login_bonus_seen_locked(present, daily_info=info)
 
     def _on_note_building_upgrades(upgrades: Mapping[str, object] | Mapping[int, dict[str, object]]) -> None:
         ledgers.record_building_upgrades_observed_locked(upgrades)

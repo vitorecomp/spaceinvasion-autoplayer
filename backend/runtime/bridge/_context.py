@@ -136,6 +136,7 @@ class BridgeContext:
         self.last_tutorial_escape_capture_sig: str = ""
         self.last_recorded_state_obj: GameState | None = None
         self.active_planet_confirmed: bool = False
+        self.transmitter_boot_page_synced: bool = False
         self.last_research_sync_at: float = 0.0
         self.last_research_sync_sig: tuple[int, tuple[tuple[str, int], ...], bool] | None = None
         self.research_offers_stale: bool = False

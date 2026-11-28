@@ -115,7 +115,7 @@ def persist_galaxy_slots_for_ctx(
             ):
                 ctx.target_blocks.pop(norm_sc, None)
         if refresh_targets:
-            state_cache.refresh_raid_targets_locked(limit=250)
+            state_cache.refresh_raid_targets_locked(limit=None)
         return saved
     return _persist_galaxy_slots_in_memory(ctx, state_cache, slots)
 

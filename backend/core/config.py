@@ -136,6 +136,7 @@ class StrategyConfig:
     allow_colonize: bool = False
     allow_transport: bool = False
     allow_transmitter: bool = False
+    transmitter_hold_deadline_utc: str = "2026-12-06T22:59Z"
     allow_free_building_upgrades: bool = False
     allow_synth_nodes: bool = False
     space_pass_status_enabled: bool = True
@@ -328,10 +329,15 @@ def _coerce_setting_from_spec(spec: SettingSpec, raw_val: object) -> object:
                 return normalize_quiet_hours_utc(raw_val)
             except ValueError:
                 return str(spec.default)
-        if spec.key == "account_end_utc":
+        if spec.key in ("account_end_utc", "transmitter_hold_deadline_utc"):
             from backend.core.account_end import normalize_account_end_utc
 
-            return normalize_account_end_utc(raw_val, strict=False)
+            return normalize_account_end_utc(
+                raw_val,
+                strict=False,
+                field_name=spec.key,
+                default=str(spec.default),
+            )
         return str(raw_val).strip() if isinstance(raw_val, str) else str(spec.default)
     if spec.kind in ("int", "planet_id"):
         default_i = int(spec.default) if isinstance(spec.default, int) else 0

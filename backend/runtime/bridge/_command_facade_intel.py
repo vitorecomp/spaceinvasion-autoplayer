@@ -61,8 +61,10 @@ class _CommandFacadeIntelMixin:
     ) -> None:
         self._ledgers.record_observed_fleet_slots_locked(planet, available, filled=filled, state=state)
 
-    def note_daily_login_bonus_seen_locked(self, *, present: bool) -> None:
-        self._ledgers.note_daily_login_bonus_seen_locked(present)
+    def note_daily_login_bonus_seen_locked(
+        self, *, present: bool, daily_info: Mapping[str, object] | None = None
+    ) -> None:
+        self._ledgers.note_daily_login_bonus_seen_locked(present, daily_info=daily_info)
 
     def get_transmitter_status_locked(self) -> dict[str, object]:
         return self._ledgers.get_transmitter_status_locked()

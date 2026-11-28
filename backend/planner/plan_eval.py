@@ -20,6 +20,7 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import summarize_event_rubble
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.planner._plan_eval_rubble import summarize_rubble_harvest
 from backend.planner.heuristics._hub_convoy import summarize_hub_convoy
 from backend.planner.heuristics._hub_lender import summarize_hub_lender
 from backend.planner.heuristics._raid_cargo import summarize_raid_cargo
@@ -260,6 +261,7 @@ def build_plan_eval_sample(
     now_ts: float | None = None,
     alien_status: Mapping[str, object] | None = None,
     plan_result: Mapping[str, object] | None = None,
+    debris_query_stats: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Build one plan evaluation sample: `totals` (typed columns), `empire` and `colonies` (JSON).
 
@@ -307,6 +309,14 @@ def build_plan_eval_sample(
         "slot_yardstick": summarize_slot_yardstick(state, config, fleet_slot_limits=slot_limits).empire.to_dict(),
         "event_rubble": summarize_event_rubble(state, config, now_ts=now_ts),
         "escape_reserve": {"station": summarize_escape_reserve_stations(actions)},
+        "rubble_harvest": summarize_rubble_harvest(
+            state,
+            config,
+            actions=actions,
+            fleet_slot_limits_map=slot_limits,
+            debris_query_stats=debris_query_stats,
+            now_ts=now_ts,
+        ),
         "starbases": summarize_starbases(state, config, now_ts=now_ts),
         "starbase_shipyards": summarize_starbase_shipyards(state, config, existing_plan=actions),
         "alien": summarize_alien_for_plan_eval(alien_status, now_ts=now_ts),

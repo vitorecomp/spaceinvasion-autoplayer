@@ -192,6 +192,7 @@ def rank_and_filter_raid_targets(
     spacia_prior, yellow_prior = compute_unspied_loot_priors(rows, plunder_percent=plunder_pct)
     ranked_rows: list[tuple[tuple[int, float, float, str], dict[str, object]]] = []
     seen_coords: set[str] = set()
+    origin_set = {nc for c in origin_coords if (nc := normalize_coords(str(c or "")))}
     max_out = max(60.0, float(max_outbound_seconds))
 
     for raw in rows:
@@ -200,10 +201,21 @@ def rank_and_filter_raid_targets(
         nc = normalize_coords(str(raw.get("coords") or raw.get("target_coords") or ""))
         if not nc or nc in seen_coords:
             continue
+        has_debris = bool(raw.get("has_debris", False))
+        is_own = bool(raw.get("is_own_planet", False)) or (nc in origin_set)
+        if is_own:
+            if include_debris and has_debris:
+                seen_coords.add(nc)
+                _, rt_s = min_flight_times_seconds(origin_coords, nc, ships={"s11": 1}, researches=researches)
+                deb_tot = safe_int(raw.get("debris_total"), 0)
+                deb_rph = estimate_resource_per_hour(deb_tot if deb_tot > 0 else 25_000, rt_s)
+                item = dict(raw)
+                item["is_own_planet"] = True
+                ranked_rows.append(((1, -deb_rph, rt_s, nc), item))
+            continue
         is_spacia = bool(raw.get("is_spacia", False))
         color = str(raw.get("status_color") or "").strip().lower()
         is_inactive = bool(raw.get("is_inactive", False)) or color == "yellow"
-        has_debris = bool(raw.get("has_debris", False))
         is_free = color == "free" or (
             not str(raw.get("owner") or "").strip()
             and (raw.get("uninhabited_fields") is not None or raw.get("colonize_max_fields") is not None)
@@ -224,7 +236,9 @@ def rank_and_filter_raid_targets(
             if include_debris and has_debris:
                 seen_coords.add(nc)
                 _, rt_s = min_flight_times_seconds(origin_coords, nc, ships={"s11": 1}, researches=researches)
-                ranked_rows.append(((1, 0.0, rt_s, nc), dict(raw)))
+                deb_tot = safe_int(raw.get("debris_total"), 0)
+                deb_rph = estimate_resource_per_hour(deb_tot if deb_tot > 0 else 25_000, rt_s)
+                ranked_rows.append(((1, -deb_rph, rt_s, nc), dict(raw)))
             elif spied:
                 seen_coords.add(nc)
                 _, rt_s = min_flight_times_seconds(origin_coords, nc, ships=raid_ships, researches=researches)

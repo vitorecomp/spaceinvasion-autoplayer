@@ -242,13 +242,14 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
             normalize_quiet_hours_utc(raw_cfg["operator_quiet_hours_utc"])
         except ValueError as exc:
             raise ApiRequestError(str(redact_api_payload(exc)), field="operator_quiet_hours_utc") from exc
-    if "account_end_utc" in raw_cfg:
-        raw_end = raw_cfg["account_end_utc"]
-        if raw_end not in (None, ""):
-            try:
-                normalize_account_end_utc(raw_end, strict=True)
-            except ValueError as exc:
-                raise ApiRequestError(str(redact_api_payload(exc)), field="account_end_utc") from exc
+    for date_key in ("account_end_utc", "transmitter_hold_deadline_utc"):
+        if date_key in raw_cfg:
+            raw_end = raw_cfg[date_key]
+            if raw_end not in (None, ""):
+                try:
+                    normalize_account_end_utc(raw_end, strict=True, field_name=date_key)
+                except ValueError as exc:
+                    raise ApiRequestError(str(redact_api_payload(exc)), field=date_key) from exc
     for key, (lo, hi, allow_none) in _CONFIG_INT_SPECS.items():
         if key in raw_cfg:
             validate_strict_int(key, raw_cfg[key], min_val=lo, max_val=hi, allow_none=allow_none)

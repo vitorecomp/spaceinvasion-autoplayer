@@ -51,6 +51,16 @@ def enrich_raid_target_rows(
                 item["blocked_until_ts"] = round(float(mem_until), 3)
                 item["block_reason"] = bounded_api_str(mem_reason, default="")
         item["has_debris"] = bool(item.get("has_debris", False))
+        deb_override = ctx.galaxy_debris_amounts.get(coords) if (coords and item["has_debris"]) else None
+        if isinstance(deb_override, Mapping):
+            dp = max(0, safe_api_int(deb_override.get("pig_iron"), 0))
+            dm = max(0, safe_api_int(deb_override.get("metal"), 0))
+            dk = max(0, safe_api_int(deb_override.get("kryptonite"), 0))
+            ds = max(0, safe_api_int(deb_override.get("spice"), 0))
+            if dp + dm + dk + ds > 0:
+                item["debris_pig_iron"], item["debris_metal"] = dp, dm
+                item["debris_kryptonite"], item["debris_spice"] = dk, ds
+                item["debris_total"] = game_data.cap_json_int(dp + dm + dk + ds)
         item["blocked_until_ts"] = safe_api_float(item.get("blocked_until_ts", 0.0))
         item["block_reason"] = bounded_api_str(item.get("block_reason") or "", default="")
         item["bash_hits"] = game_data.cap_json_int(safe_api_int(item.get("bash_hits", 0)))
@@ -131,8 +141,15 @@ def load_ranked_raid_targets_for_ctx(
         spy_rows = db.get_spy_targets(limit=eff_limit)
     merged: list[dict[str, object]] = []
     seen_coords: set[str] = set()
+    origins, ref_ships = raid_origins_and_reference_ships(state)
+    researches = state.researches if state is not None else None
+    specs = state.specs if state is not None else None
     if debris_limit > 0:
-        for drow in db.get_active_debris_targets(origin_coords=own_coords, limit=debris_limit, include_own=False):
+        debris_rows, deb_stats = db.get_active_debris_targets_with_stats(
+            origin_coords=own_coords, researches=researches, limit=debris_limit, include_own=True
+        )
+        ctx.plan_eval.debris_query_stats = deb_stats.to_dict()
+        for drow in debris_rows:
             if not isinstance(drow, Mapping):
                 continue
             nc = normalize_coords(str(drow.get("coords") or drow.get("target_coords") or ""))
@@ -149,9 +166,6 @@ def load_ranked_raid_targets_for_ctx(
             seen_coords.add(nc)
         merged.append(dict(srow))
     enriched = enrich_raid_target_rows(ctx, merged)
-    origins, ref_ships = raid_origins_and_reference_ships(state)
-    researches = state.researches if state is not None else None
-    specs = state.specs if state is not None else None
     return rank_and_filter_raid_targets(
         enriched,
         origin_coords=origins,

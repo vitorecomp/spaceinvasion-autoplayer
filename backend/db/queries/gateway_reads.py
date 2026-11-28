@@ -223,15 +223,16 @@ def query_active_debris_targets_raw(
     session: Session,
     *,
     include_own: bool = False,
-    limit: int = 2000,
+    limit: int | None = None,
 ) -> tuple[SpyTargetRecord, ...]:
     """Return active `has_debris = 1` targets ordered newest-scanned first for debris-enriched ranking."""
     stmt = select(SpyTarget).where(SpyTarget.merged_into == "", SpyTarget.has_debris == 1)
     if not include_own:
         stmt = stmt.where(SpyTarget.is_own_planet == 0)
-    rows = (
-        session.execute(stmt.order_by(SpyTarget.last_scanned_ts.desc()).limit(clamp_limit(limit, 2000))).scalars().all()
-    )
+    ordered = stmt.order_by(SpyTarget.last_scanned_ts.desc())
+    if limit is not None:
+        ordered = ordered.limit(clamp_limit(limit, 2000))
+    rows = session.execute(ordered).scalars().all()
     return tuple(spy_target_to_dto(r) for r in rows)
 
 
@@ -327,6 +328,21 @@ def query_recent_executed_action_kinds(session: Session, *, limit: int = 5) -> t
     return tuple(sanitize_text(r[0], max_len=64) for r in rows if isinstance(r[0], str) and r[0].strip())
 
 
+def query_latest_shop_claim_free_ts(session: Session) -> float:
+    """Return `ts` of the newest executed non-dry-run `SHOP_CLAIM_FREE` action, or `0.0`."""
+    raw = session.execute(
+        select(ActionHistory.ts)
+        .where(
+            ActionHistory.kind == "SHOP_CLAIM_FREE",
+            ActionHistory.executed == 1,
+            ActionHistory.dry_run == 0,
+        )
+        .order_by(ActionHistory.ts.desc(), ActionHistory.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return round(max(0.0, to_float(raw, 0.0)), 3)
+
+
 def query_latest_runtime_event(
     session: Session,
     *,
@@ -360,6 +376,7 @@ __all__ = [
     "query_latest_assistant_pack_claim_ts",
     "query_latest_own_researches_and_nick",
     "query_latest_runtime_event",
+    "query_latest_shop_claim_free_ts",
     "query_needs_loot_recycle_backfill",
     "query_recent_executed_action_kinds",
     "query_recent_raids_for_bash",

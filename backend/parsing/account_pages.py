@@ -10,6 +10,16 @@ from bs4 import BeautifulSoup, Tag
 
 from backend.core.coercion import cap_json_int, coerce_int
 from backend.parsing._common import attr_opt_str, attr_str, safe_text, tag_text
+from backend.parsing._transmitter_extras import (
+    empty_transmitter_result,
+    extract_primary_tab_spins,
+    extract_visible_text_excluding_history,
+    parse_transmitter_expiry_ts,
+    parse_transmitter_gift_pool,
+    parse_transmitter_history,
+    parse_visible_transmitter_multiplier,
+    resolve_transmitter_pool_flags,
+)
 from backend.parsing.models import JsonObject
 
 _IDT_FREE_SPINS_JS_RE = re.compile(r"\b_freeSpins\s*=\s*(\d+)", re.ASCII)
@@ -63,46 +73,11 @@ _UNIVERSE_RESEARCH_ALIASES: dict[str, str] = {
 }
 
 
-def _empty_transmitter_result() -> JsonObject:
-    return {
-        "has_form": False,
-        "free_spins": 0,
-        "charges": 0,
-        "idt_src": 1,
-        "play_count": 1,
-        "auto_add_spin": False,
-        "has_urplasma_cost": False,
-        "button_label": "",
-        "free_src_href": None,
-        "needs_src_switch_to_free": False,
-        "can_activate_free": False,
-        "latest_reward": "",
-        "latest_date": "",
-    }
-
-
-def _parse_transmitter_history(soup: BeautifulSoup) -> tuple[str, str]:
-    for tbl in soup.find_all("table"):
-        if not isinstance(tbl, Tag):
-            continue
-        rows = [tr for tr in tbl.find_all("tr") if isinstance(tr, Tag)]
-        if len(rows) < 2:
-            continue
-        hdr_txt = tag_text(rows[0]).lower()
-        if not any(tok in hdr_txt for tok in ("winning", "gewinn", "free activation", "freidreh")):
-            continue
-        for tr in rows[1:]:
-            cells = [tag_text(td) for td in tr.find_all("td") if isinstance(td, Tag)]
-            if len(cells) >= 2 and cells[0] and cells[0] != "---" and cells[1] and cells[1] != "---":
-                return cells[0][:64], cells[1][:160]
-    return "", ""
-
-
 def parse_transmitter_page(html: object) -> JsonObject:
     """Parse ``action=internalTransmitter`` HTML with strict zero-Urplasma free-spin safety checks."""
     raw_html = safe_text(html) if html is not None else ""
     if not raw_html:
-        return _empty_transmitter_result()
+        return empty_transmitter_result()
 
     soup = BeautifulSoup(raw_html, "html.parser")
     tm_form = soup.find(id="tm.form")
@@ -141,38 +116,56 @@ def parse_transmitter_page(html: object) -> JsonObject:
     )
     btn_low = btn_text.lower()
     has_free_label = any(tok in btn_low for tok in _IDT_FREE_LABEL_TOKENS)
-    has_urplasma_cost = (
-        has_urplasma_icon
-        or "urplasma" in btn_low
-        or "activate for" in btn_low
-        or "aktivieren für" in btn_low
-        or "aktivieren fuer" in btn_low
-        or idt_src == 3
+    has_price_text = bool(
+        re.search(r"\b(?:activate\s+for|aktivieren\s+f[uü]r)\b|\b\d+\s*(?:up|urplasma)\b", btn_low)
+    ) or bool(re.search(r"\b\d+\b", btn_low) and not has_free_label)
+    has_urplasma_cost = has_urplasma_icon or "urplasma" in btn_low or has_price_text or idt_src == 3
+    latest_date, latest_reward = parse_transmitter_history(soup)
+    gift_spins, gift_src_id, gift_src_href = parse_transmitter_gift_pool(soup, raw_html)
+    vis_text = extract_visible_text_excluding_history(soup)
+    yield_mult = parse_visible_transmitter_multiplier(soup)
+    expiry_ts = parse_transmitter_expiry_ts(vis_text)
+    total_free, src_allowed, need_switch = resolve_transmitter_pool_flags(
+        soup,
+        has_form=form_tag is not None,
+        idt_src=idt_src,
+        free_spins=free_spins,
+        gift_spins=gift_spins,
+        gift_src_id=gift_src_id,
+        free_src_href=free_src_href,
+        gift_src_href=gift_src_href,
     )
-    latest_date, latest_reward = _parse_transmitter_history(soup)
+    primary_tab = extract_primary_tab_spins(soup)
+    charges_out = free_spins if idt_src == 1 else (primary_tab if primary_tab is not None else max(0, charges))
+    active_tab_free = (
+        gift_spins if (gift_src_id is not None and idt_src == gift_src_id) else (free_spins if idt_src == 1 else 0)
+    )
     return {
         "has_form": form_tag is not None,
-        "free_spins": free_spins,
-        "charges": max(0, charges),
+        "free_spins": total_free,
+        "charges": charges_out,
+        "gift_spins": gift_spins,
+        "gift_src_id": gift_src_id,
+        "gift_src_href": gift_src_href,
         "idt_src": idt_src,
         "play_count": play_count,
         "auto_add_spin": auto_add_spin,
         "has_urplasma_cost": has_urplasma_cost,
         "button_label": btn_text[:160],
         "free_src_href": free_src_href,
-        "needs_src_switch_to_free": bool(
-            form_tag is not None and free_spins >= 1 and idt_src != 1 and free_src_href is not None
-        ),
+        "needs_src_switch_to_free": need_switch,
         "can_activate_free": bool(
             form_tag is not None
             and submit_tag is not None
-            and free_spins >= 1
-            and idt_src == 1
+            and active_tab_free >= 1
+            and src_allowed
             and play_count == 1
             and not auto_add_spin
             and not has_urplasma_cost
             and has_free_label
         ),
+        "yield_multiplier": yield_mult,
+        "expiry_ts": expiry_ts,
         "latest_reward": latest_reward,
         "latest_date": latest_date,
     }
@@ -203,6 +196,7 @@ def parse_daily_login_bonus(html: object) -> JsonObject:
             "default_tpid": None,
             "consecutive_day": None,
             "grants_free_transmitter": False,
+            "yield_multiplier": 1,
         }
 
     soup = BeautifulSoup(raw_html, "html.parser")
@@ -251,6 +245,7 @@ def parse_daily_login_bonus(html: object) -> JsonObject:
     grants_free_transmitter = present and (
         "transmitter" in low_body or "freidreh" in low_body or "payment/transmitter.png" in low_html
     )
+    yield_mult = parse_visible_transmitter_multiplier(soup) if present else 1
     return {
         "present": present,
         "button_label": tag_text(trigger_el)[:120] if trigger_el is not None else "",
@@ -259,6 +254,7 @@ def parse_daily_login_bonus(html: object) -> JsonObject:
         "default_tpid": default_tpid,
         "consecutive_day": consecutive_day,
         "grants_free_transmitter": grants_free_transmitter,
+        "yield_multiplier": yield_mult,
     }
 
 
