@@ -1,0 +1,59 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "inventory_inspect"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": "internalEconomy",
+  "action_recorded": true,
+  "alien_bonus_stock": {
+   "capacity_max": 10,
+   "capacity_text": "Capacity 0/10",
+   "capacity_used": 0,
+   "empty_text": "no alien bonus items in inventory",
+   "heading": "alien bonus stock",
+   "kind": "alien_bonus",
+   "rows": []
+  },
+  "cleanup_error": "",
+  "cleanup_method": "frame_reload",
+  "cleanup_ok": true,
+  "command": "inventory_inspect",
+  "critical_alert": false,
+  "eco_overview": {
+   "event_left": null,
+   "found": true,
+   "global_time": 60,
+   "prod_left": null,
+   "raw_redacted_js": "SI_TPL.ecoOverview={globalTime:60,sid:\"REDACTED\",prodLeft:null,eventLeft:null}"
+  },
+  "enemy_spy_watch_active": false,
+  "html_bytes": 4524,
+  "message": "Inspected Bonus Inventory cleanly (rows=0, multi_production=0, alien_bonus=0, cleanup=frame_reload, planet_switch_verified=True (20001->20002->20001)).",
+  "multi_production_stock": {
+   "capacity_max": 10,
+   "capacity_text": "Capacity 0/10",
+   "capacity_used": 0,
+   "empty_text": "no multi productions available",
+   "heading": "multi production stock",
+   "kind": "multi_production",
+   "rows": []
+  },
+  "notification_id": 1,
+  "ok": true,
+  "panel_html": "<div class=\"menu-panel is-open is-visible\" id=\"setting-multi\" style=\"display: block;\"><center><div><div>multi production stock <span>Capacity 0/10</span></div><div>no multi productions available</div></div><div><div>alien bonus stock <span>Capacity 0/10</span></div><div>no alien bonus items in inventory</div></div></center></div>",
+  "panel_text": "multi production stock Capacity 0/10 no multi productions available alien bonus stock Capacity 0/10 no alien bonus items in inventory",
+  "planet_switch_verified": true,
+  "raw_redacted_html": "<html><body><table cellpadding=\"0\" cellspacing=\"0\" onmouseout=\"document.getElementById('planet-chooser').style.display='none';\" onmouseover=\"document.getElementById('planet-chooser').style.display='block';\" style=\"width:180px;\"><tbody><tr><td><div class=\"ecoshadow chat_background\"> 03:120:07 Golden Prime </div></td></tr><tr><td><div style=\"position:relative;\"><div class=\"ecoshadow\" id=\"planet-chooser\" style=\"position:absolute;z-index:99;display:none;\"><table><tbody><tr style=\"cursor:pointer;\"><td onclick=\"location.href='indexInternal.es?action=internalEconomy&amp;newPlanet=20001&amp;sid=REDACTED';\">[03:120:07] Golden Prime</td></tr><tr style=\"cursor:pointer;\"><td onclick=\"location.href='indexInternal.es?action=internalEconomy&amp;newPlanet=20002&amp;sid=REDACTED';\">[03:120:11] Golden Forge</td></tr><tr style=\"cursor:pointer;\"><td onclick=\"location.href='indexInternal.es?action=internalEconomy&amp;newPlanet=20003&amp;sid=REDACTED';\">[03:121:04] Golden Outpost</td></tr></tbody></table></div></div></td></tr></tbody></table><div style=\"display:none;\"><form name=\"fselect\" style=\"display:inline\"><select name=\"planet\" onchange=\"location.href=this.options[this.selectedIndex].value;\"><option selected=\"selected\" value=\"indexInternal.es?action=internalEconomy&amp;newPlanet=20001&amp;sid=REDACTED\">[03:120:07] Golden Prime</option><option value=\"indexInternal.es?action=internalEconomy&amp;newPlanet=20002&amp;sid=REDACTED\">[03:120:11] Golden Forge</option><option value=\"indexInternal.es?action=internalEconomy&amp;newPlanet=20003&amp;sid=REDACTED\">[03:121:04] Golden Outpost</option></select></form></div><script>window.SI_TPL=window.SI_TPL||{};SI_TPL.ecoOverview={globalTime:60,sid:\"REDACTED\",prodLeft:null,eventLeft:null};</script><nav class=\"ecoshadow rows-1\" data-odd=\"\" id=\"spaceinvasion-menu\"><button class=\"menu__item\" data-targetid=\"setting-settings\" data-uid=\"1\">Production Settings</button><button class=\"menu__item is-active\" data-targetid=\"setting-multi\" data-uid=\"4\">Bonus Inventory</button></nav><form action=\"indexInternal.es?action=internalEconomy&amp;sid=REDACTED\" id=\"ress\" method=\"POST\"><select name=\"resource1\"><option selected=\"selected\" value=\"100\">100%</option><option value=\"90\">90%</option><option value=\"80\">80%</option><option value=\"70\">70%</option><option value=\"60\">60%</option><option value=\"50\">50%</option><option value=\"40\">40%</option><option value=\"30\">30%</option><option value=\"20\">20%</option><option value=\"10\">10%</option><option value=\"0\">0%</option></select><select name=\"resource2\"><option selected=\"selected\" value=\"100\">100%</option><option value=\"90\">90%</option><option value=\"80\">80%</option><option value=\"70\">70%</option><option value=\"60\">60%</option><option value=\"50\">50%</option><option value=\"40\">40%</option><option value=\"30\">30%</option><option value=\"20\">20%</option><option value=\"10\">10%</option><option value=\"0\">0%</option></select><select name=\"resource3\"><option selected=\"selected\" value=\"100\">100%</option><option value=\"90\">90%</option><option value=\"80\">80%</option><option value=\"70\">70%</option><option value=\"60\">60%</option><option value=\"50\">50%</option><option value=\"40\">40%</option><option value=\"30\">30%</option><option value=\"20\">20%</option><option value=\"10\">10%</option><option value=\"0\">0%</option></select><select name=\"resource4\"><option selected=\"selected\" value=\"100\">100%</option><option value=\"90\">90%</option><option value=\"80\">80%</option><option value=\"70\">70%</option><option value=\"60\">60%</option><option value=\"50\">50%</option><option value=\"40\">40%</option><option value=\"30\">30%</option><option value=\"20\">20%</option><option value=\"10\">10%</option><option value=\"0\">0%</option></select><select name=\"resource5\"><option selected=\"selected\" value=\"100\">100%</option><option value=\"90\">90%</option><option value=\"80\">80%</option><option value=\"70\">70%</option><option value=\"60\">60%</option><option value=\"50\">50%</option><option value=\"40\">40%</option><option value=\"30\">30%</option><option value=\"20\">20%</option><option value=\"10\">10%</option><option value=\"0\">0%</option></select><input type=\"submit\" value=\"Calculate\"/></form><div class=\"menu-panel is-open is-visible\" id=\"setting-multi\" style=\"display: block;\"><center><div><div>multi production stock <span>Capacity 0/10</span></div><div>no multi productions available</div></div><div><div>alien bonus stock <span>Capacity 0/10</span></div><div>no alien bonus items in inventory</div></div></center></div></body></html>",
+  "redacted_count": 0,
+  "redacted_tokens": [],
+  "rows": [],
+  "seconds_since_last_valid_home_observation": 0.0,
+  "tab": "Bonus Inventory",
+  "warning": ""
+ }
+}

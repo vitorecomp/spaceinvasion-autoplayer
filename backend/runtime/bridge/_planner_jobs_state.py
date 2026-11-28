@@ -252,8 +252,9 @@ def get_active_ai_planner(ctx: BridgeContext) -> dict[str, object] | None:
     if ctx.db is not None:
         tok = ctx.db_total_changes_token()
         ckey = (tok, id(ctx.db)) if tok is not None else None
-        if ckey is not None and ctx.active_ai_cache_key == ckey:
-            return dict(ctx.active_ai_cache) if isinstance(ctx.active_ai_cache, Mapping) else None
+        cached_ai_key, cached_ai_val = ctx.active_ai_cache_key, ctx.active_ai_cache
+        if ckey is not None and cached_ai_key == ckey:
+            return dict(cached_ai_val) if isinstance(cached_ai_val, Mapping) else None
         rec = ctx.db.get_active_ai_planner()
         clean_rec = dict(rec) if isinstance(rec, Mapping) else None
         if ckey is not None:

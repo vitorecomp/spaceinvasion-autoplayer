@@ -20,6 +20,7 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._hostile_battle_events import record_defense_battle_reports_on_ingest
 from backend.runtime.bridge._intel_messages_ops import (
+    delete_known_messages_before_expand,
     delete_persisted_messages_on_page,
     expand_messages_html,
     raise_message_ui_warning_notice,
@@ -312,9 +313,23 @@ def ingest_page_messages_for_ctx(
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.debug("Failed to query known complete server_msg_ids", exc_info=True)
     sync_session_main_window_handle(ctx, client)
-    eff_html = expand_messages_html(
+    pre_deleted, pre_html = delete_known_messages_before_expand(
+        ctx,
         client,
         html,
+        parse_messages_fn=lambda raw: parse_inbox_messages_html(raw, folder_type=folder_type, exclude_coords=excl),
+        is_real_method_fn=is_real_client_method,
+        folder_type=folder_type,
+        known_ids=known_ids,
+        priority=priority,
+        delete_after_persist=delete_after_persist,
+        force_delete=force_delete,
+        now_mono=now_mono,
+        budget=budget,
+    )
+    eff_html = expand_messages_html(
+        client,
+        pre_html if (pre_deleted and pre_html.strip()) else html,
         is_real_method_fn=is_real_client_method,
         folder_type=folder_type,
         known_server_msg_ids=known_ids,
@@ -324,37 +339,25 @@ def ingest_page_messages_for_ctx(
     record_session_main_window_handle(ctx, client)
     messages = parse_inbox_messages_html(eff_html, folder_type=folder_type, exclude_coords=excl)
     page_spy_reports = _extract_page_spy_reports(eff_html, messages, folder_type=folder_type, excl=excl)
-
     # Never persist unexpanded `recycle_report` list-row headers as 0/0/0/0 stubs or clear debris until read.
-    persistable_messages = [
+    persistable = [
         m
         for m in messages
         if bool(m.body_complete)
         or m.category != "recycle_report"
         or (bool(m.server_msg_id) and m.server_msg_id in known_ids)
     ]
-
     persisted_uids: list[str] = []
-    newly_inserted: list[InboxMessage] = list(persistable_messages)
-    if ctx.db is not None and persistable_messages:
-        persisted_uids, newly_inserted = ctx.db.record_game_messages(persistable_messages)
-
+    newly_inserted: list[InboxMessage] = list(persistable)
+    if ctx.db is not None and persistable:
+        persisted_uids, newly_inserted = ctx.db.record_game_messages(persistable)
     reports_to_persist = _select_reports_to_persist(
-        ctx,
-        messages,
-        newly_inserted,
-        page_spy_reports,
-        always_persist_spy=always_persist_spy,
+        ctx, messages, newly_inserted, page_spy_reports, always_persist_spy=always_persist_spy
     )
     if reports_to_persist:
         persist_spy_reports_for_ctx(ctx, state_cache, reports_to_persist, exclude_coords=excl)
-
     _process_newly_inserted_side_effects(
-        ctx,
-        state_cache,
-        newly_inserted,
-        excl=excl,
-        on_transport_delivery_fn=on_transport_delivery_fn,
+        ctx, state_cache, newly_inserted, excl=excl, on_transport_delivery_fn=on_transport_delivery_fn
     )
     deleted, post_html = delete_persisted_messages_on_page(
         ctx,
@@ -373,4 +376,4 @@ def ingest_page_messages_for_ctx(
     )
     raise_message_ui_warning_notice(ctx, client, folder_type=folder_type)
     ingested_count = max(len(reports_to_persist), len(newly_inserted))
-    return (page_spy_reports, ingested_count, deleted, post_html)
+    return (page_spy_reports, ingested_count, bool(pre_deleted or deleted), post_html)

@@ -121,26 +121,73 @@ def inspect_dialog_close_candidates(html: str) -> DialogCloseInspection:
     )
 
 
+def _is_fleet_target_select(sel: Tag) -> bool:
+    for parent in sel.parents:
+        if not isinstance(parent, Tag) or parent.name != "form":
+            continue
+        fname = attr_str(parent, "name").strip().lower()
+        faction = attr_str(parent, "action").strip().lower()
+        if fname == "fleet" or "internalsendfleet" in faction:
+            return True
+    return False
+
+
+def _header_select_tag(soup: BeautifulSoup) -> Tag | None:
+    fselect_tag = soup.select_one('form[name="fselect"] select[name="planet"]')
+    if isinstance(fselect_tag, Tag):
+        return fselect_tag
+    for cand in soup.select('select[name="planet"]'):
+        if not isinstance(cand, Tag) or _is_fleet_target_select(cand):
+            continue
+        if any(
+            _NEW_PLANET_RE.search(attr_str(opt, "value")) for opt in cand.find_all("option") if isinstance(opt, Tag)
+        ):
+            return cand
+    return None
+
+
 def parse_header_planet_options(html: str) -> tuple[HeaderPlanetOption, ...]:
-    """Parse header `<select name='planet'>` options (`newPlanet=<id>`) cleanly from page HTML."""
+    """Parse header `<select name='planet'>` or `#planet-chooser` options (`newPlanet=<id>`) cleanly."""
     soup = BeautifulSoup(html or "", "html.parser")
-    sel = soup.select_one('form[name="fselect"] select[name="planet"]') or soup.select_one('select[name="planet"]')
-    if not isinstance(sel, Tag):
-        return ()
     out: list[HeaderPlanetOption] = []
     seen_pids: set[int] = set()
-    for opt in sel.find_all("option"):
-        if not isinstance(opt, Tag):
+    sel = _header_select_tag(soup)
+    if isinstance(sel, Tag):
+        for opt in sel.find_all("option"):
+            if not isinstance(opt, Tag):
+                continue
+            val = attr_str(opt, "value")
+            match = _NEW_PLANET_RE.search(val)
+            if not match:
+                continue
+            pid = int(match.group(1))
+            if pid in seen_pids:
+                continue
+            seen_pids.add(pid)
+            out.append(HeaderPlanetOption(pid, val, collapse_ws(tag_text(opt)), opt.has_attr("selected")))
+        if out:
+            return tuple(out)
+    box = soup.select_one('table[onmouseover*="planet-chooser"] .chat_background')
+    box_coords = re.search(r"(\d{1,2}:\d{1,3}:\d{1,2})", collapse_ws(tag_text(box)), re.ASCII) if box else None
+    href_re = re.compile(r"location\.href\s*=\s*(['\"])(.*?)\1", re.IGNORECASE | re.DOTALL)
+    for cell in soup.select("#planet-chooser [onclick]"):
+        if not isinstance(cell, Tag):
             continue
-        val = attr_str(opt, "value")
-        match = _NEW_PLANET_RE.search(val)
-        if not match:
+        oc = attr_str(cell, "onclick")
+        m_pid = _NEW_PLANET_RE.search(oc)
+        if not m_pid:
             continue
-        pid = int(match.group(1))
+        pid = int(m_pid.group(1))
         if pid in seen_pids:
             continue
+        m_href = href_re.search(oc)
+        val = m_href.group(2).strip() if m_href else oc.strip()
+        row = cell.find_parent("tr")
+        row_classes = " ".join(str(c) for c in (row.get("class") or [])) if isinstance(row, Tag) else ""
+        label = collapse_ws(tag_text(row if isinstance(row, Tag) else cell))
+        is_sel = "bg-sel-grad-green" in row_classes.lower() or (box_coords is not None and box_coords.group(1) in label)
         seen_pids.add(pid)
-        out.append(HeaderPlanetOption(pid, val, collapse_ws(tag_text(opt)), opt.has_attr("selected")))
+        out.append(HeaderPlanetOption(pid, val, label, is_sel))
     return tuple(out)
 
 

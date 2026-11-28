@@ -11,6 +11,7 @@ from backend.runtime.api.handlers._exec_fleet import register_fleet_core_handler
 from backend.runtime.api.handlers._exec_fleet_attack import register_fleet_combat_handlers
 from backend.runtime.api.handlers._exec_fleet_logistics import register_fleet_logistics_handlers
 from backend.runtime.api.handlers._exec_fleet_recall import register_fleet_recall_handlers
+from backend.runtime.api.handlers._exec_inventory import register_inventory_handlers
 from backend.runtime.api.handlers._exec_merchant import register_merchant_handlers
 from backend.runtime.api.handlers._exec_missions import register_missions_handlers
 from backend.runtime.api.handlers._exec_nav import register_nav_handlers
@@ -42,3 +43,4 @@ def register_execution_handlers(registry: CommandRegistry[BrowserBridgeFacade]) 
     register_shop_handlers(registry)
     register_shop_claim_handlers(registry)
     register_missions_handlers(registry)
+    register_inventory_handlers(registry)

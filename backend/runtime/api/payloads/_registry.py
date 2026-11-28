@@ -91,7 +91,11 @@ from backend.runtime.api.payloads.intel import (
 )
 from backend.runtime.api.payloads.merchant import MerchantStatusData, MerchantTradeResponse
 from backend.runtime.api.payloads.navigate import (
+    EcoOverviewTimersPayload,
     HomeCheckPayload,
+    InventoryInspectPayload,
+    InventoryStockRowPayload,
+    InventoryStockSectionPayload,
     MenuLinkItem,
     MenuRefreshPayload,
     MissionConfirmControlPayload,
@@ -329,6 +333,10 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     ShopBalanceSnapshotPayload,
     ShopClaimReceivedPayload,
     ShopClaimFreePayload,
+    EcoOverviewTimersPayload,
+    InventoryStockRowPayload,
+    InventoryStockSectionPayload,
+    InventoryInspectPayload,
 )
 
 __all__ = ["PAYLOAD_MODELS"]

@@ -19,6 +19,10 @@ from backend.session.browser import (
 from backend.session.client._alien_nav import open_alien_page_impl
 from backend.session.client._compat import ClientCompatMixin
 from backend.session.client._frames_inspect import MenuRefreshSnapshot, PageFramesSnapshot, refresh_menu_frame_impl
+from backend.session.client._inventory_inspect import (
+    INVENTORY_WAIT_TIMEOUT_SECONDS,
+    open_economy_bonus_inventory_tab_impl,
+)
 from backend.session.client._missions_cleanup import MissionPageCleanupResult, cleanup_and_verify_mission_page_impl
 from backend.session.client._protocols import (
     ARROW_NAV_MAX_DISTANCE,
@@ -156,30 +160,6 @@ class GameBrowserClient(ClientCompatMixin):
         self._state.last_galaxy_max_system = value
 
     @property
-    def last_snapshot_observed_active_planet(self) -> bool:
-        return self._state.last_snapshot_observed_active_planet
-
-    @last_snapshot_observed_active_planet.setter
-    def last_snapshot_observed_active_planet(self, value: bool) -> None:
-        self._state.last_snapshot_observed_active_planet = value
-
-    @property
-    def last_home_daily_bonus_present(self) -> bool | None:
-        return self._state.last_home_daily_bonus_present
-
-    @last_home_daily_bonus_present.setter
-    def last_home_daily_bonus_present(self, value: bool | None) -> None:
-        self._state.last_home_daily_bonus_present = value
-
-    @property
-    def last_home_daily_bonus_info(self) -> dict[str, object] | None:
-        return self._state.last_home_daily_bonus_info
-
-    @last_home_daily_bonus_info.setter
-    def last_home_daily_bonus_info(self, value: dict[str, object] | None) -> None:
-        self._state.last_home_daily_bonus_info = value
-
-    @property
     def last_observed_urplasma_balance(self) -> int | None:
         return self._state.last_observed_urplasma_balance
 
@@ -277,6 +257,17 @@ class GameBrowserClient(ClientCompatMixin):
     def cleanup_shop_offer_page(self, *, preferred_planet_id: int | None = None) -> MissionPageCleanupResult:
         """Close dialog or reload `internalShop` by menu click, then verify planet switching."""
         return self.cleanup_universe_mission_page(preferred_planet_id=preferred_planet_id, menu_action="internalShop")
+
+    def open_economy_bonus_inventory_tab(self, *, timeout_seconds: float = INVENTORY_WAIT_TIMEOUT_SECONDS) -> str:
+        """Click `Bonus Inventory` tab on `internalEconomy` once and wait for `#setting-multi`."""
+        s, g, sf = self._state, self._guards, self._switch_frame
+        return open_economy_bonus_inventory_tab_impl(s, g, switch_frame_fn=sf, timeout_seconds=timeout_seconds)
+
+    def cleanup_economy_inventory_page(self, *, preferred_planet_id: int | None = None) -> MissionPageCleanupResult:
+        """Reload `internalEconomy` by menu click and verify `#planet-chooser` planet switching."""
+        return self.cleanup_universe_mission_page(
+            preferred_planet_id=preferred_planet_id, menu_action="internalEconomy"
+        )
 
     def claim_free_shop_offer(self, *, item: str, dry_run: bool = True) -> ShopFreeClaimResult:
         """Inspect or claim one strictly free offer on `internalShop` Offers tab."""
