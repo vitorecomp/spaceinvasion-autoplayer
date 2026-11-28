@@ -140,6 +140,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "starbase_colony_shipyards_enabled",
     "starbase_station_to_hub_enabled",
     "starbases_fly_missions",
+    "station_combat_hulls_enabled",
     "starbase_standing_save_enabled",
     "hub_convoy_enabled",
     "hub_lender_enabled",

@@ -143,8 +143,8 @@ def test_colony_ship_quota_is_empire_wide_across_ledger_docked_and_in_flight() -
     assert [a for a in plan_fleet_and_attack_actions(st_flight, config=cfg, now_ts=now_ts) if a.target_id == 8]
 
 
-def test_per_planet_quotas_unchanged_and_prevent_same_planet_repeat_orders() -> None:
-    """Spy probe & Small fighter stay per-planet: ledger stops A from repeating, while B still orders."""
+def test_empire_wide_quotas_prevent_duplicate_orders_across_yards() -> None:
+    """Spy probe & Small fighter are empire-wide: A's ledger covers empire quota so B stops too."""
     now_ts = 1_700_000_100.0
     pa = _colony(101, "02:380:12", b9=8, ships={"s10": 4})
     pb = _colony(102, "02:381:05", b9=8)
@@ -169,8 +169,8 @@ def test_per_planet_quotas_unchanged_and_prevent_same_planet_repeat_orders() -> 
     by_pid = {(a.planet_id, a.target_id): a for a in acts if a.kind == "BUILD_SHIP"}
     assert (101, 10) not in by_pid
     assert (101, 4) not in by_pid
-    assert "(0/10 Spy probe)" in by_pid[(102, 10)].reason
-    assert "(0/12 Small fighter)" in by_pid[(102, 4)].reason
+    assert (102, 10) not in by_pid
+    assert (102, 4) not in by_pid
 
     # Partial block in A's ledger updates the n/m numerator instead of staying at 0/12.
     st_partial = _empire_state(
@@ -183,6 +183,12 @@ def test_per_planet_quotas_unchanged_and_prevent_same_planet_repeat_orders() -> 
     )
     s4_a = next(a for a in p_acts if a.target_id == 4)
     assert "(5/12 Small fighter)" in s4_a.reason
+
+    # Multi-yard cycle emits at most ONE quota order per hull across yards when deficit remains.
+    st_open = _empire_state(pa, pb, now_ts=now_ts)
+    open_acts = plan_fleet_and_attack_actions(st_open, config=cfg, now_ts=now_ts)
+    assert len([a for a in open_acts if a.kind == "BUILD_SHIP" and a.target_id == 4]) == 1
+    assert len([a for a in open_acts if a.kind == "BUILD_SHIP" and a.target_id == 10]) == 1
 
 
 def test_empire_wide_helpers_account_for_shipyard_ledger() -> None:

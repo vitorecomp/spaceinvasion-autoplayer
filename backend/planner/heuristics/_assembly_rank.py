@@ -20,6 +20,7 @@ from backend.planner.heuristics._queues import (
     _max_build_slots,
     _queued_building_counts,
 )
+from backend.planner.heuristics._shipyard_quota_guards import apply_economy_shipyard_quota_guards
 from backend.planner.heuristics._types import (
     AI_ALIEN_FLEET_TAG,
     AI_INFRA_CARGO_TAG,
@@ -256,7 +257,7 @@ def _append_cross_planet_economy(
 
     all_mines.sort(key=lambda pair: pair[0])
     plan.extend(act for _, act in all_mines)
-    plan.extend(all_advisories)
+    plan.extend(apply_economy_shipyard_quota_guards(state, all_advisories, cfg=cfg, existing_plan=plan, now_ts=now_ts))
 
 
 def plan_tutorial_or_economy(
@@ -364,4 +365,13 @@ def _append_post_throttle_actions(
         space_pass.plan_space_pass_claim_actions(
             state_for_plan, cfg, space_pass_status=space_pass_status, merchant_status=merchant_status, now_ts=now_ts
         )
+    )
+
+
+def fleet_action_sort_key(action: PlannedAction) -> tuple[int, int, tuple[int, int]]:
+    """Return sort key ordering Fleet Planner actions by priority band, readiness, and tactical rank."""
+    return (
+        _PRIORITY_RANK.get(action.priority, 9),
+        -1 if action.kind == "ALERT_HOSTILE" else (0 if action.executable_now else 1),
+        fleet_subrank(action),
     )

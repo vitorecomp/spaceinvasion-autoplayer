@@ -3468,7 +3468,17 @@ class TestStrategyPlanner(unittest.TestCase):
             researches={"r1": 5, "r2": 6, "r3": 4, "r4": 4, "r5": 4},
             raid_targets=({"coords": "02:380:15", "has_debris": True, "debris_metal": 50_000},),
         )
-        cfg_st = StrategyConfig(allow_transport=True, allow_multi_planet=True, min_colony_fields=300)
+        # Default station_combat_hulls_enabled=False sends Recyclers only (no combat s4 to colonies).
+        cfg_st_default = StrategyConfig(allow_transport=True, allow_multi_planet=True, min_colony_fields=300)
+        default_st_acts = plan_interplanet_stationing(st_station, cfg_st_default)
+        self.assertEqual(len(default_st_acts), 1)
+        default_spec = parse_station_ships_spec(default_st_acts[0].target_name)
+        self.assertGreaterEqual(default_spec.get("s11", 0), 2)
+        self.assertEqual(default_spec.get("s4", 0), 0)
+
+        cfg_st = StrategyConfig(
+            allow_transport=True, allow_multi_planet=True, min_colony_fields=300, station_combat_hulls_enabled=True
+        )
         station_acts = plan_interplanet_stationing(st_station, cfg_st)
         self.assertEqual(len(station_acts), 1)
         st_act = station_acts[0]
@@ -3637,7 +3647,7 @@ class TestStrategyPlanner(unittest.TestCase):
             allow_transport=False,
             reserved_spy_slots=0,
             colony_escape_reserved_slots=0,
-            shipyard_targets={"small-fighter": 30},
+            shipyard_targets={"small-fighter": 45},
         )
         acts_iso = plan_actions(st_isolated, config=cfg_iso, now_ts=2000.0)
         # Colony2 (planet 302) must launch executable ATTACK and RECYCLE despite Hub being 2/2 full!
@@ -3650,11 +3660,22 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertTrue(
             any(a.kind == "RECYCLE" for a in col2_harvest), f"Expected executable RECYCLE from Colony2: {acts_iso}"
         )
-        # Hub's own BUILD_SHIP s4 is held (hub has in-flight fleet), while Colony2's BUILD_SHIP s4 is executable!
+        # Empire-wide deduplication keeps Colony2's executable BUILD_SHIP s4 and drops Hub's held duplicate,
+        # while direct single-planet evaluation on Hub still holds for Hub's in-flight fleet.
+        from backend.planner.heuristics import plan_planet_shipyard_targets
+
         hub_ship_acts = [a for a in acts_iso if a.planet_id == 301 and a.kind == "BUILD_SHIP" and a.target_id == 4]
         col2_ship_acts = [a for a in acts_iso if a.planet_id == 302 and a.kind == "BUILD_SHIP" and a.target_id == 4]
-        self.assertTrue(hub_ship_acts and not hub_ship_acts[0].executable_now)
+        self.assertEqual(hub_ship_acts, [])
         self.assertTrue(col2_ship_acts and col2_ship_acts[0].executable_now)
+        hub_direct = [
+            a
+            for a in plan_planet_shipyard_targets(
+                st_isolated, hub_full_slots, {o.unit_id: o for o in hub_full_slots.ship_offers}, cfg_iso
+            )
+            if a.target_id == 4
+        ]
+        self.assertTrue(hub_direct and not hub_direct[0].executable_now)
 
         # 4. Multi-planet parallel ATTACK & RECYCLE + smart multi-debris rec_qty sizing
         st_parallel = replace(st_isolated, active_queues=())

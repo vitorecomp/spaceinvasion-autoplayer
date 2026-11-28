@@ -93,6 +93,21 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="station_combat_hulls_enabled",
+        title="Station Combat Hulls to Colonies",
+        group="combat",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · boolean",
+        summary="Allow one-way STATION transfers of combat hulls to colonies without combat ships.",
+        mechanics_help=(
+            "Disabled by default under escape-everything doctrine: stationed colony fighters cannot defend an "
+            "uncontested raid, consume fleet slots and Spice escaping, and split combat mass. Enable to restore "
+            "legacy combat hull stationing alongside Recycler work transfers. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
         key="spy_dispatch_planet_id",
         title="Designated Spy Dispatch Colony",
         group="combat",
