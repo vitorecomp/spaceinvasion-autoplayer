@@ -8,6 +8,7 @@ from typing import cast
 
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_int
+from backend.core.config import StrategyConfig
 from backend.core.model import GameState as LegacyGameState
 from backend.core.model import PlanetState, PlannedAction
 from backend.planner import research_program, starbase_program
@@ -28,14 +29,16 @@ from backend.planner.ai._reconcile_helpers import (
     index_planets,
 )
 from backend.planner.ai._reconcile_solar import reconcile_ships_step
-from backend.planner.ai._reconcile_steps import reconcile_build_step, reconcile_research_step
+from backend.planner.ai._reconcile_steps import (
+    merge_starbase_program_actions,
+    reconcile_build_step,
+    reconcile_research_step,
+)
 from backend.planner.ai._types import GameStateLike, PlanetLike, ResearchOfferLike
 from backend.planner.ai.live_fill import plan_live_fill_actions
 from backend.planner.eta import attach_action_etas
-from backend.planner.urplasma_research import (
-    plan_balanced_lab_research,
-    resolve_urplasma_lab_share,
-)
+from backend.planner.storage_truth import merge_storage_truth_actions
+from backend.planner.urplasma_research import plan_balanced_lab_research, resolve_urplasma_lab_share
 
 _LOGGER = logging.getLogger(__name__)
 _FILL_RECOVERABLE_ERRORS = (ValueError, TypeError, KeyError, LookupError, ArithmeticError, AttributeError)
@@ -157,46 +160,6 @@ def _append_step_action(
     return handled_research
 
 
-def _merge_starbase_program_actions(
-    state: GameStateLike,
-    config: ReadConfigLike,
-    actions: list[PlannedAction],
-    *,
-    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
-    now_ts: float | None = None,
-) -> list[PlannedAction]:
-    from backend.planner._urplasma_co import compute_hub_research_reserved_total
-
-    sb_res_cost = compute_hub_research_reserved_total(
-        cast(LegacyGameState, state),
-        config,
-        planned_research_rows=planned_research_rows,
-        existing_plan=actions,
-        now_ts=now_ts,
-    )
-    sb_actions = starbase_program.plan_starbase_program_actions(
-        state, config, existing_plan=actions, reserved_cost=sb_res_cost, now_ts=now_ts
-    )
-    if not sb_actions:
-        return actions
-    sb_build_keys = {
-        (int(sa.planet_id), sa.target_id, sa.target_level)
-        for sa in sb_actions
-        if sa.kind in ("BUILD", "WAIT_RESOURCES") and sa.target_id is not None and sa.target_level is not None
-    }
-    if sb_build_keys:
-        actions = [
-            a
-            for a in actions
-            if not (
-                a.kind in ("BUILD", "WAIT_RESOURCES")
-                and (int(a.planet_id), a.target_id, a.target_level) in sb_build_keys
-            )
-        ]
-    actions.extend(sb_actions)
-    return actions
-
-
 def _finalize_reconciled_actions(
     state: GameStateLike,
     plan_result: Mapping[str, object],
@@ -209,6 +172,10 @@ def _finalize_reconciled_actions(
     in_flight_research: Mapping[str, int],
     lab_planet: PlanetLike | None,
     sb_active: bool,
+    in_flight_buildings: Mapping[int, Mapping[str, int]],
+    planet_queue_counts: Mapping[int, int],
+    max_build_slots: int,
+    storage_excluded_pids: frozenset[int],
     planned_research_rows: Sequence[Mapping[str, object]] | None,
     urplasma_lab_ledger: Mapping[str, object] | None,
     space_pass_status: Mapping[str, object] | None,
@@ -243,9 +210,19 @@ def _finalize_reconciled_actions(
             if bal_act is not None:
                 actions.append(bal_act)
     if sb_active:
-        actions = _merge_starbase_program_actions(
+        actions = merge_starbase_program_actions(
             state, config, actions, planned_research_rows=planned_research_rows, now_ts=now_ts
         )
+    actions = merge_storage_truth_actions(
+        cast(LegacyGameState, state),
+        cast(StrategyConfig, config),
+        actions,
+        in_flight_buildings=in_flight_buildings,
+        planet_queue_counts=planet_queue_counts,
+        max_build_slots=max_build_slots,
+        exclude_planet_ids=storage_excluded_pids,
+        now_ts=now_ts,
+    )
     if actions and bool(config.ai_adaptive_execution):
         try:
             actions.extend(plan_live_fill_actions(state, plan_result, config, actions))
@@ -301,13 +278,9 @@ def reconcile_live_ai_actions(
     prog_active = research_program.program_blocks_other_research(state, config, now_ts=now_ts)
     sb_active = starbase_program.program_unlock_active(state, config)
     spy_safety_active = spy_safety_research_needed(state)
-    has_opt_or_ledger = bool(planned_research_rows) or (
-        urplasma_lab_ledger is not None and resolve_urplasma_lab_share(config) > 0.0
-    )
-    urplasma_pending = not prog_active and not spy_safety_active and has_opt_or_ledger
     raw_steps = plan_result.get("steps") if isinstance(plan_result, Mapping) else None
     steps = raw_steps if isinstance(raw_steps, Sequence) and not isinstance(raw_steps, (str, bytes)) else ()
-    if not steps and not (prog_active or sb_active or spy_safety_active or urplasma_pending):
+    if not (state.planets or ()):
         return [], []
 
     planets_by_id, planets_by_coords, non_raid_planets = index_planets(state.planets or ())
@@ -380,6 +353,10 @@ def reconcile_live_ai_actions(
         in_flight_research=in_flight_research,
         lab_planet=lab_planet,
         sb_active=sb_active,
+        in_flight_buildings=in_flight_buildings,
+        planet_queue_counts=planet_queue_counts,
+        max_build_slots=max_build_slots,
+        storage_excluded_pids=frozenset(demolish_floors_by_pid) if allow_live_demolition else frozenset(),
         planned_research_rows=planned_research_rows,
         urplasma_lab_ledger=urplasma_lab_ledger,
         space_pass_status=space_pass_status,

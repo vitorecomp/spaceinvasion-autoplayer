@@ -17,7 +17,7 @@ from backend.planner.heuristics._assembly_guards import (
     select_planets_and_abandon_actions,
 )
 from backend.planner.heuristics._assembly_pre import (
-    append_storage_overflow_guard,
+    append_storage_truth_guards,
     append_thermosolar_teardown_guard,
     append_warehouse_guards_and_cap_expansions,
 )
@@ -192,6 +192,7 @@ def _append_planet_guards(
     warn_ratio: float,
     cfg: StrategyConfig,
     plan: list[PlannedAction],
+    now_ts: float | None = None,
 ) -> None:
     for planet in planets_to_check:
         is_active = planet.planet_id == active.planet_id
@@ -227,17 +228,16 @@ def _append_planet_guards(
             cfg=cfg,
             plan=plan,
         )
-        append_storage_overflow_guard(
-            state,
-            planet,
-            offers,
-            eff_buildings,
-            ptype_now=ptype_now,
-            warn_ratio=warn_ratio,
-            queue_full=queue_full,
-            allow_remote=allow_remote,
-            plan=plan,
-        )
+    append_storage_truth_guards(
+        state,
+        active,
+        planets_to_check,
+        warn_ratio=warn_ratio,
+        cfg=cfg,
+        plan=plan,
+        allow_imminent_4h=False,
+        now_ts=now_ts,
+    )
 
 
 def _append_plan_research_actions(
@@ -310,7 +310,7 @@ def _build_pre_throttle_plan(
     research_queue_busy = is_research_slot_busy(state, now_ts=now_ts)
     planets_to_check = select_planets_and_abandon_actions(state, active, cfg, plan)
 
-    _append_planet_guards(state, active, planets_to_check, warn_ratio=warn_ratio, cfg=cfg, plan=plan)
+    _append_planet_guards(state, active, planets_to_check, warn_ratio=warn_ratio, cfg=cfg, plan=plan, now_ts=now_ts)
 
     tutorial_actions = plan_tutorial_or_economy(
         state,
@@ -333,6 +333,9 @@ def _build_pre_throttle_plan(
         planned_research_rows=planned_research_rows,
         urplasma_lab_ledger=urplasma_lab_ledger,
         now_ts=now_ts,
+    )
+    append_storage_truth_guards(
+        state, active, planets_to_check, warn_ratio=warn_ratio, cfg=cfg, plan=plan, now_ts=now_ts
     )
     plan.extend(
         starbase_program.plan_starbase_program_actions(
