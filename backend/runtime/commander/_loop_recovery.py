@@ -25,6 +25,7 @@ from backend.runtime.commander.errors import (
     is_captcha_error,
     is_connection_refused_error,
     is_galaxy_scan_busy_error,
+    recover_alive_api_timeout,
     safe_cmd_str,
     wait_for_api_reconnect,
 )
@@ -293,6 +294,18 @@ def handle_api_tick_error(
         )
         return None, min(3.0, max(0.5, eff_min_interval_s))
 
+    if run_loop and isinstance(exc, requests.Timeout):
+        if recover_alive_api_timeout(
+            api,
+            rt_state,
+            exc_txt=exc_txt,
+            tick_s=tick_s,
+            eff_min_interval_s=eff_min_interval_s,
+            logger=logger,
+            sleep_fn=sleep_fn,
+            monotonic_fn=monotonic_fn,
+        ):
+            return None, 0.2
     logger.warning("[CMD tick %s] API unavailable (%s); retrying shortly.", tick_s, format_clean_error(exc_txt))
     if not run_loop:
         return 1, None

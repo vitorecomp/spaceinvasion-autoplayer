@@ -48,7 +48,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     opts = _cmd.parse_commander_options(argv)
     if should_spawn_reloader(opts.reload):
         return _cmd.run_commander_main(argv, entrypoint=Path(__file__), repo_root=_REPO_ROOT)
-    client = GameApiClient(base_url=opts.api_url, timeout=60.0)
+    client = GameApiClient(base_url=opts.api_url, timeout=120.0, command_timeout=opts.command_timeout)
     return _cmd.run_commander_loop(opts, api=client, sleep_fn=time.sleep, monotonic_fn=time.monotonic)
 
 

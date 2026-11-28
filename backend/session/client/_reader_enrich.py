@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 import re
+import time
 
 from bs4 import BeautifulSoup, Tag
 from selenium.common.exceptions import WebDriverException
@@ -12,6 +13,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select
 
 from backend.core.model import normalize_planet_type
+from backend.core.research_queue_state import has_active_research_jobs
 from backend.parsing.models import GameState, PlanetState, QueueJob, ResearchOffer, TutorialStatus
 from backend.parsing.pages import (
     build_active_research_queue_jobs,
@@ -258,7 +260,7 @@ def enrich_research(
 ) -> tuple[tuple[ResearchOffer, ...], int | None, int | None, list[QueueJob]]:
     """Fetch `internalResearch` cards on the lab planet when slot is idle or needed by tutorial."""
     active_p = planets[active_idx] if active_idx is not None else None
-    research_busy = any(q.category == "research" for q in merged_queues)
+    research_busy = has_active_research_jobs(merged_queues, ref_ts=time.time())
     tut_needs_research = bool(tutorial and any(t.category == "research" and not t.completed for t in tutorial.tasks))
     if research_busy and not tut_needs_research:
         return state.research_offers, active_pid, active_idx, merged_queues

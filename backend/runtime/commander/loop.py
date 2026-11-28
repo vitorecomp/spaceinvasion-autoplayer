@@ -31,7 +31,10 @@ from backend.runtime.commander._types import (
     CommanderOptions,
     LoopRuntimeState,
 )
-from backend.runtime.commander.errors import safe_finite_float
+from backend.runtime.commander.errors import (
+    discover_commander_watch_paths as discover_commander_watch_paths,
+)
+from backend.runtime.commander.errors import resolve_commander_command_timeout, safe_finite_float
 from backend.runtime.commander.executor import run_commander_tick
 from backend.runtime.commander.summary import (
     next_full_buildings_at_after_tick,
@@ -41,34 +44,11 @@ from backend.runtime.commander.wakeup import resolve_wake_bounds
 from backend.runtime.commander_client import GameApiClient, GameApiError
 from backend.runtime.reloader import (
     current_python_cmd,
-    discover_watch_paths,
     should_spawn_reloader,
     watch_and_run,
 )
 
 LOGGER = logging.getLogger("backend.runtime.commander")
-
-
-def discover_commander_watch_paths(repo_root: Path, entrypoint: Path) -> tuple[Path, ...]:
-    """Return all watched files and package directories for commander hot-reload."""
-    discovered = discover_watch_paths(
-        repo_root,
-        entrypoints=(entrypoint.resolve(),),
-        packages=("core", "combat", "planner"),
-        extra_files=(
-            repo_root / "backend/__init__.py",
-            repo_root / "backend/runtime/commander_client.py",
-            repo_root / "backend/runtime/logs.py",
-            repo_root / "backend/runtime/reloader.py",
-        ),
-    )
-    watch_dirs = (
-        repo_root / "backend/core",
-        repo_root / "backend/combat",
-        repo_root / "backend/planner",
-        repo_root / "backend/runtime/commander",
-    )
-    return (*discovered, *watch_dirs)
 
 
 def build_commander_parser() -> argparse.ArgumentParser:
@@ -114,6 +94,12 @@ def build_commander_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Hot-reload Commander automatically when strategy/commander files change.",
     )
+    parser.add_argument(
+        "--command-timeout",
+        type=float,
+        default=None,
+        help="HTTP read timeout seconds for POST /command actions (default: env or 180.0).",
+    )
     return parser
 
 
@@ -131,11 +117,12 @@ def parse_commander_options(argv: Sequence[str] | None = None) -> CommanderOptio
         config=ns.config,
         log_dir=ns.log_dir,
         reload=bool(ns.reload),
+        command_timeout=resolve_commander_command_timeout(ns.command_timeout),
     )
 
 
 def _should_fetch_buildings(snapshot: BotControlSnapshot, rt_state: LoopRuntimeState, *, now_mono: float) -> bool:
-    if snapshot.resuming_from_gate and rt_state.last_full_buildings_at > 0.0:
+    if rt_state.fast_recovery_after_timeout or (snapshot.resuming_from_gate and rt_state.last_full_buildings_at > 0.0):
         return False
     return rt_state.last_full_buildings_at <= 0.0 or (now_mono - rt_state.last_full_buildings_at) >= 600.0
 
@@ -155,7 +142,9 @@ def _execute_and_summarize_tick(
     jitter_fn: Callable[[float, float], float],
     monotonic_fn: Callable[[], float],
 ) -> float | None:
-    need_buildings = _should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
+    fast_recovery = rt_state.fast_recovery_after_timeout
+    rt_state.fast_recovery_after_timeout = False
+    need_buildings = False if fast_recovery else _should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
     effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
     state, actual_action, actual_result, next_action, outcomes = run_commander_tick(
         api,
@@ -175,6 +164,10 @@ def _execute_and_summarize_tick(
         merchant_status=snapshot.merchant_status,
         space_pass_status=snapshot.space_pass_status,
         specialization_status=snapshot.specialization_status,
+        skip_economy_sync=fast_recovery,
+        enemy_spy_watch_active=snapshot.enemy_spy_watch_active,
+        home_obs_age_s=snapshot.seconds_since_last_valid_home_observation,
+        monotonic_fn=monotonic_fn,
         logger=logger,
     )
     rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
@@ -314,7 +307,11 @@ def run_commander_loop(
     if is_main:
         signal.signal(signal.SIGTERM, _shutdown_handler)
     config_loader(opts.config)
-    client: CommanderApiLike = api if api is not None else GameApiClient(base_url=opts.api_url, timeout=60.0)
+    client: CommanderApiLike = (
+        api
+        if api is not None
+        else GameApiClient(base_url=opts.api_url, timeout=120.0, command_timeout=opts.command_timeout)
+    )
     run_loop = opts.loop and not opts.once
     iv_f = safe_finite_float(opts.interval)
     has_cli_interval = iv_f is not None and iv_f > 0.0

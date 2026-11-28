@@ -15,6 +15,7 @@ from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
+from backend.core.research_queue_state import is_research_job_active
 from backend.planner.research_program import (
     RESEARCH_PROGRAM_TARGETS,
     TELEPORTER_EXPERIMENT_EXEMPT_RESEARCH_KEYS,
@@ -193,7 +194,7 @@ def active_research_remaining_seconds(state: GameState | None, *, now_ts: float)
         return 0.0
     best = 0.0
     for q in state.active_queues or ():
-        if str(q.category or "").strip().lower() != "research":
+        if not is_research_job_active(q, ref_ts=now_ts):
             continue
         if "urplasma" in str(getattr(q, "name", "") or "").lower():
             continue
@@ -365,7 +366,7 @@ def plan_claim_hold_research_action(
     """Start a planned, affordable research `>= reduction` inside the Space Pass release window."""
     if not bool(cfg.allow_research) or not bool(cfg.space_pass_auto_claim):
         return None
-    busy = is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
+    busy = is_research_running(state, now_ts=now_ts) if research_queue_busy is None else bool(research_queue_busy)
     if busy or any(str(a.kind or "").strip().upper() == "RESEARCH" for a in existing_plan):
         return None
     eff_now = float(now_ts) if isinstance(now_ts, (int, float)) and math.isfinite(float(now_ts)) else time.time()

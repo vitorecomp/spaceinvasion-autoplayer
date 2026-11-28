@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.planner import alien_wave_rules, research_program, starbase_program
 from backend.planner._escape_recall import plan_escape_recall_actions
 from backend.planner._spy_safety_research import plan_spy_safety_research_action
@@ -306,9 +307,7 @@ def _build_pre_throttle_plan(
         active, state
     )
     research_offers = _research_offer_map(state)
-    research_queue_busy = any(q.category == "research" for q in state.active_queues) or any(
-        o.active for o in state.research_offers
-    )
+    research_queue_busy = is_research_slot_busy(state, now_ts=now_ts)
     planets_to_check = select_planets_and_abandon_actions(state, active, cfg, plan)
 
     _append_planet_guards(state, active, planets_to_check, warn_ratio=warn_ratio, cfg=cfg, plan=plan)

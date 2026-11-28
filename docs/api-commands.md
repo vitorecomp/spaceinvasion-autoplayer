@@ -44,6 +44,7 @@ Generated automatically from `CommandRegistry`.
 | `fleet_planner_get` | No | No | `FleetPlannerGetParams` | Evaluate Fleet & Attack Planner graph and spare ship budget. |
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
+| `home_check` | Yes | No | `HomeCheckParams` | Reload only internalHome once to check hostile alerts and active queues without full state sync. |
 | `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
 | `merchant_trade` | Yes | Yes | `MerchantTradeParams` | Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade on internalTrade. |
 | `missions_inspect` | Yes | No | `MissionsInspectParams` | Open internalUniverse by Navi menu, click Missions tab once, wait up to 15s for #uni-quests, and return redacted panel HTML/text plus parsed Events Pioneer Path data. |
@@ -511,6 +512,13 @@ Start, stop, reset, inspect, or dry-run the background galaxy sweep.
 | `delay_min_ms` | `int | None` | No | `None` | min=0, max=60000 |
 | `delay_max_ms` | `int | None` | No | `None` | min=0, max=60000 |
 | `dry_run` | `bool` | No | `False` | — |
+
+## `home_check`
+
+Reload only internalHome once to check hostile alerts and active queues without full state sync.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 
 ## `menu_refresh`
 

@@ -3,22 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import logging
 import math
+from pathlib import Path
 import re
 import time
 
 import requests
 
 from backend.core.coercion import cap_json_int, coerce_int, coerce_optional_int
-from backend.core.redaction import redact_sensitive
+from backend.core.env import get_env
+from backend.core.redaction import format_clean_error, redact_sensitive
 from backend.runtime._logs_helpers import safe_summary_text
 from backend.runtime.commander._types import (
     CAPTCHA_STOP_MARKERS,
     CONNECTION_REFUSED_MARKERS,
+    DEFAULT_COMMANDER_COMMAND_TIMEOUT_S,
     LOOP_BOUNDARY_ERRORS,
     RATE_LIMIT_MARKERS,
     CommanderApiLike,
+    LoopRuntimeState,
 )
+from backend.runtime.reloader import discover_watch_paths
 
 _RETRY_AFTER_PATTERNS: tuple[str, ...] = (
     r"(?:retry[-_ ]?after|cooldown(?:\s+active)?|wait(?:ing)?)\D{0,24}(\d+(?:\.\d+)?)\s*s?",
@@ -160,3 +166,83 @@ def wait_for_api_reconnect(
         if monotonic_fn() >= deadline:
             break
     return False
+
+
+def resolve_commander_command_timeout(
+    cli_value: object = None,
+    *,
+    default: float = DEFAULT_COMMANDER_COMMAND_TIMEOUT_S,
+) -> float:
+    """Resolve action command timeout from CLI flag, env override, or safe default."""
+    cli_f = safe_finite_float(cli_value)
+    if cli_f is not None and cli_f > 0.0:
+        return max(5.0, min(3600.0, cli_f))
+    raw_env = get_env("SPACEINVASION_COMMANDER_COMMAND_TIMEOUT", "").strip()
+    if raw_env and raw_env.isascii():
+        try:
+            env_f = float(raw_env)
+        except (TypeError, ValueError, OverflowError):
+            env_f = 0.0
+        if math.isfinite(env_f) and env_f > 0.0:
+            return max(5.0, min(3600.0, env_f))
+    return max(5.0, min(3600.0, float(default)))
+
+
+def recover_alive_api_timeout(
+    api: CommanderApiLike,
+    rt_state: LoopRuntimeState,
+    *,
+    exc_txt: str,
+    tick_s: str,
+    eff_min_interval_s: float,
+    logger: logging.Logger,
+    sleep_fn: Callable[[float], None],
+    monotonic_fn: Callable[[], float],
+) -> bool:
+    """Confirm the API process is alive after a client read timeout and wait briefly for lock release."""
+    try:
+        h_raw = api.health()
+    except LOOP_BOUNDARY_ERRORS:
+        return False
+    if not isinstance(h_raw, Mapping) or not bool(h_raw.get("ok")):
+        return False
+    deadline = monotonic_fn() + min(30.0, max(15.0, float(eff_min_interval_s)))
+    for _ in range(60):
+        if not bool(h_raw.get("busy")) or monotonic_fn() >= deadline:
+            break
+        sleep_fn(0.5)
+        try:
+            h_raw = api.health()
+        except LOOP_BOUNDARY_ERRORS:
+            return False
+        if not isinstance(h_raw, Mapping) or not bool(h_raw.get("ok")):
+            return False
+    rt_state.fast_recovery_after_timeout = True
+    logger.warning(
+        "[CMD tick %s] API request timed out (%s), but API is alive; resuming next tick without full resync.",
+        tick_s,
+        format_clean_error(exc_txt),
+    )
+    return True
+
+
+def discover_commander_watch_paths(repo_root: Path, entrypoint: Path) -> tuple[Path, ...]:
+    """Return all watched files and package directories for commander hot-reload."""
+    discovered = discover_watch_paths(
+        repo_root,
+        entrypoints=(entrypoint.resolve(),),
+        packages=("core", "combat", "planner"),
+        extra_files=(
+            repo_root / "backend/__init__.py",
+            repo_root / "backend/runtime/commander_client.py",
+            repo_root / "backend/runtime/logs.py",
+            repo_root / "backend/runtime/reloader.py",
+        ),
+    )
+    watch_dirs = (
+        repo_root / "backend/core",
+        repo_root / "backend/combat",
+        repo_root / "backend/planner",
+        repo_root / "backend/runtime/commander",
+    )
+    return (*discovered, *watch_dirs)

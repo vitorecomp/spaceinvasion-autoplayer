@@ -15,6 +15,7 @@ from backend.core.model import (
     UnitOffer,
     is_in_flight_fleet_job,
 )
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.planner.heuristics._common import (
     _is_building_allowed_on_planet,
     _norm_planet_type,
@@ -342,9 +343,7 @@ def _plan_tutorial_fleet_milestones(
         tut_total_s=tut_total_s,
         non_raid_candidates=[p for p in candidates_all if _norm_planet_type(p) != "raid"],
         active_queue_full=queued_b_cnt >= _max_build_slots(active, state),
-        research_queue_busy=(
-            any(q.category == "research" for q in state.active_queues) or any(o.active for o in state.research_offers)
-        ),
+        research_queue_busy=is_research_slot_busy(state),
         active_r_offers={o.research_key: o for o in state.research_offers if o.research_key},
         eff_researches=eff_researches,
         seen_build_ids=emitted_build_ids if emitted_build_ids is not None else set(),

@@ -6,9 +6,11 @@ from dataclasses import dataclass
 
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.planner.research_program import select_lab_planet
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
+from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._research_queue_view import build_research_queue_payload
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.session.client import GameBrowserClient
@@ -36,7 +38,7 @@ def maybe_refresh_post_run_research(
 ) -> tuple[GameState, bool]:
     """Re-read `internalResearch` on the lab planet when a running job just cleared linkless offers."""
     ctx = bridge.ctx
-    res_busy_now = any(q.category == "research" for q in state.active_queues)
+    res_busy_now = is_research_slot_busy(state, now_ts=resolve_bridge_now_wall(ctx, state))
     need_refresh = (
         not act_r
         and not fast_resume

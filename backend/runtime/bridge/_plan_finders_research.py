@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import re
+import time
 
 from backend.core import catalog as game_data
 from backend.core.model import (
@@ -14,6 +15,7 @@ from backend.core.model import (
     Resources,
     normalize_planet_type,
 )
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.planner.heuristics import _resources_from_dict
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
@@ -258,9 +260,7 @@ def find_research_action(
             executable_now=False,
             action_href=None,
         )
-    res_busy = any(q.category == "research" for q in state.active_queues) or any(
-        o.active for o in state.research_offers
-    )
+    res_busy = is_research_slot_busy(state, now_ts=time.time())
     offer = next((o for o in state.research_offers if o.research_id == research_id), None)
     req_lookup = "urplasma-extraction" if research_id == _URPLASMA_EXTRACTION_ID else rkey
     missing_prereqs = [

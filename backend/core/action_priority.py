@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+import math
 import re
 from typing import Protocol
 
-from backend.core.coercion import coerce_int
+from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import extract_coords_from_text
+from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 
 _PARALLEL_BUILD_KINDS: frozenset[str] = frozenset({"BUILD", "DEMOLISH_BUILDING"})
+_TIER4_ECON_KINDS: frozenset[str] = frozenset(
+    {"BUILD", "DEMOLISH_BUILDING", "RESEARCH", "WAIT_RESOURCES", "THROTTLE_BUILDING", "SPACE_PASS_CLAIM"}
+)
+_YARDSTICK_MIN_HISTORY_ROWS: int = 5
 _BUILDER_UNBLOCK_P1_KINDS: frozenset[str] = frozenset(
     {
         "ESCAPE_FLIGHT",
@@ -179,11 +185,91 @@ def is_high_value_action(
     )
 
 
+def _pos_float(raw: object) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    val = coerce_finite_float(raw, -1.0)
+    return val if val > 0.0 else None
+
+
+def extract_yardstick_r_hi_floor(state_or_stats: object, planet_id: int | None = None) -> float | None:
+    """Return high/low yardstick cutoff `R_hi` (`res/slot-h`) from `raid_stats`, or `None` when absent."""
+    rs_obj = getattr(state_or_stats, "raid_stats", state_or_stats)
+    if not isinstance(rs_obj, Mapping):
+        return None
+    hist = rs_obj.get("slot_yardstick_history")
+    if isinstance(hist, Mapping):
+        if planet_id is not None and isinstance(by_p := hist.get("by_planet"), Mapping):
+            p_row = by_p.get(str(planet_id))
+            if isinstance(p_row, Mapping):
+                p_val = _pos_float(p_row.get("r_hi"))
+                raw_cnt = p_row.get("r_hi_count")
+                cnt_ok = raw_cnt is None or coerce_int(raw_cnt, 0) >= _YARDSTICK_MIN_HISTORY_ROWS
+                if p_val is not None and cnt_ok:
+                    return p_val
+        emp = hist.get("empire")
+        if isinstance(emp, Mapping) and (emp_val := _pos_float(emp.get("r_hi"))) is not None:
+            return emp_val
+    sy = rs_obj.get("slot_yardstick")
+    if isinstance(sy, Mapping):
+        if planet_id is not None and isinstance(cols := sy.get("colonies"), Mapping):
+            c_row = cols.get(str(planet_id))
+            if isinstance(c_row, Mapping) and (c_val := _pos_float(c_row.get("R_hi"))) is not None:
+                return c_val
+        emp_sy = sy.get("empire")
+        if isinstance(emp_sy, Mapping) and (emp_sy_val := _pos_float(emp_sy.get("R_hi"))) is not None:
+            return emp_sy_val
+        if (top_val := _pos_float(sy.get("R_hi"))) is not None:
+            return top_val
+    return None
+
+
+def is_high_value_recycle(act: ActionPriorityLike, *, rph_floor: float | None = None) -> bool:
+    """Return True when ready `RECYCLE` clears the `rph_floor` yardstick and is not an event-bypass flight."""
+    if str(act.kind or "").strip().upper() != "RECYCLE" or not bool(act.executable_now):
+        return False
+    if str(act.reason or "").startswith(RUBBLE_EVENT_PREFIX):
+        return False
+    if rph_floor is None or not math.isfinite(rph_floor) or rph_floor <= 0.0:
+        return False
+    return extract_attack_rph(act) >= float(rph_floor) - 1e-6
+
+
+def _tier4_subrank(
+    act: ActionPriorityLike,
+    kind: str,
+    *,
+    recycle_floor_rph: float | None = None,
+) -> tuple[int, float]:
+    """Return tier-4 subrank placing ready high-yield RECYCLE (>= `recycle_floor_rph`) ahead of P2 fleet ops."""
+    if kind == "MERCHANT_TRADE":
+        return (-1, 0.0)
+    if kind in _TIER4_ECON_KINDS:
+        return (0, 0.0)
+    if kind == "BUILD_SHIP":
+        rsn_l = str(act.reason or "").lower()
+        return (7 if rsn_l.startswith(("starbase program:", "starbase sink:")) else 0, 0.0)
+    if is_high_value_recycle(act, rph_floor=recycle_floor_rph):
+        return (1, -extract_attack_rph(act))
+    if kind == "SPY":
+        return (2, 0.0)
+    if kind in ("COLONIZE", "ALIEN_PROBE"):
+        return (3, 0.0)
+    if kind == "TRANSPORT":
+        return (4, 0.0)
+    if kind == "STATION":
+        return (5, 0.0)
+    return (6, 0.0)
+
+
 def ai_tick_rank_key(
     act: ActionPriorityLike,
     built_pids: set[int],
     idle_shipyard_pids: frozenset[int] = frozenset(),
     waiting_raid_coords: frozenset[str] = frozenset(),
+    *,
+    recycle_floor_rph: float | None = None,
+    state: object | None = None,
 ) -> tuple[int, int, int, float, int]:
     """Deterministic value-first Commander sort key implementing `#532` pick order."""
     tier = action_value_tier(
@@ -229,7 +315,17 @@ def ai_tick_rank_key(
     if tier == 3:
         return (3, is_manual, 0, 0.0, 0)
     if tier == 4:
-        return (4, is_manual, -1 if kind == "MERCHANT_TRADE" else 0, 0.0, 0)
+        eff_floor = (
+            recycle_floor_rph
+            if recycle_floor_rph is not None
+            else (
+                extract_yardstick_r_hi_floor(state, act.planet_id)
+                if (state is not None and kind == "RECYCLE")
+                else None
+            )
+        )
+        sub, neg_rph = _tier4_subrank(act, kind, recycle_floor_rph=eff_floor)
+        return (4, is_manual, sub, neg_rph, 0)
     return (5, is_manual, 0, 0.0, 0)
 
 
@@ -239,7 +335,9 @@ __all__ = [
     "ai_tick_rank_key",
     "collect_waiting_raid_coords",
     "extract_attack_rph",
+    "extract_yardstick_r_hi_floor",
     "is_emergency_throttle_reason",
+    "is_high_value_recycle",
     "is_high_value_action",
     "is_low_horizon_starbase_sink",
     "is_pre_raid_safety_spy",
