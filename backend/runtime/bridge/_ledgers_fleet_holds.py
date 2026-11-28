@@ -385,7 +385,7 @@ def apply_fleet_slot_holds_impl(
     out, yard_changed = apply_yardstick_low_cap_hold(
         state, eff_cfg, out, fleet_slot_limits=max_by_pid, reserved_spy_by_pid=spy_res_by_pid
     )
-    kept = keep_slots_for_large_raids(out, used_by_pid, non_escape_by_pid)
+    kept = keep_slots_for_large_raids(out, used_by_pid, non_escape_by_pid, state=state)
     changed, out = changed or yard_changed or kept != out, kept
     if changed and re_sort_priority:
         sort_actions_fn(out)

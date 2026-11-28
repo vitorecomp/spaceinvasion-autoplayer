@@ -18,16 +18,15 @@ from backend.planner._urplasma_co import (
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
 from backend.planner.heuristics._assembly_guards import (
+    _append_post_throttle_actions,
     append_hostile_escape_actions,
     hold_hostile_locked_fleet_actions,
 )
 from backend.planner.heuristics._assembly_plan import _build_pre_throttle_plan
 from backend.planner.heuristics._assembly_rank import (
-    _PRIORITY_RANK,
-    _append_post_throttle_actions,
     dedupe_actions,
     fleet_action_sort_key,
-    plan_band_subrank,
+    plan_band_sort_key,
 )
 from backend.planner.heuristics._building_upgrades import plan_building_upgrade_action
 from backend.planner.heuristics._cargo_helpers import (
@@ -268,7 +267,7 @@ def _finalize_fleet_and_attack_actions(
             now_ts=now_ts,
         )
     actions = hold_hostile_locked_fleet_actions(state_for_plan, actions, now_ts=now_ts)
-    actions.sort(key=fleet_action_sort_key)
+    actions.sort(key=lambda a: fleet_action_sort_key(a, state=state_for_plan))
     return attach_save_cargo_reserves_with_research(
         state,
         attach_action_etas(state, dedupe_actions(actions)),
@@ -389,7 +388,7 @@ def plan_actions(
     )
 
     plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)
-    plan.sort(key=lambda a: (_PRIORITY_RANK.get(a.priority, 9), 0 if a.executable_now else 1, plan_band_subrank(a)))
+    plan.sort(key=lambda a: plan_band_sort_key(a, state=state_for_plan))
     acts = attach_action_etas(state, dedupe_actions(plan))
     return attach_save_cargo_reserves_with_research(
         state, acts, cfg, planned_research_rows=planned_research_rows, extra_reserves=extra_reserves, now_ts=now_ts

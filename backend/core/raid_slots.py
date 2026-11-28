@@ -12,15 +12,36 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+import re
 
+from backend.core.action_priority import (
+    extract_attack_rph,
+    extract_yardstick_r_hi_floor,
+    is_high_value_recycle,
+)
+from backend.core.coercion import coerce_finite_float
 from backend.core.model import PlannedAction
 
 # Note in the reason of a raid that is first in line for a fleet slot of its colony.
 LARGE_RAID_NOTE: str = "[Large raid]"
 # Marker of the hold on the other fleet actions of that colony.
 LARGE_RAID_HOLD_MARKER: str = "a large raid of this colony leaves first"
+EVENT_RUBBLE_HOLD_MARKER: str = "higher-yield recycle flight leaves first"
 
 _WAITING_KINDS: frozenset[str] = frozenset({"SPY", "TRANSPORT", "STATION", "ATTACK", "RECYCLE"})
+_REASON_RPH_RE = re.compile(r"([\d,]+(?:\.\d+)?)\s*res/h\b", re.IGNORECASE | re.ASCII)
+
+
+def extract_slot_rph(action: object) -> float:
+    """Parse ``res/h`` yield from a fleet action reason string, returning ``0.0`` when absent."""
+    m = _REASON_RPH_RE.search(str(getattr(action, "reason", "") or ""))
+    if m is None:
+        return 0.0
+    return max(0.0, coerce_finite_float(m.group(1).replace(",", ""), 0.0))
+
+
+def _extract_slot_rph(action: PlannedAction) -> float:
+    return extract_slot_rph(action)
 
 
 def is_large_raid(action: PlannedAction) -> bool:
@@ -37,44 +58,70 @@ def keep_slots_for_large_raids(
     actions: Sequence[PlannedAction],
     used_by_pid: Mapping[int, int],
     max_by_pid: Mapping[int, int],
+    *,
+    state: object | None = None,
+    recycle_floor_rph: float | None = None,
 ) -> list[PlannedAction]:
-    """Hold the other fleet actions of a colony while its large raids or Alien attacks need its free slots.
+    """Hold lower-priority fleet actions while priority Alien attacks, large raids, or high-yield recycles need slots.
 
     A stationing flight always waits, because it could take the hulls of the raid. Probes, P2 transports,
-    recycling runs and other raids wait when the colony has no more free slots than priority raids/Alien attacks
-    ready to leave. A colony ship never waits; a P0/P1 supply transport yields to Alien attacks but never waits
-    behind a P2 large raid. Nothing changes for a colony without one ready.
+    below-floor/event-prefix recycling runs and other raids wait behind large raids/Alien attacks.
+    A ready non-prefix RECYCLE at or above the ``R_hi`` yardstick floor yields only to Alien attacks
+    and large raids with at least as high res/h, and takes slot precedence over lower-RPH large raids.
     """
+    floor_by_pid: dict[int, float | None] = {}
+
+    def _floor(pid: int) -> float | None:
+        if recycle_floor_rph is not None:
+            return recycle_floor_rph
+        if state is None:
+            return None
+        if pid not in floor_by_pid:
+            floor_by_pid[pid] = extract_yardstick_r_hi_floor(state, pid)
+        return floor_by_pid[pid]
+
     ready_alien: dict[int, int] = {}
-    ready_large: dict[int, int] = {}
+    ready_large_rphs: dict[int, list[float]] = {}
+    ready_hi_rubble_rphs: dict[int, list[float]] = {}
     for act in actions:
         if not act.executable_now:
             continue
         if act.kind == "ALIEN_ATTACK":
             ready_alien[act.planet_id] = ready_alien.get(act.planet_id, 0) + 1
         elif is_large_raid(act):
-            ready_large[act.planet_id] = ready_large.get(act.planet_id, 0) + 1
-    if not ready_alien and not ready_large:
+            ready_large_rphs.setdefault(act.planet_id, []).append(_extract_slot_rph(act))
+        elif is_high_value_recycle(act, rph_floor=_floor(act.planet_id)):
+            ready_hi_rubble_rphs.setdefault(act.planet_id, []).append(extract_attack_rph(act))
+    if not ready_alien and not ready_large_rphs:
         return list(actions)
     out: list[PlannedAction] = []
     for act in actions:
-        is_p01_transport = act.kind == "TRANSPORT" and str(act.priority or "").upper() in ("P0", "P1")
-        waiting = (
-            ready_alien.get(act.planet_id, 0)
-            if is_p01_transport
-            else (ready_alien.get(act.planet_id, 0) + ready_large.get(act.planet_id, 0))
-        )
-        if (
-            waiting <= 0
-            or not act.executable_now
-            or act.kind not in _WAITING_KINDS
-            or is_priority_raid_slot_action(act)
-        ):
+        pid = act.planet_id
+        used = max(0, used_by_pid.get(pid, 0))
+        free = max(0, max_by_pid.get(pid, 0) - used)
+        if act.executable_now and is_large_raid(act):
+            raid_rph = _extract_slot_rph(act)
+            higher_rec = sum(1 for er in ready_hi_rubble_rphs.get(pid, ()) if er > raid_rph + 1e-6)
+            waiting_above = ready_alien.get(pid, 0) + higher_rec
+            if higher_rec > 0 and free <= waiting_above:
+                hold = f"[Hold: {EVENT_RUBBLE_HOLD_MARKER} ({used}/{used + free} fleets in flight)]"
+                out.append(replace(act, executable_now=False, reason=f"{act.reason} {hold}".strip()))
+                continue
+        if not act.executable_now or act.kind not in _WAITING_KINDS or is_priority_raid_slot_action(act):
             out.append(act)
             continue
-        used = max(0, used_by_pid.get(act.planet_id, 0))
-        free = max(0, max_by_pid.get(act.planet_id, 0) - used)
-        if act.kind != "STATION" and free > waiting:
+        is_p01_transport = act.kind == "TRANSPORT" and str(act.priority or "").upper() in ("P0", "P1")
+        if is_high_value_recycle(act, rph_floor=_floor(pid)):
+            rec_rph = extract_attack_rph(act)
+            unbeaten_large = sum(1 for rr in ready_large_rphs.get(pid, ()) if rr >= rec_rph - 1e-6)
+            waiting = ready_alien.get(pid, 0) + unbeaten_large
+        else:
+            waiting = (
+                ready_alien.get(pid, 0)
+                if is_p01_transport
+                else (ready_alien.get(pid, 0) + len(ready_large_rphs.get(pid, ())))
+            )
+        if waiting <= 0 or (act.kind != "STATION" and free > waiting):
             out.append(act)
             continue
         hold = f"[Hold: {LARGE_RAID_HOLD_MARKER} ({used}/{used + free} fleets in flight)]"
@@ -83,8 +130,10 @@ def keep_slots_for_large_raids(
 
 
 __all__ = [
+    "EVENT_RUBBLE_HOLD_MARKER",
     "LARGE_RAID_HOLD_MARKER",
     "LARGE_RAID_NOTE",
+    "extract_slot_rph",
     "is_large_raid",
     "is_priority_raid_slot_action",
     "keep_slots_for_large_raids",

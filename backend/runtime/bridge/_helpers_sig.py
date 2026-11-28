@@ -9,7 +9,9 @@ import math
 from pathlib import Path
 import threading
 
+from backend.core.action_priority import extract_yardstick_r_hi_floor, is_high_value_recycle
 from backend.core.model import GameState, PlannedAction
+from backend.core.raid_slots import extract_slot_rph
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     redact_api_payload,
@@ -22,37 +24,51 @@ _ASSET_DIGEST_CACHE: dict[tuple[str, int, int], str] = {}
 _MAX_ASSET_DIGEST_CACHE = 256
 
 
-def fleet_subrank(action: PlannedAction) -> int:
+def fleet_subrank(
+    action: PlannedAction,
+    *,
+    state: object | None = None,
+    recycle_floor_rph: float | None = None,
+) -> tuple[int, int]:
     """Return intra-priority sort rank for fleet and tutorial actions."""
     if action.priority == "P1":
         if action.kind == "ABANDON_COLONY":
-            return 0
+            return (0, 0)
         if action.kind == "SPY":
-            return 1 if "(free slot)" in str(action.target_name or "").lower() else 2
+            return (1 if "(free slot)" in str(action.target_name or "").lower() else 2, 0)
         if action.kind == "MERCHANT_TRADE":
-            return 3
+            return (3, 0)
         if action.kind == "TRANSPORT":
-            return 4
+            return (4, 0)
         if action.kind == "COLONIZE":
-            return 5
+            return (5, 0)
         if action.kind == "BUILD_SHIP" and "[Raid cargo target]" in str(action.reason or ""):
-            return 6
-        return 7
+            return (6, 0)
+        return (7, 0)
     if action.priority == "P2":
         if action.kind == "MERCHANT_TRADE":
-            return -1
+            return (-1, 0)
         if action.kind == "CLAIM_TUTORIAL":
-            return 0
+            return (0, 0)
         if action.kind == "SPY":
-            return 1
+            return (1, 0)
         if action.kind == "TRANSPORT":
-            return 2
+            return (2, 0)
         if action.kind == "COLONIZE":
-            return 3
+            return (3, 0)
         if action.kind == "STATION":
-            return 4
-        return 5
-    return 0
+            return (4, 0)
+        eff_floor = (
+            recycle_floor_rph
+            if recycle_floor_rph is not None
+            else (extract_yardstick_r_hi_floor(state, action.planet_id) if state is not None else None)
+        )
+        if is_high_value_recycle(action, rph_floor=eff_floor):
+            return (1, -min(1_000_000_000, max(1, round(extract_slot_rph(action)))))
+        if action.kind == "ATTACK" and "[Large raid]" in str(action.reason or ""):
+            return (5, -min(1_000_000_000, max(0, round(extract_slot_rph(action)))))
+        return (5, 0)
+    return (0, 0)
 
 
 def compute_ui_assets_state(ui_dir: Path | None = None) -> dict[str, str]:
