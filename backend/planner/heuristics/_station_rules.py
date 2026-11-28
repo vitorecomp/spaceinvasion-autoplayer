@@ -8,8 +8,6 @@ import re
 from backend.combat.cargo import extract_target_debris_resources
 from backend.combat.flight import (
     estimate_fleet_flight_seconds,
-    format_flight_duration,
-    format_station_ships_spec,
     normalize_coords,
 )
 from backend.combat.fuel import compute_planet_escape_fuel_floor
@@ -27,7 +25,6 @@ from backend.core.page_cost import (
 from backend.core.transport_hulls import transport_hulls_available
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
-from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._hub_lender_pool import hub_loan_locked_resources, resolve_now_ts
 from backend.planner.heuristics._raid_cargo import _planet_next_build_reserve
 from backend.planner.heuristics._rubble_fleet_avail import (
@@ -36,7 +33,6 @@ from backend.planner.heuristics._rubble_fleet_avail import (
 )
 from backend.planner.heuristics._station_combat import owned_combat_total, planet_has_combat_garrison
 from backend.planner.heuristics._transport_helpers import _collect_p01_reserved_by_planet
-from backend.planner.heuristics._types import FLEET_BASE
 
 STATION_COOLDOWN_SECONDS: float = 21_600.0
 STATION_TARGET_S11_CAP: int = 4
@@ -74,22 +70,30 @@ def build_station_pools(
     combat_keys: Sequence[str] = STATION_COMBAT_KEYS_NO_STARBASE,
     *,
     ready_rubble_rph: Mapping[int, float] | None = None,
+    spread_keep_by_pid: Mapping[int, int] | None = None,
 ) -> tuple[dict[int, dict[str, int]], dict[int, dict[str, int]]]:
     """Build mutable donor ship pools and per-colony minimum retained hull counts."""
     rub_map = ready_rubble_rph or {}
+    spread_map = spread_keep_by_pid or {}
     hub = select_hub_planet(state)
     hub_pid = int(hub.planet_id) if hub is not None else None
     donor_pool = {
         d.planet_id: {k: max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) for k in ("s11", *combat_keys)}
         for d in donors
     }
+
+    def _keep_s11(d: PlanetState) -> int:
+        if d.planet_id in spread_map:
+            if rub_map.get(d.planet_id, 0.0) > 0.0 and d.planet_id != hub_pid:
+                return max(planet_rec_count(d), max(0, int(spread_map[d.planet_id])))
+            return max(0, int(spread_map[d.planet_id]))
+        if rub_map.get(d.planet_id, 0.0) > 0.0 and d.planet_id != hub_pid:
+            return planet_rec_count(d)
+        return donor_keep_min_s11(state, d)
+
     donor_keep_min = {
         d.planet_id: {
-            "s11": (
-                planet_rec_count(d)
-                if (rub_map.get(d.planet_id, 0.0) > 0.0 and d.planet_id != hub_pid)
-                else donor_keep_min_s11(state, d)
-            ),
+            "s11": _keep_s11(d),
             **{
                 k: max(
                     (2 if k in ("s1", "s2") else 3), (max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) + 1) // 2
@@ -164,13 +168,14 @@ def owned_recyclers(state: GameState, planet: PlanetState) -> int:
     return docked + round_trip_inflight_s11(state, planet) + inbound_station_s11(state, planet)
 
 
-def station_received_within_6h(
+def station_received_within(
     state: GameState,
     planet: PlanetState,
     *,
+    window_s: float = STATION_COOLDOWN_SECONDS,
     now_ts: float | None = None,
 ) -> bool:
-    """Return True when `planet` received an `s11` `STATION` deployment within the last 6 hours."""
+    """Return True when `planet` received an `s11` `STATION` deployment within `window_s` seconds."""
     rs = getattr(state, "raid_stats", None)
     raw_cd = rs.get("station_s11_received_6h") if isinstance(rs, Mapping) else None
     if not isinstance(raw_cd, Mapping):
@@ -181,9 +186,19 @@ def station_received_within_6h(
         if not key or key not in raw_cd:
             continue
         landed_ts = _safe_strategy_float(raw_cd.get(key), 0.0)
-        if landed_ts > 0.0 and (ref_now - landed_ts) < STATION_COOLDOWN_SECONDS:
+        if landed_ts > 0.0 and (ref_now - landed_ts) < max(0.0, float(window_s)):
             return True
     return False
+
+
+def station_received_within_6h(
+    state: GameState,
+    planet: PlanetState,
+    *,
+    now_ts: float | None = None,
+) -> bool:
+    """Return True when `planet` received an `s11` `STATION` deployment within the last 6 hours."""
+    return station_received_within(state, planet, window_s=STATION_COOLDOWN_SECONDS, now_ts=now_ts)
 
 
 def donor_keep_min_s11(state: GameState, donor: PlanetState) -> int:
@@ -334,40 +349,6 @@ def has_recycler_work(
     )
 
 
-def format_station_action(
-    state: GameState,
-    donor: PlanetState,
-    dest: PlanetState,
-    norm_dest: str,
-    bundle: Mapping[str, int],
-) -> PlannedAction:
-    """Format a P2 one-way `STATION` action carrying `bundle` from `donor` to `dest`."""
-    ship_spec = format_station_ships_spec(bundle)
-    flight_s = estimate_fleet_flight_seconds(
-        donor.coords,
-        norm_dest,
-        bundle,
-        researches=state.researches,
-        round_trip=False,
-    )
-    dur_txt = format_flight_duration(flight_s)
-    dest_slots = fleet_slot_limit(state, dest)
-    return PlannedAction(
-        priority="P2",
-        kind="STATION",
-        planet_id=donor.planet_id,
-        planet_coords=_safe_strategy_str(donor.coords),
-        target_id=dest.planet_id,
-        target_level=sum(bundle.values()),
-        target_name=f"Station -> {norm_dest} ({dest.name}) [{ship_spec}]",
-        reason=(
-            f"One-way deploy {ship_spec} to {dest.name} [{norm_dest}] "
-            f"(b10 L{dest.building_level(FLEET_BASE)}, {dest_slots} independent flight slots · {dur_txt} one-way)"
-        ),
-        executable_now=True,
-    )
-
-
 __all__ = [
     "STATION_COMBAT_KEYS",
     "STATION_COMBAT_KEYS_NO_STARBASE",
@@ -375,7 +356,6 @@ __all__ = [
     "STATION_TARGET_S11_CAP",
     "build_station_pools",
     "donor_keep_min_s11",
-    "format_station_action",
     "has_debris_in_reach",
     "has_recycler_work",
     "has_stock_to_ship_without_hull",
@@ -387,5 +367,6 @@ __all__ = [
     "planet_rec_count",
     "round_trip_inflight_s11",
     "station_combat_keys",
+    "station_received_within",
     "station_received_within_6h",
 ]

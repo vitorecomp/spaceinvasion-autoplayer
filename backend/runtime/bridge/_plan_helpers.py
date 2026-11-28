@@ -9,7 +9,13 @@ import math
 import time
 
 from backend.core import catalog as game_data
-from backend.core.action_priority import extract_attack_rph, extract_yardstick_r_hi_floor, is_high_value_recycle
+from backend.core.action_priority import (
+    extract_attack_rph,
+    extract_yardstick_r_hi_floor,
+    is_high_value_recycle,
+    is_own_planet_high_value_recycle,
+)
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
@@ -97,15 +103,8 @@ def merge_priority_and_early_need(entry: Mapping[str, object], prev_need: object
     """Combine a pre-existing `Resources` priority need with an early-transport dict entry."""
     clean_entry: dict[str, object] = dict(entry)
     if isinstance(prev_need, Resources):
-        prev_vals = (
-            ("pig_iron", prev_need.pig_iron),
-            ("metal", prev_need.metal),
-            ("kryptonite", prev_need.kryptonite),
-            ("spice", prev_need.spice),
-        )
-        for rk, raw_v in prev_vals:
-            cur_v = max(0, safe_api_int(clean_entry.get(rk), 0))
-            clean_entry[rk] = max(cur_v, max(0, safe_api_int(raw_v, 0)))
+        for rk, raw_v in asdict(prev_need).items():
+            clean_entry[rk] = max(max(0, safe_api_int(clean_entry.get(rk), 0)), max(0, safe_api_int(raw_v, 0)))
     return clean_entry
 
 
@@ -259,7 +258,9 @@ def serialize_planned_action(
     return sanitize_json_dict(raw)
 
 
-def hybrid_action_subrank(act: PlannedAction, *, recycle_floor_rph: float | None = None) -> tuple[int, int]:
+def hybrid_action_subrank(
+    act: PlannedAction, *, state: object | None = None, recycle_floor_rph: float | None = None
+) -> tuple[int, int]:
     """Return intra-priority ordering tuple for hybrid AI-Planner + fleet/throttle plans."""
     if act.priority == "P0":
         return (0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2), 0)
@@ -286,9 +287,11 @@ def hybrid_action_subrank(act: PlannedAction, *, recycle_floor_rph: float | None
             return (0, 5)
         if act.kind == "ALIEN_ATTACK":
             return (0, 6)
+        if is_own_planet_high_value_recycle(act, state=state, rph_floor=recycle_floor_rph):
+            return (0, 7)
         if act.kind == "MERCHANT_TRADE":
             return (0, 7)
-        if act.kind == "TRANSPORT":
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (0, 8)
         if act.kind == "SPY":
             return (0, 9)
@@ -342,7 +345,9 @@ def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedActio
         key=lambda a: (
             _PRIO_RANK.get(a.priority, 9),
             -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
-            hybrid_action_subrank(a, recycle_floor_rph=floors.get(a.planet_id) if a.kind == "RECYCLE" else None),
+            hybrid_action_subrank(
+                a, state=state, recycle_floor_rph=floors.get(a.planet_id) if a.kind == "RECYCLE" else None
+            ),
         )
     )
     deduped: list[PlannedAction] = []

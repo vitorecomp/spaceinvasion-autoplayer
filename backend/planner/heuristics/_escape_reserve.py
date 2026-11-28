@@ -357,7 +357,7 @@ def plan_colony_escape_station_actions(
         )
         out.append(
             PlannedAction(
-                priority="P2",
+                priority="P1",
                 kind="STATION",
                 planet_id=hub.planet_id,
                 planet_coords=_safe_strategy_str(hub.coords),
