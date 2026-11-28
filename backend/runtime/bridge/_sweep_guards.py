@@ -18,6 +18,7 @@ from backend.runtime.bridge._commander_flow import is_consecutive_auto_sweep_blo
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import post_gate_sweep_cooldown_remaining
 from backend.runtime.bridge._gate_page_floor import resolve_galaxy_views_since_gate
+from backend.runtime.bridge._gate_probation import get_ctx_gate_probation_status
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 from backend.runtime.bridge._sweep_format import (
@@ -136,7 +137,7 @@ def has_ready_p0_or_p1_action_for_ctx(
 
 
 def is_post_gate_sweep_hold_active(ctx: BridgeContext, *, now_ts: float | None = None) -> tuple[bool, float]:
-    """Return `(True, remaining_seconds)` while the 10-minute post-gate galaxy sweep hold is active."""
+    """Return `(True, remaining_seconds)` while the post-gate galaxy sweep cooldown is active."""
     rem = post_gate_sweep_cooldown_remaining(
         ctx,
         last_gate_cleared_ts=get_last_gate_cleared_ts(ctx),
@@ -164,6 +165,13 @@ def evaluate_auto_sweep_blocked_locked(
     if is_manual:
         return False, "", False
     eff_now = float(now_ts) if now_ts is not None else time.time()
+    prob = get_ctx_gate_probation_status(ctx, now_ts=eff_now)
+    if prob.active:
+        return (
+            True,
+            f"Deferred automatic galaxy sweep during post-gate probation until {prob.until_hhmm_utc} UTC ({prob.remaining_seconds:.0f}s remaining).",
+            True,
+        )
     held, rem = is_post_gate_sweep_hold_active(ctx, now_ts=eff_now)
     if held:
         return (

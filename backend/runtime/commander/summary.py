@@ -163,6 +163,7 @@ def summarize_and_log_tick(
     jitter_fn: Callable[[float, float], float] = random.uniform,
     quiet_hours_active: bool = False,
     enemy_spy_watch_active: bool = False,
+    gate_probation_active: bool = False,
     on_wake_computed: Callable[[float, str], None] | None = None,
 ) -> float | None:
     """Emit structured summary log lines, compute next wakeup sleep, and append tick logs."""
@@ -190,6 +191,7 @@ def summarize_and_log_tick(
             fleet_slot_cooldowns=fleet_slot_cooldowns,
             quiet_hours_active=quiet_hours_active,
             enemy_spy_watch_active=enemy_spy_watch_active,
+            gate_probation_active=gate_probation_active,
         )
         jitter_s = jitter_fn(0.5, 2.5) if wake_s >= 5.0 else 0.0
         loop_sleep = wake_s + jitter_s
