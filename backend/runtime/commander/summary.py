@@ -239,6 +239,6 @@ def finalize_tick_next_action(
     )
     idle_pids = idle_shipyard_planet_ids(state) if is_ai_planner else frozenset()
     best_ready = pick_next_ready_action(
-        actions, skip_keys, set(), is_ai_planner=is_ai_planner, idle_shipyard_pids=idle_pids
+        actions, skip_keys, set(), is_ai_planner=is_ai_planner, idle_shipyard_pids=idle_pids, state=state
     )
     return best_ready if best_ready is not None else next_action

@@ -9,6 +9,7 @@ import math
 import time
 
 from backend.core import catalog as game_data
+from backend.core.action_priority import extract_attack_rph, extract_yardstick_r_hi_floor, is_high_value_recycle
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
@@ -257,7 +258,7 @@ def serialize_planned_action(
     return sanitize_json_dict(raw)
 
 
-def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
+def hybrid_action_subrank(act: PlannedAction, *, recycle_floor_rph: float | None = None) -> tuple[int, int]:
     """Return intra-priority ordering tuple for hybrid AI-Planner + fleet/throttle plans."""
     if act.priority == "P0":
         return (0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2), 0)
@@ -310,6 +311,8 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 7)
         if act.kind == "SPACE_PASS_CLAIM":
             return (0, 8)
+        if is_high_value_recycle(act, rph_floor=recycle_floor_rph):
+            return (1, -max(1, round(extract_attack_rph(act))))
         if act.kind == "SPY":
             return (1, 0)
         if act.kind == "ATTACK" and is_large_raid(act):
@@ -332,11 +335,13 @@ def hybrid_action_subrank(act: PlannedAction) -> tuple[int, int]:
 
 def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedAction]) -> list[PlannedAction]:
     """Sort combined hybrid AI/fleet/throttle actions, deduplicate, and attach ETAs."""
+    rs = state.raid_stats
+    floors = {a.planet_id: extract_yardstick_r_hi_floor(rs, a.planet_id) for a in combined if a.kind == "RECYCLE"}
     combined.sort(
         key=lambda a: (
             _PRIO_RANK.get(a.priority, 9),
             -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
-            hybrid_action_subrank(a),
+            hybrid_action_subrank(a, recycle_floor_rph=floors.get(a.planet_id) if a.kind == "RECYCLE" else None),
         )
     )
     deduped: list[PlannedAction] = []
