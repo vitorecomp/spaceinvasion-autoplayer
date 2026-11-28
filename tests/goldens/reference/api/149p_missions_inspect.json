@@ -1,0 +1,108 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "missions_inspect"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action": "internalUniverse",
+  "command": "missions_inspect",
+  "html_bytes": 563,
+  "ok": true,
+  "panel_html": "<div class=\"menu-panel\" id=\"uni-tab-missions\" style=\"display: block; max-height: 0px;\"><table><tbody><tr><td class=\"rahmen\"><span>Missions in the BITMEUP network</span></td></tr><tr><td class=\"chat_background\"><div id=\"uni-quests\"><div class=\"bmu-me-missions\"><div class=\"bmu-q-bar\">Choose a mission! \u00b7 250 Bits</div><div class=\"bmu-q-card\" data-b64=\"REDACTED\" data-token=\"REDACTED\"><a href=\"https://bmu.example/quests?sid=REDACTED&amp;key=REDACTED&amp;token=REDACTED&amp;auth=REDACTED\">Debris Harvest 20 Bits</a></div></div></div></td></tr></tbody></table></div>",
+  "panel_text": "Missions in the BITMEUP network Choose a mission! \u00b7 250 Bits Debris Harvest 20 Bits",
+  "pioneer_path": {
+   "active": true,
+   "ends_at": 1798757999,
+   "ends_in": "33 d 21:37:28",
+   "present": true,
+   "starts_at": 1789077600,
+   "subtitle": "Mebula Legends launch event",
+   "tiers": [
+    {
+     "claimable": false,
+     "completed": false,
+     "key": "erste-schritte",
+     "locked": false,
+     "name": "First Steps",
+     "rewards": [
+      "250 Urplasma",
+      "10x Int. Transmitter Free-Game"
+     ],
+     "running": false,
+     "state": "Open",
+     "tasks": [
+      {
+       "done": false,
+       "goal": 1,
+       "key": "chapter",
+       "label": "Complete chapter 1",
+       "value": 0
+      }
+     ],
+     "tier": 1
+    },
+    {
+     "claimable": false,
+     "completed": false,
+     "key": "aufsteiger",
+     "locked": true,
+     "name": "Climber",
+     "rewards": [
+      "500 Urplasma"
+     ],
+     "running": false,
+     "state": "Locked",
+     "tasks": [
+      {
+       "done": false,
+       "goal": 3,
+       "key": "chapter",
+       "label": "Complete chapter 3",
+       "value": 0
+      }
+     ],
+     "tier": 2
+    },
+    {
+     "claimable": false,
+     "completed": false,
+     "key": "veteran",
+     "locked": true,
+     "name": "Veteran",
+     "rewards": [
+      "500 Urplasma"
+     ],
+     "running": false,
+     "state": "Locked",
+     "tasks": [
+      {
+       "done": false,
+       "goal": 5,
+       "key": "chapter",
+       "label": "Complete chapter 5",
+       "value": 0
+      }
+     ],
+     "tier": 3
+    }
+   ],
+   "title": "Pioneer Path",
+   "universe": "RETRO"
+  },
+  "redacted_count": 6,
+  "redacted_tokens": [
+   "auth",
+   "key",
+   "long_base64",
+   "sid",
+   "token"
+  ],
+  "tab": "Missions",
+  "timed_out": false,
+  "title": "Missions in the BITMEUP network"
+ }
+}
