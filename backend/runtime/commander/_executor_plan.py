@@ -32,6 +32,7 @@ from backend.runtime.commander._types import (
 )
 from backend.runtime.commander.errors import (
     compute_rate_limit_backoff,
+    is_automation_paused_or_gated,
     is_captcha_error,
     safe_cmd_int,
     safe_cmd_opt_int,
@@ -206,6 +207,8 @@ def sync_active_planet_economy(
     econ_refresh_ttl = max(3600.0, float(safe_cmd_int(cfg.action_batch_interval_seconds, 120)) * 10.0)
     if has_r2 and last_econ_ts > 0.0 and not (include_buildings and (now_fn() - last_econ_ts) >= econ_refresh_ttl):
         return state
+    if is_automation_paused_or_gated(api):
+        return state
     try:
         sync_res = api.send_command({"command": "sync_economy", "planet_id": active.planet_id})
         if isinstance(sync_res, Mapping):
@@ -295,10 +298,7 @@ def compute_tick_actions(
     )
 
 
-def should_refresh_buildings_for_wait(
-    state: GameStateCmdLike,
-    actions: Sequence[PlannedAction],
-) -> bool:
+def should_refresh_buildings_for_wait(state: GameStateCmdLike, actions: Sequence[PlannedAction]) -> bool:
     """Return True when resources now cover a non-queued wait item on the active planet."""
     active_p = state.active_planet()
     if active_p is None:

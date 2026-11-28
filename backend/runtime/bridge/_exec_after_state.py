@@ -11,7 +11,7 @@ from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
-from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._helpers_sig import call_with_optional_priority, is_commander_automation_request
 from backend.runtime.bridge._hostile_watch import apply_home_html_refresh
 from backend.runtime.bridge._lock_timing import is_bot_command_summary
 from backend.runtime.bridge._space_pass import get_space_pass_status
@@ -38,6 +38,22 @@ _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
         "to_particles_before to_particles_after cargo_moved form_controls "
         "flight_id confirmed_returning already_returning remaining_outbound_s operator_note"
     ).split()
+)
+
+
+_NO_REREAD_KINDS: frozenset[str] = frozenset(
+    {"SCAN_GALAXY", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES", "ALIEN_ATTACK", "SPECIALIZATION_SPEND", "RECALL_FLEET"}
+)
+_TRACK_OBS_KINDS: frozenset[str] = frozenset(
+    {
+        "CANCEL_RESEARCH",
+        "ESCAPE_FLIGHT",
+        "COLONIZE_INSPECT",
+        "SPACE_PASS_CLAIM",
+        "MERCHANT_TRADE",
+        "TELEPORTER_INSPECT",
+        "TELEPORTER_JUMP",
+    }
 )
 
 
@@ -257,13 +273,10 @@ def refresh_after_state_and_plan(
             ctx.pending_spy_sync = True
             ctx.last_spy_dispatched_at = time.monotonic()
 
-    if res.executed and res.action.kind in (
-        "SCAN_GALAXY",
-        "ALIEN_WAVE_SETUP",
-        "SYNTH_PLACE_NODES",
-        "ALIEN_ATTACK",
-        "SPECIALIZATION_SPEND",
-        "RECALL_FLEET",
+    cmd_paused = is_commander_automation_request() and bool(ctx.bot_control.get("paused"))
+    if res.executed and (
+        res.action.kind in _NO_REREAD_KINDS
+        or (cmd_paused and not isinstance(res_updated, GameState) and res.action.kind != "SPY")
     ):
         after_state = state_cache.record_state(
             state,
@@ -291,15 +304,7 @@ def refresh_after_state_and_plan(
     else:
         state_to_record = res_updated if (not dry_run and isinstance(res_updated, GameState)) else state
         obs_flag = False
-        track_obs = (not dry_run) or res.action.kind in (
-            "CANCEL_RESEARCH",
-            "ESCAPE_FLIGHT",
-            "COLONIZE_INSPECT",
-            "SPACE_PASS_CLAIM",
-            "MERCHANT_TRADE",
-            "TELEPORTER_INSPECT",
-            "TELEPORTER_JUMP",
-        )
+        track_obs = (not dry_run) or res.action.kind in _TRACK_OBS_KINDS
         if track_obs and obs_conf_bool is True:
             obs_flag = True
             if (
@@ -324,6 +329,7 @@ def refresh_after_state_and_plan(
 
     if (
         return_home
+        and not cmd_paused
         and res.executed
         and client is not None
         and after_state is not None
@@ -386,4 +392,6 @@ def build_execution_summary(
         summary["manual_queue"] = sanitize_finite_json(ctx.db.get_manual_queue(status="pending", limit=200))
         if not bot_summary:
             summary["notifications"] = sanitize_finite_json(lifecycle.get_notifications_summary_locked())
+    if is_commander_automation_request() and bool(ctx.bot_control.get("paused")):
+        summary["paused"] = True
     return PreSanitizedJsonDict(sanitize_json_dict(summary))
