@@ -11,7 +11,7 @@ from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.escape_fuel import resolve_pad_fuel_floor_spice
 from backend.core.model import GameState, PlanetState, Resources, is_in_flight_fleet_job
-from backend.core.transport_hulls import transport_hulls_available
+from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_hulls_available
 from backend.planner.heuristics._cargo_helpers import _adaptive_execution_enabled
 from backend.planner.heuristics._common import (
     _resources_from_dict,
@@ -85,6 +85,7 @@ class _PlannedTrip:
     lent_tot: int
     lender_rank: int | None
     borrower_rank: int | None
+    is_p01: bool = False
 
 
 def _normalize_priority_needs(
@@ -356,33 +357,32 @@ def _build_donor_pools(
     pad_fuel_floors: Mapping[int, int] | None = None,
     exclude_pids: frozenset[int] | set[int] = frozenset(),
     reserved_s3_by_pid: Mapping[int, int] | None = None,
+    recycler_reserve_by_pid: Mapping[int, int] | None = None,
 ) -> _DonorPools:
     """Compute remaining donor transport ships, spare surpluses, and plan-order lendable pools."""
     ships_rem: dict[int, dict[str, int]] = {}
     surplus_rem: dict[int, list[int]] = {}
     lend_rem: dict[int, list[int]] = {}
-    res_s3_map = reserved_s3_by_pid or {}
+    res_s3_map, res_rec_map = reserved_s3_by_pid or {}, recycler_reserve_by_pid or {}
     for p in normal_planets:
         if p.planet_id in exclude_pids:
             continue
-        c_ships = transport_hulls_available(p.ships, reserved_s3=res_s3_map.get(p.planet_id, 0))
+        c_ships = transport_hulls_available(
+            p.ships,
+            reserved_s3=res_s3_map.get(p.planet_id, 0),
+            recycler_reserve=res_rec_map.get(p.planet_id, RECYCLER_TRANSPORT_RESERVE),
+        )
         if not c_ships:
             continue
         resv = p01_reserved_by_pid.get(p.planet_id, [0, 0, 0, 0])
         pad_floor = resolve_pad_fuel_floor_spice(
             None, p, None, pad_fuel_floors=pad_fuel_floors, fallback_floor=fuel_reserve
         )
-        cur_vals = _res_vec(p.resources)
-        sto_vals = _res_vec(p.storage)
+        cur_vals, sto_vals = _res_vec(p.resources), _res_vec(p.storage)
         surp: list[int] = []
         lend: list[int] = [0, 0, 0, 0]
-        lendable_cost = lendable_cost_by_pid.get(p.planet_id)
-        donor_own_prio = norm_prio_needs.get(p.planet_id)
-        donor_prio_vals = (
-            (donor_own_prio.pig_iron, donor_own_prio.metal, donor_own_prio.kryptonite, donor_own_prio.spice)
-            if donor_own_prio is not None
-            else (0, 0, 0, 0)
-        )
+        lendable_cost, prio_n = lendable_cost_by_pid.get(p.planet_id), norm_prio_needs.get(p.planet_id)
+        donor_prio_vals = _res_vec(prio_n) if prio_n is not None else [0, 0, 0, 0]
         for idx_r in range(4):
             near_cap = sto_vals[idx_r] > 0 and cur_vals[idx_r] >= int(sto_vals[idx_r] * 0.85)
             cushion = 0 if near_cap else min(int(cur_vals[idx_r] * 0.10), 5_000)
@@ -390,11 +390,11 @@ def _build_donor_pools(
             spare_r = 0 if donor_prio_vals[idx_r] > 0 else max(0, cur_vals[idx_r] - resv[idx_r] - cushion - extra)
             surp.append(spare_r)
             if lendable_cost is not None:
-                kept = max(0, resv[idx_r] - lendable_cost[idx_r])
-                lend[idx_r] = max(0, cur_vals[idx_r] - kept - cushion - extra - spare_r)
+                lend[idx_r] = max(
+                    0, cur_vals[idx_r] - max(0, resv[idx_r] - lendable_cost[idx_r]) - cushion - extra - spare_r
+                )
         if sum(surp) > 0 or sum(lend) > 0:
-            ships_rem[p.planet_id] = c_ships
-            surplus_rem[p.planet_id] = surp
+            ships_rem[p.planet_id], surplus_rem[p.planet_id] = c_ships, surp
             if sum(lend) > 0:
                 lend_rem[p.planet_id] = lend
     return _DonorPools(ships_rem=ships_rem, surplus_rem=surplus_rem, lend_rem=lend_rem)

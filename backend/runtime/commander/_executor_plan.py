@@ -245,6 +245,7 @@ def compute_tick_actions(
     space_pass_status: Mapping[str, object] | None = None,
     specialization_status: Mapping[str, object] | None = None,
     attempted_keys: Collection[ActionDedupKey] | None = None,
+    on_plan_response: Callable[[Mapping[str, object]], None] | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via urgent P0 escape short-circuit, remote AI plan, or local heuristics."""
     urgent_p0 = build_urgent_p0_escape_actions(
@@ -255,6 +256,8 @@ def compute_tick_actions(
     if is_ai_planner:
         try:
             plan_resp = api.send_command({"command": "plan", "refresh": False})
+            if isinstance(plan_resp, Mapping) and on_plan_response is not None:
+                on_plan_response(plan_resp)
             raw_actions = plan_resp.get("actions") if isinstance(plan_resp, Mapping) else None
             if (
                 isinstance(plan_resp, Mapping)
@@ -285,7 +288,9 @@ def compute_tick_actions(
         space_pass_status=dict(space_pass_status) if space_pass_status is not None else None,
         specialization_status=dict(specialization_status) if specialization_status is not None else None,
     )
-    base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
+    base = hold_busy_fleet_slots(
+        [to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True, state=st_for_plan
+    )
     if mq_items:
         merged_raw, _ = merge_manual_queue_actions(st_for_plan, raw_base, list(mq_items), config=cfg)
         return hold_busy_fleet_slots([to_canonical_action(a) for a in merged_raw], active_fsc, re_sort_priority=False)
@@ -351,6 +356,7 @@ class TickPlanContext:
     space_pass_status: Mapping[str, object] | None = None
     specialization_status: Mapping[str, object] | None = None
     attempted_keys: set[ActionDedupKey] = field(default_factory=set)
+    on_plan_response: Callable[[Mapping[str, object]], None] | None = None
 
     def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
         return compute_tick_actions(
@@ -370,6 +376,7 @@ class TickPlanContext:
             space_pass_status=self.space_pass_status,
             specialization_status=self.specialization_status,
             attempted_keys=self.attempted_keys,
+            on_plan_response=self.on_plan_response,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:

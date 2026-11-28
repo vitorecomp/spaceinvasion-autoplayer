@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 
 from backend.core.coercion import coerce_int
+from backend.core.event_rules import resolve_rubblefields_event_state
 
 RECYCLER_KEY: str = "s11"
 RAID_HAULER_KEYS: frozenset[str] = frozenset({"s2", "s3"})
@@ -33,19 +34,24 @@ def transport_hulls_available(
     stationed: Mapping[str, object] | None,
     *,
     reserved_s3: int = 0,
+    recycler_reserve: int = RECYCLER_TRANSPORT_RESERVE,
+    disallow_recycler: bool = False,
 ) -> dict[str, int]:
     """Return the hulls a colony may load for a transport, in loading order.
 
-    Recyclers keep `RECYCLER_TRANSPORT_RESERVE`, and Transmitters keep `reserved_s3`.
+    Recyclers keep `recycler_reserve` (or none when `disallow_recycler=True`), and Transmitters keep `reserved_s3`.
     """
     out: dict[str, int] = {}
     if not isinstance(stationed, Mapping):
         return out
     res_s3 = max(0, coerce_int(reserved_s3, 0))
+    res_rec = max(0, coerce_int(recycler_reserve, RECYCLER_TRANSPORT_RESERVE))
     for key in TRANSPORT_HULL_ORDER:
         count = max(0, coerce_int(stationed.get(key, 0), 0))
         if key == RECYCLER_KEY:
-            count = max(0, count - RECYCLER_TRANSPORT_RESERVE)
+            if disallow_recycler:
+                continue
+            count = max(0, count - res_rec)
         elif key == "s3" and res_s3 > 0:
             count = max(0, count - res_s3)
         if count > 0:
@@ -119,6 +125,8 @@ def hub_convoy_hulls_available(
     min_primary_capacity: int = 0,
     cap_of: Callable[[str], int] | None = None,
     reserved_s3: int = 0,
+    recycler_reserve: int = RECYCLER_TRANSPORT_RESERVE,
+    disallow_recycler: bool = False,
 ) -> dict[str, int]:
     """Return hulls usable for a Hub convoy (`s3 -> s2 -> s1`, plus `s11` above reserve when primary hulls fall short).
 
@@ -126,12 +134,13 @@ def hub_convoy_hulls_available(
     and docked references. When unreserved primary hulls (`s3/s2/s1`) alone reach `min_primary_capacity`
     (or when `min_primary_capacity <= 0` and unreserved primary hulls exist), only primary hulls are returned
     so fast haulers are not slowed by Recyclers. Otherwise uncommitted Recyclers above
-    `RECYCLER_TRANSPORT_RESERVE` (or all uncommitted Recyclers when no unreserved primary hulls are docked
-    outside a Rubblefields week) are included.
+    `recycler_reserve` (or 0 when `disallow_recycler=True`, or all uncommitted Recyclers when no unreserved
+    primary hulls are docked outside a Rubblefields week) are included.
     """
     if not isinstance(uncommitted, Mapping):
         return {}
     res_s3 = max(0, coerce_int(reserved_s3, 0))
+    res_rec = max(0, coerce_int(recycler_reserve, RECYCLER_TRANSPORT_RESERVE))
     ref_docked = docked if isinstance(docked, Mapping) else uncommitted
     primary: dict[str, int] = {}
     for key in HUB_CONVOY_HULL_ORDER:
@@ -148,9 +157,11 @@ def hub_convoy_hulls_available(
         if primary_cap >= min_primary_capacity:
             return primary
     rec_uncommitted = max(0, coerce_int(uncommitted.get(RECYCLER_KEY, 0), 0))
-    if rubble_week or has_docked_primary:
+    if disallow_recycler:
+        rec_cnt = 0
+    elif rubble_week or has_docked_primary:
         docked_rec = max(0, coerce_int(ref_docked.get(RECYCLER_KEY, 0), 0))
-        rec_cnt = min(rec_uncommitted, max(0, docked_rec - RECYCLER_TRANSPORT_RESERVE))
+        rec_cnt = min(rec_uncommitted, max(0, docked_rec - res_rec))
     else:
         rec_cnt = rec_uncommitted
     out = dict(primary)
@@ -171,6 +182,31 @@ def load_hub_convoy_hulls(
     return chosen
 
 
+def resolve_transport_exec_recycler_flags(
+    state: object,
+    cfg: object | None,
+    *,
+    priority: str,
+    reason: str,
+) -> tuple[int, bool]:
+    """Return `(recycler_reserve, disallow_recycler)` for live transport execution."""
+    cfg_resv = (
+        max(
+            0,
+            coerce_int(
+                getattr(cfg, "recycler_transport_reserve", RECYCLER_TRANSPORT_RESERVE), RECYCLER_TRANSPORT_RESERVE
+            ),
+        )
+        if cfg is not None
+        else RECYCLER_TRANSPORT_RESERVE
+    )
+    rubble_active = bool(cfg is not None and resolve_rubblefields_event_state(state, cfg).get("event_active"))
+    has_s11 = "s11" in reason.lower()
+    eff_resv = 0 if (rubble_active and priority in ("P0", "P1") and has_s11) else cfg_resv
+    disallow = bool(rubble_active and priority not in ("P0", "P1") and not has_s11)
+    return eff_resv, disallow
+
+
 __all__ = [
     "HUB_CONVOY_HULL_ORDER",
     "RAID_HAULER_KEYS",
@@ -181,6 +217,7 @@ __all__ = [
     "hub_convoy_hulls_available",
     "load_hub_convoy_hulls",
     "load_transport_hulls",
+    "resolve_transport_exec_recycler_flags",
     "spare_fill_hulls",
     "transport_hulls_available",
 ]

@@ -30,6 +30,10 @@ from backend.planner.heuristics._common import _safe_strategy_float, _safe_strat
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._hub_lender_pool import hub_loan_locked_resources, resolve_now_ts
 from backend.planner.heuristics._raid_cargo import _planet_next_build_reserve
+from backend.planner.heuristics._rubble_fleet_avail import (
+    effective_recycler_reserve,
+    ready_rubble_rph_by_pid,
+)
 from backend.planner.heuristics._station_combat import owned_combat_total, planet_has_combat_garrison
 from backend.planner.heuristics._transport_helpers import _collect_p01_reserved_by_planet
 from backend.planner.heuristics._types import FLEET_BASE
@@ -68,15 +72,24 @@ def build_station_pools(
     state: GameState,
     donors: Sequence[PlanetState],
     combat_keys: Sequence[str] = STATION_COMBAT_KEYS_NO_STARBASE,
+    *,
+    ready_rubble_rph: Mapping[int, float] | None = None,
 ) -> tuple[dict[int, dict[str, int]], dict[int, dict[str, int]]]:
     """Build mutable donor ship pools and per-colony minimum retained hull counts."""
+    rub_map = ready_rubble_rph or {}
+    hub = select_hub_planet(state)
+    hub_pid = int(hub.planet_id) if hub is not None else None
     donor_pool = {
         d.planet_id: {k: max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) for k in ("s11", *combat_keys)}
         for d in donors
     }
     donor_keep_min = {
         d.planet_id: {
-            "s11": donor_keep_min_s11(state, d),
+            "s11": (
+                planet_rec_count(d)
+                if (rub_map.get(d.planet_id, 0.0) > 0.0 and d.planet_id != hub_pid)
+                else donor_keep_min_s11(state, d)
+            ),
             **{
                 k: max(
                     (2 if k in ("s1", "s2") else 3), (max(0, _safe_strategy_int((d.ships or {}).get(k, 0), 0)) + 1) // 2
@@ -262,8 +275,13 @@ def has_stock_to_ship_without_hull(
     existing_plan: Sequence[PlannedAction] = (),
 ) -> bool:
     """Return True when `planet` has zero unreserved transport hulls (docked or returning) and shippable stock."""
+    ready_rph = ready_rubble_rph_by_pid(state, cfg)
+    eff_rec_resv = effective_recycler_reserve(state, cfg, planet.planet_id, ready_rph_by_pid=ready_rph)
     if transport_hulls_available(
-        planet.ships, reserved_s3=reserved_s3_for_planet(state, cfg, planet.planet_id)
+        planet.ships,
+        reserved_s3=reserved_s3_for_planet(state, cfg, planet.planet_id),
+        recycler_reserve=eff_rec_resv,
+        disallow_recycler=ready_rph.get(planet.planet_id, 0.0) > 0.0,
     ) or _has_returning_transport_hull(state, planet):
         return False
     p01 = _collect_p01_reserved_by_planet(existing_plan).get(planet.planet_id, [0, 0, 0, 0])

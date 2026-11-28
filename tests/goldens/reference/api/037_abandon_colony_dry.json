@@ -48,9 +48,11 @@
   },
   "command": "abandon_colony",
   "dry_run": true,
+  "enemy_spy_watch_active": false,
   "executed": false,
   "message": "Aborted safety check: refusing to delete [03:121:04] (19/188 fields) \u2014 Homeworld, developed, stationed fleet/defense, or >= 300 fields.",
   "next_action": null,
-  "ok": true
+  "ok": true,
+  "seconds_since_last_valid_home_observation": 0.0
  }
 }

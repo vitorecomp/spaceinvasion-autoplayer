@@ -319,6 +319,7 @@ class BotControlSnapshot:
     strategy_config_raw: Mapping[str, object] | None = None
     enemy_spy_watch_active: bool = False
     seconds_since_last_valid_home_observation: float | None = None
+    home_observation_known: bool = False
     browser_restart_in_progress: bool = False
     browser_restart: dict[str, object] | None = None
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_int, coerce_optional_int
@@ -324,3 +324,48 @@ def reconcile_research_step(
         executable_now=can_exec,
         action_href=href,
     )
+
+
+def merge_starbase_program_actions(
+    state: GameStateLike,
+    config: ReadConfigLike,
+    actions: list[PlannedAction],
+    *,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    now_ts: float | None = None,
+) -> list[PlannedAction]:
+    """Merge Starbase program actions into `actions`, replacing duplicate `(planet, target, level)` rows."""
+    from typing import cast
+
+    from backend.core.model import GameState as LegacyGameState
+    from backend.planner import starbase_program
+    from backend.planner._urplasma_co import compute_hub_research_reserved_total
+
+    sb_res_cost = compute_hub_research_reserved_total(
+        cast(LegacyGameState, state),
+        config,
+        planned_research_rows=planned_research_rows,
+        existing_plan=actions,
+        now_ts=now_ts,
+    )
+    sb_actions = starbase_program.plan_starbase_program_actions(
+        state, config, existing_plan=actions, reserved_cost=sb_res_cost, now_ts=now_ts
+    )
+    if not sb_actions:
+        return actions
+    sb_build_keys = {
+        (int(sa.planet_id), sa.target_id, sa.target_level)
+        for sa in sb_actions
+        if sa.kind in ("BUILD", "WAIT_RESOURCES") and sa.target_id is not None and sa.target_level is not None
+    }
+    if sb_build_keys:
+        actions = [
+            a
+            for a in actions
+            if not (
+                a.kind in ("BUILD", "WAIT_RESOURCES")
+                and (int(a.planet_id), a.target_id, a.target_level) in sb_build_keys
+            )
+        ]
+    actions.extend(sb_actions)
+    return actions

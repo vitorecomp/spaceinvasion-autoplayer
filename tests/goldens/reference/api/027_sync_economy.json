@@ -18,9 +18,11 @@
    "resource4": 100,
    "resource5": 100
   },
+  "enemy_spy_watch_active": false,
   "metal_production_enabled": true,
   "ok": true,
   "planet_id": 20001,
+  "seconds_since_last_valid_home_observation": 0.0,
   "state": {
    "account_points": 18450,
    "account_rank": 412,

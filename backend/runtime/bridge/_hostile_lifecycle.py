@@ -377,3 +377,12 @@ def sync_hostile_lifecycle_on_record(
         finalize_expired_unseen_effects(
             ctx, expired_unseen, eff_now=ttl_now, expired_keys=suppressed_keys, dispatch_phone=True
         )
+
+
+def apply_home_observation_fields(
+    out: dict[str, object], ctx: BridgeContext, state: GameState | None = None
+) -> dict[str, object]:
+    """Attach canonical API home-observation age and enemy-SPY watch state if not already set."""
+    out.setdefault("enemy_spy_watch_active", bool(is_enemy_spy_watch_active(ctx, state)))
+    out.setdefault("seconds_since_last_valid_home_observation", resolve_seconds_since_last_valid_home_observation(ctx))
+    return out

@@ -10,6 +10,7 @@ from backend.core.colony_escape_reserve import (
     station_has_unreserved_hull,
 )
 from backend.core.config import StrategyConfig
+from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import effective_non_escape_slots, escape_hold_target_label
 from backend.core.model import (
     GameState,
@@ -20,7 +21,7 @@ from backend.core.model import (
 )
 from backend.core.raid_slots import is_large_raid, keep_slots_for_large_raids
 from backend.core.standing_save import allow_escape_last_slot, is_standing_save_action
-from backend.core.transport_hulls import transport_hulls_available
+from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_hulls_available
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._fleet_launch_telemetry import apply_yardstick_low_cap_hold
 from backend.runtime.bridge._helpers import safe_api_int
@@ -48,6 +49,8 @@ def _compute_tier_reservations(
     tr_cnt: dict[int, int] = {}
     col_cnt: dict[int, int] = {}
     st_cnt: dict[int, int] = {}
+    rubble_ev = bool(resolve_rubblefields_event_state(state, eff_cfg).get("event_active"))
+    cfg_rec = max(0, safe_api_int(eff_cfg.recycler_transport_reserve, RECYCLER_TRANSPORT_RESERVE))
     for act in actions:
         if act.priority == "P3":
             continue
@@ -56,7 +59,8 @@ def _compute_tier_reservations(
         resv_s3 = reserve_plan.reserved_docked_on(p_o.planet_id)
         if act.kind == "TRANSPORT" and eff_cfg.allow_transport:
             eff_resv = 0 if rsn_s.startswith("Hub convoy:") else resv_s3
-            if transport_hulls_available(p_o.ships, reserved_s3=eff_resv):
+            eff_rec = 0 if (rubble_ev and "s11" in rsn_s.lower()) else cfg_rec
+            if transport_hulls_available(p_o.ships, reserved_s3=eff_resv, recycler_reserve=eff_rec):
                 tr_cnt[p_o.planet_id] = tr_cnt.get(p_o.planet_id, 0) + 1
         elif act.kind == "COLONIZE" and eff_cfg.allow_colonize:
             if safe_api_int(p_o.ships.get("s8", 0), 0) > 0:
@@ -381,7 +385,7 @@ def apply_fleet_slot_holds_impl(
     out, yard_changed = apply_yardstick_low_cap_hold(
         state, eff_cfg, out, fleet_slot_limits=max_by_pid, reserved_spy_by_pid=spy_res_by_pid
     )
-    kept = keep_slots_for_large_raids(out, used_by_pid, non_escape_by_pid)
+    kept = keep_slots_for_large_raids(out, used_by_pid, non_escape_by_pid, state=state)
     changed, out = changed or yard_changed or kept != out, kept
     if changed and re_sort_priority:
         sort_actions_fn(out)

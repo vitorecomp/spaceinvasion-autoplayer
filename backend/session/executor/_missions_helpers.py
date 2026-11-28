@@ -13,7 +13,10 @@ from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
 from backend.core.raid_ships import raid_hulls_to_send
 from backend.core.standing_save import parse_escape_ships_note
-from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_hulls_available
+from backend.core.transport_hulls import (
+    resolve_transport_exec_recycler_flags,
+    transport_hulls_available,
+)
 from backend.parsing.fleet_page import parse_station_ships_spec
 from backend.parsing.models import GameState, PlanetState, Resources
 from backend.session.executor._cargo_spec import fleet_cargo_capacity, select_transport_ships
@@ -174,6 +177,7 @@ def compute_transport_cargo_and_ships(
     action: PlannedAction,
     *,
     reserved_s3: int = 0,
+    cfg: object | None = None,
 ) -> tuple[Resources | None, dict[str, int], ExecutionResult | None]:
     """Clamp requested transport cargo to safe surplus, select cargo ships, and apply fuel-headroom scaling."""
     raw_cost = action.cost
@@ -199,6 +203,9 @@ def compute_transport_cargo_and_ships(
         )
     miner_spec = catalog.safe_int((state.specs or {}).get("miner", 0), 0)
     reason_s = safe_str(action.reason)
+    eff_rec_reserve, disallow_rec = resolve_transport_exec_recycler_flags(
+        state, cfg, priority=action.priority, reason=reason_s
+    )
     if reason_s.startswith("Hub convoy:") or "[Explicit hulls:" in reason_s:
         req_ships = parse_station_ships_spec(reason_s)
         ships_to_send = {
@@ -207,15 +214,17 @@ def compute_transport_cargo_and_ships(
             if (cnt_ok := min(cnt, max(0, catalog.safe_int(origin.ships.get(k, 0), 0)))) > 0
         }
     else:
-        ships_to_send = select_transport_ships(
-            transport_hulls_available(origin.ships, reserved_s3=reserved_s3),
-            total_units + fuel_reserve,
-            miner_spec_level=miner_spec,
+        avail_tr = transport_hulls_available(
+            origin.ships,
+            reserved_s3=reserved_s3,
+            recycler_reserve=eff_rec_reserve,
+            disallow_recycler=disallow_rec,
         )
+        ships_to_send = select_transport_ships(avail_tr, total_units + fuel_reserve, miner_spec_level=miner_spec)
     if not ships_to_send:
         msg = (
             f"Aborted: no cargo hulls stationed on [{origin.coords}] (Small or Large transports, "
-            f"Transmitters, or Recyclers above the reserve of {RECYCLER_TRANSPORT_RESERVE})."
+            f"Transmitters, or Recyclers above the reserve of {eff_rec_reserve})."
         )
         return None, {}, ExecutionResult(False, False, action, msg)
     safe_cargo, ships_to_send, pad_err = apply_transport_pad_floor(

@@ -23,6 +23,7 @@ from backend.planner.heuristics import (
     COLONY_ESCAPE_RESERVE_TAG,
     attach_action_etas,
 )
+from backend.planner.storage_truth import STORAGE_TRUTH_REASON_PREFIX
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._escape_fuel_runtime import plan_hostile_escape_preview
 from backend.runtime.bridge._helpers import (
@@ -279,7 +280,7 @@ def hybrid_action_subrank(act: PlannedAction, *, recycle_floor_rph: float | None
             return (0, 2)
         if act.kind == "RESEARCH" and rsn_str.startswith(("Research program:", "Urplasma-extraction:")):
             return (0, 3)
-        if rsn_str.startswith(("Starbase program:", "Starbase capacity:")):
+        if rsn_str.startswith(("Starbase program:", "Starbase capacity:", STORAGE_TRUTH_REASON_PREFIX)):
             return (0, 4) if act.executable_now else (1, 2)
         if act.kind in ("BUILD", "DEMOLISH_BUILDING", "RESEARCH", "BUILD_SHIP"):
             return (0, 5)

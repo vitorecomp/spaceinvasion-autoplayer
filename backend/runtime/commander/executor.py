@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import logging
-import time
 
 import requests
 
@@ -22,9 +21,9 @@ from backend.runtime.commander._escape_retry import (
     update_tick_counters,
 )
 from backend.runtime.commander._executor_hostile import (
-    HOME_REFRESH_RETURN_KINDS,
-    initial_home_check_mono,
+    ApiHomeObservationState,
     prepare_urgent_tick_actions,
+    seed_home_obs,
     select_batch_candidate_with_home_refresh,
 )
 from backend.runtime.commander._executor_plan import (
@@ -95,7 +94,6 @@ class _BatchRunState:
     attempted_keys: set[ActionDedupKey]
     recompute: _RecomputeFn
     on_telemetry: Callable[[Mapping[str, object]], None] | None
-    monotonic_fn: Callable[[], float]
     live: bool
     max_actions: int
     max_failures: int
@@ -103,7 +101,7 @@ class _BatchRunState:
     allow_parallel: bool
     parallel_cap: int
     is_ai_planner: bool
-    enemy_spy_watch_active: bool
+    home_obs: ApiHomeObservationState
     built_planets: set[int] = field(default_factory=set)
     ordered_shipyards: set[int] = field(default_factory=set)
     escape_attempts: dict[int, tuple[ActionDedupKey, int, int, int, bool]] = field(default_factory=dict)
@@ -115,7 +113,6 @@ class _BatchRunState:
     build_streak: int = 0
     tier1_before_raid: int = 0
     raid_attempted_in_tick: bool = False
-    last_home_mono: float = 0.0
 
 
 def _apply_batch_outcome(
@@ -138,6 +135,7 @@ def _apply_batch_outcome(
         build_streak=bs.build_streak,
         on_telemetry=bs.on_telemetry,
     )
+    bs.home_obs.update_from_response(res_dict)
     bs.actual_result = res_dict
     bs.outcomes.append(res_dict)
     bs.acted += 1
@@ -164,8 +162,6 @@ def _apply_batch_outcome(
             bs.attempted_keys,
             bs.acted < bs.max_actions,
         )
-        if ready.kind in HOME_REFRESH_RETURN_KINDS:
-            bs.last_home_mono = bs.monotonic_fn()
     bs.actions = bs.recompute(bs.state, bs.cur_mq)
     return True
 
@@ -186,7 +182,7 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
         only_parallel and (not bs.allow_parallel or bs.acted >= bs.parallel_cap)
     ) or bs.failed_attempts >= bs.max_failures:
         return False
-    bs.state, bs.actions, ready, bs.last_home_mono = select_batch_candidate_with_home_refresh(
+    bs.state, bs.actions, ready = select_batch_candidate_with_home_refresh(
         api,
         bs.state,
         bs.actions,
@@ -207,10 +203,8 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
         streak_max=bs.streak_max,
         raid_attempted_in_tick=bs.raid_attempted_in_tick,
         tier1_before_raid=bs.tier1_before_raid,
-        enemy_spy_watch_active=bs.enemy_spy_watch_active,
-        last_home_mono=bs.last_home_mono,
+        home_obs=bs.home_obs,
         recompute=bs.recompute,
-        monotonic_fn=bs.monotonic_fn,
     )
     if ready is None:
         return False
@@ -246,11 +240,17 @@ def execute_tick_batch(
     on_telemetry: Callable[[Mapping[str, object]], None] | None = None,
     attempted_keys_ref: set[ActionDedupKey] | None = None,
     enemy_spy_watch_active: bool = False,
-    home_obs_age_s: float | None = None,
-    monotonic_fn: Callable[[], float] = time.monotonic,
+    seconds_since_last_valid_home_observation: float | None = None,
+    home_observation_known: bool = False,
+    home_obs: ApiHomeObservationState | None = None,
 ) -> _BatchResult:
     """Execute one tick's action batch up to limits, controls, and mid-tick home refresh bounds."""
     max_failures, streak_max, allow_parallel, parallel_cap = init_tick_batch_flags(cfg, live, max_actions, state)
+    eff_home_obs = (
+        home_obs
+        if home_obs is not None
+        else seed_home_obs(home_observation_known, seconds_since_last_valid_home_observation, enemy_spy_watch_active)
+    )
     bs = _BatchRunState(
         state=state,
         actions=actions,
@@ -261,7 +261,6 @@ def execute_tick_batch(
         attempted_keys=attempted_keys_ref if attempted_keys_ref is not None else set(),
         recompute=recompute,
         on_telemetry=on_telemetry,
-        monotonic_fn=monotonic_fn,
         live=live,
         max_actions=max_actions,
         max_failures=max_failures,
@@ -269,13 +268,7 @@ def execute_tick_batch(
         allow_parallel=allow_parallel,
         parallel_cap=parallel_cap,
         is_ai_planner=is_ai_planner,
-        enemy_spy_watch_active=enemy_spy_watch_active,
-        last_home_mono=initial_home_check_mono(
-            state,
-            batch_start_mono=monotonic_fn(),
-            home_obs_age_s=home_obs_age_s,
-            enemy_spy_watch_active=enemy_spy_watch_active,
-        ),
+        home_obs=eff_home_obs,
     )
     while _run_batch_step(api, bs):
         pass
@@ -284,6 +277,26 @@ def execute_tick_batch(
 
 _execute_tick_batch = execute_tick_batch
 _TickPlanContext = TickPlanContext
+
+
+def _refresh_wait_actions(
+    api: CommanderApiLike,
+    state: GameStateCmdLike,
+    actions: list[PlannedAction],
+    plan_ctx: _TickPlanContext,
+    manual_queue: Sequence[Mapping[str, object]] | None,
+    *,
+    include_buildings: bool,
+) -> tuple[GameStateCmdLike, list[PlannedAction]]:
+    if (
+        not include_buildings
+        and not any(a.executable_now for a in actions)
+        and should_refresh_buildings_for_wait(state, actions)
+    ):
+        refetched = api.get_state(include_buildings=True)
+        if isinstance(refetched, GameStateCmdLike):
+            return refetched, plan_ctx.recompute(refetched, manual_queue)
+    return state, actions
 
 
 def run_commander_tick(
@@ -307,16 +320,17 @@ def run_commander_tick(
     specialization_status: Mapping[str, object] | None = None,
     skip_economy_sync: bool = False,
     enemy_spy_watch_active: bool = False,
-    home_obs_age_s: float | None = None,
-    monotonic_fn: Callable[[], float] = time.monotonic,
+    seconds_since_last_valid_home_observation: float | None = None,
+    home_observation_known: bool = False,
     logger: logging.Logger = LOGGER,
 ) -> _TickResult:
     """Fetch state via HTTP, compute planned actions, and dispatch ready commands."""
     cfg = config or StrategyConfig()
-    fetched = api.get_state(include_buildings=include_buildings)
+    is_ai = normalize_planner_mode(cfg.planner_mode) == "ai_planner"
+    home_obs = seed_home_obs(home_observation_known, seconds_since_last_valid_home_observation, enemy_spy_watch_active)
     state: GameStateCmdLike = sync_active_planet_economy(
         api,
-        fetched,
+        api.get_state(include_buildings=include_buildings),
         live=live,
         include_buildings=include_buildings,
         cfg=cfg,
@@ -327,7 +341,7 @@ def run_commander_tick(
     plan_ctx = _TickPlanContext(
         api,
         cfg=cfg,
-        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
+        is_ai_planner=is_ai,
         active_fsc=active_fsc,
         scanned_systems=scanned_systems,
         throttle_cooldowns=throttle_cooldowns,
@@ -338,22 +352,14 @@ def run_commander_tick(
         merchant_status=merchant_status,
         space_pass_status=space_pass_status,
         specialization_status=specialization_status,
+        on_plan_response=home_obs.update_from_response,
     )
-    actions = plan_ctx.recompute(state, manual_queue)
-    if (
-        not include_buildings
-        and not any(a.executable_now for a in actions)
-        and should_refresh_buildings_for_wait(state, actions)
-    ):
-        refetched = api.get_state(include_buildings=True)
-        if isinstance(refetched, GameStateCmdLike):
-            state = refetched
-            actions = plan_ctx.recompute(state, manual_queue)
-
+    state, actions = _refresh_wait_actions(
+        api, state, plan_ctx.recompute(state, manual_queue), plan_ctx, manual_queue, include_buildings=include_buildings
+    )
     for alert in actions:
         if alert.priority == "P0":
             logger.warning("[CMD][P0 ALERT] %s", redact_sensitive(safe_cmd_str(alert.reason)))
-
     state, actions, actual_action, actual_result, outcomes, after_live = _execute_tick_batch(
         api,
         state,
@@ -362,28 +368,18 @@ def run_commander_tick(
         live=live,
         max_actions=max_actions,
         cfg=cfg,
-        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
+        is_ai_planner=is_ai,
         active_fsc=active_fsc,
         recompute=plan_ctx.recompute,
         on_telemetry=plan_ctx.on_telemetry,
         attempted_keys_ref=plan_ctx.attempted_keys,
-        enemy_spy_watch_active=enemy_spy_watch_active,
-        home_obs_age_s=home_obs_age_s,
-        monotonic_fn=monotonic_fn,
+        home_obs=home_obs,
     )
-
     if actual_action is None and actions:
         actual_action = actions[0]
         actual_result = build_waiting_result(actual_action, live=live)
         outcomes.append(actual_result)
-
-    next_action = finalize_tick_next_action(
-        state,
-        actions,
-        actual_action,
-        after_live=after_live,
-        is_ai_planner=normalize_planner_mode(cfg.planner_mode) == "ai_planner",
-    )
+    next_action = finalize_tick_next_action(state, actions, actual_action, after_live=after_live, is_ai_planner=is_ai)
     return state, actual_action, actual_result, next_action, outcomes
 
 

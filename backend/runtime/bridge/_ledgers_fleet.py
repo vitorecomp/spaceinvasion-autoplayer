@@ -39,12 +39,12 @@ def _is_p0_emergency_escape(act: PlannedAction) -> bool:
     return act.kind == "ESCAPE_FLIGHT" and str(act.priority or "").upper() == "P0" and not is_standing_save_action(act)
 
 
-def _sort_actions_by_priority(actions: list[PlannedAction]) -> None:
+def _sort_actions_by_priority(actions: list[PlannedAction], *, state: GameState | None = None) -> None:
     actions.sort(
         key=lambda act: (
             _PRIO_RANK.get(act.priority, 9),
             -1 if act.kind == "ALERT_HOSTILE" else (0 if act.executable_now else 1),
-            fleet_subrank(act),
+            fleet_subrank(act, state=state),
         )
     )
 
@@ -94,7 +94,7 @@ def apply_fleet_slot_cooldowns(
                 continue
         out.append(act)
     if changed and re_sort_priority:
-        _sort_actions_by_priority(out)
+        _sort_actions_by_priority(out, state=ctx.last_state)
     return out
 
 
@@ -324,6 +324,6 @@ def apply_fleet_slot_holds(
         re_sort_priority=re_sort_priority,
         phys_slots_fn=max_fleet_slots_for_planet,
         usable_slots_fn=lambda c, p: planner_max_fleet_slots_for_planet(c, p, state=state),
-        sort_actions_fn=_sort_actions_by_priority,
+        sort_actions_fn=lambda acts: _sort_actions_by_priority(acts, state=state),
         used_slots_fn=effective_used_fleet_slots,
     )

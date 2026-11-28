@@ -168,6 +168,7 @@ def parse_bot_control_snapshot(
         strategy_config_raw=strategy_config_raw,
         enemy_spy_watch_active=bool(bot_ctrl.get("enemy_spy_watch_active", False)),
         seconds_since_last_valid_home_observation=home_obs_age_s,
+        home_observation_known="seconds_since_last_valid_home_observation" in bot_ctrl,
         browser_restart_in_progress=br_in_progress,
         browser_restart=browser_restart,
     )

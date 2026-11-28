@@ -47,6 +47,7 @@
   },
   "command": "tick_once",
   "dry_run": true,
+  "enemy_spy_watch_active": false,
   "executed": false,
   "manual_queue": [],
   "message": "[DRY-RUN] Would execute RESEARCH: Engine research -> L4 on [03:120:07].",
@@ -91,6 +92,7 @@
    "unread_count": 0
   },
   "ok": true,
+  "seconds_since_last_valid_home_observation": 0.0,
   "validated": true,
   "validation_error": null
  }

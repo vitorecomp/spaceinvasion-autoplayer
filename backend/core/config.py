@@ -167,6 +167,7 @@ class StrategyConfig:
     rubble_event_enabled: bool = True
     rubble_event_bypass_low_cap: bool = True
     rubble_event_max_concurrent_slots: int = 0
+    recycler_transport_reserve: int = 20
     raid_cargo_auto: bool = True
     raid_cargo_fill_share: float = 0.5
     raid_cargo_max_transmitters: int = 600

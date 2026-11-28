@@ -134,6 +134,7 @@ class StrategyConfigData:
     rubble_event_enabled: bool = field(default=True, metadata=OPT)
     rubble_event_bypass_low_cap: bool = field(default=True, metadata=OPT)
     rubble_event_max_concurrent_slots: int = field(default=0, metadata=OPT)
+    recycler_transport_reserve: int = field(default=20, metadata=OPT)
     teleporter_pair_auto: bool = field(default=True, metadata=OPT)
     shipyard_targets: dict[str, int] = field(default_factory=dict, metadata=OPT)
     fleet_research_targets: dict[str, int] = field(default_factory=dict, metadata=OPT)

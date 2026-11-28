@@ -9,7 +9,9 @@
  },
  "response": {
   "command": "ensure_session",
+  "enemy_spy_watch_active": false,
   "message": "Session verified.",
-  "ok": true
+  "ok": true,
+  "seconds_since_last_valid_home_observation": null
  }
 }
