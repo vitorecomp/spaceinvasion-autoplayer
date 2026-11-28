@@ -45,6 +45,7 @@ Generated automatically from `CommandRegistry`.
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
 | `home_check` | Yes | No | `HomeCheckParams` | Reload only internalHome once to check hostile alerts and active queues without full state sync. |
+| `inventory_inspect` | Yes | No | `InventoryInspectParams` | Read-only operator inspection of internalEconomy Bonus Inventory (#setting-multi stock & SI_TPL.ecoOverview timers; never clicks activation/conversion/use controls). |
 | `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
 | `merchant_trade` | Yes | Yes | `MerchantTradeParams` | Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade on internalTrade. |
 | `missions_inspect` | Yes | No | `MissionsInspectParams` | Open internalUniverse by Navi menu, click Missions tab once, wait up to 15s for #uni-quests, and return redacted panel HTML/text plus Events Pioneer Path data (optional open_card='Debris Harvest'). |
@@ -517,6 +518,13 @@ Start, stop, reset, inspect, or dry-run the background galaxy sweep.
 ## `home_check`
 
 Reload only internalHome once to check hostile alerts and active queues without full state sync.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+
+## `inventory_inspect`
+
+Read-only operator inspection of internalEconomy Bonus Inventory (#setting-multi stock & SI_TPL.ecoOverview timers; never clicks activation/conversion/use controls).
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |

@@ -266,6 +266,11 @@ def _enable_shop_offers(server: FakeSpaceInvasionServer, _clock: FakeClock) -> N
     server.shop_offers_enabled = True
 
 
+def _enable_inventory_inspect(server: FakeSpaceInvasionServer, _clock: FakeClock) -> None:
+    server.hostile_alerts = []
+    server.economy_inventory_loaded_html = None
+
+
 def build_config() -> StrategyConfig:
     # max_planets equals the colony count, so the live AI-Planner gate is open once a path exists.
     return StrategyConfig(
@@ -558,6 +563,11 @@ API_STEPS: tuple[ApiStep, ...] = (
         case="149r_shop_claim_free_dry",
         command={"command": "shop_claim_free", "item": "black_friday_gift", "dry_run": True},
         before=_enable_shop_offers,
+    ),
+    ApiStep(
+        case="149s_inventory_inspect",
+        command={"command": "inventory_inspect"},
+        before=_enable_inventory_inspect,
     ),
 )
 

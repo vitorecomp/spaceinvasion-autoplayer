@@ -2522,6 +2522,68 @@ export interface ShopClaimFreePayload {
   [key: string]: any;
 }
 
+export interface EcoOverviewTimersPayload {
+  found: boolean;
+  global_time?: number | null;
+  prod_left?: number | string | null;
+  event_left?: number | string | null;
+  raw_redacted_js: string;
+  [key: string]: any;
+}
+
+export interface InventoryStockRowPayload {
+  kind: string;
+  title: string;
+  factor?: number | null;
+  percent?: number | null;
+  hours?: number | null;
+  quantity?: number | null;
+  timer_text: string;
+  control_text: string;
+  control_target: string;
+  at_max: boolean;
+  raw_cells?: string[];
+  [key: string]: any;
+}
+
+export interface InventoryStockSectionPayload {
+  kind: string;
+  heading: string;
+  capacity_used?: number | null;
+  capacity_max?: number | null;
+  capacity_text: string;
+  empty_text: string;
+  rows?: InventoryStockRowPayload[];
+  [key: string]: any;
+}
+
+export interface InventoryInspectPayload {
+  ok?: boolean;
+  command?: string;
+  action?: string;
+  tab?: string;
+  html_bytes?: number;
+  panel_html?: string;
+  panel_text?: string;
+  redacted_tokens?: string[];
+  redacted_count?: number;
+  eco_overview?: EcoOverviewTimersPayload | null;
+  multi_production_stock?: InventoryStockSectionPayload | null;
+  alien_bonus_stock?: InventoryStockSectionPayload | null;
+  rows?: InventoryStockRowPayload[];
+  raw_redacted_html?: string;
+  cleanup_ok?: boolean;
+  cleanup_method?: string;
+  planet_switch_verified?: boolean;
+  cleanup_error?: string;
+  warning?: string;
+  critical_alert?: boolean;
+  action_recorded?: boolean;
+  notification_id?: number | null;
+  message?: string;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [
