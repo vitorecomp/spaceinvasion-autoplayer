@@ -1,12 +1,22 @@
-"""Read-only `page_frames` browser inspection command handler."""
+"""Read-only `page_frames`, `menu_refresh`, and `home_check` browser commands."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import re
+import time
 from typing import Literal
 
-from backend.parsing import extract_menu_action_links
+from backend.core.hostile_alerts import is_hostile_attack_alert
+from backend.core.model import GameState
+from backend.core.page_purpose import command_context
+from backend.parsing import (
+    extract_menu_action_links,
+    home_origin_coords,
+    parse_home_metadata,
+    parse_speed_bonus,
+    parse_tutorial_from_home,
+)
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.registry import CommandRegistry
@@ -19,9 +29,18 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._hostile_lifecycle import (
+    is_enemy_spy_watch_active,
+    resolve_seconds_since_last_valid_home_observation,
+)
+from backend.runtime.bridge._hostile_watch import (
+    apply_home_html_refresh,
+    record_hostile_watch_and_alerts,
+    record_tutorial_escape_capture,
+)
 from backend.runtime.bridge.merchant_status import record_merchant_menu_refresh
 from backend.session.auth import SpaceInvasionAuthError
-from backend.session.client import GameBrowserClient
+from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
 
 _MENU_ACTION_TOKEN_RE: re.Pattern[str] = re.compile(r"^[A-Za-z0-9_-]{1,64}$", re.ASCII)
 _NAVI_FRAME_ALIASES: tuple[str, ...] = ("Navi", "F_Navi")
@@ -178,7 +197,7 @@ def open_navigate_tool_subpage(client: GameBrowserClient, action: str) -> str:
 
 
 def register_page_frames_handler(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register read-only `page_frames` and `menu_refresh` browser inspection commands."""
+    """Register read-only `page_frames`, `menu_refresh`, and `home_check` browser commands."""
     registry.command(
         "page_frames",
         needs_browser=True,
@@ -193,11 +212,104 @@ def register_page_frames_handler(registry: CommandRegistry[BrowserBridgeFacade])
         summary="Reload only the Navi menu frame once and return its current and diffed links.",
         params=MenuRefreshParams,
     )(cmd_menu_refresh)
+    registry.command(
+        "home_check",
+        needs_browser=True,
+        mutates=False,
+        summary="Reload only internalHome once to check hostile alerts and active queues without full state sync.",
+        params=HomeCheckParams,
+    )(cmd_home_check)
 
 
 @dataclass(frozen=True)
 class MenuRefreshParams:
     """Parameters for `menu_refresh`."""
+
+
+@dataclass(frozen=True)
+class HomeCheckParams:
+    """Parameters for `home_check` (read-only by nature; dry_run not applicable)."""
+
+
+def _refresh_home_state_locked(
+    bridge: BrowserBridgeFacade,
+    ret_html: str,
+    *,
+    tut_cap: object,
+) -> GameState:
+    ctx = bridge.ctx
+    if ctx.last_state is not None:
+        return apply_home_html_refresh(
+            ctx,
+            bridge.state_cache.record_state,
+            ctx.last_state,
+            ret_html,
+            tutorial_capture=tut_cap,
+        )
+    record_tutorial_escape_capture(ctx, tut_cap)
+    home_orig = home_origin_coords(ret_html, ())
+    now_wall = time.time()
+    home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(ret_html, origin_coords=home_orig, now_ts=now_wall)
+    cold_state = GameState(
+        universe_id=0,
+        user_id=0,
+        nickname="",
+        active_planet_id=home_pid,
+        planets=(),
+        tutorial=parse_tutorial_from_home(ret_html),
+        active_queues=h_q,
+        fleet_alerts=h_al,
+        speedup_factor=h_spd,
+        speed_bonus=parse_speed_bonus(ret_html),
+        newbie_protection=bool(h_newbie),
+        timestamp=now_wall,
+    )
+    ctx.last_home_fetched = True
+    ctx.last_home_at = time.monotonic()
+    record_hostile_watch_and_alerts(ctx, cold_state, fetched_home=True, now_ts=now_wall)
+    return cold_state
+
+
+def cmd_home_check(bridge: BrowserBridgeFacade, _params: HomeCheckParams) -> dict[str, object]:
+    """Handle `home_check` by loading only `internalHome` once and updating hostile/home observation."""
+
+    def _run(session: BrowserCommandSession) -> dict[str, object]:
+        ctx = bridge.ctx
+        with command_context("home_check"):
+            client = session.get_client()
+            call_with_optional_priority(client.ensure_in_game, priority="normal")
+            ret_html = str(call_with_optional_priority(client.navigate_menu, "internalHome", priority="normal") or "")
+            try:
+                tut_cap: object = client.last_tutorial_escape_capture
+            except AttributeError:
+                tut_cap = None
+            low_html = ret_html.lower()
+            if is_server_rate_limit_html(ret_html):
+                raise RateLimitError("Rate limit page returned during internalHome check.", retry_after=30.0)
+            if not ret_html.strip() or "bitmeup-login" in low_html or "sip-tab-universe" in low_html:
+                record_tutorial_escape_capture(ctx, tut_cap)
+                raise SpaceInvasionAuthError("Home check returned an invalid or logged-out internalHome page.")
+            updated = _refresh_home_state_locked(bridge, ret_html, tut_cap=tut_cap)
+        bridge.publish_snapshot()
+        alerts_out = [sanitize_json_dict(asdict(fa)) for fa in (updated.fleet_alerts or ())]
+        queues_out = [sanitize_json_dict(asdict(qj)) for qj in (updated.active_queues or ())]
+        has_attack = any(is_hostile_attack_alert(fa) for fa in (updated.fleet_alerts or ()))
+        return sanitize_json_dict(
+            {
+                "ok": True,
+                "command": "home_check",
+                "action": "internalHome",
+                "observed_active_planet_id": updated.active_planet_id,
+                "hostile_attack": has_attack,
+                "fleet_alerts": alerts_out,
+                "active_queues": queues_out,
+                "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx, updated)),
+                "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
+                "html_bytes": len(ret_html),
+            }
+        )
+
+    return run_browser_command(bridge, "home_check", {}, _run)
 
 
 def _unique_menu_link_pairs(html: str) -> list[tuple[str, str]]:

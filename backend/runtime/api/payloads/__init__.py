@@ -95,6 +95,7 @@ from backend.runtime.api.payloads.merchant import (
     MerchantTradeResponse,
 )
 from backend.runtime.api.payloads.navigate import (
+    HomeCheckPayload,
     MenuLinkItem,
     MenuRefreshPayload,
     MissionsInspectPayload,
@@ -245,6 +246,7 @@ __all__ = [
     "GameStatisticsPayload",
     "GateLedgerEventData",
     "HealthPayload",
+    "HomeCheckPayload",
     "HourlyProductionPoint",
     "InstanceEntryData",
     "InstanceMetaData",

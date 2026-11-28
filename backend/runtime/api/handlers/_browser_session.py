@@ -33,6 +33,7 @@ _READONLY_LIVE_CMDS = frozenset(
         "menu_refresh",
         "shop_inspect",
         "missions_inspect",
+        "home_check",
     }
 )
 _CMD_CRASH_ERRORS: tuple[type[Exception], ...] = (SpaceInvasionAuthError, *BRIDGE_RUNTIME_ERRORS)

@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 from backend.runtime.api.payloads._meta import OPT
+from backend.runtime.api.payloads.dashboard import FleetAlertItem
+from backend.runtime.api.payloads.state import QueueJobData
 
 
 @dataclass(frozen=True)
@@ -173,3 +175,21 @@ class MissionsInspectPayload:
     redacted_tokens: list[str] = field(default_factory=list, metadata=OPT)
     redacted_count: int = field(default=0, metadata=OPT)
     pioneer_path: PioneerPathPayload | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class HomeCheckPayload:
+    """Response envelope for read-only `home_check` command."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool = field(default=True, metadata=OPT)
+    command: str = field(default="home_check", metadata=OPT)
+    action: str = field(default="internalHome", metadata=OPT)
+    observed_active_planet_id: int | None = field(default=None, metadata=OPT)
+    hostile_attack: bool = field(default=False, metadata=OPT)
+    fleet_alerts: list[FleetAlertItem] = field(default_factory=list, metadata=OPT)
+    active_queues: list[QueueJobData] = field(default_factory=list, metadata=OPT)
+    enemy_spy_watch_active: bool = field(default=False, metadata=OPT)
+    seconds_since_last_valid_home_observation: float | None = field(default=None, metadata=OPT)
+    html_bytes: int = field(default=0, metadata=OPT)
