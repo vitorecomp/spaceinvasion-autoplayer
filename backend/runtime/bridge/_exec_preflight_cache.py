@@ -7,6 +7,7 @@ from dataclasses import replace
 import math
 import re
 import time
+from typing import TYPE_CHECKING
 
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.core import catalog as game_data
@@ -16,11 +17,14 @@ from backend.core.galaxy_budget import (
     resolve_recycle_galaxy_hit_price_res,
     should_reject_recycle_by_galaxy_hit_price,
 )
-from backend.core.model import GameState, PlannedAction
+from backend.core.model import GameState, PlannedAction, extract_in_flight_recycle_s11_by_coords
 from backend.parsing import GalaxySlot
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_preflight_hostile import resolve_view_price_state_source
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+
+if TYPE_CHECKING:
+    from backend.runtime.bridge.state_cache import StateCacheService
 
 _COORDS_3_RE = re.compile(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", re.ASCII)
 
@@ -38,13 +42,137 @@ def trim_recycle_action_for_live_debris(
     state: GameState, planned: PlannedAction, live_slot: GalaxySlot
 ) -> PlannedAction:
     """Cap automated `RECYCLE` count to what live debris on `live_slot` actually needs."""
+    trimmed, _ = reconcile_recycle_action_for_live_debris(state, planned, live_slot, str(live_slot.coords or ""))
+    return trimmed
+
+
+def reconcile_recycle_action_for_live_debris(
+    state: GameState,
+    planned: PlannedAction,
+    live_slot: GalaxySlot,
+    norm_target: str,
+    *,
+    outbound_s11: int = 0,
+) -> tuple[PlannedAction, str | None]:
+    """Subtract outbound `s11` from live debris; trim `target_level` or abort when already covered."""
     live_tot = debris_total_from_slot(live_slot)
     if live_tot <= 0:
-        return planned
+        return planned, None
     miner_lvl = safe_api_int((state.specs or {}).get("miner", 0), 0)
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_lvl))
-    needed_rec = max(1, math.ceil(live_tot / per_rec_cap))
-    return replace(planned, target_level=needed_rec) if safe_api_int(planned.target_level, 0) > needed_rec else planned
+    rem_tot = live_tot - max(0, int(outbound_s11)) * per_rec_cap
+    if rem_tot <= 0:
+        return (
+            planned,
+            f"Aborted: live debris ({live_tot:,} res) at [{norm_target}] is already covered by {outbound_s11} outbound Recycler(s).",
+        )
+    needed_rec = max(1, math.ceil(rem_tot / per_rec_cap))
+    updated = (
+        replace(planned, target_level=needed_rec) if safe_api_int(planned.target_level, 0) > needed_rec else planned
+    )
+    return updated, None
+
+
+def check_in_flight_recycle_abort_msg(
+    ctx: BridgeContext,
+    state: GameState,
+    cmd: str,
+    norm_target: str,
+    t_gal: int,
+    t_sys: int,
+) -> tuple[str | None, int]:
+    """Return `(abort_msg, outbound_s11)` when automated `RECYCLE` duplicates sufficient in-flight ships."""
+    if cmd == "recycle":
+        return None, 0
+    outbound_s11 = extract_in_flight_recycle_s11_by_coords(state, outbound_only=True).get(norm_target, 0)
+    if outbound_s11 == 0:
+        return None, 0
+    if outbound_s11 < 0:
+        return f"Aborted: Recyclers are already in transit to [{norm_target}].", 0
+    miner_lvl = safe_api_int((state.specs or {}).get("miner", 0), 0)
+    per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_lvl))
+    known_tot = lookup_known_debris_total(ctx, state, norm_target, t_gal, t_sys)
+    if known_tot <= 0 or known_tot <= outbound_s11 * per_rec_cap:
+        return f"Aborted: Recyclers ({outbound_s11}) are already in transit to [{norm_target}].", outbound_s11
+    return None, outbound_s11
+
+
+def _update_cached_system_slot_debris(
+    ctx: BridgeContext,
+    t_gal: int,
+    t_sys: int,
+    norm_target: str,
+    live_slot: GalaxySlot | None,
+) -> None:
+    key = (int(t_gal), int(t_sys))
+    entry = ctx.preflight_galaxy_system_cache.get(key)
+    if entry is None:
+        return
+    scan_ts, slots = entry
+    new_slots: list[GalaxySlot] = []
+    for s in slots:
+        if normalize_coords(s.coords) != norm_target:
+            new_slots.append(s)
+        elif live_slot is None:
+            new_slots.append(
+                replace(s, has_debris=False, debris_pig_iron=0, debris_metal=0, debris_kryptonite=0, debris_spice=0)
+            )
+        else:
+            new_slots.append(live_slot)
+    ctx.preflight_galaxy_system_cache[key] = (scan_ts, tuple(new_slots))
+
+
+def _strip_target_debris_rows(rows: Sequence[Mapping[str, object]], norm_target: str) -> tuple[dict[str, object], ...]:
+    out: list[dict[str, object]] = []
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        item = dict(raw)
+        if normalize_coords(str(item.get("coords") or item.get("target_coords") or "")) == norm_target:
+            item["has_debris"] = False
+            for k in ("debris_total", "debris_pig_iron", "debris_metal", "debris_kryptonite", "debris_spice"):
+                if k in item:
+                    item[k] = 0
+        out.append(item)
+    return tuple(out)
+
+
+def clear_debris_in_runtime_caches(
+    ctx: BridgeContext,
+    state_cache: StateCacheService | None,
+    state: GameState,
+    norm_target: str,
+    t_gal: int,
+    t_sys: int,
+) -> None:
+    """Clear stale debris across DB, meta cache, system cache, `raid_targets(limit=None)`, and `last_state`."""
+    if ctx.db is not None:
+        ctx.db.set_target_debris(norm_target, False)
+    ctx.galaxy_debris_amounts.pop(norm_target, None)
+    _update_cached_system_slot_debris(ctx, t_gal, t_sys, norm_target, None)
+    if state_cache is not None:
+        state_cache.refresh_raid_targets_locked(limit=None, state_override=state)
+    ctx.raid_targets = _strip_target_debris_rows(ctx.raid_targets, norm_target)
+    if ctx.last_state is not None:
+        ctx.last_state = replace(
+            ctx.last_state, raid_targets=_strip_target_debris_rows(ctx.last_state.raid_targets, norm_target)
+        )
+    ctx.dash_ag_cache_json = None
+
+
+def sync_live_debris_slot_to_runtime(
+    ctx: BridgeContext, norm_target: str, t_gal: int, t_sys: int, live_slot: GalaxySlot
+) -> None:
+    """Update runtime debris amount caches immediately after reading a live galaxy slot."""
+    deb_map = {
+        "pig_iron": max(0, int(live_slot.debris_pig_iron)),
+        "metal": max(0, int(live_slot.debris_metal)),
+        "kryptonite": max(0, int(live_slot.debris_kryptonite)),
+        "spice": max(0, int(live_slot.debris_spice)),
+    }
+    if sum(deb_map.values()) > 0:
+        ctx.galaxy_debris_amounts[norm_target] = deb_map
+    _update_cached_system_slot_debris(ctx, t_gal, t_sys, norm_target, live_slot)
 
 
 def _debris_total_from_mapping(row: Mapping[str, object]) -> int:
@@ -257,12 +385,16 @@ def lookup_attack_target_row(ctx: BridgeContext, t_coords: str) -> Mapping[str, 
 
 __all__ = [
     "cache_single_system_slots",
+    "check_in_flight_recycle_abort_msg",
     "check_recycle_hit_price_abort_msg",
+    "clear_debris_in_runtime_caches",
     "debris_total_from_slot",
     "extract_target_coords",
     "lookup_attack_target_row",
     "lookup_cached_system_slot",
     "lookup_known_debris_total",
     "lookup_spacia_latest_spy_ts",
+    "reconcile_recycle_action_for_live_debris",
+    "sync_live_debris_slot_to_runtime",
     "trim_recycle_action_for_live_debris",
 ]

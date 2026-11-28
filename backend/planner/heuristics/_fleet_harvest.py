@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import heapq
 import math
 
 from backend.combat.cargo import fleet_cargo_capacity
@@ -11,45 +12,38 @@ from backend.combat.flight import (
     DEFAULT_UNKNOWN_DEBRIS_RESOURCES,
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
-    format_flight_duration,
 )
 from backend.combat.harvest_floor import (
     MAX_RECYCLE_OUTBOUND_SECONDS,
+    RecycleCostGate,
     effective_colony_harvest_floor,
     extract_recycle_cost_gate,
 )
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
-from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
+from backend.planner.heuristics._fleet_harvest_waves import (
+    OWN_PLANET_RUBBLE_SORT_FLOOR,
+    assign_recycle_wave,
+    is_same_planet_coords,
+)
+from backend.planner.heuristics._fleet_harvest_waves import (
+    _DebrisWorkPayload as _DebrisWorkPayload,
+)
+from backend.planner.heuristics._fleet_harvest_waves import (
+    _HarvestSortKey as _HarvestSortKey,
+)
+from backend.planner.heuristics._fleet_harvest_waves import (
+    _RecycleCandidate as _RecycleCandidate,
+)
 from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_slots import _SlotReservations
 from backend.planner.heuristics._opening_guards import build_attack_gate_note, build_harvest_attack_entry
 from backend.planner.heuristics._rubble_event import select_rubblefields_event_choices
 from backend.planner.heuristics._types import PlannedAction
-
-_HarvestSortKey = tuple[int, float, int, float]
-
-
-@dataclass(frozen=True)
-class _RecycleCandidate:
-    planet: PlanetState
-    qty: int
-    exp_rubble: int
-    flight_s: float
-    rph: float
-    can_exec: bool
-    hold_inflight: bool
-
-
-@dataclass(frozen=True)
-class _DebrisWorkPayload:
-    entry: _DebrisEntry
-    candidates: list[_RecycleCandidate]
-    is_event: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,7 +130,12 @@ def _evaluate_debris_work_items(
             if rec_rph_rp > best_rph_d:
                 best_rph_d = rec_rph_rp
         if rec_cands:
-            items.append(_HarvestWorkItem(-best_rph_d, "RECYCLE", debris=_DebrisWorkPayload(entry, rec_cands)))
+            has_own_same_exec = any(
+                c.can_exec and not c.hold_inflight and is_same_planet_coords(c.planet, entry.norm_coords)
+                for c in rec_cands
+            )
+            sort_rph = max(best_rph_d, OWN_PLANET_RUBBLE_SORT_FLOOR + best_rph_d) if has_own_same_exec else best_rph_d
+            items.append(_HarvestWorkItem(-sort_rph, "RECYCLE", debris=_DebrisWorkPayload(entry, rec_cands)))
     return items
 
 
@@ -208,6 +207,7 @@ def _cand_slot_tiers(
 
 
 def _assign_recycle_item(
+    state: GameState,
     cfg: StrategyConfig,
     ctx: _FleetContext,
     slots: _SlotReservations,
@@ -215,74 +215,52 @@ def _assign_recycle_item(
     soft_low_slots: dict[int, int],
     soft_s11: dict[int, int],
     payload: _DebrisWorkPayload,
-) -> tuple[_HarvestSortKey, PlannedAction]:
-    entry = payload.entry
+    *,
+    cost_gate: RecycleCostGate,
+    per_rec_cap: int,
+    miner_spec: int,
+    debris_count: int,
+    remaining_by_coord: dict[str, int],
+    waves_by_coord: dict[str, int],
+) -> tuple[tuple[_HarvestSortKey, PlannedAction] | None, float | None]:
     ev_rsn = RUBBLE_EVENT_PREFIX if payload.is_event else ""
-    best_rc = min(
-        payload.candidates,
-        key=lambda c: (
-            *_cand_slot_tiers(
-                ctx,
-                slots,
-                soft_free_slots,
-                soft_low_slots,
-                c.planet,
-                can_exec=c.can_exec,
-                kind="RECYCLE",
-                rph=c.rph,
-                reason=ev_rsn,
-            ),
-            0 if soft_s11.get(c.planet.planet_id, 0) >= c.qty else 1,
-            -c.rph,
-            -c.exp_rubble,
-            c.planet.planet_id,
-        ),
-    )
-    rp = best_rc.planet
-    if best_rc.can_exec and _consume_soft_harvest_slot(
-        ctx, slots, soft_free_slots, soft_low_slots, rp, kind="RECYCLE", rph=best_rc.rph, reason=ev_rsn
-    ):
-        soft_s11[rp.planet_id] = max(0, soft_s11.get(rp.planet_id, 0) - best_rc.qty)
 
-    rec_dur_txt = format_flight_duration(best_rc.flight_s)
-    rec_rph_txt = catalog.fmt_compact_int(round(best_rc.rph), grouped=True)
-    rec_res_txt = catalog.fmt_compact_int(best_rc.exp_rubble, grouped=True)
-    rec_lbl = f"Rubble -> {entry.norm_coords}" + (
-        f" ({entry.owner or entry.pname})" if (entry.owner or entry.pname) else ""
-    )
-    rec_prefix = (
-        "Tutorial recycle: "
-        if ctx.tutorial_recycle_pending
-        else (f"{RUBBLE_EVENT_PREFIX} " if payload.is_event else "")
-    )
-    est_tag = "est. " if entry.known_debris <= 0 else ""
-    clear_tag = "1x clear · " if payload.is_event else ""
-    rec_reason = (
-        f"{rec_prefix}Harvest ~{rec_res_txt} {est_tag}rubble at {entry.norm_coords} with {best_rc.qty} Recycler(s) "
-        f"({clear_tag}{rec_dur_txt} RT · {rec_rph_txt} res/h)"
-    )
-    if best_rc.hold_inflight:
-        rec_reason += " [Hold: Own fleet in transit]"
-    elif not (cfg.allow_raids or cfg.allow_galaxy_scan):
-        rec_reason += " [Hold: allow_raids/allow_galaxy_scan disabled in Config]"
-    return (
-        (
-            0 if best_rc.can_exec else 1,
-            -best_rc.rph,
-            -best_rc.exp_rubble,
-            best_rc.flight_s,
-        ),
-        PlannedAction(
-            priority="P2",
+    def _tiers_for(cand: _RecycleCandidate) -> tuple[int, int]:
+        return _cand_slot_tiers(
+            ctx,
+            slots,
+            soft_free_slots,
+            soft_low_slots,
+            cand.planet,
+            can_exec=cand.can_exec,
             kind="RECYCLE",
-            planet_id=rp.planet_id,
-            planet_coords=_safe_strategy_str(rp.coords),
-            target_id=11,
-            target_level=best_rc.qty,
-            target_name=rec_lbl,
-            reason=rec_reason,
-            executable_now=best_rc.can_exec,
-        ),
+            rph=cand.rph,
+            reason=ev_rsn,
+        )
+
+    def _consume_for(cand: _RecycleCandidate) -> bool:
+        return bool(
+            cand.can_exec
+            and _consume_soft_harvest_slot(
+                ctx, slots, soft_free_slots, soft_low_slots, cand.planet, kind="RECYCLE", rph=cand.rph, reason=ev_rsn
+            )
+        )
+
+    return assign_recycle_wave(
+        state,
+        cfg,
+        ctx,
+        payload,
+        soft_s11,
+        _tiers_for,
+        _consume_for,
+        cost_gate=cost_gate,
+        yardstick=slots.yardstick,
+        per_rec_cap=per_rec_cap,
+        miner_spec=miner_spec,
+        debris_count=debris_count,
+        remaining_by_coord=remaining_by_coord,
+        waves_by_coord=waves_by_coord,
     )
 
 
@@ -352,10 +330,13 @@ def _plan_unified_harvest(
     *,
     raid_payloads: Sequence[_AttackWorkPayload] | None = None,
 ) -> tuple[list[tuple[_HarvestSortKey, PlannedAction]], list[tuple[_HarvestSortKey, PlannedAction]]]:
-    """Evaluate and greedily assign multi-planet RECYCLE and ATTACK actions by top res/h."""
+    """Evaluate and greedily assign multi-planet RECYCLE (multi-wave) and ATTACK actions by top res/h."""
     soft_free_slots = {p.planet_id: slots.free_harvest_slots(ctx, p) for p in state.planets}
     soft_low_slots = {p.planet_id: r for p in state.planets if (r := slots.free_low_slots(ctx, p)) is not None}
     soft_s11 = {p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets}
+    miner_spec_rec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
+    per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec_rec))
+    cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now)
     work_items = _evaluate_debris_work_items(state, cfg, ctx, debris_entries, yardstick=slots.yardstick)
     resolved_raids = (
         list(raid_payloads)
@@ -363,14 +344,49 @@ def _plan_unified_harvest(
         else plan_raid_pairs(state, cfg, ctx, attack_entries, slots=slots)
     )
     work_items.extend(_HarvestWorkItem(-p.candidates[0].rph, "ATTACK", attack=p) for p in resolved_raids)
-    work_items.sort(key=lambda item: (item.neg_best_rph, item.kind))
+
+    heap: list[tuple[float, str, int, _HarvestWorkItem]] = [
+        (item.neg_best_rph, item.kind, idx, item) for idx, item in enumerate(work_items)
+    ]
+    heapq.heapify(heap)
+    next_seq = len(heap)
+    remaining_by_coord: dict[str, int] = {e.norm_coords: e.known_debris for e in debris_entries}
+    waves_by_coord: dict[str, int] = {}
     recycle_actions: list[tuple[_HarvestSortKey, PlannedAction]] = []
     scored_attacks: list[tuple[_HarvestSortKey, PlannedAction]] = []
-    for item in work_items:
+
+    while heap:
+        _, _, _, item = heapq.heappop(heap)
         if item.kind == "RECYCLE" and item.debris is not None:
-            recycle_actions.append(
-                _assign_recycle_item(cfg, ctx, slots, soft_free_slots, soft_low_slots, soft_s11, item.debris)
+            action_entry, followup_rph = _assign_recycle_item(
+                state,
+                cfg,
+                ctx,
+                slots,
+                soft_free_slots,
+                soft_low_slots,
+                soft_s11,
+                item.debris,
+                cost_gate=cost_gate,
+                per_rec_cap=per_rec_cap,
+                miner_spec=miner_spec_rec,
+                debris_count=len(debris_entries),
+                remaining_by_coord=remaining_by_coord,
+                waves_by_coord=waves_by_coord,
             )
+            if action_entry is not None:
+                recycle_actions.append(action_entry)
+            if followup_rph is not None:
+                heapq.heappush(
+                    heap,
+                    (
+                        -followup_rph,
+                        "RECYCLE",
+                        next_seq,
+                        _HarvestWorkItem(-followup_rph, "RECYCLE", debris=item.debris),
+                    ),
+                )
+                next_seq += 1
         elif item.attack is not None:
             scored_attacks.append(_assign_attack_item(cfg, ctx, slots, soft_free_slots, soft_low_slots, item.attack))
     return recycle_actions, scored_attacks

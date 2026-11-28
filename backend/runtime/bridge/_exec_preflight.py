@@ -25,7 +25,6 @@ from backend.core.model import (
     PlanetState,
     PlannedAction,
     count_in_flight_spy_fleets_for_planet,
-    extract_in_flight_recycle_coords,
     is_in_flight_fleet_job,
 )
 from backend.core.redaction import redact_text
@@ -341,33 +340,32 @@ def check_recycle_live_galaxy_preflight(
     """Verify recycler availability, hit-price gate, 30m system reuse, live debris presence, and trim count."""
     if planned.kind != "RECYCLE" or client is None:
         return planned, None
+
+    def _abort(msg: str) -> tuple[PlannedAction, dict[str, object]]:
+        return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
+
     rec_err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s11")
     if rec_err is not None:
-        return planned, build_abort_response(ctx, cmd, planned, state, rec_err, serialize_action_fn=serialize_action_fn)
+        return _abort(rec_err)
     coords_tuple = _preflight_cache.extract_target_coords(planned)
     if coords_tuple is None:
         return planned, None
     t_gal, t_sys, _t_pos, norm_target = coords_tuple
-    if cmd != "recycle" and norm_target in extract_in_flight_recycle_coords(state):
-        msg = f"Aborted: Recyclers are already in transit to [{norm_target}]."
-        return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
+    inflight_err, outbound_s11 = _preflight_cache.check_in_flight_recycle_abort_msg(
+        ctx, state, cmd, norm_target, t_gal, t_sys
+    )
+    if inflight_err is not None:
+        return _abort(inflight_err)
     now_ts = time.time()
     hit_abort = _preflight_cache.check_recycle_hit_price_abort_msg(
         ctx, state, planned, norm_target, t_gal, t_sys, now_ts=now_ts
     )
     if hit_abort is not None:
-        return planned, build_abort_response(
-            ctx, cmd, planned, state, hit_abort, serialize_action_fn=serialize_action_fn
-        )
+        return _abort(hit_abort)
     if not is_real_client_method(client, "open_galaxy"):
         return planned, None
     cached_hit, cached_slot = _preflight_cache.lookup_cached_system_slot(
-        ctx,
-        t_gal,
-        t_sys,
-        norm_target,
-        max_age_seconds=RECYCLE_PREFLIGHT_CACHE_SECONDS,
-        now_ts=now_ts,
+        ctx, t_gal, t_sys, norm_target, max_age_seconds=RECYCLE_PREFLIGHT_CACHE_SECONDS, now_ts=now_ts
     )
     if cached_hit:
         live_slot = cached_slot
@@ -377,21 +375,20 @@ def check_recycle_live_galaxy_preflight(
         )
         if qh_blocked:
             _LOGGER.info("%s", redact_text(f"[API] {qh_msg}"))
-            return planned, build_abort_response(
-                ctx, cmd, planned, state, qh_msg, serialize_action_fn=serialize_action_fn
-            )
+            return _abort(qh_msg)
         _, live_slot = _fetch_live_galaxy_slot(intel_sync, client, t_gal, t_sys, norm_target)
     if live_slot is None:
-        msg = f"Aborted: live galaxy view could not confirm debris at [{norm_target}] before dispatch."
-        return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
+        return _abort(f"Aborted: live galaxy view could not confirm debris at [{norm_target}] before dispatch.")
     if not live_slot.has_debris:
-        if ctx.db is not None:
-            ctx.db.set_target_debris(norm_target, False)
-        ctx.galaxy_debris_amounts.pop(norm_target, None)
-        state_cache.refresh_raid_targets_locked(limit=100, state_override=state)
-        ctx.dash_ag_cache_json = None
-        msg = f"Aborted: live galaxy check confirmed [{norm_target}] is clean (no debris field); cleared stale debris flag."
-        return planned, build_abort_response(ctx, cmd, planned, state, msg, serialize_action_fn=serialize_action_fn)
+        _preflight_cache.clear_debris_in_runtime_caches(ctx, state_cache, state, norm_target, t_gal, t_sys)
+        return _abort(
+            f"Aborted: live galaxy check confirmed [{norm_target}] is clean (no debris field); cleared stale debris flag."
+        )
+    _preflight_cache.sync_live_debris_slot_to_runtime(ctx, norm_target, t_gal, t_sys, live_slot)
     if cmd != "recycle":
-        planned = _preflight_cache.trim_recycle_action_for_live_debris(state, planned, live_slot)
+        planned, cov_err = _preflight_cache.reconcile_recycle_action_for_live_debris(
+            state, planned, live_slot, norm_target, outbound_s11=outbound_s11
+        )
+        if cov_err is not None:
+            return _abort(cov_err)
     return planned, None
