@@ -222,9 +222,12 @@ def _handle_recycler_results(bridge: BridgeApiFacade, params: RecyclerResultsPar
         db, state_snap = bridge.ctx.db, bridge.ctx.last_state
         recycles = [dict(r) for r in db.get_recycle_reports(limit=params.limit)] if db is not None else []
         own_coords = [str(p.coords or "") for p in (state_snap.planets if state_snap is not None else ()) if p.coords]
+        researches = state_snap.researches if state_snap is not None else None
         raw_debris = (
             bridge.state_cache.enrich_raid_targets(
-                db.get_active_debris_targets(origin_coords=own_coords, limit=200, include_own=False)
+                db.get_active_debris_targets(
+                    origin_coords=own_coords, researches=researches, limit=200, include_own=True
+                )
             )
             if db is not None
             else bridge.ctx.raid_targets

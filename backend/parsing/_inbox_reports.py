@@ -23,10 +23,10 @@ from backend.parsing.models import JsonObject, SpyReport
 
 def extract_resource_amount(segment: str, label_re: str) -> int:
     """Extract a resource quantity matching either ``Label: N`` or ``N Label``."""
-    m1 = re.search(rf"{label_re}\s*:?\s*([\d.]+)", segment, re.IGNORECASE | re.ASCII)
+    m1 = re.search(rf"{label_re}\s*:?\s*(\d[\d.]*)", segment, re.IGNORECASE | re.ASCII)
     if m1:
         return parse_game_int(m1.group(1))
-    m2 = re.search(rf"([\d.]+)\s*(?:units?\s+of\s+)?{label_re}\b", segment, re.IGNORECASE | re.ASCII)
+    m2 = re.search(rf"(\d[\d.]*)\s*(?:units?\s+of\s+)?{label_re}\b", segment, re.IGNORECASE | re.ASCII)
     return parse_game_int(m2.group(1)) if m2 else 0
 
 
@@ -311,10 +311,11 @@ def parse_recycle_report_data(
     exclude_coords: Collection[str],
 ) -> tuple[str, JsonObject]:
     """Parse structured recycling-report payload and updated target coordinates."""
+    _ = exclude_coords
     m_subj_c = SPY_BRACKETED_COORDS_RE.search(subject)
     if m_subj_c:
         cand_sc = normalize_coord_triple(f"{m_subj_c.group(1)}:{m_subj_c.group(2)}:{m_subj_c.group(3)}")
-        if cand_sc and cand_sc not in exclude_coords:
+        if cand_sc:
             norm_coords = cand_sc
     else:
         m_goal_c = re.search(
@@ -324,7 +325,7 @@ def parse_recycle_report_data(
         )
         if m_goal_c:
             cand_gc = normalize_coord_triple(f"{m_goal_c.group(1)}:{m_goal_c.group(2)}:{m_goal_c.group(3)}")
-            if cand_gc and cand_gc not in exclude_coords:
+            if cand_gc:
                 norm_coords = cand_gc
 
     m_rc = re.search(r"\b([0-9][0-9.]*)\s*Recycler\b", body_for_parse, re.IGNORECASE | re.ASCII)

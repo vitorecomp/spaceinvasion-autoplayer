@@ -223,15 +223,16 @@ def query_active_debris_targets_raw(
     session: Session,
     *,
     include_own: bool = False,
-    limit: int = 2000,
+    limit: int | None = None,
 ) -> tuple[SpyTargetRecord, ...]:
     """Return active `has_debris = 1` targets ordered newest-scanned first for debris-enriched ranking."""
     stmt = select(SpyTarget).where(SpyTarget.merged_into == "", SpyTarget.has_debris == 1)
     if not include_own:
         stmt = stmt.where(SpyTarget.is_own_planet == 0)
-    rows = (
-        session.execute(stmt.order_by(SpyTarget.last_scanned_ts.desc()).limit(clamp_limit(limit, 2000))).scalars().all()
-    )
+    ordered = stmt.order_by(SpyTarget.last_scanned_ts.desc())
+    if limit is not None:
+        ordered = ordered.limit(clamp_limit(limit, 2000))
+    rows = session.execute(ordered).scalars().all()
     return tuple(spy_target_to_dto(r) for r in rows)
 
 

@@ -794,7 +794,12 @@ def test_recycle_report_unexpanded_skips_zero_stub_and_heals_known_ids(tmp_path:
         assert "9007" not in known_before  # 0/0/0/0 header-only stub is NOT marked complete (self-healing!)
         assert "9008" in known_before  # genuine zero-harvest report with full body IS complete
 
-        bridge.ctx.galaxy_debris_amounts["02:380:01"] = {"pig_iron": 20_000, "metal": 0, "kryptonite": 0, "spice": 0}
+        bridge.ctx.galaxy_debris_amounts["02:380:01"] = {
+            "pig_iron": 12_000,
+            "metal": 8_000,
+            "kryptonite": 0,
+            "spice": 0,
+        }
         bridge.ctx.galaxy_debris_amounts["02:380:05"] = {"pig_iron": 20_000, "metal": 0, "kryptonite": 0, "spice": 0}
         bridge.intel_sync.sync_spio_if_unread(
             cli,  # type: ignore[arg-type]

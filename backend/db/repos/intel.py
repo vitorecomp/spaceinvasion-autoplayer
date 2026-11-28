@@ -205,6 +205,7 @@ class IntelRepository:
         target_coords: str,
         *,
         has_debris: bool,
+        debris_amounts: tuple[int, int, int, int] | None = None,
         refresh_hot: bool = True,
         ts: float | None = None,
     ) -> None:
@@ -216,11 +217,20 @@ class IntelRepository:
         now_ts = round_ts(ts)
         self._session.execute(update(SpyTarget).where(SpyTarget.coords == norm_c).values(has_debris=flag))
         self._session.execute(update(GalaxySlot).where(GalaxySlot.coords == norm_c).values(has_debris=flag))
-        if not has_debris:
+        if not has_debris or debris_amounts is not None:
             settings = SettingsRepository(self._session)
             raw_deb = settings.get_meta_json("galaxy_debris_amounts")
-            if isinstance(raw_deb, dict) and norm_c in raw_deb:
-                updated = {str(k): v for k, v in raw_deb.items() if str(k) != norm_c}
+            updated: dict[str, object] = dict(raw_deb) if isinstance(raw_deb, dict) else {}
+            if not has_debris:
+                if norm_c in updated:
+                    updated.pop(norm_c, None)
+                    settings.upsert_meta_json("galaxy_debris_amounts", updated, ts=now_ts)
+            elif debris_amounts is not None:
+                dp, dm, dk, ds = (max(0, clamp_int64(int(v))) for v in debris_amounts)
+                if dp + dm + dk + ds > 0:
+                    updated[norm_c] = [dp, dm, dk, ds, now_ts]
+                else:
+                    updated.pop(norm_c, None)
                 settings.upsert_meta_json("galaxy_debris_amounts", updated, ts=now_ts)
         if refresh_hot:
             gsp = parse_coords_gsp(norm_c)
