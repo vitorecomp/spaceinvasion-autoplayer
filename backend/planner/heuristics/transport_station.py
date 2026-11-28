@@ -6,12 +6,13 @@ from collections.abc import Mapping, Sequence
 
 from backend.combat.flight import normalize_coords
 from backend.combat.fuel import compute_planet_escape_fuel_floor
-from backend.combat.slot_yardstick import SlotYardstickSnapshot
+from backend.combat.slot_yardstick import SlotYardstickSnapshot, summarize_slot_yardstick
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, Resources, is_undersized_fresh_colony
+from backend.planner._starbase_counts import select_hub_planet
 from backend.planner._starbase_gather import plan_starbase_gather_actions
 from backend.planner._storage_truth_weights import resolve_hub_spice_skip_planet_id
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int
@@ -19,10 +20,16 @@ from backend.planner.heuristics._end_date import filter_plan_for_end_date
 from backend.planner.heuristics._escape_reserve import plan_colony_escape_station_actions
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
 from backend.planner.heuristics._rubble_fleet_avail import effective_recycler_reserve, ready_rubble_rph_by_pid
+from backend.planner.heuristics._rubble_spread import (
+    compute_spread_keep_by_pid,
+    is_rubble_spread_active,
+    own_planet_debris_by_pid,
+    resolve_rubble_spread_target_s11,
+)
 from backend.planner.heuristics._station_dispatch import pick_station_donor, select_station_recipients_and_donors
-from backend.planner.heuristics._station_rules import build_station_pools, format_station_action, station_combat_keys
+from backend.planner.heuristics._station_rules import build_station_pools, station_combat_keys
 from backend.planner.heuristics._transport_dispatch import _plan_pass1_trips, _top_up_trip_cargo
-from backend.planner.heuristics._transport_format import format_transport_action
+from backend.planner.heuristics._transport_format import format_station_action, format_transport_action
 from backend.planner.heuristics._transport_helpers import (
     _build_donor_pools,
     _build_plan_order_context,
@@ -227,48 +234,22 @@ def plan_interplanet_transports(
     ]
 
 
-def plan_interplanet_stationing(
+def _dispatch_station_deployments(
     state: GameState,
     cfg: StrategyConfig,
-    existing_plan: Sequence[PlannedAction] = (),
+    recipients: Sequence[PlanetState],
+    donors: Sequence[PlanetState],
+    rec_need_by_pid: Mapping[int, int],
+    atk_need_pids: set[int],
+    combat_keys: Sequence[str],
     *,
-    priority_resource_need: Mapping[int, object] | None = None,
-    p1_transports: Sequence[PlannedAction] = (),
-    raid_s3_by_pid: Mapping[int, int] | None = None,
-    now_ts: float | None = None,
+    ready_rubble: Mapping[int, float],
+    spread_keep: Mapping[int, int] | None,
+    rem_end_h: float | None,
 ) -> list[PlannedAction]:
-    """Plan bounded one-way `STATION` ship deployments without recycler ring loops."""
-    if not getattr(cfg, "allow_transport", False) or not getattr(cfg, "allow_multi_planet", True):
-        return []
-    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=now_ts)
-    if rem_end_h is not None and rem_end_h <= 0.0:
-        return []
-    gather_actions = plan_starbase_gather_actions(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
-    esc_stations = plan_colony_escape_station_actions(
-        state,
-        cfg,
-        existing_plan=existing_plan,
-        priority_resource_need=priority_resource_need,
-        p1_transports=p1_transports,
-        raid_s3_by_pid=raid_s3_by_pid,
-        now_ts=now_ts,
+    donor_pool, donor_keep_min = build_station_pools(
+        state, donors, combat_keys, ready_rubble_rph=ready_rubble, spread_keep_by_pid=spread_keep
     )
-    if len(state.planets or ()) < 2 or (state.tutorial is not None and not state.tutorial.can_complete):
-        return [*gather_actions, *esc_stations]
-    if any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())):
-        return [*gather_actions, *esc_stations]
-
-    combat_keys = station_combat_keys(cfg)
-    recipients, donors, rec_need_by_pid, atk_need_pids = select_station_recipients_and_donors(
-        state, cfg, existing_plan=existing_plan, now_ts=now_ts
-    )
-    gather_pids = {a.planet_id for a in gather_actions}
-    donors = [d for d in donors if d.planet_id not in gather_pids]
-    if not recipients or not donors:
-        return [*gather_actions, *esc_stations]
-
-    ready_rubble = ready_rubble_rph_by_pid(state, cfg, now_ts=now_ts)
-    donor_pool, donor_keep_min = build_station_pools(state, donors, combat_keys, ready_rubble_rph=ready_rubble)
     needy_atk_count = len(atk_need_pids)
     out_stations: list[PlannedAction] = []
     for dest in recipients:
@@ -296,4 +277,96 @@ def plan_interplanet_stationing(
         if any(k in best_bundle for k in combat_keys):
             needy_atk_count = max(0, needy_atk_count - 1)
         out_stations.append(format_station_action(state, best_donor, dest, norm_dest, best_bundle))
+    return out_stations
+
+
+def plan_interplanet_stationing(
+    state: GameState,
+    cfg: StrategyConfig,
+    existing_plan: Sequence[PlannedAction] = (),
+    *,
+    priority_resource_need: Mapping[int, object] | None = None,
+    p1_transports: Sequence[PlannedAction] = (),
+    raid_s3_by_pid: Mapping[int, int] | None = None,
+    yardstick: SlotYardstickSnapshot | None = None,
+    now_ts: float | None = None,
+) -> list[PlannedAction]:
+    """Plan bounded one-way `STATION` ship deployments without recycler ring loops."""
+    if not getattr(cfg, "allow_transport", False) or not getattr(cfg, "allow_multi_planet", True):
+        return []
+    rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=now_ts)
+    if rem_end_h is not None and rem_end_h <= 0.0:
+        return []
+    gather_actions = plan_starbase_gather_actions(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
+    esc_stations = plan_colony_escape_station_actions(
+        state,
+        cfg,
+        existing_plan=existing_plan,
+        priority_resource_need=priority_resource_need,
+        p1_transports=p1_transports,
+        raid_s3_by_pid=raid_s3_by_pid,
+        now_ts=now_ts,
+    )
+    if len(state.planets or ()) < 2 or (state.tutorial is not None and not state.tutorial.can_complete):
+        return [*gather_actions, *esc_stations]
+    if any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())):
+        return [*gather_actions, *esc_stations]
+
+    ready_rubble = ready_rubble_rph_by_pid(state, cfg, now_ts=now_ts)
+    eff_ys = yardstick or (
+        summarize_slot_yardstick(state, cfg) if getattr(cfg, "slot_yardstick_enabled", True) else None
+    )
+    own_debris = own_planet_debris_by_pid(state)
+    spread_active = is_rubble_spread_active(
+        state, cfg, ready_rubble=ready_rubble, yardstick=eff_ys, own_debris=own_debris, now_ts=now_ts
+    )
+    hub_proto = select_hub_planet(state)
+    hub_pid = int(hub_proto.planet_id) if hub_proto is not None else None
+    hub = next((p for p in (state.planets or ()) if hub_pid is not None and int(p.planet_id) == hub_pid), None)
+    target_wave = resolve_rubble_spread_target_s11(state, hub_planet=hub) if spread_active else 0
+
+    combat_keys = station_combat_keys(cfg)
+    recipients, donors, rec_need_by_pid, atk_need_pids = select_station_recipients_and_donors(
+        state,
+        cfg,
+        existing_plan=existing_plan,
+        now_ts=now_ts,
+        spread_active=spread_active,
+        target_wave=target_wave,
+        own_debris_by_pid=own_debris,
+        yardstick=eff_ys,
+        hub_pid=hub_pid,
+    )
+    gather_pids = {a.planet_id for a in gather_actions}
+    donors = [d for d in donors if d.planet_id not in gather_pids]
+    if not recipients or not donors:
+        return [*gather_actions, *esc_stations]
+
+    spread_keep = (
+        compute_spread_keep_by_pid(
+            state,
+            donors,
+            cfg,
+            hub=hub,
+            target_wave=target_wave,
+            ready_rubble=ready_rubble,
+            own_debris=own_debris,
+            yardstick=eff_ys,
+            now_ts=now_ts,
+        )
+        if spread_active
+        else None
+    )
+    out_stations = _dispatch_station_deployments(
+        state,
+        cfg,
+        recipients,
+        donors,
+        rec_need_by_pid,
+        atk_need_pids,
+        combat_keys,
+        ready_rubble=ready_rubble,
+        spread_keep=spread_keep,
+        rem_end_h=rem_end_h,
+    )
     return [*gather_actions, *esc_stations, *out_stations]
