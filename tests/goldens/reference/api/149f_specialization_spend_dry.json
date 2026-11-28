@@ -59,6 +59,7 @@
   "denied_candidates": [],
   "dry_run": true,
   "earned_milestones": 2,
+  "enemy_spy_watch_active": false,
   "executed": false,
   "free_points": 0,
   "inspection": {
@@ -128,6 +129,7 @@
    "unread_count": 0
   },
   "ok": true,
+  "seconds_since_last_valid_home_observation": 60.0,
   "selected_candidate_index": null,
   "specialization": {
    "configured": [],

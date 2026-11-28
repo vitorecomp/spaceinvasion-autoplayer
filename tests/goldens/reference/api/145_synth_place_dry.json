@@ -63,6 +63,7 @@
   ],
   "command": "synth_place",
   "dry_run": true,
+  "enemy_spy_watch_active": false,
   "executed": false,
   "manual_queue": [],
   "message": "[DRY-RUN] Would place 2 Synth node(s) [1, 2] (+643.68 Spice-eq/day).",
@@ -113,6 +114,7 @@
    "pig_iron": 302642.4,
    "spice": 22240.8
   },
+  "seconds_since_last_valid_home_observation": 0.0,
   "synth_status": {
    "active_ids": [],
    "deleted": false,

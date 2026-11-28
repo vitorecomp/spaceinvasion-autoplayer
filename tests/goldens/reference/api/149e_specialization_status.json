@@ -11,6 +11,7 @@
   "command": "specialization_status",
   "earned_milestones": 2,
   "enabled": false,
+  "enemy_spy_watch_active": false,
   "invalid_env_tokens": [],
   "message": "Specialization status: miner=0, fleeter=2, researcher=0, alien=0; free_points=0 (milestones 2/7).",
   "ok": true,
@@ -46,6 +47,7 @@
   },
   "recommended_path": null,
   "reset_countdown_text": "12:21:33:15",
+  "seconds_since_last_valid_home_observation": 60.0,
   "specialization": {
    "configured": [],
    "free_points": 0,

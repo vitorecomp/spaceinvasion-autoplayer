@@ -166,8 +166,8 @@ def _execute_and_summarize_tick(
         specialization_status=snapshot.specialization_status,
         skip_economy_sync=fast_recovery,
         enemy_spy_watch_active=snapshot.enemy_spy_watch_active,
-        home_obs_age_s=snapshot.seconds_since_last_valid_home_observation,
-        monotonic_fn=monotonic_fn,
+        seconds_since_last_valid_home_observation=snapshot.seconds_since_last_valid_home_observation,
+        home_observation_known=snapshot.home_observation_known,
         logger=logger,
     )
     rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
