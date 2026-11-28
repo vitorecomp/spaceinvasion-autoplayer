@@ -26,6 +26,7 @@ from backend.planner.heuristics._raid_cargo import summarize_raid_cargo
 from backend.planner.plan_eval_fleet import (
     colony_slot_use,
     fleets_by_origin,
+    summarize_escape_reserve_stations,
     summarize_fleet,
     summarize_fleet_actions,
 )
@@ -304,6 +305,7 @@ def build_plan_eval_sample(
         "hub_lender": summarize_hub_lender(state, config, actions=actions, now_ts=now_ts),
         "slot_yardstick": summarize_slot_yardstick(state, config, fleet_slot_limits=slot_limits).empire.to_dict(),
         "event_rubble": summarize_event_rubble(state, config, now_ts=now_ts),
+        "escape_reserve": {"station": summarize_escape_reserve_stations(actions)},
         "starbases": summarize_starbases(state, config, now_ts=now_ts),
         "starbase_shipyards": summarize_starbase_shipyards(state, config, existing_plan=actions),
         "alien": summarize_alien_for_plan_eval(alien_status, now_ts=now_ts),
