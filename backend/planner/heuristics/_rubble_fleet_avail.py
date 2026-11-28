@@ -298,10 +298,12 @@ def solve_transport_topup(
     state: GameState | None,
     ready_rubble_rph: Mapping[int, float] | None,
     is_p01: bool,
+    raid_s3_reserve: int = 0,
 ) -> tuple[Resources, dict[str, int], int]:
-    """Solve Pass-2 spare cargo top-up while withholding `s11` below the donor's ready rubble rate."""
+    """Solve Pass-2 spare cargo top-up while respecting rubble hull order and `s11` withholding."""
     cur_ships = dict(avail_ships)
     res_map = state.researches if state is not None else None
+    prefer_fast = bool(ready_rubble_rph)
     while cur_ships:
         raw_cap = fleet_cargo_capacity(cur_ships, miner_spec_level=miner_spec)
         fuel_buf = min(raw_cap // 10, max(fuel_reserve, int(raw_cap * 0.03))) if raw_cap > 0 else 0
@@ -312,13 +314,25 @@ def solve_transport_topup(
         topped_tot = topped.pig_iron + topped.metal + topped.kryptonite + topped.spice
         if topped_tot <= orig_cargo_tot:
             return cargo, chosen_ships, orig_cargo_tot
-        new_ships = select_transport_ships(cur_ships, topped_tot, miner_spec_level=miner_spec)
+        new_ships = select_transport_ships(
+            cur_ships,
+            topped_tot,
+            miner_spec_level=miner_spec,
+            prefer_fast_before_recycler=prefer_fast,
+            raid_s3_reserve=raid_s3_reserve,
+        )
         if not new_ships:
             return cargo, chosen_ships, orig_cargo_tot
         new_cap = fleet_cargo_capacity(new_ships, miner_spec_level=miner_spec)
         new_buf = min(new_cap // 10, max(fuel_reserve, int(new_cap * 0.03))) if new_cap > 0 else 0
         if topped_tot > max(orig_cargo_tot, new_cap - new_buf):
-            cand_ships = select_transport_ships(cur_ships, topped_tot + new_buf, miner_spec_level=miner_spec)
+            cand_ships = select_transport_ships(
+                cur_ships,
+                topped_tot + new_buf,
+                miner_spec_level=miner_spec,
+                prefer_fast_before_recycler=prefer_fast,
+                raid_s3_reserve=raid_s3_reserve,
+            )
             if cand_ships:
                 new_ships = cand_ships
                 new_cap = fleet_cargo_capacity(new_ships, miner_spec_level=miner_spec)
@@ -334,9 +348,28 @@ def solve_transport_topup(
     return cargo, chosen_ships, orig_cargo_tot
 
 
+def pick_transport_ships(
+    ships: Mapping[str, int],
+    cargo_units: int,
+    *,
+    miner_spec: int,
+    ready_rubble: Mapping[int, float] | bool | None = None,
+    raid_s3_reserve: int = 0,
+) -> dict[str, int]:
+    """Select transport hulls (`s1 -> s2 -> unreserved s3 -> s11` while rubble is ready)."""
+    return select_transport_ships(
+        ships,
+        cargo_units,
+        miner_spec_level=miner_spec,
+        prefer_fast_before_recycler=bool(ready_rubble),
+        raid_s3_reserve=raid_s3_reserve,
+    )
+
+
 __all__ = [
     "configured_recycler_reserve",
     "effective_recycler_reserve",
+    "pick_transport_ships",
     "ready_rubble_rph_by_pid",
     "should_withhold_recycler_for_rubble",
     "solve_transport_topup",
