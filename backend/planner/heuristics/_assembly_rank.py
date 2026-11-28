@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from backend.combat.slot_yardstick import parse_reason_rph
 from backend.core import catalog
+from backend.core.action_priority import extract_yardstick_r_hi_floor, is_high_value_recycle
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, ResearchOffer
 from backend.core.raid_slots import is_large_raid
@@ -75,7 +77,26 @@ def summarize_plan(actions: Sequence[PlannedAction]) -> dict[str, object]:
     }
 
 
-def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
+def _hi_recycle_subrank(
+    act: PlannedAction, *, state: object | None = None, recycle_floor_rph: float | None = None
+) -> tuple[int, int] | None:
+    eff = (
+        recycle_floor_rph
+        if recycle_floor_rph is not None
+        else (
+            extract_yardstick_r_hi_floor(state, act.planet_id)
+            if (state is not None and act.kind == "RECYCLE")
+            else None
+        )
+    )
+    if not is_high_value_recycle(act, rph_floor=eff):
+        return None
+    return (1, -min(1_000_000_000, max(1, round(parse_reason_rph(act.reason) or 0.0))))
+
+
+def fleet_subrank(
+    act: PlannedAction, *, state: object | None = None, recycle_floor_rph: float | None = None
+) -> tuple[int, int]:
     if act.priority == "P0":
         return (0, 0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2))
     if act.priority == "P1":
@@ -116,12 +137,15 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 5)
         if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn:
             return (0, 6)
+        if (rec_sub := _hi_recycle_subrank(act, state=state, recycle_floor_rph=recycle_floor_rph)) is not None:
+            return rec_sub
         if act.kind == "SPY":
             return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
         if act.kind == "COLONIZE":
             return (3, 5)
         if act.kind == "ATTACK" and is_large_raid(act):
-            return (4, 0)
+            rph_val = max(0, round(parse_reason_rph(rsn) or 0.0))
+            return (4, -min(1_000_000_000, rph_val))
         if act.kind == "TRANSPORT":
             return (4, 2)
         if act.kind == "STATION":
@@ -134,7 +158,12 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
     return (0, 0)
 
 
-def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
+def plan_band_subrank(
+    act: PlannedAction,
+    *,
+    state: object | None = None,
+    recycle_floor_rph: float | None = None,
+) -> tuple[int, int]:
     if act.priority == "P1":
         if act.kind == "CLAIM_TUTORIAL":
             return (0, -2)
@@ -187,6 +216,8 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
         return (0, 0)
     if act.kind == "SPACE_PASS_CLAIM":
         return (0, 5)
+    if (rec_sub := _hi_recycle_subrank(act, state=state, recycle_floor_rph=recycle_floor_rph)) is not None:
+        return rec_sub
     if act.kind == "SPY":
         return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
     if act.kind == "ALIEN_PROBE":
@@ -345,33 +376,21 @@ def plan_tutorial_or_economy(
     return tutorial_actions
 
 
-def _append_post_throttle_actions(
-    plan: list[PlannedAction],
-    state_for_plan: GameState,
-    cfg: StrategyConfig,
-    *,
-    merchant_status: Mapping[str, object] | None,
-    space_pass_status: Mapping[str, object] | None,
-    now_ts: float | None,
-) -> None:
-    from backend.planner import merchant, space_pass
-
-    plan.extend(
-        merchant.plan_merchant_actions(
-            state_for_plan, cfg, existing_plan=plan, merchant_status=merchant_status, now_ts=now_ts
-        )
-    )
-    plan.extend(
-        space_pass.plan_space_pass_claim_actions(
-            state_for_plan, cfg, space_pass_status=space_pass_status, merchant_status=merchant_status, now_ts=now_ts
-        )
-    )
-
-
-def fleet_action_sort_key(action: PlannedAction) -> tuple[int, int, tuple[int, int]]:
+def fleet_action_sort_key(
+    action: PlannedAction, *, state: object | None = None, recycle_floor_rph: float | None = None
+) -> tuple[int, int, tuple[int, int]]:
     """Return sort key ordering Fleet Planner actions by priority band, readiness, and tactical rank."""
     return (
         _PRIORITY_RANK.get(action.priority, 9),
         -1 if action.kind == "ALERT_HOSTILE" else (0 if action.executable_now else 1),
-        fleet_subrank(action),
+        fleet_subrank(action, state=state, recycle_floor_rph=recycle_floor_rph),
+    )
+
+
+def plan_band_sort_key(action: PlannedAction, *, state: object | None = None) -> tuple[int, int, tuple[int, int]]:
+    """Return sort key ordering heuristic plan actions with value-ranked RECYCLEs."""
+    return (
+        _PRIORITY_RANK.get(action.priority, 9),
+        0 if action.executable_now else 1,
+        plan_band_subrank(action, state=state),
     )

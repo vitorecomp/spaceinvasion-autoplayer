@@ -285,7 +285,9 @@ def compute_tick_actions(
         space_pass_status=dict(space_pass_status) if space_pass_status is not None else None,
         specialization_status=dict(specialization_status) if specialization_status is not None else None,
     )
-    base = hold_busy_fleet_slots([to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True)
+    base = hold_busy_fleet_slots(
+        [to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True, state=st_for_plan
+    )
     if mq_items:
         merged_raw, _ = merge_manual_queue_actions(st_for_plan, raw_base, list(mq_items), config=cfg)
         return hold_busy_fleet_slots([to_canonical_action(a) for a in merged_raw], active_fsc, re_sort_priority=False)

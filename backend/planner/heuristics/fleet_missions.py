@@ -244,6 +244,7 @@ def _finalize_combat_plan(
         planned,
         {p.planet_id: ctx.used_slots_for(p) for p in state.planets},
         {p.planet_id: ctx.max_slots_for(p) for p in state.planets},
+        state=state,
     )
 
 
