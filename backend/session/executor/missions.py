@@ -278,6 +278,7 @@ class MissionRunner:
             origin,
             act,
             reserved_s3=reserved_s3_for_planet(state, self._ctx, origin.planet_id),
+            cfg=self._ctx,
         )
         if cargo_err is not None or safe_cargo is None:
             return cargo_err or ExecutionResult(executed=False, dry_run=False, action=act, message="Aborted.")
