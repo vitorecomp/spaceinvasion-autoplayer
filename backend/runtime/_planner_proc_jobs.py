@@ -155,6 +155,8 @@ def run_co_job(
     req: Mapping[str, object],
     cancel_event: threading.Event,
     emit: Callable[[Mapping[str, object]], None],
+    *,
+    db_dsn: str = "",
 ) -> dict[str, object]:
     """Run one Config Optimizer request in the child process and persist/emit result."""
     run_fn = _import_co_runner()
@@ -165,7 +167,7 @@ def run_co_job(
     custom_names = _norm_str_map(req.get("custom_names"))
     prev = _as_dict(req.get("previous_result"))
     trigger_source = str(req.get("trigger_source") or "manual")
-    db_dsn = str(req.get("db_dsn") or "")
+    db_dsn = str(db_dsn or "").strip()
 
     def _progress(phase: str, pct: float) -> None:
         check_cancel(cancel_event)
@@ -225,6 +227,8 @@ def run_ai_job(
     req: Mapping[str, object],
     cancel_event: threading.Event,
     emit: Callable[[Mapping[str, object]], None],
+    *,
+    db_dsn: str = "",
 ) -> dict[str, object]:
     """Run one AI-Planner request (with optional CO bootstrap) in the child process."""
     co_run_fn, telemetry_fn, ai_run_fn = _import_ai_runners()
@@ -235,7 +239,7 @@ def run_ai_job(
     base_params = _as_dict(req.get("base_params")) or {}
     persisted_params = _as_dict(req.get("persisted_params")) or {}
     trigger_source = str(req.get("trigger_source") or "manual")
-    db_dsn = str(req.get("db_dsn") or "")
+    db_dsn = str(db_dsn or "").strip()
 
     eff_target = _as_dict(req.get("target_config"))
     raw_co_id = req.get("config_run_id")
