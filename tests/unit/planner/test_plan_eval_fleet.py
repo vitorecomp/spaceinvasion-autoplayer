@@ -14,6 +14,7 @@ from backend.planner.plan_eval_fleet import (
     colony_slot_use,
     fleets_by_origin,
     hold_labels,
+    summarize_escape_reserve_stations,
     summarize_fleet_actions,
 )
 
@@ -256,3 +257,79 @@ def test_scoreboard_missions_and_yardstick_classes_agree_across_live_recycler_sh
     }
     sy = sample["empire"]["slot_yardstick"]
     assert (sy["in_flight_high"], sy["in_flight_low"], sy["in_flight_event"]) == (4, 1, 0)
+
+
+def test_escape_reserve_station_telemetry_and_non_truncation() -> None:
+    starbase_hold = "[Hold: Fleet slot reserved for starbase escape (11/12 in flight, 1 reserved)]"
+    resv_ready = PlannedAction(
+        priority="P1",
+        kind="STATION",
+        planet_id=801,
+        planet_coords="02:380:12",
+        target_id=802,
+        target_name="02:379:04",
+        reason="Station 25x s3 to 02:379:04 [Colony escape reserve]",
+        executable_now=True,
+    )
+    resv_spy = PlannedAction(
+        priority="P1",
+        kind="STATION",
+        planet_id=801,
+        planet_coords="02:380:12",
+        target_id=803,
+        target_name="02:381:04",
+        reason=f"Station 25x s3 to 02:381:04 [Colony escape reserve] {SPY_RESERVED}",
+        executable_now=False,
+    )
+    resv_sb = PlannedAction(
+        priority="P1",
+        kind="STATION",
+        planet_id=801,
+        planet_coords="02:380:12",
+        target_id=804,
+        target_name="02:381:10",
+        reason=f"Station 11x s3 to 02:381:10 [Colony escape reserve] {starbase_hold}",
+        executable_now=False,
+    )
+    regular_st = _action("STATION", "02:380:12", "02:381:04", f"Redeploy fleet {FULL}", ready=False)
+
+    fa_direct = summarize_fleet_actions([resv_ready, resv_spy, regular_st])
+    assert fa_direct["escape_reserve_station"] == {
+        "n": 2,
+        "ready": 1,
+        "holds": {"fleet slot reserved for spy probes": 1},
+    }
+    assert fa_direct["list"][0]["tag"] == "escape_reserve"
+    assert fa_direct["list"][1]["tag"] == "escape_reserve"
+    assert "tag" not in fa_direct["list"][2]
+
+    # Even when > MAX_FLEET_ACTION_ROWS non-reserve rows push reserve rows off `list[:24]`, both metrics stay exact.
+    filler = [
+        _action("RECYCLE", "02:380:12", f"02:350:{i + 1:02d}", f"Harvest rubble #{i}", ready=True)
+        for i in range(MAX_FLEET_ACTION_ROWS + 1)
+    ]
+    home = _planet(801, "02:380:12", fleet_base=12, ships={"s3": 100})
+    all_actions = [*filler, resv_ready, resv_spy, resv_sb]
+    sample = build_plan_eval_sample(_state(home), all_actions, fleet_slot_limits={801: 12})
+    assert len(sample["empire"]["fleet_actions"]["list"]) == MAX_FLEET_ACTION_ROWS
+    expected_holds = {
+        "fleet slot reserved for spy probes": 1,
+        "fleet slot reserved for starbase escape": 1,
+    }
+    assert sample["empire"]["fleet_actions"]["escape_reserve_station"] == {
+        "n": 3,
+        "ready": 1,
+        "holds": expected_holds,
+    }
+    resv_summary = sample["empire"]["escape_reserve"]["station"]
+    assert resv_summary == summarize_escape_reserve_stations(all_actions)
+    assert resv_summary["n"] == 3 and resv_summary["ready"] == 1
+    assert resv_summary["holds"] == expected_holds
+    assert len(resv_summary["items"]) == 3
+    serialized_items = json.dumps(resv_summary["items"])
+    assert "02:379:04" in serialized_items and "02:381:04" in serialized_items and "02:381:10" in serialized_items
+
+    empty_sample = build_plan_eval_sample(_state(home), [])
+    assert empty_sample["empire"]["escape_reserve"] == {"station": {"n": 0, "ready": 0, "holds": {}, "items": []}}
+    assert "escape_reserve_station" not in empty_sample["empire"]["fleet_actions"]
+    json.dumps(sample)

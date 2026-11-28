@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.model import PlannedAction
 
 # Note in the reason of a raid that is first in line for a fleet slot of its colony.
@@ -59,9 +60,10 @@ def keep_slots_for_large_raids(
     out: list[PlannedAction] = []
     for act in actions:
         is_p01_transport = act.kind == "TRANSPORT" and str(act.priority or "").upper() in ("P0", "P1")
+        is_resv_station = is_colony_escape_reserve_station(act)
         waiting = (
             ready_alien.get(act.planet_id, 0)
-            if is_p01_transport
+            if (is_p01_transport or is_resv_station)
             else (ready_alien.get(act.planet_id, 0) + ready_large.get(act.planet_id, 0))
         )
         if (
@@ -74,7 +76,7 @@ def keep_slots_for_large_raids(
             continue
         used = max(0, used_by_pid.get(act.planet_id, 0))
         free = max(0, max_by_pid.get(act.planet_id, 0) - used)
-        if act.kind != "STATION" and free > waiting:
+        if (act.kind != "STATION" or is_resv_station) and free > waiting:
             out.append(act)
             continue
         hold = f"[Hold: {LARGE_RAID_HOLD_MARKER} ({used}/{used + free} fleets in flight)]"

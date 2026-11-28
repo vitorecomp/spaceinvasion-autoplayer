@@ -291,7 +291,7 @@ def plan_colony_escape_station_actions(
     raid_s3_by_pid: Mapping[int, int] | None = None,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
-    """Plan one-way `P2 STATION` deliveries from Hub idle/staged `s3` sized by escape need and waiting cargo."""
+    """Plan one-way `P1 STATION` deliveries from Hub idle/staged `s3` sized by escape need and waiting cargo."""
     if not getattr(cfg, "allow_transport", False) or not getattr(cfg, "allow_multi_planet", True):
         return []
     if state.tutorial is not None and not state.tutorial.can_complete:
@@ -357,7 +357,7 @@ def plan_colony_escape_station_actions(
         )
         out.append(
             PlannedAction(
-                priority="P2",
+                priority="P1",
                 kind="STATION",
                 planet_id=hub.planet_id,
                 planet_coords=_safe_strategy_str(hub.coords),

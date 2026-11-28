@@ -10,6 +10,7 @@ import time
 
 from backend.core import catalog as game_data
 from backend.core.action_priority import extract_attack_rph, extract_yardstick_r_hi_floor, is_high_value_recycle
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
@@ -287,7 +288,7 @@ def hybrid_action_subrank(act: PlannedAction, *, recycle_floor_rph: float | None
             return (0, 6)
         if act.kind == "MERCHANT_TRADE":
             return (0, 7)
-        if act.kind == "TRANSPORT":
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (0, 8)
         if act.kind == "SPY":
             return (0, 9)

@@ -292,3 +292,40 @@ def test_the_bridge_keeps_the_slot_of_a_colony_ship_from_a_large_raid() -> None:
     assert out[0] == colony_ship  # it leaves, and does not wait for the raid
     assert out[1].executable_now is False
     assert "[Hold: Fleet slot reserved for Colony ship (2/3 in flight, 1 reserved)]" in out[1].reason
+
+
+def test_the_bridge_does_not_hold_colony_escape_reserve_station_for_large_raid() -> None:
+    reserve_st = replace(
+        _action("STATION", reason="Station 25x s3 to 02:379:04 [Colony escape reserve]"), priority="P1"
+    )
+    regular_st = _action("STATION", reason="Station 5x s3 to 02:381:04")
+    # 1/3 in flight (2 free): regular STATION waits for [Large raid], while reserve STATION stays ready.
+    out_two_free = apply_fleet_slot_holds(
+        SimpleNamespace(observed_fleet_slots_by_pid={HUB: (3, 3)}, observed_fleet_slot_base_offset=0),  # type: ignore[arg-type]
+        _state({"s3": 30}, flights=1),
+        [reserve_st, regular_st, LARGE],
+        cfg=replace(CFG, reserved_spy_slots=0),
+    )
+    assert out_two_free[0].executable_now is True
+    assert out_two_free[1].executable_now is False and LARGE_RAID_HOLD_MARKER in out_two_free[1].reason
+    assert out_two_free[2] == LARGE
+
+    # 2/3 in flight (1 free): reserve STATION still stays ready alongside [Large raid], unlike regular stationing.
+    out_one_free = apply_fleet_slot_holds(
+        SimpleNamespace(observed_fleet_slots_by_pid={HUB: (3, 3)}, observed_fleet_slot_base_offset=0),  # type: ignore[arg-type]
+        _state({"s3": 30}, flights=2),
+        [reserve_st, LARGE],
+        cfg=replace(CFG, reserved_spy_slots=0),
+    )
+    assert out_one_free[0].executable_now is True
+
+    # Emergency ALIEN_ATTACK intercept still claims the last slot ahead of reserve STATION.
+    alien = replace(_action("ALIEN_ATTACK", reason="Intercept alien wave"), priority="P0")
+    out_alien = apply_fleet_slot_holds(
+        SimpleNamespace(observed_fleet_slots_by_pid={HUB: (3, 3)}, observed_fleet_slot_base_offset=0),  # type: ignore[arg-type]
+        _state({"s3": 30}, flights=2),
+        [reserve_st, alien],
+        cfg=replace(CFG, reserved_spy_slots=0),
+    )
+    assert out_alien[0].executable_now is False and LARGE_RAID_HOLD_MARKER in out_alien[0].reason
+    assert out_alien[1].executable_now is True

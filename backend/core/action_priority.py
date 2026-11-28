@@ -8,6 +8,7 @@ import re
 from typing import Protocol
 
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.coords import extract_coords_from_text
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 
@@ -151,7 +152,7 @@ def action_value_tier(
         return 1
     if act.manual_queue_id is not None:
         return 1
-    if pr == 1 and kind in _BUILDER_UNBLOCK_P1_KINDS:
+    if pr == 1 and (kind in _BUILDER_UNBLOCK_P1_KINDS or is_colony_escape_reserve_station(act)):
         return 1
     if kind == "ATTACK":
         return 2
@@ -301,7 +302,7 @@ def ai_tick_rank_key(
             return (1, is_manual, 1, 0.0, 2)
         if kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0.0, 0)
-        if kind == "TRANSPORT":
+        if kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (1, is_manual, 3, 0.0, 0)
         return (1, is_manual, 4, 0.0, 0)
     if tier == 2:

@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import threading
 
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
@@ -31,7 +32,7 @@ def fleet_subrank(action: PlannedAction) -> int:
             return 1 if "(free slot)" in str(action.target_name or "").lower() else 2
         if action.kind == "MERCHANT_TRADE":
             return 3
-        if action.kind == "TRANSPORT":
+        if action.kind == "TRANSPORT" or is_colony_escape_reserve_station(action):
             return 4
         if action.kind == "COLONIZE":
             return 5

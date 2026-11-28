@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from backend.core.colony_escape_reserve import (
     compute_reserves_for_planets,
+    is_colony_escape_reserve_station,
     station_has_unreserved_hull,
 )
 from backend.core.config import StrategyConfig
@@ -122,7 +123,10 @@ def _maybe_hold_reason(
             f"[Hold: Fleet slot reserved for Spy probes ({used_slots}/{max_slots} in flight, {eff_res} reserved)]",
         )
     if (
-        act.kind in ("COLONIZE", "STATION", "ATTACK", "RECYCLE")
+        (
+            act.kind in ("COLONIZE", "ATTACK", "RECYCLE")
+            or (act.kind == "STATION" and not is_colony_escape_reserve_station(act))
+        )
         and tr_res > 0
         and used_slots >= max_slots - save_res - eff_res - tr_res
     ):

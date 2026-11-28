@@ -7,6 +7,7 @@ from dataclasses import replace
 import re
 from typing import TypeVar
 
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.escape_recall import build_recall_fleet_command_payload
 from backend.core.model import PlannedAction, Resources
 from backend.core.standing_save import is_standing_save_reason, parse_escape_ships_note, parse_escape_speed_note
@@ -299,7 +300,7 @@ def _cmd_fleet_subrank(act: PlannedActionCmdLike) -> int:
             return 1 if "(free slot)" in safe_cmd_str(act.target_name).lower() else 2
         if act.kind == "MERCHANT_TRADE":
             return 3
-        if act.kind == "TRANSPORT":
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return 4
         if act.kind == "COLONIZE":
             return 5

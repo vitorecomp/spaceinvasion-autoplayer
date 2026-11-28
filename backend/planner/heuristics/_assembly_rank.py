@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core import catalog
+from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, ResearchOffer
 from backend.core.raid_slots import is_large_raid
@@ -89,7 +90,7 @@ def fleet_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 1)
         if act.kind == "SPY":
             return (0, 1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2)
-        if act.kind == "TRANSPORT":
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (0, 3)
         if act.kind == "COLONIZE":
             return (0, 4)
@@ -148,7 +149,7 @@ def plan_band_subrank(act: PlannedAction) -> tuple[int, int]:
             return (0, 1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2)
         if act.kind == "MERCHANT_TRADE":
             return (0, 3)
-        if act.kind == "TRANSPORT":
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (0, 4)
         if act.kind == "COLONIZE":
             return (0, 5)
