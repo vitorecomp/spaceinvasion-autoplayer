@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 import re
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -328,3 +328,56 @@ def transmitter_action_priority(status: Mapping[str, object] | None) -> str:
     if today_key and (last_act == today_key or acts_today > 0) and disp_i <= 0:
         return "P1"
     return "P2"
+
+
+TRANSMITTER_FAILURE_FIRST_COOLDOWN_SECONDS: float = 1800.0
+
+
+def compute_transmitter_failure_cooldown(
+    prev_failures: int,
+    prev_cooldown_until: float,
+    *,
+    now_ts: float | None = None,
+) -> tuple[int, str, float, bool]:
+    """Return `(consecutive_failures, utc_day, cooldown_until_ts, notify_operator)` after a spin failure."""
+    raw_eff = coerce_optional_finite_float(now_ts)
+    eff = raw_eff if (raw_eff is not None and raw_eff > 0.0) else time.time()
+    dt = datetime.fromtimestamp(eff, tz=timezone.utc)
+    cur_utc_day = dt.strftime("%Y-%m-%d")
+    prev_cnt = max(0, coerce_int(prev_failures, 0))
+    prev_cd = max(0.0, coerce_optional_finite_float(prev_cooldown_until) or 0.0)
+    if prev_cnt >= 2 and eff >= prev_cd:
+        prev_cnt = 0
+    next_cnt = prev_cnt + 1
+    if next_cnt >= 2:
+        next_mid = datetime(dt.year, dt.month, dt.day, tzinfo=timezone.utc) + timedelta(days=1)
+        return next_cnt, cur_utc_day, round(next_mid.timestamp(), 3), True
+    return next_cnt, cur_utc_day, round(eff + TRANSMITTER_FAILURE_FIRST_COOLDOWN_SECONDS, 3), False
+
+
+def merge_hourly_spin_timestamps(
+    existing: object,
+    observed_table_ts: Sequence[float],
+    *,
+    now_ts: float,
+    match_window_seconds: float = 120.0,
+) -> list[float]:
+    """Merge persisted spin timestamps with live CET win-table timestamps (1-to-1 match, zero collapse)."""
+    cutoff, upper = now_ts - TRANSMITTER_SPIN_RATE_WINDOW_SECONDS, now_ts + 60.0
+    prev_stamps, _, _, _ = compute_hourly_spin_pacing(existing, now_ts=now_ts)
+    matched: set[int] = set()
+    merged: list[float] = []
+    for raw_t in observed_table_ts:
+        val = coerce_optional_finite_float(raw_t)
+        if val is None or val <= cutoff or val > upper:
+            continue
+        best_j = min(
+            (i for i, p in enumerate(prev_stamps) if i not in matched and abs(p - val) <= match_window_seconds),
+            key=lambda i: abs(prev_stamps[i] - val),
+            default=-1,
+        )
+        if best_j >= 0:
+            matched.add(best_j)
+        merged.append(round(val, 3))
+    merged.extend(p for i, p in enumerate(prev_stamps) if i not in matched)
+    return sorted(merged)[-60:]

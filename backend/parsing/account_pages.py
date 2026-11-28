@@ -14,9 +14,11 @@ from backend.parsing._transmitter_extras import (
     empty_transmitter_result,
     extract_primary_tab_spins,
     extract_visible_text_excluding_history,
+    parse_transmitter_energy_reserves,
     parse_transmitter_expiry_ts,
     parse_transmitter_gift_pool,
     parse_transmitter_history,
+    parse_transmitter_k_frei_spins,
     parse_visible_transmitter_multiplier,
     resolve_transmitter_pool_flags,
 )
@@ -73,6 +75,23 @@ _UNIVERSE_RESEARCH_ALIASES: dict[str, str] = {
 }
 
 
+def _parse_tm_form_inputs(form_tag: Tag | None) -> tuple[int, int]:
+    idt_src, play_count = 1, 1
+    if form_tag is None:
+        return idt_src, play_count
+    if (
+        isinstance(src_inp := form_tag.find("input", attrs={"name": "idtSrc"}), Tag)
+        and src_inp.get("value") is not None
+    ):
+        idt_src = coerce_int(src_inp.get("value"), 1)
+    if (
+        isinstance(play_inp := (form_tag.find(id="tm.play") or form_tag.find("input", attrs={"name": "play"})), Tag)
+        and play_inp.get("value") is not None
+    ):
+        play_count = coerce_int(play_inp.get("value"), 1)
+    return idt_src, play_count
+
+
 def parse_transmitter_page(html: object) -> JsonObject:
     """Parse ``action=internalTransmitter`` HTML with strict zero-Urplasma free-spin safety checks."""
     raw_html = safe_text(html) if html is not None else ""
@@ -87,20 +106,14 @@ def parse_transmitter_page(html: object) -> JsonObject:
 
     m_js_free = _IDT_FREE_SPINS_JS_RE.search(raw_html)
     js_free_spins = cap_json_int(int(m_js_free.group(1))) if m_js_free else None
+    k_frei_spins = parse_transmitter_k_frei_spins(soup)
     m_chg = _IDT_CHARGES_TEXT_RE.search(tag_text(soup))
-    charges = cap_json_int(int(m_chg.group(1))) if m_chg else 0
-    free_spins = max(0, js_free_spins if js_free_spins is not None else charges)
+    charges = k_frei_spins if k_frei_spins is not None else (cap_json_int(int(m_chg.group(1))) if m_chg else 0)
+    free_spins = max(
+        0, k_frei_spins if k_frei_spins is not None else (js_free_spins if js_free_spins is not None else charges)
+    )
     auto_add_spin = bool(_IDT_AUTO_ADD_SPIN_RE.search(raw_html))
-
-    idt_src = 1
-    play_count = 1
-    if form_tag is not None:
-        src_inp = form_tag.find("input", attrs={"name": "idtSrc"})
-        if isinstance(src_inp, Tag) and src_inp.get("value") is not None:
-            idt_src = coerce_int(src_inp.get("value"), 1)
-        play_inp = form_tag.find(id="tm.play") or form_tag.find("input", attrs={"name": "play"})
-        if isinstance(play_inp, Tag) and play_inp.get("value") is not None:
-            play_count = coerce_int(play_inp.get("value"), 1)
+    idt_src, play_count = _parse_tm_form_inputs(form_tag)
 
     free_src_href: str | None = None
     for anchor in soup.select("a.idt-srcpick__opt[href], a[href*='idtSrc=1']"):
@@ -144,6 +157,7 @@ def parse_transmitter_page(html: object) -> JsonObject:
         "has_form": form_tag is not None,
         "free_spins": total_free,
         "charges": charges_out,
+        "energy_reserves": parse_transmitter_energy_reserves(soup),
         "gift_spins": gift_spins,
         "gift_src_id": gift_src_id,
         "gift_src_href": gift_src_href,

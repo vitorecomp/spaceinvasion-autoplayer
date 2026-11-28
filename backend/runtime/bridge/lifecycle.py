@@ -55,6 +55,13 @@ _PROTECTION_KEYWORDS: tuple[str, ...] = tuple(
 )
 
 
+def _should_skip_transmitter_validation_notif(res: ExecutionResult, msg_l: str) -> bool:
+    if res.action.kind != "ACTIVATE_TRANSMITTER":
+        return False
+    combined = f"{msg_l} {bounded_api_str(res.validation_error or '', default='').lower()}"
+    return not any(tok in combined for tok in ("urplasma", "idtsrc", "active planet mismatch"))
+
+
 class BridgeLifecycleService:
     """Handles bridge boot hydration, runtime persistence, CAPTCHA pause, notifications, and close."""
 
@@ -298,6 +305,8 @@ class BridgeLifecycleService:
                 return None
         msg_s = bounded_api_str(res.message, default="")
         msg_l = msg_s.lower()
+        if _should_skip_transmitter_validation_notif(res, msg_l):
+            return None
         quiet_markers = (
             "hourly action rate cap",
             "no free fleet slot",

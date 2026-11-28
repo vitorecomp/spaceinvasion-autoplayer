@@ -3,6 +3,7 @@
  "button_label": "FREE activate imediately",
  "can_activate_free": true,
  "charges": 2,
+ "energy_reserves": 0,
  "expiry_ts": null,
  "free_spins": 2,
  "free_src_href": "indexInternal.es?action=internalTransmitter&idtSrc=1",
