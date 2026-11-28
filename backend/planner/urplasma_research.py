@@ -267,9 +267,14 @@ def plan_urplasma_research_action(
     research_queue_busy: bool | None = None,
     lab_planet: PlanetState | None = None,
     existing_plan: Sequence[PlannedAction] = (),
+    now_ts: float | None = None,
 ) -> PlannedAction | None:
     """Return P1 `RESEARCH` for `Urplasma-extraction` (`id=16`) when enabled (`share > 0`) and eligible."""
-    busy = research_program.is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
+    busy = (
+        research_program.is_research_running(state, now_ts=now_ts)
+        if research_queue_busy is None
+        else bool(research_queue_busy)
+    )
     if busy:
         return None
     lab = research_program.select_lab_planet(state) if lab_planet is None else lab_planet
@@ -547,7 +552,11 @@ def plan_balanced_lab_research(
     share, max_idle_m, u_s, r_s, du_s, realized, meta = _init_lab_meta(state, config, urplasma_lab_ledger)
     if not bool(getattr(config, "allow_research", True)):
         return None, meta
-    busy = research_program.is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
+    busy = (
+        research_program.is_research_running(state, now_ts=now_ts)
+        if research_queue_busy is None
+        else bool(research_queue_busy)
+    )
     lab = research_program.select_lab_planet(state) if lab_planet is None else lab_planet
     if lab is None:
         return None, meta

@@ -9,6 +9,7 @@ from backend.combat.points import record_rank_snapshot
 from backend.core import catalog as game_data
 from backend.core.hostile_fast import has_active_hostile_attack, has_docked_hostile_escape_target
 from backend.core.model import GameState
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._economy_rates import merge_economy_rates_with_heal
@@ -25,6 +26,8 @@ from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
     has_matured_fleet_queue,
+    has_matured_research_queue,
+    should_fetch_expired_research,
     should_fetch_home_page,
     should_fetch_planet_buildings,
     should_fetch_safety_research,
@@ -98,7 +101,7 @@ def compute_snapshot_sync_flags(ctx: BridgeContext, *, include_buildings: bool, 
         cur_res_sig = tuple(
             sorted((game_data.safe_key(k), safe_api_int(v)) for k, v in (ctx.last_state.researches or {}).items())
         )
-        cur_res_busy = any(q.category == "research" for q in ctx.last_state.active_queues)
+        cur_res_busy = is_research_slot_busy(ctx.last_state, now_ts=resolve_bridge_now_wall(ctx, ctx.last_state))
         if cur_b8 <= 0 or cur_res_busy:
             need_research = False
         elif ctx.research_offers_stale and ctx.strategy_config.allow_research:
@@ -118,6 +121,8 @@ def compute_snapshot_sync_flags(ctx: BridgeContext, *, include_buildings: bool, 
             and ctx.last_research_sync_sig != (cur_b8, cur_res_sig, cur_res_busy)
         ):
             need_research = True
+    if not need_research and should_fetch_expired_research(ctx, now_mono=now) is not None:
+        need_research = True
     if not need_research and should_fetch_safety_research(ctx, now_mono=now) is not None:
         need_research = True
     return need_research, need_shipyard
@@ -289,7 +294,7 @@ def commit_recorded_state_metadata(
     b9_lvl = active_p.building_level(9) if active_p is not None else 0
     pid_sig = safe_api_int(active_p.planet_id) if active_p is not None else 0
     res_sig = tuple(sorted((game_data.safe_key(k), safe_api_int(v)) for k, v in (merged.researches or {}).items()))
-    res_busy = any(q.category == "research" for q in merged.active_queues)
+    res_busy = is_research_slot_busy(merged, now_ts=resolve_bridge_now_wall(ctx, merged))
     prev_res_busy = prev is not None and any(q.category == "research" for q in prev.active_queues)
     if res_busy:
         ctx.research_offers_stale = True
@@ -376,5 +381,6 @@ def resolve_get_state_cache_hit(
         and (home_fresh or cached_state is not ctx.last_recorded_state_obj)
         and not has_due_hostile_battle_sync(ctx)
         and not has_matured_fleet_queue(cached_state, now_wall=wall_now)
+        and not has_matured_research_queue(cached_state, now_wall=wall_now)
     )
     return can_hit, safety_lab_pid

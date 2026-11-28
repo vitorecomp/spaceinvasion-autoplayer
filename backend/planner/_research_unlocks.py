@@ -14,6 +14,11 @@ from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, normalize_planet_type
+from backend.core.research_queue_state import (
+    active_research_offers_suppressed,
+    is_research_job_active,
+    resolve_research_ref_ts,
+)
 from backend.planner import research_program
 from backend.planner._spy_safety_research import spy_safety_research_needed
 
@@ -232,7 +237,7 @@ def collect_required_research_targets(
 
     cfg = cast(StrategyConfig, config)
     lab_b8 = max(1, lab_planet.building_level(8))
-    active_inc = _active_research_increments(state)
+    active_inc = _active_research_increments(state, now_ts=now_ts)
     goals: dict[str, int] = {}
     reasons: dict[str, list[str]] = {}
     weights: dict[str, float] = {}
@@ -399,14 +404,14 @@ def format_running_research_reason(finish_ts: float | None, base_reason: str = "
 
 def resolve_running_research_job(state: GameState, *, now_ts: float | None = None) -> RunningResearchJob:
     """Resolve currently running research key, target level, remaining time, and finish timestamp."""
-    eff_now = float(now_ts) if now_ts is not None else (coerce_finite_float(state.timestamp, 0.0) or time.time())
+    eff_now = resolve_research_ref_ts(state, now_ts=now_ts) or time.time()
     offers_by_key = {
         str(getattr(o, "research_key", "") or "").strip(): o
         for o in (state.research_offers or ())
         if str(getattr(o, "research_key", "") or "").strip()
     }
     for q in state.active_queues or ():
-        if str(getattr(q, "category", "") or "").strip().lower() != "research":
+        if not is_research_job_active(q, ref_ts=eff_now):
             continue
         q_name = str(getattr(q, "name", "") or "").strip()
         m = _QUEUE_NAME_LEVEL_RE.match(q_name)
@@ -432,19 +437,20 @@ def resolve_running_research_job(state: GameState, *, now_ts: float | None = Non
         off_dur = coerce_finite_float(getattr(offers_by_key.get(rk or ""), "duration_seconds", 0.0), 0.0)
         dur_s = round(off_dur, 1) if off_dur > 0.0 else rem_s
         return RunningResearchJob(rk, tid, (lvl if lvl > 0 else None), d_name, dur_s, fin_ts, rem_s)
-    for off in state.research_offers or ():
-        if bool(getattr(off, "active", False)):
-            oid = coerce_int(getattr(off, "research_id", 0), 0)
-            rk = str(getattr(off, "research_key", "") or "").strip() or (f"r{oid}" if oid > 0 else None)
-            lvl = coerce_int(getattr(off, "target_level", 0), 0)
-            dur = coerce_finite_float(getattr(off, "duration_seconds", 0.0), 0.0)
-            return RunningResearchJob(
-                rk,
-                (oid if oid > 0 else None),
-                (lvl if lvl > 0 else None),
-                str(getattr(off, "name", "") or ""),
-                (dur if dur > 0 else None),
-                None,
-                None,
-            )
+    if not active_research_offers_suppressed(state, now_ts=eff_now):
+        for off in state.research_offers or ():
+            if bool(getattr(off, "active", False)):
+                oid = coerce_int(getattr(off, "research_id", 0), 0)
+                rk = str(getattr(off, "research_key", "") or "").strip() or (f"r{oid}" if oid > 0 else None)
+                lvl = coerce_int(getattr(off, "target_level", 0), 0)
+                dur = coerce_finite_float(getattr(off, "duration_seconds", 0.0), 0.0)
+                return RunningResearchJob(
+                    rk,
+                    (oid if oid > 0 else None),
+                    (lvl if lvl > 0 else None),
+                    str(getattr(off, "name", "") or ""),
+                    (dur if dur > 0 else None),
+                    None,
+                    None,
+                )
     return RunningResearchJob(None, None, None, "", None, None, None)

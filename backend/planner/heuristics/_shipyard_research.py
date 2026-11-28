@@ -8,6 +8,7 @@ from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, ResearchOffer
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.planner import research_program
 from backend.planner.heuristics._common import (
     _norm_planet_type,
@@ -312,9 +313,7 @@ def _plan_fleet_research_actions(
         return []
 
     research_offers = _research_offer_map(state) if lab_planet.planet_id == active.planet_id else {}
-    research_queue_busy = any(getattr(q, "category", "") == "research" for q in (state.active_queues or ())) or any(
-        getattr(o, "active", False) for o in (state.research_offers or ())
-    )
+    research_queue_busy = is_research_slot_busy(state)
     active_res_inc = _active_research_increments(state)
     existing_research_ids, ai_p1_research_blocking = _analyze_existing_research_plan(existing_plan)
 

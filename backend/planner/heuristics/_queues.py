@@ -9,6 +9,11 @@ from backend.core import catalog
 from backend.core._inflight import _resolve_inflight_ship_key
 from backend.core.coercion import parse_game_int
 from backend.core.model import GameState, PlanetState
+from backend.core.research_queue_state import (
+    active_research_offers_suppressed,
+    is_research_job_active,
+    resolve_research_ref_ts,
+)
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _normalize_manual_coords,
@@ -223,16 +228,18 @@ def _energy_starvation_delta(building_id: int, next_level: int, projected_energy
     return delta if (delta < 0 and (projected_energy_net + delta) < 0) else 0
 
 
-def _active_research_increments(state: GameState) -> dict[str, int]:
+def _active_research_increments(state: GameState, *, now_ts: float | None = None) -> dict[str, int]:
     """Return in-flight research increments (+1) keyed by canonical research ID (`r1`..`r16`)."""
     inc: dict[str, int] = {}
-    for r_off in state.research_offers or ():
-        if getattr(r_off, "active", False):
-            rk = _safe_strategy_str(getattr(r_off, "research_key", "")).strip()
-            if rk:
-                inc[rk] = max(inc.get(rk, 0), 1)
+    ref_ts = resolve_research_ref_ts(state, now_ts=now_ts)
+    if not active_research_offers_suppressed(state, now_ts=ref_ts):
+        for r_off in state.research_offers or ():
+            if getattr(r_off, "active", False):
+                rk = _safe_strategy_str(getattr(r_off, "research_key", "")).strip()
+                if rk:
+                    inc[rk] = max(inc.get(rk, 0), 1)
     for q in state.active_queues or ():
-        if getattr(q, "category", "") != "research":
+        if not is_research_job_active(q, ref_ts=ref_ts):
             continue
         raw_name = _safe_strategy_str(getattr(q, "name", ""))
         clean_name = re.sub(r"\(.*?\)", "", raw_name)

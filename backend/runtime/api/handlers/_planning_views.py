@@ -9,6 +9,7 @@ from backend.combat.points import build_combat_overview
 from backend.core.config import normalize_planner_mode
 from backend.core.hostile_fast import has_active_hostile_attack, has_docked_hostile_escape_target
 from backend.core.model import GameState
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.planner.eta import build_buildings_eta
 from backend.planner.graph import build_action_graph, merge_strategy_config_overrides
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
@@ -25,9 +26,11 @@ from backend.runtime.bridge._gate_hygiene import (
 from backend.runtime.bridge._helpers import parse_command_int, redact_api_payload, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._helpers_validation import validate_config_patch
+from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
 from backend.runtime.bridge._state_freshness import (
+    should_fetch_expired_research,
     should_fetch_home_page,
     should_fetch_planet_buildings,
     should_fetch_safety_research,
@@ -274,7 +277,14 @@ def resolve_plan_fetch_flags(
         else (True if force_refresh else should_fetch_planet_buildings(ctx, include_buildings=True, now_mono=now_mono))
     )
     inc_h = False if planets_only else (True if force_refresh else should_fetch_home_page(ctx, now_mono=now_mono))
-    safety_pid = None if (planets_only or hostile_docked) else should_fetch_safety_research(ctx, now_mono=now_mono)
+    safety_pid = (
+        None
+        if (planets_only or hostile_docked)
+        else (
+            should_fetch_safety_research(ctx, now_mono=now_mono)
+            or should_fetch_expired_research(ctx, now_mono=now_mono)
+        )
+    )
     return fast_resume, inc_b, inc_h, safety_pid
 
 
@@ -294,8 +304,13 @@ def resolve_tick_once_fetch_flags(
         else should_fetch_planet_buildings(ctx, include_buildings=True, now_mono=now_mono)
     )
     inc_h = False if planets_only else should_fetch_home_page(ctx, now_mono=now_mono)
-    res_busy_cached = ctx.last_state is not None and any(q.category == "research" for q in ctx.last_state.active_queues)
-    stale_idle_res = ctx.strategy_config.allow_research and ctx.research_offers_stale and not res_busy_cached
+    res_busy_cached = ctx.last_state is not None and is_research_slot_busy(
+        ctx.last_state, now_ts=resolve_bridge_now_wall(ctx, ctx.last_state)
+    )
+    exp_res_due = should_fetch_expired_research(ctx, now_mono=now_mono) is not None
+    stale_idle_res = (
+        ctx.strategy_config.allow_research and (ctx.research_offers_stale or exp_res_due) and not res_busy_cached
+    )
     inc_r = (
         False
         if (fast_resume or hostile_docked)

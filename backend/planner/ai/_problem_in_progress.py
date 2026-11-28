@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-import re
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.coords import normalize_coords
 from backend.core.model import normalize_planet_type
+from backend.core.research_queue_state import active_research_offers_suppressed, is_research_job_active
 from backend.planner.ai._problem_queues import (
     parse_friendly_inbound_fleet_job,
     resolve_untagged_building_job_planet,
 )
 from backend.planner.ai._types import (
     LEVEL_RE,
-    TIMER_RE,
     GameStateLike,
     PlanetLike,
     extract_building_job_id_and_level,
@@ -23,6 +22,9 @@ from backend.planner.ai._types import (
     is_queue_job_expired,
     parse_queue_remaining_seconds,
     safe_speedup,
+)
+from backend.planner.ai._types import (
+    resolve_research_job_key_and_target as _resolve_research_job_key_and_target,
 )
 from backend.planner.ai.telemetry import fmt_path_time
 from backend.planner.config_optimizer import (
@@ -170,21 +172,12 @@ def _extract_in_progress_research(
     res_map: dict[tuple[str, int], dict[str, object]] = {}
 
     for job in state.active_queues:
-        if str(job.category or "").strip().lower() != "research":
+        if not is_research_job_active(job, ref_ts=state_ts):
             continue
-        raw_name = str(job.name or "")
-        clean = re.sub(
-            r"\b(?:level|lvl|l)\s*\d+\b", "", TIMER_RE.sub("", re.sub(r"\(.*?\)", "", raw_name)), flags=re.IGNORECASE
-        ).strip()
-        rkey = name_to_rkey.get(game_data.normalize_unit_key(clean))
-        if not rkey or rkey not in game_data.RESEARCH_BY_ID:
-            continue
-        cur = max(0, int(research_now.get(rkey, 0)))
-        tgt = coerce_optional_int(job.target_level, None)
-        if tgt is None or tgt <= cur:
-            m_lvl = LEVEL_RE.search(raw_name)
-            tgt = max(cur + 1, int(m_lvl.group(1))) if m_lvl else (cur + 1)
-        if tgt <= cur:
+        rkey, cur, tgt = _resolve_research_job_key_and_target(
+            str(job.name or ""), job.target_level, name_to_rkey, research_now
+        )
+        if not rkey or tgt <= cur:
             continue
         fallback_sec = max(1.0, game_data.research_seconds(base_hours_fn(rkey, tgt) * 3600.0, lab_b8, speedup))
         rem_sec = max(1.0, parse_queue_remaining_seconds(job, state_ts=state_ts, fallback_seconds=fallback_sec))
@@ -193,7 +186,7 @@ def _extract_in_progress_research(
         if prev is None or rem_sec > coerce_finite_float(prev.get("remaining_seconds"), 0.0):
             res_map[dedup_k] = _research_job_row(rkey, tgt, len(problem_planets), rem_sec)
 
-    for roff in state.research_offers:
+    for roff in () if active_research_offers_suppressed(state, now_ts=state_ts) else state.research_offers:
         if not roff.active:
             continue
         rkey = str(roff.research_key or "").strip()
@@ -365,26 +358,20 @@ def compute_in_progress_research_rem_seconds(state: GameStateLike | None) -> flo
     base_cache: dict[str, dict[int, float]] = {}
     max_rem, seen_res = 0.0, set[tuple[str, int]]()
     for job in state.active_queues:
-        if str(job.category or "").strip().lower() != "research" or is_queue_job_expired(job, state_ts):
+        if not is_research_job_active(job, ref_ts=state_ts):
             continue
-        raw_name = str(job.name or "")
-        clean = re.sub(
-            r"\b(?:level|lvl|l)\s*\d+\b", "", TIMER_RE.sub("", re.sub(r"\(.*?\)", "", raw_name)), flags=re.IGNORECASE
-        ).strip()
-        rkey = name_to_rkey.get(game_data.normalize_unit_key(clean))
+        rkey, _cur, tgt = _resolve_research_job_key_and_target(
+            str(job.name or ""), job.target_level, name_to_rkey, state.researches
+        )
         fallback_sec = 60.0
-        if rkey and rkey in game_data.RESEARCH_BY_ID:
-            cur = max(0, int(state.researches.get(rkey, 0) or 0))
-            tgt = coerce_optional_int(job.target_level, None)
-            if tgt is None or tgt <= cur:
-                m_lvl = LEVEL_RE.search(raw_name)
-                tgt = max(cur + 1, int(m_lvl.group(1))) if m_lvl else (cur + 1)
+        if rkey:
             fallback_sec = _fallback_research_seconds(_cached_base_hours(base_cache, rkey, tgt), lab_b8, speedup)
-            seen_res.add((rkey, int(tgt)))
+            seen_res.add((rkey, tgt))
         max_rem = max(
             max_rem, max(1.0, parse_queue_remaining_seconds(job, state_ts=state_ts, fallback_seconds=fallback_sec))
         )
-    for roff in state.research_offers:
+    rem_floor = 0.0
+    for roff in () if active_research_offers_suppressed(state, now_ts=state_ts) else state.research_offers:
         if not roff.active:
             continue
         rkey = str(roff.research_key or "").strip()
@@ -392,8 +379,9 @@ def compute_in_progress_research_rem_seconds(state: GameStateLike | None) -> flo
             cur = max(0, int(state.researches.get(rkey, 0) or 0))
             tgt = max(cur + 1, coerce_int(roff.target_level, cur + 1))
             if (rkey, int(tgt)) not in seen_res:
-                rem_u = _fallback_research_seconds(_cached_base_hours(base_cache, rkey, tgt), lab_b8, speedup)
-                max_rem = max(max_rem, rem_u)
+                max_rem = max(
+                    max_rem, _fallback_research_seconds(_cached_base_hours(base_cache, rkey, tgt), lab_b8, speedup)
+                )
         elif max_rem <= 0.0:
-            max_rem = 60.0
-    return round(max_rem, 2)
+            rem_floor = 60.0
+    return round(max(max_rem, rem_floor), 2)

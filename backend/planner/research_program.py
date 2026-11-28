@@ -17,6 +17,7 @@ from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import PlannedAction, Resources, normalize_planet_type
 from backend.core.planet_limit import should_latch_program_phase
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.core.ship_timing import ship_unit_build_seconds
 
 RESEARCH_PROGRAM_ENABLED: bool = True
@@ -264,11 +265,9 @@ def program_blocks_other_research(
     return False
 
 
-def is_research_running(state: _StateProto) -> bool:
-    """Return True when any account research queue job or active offer is already running."""
-    if any(str(q.category or "").strip().lower() == "research" for q in (state.active_queues or ())):
-        return True
-    return any(bool(o.active) for o in (state.research_offers or ()))
+def is_research_running(state: _StateProto, *, now_ts: float | None = None) -> bool:
+    """Return True when any unexpired account research queue job or active offer is already running."""
+    return is_research_slot_busy(state, now_ts=now_ts)
 
 
 def select_lab_planet(state: _StateProto, planets: Sequence[_PlanetT] | None = None) -> _PlanetT | None:
@@ -505,7 +504,7 @@ def plan_program_research_action(
     need_r2_for_b17 = _b17_r2_target(state, config, now_ts=now_ts) >= 10
     if program_is_complete(state.researches) and not need_r2_for_b17:
         return None
-    busy = is_research_running(state) if research_queue_busy is None else bool(research_queue_busy)
+    busy = is_research_running(state, now_ts=now_ts) if research_queue_busy is None else bool(research_queue_busy)
     if busy:
         return None
     lab = select_lab_planet(state) if lab_planet is None else lab_planet

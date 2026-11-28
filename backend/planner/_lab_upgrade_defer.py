@@ -11,7 +11,7 @@ from typing import Protocol
 from backend.core import catalog
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import normalize_coords
-from backend.core.model import GameState, PlanetState
+from backend.core.model import GameState, PlanetState, Resources
 
 
 class QueueEntryDeferLike(Protocol):
@@ -234,3 +234,60 @@ def select_when_first_ready[T: QueueEntryDeferLike](
         None,
         f"#{first_unblocked.position} {first_unblocked.research_name} {first_unblocked.target_level}",
     )
+
+
+def fmt_missing_resources(missing: Resources) -> str:
+    """Format non-zero missing resources for waiting queue entries."""
+    parts: list[str] = []
+    for amt, label in (
+        (missing.pig_iron, "Pig iron"),
+        (missing.metal, "Metal"),
+        (missing.kryptonite, "Kryptonite"),
+        (missing.spice, "Spice"),
+    ):
+        if amt > 0:
+            parts.append(f"{amt:,} {label}")
+    return ", ".join(parts)
+
+
+def compute_resource_eta_seconds(
+    missing: Resources,
+    rates_hr: Mapping[str, object],
+) -> float | None:
+    """Return max seconds until all missing resources are produced (`None` if zero inflow)."""
+    if missing.is_zero():
+        return 0.0
+    etas: list[float] = []
+    for amt, rate_key in (
+        (missing.pig_iron, "pig_iron_per_hr"),
+        (missing.metal, "metal_per_hr"),
+        (missing.kryptonite, "kryptonite_per_hr"),
+        (missing.spice, "spice_per_hr"),
+    ):
+        if amt <= 0:
+            continue
+        r_hr = coerce_finite_float(rates_hr.get(rate_key), 0.0)
+        if r_hr <= 0.0:
+            return None
+        etas.append((float(amt) / r_hr) * 3600.0)
+    return max(etas) if etas else 0.0
+
+
+def offer_by_rkey(state: GameState) -> dict[str, object]:
+    """Index `state.research_offers` by canonical `research_key`."""
+    out: dict[str, object] = {}
+    for off in state.research_offers or ():
+        rk = str(getattr(off, "research_key", "") or "").strip()
+        if rk:
+            out[rk] = off
+    return out
+
+
+def offer_duration_seconds(offer: object | None, target_level: int) -> float | None:
+    """Return live offer duration in seconds when `offer.target_level` matches `target_level`."""
+    if offer is None:
+        return None
+    if coerce_int(getattr(offer, "target_level", target_level), target_level) != target_level:
+        return None
+    raw = coerce_finite_float(getattr(offer, "duration_seconds", 0.0), 0.0)
+    return raw if raw > 0.0 else None
