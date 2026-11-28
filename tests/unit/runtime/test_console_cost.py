@@ -16,6 +16,7 @@ import pytest
 import requests
 
 from backend.core.model import BuildingOffer, EnergyBalance, GameState, PlanetState, QueueJob, Resources
+import backend.runtime.api.http_server as http_server_mod
 from backend.runtime.bridge.bridge import ModularGameApiBridge
 from backend.runtime.commander_client import GameApiClient
 from tests.e2e.harness import E2ETestHarness
@@ -340,9 +341,21 @@ def test_slow_http_get_and_lock_wait_emit_structured_warnings(
             return orig_health(*args, **kwargs)
 
         monkeypatch.setattr(h.bridge, "health", _slow_health)
+        get_logged = threading.Event()
+        orig_slow_get = http_server_mod.log_slow_http_get
+
+        def _spy_slow_get(*args: object, **kwargs: object) -> object:
+            try:
+                return orig_slow_get(*args, **kwargs)  # type: ignore[arg-type]
+            finally:
+                if args and args[0] == "/health":
+                    get_logged.set()
+
+        monkeypatch.setattr(http_server_mod, "log_slow_http_get", _spy_slow_get)
         with caplog.at_level(logging.WARNING):
             resp = requests.get(f"{h.base_url}/health", timeout=10.0)
-        assert resp.status_code == 200
+            assert resp.status_code == 200
+            assert get_logged.wait(timeout=5.0)
         slow_get_logs = [rec.getMessage() for rec in caplog.records if "[HTTP SLOW GET]" in rec.getMessage()]
         assert any("path=/health" in msg and "status=200" in msg for msg in slow_get_logs), slow_get_logs
 

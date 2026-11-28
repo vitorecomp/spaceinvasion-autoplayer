@@ -12,6 +12,7 @@ import pytest
 import requests
 
 from backend.core.catalog.json_sanitize import PreSanitizedJsonDict
+import backend.runtime.api.http_server as http_server_mod
 from backend.runtime.bridge._helpers import sanitize_finite_json
 from backend.runtime.bridge._lock_timing import timing_clock_override
 from backend.runtime.bridge.bridge import ModularGameApiBridge
@@ -20,6 +21,27 @@ from tests.e2e.harness import E2ETestHarness
 from tests.goldens.api_scenario import FrozenClock, build_config, build_server
 from tests.goldens.scenarios import GOLDEN_EPOCH
 from tests.unit.runtime.test_console_cost import _populate_live_scale_dashboard
+
+
+def _spy_log_hook(
+    monkeypatch: pytest.MonkeyPatch,
+    attr: str,
+    *,
+    match_first_arg: str | None = None,
+) -> threading.Event:
+    """Wrap an `http_server` slow-log emitter so tests wait deterministically without sleeps."""
+    done = threading.Event()
+    orig = getattr(http_server_mod, attr)
+
+    def _wrapped(*args: object, **kwargs: object) -> object:
+        try:
+            return orig(*args, **kwargs)
+        finally:
+            if match_first_arg is None or (args and args[0] == match_first_arg):
+                done.set()
+
+    monkeypatch.setattr(http_server_mod, attr, _wrapped)
+    return done
 
 
 @pytest.mark.usefixtures("pg_dsn")
@@ -169,10 +191,12 @@ def test_get_state_presanitized_byte_identical_and_emits_split_timing_log(
             return orig_read_snap(*args, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(h.bridge.state_cache, "read_snapshot", _timed_read_snap)
+        get_logged = _spy_log_hook(monkeypatch, "log_slow_http_get", match_first_arg="/state")
         h.bridge.ctx.last_snapshot_at = -1.0
         with timing_clock_override(_fake_clock), caplog.at_level(logging.WARNING):
             resp_slow = http.get(f"{h.base_url}/state?include_buildings=1", timeout=30.0)
-        assert resp_slow.status_code == 200
+            assert resp_slow.status_code == 200
+            assert get_logged.wait(timeout=5.0), "HTTP handler did not finish slow-GET logging"
         slow_logs = [
             rec.getMessage()
             for rec in caplog.records
@@ -225,10 +249,12 @@ def test_slow_browser_command_10s_emits_split_timing_log(
             return orig_exec(*args, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(h.bridge.ctx.live_executor, "execute_action", _slow_exec)
+        cmd_logged = _spy_log_hook(monkeypatch, "log_slow_browser_cmd")
         with timing_clock_override(_fake_clock), caplog.at_level(logging.WARNING):
             with GameApiClient(base_url=h.base_url, timeout=30.0, bot_summary=True) as cli:
                 res = cli.send_command({"command": "build", "planet_id": pid, "building_id": 1, "dry_run": False})
                 assert res["ok"] is True
+            assert cmd_logged.wait(timeout=5.0), "HTTP handler did not finish [SLOW BROWSER CMD] emission"
 
         cmd_logs = [rec.getMessage() for rec in caplog.records if "[SLOW BROWSER CMD]" in rec.getMessage()]
         assert cmd_logs, [rec.getMessage() for rec in caplog.records]
@@ -249,10 +275,13 @@ def test_slow_browser_command_10s_emits_split_timing_log(
         # Fast browser commands (< 10 s) and slow non-browser commands must NOT log `[SLOW BROWSER CMD]`.
         caplog.clear()
         monkeypatch.setattr(h.bridge.ctx.live_executor, "execute_action", orig_exec)
+        sim_clock[0] = 50.0
         with timing_clock_override(_fake_clock), caplog.at_level(logging.WARNING):
             with GameApiClient(base_url=h.base_url, timeout=30.0, bot_summary=False) as cli:
+                cmd_logged.clear()
                 fast_res = cli.send_command({"command": "build", "planet_id": pid, "building_id": 2, "dry_run": True})
                 assert fast_res["ok"] is True
+                assert cmd_logged.wait(timeout=5.0), "HTTP handler did not finish post-command logging"
                 orig_plan = h.bridge.plan_assembly.plan_with_summary
 
                 def _slow_non_browser(*args: object, **kwargs: object) -> object:
@@ -260,6 +289,8 @@ def test_slow_browser_command_10s_emits_split_timing_log(
                     return orig_plan(*args, **kwargs)  # type: ignore[arg-type]
 
                 monkeypatch.setattr(h.bridge.plan_assembly, "plan_with_summary", _slow_non_browser)
+                cmd_logged.clear()
                 plan_res = cli.send_command({"command": "plan", "refresh": False})
                 assert plan_res["ok"] is True
+                assert cmd_logged.wait(timeout=5.0), "HTTP handler did not finish post-command logging"
         assert not [rec for rec in caplog.records if "[SLOW BROWSER CMD]" in rec.getMessage()]
