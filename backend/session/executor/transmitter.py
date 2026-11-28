@@ -10,7 +10,11 @@ from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction
 from backend.core.transmitter_hold import TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED
 from backend.parsing._header import parse_header_urplasma_balance
-from backend.parsing._transmitter_extras import parse_transmitter_date_day, parse_transmitter_history_entries
+from backend.parsing._transmitter_extras import (
+    parse_transmitter_date_day,
+    parse_transmitter_history_entries,
+    parse_transmitter_history_rows,
+)
 from backend.parsing.account_pages import parse_daily_login_bonus, parse_transmitter_page
 from backend.parsing.models import GameState
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
@@ -26,7 +30,7 @@ from backend.session.executor._transmitter_hold_eval import compute_post_spin_ho
 from backend.session.executor._transmitter_spin import (
     check_transmitter_live_dom_guard,
     check_transmitter_pre_spin_guards,
-    click_free_transmitter_submit,
+    click_free_transmitter_submit_and_wait,
     compute_transmitter_hold_state,
     navigate_transmitter_on_homeworld,
     resolve_homeworld_target,
@@ -84,28 +88,31 @@ class TransmitterOps:
         daily_collected: bool,
         hold_state: Mapping[str, object],
         meta_fn: Callable[[Mapping[str, object]], dict[str, object]],
+        ajax_win_hint: str = "",
     ) -> ExecutionResult:
         free_before = coerce_int(info.get("free_spins"), 0)
         after_info = parse_transmitter_page(after_html)
         free_after = coerce_int(after_info.get("free_spins"), 0)
-        reward_txt = safe_str(after_info.get("latest_reward") or "").strip()
+        raw_rew = safe_str(after_info.get("latest_reward") or "").strip()
         prev_reward = safe_str(info.get("latest_reward") or "").strip()
         prev_date = safe_str(info.get("latest_date") or "").strip()
         after_date = safe_str(after_info.get("latest_date") or "").strip()
-        spin_verified = (
-            not after_html
-            or free_after < free_before
-            or (bool(reward_txt) and (reward_txt != prev_reward or after_date != prev_date))
-        )
+        rew_from_table = bool(raw_rew and (raw_rew != prev_reward or after_date != prev_date))
+        hint_clean = safe_str(ajax_win_hint or "").strip()
+        reward_txt = raw_rew if (rew_from_table or not hint_clean) else hint_clean
+        if reward_txt and reward_txt != raw_rew:
+            after_info = {**after_info, "latest_reward": reward_txt}
         rew_changed = bool(reward_txt and (reward_txt != prev_reward or after_date != prev_date))
+        spin_verified = not after_html or free_after < free_before or rew_changed
         hold_extras = compute_post_spin_hold_extras(
             after_info, after_html, hold_state, spin_verified=spin_verified, rew_changed=rew_changed
         )
+        hist_rows = parse_transmitter_history_rows(after_html) if after_html else []
         after_bal = parse_header_urplasma_balance(after_html) if after_html else None
         bal = after_bal if after_bal is not None else info.get("urplasma_balance")
         if not spin_verified:
             self.last_transmitter_info = meta_fn(
-                {**after_info, **hold_extras, "activated": False, "urplasma_balance": bal}
+                {**after_info, **hold_extras, "history_rows": hist_rows, "activated": False, "urplasma_balance": bal}
             )
             return ExecutionResult(
                 executed=False,
@@ -122,6 +129,7 @@ class TransmitterOps:
             {
                 **after_info,
                 **hold_extras,
+                "history_rows": hist_rows,
                 "activated": True,
                 "before_free_spins": free_before,
                 "urplasma_balance": bal,
@@ -274,6 +282,7 @@ class TransmitterOps:
             **hold_state,
             "latest_reward_day": parse_transmitter_date_day(info.get("latest_date")),
             "history_entries": parse_transmitter_history_entries(html) if html else [],
+            "history_rows": parse_transmitter_history_rows(html) if html else [],
             "activated": False,
         }
         if multi_planet and hw_pid is not None and html:
@@ -297,15 +306,17 @@ class TransmitterOps:
         if dom_err is not None:
             return tm_abort(eff_act, dom_err)
 
-        clicked, after_html = click_free_transmitter_submit(self._ctx, client, allowed_src_id=allowed_src_id)
+        clicked, after_html, timed_out, ajax_hint = click_free_transmitter_submit_and_wait(
+            self._ctx, client, allowed_src_id=allowed_src_id
+        )
         if not clicked:
-            return ExecutionResult(
-                executed=False,
-                dry_run=False,
-                action=eff_act,
-                message="Aborted: could not find free #tm.submit control on internalTransmitter.",
-                validated=False,
-                validation_error="Missing #tm.submit button on internalTransmitter.",
+            return tm_abort(eff_act, "Missing #tm.submit button on internalTransmitter.")
+        if timed_out:
+            self.last_transmitter_info = _meta({**idle_extra, "confirm_timeout": True})
+            return tm_abort(
+                eff_act,
+                "Interdimensional Transmitter spin result could not be confirmed within 20s "
+                "(neither AJAX DOM update nor frame reload observed).",
             )
         return self._verify_and_finalize_spin(
             client,
@@ -317,4 +328,5 @@ class TransmitterOps:
             daily_collected=daily_collected,
             hold_state=hold_state,
             meta_fn=_meta,
+            ajax_win_hint=ajax_hint,
         )
