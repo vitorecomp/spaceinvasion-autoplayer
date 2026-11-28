@@ -14,16 +14,19 @@ from backend.core.redaction import redact_sensitive
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
     action_dedup_key,
+    decode_matching_state,
     idle_shipyard_planet_ids,
     pick_next_ready_action,
+    should_refresh_buildings_for_wait,
 )
 from backend.runtime.commander._types import (
     PARALLEL_BUILD_KINDS,
+    CommanderApiLike,
     GameStateCmdLike,
     PlanetCmdLike,
     PlannedActionCmdLike,
 )
-from backend.runtime.commander.errors import safe_cmd_int, safe_cmd_str
+from backend.runtime.commander.errors import is_automation_paused_or_gated, safe_cmd_int, safe_cmd_str
 from backend.runtime.commander.wakeup import compute_next_wakeup_seconds
 from backend.runtime.logs import append_tick_logs, format_action_summary, pick_next_action
 
@@ -215,15 +218,153 @@ def summarize_and_log_tick(
     return loop_sleep
 
 
-def build_waiting_result(action: PlannedAction, *, live: bool) -> dict[str, object]:
-    """Build a canonical non-executed wait outcome dictionary for a blocked top action."""
-    return {
-        "ok": True,
-        "executed": False,
-        "dry_run": not live,
-        "message": redact_sensitive(f"Waiting: {safe_cmd_str(action.target_name)} ({safe_cmd_str(action.reason)})"),
-        "action": redact_sensitive(asdict(action)),
-    }
+def build_waiting_result(action: PlannedAction | None, *, live: bool, paused_stop: bool = False) -> dict[str, object]:
+    """Build a canonical wait or mid-tick pause outcome dictionary."""
+    if paused_stop:
+        msg = "Paused via control UI; stopped before dispatching queued action."
+        res: dict[str, object] = {"ok": True, "executed": False, "paused": True, "dry_run": not live, "message": msg}
+    else:
+        assert action is not None
+        res = {
+            "ok": True,
+            "executed": False,
+            "dry_run": not live,
+            "message": redact_sensitive(f"Waiting: {safe_cmd_str(action.target_name)} ({safe_cmd_str(action.reason)})"),
+        }
+    if action is not None:
+        res["action"] = redact_sensitive(asdict(action))
+    return res
+
+
+def apply_live_result_without_rpc(
+    ready: PlannedAction,
+    res_dict: Mapping[str, object],
+    state: GameStateCmdLike,
+    built_planets: set[int],
+    ordered_shipyards: set[int],
+) -> tuple[GameStateCmdLike, bool]:
+    """Update local batch state from `res_dict` without issuing extra HTTP/browser calls."""
+    is_probe_done = ready.kind == "ALIEN_PROBE" and bool(res_dict.get("validated"))
+    executed = bool(res_dict.get("executed"))
+    if executed:
+        if ready.kind in PARALLEL_BUILD_KINDS and (pid_built := safe_cmd_int(ready.planet_id, 0)) > 0:
+            built_planets.add(pid_built)
+        elif ready.kind == "BUILD_SHIP" and (pid_ship := safe_cmd_int(ready.planet_id, 0)) > 0:
+            ordered_shipyards.add(pid_ship)
+    raw_st = res_dict.get("state")
+    next_state = decode_matching_state(raw_st, state) if isinstance(raw_st, Mapping) else state
+    return next_state, bool(executed or is_probe_done)
+
+
+def should_stop_batch_for_control(
+    api: object,
+    *,
+    live: bool,
+    stop_early: bool,
+    res_dict: Mapping[str, object] | None = None,
+    on_control_stop: Callable[[str], None] | None = None,
+    logger: logging.Logger | None = None,
+) -> bool:
+    """Check response stop flags and `/bot_status` pause/gates before continuing a live batch."""
+    if stop_early:
+        if on_control_stop is not None and (
+            res_dict is None or bool(res_dict.get("paused")) or bool(res_dict.get("captcha_gate"))
+        ):
+            on_control_stop("paused")
+        return True
+    if live and is_automation_paused_or_gated(api, logger=logger):
+        if on_control_stop is not None:
+            on_control_stop("paused")
+        return True
+    return False
+
+
+def stop_batch_if_controlled(
+    api: object,
+    ready: PlannedAction,
+    res_dict: Mapping[str, object],
+    state: GameStateCmdLike,
+    built_planets: set[int],
+    ordered_shipyards: set[int],
+    *,
+    live: bool,
+    stop_early: bool,
+    on_control_stop: Callable[[str], None] | None,
+    logger: logging.Logger,
+) -> tuple[bool, GameStateCmdLike, bool]:
+    """Return ``(stopped, next_state, after_live)`` after evaluating post-action control gates."""
+    if not should_stop_batch_for_control(
+        api, live=live, stop_early=stop_early, res_dict=res_dict, on_control_stop=on_control_stop, logger=logger
+    ):
+        return False, state, False
+    next_state, stopped_after = apply_live_result_without_rpc(ready, res_dict, state, built_planets, ordered_shipyards)
+    return True, next_state, stopped_after
+
+
+def refresh_wait_buildings_if_needed(
+    api: CommanderApiLike,
+    state: GameStateCmdLike,
+    actions: list[PlannedAction],
+    recompute: Callable[[GameStateCmdLike, Sequence[Mapping[str, object]] | None], list[PlannedAction]],
+    manual_queue: Sequence[Mapping[str, object]] | None,
+    *,
+    live: bool,
+    include_buildings: bool,
+    logger: logging.Logger,
+    note_stop: Callable[[str], None],
+) -> tuple[GameStateCmdLike, list[PlannedAction]]:
+    """Run wait-triggered building refresh unless automation was paused or gated."""
+    if (
+        include_buildings
+        or any(a.executable_now for a in actions)
+        or not should_refresh_buildings_for_wait(state, actions)
+    ):
+        return state, actions
+    if live and is_automation_paused_or_gated(api, logger=logger):
+        note_stop("paused")
+        return state, actions
+    refetched = api.get_state(include_buildings=True)
+    if isinstance(refetched, GameStateCmdLike):
+        return refetched, recompute(refetched, manual_queue)
+    return state, actions
+
+
+def make_stop_tracker(
+    on_control_stop: Callable[[str], None] | None = None,
+) -> tuple[list[str], Callable[[str], None]]:
+    """Create a per-tick control-stop collector that forwards stop reasons to ``on_control_stop``."""
+    stops: list[str] = []
+
+    def _note_stop(reason: str) -> None:
+        stops.append(reason)
+        if on_control_stop is not None:
+            on_control_stop(reason)
+
+    return stops, _note_stop
+
+
+def finalize_tick_outcome(
+    state: GameStateCmdLike,
+    actions: Sequence[PlannedAction],
+    actual_action: PlannedAction | None,
+    actual_result: dict[str, object] | None,
+    outcomes: list[dict[str, object]],
+    *,
+    live: bool,
+    after_live: bool,
+    is_ai_planner: bool,
+    paused_stop: bool,
+) -> tuple[PlannedAction | None, dict[str, object] | None, PlannedAction | None]:
+    """Attach wait/pause outcome when nothing ran and compute the final ``next_action``."""
+    if actual_action is None and (actions or paused_stop):
+        if actions:
+            actual_action = actions[0]
+        actual_result = build_waiting_result(actual_action, live=live, paused_stop=paused_stop)
+        outcomes.append(actual_result)
+    next_action = finalize_tick_next_action(
+        state, actions, actual_action, after_live=after_live, is_ai_planner=is_ai_planner
+    )
+    return actual_action, actual_result, next_action
 
 
 def finalize_tick_next_action(

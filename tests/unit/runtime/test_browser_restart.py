@@ -764,29 +764,14 @@ def test_commander_auto_triggers_and_defers_across_restart_cycle() -> None:
     sent_commands: list[dict[str, object]] = []
     sleeps: list[float] = []
     state_calls: list[int] = []
-    tick_phase = {"step": 0}
+    restart_state = {"in_progress_polls": 0, "done": False}
     now = 1_750_000_000.0
     st = _state(now_ts=now)
 
     class _FakeApi:
         def get_bot_control(self) -> Mapping[str, object]:
-            tick_phase["step"] += 1
-            step = tick_phase["step"]
-            if step == 1:
-                return {
-                    "ok": True,
-                    "paused": False,
-                    "captcha_blocked": False,
-                    "login_blocked": False,
-                    "browser_restart_in_progress": False,
-                    "browser_restart": {
-                        "enabled": True,
-                        "scheduled_due": True,
-                        "scheduled_ready": True,
-                        "standing_save_deferring": False,
-                    },
-                }
-            if step in (2, 3):
+            if restart_state["in_progress_polls"] > 0:
+                restart_state["in_progress_polls"] -= 1
                 return {
                     "ok": True,
                     "busy": True,
@@ -796,23 +781,39 @@ def test_commander_auto_triggers_and_defers_across_restart_cycle() -> None:
                     "browser_restart_in_progress": True,
                     "browser_restart": {"enabled": True, "in_progress": True},
                 }
+            if restart_state["done"]:
+                return {
+                    "ok": True,
+                    "paused": False,
+                    "captcha_blocked": False,
+                    "login_blocked": False,
+                    "browser_restart_in_progress": False,
+                    "browser_restart": {"enabled": True, "scheduled_due": False, "scheduled_ready": False},
+                }
             return {
                 "ok": True,
                 "paused": False,
                 "captcha_blocked": False,
                 "login_blocked": False,
                 "browser_restart_in_progress": False,
-                "browser_restart": {"enabled": True, "scheduled_due": False, "scheduled_ready": False},
+                "browser_restart": {
+                    "enabled": True,
+                    "scheduled_due": True,
+                    "scheduled_ready": True,
+                    "standing_save_deferring": False,
+                },
             }
 
         def get_state(self, *, include_buildings: bool = True) -> GameState:
             _ = include_buildings
-            state_calls.append(tick_phase["step"])
+            state_calls.append(len(sleeps) + 1)
             return st
 
         def send_command(self, payload: dict[str, object]) -> Mapping[str, object]:
             sent_commands.append(dict(payload))
             if payload.get("command") == "restart_browser":
+                restart_state["in_progress_polls"] = 2
+                restart_state["done"] = True
                 return {"ok": True, "started": True, "in_progress": True}
             return {"ok": True, "executed": False, "command": safe_cmd_str(payload.get("command"))}
 
