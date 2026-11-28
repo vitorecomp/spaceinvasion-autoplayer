@@ -183,6 +183,7 @@ class StrategyConfig:
     fleet_save_fuel_reserve_spice: int = 500
     escape_fuel_pad_floor_spice: int = 500
     escape_fuel_lookahead_minutes: int = 60
+    colony_escape_reserve_max_per_planet: int = 25
     action_batch_interval_seconds: int = 120
     max_actions_per_hour: int = 60
     tick_build_streak_max: int = 2

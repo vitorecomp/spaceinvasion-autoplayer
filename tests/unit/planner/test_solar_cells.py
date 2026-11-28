@@ -520,6 +520,7 @@ class SolarOptimizerAndAiTests(unittest.TestCase):
             planner_mode="ai_planner",
             solar_cells_mode="trial",
             solar_cells_trial_planet_id=1,
+            colony_escape_reserve_max_per_planet=0,
             allow_shipyard=True,
             allow_transport=True,
             allow_raids=False,

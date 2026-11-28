@@ -6,9 +6,15 @@ from collections.abc import Mapping, Sequence
 import re
 
 from backend.combat.cargo import extract_target_debris_resources
-from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
+from backend.combat.flight import (
+    estimate_fleet_flight_seconds,
+    format_flight_duration,
+    format_station_ships_spec,
+    normalize_coords,
+)
 from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS
+from backend.core.colony_escape_reserve import reserved_s3_for_planet
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text
 from backend.core.model import GameState, PlanetState, PlannedAction, is_in_flight_fleet_job
@@ -21,9 +27,11 @@ from backend.core.page_cost import (
 from backend.core.transport_hulls import transport_hulls_available
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._hub_lender_pool import hub_loan_locked_resources, resolve_now_ts
 from backend.planner.heuristics._raid_cargo import _planet_next_build_reserve
 from backend.planner.heuristics._transport_helpers import _collect_p01_reserved_by_planet
+from backend.planner.heuristics._types import FLEET_BASE
 
 STATION_COOLDOWN_SECONDS: float = 21_600.0
 STATION_TARGET_S11_CAP: int = 4
@@ -252,8 +260,10 @@ def has_stock_to_ship_without_hull(
     *,
     existing_plan: Sequence[PlannedAction] = (),
 ) -> bool:
-    """Return True when `planet` has zero transport hulls (docked or returning) and shippable surplus stock."""
-    if transport_hulls_available(planet.ships) or _has_returning_transport_hull(state, planet):
+    """Return True when `planet` has zero unreserved transport hulls (docked or returning) and shippable stock."""
+    if transport_hulls_available(
+        planet.ships, reserved_s3=reserved_s3_for_planet(state, cfg, planet.planet_id)
+    ) or _has_returning_transport_hull(state, planet):
         return False
     p01 = _collect_p01_reserved_by_planet(existing_plan).get(planet.planet_id, [0, 0, 0, 0])
     build_resv = _planet_next_build_reserve(planet, existing_plan, None)
@@ -305,6 +315,40 @@ def has_recycler_work(
     )
 
 
+def format_station_action(
+    state: GameState,
+    donor: PlanetState,
+    dest: PlanetState,
+    norm_dest: str,
+    bundle: Mapping[str, int],
+) -> PlannedAction:
+    """Format a P2 one-way `STATION` action carrying `bundle` from `donor` to `dest`."""
+    ship_spec = format_station_ships_spec(bundle)
+    flight_s = estimate_fleet_flight_seconds(
+        donor.coords,
+        norm_dest,
+        bundle,
+        researches=state.researches,
+        round_trip=False,
+    )
+    dur_txt = format_flight_duration(flight_s)
+    dest_slots = fleet_slot_limit(state, dest)
+    return PlannedAction(
+        priority="P2",
+        kind="STATION",
+        planet_id=donor.planet_id,
+        planet_coords=_safe_strategy_str(donor.coords),
+        target_id=dest.planet_id,
+        target_level=sum(bundle.values()),
+        target_name=f"Station -> {norm_dest} ({dest.name}) [{ship_spec}]",
+        reason=(
+            f"One-way deploy {ship_spec} to {dest.name} [{norm_dest}] "
+            f"(b10 L{dest.building_level(FLEET_BASE)}, {dest_slots} independent flight slots · {dur_txt} one-way)"
+        ),
+        executable_now=True,
+    )
+
+
 __all__ = [
     "STATION_COMBAT_KEYS",
     "STATION_COMBAT_KEYS_NO_STARBASE",
@@ -312,6 +356,7 @@ __all__ = [
     "STATION_TARGET_S11_CAP",
     "build_station_pools",
     "donor_keep_min_s11",
+    "format_station_action",
     "has_debris_in_reach",
     "has_recycler_work",
     "has_stock_to_ship_without_hull",

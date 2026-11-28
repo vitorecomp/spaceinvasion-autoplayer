@@ -29,6 +29,7 @@
   "autonomy_profile": "safe",
   "blast_pig_iron_max_share": 0.7,
   "browser_restart_interval_hours": 8,
+  "colony_escape_reserve_max_per_planet": 25,
   "colony_escape_reserved_slots": 1,
   "combat_safety_margin": 1.4,
   "discovery_max_scan_age_hours": 24,
@@ -193,11 +194,11 @@
    ]
   },
   {
-   "id": "edge_act_1_act_21",
+   "id": "edge_act_1_act_22",
    "label": "Colony fleet dispatch order (03:120:07)",
    "primary_type": "queue_order",
    "source": "act_1",
-   "target": "act_21",
+   "target": "act_22",
    "types": [
     "queue_order"
    ]
@@ -215,22 +216,22 @@
   },
   {
    "id": "edge_act_2_act_21",
-   "label": "Supplies Colony ship for attack",
-   "primary_type": "prerequisite",
-   "source": "act_2",
-   "target": "act_21",
-   "types": [
-    "prerequisite"
-   ]
-  },
-  {
-   "id": "edge_act_2_act_30",
    "label": "Weapons factory queue (03:120:07)",
    "primary_type": "queue_order",
    "source": "act_2",
-   "target": "act_30",
+   "target": "act_21",
    "types": [
     "queue_order"
+   ]
+  },
+  {
+   "id": "edge_act_2_act_22",
+   "label": "Supplies Colony ship for attack",
+   "primary_type": "prerequisite",
+   "source": "act_2",
+   "target": "act_22",
+   "types": [
+    "prerequisite"
    ]
   },
   {
@@ -245,11 +246,11 @@
    ]
   },
   {
-   "id": "edge_act_3_act_27",
+   "id": "edge_act_3_act_28",
    "label": "Pauses Blast furnace (0%) to conserve 2:1 Pig iron for Pig iron mine",
    "primary_type": "throttle_control",
    "source": "act_3",
-   "target": "act_27",
+   "target": "act_28",
    "types": [
     "throttle_control"
    ]
@@ -321,11 +322,11 @@
    ]
   },
   {
-   "id": "edge_act_10_act_22",
+   "id": "edge_act_10_act_23",
    "label": "Boosts Metal output for Development center",
    "primary_type": "resource_feed",
    "source": "act_10",
-   "target": "act_22",
+   "target": "act_23",
    "types": [
     "resource_feed"
    ]
@@ -363,11 +364,11 @@
    ]
   },
   {
-   "id": "edge_act_13_act_27",
+   "id": "edge_act_13_act_28",
    "label": "Colony build queue (03:120:11)",
    "primary_type": "queue_order",
    "source": "act_13",
-   "target": "act_27",
+   "target": "act_28",
    "types": [
     "queue_order"
    ]
@@ -384,11 +385,11 @@
    ]
   },
   {
-   "id": "edge_act_14_act_22",
+   "id": "edge_act_14_act_23",
    "label": "Boosts Kryptonite output for Development center",
    "primary_type": "resource_feed",
    "source": "act_14",
-   "target": "act_22",
+   "target": "act_23",
    "types": [
     "resource_feed"
    ]
@@ -405,11 +406,11 @@
    ]
   },
   {
-   "id": "edge_act_15_act_22",
+   "id": "edge_act_15_act_23",
    "label": "Boosts Spice output for Development center",
    "primary_type": "resource_feed",
    "source": "act_15",
-   "target": "act_22",
+   "target": "act_23",
    "types": [
     "resource_feed"
    ]
@@ -436,11 +437,11 @@
    ]
   },
   {
-   "id": "edge_act_18_act_22",
+   "id": "edge_act_18_act_23",
    "label": "Expands Metal warehouse capacity for Development center",
    "primary_type": "storage_cap",
    "source": "act_18",
-   "target": "act_22",
+   "target": "act_23",
    "types": [
     "storage_cap"
    ]
@@ -457,11 +458,11 @@
    ]
   },
   {
-   "id": "edge_act_19_act_22",
+   "id": "edge_act_19_act_23",
    "label": "Expands Kryptonite warehouse capacity for Development center",
    "primary_type": "storage_cap",
    "source": "act_19",
-   "target": "act_22",
+   "target": "act_23",
    "types": [
     "storage_cap"
    ]
@@ -477,11 +478,11 @@
    ]
   },
   {
-   "id": "edge_act_20_act_22",
+   "id": "edge_act_20_act_23",
    "label": "Expands Spice warehouse capacity for Development center",
    "primary_type": "storage_cap",
    "source": "act_20",
-   "target": "act_22",
+   "target": "act_23",
    "types": [
     "storage_cap",
     "queue_order"
@@ -489,40 +490,51 @@
   },
   {
    "id": "edge_act_21_act_22",
-   "label": "Raid plunder funds Development center",
-   "primary_type": "loot_feed",
+   "label": "Supplies Transmitter for attack",
+   "primary_type": "prerequisite",
    "source": "act_21",
    "target": "act_22",
    "types": [
-    "loot_feed"
+    "prerequisite",
+    "execution_order"
    ]
   },
   {
-   "id": "edge_act_21_act_28",
-   "label": "Raid plunder funds Pig iron mine",
-   "primary_type": "loot_feed",
-   "source": "act_21",
-   "target": "act_28",
-   "types": [
-    "loot_feed"
-   ]
-  },
-  {
-   "id": "edge_act_22_act_28",
-   "label": "Colony build queue (03:120:07)",
+   "id": "edge_act_21_act_31",
+   "label": "Weapons factory queue (03:120:07)",
    "primary_type": "queue_order",
-   "source": "act_22",
-   "target": "act_28",
+   "source": "act_21",
+   "target": "act_31",
    "types": [
     "queue_order"
    ]
   },
   {
-   "id": "edge_act_23_act_24",
-   "label": "Colony build queue (03:121:04)",
+   "id": "edge_act_22_act_23",
+   "label": "Raid plunder funds Development center",
+   "primary_type": "loot_feed",
+   "source": "act_22",
+   "target": "act_23",
+   "types": [
+    "loot_feed"
+   ]
+  },
+  {
+   "id": "edge_act_22_act_29",
+   "label": "Raid plunder funds Pig iron mine",
+   "primary_type": "loot_feed",
+   "source": "act_22",
+   "target": "act_29",
+   "types": [
+    "loot_feed"
+   ]
+  },
+  {
+   "id": "edge_act_23_act_29",
+   "label": "Colony build queue (03:120:07)",
    "primary_type": "queue_order",
    "source": "act_23",
-   "target": "act_24",
+   "target": "act_29",
    "types": [
     "queue_order"
    ]
@@ -538,16 +550,6 @@
    ]
   },
   {
-   "id": "edge_act_24_act_29",
-   "label": "Boosts Metal output for Spice mine",
-   "primary_type": "resource_feed",
-   "source": "act_24",
-   "target": "act_29",
-   "types": [
-    "resource_feed"
-   ]
-  },
-  {
    "id": "edge_act_25_act_26",
    "label": "Colony build queue (03:121:04)",
    "primary_type": "queue_order",
@@ -558,31 +560,41 @@
    ]
   },
   {
-   "id": "edge_act_25_act_29",
-   "label": "Boosts Kryptonite output for Spice mine",
+   "id": "edge_act_25_act_30",
+   "label": "Boosts Metal output for Spice mine",
    "primary_type": "resource_feed",
    "source": "act_25",
-   "target": "act_29",
+   "target": "act_30",
    "types": [
     "resource_feed"
    ]
   },
   {
-   "id": "edge_act_26_act_29",
+   "id": "edge_act_26_act_27",
    "label": "Colony build queue (03:121:04)",
    "primary_type": "queue_order",
    "source": "act_26",
-   "target": "act_29",
+   "target": "act_27",
    "types": [
     "queue_order"
    ]
   },
   {
-   "id": "edge_act_30_act_31",
-   "label": "Weapons factory queue (03:120:07)",
+   "id": "edge_act_26_act_30",
+   "label": "Boosts Kryptonite output for Spice mine",
+   "primary_type": "resource_feed",
+   "source": "act_26",
+   "target": "act_30",
+   "types": [
+    "resource_feed"
+   ]
+  },
+  {
+   "id": "edge_act_27_act_30",
+   "label": "Colony build queue (03:121:04)",
    "primary_type": "queue_order",
-   "source": "act_30",
-   "target": "act_31",
+   "source": "act_27",
+   "target": "act_30",
    "types": [
     "queue_order"
    ]
@@ -688,6 +700,7 @@
   "autonomy_profile": "safe",
   "blast_pig_iron_max_share": 0.7,
   "browser_restart_interval_hours": 8,
+  "colony_escape_reserve_max_per_planet": 25,
   "colony_escape_reserved_slots": 1,
   "combat_safety_margin": 1.4,
   "discovery_max_scan_age_hours": 24,
@@ -1749,22 +1762,22 @@
    "wait_seconds": 0.0
   },
   {
-   "category": "combat",
+   "category": "shipyard",
    "cost": {
-    "kryptonite": 0,
-    "metal": 0,
+    "kryptonite": 25000,
+    "metal": 25000,
     "pig_iron": 0,
     "spice": 0
    },
-   "duration_seconds": 0.0,
-   "duration_text": "Instant",
+   "duration_seconds": 295.14,
+   "duration_text": "4m 55s",
    "eta_bottleneck": null,
    "exec_rank": 21,
    "executable_now": true,
    "ga_step": null,
    "id": "act_21",
-   "in_degree": 3,
-   "kind": "ATTACK",
+   "in_degree": 2,
+   "kind": "BUILD_SHIP",
    "lane_id": "lane:planet:20001",
    "missing": {
     "kryptonite": 0,
@@ -1778,12 +1791,53 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "priority": "P2",
+   "reason": "[Colony escape reserve] 10 Transmitters on [03:120:07] for [03:120:11] (Golden Forge, deficit 5/5; paced 10/h, 0 ordered last 1h, backlog 12)",
+   "status": "ready",
+   "target_id": 3,
+   "target_level": 10,
+   "target_name": "Transmitter",
+   "topological_layer": 8,
+   "total_eta": "5m",
+   "total_seconds": 295.14,
+   "wait_eta": "Ready",
+   "wait_seconds": 0.0
+  },
+  {
+   "category": "combat",
+   "cost": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "duration_seconds": 0.0,
+   "duration_text": "Instant",
+   "eta_bottleneck": null,
+   "exec_rank": 22,
+   "executable_now": true,
+   "ga_step": null,
+   "id": "act_22",
+   "in_degree": 3,
+   "kind": "ATTACK",
+   "lane_id": "lane:planet:20001",
+   "missing": {
+    "kryptonite": 0,
+    "metal": 0,
+    "pig_iron": 0,
+    "spice": 0
+   },
+   "order_index": 22,
+   "out_degree": 2,
+   "planet_coords": "03:120:07",
+   "planet_id": 20001,
+   "planet_name": "Golden Prime",
+   "priority": "P2",
    "reason": "Inactive raid ~865,000 res (1h 53m RT \u00b7 460,984 res/h) (ratio 104.86170068027211x) [Safe >=1.4x] [Fleet: 220x s4, 90x s5, 40x s6, 18x s7, 60x s1, 45x s2] [Large raid]",
    "status": "ready",
    "target_id": null,
    "target_level": null,
    "target_name": "03:121:12 (DormantOne)",
-   "topological_layer": 8,
+   "topological_layer": 9,
    "total_eta": "Ready",
    "total_seconds": 0.0,
    "wait_eta": "Ready",
@@ -1803,7 +1857,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_22",
+   "id": "act_23",
    "in_degree": 7,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20001",
@@ -1813,7 +1867,7 @@
     "pig_iron": 0,
     "spice": 12467200
    },
-   "order_index": 22,
+   "order_index": 23,
    "out_degree": 1,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -1824,7 +1878,7 @@
    "target_id": 7,
    "target_level": 17,
    "target_name": "Development center",
-   "topological_layer": 9,
+   "topological_layer": 10,
    "total_eta": "77.0d",
    "total_seconds": 6656013.0,
    "wait_eta": "76.1d",
@@ -1844,7 +1898,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_23",
+   "id": "act_24",
    "in_degree": 0,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
@@ -1854,7 +1908,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 23,
+   "order_index": 24,
    "out_degree": 1,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
@@ -1885,7 +1939,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_24",
+   "id": "act_25",
    "in_degree": 1,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
@@ -1895,7 +1949,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 24,
+   "order_index": 25,
    "out_degree": 2,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
@@ -1926,7 +1980,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_25",
+   "id": "act_26",
    "in_degree": 1,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
@@ -1936,7 +1990,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 25,
+   "order_index": 26,
    "out_degree": 2,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
@@ -1967,7 +2021,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_26",
+   "id": "act_27",
    "in_degree": 1,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
@@ -1977,7 +2031,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 26,
+   "order_index": 27,
    "out_degree": 1,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
@@ -2008,7 +2062,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_27",
+   "id": "act_28",
    "in_degree": 2,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20002",
@@ -2018,7 +2072,7 @@
     "pig_iron": 300074,
     "spice": 0
    },
-   "order_index": 27,
+   "order_index": 28,
    "out_degree": 0,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -2049,7 +2103,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_28",
+   "id": "act_29",
    "in_degree": 2,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20001",
@@ -2059,7 +2113,7 @@
     "pig_iron": 661521,
     "spice": 0
    },
-   "order_index": 28,
+   "order_index": 29,
    "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -2070,7 +2124,7 @@
    "target_id": 1,
    "target_level": 27,
    "target_name": "Pig iron mine",
-   "topological_layer": 10,
+   "topological_layer": 11,
    "total_eta": "8.2h",
    "total_seconds": 29354.94,
    "wait_eta": "6.4h",
@@ -2090,7 +2144,7 @@
    "exec_rank": null,
    "executable_now": false,
    "ga_step": null,
-   "id": "act_29",
+   "id": "act_30",
    "in_degree": 3,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
@@ -2100,7 +2154,7 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "order_index": 29,
+   "order_index": 30,
    "out_degree": 0,
    "planet_coords": "03:121:04",
    "planet_id": 20003,
@@ -2116,47 +2170,6 @@
    "total_seconds": 959880.03,
    "wait_eta": "10.8d",
    "wait_seconds": 935862.6
-  },
-  {
-   "category": "shipyard",
-   "cost": {
-    "kryptonite": 25000,
-    "metal": 25000,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 29.51,
-   "duration_text": "30s",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "ga_step": null,
-   "id": "act_30",
-   "in_degree": 1,
-   "kind": "BUILD_SHIP",
-   "lane_id": "lane:planet:20001",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "order_index": 30,
-   "out_degree": 1,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
-   "priority": "P2",
-   "reason": "Fleet build target (0/6 Transmitter) (hold while own fleet is in transit)",
-   "status": "blocked_gate",
-   "target_id": 3,
-   "target_level": 1,
-   "target_name": "Transmitter",
-   "topological_layer": 2,
-   "total_eta": "1m",
-   "total_seconds": 29.51,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
   },
   {
    "category": "shipyard",
@@ -2193,7 +2206,7 @@
    "target_id": 13,
    "target_level": 1,
    "target_name": "Battleship",
-   "topological_layer": 3,
+   "topological_layer": 9,
    "total_eta": "1m",
    "total_seconds": 39.93,
    "wait_eta": "Ready",
@@ -2234,7 +2247,7 @@
    "target_id": 15,
    "target_level": 1,
    "target_name": "Destroyer",
-   "topological_layer": 4,
+   "topological_layer": 10,
    "total_eta": "1m",
    "total_seconds": 69.44,
    "wait_eta": "Ready",
@@ -2656,11 +2669,11 @@
  "state_available": true,
  "summary": {
   "active_lane_count": 5,
-  "blocked_count": 3,
+  "blocked_count": 2,
   "by_edge_type": {
    "execution_order": 4,
    "loot_feed": 2,
-   "prerequisite": 1,
+   "prerequisite": 2,
    "priority_gate": 4,
    "queue_order": 29,
    "resource_feed": 5,
@@ -2676,11 +2689,11 @@
   "critical_path_eta": "77d 0h",
   "critical_path_seconds": 6656013.0,
   "lane_count": 6,
-  "max_layer": 10,
+  "max_layer": 11,
   "primary_bottleneck": "metal",
   "queued_count": 10,
-  "ready_count": 22,
-  "total_edges": 49,
+  "ready_count": 23,
+  "total_edges": 50,
   "total_nodes": 43,
   "waiting_count": 8
  }

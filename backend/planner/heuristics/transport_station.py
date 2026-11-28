@@ -4,30 +4,28 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from backend.combat.flight import (
-    estimate_fleet_flight_seconds,
-    format_flight_duration,
-    format_station_ships_spec,
-    normalize_coords,
-)
+from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
 from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.core.account_end import resolve_remaining_end_hours
+from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
 from backend.core.model import (
     GameState,
     PlanetState,
+    Resources,
     extract_in_flight_station_dest_coords,
     is_undersized_fresh_colony,
 )
 from backend.planner._starbase_gather import plan_starbase_gather_actions
-from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int
 from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
-from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
+from backend.planner.heuristics._escape_reserve import plan_colony_escape_station_actions
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
 from backend.planner.heuristics._station_rules import (
     STATION_TARGET_S11_CAP,
     build_station_pools,
+    format_station_action,
     has_recycler_work,
     owned_recyclers,
     planet_combat_total,
@@ -46,7 +44,9 @@ from backend.planner.heuristics._transport_helpers import (
     _collect_inbound_transport_coords,
     _collect_p01_reserved_by_planet,
     _collect_transport_demands,
+    _DonorPools,
     _normalize_priority_needs,
+    _PlanOrderContext,
 )
 from backend.planner.heuristics._types import (
     _AI_PLAN_STEP_RANK_RE,
@@ -68,16 +68,38 @@ __all__ = [
 ]
 
 
-def _compute_transport_pad_floors(
+def _prepare_transport_pools(
     state: GameState,
-    normal_planets: Sequence[PlanetState],
     cfg: StrategyConfig,
-    *,
+    normal_planets: Sequence[PlanetState],
+    eff_plan: Sequence[PlannedAction],
+    norm_prio_needs: Mapping[int, Resources],
+    plan_ctx: _PlanOrderContext,
+    fuel_reserve: int,
+    hostile_locked_pids: frozenset[int],
+    planned_research_rows: Sequence[Mapping[str, object]] | None,
     now_ts: float | None,
-) -> dict[int, int]:
-    return {
-        p.planet_id: compute_planet_escape_fuel_floor(state, p, cfg, now_ts=now_ts).floor_spice for p in normal_planets
-    }
+) -> _DonorPools:
+    from backend.planner._urplasma_co import add_lab_research_reserve_to_map
+
+    p01_reserved = _collect_p01_reserved_by_planet(eff_plan)
+    add_lab_research_reserve_to_map(
+        state, cfg, p01_reserved, planned_research_rows=planned_research_rows, existing_plan=eff_plan, now_ts=now_ts
+    )
+    reserve_plan = compute_colony_escape_reserves(state, cfg, now_ts=now_ts)
+    return _build_donor_pools(
+        normal_planets,
+        p01_reserved,
+        norm_prio_needs,
+        plan_ctx.lendable_cost_by_pid,
+        fuel_reserve,
+        pad_fuel_floors={
+            p.planet_id: compute_planet_escape_fuel_floor(state, p, cfg, now_ts=now_ts).floor_spice
+            for p in normal_planets
+        },
+        exclude_pids=hostile_locked_pids,
+        reserved_s3_by_pid={p.planet_id: reserve_plan.reserved_docked_on(p.planet_id) for p in normal_planets},
+    )
 
 
 def plan_interplanet_transports(
@@ -121,13 +143,7 @@ def plan_interplanet_transports(
     fuel_reserve = max(500, _safe_strategy_int(getattr(cfg, "fleet_save_fuel_reserve_spice", 500), 500))
     norm_prio_needs, norm_prio_meta = _normalize_priority_needs(priority_resource_need)
     inbound_coords = _collect_inbound_transport_coords(state)
-    from backend.planner._urplasma_co import add_lab_research_reserve_to_map
-
-    p01_reserved = _collect_p01_reserved_by_planet(eff_plan)
     hub_planet, lender_active = is_hub_lender_qualified(state, cfg)
-    add_lab_research_reserve_to_map(
-        state, cfg, p01_reserved, planned_research_rows=planned_research_rows, existing_plan=eff_plan, now_ts=now_ts
-    )
     plan_ctx = _build_plan_order_context(cfg, eff_plan, norm_prio_needs, rem_end_h=rem_end_h)
     demands = _collect_transport_demands(
         normal_planets,
@@ -141,14 +157,17 @@ def plan_interplanet_transports(
     if not demands:
         return []
 
-    pools = _build_donor_pools(
+    pools = _prepare_transport_pools(
+        state,
+        cfg,
         normal_planets,
-        p01_reserved,
+        eff_plan,
         norm_prio_needs,
-        plan_ctx.lendable_cost_by_pid,
+        plan_ctx,
         fuel_reserve,
-        pad_fuel_floors=_compute_transport_pad_floors(state, normal_planets, cfg, now_ts=now_ts),
-        exclude_pids=hostile_locked_pids,
+        hostile_locked_pids,
+        planned_research_rows,
+        now_ts,
     )
     lender_loans: list[PlannedAction] = []
     served_pids: set[int] = set()
@@ -242,39 +261,6 @@ def _pick_station_donor(
     return (best_donor, best_bundle) if (best_donor is not None and best_bundle) else None
 
 
-def _format_station_action(
-    state: GameState,
-    donor: PlanetState,
-    dest: PlanetState,
-    norm_dest: str,
-    bundle: Mapping[str, int],
-) -> PlannedAction:
-    ship_spec = format_station_ships_spec(bundle)
-    flight_s = estimate_fleet_flight_seconds(
-        donor.coords,
-        norm_dest,
-        bundle,
-        researches=state.researches,
-        round_trip=False,
-    )
-    dur_txt = format_flight_duration(flight_s)
-    dest_slots = fleet_slot_limit(state, dest)
-    return PlannedAction(
-        priority="P2",
-        kind="STATION",
-        planet_id=donor.planet_id,
-        planet_coords=_safe_strategy_str(donor.coords),
-        target_id=dest.planet_id,
-        target_level=sum(bundle.values()),
-        target_name=f"Station -> {norm_dest} ({dest.name}) [{ship_spec}]",
-        reason=(
-            f"One-way deploy {ship_spec} to {dest.name} [{norm_dest}] "
-            f"(b10 L{dest.building_level(FLEET_BASE)}, {dest_slots} independent flight slots · {dur_txt} one-way)"
-        ),
-        executable_now=True,
-    )
-
-
 def _select_station_recipients_and_donors(
     state: GameState,
     cfg: StrategyConfig,
@@ -338,6 +324,9 @@ def plan_interplanet_stationing(
     cfg: StrategyConfig,
     existing_plan: Sequence[PlannedAction] = (),
     *,
+    priority_resource_need: Mapping[int, object] | None = None,
+    p1_transports: Sequence[PlannedAction] = (),
+    raid_s3_by_pid: Mapping[int, int] | None = None,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Plan bounded one-way `STATION` ship deployments without recycler ring loops."""
@@ -347,12 +336,19 @@ def plan_interplanet_stationing(
     if rem_end_h is not None and rem_end_h <= 0.0:
         return []
     gather_actions = plan_starbase_gather_actions(state, cfg, existing_plan=existing_plan, now_ts=now_ts)
-    if len(state.planets or ()) < 2:
-        return []
-    if state.tutorial is not None and not state.tutorial.can_complete:
-        return []
+    esc_stations = plan_colony_escape_station_actions(
+        state,
+        cfg,
+        existing_plan=existing_plan,
+        priority_resource_need=priority_resource_need,
+        p1_transports=p1_transports,
+        raid_s3_by_pid=raid_s3_by_pid,
+        now_ts=now_ts,
+    )
+    if len(state.planets or ()) < 2 or (state.tutorial is not None and not state.tutorial.can_complete):
+        return [*gather_actions, *esc_stations]
     if any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())):
-        return []
+        return [*gather_actions, *esc_stations]
 
     combat_keys = station_combat_keys(cfg)
     recipients, donors, rec_need_by_pid = _select_station_recipients_and_donors(
@@ -361,7 +357,7 @@ def plan_interplanet_stationing(
     gather_pids = {a.planet_id for a in gather_actions}
     donors = [d for d in donors if d.planet_id not in gather_pids]
     if not recipients or not donors:
-        return gather_actions
+        return [*gather_actions, *esc_stations]
 
     donor_pool, donor_keep_min = build_station_pools(state, donors, combat_keys)
     needy_atk_count = sum(1 for r in recipients if planet_combat_total(r, combat_keys) == 0)
@@ -390,5 +386,5 @@ def plan_interplanet_stationing(
             donor_pool[best_donor.planet_id][skey] = max(0, donor_pool[best_donor.planet_id].get(skey, 0) - qty)
         if any(k in best_bundle for k in combat_keys):
             needy_atk_count = max(0, needy_atk_count - 1)
-        out_stations.append(_format_station_action(state, best_donor, dest, norm_dest, best_bundle))
-    return [*gather_actions, *out_stations]
+        out_stations.append(format_station_action(state, best_donor, dest, norm_dest, best_bundle))
+    return [*gather_actions, *esc_stations, *out_stations]
