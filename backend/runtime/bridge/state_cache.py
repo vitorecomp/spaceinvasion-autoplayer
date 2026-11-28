@@ -57,7 +57,7 @@ class StateCacheService:
         self._ctx = ctx
         self._names = names
         self._lifecycle = lifecycle
-        self._on_note_daily_bonus: Callable[[bool], None] | None = None
+        self._on_note_daily_bonus: Callable[..., object] | None = None
         self._on_note_building_upgrades: (
             Callable[[Mapping[str, object] | Mapping[int, dict[str, object]]], None] | None
         ) = None
@@ -75,7 +75,7 @@ class StateCacheService:
     def bind_hooks(
         self,
         *,
-        on_note_daily_bonus: Callable[[bool], None] | None = None,
+        on_note_daily_bonus: Callable[..., object] | None = None,
         on_note_building_upgrades: Callable[[Mapping[str, object] | Mapping[int, dict[str, object]]], None]
         | None = None,
         on_capture_outbound_transports: Callable[[GameState], None] | None = None,
@@ -139,7 +139,14 @@ class StateCacheService:
             verify_or_stamp_live_universe(self._ctx, raw_snap)
             bonus_seen, bu_seen, tut_cap, _obs = read_client_snapshot_meta(client)
             if bonus_seen is not None and self._on_note_daily_bonus is not None:
-                self._on_note_daily_bonus(bonus_seen)
+                try:
+                    b_info: object = client.last_home_daily_bonus_info
+                except AttributeError:
+                    b_info = None
+                if isinstance(b_info, Mapping) and supports_kwarg(self._on_note_daily_bonus, "daily_info"):
+                    self._on_note_daily_bonus(bonus_seen, daily_info=b_info)
+                else:
+                    self._on_note_daily_bonus(bonus_seen)
             if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
                 self._on_note_building_upgrades(bu_seen)
             maybe_record_client_tutorial_capture(self._ctx, tut_cap)

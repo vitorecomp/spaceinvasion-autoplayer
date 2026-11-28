@@ -326,11 +326,23 @@ def _plan_transmitter_action(
     if target_planet is None or not bool(getattr(cfg, "allow_transmitter", False)):
         return None
     free_rem = eff_tm.get("free_spins_remaining")
+    spend_rem = eff_tm.get("spendable_spins")
+    held_rem = _safe_strategy_int(eff_tm.get("held_spins"), 0)
+    mult_val = _safe_strategy_int(eff_tm.get("yield_multiplier"), 1)
+    rel_why = _safe_strategy_str(eff_tm.get("hold_release_reason"))
+    disp_charges = spend_rem if isinstance(spend_rem, int) and not isinstance(spend_rem, bool) else free_rem
     charges_hint = (
-        f" ({_safe_strategy_int(free_rem, 1)} free charge(s) ready)"
-        if isinstance(free_rem, int) and not isinstance(free_rem, bool) and free_rem > 0
+        f" ({_safe_strategy_int(disp_charges, 1)} free charge(s) ready)"
+        if isinstance(disp_charges, int) and not isinstance(disp_charges, bool) and disp_charges > 0
         else ""
     )
+    hold_note = ""
+    if mult_val >= 2 and held_rem == 0 and isinstance(free_rem, int) and free_rem > 0:
+        hold_note = f" [{mult_val}x yield day]"
+    elif rel_why == "deadline_flush":
+        hold_note = " [deadline flush]"
+    elif held_rem > 0:
+        hold_note = f" [holding {held_rem} gift]"
     hw_coords = _safe_strategy_str(target_planet.coords)
     return PlannedAction(
         priority="P2",
@@ -340,7 +352,7 @@ def _plan_transmitter_action(
         target_name="Interdimensional Transmitter",
         reason=(
             f"Collect Command Central daily bonus & activate free Interdimensional Transmitter spin "
-            f"on Homeworld [{hw_coords}]{charges_hint} (0 Urplasma)"
+            f"on Homeworld [{hw_coords}]{charges_hint}{hold_note} (0 Urplasma)"
         ),
         executable_now=True,
     )

@@ -53,7 +53,9 @@ class BrowserBridgeFacade(BridgeApiFacade, Protocol):
         state: GameState | None = None,
     ) -> None: ...
 
-    def note_daily_login_bonus_seen_locked(self, *, present: bool) -> None: ...
+    def note_daily_login_bonus_seen_locked(
+        self, *, present: bool, daily_info: Mapping[str, object] | None = None
+    ) -> None: ...
 
     def record_building_upgrades_observed_locked(
         self, upgrades: Mapping[str, object] | Mapping[int, dict[str, object]]
