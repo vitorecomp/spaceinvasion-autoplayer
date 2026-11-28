@@ -76,6 +76,7 @@ class StrategyConfigData:
     operator_alert_loss_min_resources: int = field(default=1_000_000, metadata=OPT)
     operator_quiet_hours_utc: str = field(default="", metadata=OPT)
     quiet_hours_galaxy_hit_budget: int = field(default=300, metadata=OPT)
+    gate_probation_minutes: int = field(default=45, metadata=OPT)
     hot_planet_solar_temp_threshold: int = field(default=40, metadata=OPT)
     min_free_fields_warning: int = field(default=20, metadata=OPT)
     min_colony_fields: int = field(default=300, metadata=OPT)

@@ -13,6 +13,7 @@ from backend.core.page_purpose import command_context
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._hostile_lifecycle import (
     is_enemy_spy_watch_active,
@@ -238,6 +239,10 @@ def _resolve_throttle_cooldowns(ctx: BridgeContext, hooks: ViewHooks) -> dict[in
     return dict(ctx.throttle_timestamps)
 
 
+def _hook_or_copy(fn: Callable[[], dict[str, object]] | None, mem: Mapping[str, object]) -> dict[str, object]:
+    return fn() if fn is not None else dict(mem)
+
+
 def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> dict[str, object]:
     """Build the complete `/bot_status` payload under `ctx.state_lock` (never `ctx.lock`)."""
     sync_gate_resuming_state(ctx)
@@ -259,20 +264,10 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
         if hooks.on_get_fleet_slot_cooldowns is not None
         else get_fleet_slot_cooldowns_for_ctx(ctx)
     )
-    tm_status = (
-        hooks.on_get_transmitter_status()
-        if hooks.on_get_transmitter_status is not None
-        else dict(ctx.transmitter_state_mem)
-    )
-    bu_status = (
-        hooks.on_get_building_upgrade_status()
-        if hooks.on_get_building_upgrade_status is not None
-        else dict(ctx.building_upgrade_state_mem)
-    )
-    synth_status = hooks.on_get_synth_status() if hooks.on_get_synth_status is not None else dict(ctx.synth_state_mem)
-    sw_state = (
-        hooks.on_get_galaxy_sweep_state() if hooks.on_get_galaxy_sweep_state is not None else dict(ctx.galaxy_sweep_mem)
-    )
+    tm_status = _hook_or_copy(hooks.on_get_transmitter_status, ctx.transmitter_state_mem)
+    bu_status = _hook_or_copy(hooks.on_get_building_upgrade_status, ctx.building_upgrade_state_mem)
+    synth_status = _hook_or_copy(hooks.on_get_synth_status, ctx.synth_state_mem)
+    sw_state = _hook_or_copy(hooks.on_get_galaxy_sweep_state, ctx.galaxy_sweep_mem)
     manual_queue = ctx.db.get_manual_queue(status="pending", limit=200) if ctx.db is not None else []
     ai_rec = hooks.on_get_active_ai_planner() if hooks.on_get_active_ai_planner is not None else ctx.active_ai_cache
     raw_ai_sum = ai_rec.get("summary") if isinstance(ai_rec, Mapping) else None
@@ -288,6 +283,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
             "p0_escape_flight_ready": bool(p0_ready),
             "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
             "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
+            **build_bot_control_probation_fields(ctx),
             "scanned_systems": scanned_sys,
             "throttle_cooldowns": _resolve_throttle_cooldowns(ctx, hooks),
             "metal_overflow_paused_planets": sorted(int(pid) for pid in ctx.metal_overflow_paused_planets),
@@ -332,6 +328,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
         fallback["galaxy_sweep_in_progress"] = sw_active
         fallback["galaxy_scan_blocking"] = sw_blocking
         fallback["seconds_since_last_valid_home_observation"] = resolve_seconds_since_last_valid_home_observation(ctx)
+        fallback.update(build_bot_control_probation_fields(ctx))
         fallback["browser_restart_in_progress"] = bool(ctx.browser_restart.in_progress)
         fallback["browser_restart"] = build_browser_restart_status(ctx, mem_only=True)
         raw_fb_sw = fallback.get("galaxy_sweep")
@@ -344,16 +341,15 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             raw_cache_sum = ctx.active_ai_cache.get("summary") if isinstance(ctx.active_ai_cache, Mapping) else None
             fb_ai_sum = raw_cache_sum if isinstance(raw_cache_sum, Mapping) else None
             fallback["starbases"] = summarize_starbases(raw_fb_st, ctx.strategy_config, ai_planner_summary=fb_ai_sum)
-        if "alien_status" not in fallback:
-            fallback["alien_status"] = get_alien_status(ctx)
-        if "merchant_status" not in fallback:
-            fallback["merchant_status"] = get_merchant_mem_status(ctx)
-        if "teleporter" not in fallback:
-            fallback["teleporter"] = get_teleporter_mem_status(ctx)
-        if "operator_alerts" not in fallback:
-            fallback["operator_alerts"] = get_operator_alerts_status(ctx)
-        if "specialization" not in fallback:
-            fallback["specialization"] = get_specialization_mem_status(ctx)
+        for k, fn in (
+            ("alien_status", get_alien_status),
+            ("merchant_status", get_merchant_mem_status),
+            ("teleporter", get_teleporter_mem_status),
+            ("operator_alerts", get_operator_alerts_status),
+            ("specialization", get_specialization_mem_status),
+        ):
+            if k not in fallback:
+                fallback[k] = fn(ctx)
         return sanitize_json_dict(fallback)
     return sanitize_json_dict(
         {
@@ -366,6 +362,7 @@ def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
             "browser_restart": build_browser_restart_status(ctx, mem_only=True),
             "p0_escape_flight_ready": False,
             "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
+            **build_bot_control_probation_fields(ctx),
             "scanned_systems": dict(ctx.scanned_systems),
             "throttle_cooldowns": {},
             "metal_overflow_paused_planets": sorted(int(pid) for pid in ctx.metal_overflow_paused_planets),

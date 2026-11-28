@@ -14,6 +14,7 @@ from backend.runtime.bridge._gate_hygiene import (
     post_gate_sync_scope,
     resolve_dashboard_sync_plan,
 )
+from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import sanitize_finite_json
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._intel_messages import extract_client_current_url
@@ -35,6 +36,12 @@ from backend.runtime.bridge.snapshot import PublishedBridgeSnapshot, build_dashb
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import RateLimitError
+
+
+def _is_in_game_now(ctx: BridgeContext, *, port_open: bool, rate_rem: float, cap_blocked: bool) -> bool:
+    return (
+        port_open and not cap_blocked and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
+    )
 
 
 class DashboardViewService:
@@ -150,11 +157,7 @@ class DashboardViewService:
             port_open = ctx.is_browser_port_open()
             rate_rem = ctx.page_limiter.rate_limit_remaining()
             cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
-            in_game = (
-                port_open
-                and not cap_blocked
-                and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
-            )
+            in_game = _is_in_game_now(ctx, port_open=port_open, rate_rem=rate_rem, cap_blocked=cap_blocked)
             dash_dict: Mapping[str, object] = (
                 dashboard_payload
                 if isinstance(dashboard_payload, Mapping)
@@ -219,11 +222,7 @@ class DashboardViewService:
         rate_rem = ctx.page_limiter.rate_limit_remaining()
         cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
         sweep_blocking = self._is_sweep_blocking()
-        in_game = (
-            port_open
-            and not cap_blocked
-            and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
-        )
+        in_game = _is_in_game_now(ctx, port_open=port_open, rate_rem=rate_rem, cap_blocked=cap_blocked)
         current_url: object = ctx.last_url
         can_probe = port_open and rate_rem <= 0.0 and not cap_blocked and not sweep_blocking
         if can_probe and not ctx.browser_restart.in_progress:
@@ -274,7 +273,9 @@ class DashboardViewService:
         cached_dash = ctx.last_dashboard_payload
         if isinstance(cached_dash, Mapping):
             fallback: dict[str, object] = dict(cached_dash)
-            fallback["bot_control"] = sanitize_finite_json(dict(ctx.bot_control))
+            fallback["bot_control"] = sanitize_finite_json(
+                {**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)}
+            )
             fallback["browser_restart"] = sanitize_finite_json(build_browser_restart_status(ctx, mem_only=True))
             fallback["busy"] = True
             return fallback
@@ -282,11 +283,7 @@ class DashboardViewService:
             port_open = ctx.is_browser_port_open()
             rate_rem = ctx.page_limiter.rate_limit_remaining()
             cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
-            in_game = (
-                port_open
-                and not cap_blocked
-                and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
-            )
+            in_game = _is_in_game_now(ctx, port_open=port_open, rate_rem=rate_rem, cap_blocked=cap_blocked)
             cold_res = build_dashboard_payload_from_state(
                 ctx,
                 self._state_cache,
@@ -319,11 +316,7 @@ class DashboardViewService:
                 port_open = ctx.is_browser_port_open()
                 rate_rem = ctx.page_limiter.rate_limit_remaining()
                 cap_blocked = bool(ctx.bot_control.get("captcha_blocked")) or bool(ctx.bot_control.get("login_blocked"))
-                in_game = (
-                    port_open
-                    and not cap_blocked
-                    and (ctx.last_state is not None or rate_rem > 0.0 or bool(ctx.sweep_in_progress))
-                )
+                in_game = _is_in_game_now(ctx, port_open=port_open, rate_rem=rate_rem, cap_blocked=cap_blocked)
                 fast_key = build_fast_dashboard_cache_key(
                     ctx, self._names, port_open=port_open, in_game=in_game, rate_limited=rate_rem > 0.0
                 )

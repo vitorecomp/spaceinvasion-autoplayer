@@ -15,6 +15,7 @@ from backend.planner.heuristics import plan_actions, plan_fleet_and_attack_actio
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
+from backend.runtime.bridge._gate_probation import is_ctx_gate_probation_active
 from backend.runtime.bridge._helpers import sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import (
     dashboard_state_sig,
@@ -99,6 +100,7 @@ def _build_plan_cache_key(
         tuple(sorted(ctx.observed_fleet_slots_by_pid.items())),
         tuple(sorted(ctx.observed_fleet_slots_filled_by_pid.items())),
         target_blk_sig,
+        is_ctx_gate_probation_active(ctx, now_ts=now_wall),
         plan_actions,
         plan_fleet_and_attack_actions,
         round(float(ctx.transport_realized_utilization), 4),
