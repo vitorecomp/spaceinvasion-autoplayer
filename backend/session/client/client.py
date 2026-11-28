@@ -18,11 +18,8 @@ from backend.session.browser import (
 )
 from backend.session.client._alien_nav import open_alien_page_impl
 from backend.session.client._compat import ClientCompatMixin
-from backend.session.client._frames_inspect import (
-    MenuRefreshSnapshot,
-    PageFramesSnapshot,
-    refresh_menu_frame_impl,
-)
+from backend.session.client._frames_inspect import MenuRefreshSnapshot, PageFramesSnapshot, refresh_menu_frame_impl
+from backend.session.client._missions_cleanup import MissionPageCleanupResult, cleanup_and_verify_mission_page_impl
 from backend.session.client._protocols import (
     ARROW_NAV_MAX_DISTANCE,
     SELENIUM_NAV_ERRORS,
@@ -265,19 +262,21 @@ class GameBrowserClient(ClientCompatMixin):
         return self._frames.navigate_menu(action, priority=priority, open_galaxy_fn=self.open_galaxy)
 
     def open_universe_missions_tab(self, *, timeout_seconds: float = MISSIONS_WAIT_TIMEOUT_SECONDS) -> str:
-        """Click the visible `Missions` tab on `internalUniverse` once and wait until `#uni-quests` loads."""
-        return open_universe_missions_tab_impl(
-            self._state, self._guards, switch_frame_fn=self._switch_frame, timeout_seconds=timeout_seconds
-        )
+        """Click `Missions` tab on `internalUniverse` once and wait for `#uni-quests`."""
+        s, g, sf = self._state, self._guards, self._switch_frame
+        return open_universe_missions_tab_impl(s, g, switch_frame_fn=sf, timeout_seconds=timeout_seconds)
 
     def open_universe_mission_card(self, card_title: str, before_html: str) -> MissionCardClickResult:
-        """Click one pre-verified daily mission card once and return post-click frame HTML + dismissed alert."""
+        """Click one verified daily card once and return post-click HTML + alert."""
+        s, g = self._state, self._guards
         return click_universe_mission_card_impl(
-            self._state,
-            self._guards,
-            switch_frame_fn=self._switch_frame,
-            card_title=card_title,
-            before_html=before_html,
+            s, g, switch_frame_fn=self._switch_frame, card_title=card_title, before_html=before_html
+        )
+
+    def cleanup_universe_mission_page(self, *, preferred_planet_id: int | None = None) -> MissionPageCleanupResult:
+        """Close dialog or reload frame by menu click, then verify planet switching works."""
+        return cleanup_and_verify_mission_page_impl(
+            self._state, self._frames, navigate_menu_fn=self.navigate_menu, preferred_planet_id=preferred_planet_id
         )
 
     def open_galaxy_with_coords(

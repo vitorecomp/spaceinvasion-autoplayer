@@ -118,6 +118,7 @@ class TestSecurityInvariants(unittest.TestCase):
             "_exec_missions",
             "MISSIONS_INSPECT_CARD",
             "_missions_card",
+            "_missions_cleanup",
             "bmu-q-strip-w",
         )
         offenders: list[str] = []
