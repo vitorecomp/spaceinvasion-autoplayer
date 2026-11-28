@@ -493,41 +493,6 @@
   {
    "action_href": null,
    "cost": {
-    "kryptonite": 3000,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 200
-   },
-   "duration_seconds": 8.0,
-   "duration_text": "8s",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "priority": "P2",
-   "reason": "Fleet build target (8/10 Spy probe)",
-   "target_id": 10,
-   "target_level": 1,
-   "target_name": "Spy probe",
-   "total_eta": "1m",
-   "total_hours": 0.002222,
-   "total_seconds": 8.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
     "kryptonite": 15000,
     "metal": 20000,
     "pig_iron": 10000,
@@ -591,76 +556,6 @@
    "total_eta": "4m",
    "total_hours": 0.07037,
    "total_seconds": 253.33,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 3000,
-    "metal": 3000,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 170.0,
-   "duration_text": "2m 50s",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P2",
-   "reason": "Fleet build target (3/6 Small transport)",
-   "target_id": 1,
-   "target_level": 1,
-   "target_name": "Small transport",
-   "total_eta": "3m",
-   "total_hours": 0.047222,
-   "total_seconds": 170.0,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 3000,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 200
-   },
-   "duration_seconds": 20.0,
-   "duration_text": "20s",
-   "eta_bottleneck": null,
-   "executable_now": true,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P2",
-   "reason": "Fleet build target (2/10 Spy probe)",
-   "target_id": 10,
-   "target_level": 1,
-   "target_name": "Spy probe",
-   "total_eta": "1m",
-   "total_hours": 0.005556,
-   "total_seconds": 20.0,
    "wait_eta": "Ready",
    "wait_hours": 0.0,
    "wait_seconds": 0.0
@@ -734,41 +629,6 @@
    "wait_eta": "27.2h",
    "wait_hours": 27.169811,
    "wait_seconds": 97811.32
-  },
-  {
-   "action_href": null,
-   "cost": {
-    "kryptonite": 2000,
-    "metal": 4000,
-    "pig_iron": 0,
-    "spice": 100
-   },
-   "duration_seconds": 213.33,
-   "duration_text": "3m 33s",
-   "eta_bottleneck": null,
-   "executable_now": false,
-   "kind": "BUILD_SHIP",
-   "manual_queue_id": null,
-   "manual_sort_rank": null,
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "priority": "P2",
-   "reason": "Fleet build target (0/12 Small fighter)",
-   "target_id": 4,
-   "target_level": 1,
-   "target_name": "Small fighter",
-   "total_eta": "4m",
-   "total_hours": 0.059259,
-   "total_seconds": 213.33,
-   "wait_eta": "Ready",
-   "wait_hours": 0.0,
-   "wait_seconds": 0.0
   },
   {
    "action_href": null,
@@ -1021,7 +881,7 @@
    "ALERT_HOSTILE": 1,
    "ATTACK": 1,
    "BUILD": 12,
-   "BUILD_SHIP": 6,
+   "BUILD_SHIP": 2,
    "ESCAPE_FLIGHT": 1,
    "RESEARCH": 4,
    "SHIP": 1,
@@ -1029,16 +889,16 @@
    "WAIT_RESOURCES": 2
   },
   "by_planet_id": {
-   "20001": 15,
-   "20002": 10,
+   "20001": 14,
+   "20002": 7,
    "20003": 4
   },
   "by_priority": {
    "P0": 2,
-   "P2": 21,
+   "P2": 17,
    "P3": 6
   },
-  "executable_now": 18,
+  "executable_now": 15,
   "first_executable": {
    "kind": "BUILD",
    "planet_id": 20002,
@@ -1046,6 +906,6 @@
    "target_level": 1,
    "target_name": "Research lab"
   },
-  "total": 29
+  "total": 25
  }
 }

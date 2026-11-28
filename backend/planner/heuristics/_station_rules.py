@@ -30,6 +30,7 @@ from backend.planner.heuristics._common import _safe_strategy_float, _safe_strat
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 from backend.planner.heuristics._hub_lender_pool import hub_loan_locked_resources, resolve_now_ts
 from backend.planner.heuristics._raid_cargo import _planet_next_build_reserve
+from backend.planner.heuristics._station_combat import owned_combat_total, planet_has_combat_garrison
 from backend.planner.heuristics._transport_helpers import _collect_p01_reserved_by_planet
 from backend.planner.heuristics._types import FLEET_BASE
 
@@ -46,11 +47,11 @@ STATION_COMBAT_KEYS: tuple[str, ...] = (*STATION_COMBAT_KEYS_NO_STARBASE, "s16")
 
 def station_combat_keys(cfg: StrategyConfig | None = None) -> tuple[str, ...]:
     """Return combat hull keys eligible for one-way ``STATION`` deployments."""
-    return (
-        STATION_COMBAT_KEYS
-        if (cfg is not None and bool(getattr(cfg, "starbases_fly_missions", False)))
-        else STATION_COMBAT_KEYS_NO_STARBASE
-    )
+    combat_on = cfg is not None and bool(getattr(cfg, "station_combat_hulls_enabled", False))
+    s16_on = cfg is not None and bool(getattr(cfg, "starbases_fly_missions", False))
+    if combat_on:
+        return STATION_COMBAT_KEYS if s16_on else STATION_COMBAT_KEYS_NO_STARBASE
+    return ("s16",) if s16_on else ()
 
 
 def planet_rec_count(planet: PlanetState) -> int:
@@ -361,8 +362,10 @@ __all__ = [
     "has_recycler_work",
     "has_stock_to_ship_without_hull",
     "inbound_station_s11",
+    "owned_combat_total",
     "owned_recyclers",
     "planet_combat_total",
+    "planet_has_combat_garrison",
     "planet_rec_count",
     "round_trip_inflight_s11",
     "station_combat_keys",

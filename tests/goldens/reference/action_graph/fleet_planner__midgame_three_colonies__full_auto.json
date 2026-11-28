@@ -3,7 +3,7 @@
  "edges": [
   {
    "id": "edge_fleet_0_fleet_3",
-   "label": "P0 escape flight precedes Spy probe",
+   "label": "P0 escape flight precedes Colony ship",
    "primary_type": "priority_gate",
    "source": "fleet_0",
    "target": "fleet_3",
@@ -23,23 +23,14 @@
    ]
   },
   {
-   "id": "edge_fleet_2_fleet_6",
-   "label": "Dispatch sequence #2 -> #6",
-   "primary_type": "execution_order",
-   "source": "fleet_2",
-   "target": "fleet_6",
-   "types": [
-    "execution_order"
-   ]
-  },
-  {
-   "id": "edge_fleet_2_fleet_8",
+   "id": "edge_fleet_2_fleet_5",
    "label": "Colony fleet dispatch order (03:120:11)",
    "primary_type": "queue_order",
    "source": "fleet_2",
-   "target": "fleet_8",
+   "target": "fleet_5",
    "types": [
-    "queue_order"
+    "queue_order",
+    "execution_order"
    ]
   },
   {
@@ -51,58 +42,6 @@
    "types": [
     "queue_order",
     "execution_order"
-   ]
-  },
-  {
-   "id": "edge_fleet_4_fleet_5",
-   "label": "Weapons factory queue (03:120:07)",
-   "primary_type": "queue_order",
-   "source": "fleet_4",
-   "target": "fleet_5",
-   "types": [
-    "queue_order",
-    "execution_order"
-   ]
-  },
-  {
-   "id": "edge_fleet_6_fleet_7",
-   "label": "Weapons factory queue (03:120:11)",
-   "primary_type": "queue_order",
-   "source": "fleet_6",
-   "target": "fleet_7",
-   "types": [
-    "queue_order",
-    "execution_order"
-   ]
-  },
-  {
-   "id": "edge_fleet_6_fleet_8",
-   "label": "Supplies Small transport for attack",
-   "primary_type": "prerequisite",
-   "source": "fleet_6",
-   "target": "fleet_8",
-   "types": [
-    "prerequisite"
-   ]
-  },
-  {
-   "id": "edge_fleet_7_fleet_8",
-   "label": "Dispatch sequence #7 -> #8",
-   "primary_type": "execution_order",
-   "source": "fleet_7",
-   "target": "fleet_8",
-   "types": [
-    "execution_order"
-   ]
-  },
-  {
-   "id": "edge_fleet_7_fleet_9",
-   "label": "Weapons factory queue (03:120:11)",
-   "primary_type": "queue_order",
-   "source": "fleet_7",
-   "target": "fleet_9",
-   "types": [
-    "queue_order"
    ]
   }
  ],
@@ -132,7 +71,7 @@
    "fleet_slots_used": 0,
    "id": "lane:planet:20001",
    "label": "Golden Prime [03:120:07]",
-   "node_count": 5,
+   "node_count": 4,
    "planet_id": 20001,
    "planet_type": "normal",
    "scope": "planet"
@@ -147,7 +86,7 @@
    "fleet_slots_used": 0,
    "id": "lane:planet:20002",
    "label": "Golden Forge [03:120:11]",
-   "node_count": 5,
+   "node_count": 2,
    "planet_id": 20002,
    "planet_type": "normal",
    "scope": "planet"
@@ -279,7 +218,7 @@
    },
    "mission_kind": "TRANSPORT",
    "order_index": 2,
-   "out_degree": 2,
+   "out_degree": 1,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
    "planet_name": "Golden Forge",
@@ -298,13 +237,13 @@
   {
    "category": "shipyard",
    "cost": {
-    "kryptonite": 3000,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 200
+    "kryptonite": 15000,
+    "metal": 20000,
+    "pig_iron": 10000,
+    "spice": 8000
    },
-   "duration_seconds": 8.0,
-   "duration_text": "8s",
+   "duration_seconds": 640.0,
+   "duration_text": "10m 40s",
    "eta_bottleneck": null,
    "exec_rank": 2,
    "executable_now": true,
@@ -326,54 +265,12 @@
    "planet_id": 20001,
    "planet_name": "Golden Prime",
    "priority": "P2",
-   "reason": "Fleet build target (8/10 Spy probe)",
-   "status": "ready",
-   "target_id": 10,
-   "target_level": 1,
-   "target_name": "Spy probe",
-   "topological_layer": 2,
-   "total_eta": "1m",
-   "total_seconds": 8.0,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
-   "category": "shipyard",
-   "cost": {
-    "kryptonite": 15000,
-    "metal": 20000,
-    "pig_iron": 10000,
-    "spice": 8000
-   },
-   "duration_seconds": 640.0,
-   "duration_text": "10m 40s",
-   "eta_bottleneck": null,
-   "exec_rank": 3,
-   "executable_now": true,
-   "id": "fleet_4",
-   "in_degree": 1,
-   "in_flight": false,
-   "kind": "BUILD_SHIP",
-   "lane_id": "lane:planet:20001",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "mission_kind": "BUILD_SHIP",
-   "order_index": 4,
-   "out_degree": 1,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
-   "priority": "P2",
    "reason": "Fleet build target (0/1 Colony ship)",
    "status": "ready",
    "target_id": 8,
    "target_level": 1,
    "target_name": "Colony ship",
-   "topological_layer": 3,
+   "topological_layer": 2,
    "total_eta": "11m",
    "total_seconds": 640.0,
    "wait_eta": "Ready",
@@ -390,9 +287,9 @@
    "duration_seconds": 253.33,
    "duration_text": "4m 13s",
    "eta_bottleneck": null,
-   "exec_rank": 4,
+   "exec_rank": 3,
    "executable_now": true,
-   "id": "fleet_5",
+   "id": "fleet_4",
    "in_degree": 1,
    "in_flight": false,
    "kind": "BUILD_SHIP",
@@ -404,7 +301,7 @@
     "spice": 0
    },
    "mission_kind": "BUILD_SHIP",
-   "order_index": 5,
+   "order_index": 4,
    "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -415,93 +312,9 @@
    "target_id": 11,
    "target_level": 1,
    "target_name": "Recycler",
-   "topological_layer": 4,
+   "topological_layer": 3,
    "total_eta": "4m",
    "total_seconds": 253.33,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
-   "category": "shipyard",
-   "cost": {
-    "kryptonite": 3000,
-    "metal": 3000,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "duration_seconds": 170.0,
-   "duration_text": "2m 50s",
-   "eta_bottleneck": null,
-   "exec_rank": 5,
-   "executable_now": true,
-   "id": "fleet_6",
-   "in_degree": 1,
-   "in_flight": false,
-   "kind": "BUILD_SHIP",
-   "lane_id": "lane:planet:20002",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "mission_kind": "BUILD_SHIP",
-   "order_index": 6,
-   "out_degree": 2,
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "planet_name": "Golden Forge",
-   "priority": "P2",
-   "reason": "Fleet build target (3/6 Small transport)",
-   "status": "ready",
-   "target_id": 1,
-   "target_level": 1,
-   "target_name": "Small transport",
-   "topological_layer": 1,
-   "total_eta": "3m",
-   "total_seconds": 170.0,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
-   "category": "shipyard",
-   "cost": {
-    "kryptonite": 3000,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 200
-   },
-   "duration_seconds": 20.0,
-   "duration_text": "20s",
-   "eta_bottleneck": null,
-   "exec_rank": 6,
-   "executable_now": true,
-   "id": "fleet_7",
-   "in_degree": 1,
-   "in_flight": false,
-   "kind": "BUILD_SHIP",
-   "lane_id": "lane:planet:20002",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "mission_kind": "BUILD_SHIP",
-   "order_index": 7,
-   "out_degree": 2,
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "planet_name": "Golden Forge",
-   "priority": "P2",
-   "reason": "Fleet build target (2/10 Spy probe)",
-   "status": "ready",
-   "target_id": 10,
-   "target_level": 1,
-   "target_name": "Spy probe",
-   "topological_layer": 2,
-   "total_eta": "1m",
-   "total_seconds": 20.0,
    "wait_eta": "Ready",
    "wait_seconds": 0.0
   },
@@ -516,10 +329,10 @@
    "duration_seconds": 0.0,
    "duration_text": "Instant",
    "eta_bottleneck": null,
-   "exec_rank": 7,
+   "exec_rank": 4,
    "executable_now": true,
-   "id": "fleet_8",
-   "in_degree": 3,
+   "id": "fleet_5",
+   "in_degree": 1,
    "in_flight": false,
    "kind": "ATTACK",
    "lane_id": "lane:planet:20002",
@@ -530,7 +343,7 @@
     "spice": 0
    },
    "mission_kind": "ATTACK",
-   "order_index": 8,
+   "order_index": 5,
    "out_degree": 0,
    "planet_coords": "03:120:11",
    "planet_id": 20002,
@@ -541,51 +354,9 @@
    "target_id": null,
    "target_level": null,
    "target_name": "03:120:03 (DormantOne)",
-   "topological_layer": 3,
+   "topological_layer": 1,
    "total_eta": "Ready",
    "total_seconds": 0.0,
-   "wait_eta": "Ready",
-   "wait_seconds": 0.0
-  },
-  {
-   "category": "shipyard",
-   "cost": {
-    "kryptonite": 2000,
-    "metal": 4000,
-    "pig_iron": 0,
-    "spice": 100
-   },
-   "duration_seconds": 213.33,
-   "duration_text": "3m 33s",
-   "eta_bottleneck": null,
-   "exec_rank": null,
-   "executable_now": false,
-   "id": "fleet_9",
-   "in_degree": 1,
-   "in_flight": false,
-   "kind": "BUILD_SHIP",
-   "lane_id": "lane:planet:20002",
-   "missing": {
-    "kryptonite": 0,
-    "metal": 0,
-    "pig_iron": 0,
-    "spice": 0
-   },
-   "mission_kind": "BUILD_SHIP",
-   "order_index": 9,
-   "out_degree": 0,
-   "planet_coords": "03:120:11",
-   "planet_id": 20002,
-   "planet_name": "Golden Forge",
-   "priority": "P2",
-   "reason": "Fleet build target (0/12 Small fighter)",
-   "status": "queued",
-   "target_id": 4,
-   "target_level": 1,
-   "target_name": "Small fighter",
-   "topological_layer": 3,
-   "total_eta": "4m",
-   "total_seconds": 213.33,
    "wait_eta": "Ready",
    "wait_seconds": 0.0
   },
@@ -602,7 +373,7 @@
    "eta_bottleneck": null,
    "exec_rank": null,
    "executable_now": false,
-   "id": "fleet_10",
+   "id": "fleet_6",
    "in_degree": 0,
    "in_flight": false,
    "kind": "RESEARCH",
@@ -614,7 +385,7 @@
     "spice": 0
    },
    "mission_kind": "RESEARCH",
-   "order_index": 10,
+   "order_index": 6,
    "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
@@ -652,7 +423,7 @@
    "planet_name": "Golden Prime",
    "planet_type": "normal",
    "planned_fleet_count": 1,
-   "planned_shipyard_count": 3,
+   "planned_shipyard_count": 2,
    "reserved_spy_slots": 1,
    "solar_cells": 0,
    "spy_reserved_slots_only": false,
@@ -674,7 +445,7 @@
    "planet_name": "Golden Forge",
    "planet_type": "normal",
    "planned_fleet_count": 2,
-   "planned_shipyard_count": 3,
+   "planned_shipyard_count": 0,
    "reserved_spy_slots": 1,
    "solar_cells": 0,
    "spy_reserved_slots_only": false,
@@ -707,15 +478,13 @@
   "active_lane_count": 3,
   "blocked_count": 1,
   "by_edge_type": {
-   "execution_order": 2,
-   "prerequisite": 1,
    "priority_gate": 2,
-   "queue_order": 5
+   "queue_order": 2
   },
   "by_kind": {
    "ALERT_HOSTILE": 1,
    "ATTACK": 1,
-   "BUILD_SHIP": 6,
+   "BUILD_SHIP": 2,
    "ESCAPE_FLIGHT": 1,
    "RESEARCH": 1,
    "TRANSPORT": 1
@@ -723,21 +492,21 @@
   "by_priority": {
    "P0": 2,
    "P1": 1,
-   "P2": 7,
+   "P2": 3,
    "P3": 1
   },
   "critical_path_eta": "10m 40s",
   "critical_path_seconds": 640.0,
   "in_flight_count": 0,
   "lane_count": 4,
-  "max_layer": 4,
+  "max_layer": 3,
   "planned_fleet_actions": 4,
   "planned_research_actions": 1,
-  "planned_shipyard_actions": 6,
-  "queued_count": 2,
-  "ready_count": 8,
-  "total_edges": 10,
-  "total_nodes": 11,
+  "planned_shipyard_actions": 2,
+  "queued_count": 1,
+  "ready_count": 5,
+  "total_edges": 4,
+  "total_nodes": 7,
   "total_slots_available": 9,
   "total_slots_max": 9,
   "total_slots_used": 0,

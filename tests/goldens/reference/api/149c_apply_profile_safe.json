@@ -154,6 +154,7 @@
    "starbase_station_to_hub_enabled": true,
    "starbase_value_enabled": true,
    "starbases_fly_missions": false,
+   "station_combat_hulls_enabled": false,
    "storage_warn_ratio": 0.85,
    "strategic_sweep_budget": 50,
    "strategic_sweep_min_interval_minutes": 60,
