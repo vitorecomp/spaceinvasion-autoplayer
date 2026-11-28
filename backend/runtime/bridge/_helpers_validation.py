@@ -94,6 +94,7 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "transport_dispatch_delay_minutes": (0.0, 1440.0),
     "research_urplasma_lab_share": (0.0, 1.0),
     "research_max_idle_minutes": (0.0, 1440.0),
+    "research_lab_upgrade_defer_hours": (0.0, 168.0),
 }
 
 _CONFIG_BOOL_KEYS: tuple[str, ...] = (

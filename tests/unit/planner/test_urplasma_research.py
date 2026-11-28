@@ -826,3 +826,235 @@ def test_idle_lab_starts_against_build_reserve_and_hub_lender_respects_waiting_r
     # Waiting Mining 14 needs 8.192M Pig and 4.096M K -> 5.8M Pig and 2.9M K on Hub are 100% reserved (no Pig/K loans).
     assert not any(a.planet_id == 101 and (a.cost.pig_iron > 0 or a.cost.kryptonite > 0) for a in loans)
     _ = summarize_hub_lender(st_lend, cfg_lend, actions=[], now_ts=_BASE_TS)
+
+
+def test_exact_987_live_shape_remote_active_planet_empty_offers_executable_now() -> None:
+    """Exact #987 shape: lab idle, active_planet=colony, research_offers=() -> RESEARCH executable_now=True."""
+    from dataclasses import replace as dc_replace
+    from backend.planner.ai.live_reconcile import reconcile_live_ai_actions
+
+    hub = PlanetState(
+        planet_id=12476,
+        name="#PP Planet",
+        coords="02:380:12",
+        planet_type="normal",
+        temperature=31,
+        fields_used=227,
+        fields_max=254,
+        resources=Resources(8_240_312, 1_632_119, 7_937_653, 94_922_840),
+        storage=Resources(112_640_000, 51_200_000, 102_400_000, 25_600_000),
+        energy=EnergyBalance(22643, 19383),
+        buildings={"b1": 30, "b2": 26, "b3": 28, "b4": 21, "b5": 30, "b8": 13, "b9": 13, "b10": 14},
+    )
+    colony = PlanetState(
+        planet_id=12487,
+        name="#GG Planet",
+        coords="02:381:07",
+        planet_type="normal",
+        temperature=20,
+        fields_used=120,
+        fields_max=240,
+        resources=Resources(2_002_823, 344_111, 4_270_069, 1_233_841),
+        storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+        energy=EnergyBalance(5000, 4000),
+        buildings={"b1": 24, "b2": 24, "b3": 20, "b4": 20, "b8": 1, "b10": 10},
+    )
+    st_987 = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Commander",
+        active_planet_id=12487,
+        planets=(hub, colony),
+        researches={
+            "r1": 13,
+            "r2": 12,
+            "r3": 8,
+            "r4": 11,
+            "r5": 11,
+            "r6": 10,
+            "r7": 12,
+            "r8": 0,
+            "r9": 4,
+            "r10": 5,
+            "r13": 10,
+            "r14": 6,
+            "r15": 2,
+        },
+        research_offers=(),
+        active_queues=(),
+        timestamp=_BASE_TS,
+        speedup_factor=16.0,
+    )
+    cfg = StrategyConfig(planner_mode="ai_planner", research_urplasma_lab_share=0.30, allow_multi_planet=True)
+    co_rows = [{"key": "r1", "name": "Mining technology", "planned_level": 14, "set_by": "horizon optimizer"}]
+    ledger = {"target_share": 0.30, "u_seconds": 0.0, "r_seconds": 10351.8}
+    plan_res = {
+        "steps": [
+            {
+                "seq": 11,
+                "kind": "BUILD",
+                "entity_key": "b8",
+                "planet_id": 12476,
+                "planet_coords": "02:380:12",
+                "target_level": 14,
+                "finish_sec": 3_600.0,
+            },
+            {
+                "seq": 66,
+                "kind": "RESEARCH",
+                "entity_key": "r1",
+                "entity_name": "Mining technology",
+                "target_level": 14,
+                "planet_id": 0,
+                "planet_coords": "account",
+            },
+        ]
+    }
+    acts, _ = reconcile_live_ai_actions(
+        st_987,
+        plan_res,
+        cfg,
+        planned_research_rows=co_rows,
+        urplasma_lab_ledger=ledger,
+        now_ts=_BASE_TS,
+    )
+    res_acts = [a for a in acts if a.kind == "RESEARCH"]
+    assert len(res_acts) == 1
+    assert res_acts[0].planet_id == 12476
+    assert res_acts[0].target_id == 5  # Diffusion engine L12
+    assert res_acts[0].target_level == 12
+    assert res_acts[0].executable_now is True
+
+    # Stale cached offer on active lab planet (can_research=False while pad can pay & lab idle) stays executable!
+    stale_off = ResearchOffer(
+        research_id=5,
+        research_key="r5",
+        name="Diffusion engine",
+        current_level=11,
+        target_level=12,
+        cost=Resources(0, 614_400, 614_400, 409_600),
+        can_research=False,
+        status_text="Not enough resources",
+        research_href=None,
+    )
+    st_stale = dc_replace(st_987, active_planet_id=12476, research_offers=(stale_off,))
+    act_stale, _ = plan_balanced_lab_research(
+        st_stale,
+        cfg,
+        planned_research_rows=co_rows,
+        urplasma_lab_ledger=ledger,
+        ai_plan_result=plan_res,
+        now_ts=_BASE_TS,
+    )
+    assert act_stale is not None and act_stale.target_id == 5 and act_stale.executable_now is True
+
+    # With allow_multi_planet=False on remote colony, remote lab cannot be switched to -> executable_now=False.
+    cfg_single = StrategyConfig(research_urplasma_lab_share=0.30, allow_multi_planet=False)
+    act_single, _ = plan_balanced_lab_research(
+        st_987,
+        cfg_single,
+        planned_research_rows=co_rows,
+        urplasma_lab_ledger=ledger,
+        ai_plan_result=plan_res,
+        now_ts=_BASE_TS,
+    )
+    assert act_single is not None and act_single.executable_now is False
+
+
+def test_long_research_over_100d_cliff_deferred_for_scheduled_lab_upgrade() -> None:
+    """When Mining 14 (>100d cliff) ranks #1 ahead of shorter Rocket 12 and Lab 14 arrives <=24h, run Rocket 12 first."""
+    from dataclasses import replace as dc_replace
+
+    st = _hub_state(
+        b8=13,
+        researches={
+            "r1": 13,
+            "r2": 12,
+            "r3": 8,
+            "r4": 11,
+            "r5": 15,
+            "r6": 10,
+            "r7": 12,
+            "r10": 5,
+            "r13": 10,
+            "r14": 6,
+            "r15": 2,
+        },
+        res=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+        include_offer_16=False,
+    )
+    co_rows = [{"key": "r1", "name": "Mining technology", "planned_level": 14, "set_by": "horizon optimizer"}]
+    ai_plan_22h = {
+        "summary": {"live_snapshot_ts": _BASE_TS},
+        "steps": [
+            {
+                "seq": 11,
+                "kind": "BUILD",
+                "entity_key": "b8",
+                "planet_id": 101,
+                "planet_coords": "02:380:12",
+                "target_level": 14,
+                "finish_sec": 3.7 * 3600.0,
+            },
+            {
+                "seq": 42,
+                "kind": "BUILD",
+                "entity_key": "b8",
+                "planet_id": 101,
+                "planet_coords": "02:380:12",
+                "target_level": 16,
+                "finish_sec": 22.2 * 3600.0,
+            },
+        ],
+    }
+    cfg_defer = StrategyConfig(research_urplasma_lab_share=0.0, research_lab_upgrade_defer_hours=24.0)
+    act_def, meta_def = plan_balanced_lab_research(
+        st, cfg_defer, planned_research_rows=co_rows, ai_plan_result=ai_plan_22h, now_ts=_BASE_TS
+    )
+    assert act_def is not None and act_def.target_id == 4 and act_def.target_level == 12
+    assert "deferred for Lab upgrade" in str(meta_def["decision"])
+
+    # Also works when Research lab L14 is actively constructing in active_queues within N hours (even without AI plan).
+    st_active_b8 = dc_replace(
+        st,
+        active_queues=(
+            QueueJob(
+                category="building",
+                name="Research lab (Level 14)",
+                building_id=8,
+                target_level=14,
+                finish_ts=_BASE_TS + 5000.0,
+                origin_coords="02:380:12",
+            ),
+        ),
+    )
+    act_q_def, _ = plan_balanced_lab_research(
+        st_active_b8, cfg_defer, planned_research_rows=co_rows, ai_plan_result=None, now_ts=_BASE_TS
+    )
+    assert act_q_def is not None and act_q_def.target_id == 4 and act_q_def.target_level == 12
+
+    # Disabled when defer setting is 0h or when the next lab upgrade is beyond 24h -> Mining 14 starts.
+    cfg_zero = StrategyConfig(research_urplasma_lab_share=0.0, research_lab_upgrade_defer_hours=0.0)
+    act_no_def, _ = plan_balanced_lab_research(
+        st, cfg_zero, planned_research_rows=co_rows, ai_plan_result=ai_plan_22h, now_ts=_BASE_TS
+    )
+    assert act_no_def is not None and act_no_def.target_id == 1 and act_no_def.target_level == 14
+
+    ai_plan_far = {
+        "summary": {"live_snapshot_ts": _BASE_TS},
+        "steps": [
+            {
+                "seq": 11,
+                "kind": "BUILD",
+                "entity_key": "b8",
+                "planet_id": 101,
+                "planet_coords": "02:380:12",
+                "target_level": 14,
+                "finish_sec": 30.0 * 3600.0,
+            }
+        ],
+    }
+    act_far, _ = plan_balanced_lab_research(
+        st, cfg_defer, planned_research_rows=co_rows, ai_plan_result=ai_plan_far, now_ts=_BASE_TS
+    )
+    assert act_far is not None and act_far.target_id == 1 and act_far.target_level == 14

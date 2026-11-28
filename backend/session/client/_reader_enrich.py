@@ -14,12 +14,12 @@ from selenium.webdriver.support.ui import Select
 from backend.core.model import normalize_planet_type
 from backend.parsing.models import GameState, PlanetState, QueueJob, ResearchOffer, TutorialStatus
 from backend.parsing.pages import (
+    build_active_research_queue_jobs,
     parse_building_queue,
     parse_building_upgrades,
     parse_buildings_page,
     parse_economy_rates,
     parse_research_page,
-    parse_research_queue_timer,
     parse_unit_factory_page,
 )
 from backend.parsing.tutorial import parse_tutorial_from_home
@@ -281,26 +281,7 @@ def enrich_research(
     research_offers = parse_research_page(r_html, state.researches)
     active_res = [o for o in research_offers if o.active]
     if active_res:
-        r_rem_txt, r_rem_s, r_fin_ts, r_det = parse_research_queue_timer(r_html)
-        prev_home_res = next((q for q in merged_queues if q.category == "research"), None)
-        if r_fin_ts is None and prev_home_res is not None:
-            r_rem_txt = r_rem_txt or prev_home_res.remaining_text
-            r_rem_s = prev_home_res.remaining_seconds
-            r_fin_ts = prev_home_res.finish_ts
-            r_det = r_det or prev_home_res.detail
-        res_jobs = [
-            QueueJob(
-                category="research",
-                name=o.name,
-                target_level=o.target_level,
-                remaining_text=r_rem_txt,
-                remaining_seconds=r_rem_s,
-                finish_ts=r_fin_ts,
-                queue_slot=1,
-                detail=r_det or "Researching",
-            )
-            for o in active_res
-        ]
+        res_jobs = build_active_research_queue_jobs(r_html, active_res, merged_queues)
         merged_queues = [q for q in merged_queues if q.category != "research"] + res_jobs
     elif research_offers:
         merged_queues = [q for q in merged_queues if q.category != "research"]

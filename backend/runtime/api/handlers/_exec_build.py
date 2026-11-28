@@ -209,7 +209,12 @@ def _cmd_research(bridge: BrowserBridgeFacade, params: ResearchParams) -> dict[s
                 or (
                     cached_st is not None
                     and not res_busy_cached
-                    and (not cached_st.research_offers or not any(o.research_href for o in cached_st.research_offers))
+                    and (
+                        not cached_st.research_offers
+                        or not any(o.research_href for o in cached_st.research_offers)
+                        or any(o.active for o in cached_st.research_offers)
+                        or (target_p is not None and cached_st.active_planet_id != int(target_p.planet_id))
+                    )
                 )
             )
         )

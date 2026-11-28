@@ -17,6 +17,7 @@ from backend.planner.urplasma_research import (
 )
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
+from backend.runtime.bridge._planner_jobs_state import get_active_ai_planner
 from backend.runtime.bridge._urplasma_ledger import (
     URPLASMA_STATUS_META_KEY,
     compute_busy_delta,
@@ -314,6 +315,9 @@ def get_urplasma_dashboard_status(
     rem_s = round(max(0.0, fin_ts - eff_now), 1) if (is_active and fin_ts is not None) else None
 
     co_rows = get_active_co_planned_research_rows(ctx) if state is not None else []
+    active_ai = get_active_ai_planner(ctx) if state is not None else None
+    raw_ai_res = active_ai.get("result") if isinstance(active_ai, Mapping) else None
+    ai_res: Mapping[str, object] | None = raw_ai_res if isinstance(raw_ai_res, Mapping) else None
     next_act, meta = (
         plan_balanced_lab_research(
             state,
@@ -321,6 +325,7 @@ def get_urplasma_dashboard_status(
             planned_research_rows=co_rows,
             urplasma_lab_ledger=ledger,
             space_pass_status=space_pass_status,
+            ai_plan_result=ai_res,
             now_ts=eff_now,
         )
         if state is not None

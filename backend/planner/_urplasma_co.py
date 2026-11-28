@@ -11,9 +11,11 @@ from backend.core.hostile_alerts import resolve_starbase_hub_planet_id
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.planner import research_program
 from backend.planner.research_queue import (
+    DEFAULT_LAB_UPGRADE_DEFER_HOURS,
     DEFAULT_MAX_IDLE_MINUTES,
     ResearchQueueEntry,
     build_research_queue,
+    next_planned_lab_upgrade_eta_seconds,
     research_value,
     select_normal_research_candidate,
 )
@@ -134,7 +136,6 @@ def select_valued_normal_research_action(
     now_ts: float | None = None,
 ) -> tuple[PlannedAction, float, str] | None:
     """Return best startable normal research `(action, dur_s, label)` via queue + detour rule."""
-    _ = ai_plan_result
     queue = build_research_queue(
         state,
         config,
@@ -145,9 +146,20 @@ def select_valued_normal_research_action(
     if min_duration_seconds > 0.0:
         queue = [e for e in queue if e.lab_seconds >= min_duration_seconds]
     max_idle_m = getattr(config, "research_max_idle_minutes", DEFAULT_MAX_IDLE_MINUTES)
+    defer_h = max(
+        0.0,
+        coerce_finite_float(
+            getattr(config, "research_lab_upgrade_defer_hours", DEFAULT_LAB_UPGRADE_DEFER_HOURS),
+            DEFAULT_LAB_UPGRADE_DEFER_HOURS,
+        ),
+    )
+    next_lab_eta_s = next_planned_lab_upgrade_eta_seconds(state, lab_planet, ai_plan_result, now_ts=now_ts)
     picked, _blocker, _wait_s, pick_why = select_normal_research_candidate(
         queue,
         max_idle_minutes=float(max_idle_m if max_idle_m is not None else DEFAULT_MAX_IDLE_MINUTES),
+        next_higher_lab_eta_s=next_lab_eta_s,
+        lab_upgrade_defer_hours=defer_h,
+        now_ts=now_ts,
     )
     if picked is None:
         return None
