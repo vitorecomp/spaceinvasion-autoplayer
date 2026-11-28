@@ -7,8 +7,10 @@ from dataclasses import replace
 import re
 from typing import TypeVar
 
+from backend.core.action_priority import extract_yardstick_r_hi_floor, is_high_value_recycle
 from backend.core.escape_recall import build_recall_fleet_command_payload
 from backend.core.model import PlannedAction, Resources
+from backend.core.raid_slots import extract_slot_rph
 from backend.core.standing_save import is_standing_save_reason, parse_escape_ships_note, parse_escape_speed_note
 from backend.parsing.trade import decode_merchant_target_id
 from backend.runtime.commander._payloads_alien import build_alien_action_payload
@@ -289,40 +291,56 @@ def action_to_command_payload(action: PlannedActionCmdLike, *, dry_run: bool) ->
     return {"command": "plan", "dry_run": True}
 
 
-def _cmd_fleet_subrank(act: PlannedActionCmdLike) -> int:
+def _cmd_fleet_subrank(
+    act: PlannedActionCmdLike,
+    *,
+    state: object | None = None,
+    recycle_floor_rph: float | None = None,
+) -> tuple[int, int]:
     if act.priority == "P1":
         if act.kind == "ABANDON_COLONY":
-            return 0
+            return (0, 0)
         if act.kind == "SPECIALIZATION_SPEND":
-            return 1
+            return (1, 0)
         if act.kind == "SPY":
-            return 1 if "(free slot)" in safe_cmd_str(act.target_name).lower() else 2
+            return (1 if "(free slot)" in safe_cmd_str(act.target_name).lower() else 2, 0)
         if act.kind == "MERCHANT_TRADE":
-            return 3
+            return (3, 0)
         if act.kind == "TRANSPORT":
-            return 4
+            return (4, 0)
         if act.kind == "COLONIZE":
-            return 5
+            return (5, 0)
         if act.kind == "BUILD_SHIP" and "[Raid cargo target]" in safe_cmd_str(act.reason):
-            return 6
-        return 7
+            return (6, 0)
+        return (7, 0)
     if act.priority == "P2":
         if act.kind == "MERCHANT_TRADE":
-            return -1
+            return (-1, 0)
         if act.kind in ("CLAIM_TUTORIAL", "SPACE_PASS_CLAIM"):
-            return 0
+            return (0, 0)
         if act.kind == "SPY":
-            return 1
-        if act.kind == "ATTACK" and "[Large raid]" in safe_cmd_str(act.reason):
-            return 2
+            return (1, 0)
+        eff_floor = (
+            recycle_floor_rph
+            if recycle_floor_rph is not None
+            else (
+                extract_yardstick_r_hi_floor(state, act.planet_id)
+                if (state is not None and act.kind == "RECYCLE")
+                else None
+            )
+        )
+        if (act.kind == "ATTACK" and "[Large raid]" in safe_cmd_str(act.reason)) or is_high_value_recycle(
+            act, rph_floor=eff_floor
+        ):
+            return (2, -min(1_000_000_000, max(0, round(extract_slot_rph(act)))))
         if act.kind == "COLONIZE":
-            return 3
+            return (3, 0)
         if act.kind == "TRANSPORT":
-            return 4
+            return (4, 0)
         if act.kind == "STATION":
-            return 5
-        return 6
-    return 0
+            return (5, 0)
+        return (6, 0)
+    return (0, 0)
 
 
 def hold_busy_fleet_slots(
@@ -330,6 +348,8 @@ def hold_busy_fleet_slots(
     fleet_slot_cooldowns: Mapping[int, float] | None,
     *,
     re_sort_priority: bool = False,
+    state: object | None = None,
+    recycle_floor_rph: float | None = None,
 ) -> list[PlannedAction]:
     """Mark fleet dispatches on cooldown-busy planets non-executable and optionally re-sort."""
     if not fleet_slot_cooldowns or not actions:
@@ -373,7 +393,7 @@ def hold_busy_fleet_slots(
             key=lambda a: (
                 _PRIO_RANK.get(a.priority, 9),
                 -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
-                _cmd_fleet_subrank(a),
+                _cmd_fleet_subrank(a, state=state, recycle_floor_rph=recycle_floor_rph),
             )
         )
     return out
