@@ -11867,10 +11867,14 @@
      "last_placed_day": "",
      "last_placed_ids": [],
      "last_placed_ts": 0.0,
+     "next_upgrade_cost": null,
+     "next_upgrade_tier": null,
      "over_budget": 0,
      "points": null,
+     "synth_tier": null,
      "today_day_key": "2023-11-14",
      "total_placements": 0,
+     "upgrade_due": false,
      "used": null
     },
     "telemetry_summary": {
@@ -12788,10 +12792,14 @@
    "last_placed_day": "",
    "last_placed_ids": [],
    "last_placed_ts": 0.0,
+   "next_upgrade_cost": null,
+   "next_upgrade_tier": null,
    "over_budget": 0,
    "points": null,
+   "synth_tier": null,
    "today_day_key": "2023-11-14",
    "total_placements": 0,
+   "upgrade_due": false,
    "used": null
   },
   "teleporter": {

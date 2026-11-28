@@ -226,6 +226,7 @@ def _run_post_upgrade_placement(
             free=s.points.free,
             active_ids=list(s.active_ids),
             inactive_ids=list(s.inactive_ids),
+            synth_tier=s.points.synth,
             energy=s.energy,
             deleted=bool(s.points.deleted),
         )
@@ -258,7 +259,9 @@ def _run_post_upgrade_placement(
         executable_now=True,
     )
     executor = ctx.pick_executor(False)
-    place_res = executor.synth_ops.execute_place_nodes(live_client, state, planned, dry_run=False)
+    place_res = executor.synth_ops.execute_place_nodes(
+        live_client, state, planned, dry_run=False, allow_tier_upgrade=False
+    )
     synth_info = executor.last_synth_info
     record_synth_execution_outcome(
         bridge.record_synth_state_locked,

@@ -18,7 +18,6 @@ from backend.parsing import (
     parse_game_statistics,
     parse_home_metadata,
     parse_space_pass,
-    parse_synth_page,
     parse_universe_research_records,
 )
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
@@ -27,6 +26,7 @@ from backend.runtime.api.handlers._exec_nav_frames import (
     open_navigate_tool_subpage,
     resolve_navigate_action_source,
 )
+from backend.runtime.api.handlers._exec_synth import record_synth_nav_html
 from backend.runtime.api.validation import FieldBounds
 from backend.runtime.bridge._helpers import (
     ALLOWED_TOOL_SUBPAGES,
@@ -191,17 +191,7 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
             )
             ctx.invalidate_dashboard_cache()
     if html and action == "internalSynth":
-        synth_st = parse_synth_page(html)
-        if synth_st is not None:
-            bridge.record_synth_state_locked(
-                points=synth_st.points.points,
-                used=synth_st.points.used,
-                free=synth_st.points.free,
-                active_ids=synth_st.active_ids,
-                energy=synth_st.energy,
-                deleted=synth_st.points.deleted,
-            )
-            ctx.invalidate_dashboard_cache()
+        record_synth_nav_html(bridge, html)
     obs_nav_pid = _detect_nav_observed_planet(bridge, action, html)
     handled_econ = False
     if action == "internalEconomy":
