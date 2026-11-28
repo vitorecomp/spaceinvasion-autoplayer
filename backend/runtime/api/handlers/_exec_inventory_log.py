@@ -1,9 +1,13 @@
-"""Telemetry formatting, serialization, and PostgreSQL recording helpers for `inventory_inspect`."""
+"""Shared guards, serialization, cleanup, and telemetry helpers for Bonus Inventory handlers."""
 
 from __future__ import annotations
 
 import logging
+from typing import Protocol, runtime_checkable
 
+from backend.core.hostile_fast import has_active_hostile_attack
+from backend.core.redaction import redact_text
+from backend.parsing import redact_mission_panel_content, truncate_redacted_html
 from backend.parsing.inventory import (
     BonusInventoryPanelState,
     EcoOverviewTimers,
@@ -11,10 +15,110 @@ from backend.parsing.inventory import (
     InventoryStockSection,
 )
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
+from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
+from backend.runtime.bridge._hostile_lifecycle import get_carried_hostile_alerts, resolve_bridge_now_wall
+from backend.runtime.bridge.universe_guard import raise_if_automation_blocked
+from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._missions_cleanup import MissionPageCleanupResult
+from backend.session.limiter import RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
+GATE_EXCEPTIONS = (AntiBotChallengeError, SpaceInvasionAuthError, RateLimitError)
+
+
+@runtime_checkable
+class InventoryCleanupClient(Protocol):
+    """Post-inspect/post-activate `internalEconomy` cleanup and planet-switch verification surface."""
+
+    def cleanup_economy_inventory_page(self, *, preferred_planet_id: int | None = None) -> MissionPageCleanupResult: ...
+
+
+def ensure_inventory_allowed(bridge: BrowserBridgeFacade, *, command_name: str) -> None:
+    """Enforce pre-browser CAPTCHA, login, pause, and hostile-alert gates before Chrome work."""
+    ctx = bridge.ctx
+    raise_if_automation_blocked(ctx)
+    if bool(ctx.bot_control.get("login_blocked")):
+        msg = str(ctx.bot_control.get("login_message") or "").strip()
+        raise SpaceInvasionAuthError(msg or "Login gate is open; resolve authentication in the browser and retry.")
+    if bool(ctx.bot_control.get("paused")):
+        raise ApiRequestError(
+            f"Automation is paused; resume before running '{command_name}'.",
+            status_code=409,
+            error_code="automation_paused",
+        )
+    now_wall = resolve_bridge_now_wall(ctx, ctx.last_state)
+    has_active_attack = ctx.last_state is not None and has_active_hostile_attack(ctx.last_state, now_ts=now_wall)
+    if has_active_attack or bool(get_carried_hostile_alerts(ctx, ctx.last_state, now_ts=now_wall)):
+        raise ApiRequestError(
+            f"Hostile attack alert active; '{command_name}' is deferred until the threat clears.",
+            status_code=409,
+            error_code="hostile_alert_active",
+        )
+
+
+def safe_redacted_inventory_html(raw_html: str) -> str:
+    """Redact tokens/URLs and cap raw HTML fragment size for storage/telemetry."""
+    if not raw_html:
+        return ""
+    scrubbed = redact_mission_panel_content(raw_html).html or redact_text(raw_html)
+    return truncate_redacted_html(scrubbed, max_chars=32768)
+
+
+def run_inventory_finally_cleanup(
+    bridge: BrowserBridgeFacade,
+    live_client: object,
+    *,
+    preferred_pid: int | None,
+    caught_exc: BaseException | None,
+) -> tuple[MissionPageCleanupResult, BaseException | None]:
+    """Run ``cleanup_economy_inventory_page`` and sync observed active planet state."""
+    if isinstance(caught_exc, GATE_EXCEPTIONS):
+        res = MissionPageCleanupResult(
+            False, "skipped_gate", False, False, False, 0, preferred_pid, None, preferred_pid, type(caught_exc).__name__
+        )
+        return res, None
+    if isinstance(live_client, InventoryCleanupClient):
+        try:
+            res = live_client.cleanup_economy_inventory_page(preferred_planet_id=preferred_pid)
+        except GATE_EXCEPTIONS as gate_exc:
+            if bridge.ctx.last_state is not None:
+                bridge.state_cache.sync_observed_active_planet_state(
+                    bridge.ctx.last_state, obs_pid=preferred_pid, obs_confirmed=False
+                )
+            res = MissionPageCleanupResult(
+                False,
+                "cleanup_gate_interrupted",
+                False,
+                False,
+                False,
+                0,
+                preferred_pid,
+                None,
+                preferred_pid,
+                redact_text(f"{type(gate_exc).__name__}: {gate_exc}"),
+            )
+            return res, gate_exc
+        if bridge.ctx.last_state is not None:
+            bridge.state_cache.sync_observed_active_planet_state(
+                bridge.ctx.last_state,
+                obs_pid=res.final_planet_id,
+                obs_confirmed=bool(res.planet_switch_verified),
+            )
+        return res, None
+    res = MissionPageCleanupResult(
+        False,
+        "cleanup_unavailable",
+        False,
+        False,
+        False,
+        0,
+        preferred_pid,
+        None,
+        preferred_pid,
+        "Client lacks cleanup_economy_inventory_page.",
+    )
+    return res, None
 
 
 def serialize_eco_overview(eco: EcoOverviewTimers) -> dict[str, object]:
@@ -35,6 +139,7 @@ def serialize_inventory_row(row: InventoryItemRow) -> dict[str, object]:
     return sanitize_json_dict(
         {
             "kind": row.kind,
+            "subsection": row.subsection,
             "title": row.title,
             "factor": row.factor,
             "percent": row.percent,
@@ -43,6 +148,7 @@ def serialize_inventory_row(row: InventoryItemRow) -> dict[str, object]:
             "timer_text": row.timer_text,
             "control_text": row.control_text,
             "control_target": row.control_target,
+            "action_param": row.action_param,
             "at_max": bool(row.at_max),
             "raw_cells": list(row.raw_cells),
         }
@@ -242,9 +348,14 @@ def build_inventory_inspect_response(
 
 
 __all__ = [
+    "GATE_EXCEPTIONS",
+    "InventoryCleanupClient",
     "build_inventory_inspect_response",
+    "ensure_inventory_allowed",
     "format_inventory_outcome_message",
     "record_inventory_inspect_telemetry",
+    "run_inventory_finally_cleanup",
+    "safe_redacted_inventory_html",
     "serialize_eco_overview",
     "serialize_inventory_row",
     "serialize_inventory_section",

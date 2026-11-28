@@ -45,6 +45,7 @@ Generated automatically from `CommandRegistry`.
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
 | `home_check` | Yes | No | `HomeCheckParams` | Reload only internalHome once to check hostile alerts and active queues without full state sync. |
+| `inventory_activate` | Yes | Yes | `InventoryActivateParams` | Inspect or click 'activate' on one uniquely matched Bonus Inventory item in internalEconomy (#setting-multi; dry_run defaults to true). |
 | `inventory_inspect` | Yes | No | `InventoryInspectParams` | Read-only operator inspection of internalEconomy Bonus Inventory (#setting-multi stock & SI_TPL.ecoOverview timers; never clicks activation/conversion/use controls). |
 | `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
 | `merchant_trade` | Yes | Yes | `MerchantTradeParams` | Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade on internalTrade. |
@@ -521,6 +522,15 @@ Reload only internalHome once to check hostile alerts and active queues without 
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
+
+## `inventory_activate`
+
+Inspect or click 'activate' on one uniquely matched Bonus Inventory item in internalEconomy (#setting-multi; dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `item` | `str` | Yes | — | — |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `inventory_inspect`
 
