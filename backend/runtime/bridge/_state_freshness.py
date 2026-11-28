@@ -16,6 +16,12 @@ from backend.core.hostile_alerts import (
     is_hostile_attack_alert,
 )
 from backend.core.model import GameState
+from backend.core.research_queue_state import (
+    has_active_research_jobs,
+)
+from backend.core.research_queue_state import (
+    has_matured_research_queue as has_matured_research_queue_state,
+)
 from backend.planner import research_program
 from backend.planner._spy_safety_research import spy_safety_research_needed
 from backend.runtime.bridge._context import BridgeContext
@@ -175,12 +181,41 @@ def should_fetch_home_page(
     return age >= cooldown
 
 
+def has_matured_research_queue(state: GameState | None, *, now_wall: float) -> bool:
+    """Return True when any in-flight `research` queue job on `state` has reached its finish time."""
+    if state is None or now_wall <= 0.0:
+        return False
+    return has_matured_research_queue_state(state, now_ts=now_wall)
+
+
+def should_fetch_expired_research(
+    ctx: BridgeContext,
+    *,
+    now_mono: float,
+    now_wall: float | None = None,
+) -> int | None:
+    """Return lab `planet_id` when a cached research job has matured and offers/levels need re-read."""
+    st = ctx.last_state
+    if st is None or not ctx.strategy_config.allow_research:
+        return None
+    wall = resolve_bridge_now_wall(ctx, st, now_wall)
+    if not has_matured_research_queue(st, now_wall=wall):
+        return None
+    lab = research_program.select_lab_planet(st)
+    if lab is None or lab.building_level(8) < 1:
+        return None
+    if ctx.last_research_sync_at > 0.0 and (now_mono - ctx.last_research_sync_at) < 10.0:
+        return None
+    return int(lab.planet_id)
+
+
 def should_fetch_safety_research(ctx: BridgeContext, *, now_mono: float) -> int | None:
     """Return lab `planet_id` when idle lab needs `internalResearch` for Spy safety research (<=1/10m)."""
     st = ctx.last_state
     if st is None or not ctx.strategy_config.allow_research or st.research_offers:
         return None
-    if any(q.category == "research" for q in (st.active_queues or ())):
+    wall = resolve_bridge_now_wall(ctx, st)
+    if has_active_research_jobs(st.active_queues, ref_ts=wall):
         return None
     if not spy_safety_research_needed(st):
         return None
@@ -240,12 +275,14 @@ __all__ = [
     "HOME_STARBASE_REFRESH_COOLDOWN_SECONDS",
     "PLANET_REFRESH_COOLDOWN_SECONDS",
     "clear_planet_page_freshness",
+    "has_matured_research_queue",
     "home_refresh_cooldown_seconds",
     "hydrate_state_freshness",
     "is_planet_page_fresh",
     "note_planet_page_seen",
     "planet_last_page_at",
     "serialize_state_freshness",
+    "should_fetch_expired_research",
     "should_fetch_home_page",
     "should_fetch_planet_buildings",
     "should_fetch_safety_research",

@@ -19,7 +19,7 @@ from backend.runtime.bridge._hostile_watch import (
     record_hostile_watch_and_alerts,
     update_home_freshness_after_record,
 )
-from backend.runtime.bridge._state_freshness import should_fetch_home_page
+from backend.runtime.bridge._state_freshness import should_fetch_expired_research, should_fetch_home_page
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
@@ -160,7 +160,11 @@ class StateCacheService:
 
     def merge_cached_offers(self, state: GameState) -> GameState:
         """Carry forward cached offers from the previous state into `state`."""
-        return merge_cached_offers_into_state(self._ctx.last_state, state)
+        return merge_cached_offers_into_state(
+            self._ctx.last_state,
+            state,
+            now_ts=resolve_bridge_now_wall(self._ctx, state),
+        )
 
     def enrich_raid_targets(self, rows: Sequence[Mapping[str, object]]) -> tuple[dict[str, object], ...]:
         """Enrich raid target rows with combat stats and active target blocks."""
@@ -314,6 +318,8 @@ class StateCacheService:
             eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit = resolve_state_read_plan(
                 ctx, include_buildings=include_buildings, now=now
             )
+            expired_lab_pid = should_fetch_expired_research(ctx, now_mono=now) if need_research else None
+            eff_research_pid = safety_lab_pid if safety_lab_pid is not None else expired_lab_pid
             merged = self._fetch_live_state_locked(
                 include_buildings=eff_buildings,
                 include_home=eff_home,
@@ -321,7 +327,7 @@ class StateCacheService:
                 need_shipyard=need_shipyard,
                 fast_resume=fast_resume,
                 post_gate_permit=permit,
-                research_planet_id=safety_lab_pid if need_research else None,
+                research_planet_id=eff_research_pid if need_research else None,
             )
             state_resp = self._serialize_enriched_state(merged)
         if self._on_maybe_trigger_ai_drift_replan is not None:

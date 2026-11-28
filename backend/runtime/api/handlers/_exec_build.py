@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import math
+import time
 
 from backend.core import catalog as game_data
 from backend.core.model import GameState, PlannedAction, normalize_planet_type
+from backend.core.research_queue_state import is_research_slot_busy
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.registry import CommandRegistry
@@ -182,7 +184,7 @@ def _cmd_research(bridge: BrowserBridgeFacade, params: ResearchParams) -> dict[s
         assert rid is not None
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
         cached_st = bridge.ctx.last_state
-        res_busy_cached = cached_st is not None and any(q.category == "research" for q in cached_st.active_queues)
+        res_busy_cached = cached_st is not None and is_research_slot_busy(cached_st, now_ts=time.time())
         target_p = (
             next((p for p in cached_st.planets if int(p.planet_id) == pid), None)
             if (cached_st is not None and pid is not None)

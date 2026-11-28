@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import json
 import re
 
+from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.model import BUILDING_ID_BY_NAME, Resources
 from backend.planner.ai._protocols import (
@@ -290,3 +291,22 @@ def coerce_resources_obj(raw: object) -> Resources:
             spice=max(0, coerce_int(raw.get("spice"), 0)),
         )
     return Resources()
+
+
+def resolve_research_job_key_and_target(
+    raw_name: str,
+    raw_target: object,
+    name_to_rkey: Mapping[str, str],
+    researches: Mapping[str, int],
+) -> tuple[str | None, int, int]:
+    """Parse ``(rkey, current_level, target_level)`` for a research queue job."""
+    clean = re.sub(r"\b(?:level|lvl|l)\s*\d+\b", "", TIMER_RE.sub("", re.sub(r"\(.*?\)", "", raw_name)), flags=re.I)
+    rkey = name_to_rkey.get(game_data.normalize_unit_key(clean.strip()))
+    if not rkey or rkey not in game_data.RESEARCH_BY_ID:
+        return None, 0, 0
+    cur = max(0, int(researches.get(rkey, 0) or 0))
+    tgt = coerce_optional_int(raw_target, None)
+    if tgt is None or tgt <= cur:
+        m_lvl = LEVEL_RE.search(raw_name)
+        tgt = max(cur + 1, int(m_lvl.group(1))) if m_lvl else (cur + 1)
+    return rkey, cur, int(tgt)

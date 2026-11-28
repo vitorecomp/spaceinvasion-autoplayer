@@ -266,22 +266,22 @@ def _reconcile_program_research(
     in_flight_research: Mapping[str, int],
     lab_planet: PlanetLike | None,
     actions: list[PlannedAction],
+    now_ts: float | None = None,
 ) -> bool:
     if prog_active:
-        if (
-            prog_action := research_program.plan_program_research_action(
-                state,
-                config,
-                research_queue_busy=research_queue_busy or bool(in_flight_research),
-                lab_planet=lab_planet,
-            )
-        ) is not None:
+        prog_action = research_program.plan_program_research_action(
+            state,
+            config,
+            research_queue_busy=research_queue_busy or bool(in_flight_research),
+            lab_planet=lab_planet,
+            now_ts=now_ts,
+        )
+        if prog_action is not None:
             actions.append(prog_action)
         return True
     if spy_safety_active and not (research_queue_busy or in_flight_research):
-        if (
-            spy_act := plan_spy_safety_research_action(state, config, research_queue_busy=False, lab_planet=lab_planet)
-        ) is not None:
+        spy_act = plan_spy_safety_research_action(state, config, research_queue_busy=False, lab_planet=lab_planet)
+        if spy_act is not None:
             actions.append(spy_act)
             return True
     return False
@@ -298,7 +298,7 @@ def reconcile_live_ai_actions(
     now_ts: float | None = None,
 ) -> tuple[list[PlannedAction], list[dict[str, object]]]:
     """Map a saved AI-Planner sequential plan onto live causally ready ``PlannedAction``s."""
-    prog_active = research_program.program_blocks_other_research(state, config)
+    prog_active = research_program.program_blocks_other_research(state, config, now_ts=now_ts)
     sb_active = starbase_program.program_unlock_active(state, config)
     spy_safety_active = spy_safety_research_needed(state)
     has_opt_or_ledger = bool(planned_research_rows) or (
@@ -312,7 +312,7 @@ def reconcile_live_ai_actions(
 
     planets_by_id, planets_by_coords, non_raid_planets = index_planets(state.planets or ())
     in_flight_buildings, planet_queue_counts = _resolve_in_flight_buildings(state)
-    in_flight_research, research_queue_busy = _resolve_in_flight_research(state)
+    in_flight_research, research_queue_busy = _resolve_in_flight_research(state, now_ts=now_ts)
     max_build_slots = config_max_build_slots(config)
     allow_multi_planet = bool(config.allow_multi_planet)
     research_offers_by_key: dict[str, ResearchOfferLike] = {
@@ -336,6 +336,7 @@ def reconcile_live_ai_actions(
         in_flight_research=in_flight_research,
         lab_planet=lab_planet,
         actions=actions,
+        now_ts=now_ts,
     )
 
     rem_end_h = resolve_remaining_end_hours(state, config)

@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-import re
 from typing import Protocol, runtime_checkable
 
 from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.coords import normalize_coords
 from backend.core.model import Resources, normalize_planet_type
+from backend.core.research_queue_state import (
+    active_research_offers_suppressed,
+    is_research_job_active,
+    resolve_research_ref_ts,
+)
 from backend.planner.ai._problem_queues import resolve_untagged_building_job_planet
 from backend.planner.ai._types import (
     LEVEL_RE,
-    TIMER_RE,
     BuildingOfferLike,
     EnergyLike,
     GameStateLike,
@@ -21,6 +24,7 @@ from backend.planner.ai._types import (
     extract_building_job_id_and_level,
     is_active_construction_status,
     is_queue_job_expired,
+    resolve_research_job_key_and_target,
 )
 from backend.planner.config_optimizer import RESOURCE_KEYS, research_catalog
 
@@ -346,38 +350,37 @@ def _resolve_in_flight_buildings(state: GameStateLike) -> tuple[dict[int, dict[s
     return in_flight, counts
 
 
-def _resolve_in_flight_research(state: GameStateLike) -> tuple[dict[str, int], bool]:
+def _resolve_in_flight_research(
+    state: GameStateLike,
+    *,
+    now_ts: float | None = None,
+) -> tuple[dict[str, int], bool]:
     """Return ``(in_flight_target_level_by_rkey, research_queue_busy)``."""
     in_flight: dict[str, int] = {}
     busy = False
+    ref_ts = resolve_research_ref_ts(state, now_ts=now_ts)
     researches = state.researches or {}
-    for off in state.research_offers or ():
-        if off.active:
-            busy = True
-            rkey = str(off.research_key or "").strip()
-            if rkey:
-                cur = max(0, int(researches.get(rkey, 0) or 0))
-                tgt = max(cur + 1, coerce_int(off.target_level, cur + 1))
-                in_flight[rkey] = max(in_flight.get(rkey, 0), tgt)
+    if not active_research_offers_suppressed(state, now_ts=ref_ts):
+        for off in state.research_offers or ():
+            if off.active:
+                busy = True
+                rkey = str(off.research_key or "").strip()
+                if rkey:
+                    cur = max(0, int(researches.get(rkey, 0) or 0))
+                    tgt = max(cur + 1, coerce_int(off.target_level, cur + 1))
+                    in_flight[rkey] = max(in_flight.get(rkey, 0), tgt)
 
     name_to_rkey = {game_data.normalize_unit_key(str(info["name"])): str(rkey) for rkey, info in research_catalog()}
     for job in state.active_queues or ():
-        if job.category != "research":
+        if not is_research_job_active(job, ref_ts=ref_ts):
             continue
         busy = True
-        raw_name = str(job.name or "")
-        clean = re.sub(r"\(.*?\)", "", raw_name)
-        clean = TIMER_RE.sub("", clean)
-        clean = re.sub(r"\b(?:level|lvl|l)\s*\d+\b", "", clean, flags=re.IGNORECASE).strip()
-        rkey_opt = name_to_rkey.get(game_data.normalize_unit_key(clean))
+        rkey_opt, _cur, tgt_opt = resolve_research_job_key_and_target(
+            str(job.name or ""), job.target_level, name_to_rkey, researches
+        )
         if not rkey_opt:
             continue
-        cur = max(0, int(researches.get(rkey_opt, 0) or 0))
-        tgt_opt = coerce_optional_int(job.target_level, None)
-        if tgt_opt is None or tgt_opt <= cur:
-            m_lvl = LEVEL_RE.search(raw_name)
-            tgt_opt = max(cur + 1, int(m_lvl.group(1))) if m_lvl else (cur + 1)
-        in_flight[rkey_opt] = max(in_flight.get(rkey_opt, 0), int(tgt_opt))
+        in_flight[rkey_opt] = max(in_flight.get(rkey_opt, 0), tgt_opt)
     return in_flight, busy
 
 

@@ -18,7 +18,19 @@ from backend.planner._lab_upgrade_defer import (
     select_when_first_ready,
 )
 from backend.planner._lab_upgrade_defer import (
+    compute_resource_eta_seconds as _compute_resource_eta_seconds,
+)
+from backend.planner._lab_upgrade_defer import (
     fmt_dur_short as _fmt_dur_short,
+)
+from backend.planner._lab_upgrade_defer import (
+    fmt_missing_resources as _fmt_missing,
+)
+from backend.planner._lab_upgrade_defer import (
+    offer_by_rkey as _offer_by_rkey,
+)
+from backend.planner._lab_upgrade_defer import (
+    offer_duration_seconds as _offer_duration_seconds,
 )
 from backend.planner._merchant_inflow import planet_net_inflow_24h
 from backend.planner._research_unlocks import (
@@ -72,19 +84,6 @@ class ResearchQueueEntry:
     finish_ts: float | None = None
 
 
-def _fmt_missing(missing: Resources) -> str:
-    parts: list[str] = []
-    for amt, label in (
-        (missing.pig_iron, "Pig iron"),
-        (missing.metal, "Metal"),
-        (missing.kryptonite, "Kryptonite"),
-        (missing.spice, "Spice"),
-    ):
-        if amt > 0:
-            parts.append(f"{amt:,} {label}")
-    return ", ".join(parts)
-
-
 def research_value(
     research_key: str,
     level: int,
@@ -132,24 +131,6 @@ def research_value(
     return 0.0, ""
 
 
-def _offer_by_rkey(state: GameState) -> dict[str, object]:
-    out: dict[str, object] = {}
-    for off in state.research_offers or ():
-        rk = str(getattr(off, "research_key", "") or "").strip()
-        if rk:
-            out[rk] = off
-    return out
-
-
-def _offer_duration_seconds(offer: object | None, target_level: int) -> float | None:
-    if offer is None:
-        return None
-    if coerce_int(getattr(offer, "target_level", target_level), target_level) != target_level:
-        return None
-    raw = coerce_finite_float(getattr(offer, "duration_seconds", 0.0), 0.0)
-    return raw if raw > 0.0 else None
-
-
 def _reserved_resources_on_lab(lab_planet_id: int, existing_plan: Sequence[PlannedAction]) -> Resources:
     pig = met = kry = spi = 0
     for act in existing_plan or ():
@@ -165,28 +146,6 @@ def _reserved_resources_on_lab(lab_planet_id: int, existing_plan: Sequence[Plann
     return Resources(pig, met, kry, spi)
 
 
-def _compute_resource_eta_seconds(
-    missing: Resources,
-    rates_hr: Mapping[str, object],
-) -> float | None:
-    if missing.is_zero():
-        return 0.0
-    etas: list[float] = []
-    for amt, rate_key in (
-        (missing.pig_iron, "pig_iron_per_hr"),
-        (missing.metal, "metal_per_hr"),
-        (missing.kryptonite, "kryptonite_per_hr"),
-        (missing.spice, "spice_per_hr"),
-    ):
-        if amt <= 0:
-            continue
-        r_hr = coerce_finite_float(rates_hr.get(rate_key), 0.0)
-        if r_hr <= 0.0:
-            return None
-        etas.append((float(amt) / r_hr) * 3600.0)
-    return max(etas) if etas else 0.0
-
-
 def _collect_class_b_levels(
     state: GameState,
     config: object,
@@ -196,13 +155,16 @@ def _collect_class_b_levels(
     speedup: float,
     rem_end_h: float | None,
     offers_map: Mapping[str, object],
+    now_ts: float | None = None,
 ) -> dict[str, tuple[int, str]]:
     from backend.core.config import StrategyConfig
     from backend.planner.heuristics._opening_guards import pre_colony_research_gate
     from backend.planner.heuristics._queues import _active_research_increments
 
     if isinstance(config, StrategyConfig):
-        pre_col_lock, _allowed = pre_colony_research_gate(state, config, _active_research_increments(state))
+        pre_col_lock, _allowed = pre_colony_research_gate(
+            state, config, _active_research_increments(state, now_ts=now_ts)
+        )
         if pre_col_lock:
             return {}
     goals: dict[str, tuple[int, str]] = {}
@@ -504,6 +466,53 @@ def _number_queue_entries(
     return [ResearchQueueEntry(**{**entry.__dict__, "position": idx}) for idx, entry in enumerate(ordered, 1)]
 
 
+def _collect_class_a_entries(
+    state: GameState,
+    unlock_specs: Mapping[str, UnlockSpec],
+    seen: set[tuple[str, int]],
+    *,
+    lab_planet: PlanetState,
+    avail: Resources,
+    rates_hr: Mapping[str, object],
+    offers_map: Mapping[str, object],
+    has_active_offers: bool,
+    can_reach_lab: bool,
+    allow_without_offer: bool,
+    running: RunningResearchJob,
+    lab_b8: int,
+    speedup: float,
+    rem_end_h: float | None,
+) -> list[ResearchQueueEntry]:
+    entries: list[ResearchQueueEntry] = []
+    for rk, spec in unlock_specs.items():
+        cur_lvl = max(0, coerce_int((state.researches or {}).get(rk, 0), 0))
+        for lvl in range(cur_lvl + 1, spec.goal_level + 1):
+            seen.add((rk, lvl))
+            e = _make_step_entry(
+                state=state,
+                lab_planet=lab_planet,
+                avail=avail,
+                rates_hr=rates_hr,
+                offers_map=offers_map,
+                has_active_offers=has_active_offers,
+                can_reach_lab=can_reach_lab,
+                allow_without_offer=allow_without_offer,
+                running=running,
+                rkey=rk,
+                lvl=lvl,
+                entry_class="A",
+                val=spec.weight,
+                val_basis=spec.reason,
+                base_reason=spec.reason,
+                lab_b8=lab_b8,
+                speedup=speedup,
+                rem_end_h=rem_end_h,
+            )
+            if e is not None:
+                entries.append(e)
+    return entries
+
+
 def _collect_entries_for_queue(
     state: GameState,
     config: object,
@@ -533,35 +542,25 @@ def _collect_entries_for_queue(
         speedup=speedup,
         rem_end_h=rem_end_h,
         offers_map=offers_map,
+        now_ts=now_ts,
     )
     seen: set[tuple[str, int]] = set()
-    class_a: list[ResearchQueueEntry] = []
-    for rk, spec in unlock_specs.items():
-        cur_lvl = max(0, coerce_int((state.researches or {}).get(rk, 0), 0))
-        for lvl in range(cur_lvl + 1, spec.goal_level + 1):
-            seen.add((rk, lvl))
-            e = _make_step_entry(
-                state=state,
-                lab_planet=lab_planet,
-                avail=avail,
-                rates_hr=rates_hr,
-                offers_map=offers_map,
-                has_active_offers=has_active_offers,
-                can_reach_lab=can_reach_lab,
-                allow_without_offer=allow_without_offer,
-                running=running,
-                rkey=rk,
-                lvl=lvl,
-                entry_class="A",
-                val=spec.weight,
-                val_basis=spec.reason,
-                base_reason=spec.reason,
-                lab_b8=lab_b8,
-                speedup=speedup,
-                rem_end_h=rem_end_h,
-            )
-            if e is not None:
-                class_a.append(e)
+    class_a = _collect_class_a_entries(
+        state,
+        unlock_specs,
+        seen,
+        lab_planet=lab_planet,
+        avail=avail,
+        rates_hr=rates_hr,
+        offers_map=offers_map,
+        has_active_offers=has_active_offers,
+        can_reach_lab=can_reach_lab,
+        allow_without_offer=allow_without_offer,
+        running=running,
+        lab_b8=lab_b8,
+        speedup=speedup,
+        rem_end_h=rem_end_h,
+    )
     class_b: list[ResearchQueueEntry] = []
     for rk, (goal_lvl, b_reason) in class_b_goals.items():
         cur_lvl = max(0, coerce_int((state.researches or {}).get(rk, 0), 0))
