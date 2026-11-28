@@ -63,9 +63,8 @@ def _now(now_ts: float | None) -> float:
 
 def _active_plan_record(ctx: BridgeContext) -> Mapping[str, object] | None:
     """Return the active AI plan record already held in memory (no database read)."""
-    if ctx.db is not None:
-        return ctx.active_ai_cache if isinstance(ctx.active_ai_cache, Mapping) else None
-    return ctx.active_ai_plan_mem if isinstance(ctx.active_ai_plan_mem, Mapping) else None
+    cached = ctx.active_ai_cache if ctx.db is not None else ctx.active_ai_plan_mem
+    return cached if isinstance(cached, Mapping) else None
 
 
 def _plan_run_id(rec: Mapping[str, object] | None) -> int | None:
