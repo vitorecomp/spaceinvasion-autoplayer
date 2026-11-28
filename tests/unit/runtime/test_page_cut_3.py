@@ -18,6 +18,7 @@ from backend.core.model import BuildingOffer, EnergyBalance, GameState, PlanetSt
 from backend.core.page_cost import compute_page_cost_economics
 from backend.core.page_purpose import PAGE_LEDGER
 from backend.db.config_store import save_strategy_config
+from backend.parsing import InboxMessage, parse_inbox_messages_html
 from backend.runtime.bridge import GameApiBridge
 from backend.runtime.bridge._gate_hygiene import (
     compute_pages_since_previous_gate,
@@ -679,5 +680,136 @@ def test_message_sync_hard_caps_under_lock_folder_expand_clicks_and_18s_budget(t
             )
             assert opened_folders == ["spio"]
             assert delete_invocations == []
+    finally:
+        bridge.close()
+
+
+def test_recycle_report_unexpanded_skips_zero_stub_and_heals_known_ids(tmp_path: Path) -> None:
+    """Unexpanded `recycle_report` links must not insert `0/0/0/0` stubs or permanently skip re-expansion."""
+
+    def _fleet_html(*, expanded_ids: set[str]) -> str:
+        rows: list[str] = []
+        for idx in range(1, 7):
+            sid = f"900{idx}"
+            coords = f"02:380:0{idx}"
+            rows.append(
+                f'<tr id="row_{sid}">'
+                f'<td><input type="checkbox" name="del[{sid}]" value="1"></td>'
+                f"<td>2026-11-28 03:0{idx}:00</td>"
+                f"<td>Recycler</td>"
+                f'<td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read={sid}">'
+                f"Recycling report [{coords}]</a></td>"
+                f"</tr>"
+            )
+            if sid in expanded_ids:
+                rows.append(
+                    f'<tr class="si-expanded-body"><td colspan="4">'
+                    f"Your 5 recyclers retrieved Pig iron: 12.000 Metal: 8.000 from the rubblefield at [{coords}]."
+                    f"</td></tr>"
+                )
+        return f"<html><body><form name='messages'><table>{''.join(rows)}</table></form></body></html>"
+
+    class _RecycleClient:
+        def __init__(self) -> None:
+            self.last_message_ui_warnings: tuple[str, ...] = ()
+            self.last_expand_fetch_count = 0
+            self.expanded: set[str] = {"9001", "9002", "9003", "9004"}
+
+        def open_messages(self, folder: str = "", **_kw: object) -> str:
+            assert folder == "fleet"
+            return _fleet_html(expanded_ids=set())
+
+        def expand_collapsed_messages_on_page(
+            self,
+            *,
+            max_fetches: int = 4,
+            known_server_msg_ids: object = (),
+            **_kw: object,
+        ) -> str | None:
+            known = {str(x) for x in (known_server_msg_ids or ())}
+            unexpanded = [f"900{i}" for i in range(1, 7) if f"900{i}" not in known and f"900{i}" not in self.expanded]
+            if unexpanded and not ({"9001", "9002", "9003", "9004"} - known):
+                self.expanded.update(unexpanded[:max_fetches])
+            else:
+                self.expanded = {"9001", "9002", "9003", "9004"} - known
+            self.last_expand_fetch_count = min(max_fetches, len(self.expanded))
+            return _fleet_html(expanded_ids=self.expanded | ({"9001", "9002", "9003", "9004"} & known))
+
+        def delete_messages_on_current_page(self, *_a: object, **_kw: object) -> tuple[int, str | None]:
+            return 0, None
+
+    cli = _RecycleClient()
+    bridge = _make_bridge(tmp_path)
+    try:
+        assert bridge.ctx.db is not None
+        # Seed pre-existing unexpanded 0/0/0/0 stub (9007) + genuine expanded empty report (9008) in recycle_reports
+        stub_html = _fleet_html(expanded_ids=set())
+        stub_msg = parse_inbox_messages_html(stub_html, folder_type="fleet")[0]
+        bridge.ctx.db.record_game_messages(
+            [
+                InboxMessage(
+                    msg_uid="recycle:9007",
+                    server_msg_id="9007",
+                    folder_type="fleet",
+                    category="recycle_report",
+                    sender="Recycler",
+                    subject="Recycling report [02:380:07]",
+                    msg_date_text="2026-11-28 03:00:00",
+                    coords="02:380:07",
+                    body_text="2026-11-28 03:00:00 Recycler Recycling report [02:380:07]",
+                    raw_html=stub_msg.raw_html,
+                    parsed_data={
+                        "coords": "02:380:07",
+                        "harvested": {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0},
+                        "recycler_count": 0,
+                        "full_body": False,
+                    },
+                    body_complete=True,
+                ),
+                InboxMessage(
+                    msg_uid="recycle:9008",
+                    server_msg_id="9008",
+                    folder_type="fleet",
+                    category="recycle_report",
+                    sender="Recycler",
+                    subject="Recycling report [02:380:08]",
+                    msg_date_text="2026-11-28 03:00:00",
+                    coords="02:380:08",
+                    body_text=(
+                        "Your fleet arrived at the coordinates [02:380:08]. "
+                        "Too bad for them that they couldn't find any more resources there. So they fly back!"
+                    ),
+                    raw_html="",
+                    parsed_data={
+                        "coords": "02:380:08",
+                        "harvested": {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0},
+                        "recycler_count": 0,
+                        "full_body": True,
+                    },
+                    body_complete=True,
+                ),
+            ]
+        )
+        known_before = bridge.ctx.db.get_known_complete_server_msg_ids(folder_type="fleet")
+        assert "9007" not in known_before  # 0/0/0/0 header-only stub is NOT marked complete (self-healing!)
+        assert "9008" in known_before  # genuine zero-harvest report with full body IS complete
+
+        bridge.ctx.galaxy_debris_amounts["02:380:01"] = {"pig_iron": 20_000, "metal": 0, "kryptonite": 0, "spice": 0}
+        bridge.ctx.galaxy_debris_amounts["02:380:05"] = {"pig_iron": 20_000, "metal": 0, "kryptonite": 0, "spice": 0}
+        bridge.intel_sync.sync_spio_if_unread(
+            cli,  # type: ignore[arg-type]
+            _sample_state(unread={"fleet": 6, "total": 6}),
+            force=True,
+        )
+        reports_after_1 = bridge.ctx.db.get_recycle_reports(limit=50)
+        sids_after_1 = {str(r.get("server_msg_id") or "") for r in reports_after_1}
+        assert {"9001", "9002", "9003", "9004"}.issubset(sids_after_1)
+        assert "9005" not in sids_after_1 and "9006" not in sids_after_1
+        assert "02:380:01" not in bridge.ctx.galaxy_debris_amounts
+        assert "02:380:05" in bridge.ctx.galaxy_debris_amounts
+
+        known_after_1 = bridge.ctx.db.get_known_complete_server_msg_ids(folder_type="fleet")
+        assert {"9001", "9002", "9003", "9004"}.issubset(known_after_1)
+        assert "9005" not in known_after_1 and "9006" not in known_after_1
     finally:
         bridge.close()

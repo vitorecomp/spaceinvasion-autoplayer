@@ -14,11 +14,13 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         default=False,
         control="checkbox",
         bounds_label="default: false · boolean",
-        summary="Enable scheduled Home Galaxy sweeps and Strategic Spacia sector refreshes.",
+        summary="Enable self-tuning Home Galaxy sweeps and Strategic Spacia sector refreshes.",
         mechanics_help=(
-            "Enables the background 3-mode Galaxy Scanner worker: Type 1 full-arrow sweeps of "
-            "your Homeworld galaxy (1–400) N times per day and Type 2 Strategic Sector refreshes "
-            "of out-of-galaxy Spacia-dense systems within your configured budget and cooldown. "
+            "Enables the background 3-mode Galaxy Scanner worker using the self-tuning sweep-value rule: "
+            "nearest-to-colonies stale Homeworld galaxy blocks first, paused automatically whenever known "
+            "unharvested debris covers >= 2.5 days of Recycler capacity or galaxy_views_since_gate reaches 300, "
+            "with a 72h age floor when Rubblefields is off and zero automatic sweeps during quiet hours or "
+            "post-gate probation, plus Type 2 Strategic Sector refreshes within your configured budget and cooldown. "
             "Manual sweeps (including Type 3 Full Universe Scan) remain available on demand. Boolean toggle."
         ),
     ),
@@ -37,26 +39,6 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
             "or manual live page jumps. Defers autonomous ticks until the sweep finishes, warns on "
             "manual live browser actions mid-scan, and still lets Pause, disabling Galaxy Scan, or P0 "
             "emergency Escape Flights (SAVE) interrupt immediately. Boolean toggle."
-        ),
-    ),
-    SettingSpec(
-        key="home_galaxy_sweeps_per_day",
-        title="Current Galaxy Sweep Frequency (Runs / Day)",
-        group="galaxy",
-        kind="int",
-        default=2,
-        min_value=0,
-        max_value=24,
-        step=1,
-        unit="runs/day",
-        control="number",
-        bounds_label="default: 2 · 0–24 runs/day",
-        summary="Scheduled full 1–400 sequential arrow sweeps of the Homeworld galaxy per 24 hours.",
-        mechanics_help=(
-            "Type 1 (Current Galaxy Sweep): number of times per 24 hours the background scanner "
-            "walks all 400 systems (1–400) of your Homeworld galaxy sequentially via single-click "
-            "arrows (spaced evenly every 86400 / N seconds). Set to 0 to disable scheduled Home "
-            "Galaxy sweeps while keeping manual triggers active. Accepts integers from 0 to 24."
         ),
     ),
     SettingSpec(
@@ -119,29 +101,6 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
             "rapid arrow bursts never trigger server anti-bot gates. Normal bot actions continue "
             "freely during the interval. Set to 0 to disable inter-block cooldowns. Accepts "
             "numbers from 0 to 1440 minutes."
-        ),
-    ),
-    SettingSpec(
-        key="galaxy_block_max_age_minutes",
-        title="Galaxy System Max Age Before Refresh (min)",
-        group="galaxy",
-        kind="int",
-        default=4320,
-        min_value=5,
-        max_value=10080,
-        step=60,
-        unit="min",
-        control="number",
-        bounds_label="default: 4320 · 5–10080 min",
-        summary="Minimum reading age in minutes before an automatic Home Galaxy sweep refreshes a system (default 3 days).",
-        mechanics_help=(
-            "Need-based staleness threshold for automatic Home Galaxy sweeps: runs as a P2 filler "
-            "(at most 10 systems per block, at most one block per home_galaxy_block_interval_minutes, "
-            "never inside operator_quiet_hours_utc, never two blocks in a row while work is ready, and "
-            "never preempting P0, builder-unblocking P1, or ready raids/pre-raid spies). When the oldest "
-            "scanned system exceeds 1.5x galaxy_block_max_age_minutes, one block may go ahead of other "
-            "fillers. Systems whose only fresh debris comes from our own battle reports are skipped. "
-            "Accepts integers from 5 to 10080 minutes (7 days)."
         ),
     ),
     SettingSpec(

@@ -55,7 +55,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
       ? (sectorsData.summary as ScannedSectorsSummary)
       : {};
 
-  const [homeRunsInput, setHomeRunsInput] = useState<string>("2");
   const [homeBlockSizeInput, setHomeBlockSizeInput] = useState<string>("50");
   const [homeBlockIntervalInput, setHomeBlockIntervalInput] = useState<string>("5");
   const [homeMinDelayInput, setHomeMinDelayInput] = useState<string>("0.15");
@@ -74,7 +73,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
 
   useEffect(() => {
     if (scannerDirty || savingScanner) return;
-    setHomeRunsInput(String(saved.homeRuns));
     setHomeBlockSizeInput(String(saved.homeBlockSize));
     setHomeBlockIntervalInput(String(saved.homeBlockInterval));
     setHomeMinDelayInput(String(saved.homeMinDelay));
@@ -82,7 +80,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     setStrategicIntervalInput(String(saved.interval));
     setStrategicMinSpaciaInput(String(saved.minSpacia));
   }, [
-    saved.homeRuns,
     saved.homeBlockSize,
     saved.homeBlockInterval,
     saved.homeMinDelay,
@@ -99,7 +96,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     };
   }, []);
 
-  const parsedHomeRuns = Math.max(0, Math.min(24, Math.round(finiteNum(homeRunsInput, saved.homeRuns))));
   const parsedHomeBlockSize = Math.max(
     1,
     Math.min(400, Math.round(finiteNum(homeBlockSizeInput, saved.homeBlockSize)))
@@ -122,7 +118,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
   );
 
   const currentDraftSettings = (overrides?: Partial<SavedScannerSettings>): SavedScannerSettings => ({
-    homeRuns: parsedHomeRuns,
     homeBlockSize: parsedHomeBlockSize,
     homeBlockInterval: parsedHomeBlockInterval,
     homeMinDelay: parsedHomeMinDelay,
@@ -143,7 +138,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
       const previewArg = matchesSaved
         ? null
         : {
-            home_sweeps_per_day: nextDraft.homeRuns,
             strategic_budget: nextDraft.budget,
             min_interval_minutes: nextDraft.interval,
             min_spacia: nextDraft.minSpacia,
@@ -221,7 +215,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
   };
 
   const buildScannerConfigPatch = () => ({
-    home_galaxy_sweeps_per_day: parsedHomeRuns,
     home_galaxy_block_size: parsedHomeBlockSize,
     home_galaxy_block_interval_minutes: parsedHomeBlockInterval,
     home_galaxy_min_page_delay_seconds: parsedHomeMinDelay,
@@ -239,7 +232,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
     setSavingScanner(true);
     try {
       await apiCommand({ command: "update_config", config: patch });
-      setHomeRunsInput(String(patch.home_galaxy_sweeps_per_day));
       setHomeBlockSizeInput(String(patch.home_galaxy_block_size));
       setHomeBlockIntervalInput(String(patch.home_galaxy_block_interval_minutes));
       setHomeMinDelayInput(String(patch.home_galaxy_min_page_delay_seconds));
@@ -249,7 +241,7 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
       setScannerDirty(false);
       setPreviewPending(false);
       showFeedback(
-        `Scanner settings saved: Home ${patch.home_galaxy_sweeps_per_day}x/day (${patch.home_galaxy_block_size} sys/blk · ${patch.home_galaxy_block_interval_minutes}m rest · >=${patch.home_galaxy_min_page_delay_seconds}s/page) · Strategic ${patch.strategic_sweep_budget} sys.`,
+        `Scanner settings saved: Home sweep-value (${patch.home_galaxy_block_size} sys/blk · ${patch.home_galaxy_block_interval_minutes}m rest · >=${patch.home_galaxy_min_page_delay_seconds}s/page) · Strategic ${patch.strategic_sweep_budget} sys.`,
         "ok"
       );
       await refreshSectorsView(galaxyFilter, galaxyFilter > 0 || statusFilter === "unscanned", null);
@@ -369,7 +361,7 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
       ? `BLOCK COOLDOWN (${parsedHomeBlockInterval}M) · ${tel.universeManualActive ? "UNIVERSE" : `HOME G${tel.homeGalaxy} ${tel.homePagesDone}/400`} · NEXT BLOCK QUEUED`
       : previewPending
         ? `UPDATING PREVIEW · BUDGET ${fmtInt(parsedBudget)} SYS · >=${parsedMinSpacia} SPACIA · ${parsedInterval}M`
-        : `${autoEnabled ? "AUTO ON" : "AUTO SUSPENDED"} · HOME G${tel.homeGalaxy} ${parsedHomeRuns}x/DAY (${parsedHomeBlockSize} SYS / ${parsedHomeBlockInterval}M) · STRATEGIC ${fmtInt(scanQueue.length)} QUEUED (${fmtInt(tel.strategicDueCount)} DUE)${isShowingPreview ? " · PREVIEW*" : ""}`;
+        : `${autoEnabled ? "AUTO SWEEP-VALUE" : "AUTO SUSPENDED"} · HOME G${tel.homeGalaxy} (${parsedHomeBlockSize} SYS / ${parsedHomeBlockInterval}M) · STRATEGIC ${fmtInt(scanQueue.length)} QUEUED (${fmtInt(tel.strategicDueCount)} DUE)${isShowingPreview ? " · PREVIEW*" : ""}`;
 
   return (
     <section
@@ -391,14 +383,12 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
 
       <SectorsSplitPolicyCard
         homeGalaxy={tel.homeGalaxy}
-        homeRunsInput={homeRunsInput}
         homeBlockSizeInput={homeBlockSizeInput}
         homeBlockIntervalInput={homeBlockIntervalInput}
         homeMinDelayInput={homeMinDelayInput}
         strategicBudgetInput={strategicBudgetInput}
         strategicIntervalInput={strategicIntervalInput}
         strategicMinSpaciaInput={strategicMinSpaciaInput}
-        parsedHomeRuns={parsedHomeRuns}
         parsedHomeBlockSize={parsedHomeBlockSize}
         parsedHomeBlockInterval={parsedHomeBlockInterval}
         parsedHomeMinDelay={parsedHomeMinDelay}
@@ -418,14 +408,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
         savingScanner={savingScanner}
         busyMode={busyMode}
         statusReadoutText={statusReadoutText}
-        onHomeRunsChange={(raw) =>
-          updateLocalField(
-            raw,
-            setHomeRunsInput,
-            (v) => ({ homeRuns: Math.max(0, Math.min(24, Math.round(v))) }),
-            true
-          )
-        }
         onHomeBlockSizeChange={(raw) =>
           updateLocalField(raw, setHomeBlockSizeInput, (v) => ({
             homeBlockSize: Math.max(1, Math.min(400, Math.round(v))),
@@ -465,9 +447,6 @@ export const SectorsView: React.FC<SectorsViewProps> = ({ hidden }) => {
             true
           )
         }
-        onHomeRunsBlur={() => {
-          if (homeRunsInput.trim() === "") setHomeRunsInput(String(parsedHomeRuns));
-        }}
         onHomeBlockSizeBlur={() => {
           if (homeBlockSizeInput.trim() === "") setHomeBlockSizeInput(String(parsedHomeBlockSize));
         }}

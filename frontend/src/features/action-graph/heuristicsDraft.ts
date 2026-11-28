@@ -30,7 +30,6 @@ export const AG_NUM_DEFAULTS: Record<string, number> = {
   min_free_fields_warning: 20,
   min_colony_fields: 300,
   max_planets: 11,
-  home_galaxy_sweeps_per_day: 2,
   home_galaxy_block_size: 50,
   home_galaxy_block_interval_minutes: 5,
   home_galaxy_min_page_delay_seconds: 0.15,

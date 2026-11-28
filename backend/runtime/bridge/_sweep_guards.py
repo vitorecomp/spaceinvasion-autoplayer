@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 import logging
 import time
 
+from backend.combat.sweep_value import AUTO_SWEEP_GATE_VIEW_BRAKE, RUBBLE_OFF_MIN_AGE_MINUTES
 from backend.core.action_priority import (
     collect_waiting_raid_coords,
     is_emergency_throttle_reason,
@@ -16,9 +17,14 @@ from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._commander_flow import is_consecutive_auto_sweep_blocked
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import post_gate_sweep_cooldown_remaining
+from backend.runtime.bridge._gate_page_floor import resolve_galaxy_views_since_gate
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
-from backend.runtime.bridge._sweep_format import check_sweep_view_price_deferral, sweep_skip_payload
+from backend.runtime.bridge._sweep_format import (
+    check_sweep_view_price_deferral,
+    sweep_debris_backlog_status_for_ctx,
+    sweep_skip_payload,
+)
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
 
 _LOGGER = logging.getLogger(__name__)
@@ -139,6 +145,12 @@ def is_post_gate_sweep_hold_active(ctx: BridgeContext, *, now_ts: float | None =
     return rem > 0.0, rem
 
 
+def is_auto_sweep_gate_view_braked(ctx: BridgeContext) -> tuple[bool, int]:
+    """Return `(True, views_since_gate)` once galaxy views since last cleared gate reach `300`."""
+    views_since = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=get_last_gate_cleared_ts(ctx))
+    return views_since >= AUTO_SWEEP_GATE_VIEW_BRAKE, views_since
+
+
 def evaluate_auto_sweep_blocked_locked(
     ctx: BridgeContext,
     *,
@@ -146,9 +158,9 @@ def evaluate_auto_sweep_blocked_locked(
     now_ts: float | None = None,
     has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
     has_overdue_fn: Callable[[float], bool],
-    default_max_age_minutes: int = 4320,
+    default_max_age_minutes: int = RUBBLE_OFF_MIN_AGE_MINUTES,
 ) -> tuple[bool, str, bool]:
-    """Enforce post-gate hold, quiet hours, view_price deferral, P0/P1/raid protection, 1.5x floor, anti-chaining."""
+    """Enforce probation, quiet hours, 300-hit brake, 2.5d backlog cap, view_price, P0/P1/raid protection."""
     if is_manual:
         return False, "", False
     eff_now = float(now_ts) if now_ts is not None else time.time()
@@ -161,6 +173,16 @@ def evaluate_auto_sweep_blocked_locked(
         )
     if is_quiet_hours_utc(ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now):
         return True, "Deferred automatic galaxy sweep during operator quiet hours (UTC).", False
+    braked, views_since = is_auto_sweep_gate_view_braked(ctx)
+    if braked:
+        return (
+            True,
+            f"Deferred automatic galaxy sweep ({views_since} galaxy hits since last gate >= brake {AUTO_SWEEP_GATE_VIEW_BRAKE}).",
+            False,
+        )
+    backlog = sweep_debris_backlog_status_for_ctx(ctx)
+    if bool(backlog.get("paused")):
+        return True, str(backlog.get("reason") or "Paused automatic galaxy sweep (debris backlog >= 2.5d)."), False
     vp_deferred, vp_reason = check_sweep_view_price_deferral(
         ctx, default_minutes=default_max_age_minutes, now_ts=eff_now
     )
@@ -225,5 +247,6 @@ __all__ = [
     "evaluate_auto_sweep_blocked_locked",
     "has_ready_p0_or_p1_action_for_ctx",
     "home_block_interval_seconds",
+    "is_auto_sweep_gate_view_braked",
     "is_post_gate_sweep_hold_active",
 ]
