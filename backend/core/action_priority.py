@@ -30,6 +30,7 @@ _BUILDER_UNBLOCK_P1_KINDS: frozenset[str] = frozenset(
         "CLAIM_TUTORIAL",
         "ABANDON_COLONY",
         "SPECIALIZATION_SPEND",
+        "ACTIVATE_TRANSMITTER",
     }
 )
 _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}

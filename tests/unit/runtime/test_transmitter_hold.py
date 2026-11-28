@@ -10,8 +10,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+from backend.core.action_priority import action_value_tier, ai_tick_rank_key
 from backend.core.config import StrategyConfig
-from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
+from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, Resources
 from backend.core.transmitter_hold import (
     MAX_TRANSMITTER_SPINS_MULTIPLIER_DAY,
     MAX_TRANSMITTER_SPINS_PER_DAY,
@@ -20,6 +21,7 @@ from backend.core.transmitter_hold import (
     detect_untracked_gift_jump,
     parse_transmitter_multiplier,
     server_day_key,
+    transmitter_action_priority,
 )
 from backend.parsing.account_pages import parse_daily_login_bonus, parse_transmitter_page
 from backend.planner.heuristics import plan_actions
@@ -907,7 +909,7 @@ class TestTransmitterHold(unittest.TestCase):
                     transmitter_status=boot_status,
                     now_ts=live_day_ts,
                 )
-                self.assertTrue(any(a.kind == "ACTIVATE_TRANSMITTER" for a in acts))
+                self.assertTrue(any(a.kind == "ACTIVATE_TRANSMITTER" and a.priority == "P1" for a in acts))
                 resp = bridge2.handle_command({"command": "activate_transmitter", "dry_run": False})
                 self.assertTrue(resp["executed"], resp)
                 after_st = bridge2.ledgers.get_transmitter_status_locked(now_ts=live_day_ts + 5.0)
@@ -916,6 +918,92 @@ class TestTransmitterHold(unittest.TestCase):
                 self.assertEqual(after_st["yield_multiplier"], 3)
                 self.assertEqual(after_st["daily_spin_cap"], 40)
                 self.assertTrue(after_st["due"])
+                self.assertEqual(transmitter_action_priority(after_st), "P1")
                 self.assertNotIn(3, client.driver.src_tab_clicks)
             finally:
                 bridge2.close()
+
+    def test_multiplier_and_boot_recheck_outrank_raids_and_rubble(self) -> None:
+        state = GameState(31, 7, "cmdr", _TS_1X_DAY, (_make_planet(1, "02:380:12"),), active_planet_id=1)
+        cfg = StrategyConfig(planner_mode="priority", allow_transmitter=True)
+        day_k = "2026-11-28"
+
+        # Normal fresh 1x daily spin stays P2 (preserves API goldens & tutorial cold-start order).
+        fresh_st = {
+            "due": True,
+            "hold_active": False,
+            "free_spins_remaining": None,
+            "spendable_spins": None,
+            "yield_multiplier": 1,
+            "transmitter_hold_reserve_spins": 0,
+            "hold_release_reason": "",
+            "last_activated_day": "",
+            "today_day_key": day_k,
+            "activations_today": 0,
+        }
+        self.assertEqual(transmitter_action_priority(fresh_st), "P2")
+        fresh_acts = plan_actions(state, config=cfg, transmitter_status=fresh_st, now_ts=_TS_1X_DAY)
+        tm_fresh = next(a for a in fresh_acts if a.kind == "ACTIVATE_TRANSMITTER")
+        self.assertEqual(tm_fresh.priority, "P2")
+
+        # Held 1x gift spins stay P2 (not promoted while held).
+        held_st = {
+            **fresh_st,
+            "hold_active": True,
+            "free_spins_remaining": 25,
+            "spendable_spins": 0,
+            "transmitter_hold_reserve_spins": 25,
+        }
+        self.assertEqual(transmitter_action_priority(held_st), "P2")
+
+        # Post-claim/boot recheck (free=0, last_activated_day=today) + 3x multiplier + deadline flush promote to P1.
+        recheck_st = {
+            **fresh_st,
+            "free_spins_remaining": 0,
+            "spendable_spins": 0,
+            "last_activated_day": day_k,
+            "activations_today": 3,
+        }
+        mult_st = {
+            **recheck_st,
+            "free_spins_remaining": 25,
+            "spendable_spins": 25,
+            "yield_multiplier": 3,
+            "transmitter_hold_reserve_spins": 25,
+        }
+        flush_st = {
+            **recheck_st,
+            "free_spins_remaining": 25,
+            "spendable_spins": 25,
+            "yield_multiplier": 1,
+            "transmitter_hold_reserve_spins": 25,
+            "hold_release_reason": "deadline_flush",
+        }
+        for st in (recheck_st, mult_st, flush_st):
+            self.assertEqual(transmitter_action_priority(st), "P1")
+
+        mult_acts = plan_actions(state, config=cfg, transmitter_status=mult_st, now_ts=_TS_1X_DAY)
+        tm_p1 = next(a for a in mult_acts if a.kind == "ACTIVATE_TRANSMITTER")
+        self.assertEqual(tm_p1.priority, "P1")
+        self.assertEqual(action_value_tier(tm_p1), 1)
+
+        p0_esc = PlannedAction("P0", "ESCAPE_FLIGHT", 1, "02:380:12", "Escape", "Hostile incoming", executable_now=True)
+        p1_build = PlannedAction("P1", "BUILD", 1, "02:380:12", "Pig iron mine", "Upgrade", executable_now=True)
+        p1_tr = PlannedAction("P1", "TRANSPORT", 1, "02:380:12", "02:380:11", "Urgent save", executable_now=True)
+        p2_raid = PlannedAction(
+            "P2", "ATTACK", 1, "02:380:12", "[02:381:05] Raider", "Raid 5,000,000 res/h", executable_now=True
+        )
+        p2_rec = PlannedAction(
+            "P2", "RECYCLE", 1, "02:380:12", "02:381:16", "Rubble 9,260,000 res/h", executable_now=True
+        )
+        p2_tr = PlannedAction("P2", "TRANSPORT", 1, "02:380:12", "02:380:08", "Hub supply", executable_now=True)
+
+        rk_tm = ai_tick_rank_key(tm_p1, set(), recycle_floor_rph=500_000.0)
+        self.assertLess(ai_tick_rank_key(p0_esc, set()), rk_tm)
+        self.assertLess(ai_tick_rank_key(p1_build, set()), rk_tm)
+        self.assertLess(ai_tick_rank_key(p1_tr, set()), rk_tm)
+        self.assertLess(rk_tm, ai_tick_rank_key(p2_raid, set()))
+        self.assertLess(rk_tm, ai_tick_rank_key(p2_rec, set(), recycle_floor_rph=500_000.0))
+        self.assertLess(rk_tm, ai_tick_rank_key(p2_tr, set()))
+        # Normal P2 baseline remains Tier 4 so cold-start tutorial fights stay ahead of daily transmitter.
+        self.assertEqual(action_value_tier(tm_fresh), 4)

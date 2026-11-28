@@ -15,6 +15,7 @@ from backend.core.model import (
     homeworld_planet_id,
     normalize_planet_type,
 )
+from backend.core.transmitter_hold import transmitter_action_priority
 from backend.planner.heuristics._common import (
     _is_building_allowed_on_planet,
     _is_stale_remote_resource_wait,
@@ -345,7 +346,7 @@ def _plan_transmitter_action(
         hold_note = f" [holding {held_rem} gift]"
     hw_coords = _safe_strategy_str(target_planet.coords)
     return PlannedAction(
-        priority="P2",
+        priority=(transmitter_action_priority(eff_tm) if state.tutorial is None else "P2"),
         kind="ACTIVATE_TRANSMITTER",
         planet_id=target_planet.planet_id,
         planet_coords=hw_coords,
