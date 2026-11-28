@@ -179,6 +179,8 @@ def plan_band_subrank(
             return (0, 3)
         if act.kind == "TRANSPORT":
             return (0, 4)
+        if act.kind == "ACTIVATE_TRANSMITTER":
+            return (0, 4)
         if act.kind == "COLONIZE":
             return (0, 5)
         if act.kind == "ALIEN_ATTACK":
