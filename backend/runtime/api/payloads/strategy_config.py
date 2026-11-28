@@ -117,6 +117,7 @@ class StrategyConfigData:
     starbase_shipyard_max_planets: int = field(default=0, metadata=OPT)
     starbase_queue_horizon_hours: float = field(default=12.0, metadata=OPT)
     starbases_fly_missions: bool = field(default=False, metadata=OPT)
+    station_combat_hulls_enabled: bool = field(default=False, metadata=OPT)
     starbase_standing_save_enabled: bool = field(default=True, metadata=OPT)
     starbase_save_round_trip_hours: float = field(default=8.0, metadata=OPT)
     starbase_save_min_docked: int = field(default=1, metadata=OPT)

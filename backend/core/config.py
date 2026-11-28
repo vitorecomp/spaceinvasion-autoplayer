@@ -247,6 +247,7 @@ class StrategyConfig:
     starbase_shipyard_max_planets: int = 0
     starbase_queue_horizon_hours: float = 12.0
     starbases_fly_missions: bool = False
+    station_combat_hulls_enabled: bool = False
     starbase_standing_save_enabled: bool = True
     starbase_save_round_trip_hours: float = 8.0
     starbase_save_min_docked: int = 1

@@ -9,6 +9,7 @@ from backend.combat.cargo import extract_target_debris_resources
 from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
 from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS
+from backend.core._inflight import count_in_flight_ships_by_planet
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text
 from backend.core.model import GameState, PlanetState, PlannedAction, is_in_flight_fleet_job
@@ -38,11 +39,11 @@ STATION_COMBAT_KEYS: tuple[str, ...] = (*STATION_COMBAT_KEYS_NO_STARBASE, "s16")
 
 def station_combat_keys(cfg: StrategyConfig | None = None) -> tuple[str, ...]:
     """Return combat hull keys eligible for one-way ``STATION`` deployments."""
-    return (
-        STATION_COMBAT_KEYS
-        if (cfg is not None and bool(getattr(cfg, "starbases_fly_missions", False)))
-        else STATION_COMBAT_KEYS_NO_STARBASE
-    )
+    combat_on = cfg is not None and bool(getattr(cfg, "station_combat_hulls_enabled", False))
+    s16_on = cfg is not None and bool(getattr(cfg, "starbases_fly_missions", False))
+    if combat_on:
+        return STATION_COMBAT_KEYS if s16_on else STATION_COMBAT_KEYS_NO_STARBASE
+    return ("s16",) if s16_on else ()
 
 
 def planet_rec_count(planet: PlanetState) -> int:
@@ -53,6 +54,58 @@ def planet_rec_count(planet: PlanetState) -> int:
 def planet_combat_total(planet: PlanetState, combat_keys: Sequence[str] = STATION_COMBAT_KEYS_NO_STARBASE) -> int:
     """Return total docked combat ship count across ``combat_keys`` on ``planet``."""
     return sum(max(0, _safe_strategy_int((planet.ships or {}).get(k, 0), 0)) for k in combat_keys)
+
+
+def owned_combat_total(
+    state: GameState,
+    planet: PlanetState,
+    combat_keys: Sequence[str] = STATION_COMBAT_KEYS_NO_STARBASE,
+    *,
+    inflight_info: Mapping[str, object] | None = None,
+) -> int:
+    """Return docked plus attributed in-flight (escape/return/inbound STATION) combat ships for ``planet``."""
+    total = planet_combat_total(planet, combat_keys)
+    if not combat_keys:
+        return total
+    info = inflight_info if isinstance(inflight_info, Mapping) else count_in_flight_ships_by_planet(state)
+    by_pid = info.get("by_planet_id")
+    p_map = by_pid.get(planet.planet_id) if isinstance(by_pid, Mapping) else None
+    if isinstance(p_map, Mapping):
+        total += sum(max(0, _safe_strategy_int(p_map.get(k, 0), 0)) for k in combat_keys)
+    return total
+
+
+def planet_has_combat_garrison(
+    state: GameState,
+    planet: PlanetState,
+    combat_keys: Sequence[str] = STATION_COMBAT_KEYS_NO_STARBASE,
+    *,
+    inflight_info: Mapping[str, object] | None = None,
+) -> bool:
+    """Return True when ``planet`` has docked, in-flight escape/returning, or inbound `STATION` combat ships."""
+    if not combat_keys:
+        return True
+    info = inflight_info if isinstance(inflight_info, Mapping) else count_in_flight_ships_by_planet(state)
+    if owned_combat_total(state, planet, combat_keys, inflight_info=info) > 0:
+        return True
+    norm_p = normalize_coords(planet.coords)
+    if not norm_p:
+        return False
+    for q in getattr(state, "active_queues", ()) or ():
+        if not is_in_flight_fleet_job(q) or bool(getattr(q, "hostile", False)):
+            continue
+        name_s = _safe_strategy_str(getattr(q, "name", ""))
+        detail_s = _safe_strategy_str(getattr(q, "detail", ""))
+        comb = f"{name_s} {detail_s}".lower()
+        orig = normalize_coords(_safe_strategy_str(getattr(q, "origin_coords", "")))
+        if orig == norm_p and (
+            "escape" in comb
+            or "fleet save" in comb
+            or "↩" in name_s
+            or detail_s.strip().lower().startswith("returning")
+        ):
+            return True
+    return False
 
 
 def build_station_pools(
@@ -316,8 +369,10 @@ __all__ = [
     "has_recycler_work",
     "has_stock_to_ship_without_hull",
     "inbound_station_s11",
+    "owned_combat_total",
     "owned_recyclers",
     "planet_combat_total",
+    "planet_has_combat_garrison",
     "planet_rec_count",
     "round_trip_inflight_s11",
     "station_combat_keys",

@@ -6,13 +6,19 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from backend.core import catalog
-from backend.core.model import GameState
+from backend.core.model import GameState, PlanetState, Resources
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _resources_from_dict,
     _safe_strategy_float,
     _safe_strategy_int,
     _safe_strategy_str,
+)
+from backend.planner.heuristics._shipyard_quota_guards import (
+    count_station_and_escape_inflight,
+    hold_for_local_or_sink_guard,
+    hub_starbase_metal_kryp_shortfall,
+    is_static_quota_ship_action,
 )
 from backend.planner.heuristics._types import (
     _BUDGET_RES_KEYS,
@@ -44,13 +50,19 @@ def _extract_filter_budget_state(
         urg_tr = bool(urgent_map.get("s1", False) or urgent_map.get("s2", False))
     else:
         non_raid = [p for p in (getattr(state, "planets", ()) or ()) if _norm_planet_type(p) != "raid"]
-        urg_s10 = sum(max(0, _safe_strategy_int((p.ships or {}).get("s10", 0), 0)) for p in non_raid) == 0
+        in_f = count_station_and_escape_inflight(state)
+        urg_s10 = (
+            sum(max(0, _safe_strategy_int((p.ships or {}).get("s10", 0), 0)) for p in non_raid) + in_f.get("s10", 0)
+            == 0
+        )
         urg_tr = (
             sum(
                 max(0, _safe_strategy_int((p.ships or {}).get("s1", 0), 0))
                 + max(0, _safe_strategy_int((p.ships or {}).get("s2", 0), 0))
                 for p in non_raid
             )
+            + in_f.get("s1", 0)
+            + in_f.get("s2", 0)
             == 0
         )
     infra_raw = spare_budget.get("infra_transport_budget")
@@ -123,6 +135,9 @@ def _filter_ship_actions(
     *,
     urg_s10: bool,
     urg_tr: bool,
+    planet_by_id: Mapping[int, PlanetState],
+    existing_plan: Sequence[PlannedAction],
+    hub_shortfall: tuple[bool, int | None],
 ) -> None:
     infra_spent = False
     for idx, act in enumerate(out):
@@ -143,6 +158,19 @@ def _filter_ship_actions(
             if slug:
                 info = catalog.resolve_unit("ships", slug) or {}
                 unit_obj = _resources_from_dict(info.get("base_cost", {}))
+        guarded = hold_for_local_or_sink_guard(
+            act,
+            planet=planet_by_id.get(act.planet_id),
+            existing_plan=existing_plan,
+            hub_shortfall=hub_shortfall,
+            urg_s10=urg_s10,
+            urg_tr=urg_tr,
+            cost=unit_obj if isinstance(unit_obj, Resources) else Resources(),
+            qty=qty,
+        )
+        if not guarded.executable_now:
+            out[idx] = guarded
+            continue
         unit_c = {rk: float(max(0, _safe_strategy_int(getattr(unit_obj, rk, 0), 0))) for rk in _BUDGET_RES_KEYS}
         need_c = {rk: unit_c[rk] * qty for rk in _BUDGET_RES_KEYS}
         reason_s = _safe_strategy_str(act.reason)
@@ -183,12 +211,32 @@ def filter_shipyard_actions_by_spare_budget(
     state: GameState,
     actions: Sequence[PlannedAction],
     spare_budget: Mapping[str, object] | None,
+    *,
+    existing_plan: Sequence[PlannedAction] = (),
+    config: object | None = None,
+    planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
-    """Gate non-urgent `RESEARCH` (fleet tech) and `BUILD_SHIP` actions by `spare_budget`."""
+    """Gate non-urgent `RESEARCH` (fleet tech) and `BUILD_SHIP` actions by `spare_budget` and local/sink guards."""
     if not isinstance(spare_budget, Mapping):
         return list(actions)
     rem, infra_rem, free_rem, urg_s10, urg_tr = _extract_filter_budget_state(state, spare_budget)
+    planet_by_id = {p.planet_id: p for p in (getattr(state, "planets", ()) or ())}
+    guard_plan = [*existing_plan, *(a for a in actions if not is_static_quota_ship_action(a))]
+    hub_short = hub_starbase_metal_kryp_shortfall(
+        state, config, guard_plan, planned_research_rows=planned_research_rows, now_ts=now_ts
+    )
     out: list[PlannedAction] = list(actions)
     _filter_research_actions(out, rem, free_rem)
-    _filter_ship_actions(out, rem, infra_rem, free_rem, urg_s10=urg_s10, urg_tr=urg_tr)
+    _filter_ship_actions(
+        out,
+        rem,
+        infra_rem,
+        free_rem,
+        urg_s10=urg_s10,
+        urg_tr=urg_tr,
+        planet_by_id=planet_by_id,
+        existing_plan=guard_plan,
+        hub_shortfall=hub_short,
+    )
     return out
