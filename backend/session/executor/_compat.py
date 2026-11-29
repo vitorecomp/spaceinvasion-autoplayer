@@ -24,6 +24,7 @@ from backend.session.executor.build import BuildOps
 from backend.session.executor.colony import ColonyOps
 from backend.session.executor.missions import MissionRunner
 from backend.session.executor.planet_select import PlanetSelector
+from backend.session.executor.synth import SynthOps
 from backend.session.executor.transmitter import TransmitterOps
 
 
@@ -34,8 +35,13 @@ class ExecutorCompatMixin:
     _selector: PlanetSelector
     _build_ops: BuildOps
     _missions: MissionRunner
+    _synth_ops: SynthOps
     _transmitter_ops: TransmitterOps
     _colony_ops: ColonyOps
+
+    @property
+    def synth_ops(self) -> SynthOps:
+        return self._synth_ops
 
     extract_selected_planet_id = staticmethod(extract_selected_planet_id)
     extract_internal_fleet_planet_coords = staticmethod(extract_internal_fleet_planet_coords)

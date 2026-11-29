@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import math
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
@@ -17,13 +18,65 @@ _KEPT_RAIDS_BEYOND_CAP: int = 3
 _KEPT_LOW_YIELD_RAIDS_BEYOND_CAP: int = 2
 
 
+def _balance_recycle_origins(
+    head_items: Sequence[tuple[_HarvestSortKey, PlannedAction]],
+    base_idxs: list[int],
+) -> list[int]:
+    """Swap excess RECYCLEs (> per_origin_cap) only for under-represented origin RECYCLEs of matching readiness."""
+    origins_with_work = {act.planet_id for _, act in head_items if act.kind == "RECYCLE"}
+    rec_in_base = [i for i in base_idxs if head_items[i][1].kind == "RECYCLE"]
+    if len(origins_with_work) <= 1 or len(rec_in_base) <= 3:
+        return base_idxs
+    per_origin_cap = max(3, math.ceil(len(rec_in_base) / len(origins_with_work)))
+    counts: dict[int, int] = {}
+    for i in rec_in_base:
+        pid = head_items[i][1].planet_id
+        counts[pid] = counts.get(pid, 0) + 1
+    donors = [i for i in reversed(rec_in_base) if counts.get(head_items[i][1].planet_id, 0) > per_origin_cap]
+    if not donors:
+        return base_idxs
+    base_set = set(base_idxs)
+    out_set = set(base_idxs)
+    for rep_idx, (_sk, rep_act) in enumerate(head_items):
+        if rep_idx in base_set or rep_act.kind != "RECYCLE":
+            continue
+        rep_pid = rep_act.planet_id
+        if counts.get(rep_pid, 0) >= per_origin_cap:
+            continue
+        donor_idx = next(
+            (
+                d
+                for d in donors
+                if d in out_set
+                and counts.get(head_items[d][1].planet_id, 0) > per_origin_cap
+                and head_items[d][1].executable_now == rep_act.executable_now
+            ),
+            None,
+        )
+        if donor_idx is None:
+            continue
+        d_pid = head_items[donor_idx][1].planet_id
+        out_set.remove(donor_idx)
+        out_set.add(rep_idx)
+        counts[d_pid] -= 1
+        counts[rep_pid] = counts.get(rep_pid, 0) + 1
+    return sorted(out_set)
+
+
 def _keep_harvest_actions(
     harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]], harvest_cap: int
 ) -> list[PlannedAction]:
-    """Keep the first `harvest_cap` harvest actions, plus the best raids the cap would cut."""
-    kept = [act for _, act in harvest_actions[:harvest_cap]]
+    """Keep up to `harvest_cap` harvest actions balanced across origins with hulls, plus top cut raids."""
+    head_items = list(harvest_actions)
+    kept_idxs = _balance_recycle_origins(head_items, list(range(min(harvest_cap, len(head_items)))))
+    kept_set = set(kept_idxs)
+    kept = [head_items[idx][1] for idx in kept_idxs]
     cut_raids = sorted(
-        (item for item in harvest_actions[harvest_cap:] if item[1].kind == "ATTACK"),
+        (
+            head_items[idx]
+            for idx in range(len(head_items))
+            if idx not in kept_set and head_items[idx][1].kind == "ATTACK"
+        ),
         key=lambda item: item[0][1:],
     )
     kept.extend(act for _, act in cut_raids[:_KEPT_RAIDS_BEYOND_CAP])

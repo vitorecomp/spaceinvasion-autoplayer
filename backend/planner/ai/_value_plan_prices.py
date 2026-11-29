@@ -131,6 +131,10 @@ def resolve_runner_starbase_prices(
     units_map = (
         {str(k): coerce_finite_float(v, 0.0) for k, v in raw_units.items()} if isinstance(raw_units, Mapping) else {}
     )
+    vp_meta: dict[str, object] = {"source": "value_plan"}
+    raw_ev_meta = vp_ctx.get("event_income_horizon")
+    if isinstance(raw_ev_meta, Mapping):
+        vp_meta["event_income_horizon"] = dict(raw_ev_meta)
     vp_res = ValuePlanResult(
         prices=final4,
         raw_target=new_smooth.raw_target,
@@ -143,7 +147,7 @@ def resolve_runner_starbase_prices(
         active_hours=max(0, coerce_int(vp_ctx.get("active_hours"), 0)),
         complete_hours=max(0, coerce_int(vp_ctx.get("complete_hours"), 0)),
         evaluated_ts=now_ts,
-        meta={"source": "value_plan"},
+        meta=vp_meta,
     )
     meta: dict[str, object] = {
         "source": "value_plan",

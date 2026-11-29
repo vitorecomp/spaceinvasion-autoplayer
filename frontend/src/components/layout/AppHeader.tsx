@@ -1,7 +1,10 @@
 import React from "react";
 import { feedbackKindForError, safeFiniteNumber } from "../../api/httpClient";
 import {
+  isGateActionCategory,
+  needsOperatorAction,
   RESUMING_FROM_GATE_MESSAGE,
+  summarizeUnreadBell,
   useActiveHelpNotif,
   useActivePage,
   useActivePlanet,
@@ -207,7 +210,12 @@ export const AppHeader: React.FC = () => {
   const hostileCount = Array.isArray(gs.fleet_alerts)
     ? gs.fleet_alerts.filter((a) => a?.hostile).length
     : 0;
-  const unreadCnt = notifications.unread_count || 0;
+  const bellSummary = summarizeUnreadBell(notifications.unread_count, notifications.items);
+  const unreadCnt = bellSummary.unreadCount;
+  const bellClassName =
+    unreadCnt > 0
+      ? `notif-bell-btn tabular has-unread sev-${bellSummary.highestSeverity}`
+      : "notif-bell-btn tabular";
 
   const captchaBlocked = Boolean(dashboard?.bot_control?.captcha_blocked);
   const loginBlocked = Boolean(dashboard?.bot_control?.login_blocked);
@@ -229,9 +237,8 @@ export const AppHeader: React.FC = () => {
   const gateMsg = captchaBlocked ? captchaMsg : loginMsg;
   const helpModalHasCaptchaBtn = Boolean(
     (activeHelpNotif &&
-      (activeHelpNotif.category === "captcha_gate" ||
-        activeHelpNotif.category === "antibot" ||
-        activeHelpNotif.category === "login_gate")) ||
+      needsOperatorAction(activeHelpNotif) &&
+      (isGateActionCategory(activeHelpNotif.category) || gateBlocked)) ||
       gateResume.modalNotif
   );
   const isResumingAfterGate = Boolean(gateResume.isResuming && !gateBlocked);
@@ -389,16 +396,12 @@ export const AppHeader: React.FC = () => {
           </button>
           <button
             type="button"
-            className={`notif-bell-btn tabular${unreadCnt > 0 ? " has-unread" : ""}`}
+            className={bellClassName}
             id="btn-notifications"
-            aria-label={
-              unreadCnt > 0
-                ? `Open system notifications (${unreadCnt} unread)`
-                : "Open system notifications"
-            }
+            aria-label={bellSummary.ariaLabel}
             aria-haspopup="dialog"
             aria-expanded={notifCenterOpen ? "true" : "false"}
-            title="System notifications and validation alerts"
+            title={bellSummary.title}
             onClick={() => openNotificationCenter()}
           >
             <img src="/bell.svg" alt="" width={15} height={15} className="notif-bell-img" />

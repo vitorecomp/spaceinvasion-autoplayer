@@ -3,6 +3,7 @@
  "button_label": "URPLASMA activate for 20",
  "can_activate_free": false,
  "charges": 0,
+ "energy_reserves": 0,
  "expiry_ts": null,
  "free_spins": 0,
  "free_src_href": null,

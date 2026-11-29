@@ -167,9 +167,10 @@ def evaluate_auto_sweep_blocked_locked(
     eff_now = float(now_ts) if now_ts is not None else time.time()
     prob = get_ctx_gate_probation_status(ctx, now_ts=eff_now)
     if prob.active:
+        win_lbl = "post-boot probation" if (prob.boot_active and not prob.gate_active) else "post-gate probation"
         return (
             True,
-            f"Deferred automatic galaxy sweep during post-gate probation until {prob.until_hhmm_utc} UTC ({prob.remaining_seconds:.0f}s remaining).",
+            f"Deferred automatic galaxy sweep during {win_lbl} until {prob.until_hhmm_utc} UTC ({prob.remaining_seconds:.0f}s remaining).",
             True,
         )
     held, rem = is_post_gate_sweep_hold_active(ctx, now_ts=eff_now)

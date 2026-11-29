@@ -6,7 +6,7 @@ Generated automatically from `CommandRegistry`.
 | --- | :---: | :---: | --- | --- |
 | `abandon_colony` | Yes | Yes | `AbandonColonyParams` | Safely delete an undersized newly settled colony. |
 | `action_graph` | No | No | `ActionGraphParams` | Build the Kahn dependency DAG for current or simulated strategy settings. |
-| `activate_transmitter` | Yes | Yes | `ActivateTransmitterParams` | Collect daily login bonus and activate the free Interdimensional Transmitter spin. |
+| `activate_transmitter` | Yes | Yes | `ActivateTransmitterParams` | Collect daily login bonus and inspect or activate free Interdimensional Transmitter spins (`play_count` 1, 5, or 10). |
 | `ai_planner_get` | No | No | `AiPlannerGetParams` | Read active AI-Planner graph, steps, and adaptive status. |
 | `ai_planner_run` | No | Yes | `AiPlannerRunParams` | Start or synchronously execute an AI-Planner run. |
 | `alien_attack` | Yes | Yes | `AlienAttackParams` | Inspect, plan, or launch one guarded Alien Wave Black Hole attack (dry_run defaults to true). |
@@ -45,6 +45,7 @@ Generated automatically from `CommandRegistry`.
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
 | `home_check` | Yes | No | `HomeCheckParams` | Reload only internalHome once to check hostile alerts and active queues without full state sync. |
+| `inventory_activate` | Yes | Yes | `InventoryActivateParams` | Inspect or click 'activate' on one uniquely matched Bonus Inventory item in internalEconomy (#setting-multi; dry_run defaults to true). |
 | `inventory_inspect` | Yes | No | `InventoryInspectParams` | Read-only operator inspection of internalEconomy Bonus Inventory (#setting-multi stock & SI_TPL.ecoOverview timers; never clicks activation/conversion/use controls). |
 | `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
 | `merchant_trade` | Yes | Yes | `MerchantTradeParams` | Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade on internalTrade. |
@@ -85,12 +86,14 @@ Generated automatically from `CommandRegistry`.
 | `sync_messages` | Yes | Yes | `SyncMessagesParams` | Ingest spy, battle, fleet, and inbox messages into PostgreSQL and clean processed pages. |
 | `sync_planet_names` | Yes | Yes | `SyncPlanetNamesParams` | Sync custom planet display names to SpaceInvasion internalSettings. |
 | `synth_place` | Yes | Yes | `SynthPlaceParams` | Inspect the Synth network and place free Synth points onto highest-value production nodes. |
+| `synth_upgrade` | Yes | Yes | `SynthUpgradeParams` | Inspect internalSynth Upgrades tab or buy affordable Node Upgrade tiers (1..30, dry_run defaults to true) and place restored/free Synth nodes. |
 | `teleporter_inspect` | Yes | Yes | `TeleporterInspectParams` | Inspect Teleporter (b18) status, redacted DOM HTML, or activate a >=50k free portal (dry_run defaults to true). |
 | `teleporter_jump` | Yes | Yes | `TeleporterJumpParams` | Dry-run or execute one Teleporter fleet jump between two portals (dry_run defaults to true). |
 | `throttle_building` | Yes | Yes | `ThrottleBuildingParams` | Adjust a mine or power plant production percentage (0..100 in steps of 10). |
 | `tick_once` | Yes | Yes | `TickOnceParams` | Refresh live state and execute the highest-priority ready action once. |
 | `transport` | Yes | Yes | `TransportParams` | Transport resources between own planets. |
 | `universe_research_max` | No | No | `UniverseResearchMaxParams` | Return universe-wide max research levels. |
+| `unlock_transmitter_multi` | No | Yes | `UnlockTransmitterMultiParams` | Clear the x5/x10 Interdimensional Transmitter safety lock after operator inspection. |
 | `update_config` | No | Yes | `UpdateConfigParams` | Validate, persist, and propagate a StrategyConfig patch. |
 
 ## `abandon_colony`
@@ -119,13 +122,15 @@ Build the Kahn dependency DAG for current or simulated strategy settings.
 
 ## `activate_transmitter`
 
-Collect daily login bonus and activate the free Interdimensional Transmitter spin.
+Collect daily login bonus and inspect or activate free Interdimensional Transmitter spins (`play_count` 1, 5, or 10).
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 | `planet_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
+| `play_count` | `int` | No | `1` | min=1, max=10 |
+| `include_frames` | `bool` | No | `False` | — |
 
 ## `ai_planner_get`
 
@@ -522,6 +527,15 @@ Reload only internalHome once to check hostile alerts and active queues without 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 
+## `inventory_activate`
+
+Inspect or click 'activate' on one uniquely matched Bonus Inventory item in internalEconomy (#setting-multi; dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `item` | `str` | Yes | — | — |
+| `dry_run` | `bool` | No | `True` | — |
+
 ## `inventory_inspect`
 
 Read-only operator inspection of internalEconomy Bonus Inventory (#setting-multi stock & SI_TPL.ecoOverview timers; never clicks activation/conversion/use controls).
@@ -917,6 +931,8 @@ Ingest spy, battle, fleet, and inbox messages into PostgreSQL and clean processe
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
+| `max_seconds` | `float` | No | `45.0` | min=1.0, max=120.0 |
+| `max_pages` | `int` | No | `2` | min=1, max=20 |
 
 ## `sync_planet_names`
 
@@ -939,6 +955,15 @@ Inspect the Synth network and place free Synth points onto highest-value product
 | --- | --- | :---: | --- | --- |
 | `dry_run` | `bool` | No | `True` | — |
 | `refresh` | `bool` | No | `False` | — |
+
+## `synth_upgrade`
+
+Inspect internalSynth Upgrades tab or buy affordable Node Upgrade tiers (1..30, dry_run defaults to true) and place restored/free Synth nodes.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `dry_run` | `bool` | No | `True` | — |
+| `max_tiers` | `int` | No | `30` | min=1, max=30 |
 
 ## `teleporter_inspect`
 
@@ -1007,6 +1032,13 @@ Return universe-wide max research levels.
 | --- | --- | :---: | --- | --- |
 | `sync` | `bool` | No | `False` | — |
 | `dry_run` | `bool` | No | `False` | — |
+
+## `unlock_transmitter_multi`
+
+Clear the x5/x10 Interdimensional Transmitter safety lock after operator inspection.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 
 ## `update_config`
 

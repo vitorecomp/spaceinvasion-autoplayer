@@ -7,25 +7,20 @@ import logging
 import math
 import time
 
+from backend.core import notifications as _notif_core
 from backend.core.alien_status import is_attack_zone_issue_text
 from backend.core.model import GameState
 from backend.core.redaction import redact_text
-from backend.runtime.bridge._browser_restart_state import (
-    hydrate_browser_restart_state,
-    serialize_browser_restart_payload,
-)
+from backend.runtime.bridge._boot_probation import hydrate_boot_and_limiter_payload
+from backend.runtime.bridge._browser_restart_state import hydrate_browser_restart_state
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
-from backend.runtime.bridge._gate_hygiene import build_hygiene_runtime_payload, has_post_gate_deferred_syncs
+from backend.runtime.bridge._gate_hygiene import has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
 from backend.runtime.bridge._hostile_unseen_ttl import has_persisted_hostile_lifecycle_state
-from backend.runtime.bridge._hostile_watch import hydrate_hostile_watch_payload, serialize_hostile_watch_payload
-from backend.runtime.bridge._lifecycle_gates import (
-    ack_gate_notifications_locked,
-    get_last_gate_cleared_ts,
-    record_gate_pause,
-)
+from backend.runtime.bridge._hostile_watch import hydrate_hostile_watch_payload
+from backend.runtime.bridge._lifecycle_gates import ack_gate_notifications_locked, record_gate_pause
 from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_adaptive_idle_buckets,
     hydrate_bot_control_and_scalars,
@@ -34,7 +29,7 @@ from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_timers_and_slots,
     hydrate_transport_and_spend_ledgers,
 )
-from backend.runtime.bridge._lifecycle_instance import record_login_pause_for_ctx
+from backend.runtime.bridge._lifecycle_instance import build_runtime_state_payload, record_login_pause_for_ctx
 from backend.runtime.bridge._merchant_window import should_skip_merchant_validation_notif
 from backend.runtime.bridge._planner_jobs_lifecycle import close_planner_workers
 from backend.runtime.bridge._snapshot_rebuilder import close_snapshot_rebuilder
@@ -53,6 +48,13 @@ _PROTECTION_KEYWORDS: tuple[str, ...] = tuple(
     "can't be attacked|cannot be attacked|nicht angegriffen|vacation|urlaubsmodus|"
     "protection|attack zone|attackzone|angriffszone|forbidden|newbie|noob|bash".split("|")
 )
+
+
+def _should_skip_transmitter_validation_notif(res: ExecutionResult, msg_l: str) -> bool:
+    if res.action.kind != "ACTIVATE_TRANSMITTER":
+        return False
+    combined = f"{msg_l} {bounded_api_str(res.validation_error or '', default='').lower()}"
+    return not any(tok in combined for tok in ("urplasma", "idtsrc", "active planet mismatch"))
 
 
 class BridgeLifecycleService:
@@ -102,28 +104,38 @@ class BridgeLifecycleService:
         ctx.throttle_timestamps.update(db.get_last_throttle_timestamps())
         ctx.throttle_events.update(db.get_last_throttle_events())
         hydrate_strategy_config_from_db(ctx, db)
+        now_wall, now_mono = time.time(), time.monotonic()
         rt = db.load_runtime_state()
-        if isinstance(rt, Mapping) and rt:
-            now_wall, now_mono = time.time(), time.monotonic()
-            hydrate_bot_control_and_scalars(ctx, rt)
-            hydrate_timers_and_slots(ctx, rt, now_wall=now_wall, now_mono=now_mono)
-            hydrate_transport_and_spend_ledgers(ctx, rt)
-            hydrate_adaptive_idle_buckets(ctx, rt)
+        rt_map = rt if isinstance(rt, Mapping) else {}
+        if rt_map:
+            hydrate_bot_control_and_scalars(ctx, rt_map)
+            hydrate_timers_and_slots(ctx, rt_map, now_wall=now_wall, now_mono=now_mono)
+            hydrate_transport_and_spend_ledgers(ctx, rt_map)
+            hydrate_adaptive_idle_buckets(ctx, rt_map)
             if self._prune_ledgers_fn is not None:
                 self._prune_ledgers_fn(now_wall)
             if self._recompute_transport_util_fn is not None:
                 self._recompute_transport_util_fn(now_wall)
-        if isinstance(persisted_gs := db.load_latest_game_state(), GameState):
+        persisted_gs = db.load_latest_game_state()
+        has_gs = isinstance(persisted_gs, GameState)
+        if isinstance(persisted_gs, GameState):
             ctx.last_state = (
                 self._merge_economy_fn(persisted_gs) if self._merge_economy_fn is not None else persisted_gs
             )
             ctx.last_recorded_state_obj = ctx.last_state
-            ctx.last_snapshot_at, ctx.active_planet_confirmed, ctx.last_home_fetched = -1e9, False, False
-            ap0 = ctx.last_state.active_planet()
+            ctx.active_planet_confirmed = False
+            ap0 = ctx.last_state.active_planet() if ctx.last_state is not None else None
             ctx.last_buildings_fetched = bool(ap0 is not None and ap0.building_offers)
-        if isinstance(rt, Mapping) and rt:
-            hydrate_hostile_watch_payload(ctx, rt)
-        hydrate_browser_restart_state(ctx, rt if isinstance(rt, Mapping) else {})
+        hydrate_boot_and_limiter_payload(
+            ctx,
+            rt_map,
+            now_wall=now_wall,
+            now_mono=now_mono,
+            has_persisted_state=has_gs,
+        )
+        if rt_map:
+            hydrate_hostile_watch_payload(ctx, rt_map)
+        hydrate_browser_restart_state(ctx, rt_map)
         hydrate_db_auxiliary_caches(ctx, db)
 
     def persist_runtime_state(self) -> None:
@@ -134,72 +146,9 @@ class BridgeLifecycleService:
             return
         now_wall = time.time()
         now_mono = time.monotonic()
-
-        def _mono_to_wall(m: float) -> float:
-            return round(now_wall - max(0.0, now_mono - float(m)), 3) if (math.isfinite(m) and m > 0.0) else 0.0
-
-        def _pos_wall(v: float) -> float:
-            return round(float(v), 3) if (math.isfinite(v) and v > 0.0) else 0.0
-
-        fsc_wall = {
-            str(int(pid)): round(now_wall + (float(until_m) - now_mono), 3)
-            for pid, until_m in list(ctx.fleet_slot_cooldown_until.items())
-            if math.isfinite(until_m) and (float(until_m) - now_mono) > 0.0
-        }
         if self._prune_ledgers_fn is not None:
             self._prune_ledgers_fn(now_wall)
-        serialized_buckets: dict[str, dict[str, object]] = {
-            str(bk): dict(ctx.adaptive_idle_buckets[bk]) for bk in sorted(ctx.adaptive_idle_buckets.keys())
-        }
-        _u_lo, _u_hi = BridgeConstants.TRANSPORT_UTIL_MIN, BridgeConstants.TRANSPORT_UTIL_MAX
-        payload: dict[str, object] = {
-            "bot_control": {k: v for k, v in ctx.bot_control.items() if k != "browser_restart_in_progress"},
-            "economy_sync_timestamps": {
-                str(int(k)): round(float(v), 3)
-                for k, v in ctx.economy_sync_timestamps.items()
-                if math.isfinite(v) and v > 0.0
-            },
-            "metal_overflow_paused_planets": {
-                str(int(k)): round(float(v), 3)
-                for k, v in ctx.metal_overflow_paused_planets.items()
-                if math.isfinite(v) and v > 0.0
-            },
-            "fleet_slot_cooldown_until_wall": fsc_wall,
-            "observed_fleet_slot_base_offset": ctx.observed_fleet_slot_base_offset,
-            "observed_fleet_slots_by_pid": {
-                str(int(k)): [int(v[0]), int(v[1])] for k, v in ctx.observed_fleet_slots_by_pid.items()
-            },
-            "observed_fleet_slots_filled_by_pid": {
-                str(int(k)): [int(v[0]), int(v[1]), round(float(v[2]), 3)]
-                for k, v in ctx.observed_fleet_slots_filled_by_pid.items()
-                if math.isfinite(float(v[2])) and float(v[2]) > 0.0
-            },
-            "last_synced_unread_total": max(0, int(ctx.last_synced_unread_total)),
-            "pending_spy_sync": bool(ctx.pending_spy_sync),
-            "spio_sync_at_wall": _mono_to_wall(ctx.last_spio_sync_at),
-            "research_sync_at_wall": _mono_to_wall(ctx.last_research_sync_at),
-            "shipyard_sync_at_wall": _mono_to_wall(ctx.last_shipyard_sync_at),
-            "spy_dispatched_at_wall": _mono_to_wall(ctx.last_spy_dispatched_at),
-            "last_url": bounded_api_str(ctx.last_url, default="") if ctx.last_url else None,
-            "adaptive_idle_buckets": serialized_buckets,
-            "delivered_transport_events": [dict(e) for e in ctx.delivered_transport_events],
-            "infra_transport_spend_ledger": [dict(e) for e in ctx.infra_transport_spend_ledger],
-            "spare_ship_spend_ledger": [dict(e) for e in ctx.spare_ship_spend_ledger],
-            "infra_transport_last_spend_ts": _pos_wall(ctx.infra_transport_last_spend_ts),
-            "transport_realized_utilization": round(
-                min(_u_hi, max(_u_lo, float(ctx.transport_realized_utilization))), 4
-            ),
-            "last_auto_ai_replan_ts": _pos_wall(ctx.last_auto_ai_replan_ts),
-            "last_auto_ai_replan_reason": str(ctx.last_auto_ai_replan_reason or "")[:128],
-            "auto_handoff_last_ts": _pos_wall(ctx.auto_handoff_last_ts),
-            "auto_handoff_consecutive_failures": max(0, int(ctx.auto_handoff_consecutive_failures)),
-            "last_gate_cleared_ts": get_last_gate_cleared_ts(ctx),
-            **serialize_hostile_watch_payload(ctx),
-            **build_hygiene_runtime_payload(ctx, now_wall=now_wall, now_mono=now_mono),
-            **serialize_browser_restart_payload(ctx),
-        }
-        if isinstance(ctx.ai_planner_latched, bool):
-            payload["ai_planner_latched"] = bool(ctx.ai_planner_latched)
+        payload = build_runtime_state_payload(ctx, now_wall=now_wall, now_mono=now_mono)
         db.save_runtime_state(payload, ts=now_wall)
 
     def record_antibot_pause(self, exc: BaseException) -> None:
@@ -298,6 +247,8 @@ class BridgeLifecycleService:
                 return None
         msg_s = bounded_api_str(res.message, default="")
         msg_l = msg_s.lower()
+        if _should_skip_transmitter_validation_notif(res, msg_l):
+            return None
         quiet_markers = (
             "hourly action rate cap",
             "no free fleet slot",
@@ -328,34 +279,29 @@ class BridgeLifecycleService:
                 redact_text(f"[API] {kind_s} target protected ({tname_s}): {val_err or msg_s} (cooldown={cd_h:g}h)"),
             )
             return None
-        loc_hint = pcoords_s or "active colony"
-        if res.executed and not res.validated:
-            sev, cat = "error", "action_validation"
-            title = f"Validation failed after {kind_s}: {tname_s}"
-            help_p = f"{val_err or msg_s} Please inspect [{loc_hint}] in Chrome (:9222) to verify whether the action took effect or needs manual intervention."
-            dkey = f"valfail:{kind_s}:{pcoords_s}:{tname_s}"
-        else:
-            sev, cat = "warning", "action_aborted"
-            title = f"{kind_s} could not execute: {tname_s}"
-            help_p = f"{msg_s} Please check [{loc_hint}] in Chrome (:9222) if operator action is needed, or acknowledge to dismiss."
-            dkey = f"abort:{kind_s}:{pcoords_s}:{tname_s}"
+        payload = _notif_core.build_action_validation_notification_payload(
+            cmd=cmd,
+            kind=kind_s,
+            planet_coords=pcoords_s,
+            target_name=tname_s,
+            message=msg_s,
+            validation_error=val_err,
+            executed=res.executed,
+            validated=res.validated,
+        )
         try:
             created = db.create_or_bump_notification(
-                title=title,
-                message=msg_s or val_err or "Action did not pass post-execution validation.",
-                help_prompt=help_p,
-                severity=sev,
-                category=cat,
-                action_kind=kind_s,
-                planet_coords=pcoords_s,
-                target_name=tname_s,
-                dedupe_key=dkey,
-                details={
-                    "command": cmd,
-                    "executed": res.executed,
-                    "validated": res.validated,
-                    "validation_error": val_err or None,
-                },
+                title=str(payload["title"]),
+                message=str(payload["message"]),
+                help_prompt=str(payload["help_prompt"]),
+                severity=str(payload["severity"]),
+                category=str(payload["category"]),
+                action_kind=str(payload["action_kind"]),
+                planet_coords=str(payload["planet_coords"]),
+                target_name=str(payload["target_name"]),
+                dedupe_key=str(payload["dedupe_key"]),
+                details=payload["details"] if isinstance(payload["details"], Mapping) else None,
+                dedupe_window_seconds=_notif_core.ACTION_ABORTED_DEDUPE_WINDOW_SECONDS,
             )
             return dict(created) if isinstance(created, Mapping) else None
         except BRIDGE_RUNTIME_ERRORS:
@@ -373,6 +319,8 @@ class BridgeLifecycleService:
             if not ctx.db_closed:
                 if ctx.db is not None and (
                     ctx.page_limiter.total_views() > 0
+                    or ctx.last_state is not None
+                    or ctx.last_snapshot_at > 0.0
                     or has_post_gate_deferred_syncs(ctx)
                     or has_persisted_hostile_lifecycle_state(ctx)
                 ):

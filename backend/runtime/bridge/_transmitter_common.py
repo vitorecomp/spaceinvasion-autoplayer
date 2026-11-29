@@ -12,11 +12,7 @@ from backend.core.transmitter_hold import (
     MAX_TRANSMITTER_SPINS_PER_DAY,
     MAX_TRANSMITTER_SPINS_PER_HOUR,
     TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC,
-    best_multiplier_in_lookback,
-    compute_hourly_spin_pacing,
-    compute_transmitter_hold_decision,
     detect_untracked_gift_jump,
-    normalize_streak_history,
     resolve_today_yield_multiplier,
     upsert_streak_history,
 )
@@ -25,6 +21,8 @@ from backend.runtime.bridge._transmitter_payloads import (
     apply_daily_bonus_seen_payload_from_norm,
     build_transmitter_reserve_payload_from_norm,
     extract_transmitter_pool_tail,
+    reconcile_transmitter_counts_from_rows,
+    resolve_status_hold_and_pacing,
 )
 
 __all__ = [
@@ -61,7 +59,11 @@ def _compute_due_today(
     spend_opt: int | None,
     recheck_after_ts: float,
     boot_recheck: bool,
+    eff_now: float = 0.0,
 ) -> bool:
+    cooldown_until = _safe_float(data.get("failure_cooldown_until_ts"), 0.0)
+    if cooldown_until > 0.0 and eff_now > 0.0 and eff_now < cooldown_until:
+        return False
     last_chk_ts = _safe_float(data.get("last_checked_ts"), 0.0)
     legacy_untracked = last_chk_day == today and "recent_activation_timestamps" not in data
     needs_page_recheck = (
@@ -96,39 +98,24 @@ def build_transmitter_status(
     bonus_col_day = _clean_str(data.get("daily_bonus_collected_day")).strip()
     bonus_avail_day = _clean_str(data.get("daily_bonus_available_day")).strip()
     bonus_avail = bool(data.get("daily_bonus_available", False)) and (bonus_avail_day in ("", today))
-
     free_rem = data.get("free_spins_remaining")
     free_opt = cap_json_int(max(0, _safe_int(free_rem, 0))) if free_rem is not None else None
     activations_today = _activations_for_day(data, today, last_act_day)
-
-    raw_reserve = max(0, _safe_int(data.get("transmitter_hold_reserve_spins"), 0))
-    raw_exp = coerce_optional_finite_float(data.get("transmitter_hold_expiry_ts"))
-    page_exp = raw_exp if (raw_exp is not None and raw_exp > 0.0) else None
-    mult_day = _clean_str(data.get("yield_multiplier_day")).strip()
-    today_mult = max(1, _safe_int(data.get("yield_multiplier"), 1)) if mult_day == today else 1
-    streak_raw = data.get("login_streak_day")
-    streak_i = _safe_int(streak_raw, 0)
-    streak_day = cap_json_int(streak_i) if (streak_raw is not None and streak_i > 0) else None
-    streak_date = _clean_str(data.get("login_streak_day_date")).strip()
-
-    hist = normalize_streak_history(data.get("streak_multiplier_history"))
-    best_14d = best_multiplier_in_lookback(hist, today_day_key=today)
-    recent_ts, spins_1h, hourly_limited, hourly_cooldown = compute_hourly_spin_pacing(
-        data.get("recent_activation_timestamps"), now_ts=eff_now
-    )
-    hold = compute_transmitter_hold_decision(
-        raw_reserve_spins=raw_reserve,
-        free_spins_available=free_opt,
-        yield_multiplier=today_mult,
-        best_14d_multiplier=best_14d,
-        page_expiry_ts=page_exp,
-        deadline_utc=deadline_utc,
-        now_ts=eff_now,
-    )
+    (
+        streak_day,
+        page_exp,
+        raw_reserve,
+        today_mult,
+        hist,
+        best_14d,
+        recent_ts,
+        spins_1h,
+        hourly_limited,
+        hourly_cooldown,
+        hold,
+    ) = resolve_status_hold_and_pacing(data, today=today, eff_now=eff_now, deadline_utc=deadline_utc, free_opt=free_opt)
     daily_cap = _safe_int(hold["daily_spin_cap"], MAX_TRANSMITTER_SPINS_PER_DAY)
-    spend_opt_raw = hold["spendable_spins"]
-    spend_opt = _safe_int(spend_opt_raw, 0) if spend_opt_raw is not None else None
-
+    spend_opt = _safe_int(hold["spendable_spins"], 0) if hold["spendable_spins"] is not None else None
     due_today = _compute_due_today(
         data,
         today=today,
@@ -141,6 +128,7 @@ def build_transmitter_status(
         spend_opt=spend_opt,
         recheck_after_ts=recheck_after_ts,
         boot_recheck=boot_recheck,
+        eff_now=eff_now,
     )
     return {
         "today_day_key": today,
@@ -163,15 +151,19 @@ def build_transmitter_status(
         "daily_spin_cap": cap_json_int(daily_cap),
         "best_14d_multiplier": cap_json_int(best_14d),
         "login_streak_day": streak_day,
-        "login_streak_day_date": streak_date,
+        "login_streak_day_date": _clean_str(data.get("login_streak_day_date")).strip(),
         "yield_multiplier": cap_json_int(today_mult),
-        "yield_multiplier_day": today if today_mult > 1 or mult_day == today else "",
+        "yield_multiplier_day": today
+        if (today_mult > 1 or _clean_str(data.get("yield_multiplier_day")).strip() == today)
+        else "",
         "streak_multiplier_history": hist,
         "recent_activation_timestamps": recent_ts,
         "activations_last_hour": cap_json_int(spins_1h),
         "hourly_spin_cap": MAX_TRANSMITTER_SPINS_PER_HOUR,
         "hourly_rate_limited": hourly_limited,
         "hourly_cooldown_until_ts": hourly_cooldown,
+        "consecutive_failures": cap_json_int(max(0, _safe_int(data.get("consecutive_failures"), 0))),
+        "failure_cooldown_until_ts": round(max(0.0, _safe_float(data.get("failure_cooldown_until_ts"), 0.0)), 3),
         **extract_transmitter_pool_tail(data),
         "total_activations": cap_json_int(max(0, _safe_int(data.get("total_activations"), 0))),
         "activations_today": cap_json_int(activations_today),
@@ -250,12 +242,6 @@ def _resolve_hold_record_fields(
     for h_day, _h_rew, h_mult in history_entries or ():
         if h_day and h_mult is not None and h_mult >= 2:
             hist_raw = upsert_streak_history(hist_raw, day=h_day, streak_day=None, multiplier=h_mult)
-    hist = upsert_streak_history(
-        hist_raw,
-        day=today,
-        streak_day=int(next_sd) if isinstance(next_sd, int) else None,
-        multiplier=next_m,
-    )
     return {
         "free_spins_remaining": next_free,
         "transmitter_hold_reserve_spins": cap_json_int(max(0, next_res)),
@@ -264,7 +250,9 @@ def _resolve_hold_record_fields(
         "login_streak_day_date": sd_date,
         "yield_multiplier": cap_json_int(next_m),
         "yield_multiplier_day": today,
-        "streak_multiplier_history": hist,
+        "streak_multiplier_history": upsert_streak_history(
+            hist_raw, day=today, streak_day=int(next_sd) if isinstance(next_sd, int) else None, multiplier=next_m
+        ),
     }
 
 
@@ -272,10 +260,14 @@ def build_transmitter_record_payload(
     cur: Mapping[str, object],
     *,
     activated: bool,
+    activation_count: int = 1,
     free_spins_remaining: int | None = None,
     reward: str = "",
     latest_reward_day: str = "",
     history_entries: Sequence[tuple[str, str, int | None]] | None = None,
+    history_rows: Sequence[tuple[str, float, str, str, bool]] | None = None,
+    reconciled_added_total: int = 0,
+    reconciled_free_timestamps: Sequence[float] | None = None,
     daily_bonus_checked: bool | None = None,
     daily_bonus_collected: bool | None = None,
     daily_bonus_available: bool | None = None,
@@ -307,21 +299,35 @@ def build_transmitter_record_payload(
         )
     )
     tot_act = _safe_int(cur_norm["total_activations"], 0)
-    next_today_act = _safe_int(cur_norm["activations_today"], 0) + (1 if activated else 0)
-    recent_ts, _, _, _ = compute_hourly_spin_pacing(
-        cur_norm.get("recent_activation_timestamps"),
+    add_act = max(0, _safe_int(activation_count, 1)) if activated else 0
+    next_today_act, recent_ts = reconcile_transmitter_counts_from_rows(
+        cur_norm,
+        history_rows,
+        activated=activated,
+        activation_count=add_act,
+        today=today,
         now_ts=eff_now,
-        extra_spin_ts=(eff_now if activated else None),
+        reconciled_free_timestamps=reconciled_free_timestamps,
     )
+    add_tot = add_act + max(0, _safe_int(reconciled_added_total, 0))
+    latest_free_ts = max((float(r[1]) for r in (history_rows or ()) if r[4]), default=0.0)
     payload: dict[str, object] = {
-        "last_activated_day": today if activated else cur_norm["last_activated_day"],
+        "last_activated_day": today if (activated or next_today_act > 0) else cur_norm["last_activated_day"],
         "last_checked_day": today,
         "daily_bonus_checked_day": checked_day,
         "daily_bonus_collected_day": collected_day,
         "daily_bonus_available": avail_flag,
         "daily_bonus_available_day": today if avail_flag else "",
-        "last_activated_ts": eff_now if activated else cur_norm["last_activated_ts"],
+        "last_activated_ts": eff_now
+        if activated
+        else max(_safe_float(cur_norm["last_activated_ts"], 0.0), latest_free_ts),
         "last_checked_ts": eff_now,
+        "consecutive_failures": 0
+        if activated
+        else cap_json_int(max(0, _safe_int(cur_norm.get("consecutive_failures"), 0))),
+        "failure_cooldown_until_ts": 0.0
+        if activated
+        else round(max(0.0, _safe_float(cur_norm.get("failure_cooldown_until_ts"), 0.0)), 3),
         "recent_activation_timestamps": recent_ts,
         **_resolve_hold_record_fields(
             cur_norm,
@@ -343,7 +349,7 @@ def build_transmitter_record_payload(
             untracked_gift_pool_src_id=untracked_gift_pool_src_id,
             gift_pool_note=gift_pool_note,
         ),
-        "total_activations": cap_json_int(tot_act + 1) if activated else tot_act,
+        "total_activations": cap_json_int(tot_act + add_tot),
         "activations_today": cap_json_int(next_today_act),
         "activations_today_day": today if next_today_act > 0 else "",
     }

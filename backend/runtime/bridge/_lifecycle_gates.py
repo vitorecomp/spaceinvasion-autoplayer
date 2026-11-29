@@ -12,6 +12,7 @@ from weakref import WeakKeyDictionary
 
 from backend.core.page_purpose import current_command_kind, current_requested_page
 from backend.core.redaction import redact_text
+from backend.runtime.bridge._boot_probation import count_spy_opens_last_60m, resolve_boot_elapsed_seconds
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._gate_hygiene import (
@@ -251,6 +252,8 @@ def build_gate_detected_details(ctx: BridgeContext, *, now_ts: float | None = No
             _LOGGER.debug("Failed to query previous gate_cleared event", exc_info=True)
 
     since_cleared = round(max(0.0, now - prev_cleared), 3) if prev_cleared > 0.0 else None
+    since_boot = resolve_boot_elapsed_seconds(ctx, now_ts=now)
+    spy_opens_60m = count_spy_opens_last_60m(ctx, now_ts=now)
     pv_60 = max(0, safe_api_int(ctx.page_limiter.views_last_60s(), 0))
     pv_hour = compute_pages_last_hour(ctx)
     pages_since_prev = compute_pages_since_previous_gate(ctx, prev_cleared_ts=prev_cleared)
@@ -269,6 +272,8 @@ def build_gate_detected_details(ctx: BridgeContext, *, now_ts: float | None = No
         "command_kind": cmd_kind,
         "requested_page": req_page,
         "seconds_since_previous_gate_cleared": since_cleared,
+        "seconds_since_api_boot": since_boot,
+        "spy_opens_last_60m": spy_opens_60m,
         "page_views_last_60s": pv_60,
         "pages_last_hour": pv_hour,
         "pages_since_previous_gate": pages_since_prev,
@@ -361,11 +366,7 @@ def record_gate_pause(
         details = build_gate_detected_details(ctx, now_ts=now_ts)
         record_runtime_event(ctx, EVENT_GATE_DETECTED, message=message, details=details)
         entry = _format_gate_ledger_entry(
-            ts=now_ts,
-            kind=EVENT_GATE_DETECTED,
-            source="bridge",
-            message=message,
-            details=details,
+            ts=now_ts, kind=EVENT_GATE_DETECTED, source="bridge", message=message, details=details
         )
         rt = _gate_rt(ctx)
         with _GATE_RT_LOCK:
@@ -378,10 +379,7 @@ def record_gate_pause(
 
 
 def ack_gate_notifications_locked(
-    db: RuntimeDatabaseGateway | None,
-    *,
-    dedupe_keys: tuple[str, ...],
-    categories: tuple[str, ...],
+    db: RuntimeDatabaseGateway | None, *, dedupe_keys: tuple[str, ...], categories: tuple[str, ...]
 ) -> None:
     """Acknowledge unread notifications matching any of `dedupe_keys` or `categories`."""
     if db is None:
@@ -391,8 +389,7 @@ def ack_gate_notifications_locked(
             if not isinstance(item, Mapping):
                 continue
             if item.get("dedupe_key") in dedupe_keys or item.get("category") in categories:
-                nid = safe_api_int(item.get("id"), 0)
-                if nid > 0:
+                if (nid := safe_api_int(item.get("id"), 0)) > 0:
                     db.acknowledge_notification(nid)
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.warning("Failed to acknowledge gate notifications", exc_info=True)

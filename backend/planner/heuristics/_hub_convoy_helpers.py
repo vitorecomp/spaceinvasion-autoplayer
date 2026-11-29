@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 import re
 
 from backend.combat.cargo import fleet_cargo_capacity, pack_weighted_resource_budget
-from backend.combat.flight import estimate_fleet_flight_seconds, flight_slot_value_per_hour, format_flight_duration
+from backend.combat.flight import estimate_fleet_flight_seconds, format_flight_duration
 from backend.core import catalog
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_alert_target_planets
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
@@ -253,34 +253,25 @@ def select_convoy_load_respecting_rubble(
     rubble_rph: float,
     storage_warn_ratio: float,
 ) -> tuple[Resources, int, dict[str, int], float] | None:
-    """Pack a convoy load while withholding `s11` only when other docked hulls carry `min_load`."""
-    fallback_s11: tuple[Resources, int, dict[str, int], float] | None = None
-    eff_min_load = max(1, _safe_strategy_int(limits[1], 1))
-    for disallow_rec in (False, True):
-        picked = _select_guarded_convoy_load(
-            planet,
-            uncommitted,
-            surp=surp,
-            limits=limits,
-            resource_weights=resource_weights,
-            reserved_s3=reserved_s3,
-            allow_reserve_s3=allow_reserve_s3,
-            rubble_week=rubble_week,
-            recycler_reserve=recycler_reserve,
-            disallow_recycler=disallow_rec,
-            storage_warn_ratio=storage_warn_ratio,
-        )
-        if picked is None:
-            return fallback_s11
-        load_res, load_tot, chosen_ships = picked
-        flight_s = estimate_fleet_flight_seconds(
-            norm_orig, norm_hub, chosen_ships, researches=state.researches, round_trip=True
-        )
-        if disallow_rec:
-            min_required = min(eff_min_load, fallback_s11[1]) if fallback_s11 is not None else eff_min_load
-            return (load_res, load_tot, chosen_ships, flight_s) if load_tot >= min_required else fallback_s11
-        convoy_rph = flight_slot_value_per_hour(load_tot, flight_s)
-        if chosen_ships.get("s11", 0) <= 0 or rubble_rph <= convoy_rph + 1e-6:
-            return load_res, load_tot, chosen_ships, flight_s
-        fallback_s11 = (load_res, load_tot, chosen_ships, flight_s)
-    return fallback_s11
+    """Pack a Hub convoy using primary cargo hulls only (`s3 -> s2 -> s1`), never sending `s11` to the Hub."""
+    del rubble_rph
+    picked = _select_guarded_convoy_load(
+        planet,
+        uncommitted,
+        surp=surp,
+        limits=limits,
+        resource_weights=resource_weights,
+        reserved_s3=reserved_s3,
+        allow_reserve_s3=allow_reserve_s3,
+        rubble_week=rubble_week,
+        recycler_reserve=recycler_reserve,
+        disallow_recycler=True,
+        storage_warn_ratio=storage_warn_ratio,
+    )
+    if picked is None:
+        return None
+    load_res, load_tot, chosen_ships = picked
+    flight_s = estimate_fleet_flight_seconds(
+        norm_orig, norm_hub, chosen_ships, researches=state.researches, round_trip=True
+    )
+    return load_res, load_tot, chosen_ships, flight_s

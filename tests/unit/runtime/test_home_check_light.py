@@ -912,6 +912,7 @@ def test_response_driven_home_obs_external_refresh_none_age_and_aborted_action(t
 def test_real_bridge_spy_does_not_refresh_home_obs_so_commander_fires_home_check() -> None:
     clock = FakeClock(1_700_000_000.0)
     srv = _e2e_server(clock)
+    srv.planets[20001]["buildings"] = {**srv.planets[20001]["buildings"], "b10": 5}
     srv.planets[20001]["ships"] = {"s3": 12, "s10": 10, "s16": 2}
     srv.enemy_fadata_rows = [
         '{"id": 123, "t": 120, "a": "SPY", "start": "[01:200:01] Raider", "dest": "[03:120:07] Hub"}'
@@ -1053,6 +1054,7 @@ def test_real_bridge_spy_does_not_refresh_home_obs_so_commander_fires_home_check
 def test_slim_bot_summary_responses_and_dirty_home_check_preserve_home_obs_truth() -> None:
     clock = FakeClock(1_700_000_000.0)
     srv = _e2e_server(clock)
+    srv.planets[20001]["buildings"] = {**srv.planets[20001]["buildings"], "b10": 5}
     srv.planets[20001]["ships"] = {"s3": 12, "s10": 10, "s16": 2}
     srv.enemy_fadata_rows = [
         '{"id": 123, "t": 120, "a": "SPY", "start": "[01:200:01] Raider", "dest": "[03:120:07] Hub"}'

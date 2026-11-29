@@ -449,6 +449,8 @@ class TestTier4Workflows(unittest.TestCase):
             sid_mode="empty",
             p_galaxy_mode="in_frame",
             fleet_form_dialect="standard",
+            newbie_protection=False,
+            account_points=50_000,
         )
         cfg = StrategyConfig(allow_galaxy_scan=False, allow_raids=False, allow_pvp_in_az=False, allow_multi_planet=True)
         with E2ETestHarness(server=srv, config=cfg, executor_max_limiter_wait=None) as h:

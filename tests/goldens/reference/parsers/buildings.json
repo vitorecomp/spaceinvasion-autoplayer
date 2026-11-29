@@ -14,6 +14,7 @@
    "queue_slot": 1,
    "remaining_seconds": null,
    "remaining_text": "",
+   "return_finish_ts": null,
    "target_level": 14
   }
  ],

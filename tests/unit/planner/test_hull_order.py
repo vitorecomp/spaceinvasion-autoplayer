@@ -309,7 +309,7 @@ def test_colony_escape_reserved_s3_and_hub_raid_reserved_s3_keep_s11_fallback() 
         timestamp=now_ts,
         active_planet_id=12476,
         planets=(hub, col_donor, dest),
-        raid_targets=(_debris_target("02:379:06", amount=3_000_000),),
+        raid_targets=(),
         raid_stats=_rubble_stats(active=True),
     )
     tr_esc = plan_interplanet_transports(st_esc, _cfg(hub_lender_enabled=False), existing_plan=need_p1, now_ts=now_ts)

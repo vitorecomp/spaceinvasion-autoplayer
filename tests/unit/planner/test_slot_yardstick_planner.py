@@ -104,7 +104,7 @@ def _debris_target(coords: str, pig: int = 30_000, met: int = 18_000) -> dict[st
 def test_low_cap_holds_low_value_recycle_and_allows_rich_nearby_override() -> None:
     # Colony 101: max_slots = 10 (b10=9), reserved_spy=0, L_hi=2.25 -> peak_hi=ceil(2.25+3)=6 -> low_cap = 10-0-6 = 4.
     # Put 3 RECYCLE jobs already in flight -> only 1 low-value slot left!
-    p1 = _colony(101, "02:380:12", b10=9, lab=12, ships={"s11": 60, "s10": 5})
+    p1 = _colony(101, "02:380:12", b10=9, lab=12, ships={"s11": 100, "s10": 5})
     in_flight = tuple(
         QueueJob(
             category="fleet",

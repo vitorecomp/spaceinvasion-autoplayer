@@ -15,6 +15,7 @@ from backend.planner import research_program, starbase_program
 from backend.planner._spy_safety_research import plan_spy_safety_research_action, spy_safety_research_needed
 from backend.planner._urplasma_co import merge_ai_plan_research_rows
 from backend.planner.ai._end_date import resolve_end_date_filter_params, step_kept_under_end_date
+from backend.planner.ai._lab_jit import deferred_lab_planet_target, is_step_deferred_lab_build
 from backend.planner.ai._reconcile_fields import (
     _field_conflict_candidates,
     _is_planet_demolish_energy_safe,
@@ -87,6 +88,7 @@ def _append_step_action(
     field_conflicts: list[dict[str, object]],
     rem_end_h: float | None = None,
     payback_window_days: float = 14.0,
+    deferred_lab: tuple[int, str] | None = None,
 ) -> bool:
     kind = str(step.get("kind") or "").strip().upper()
     if kind in ("COLONIZE_PREVIEW", "COLONIZE", "DEMOLISH", "DEMOLISH_BUILDING"):
@@ -104,6 +106,8 @@ def _append_step_action(
     ):
         return handled_research
     if kind == "BUILD":
+        if is_step_deferred_lab_build(step, entity_key, deferred_lab):
+            return handled_research
         action, conflict = reconcile_build_step(
             state,
             step,
@@ -225,7 +229,7 @@ def _finalize_reconciled_actions(
     )
     if actions and bool(config.ai_adaptive_execution):
         try:
-            actions.extend(plan_live_fill_actions(state, plan_result, config, actions))
+            actions.extend(plan_live_fill_actions(state, plan_result, config, actions, now_ts=now_ts))
         except _FILL_RECOVERABLE_ERRORS as exc:
             _LOGGER.warning("AI-Planner live fill rule failed; continuing with core actions: %s", exc)
     if actions:
@@ -312,35 +316,36 @@ def reconcile_live_ai_actions(
         now_ts=now_ts,
     )
 
-    rem_end_h = resolve_remaining_end_hours(state, config)
-    pb_win_d = resolve_end_date_filter_params(config)[0]
-    for step in steps:
-        if isinstance(step, Mapping):
-            handled_research = _append_step_action(
-                state,
-                step,
-                config,
-                planets_by_id=planets_by_id,
-                planets_by_coords=planets_by_coords,
-                handled_planets=handled_planets,
-                handled_shipyard_planets=handled_shipyard_planets,
-                in_flight_buildings=in_flight_buildings,
-                planet_queue_counts=planet_queue_counts,
-                max_build_slots=max_build_slots,
-                allow_multi_planet=allow_multi_planet,
-                allow_live_demolition=allow_live_demolition,
-                demolish_floors_by_pid=demolish_floors_by_pid,
-                lab_planet=lab_planet,
-                in_flight_research=in_flight_research,
-                research_queue_busy=research_queue_busy,
-                research_offers_by_key=research_offers_by_key,
-                prog_active=prog_active,
-                handled_research=handled_research,
-                actions=actions,
-                field_conflicts=field_conflicts,
-                rem_end_h=rem_end_h,
-                payback_window_days=pb_win_d,
-            )
+    rem_end_h, pb_win_d = resolve_remaining_end_hours(state, config), resolve_end_date_filter_params(config)[0]
+    step_maps = [s for s in steps if isinstance(s, Mapping)]
+    deferred_lab = deferred_lab_planet_target(state, lab_planet, step_maps, config, in_flight_buildings, now_ts=now_ts)
+    for step in step_maps:
+        handled_research = _append_step_action(
+            state,
+            step,
+            config,
+            planets_by_id=planets_by_id,
+            planets_by_coords=planets_by_coords,
+            handled_planets=handled_planets,
+            handled_shipyard_planets=handled_shipyard_planets,
+            in_flight_buildings=in_flight_buildings,
+            planet_queue_counts=planet_queue_counts,
+            max_build_slots=max_build_slots,
+            allow_multi_planet=allow_multi_planet,
+            allow_live_demolition=allow_live_demolition,
+            demolish_floors_by_pid=demolish_floors_by_pid,
+            lab_planet=lab_planet,
+            in_flight_research=in_flight_research,
+            research_queue_busy=research_queue_busy,
+            research_offers_by_key=research_offers_by_key,
+            prog_active=prog_active,
+            handled_research=handled_research,
+            actions=actions,
+            field_conflicts=field_conflicts,
+            rem_end_h=rem_end_h,
+            payback_window_days=pb_win_d,
+            deferred_lab=deferred_lab,
+        )
 
     actions = _finalize_reconciled_actions(
         state,

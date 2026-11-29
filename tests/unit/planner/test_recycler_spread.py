@@ -177,13 +177,13 @@ def test_target_wave_calibrates_from_non_mega_gal2_fields_and_falls_back_to_150(
     acts_144 = plan_interplanet_stationing(st_gal2, _cfg(), yardstick=ys, now_ts=NOW)
     st_s11 = [a for a in acts_144 if a.kind == "STATION" and "s11" in a.target_name]
     assert len(st_s11) == 1
-    assert parse_station_ships_spec(st_s11[0].target_name) == {"s11": 144}
+    assert parse_station_ships_spec(st_s11[0].target_name) == {"s11": 180}
 
-    # With Miner 2 (+10% cargo = 27,500/s11): ceil(3,590,333 / 27,500) = 131 s11.
+    # With Miner 2 (+10% cargo = 27,500/s11): wave=131 -> 5*131=655 kept -> 245 surplus fills multi-slot colony in 1 flight.
     acts_miner = plan_interplanet_stationing(replace(st_gal2, specs={"miner": 2}), _cfg(), yardstick=ys, now_ts=NOW)
-    assert parse_station_ships_spec(acts_miner[0].target_name) == {"s11": 131}
+    assert parse_station_ships_spec(acts_miner[0].target_name) == {"s11": 245}
 
-    # Fallback when no non-mega Gal-2 field exists in raid_targets -> 150 s11.
+    # Fallback when no non-mega Gal-2 field exists in raid_targets -> 150 wave -> 5*150=750 kept -> 150 s11 sent.
     st_fallback = replace(
         st_gal2,
         raid_targets=(_debris("02:381:05", 20_000_000), _debris("02:384:09", 80_000)),
@@ -251,9 +251,9 @@ def test_hub_spreads_dynamic_surplus_by_free_slot_hours_and_own_debris_1m_first(
         raid_stats=stats_spread,
     )
     acts = plan_interplanet_stationing(state, _cfg(), existing_plan=[p1_wait], yardstick=ys, now_ts=NOW)
-    assert [a.target_id for a in acts] == [col_tb.planet_id, col_oa.planet_id, col_part.planet_id]
-    # TB takes 124 (20->144), OA takes 144 (0->144), leaving 324 - 268 = 56 for TD (largest free slots & remainder)!
-    assert [parse_station_ships_spec(a.target_name) for a in acts] == [{"s11": 124}, {"s11": 144}, {"s11": 56}]
+    # TB (>= 1M own debris) has 4 free slots -> 4 * 144 = 576 goal (-20 = 556 need) -> absorbs all 324 surplus in 1 flight.
+    assert [a.target_id for a in acts] == [col_tb.planet_id]
+    assert [parse_station_ships_spec(a.target_name) for a in acts] == [{"s11": 324}]
     assert sum(parse_station_ships_spec(a.target_name)["s11"] for a in acts) == 324
 
     # Dynamic Hub keep check: raising Hub L_hi from 9.0 to 10.0 lowers keep from 4*144=576 to 3*144=432 (+144 surplus).
@@ -267,7 +267,7 @@ def test_hub_spreads_dynamic_surplus_by_free_slot_hours_and_own_debris_1m_first(
         ]
     )
     acts_more = plan_interplanet_stationing(state, _cfg(), existing_plan=[p1_wait], yardstick=ys_more_busy, now_ts=NOW)
-    assert [parse_station_ships_spec(a.target_name) for a in acts_more] == [{"s11": 124}, {"s11": 144}, {"s11": 84}]
+    assert [parse_station_ships_spec(a.target_name) for a in acts_more] == [{"s11": 468}]
 
     # End-to-end fleet action check with hull-order + spread together: P1 loan stays s3 while spread launches s11.
     full_acts = plan_fleet_and_attack_actions(state, config=_cfg(), existing_plan=[p1_wait], now_ts=NOW)
@@ -346,10 +346,10 @@ def test_hourly_cooldown_open_alert_guard_and_event_or_yardstick_gate() -> None:
     )
     assert all(parse_station_ships_spec(a.target_name) == {"s11": 4} for a in acts_legacy)
 
-    # Outside event week WHEN yardstick sees ready rubble above R_hi -> spread still activates.
+    # Outside event week WHEN yardstick sees ready rubble above R_hi -> spread still activates (all 180 surplus in 1 flight).
     st_off_with_ys = replace(st_off_no_ys, raid_stats=_rubble_stats(active=False, r_hi=220_000.0))
     acts_ys = plan_interplanet_stationing(st_off_with_ys, _cfg(), yardstick=ys, now_ts=NOW)
-    assert parse_station_ships_spec(acts_ys[0].target_name) == {"s11": 144}
+    assert parse_station_ships_spec(acts_ys[0].target_name) == {"s11": 180}
 
 
 def test_p1_transport_withholds_recyclers_when_own_slot_rubble_earns_more_per_s11_hour() -> None:
@@ -415,9 +415,12 @@ def test_p1_transport_withholds_recyclers_when_own_slot_rubble_earns_more_per_s1
     )
     assert len(tr_s2) == 1 and "s2" in tr_s2[0].reason and "s11" not in tr_s2[0].reason
 
-    # Partial field (500k = 20 s11 needed) withholds 20 s11 and releases excess 252 s11 for P1 transport!
+    # Partial field (500k): under hub-drain (b), non-Hub colonies keep ALL s11 while ready harvest exists,
+    # releasing excess s11 once local/reachable harvest debris clears.
     st_small_own = replace(st_own, raid_targets=(_debris(gg.coords, 500_000),))
     assert p1_rubble_s11_keep_for_trip(st_small_own, gg, ta.coords, transport_cargo_tot=6_800_000) == 20
-    tr_excess = plan_interplanet_transports(st_small_own, cfg_tr, existing_plan=[p1_ta], now_ts=NOW)
+    assert plan_interplanet_transports(st_small_own, cfg_tr, existing_plan=[p1_ta], now_ts=NOW) == []
+    st_cleared = replace(st_own, raid_targets=())
+    tr_excess = plan_interplanet_transports(st_cleared, cfg_tr, existing_plan=[p1_ta], now_ts=NOW)
     assert len(tr_excess) == 1
-    assert parse_station_ships_spec(tr_excess[0].reason)["s11"] <= 252
+    assert parse_station_ships_spec(tr_excess[0].reason)["s11"] <= 272

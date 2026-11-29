@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, field, replace
 import re
 import time
 
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.parsing import (
-    SpyReport,
     extract_galaxy_system_coords,
-    extract_message_folder_links,
     has_game_statistics,
     parse_building_upgrades,
     parse_daily_login_bonus,
@@ -29,6 +27,7 @@ from backend.runtime.api.handlers._exec_nav_frames import (
     open_navigate_tool_subpage,
     resolve_navigate_action_source,
 )
+from backend.runtime.api.validation import FieldBounds
 from backend.runtime.bridge._helpers import (
     ALLOWED_TOOL_SUBPAGES,
     BRIDGE_RUNTIME_ERRORS,
@@ -39,6 +38,12 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._ledgers_transmitter import observe_transmitter_html
 from backend.runtime.bridge._ledgers_universe import ingest_universe_page_for_ctx
+from backend.runtime.bridge._message_budget import (
+    SYNC_MESSAGES_DEFAULT_MAX_PAGES,
+    SYNC_MESSAGES_DEFAULT_MAX_SECONDS,
+    SYNC_MESSAGES_MAX_PAGES_CAP,
+    SYNC_MESSAGES_MAX_SECONDS_CAP,
+)
 from backend.runtime.bridge._space_pass import record_space_pass_observed
 from backend.runtime.bridge.specialization import observe_specialization_html
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -71,6 +76,27 @@ class NavigateParams:
 @dataclass(frozen=True)
 class SyncMessagesParams:
     """Parameters for `sync_messages`."""
+
+    max_seconds: float = field(
+        default=SYNC_MESSAGES_DEFAULT_MAX_SECONDS,
+        metadata={
+            "bounds": FieldBounds(
+                min_val=1.0,
+                max_val=SYNC_MESSAGES_MAX_SECONDS_CAP,
+                description="Hard wall-clock budget in seconds (default 45, max 120).",
+            )
+        },
+    )
+    max_pages: int = field(
+        default=SYNC_MESSAGES_DEFAULT_MAX_PAGES,
+        metadata={
+            "bounds": FieldBounds(
+                min_val=1,
+                max_val=SYNC_MESSAGES_MAX_PAGES_CAP,
+                description="Maximum page passes per message folder (default 2, max 20).",
+            )
+        },
+    )
 
 
 def _navigate_open_html(client: GameBrowserClient, action: str, params: NavigateParams) -> str:
@@ -179,6 +205,9 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
     obs_nav_pid = _detect_nav_observed_planet(bridge, action, html)
     handled_econ = False
     if action == "internalEconomy":
+        from backend.runtime.bridge._stacking_check import observe_economy_html
+
+        observe_economy_html(ctx, html, planet_id=obs_nav_pid, state=ctx.last_state)
         upgrades = parse_building_upgrades(html)
         if upgrades is not None:
             bridge.record_building_upgrades_observed_locked(upgrades)
@@ -199,12 +228,9 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
                     p_coords = next((p.coords for p in ctx.last_state.planets if p.planet_id == target_pid), "")
                     ctx.db.save_economy_rates(target_pid, p_coords, rates)
                 switched = valid_pid is not None and ctx.last_state.active_planet_id != valid_pid
+                offers = () if len(ctx.last_state.planets) > 1 else ctx.last_state.research_offers
                 st_econ = (
-                    replace(
-                        ctx.last_state,
-                        active_planet_id=valid_pid,
-                        research_offers=() if len(ctx.last_state.planets) > 1 else ctx.last_state.research_offers,
-                    )
+                    replace(ctx.last_state, active_planet_id=valid_pid, research_offers=offers)
                     if switched
                     else ctx.last_state
                 )
@@ -291,108 +317,23 @@ def cmd_navigate(bridge: BrowserBridgeFacade, params: NavigateParams) -> dict[st
     return run_browser_command(bridge, "navigate", {"action": params.action}, _run)
 
 
-def _ingest_folder_passes(
-    bridge: BrowserBridgeFacade,
-    client: GameBrowserClient,
-    *,
-    ftype: str,
-    own_coords: set[str],
-    folder_counts: dict[str, dict[str, int]],
-    reports: list[object],
-) -> tuple[int, bool]:
-    ctx = bridge.ctx
-    ft_tot = folder_counts.get(ftype, {}).get("total", 0)
-    if ft_tot <= 0 or ctx.rate_limit_remaining() > 0.0:
-        return 0, False
-    ingested_total = 0
-    any_del = False
-    for _pass in range(2 if ft_tot > 12 else 1):
-        if ctx.rate_limit_remaining() > 0.0:
-            break
-        f_html = str(call_with_optional_priority(client.open_messages, ftype, priority="interactive") or "")
-        f_rep, f_ing, f_del, f_post = bridge.ingest_and_delete_page_messages(
-            client, f_html, folder_type=ftype, own_coords=own_coords, priority="interactive", always_persist_spy=True
-        )
-        reports.extend(f_rep)
-        ingested_total += f_ing
-        any_del = any_del or f_del
-        for ftu, _hu, uu, tu in extract_message_folder_links(f_post or f_html):
-            if ftu == ftype:
-                folder_counts[ftype] = {"unread": int(uu), "total": int(tu)}
-        if not f_del or folder_counts.get(ftype, {}).get("total", 0) <= 0:
-            break
-    return ingested_total, any_del
-
-
-def cmd_sync_messages(bridge: BrowserBridgeFacade, _params: SyncMessagesParams) -> dict[str, object]:
+def cmd_sync_messages(bridge: BrowserBridgeFacade, params: SyncMessagesParams) -> dict[str, object]:
     """Handle `sync_messages` command."""
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
-        ctx = bridge.ctx
-        client = session.get_client()
-        call_with_optional_priority(client.ensure_in_game, priority="interactive")
-        own_coords = bridge.own_planet_coords()
-        html = str(call_with_optional_priority(client.open_messages, "spio", priority="interactive") or "")
-        reports, ingested_cnt, del_ok, spio_post = bridge.ingest_and_delete_page_messages(
-            client, html, folder_type="spio", own_coords=own_coords, priority="interactive", always_persist_spy=True
-        )
-        folder_links = extract_message_folder_links(spio_post or html)
-        folder_counts: dict[str, dict[str, int]] = {
-            ftype: {"unread": int(ucnt), "total": int(tot)} for ftype, _href, ucnt, tot in folder_links if ftype
-        }
-        if del_ok and folder_counts.get("spio", {}).get("total", 0) > 0 and ctx.rate_limit_remaining() <= 0.0:
-            spio2 = str(call_with_optional_priority(client.open_messages, "spio", priority="interactive") or "")
-            rep2, ing2, del2, post2 = bridge.ingest_and_delete_page_messages(
-                client,
-                spio2,
-                folder_type="spio",
-                own_coords=own_coords,
-                priority="interactive",
-                always_persist_spy=True,
-            )
-            reports.extend(rep2)
-            ingested_cnt += ing2
-            del_ok = del_ok or del2
-            for ft2, _h2, u2, t2 in extract_message_folder_links(post2 or spio2):
-                if ft2:
-                    folder_counts[ft2] = {"unread": int(u2), "total": int(t2)}
-        if not folder_links and not reports and ingested_cnt == 0:
-            inb_html = str(call_with_optional_priority(client.open_messages, "", priority="interactive") or "")
-            inb_rep, inb_cnt, inb_del, inb_post = bridge.ingest_and_delete_page_messages(
-                client,
-                inb_html,
-                folder_type="inbox",
-                own_coords=own_coords,
-                priority="interactive",
-                always_persist_spy=True,
-            )
-            reports.extend(inb_rep)
-            ingested_cnt += inb_cnt
-            del_ok = del_ok or inb_del
-            for ft_i, _hi, ui, ti in extract_message_folder_links(inb_post or inb_html):
-                if ft_i:
-                    folder_counts[ft_i] = {"unread": int(ui), "total": int(ti)}
-        for ftype in ("battle", "fleet", "normal", "alliance", "admin"):
-            add_ing, add_del = _ingest_folder_passes(
-                bridge, client, ftype=ftype, own_coords=own_coords, folder_counts=folder_counts, reports=reports
-            )
-            ingested_cnt += add_ing
-            del_ok = del_ok or add_del
-        if del_ok:
-            ctx.last_synced_unread_total = 0
-        if ctx.last_state is not None:
-            bridge.state_cache.refresh_cached_economy(ctx.last_state)
-        bridge.publish_snapshot()
-        return sanitize_json_dict(
-            {
-                "ok": True,
-                "command": "sync_messages",
-                "synced_reports": len(reports),
-                "archived_messages": ingested_cnt,
-                "deleted_in_game": del_ok,
-                "folder_counts": folder_counts,
-                "reports": [asdict(r) for r in reports if isinstance(r, SpyReport)],
-            }
+        return bridge.ingest_messages_locked(
+            session.get_client(),
+            bridge.ctx.last_state,
+            include_folders=True,
+            delete_processed=True,
+            priority="interactive",
+            max_seconds=params.max_seconds,
+            max_pages=params.max_pages,
         )
 
-    return run_browser_command(bridge, "sync_messages", {}, _run)
+    return run_browser_command(
+        bridge,
+        "sync_messages",
+        {"max_seconds": params.max_seconds, "max_pages": params.max_pages},
+        _run,
+    )

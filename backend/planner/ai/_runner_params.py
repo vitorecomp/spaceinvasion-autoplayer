@@ -20,6 +20,7 @@ from backend.planner._late_game_policy import (
     sync_late_game_horizon_into_params,
 )
 from backend.planner.ai._end_date import account_end_settings_effective_key, sync_end_date_into_params
+from backend.planner.ai._event_horizon import capped_sim_attack_inputs
 from backend.planner.ai._payback import (
     DEFAULT_PAYBACK_WINDOW_DAYS,
     PaybackConfigLike,
@@ -290,6 +291,21 @@ def resolve_runner_sim_attack(
     if sat_enabled and isinstance(raw_sat, (list, tuple)) and len(raw_sat) == 4:
         return {rk: coerce_finite_float(rv, 0.0) for rk, rv in zip(RESOURCE_KEYS, raw_sat, strict=True)}
     return default_fixed
+
+
+def resolve_runner_sim_attack_pair(
+    problem: dict[str, object],
+    default_fixed: Mapping[str, float],
+    default_slot: Mapping[str, float],
+    *,
+    sat_enabled: bool,
+    eff_weeks: int,
+    horizon_cap_hours: float | None,
+) -> tuple[Mapping[str, float], Mapping[str, float]]:
+    """Return event-horizon-capped `(fixed_attack, slot_attack)` dicts for ``EmpirePathSimulator``."""
+    raw_fixed = resolve_runner_sim_attack(problem, default_fixed, sat_enabled)
+    horizon_h = horizon_cap_hours if horizon_cap_hours is not None else float(eff_weeks) * 168.0
+    return capped_sim_attack_inputs(problem, raw_fixed, default_slot, sat_enabled=sat_enabled, horizon_hours=horizon_h)
 
 
 def resolve_runner_planet_names(params: Mapping[str, object] | None) -> dict[str, str] | None:

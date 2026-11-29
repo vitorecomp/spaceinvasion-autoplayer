@@ -13,6 +13,7 @@ from backend.core.target_blocks import is_cant_be_attacked_reason, is_target_can
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge._exec_preflight_hygiene import check_target_points_and_az_abort_msg
 from backend.runtime.bridge._helpers import (
     parse_command_int,
     safe_api_float,
@@ -219,6 +220,29 @@ def check_attack_slot_status(
                 dry_run=dry_run,
                 message=f"Aborted: target {norm_target} is an active player and allow_pvp_in_az=false.",
                 planned=planned,
+                state=state,
+            ),
+            is_inactive,
+            is_spacia,
+        )
+    az_abort = check_target_points_and_az_abort_msg(
+        state,
+        kind="ATTACK",
+        norm_target=norm_target,
+        target_row=target_row,
+        eff_slot=eff_slot,
+        default_is_spacia=is_spacia,
+        known_slot=eff_slot is not None and eff_slot is not target_row,
+    )
+    if az_abort is not None:
+        return (
+            aborted_action_response(
+                bridge,
+                cmd="attack",
+                dry_run=dry_run,
+                validated=True,
+                message=az_abort,
+                planned=replace(planned, executable_now=False),
                 state=state,
             ),
             is_inactive,

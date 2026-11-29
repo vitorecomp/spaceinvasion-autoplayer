@@ -37,6 +37,7 @@ class ClientSessionState:
     last_observed_urplasma_source: str | None = None
     last_tutorial_escape_capture: dict[str, object] | None = None
     last_building_upgrades: dict[int, dict[str, object]] | None = None
+    last_economy_stacking_reading: dict[str, object] | None = None
     last_message_ui_warnings: tuple[str, ...] = ()
     last_expand_fetch_count: int = 0
     last_delete_single_clicks: int = 0
@@ -53,6 +54,7 @@ class ClientSessionState:
         self.last_snapshot_fetched_buildings = False
         self.last_snapshot_fetched_research = False
         self.last_snapshot_fetched_shipyard = False
+        self.last_economy_stacking_reading = None
 
     def pace(self, *, priority: str = "normal", cost: int = 1) -> float:
         return self.page_limiter.acquire(

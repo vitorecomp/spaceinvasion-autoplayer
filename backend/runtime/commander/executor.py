@@ -125,6 +125,7 @@ def run_commander_tick(
     seconds_since_last_valid_home_observation: float | None = None,
     home_observation_known: bool = False,
     last_gate_cleared_ts: float | None = None,
+    api_boot_ts: float | None = None,
     on_control_stop: Callable[[str], None] | None = None,
     logger: logging.Logger = LOGGER,
 ) -> _TickResult:
@@ -160,6 +161,7 @@ def run_commander_tick(
             specialization_status=specialization_status,
             on_plan_response=home_obs.update_from_response,
             last_gate_cleared_ts=last_gate_cleared_ts,
+            api_boot_ts=api_boot_ts,
         )
         return _run_wait_and_batch_stage(
             api,

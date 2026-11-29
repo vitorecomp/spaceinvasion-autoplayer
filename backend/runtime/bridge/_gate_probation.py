@@ -9,15 +9,19 @@ import time
 from backend.core.coercion import coerce_finite_float
 from backend.core.config import StrategyConfig
 from backend.core.gate_probation import (
+    DEFAULT_BOOT_PROBATION_MINUTES,
     GateProbationStatus,
     compute_gate_probation_status,
     filter_actions_for_gate_probation,
+    resolve_seconds_since_api_boot,
     resolve_seconds_since_gate_cleared,
 )
 from backend.core.hostile_alerts import merge_hostile_attack_alerts
 from backend.core.model import GameState, PlannedAction
+from backend.core.night_save_flush import reconcile_night_standing_save_flush_holds
+from backend.runtime.bridge._boot_probation import get_api_boot_ts
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._hostile_lifecycle import peek_carried_hostile_alerts, resolve_bridge_now_wall
 from backend.runtime.bridge._ledgers_plan_eval import EVENT_GATE_CLEARED
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts, set_last_gate_cleared_ts
@@ -88,6 +92,7 @@ def get_ctx_gate_probation_status(
     eff_cfg = cfg or ctx.strategy_config
     eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
     cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx)
+    boot_ts = get_api_boot_ts(ctx)
     eff_state = merge_ctx_hostile_state(ctx, state, now_ts=now_ts)
     return compute_gate_probation_status(
         cleared_ts,
@@ -97,6 +102,8 @@ def get_ctx_gate_probation_status(
         actions=actions,
         captcha_blocked=bool(ctx.bot_control.get("captcha_blocked")),
         login_blocked=bool(ctx.bot_control.get("login_blocked")),
+        api_boot_ts=boot_ts,
+        boot_probation_minutes=DEFAULT_BOOT_PROBATION_MINUTES,
     )
 
 
@@ -116,13 +123,16 @@ def build_bot_control_probation_fields(
     *,
     now_ts: float | None = None,
 ) -> dict[str, object]:
-    """Build `/bot_status` and `bot_control` probation fields including `seconds_since_gate_cleared`."""
+    """Build `/bot_status` and `bot_control` probation fields including post-gate & post-boot timing."""
     eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
     cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx)
+    boot_ts = get_api_boot_ts(ctx)
     status = get_ctx_gate_probation_status(ctx, now_ts=now_ts)
     return {
         "last_gate_cleared_ts": round(cleared_ts, 3) if cleared_ts > 0.0 else None,
         "seconds_since_gate_cleared": resolve_seconds_since_gate_cleared(cleared_ts, now_ts=eff_now),
+        "api_boot_ts": round(boot_ts, 3) if boot_ts > 0.0 else None,
+        "seconds_since_api_boot": resolve_seconds_since_api_boot(boot_ts, now_ts=eff_now),
         "gate_probation": status.to_payload(),
     }
 
@@ -140,10 +150,62 @@ def apply_ctx_gate_probation_to_plan(
     return filter_actions_for_gate_probation(actions, status)
 
 
+def is_ctx_flush_page_budget_blocked(ctx: BridgeContext) -> bool:
+    """Return True when rate cooldown, 60s normal page budget, or hourly action cap blocks `BUILD_SHIP`."""
+    if ctx.rate_limit_remaining() > 0.0:
+        return True
+    if ctx.page_limiter.available_budget("normal") <= 0:
+        return True
+    try:
+        live_ex = ctx.live_executor
+        if live_ex.enforce_hourly_cap and safe_api_int(live_ex.remaining_hourly_budget(), 1) <= 0:
+            return True
+    except AttributeError:
+        pass
+    return False
+
+
+def apply_ctx_probation_and_night_flush_holds(
+    ctx: BridgeContext,
+    state: GameState | None,
+    actions: Sequence[PlannedAction],
+    *,
+    cfg: StrategyConfig | None = None,
+    now_ts: float | None = None,
+    advance_flush_wait: bool = False,
+) -> list[PlannedAction]:
+    """Apply post-gate/boot probation filtering and bounded runtime night-flush save reconciliation."""
+    eff_cfg = cfg or ctx.strategy_config
+    status = get_ctx_gate_probation_status(ctx, state=state, cfg=eff_cfg, now_ts=now_ts, actions=actions)
+    prob_filtered = filter_actions_for_gate_probation(actions, status)
+    if not isinstance(state, GameState):
+        return prob_filtered
+    paused = bool(
+        ctx.bot_control.get("paused") or ctx.bot_control.get("captcha_blocked") or ctx.bot_control.get("login_blocked")
+    )
+    budget_blocked = is_ctx_flush_page_budget_blocked(ctx)
+    wait_rounds = ctx.plan_eval.night_flush_wait_rounds_by_pid
+    attempted_pids = ctx.plan_eval.night_flush_attempted_pids
+    return reconcile_night_standing_save_flush_holds(
+        state,
+        prob_filtered,
+        eff_cfg,
+        now_ts=now_ts,
+        paused=paused,
+        page_budget_blocked=budget_blocked,
+        probation_status=status,
+        wait_rounds_by_pid=wait_rounds,
+        attempted_pids=attempted_pids,
+        advance_wait_round=advance_flush_wait,
+    )
+
+
 __all__ = [
     "apply_ctx_gate_probation_to_plan",
+    "apply_ctx_probation_and_night_flush_holds",
     "build_bot_control_probation_fields",
     "get_ctx_gate_probation_status",
+    "is_ctx_flush_page_budget_blocked",
     "is_ctx_gate_probation_active",
     "merge_ctx_hostile_state",
     "resolve_ctx_last_gate_cleared_ts",
