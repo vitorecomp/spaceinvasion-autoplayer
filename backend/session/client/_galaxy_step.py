@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coercion import coerce_int
 from backend.core.page_purpose import note_galaxy_views
 from backend.session.auth import SpaceInvasionAuthError
@@ -52,17 +53,30 @@ class GalaxyStepper:
                 max_gal = raw_max_g
             self._dom.record_universe_bounds(max_galaxies=max_gal if max_gal > 0 else None, max_system=max_sys)
             if probe.get("busy"):
-                wait_busy_until = client_monotonic() + min(1.5, max(0.2, self._state.timeout * 0.15))
-                while client_monotonic() < wait_busy_until:
-                    client_sleep(0.06)
+                coords_box = [cur_g, cur_s]
+
+                def _poll_busy() -> tuple[bool, None]:
                     try:
                         b_probe = self._state.driver.execute_script(POLL_BUSY_STATE_JS)
                     except SELENIUM_NAV_ERRORS:
-                        break
+                        return True, None
                     if isinstance(b_probe, dict) and not b_probe.get("busy"):
-                        cur_g = coerce_int(b_probe.get("g"), cur_g)
-                        cur_s = coerce_int(b_probe.get("s"), cur_s)
-                        break
+                        coords_box[0] = coerce_int(b_probe.get("g"), coords_box[0])
+                        coords_box[1] = coerce_int(b_probe.get("s"), coords_box[1])
+                        return True, None
+                    return False, None
+
+                run_bounded_poll(
+                    _poll_busy,
+                    timeout_s=min(1.5, max(0.2, self._state.timeout * 0.15)),
+                    poll_s=0.06,
+                    max_timeout_s=1.5,
+                    wait_label="galaxy.probe_busy",
+                    clock_fn=client_monotonic,
+                    sleep_fn=client_sleep,
+                    emit_timeout_event=True,
+                )
+                cur_g, cur_s = coords_box[0], coords_box[1]
             return True, cur_g, cur_s, max_sys, max_gal
         except (SpaceInvasionAuthError, RateLimitError):
             raise

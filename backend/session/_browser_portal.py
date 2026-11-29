@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from bs4 import BeautifulSoup
 
+from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
 from backend.session._browser_driver import (
     By,
     Keys,
@@ -67,19 +68,32 @@ def _wait_for_landing_ready(
     wait_for_manual_gate: Optional[Callable[[str], None]],
 ) -> bool:
     """Wait for either authenticated portal or rendered `#bitmeup.login.email` input."""
-    deadline = time.monotonic() + _finite_bounded_timeout(config.timeout, default=25.0, min_val=0.05, max_val=300.0)
-    while time.monotonic() < deadline:
+    wait_s = _finite_bounded_timeout(config.timeout, default=25.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS)
+
+    def _step() -> tuple[bool, bool]:
         _handle_antibot_or_raise(driver, config, wait_for_manual_gate)
         if _is_portal_authenticated(driver):
-            return True
+            return True, True
         if (
             _element_if_visible(driver, By.ID, "bitmeup.login.email") is not None
             and _element_if_visible(driver, By.ID, "bitmeup.login.password") is not None
         ):
-            return False
-        time.sleep(0.25)
+            return True, False
+        return False, False
 
-    raise SpaceInvasionAuthError("Timed out waiting for SpaceInvasion login form or portal to render in Chrome.")
+    val, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=wait_s,
+        poll_s=0.25,
+        max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
+        wait_label="browser_portal.landing_ready",
+        clock_fn=lambda: time.monotonic(),
+        sleep_fn=lambda s: time.sleep(s),
+        emit_timeout_event=True,
+    )
+    if timed_out:
+        raise SpaceInvasionAuthError("Timed out waiting for SpaceInvasion login form or portal to render in Chrome.")
+    return bool(val)
 
 
 def _wait_for_login_outcome(
@@ -90,27 +104,36 @@ def _wait_for_login_outcome(
     wait_for_manual_gate: Optional[Callable[[str], None]],
 ) -> None:
     """Wait for login completion, handling optional 2FA or server error messages."""
-    tfa_submitted = False
-    wait_secs = _finite_bounded_timeout(config.timeout, default=25.0, min_val=0.05, max_val=300.0)
-    deadline = time.monotonic() + wait_secs
-    while time.monotonic() < deadline:
+    tfa_submitted = [False]
+    wait_secs = _finite_bounded_timeout(
+        config.timeout, default=25.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS
+    )
+
+    def _step() -> tuple[bool, None]:
         _handle_antibot_or_raise(driver, config, wait_for_manual_gate)
         if _is_portal_authenticated(driver):
-            return
-
+            return True, None
         err_el = _element_if_visible(driver, By.ID, "form.error.login")
         if err_el is not None:
             err_text = " ".join(err_el.text.split())
             if err_text:
                 raise LoginRejectedError(err_text)
+        if not tfa_submitted[0] and _submit_two_factor_if_requested(driver, creds, two_factor_provider, config):
+            tfa_submitted[0] = True
+        return False, None
 
-        if not tfa_submitted and _submit_two_factor_if_requested(driver, creds, two_factor_provider, config):
-            tfa_submitted = True
-            deadline = time.monotonic() + wait_secs
-
-        time.sleep(0.25)
-
-    raise SpaceInvasionAuthError("Timed out waiting for BitMeUp login to complete in Chrome.")
+    _, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=wait_secs,
+        poll_s=0.25,
+        max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
+        wait_label="browser_portal.login_outcome",
+        clock_fn=lambda: time.monotonic(),
+        sleep_fn=lambda s: time.sleep(s),
+        emit_timeout_event=True,
+    )
+    if timed_out:
+        raise SpaceInvasionAuthError("Timed out waiting for BitMeUp login to complete in Chrome.")
 
 
 def _submit_browser_login_form(

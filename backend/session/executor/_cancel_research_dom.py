@@ -17,6 +17,7 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.redaction import redact_text
 from backend.parsing.pages import ABORT_HREF_PREFIX
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
@@ -280,31 +281,40 @@ def _handle_post_click_confirmation(
     nav_token: str | None,
     before_snapshots: Mapping[str, Counter[ElementSig]],
 ) -> CancelClickOutcome:
-    deadline = ctx.clock() + _CONFIRM_POLL_TIMEOUT_S
-    while True:
+    def _step() -> tuple[bool, CancelClickOutcome | None]:
         accepted, alert_txt = _try_accept_js_confirm(client)
         if accepted:
-            return CancelClickOutcome(
+            return True, CancelClickOutcome(
                 nav_token=nav_token, confirmation_kind="js_confirm", confirmation_detail=alert_txt
             )
         try:
             if _frame_token_changed(client, nav_token):
-                return CancelClickOutcome(nav_token=nav_token, confirmation_kind="direct")
+                return True, CancelClickOutcome(nav_token=nav_token, confirmation_kind="direct")
             matched_outcome = _scan_documents_for_confirm_button(ctx, client, nav_token)
             if matched_outcome is not None:
-                return matched_outcome
+                return True, matched_outcome
         except UnexpectedAlertPresentException:
-            continue
+            return False, None
         except SECURITY_ERRORS:
             raise
         except SELENIUM_NAV_ERRORS as exc:
-            return CancelClickOutcome(
+            return True, CancelClickOutcome(
                 confirmation_kind="error",
                 error=f"Aborted: error inspecting confirmation state ({type(exc).__name__}).",
             )
-        if ctx.clock() >= deadline:
-            break
-        ctx.sleeper(_CONFIRM_POLL_INTERVAL_S)
+        return False, None
+
+    outcome, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=_CONFIRM_POLL_TIMEOUT_S,
+        poll_s=_CONFIRM_POLL_INTERVAL_S,
+        wait_label="cancel_research.post_click_confirm",
+        clock_fn=ctx.clock,
+        sleep_fn=ctx.sleeper,
+        emit_timeout_event=True,
+    )
+    if not timed_out and outcome is not None:
+        return outcome
 
     _check_frame_guards_safe(client)
     after_snapshots = snapshot_visible_documents(client)

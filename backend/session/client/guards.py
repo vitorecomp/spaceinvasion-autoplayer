@@ -7,6 +7,7 @@ import logging
 
 from selenium.common.exceptions import NoSuchElementException
 
+from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, emit_bounded_wait_timeout
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError, detect_antibot_challenge
 from backend.session.client._guards_diag import (
     build_rate_limit_error,
@@ -273,8 +274,11 @@ class PageGuardChecker:
         refresh_planets_fn: Callable[..., object],
     ) -> None:
         """Verify the attached browser has an active `indexGame.es` tab with game frames."""
-        wait_budget = safe_positive_timeout(self._state.timeout, 20.0, min_val=0.05, max_val=300.0)
-        deadline = client_monotonic() + wait_budget
+        wait_budget = safe_positive_timeout(
+            self._state.timeout, 20.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS
+        )
+        start_m = client_monotonic()
+        deadline = start_m + wait_budget
         renderer_recoveries = 0
 
         for _attempt in range(64):
@@ -291,7 +295,8 @@ class PageGuardChecker:
             ) = probe_game_shell(self._state, renderer_recoveries)
             if renderer_timed_out:
                 if client_monotonic() >= deadline:
-                    deadline = client_monotonic() + min(5.0, wait_budget)
+                    emit_bounded_wait_timeout("ensure_in_game", client_monotonic() - start_m, reason="deadline")
+                    raise SpaceInvasionAuthError("Renderer timed out waiting for game shell.")
                 continue
 
             self._check_top_shell_antibot(top_shell_html, missing_exc)

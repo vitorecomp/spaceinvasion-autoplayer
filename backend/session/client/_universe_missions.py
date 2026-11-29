@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from selenium.common.exceptions import UnexpectedAlertPresentException
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.parsing.missions import (
     extract_opened_mission_content,
     inspect_missions_card_target,
@@ -89,18 +90,10 @@ class MissionCardClickResult:
 
 def _find_visible_missions_tab_button(driver: WebDriverLike) -> WebElementLike:
     for selector in _MISSIONS_TAB_SELECTORS:
-        try:
-            candidates = list(driver.find_elements(By.CSS_SELECTOR, selector) or ())
-        except SELENIUM_NAV_ERRORS:
-            candidates = []
-        for cand in candidates:
+        for cand in _find_elements_safe(driver, selector):
             if is_displayed_safe(cand):
                 return cand
-    try:
-        menu_buttons = list(driver.find_elements(By.CSS_SELECTOR, "#spaceinvasion-menu button") or ())
-    except SELENIUM_NAV_ERRORS:
-        menu_buttons = []
-    for cand in menu_buttons:
+    for cand in _find_elements_safe(driver, "#spaceinvasion-menu button"):
         try:
             label = " ".join(str(cand.text or "").split()).lower()
         except SELENIUM_NAV_ERRORS:
@@ -151,20 +144,27 @@ def open_universe_missions_tab_impl(
     # Single ordinary click on the tab button only; zero JS-click fallbacks, zero retries, zero external links.
     tab_btn.click()
 
-    deadline = client_monotonic() + eff_timeout
-    while True:
+    def _step_panel() -> tuple[bool, str]:
         switch_frame_fn("F_Hauptframe")
         html = str(driver.page_source or "")
         _check_frame_stays_on_universe(driver, guards, html)
         panel_state = parse_missions_panel_state(html)
-        if panel_state.has_quests_container and not panel_state.is_loading:
-            return html
-        now_mono = client_monotonic()
-        if now_mono >= deadline:
-            raise MissionsPanelTimeoutError(
-                f"Timed out after {eff_timeout:.1f}s waiting for #uni-quests missions panel to finish loading."
-            )
-        client_sleep(min(eff_poll, max(0.01, deadline - now_mono)))
+        return (bool(panel_state.has_quests_container and not panel_state.is_loading), html)
+
+    html_out, timed_out = run_bounded_poll(
+        _step_panel,
+        timeout_s=eff_timeout,
+        poll_s=eff_poll,
+        wait_label="missions.panel_load",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=True,
+    )
+    if not timed_out and html_out is not None:
+        return html_out
+    raise MissionsPanelTimeoutError(
+        f"Timed out after {eff_timeout:.1f}s waiting for #uni-quests missions panel to finish loading."
+    )
 
 
 def _live_card_title(el: WebElementLike) -> str:
@@ -180,17 +180,16 @@ def _live_card_title(el: WebElementLike) -> str:
     return re.sub(r"\s+\d+\s+bits\b.*$", "", raw, flags=re.IGNORECASE).strip()
 
 
-def _locate_live_daily_card(driver: WebDriverLike, card_title: str) -> WebElementLike:
+def _find_elements_safe(driver: WebDriverLike, css: str) -> list[WebElementLike]:
     try:
-        weekly_els = list(
-            driver.find_elements(
-                By.CSS_SELECTOR, "#uni-quests .bmu-q-strip-w, #uni-quests [data-weekly], #uni-quests .bmu-q-bar"
-            )
-            or ()
-        )
+        return list(driver.find_elements(By.CSS_SELECTOR, css) or ())
     except SELENIUM_NAV_ERRORS:
-        weekly_els = []
-    for w_el in weekly_els:
+        return []
+
+
+def _locate_live_daily_card(driver: WebDriverLike, card_title: str) -> WebElementLike:
+    weekly_sel = "#uni-quests .bmu-q-strip-w, #uni-quests [data-weekly], #uni-quests .bmu-q-bar"
+    for w_el in _find_elements_safe(driver, weekly_sel):
         if is_displayed_safe(w_el) and card_title.lower() in str(w_el.text or "").lower():
             raise MissionsCardClickError(
                 "Refused: matching element sits inside the weekly mission bar.",
@@ -198,13 +197,7 @@ def _locate_live_daily_card(driver: WebDriverLike, card_title: str) -> WebElemen
                 status_code=400,
             )
 
-    try:
-        candidates = list(
-            driver.find_elements(By.CSS_SELECTOR, "#uni-quests .bmu-q-strip-d .bmu-q-strip-c, #uni-quests .bmu-q-card")
-            or ()
-        )
-    except SELENIUM_NAV_ERRORS:
-        candidates = []
+    candidates = _find_elements_safe(driver, "#uni-quests .bmu-q-strip-d .bmu-q-strip-c, #uni-quests .bmu-q-card")
 
     matched: list[WebElementLike] = []
     for cand in candidates:
@@ -215,19 +208,16 @@ def _locate_live_daily_card(driver: WebDriverLike, card_title: str) -> WebElemen
             continue
         if _live_card_title(cand).lower() != card_title.lower():
             continue
-        for attr_name in ("title", "href", "onclick"):
-            if hit := text_has_mission_price_or_currency(str(cand.get_attribute(attr_name) or "")):
+        for raw_txt in (
+            *(str(cand.get_attribute(a) or "") for a in ("title", "href", "onclick")),
+            str(cand.text or ""),
+        ):
+            if hit := text_has_mission_price_or_currency(raw_txt):
                 raise MissionsCardClickError(
                     f"Refused: price/Urplasma marker {hit!r} detected on live card.",
                     error_code="mission_price_or_urplasma_detected",
                     status_code=409,
                 )
-        if hit := text_has_mission_price_or_currency(str(cand.text or "")):
-            raise MissionsCardClickError(
-                f"Refused: price/Urplasma marker {hit!r} detected on live card.",
-                error_code="mission_price_or_urplasma_detected",
-                status_code=409,
-            )
         matched.append(cand)
 
     if len(matched) != 1:
@@ -270,11 +260,10 @@ def _poll_until_card_opened(
     eff_poll: float,
     snap_state: dict[str, str],
 ) -> MissionCardClickResult:
-    deadline = client_monotonic() + eff_timeout
-    while True:
+    def _step_card() -> tuple[bool, MissionCardClickResult | None]:
         if (maybe_alert := dismiss_js_alert_if_present(driver)) is not None:
             snap_state["alert"] = maybe_alert
-            return _finish_card_alert(
+            return True, _finish_card_alert(
                 driver, guards, switch_frame_fn, alert_text=maybe_alert, before_top_html=before_top_html
             )
         switch_frame_fn("F_Hauptframe")
@@ -290,13 +279,22 @@ def _poll_until_card_opened(
         opened = extract_opened_mission_content(
             before_html, last_html, card_title=card_title, before_top_html=before_top_html, after_top_html=last_top_html
         )
-        if (not panel_state.is_loading and (opened.opened_detected or opened.panel_changed)) or (
-            client_monotonic() >= deadline
-        ):
-            return MissionCardClickResult(
-                after_html=last_html, alert_text="", before_top_html=before_top_html, after_top_html=last_top_html
-            )
-        client_sleep(min(eff_poll, max(0.01, deadline - client_monotonic())))
+        res = MissionCardClickResult(
+            after_html=last_html, alert_text="", before_top_html=before_top_html, after_top_html=last_top_html
+        )
+        return (not panel_state.is_loading and (opened.opened_detected or opened.panel_changed)), res
+
+    out, _ = run_bounded_poll(
+        _step_card,
+        timeout_s=eff_timeout,
+        poll_s=eff_poll,
+        wait_label="missions.card_click",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=True,
+    )
+    assert out is not None
+    return out
 
 
 def click_universe_mission_card_impl(
@@ -369,7 +367,7 @@ def click_universe_mission_card_impl(
             msg = (
                 str(exc)
                 if isinstance(exc, MissionsCardClickError)
-                else (f"Post-click error after clicking {pre.requested_title!r}: {type(exc).__name__}: {exc}")
+                else f"Post-click error after clicking {pre.requested_title!r}: {type(exc).__name__}: {exc}"
             )
             raise MissionsCardClickError(
                 msg,
