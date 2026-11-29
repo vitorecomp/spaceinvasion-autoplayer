@@ -216,7 +216,10 @@ export const DashboardView: React.FC = () => {
   const cleanSteady =
     Math.abs(steadyRate) < 0.005 || Number(steadyRate.toFixed(2)) === 0 ? 0 : steadyRate;
   const dashPtsHrText = dashboard
-    ? `${cleanSteady >= 0 ? "+" : ""}${cleanSteady.toFixed(2)}/h`
+    ? `${cleanSteady >= 0 ? "+" : ""}${cleanSteady.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}/h`
     : "+0/h";
   const spiceEqRate = finiteNum(rnkRates.spice_eq_per_hr, null);
   const dashSpiceHrText = dashboard

@@ -458,7 +458,17 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(container.querySelector("#rate-metal")?.className).toContain("is-neg");
   });
 
-  it("renders latest_gate cause summary in DashboardTelemetryPanel when present", async () => {
+  const openTelemetryModal = async (container: HTMLElement) => {
+    await waitFor(() => {
+      expect(container.querySelector("#btn-dash-telemetry-modal")).not.toBeNull();
+    });
+    fireEvent.click(container.querySelector("#btn-dash-telemetry-modal") as HTMLButtonElement);
+    await waitFor(() => {
+      expect(container.querySelector("#dash-telemetry-modal")).not.toBeNull();
+    });
+  };
+
+  it("renders latest_gate cause summary inside the telemetry modal when opened (not inline)", async () => {
     const dash = createBaseDashboard({
       latest_gate: {
         ts: Math.floor(Date.now() / 1000) - 90,
@@ -482,19 +492,33 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     );
 
     await waitFor(() => {
-      const el = container.querySelector("#dash-latest-gate") as HTMLElement;
-      expect(el).not.toBeNull();
-      expect(el.textContent).toContain("cmd plan");
-      expect(el.textContent).toContain("page internalResearch");
-      expect(el.textContent).toContain("11/60s");
-      expect(el.textContent).toContain("180/h");
-      expect(el.textContent).toContain("2,450 since prev gate");
-      expect(el.textContent).toContain("3m 5s");
-      expect(el.textContent).toContain("SPY → BUILD");
+      expect(container.querySelector("#btn-dash-telemetry-modal")).not.toBeNull();
+    });
+    expect(container.querySelector("#dash-latest-gate")).toBeNull();
+
+    await openTelemetryModal(container);
+
+    const modal = container.querySelector("#dash-telemetry-modal") as HTMLElement;
+    expect(modal.querySelectorAll("[data-resource-track]").length).toBe(4);
+    expect(container.querySelectorAll("#bar-pig").length).toBe(1);
+
+    const el = modal.querySelector("#dash-latest-gate") as HTMLElement;
+    expect(el).not.toBeNull();
+    expect(el.textContent).toContain("cmd plan");
+    expect(el.textContent).toContain("page internalResearch");
+    expect(el.textContent).toContain("11/60s");
+    expect(el.textContent).toContain("180/h");
+    expect(el.textContent).toContain("2,450 since prev gate");
+    expect(el.textContent).toContain("3m 5s");
+    expect(el.textContent).toContain("SPY → BUILD");
+
+    fireEvent.click(modal.querySelector("#btn-dash-telemetry-close") as HTMLButtonElement);
+    await waitFor(() => {
+      expect(container.querySelector("#dash-telemetry-modal")).toBeNull();
     });
   });
 
-  it("renders commander_flow telemetry strip in DashboardTelemetryPanel when present", async () => {
+  it("renders commander_flow telemetry card inside the telemetry modal when present", async () => {
     const dash = createBaseDashboard({
       commander_flow: {
         actions_per_hour: 42.5,
@@ -520,20 +544,26 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       </SeededConsole>
     );
 
+    expect(container.querySelector("#dash-commander-flow")).toBeNull();
+    await openTelemetryModal(container);
+
+    const el = container.querySelector("#dash-commander-flow") as HTMLElement;
+    expect(el).not.toBeNull();
+    expect(el.textContent).toContain("42.5 acts/h");
+    expect(el.textContent).toContain("6.2 raids/h");
+    expect(el.textContent).toContain("1.8m/6.4m (p90)");
+    expect(el.textContent).toContain("sweep-def 2");
+    expect(el.textContent).toContain("gal views 137");
+    expect(el.textContent).toContain("wake 30s");
+    expect(el.textContent).toContain("QUIET (03:00-07:00)");
+
+    fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => {
-      const el = container.querySelector("#dash-commander-flow") as HTMLElement;
-      expect(el).not.toBeNull();
-      expect(el.textContent).toContain("42.5 acts/h");
-      expect(el.textContent).toContain("6.2 raids/h");
-      expect(el.textContent).toContain("1.8m/6.4m (p90)");
-      expect(el.textContent).toContain("sweep-def 2");
-      expect(el.textContent).toContain("gal views 137");
-      expect(el.textContent).toContain("wake 30s");
-      expect(el.textContent).toContain("QUIET (03:00-07:00)");
+      expect(container.querySelector("#dash-telemetry-modal")).toBeNull();
     });
   });
 
-  it("renders #dash-gate-probation with 'probation until HH:MM' and rationale when active", async () => {
+  it("renders #dash-gate-probation with 'probation until HH:MM' and rationale inside the telemetry modal when active", async () => {
     const dash = createBaseDashboard({
       bot_control: {
         paused: false,
@@ -562,15 +592,16 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       </SeededConsole>
     );
 
-    await waitFor(() => {
-      const el = container.querySelector("#dash-gate-probation") as HTMLElement;
-      expect(el).not.toBeNull();
-      expect(el.textContent).toContain("probation until 22:58");
-      expect(el.textContent).toContain("Post-gate probation for 45m after gate clear");
-    });
+    expect(container.querySelector("#dash-gate-probation")).toBeNull();
+    await openTelemetryModal(container);
+
+    const el = container.querySelector("#dash-gate-probation") as HTMLElement;
+    expect(el).not.toBeNull();
+    expect(el.textContent).toContain("probation until 22:58");
+    expect(el.textContent).toContain("Post-gate probation for 45m after gate clear");
   });
 
-  it("renders #dash-end-date with UTC date, hours left, and expected starbases when set and hides when unset", async () => {
+  it("renders #dash-end-date with UTC date, hours left, and expected starbases inside the telemetry modal when set and hides when unset", async () => {
     const dashWithEnd = createBaseDashboard({
       starbases: {
         docked: 36,
@@ -592,16 +623,17 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
         <DashboardView />
       </SeededConsole>
     );
-    await waitFor(() => {
-      const el = viewWith.container.querySelector("#dash-end-date") as HTMLElement;
-      expect(el).not.toBeNull();
-      expect(el.textContent).toContain("END DATE");
-      expect(el.textContent).toContain("2026-12-01T00:00Z");
-      expect(el.textContent).toContain("125.4h left");
-      expect(el.textContent).toContain("expected starbases 58");
-      expect(el.textContent).toContain("docked 36");
-      expect(el.textContent).toContain("q 6");
-    });
+    expect(viewWith.container.querySelector("#dash-end-date")).toBeNull();
+    await openTelemetryModal(viewWith.container);
+    const el = viewWith.container.querySelector("#dash-end-date") as HTMLElement;
+    expect(el).not.toBeNull();
+    expect(el.textContent).toContain("END DATE");
+    expect(el.textContent).toContain("2026-12-01T00:00Z");
+    expect(el.textContent).toContain("125.4h left");
+    expect(el.textContent).toContain("expected starbases 58");
+    expect(el.textContent).toContain("docked 36");
+    expect(el.textContent).toContain("q 6");
+    viewWith.unmount();
 
     const dashWithoutEnd = createBaseDashboard({
       starbases: {
@@ -618,9 +650,8 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
         <DashboardView />
       </SeededConsole>
     );
-    await waitFor(() => {
-      expect(viewWithout.container.querySelector("#dash-end-date")).toBeNull();
-    });
+    await openTelemetryModal(viewWithout.container);
+    expect(viewWithout.container.querySelector("#dash-end-date")).toBeNull();
   });
 
   it("renders special non-rotation events banner on Dashboard and hides past or rotation-only calendars", async () => {
@@ -719,7 +750,7 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     });
   });
 
-  it("renders #dash-space-pass-hold banner with reason, latest_claim_utc, and capacity note", async () => {
+  it("renders #dash-space-pass-hold card inside the telemetry modal with reason, latest_claim_utc, and capacity note", async () => {
     const dashWithHold = createBaseDashboard({
       space_pass_status: {
         enabled: true,
@@ -753,20 +784,20 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
         <DashboardView />
       </SeededConsole>
     );
-    await waitFor(() => {
-      const holdEl = container.querySelector("#dash-space-pass-hold");
-      expect(holdEl).not.toBeNull();
-      const text = holdEl?.textContent || "";
-      expect(text).toContain("PASS HOLD");
-      expect(text).toContain("Spacia-Raid");
-      expect(text).toContain("2026-11-25T11:00:00Z");
-      expect(text).toContain(
-        "this window can convert 71.2 starbases; one more Metal warehouse level would add 16.2"
-      );
-    });
+    expect(container.querySelector("#dash-space-pass-hold")).toBeNull();
+    await openTelemetryModal(container);
+    const holdEl = container.querySelector("#dash-space-pass-hold");
+    expect(holdEl).not.toBeNull();
+    const text = holdEl?.textContent || "";
+    expect(text).toContain("PASS HOLD");
+    expect(text).toContain("Spacia-Raid");
+    expect(text).toContain("2026-11-25T11:00:00Z");
+    expect(text).toContain(
+      "this window can convert 71.2 starbases; one more Metal warehouse level would add 16.2"
+    );
   });
 
-  it("renders #dash-pad-reserve breakdown (working, manual queue, research, total) and hides when null", async () => {
+  it("renders #dash-pad-reserve breakdown inside the telemetry modal and hides when null", async () => {
     const dashWithPadReserve = createBaseDashboard({
       pad_reserve: {
         planet_id: 101,
@@ -780,22 +811,23 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
         total: { pig_iron: 0, metal: 20_300_000, kryptonite: 17_900_000, spice: 700_000 },
       },
     });
-    const { container } = render(
+    const { container, unmount } = render(
       <SeededConsole page="dashboard" dashboard={dashWithPadReserve}>
         <DashboardView />
       </SeededConsole>
     );
-    await waitFor(() => {
-      const el = container.querySelector("#dash-pad-reserve");
-      expect(el).not.toBeNull();
-      const text = el?.textContent || "";
-      expect(text).toContain("PAD RESERVE");
-      expect(text).toContain("02:380:12");
-      expect(text).toContain("total M 20.30M K 17.90M S 700.0k");
-      expect(text).toContain("working M 6.00M K 4.00M S 500.0k");
-      expect(text).toContain("manual queue M 13.10M K 13.10M");
-      expect(text).toContain("research M 1.20M K 800.0k S 200.0k");
-    });
+    expect(container.querySelector("#dash-pad-reserve")).toBeNull();
+    await openTelemetryModal(container);
+    const el = container.querySelector("#dash-pad-reserve");
+    expect(el).not.toBeNull();
+    const text = el?.textContent || "";
+    expect(text).toContain("PAD RESERVE");
+    expect(text).toContain("02:380:12");
+    expect(text).toContain("total M 20.30M K 17.90M S 700.0k");
+    expect(text).toContain("working M 6.00M K 4.00M S 500.0k");
+    expect(text).toContain("manual queue M 13.10M K 13.10M");
+    expect(text).toContain("research M 1.20M K 800.0k S 200.0k");
+    unmount();
 
     const dashWithoutPadReserve = createBaseDashboard({ pad_reserve: null });
     const { container: emptyContainer } = render(
@@ -803,12 +835,11 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
         <DashboardView />
       </SeededConsole>
     );
-    await waitFor(() => {
-      expect(emptyContainer.querySelector("#dash-pad-reserve")).toBeNull();
-    });
+    await openTelemetryModal(emptyContainer);
+    expect(emptyContainer.querySelector("#dash-pad-reserve")).toBeNull();
   });
 
-  it("renders last and next browser restart telemetry row in DashboardTelemetryPanel", async () => {
+  it("renders last and next browser restart telemetry card inside the telemetry modal", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const dashWithRestart = createBaseDashboard({
       browser_restart: {
@@ -829,16 +860,16 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
         <DashboardView />
       </SeededConsole>
     );
-    await waitFor(() => {
-      const row = container.querySelector("#dash-browser-restart");
-      expect(row).not.toBeNull();
-      expect(row?.textContent).toContain("BROWSER RESTART");
-      expect(row?.textContent).toContain("restarted");
-      expect(row?.textContent).toContain("pulled -45m ahead of UTC quiet hours");
-    });
+    expect(container.querySelector("#dash-browser-restart")).toBeNull();
+    await openTelemetryModal(container);
+    const row = container.querySelector("#dash-browser-restart");
+    expect(row).not.toBeNull();
+    expect(row?.textContent).toContain("BROWSER RESTART");
+    expect(row?.textContent).toContain("restarted");
+    expect(row?.textContent).toContain("pulled -45m ahead of UTC quiet hours");
   });
 
-  it("renders #dash-urplasma telemetry with Uni balance, earned runs, realized vs target share, lab decision, and next", async () => {
+  it("renders #dash-urplasma telemetry inside the telemetry modal with Uni balance, earned runs, realized vs target share, lab decision, and next", async () => {
     const dashWithUrplasma = createBaseDashboard({
       urplasma: {
         balance: 42,
@@ -880,18 +911,46 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
         <DashboardView />
       </SeededConsole>
     );
+    expect(container.querySelector("#dash-urplasma")).toBeNull();
+    await openTelemetryModal(container);
+    const urEl = container.querySelector("#dash-urplasma");
+    expect(urEl).not.toBeNull();
+    const text = urEl?.textContent || "";
+    expect(text).toContain("URPLASMA");
+    expect(text).toContain("42 UP");
+    expect(text).toContain("global 120 UP");
+    expect(text).toContain("3 runs (+30 UP)");
+    expect(text).toContain("share 29% / target 30%");
+    expect(text).toContain("Running Urplasma-extraction");
+    expect(text).toContain("next Mining technology Lv. 14");
+    expect(text).toContain("#1 Diffusion engine Lv.9 [next]");
+
+    // Backdrop click also closes the modal
+    fireEvent.click(container.querySelector("#dash-telemetry-modal") as HTMLElement);
     await waitFor(() => {
-      const urEl = container.querySelector("#dash-urplasma");
-      expect(urEl).not.toBeNull();
-      const text = urEl?.textContent || "";
-      expect(text).toContain("URPLASMA");
-      expect(text).toContain("42 UP");
-      expect(text).toContain("global 120 UP");
-      expect(text).toContain("3 runs (+30 UP)");
-      expect(text).toContain("share 29% / target 30%");
-      expect(text).toContain("Running Urplasma-extraction");
-      expect(text).toContain("next Mining technology Lv. 14");
-      expect(text).toContain("#1 Diffusion engine Lv.9 [next]");
+      expect(container.querySelector("#dash-telemetry-modal")).toBeNull();
+    });
+  });
+
+  it("formats large steady points-per-hour flow rate with thousands separators", async () => {
+    const dash = createBaseDashboard({
+      ranking: {
+        ...createBaseDashboard().ranking,
+        rates: {
+          ...createBaseDashboard().ranking?.rates,
+          pts_per_hr_steady: 10316.52,
+          spice_eq_per_hr: 5626722,
+        },
+      },
+    });
+    const { container } = render(
+      <SeededConsole page="dashboard" dashboard={dash}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await waitFor(() => {
+      expect(container.querySelector("#dash-pts-hr")?.textContent).toBe("+10,316.52/h");
+      expect(container.querySelector("#dash-spice-hr")?.textContent).toBe("5,626,722 SpiceEq/h");
     });
   });
 });

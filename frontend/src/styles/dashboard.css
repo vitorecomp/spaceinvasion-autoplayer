@@ -362,6 +362,132 @@
   letter-spacing: 0.04em;
 }
 
+.dash-telemetry-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.dash-telemetry-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dash-telemetry-trigger.is-warn {
+  border-color: var(--amber);
+  color: var(--amber-bright);
+  background: var(--amber-surface);
+}
+
+.dash-telemetry-trigger-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 0 5px;
+  font-size: 0.79rem;
+  font-weight: 700;
+  color: var(--cyan);
+  background: var(--bg-inset);
+  border: 1px solid var(--line-mid);
+  border-radius: var(--radius);
+}
+
+.dash-telemetry-trigger.is-warn .dash-telemetry-trigger-count {
+  color: var(--amber-bright);
+  border-color: var(--amber);
+}
+
+.dash-telemetry-modal-backdrop {
+  padding: 12px;
+}
+
+.dash-telemetry-modal-card {
+  width: calc(100vw - 24px);
+  height: calc(100vh - 24px);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
+}
+
+.dash-telemetry-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dash-telemetry-modal-section {
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--line-dim);
+  border-radius: var(--radius);
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.dash-telemetry-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--line-dim);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.dash-telemetry-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  gap: 12px;
+  padding: 16px;
+}
+
+.dash-telemetry-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line-dim);
+  border-radius: var(--radius);
+  font-size: 0.86rem;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.dash-telemetry-card.is-warn {
+  border-color: var(--amber);
+  background: var(--amber-surface);
+}
+
+.dash-telemetry-card-copy {
+  color: var(--ink-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.dash-telemetry-card.is-warn .dash-telemetry-card-copy {
+  color: var(--ink);
+}
+
+.dash-telemetry-empty {
+  margin: 0;
+  padding: 16px;
+  font-size: 0.86rem;
+}
+
 .dash-req-status {
   display: inline-flex;
   align-items: center;
@@ -714,6 +840,8 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  container: telemetry / inline-size;
 }
 
 .track-list {
@@ -724,15 +852,22 @@
 
 .track-row {
   display: grid;
-  grid-template-columns: 124px minmax(72px, 1fr) 256px;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .track-meta {
   display: flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
+}
+
+.track-bar-group {
+  min-width: 0;
+  padding-right: 4px;
 }
 
 .track-code {
@@ -793,15 +928,23 @@
   white-space: nowrap;
 }
 
+.track-val,
+.track-cap,
+.track-rate {
+  flex: 0 0 auto;
+}
+
 .track-val {
   font-weight: 700;
   color: var(--ink);
   font-size: 0.92rem;
+  text-align: right;
 }
 
 .track-cap {
   color: var(--ink-muted);
   font-size: 0.86rem;
+  text-align: left;
 }
 
 .track-rate {
@@ -814,6 +957,60 @@
 .track-rate.is-neg {
   color: var(--red-text);
   font-weight: 700;
+}
+
+@supports (grid-template-columns: subgrid) {
+  .track-list {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content max-content max-content;
+    row-gap: 8px;
+    column-gap: 8px;
+    align-items: center;
+  }
+
+  .track-row {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+
+  .track-values {
+    display: grid;
+    grid-column: 3 / -1;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+  }
+}
+
+@container telemetry (max-width: 520px) {
+  .track-list {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .track-row {
+    grid-column: auto;
+    grid-template-columns: 124px minmax(48px, 1fr);
+    gap: 4px 8px;
+  }
+
+  .track-bar-group {
+    padding-right: 0;
+  }
+
+  .track-values {
+    display: flex;
+    grid-column: 1 / -1;
+    grid-template-columns: none;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .track-rate {
+    min-width: 0;
+  }
 }
 
 .digital-readout-row {
