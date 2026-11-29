@@ -15,6 +15,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url, is_real_client_method
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
+from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._sweep_format import compute_inter_page_wait
 from backend.runtime.bridge._sweep_plan import SweepBatchPlan, SweepRunCounters
@@ -253,7 +254,10 @@ def execute_single_sweep_step(
             )
 
         client_cm = client_holder.acquire_locked() if client_holder is not None else ctx.client_factory(ctx.debug_port)
-        with command_context("galaxy_sweep", overwrite=False):
+        with (
+            command_context("galaxy_sweep", overwrite=False),
+            bind_bridge_bounded_wait_sink(ctx, command="galaxy_sweep"),
+        ):
             try:
                 with client_cm as client:
                     html, actual_gal, actual_sys, used_arrow = fetch_sweep_page_with_client(

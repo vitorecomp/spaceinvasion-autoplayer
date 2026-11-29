@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 from selenium.common.exceptions import ElementClickInterceptedException, StaleElementReferenceException
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
 from backend.core.coercion import cap_json_int, coerce_int
 from backend.core.page_purpose import note_requested_page
 from backend.session.auth import SpaceInvasionAuthError
@@ -140,8 +141,7 @@ class FrameNavigator:
             return None
         self._guards.check_page_guards(html)
         self._guards.check_portal_redirect(
-            html,
-            context_msg="Browser redirected to BitMeUp portal/login while waiting for game frame.",
+            html, context_msg="Browser redirected to BitMeUp portal/login while waiting for game frame."
         )
         return html
 
@@ -152,42 +152,54 @@ class FrameNavigator:
         *,
         nav_token: str | None = None,
     ) -> str:
-        wait_budget = safe_positive_timeout(self._state.timeout, 20.0, min_val=0.05, max_val=300.0)
-        deadline = client_monotonic() + wait_budget
-        recovered_timeout = False
-        while True:
+        wait_budget = safe_positive_timeout(
+            self._state.timeout, 20.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS
+        )
+        recovered_timeout, skip_sleep = [False], [False]
+
+        def _step() -> tuple[bool, str | None]:
+            skip_sleep[0] = False
             try:
                 ready, href, cur_token = self._probe_frame_state(frame_id)
-                is_ready = ready == "complete" or (recovered_timeout and ready == "interactive")
+                is_ready = ready == "complete" or (recovered_timeout[0] and ready == "interactive")
                 if is_ready and (nav_token is None or cur_token != nav_token):
                     html = self._state.driver.page_source or ""
                     self._guards.check_page_guards(html)
                     self._guards.check_portal_redirect(
-                        html,
-                        context_msg="Browser redirected to BitMeUp portal/login while waiting for game frame.",
+                        html, context_msg="Browser redirected to BitMeUp portal/login while waiting for game frame."
                     )
                     if frame_matches_expected_action(expected_action, href, html):
-                        return html
+                        return True, html
             except (RateLimitError, SpaceInvasionAuthError):
                 raise
             except SELENIUM_NAV_ERRORS as wait_exc:
                 if not is_renderer_timeout(wait_exc):
                     raise
-                if recovered_timeout:
+                if recovered_timeout[0]:
                     raise SpaceInvasionAuthError(
                         f"Renderer timed out waiting for frame {frame_id} ({expected_action or 'ready'})."
                     ) from wait_exc
-                recovered_timeout = True
+                recovered_timeout[0] = True
                 self.recover_renderer_timeout()
                 landed = self.try_read_landed_frame(frame_id, expected_action, nav_token=nav_token)
                 if landed is not None:
-                    return landed
-                if client_monotonic() >= deadline:
-                    deadline = client_monotonic() + min(5.0, wait_budget)
-                continue
-            if client_monotonic() >= deadline:
-                break
-            client_sleep(0.2)
+                    return True, landed
+                skip_sleep[0] = True
+            return False, None
+
+        html_out, timed_out = run_bounded_poll(
+            _step,
+            timeout_s=wait_budget,
+            poll_s=0.2,
+            max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
+            wait_label=f"wait_frame_ready:{frame_id}",
+            clock_fn=client_monotonic,
+            sleep_fn=client_sleep,
+            sleep_step_fn=lambda _v: not skip_sleep[0],
+            emit_timeout_event=True,
+        )
+        if not timed_out and isinstance(html_out, str):
+            return html_out
         raise SpaceInvasionAuthError(f"Timed out waiting for frame {frame_id} ({expected_action or 'ready'}).")
 
     def _extract_sid_from_hauptframe(self) -> str:
@@ -230,21 +242,17 @@ class FrameNavigator:
         except SELENIUM_NAV_ERRORS as exc:
             _LOGGER.debug("F_Navi link SID scan failed: %s", exc)
 
-        try:
-            nav_href = str(self._state.driver.execute_script("return String(location.href || '');") or "")
-            match = _SID_QUERY_RE.search(nav_href)
-            if match:
-                return f"sid={match.group(1)}"
-        except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("F_Navi location.href SID scan failed: %s", exc)
-
-        try:
-            top_url = str(self._state.driver.current_url or "")
-            match = _SID_QUERY_RE.search(top_url)
-            if match:
-                return f"sid={match.group(1)}"
-        except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("Top URL SID scan failed: %s", exc)
+        for idx in range(2):
+            try:
+                raw_url = (
+                    str(self._state.driver.execute_script("return String(location.href || '');") or "")
+                    if idx == 0
+                    else str(self._state.driver.current_url or "")
+                )
+                if match := _SID_QUERY_RE.search(raw_url):
+                    return f"sid={match.group(1)}"
+            except SELENIUM_NAV_ERRORS as exc:
+                _LOGGER.debug("%s SID scan failed: %s", "F_Navi location.href" if idx == 0 else "Top URL", exc)
 
         return self._extract_sid_from_hauptframe()
 
@@ -276,11 +284,7 @@ class FrameNavigator:
         return urljoin(base_href, f"indexInternal.es?{query}")
 
     def open_frame_url_with_retry(
-        self,
-        target_url: str,
-        *,
-        expected_action: str,
-        frame_id: str = "F_Hauptframe",
+        self, target_url: str, *, expected_action: str, frame_id: str = "F_Hauptframe"
     ) -> str:
         if self._state.hooks is not None:
             return self._state.hooks._open_frame_url_with_retry(
@@ -386,11 +390,6 @@ class FrameNavigator:
         self._guards.check_page_guards(html)
         return html
 
-    def read_page_frames(
-        self,
-        *,
-        frame: str | None = None,
-        include_html: bool = False,
-    ) -> PageFramesSnapshot:
+    def read_page_frames(self, *, frame: str | None = None, include_html: bool = False) -> PageFramesSnapshot:
         """Inspect all frames in the game window without loading any page."""
         return read_page_frames_impl(self._state, frame=frame, include_html=include_html)
