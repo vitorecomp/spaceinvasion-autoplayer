@@ -165,6 +165,8 @@
    "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,
+   "economy_focus": "starbases",
+   "economy_focus_growth_payback_days": 30.0,
    "fleet_command_center_level": null,
    "ga_crossover_rate": 0.9,
    "ga_elite_count": 2,
@@ -279,6 +281,59 @@
     "window_span_seconds": 0.0
    }
   },
+  "growth_buildout": {
+   "buildout_complete": false,
+   "co_run_id": null,
+   "economy_focus": "starbases",
+   "growth_progress_pct": 0.0,
+   "growth_steps_done": 0,
+   "growth_steps_remaining": 0,
+   "growth_steps_total": 0,
+   "optimizer_goals_reached_count": 0,
+   "optimizer_goals_total_planets": 0,
+   "plan_economy_focus": "starbases",
+   "plan_matches_focus": false,
+   "plan_steps_completed": 0,
+   "plan_steps_total": 0,
+   "planets": [
+    {
+     "coords": "03:120:07",
+     "has_optimizer_goals": false,
+     "name": "Golden Prime",
+     "optimizer_buildings_reached": 0,
+     "optimizer_buildings_total": 0,
+     "optimizer_goals_reached": false,
+     "optimizer_levels_remaining": 0,
+     "plan_steps_done": 0,
+     "plan_steps_total": 0,
+     "planet_id": 20001
+    },
+    {
+     "coords": "03:120:11",
+     "has_optimizer_goals": false,
+     "name": "Golden Forge",
+     "optimizer_buildings_reached": 0,
+     "optimizer_buildings_total": 0,
+     "optimizer_goals_reached": false,
+     "optimizer_levels_remaining": 0,
+     "plan_steps_done": 0,
+     "plan_steps_total": 0,
+     "planet_id": 20002
+    },
+    {
+     "coords": "03:121:04",
+     "has_optimizer_goals": false,
+     "name": "Outpost Two",
+     "optimizer_buildings_reached": 0,
+     "optimizer_buildings_total": 0,
+     "optimizer_goals_reached": false,
+     "optimizer_levels_remaining": 0,
+     "plan_steps_done": 0,
+     "plan_steps_total": 0,
+     "planet_id": 20003
+    }
+   ]
+  },
   "has_plan": false,
   "in_progress": null,
   "job": {
@@ -389,6 +444,8 @@
    "ai_use_measured_travel_law": true,
    "attacks_per_day": null,
    "critical_queue_share": 0.9,
+   "economy_focus": "starbases",
+   "economy_focus_growth_payback_days": 30.0,
    "fleet_command_center_level": null,
    "ga_crossover_rate": 0.9,
    "ga_elite_count": 2,

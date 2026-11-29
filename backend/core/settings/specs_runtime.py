@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from backend.core.settings.schema import VALID_PLANNER_VALUATIONS, SettingOption, SettingSpec
 from backend.core.settings.specs_ai_policy import ACCOUNT_END_SPECS, AI_POLICY_SPECS
+from backend.core.settings.specs_economy_focus import ECONOMY_FOCUS_SPECS
 from backend.core.settings.specs_runtime_alerts import OPERATOR_ALERT_SPECS
 from backend.core.settings.specs_runtime_flow import COMMANDER_FLOW_SPECS
 from backend.core.settings.specs_runtime_restart import BROWSER_RESTART_POLICY_SPECS
@@ -331,6 +332,7 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
             "Set to 0 to disable the payback cutoff."
         ),
     ),
+    *ECONOMY_FOCUS_SPECS,
     SettingSpec(
         key="browser_restart_interval_hours",
         title="Scheduled Browser Restart Interval (h)",

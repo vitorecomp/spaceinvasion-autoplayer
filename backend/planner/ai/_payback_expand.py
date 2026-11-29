@@ -150,7 +150,7 @@ def _expand_planet_candidates(
         max_extra_bldg=max_extra_bldg,
     )
 
-    if expand_accelerators:
+    if expand_accelerators and max_extra_bldg > 0:
         expand_b17_candidate(
             idx,
             p,
@@ -194,8 +194,11 @@ def expand_payback_candidates(
     max_extra_bldg: int = PAYBACK_MAX_EXTRA_BLDG_LEVELS,
     max_extra_res: int = PAYBACK_MAX_EXTRA_RES_LEVELS,
     expand_accelerators: bool = False,
+    cap_buildings_to_co_targets: bool = False,
 ) -> dict[str, int]:
     """Expand economy targets (`b1..b5`, `b11..b14`, `r1`, `r2`, and colony `b17<=2`) and return original CO research targets."""
+    eff_max_extra_bldg = 0 if cap_buildings_to_co_targets else max_extra_bldg
+    eff_expand_accel = bool(expand_accelerators) and eff_max_extra_bldg > 0
     orig_research_target = dict(research_target)
     pay_idx = next((i for i, p in enumerate(problem_planets) if p.get("pays_for_research")), 0)
     lab_targets = int_mapping(problem_planets[lab_planet].get("target_levels")) if lab_planet >= 0 else {}
@@ -216,8 +219,8 @@ def expand_payback_candidates(
             orig_research_target=orig_research_target,
             in_prog_b_max=in_prog_b_max,
             in_prog_r_max=in_prog_r_max,
-            max_extra_bldg=max_extra_bldg,
-            expand_accelerators=expand_accelerators,
+            max_extra_bldg=eff_max_extra_bldg,
+            expand_accelerators=eff_expand_accel,
         )
     cap_research_targets_to_pay_warehouses(
         problem_planets,

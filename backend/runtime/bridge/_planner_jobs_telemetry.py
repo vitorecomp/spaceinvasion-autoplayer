@@ -332,7 +332,6 @@ def evaluate_ai_drift_replan(
         or ctx.bot_control.get("paused")
         or ctx.bot_control.get("captcha_blocked")
         or any_running
-        or not last_auto_ok
     ):
         return _drift_eval_payload(
             eligible=False,
@@ -346,8 +345,10 @@ def evaluate_ai_drift_replan(
     active_rec = raw_rec if isinstance(raw_rec, Mapping) else None
     active_result = raw_res if isinstance(raw_res, Mapping) else None
     active_plan_ts = extract_record_timestamp(active_rec, active_result)
+    meta_p = active_result.get("meta_parameters") if active_result is not None else None
+    focus_drift = active_result is not None and detect_ai_config_drift(eff_cfg, meta_p) == "economy_focus_changed"
     plan_cd_ok = active_plan_ts <= 0.0 or (eff_now - active_plan_ts) >= BridgeConstants.AI_DRIFT_REPLAN_COOLDOWN_SECONDS
-    cooldown_ok = bool(last_auto_ok and plan_cd_ok)
+    cooldown_ok = bool(focus_drift or (last_auto_ok and plan_cd_ok))
     drift_ready = bool(cooldown_ok and not any_running)
     gates_ok = bool(
         adaptive_on
@@ -359,8 +360,7 @@ def evaluate_ai_drift_replan(
         and active_result is not None
         and not ctx.bot_control.get("paused")
         and not ctx.bot_control.get("captcha_blocked")
-        and not any_running
-        and cooldown_ok
+        and drift_ready
     )
     if not gates_ok or state is None or active_rec is None or active_result is None:
         return _drift_eval_payload(

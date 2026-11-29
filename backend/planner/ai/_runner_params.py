@@ -6,17 +6,21 @@ from collections.abc import Mapping
 import copy
 from typing import Protocol, runtime_checkable
 
-from backend.core.account_end import normalize_account_end_utc
 from backend.core.catalog import MERCHANT_RATES_IN_SPICE, SolarSettings, resolve_solar_params
 from backend.core.catalog.solar_power import solar_settings_effective_key
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import safe_cfg_bool
+from backend.core.economy_focus import (
+    economy_focus_effective_key,
+    resolve_economy_focus,
+    resolve_growth_payback_days,
+)
 from backend.planner._accelerator_payback import (
     AcceleratorPaybackConfigLike,
     accelerator_payback_settings_effective_key,
 )
 from backend.planner._late_game_policy import (
-    resolve_late_game_horizon_defaults,
+    normalize_ai_focus_and_horizon,
     sync_late_game_horizon_into_params,
 )
 from backend.planner.ai._end_date import account_end_settings_effective_key, sync_end_date_into_params
@@ -44,7 +48,9 @@ from backend.planner.ai.tuning import _parse_warm_start_genes
 from backend.planner.config_optimizer import RESOURCE_KEYS, normalize_planet_names_map
 
 
-def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, object]:
+def _normalize_ai_params(
+    raw_params: Mapping[str, object] | None, *, starbase_config: object | None = None
+) -> dict[str, object]:
     """Normalize and clamp AI-Planner parameter overrides against ``DEFAULT_AI_PLANNER_PARAMS``."""
     merged: dict[str, object] = copy.deepcopy(DEFAULT_AI_PLANNER_PARAMS)
     base_spare = merged["resource_spare_percent"]
@@ -99,21 +105,14 @@ def _normalize_ai_params(raw_params: Mapping[str, object] | None) -> dict[str, o
     merged["ai_slot_saturation_enabled"] = safe_cfg_bool(merged.get("ai_slot_saturation_enabled"), True)
     merged["ai_accelerator_payback_enabled"] = safe_cfg_bool(merged.get("ai_accelerator_payback_enabled"), True)
     merged["planner_valuation"] = normalize_planner_valuation(merged.get("planner_valuation"))
-    merged["payback_window_days"] = min(
-        365.0, max(0.0, coerce_finite_float(merged.get("payback_window_days"), DEFAULT_PAYBACK_WINDOW_DAYS))
-    )
-    merged["account_end_utc"] = normalize_account_end_utc(merged.get("account_end_utc", ""), strict=False)
-    eff_weeks, eff_disc = resolve_late_game_horizon_defaults(
-        coerce_finite_float(merged["payback_window_days"], DEFAULT_PAYBACK_WINDOW_DAYS),
-        valuation_mode=str(merged["planner_valuation"]),
-        has_end_date=bool(merged["account_end_utc"]),
-        current_weeks=coerce_int(merged["reward_weeks"], 26),
-        current_discount=coerce_finite_float(merged["weekly_discount"], 0.90),
+    normalize_ai_focus_and_horizon(
+        merged,
+        raw_params if isinstance(raw_params, Mapping) else {},
+        starbase_config=starbase_config,
         explicit_weeks=explicit_weeks,
         explicit_discount=explicit_discount,
+        default_payback_days=DEFAULT_PAYBACK_WINDOW_DAYS,
     )
-    merged["reward_weeks"] = eff_weeks
-    merged["weekly_discount"] = eff_disc
     if "warm_start_genes" in merged:
         parsed_warm = _parse_warm_start_genes(merged.get("warm_start_genes"))
         if parsed_warm is not None:
@@ -251,6 +250,8 @@ def sync_ai_policy_params(target: dict[str, object], cfg: object, active_ai: Map
         val, win = payback_settings_effective_key(cfg)
         target["planner_valuation"] = val
         target["payback_window_days"] = win
+    target["economy_focus"] = resolve_economy_focus(cfg)
+    target["economy_focus_growth_payback_days"] = resolve_growth_payback_days(cfg)
     if isinstance(cfg, TravelLawConfigLike):
         target["ai_use_measured_travel_law"] = travel_law_settings_effective_key(cfg)
     if isinstance(cfg, PigValueConfigLike):
@@ -328,22 +329,19 @@ def resolve_runner_spare_map(cfg: Mapping[str, object]) -> dict[str, float]:
 
 def detect_ai_config_drift(eff_cfg: object, meta_p: object) -> str | None:
     """Return the first AI-Planner policy drift reason comparing live config to saved plan meta."""
-    if solar_settings_effective_key(eff_cfg) != solar_settings_effective_key(meta_p):
-        return "solar_cells_config_changed"
-    if payback_settings_effective_key(eff_cfg) != payback_settings_effective_key(meta_p):
-        return "payback_config_changed"
-    if travel_law_settings_effective_key(eff_cfg) != travel_law_settings_effective_key(meta_p):
-        return "travel_law_config_changed"
-    if pig_build_value_effective_key(eff_cfg) != pig_build_value_effective_key(meta_p):
-        return "pig_value_config_changed"
-    if dispatch_delay_settings_effective_key(eff_cfg) != dispatch_delay_settings_effective_key(meta_p):
-        return "dispatch_delay_config_changed"
-    if slot_saturation_settings_effective_key(eff_cfg) != slot_saturation_settings_effective_key(meta_p):
-        return "slot_saturation_config_changed"
-    if accelerator_payback_settings_effective_key(eff_cfg) != accelerator_payback_settings_effective_key(meta_p):
-        return "accelerator_payback_config_changed"
-    if account_end_settings_effective_key(eff_cfg) != account_end_settings_effective_key(meta_p):
-        return "end_date_config_changed"
+    for key_fn, reason in (
+        (solar_settings_effective_key, "solar_cells_config_changed"),
+        (economy_focus_effective_key, "economy_focus_changed"),
+        (payback_settings_effective_key, "payback_config_changed"),
+        (travel_law_settings_effective_key, "travel_law_config_changed"),
+        (pig_build_value_effective_key, "pig_value_config_changed"),
+        (dispatch_delay_settings_effective_key, "dispatch_delay_config_changed"),
+        (slot_saturation_settings_effective_key, "slot_saturation_config_changed"),
+        (accelerator_payback_settings_effective_key, "accelerator_payback_config_changed"),
+        (account_end_settings_effective_key, "end_date_config_changed"),
+    ):
+        if key_fn(eff_cfg) != key_fn(meta_p):
+            return reason
     return None
 
 
