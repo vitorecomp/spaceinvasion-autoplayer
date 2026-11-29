@@ -9,14 +9,13 @@ import datetime as dt
 import json
 import math
 import re
-from typing import Protocol
+from statistics import median
 
 from backend.core._inflight import parse_ship_counts_text
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from scripts._mission_scoreboard_metrics import (
     GateInterval,
     build_utc_days,
-    pair_gate_intervals,
     running_income_stats,
 )
 from scripts._plan_outcomes_metrics import RESOURCES, Period, SeriesRow
@@ -28,16 +27,7 @@ WAVE_AFTER_CLEAR_WINDOW_SECONDS: float = 1800.0
 
 _HOUR_S: float = 3600.0
 _DAY_S: float = 86_400.0
-_RT_TAG_RE = re.compile(r"\[RT:\s*(\d+)s\]", re.IGNORECASE | re.ASCII)
 _DETAIL_SPLIT_RE = re.compile(r"^(Returning|Outbound)\s*[·|•:]\s*(.+)$", re.IGNORECASE | re.ASCII)
-
-
-class _CursorLike(Protocol):
-    def fetchall(self) -> list[tuple[object, ...]]: ...
-
-
-class _ConnLike(Protocol):
-    def execute(self, query: str, params: Sequence[object] | None = None) -> _CursorLike: ...
 
 
 @dataclass(frozen=True)
@@ -480,6 +470,76 @@ def _build_day_totals(
     }
 
 
+def _resolve_first_phone_alert_ts(
+    *,
+    t_det: float,
+    t_end: float,
+    phone_alerts_since_ts: float | None,
+    active_alert_block: Mapping[str, object] | None,
+) -> tuple[float | None, str]:
+    if isinstance(active_alert_block, Mapping):
+        kind = str(active_alert_block.get("kind") or "").strip().lower()
+        announced = bool(active_alert_block.get("announced", True))
+        started_ts = _f(active_alert_block.get("started_ts"), 0.0)
+        if kind == "captcha_gate" and announced and (t_det - 5.0) <= started_ts <= t_end:
+            return max(t_det, started_ts), "recorded_active_block"
+    if phone_alerts_since_ts is not None:
+        if math.isinf(phone_alerts_since_ts) or t_end <= phone_alerts_since_ts:
+            return None, "pre_phone_alerts"
+        if t_det < phone_alerts_since_ts < t_end:
+            return phone_alerts_since_ts, "alert_enabled_mid_gate"
+    return t_det, "gate_detected_sync"
+
+
+def _summarize_reaction_bucket(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    cleared: list[float] = []
+    open_vals: list[float] = []
+    unalerted = 0
+    checks: list[dict[str, object]] = []
+    for g in rows:
+        idx = _i(g.get("index"), 0)
+        alert_ts = g.get("first_phone_alert_ts")
+        if alert_ts is None:
+            unalerted += 1
+            continue
+        is_cleared = bool(g.get("is_cleared"))
+        mins = _f(g.get("alert_to_clear_minutes" if is_cleared else "alert_elapsed_minutes"), 0.0)
+        checks.append(
+            {
+                "index": idx,
+                "first_phone_alert_utc": g.get("first_phone_alert_utc"),
+                "is_cleared": is_cleared,
+                "minutes": round(mins, 2),
+                "is_night": bool(g.get("alert_is_night")),
+            }
+        )
+        if is_cleared:
+            cleared.append(mins)
+        else:
+            open_vals.append(round(mins, 2))
+    return {
+        "cleared_count": len(cleared),
+        "open_count": len(open_vals),
+        "unalerted_count": unalerted,
+        "min_minutes": round(min(cleared), 2) if cleared else None,
+        "median_minutes": round(float(median(cleared)), 2) if cleared else None,
+        "mean_minutes": round(sum(cleared) / len(cleared), 2) if cleared else None,
+        "max_minutes": round(max(cleared), 2) if cleared else None,
+        "open_elapsed_minutes": open_vals,
+        "checks": checks,
+    }
+
+
+def _build_reaction_times(gate_rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    day_rows = [g for g in gate_rows if not bool(g.get("alert_is_night"))]
+    night_rows = [g for g in gate_rows if bool(g.get("alert_is_night"))]
+    return {
+        "day": _summarize_reaction_bucket(day_rows),
+        "night": _summarize_reaction_bucket(night_rows),
+        "all": _summarize_reaction_bucket(gate_rows),
+    }
+
+
 def evaluate_gate_cost(
     *,
     intervals: Sequence[GateInterval],
@@ -492,8 +552,10 @@ def evaluate_gate_cost(
     since: float,
     until: float,
     hub_planet_id: int | None = None,
+    phone_alerts_since_ts: float | None = None,
+    active_alert_block: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Compute per-gate exposure, landed assets, fleet loss, wave flag, and day/night UTC totals."""
+    """Compute per-gate exposure, landed assets, fleet loss, wave, reaction time, and day/night UTC totals."""
     win_inc = running_income_stats(series, loot, Period("income_window", min(since, until - _DAY_S), until))
     fleet_run_h = float(win_inc["fleet_per_running_hour"])
     fleet_valid = math.isfinite(fleet_run_h)
@@ -519,6 +581,13 @@ def evaluate_gate_cost(
         fleet_lost = fleet_run_h * (full_s / _HOUR_S) if fleet_valid else float("nan")
         brt_dt = dt.datetime.fromtimestamp(t_det, OPERATOR_TZ)
         wave_det, wave_min, wave_att, wave_active = _detect_wave_after_clear(alerts, t_end=t_end, is_cleared=is_cleared)
+        alert_ts, alert_src = _resolve_first_phone_alert_ts(
+            t_det=t_det,
+            t_end=t_end,
+            phone_alerts_since_ts=phone_alerts_since_ts,
+            active_alert_block=active_alert_block,
+        )
+        alert_span_m = round(max(0.0, t_end - alert_ts) / 60.0, 2) if alert_ts is not None else None
         if since <= t_det < until:
             det_day = dt.datetime.fromtimestamp(t_det, dt.timezone.utc).strftime("%Y-%m-%d")
             if det_day in day_acc:
@@ -539,6 +608,12 @@ def evaluate_gate_cost(
                 "local_hour_utc_minus_3": brt_dt.hour,
                 "local_time_utc_minus_3": brt_dt.strftime("%Y-%m-%d %H:%M"),
                 "is_night_start": is_night_utc(t_det),
+                "first_phone_alert_ts": alert_ts,
+                "first_phone_alert_utc": _utc_iso(alert_ts) if alert_ts is not None else None,
+                "first_phone_alert_source": alert_src,
+                "alert_to_clear_minutes": alert_span_m if is_cleared else None,
+                "alert_elapsed_minutes": None if is_cleared else alert_span_m,
+                "alert_is_night": is_night_utc(alert_ts) if alert_ts is not None else is_night_utc(t_det),
                 "fleet_resources_lost": fleet_lost,
                 "wave_after_clear_detected": wave_det,
                 "wave_after_clear_delay_minutes": wave_min,
@@ -549,125 +624,21 @@ def evaluate_gate_cost(
         )
 
     day_out, totals = _build_day_totals(days, day_acc, fleet_valid=fleet_valid)
+    p_since = (
+        phone_alerts_since_ts if (phone_alerts_since_ts is not None and math.isfinite(phone_alerts_since_ts)) else None
+    )
     return {
         "since": since,
         "until": until,
         "fleet_income_per_running_hour": fleet_run_h,
         "running_hours": float(win_inc["running_hours"]),
+        "phone_alerts_since_ts": p_since,
+        "phone_alerts_since_utc": _utc_iso(p_since) if p_since is not None else None,
         "gates": gate_rows,
         "days": day_out,
         "totals": totals,
+        "reaction_times": _build_reaction_times(gate_rows),
     }
-
-
-def _decode_standing_launch(row: tuple[object, ...]) -> StandingSaveLaunch | None:
-    ts = _f(row[0], 0.0)
-    reason = str(row[1] or "")
-    p_coords = normalize_coords(str(row[2] or ""))
-    tname = str(row[3] or "")
-    det = _jmap(row[4])
-    plan = _jmap(det.get("plan"))
-    if str(plan.get("tag") or "").lower() != "standing_save" and "[standing save]" not in reason.lower():
-        return None
-    insp = _jmap(det.get("inspection"))
-    ships_raw = _jmap(insp.get("ships"))
-    s16 = _i(ships_raw.get("s16"), 0)
-    if s16 <= 0:
-        s16 = parse_ship_counts_text(reason).get("s16", 0)
-    m_rt = _RT_TAG_RE.search(reason)
-    rt_s = float(int(m_rt.group(1))) if m_rt else _f(det.get("flight_seconds_round_trip"), 0.0)
-    dest = normalize_coords(str(insp.get("dest_coords") or "") or extract_coords_from_text(tname or reason))
-    if s16 <= 0 or rt_s <= 0.0:
-        return None
-    return StandingSaveLaunch(ts=ts, origin_coords=p_coords, dest_coords=dest, s16=s16, round_trip_s=rt_s)
-
-
-def build_gate_cost_report(
-    conn: _ConnLike,
-    *,
-    since: float,
-    until: float,
-    hub_planet_id: int | None = None,
-) -> dict[str, object]:
-    """Read PostgreSQL state snapshots, gate events, alerts, and income to build `--gate-cost`."""
-    inc_lo = min(since - 3_600.0, until - _DAY_S)
-    gate_rows = conn.execute(
-        "SELECT ts, kind FROM runtime_events WHERE kind IN ('gate_detected', 'gate_cleared') AND ts < %s ORDER BY ts, id",
-        (until,),
-    ).fetchall()
-    intervals = pair_gate_intervals([(float(_f(r[0], 0.0)), str(r[1] or "")) for r in gate_rows], until=until)
-
-    snap_floor = min([since - _DAY_S, *(iv[0] - _DAY_S for iv in intervals if iv[1] > since and iv[0] < until)])
-    snap_raw = conn.execute(
-        "SELECT ts, (state_json->'planets')::text, (state_json->'active_queues')::text "
-        "FROM state_snapshots WHERE ts >= %s AND ts < %s ORDER BY ts, id",
-        (snap_floor, until),
-    ).fetchall()
-    snapshots = [
-        GateSnapshotRow(
-            ts=_f(r[0], 0.0),
-            planets=tuple(p for p in _jlist(r[1]) if isinstance(p, Mapping)),
-            active_queues=tuple(q for q in _jlist(r[2]) if isinstance(q, Mapping)),
-        )
-        for r in snap_raw
-    ]
-
-    act_raw = conn.execute(
-        "SELECT ts, coalesce(reason, ''), coalesce(planet_coords, ''), coalesce(target_name, ''), details_json::text "
-        "FROM action_history WHERE executed = 1 AND dry_run = 0 AND kind = 'ESCAPE_FLIGHT' "
-        "AND ts >= %s AND ts < %s ORDER BY ts, id",
-        (snap_floor - _DAY_S, until),
-    ).fetchall()
-    standing_launches = [rec for rec in (_decode_standing_launch(r) for r in act_raw) if rec is not None]
-
-    alert_raw = conn.execute(
-        "SELECT ts, kind, details_json::text FROM runtime_events "
-        "WHERE kind IN ('hostile_alert_detected', 'hostile_alert_resolved') AND ts >= %s AND ts < %s ORDER BY ts, id",
-        (since - _DAY_S, until + WAVE_AFTER_CLEAR_WINDOW_SECONDS),
-    ).fetchall()
-    alerts = [
-        HostileAlertEvent(
-            ts=_f(r[0], 0.0),
-            kind=str(r[1] or ""),
-            attacker=str(_jmap(r[2]).get("attacker") or ""),
-            mission=str(_jmap(r[2]).get("mission") or ""),
-            alert_key=str(_jmap(r[2]).get("alert_key") or ""),
-        )
-        for r in alert_raw
-    ]
-
-    hint_raw = conn.execute(
-        "SELECT ts, coalesce((empire_json->'starbases'->>'hub_planet_id')::bigint, 0) "
-        "FROM plan_eval_samples WHERE ts >= %s AND ts < %s ORDER BY ts, id",
-        (snap_floor, until),
-    ).fetchall()
-    hub_hints = [(_f(r[0], 0.0), _i(r[1], 0)) for r in hint_raw if _i(r[1], 0) > 0]
-
-    series_raw = conn.execute(
-        "SELECT recorded_at, active_builders, pig_iron_per_hour, metal_per_hour, kryptonite_per_hour, spice_per_hour "
-        "FROM hourly_production_history WHERE recorded_at >= %s AND recorded_at < %s ORDER BY minute_bucket",
-        (inc_lo - 7_200.0, until),
-    ).fetchall()
-    series: list[SeriesRow] = [(_f(r[0]), _i(r[1]), _f(r[2]), _f(r[3]), _f(r[4]), _f(r[5])) for r in series_raw]
-    loot_raw = conn.execute(
-        "SELECT hour_bucket, stolen_total, recycled_total FROM loot_recycle_hourly "
-        "WHERE hour_bucket >= %s AND hour_bucket < %s ORDER BY hour_bucket",
-        (inc_lo - 7_200.0, until),
-    ).fetchall()
-    loot = [(_f(r[0]), _f(r[1]), _f(r[2])) for r in loot_raw]
-
-    return evaluate_gate_cost(
-        intervals=intervals,
-        snapshots=snapshots,
-        standing_launches=standing_launches,
-        alerts=alerts,
-        hub_hint_by_ts=hub_hints,
-        series=series,
-        loot=loot,
-        since=since,
-        until=until,
-        hub_planet_id=hub_planet_id,
-    )
 
 
 __all__ = [
@@ -678,7 +649,6 @@ __all__ = [
     "OPERATOR_TZ",
     "StandingSaveLaunch",
     "WAVE_AFTER_CLEAR_WINDOW_SECONDS",
-    "build_gate_cost_report",
     "evaluate_gate_cost",
     "is_night_utc",
     "split_interval_day_night",
