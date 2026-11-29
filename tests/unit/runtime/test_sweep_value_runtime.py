@@ -167,7 +167,9 @@ def test_sweep_value_300_gate_brake_2_5d_backlog_pause_and_rubble_floor(tmp_path
         bridge.ctx.invalidate_dashboard_cache()
 
         # Even if legacy galaxy_block_max_age_minutes=30, Rubblefields OFF keeps the 72h (4320m) floor.
-        bridge.handle_command({"command": "update_config", "config": {"galaxy_block_max_age_minutes": 30}})
+        bridge.handle_command(
+            {"command": "update_config", "config": {"galaxy_block_max_age_minutes": 30, "gate_probation_minutes": 0}}
+        )
 
         # 1) Nearest-to-colony selection (near 02:200 / 02:380, NOT 02:001) & own-planet debris ignored
         bridge.ctx.galaxy_debris_amounts["02:380:12"] = {

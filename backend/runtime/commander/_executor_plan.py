@@ -12,6 +12,7 @@ import requests
 from backend.core.action_priority import ai_tick_rank_key, collect_waiting_raid_coords, extract_attack_rph
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
+from backend.core.gate_probation import apply_tick_gate_probation
 from backend.core.model import GameState as ModelGameState
 from backend.core.model import PlannedAction, Resources, is_asteroid_planet, normalize_planet_type
 from backend.core.model import game_state_from_dict as model_game_state_from_dict
@@ -31,6 +32,7 @@ from backend.runtime.commander._types import (
 )
 from backend.runtime.commander.errors import (
     compute_rate_limit_backoff,
+    is_automation_paused_or_gated,
     is_captcha_error,
     safe_cmd_int,
     safe_cmd_opt_int,
@@ -67,18 +69,8 @@ def to_canonical_action(act: PlannedActionCmdLike) -> PlannedAction:
         reason=act.reason,
         target_id=act.target_id,
         target_level=act.target_level,
-        cost=Resources(
-            pig_iron=act.cost.pig_iron,
-            metal=act.cost.metal,
-            kryptonite=act.cost.kryptonite,
-            spice=act.cost.spice,
-        ),
-        missing=Resources(
-            pig_iron=act.missing.pig_iron,
-            metal=act.missing.metal,
-            kryptonite=act.missing.kryptonite,
-            spice=act.missing.spice,
-        ),
+        cost=Resources(act.cost.pig_iron, act.cost.metal, act.cost.kryptonite, act.cost.spice),
+        missing=Resources(act.missing.pig_iron, act.missing.metal, act.missing.kryptonite, act.missing.spice),
         executable_now=act.executable_now,
         wait_seconds=act.wait_seconds,
         manual_queue_id=act.manual_queue_id,
@@ -215,6 +207,8 @@ def sync_active_planet_economy(
     econ_refresh_ttl = max(3600.0, float(safe_cmd_int(cfg.action_batch_interval_seconds, 120)) * 10.0)
     if has_r2 and last_econ_ts > 0.0 and not (include_buildings and (now_fn() - last_econ_ts) >= econ_refresh_ttl):
         return state
+    if is_automation_paused_or_gated(api):
+        return state
     try:
         sync_res = api.send_command({"command": "sync_economy", "planet_id": active.planet_id})
         if isinstance(sync_res, Mapping):
@@ -246,6 +240,7 @@ def compute_tick_actions(
     specialization_status: Mapping[str, object] | None = None,
     attempted_keys: Collection[ActionDedupKey] | None = None,
     on_plan_response: Callable[[Mapping[str, object]], None] | None = None,
+    last_gate_cleared_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via urgent P0 escape short-circuit, remote AI plan, or local heuristics."""
     urgent_p0 = build_urgent_p0_escape_actions(
@@ -253,6 +248,8 @@ def compute_tick_actions(
     )
     if urgent_p0:
         return urgent_p0
+    eff_now = time.time()
+    chosen: list[PlannedAction] | None = None
     if is_ai_planner:
         try:
             plan_resp = api.send_command({"command": "plan", "refresh": False})
@@ -266,41 +263,42 @@ def compute_tick_actions(
             ):
                 parsed_ai = [act for item in raw_actions if (act := planned_action_from_dict(item)) is not None]
                 if parsed_ai:
-                    return hold_busy_fleet_slots(parsed_ai, active_fsc, re_sort_priority=False)
+                    chosen = hold_busy_fleet_slots(parsed_ai, active_fsc, re_sort_priority=False)
         except (requests.RequestException, GameApiError) as plan_exc:
             exc_txt = safe_cmd_str(plan_exc)
             if compute_rate_limit_backoff(exc_txt) is not None or is_captcha_error(exc_txt):
                 raise
 
-    st_for_plan = _to_legacy_state(cur_st)
-    now_wall = time.time()
-    raw_base = plan_actions(
-        st_for_plan,
-        config=cfg,
-        scanned_systems=dict(scanned_systems) if scanned_systems is not None else None,
-        throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
-        now_ts=now_wall,
-        transmitter_status=dict(transmitter_status) if transmitter_status is not None else None,
-        building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
-        synth_status=dict(synth_status) if synth_status is not None else None,
-        alien_status=dict(alien_status) if alien_status is not None else None,
-        merchant_status=dict(merchant_status) if merchant_status is not None else None,
-        space_pass_status=dict(space_pass_status) if space_pass_status is not None else None,
-        specialization_status=dict(specialization_status) if specialization_status is not None else None,
+    if chosen is None:
+        st_for_plan = _to_legacy_state(cur_st)
+        raw_base = plan_actions(
+            st_for_plan,
+            config=cfg,
+            scanned_systems=dict(scanned_systems) if scanned_systems is not None else None,
+            throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
+            now_ts=eff_now,
+            transmitter_status=dict(transmitter_status) if transmitter_status is not None else None,
+            building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
+            synth_status=dict(synth_status) if synth_status is not None else None,
+            alien_status=dict(alien_status) if alien_status is not None else None,
+            merchant_status=dict(merchant_status) if merchant_status is not None else None,
+            space_pass_status=dict(space_pass_status) if space_pass_status is not None else None,
+            specialization_status=dict(specialization_status) if specialization_status is not None else None,
+        )
+        chosen = hold_busy_fleet_slots(
+            [to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True, state=st_for_plan
+        )
+        if mq_items:
+            merged_raw, _ = merge_manual_queue_actions(st_for_plan, raw_base, list(mq_items), config=cfg)
+            chosen = hold_busy_fleet_slots(
+                [to_canonical_action(a) for a in merged_raw], active_fsc, re_sort_priority=False
+            )
+    return apply_tick_gate_probation(
+        cur_st, cfg.gate_probation_minutes, chosen, last_gate_cleared_ts=last_gate_cleared_ts, now_ts=eff_now
     )
-    base = hold_busy_fleet_slots(
-        [to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True, state=st_for_plan
-    )
-    if mq_items:
-        merged_raw, _ = merge_manual_queue_actions(st_for_plan, raw_base, list(mq_items), config=cfg)
-        return hold_busy_fleet_slots([to_canonical_action(a) for a in merged_raw], active_fsc, re_sort_priority=False)
-    return base
 
 
-def should_refresh_buildings_for_wait(
-    state: GameStateCmdLike,
-    actions: Sequence[PlannedAction],
-) -> bool:
+def should_refresh_buildings_for_wait(state: GameStateCmdLike, actions: Sequence[PlannedAction]) -> bool:
     """Return True when resources now cover a non-queued wait item on the active planet."""
     active_p = state.active_planet()
     if active_p is None:
@@ -355,6 +353,7 @@ class TickPlanContext:
     merchant_status: Mapping[str, object] | None = None
     space_pass_status: Mapping[str, object] | None = None
     specialization_status: Mapping[str, object] | None = None
+    last_gate_cleared_ts: float | None = None
     attempted_keys: set[ActionDedupKey] = field(default_factory=set)
     on_plan_response: Callable[[Mapping[str, object]], None] | None = None
 
@@ -377,6 +376,7 @@ class TickPlanContext:
             specialization_status=self.specialization_status,
             attempted_keys=self.attempted_keys,
             on_plan_response=self.on_plan_response,
+            last_gate_cleared_ts=self.last_gate_cleared_ts,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:

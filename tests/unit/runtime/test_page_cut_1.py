@@ -463,7 +463,9 @@ def test_galaxy_stepper_counts_every_load_and_need_based_auto_sweep_caps_and_yie
             raise AssertionError("Expected ApiRequestError for galaxy_block_max_age_minutes=1")
         except ApiRequestError:
             pass
-        bridge.handle_command({"command": "update_config", "config": {"galaxy_block_max_age_minutes": 45}})
+        bridge.handle_command(
+            {"command": "update_config", "config": {"galaxy_block_max_age_minutes": 45, "gate_probation_minutes": 0}}
+        )
         assert bridge.ctx.strategy_config.galaxy_block_max_age_minutes == 45
 
         now_ts = 1_700_010_000.0

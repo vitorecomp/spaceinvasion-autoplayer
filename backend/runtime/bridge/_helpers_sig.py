@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+import contextlib
+from contextvars import ContextVar
 import hashlib
 import inspect
 import math
@@ -310,3 +312,38 @@ def call_with_optional_priority(
     if supports_kwarg(fn, "priority"):
         call_kwargs["priority"] = priority
     return fn(*args, **call_kwargs)
+
+
+_AUTOMATION_CALLER_VAR: ContextVar[str] = ContextVar("spaceinvasion_automation_caller", default="")
+
+
+@contextlib.contextmanager
+def automation_caller_scope(caller: object) -> Iterator[None]:
+    """Bind the HTTP request's `X-SpaceInvasion-Automation` source for nested bridge pause guards."""
+    norm = str(caller or "").strip().lower()
+    token = _AUTOMATION_CALLER_VAR.set(norm)
+    try:
+        yield
+    finally:
+        _AUTOMATION_CALLER_VAR.reset(token)
+
+
+def is_commander_automation_request() -> bool:
+    """Return True when the current dispatch originated inside Commander's automation scope."""
+    return _AUTOMATION_CALLER_VAR.get() == "commander"
+
+
+class AutomationPausedAbort(RuntimeError):
+    """Internal sentinel raised when Commander automation hits an active operator pause."""
+
+
+def build_paused_abort_response(cmd: str) -> dict[str, object]:
+    """Return a clean non-error aborted response for Commander commands halted by Pause."""
+    return {
+        "ok": True,
+        "command": cmd,
+        "executed": False,
+        "paused": True,
+        "dry_run": False,
+        "message": f"Aborted '{cmd}': automation paused by operator.",
+    }
