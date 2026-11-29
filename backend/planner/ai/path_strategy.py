@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from backend.planner.ai._late_game_horizon import compute_dynamic_horizon_weights
 from backend.planner.ai._payback_sim import colony_passes_payback
+from backend.planner.ai._sim_lab_jit import is_lab_step_jit_deferred
 from backend.planner.ai._sim_types import (
     Blocker,
     PriorityKey,
@@ -199,11 +200,11 @@ class PathStrategy:
         wanted: dict[int, PriorityKey] = {}
         for owner_entries in self.entries:
             for priority, step in owner_entries:
-                if step not in wanted or priority > wanted[step]:
+                if not is_lab_step_jit_deferred(sim, step) and (step not in wanted or priority > wanted[step]):
                     wanted[step] = priority
         for owner_requests in self.requests:
             for step, priority in owner_requests.items():
-                if step not in wanted or priority > wanted[step]:
+                if not is_lab_step_jit_deferred(sim, step) and (step not in wanted or priority > wanted[step]):
                     wanted[step] = priority
         view.ranked = sorted(((priority, step) for step, priority in wanted.items()), reverse=True)
         return view.ranked
@@ -250,6 +251,8 @@ class PathStrategy:
             if position < len(sim.chain_steps[chain]):
                 builds_left_cheap += 1
                 step = sim.chain_steps[chain][position]
+                if is_lab_step_jit_deferred(sim, step):
+                    continue
                 if sim.payback_window_hours > 0.0 and sim.is_economy_step[step] and not sim.is_teleporter_exempt[step]:
                     continue
                 if (

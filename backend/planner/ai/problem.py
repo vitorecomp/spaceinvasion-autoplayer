@@ -8,6 +8,7 @@ from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import normalize_planet_type
 from backend.planner._starbase_pig_value import compute_hub_metal_reserve_shortfall
+from backend.planner.ai._lab_jit import extract_quiet_hours_utc
 from backend.planner.ai._payback_expand import (
     expand_payback_candidates,
     expand_starbase_capacity_target,
@@ -148,6 +149,7 @@ def _assemble_problem_payload(
     accelerator_payback_enabled: bool = False,
     hub_metal_reserve_shortfall: float = 0.0,
     slot_saturation_payload: Mapping[str, object] | None = None,
+    operator_quiet_hours_utc: str = "",
 ) -> dict[str, object]:
     """Assemble the complete causal problem dict."""
     stock = aggregate_start_stock(state, problem_planets, used_ids, central_planet)
@@ -185,6 +187,7 @@ def _assemble_problem_payload(
         "avg_transport_travel_seconds": round(avg_sec, 2),
         "max_transport_travel_seconds": round(max_sec, 2),
         "live_snapshot_ts": max(0.0, coerce_finite_float(state.timestamp, 0.0)),
+        "operator_quiet_hours_utc": operator_quiet_hours_utc,
         "started_from_live_state": True,
     }
 
@@ -377,6 +380,7 @@ def build_path_problem(
         accelerator_payback_enabled=accelerator_payback_enabled,
         hub_metal_reserve_shortfall=compute_hub_metal_reserve_shortfall(state, starbase_config),
         slot_saturation_payload=sat_payload,
+        operator_quiet_hours_utc=extract_quiet_hours_utc(starbase_config),
     )
 
 
