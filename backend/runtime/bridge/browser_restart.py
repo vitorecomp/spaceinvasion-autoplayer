@@ -28,6 +28,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import UniverseMismatchError, verify_or_stamp_live_universe
@@ -223,7 +224,9 @@ def _claim_restart_lock_and_start(
     publish_fn: Callable[[], object] | None,
     now_ts: float | None,
 ) -> dict[str, object]:
-    if not ctx.lock.acquire(blocking=False):
+    with browser_lock_context("browser_restart"):
+        acquired = ctx.lock.acquire(blocking=False)
+    if not acquired:
         snap_st = build_browser_restart_status(
             ctx, reason=norm_reason, ignore_boot_cooldown=ignore_boot_cooldown, mem_only=True, now_ts=now_ts
         )

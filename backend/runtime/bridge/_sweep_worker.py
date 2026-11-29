@@ -10,6 +10,7 @@ import time
 
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, pick_due_worker_sweep_mode_locked
 from backend.runtime.bridge._sweep_need import check_auto_sweep_blocked_locked
@@ -146,7 +147,7 @@ def run_galaxy_sweep_worker_loop(
         is_manual_cycle = False
         mono_now = time.monotonic()
         if mono_now >= next_idle_probe_mono and not ctx.browser_restart.in_progress:
-            with ctx.lock:
+            with browser_lock_context("galaxy_sweep_poll"), ctx.lock:
                 now_ts = time.time()
                 sw = get_state_fn(now_ts=now_ts, include_smart=False)
                 p0_urg, _ = has_p0_escape_fn()
