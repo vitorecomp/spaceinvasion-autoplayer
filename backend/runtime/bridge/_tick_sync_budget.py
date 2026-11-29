@@ -171,6 +171,7 @@ def run_post_state_record_syncs(
         return merged
     from backend.runtime.bridge._intel_spio_sync import is_overdue_fleet_sync_due
     from backend.runtime.bridge._space_pass import sync_space_pass_if_due
+    from backend.runtime.bridge._stacking_check import sync_stacking_check_if_due
     from backend.runtime.bridge.specialization import sync_specialization_if_due
 
     if (
@@ -219,6 +220,9 @@ def run_post_state_record_syncs(
             counts_toward_panel_cap=False,
         )
     budget.run_panel(ctx, merged, lambda: sync_specialization_if_due(ctx, client, merged, priority="normal"))
+    budget.run_panel(
+        ctx, merged, lambda: sync_stacking_check_if_due(ctx, client, merged), counts_toward_panel_cap=False
+    )
     if post_gate_permit is not None and post_gate_permit.active:
         consume_post_gate_tick_sync(ctx, post_gate_permit)
         if persist_runtime_fn is not None:
@@ -311,11 +315,7 @@ def tick_sync_budget_scope(
     eff = (
         budget
         if budget is not None
-        else TickSyncBudget(
-            started_mono=time.monotonic(),
-            max_seconds=max_seconds,
-            max_panels=max_panels,
-        )
+        else TickSyncBudget(started_mono=time.monotonic(), max_seconds=max_seconds, max_panels=max_panels)
     )
     tok = _ACTIVE_TICK_BUDGET.set(eff)
     try:
