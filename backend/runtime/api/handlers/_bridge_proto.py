@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._message_budget import (
+    SYNC_MESSAGES_DEFAULT_MAX_PAGES,
+    SYNC_MESSAGES_DEFAULT_MAX_SECONDS,
+)
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.snapshot import PublishedBridgeSnapshot
@@ -202,11 +206,14 @@ class BridgeApiFacade(Protocol):
     def ingest_messages_locked(
         self,
         client: GameBrowserClient,
-        state: GameState,
+        state: GameState | None,
         *,
         include_folders: bool = True,
         delete_processed: bool = False,
         priority: str = "interactive",
+        max_seconds: float = SYNC_MESSAGES_DEFAULT_MAX_SECONDS,
+        max_pages: int = SYNC_MESSAGES_DEFAULT_MAX_PAGES,
+        clock_fn: Callable[[], float] | None = None,
     ) -> dict[str, object]: ...
 
     def record_galaxy_scan_html_locked(
