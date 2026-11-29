@@ -13,6 +13,10 @@ from backend.core.model import FleetAlert, GameState, PlannedAction, QueueJob, S
 from backend.parsing import home_origin_coords, parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge._fresh_login import (
+    recover_bridge_self_restart_locked,
+    run_with_single_fresh_login_recovery,
+)
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import (
     AutomationPausedAbort,
@@ -23,7 +27,12 @@ from backend.runtime.bridge._helpers_sig import (
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.logs import append_crash_debug_log
-from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.auth import (
+    AntiBotChallengeError,
+    LoginRejectedError,
+    SpaceInvasionAuthError,
+    TwoFactorRequiredError,
+)
 from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
 
 _LOGGER = logging.getLogger(__name__)
@@ -87,6 +96,7 @@ class BrowserCommandSession:
         if self._bridge.is_galaxy_scan_blocking_locked() and not (self.cmd == "escape_flight" and not self.dry_run):
             raise GalaxyScanInProgressError(self._bridge.galaxy_scan_busy_error_message())
         if self._client is None:
+            recover_bridge_self_restart_locked(self._bridge)
             self._client = self._stack.enter_context(ctx.client_factory(ctx.debug_port))
         if self._client.driver is not None:
             cur_u = str(self._client.driver.current_url or "")
@@ -182,13 +192,7 @@ class BrowserCommandSession:
         if self._bridge.is_galaxy_scan_blocking_locked() and not self.force_refresh and ctx.last_state is not None:
             return sc.refresh_cached_economy(ctx.last_state)
         if self.dry_run or self.force_refresh:
-            return self.cached_or_fetch(
-                include_buildings=False,
-                include_research=False,
-                include_shipyard=False,
-                include_home=False,
-                priority="interactive",
-            )
+            return self._fetch_minimal_state()
         if ctx.last_state is not None and ctx.last_snapshot_at >= 0.0:
             is_warm = (self.now_mono - ctx.last_snapshot_at) <= 15.0
             is_cross = target_pid is not None and target_pid != ctx.last_state.active_planet_id
@@ -196,14 +200,17 @@ class BrowserCommandSession:
             urgent_warm = allow_warm_hostile and is_urgent_hostile_escape_command(ctx.last_state, target_pid)
             if is_warm or is_cross or unconfirmed_multi or urgent_warm or (is_spy and target_pid is None):
                 return sc.refresh_cached_economy(ctx.last_state)
-            return self.cached_or_fetch(
-                include_buildings=False,
-                include_research=False,
-                include_shipyard=False,
-                include_home=False,
-                priority="interactive",
-            )
+            return self._fetch_minimal_state()
         return self._read_cold_fleet_overview()
+
+    def _fetch_minimal_state(self) -> GameState:
+        return self.cached_or_fetch(
+            include_buildings=False,
+            include_research=False,
+            include_shipyard=False,
+            include_home=False,
+            priority="interactive",
+        )
 
     def _read_cold_fleet_overview(self) -> GameState:
         sc = self._bridge.state_cache
@@ -217,13 +224,7 @@ class BrowserCommandSession:
         except TypeError:
             ov_obj = None
         if not isinstance(ov_obj, GameState):
-            return self.cached_or_fetch(
-                include_buildings=False,
-                include_research=False,
-                include_shipyard=False,
-                include_home=False,
-                priority="interactive",
-            )
+            return self._fetch_minimal_state()
         unread, account_points, account_rank = _read_menu_overlay(live_client, ov_obj)
         active_pid, obs_active, fetched_home, tutorial, speedup, speed_bonus, newbie, queues, alerts = (
             _inspect_live_frame_meta(live_client, ov_obj)
@@ -344,18 +345,17 @@ def run_browser_command(
     dry_run = bool(payload.get("dry_run", False))
     force_refresh = bool(payload.get("refresh", False))
     now_mono = time.monotonic()
-    try:
+
+    def _run_once() -> dict[str, object]:
         with contextlib.ExitStack() as stack:
             session = BrowserCommandSession(
-                bridge,
-                cmd=cmd,
-                dry_run=dry_run,
-                force_refresh=force_refresh,
-                now_mono=now_mono,
-                stack=stack,
+                bridge, cmd=cmd, dry_run=dry_run, force_refresh=force_refresh, now_mono=now_mono, stack=stack
             )
             session._abort_if_commander_paused()
             return fn(session)
+
+    try:
+        return run_with_single_fresh_login_recovery(bridge, _run_once)
     except AutomationPausedAbort:
         return sanitize_json_dict(build_paused_abort_response(cmd))
     except RateLimitError as exc:
@@ -378,6 +378,10 @@ def run_browser_command(
                 error=exc,
                 details={"command": cmd, "payload": dict(payload)},
             )
+        raise
+    except (TwoFactorRequiredError, LoginRejectedError) as exc:
+        bridge.lifecycle.record_login_pause(exc)
+        bridge.publish_snapshot()
         raise
     except _CMD_CRASH_ERRORS as exc:
         if ctx.log_dir is not None and not isinstance(exc, (ApiRequestError, GalaxyScanInProgressError)):

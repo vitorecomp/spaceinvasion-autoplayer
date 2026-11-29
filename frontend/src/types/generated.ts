@@ -706,6 +706,8 @@ export interface StrategyConfigData {
   tick_build_streak_max?: number;
   page_view_limit_per_minute?: number;
   browser_restart_interval_hours?: number;
+  browser_fresh_login_on_restart?: boolean;
+  browser_restart_in_quiet_hours?: boolean;
   operator_alert_repeat_minutes?: number;
   operator_alert_idle_minutes?: number;
   operator_alert_hostile_mode?: string;
@@ -1540,6 +1542,10 @@ export interface BrowserRestartScheduleSlotPayload {
 export interface BrowserRestartStatusData {
   enabled?: boolean;
   interval_hours?: number;
+  fresh_login_on_restart?: boolean;
+  restart_in_quiet_hours?: boolean;
+  gate_probation_active?: boolean;
+  boot_probation_active?: boolean;
   in_progress?: boolean;
   conditions?: BrowserRestartConditionsPayload;
   all_conditions_hold?: boolean;
@@ -4204,6 +4210,24 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "h"
         },
         {
+          "key": "browser_fresh_login_on_restart",
+          "id": "cfg-browser_fresh_login_on_restart",
+          "title": "Fresh Login on Browser Restart",
+          "boundsLabel": "default: false · Boolean toggle",
+          "description": "When disabled (default), Chromium keeps its profile and .sessions cookies across restarts. When enabled, .sessions cookie persistence is disabled and deleted for the account, the browser entrypoint empties the Chromium profile directory before launch, the login form leaves 'stay logged in' unchecked, and every restart runs a single automated login under the browser lock (stopping immediately on 2FA, CAPTCHA/Turnstile, or rejected credentials).",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
+          "key": "browser_restart_in_quiet_hours",
+          "id": "cfg-browser_restart_in_quiet_hours",
+          "title": "Allow Scheduled Restarts in Quiet Hours",
+          "boundsLabel": "default: true · Boolean toggle",
+          "description": "When enabled (default), scheduled browser restarts still prefer pulling up to 90m before quiet hours but may run during operator_quiet_hours_utc if due inside the window. When disabled, no scheduled restart starts inside operator_quiet_hours_utc and any restart falling due inside the window waits until the first safe moment after quiet hours end.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "account_end_utc",
           "id": "cfg-account_end_utc",
           "title": "Account End Date (UTC)",
@@ -4409,6 +4433,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "planner_valuation",
     "payback_window_days",
     "browser_restart_interval_hours",
+    "browser_fresh_login_on_restart",
+    "browser_restart_in_quiet_hours",
     "account_end_utc",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
@@ -4463,6 +4489,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "space_pass_auto_claim",
     "merchant_auto",
     "merchant_recipe_balance",
+    "browser_fresh_login_on_restart",
+    "browser_restart_in_quiet_hours",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",
     "starbase_value_enabled",

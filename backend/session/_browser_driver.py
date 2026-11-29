@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import ipaddress
 import logging
 import math
@@ -12,6 +13,7 @@ import subprocess
 from typing import Any, Optional
 
 from backend.core.redaction import redact_sensitive
+from backend.session.auth import SpaceInvasionAuthError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -233,6 +235,37 @@ def close_or_detach_driver(
     _terminate_or_kill_process(launched_proc)
 
 
+def start_and_configure_driver(
+    chrome_factory: Callable[..., Any],
+    options: Any,
+    service: Any,
+    timeout: float,
+    err_prefix: str,
+) -> Any:
+    """Instantiate Chrome WebDriver, configure timeouts, and clean up partially started services on error."""
+    driver: Any = None
+    driver_ready = False
+    try:
+        try:
+            driver = (
+                chrome_factory(options=options, service=service)
+                if service is not None
+                else chrome_factory(options=options)
+            )
+        except WebDriverException as exc:
+            raise SpaceInvasionAuthError(f"{err_prefix}: {safe_browser_err(exc)}") from exc
+        configure_driver_timeouts(driver, timeout)
+        driver_ready = True
+        return driver
+    finally:
+        if not driver_ready:
+            if driver is not None:
+                _close_driver_executor(driver)
+                _stop_service_process(getattr(driver, "service", None) or service)
+            else:
+                _stop_service_process(service)
+
+
 __all__ = [
     "BROWSER_DOM_ERRORS",
     "By",
@@ -254,5 +287,6 @@ __all__ = [
     "configure_driver_timeouts",
     "finite_bounded_timeout",
     "safe_browser_err",
+    "start_and_configure_driver",
     "webdriver",
 ]

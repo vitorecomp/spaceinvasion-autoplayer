@@ -153,6 +153,8 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
     "teleporter_pair_auto",
+    "browser_fresh_login_on_restart",
+    "browser_restart_in_quiet_hours",
 )
 
 

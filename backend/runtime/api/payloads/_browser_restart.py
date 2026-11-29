@@ -48,6 +48,10 @@ class BrowserRestartStatusData:
 
     enabled: bool = field(default=True, metadata=OPT)
     interval_hours: int = field(default=8, metadata=OPT)
+    fresh_login_on_restart: bool = field(default=False, metadata=OPT)
+    restart_in_quiet_hours: bool = field(default=True, metadata=OPT)
+    gate_probation_active: bool = field(default=False, metadata=OPT)
+    boot_probation_active: bool = field(default=False, metadata=OPT)
     in_progress: bool = field(default=False, metadata=OPT)
     conditions: BrowserRestartConditionsPayload = field(default_factory=BrowserRestartConditionsPayload, metadata=OPT)
     all_conditions_hold: bool = field(default=False, metadata=OPT)

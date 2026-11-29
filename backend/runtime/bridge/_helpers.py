@@ -6,7 +6,6 @@ from collections.abc import Mapping
 import math
 from pathlib import Path
 import secrets
-import time
 from types import MappingProxyType
 
 from selenium.common.exceptions import WebDriverException
@@ -17,17 +16,24 @@ from backend.core.env import get_env
 from backend.core.redaction import format_clean_error, redact_text
 from backend.core.redaction import redact_api_payload as _core_redact_api_payload
 from backend.runtime.api.validation import ApiRequestError
-from backend.session.auth import SpaceInvasionAuthError, UniverseOption, load_credentials
+from backend.runtime.bridge._browser_ensure import (
+    expect_login_form_scope as expect_login_form_scope,
+)
+from backend.runtime.bridge._browser_ensure import (
+    is_expect_login_form_scope as is_expect_login_form_scope,
+)
+from backend.runtime.bridge._browser_ensure import (
+    run_ensure_debug_browser_ready,
+)
+from backend.session.auth import UniverseOption, load_credentials
 from backend.session.browser import (
     DEFAULT_DEBUG_HOST,
     DEFAULT_DEBUG_PORT,
-    DEFAULT_PROFILE_ROOT,
-    BrowserConfig,
     BrowserLoginResult,
     is_debug_port_open,
     login_with_browser,
 )
-from backend.session.client import GameBrowserClient, RateLimitError
+from backend.session.client import GameBrowserClient
 
 format_api_exception = format_clean_error
 
@@ -328,53 +334,22 @@ def ensure_debug_browser_ready(
     debug_host: str = DEFAULT_DEBUG_HOST,
     env_file: Path = Path(".env"),
     account: str = "default",
+    sessions_dir: Path | None = None,
+    fresh_login: bool = False,
+    expect_login_form: bool = False,
 ) -> None:
     """Ensure Chrome stays open on `debug_host:debug_port` and logged into the configured universe."""
-    eff_host = str(debug_host or DEFAULT_DEBUG_HOST).strip() or "127.0.0.1"
-    is_remote_browser = eff_host not in ("127.0.0.1", "localhost", "::1")
-
-    if is_remote_browser:
-        deadline = time.monotonic() + 30.0
-        port_open = False
-        while time.monotonic() < deadline:
-            if is_debug_port_open(debug_port, eff_host):
-                port_open = True
-                break
-            time.sleep(0.5)
-        if not port_open:
-            raise SpaceInvasionAuthError(f"Remote browser container at {eff_host}:{debug_port} is not reachable.")
-    else:
-        port_open = is_debug_port_open(debug_port)
-        if not port_open:
-            creds = load_credentials(env_path=env_file, account=account)
-            cfg = BrowserConfig(
-                profile_dir=DEFAULT_PROFILE_ROOT / creds.account_name,
-                debug_port=debug_port,
-                debug_host=eff_host,
-                detach=True,
-            )
-            res = login_with_browser(creds=creds, config=cfg, require_in_game=True)
-            _record_entered_portal_universe(eff_host, debug_port, res)
-            return
-
-    try:
-        attach_ctx = (
-            GameBrowserClient.attach(port=debug_port)
-            if eff_host == "127.0.0.1"
-            else GameBrowserClient.attach(port=debug_port, host=eff_host)
-        )
-        with attach_ctx as client:
-            client.ensure_in_game()
-    except RateLimitError:
-        raise
-    except SpaceInvasionAuthError:
-        creds = load_credentials(env_path=env_file, account=account)
-        cfg = BrowserConfig(
-            profile_dir=DEFAULT_PROFILE_ROOT / creds.account_name,
-            debug_port=debug_port,
-            debug_host=eff_host,
-            attach=True,
-            detach=True,
-        )
-        res = login_with_browser(creds=creds, config=cfg, require_in_game=True)
-        _record_entered_portal_universe(eff_host, debug_port, res)
+    run_ensure_debug_browser_ready(
+        debug_port=debug_port,
+        debug_host=debug_host,
+        env_file=env_file,
+        account=account,
+        sessions_dir=sessions_dir,
+        fresh_login=fresh_login,
+        expect_login_form=expect_login_form,
+        port_open_fn=is_debug_port_open,
+        attach_fn=GameBrowserClient.attach,
+        load_credentials_fn=load_credentials,
+        login_fn=login_with_browser,
+        record_universe_fn=_record_entered_portal_universe,
+    )
