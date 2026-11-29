@@ -13,6 +13,7 @@ from backend.core.action_priority import (
 )
 from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
+from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.model import GameState, PlanetState, ResearchOffer
 from backend.core.raid_slots import is_large_raid
 from backend.planner.heuristics._common import (
@@ -99,42 +100,41 @@ def _hi_recycle_subrank(
     return (1, -min(1_000_000_000, max(1, round(parse_reason_rph(act.reason) or 0.0))))
 
 
+_FLEET_P1_SUBRANK: dict[str, int] = {
+    "CLAIM_TUTORIAL": -2,
+    "ESCAPE_FLIGHT": -1,
+    "RECALL_FLEET": -1,
+    "ABANDON_COLONY": 0,
+    "SPECIALIZATION_SPEND": 1,
+    "COLONIZE": 5,
+    "ALIEN_ATTACK": 6,
+    "ATTACK": 7,
+    "SCAN_GALAXY": 10,
+}
+
+
 def fleet_subrank(
     act: PlannedAction, *, state: object | None = None, recycle_floor_rph: float | None = None
 ) -> tuple[int, int]:
     if act.priority == "P0":
         return (0, 0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2))
     if act.priority == "P1":
-        if act.kind == "CLAIM_TUTORIAL":
-            return (0, -2)
-        if act.kind in ("ESCAPE_FLIGHT", "RECALL_FLEET"):
-            return (0, -1)
-        if act.kind == "ABANDON_COLONY":
-            return (0, 0)
-        if act.kind == "SPECIALIZATION_SPEND":
-            return (0, 1)
+        if (k_rank := _FLEET_P1_SUBRANK.get(act.kind)) is not None:
+            return (0, k_rank)
         if act.kind == "SPY":
             return (0, 1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2)
         if is_own_planet_high_value_recycle(act, state=state, rph_floor=recycle_floor_rph):
             return (0, 2)
-        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+        if is_hub_surplus_recycler_station(act):
             return (0, 3)
-        if act.kind == "COLONIZE":
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (0, 4)
-        if act.kind == "ALIEN_ATTACK":
-            return (0, 5)
-        if act.kind == "ATTACK":
-            return (0, 6)
-        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 8:
-            return (0, 7)
-        if act.kind == "BUILD_SHIP" and catalog.safe_optional_int(act.target_id, None) == 10:
-            return (0, 8)
-        if act.kind == "BUILD_SHIP" and (
-            AI_RAID_CARGO_TAG in _safe_strategy_str(act.reason) or act.target_id in (1, 4)
-        ):
-            return (0, 8)
-        if act.kind == "SCAN_GALAXY":
-            return (0, 9)
+        if act.kind == "BUILD_SHIP":
+            tid = catalog.safe_optional_int(act.target_id, None)
+            if tid == 8:
+                return (0, 8)
+            if tid == 10 or tid in (1, 4) or AI_RAID_CARGO_TAG in _safe_strategy_str(act.reason):
+                return (0, 9)
         return (1, 0)
     if act.priority == "P2":
         rsn = _safe_strategy_str(act.reason)
@@ -172,12 +172,12 @@ _P1_KIND_SUBRANK: dict[str, int] = {
     "ABANDON_COLONY": 0,
     "SPECIALIZATION_SPEND": 1,
     "MERCHANT_TRADE": 3,
-    "TRANSPORT": 4,
-    "ACTIVATE_TRANSMITTER": 5,
-    "COLONIZE": 6,
-    "ALIEN_ATTACK": 6,
-    "ATTACK": 7,
-    "SCAN_GALAXY": 10,
+    "TRANSPORT": 5,
+    "ACTIVATE_TRANSMITTER": 6,
+    "COLONIZE": 7,
+    "ALIEN_ATTACK": 7,
+    "ATTACK": 8,
+    "SCAN_GALAXY": 11,
 }
 
 
@@ -191,16 +191,18 @@ def plan_band_subrank(
             return (0, 1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2)
         if is_own_planet_high_value_recycle(act, state=state, rph_floor=recycle_floor_rph):
             return (0, 3)
-        if is_colony_escape_reserve_station(act):
+        if is_hub_surplus_recycler_station(act):
             return (0, 4)
+        if is_colony_escape_reserve_station(act):
+            return (0, 5)
         rsn_s = _safe_strategy_str(act.reason)
         rsn_l = rsn_s.lower()
         if act.kind == "BUILD_SHIP":
             tid = catalog.safe_optional_int(act.target_id, None)
             if tid == 8:
-                return (0, 8)
-            if tid == 10 and ("designated spy" in rsn_l or "first spy probe" in rsn_l):
                 return (0, 9)
+            if tid == 10 and ("designated spy" in rsn_l or "first spy probe" in rsn_l):
+                return (0, 10)
         if "negative energy" in rsn_l:
             return (1, 0)
         if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in rsn_s:

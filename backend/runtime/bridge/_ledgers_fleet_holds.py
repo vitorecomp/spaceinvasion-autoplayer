@@ -14,6 +14,11 @@ from backend.core.colony_escape_reserve import (
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import effective_non_escape_slots, escape_hold_target_label
+from backend.core.hub_drain import (
+    compute_hub_surplus_slot_reserves,
+    is_hub_surplus_recycler_station,
+    resolve_fleet_tier_hold,
+)
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -67,28 +72,38 @@ def _compute_tier_reservations(
         elif act.kind == "COLONIZE" and eff_cfg.allow_colonize:
             if safe_api_int(p_o.ships.get("s8", 0), 0) > 0:
                 col_cnt[p_o.planet_id] = col_cnt.get(p_o.planet_id, 0) + 1
-        elif act.kind == "STATION" and eff_cfg.allow_transport:
+        elif act.kind == "STATION" and eff_cfg.allow_transport and not is_hub_surplus_recycler_station(act):
             if station_has_unreserved_hull(p_o.ships, rsn_s, resv_s3):
                 st_cnt[p_o.planet_id] = st_cnt.get(p_o.planet_id, 0) + 1
 
-    tr_res: dict[int, int] = {}
-    for pid_t, n_t in tr_cnt.items():
-        p_o = planets_by_id.get(pid_t, default_p)
-        tr_res[pid_t] = min(n_t, max(0, usable_slots_fn(ctx, p_o) - spy_res_by_pid.get(pid_t, 0)))
-
-    col_res: dict[int, int] = {}
-    for pid_c, n_c in col_cnt.items():
-        p_o = planets_by_id.get(pid_c, default_p)
-        avail = usable_slots_fn(ctx, p_o) - spy_res_by_pid.get(pid_c, 0) - tr_res.get(pid_c, 0)
-        col_res[pid_c] = min(n_c, max(0, safe_api_int(p_o.ships.get("s8", 0), 0)), max(0, avail))
-
-    st_res: dict[int, int] = {}
-    for pid_st, n_st in st_cnt.items():
-        p_o = planets_by_id.get(pid_st, default_p)
-        avail = (
-            usable_slots_fn(ctx, p_o) - spy_res_by_pid.get(pid_st, 0) - tr_res.get(pid_st, 0) - col_res.get(pid_st, 0)
+    hub_res = compute_hub_surplus_slot_reserves(
+        actions,
+        planets_by_id,
+        default_p,
+        allow_transport=eff_cfg.allow_transport,
+        spy_res_by_pid=spy_res_by_pid,
+        usable_slots_for=lambda pl: usable_slots_fn(ctx, pl),
+    )
+    avail = {
+        pid: max(
+            0,
+            usable_slots_fn(ctx, planets_by_id.get(pid, default_p)) - spy_res_by_pid.get(pid, 0) - hub_res.get(pid, 0),
         )
-        st_res[pid_st] = min(n_st, max(0, avail))
+        for pid in {*tr_cnt, *col_cnt, *st_cnt}
+    }
+    tr_res = {pid_t: min(n_t, avail[pid_t]) for pid_t, n_t in tr_cnt.items()}
+    col_res = {
+        pid_c: min(
+            n_c,
+            max(0, safe_api_int(planets_by_id.get(pid_c, default_p).ships.get("s8", 0), 0)),
+            max(0, avail[pid_c] - tr_res.get(pid_c, 0)),
+        )
+        for pid_c, n_c in col_cnt.items()
+    }
+    st_res = {
+        pid_st: min(n_st, max(0, avail[pid_st] - tr_res.get(pid_st, 0) - col_res.get(pid_st, 0)))
+        for pid_st, n_st in st_cnt.items()
+    }
     return tr_res, col_res, st_res
 
 
@@ -101,6 +116,7 @@ def _maybe_hold_reason(
     hold_target_label: str = "starbase escape",
     eff_res: int,
     save_res: int = 0,
+    hub_sur_res: int = 0,
     tr_res: int,
     col_res: int,
     st_res: int,
@@ -117,50 +133,25 @@ def _maybe_hold_reason(
     if is_standing_save_action(act):
         return None
     if save_res > 0 and used_slots >= max_slots - save_res:
-        return (
-            "reserved for standing starbase save",
-            f"[Hold: Fleet slot reserved for standing starbase save ({used_slots}/{max_slots} in flight, {save_res} reserved)]",
-        )
+        sfx = f"[Hold: Fleet slot reserved for standing starbase save ({used_slots}/{max_slots} in flight, {save_res} reserved)]"
+        return ("reserved for standing starbase save", sfx)
     if act.kind == "ALIEN_ATTACK" or is_large_raid(act):
-        eff_res = tr_res = st_res = 0  # first in line: only a colony ship keeps a slot from it
+        eff_res = hub_sur_res = tr_res = st_res = 0
     elif own_hi_rec:
-        tr_res = st_res = 0  # own-planet high-value RECYCLE yields to escape/save/spy/colony, never transport/station
-    if eff_res > 0 and used_slots >= max_slots - save_res - eff_res:
-        return (
-            "reserved for spy",
-            f"[Hold: Fleet slot reserved for Spy probes ({used_slots}/{max_slots} in flight, {eff_res} reserved)]",
-        )
-    if (
-        (
-            act.kind in ("COLONIZE", "ATTACK", "RECYCLE")
-            or (act.kind == "STATION" and not is_colony_escape_reserve_station(act))
-        )
-        and tr_res > 0
-        and used_slots >= max_slots - save_res - eff_res - tr_res
-    ):
-        return (
-            "reserved for transport",
-            f"[Hold: Fleet slot reserved for Transport ({used_slots}/{max_slots} in flight, {tr_res} reserved)]",
-        )
-    if (
-        act.kind in ("STATION", "ATTACK", "RECYCLE", "ALIEN_ATTACK")
-        and col_res > 0
-        and used_slots >= max_slots - save_res - eff_res - tr_res - col_res
-    ):
-        return (
-            "reserved for colony",
-            f"[Hold: Fleet slot reserved for Colony ship ({used_slots}/{max_slots} in flight, {col_res} reserved)]",
-        )
-    if (
-        act.kind in ("ATTACK", "RECYCLE", "ALIEN_ATTACK")
-        and st_res > 0
-        and used_slots >= max_slots - save_res - eff_res - tr_res - col_res - st_res
-    ):
-        return (
-            "reserved for station",
-            f"[Hold: Fleet slot reserved for Station deployment ({used_slots}/{max_slots} in flight, {st_res} reserved)]",
-        )
-    return None
+        hub_sur_res = tr_res = st_res = 0
+    return resolve_fleet_tier_hold(
+        act.kind,
+        is_esc_st=is_colony_escape_reserve_station(act),
+        is_hub_st=is_hub_surplus_recycler_station(act),
+        used_slots=used_slots,
+        max_slots=max_slots,
+        save_res=save_res,
+        eff_res=eff_res,
+        hub_sur_res=hub_sur_res,
+        tr_res=tr_res,
+        col_res=col_res,
+        st_res=st_res,
+    )
 
 
 def _hold_single_action(act: PlannedAction, *, marker: str, suffix: str) -> tuple[PlannedAction, bool]:
@@ -275,6 +266,7 @@ def _apply_action_slot_hold(
     spy_used_by_pid: Mapping[int, int],
     spy_dispatched_by_pid: dict[int, int],
     tier_maps: tuple[Mapping[int, int], Mapping[int, int], Mapping[int, int], Mapping[int, int], Mapping[int, int]],
+    hub_sur_res: int = 0,
 ) -> tuple[PlannedAction, bool]:
     col_esc_res = max(0, safe_api_int(eff_cfg.colony_escape_reserved_slots, 1))
     max_slots = _resolve_slot_cap_for_action(
@@ -305,6 +297,7 @@ def _apply_action_slot_hold(
         hold_target_label=hold_lbl,
         eff_res=spy_m.get(pid, 0),
         save_res=save_m.get(pid, 0),
+        hub_sur_res=hub_sur_res,
         tr_res=tr_m.get(pid, 0),
         col_res=col_m.get(pid, 0),
         st_res=st_m.get(pid, 0),
@@ -346,6 +339,14 @@ def apply_fleet_slot_holds_impl(
     tr_res_by_pid, col_res_by_pid, st_res_by_pid = _compute_tier_reservations(
         ctx, actions, planets_by_id, default_p, eff_cfg, spy_res_by_pid, usable_slots_fn=usable_slots_fn, state=state
     )
+    hub_sur_by_pid = compute_hub_surplus_slot_reserves(
+        actions,
+        planets_by_id,
+        default_p,
+        allow_transport=eff_cfg.allow_transport,
+        spy_res_by_pid=spy_res_by_pid,
+        usable_slots_for=lambda pl: usable_slots_fn(ctx, pl),
+    )
     tier_maps = (spy_res_by_pid, save_res_by_pid, tr_res_by_pid, col_res_by_pid, st_res_by_pid)
     changed = False
     spy_dispatched_by_pid: dict[int, int] = {}
@@ -379,6 +380,7 @@ def apply_fleet_slot_holds_impl(
             spy_used_by_pid=spy_used_by_pid,
             spy_dispatched_by_pid=spy_dispatched_by_pid,
             tier_maps=tier_maps,
+            hub_sur_res=hub_sur_by_pid.get(p_obj.planet_id, 0),
         )
         changed = changed or did
         out.append(upd)
