@@ -28,6 +28,10 @@ from backend.runtime.bridge._lock_timing import (
     timed_cmd_phase,
     timing_perf_counter,
 )
+from backend.runtime.bridge._resume_safe import (
+    activate_stale_resume_on_event,
+    maybe_trigger_stale_ai_replan_at_resume,
+)
 from backend.runtime.bridge._snapshot_rebuilder import (
     configure_snapshot_rebuild_interval,
     get_snapshot_rebuild_stats,
@@ -152,6 +156,13 @@ class ModularGameApiBridge:
             self.state_cache.refresh_raid_targets_locked(limit=100)
             self.intel_sync.hydrate_colony_attempt_seen()
             record_boot_event(self.ctx)
+            if activate_stale_resume_on_event(self.ctx, trigger="api_boot"):
+                self.lifecycle.persist_runtime_state()
+                maybe_trigger_stale_ai_replan_at_resume(
+                    self.ctx,
+                    evaluate_gate_fn=self.planner_jobs.evaluate_ai_planner_gate_locked,
+                    start_ai_fn=self.planner_jobs.start_ai_planner_job,
+                )
         self.views.publish_snapshot()
 
     @property
