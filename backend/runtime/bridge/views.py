@@ -8,6 +8,7 @@ from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import sanitize_finite_json
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._lock_timing import is_http_raw_dashboard, timed_lock
 from backend.runtime.bridge._snapshot_rebuilder import (
     current_dirty_seq,
@@ -242,13 +243,14 @@ class DashboardViewService:
     def health(self) -> dict[str, object]:
         """Serve `/health` lock-free when busy, probing Chrome `ensure_in_game()` when idle."""
         ctx = self._ctx
-        if not ctx.lock.acquire(blocking=False):
-            return build_health_payload_lock_free(ctx, include_busy_if_locked=True)
-        antibot_hit = False
-        try:
-            payload, antibot_hit = probe_health_with_client_locked(ctx, self._lifecycle)
-        finally:
-            ctx.lock.release()
+        with browser_lock_context("health"):
+            if not ctx.lock.acquire(blocking=False):
+                return build_health_payload_lock_free(ctx, include_busy_if_locked=True)
+            antibot_hit = False
+            try:
+                payload, antibot_hit = probe_health_with_client_locked(ctx, self._lifecycle)
+            finally:
+                ctx.lock.release()
         if antibot_hit:
             self.publish_snapshot(record_cooldown=False)
         return payload
@@ -314,18 +316,20 @@ class DashboardViewService:
                 if self._is_snapshot_dirty():
                     self._schedule_background_rebuild()
                 return self._wrap_dash(snap)
-            if (ctx.last_state is None or ctx.last_snapshot_at < 0.0) and ctx.lock.acquire(blocking=False):
-                try:
-                    if ctx.last_state is None or ctx.last_snapshot_at < 0.0:
-                        self._fetch_live_dashboard_snapshot_locked()
-                finally:
-                    ctx.lock.release()
+            if ctx.last_state is None or ctx.last_snapshot_at < 0.0:
+                with browser_lock_context("dashboard"):
+                    if ctx.lock.acquire(blocking=False):
+                        try:
+                            if ctx.last_state is None or ctx.last_snapshot_at < 0.0:
+                                self._fetch_live_dashboard_snapshot_locked()
+                        finally:
+                            ctx.lock.release()
             snap = self.publish_snapshot()
             if self._hooks.on_maybe_trigger_ai_drift_replan is not None:
                 self._hooks.on_maybe_trigger_ai_drift_replan()
             return self._wrap_dash(snap)
 
-        with ctx.tracked_browser_lock:
+        with browser_lock_context("dashboard_refresh"), ctx.tracked_browser_lock:
             port_open, in_game, current_url, sweep_blocking = self._fetch_live_dashboard_snapshot_locked()
             snap = self.publish_snapshot(refresh_live=(port_open, in_game, current_url))
         if self._hooks.on_maybe_trigger_ai_drift_replan is not None:

@@ -18,6 +18,7 @@ from backend.runtime.bridge._hostile_watch import (
     record_hostile_watch_and_alerts,
     update_home_freshness_after_record,
 )
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._lock_timing import (
     note_state_read_end,
     note_state_read_plan,
@@ -309,7 +310,7 @@ class StateCacheService:
         ctx = self._ctx
         note_state_read_start(ctx.page_limiter, include_buildings=include_buildings)
         try:
-            with ctx.tracked_browser_lock:
+            with browser_lock_context("get_state"), ctx.tracked_browser_lock:
                 raise_if_automation_blocked(ctx)
                 if ctx.bot_control.get("login_blocked"):
                     raise SpaceInvasionAuthError(

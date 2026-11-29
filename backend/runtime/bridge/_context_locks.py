@@ -10,14 +10,17 @@ from typing import Protocol
 
 from backend.core.config import StrategyConfig
 from backend.runtime.bridge._helpers import ensure_debug_browser_ready, is_expect_login_form_scope, safe_api_int
-from backend.runtime.bridge._lock_timing import acquire_timed_lock, timed_lock
+from backend.runtime.bridge._lock_hold_meter import MeteredBrowserLock
+from backend.runtime.bridge._lock_timing import AcquirableLock, acquire_timed_lock, timed_lock
 from backend.session.client import GameBrowserClient, PageViewLimiter
 
 ClientFactory = Callable[[int], AbstractContextManager[GameBrowserClient]]
 
 
 class _WaiterLockTarget(Protocol):
-    lock: threading.Lock
+    @property
+    def lock(self) -> AcquirableLock: ...
+
     state_lock: threading.RLock
     inflight_browser_waiters: int
 
@@ -110,6 +113,7 @@ def configure_page_limiter_from_config(page_limiter: PageViewLimiter, cfg: Strat
 
 __all__ = [
     "ClientFactory",
+    "MeteredBrowserLock",
     "TrackedBrowserLock",
     "build_default_browser_factories",
     "configure_page_limiter_from_config",
