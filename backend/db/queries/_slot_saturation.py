@@ -255,6 +255,8 @@ def query_slot_saturation_48h(session: Session, *, now: float) -> dict[str, obje
 
     marginal_rph, marginal_basis = _resolve_marginal_rph(rec_rphs, atk_rphs)
     shares = _resource_shares_48h(session, since_ts, use_recycled=(marginal_basis == "measured_recycle_median"))
+    atk_marg_rph = _percentile(sorted(atk_rphs), 0.10) if atk_rphs else 0.0
+    atk_shares = _resource_shares_48h(session, since_ts, use_recycled=False) if atk_marg_rph > 0.0 else shares
     by_planet_out: dict[str, dict[str, object]] = {}
     for pid, entry in sorted(by_pid.items()):
         p_rec = rec_rphs_by_pid.get(pid, [])
@@ -264,7 +266,7 @@ def query_slot_saturation_48h(session: Session, *, now: float) -> dict[str, obje
         if pid in coords_by_pid and coords_by_pid[pid] not in by_planet_out:
             by_planet_out[coords_by_pid[pid]] = payload
 
-    return {
+    result: dict[str, object] = {
         "window_hours": 48.0,
         "marginal_rph": round(marginal_rph, 2),
         "marginal_basis": marginal_basis,
@@ -273,6 +275,10 @@ def query_slot_saturation_48h(session: Session, *, now: float) -> dict[str, obje
         "attack_samples": len(atk_rphs),
         "by_planet": by_planet_out,
     }
+    if atk_marg_rph > 0.0:
+        result["attack_marginal_rph"] = round(atk_marg_rph, 2)
+        result["attack_marginal_hourly"] = {rk: round(atk_marg_rph * atk_shares[rk], 2) for rk in RESOURCE_KEYS}
+    return result
 
 
 __all__ = ["query_slot_saturation_48h"]
