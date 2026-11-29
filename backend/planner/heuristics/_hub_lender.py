@@ -47,7 +47,7 @@ from backend.planner.heuristics._hub_lender_pool import (
     summarize_hub_lender as summarize_hub_lender,
 )
 from backend.planner.heuristics._hub_lender_reserve import _builder_ready_within
-from backend.planner.heuristics._rubble_fleet_avail import effective_recycler_reserve
+from backend.planner.heuristics._rubble_fleet_avail import configured_recycler_reserve
 from backend.planner.heuristics._transport_format import format_loan_action, pack_and_select_loan_ships
 from backend.planner.heuristics._transport_helpers import _DonorPools
 
@@ -326,7 +326,7 @@ def plan_hub_lender_loans(
     hub_ships = transport_hulls_available(
         hub.ships,
         reserved_s3=compute_colony_escape_reserves(state, cfg, now_ts=now_ts).reserved_docked_on(hub.planet_id),
-        recycler_reserve=effective_recycler_reserve(state, cfg, hub.planet_id, now_ts=now_ts),
+        recycler_reserve=configured_recycler_reserve(cfg),
     )
     pools.lend_rem.pop(hub.planet_id, None)
     if hub_ships and not lendable.is_zero():

@@ -472,12 +472,20 @@ def test_hub_convoy_reserve_s3_coverage_guard_hostile_lock_and_inflight_cover() 
     convoys_part = plan_hub_convoys(_state(hub, col_part), cfg_hc, now_ts=BASE_TS)
     assert len(convoys_part) == 1 and "6x s3" in convoys_part[0].reason
 
-    # 3) Under-covered colony: cur_MKS=4.1M > 3.0M total docked -> keeps 10x s3 docked & sends 20x s11 fallback!
+    # 3) Under-covered colony: cur_MKS=4.1M > 3.0M total docked -> keeps 10x s3 & 20x s11 docked (never loads s11 to Hub);
+    # adding non-s11 hulls (20x s2 = 500k >= min_load) flies on s2 without touching reserved s3 or s11.
     col_under = _planet(
         2, "02:380:06", "#TB", resources=Resources(0, 2_000_000, 2_000_000, 100_000), ships={"s3": 10, "s11": 20}
     )
-    convoys_under = plan_hub_convoys(_state(hub, col_under), cfg_hc, now_ts=BASE_TS)
-    assert len(convoys_under) == 1 and "20x s11" in convoys_under[0].reason and "s3" not in convoys_under[0].reason
+    assert plan_hub_convoys(_state(hub, col_under), cfg_hc, now_ts=BASE_TS) == []
+    col_under_s2 = replace(col_under, ships={"s2": 20, "s3": 10, "s11": 20})
+    convoys_under = plan_hub_convoys(_state(hub, col_under_s2), cfg_hc, now_ts=BASE_TS)
+    assert (
+        len(convoys_under) == 1
+        and "20x s2" in convoys_under[0].reason
+        and "s3" not in convoys_under[0].reason
+        and "s11" not in convoys_under[0].reason
+    )
 
     # 4) Open hostile attack alert blocks Hub convoy on threatened colony
     alert = FleetAlert(
@@ -948,7 +956,7 @@ def test_live_shape_reserve_station_p1_transport_slot_priority_and_plan_eval_sam
         "#379",
         b10=5,
         resources=Resources(0, 1_500_000, 1_500_000, 100_000),
-        ships={"s3": 0, "s11": 40},
+        ships={"s2": 10, "s3": 0, "s11": 40},
     )
     col_38104 = _planet(
         3,

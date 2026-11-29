@@ -11,6 +11,11 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
+from backend.core.hub_drain import (
+    HUB_SURPLUS_DRAIN_MIN_S11,
+    hub_docked_s11,
+    is_hub_surplus_recycler_station,
+)
 
 _PARALLEL_BUILD_KINDS: frozenset[str] = frozenset({"BUILD", "DEMOLISH_BUILDING"})
 _TIER4_ECON_KINDS: frozenset[str] = frozenset(
@@ -153,7 +158,11 @@ def action_value_tier(
         return 1
     if act.manual_queue_id is not None:
         return 1
-    if pr == 1 and (kind in _BUILDER_UNBLOCK_P1_KINDS or is_colony_escape_reserve_station(act)):
+    if pr == 1 and (
+        kind in _BUILDER_UNBLOCK_P1_KINDS
+        or is_colony_escape_reserve_station(act)
+        or is_hub_surplus_recycler_station(act)
+    ):
         return 1
     if kind == "ATTACK":
         return 2
@@ -342,9 +351,13 @@ def ai_tick_rank_key(
             return (1, is_manual, 1, 0.0, 2)
         if kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0.0, 0)
-        if kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+        if is_hub_surplus_recycler_station(act) and (
+            state is None or hub_docked_s11(state) >= HUB_SURPLUS_DRAIN_MIN_S11
+        ):
             return (1, is_manual, 4, 0.0, 0)
-        return (1, is_manual, 5, 0.0, 0)
+        if kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+            return (1, is_manual, 5, 0.0, 0)
+        return (1, is_manual, 6, 0.0, 0)
     if tier == 2:
         if kind == "BUILD_SHIP" and (
             coerce_int(act.planet_id, 0) in idle_shipyard_pids or is_low_horizon_starbase_sink(act)
