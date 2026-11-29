@@ -12,7 +12,7 @@ from backend.core.escape_fuel import resolve_escape_fuel_settings
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
 from backend.core.raid_ships import raid_hulls_to_send
-from backend.core.rubble_withhold import select_exec_transport_ships
+from backend.core.rubble_withhold import select_exec_transport_ships, transport_abort_no_hulls_message
 from backend.core.standing_save import parse_escape_ships_note
 from backend.parsing.fleet_page import parse_station_ships_spec
 from backend.parsing.models import GameState, PlanetState, Resources
@@ -205,9 +205,13 @@ def compute_transport_cargo_and_ships(
         select_fn=select_transport_ships,
     )
     if not ships_to_send:
-        msg = (
-            f"Aborted: no cargo hulls stationed on [{origin.coords}] (Small or Large transports, "
-            f"Transmitters, or Recyclers above the reserve of {eff_rec_reserve})."
+        msg = transport_abort_no_hulls_message(
+            state,
+            origin,
+            target_id=action.target_id,
+            target_name=safe_str(action.target_name),
+            reason=reason_s,
+            eff_rec_reserve=eff_rec_reserve,
         )
         return None, {}, ExecutionResult(False, False, action, msg)
     safe_cargo, ships_to_send, pad_err = apply_transport_pad_floor(

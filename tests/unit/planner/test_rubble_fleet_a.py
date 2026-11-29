@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
 from backend.core.config import StrategyConfig
 from backend.core.model import EnergyBalance, FleetAlert, GameState, PlanetState, PlannedAction, Resources
+from backend.core.rubble_withhold import resolve_transport_exec_s11_limits
 from backend.core.transport_hulls import (
     RECYCLER_TRANSPORT_RESERVE,
     hub_convoy_hulls_available,
@@ -189,15 +191,15 @@ def test_p2_transport_and_convoy_keep_s11_under_todays_hulls_and_switch_to_trans
         raid_stats=_rubble_stats(active=True),
     )
 
-    # 1) Hub convoys (P2): today's hulls (0 s3, 3 s1) MUST still fly on Recyclers (reserve=0),
-    # while col_with_s3 switches onto Transmitters and withholds all s11 for rubble.
+    # 1) Hub convoys (P2): hub-drain (b) forbids s11 toward Hub even with 0 s3,
+    # while col_with_s3 flies on Transmitters and keeps all s11 docked for rubble.
     convoys = plan_hub_convoys(st, cfg, now_ts=now_ts)
     conv_by_pid = {a.planet_id: a for a in convoys}
-    assert 101 in conv_by_pid and "s11" in conv_by_pid[101].reason
+    assert 101 not in conv_by_pid
     assert 102 in conv_by_pid
     assert "s11" not in conv_by_pid[102].reason and "s3" in conv_by_pid[102].reason
 
-    # 2) Non-P0/P1 P2 transport (urgency=1) on today's hulls (0 s3, 3 s1 = 15k < 300k need) still flies on s11,
+    # 2) Colony transports NEVER load s11 while ready harvest waits on the colony (even with 0 s3, 3 s1),
     # whereas with Transmitters (s3) docked it switches to s3 and leaves s11 docked.
     col_dest = _planet(103, "02:380:09", resources=Resources(0, 0, 0, 50_000))
     st_tr = GameState(
@@ -222,7 +224,7 @@ def test_p2_transport_and_convoy_keep_s11_under_todays_hulls_and_switch_to_trans
     )
     p2_tr_today = plan_interplanet_transports(st_tr, cfg, existing_plan=[p2_need], now_ts=now_ts)
     assert len(p2_tr_today) == 1
-    assert p2_tr_today[0].planet_id == 101 and "s11" in p2_tr_today[0].reason
+    assert p2_tr_today[0].planet_id == 101 and "s11" not in p2_tr_today[0].reason and "s1" in p2_tr_today[0].reason
 
     st_tr_s3 = GameState(
         universe_id=31,
@@ -238,7 +240,7 @@ def test_p2_transport_and_convoy_keep_s11_under_todays_hulls_and_switch_to_trans
     assert len(p2_tr_s3) == 1
     assert p2_tr_s3[0].planet_id == 102 and "s3" in p2_tr_s3[0].reason and "s11" not in p2_tr_s3[0].reason
 
-    # 3) P0/P1 transport IS exempt and gets effective reserve = 0 on the rubble-ready planet (even with 20 s11)!
+    # 3) P1 colony transport also keeps s11 docked while colony has ready harvest work (only non-s11 hulls may fly).
     p1_need = PlannedAction(
         priority="P1",
         kind="WAIT_RESOURCES",
@@ -250,12 +252,24 @@ def test_p2_transport_and_convoy_keep_s11_under_todays_hulls_and_switch_to_trans
         executable_now=False,
     )
     p1_tr = plan_interplanet_transports(st_tr, cfg, existing_plan=[p1_need], now_ts=now_ts)
-    assert len(p1_tr) == 1
-    assert p1_tr[0].planet_id == 101 and "s11" in p1_tr[0].reason
+    assert len(p1_tr) == 1 and "s11" not in p1_tr[0].reason and "s1" in p1_tr[0].reason
+    st_tr_only_s11 = replace(st_tr, planets=(hub, replace(col_today_hulls, ships={"s11": 20}), col_dest))
+    assert plan_interplanet_transports(st_tr_only_s11, cfg, existing_plan=[p1_need], now_ts=now_ts) == []
     eff_resv, disallow = resolve_transport_exec_recycler_flags(
-        st_tr, cfg, priority=p1_tr[0].priority, reason=p1_tr[0].reason
+        st_tr, cfg, priority="P1", reason="Supply [02:380:09] (via s11)"
     )
     assert eff_resv == 0 and disallow is False
+    eff_s11_resv, block_s11, _cap_s11, _withhold = resolve_transport_exec_s11_limits(
+        st_tr,
+        col_today_hulls,
+        target_id=103,
+        target_name="Transport -> 02:380:09",
+        reason="Supply [02:380:09]",
+        total_units=300_000,
+        eff_rec_reserve=eff_resv,
+        disallow_rec=disallow,
+    )
+    assert eff_s11_resv == 20 and block_s11 is True and _cap_s11 == 0 and _withhold is True
 
     # 4) Outside an active Rubblefields event, effective reserve stays 20 (never takes s11 from <= 20 docked).
     col_only_s11 = _planet(
@@ -349,12 +363,11 @@ def test_station_keeps_s11_and_freed_recyclers_launch_1_wave_rubble_event_flight
     hub_stations = plan_interplanet_stationing(st_hub_donor, cfg, now_ts=now_ts)
     assert any(a.planet_id == 1 and "s11" in a.reason for a in hub_stations)
 
-    # Full plan_actions: all 40 s11 are free (effective reserve 0) and fly 1x clear,
-    # while Option A keeps the s11 Hub convoy alive since col_donor has 0 Transmitters/transports.
+    # Full plan_actions: all 40 s11 stay off Hub convoys and fly 1x clear!
     acts = plan_actions(st, config=cfg, now_ts=now_ts)
     convoys = [a for a in acts if a.kind == "TRANSPORT" and a.planet_id == 101]
     ev_rec = [a for a in acts if a.kind == "RECYCLE" and a.reason.startswith("Rubblefields event:")]
-    assert len(convoys) == 1 and "s11" in convoys[0].reason
+    assert convoys == []
     assert len(ev_rec) == 1
     assert ev_rec[0].planet_id == 101
     assert ev_rec[0].target_level == 40

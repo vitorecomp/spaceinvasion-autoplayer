@@ -17,6 +17,7 @@ from backend.core.action_priority import (
     is_own_planet_high_value_recycle,
 )
 from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
+from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.model import GameState, PlannedAction
 from backend.core.raid_slots import extract_slot_rph
 from backend.runtime.bridge._helpers import (
@@ -47,13 +48,15 @@ def fleet_subrank(
             return (3, 0)
         if is_own_planet_high_value_recycle(action, state=state, rph_floor=recycle_floor_rph):
             return (3, 0)
-        if action.kind == "TRANSPORT" or is_colony_escape_reserve_station(action):
+        if is_hub_surplus_recycler_station(action):
             return (4, 0)
-        if action.kind == "COLONIZE":
+        if action.kind == "TRANSPORT" or is_colony_escape_reserve_station(action):
             return (5, 0)
-        if action.kind == "BUILD_SHIP" and "[Raid cargo target]" in str(action.reason or ""):
+        if action.kind == "COLONIZE":
             return (6, 0)
-        return (7, 0)
+        if action.kind == "BUILD_SHIP" and "[Raid cargo target]" in str(action.reason or ""):
+            return (7, 0)
+        return (8, 0)
     if action.priority == "P2":
         if action.kind == "MERCHANT_TRADE":
             return (-1, 0)
