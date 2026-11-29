@@ -22,6 +22,7 @@ from backend.session.executor._planet_state import (
     pace_client_action,
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
+from backend.session.executor._transmitter_ajax import read_tm_ajax_probe, wait_for_tm_ajax_or_reload
 from backend.session.executor._transmitter_hold_eval import compute_transmitter_hold_state
 from backend.session.executor._types import ExecutionResult, call_with_interactive_priority, safe_str
 from backend.session.executor.planet_select import PlanetSelector
@@ -45,11 +46,15 @@ def _build_tm_dom_guard_js(allowed_src_id: int = 1) -> str:
         "if (!form || !btn) return {ok: false, reason: 'missing_form_or_btn'};"
         "var src = form.querySelector('input[name=\"idtSrc\"]');"
         "var play = document.getElementById('tm.play') || form.querySelector('input[name=\"play\"]');"
+        "var frei = document.querySelector('[data-idt-teil=\"k-frei\"]');"
+        "var freiM = frei ? (frei.innerText || frei.textContent || '').match(/\\d+/) : null;"
         "var hasUp = Boolean(btn.querySelector('.urplasma-icon-30, .urplasma-base, [class*=\"urplasma\"]'));"
         "var txt = (btn.innerText || btn.textContent || '').toLowerCase();"
         f"if (src && (String(src.value) === '3' || String(src.value) !== '{allowed}')) "
         "return {ok: false, reason: 'idtSrc=' + src.value};"
-        "if (typeof window._freeSpins === 'number' && window._freeSpins <= 0) "
+        f"if ({allowed} === 1 && freiM && parseInt(freiM[0], 10) <= 0) "
+        "return {ok: false, reason: 'zero_free_spins'};"
+        "if (typeof window._freeSpins === 'number' && window._freeSpins <= 0 && (!freiM || parseInt(freiM[0], 10) <= 0)) "
         "return {ok: false, reason: 'zero_free_spins'};"
         "if (play && String(play.value) !== '1') play.value = '1';"
         "if (hasUp || txt.indexOf('urplasma') !== -1 || txt.indexOf('activate for') !== -1 "
@@ -61,15 +66,17 @@ def _build_tm_dom_guard_js(allowed_src_id: int = 1) -> str:
 
 
 def _build_tm_submit_fallback_js(allowed_src_id: int = 1) -> str:
-    """Build fallback submit JS gated to non-Urplasma `allowed_src_id`."""
+    """Build fallback submit JS gated to non-Urplasma `allowed_src_id` (never `tm.submit.1`/`.2`)."""
     allowed = _resolve_allowed_src_id(allowed_src_id)
     return (
         "var f = document.getElementById('tm.form');"
-        "if (!f) return false;"
+        "var b = document.getElementById('tm.submit');"
+        "if (!f || !b) return false;"
         "var src = f.querySelector('input[name=\"idtSrc\"]');"
         f"if (src && (String(src.value) === '3' || String(src.value) !== '{allowed}')) return false;"
         "var p = document.getElementById('tm.play') || f.querySelector('input[name=\"play\"]');"
         "if (p) p.value = '1';"
+        "if (String(b.type || '').toLowerCase() === 'button') { b.click(); return true; }"
         "f.submit(); return true;"
     )
 
@@ -245,14 +252,15 @@ def check_transmitter_live_dom_guard(client: BrowserClientLike, *, allowed_src_i
     return None
 
 
-def click_free_transmitter_submit(
+def click_free_transmitter_submit_and_wait(
     ctx: ExecutorContext,
     client: BrowserClientLike,
     *,
     allowed_src_id: int = 1,
-) -> tuple[bool, str]:
-    """Click `#tm.submit` (or guarded non-Urplasma JS fallback) and wait for reloaded transmitter HTML."""
+) -> tuple[bool, str, bool, str]:
+    """Click `#tm.submit` and wait for either AJAX DOM update or frame reload (`20s` cap, no exception)."""
     pace_client_action(ctx, client, priority="interactive")
+    before_probe = read_tm_ajax_probe(client)
     nav_token = mark_frame_nav(client, "F_Hauptframe")
     clicked = False
     with contextlib.suppress(*SELENIUM_NAV_ERRORS):
@@ -264,14 +272,27 @@ def click_free_transmitter_submit(
         with contextlib.suppress(*SELENIUM_NAV_ERRORS):
             clicked = bool(client.driver.execute_script(fallback_js))
     if not clicked:
-        return False, ""
+        return False, "", False, ""
     try:
-        after_html = client._wait_frame_ready(
-            "F_Hauptframe", expected_action="internalTransmitter", nav_token=nav_token
+        after_html, timed_out, ajax_hint = wait_for_tm_ajax_or_reload(
+            client, before_probe=before_probe, nav_token=nav_token, timeout_s=20.0, poll_s=0.3
         )
-    except AttributeError:
-        after_html = str(client.driver.page_source or "")
-    return True, (after_html if isinstance(after_html, str) else "")
+    except SELENIUM_NAV_ERRORS:
+        return True, "", True, ""
+    return True, after_html, timed_out, ajax_hint
+
+
+def click_free_transmitter_submit(
+    ctx: ExecutorContext,
+    client: BrowserClientLike,
+    *,
+    allowed_src_id: int = 1,
+) -> tuple[bool, str]:
+    """Click `#tm.submit` (or guarded non-Urplasma JS fallback) and return `(clicked, after_html)`."""
+    clicked, after_html, _timed_out, _hint = click_free_transmitter_submit_and_wait(
+        ctx, client, allowed_src_id=allowed_src_id
+    )
+    return clicked, after_html
 
 
 def tm_abort(action: PlannedAction, err: str) -> ExecutionResult:
@@ -349,6 +370,7 @@ __all__ = [
     "check_transmitter_live_dom_guard",
     "check_transmitter_pre_spin_guards",
     "click_free_transmitter_submit",
+    "click_free_transmitter_submit_and_wait",
     "compute_transmitter_hold_state",
     "navigate_transmitter_on_homeworld",
     "resolve_homeworld_target",

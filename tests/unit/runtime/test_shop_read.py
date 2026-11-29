@@ -345,11 +345,12 @@ def test_shop_inspect_real_client_exact_one_navi_click_and_missing_link(pg_dsn: 
         page_limiter=lim_missing,
     )
     with _open_bridge(pg_dsn, client=cli_missing, limiter=lim_missing) as (br_missing, _):
+        views_before = lim_missing.views_last_60s()
         with pytest.raises(ApiRequestError) as err_missing:
             registry.dispatch(br_missing._facade, {"command": "shop_inspect"}, browser_lock=_TrackingLock())
         assert err_missing.value.error_code == "shop_menu_link_not_found"
         assert drv_missing.native_clicks == []
-        assert lim_missing.views_last_60s() == 1
+        assert (lim_missing.views_last_60s() - views_before) == 1 and lim_missing.total_views() == 1
 
 
 def test_parse_shop_inspect_summary_formats() -> None:

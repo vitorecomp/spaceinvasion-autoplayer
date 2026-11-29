@@ -221,7 +221,7 @@ def test_hub_convoy_hull_preference_partial_fit_and_recycler_fallback() -> None:
     load_tot = convoys[0].cost.metal + convoys[0].cost.kryptonite + convoys[0].cost.spice
     assert 480_000 <= load_tot <= 500_000
 
-    # Colony 103 has ONLY Recyclers docked -> Recyclers may carry the convoy.
+    # Colony 103 has ONLY Recyclers docked -> under hub-drain (b), s11 never flies towards Hub.
     col_rec = _planet(
         103,
         "02:381:03",
@@ -229,8 +229,7 @@ def test_hub_convoy_hull_preference_partial_fit_and_recycler_fallback() -> None:
         ships={"s11": 30},
     )
     rec_convoys = _convoys(plan_actions(_state(hub, col_rec), config=_cfg(), now_ts=1_700_000_000.0))
-    assert len(rec_convoys) == 1
-    assert "s11" in rec_convoys[0].reason
+    assert rec_convoys == []
 
     # Colony 104 has 2x s3 + 5x s2 + 10x s1 for 550k surplus -> 2x s3 (500k) + 2x s2 (50k) = 4 hulls (fewest).
     col_mix = _planet(
@@ -370,8 +369,7 @@ def test_hub_convoy_reserves_recyclers_during_rubblefields_week() -> None:
     convoys = _convoys(plan_actions(st, config=_cfg(), now_ts=1_795_754_121.0))
     by_pid = {c.planet_id: c for c in convoys}
     assert 102 not in by_pid
-    assert 103 in by_pid
-    assert "30x s11" in by_pid[103].reason or "29x s11" in by_pid[103].reason or "28x s11" in by_pid[103].reason
+    assert 103 not in by_pid  # Hub convoys never load s11 towards Hub.
 
 
 def test_hub_convoy_few_s1_s2_do_not_hide_s11_pool_and_enforces_min_load() -> None:
@@ -464,9 +462,17 @@ def test_hub_convoy_few_s1_s2_do_not_hide_s11_pool_and_enforces_min_load() -> No
             "storage": Resources(3_200_000, 1_600_000, 1_600_000, 800_000),
         }
     )
+    col_tc_s3 = _planet(
+        107,
+        "02:379:06",
+        b9=5,
+        resources=Resources(400_000, 180_000, 2_410_000, 600_000),
+        ships={"s3": 16, "s1": 4, "s2": 3, "s11": 90},
+    )
     st = _state(
         hub,
         col_tc,
+        col_tc_s3,
         col_tb,
         col_micro,
         col_capped,
@@ -477,27 +483,20 @@ def test_hub_convoy_few_s1_s2_do_not_hide_s11_pool_and_enforces_min_load() -> No
     convoys = _convoys(plan_actions(st, config=_cfg(), now_ts=1_795_765_000.0))
     by_pid = {c.planet_id: c for c in convoys}
 
-    # All convoys skip Spice because hub has 5.64M + 65.94M standing-save Spice >= 95% of 25.6M storage.
+    # All convoys skip Spice and never load s11 towards Hub.
     for c in convoys:
         assert c.cost.spice == 0
+        assert "s11" not in c.reason
 
-    # #TC unmasked s11 above the 20 reserve (keeps >= 20 docked for rubble clears) + primary hulls -> > 1.7M load!
-    assert 102 in by_pid
-    tc_load = by_pid[102].cost.metal + by_pid[102].cost.kryptonite
-    assert tc_load >= 1_700_000
-    tc_ships = hub_convoy_reason_ships(by_pid[102].reason)
-    assert 60 <= tc_ships.get("s11", 0) <= 90 - RECYCLER_TRANSPORT_RESERVE
+    # Non-s11 hulls on col_tc_s3 (2x s3 + s2/s1) ship >= 400k without touching the 90x s11.
+    assert 107 in by_pid and (by_pid[107].cost.metal + by_pid[107].cost.kryptonite) >= 400_000
+    assert hub_convoy_reason_ships(by_pid[107].reason).get("s11", 0) == 0
 
-    # #TB combines 4x s2 + 9x s1 + s11 above reserve to reach >= 400k min_load!
-    assert 103 in by_pid
-    tb_load = by_pid[103].cost.metal + by_pid[103].cost.kryptonite
-    assert tb_load >= 400_000
-    tb_ships = hub_convoy_reason_ships(by_pid[103].reason)
-    assert 1 <= tb_ships.get("s11", 0) <= 31 - RECYCLER_TRANSPORT_RESERVE
-
-    # Uncapped micro-convoy blocked; capped Metal warehouse relieved; Spice-only cap ignored when skip_spice=True.
+    # Colonies lacking enough non-s11 hulls do not fall back to s11 towards Hub.
+    assert 102 not in by_pid
+    assert 103 not in by_pid
     assert 104 not in by_pid
-    assert 105 in by_pid and by_pid[105].cost.metal > 0 and by_pid[105].cost.metal < 200_000
+    assert 105 not in by_pid
     assert 106 not in by_pid
 
     # Direct leaf check: committed primary hulls (docked s2=2, uncommitted s2=0) must never hide spare s11!
@@ -553,6 +552,4 @@ def test_hub_convoy_reserve_20_keeps_rubble_clear_pool_while_shipping_above_rese
     by_pid = {c.planet_id: c for c in convoys}
     for i in range(6):
         assert (200 + i) not in by_pid
-    assert 210 in by_pid
-    assert "17x s11" in by_pid[210].reason
-    assert (by_pid[210].cost.metal + by_pid[210].cost.kryptonite + by_pid[210].cost.spice) >= 400_000
+    assert 210 not in by_pid  # Even 37 s11 never fly on Hub convoys.

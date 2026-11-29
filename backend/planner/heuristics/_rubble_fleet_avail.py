@@ -9,7 +9,6 @@ from backend.combat.cargo import (
     extract_target_debris_resources,
     fleet_cargo_capacity,
     select_transport_ships,
-    top_up_transport_cargo,
 )
 from backend.combat.flight import (
     DEFAULT_UNKNOWN_DEBRIS_RESOURCES,
@@ -33,8 +32,9 @@ from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text
 from backend.core.event_rules import find_rubble_space_pass_task, resolve_rubblefields_event_state
 from backend.core.hostile_alerts import effective_now_ts, resolve_hostile_locked_planet_ids
-from backend.core.model import GameState, PlanetState, Resources, is_in_flight_fleet_job
-from backend.core.rubble_withhold import p1_rubble_s11_keep_for_trip
+from backend.core.hub_drain import resolve_hub_planet
+from backend.core.model import GameState, PlanetState, is_in_flight_fleet_job
+from backend.core.rubble_withhold import p1_rubble_s11_keep_for_trip, transport_s11_block_reason
 from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
@@ -150,16 +150,19 @@ def _best_planet_rubble_rph(
             is_valuable = known_d >= RUBBLE_EVENT_HIGH_VALUE_MIN
             if not is_valuable and flight_s > RUBBLE_EVENT_SHORT_RT_MAX_SECONDS + 1e-6:
                 continue
-            if not is_valuable and not pace_behind:
-                if cost_gate.rejects(known_debris=known_d, exp_rubble=exp_rubble, is_event=False, is_tutorial=False):
-                    continue
-                if eff_floor > 0.0 and rph < eff_floor - 1e-6:
-                    continue
-        else:
-            if eff_floor > 0.0 and rph < eff_floor - 1e-6:
+            if (
+                not is_valuable
+                and not pace_behind
+                and (
+                    cost_gate.rejects(known_debris=known_d, exp_rubble=exp_rubble, is_event=False, is_tutorial=False)
+                    or (eff_floor > 0.0 and rph < eff_floor - 1e-6)
+                )
+            ):
                 continue
-            if cost_gate.rejects(known_debris=known_d, exp_rubble=exp_rubble, is_tutorial=False):
-                continue
+        elif (eff_floor > 0.0 and rph < eff_floor - 1e-6) or cost_gate.rejects(
+            known_debris=known_d, exp_rubble=exp_rubble, is_tutorial=False
+        ):
+            continue
 
         if rph > best_rph:
             best_rph = rph
@@ -173,11 +176,9 @@ def ready_rubble_rph_by_pid(
     now_ts: float | None = None,
     yardstick: SlotYardstickSnapshot | None = None,
 ) -> dict[int, float]:
-    """Return `{planet_id: best_ready_rubble_rph}` when a Rubblefields event is active and launchable."""
+    """Return `{planet_id: best_ready_rubble_rph}` when colonies can launch eligible `RECYCLE` work."""
     ref_now = effective_now_ts(state, now_ts=now_ts)
     ev = resolve_rubblefields_event_state(state, cfg, now_ts=ref_now)
-    if not bool(ev.get("event_active")):
-        return {}
     if not (bool(getattr(cfg, "allow_raids", False)) or bool(getattr(cfg, "allow_galaxy_scan", False))):
         return {}
     in_flight_rec, used_by_orig = _in_flight_recycle_and_slots(state)
@@ -242,6 +243,10 @@ def effective_recycler_reserve(
     base = configured_recycler_reserve(cfg)
     if state is None or cfg is None or base <= 0:
         return base
+    if not bool(
+        resolve_rubblefields_event_state(state, cfg, now_ts=effective_now_ts(state, now_ts=now_ts)).get("event_active")
+    ):
+        return base
     rph_map = (
         ready_rph_by_pid
         if ready_rph_by_pid is not None
@@ -256,11 +261,17 @@ def should_withhold_recycler_for_rubble(
     cargo_rph: float,
     *,
     is_p01: bool,
+    hub_planet_id: int | None = None,
 ) -> bool:
-    """Return True when non-P0/P1 cargo dispatch must withhold `s11` in favor of a higher-RPH rubble flight."""
+    """Return True when transport must withhold `s11` (colony ready harvest or lower-RPH P2 trip)."""
+    ready_rph = float(ready_rph_by_pid.get(planet_id, 0.0))
+    if ready_rph <= 0.0:
+        return False
+    if hub_planet_id is None or int(planet_id) != int(hub_planet_id):
+        return True
     if is_p01:
         return False
-    return float(ready_rph_by_pid.get(planet_id, 0.0)) > float(cargo_rph) + 1e-6
+    return ready_rph > float(cargo_rph) + 1e-6
 
 
 def topup_withholds_s11(
@@ -274,91 +285,29 @@ def topup_withholds_s11(
     is_p01: bool,
     state: GameState | None = None,
 ) -> bool:
-    """Return True when Pass-2 transport cargo top-up uses `s11` below the donor's ready rubble rate."""
+    """Return True when Pass-2 transport cargo top-up uses forbidden or lower-RPH `s11`."""
     if new_ships.get("s11", 0) <= 0:
         return False
+    hub = resolve_hub_planet(state) if state is not None else None
+    hub_pid = _safe_strategy_int(getattr(hub, "planet_id", None), 0) or None
     if state is not None:
+        if transport_s11_block_reason(state, donor, target_id=dest.planet_id, dest_coords=dest.coords):
+            return True
         keep = p1_rubble_s11_keep_for_trip(
             state, donor, dest.coords, researches=researches, transport_ships=new_ships, transport_cargo_tot=topped_tot
         )
         docked_s11 = max(0, _safe_strategy_int((donor.ships or {}).get("s11", 0), 0))
         if keep > 0 and new_ships.get("s11", 0) > max(0, docked_s11 - keep):
             return True
-    if is_p01 or not ready_rph_by_pid:
+    if not ready_rph_by_pid:
         return False
     flight_s = estimate_fleet_flight_seconds(
         donor.coords, dest.coords, new_ships, researches=researches, round_trip=True
     )
     rph = estimate_resource_per_hour(topped_tot, flight_s)
-    return should_withhold_recycler_for_rubble(ready_rph_by_pid, donor.planet_id, rph, is_p01=False)
-
-
-def solve_transport_topup(
-    *,
-    cargo: Resources,
-    need_res: Resources,
-    dest_free: Resources,
-    chosen_ships: dict[str, int],
-    avail_ships: dict[str, int],
-    rem_surp_res: Resources,
-    orig_cargo_tot: int,
-    miner_spec: int,
-    fuel_reserve: int,
-    donor: PlanetState,
-    dest: PlanetState,
-    state: GameState | None,
-    ready_rubble_rph: Mapping[int, float] | None,
-    is_p01: bool,
-    raid_s3_reserve: int = 0,
-) -> tuple[Resources, dict[str, int], int]:
-    """Solve Pass-2 spare cargo top-up while respecting rubble hull order and `s11` withholding."""
-    cur_ships = dict(avail_ships)
-    res_map = state.researches if state is not None else None
-    prefer_fast = bool(ready_rubble_rph)
-    while cur_ships:
-        raw_cap = fleet_cargo_capacity(cur_ships, miner_spec_level=miner_spec)
-        fuel_buf = min(raw_cap // 10, max(fuel_reserve, int(raw_cap * 0.03))) if raw_cap > 0 else 0
-        max_usable = max(orig_cargo_tot, raw_cap - fuel_buf)
-        if max_usable <= orig_cargo_tot:
-            return cargo, chosen_ships, orig_cargo_tot
-        topped = top_up_transport_cargo(cargo, need_res, rem_surp_res, dest_free, max_usable)
-        topped_tot = topped.pig_iron + topped.metal + topped.kryptonite + topped.spice
-        if topped_tot <= orig_cargo_tot:
-            return cargo, chosen_ships, orig_cargo_tot
-        new_ships = select_transport_ships(
-            cur_ships,
-            topped_tot,
-            miner_spec_level=miner_spec,
-            prefer_fast_before_recycler=prefer_fast,
-            raid_s3_reserve=raid_s3_reserve,
-        )
-        if not new_ships:
-            return cargo, chosen_ships, orig_cargo_tot
-        new_cap = fleet_cargo_capacity(new_ships, miner_spec_level=miner_spec)
-        new_buf = min(new_cap // 10, max(fuel_reserve, int(new_cap * 0.03))) if new_cap > 0 else 0
-        if topped_tot > max(orig_cargo_tot, new_cap - new_buf):
-            cand_ships = select_transport_ships(
-                cur_ships,
-                topped_tot + new_buf,
-                miner_spec_level=miner_spec,
-                prefer_fast_before_recycler=prefer_fast,
-                raid_s3_reserve=raid_s3_reserve,
-            )
-            if cand_ships:
-                new_ships = cand_ships
-                new_cap = fleet_cargo_capacity(new_ships, miner_spec_level=miner_spec)
-                new_buf = min(new_cap // 10, max(fuel_reserve, int(new_cap * 0.03))) if new_cap > 0 else 0
-            if topped_tot > max(orig_cargo_tot, new_cap - new_buf):
-                capped_usable = max(orig_cargo_tot, new_cap - new_buf)
-                topped = top_up_transport_cargo(cargo, need_res, rem_surp_res, dest_free, capped_usable)
-                topped_tot = topped.pig_iron + topped.metal + topped.kryptonite + topped.spice
-        if topup_withholds_s11(
-            ready_rubble_rph, donor, dest, new_ships, topped_tot, researches=res_map, is_p01=is_p01, state=state
-        ):
-            cur_ships = {k: v for k, v in cur_ships.items() if k != "s11"}
-            continue
-        return topped, new_ships, topped_tot
-    return cargo, chosen_ships, orig_cargo_tot
+    return should_withhold_recycler_for_rubble(
+        ready_rph_by_pid, donor.planet_id, rph, is_p01=is_p01, hub_planet_id=hub_pid
+    )
 
 
 def pick_transport_ships(
@@ -385,6 +334,5 @@ __all__ = [
     "pick_transport_ships",
     "ready_rubble_rph_by_pid",
     "should_withhold_recycler_for_rubble",
-    "solve_transport_topup",
     "topup_withholds_s11",
 ]

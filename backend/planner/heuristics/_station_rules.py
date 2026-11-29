@@ -15,6 +15,7 @@ from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS
 from backend.core.colony_escape_reserve import reserved_s3_for_planet
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text
+from backend.core.hub_drain import colony_has_ready_harvest_debris
 from backend.core.model import GameState, PlanetState, PlannedAction, is_in_flight_fleet_job
 from backend.core.page_cost import (
     extract_recycle_page_cost_params,
@@ -83,12 +84,12 @@ def build_station_pools(
     }
 
     def _keep_s11(d: PlanetState) -> int:
-        if d.planet_id in spread_map:
-            if rub_map.get(d.planet_id, 0.0) > 0.0 and d.planet_id != hub_pid:
-                return max(planet_rec_count(d), max(0, int(spread_map[d.planet_id])))
-            return max(0, int(spread_map[d.planet_id]))
-        if rub_map.get(d.planet_id, 0.0) > 0.0 and d.planet_id != hub_pid:
+        if d.planet_id != hub_pid and (
+            rub_map.get(d.planet_id, 0.0) > 0.0 or colony_has_ready_harvest_debris(state, d)
+        ):
             return planet_rec_count(d)
+        if d.planet_id in spread_map:
+            return max(0, int(spread_map[d.planet_id]))
         return donor_keep_min_s11(state, d)
 
     donor_keep_min = {
@@ -237,6 +238,8 @@ def has_debris_in_reach(state: GameState, planet: PlanetState, cfg: StrategyConf
                 in_flight_rec.add(dc)
     _en, _price, _est, threshold_res = extract_recycle_page_cost_params(state, cfg)
     vp_en, vp_price, vp_quiet = resolve_recycle_view_price_gate(state, cfg, now_ts=resolve_now_ts(state, None))
+    orig_gal = norm_p.split(":", 1)[0].lstrip("0")
+    candidates: dict[str, int] = {}
     for raw in state.raid_targets or ():
         if not isinstance(raw, Mapping):
             continue
@@ -244,8 +247,26 @@ def has_debris_in_reach(state: GameState, planet: PlanetState, cfg: StrategyConf
         if not (bool(raw.get("has_debris", False)) or known > 0):
             continue
         tc = normalize_coords(str(raw.get("coords") or raw.get("target_coords") or ""))
-        if not tc or tc in in_flight_rec:
-            continue
+        if tc and tc not in in_flight_rec:
+            candidates[tc] = max(candidates.get(tc, 0), known)
+    rs = getattr(state, "raid_stats", None)
+    raw_meta = rs.get("galaxy_debris_amounts") if isinstance(rs, Mapping) else None
+    if isinstance(raw_meta, Mapping):
+        for raw_c, raw_val in raw_meta.items():
+            tc = normalize_coords(str(raw_c or ""))
+            if not tc or tc in in_flight_rec:
+                continue
+            known = (
+                sum(
+                    max(0, _safe_strategy_int(raw_val.get(k, 0), 0))
+                    for k in ("debris_pig_iron", "debris_metal", "debris_kryptonite", "debris_spice")
+                )
+                if isinstance(raw_val, Mapping)
+                else max(0, _safe_strategy_int(raw_val, 0))
+            )
+            if known > 0:
+                candidates[tc] = max(candidates.get(tc, 0), known)
+    for tc, known in candidates.items():
         if (
             known > 0
             and should_reject_recycle_by_page_cost(known_debris=known, exp_rubble=known, threshold_res=threshold_res)
@@ -258,7 +279,9 @@ def has_debris_in_reach(state: GameState, planet: PlanetState, cfg: StrategyConf
         ):
             continue
         flight_s = estimate_fleet_flight_seconds(norm_p, tc, {"s11": 1}, researches=state.researches, round_trip=False)
-        if 0.0 < flight_s <= MAX_RECYCLE_OUTBOUND_SECONDS:
+        if 0.0 < flight_s <= MAX_RECYCLE_OUTBOUND_SECONDS and (
+            tc.split(":", 1)[0].lstrip("0") == orig_gal or (2.0 * flight_s) <= 12.0 * 3600.0 + 1e-6
+        ):
             return True
     return False
 
@@ -343,7 +366,9 @@ def has_recycler_work(
     *,
     existing_plan: Sequence[PlannedAction] = (),
 ) -> bool:
-    """Return True when `planet` has debris in reach or shippable stock with zero transport hulls."""
+    """Return True when `planet` has a ready `RECYCLE` plan row, debris in reach, or shippable stock without hulls."""
+    if any(a.kind == "RECYCLE" and a.planet_id == planet.planet_id for a in existing_plan):
+        return True
     return has_debris_in_reach(state, planet, cfg) or has_stock_to_ship_without_hull(
         state, planet, cfg, existing_plan=existing_plan
     )

@@ -20,6 +20,7 @@ from backend.planner.ai._fill_helpers import (
     resolve_fill_offer_cost,
     summarize_empire_commitments,
 )
+from backend.planner.ai._lab_jit import is_lab_upgrade_deferred_live
 from backend.planner.ai._problem_in_progress import compute_in_progress_research_rem_seconds
 from backend.planner.ai._problem_queues import compute_inbound_friendly_cargo_by_planet
 from backend.planner.ai._reconcile_helpers import (
@@ -80,6 +81,7 @@ def _evaluate_fill_step(
     patience: float,
     research_rem_h: float,
     slot_saturation_enabled: bool = True,
+    deferred_lab_pid: int | None = None,
 ) -> PlannedAction | None:
     if str(step.get("kind") or "").strip().upper() != "BUILD":
         return None
@@ -95,6 +97,8 @@ def _evaluate_fill_step(
     bid = int(entity_key[1:])
     b_info = game_data.BUILDING_BY_ID.get(bid)
     if top is None or pid in filled or not b_info or bid == int(top.target_id or -1):
+        return None
+    if bid == 8 and deferred_lab_pid is not None and pid == deferred_lab_pid:
         return None
     live_level = planet.building_level(bid)
     in_prog_lvl = in_flight_buildings.get(pid, {}).get(entity_key, 0)
@@ -162,6 +166,8 @@ def plan_live_fill_actions(
     plan_result: Mapping[str, object],
     config: ReadConfigLike,
     actions: Sequence[PlannedActionLike],
+    *,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Plan v4 live fill rule: start a later plan step on an idle colony while its next step waits."""
     steps = plan_result.get("steps") if isinstance(plan_result, Mapping) else None
@@ -196,11 +202,25 @@ def plan_live_fill_actions(
     out: list[PlannedAction] = []
     filled: set[int] = set()
     slot_sat_enabled = is_slot_saturation_enabled(config, plan_result.get("meta_parameters"))
-    for step in steps:
+    lab_p = max(
+        planets_by_id.values(),
+        key=lambda p: (
+            p.building_level(8),
+            1 if (state.active_planet_id is not None and p.planet_id == state.active_planet_id) else 0,
+        ),
+    )
+    lab_p_ok = lab_p if lab_p.building_level(8) >= 1 else None
+    in_fl_b8 = in_flight_buildings.get(int(lab_p_ok.planet_id), {}).get("b8", 0) if lab_p_ok is not None else 0
+    step_maps = [s for s in steps if isinstance(s, Mapping)]
+    deferred_lab_pid = (
+        int(lab_p_ok.planet_id)
+        if lab_p_ok is not None
+        and is_lab_upgrade_deferred_live(state, lab_p_ok, step_maps, config, in_flight_b8_level=in_fl_b8, now_ts=now_ts)
+        else None
+    )
+    for step in step_maps:
         if len(filled) >= len(waiting):
             break
-        if not isinstance(step, Mapping):
-            continue
         fill_action = _evaluate_fill_step(
             state,
             step,
@@ -220,6 +240,7 @@ def plan_live_fill_actions(
             patience=patience,
             research_rem_h=research_rem_h,
             slot_saturation_enabled=slot_sat_enabled,
+            deferred_lab_pid=deferred_lab_pid,
         )
         if fill_action is not None:
             out.append(fill_action)

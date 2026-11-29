@@ -195,6 +195,7 @@ class TestTier3Pairwise(unittest.TestCase):
         clock = FakeClock()
         srv = FakeSpaceInvasionServer(clock=clock, planets=planets, galaxy_systems=gal, spy_reports=spy_reports)
         with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
+            h.clock.advance(601.0)
             h.api.get_state(include_buildings=True)
             h.api.send_command({"command": "scan_galaxy", "galaxy": 2, "system": 380, "dry_run": False})
             for coords in ("02:380:04", "02:380:06", "02:380:07"):
@@ -890,9 +891,11 @@ class TestTier3Pairwise(unittest.TestCase):
             "02:380:04": {"owner": "IdleA", "resources": same_loot_raw, "fleet": {}, "defense": {}},
             "02:380:05": {"owner": "IdleB", "resources": same_loot_raw, "fleet": {}, "defense": {}},
         }
-        srv = FakeSpaceInvasionServer(planets=planets, galaxy_systems=gal, spy_reports=spy_reports)
+        clock = FakeClock(initial=1_700_000_000.0 - 601.0)
+        srv = FakeSpaceInvasionServer(clock=clock, planets=planets, galaxy_systems=gal, spy_reports=spy_reports)
         cfg = StrategyConfig(allow_galaxy_scan=True, allow_raids=True)
-        with E2ETestHarness(server=srv, config=cfg) as h:
+        with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
+            h.clock.advance(601.0)
             h.api.get_state(include_buildings=True)
             h.api.send_command({"command": "scan_galaxy", "galaxy": 2, "system": 380, "dry_run": False})
             for coords in ("02:380:04", "02:380:05"):

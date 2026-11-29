@@ -152,6 +152,15 @@ class ClientCompatMixin:
     ) -> str:
         return self._frames.wait_frame_ready(frame_id, expected_action=expected_action, nav_token=nav_token)
 
+    def _try_read_landed_frame(
+        self,
+        frame_id: str,
+        expected_action: str | None = None,
+        *,
+        nav_token: str | None = None,
+    ) -> str | None:
+        return self._frames.try_read_landed_frame(frame_id, expected_action, nav_token=nav_token)
+
     def _open_frame_url_with_retry(
         self,
         target_url: str,
@@ -264,6 +273,10 @@ class ClientCompatMixin:
     @staticmethod
     def extract_selected_planet_id(html: str, url: str = "") -> int | None:
         return extract_selected_planet_id(html, url)
+
+    @property
+    def last_economy_stacking_reading(self) -> dict[str, object] | None:
+        return self._state.last_economy_stacking_reading
 
     @staticmethod
     def _extract_selected_planet_id(html: str, url: str = "") -> int | None:

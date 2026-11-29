@@ -7,12 +7,11 @@ from collections.abc import Mapping, Sequence
 from backend.combat.cargo import fleet_cargo_capacity, pack_transport_cargo, select_transport_ships
 from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
 from backend.core.model import GameState, PlanetState, Resources
-from backend.core.rubble_withhold import trim_pool_for_p1_rubble
 from backend.core.transport_hulls import TRANSPORT_HULL_ORDER, spare_fill_hulls
 from backend.planner.eta import estimate_planet_hourly_economy
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int
 from backend.planner.heuristics._end_date import arrives_before_end
-from backend.planner.heuristics._rubble_fleet_avail import should_withhold_recycler_for_rubble, solve_transport_topup
+from backend.planner.heuristics._transport_format import check_rubble_or_p1_withhold, solve_transport_topup
 from backend.planner.heuristics._transport_helpers import (
     _dest_free_for_demand,
     _DonorPools,
@@ -73,17 +72,20 @@ def _evaluate_trip_candidate(
     cand = _TripCandidate(
         rph=rph_c, cargo_tot=cargo_tot_c, donor=donor, cargo=cargo_c, chosen_ships=ships_c, flight_s=flight_c
     )
-    p1_trimmed = trim_pool_for_p1_rubble(
-        state, donor, dest.coords, ships_avail, ships_c, cargo_tot_c, researches=state.researches
-    )
-    if p1_trimmed is not None:
-        if not p1_trimmed:
-            return None
-        return _evaluate_trip_candidate(
+    return check_rubble_or_p1_withhold(
+        state,
+        donor,
+        dest,
+        ships_avail,
+        cand=cand,
+        urgency=urgency,
+        need_tot=need_tot,
+        ready_rubble_rph=ready_rubble_rph,
+        eval_fn=lambda sh: _evaluate_trip_candidate(
             state,
             donor,
             dest,
-            p1_trimmed,
+            sh,
             avail_vals,
             need_res,
             dest_free,
@@ -91,37 +93,11 @@ def _evaluate_trip_candidate(
             need_tot=need_tot,
             miner_spec=miner_spec,
             rem_end_h=rem_end_h,
+            ready_rubble_rph=ready_rubble_rph,
             prefer_fast_override=prefer_fast,
             raid_s3_reserve=raid_s3_reserve,
-        )
-    if (
-        ships_c.get("s11", 0) > 0
-        and ready_rubble_rph
-        and should_withhold_recycler_for_rubble(ready_rubble_rph, donor.planet_id, rph_c, is_p01=(urgency <= 0))
-    ):
-        ships_no_s11 = {k: v for k, v in ships_avail.items() if k != "s11"}
-        alt = (
-            _evaluate_trip_candidate(
-                state,
-                donor,
-                dest,
-                ships_no_s11,
-                avail_vals,
-                need_res,
-                dest_free,
-                urgency=urgency,
-                need_tot=need_tot,
-                miner_spec=miner_spec,
-                rem_end_h=rem_end_h,
-                prefer_fast_override=prefer_fast,
-                raid_s3_reserve=raid_s3_reserve,
-            )
-            if ships_no_s11
-            else None
-        )
-        if alt is not None and alt.cargo_tot >= min(need_tot, cargo_tot_c):
-            return alt
-    return cand
+        ),
+    )
 
 
 def _borrower_hourly_rates(state: GameState, dest: PlanetState) -> tuple[float, float, float, float]:

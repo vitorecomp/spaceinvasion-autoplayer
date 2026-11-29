@@ -2866,14 +2866,16 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
 
                 # _sync_spio_if_unread priority isolation: cached plan at 18/18 with unread_spio > 0
                 # MUST use priority="normal" and NEVER touch the 6 reserved interactive slots.
+                # Advance past the 10-minute post-api_boot probation window so automatic spio sync runs.
                 _reset_budget_off_home(stale=False, drop_cache=False)
                 drv.unread_spio = 3
                 drv._render_menu()
                 bridge.ctx.last_spio_sync_at = 0.0
                 bridge.ctx.last_buildings_fetched = True
                 bridge.ctx.last_state = replace(bridge.ctx.last_state, unread_messages={"spio": 3})
-                with self.assertRaises(RateLimitError) as ctx_plan:
-                    bridge.handle_command({"command": "plan"})
+                with patch("time.time", return_value=time.time() + 601.0):
+                    with self.assertRaises(RateLimitError) as ctx_plan:
+                        bridge.handle_command({"command": "plan"})
                 self.assertFalse(ctx_plan.exception.server_throttle)
                 self.assertEqual(limiter.views_last_60s(), 18)
 

@@ -23,6 +23,9 @@ from backend.db.models import (
     SpyTarget,
 )
 from backend.db.queries._blocked_targets import query_active_blocked_targets
+from backend.db.queries._spy_opens import (
+    query_spy_fleet_opens_since as query_spy_fleet_opens_since,
+)
 from backend.db.repos._helpers import (
     clamp_limit,
     loads_json_dict,
@@ -381,5 +384,6 @@ __all__ = [
     "query_recent_executed_action_kinds",
     "query_recent_raids_for_bash",
     "query_recycle_debris_candidates",
+    "query_spy_fleet_opens_since",
     "query_spy_research_observations",
 ]

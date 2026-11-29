@@ -19,6 +19,7 @@ from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
+from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.core.raid_slots import is_large_raid
 from backend.planner import ai as ai_mod
@@ -272,9 +273,7 @@ def hybrid_action_subrank(
             if "negative energy" in rsn_l or "metal storage full" in rsn_l or "metal overflow cleared" in rsn_l:
                 return (0, 0)
             return (1, 0)
-        if act.kind == "ABANDON_COLONY":
-            return (0, 1)
-        if act.kind == "SPECIALIZATION_SPEND":
+        if act.kind in ("ABANDON_COLONY", "SPECIALIZATION_SPEND"):
             return (0, 1)
         rsn_str = str(act.reason or "")
         if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in rsn_str:
@@ -291,10 +290,12 @@ def hybrid_action_subrank(
             return (0, 7)
         if act.kind == "MERCHANT_TRADE":
             return (0, 7)
-        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+        if is_hub_surplus_recycler_station(act):
             return (0, 8)
-        if act.kind == "SPY":
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (0, 9)
+        if act.kind == "SPY":
+            return (0, 10)
         if act.kind == "WAIT_RESOURCES":
             return (1, 1)
         return (2, 0)
