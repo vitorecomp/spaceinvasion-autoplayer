@@ -320,7 +320,7 @@ def _surplus_mode_decision(
     if need.need_pig > 0 and (
         float(need.have_pig) + (net_pig_hr_on * need.eff_rem_h if need.eff_rem_h > 0.0 else 0.0)
     ) < float(need.need_pig):
-        allow_off, held_reason = evaluate_surplus_mode_pig_save(
+        allow_off, save_reason = evaluate_surplus_mode_pig_save(
             planet.planet_id,
             step,
             gap_pig=need.need_pig - need.have_pig,
@@ -329,10 +329,16 @@ def _surplus_mode_decision(
             local_b2_metal_per_hour=local_b2_metal_per_hour,
             rem_h=need.eff_rem_h,
             jit_ctx=jit_ctx,
+            cur_b2_pct=cur_b2_pct,
+            need_pig=need.need_pig,
+            pig_storage=need.sto_pig,
         )
         if allow_off:
-            msg = f"AI-Planner: {need.step_lbl} needs {max(1, need.need_pig - need.have_pig):,} more Pig iron — disable Blast furnace"
+            msg = save_reason or (
+                f"AI-Planner: {need.step_lbl} needs {max(1, need.need_pig - need.have_pig):,} more Pig iron — disable Blast furnace"
+            )
             return False, step, lmg, pg, msg, p01_emg
+        held_reason = save_reason
     if empire_pig_short and not held_reason:
         return (
             False,
