@@ -10,6 +10,7 @@ import time
 from backend.core.alien_status import is_attack_zone_issue_text
 from backend.core.model import GameState
 from backend.core.redaction import redact_text
+from backend.runtime.bridge._boot_probation import hydrate_boot_and_limiter_payload
 from backend.runtime.bridge._browser_restart_state import (
     hydrate_browser_restart_state,
     serialize_browser_restart_payload,
@@ -102,28 +103,38 @@ class BridgeLifecycleService:
         ctx.throttle_timestamps.update(db.get_last_throttle_timestamps())
         ctx.throttle_events.update(db.get_last_throttle_events())
         hydrate_strategy_config_from_db(ctx, db)
+        now_wall, now_mono = time.time(), time.monotonic()
         rt = db.load_runtime_state()
-        if isinstance(rt, Mapping) and rt:
-            now_wall, now_mono = time.time(), time.monotonic()
-            hydrate_bot_control_and_scalars(ctx, rt)
-            hydrate_timers_and_slots(ctx, rt, now_wall=now_wall, now_mono=now_mono)
-            hydrate_transport_and_spend_ledgers(ctx, rt)
-            hydrate_adaptive_idle_buckets(ctx, rt)
+        rt_map = rt if isinstance(rt, Mapping) else {}
+        if rt_map:
+            hydrate_bot_control_and_scalars(ctx, rt_map)
+            hydrate_timers_and_slots(ctx, rt_map, now_wall=now_wall, now_mono=now_mono)
+            hydrate_transport_and_spend_ledgers(ctx, rt_map)
+            hydrate_adaptive_idle_buckets(ctx, rt_map)
             if self._prune_ledgers_fn is not None:
                 self._prune_ledgers_fn(now_wall)
             if self._recompute_transport_util_fn is not None:
                 self._recompute_transport_util_fn(now_wall)
-        if isinstance(persisted_gs := db.load_latest_game_state(), GameState):
+        persisted_gs = db.load_latest_game_state()
+        has_gs = isinstance(persisted_gs, GameState)
+        if isinstance(persisted_gs, GameState):
             ctx.last_state = (
                 self._merge_economy_fn(persisted_gs) if self._merge_economy_fn is not None else persisted_gs
             )
             ctx.last_recorded_state_obj = ctx.last_state
-            ctx.last_snapshot_at, ctx.active_planet_confirmed, ctx.last_home_fetched = -1e9, False, False
-            ap0 = ctx.last_state.active_planet()
+            ctx.active_planet_confirmed = False
+            ap0 = ctx.last_state.active_planet() if ctx.last_state is not None else None
             ctx.last_buildings_fetched = bool(ap0 is not None and ap0.building_offers)
-        if isinstance(rt, Mapping) and rt:
-            hydrate_hostile_watch_payload(ctx, rt)
-        hydrate_browser_restart_state(ctx, rt if isinstance(rt, Mapping) else {})
+        hydrate_boot_and_limiter_payload(
+            ctx,
+            rt_map,
+            now_wall=now_wall,
+            now_mono=now_mono,
+            has_persisted_state=has_gs,
+        )
+        if rt_map:
+            hydrate_hostile_watch_payload(ctx, rt_map)
+        hydrate_browser_restart_state(ctx, rt_map)
         hydrate_db_auxiliary_caches(ctx, db)
 
     def persist_runtime_state(self) -> None:
@@ -373,6 +384,8 @@ class BridgeLifecycleService:
             if not ctx.db_closed:
                 if ctx.db is not None and (
                     ctx.page_limiter.total_views() > 0
+                    or ctx.last_state is not None
+                    or ctx.last_snapshot_at > 0.0
                     or has_post_gate_deferred_syncs(ctx)
                     or has_persisted_hostile_lifecycle_state(ctx)
                 ):

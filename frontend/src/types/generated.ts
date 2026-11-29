@@ -1500,6 +1500,8 @@ export interface GateLedgerEventData {
   command_kind?: string | null;
   requested_page?: string | null;
   seconds_since_previous_gate_cleared?: number | null;
+  seconds_since_api_boot?: number | null;
+  spy_opens_last_60m?: number | null;
   page_views_last_60s?: number;
   pages_last_hour?: number | null;
   pages_since_previous_gate?: number | null;
@@ -1578,6 +1580,12 @@ export interface GateProbationData {
   label?: string;
   reason?: string;
   hostile_override_planet_ids?: number[];
+  gate_active?: boolean;
+  boot_active?: boolean;
+  boot_minutes?: number;
+  boot_ts?: number | null;
+  boot_until_ts?: number | null;
+  seconds_since_api_boot?: number | null;
   [key: string]: any;
 }
 

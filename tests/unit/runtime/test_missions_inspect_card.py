@@ -496,8 +496,9 @@ def test_missions_inspect_default_clicks_nothing_and_preserves_read_only_shape(p
         lim = PageViewLimiter(min_delay_range=(0.0, 0.0))
         cli = GameBrowserClient(drv, page_limiter=lim, detach_on_close=True)
         with _open_bridge(pg_dsn, client=cli, limiter=lim) as (br, fac):
+            views_before = lim.views_last_60s()
             res = registry.dispatch(br._facade, payload, browser_lock=_TrackingLock())
-            assert fac.calls == 1 and lim.views_last_60s() == 1
+            assert fac.calls == 1 and (lim.views_last_60s() - views_before) == 1 and lim.total_views() == 1
             assert drv.native_clicks == [("F_Navi", "internalUniverse"), ("F_Hauptframe", "uni-tab-missions")]
             assert res["ok"] is True and res["command"] == "missions_inspect"
             assert "open_card" not in res and "card_clicked" not in res
