@@ -347,6 +347,10 @@ def _hostile(server: FakeSpaceInvasionServer, _clock: FakeClock) -> None:
     server.hostile_alerts = ["Hostile attack fleet approaching [03:120:07]"]
 
 
+def _enable_synth_upgrade(server: FakeSpaceInvasionServer, _clock: FakeClock) -> None:
+    server.synth_energy = 25_000
+
+
 def _cmd(case: str, command: str, **payload: Any) -> ApiStep:
     return ApiStep(case=case, command={"command": command, **payload})
 
@@ -596,6 +600,11 @@ API_STEPS: tuple[ApiStep, ...] = (
         case="149t_inventory_activate_dry",
         command={"command": "inventory_activate", "item": "Alien Spice Cap +10%"},
         before=_enable_populated_inventory_activate,
+    ),
+    ApiStep(
+        case="149u_synth_upgrade_dry",
+        command={"command": "synth_upgrade", "dry_run": True},
+        before=_enable_synth_upgrade,
     ),
 )
 

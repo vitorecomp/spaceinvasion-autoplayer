@@ -263,6 +263,7 @@ class BridgeApiFacade(Protocol):
         used: int | None = None,
         free: int | None = None,
         active_ids: Sequence[int] | None = None,
+        inactive_ids: Sequence[int] | None = None,
         energy: int | None = None,
         deleted: bool | None = None,
         placed: bool = False,
