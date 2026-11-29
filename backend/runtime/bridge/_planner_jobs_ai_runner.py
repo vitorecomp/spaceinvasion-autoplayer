@@ -21,6 +21,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
 )
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._planner_jobs_ai_exec import (
     bootstrap_config_optimizer_for_ai as _bootstrap_co_exec,
 )
@@ -79,7 +80,7 @@ def _maybe_refresh_live_state_for_ai(
     *,
     on_antibot_pause: Callable[[BaseException], None] | None,
 ) -> None:
-    with ctx.lock:
+    with browser_lock_context("ai_planner"), ctx.lock:
         if (
             not ctx.is_browser_port_open()
             or ctx.page_limiter.rate_limit_remaining() > 0.0
