@@ -25,6 +25,8 @@ class PlanEvalRuntime:
     inbound_cargo: dict[int, Resources] | None = None
     debris_query_stats: dict[str, object] | None = None
     debris_harvest_funnel: dict[str, object] | None = None
+    night_flush_wait_rounds_by_pid: dict[int, int] = field(default_factory=dict)
+    night_flush_attempted_pids: set[int] = field(default_factory=set)
 
 
 __all__ = ["LIVE_PLAN_HISTORY", "PlanEvalRuntime"]

@@ -325,6 +325,13 @@ def record_action_and_manual_queue(
     record_starbase_gather_cooldown_if_executed(ctx, res, dry_run=dry_run)
     record_shipyard_order_if_executed(ctx, res, dry_run=dry_run)
     record_colony_escape_reserve_order_if_executed(ctx, res, dry_run=dry_run)
+    if (
+        not dry_run
+        and res.action.kind == "BUILD_SHIP"
+        and safe_api_int(res.action.target_id, 0) == 16
+        and (flush_pid := safe_api_int(res.action.planet_id, 0)) > 0
+    ):
+        ctx.plan_eval.night_flush_attempted_pids.add(flush_pid)
     if ctx.db is None:
         return
     merged_extra = merge_raid_wait_extra_details(
