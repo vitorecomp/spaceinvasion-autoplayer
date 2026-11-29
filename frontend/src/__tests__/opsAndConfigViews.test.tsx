@@ -264,7 +264,7 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     await waitFor(() => {
       expect(container.querySelectorAll(".config-group").length).toBeGreaterThanOrEqual(5);
     });
-    expect(container.querySelector("#hud-galaxy-coverage")?.textContent).toBe("GAL 52.0% · UNI 3.7%");
+    expect(container.querySelector("#hud-galaxy-coverage")).toBeNull();
     expect(container.querySelector("#cfg-galaxy-coverage")?.textContent).toContain("GAL 52.0% (208/400) · UNI 3.7% (208/5600)");
 
     const configItems = container.querySelectorAll(".config-item");

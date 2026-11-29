@@ -321,12 +321,13 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(sel.options.length).toBe(2);
     });
 
-    expect(container.querySelector("#hud-bf-pill")?.textContent).not.toContain("0% PAUSED");
+    expect(container.querySelector("#hud-bf-pill")).toBeNull();
+    expect(container.querySelector("#btn-hud-scan-toggle")).not.toBeNull();
+    expect(container.querySelector("#btn-notifications")).not.toBeNull();
     const sel = container.querySelector("#planet-select") as HTMLSelectElement;
     fireEvent.change(sel, { target: { value: "102" } });
 
     await waitFor(() => {
-      expect(container.querySelector("#hud-bf-pill")?.textContent).toContain("0% PAUSED");
       expect((container.querySelector("#btn-b2-pause") as HTMLButtonElement).disabled).toBe(true);
       expect((container.querySelector("#btn-b2-resume") as HTMLButtonElement).disabled).toBe(false);
     });
@@ -343,14 +344,14 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     fireEvent.click(nextBtn);
     await waitFor(() => {
       expect((container.querySelector("#planet-select") as HTMLSelectElement).value).toBe("101");
-      expect(container.querySelector("#hud-bf-pill")?.textContent).toContain("B2: 100%");
+      expect((container.querySelector("#btn-b2-pause") as HTMLButtonElement).disabled).toBe(false);
     });
 
     // From Alpha (101) -> Previous wraps around to BetaPaused (102)
     fireEvent.click(prevBtn);
     await waitFor(() => {
       expect((container.querySelector("#planet-select") as HTMLSelectElement).value).toBe("102");
-      expect(container.querySelector("#hud-bf-pill")?.textContent).toContain("0% PAUSED");
+      expect((container.querySelector("#btn-b2-pause") as HTMLButtonElement).disabled).toBe(true);
     });
   });
 
@@ -455,8 +456,8 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     });
 
     expect(container.querySelector("#tutorial-title")?.textContent).toContain("2/11");
-    expect(container.querySelector("#hud-alert-beacon")?.className).toContain("is-alert");
-    expect(container.querySelector("#hud-alert-beacon")?.textContent).toContain("HOSTILE ALERT (1)");
+    expect(container.querySelector("#hud-alert-beacon")).toBeNull();
+    expect(container.querySelector("#dash-attacks-card-tbody")?.textContent).toContain("Hostile inbound");
 
     expect(container.querySelector("#rate-pig")?.textContent).toBe("0/h");
     expect(container.querySelector("#rate-pig")?.className).not.toContain("is-neg");

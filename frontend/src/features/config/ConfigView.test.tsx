@@ -368,11 +368,11 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
       expect(container.querySelector("#btn-profile-autonomous")).not.toBeNull();
     });
 
-    // Login gate banner & beacon visible until Resume is clicked
+    // Login gate banner visible until Resume is clicked
     const banner = container.querySelector("#captcha-gate-banner") as HTMLElement;
     expect(banner.hidden).toBe(false);
     expect(banner.textContent).toContain("Log in / join universe RETRO in the browser, then Resume.");
-    expect(container.querySelector("#val-alerts")?.textContent).toContain("LOGIN REQUIRED");
+    expect(container.querySelector("#hud-alert-beacon")).toBeNull();
 
     fireEvent.click(container.querySelector("#btn-captcha-resume")!);
     await waitFor(() => {
