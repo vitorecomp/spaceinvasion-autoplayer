@@ -9,13 +9,16 @@ import time
 from backend.core.coercion import coerce_finite_float
 from backend.core.config import StrategyConfig
 from backend.core.gate_probation import (
+    DEFAULT_BOOT_PROBATION_MINUTES,
     GateProbationStatus,
     compute_gate_probation_status,
     filter_actions_for_gate_probation,
+    resolve_seconds_since_api_boot,
     resolve_seconds_since_gate_cleared,
 )
 from backend.core.hostile_alerts import merge_hostile_attack_alerts
 from backend.core.model import GameState, PlannedAction
+from backend.runtime.bridge._boot_probation import get_api_boot_ts
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._hostile_lifecycle import peek_carried_hostile_alerts, resolve_bridge_now_wall
@@ -88,6 +91,7 @@ def get_ctx_gate_probation_status(
     eff_cfg = cfg or ctx.strategy_config
     eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
     cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx)
+    boot_ts = get_api_boot_ts(ctx)
     eff_state = merge_ctx_hostile_state(ctx, state, now_ts=now_ts)
     return compute_gate_probation_status(
         cleared_ts,
@@ -97,6 +101,8 @@ def get_ctx_gate_probation_status(
         actions=actions,
         captcha_blocked=bool(ctx.bot_control.get("captcha_blocked")),
         login_blocked=bool(ctx.bot_control.get("login_blocked")),
+        api_boot_ts=boot_ts,
+        boot_probation_minutes=DEFAULT_BOOT_PROBATION_MINUTES,
     )
 
 
@@ -116,13 +122,16 @@ def build_bot_control_probation_fields(
     *,
     now_ts: float | None = None,
 ) -> dict[str, object]:
-    """Build `/bot_status` and `bot_control` probation fields including `seconds_since_gate_cleared`."""
+    """Build `/bot_status` and `bot_control` probation fields including post-gate & post-boot timing."""
     eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
     cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx)
+    boot_ts = get_api_boot_ts(ctx)
     status = get_ctx_gate_probation_status(ctx, now_ts=now_ts)
     return {
         "last_gate_cleared_ts": round(cleared_ts, 3) if cleared_ts > 0.0 else None,
         "seconds_since_gate_cleared": resolve_seconds_since_gate_cleared(cleared_ts, now_ts=eff_now),
+        "api_boot_ts": round(boot_ts, 3) if boot_ts > 0.0 else None,
+        "seconds_since_api_boot": resolve_seconds_since_api_boot(boot_ts, now_ts=eff_now),
         "gate_probation": status.to_payload(),
     }
 

@@ -12,9 +12,11 @@ from backend.core.escape_recall import (
     ESCAPE_RECALL_CONFIRM_PENDING_META_KEY,
 )
 from backend.core.gate_probation import (
-    PROBATION_HOLD_MARKER,
+    has_probation_hold_marker,
     is_coords_hostile_probation_overridden,
+    parse_bot_ctrl_boot_fields,
     parse_bot_ctrl_probation_fields,
+    resolve_snapshot_boot_ts,
     resolve_snapshot_cleared_ts,
 )
 from backend.core.hostile_alerts import ENEMY_SPY_WATCH_UNTIL_META_KEY, is_enemy_spy_alert
@@ -147,6 +149,7 @@ def parse_bot_control_snapshot(
         browser_restart is not None and browser_restart.get("in_progress")
     )
     cleared_ts, sec_since_clear, gate_probation = parse_bot_ctrl_probation_fields(bot_ctrl)
+    api_boot_ts, sec_since_boot = parse_bot_ctrl_boot_fields(bot_ctrl)
 
     raw_home_age = safe_finite_float(bot_ctrl.get("seconds_since_last_valid_home_observation"))
     home_obs_age_s = raw_home_age if raw_home_age is not None and raw_home_age >= 0.0 else None
@@ -180,6 +183,8 @@ def parse_bot_control_snapshot(
         browser_restart=browser_restart,
         last_gate_cleared_ts=cleared_ts,
         seconds_since_gate_cleared=sec_since_clear,
+        api_boot_ts=api_boot_ts,
+        seconds_since_api_boot=sec_since_boot,
         gate_probation=gate_probation,
     )
 
@@ -188,6 +193,13 @@ def resolve_snapshot_last_gate_cleared_ts(snapshot: BotControlSnapshot, *, now_t
     """Resolve `last_gate_cleared_ts` from snapshot fields or `seconds_since_gate_cleared`."""
     return resolve_snapshot_cleared_ts(
         snapshot.last_gate_cleared_ts, snapshot.seconds_since_gate_cleared, snapshot.gate_probation, now_ts=now_ts
+    )
+
+
+def resolve_snapshot_api_boot_ts(snapshot: BotControlSnapshot, *, now_ts: float | None = None) -> float | None:
+    """Resolve `api_boot_ts` from snapshot fields or `seconds_since_api_boot`."""
+    return resolve_snapshot_boot_ts(
+        snapshot.api_boot_ts, snapshot.seconds_since_api_boot, snapshot.gate_probation, now_ts=now_ts
     )
 
 
@@ -367,7 +379,7 @@ def _compute_base_wakeup_seconds(
             return fast_eff, best_fast_reason
     if best_cand_eff is not None:
         return best_cand_eff, best_cand_reason
-    if gate_probation_active or (next_action is not None and PROBATION_HOLD_MARKER in safe_cmd_str(next_action.reason)):
+    if gate_probation_active or (next_action is not None and has_probation_hold_marker(next_action.reason)):
         return min(cap_s, max(floor_s, IDLE_WAKE_MIN_SECONDS)), "idle (post-gate probation)"
     return min(cap_s, max(floor_s, IDLE_WAKE_MIN_SECONDS)), "idle (nothing ready)"
 

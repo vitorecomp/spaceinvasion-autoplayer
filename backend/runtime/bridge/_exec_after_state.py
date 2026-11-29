@@ -8,6 +8,7 @@ import time
 
 from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._alien_status import get_alien_status
+from backend.runtime.bridge._boot_probation import note_snapshot_wall_ts
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
@@ -172,6 +173,7 @@ def _reread_snapshot_after_exec(
     obs_conf_bool: bool | None,
 ) -> GameState:
     ctx.last_snapshot_at = 0.0
+    note_snapshot_wall_ts(ctx, now_wall=0.0)
     if res.action.kind == "BUILD" and res.action.target_id == 9:
         ctx.last_shipyard_sync_at = 0.0
         ctx.last_shipyard_sync_sig = None

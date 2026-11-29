@@ -3194,6 +3194,7 @@ class TestTier5Adversarial(unittest.TestCase):
         )
 
         with E2ETestHarness() as h:
+            h.clock.advance(601.0)
             h.bridge.state_cache.record_state(
                 st,
                 fetched_buildings=True,

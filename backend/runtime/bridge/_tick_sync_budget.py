@@ -169,6 +169,7 @@ def run_post_state_record_syncs(
     if has_active_hostile_attack(merged):
         budget.mark_hostile()
         return merged
+    from backend.runtime.bridge._boot_probation import is_boot_probation_active
     from backend.runtime.bridge._intel_spio_sync import is_overdue_fleet_sync_due
     from backend.runtime.bridge._space_pass import sync_space_pass_if_due
     from backend.runtime.bridge.specialization import sync_specialization_if_due
@@ -216,7 +217,7 @@ def run_post_state_record_syncs(
             ctx,
             merged,
             lambda: sync_space_pass_if_due(ctx, client, priority="normal"),
-            counts_toward_panel_cap=False,
+            counts_toward_panel_cap=is_boot_probation_active(ctx),
         )
     budget.run_panel(ctx, merged, lambda: sync_specialization_if_due(ctx, client, merged, priority="normal"))
     if post_gate_permit is not None and post_gate_permit.active:
