@@ -10,7 +10,7 @@ from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import GameState, count_allocated_normal_planets
 from backend.core.planet_limit import settled_normal_planet_ids
 from backend.planner import ai as ai_mod
-from backend.planner.ai._runner_params import detect_ai_config_drift
+from backend.planner.ai._runner_params import detect_ai_config_drift, detect_ai_speedup_drift
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
@@ -231,7 +231,9 @@ def detect_drift_reason(
             return "config_optimizer_changed"
 
     eff_cfg = cfg or ctx.strategy_config
-    config_drift = detect_ai_config_drift(eff_cfg, active_result.get("meta_parameters"))
+    config_drift = detect_ai_config_drift(eff_cfg, active_result.get("meta_parameters")) or detect_ai_speedup_drift(
+        state, active_result
+    )
     if config_drift is not None:
         return config_drift
 
