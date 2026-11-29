@@ -191,6 +191,8 @@ class StrategyConfig:
     tick_build_streak_max: int = 2
     page_view_limit_per_minute: int = 60
     browser_restart_interval_hours: int = 8
+    browser_fresh_login_on_restart: bool = False
+    browser_restart_in_quiet_hours: bool = True
     operator_alert_repeat_minutes: int = 30
     operator_alert_idle_minutes: int = 60
     operator_alert_hostile_mode: str = "landed"

@@ -22,9 +22,11 @@ from backend.runtime.bridge._browser_restart_status import (
     ledger_restart_pages,
 )
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._fresh_login import note_browser_login_success, sync_fresh_login_disk_state
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     bounded_api_str,
+    expect_login_form_scope,
     sanitize_json_dict,
 )
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -55,10 +57,21 @@ _RESTART_RUNTIME_ERRORS: tuple[type[BaseException], ...] = (
 def _perform_restart_recovery_locked(
     ctx: BridgeContext,
     state_cache: StateCacheService,
-) -> tuple[GameState, str | None, int]:
+    *,
+    fresh_login: bool = False,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+) -> tuple[GameState, str | None, int, float | None]:
     before_pages = ledger_restart_pages()
-    with command_context("browser_restart"), page_purpose("browser_restart", rank=RANK_ACTION):
+    login_seconds: float | None = None
+    with (
+        command_context("browser_restart"),
+        page_purpose("browser_restart", rank=RANK_ACTION),
+        expect_login_form_scope(enabled=fresh_login),
+    ):
+        login_t0 = monotonic_fn()
         ctx.ensure_session_fn()
+        if fresh_login:
+            login_seconds = round(max(0.0, monotonic_fn() - login_t0), 3)
         with ctx.client_factory(ctx.debug_port) as client:
             snap, cur_url = verify_client_game_ready(client)
         verify_or_stamp_live_universe(ctx, snap)
@@ -73,8 +86,9 @@ def _perform_restart_recovery_locked(
             observed_active_planet=False,
             update_snapshot_ts=False,
         )
+        note_browser_login_success(ctx)
     after_pages = ledger_restart_pages()
-    return snap, cur_url, max(0, after_pages - before_pages)
+    return snap, cur_url, max(0, after_pages - before_pages), login_seconds
 
 
 def _run_locked_restart_sequence(
@@ -92,6 +106,8 @@ def _run_locked_restart_sequence(
 ) -> dict[str, object]:
     start_m = monotonic_fn()
     attempt_ts = float(now_ts) if now_ts is not None else time.time()
+    fresh_mode = bool(ctx.strategy_config.browser_fresh_login_on_restart)
+    sync_fresh_login_disk_state(ctx.sessions_dir, ctx.account, enabled=fresh_mode)
     req_path, boot_id_path = restart_sentinel_paths(ctx.sessions_dir, ctx.account)
     pre_boot_id = read_browser_container_boot_id(boot_id_path)
     eff_ver_fn = version_fn or (lambda p, h: read_cdp_version_info(p, h, timeout=1.5))
@@ -99,6 +115,7 @@ def _run_locked_restart_sequence(
     pre_ws = str(pre_ver.get("webSocketDebuggerUrl") or "") if isinstance(pre_ver, Mapping) else ""
     pre_port_open = bool(ctx.is_browser_port_open() or (pre_ver is not None))
     pages_loaded = 0
+    login_seconds: float | None = None
 
     try:
         write_browser_restart_sentinel(
@@ -126,7 +143,12 @@ def _run_locked_restart_sequence(
             raise SpaceInvasionAuthError(wait_err or "Browser debug port did not reopen after Browser.close.")
 
         clear_browser_restart_sentinel(req_path)
-        _snap, _url, pages_loaded = _perform_restart_recovery_locked(ctx, state_cache)
+        _snap, _url, pages_loaded, login_seconds = _perform_restart_recovery_locked(
+            ctx,
+            state_cache,
+            fresh_login=fresh_mode,
+            monotonic_fn=monotonic_fn,
+        )
         elapsed_s = max(0.0, monotonic_fn() - start_m)
         end_ts = (attempt_ts + elapsed_s) if now_ts is not None else time.time()
         return record_restart_success(
@@ -137,9 +159,15 @@ def _run_locked_restart_sequence(
             pages_loaded=pages_loaded,
             container_restarted=container_restarted,
             end_ts=end_ts,
+            fresh_login=fresh_mode,
+            login_seconds=login_seconds,
         )
     except _RESTART_RUNTIME_ERRORS as exc:
         clear_browser_restart_sentinel(req_path)
+        if fresh_mode:
+            post_boot = read_browser_container_boot_id(boot_id_path)
+            ctx.browser_restart.last_known_boot_id = post_boot or pre_boot_id or ctx.browser_restart.last_known_boot_id
+            ctx.browser_restart.failed_fresh_login_boot_id = post_boot or "__attempted__"
         elapsed_s = max(0.0, monotonic_fn() - start_m)
         end_ts = (attempt_ts + elapsed_s) if now_ts is not None else time.time()
         return handle_restart_failure(
@@ -150,6 +178,8 @@ def _run_locked_restart_sequence(
             elapsed_s=elapsed_s,
             pages_loaded=pages_loaded,
             now_ts=end_ts,
+            fresh_login=fresh_mode,
+            login_seconds=login_seconds,
         )
 
 

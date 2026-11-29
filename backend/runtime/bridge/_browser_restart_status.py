@@ -6,13 +6,17 @@ from collections.abc import Mapping, Sequence
 import time
 
 from backend.core.browser_restart import evaluate_browser_restart_readiness
+from backend.core.gate_probation import DEFAULT_BOOT_PROBATION_MINUTES, compute_gate_probation_status
 from backend.core.model import GameState, PlannedAction
 from backend.core.page_purpose import PAGE_LEDGER
 from backend.core.standing_save import is_standing_save_action
 from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner.heuristics import merge_manual_queue_actions
+from backend.runtime.bridge._boot_probation import get_api_boot_ts
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._gate_probation import resolve_ctx_last_gate_cleared_ts
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int
+from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 from backend.runtime.bridge.merchant_status import get_merchant_mem_status, get_merchant_status
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
@@ -131,6 +135,26 @@ def build_browser_restart_status(
     direct_lock_other = 1 if (ctx.lock.locked() and ctx.inflight_browser_waiters == 0 and not br.in_progress) else 0
     other_waiters = max(0, int(ctx.inflight_browser_waiters)) + direct_lock_other
     relevant_actions = _collect_restart_relevant_actions(ctx, state, now_ts=now)
+    cleared_ts = get_last_gate_cleared_ts(ctx) if mem_only else resolve_ctx_last_gate_cleared_ts(ctx)
+    api_boot_ts = get_api_boot_ts(ctx)
+    prob = compute_gate_probation_status(
+        cleared_ts,
+        cfg.gate_probation_minutes,
+        now_ts=now,
+        captcha_blocked=bool(bc.get("captcha_blocked")),
+        login_blocked=bool(bc.get("login_blocked")),
+        api_boot_ts=api_boot_ts,
+    )
+    gate_prob_rem = (
+        max(0.0, round((cleared_ts + float(cfg.gate_probation_minutes) * 60.0) - now, 1))
+        if prob.gate_active and cleared_ts > 0.0
+        else 0.0
+    )
+    boot_prob_rem = (
+        max(0.0, round((api_boot_ts + float(DEFAULT_BOOT_PROBATION_MINUTES) * 60.0) - now, 1))
+        if prob.boot_active and api_boot_ts > 0.0
+        else 0.0
+    )
 
     ready = evaluate_browser_restart_readiness(
         now_ts=now,
@@ -157,6 +181,12 @@ def build_browser_restart_status(
         starbase_save_min_docked=int(cfg.starbase_save_min_docked),
         last_standing_save_launch_ts=br.last_standing_save_launch_ts,
         ignore_boot_cooldown=ignore_boot_cooldown,
+        gate_probation_active=bool(prob.gate_active),
+        gate_probation_remaining_seconds=gate_prob_rem,
+        boot_probation_active=bool(prob.boot_active),
+        boot_probation_remaining_seconds=boot_prob_rem,
+        restart_in_quiet_hours=bool(cfg.browser_restart_in_quiet_hours),
+        fresh_login_on_restart=bool(cfg.browser_fresh_login_on_restart),
     )
     return {
         **ready,

@@ -9,7 +9,7 @@ import threading
 from typing import Protocol
 
 from backend.core.config import StrategyConfig
-from backend.runtime.bridge._helpers import ensure_debug_browser_ready, safe_api_int
+from backend.runtime.bridge._helpers import ensure_debug_browser_ready, is_expect_login_form_scope, safe_api_int
 from backend.runtime.bridge._lock_timing import acquire_timed_lock, timed_lock
 from backend.session.client import GameBrowserClient, PageViewLimiter
 
@@ -58,6 +58,8 @@ def build_default_browser_factories(
     max_limiter_wait: float,
     client_factory: ClientFactory | None,
     ensure_session_fn: Callable[[], None] | None,
+    sessions_dir: Path | None = None,
+    fresh_login_fn: Callable[[], bool] | None = None,
 ) -> tuple[ClientFactory, Callable[[], None]]:
     """Return explicit client factory and session-ensure callbacks for `BridgeContext`."""
 
@@ -69,10 +71,27 @@ def build_default_browser_factories(
         )
 
     def _default_ensure_session() -> None:
+        eff_fresh = bool(fresh_login_fn()) if fresh_login_fn is not None else False
+        eff_expect = eff_fresh and is_expect_login_form_scope()
         if debug_host == "127.0.0.1":
-            ensure_debug_browser_ready(debug_port=debug_port, env_file=env_file, account=account)
+            ensure_debug_browser_ready(
+                debug_port=debug_port,
+                env_file=env_file,
+                account=account,
+                sessions_dir=sessions_dir,
+                fresh_login=eff_fresh,
+                expect_login_form=eff_expect,
+            )
         else:
-            ensure_debug_browser_ready(debug_port=debug_port, debug_host=debug_host, env_file=env_file, account=account)
+            ensure_debug_browser_ready(
+                debug_port=debug_port,
+                debug_host=debug_host,
+                env_file=env_file,
+                account=account,
+                sessions_dir=sessions_dir,
+                fresh_login=eff_fresh,
+                expect_login_form=eff_expect,
+            )
 
     return client_factory or _default_client_factory, ensure_session_fn or _default_ensure_session
 

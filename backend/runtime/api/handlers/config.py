@@ -13,6 +13,7 @@ from backend.planner.graph.heuristics import build_action_graph
 from backend.runtime.api.handlers._bridge_proto import BridgeApiFacade
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
+from backend.runtime.bridge._fresh_login import sync_fresh_login_disk_state
 from backend.runtime.bridge._helpers import (
     parse_command_int,
     safe_hourly_budget,
@@ -149,6 +150,14 @@ def _commit_config_update_locked(
     if bridge.ctx.config_path is not None:
         save_strategy_config(new_cfg, bridge.ctx.config_path)
     bridge.ctx.strategy_config = new_cfg
+    sync_fresh_login_disk_state(
+        bridge.ctx.sessions_dir,
+        bridge.ctx.account,
+        enabled=bool(new_cfg.browser_fresh_login_on_restart),
+        force_delete_cookies=(
+            not bool(prev_cfg.browser_fresh_login_on_restart) and bool(new_cfg.browser_fresh_login_on_restart)
+        ),
+    )
     if not new_cfg.allow_galaxy_scan:
         bridge.ctx.sweep_wake_event.set()
     if bridge.ctx.db is not None:
