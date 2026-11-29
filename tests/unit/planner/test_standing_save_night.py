@@ -357,3 +357,69 @@ def test_sync_logic_merges_batches_at_night_and_avoids_check_lull() -> None:
                     t_new += step_dec.est_rt_seconds
                 merged = abs(t_main - t_new) <= 600.0
             assert merged, f"night sync did not converge for rem_m={rem_m} at {night_ts}"
+
+
+def test_unsynced_in_flight_falls_through_to_night_save_while_daytime_keeps_100_fallback() -> None:
+    cols_1392 = (
+        _col(12472, "#TA Planet", "02:380:08"),
+        _col(12452, "#TC Planet", "02:379:04"),
+        _col(12436, "Colony", "02:378:04"),
+    )
+    cfg_live = _cfg(rt_hours=8.0, quiet_hours="03:00-13:30")
+
+    # 1) Snap 1392 replay at 21:05 UTC: outbound 97x leg1 has return_finish_ts=None (live faData).
+    # Instead of returning sync fallback 100% (3h24m -> 00:29Z), falls through to night-save (7h39m @ 80%).
+    t_2105 = _ts(21, 5, 0)
+    outbound_97 = QueueJob(
+        category="fleet",
+        name="Escape flight → [02:380:08] #TA Planet",
+        detail="Outbound · 97 Imperial starbase",
+        remaining_seconds=1_800.0,
+        finish_ts=t_2105 + 1_800.0,
+        return_finish_ts=None,
+        origin_coords="02:380:12",
+    )
+    st_2105 = _state(_hub(ships={"s16": 5}), colonies=cols_1392, active_queues=(outbound_97,), now_ts=t_2105)
+    acts_2105 = plan_standing_starbase_save_actions(st_2105, cfg_live, now_ts=t_2105)
+    assert len(acts_2105) == 1 and acts_2105[0].executable_now is True
+    assert acts_2105[0].target_id == 12436 and parse_escape_speed_note(acts_2105[0].reason) == 80
+    assert "night lull hold" in acts_2105[0].reason.lower()
+    rt_2105 = parse_save_rt_note(acts_2105[0].reason) or 0.0
+    assert abs(rt_2105 - 27_557.0) <= 60.0
+
+    # 2) At 22:48 UTC when 98x s16 dock while 4x s16 returns at 02:19 UTC inside 23:00-06:00:
+    # declines lull-unsafe k=0 merge (02:12 UTC) and sends 98x via night-save (06:27 UTC, outside 23:00-06:00).
+    t_2248 = _ts(22, 48, 0)
+    ret_4_ts = _ts(2, 19, 12, day=30)
+    ret_4 = QueueJob(
+        category="fleet",
+        name="Escape flight ↩ [02:380:08] #TA Planet",
+        detail="Returning · 4 Imperial starbase",
+        remaining_seconds=ret_4_ts - t_2248,
+        finish_ts=ret_4_ts,
+        origin_coords="02:380:12",
+    )
+    st_2248 = _state(_hub(ships={"s16": 98}), colonies=cols_1392, active_queues=(ret_4,), now_ts=t_2248)
+    acts_2248 = plan_standing_starbase_save_actions(st_2248, cfg_live, now_ts=t_2248)
+    assert len(acts_2248) == 1 and acts_2248[0].executable_now is True
+    assert acts_2248[0].target_id == 12436 and parse_escape_speed_note(acts_2248[0].reason) == 80
+    rt_2248 = parse_save_rt_note(acts_2248[0].reason) or 0.0
+    assert not is_timestamp_in_utc_windows(("23:00-06:00",), ts=t_2248 + rt_2248)
+
+    # When night-save clears quiet_hours="" too (22:48 UTC -> 06:27 UTC), k=0 inside 23:00-06:00 is still declined.
+    acts_2248_plain = plan_standing_starbase_save_actions(st_2248, _cfg(rt_hours=8.0), now_ts=t_2248)
+    assert acts_2248_plain[0].target_id == 12436
+    assert not is_timestamp_in_utc_windows(
+        ("23:00-06:00",), ts=t_2248 + (parse_save_rt_note(acts_2248_plain[0].reason) or 0.0)
+    )
+
+    # 3) Contrast daytime (14:00 UTC): missing return_finish_ts preserves explicit 100% nearest fallback.
+    t_day = _ts(14, 0, 0)
+    st_day = _state(
+        _hub(ships={"s16": 5}),
+        colonies=cols_1392,
+        active_queues=(replace(outbound_97, finish_ts=t_day + 1_800.0),),
+        now_ts=t_day,
+    )
+    acts_day = plan_standing_starbase_save_actions(st_day, cfg_live, now_ts=t_day)
+    assert len(acts_day) == 1 and acts_day[0].target_id == 12472 and parse_escape_speed_note(acts_day[0].reason) == 100
