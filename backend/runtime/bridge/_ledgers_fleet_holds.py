@@ -8,7 +8,7 @@ from dataclasses import replace
 from backend.core.action_priority import is_own_planet_high_value_recycle
 from backend.core.colony_escape_reserve import (
     compute_reserves_for_planets,
-    is_colony_escape_reserve_station,
+    is_p1_colony_escape_reserve_station,
     station_has_unreserved_hull,
 )
 from backend.core.config import StrategyConfig
@@ -141,7 +141,7 @@ def _maybe_hold_reason(
         hub_sur_res = tr_res = st_res = 0
     return resolve_fleet_tier_hold(
         act.kind,
-        is_esc_st=is_colony_escape_reserve_station(act),
+        is_esc_st=is_p1_colony_escape_reserve_station(act),
         is_hub_st=is_hub_surplus_recycler_station(act),
         used_slots=used_slots,
         max_slots=max_slots,

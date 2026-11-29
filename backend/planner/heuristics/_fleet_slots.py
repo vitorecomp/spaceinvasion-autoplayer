@@ -14,7 +14,7 @@ from backend.combat.slot_yardstick import (
     parse_reason_rph,
 )
 from backend.core.action_priority import is_own_planet_high_value_recycle
-from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
+from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import is_rubble_event_action
 from backend.core.hostile_alerts import escape_hold_target_label
@@ -380,7 +380,7 @@ def _gate_station_tier(
                 "reserved for transport",
                 "Transport",
                 0
-                if (is_colony_escape_reserve_station(act_st) or is_hub_surplus_recycler_station(act_st))
+                if (is_p1_colony_escape_reserve_station(act_st) or is_hub_surplus_recycler_station(act_st))
                 else tr_res_by_planet.get(p_o.planet_id, 0),
             ),
             (
