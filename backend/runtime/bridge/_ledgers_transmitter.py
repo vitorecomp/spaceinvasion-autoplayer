@@ -21,6 +21,7 @@ from backend.parsing._transmitter_extras import (
 from backend.parsing.account_pages import parse_transmitter_page
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float
+from backend.runtime.bridge._stacking_check import maybe_detect_transmitter_multi_prod
 from backend.runtime.bridge._transmitter_common import (
     apply_daily_bonus_seen_payload,
     build_transmitter_record_payload,
@@ -97,7 +98,7 @@ def record_transmitter_state(
         now_ts=eff_now,
     )
     if ctx.db is not None:
-        return dict(
+        res_st = dict(
             ctx.db.record_transmitter_state(
                 activated=activated,
                 free_spins_remaining=free_spins_remaining,
@@ -121,6 +122,8 @@ def record_transmitter_state(
                 deadline_utc=deadline,
             )
         )
+        maybe_detect_transmitter_multi_prod(ctx, reward=reward, history_entries=history_entries, ts=eff_now)
+        return res_st
     _, payload = build_transmitter_record_payload(
         ctx.transmitter_state_mem,
         activated=activated,

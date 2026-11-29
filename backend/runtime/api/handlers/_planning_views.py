@@ -357,6 +357,7 @@ def run_tick_once_post_syncs(
             update_snapshot_ts=False,
         )
     if not dry_run and not has_active_hostile_attack(state):
+        from backend.runtime.bridge._stacking_check import sync_stacking_check_if_due
         from backend.runtime.bridge.specialization import sync_specialization_if_due
 
         sp_read = bool(
@@ -377,7 +378,13 @@ def run_tick_once_post_syncs(
                 ctx, state, lambda: sync_teleporter_status_if_due(ctx, client, state, priority="normal")
             )
         )
-        if sp_read or spec_read or tp_read:
+        stack_read = budget.run_panel(
+            ctx,
+            state,
+            lambda: sync_stacking_check_if_due(ctx, client, state, priority="normal"),
+            counts_toward_panel_cap=False,
+        )
+        if sp_read or spec_read or tp_read or stack_read:
             bridge.publish_snapshot()
     if permit.active:
         consume_post_gate_tick_sync(ctx, permit)
