@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from selenium.common.exceptions import UnexpectedAlertPresentException
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.parsing._inventory_match import match_inventory_activate_target
 from backend.parsing._inventory_rows import InventoryItemRow
 from backend.parsing.inventory import BonusInventoryPanelState, parse_bonus_inventory_panel
@@ -67,14 +68,10 @@ def _wait_activate_settle(
     target_row: InventoryItemRow,
     preferred_pid: int | None,
 ) -> tuple[str, str]:
-    confirm_handled = "none"
-    confirm_text = ""
-    deadline = client_monotonic() + 2.5
-    while True:
+    def _step() -> tuple[bool, tuple[str, str]]:
         js_hit = check_activate_js_confirm(driver, snap_box, row=target_row, preferred_pid=preferred_pid)
         if js_hit is not None:
-            confirm_handled, confirm_text = js_hit
-            break
+            return True, js_hit
         frames.switch_frame("F_Hauptframe")
         cur_html = str(driver.page_source or "")
         if cur_html:
@@ -84,19 +81,28 @@ def _wait_activate_settle(
                 "return (typeof window.__siNavToken === 'string') ? window.__siNavToken : null;"
             )
         except UnexpectedAlertPresentException:
-            continue
+            return False, ("none", "")
         except SELENIUM_NAV_ERRORS:
             cur_tok = None
         if cur_tok != nav_token:
-            break
+            return True, ("none", "")
         cur_parsed = parse_bonus_inventory_panel(cur_html)
         matched_cur = find_matching_after_row(cur_parsed, target_row) if cur_parsed.has_panel else target_row
         if cur_parsed.has_panel and (matched_cur is None or matched_cur.quantity != target_row.quantity):
-            break
-        if client_monotonic() >= deadline:
-            break
-        client_sleep(0.1)
-    return confirm_handled, confirm_text
+            return True, ("none", "")
+        return False, ("none", "")
+
+    res, _ = run_bounded_poll(
+        _step,
+        timeout_s=2.5,
+        poll_s=0.1,
+        max_timeout_s=2.5,
+        wait_label="inventory.activate_settle",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=False,
+    )
+    return res if res is not None else ("none", "")
 
 
 def _run_live_activate_click(
