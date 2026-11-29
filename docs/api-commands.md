@@ -917,6 +917,8 @@ Ingest spy, battle, fleet, and inbox messages into PostgreSQL and clean processe
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
+| `max_seconds` | `float` | No | `45.0` | min=1.0, max=120.0 |
+| `max_pages` | `int` | No | `2` | min=1, max=20 |
 
 ## `sync_planet_names`
 
