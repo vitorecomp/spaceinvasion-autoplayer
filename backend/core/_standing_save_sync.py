@@ -7,11 +7,12 @@ from dataclasses import dataclass
 import math
 import time
 
+from backend.core._standing_save_night import effective_night_save_windows
 from backend.core.coercion import coerce_finite_float
 from backend.core.coords import flight_time_factor, normalize_coords
 from backend.core.escape_fuel import estimate_escape_fuel_spice
 from backend.core.model import GameState, PlanetState, normalize_planet_type
-from backend.core.quiet_hours import seconds_until_quiet_window_ends
+from backend.core.quiet_hours import is_timestamp_in_utc_windows
 from backend.core.standing_save import (
     DEFAULT_WAVE_AVOID_MARGIN_SECONDS,
     STANDING_SAVE_MAX_ALLOWED_RT_HOURS,
@@ -174,35 +175,32 @@ def _best_k0_candidate(
     return best[1] if best is not None else None
 
 
+_K1Key = tuple[int, int, int, int, int, int, float, float, int, int, int, int]
+
+
 def _best_k1_pair(
     cands_b: Sequence[_SyncLegCandidate],
     cands_m: Sequence[_SyncLegCandidate],
     *,
     rem_main_s: float,
     tol_s: float,
-    min_quiet_s: float,
+    night_windows: tuple[str, ...],
+    eff_now: float,
 ) -> tuple[_SyncLegCandidate, _SyncLegCandidate] | None:
-    best: (
-        tuple[
-            tuple[int, int, int, int, int, int, float, float, int, int, int, int],
-            _SyncLegCandidate,
-            _SyncLegCandidate,
-        ]
-        | None
-    ) = None
+    best: tuple[_K1Key, _SyncLegCandidate, _SyncLegCandidate] | None = None
     for c_b in cands_b:
-        b_quiet_bad = 1 if (min_quiet_s > 0.0 and c_b.rt_seconds < min_quiet_s) else 0
+        b_bad = int(bool(night_windows and is_timestamp_in_utc_windows(night_windows, ts=eff_now + c_b.rt_seconds)))
         for c_m in cands_m:
             target_t = rem_main_s + c_m.rt_seconds
             gap = abs(c_b.rt_seconds - target_t)
             if gap > tol_s:
                 continue
-            m_quiet_bad = 1 if (min_quiet_s > 0.0 and target_t < min_quiet_s) else 0
+            m_bad = int(bool(night_windows and is_timestamp_in_utc_windows(night_windows, ts=eff_now + target_t)))
             key = (
+                m_bad,
+                b_bad,
                 0 if c_m.is_nearest else 1,
                 0 if c_m.speed_pct == 100 else 1,
-                m_quiet_bad,
-                b_quiet_bad,
                 1 if (c_b.wave_unsafe or c_m.wave_unsafe) else 0,
                 0 if c_b.rt_seconds <= target_t else 1,
                 max(c_b.rt_seconds, target_t),
@@ -256,7 +254,8 @@ def _select_sync_match(
     normal_rt_s: float,
     tight_tol_s: float,
     merge_tol_s: float,
-    min_quiet_s: float,
+    night_windows: tuple[str, ...],
+    eff_now: float,
     prefer_close_k0: bool,
 ) -> StandingSaveSyncDecision:
     if (k0_t := _best_k0_candidate(cands_b, rem_main_s=rem_main_s, tol_s=tight_tol_s)) is not None:
@@ -264,7 +263,9 @@ def _select_sync_match(
     if prefer_close_k0 and (k0_c := _best_k0_candidate(cands_b, rem_main_s=rem_main_s, tol_s=merge_tol_s)) is not None:
         return _emit_sync_decision(k0_c, mode="k0_merge", delta_s=k0_c.rt_seconds - rem_main_s, normal_rt_s=normal_rt_s)
     if (
-        k1_t := _best_k1_pair(cands_b, cands_m, rem_main_s=rem_main_s, tol_s=tight_tol_s, min_quiet_s=min_quiet_s)
+        k1_t := _best_k1_pair(
+            cands_b, cands_m, rem_main_s=rem_main_s, tol_s=tight_tol_s, night_windows=night_windows, eff_now=eff_now
+        )
     ) is not None:
         return _emit_sync_decision(
             k1_t[0],
@@ -276,7 +277,9 @@ def _select_sync_match(
     if (k0_m := _best_k0_candidate(cands_b, rem_main_s=rem_main_s, tol_s=merge_tol_s)) is not None:
         return _emit_sync_decision(k0_m, mode="k0_merge", delta_s=k0_m.rt_seconds - rem_main_s, normal_rt_s=normal_rt_s)
     if (
-        k1_m := _best_k1_pair(cands_b, cands_m, rem_main_s=rem_main_s, tol_s=merge_tol_s, min_quiet_s=min_quiet_s)
+        k1_m := _best_k1_pair(
+            cands_b, cands_m, rem_main_s=rem_main_s, tol_s=merge_tol_s, night_windows=night_windows, eff_now=eff_now
+        )
     ) is not None:
         return _emit_sync_decision(
             k1_m[0],
@@ -364,8 +367,7 @@ def choose_standing_save_sync_decision(
         reserve_floor_spice=0,
         enforce_fuel_guard=False,
     )
-    quiet_rem_s = seconds_until_quiet_window_ends(quiet_hours_utc, now_ts=eff_now)
-    min_quiet_s = float(quiet_rem_s) if quiet_rem_s is not None else 0.0
+    night_windows = effective_night_save_windows(quiet_hours_utc)
     in_flight_long = in_flight_est_rt_seconds is not None and float(in_flight_est_rt_seconds) > normal_rt_s + 60.0
     prefer_close_k0 = (in_flight_s16_count > 0 and docked_s16_count > in_flight_s16_count) or in_flight_long
     return _select_sync_match(
@@ -376,7 +378,8 @@ def choose_standing_save_sync_decision(
         normal_rt_s=normal_rt_s,
         tight_tol_s=tight_tolerance_seconds,
         merge_tol_s=merge_window_seconds,
-        min_quiet_s=min_quiet_s,
+        night_windows=night_windows,
+        eff_now=eff_now,
         prefer_close_k0=prefer_close_k0,
     )
 
