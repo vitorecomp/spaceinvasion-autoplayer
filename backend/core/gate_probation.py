@@ -26,7 +26,7 @@ PROBATION_HOLD_MARKER: str = "[Hold: post-gate probation"
 BOOT_PROBATION_HOLD_MARKER: str = "[Hold: post-boot probation"
 
 # P0 actions (handled by priority), escapes/recalls (incl. standing saves), and due research run as usual.
-# Already-payable BUILD actions also run as usual (checked via missing.is_zero() + executable_now).
+# Already-payable BUILD and BUILD_SHIP actions also run as usual (checked via missing.is_zero() + executable_now).
 ALLOWED_PROBATION_KINDS: frozenset[str] = frozenset(
     {
         "ALERT_HOSTILE",
@@ -303,7 +303,7 @@ def is_action_allowed_during_gate_probation(
         return True
     if kind == "SPY":
         return False
-    if kind == "BUILD":
+    if kind in ("BUILD", "BUILD_SHIP"):
         return bool(act.executable_now) and act.missing.is_zero()
     return is_action_hostile_probation_overridden(act, status)
 
@@ -333,7 +333,7 @@ def filter_actions_for_gate_probation(
     actions: Sequence[PlannedAction],
     status: GateProbationStatus,
 ) -> list[PlannedAction]:
-    """Defer optional planned actions while keeping P0/recalls/saves/due research/payable builds/hostile overrides runnable."""
+    """Defer optional planned actions while keeping P0/recalls/saves/due research/payable builds & ships runnable."""
     if not status.active or not actions:
         return list(actions)
     kept: list[PlannedAction] = []
@@ -347,7 +347,7 @@ def filter_actions_for_gate_probation(
         if not bool(act.executable_now) and kind in _PASSIVE_ADVISORY_KINDS:
             kept.append(act)
             continue
-        if not bool(act.executable_now) and kind == "BUILD":
+        if not bool(act.executable_now) and kind in ("BUILD", "BUILD_SHIP"):
             kept.append(act)
             continue
         held.append(_hold_action_for_probation(act, status.until_hhmm_utc or "UTC", marker=hold_marker))

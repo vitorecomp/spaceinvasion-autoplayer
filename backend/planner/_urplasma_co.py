@@ -295,7 +295,7 @@ def attach_save_cargo_reserves_with_research(
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Attach Escape/Fleetsave cargo reserves with Hub research working reserves included."""
-    from backend.planner._save_cargo import attach_save_cargo_reserves
+    from backend.planner._save_cargo import attach_save_cargo_reserves, hold_night_standing_save_for_starbase_flush
 
     res_costs = compute_hub_research_reserve_costs(
         state,
@@ -312,7 +312,10 @@ def attach_save_cargo_reserves_with_research(
             if isinstance(prev_res, Resources)
             else ([*prev_res, *res_costs] if prev_res is not None else res_costs)
         )
-    return list(attach_save_cargo_reserves(state, actions, config, extra_plan=extra_plan, extra_reserves=merged))
+    attached = attach_save_cargo_reserves(
+        state, actions, config, extra_plan=extra_plan, extra_reserves=merged, now_ts=now_ts
+    )
+    return hold_night_standing_save_for_starbase_flush(state, attached, config, extra_plan=extra_plan, now_ts=now_ts)
 
 
 def merge_ai_plan_research_rows(

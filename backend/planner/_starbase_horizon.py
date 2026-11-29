@@ -5,17 +5,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 import math
 import time
+from typing import cast
 
+from backend.core._standing_save_night import effective_night_save_windows
 from backend.core.account_end import resolve_ref_now_ts, resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_finite_float, coerce_optional_int
 from backend.core.coords import normalize_coords
-from backend.core.model import PlannedAction
+from backend.core.model import GameState, PlanetState, PlannedAction
+from backend.core.quiet_hours import is_in_night_save_window
 from backend.core.ship_timing import (
     clamp_ship_build_quantity,
     max_ship_order_quantity_before_end,
     ship_unit_build_seconds,
 )
 from backend.core.shipyard_ledger import simulate_planet_shipyard_queue
+from backend.core.standing_save import planet_has_active_hostile_attack
 from backend.planner._starbase_capacity import starbase_shipyard_rate_per_day
 from backend.planner._starbase_counts import (
     STARBASE_SHIP_ID,
@@ -183,6 +187,29 @@ def planet_capacity_step_guard(
     return False, (min(due_hours) if due_hours else None)
 
 
+def should_flush_starbases_to_horizon(
+    state: object,
+    planet: object,
+    config: object | None,
+    *,
+    now_ts: float | None = None,
+) -> bool:
+    """Return True inside night/quiet window when `planet` holds `s16` ready for standing save (no attack)."""
+    if not bool(getattr(config, "allow_fleetsave", False)) or not bool(
+        getattr(config, "starbase_standing_save_enabled", True)
+    ):
+        return False
+    min_docked = max(1, coerce_int(getattr(config, "starbase_save_min_docked", 1), 1))
+    docked_s16 = max(0, coerce_int((getattr(planet, "ships", None) or {}).get("s16", 0), 0))
+    if docked_s16 < min_docked:
+        return False
+    eff_now = _resolve_ref_now(state, now_ts)
+    windows = effective_night_save_windows(str(getattr(config, "operator_quiet_hours_utc", "") or ""))
+    if not is_in_night_save_window(windows, now_ts=eff_now):
+        return False
+    return not planet_has_active_hostile_attack(cast(GameState, state), cast(PlanetState, planet), now_ts=eff_now)
+
+
 def compute_sink_batch_order(
     state: _StateProto,
     planet: _PlanetProto,
@@ -192,6 +219,7 @@ def compute_sink_batch_order(
     min_wf: int,
     existing_plan: Sequence[PlannedAction],
     now_ts: float | None = None,
+    flush_to_horizon: bool = False,
 ) -> tuple[int, float, float, float, float] | None:
     """Compute `(qty, rate_hr, queued_h, after_h, horizon_h)` for one sink order, or `None`."""
     if payable < 1:
@@ -230,7 +258,8 @@ def compute_sink_batch_order(
         return None
     eff_horizon = min(horizon_h, rem_end_h) if rem_end_h is not None else horizon_h
     if rem_end_h is None or rem_end_h > horizon_h:
-        if queued_h >= (horizon_h / 2.0):
+        limit_h = eff_horizon if flush_to_horizon else (horizon_h / 2.0)
+        if queued_h >= limit_h:
             return None
     elif queued_h >= rem_end_h:
         return None
@@ -352,5 +381,6 @@ __all__ = [
     "estimate_queued_starbases_before_end",
     "planet_capacity_step_guard",
     "planet_queued_starbase_hours",
+    "should_flush_starbases_to_horizon",
     "summarize_shipyard_horizons",
 ]
