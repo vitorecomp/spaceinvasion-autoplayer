@@ -194,15 +194,23 @@ def test_evaluate_gate_cost_standing_save_outbound_and_returning_waves_and_one_l
     txt = format_gate_cost_report(rep)
     gate_lines = [line for line in txt.splitlines() if line.startswith("#")]
     assert len(gate_lines) == 2
+    assert "Alert->clear (min from 1st phone alert to clear):" in txt
     assert math.isfinite(float(rep["fleet_income_per_running_hour"]))  # type: ignore[arg-type]
     parsed_json = json.loads(emit_gate_cost_json(rep))
     assert parsed_json["totals"]["day"]["minutes_stopped"] == pytest.approx(30.0)
     assert parsed_json["totals"]["night"]["minutes_stopped"] == pytest.approx(150.0)
+    assert parsed_json["reaction_times"]["day"]["cleared_count"] == 1
+    assert parsed_json["reaction_times"]["day"]["median_minutes"] == pytest.approx(60.0)
+    assert parsed_json["reaction_times"]["night"]["cleared_count"] == 1
+    assert parsed_json["reaction_times"]["night"]["median_minutes"] == pytest.approx(120.0)
 
 
 def test_gate_cost_cli_disposable_pg_tonights_open_case_and_mutual_exclusion(
     pg_dsn: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    t0_det = parse_utc("2026-11-28T01:00:00Z")
+    t0_end = parse_utc("2026-11-28T01:40:00Z")  # pre-alert check (no_alert)
+    t_alert_cfg = parse_utc("2026-11-28T10:00:00Z")
     t1_det = parse_utc("2026-11-28T18:37:16Z")
     t1_end = parse_utc("2026-11-28T19:08:03Z")
     t2_det = parse_utc("2026-11-29T02:15:41Z")
@@ -230,6 +238,8 @@ def test_gate_cost_cli_disposable_pg_tonights_open_case_and_mutual_exclusion(
             ts=t1_det - 120.0,
         )
         for ev_kind, ev_ts, det in (
+            ("gate_detected", t0_det, None),
+            ("gate_cleared", t0_end, None),
             ("gate_detected", t1_det, None),
             ("gate_cleared", t1_end, None),
             ("hostile_alert_detected", t1_end + 1140.0, {"attacker": "__Knucklehead__", "alert_key": "a1"}),
@@ -302,6 +312,23 @@ def test_gate_cost_cli_disposable_pg_tonights_open_case_and_mutual_exclusion(
     }
 
     with psycopg.connect(pg_dsn, autocommit=True) as wconn:
+        wconn.execute(
+            "INSERT INTO config_history (ts, config_json) VALUES (%s, %s::jsonb)",
+            (t0_det - 600.0, json.dumps({})),
+        )
+        wconn.execute(
+            "INSERT INTO config_history (ts, config_json) VALUES (%s, %s::jsonb)",
+            (t_alert_cfg, json.dumps({"operator_alert_repeat_minutes": 30})),
+        )
+        wconn.execute(
+            "INSERT INTO meta (key, value, updated_ts) VALUES (%s, %s, %s) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_ts = EXCLUDED.updated_ts",
+            (
+                "operator_alerts_state",
+                json.dumps({"active_block": {"kind": "captcha_gate", "announced": True, "started_ts": t2_det + 0.03}}),
+                t2_det + 1.0,
+            ),
+        )
         for h_idx in range(28):
             wconn.execute(
                 "INSERT INTO loot_recycle_hourly (hour_bucket, stolen_pig_iron, stolen_metal, stolen_kryptonite, "
@@ -337,14 +364,21 @@ def test_gate_cost_cli_disposable_pg_tonights_open_case_and_mutual_exclusion(
     assert rc_txt == EXIT_OK
     txt_out = capsys.readouterr().out
     gate_lines = [line for line in txt_out.splitlines() if line.startswith("#")]
-    assert len(gate_lines) == 2
-    assert "wave=YES(+19.0m __Knucklehead__)" in gate_lines[0]
-    assert "loc=23:15-03(h=23,night)" in gate_lines[1]
-    assert "s16=0+97=97[90@02:23:36Z,7@03:22:25Z]" in gate_lines[1]
-    assert "pad(02:380:12)=66.92M(M=34.82M K=23.98M S=7.49M P=637.5k)" in gate_lines[1]
-    assert "#PP Planet:0/363" in gate_lines[1] and "#TB Planet:920/0" in gate_lines[1]
-    assert "landed(s11=51,s3=25,cargo=5.00M)" in gate_lines[1]
-    assert "wave=OPEN" in gate_lines[1]
+    assert len(gate_lines) == 3
+    assert "alert_clear=no_alert" in gate_lines[0]
+    assert "alert_clear=30.8m" in gate_lines[1]
+    assert "wave=YES(+19.0m __Knucklehead__)" in gate_lines[1]
+    assert "alert_clear=OPEN(120.0m+)" in gate_lines[2]
+    assert "loc=23:15-03(h=23,night)" in gate_lines[2]
+    assert "s16=0+97=97[90@02:23:36Z,7@03:22:25Z]" in gate_lines[2]
+    assert "pad(02:380:12)=66.92M(M=34.82M K=23.98M S=7.49M P=637.5k)" in gate_lines[2]
+    assert "#PP Planet:0/363" in gate_lines[2] and "#TB Planet:920/0" in gate_lines[2]
+    assert "landed(s11=51,s3=25,cargo=5.00M)" in gate_lines[2]
+    assert "wave=OPEN" in gate_lines[2]
+    react_lines = [line for line in txt_out.splitlines() if line.startswith("Alert->clear")]
+    assert len(react_lines) == 1
+    assert "day[n=1 (#02=30.8m)" in react_lines[0]
+    assert "night[n=0; +1 OPEN (#03=120.0m+); +1 no_alert]" in react_lines[0]
 
     rc_json = main(
         [
@@ -360,9 +394,14 @@ def test_gate_cost_cli_disposable_pg_tonights_open_case_and_mutual_exclusion(
     )
     assert rc_json == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
-    assert len(payload["gates"]) == 2
-    assert payload["gates"][1]["is_cleared"] is False
-    assert payload["gates"][1]["starbases_exposed"] == 97
+    assert len(payload["gates"]) == 3
+    assert payload["gates"][0]["first_phone_alert_ts"] is None
+    assert payload["gates"][2]["is_cleared"] is False
+    assert payload["gates"][2]["first_phone_alert_source"] == "recorded_active_block"
+    assert payload["gates"][2]["starbases_exposed"] == 97
+    assert payload["reaction_times"]["day"]["median_minutes"] == pytest.approx(30.78)
+    assert payload["reaction_times"]["night"]["open_count"] == 1
+    assert payload["reaction_times"]["night"]["unalerted_count"] == 1
     assert payload["totals"]["day"]["gates_opened"] == 1
-    assert payload["totals"]["night"]["gates_opened"] == 1
-    assert payload["totals"]["night"]["minutes_stopped"] == pytest.approx(120.0)
+    assert payload["totals"]["night"]["gates_opened"] == 2
+    assert payload["totals"]["night"]["minutes_stopped"] == pytest.approx(160.0)
