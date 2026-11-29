@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import re
 
@@ -11,6 +12,7 @@ from backend.parsing._common import attr_str, collapse_ws, tag_text
 from backend.parsing._missions_redact import _visible_tag_hidden
 
 _MODAL_CSS = (
+    "#bmu-q-overlay, .bmu-q-win, #bmu-q-confirm, "
     ".bmu-q-modal, .bmu-modal, [class*='bmu-q-'][class*='modal'], [class*='bmu-q-'][class*='dlg'], "
     "[class*='bmu-q-'][class*='dialog'], [class*='bmu-q-'][class*='pop'], .se-modal, #se-modal, "
     ".ui-dialog, [role='dialog'], .modal, [id*='modal'], [id*='dialog']"
@@ -23,7 +25,16 @@ _FORBIDDEN_CLOSE_RE = re.compile(
 _CLOSE_TEXT_TOKENS: frozenset[str] = frozenset(
     {"close", "schließen", "schliessen", "cancel", "abbrechen", "abort", "dismiss", "×", "✕", "✖", "x"}
 )
+_CONFIRM_NO_TEXT_TOKENS: frozenset[str] = frozenset({"no", "nein"})
+_SAFE_CLOSE_CLASSES: frozenset[str] = frozenset({"bmu-q-win-x", "bmu-q-cf-no"})
 _CLOSE_CLASS_RE = re.compile(r"(?:^|[-_\s])(?:close|dismiss)(?:$|[-_\s])", re.IGNORECASE | re.ASCII)
+_MODAL_CLOSE_SCAN_CSS = (
+    'button, a, input[type="button"], [role="button"], .bmu-q-win-x, .bmu-q-cf-no, '
+    "[data-dismiss], [data-bs-dismiss], [data-close], [data-oddsclose], .ui-dialog-titlebar-close"
+)
+_TOP_CONTAINER_SKIP: frozenset[str] = frozenset(
+    {"head", "body", "frameset", "frame", "noframes", "script", "style", "link"}
+)
 
 
 @dataclass(frozen=True)
@@ -49,8 +60,50 @@ class DialogCloseInspection:
     dismiss_attr: str
 
 
+def deduplicate_outer_tags(tags: Sequence[Tag]) -> list[Tag]:
+    """Keep only outermost matched tags so nested overlay containers do not duplicate fragments."""
+    tag_ids = {id(tag) for tag in tags}
+    return [tag for tag in tags if not any(isinstance(p, Tag) and id(p) in tag_ids for p in tag.parents)]
+
+
+def find_new_visible_modals(before_soup: BeautifulSoup, after_soup: BeautifulSoup) -> list[Tag]:
+    """Return newly visible outermost modal/overlay tags present in `after_soup` but not `before_soup`."""
+    before_modal_htmls = {
+        str(m) for m in before_soup.select(_MODAL_CSS) if isinstance(m, Tag) and not _visible_tag_hidden(m)
+    }
+    matched = [
+        m
+        for m in after_soup.select(_MODAL_CSS)
+        if isinstance(m, Tag) and not _visible_tag_hidden(m) and str(m) not in before_modal_htmls
+    ]
+    return deduplicate_outer_tags(matched)
+
+
+def collect_top_overlay_fragment(before_top_html: str, after_top_html: str) -> str:
+    """Extract newly visible `#bmu-q-overlay` / modal / non-frameset elements from top `default_content()` HTML."""
+    if not after_top_html:
+        return ""
+    before_soup = BeautifulSoup(before_top_html or "", "html.parser")
+    after_soup = BeautifulSoup(after_top_html, "html.parser")
+    new_modals = find_new_visible_modals(before_soup, after_soup)
+    if new_modals:
+        return "".join(str(m) for m in new_modals)
+    before_root = before_soup.body or before_soup.find("html") or before_soup
+    after_root = after_soup.body or after_soup.find("html") or after_soup
+    before_top = {str(c) for c in before_root.find_all(recursive=False) if isinstance(c, Tag)}
+    parts = [
+        str(ch)
+        for ch in after_root.find_all(recursive=False)
+        if isinstance(ch, Tag)
+        and not _visible_tag_hidden(ch)
+        and (ch.name or "") not in _TOP_CONTAINER_SKIP
+        and str(ch) not in before_top
+    ]
+    return "".join(parts)
+
+
 def has_visible_mission_modal(html: str) -> bool:
-    """Return True if any visible dialog/modal container is present in `html`."""
+    """Return True if any visible dialog/modal/overlay container is present in `html`."""
     soup = BeautifulSoup(html or "", "html.parser")
     return any(isinstance(node, Tag) and not _visible_tag_hidden(node) for node in soup.select(_MODAL_CSS))
 
@@ -59,7 +112,9 @@ def is_safe_dialog_close_tag(node: Tag) -> bool:
     """Return True only when `node` explicitly denotes close/cancel and carries no submit/price wording."""
     if node.attrs is None or _visible_tag_hidden(node):
         return False
-    cls = " ".join(str(c) for c in (node.get("class") or []))
+    cls_list = [str(c) for c in (node.get("class") or [])]
+    cls = " ".join(cls_list)
+    cls_tokens = {c.lower() for c in cls_list}
     aria = collapse_ws(attr_str(node, "aria-label")).lower()
     title = collapse_ws(attr_str(node, "title")).lower()
     txt = collapse_ws(attr_str(node, "value") if (node.name or "") == "input" else tag_text(node)).lower()
@@ -74,12 +129,16 @@ def is_safe_dialog_close_tag(node: Tag) -> bool:
         or attr_str(node, "data-close")
         or attr_str(node, "data-oddsclose")
     )
+    in_confirm_box = node.find_parent(id="bmu-q-confirm") is not None
+    is_confirm_no = bool("bmu-q-cf-no" in cls_tokens or (in_confirm_box and txt in _CONFIRM_NO_TEXT_TOKENS))
     return bool(
         txt in _CLOSE_TEXT_TOKENS
         or aria in _CLOSE_TEXT_TOKENS
         or title in _CLOSE_TEXT_TOKENS
         or has_dismiss
         or _CLOSE_CLASS_RE.search(cls)
+        or bool(cls_tokens & _SAFE_CLOSE_CLASSES)
+        or is_confirm_no
     )
 
 
@@ -89,13 +148,13 @@ def inspect_dialog_close_candidates(html: str) -> DialogCloseInspection:
     modals = [node for node in soup.select(_MODAL_CSS) if isinstance(node, Tag) and not _visible_tag_hidden(node)]
     if not modals:
         return DialogCloseInspection(False, False, 0, "", "", "", "")
+    # `#bmu-q-confirm` sits above `#bmu-q-overlay` (z-index 2147483005 > 2147483000); dismiss it first.
+    confirm_modals = [node for node in modals if attr_str(node, "id").lower() == "bmu-q-confirm"]
+    target_modals = confirm_modals or deduplicate_outer_tags(modals)
     seen: set[int] = set()
     matches: list[Tag] = []
-    for modal in modals:
-        for ctrl in modal.select(
-            'button, a, input[type="button"], [role="button"], '
-            "[data-dismiss], [data-bs-dismiss], [data-close], [data-oddsclose], .ui-dialog-titlebar-close"
-        ):
+    for modal in target_modals:
+        for ctrl in modal.select(_MODAL_CLOSE_SCAN_CSS):
             if not isinstance(ctrl, Tag) or id(ctrl) in seen or _visible_tag_hidden(ctrl, boundary=modal):
                 continue
             seen.add(id(ctrl))
@@ -202,6 +261,9 @@ def truncate_redacted_html(html: str, *, max_chars: int = 32768) -> str:
 __all__ = [
     "DialogCloseInspection",
     "HeaderPlanetOption",
+    "collect_top_overlay_fragment",
+    "deduplicate_outer_tags",
+    "find_new_visible_modals",
     "has_visible_mission_modal",
     "inspect_dialog_close_candidates",
     "is_safe_dialog_close_tag",

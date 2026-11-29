@@ -2471,7 +2471,9 @@ export interface MissionsInspectPayload {
   card_picked_or_changed?: boolean;
   confirm_controls?: MissionConfirmControlPayload[];
   raw_redacted_html?: string;
+  top_raw_redacted_html?: string;
   cleanup_ok?: boolean;
+  overlay_gone?: boolean;
   cleanup_method?: string;
   planet_switch_verified?: boolean;
   cleanup_error?: string;
@@ -2530,7 +2532,9 @@ export interface ShopClaimFreePayload {
   confirm_text?: string;
   received?: ShopClaimReceivedPayload | null;
   raw_redacted_html?: string;
+  top_raw_redacted_html?: string;
   cleanup_ok?: boolean;
+  overlay_gone?: boolean;
   cleanup_method?: string;
   planet_switch_verified?: boolean;
   cleanup_error?: string;
