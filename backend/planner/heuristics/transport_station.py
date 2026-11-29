@@ -121,6 +121,7 @@ def _dispatch_regular_transports(
     ready_rubble: Mapping[int, float],
     raid_s3_map: Mapping[int, int],
     skip_spice_pid: int | None = None,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
     planet_by_id = {p.planet_id: p for p in normal_planets}
     planned_trips = _plan_pass1_trips(
@@ -146,7 +147,7 @@ def _dispatch_regular_transports(
             skip_spice=skip_s,
             raid_s3_reserve=max(0, int(raid_s3_map.get(trip.donor.planet_id, 0))),
         )
-        out.append(format_transport_action(state, trip, cargo, chosen_ships, cargo_tot, extra_added))
+        out.append(format_transport_action(state, trip, cargo, chosen_ships, cargo_tot, extra_added, now_ts=now_ts))
     return out
 
 
@@ -240,6 +241,7 @@ def plan_interplanet_transports(
             ready_rubble=ready_rubble,
             raid_s3_map=r_s3_map,
             skip_spice_pid=skip_hub_pid,
+            now_ts=now_ts,
         ),
     ]
 
@@ -256,6 +258,7 @@ def _dispatch_station_deployments(
     ready_rubble: Mapping[int, float],
     spread_keep: Mapping[int, int] | None,
     rem_end_h: float | None,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
     donor_pool, donor_keep_min = build_station_pools(
         state, donors, combat_keys, ready_rubble_rph=ready_rubble, spread_keep_by_pid=spread_keep
@@ -282,11 +285,23 @@ def _dispatch_station_deployments(
         if picked is None:
             continue
         best_donor, best_bundle = picked
-        for skey, qty in best_bundle.items():
-            donor_pool[best_donor.planet_id][skey] = max(0, donor_pool[best_donor.planet_id].get(skey, 0) - qty)
-        if any(k in best_bundle for k in combat_keys):
-            needy_atk_count = max(0, needy_atk_count - 1)
-        out_stations.append(format_station_action(state, best_donor, dest, norm_dest, best_bundle))
+        need_combat = dest.planet_id in atk_need_pids and any(k in best_bundle for k in combat_keys)
+        st_act = format_station_action(
+            state,
+            best_donor,
+            dest,
+            norm_dest,
+            best_bundle,
+            has_combat_need=need_combat,
+            horizon_hours=min(4.0, rem_end_h) if rem_end_h is not None else 4.0,
+            now_ts=now_ts,
+        )
+        if st_act.executable_now:
+            for skey, qty in best_bundle.items():
+                donor_pool[best_donor.planet_id][skey] = max(0, donor_pool[best_donor.planet_id].get(skey, 0) - qty)
+            if any(k in best_bundle for k in combat_keys):
+                needy_atk_count = max(0, needy_atk_count - 1)
+        out_stations.append(st_act)
     return out_stations
 
 
@@ -380,5 +395,6 @@ def plan_interplanet_stationing(
         ready_rubble=ready_rubble,
         spread_keep=spread_keep,
         rem_end_h=rem_end_h,
+        now_ts=now_ts,
     )
     return [*gather_actions, *esc_stations, *raid_s3_stations, *out_stations]

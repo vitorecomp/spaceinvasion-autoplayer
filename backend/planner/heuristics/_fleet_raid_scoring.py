@@ -3,143 +3,36 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from backend.combat._loot_split import weighted_resource_value
 from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
-from backend.combat.fuel import estimate_escape_fuel_spice
-from backend.combat.harvest_floor import ReadyHarvestDemand, raid_competes_with_ready_harvest
+from backend.combat.harvest_floor import ReadyHarvestDemand
 from backend.combat.raid_fleet import is_large_raid_loot, select_raid_fleet, too_small_for_capped_target
 from backend.combat.simulator import RaidRecommendation, score_raid_target
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core.action_priority import extract_yardstick_r_hi_floor
 from backend.core.config import StrategyConfig
-from backend.core.hub_slot_pricing import (
-    is_hub_slot_cost_held,
-    is_hub_slot_pricing_active,
-    priced_slot_rph,
-)
-from backend.core.model import GameState, PlanetState, Resources, has_in_flight_fleet_from_planet
-from backend.core.page_cost import should_hold_attack_candidate
+from backend.core.hub_slot_pricing import is_hub_slot_pricing_active, priced_slot_rph
+from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
 from backend.core.raid_ships import raid_hulls_docked
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
-from backend.planner.heuristics._fleet_raid_rules import _RaidRules
+from backend.planner.heuristics._fleet_open_price import resolve_attack_open_price_hold
+from backend.planner.heuristics._fleet_raid_rules import (
+    _AttackCandidate as _AttackCandidate,
+)
+from backend.planner.heuristics._fleet_raid_rules import (
+    _AttackWorkPayload as _AttackWorkPayload,
+)
+from backend.planner.heuristics._fleet_raid_rules import (
+    _check_hub_slot_cost_hold,
+    _held_cand,
+    _low_yield_hold_candidate,
+    _RaidRules,
+)
 
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
-
-
-@dataclass(frozen=True)
-class _AttackCandidate:
-    planet: PlanetState
-    rec: RaidRecommendation
-    total_res: int
-    flight_s: float
-    rph: float
-    can_exec: bool
-    hold_tut: bool
-    ships: dict[str, int]
-    hold_ships: bool = False
-    hold_slots: bool = False
-    hold_cargo_floor: int = 0
-    hold_page_cost: float = 0.0
-    hold_fuel_cost: float = 0.0
-    hold_recycle_floor: float = 0.0
-    large: bool = False
-    undefended: bool = False
-    weighted_res: float = 0.0
-    priced_rph: float = 0.0
-    hold_hub_slot_cost: tuple[float, float] | None = None
-
-
-@dataclass(frozen=True)
-class _AttackWorkPayload:
-    norm_coords: str
-    tag: str
-    target_label: str
-    candidates: list[_AttackCandidate]
-
-
-def _low_yield_hold_candidate(
-    state: GameState,
-    ctx: _FleetContext,
-    origin: PlanetState,
-    rec: RaidRecommendation,
-    rules: _RaidRules,
-    entry: _AttackEntry,
-    *,
-    tutorial_fight_pending: bool,
-    hold_tut: bool,
-    ships: dict[str, int],
-    total_res: int,
-    flight_s: float,
-    rph: float,
-    weighted_res: float,
-    priced_rph: float = 0.0,
-    slots: _SlotReservations | None = None,
-    harvest_demand: ReadyHarvestDemand | None = None,
-    docked_s11: int | None = None,
-    raids_taken: int = 0,
-    low_taken: int = 0,
-) -> _AttackCandidate | None:
-    if tutorial_fight_pending or entry.res.is_zero():
-        return None
-    fuel_spice = estimate_escape_fuel_spice(
-        ships, origin_coords=origin.coords, dest_coords=entry.norm_coords, researches=state.researches
-    )
-    fuel_cost = (
-        weighted_resource_value(Resources(spice=fuel_spice), rules.resource_weights)
-        if rules.resource_weights is not None
-        else float(fuel_spice)
-    )
-    page_hold = should_hold_attack_candidate(
-        expected_loot=weighted_res,
-        page_threshold=rules.page_cost_threshold,
-        view_price_res=rules.view_price_res,
-        is_spacia=entry.slot.is_spacia,
-        status_color=entry.slot.status_color,
-        has_known_stock=True,
-        is_tutorial=False,
-        fuel_cost=fuel_cost,
-    )
-    rec_hold = 0.0
-    if rules.recycle_floor_48h > 0.0 and float(rph) < rules.recycle_floor_48h - 1e-6:
-        if slots is not None:
-            free_s = max(0, slots.free_harvest_slots(ctx, origin) - max(0, int(raids_taken)))
-            raw_low = slots.free_low_slots(ctx, origin, dispatched_low=low_taken)
-            is_low = slots.is_low_value_for(origin, kind="ATTACK", priority="P2", rph=rph)
-        else:
-            free_s = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - max(0, int(raids_taken)))
-            raw_low = None
-            is_low = False
-        if raid_competes_with_ready_harvest(
-            harvest_demand,
-            planet_id=origin.planet_id,
-            ships=ships,
-            free_slots=free_s,
-            free_low_slots=raw_low,
-            is_low_value=is_low,
-            docked_s11=docked_s11,
-        ):
-            rec_hold = rules.recycle_floor_48h
-    if page_hold <= 0.0 and rec_hold <= 0.0:
-        return None
-    return _AttackCandidate(
-        origin,
-        rec,
-        total_res,
-        flight_s,
-        rph,
-        False,
-        hold_tut,
-        ships,
-        hold_page_cost=page_hold,
-        hold_fuel_cost=fuel_cost if page_hold > 0.0 else 0.0,
-        hold_recycle_floor=rec_hold,
-        weighted_res=weighted_res,
-        priced_rph=priced_rph,
-    )
 
 
 def _check_attack_holds(
@@ -172,13 +65,12 @@ def _check_attack_holds(
         and too_small_for_capped_target(ships, entry.report, rules.capped_floor, plunder_percent=plunder_pct)
         and ctx.bash_tracker.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now) > 0
     ):
-        return _AttackCandidate(
+        return _held_cand(
             origin,
             rec,
             total_res,
             flight_s,
             rph,
-            False,
             hold_tut,
             ships,
             hold_cargo_floor=rules.capped_floor,
@@ -207,33 +99,35 @@ def _check_attack_holds(
         low_taken=low_taken,
     )
     if held is not None:
-        return replace(held, priced_rph=eff_priced)
-    if not ctx.tutorial_fight_pending and not entry.res.is_zero():
-        spy_r = slots.spy_res_for(ctx, origin) if slots is not None else 0
-        free_u = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - ctx.save_res_for(origin) - spy_r)
-        hub_held, adj_p, shadow = is_hub_slot_cost_held(
-            state,
-            origin.planet_id,
-            gross_rph=rph,
-            duration_h=flight_s / 3600.0,
-            free_usable_slots=free_u,
-            rph_floor=extract_yardstick_r_hi_floor(state, origin.planet_id),
+        return held
+    if ctx.tutorial_fight_pending or entry.res.is_zero():
+        return None
+    if hold_op := resolve_attack_open_price_hold(state, ctx, origin, rec, ships):
+        return _held_cand(
+            origin,
+            rec,
+            total_res,
+            flight_s,
+            rph,
+            hold_tut,
+            ships,
+            weighted_res=weighted_res,
+            priced_rph=eff_priced,
+            hold_open_price=hold_op,
         )
-        if hub_held:
-            return _AttackCandidate(
-                origin,
-                rec,
-                total_res,
-                flight_s,
-                rph,
-                False,
-                hold_tut,
-                ships,
-                weighted_res=weighted_res,
-                priced_rph=adj_p,
-                hold_hub_slot_cost=(adj_p, shadow),
-            )
-    return None
+    return _check_hub_slot_cost_hold(
+        state,
+        ctx,
+        origin,
+        rec,
+        ships,
+        slots=slots,
+        hold_tut=hold_tut,
+        total_res=total_res,
+        flight_s=flight_s,
+        rph=rph,
+        weighted_res=weighted_res,
+    )
 
 
 def _build_attack_candidate(

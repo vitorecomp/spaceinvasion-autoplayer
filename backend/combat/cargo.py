@@ -197,6 +197,22 @@ def plan_escape_flight(
     )
 
 
+def extract_target_debris_components(raw_target: Mapping[str, object]) -> tuple[int, int, int, int] | None:
+    """Extract `(pig_iron, metal, kryptonite, spice)` debris breakdown when present, else `None`."""
+    if not isinstance(raw_target, Mapping):
+        return None
+    for nested_key in ("debris", "debris_available"):
+        nested = raw_target.get(nested_key)
+        if isinstance(nested, Mapping):
+            vals = tuple(max(0, _safe_fleet_int(nested.get(rk, 0), 0)) for rk in RESOURCE_KEYS)
+            if sum(vals) > 0:
+                return vals[0], vals[1], vals[2], vals[3]
+    prefixed = tuple(max(0, _safe_fleet_int(raw_target.get(f"debris_{rk}", 0), 0)) for rk in RESOURCE_KEYS)
+    if sum(prefixed) > 0:
+        return prefixed[0], prefixed[1], prefixed[2], prefixed[3]
+    return None
+
+
 def extract_target_debris_resources(raw_target: Mapping[str, object]) -> int:
     """Extract known total debris resources (Pig iron + Metal + Kryptonite + Spice) from a target mapping."""
     if not isinstance(raw_target, Mapping):
@@ -204,13 +220,8 @@ def extract_target_debris_resources(raw_target: Mapping[str, object]) -> int:
     explicit_total = max(0, _safe_fleet_int(raw_target.get("debris_total", 0), 0))
     if explicit_total > 0:
         return explicit_total
-    for nested_key in ("debris", "debris_available"):
-        nested = raw_target.get(nested_key)
-        if isinstance(nested, Mapping):
-            nested_total = sum(max(0, _safe_fleet_int(nested.get(rk, 0), 0)) for rk in RESOURCE_KEYS)
-            if nested_total > 0:
-                return nested_total
-    return sum(max(0, _safe_fleet_int(raw_target.get(f"debris_{rk}", 0), 0)) for rk in RESOURCE_KEYS)
+    comp = extract_target_debris_components(raw_target)
+    return sum(comp) if comp is not None else 0
 
 
 def select_transport_ships(

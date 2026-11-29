@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -81,7 +81,8 @@ def _pick_unlaunched_raid_pair(
             option.hold_cargo_floor > 0
             or option.hold_page_cost > 0.0
             or option.hold_recycle_floor > 0.0
-            or option.hold_hub_slot_cost is not None,
+            or option.hold_hub_slot_cost is not None
+            or bool(option.hold_open_price),
             _rank(option, target, tutorial_fight=tut_fight_active),
         ),
     )
@@ -90,6 +91,7 @@ def _pick_unlaunched_raid_pair(
         and best.hold_page_cost <= 0.0
         and best.hold_recycle_floor <= 0.0
         and best.hold_hub_slot_cost is None
+        and not best.hold_open_price
     )
     if not (has_fleet and passes_thresholds):
         return best
@@ -107,7 +109,50 @@ def _launchable_candidates(scored: Mapping[str, _AttackCandidate]) -> dict[str, 
         and cand.hold_page_cost <= 0.0
         and cand.hold_recycle_floor <= 0.0
         and cand.hold_hub_slot_cost is None
+        and not cand.hold_open_price
     }
+
+
+def _greedy_assign_raid_pairs(
+    open_pairs: dict[int, dict[str, _AttackCandidate]],
+    docked: dict[int, dict[str, int]],
+    planet_of: Mapping[int, PlanetState],
+    ctx: _FleetContext,
+    slots: _SlotReservations | None,
+    raids_taken: dict[int, int],
+    low_taken: dict[int, int],
+    rescore_fn: Callable[[int, Iterable[str]], dict[str, _AttackCandidate]],
+) -> dict[str, _AttackCandidate]:
+    chosen: dict[str, _AttackCandidate] = {}
+    tut_fight_active = ctx.tutorial_fight_pending
+    while True:
+        ranked = [
+            (_rank(cand, target, tutorial_fight=tut_fight_active), origin_id)
+            for origin_id, scored in open_pairs.items()
+            for target, cand in scored.items()
+            if _origin_has_raid_slot(planet_of[origin_id], cand, ctx, slots, raids_taken, low_taken)
+        ]
+        if not ranked:
+            break
+        (_neg_rph, _neg_res, _flight_s, _pid, target), origin_id = min(ranked)
+        cand = open_pairs[origin_id][target]
+        chosen[target] = cand
+        docked[origin_id] = {k: left for k, n in docked[origin_id].items() if (left := n - cand.ships.get(k, 0)) > 0}
+        raids_taken[origin_id] = raids_taken.get(origin_id, 0) + 1
+        if slots is not None and slots.is_low_value_for(
+            cand.planet, kind="ATTACK", priority="P2", rph=cand.rph, is_priority=cand.large
+        ):
+            low_taken[origin_id] = low_taken.get(origin_id, 0) + 1
+        for other_id, scored in open_pairs.items():
+            scored.pop(target, None)
+            if other_id == origin_id:
+                has_slot = _origin_has_raid_slot(planet_of[other_id], None, ctx, slots, raids_taken, low_taken)
+                open_pairs[other_id] = (
+                    _launchable_candidates(rescore_fn(other_id, list(scored)))
+                    if (docked[other_id] and has_slot)
+                    else {}
+                )
+    return chosen
 
 
 def plan_raid_pairs(
@@ -146,13 +191,20 @@ def plan_raid_pairs(
                 raids_taken=raids_taken.get(origin_id, 0),
                 low_taken=low_taken.get(origin_id, 0),
             )
-            if cand is not None:
-                if has_fleet:
-                    scored[target] = cand
-                else:
-                    scored[target] = replace(
-                        cand, hold_page_cost=0.0, hold_fuel_cost=0.0, hold_recycle_floor=0.0, hold_hub_slot_cost=None
-                    )
+            if cand is None:
+                continue
+            scored[target] = (
+                cand
+                if has_fleet
+                else replace(
+                    cand,
+                    hold_page_cost=0.0,
+                    hold_fuel_cost=0.0,
+                    hold_recycle_floor=0.0,
+                    hold_hub_slot_cost=None,
+                    hold_open_price="",
+                )
+            )
         return scored
 
     with_all_hulls = {origin_id: score(origin_id, entry_of) for origin_id in docked}
@@ -161,34 +213,12 @@ def plan_raid_pairs(
         for origin_id, scored in with_all_hulls.items()
         if _origin_has_raid_slot(planet_of[origin_id], None, ctx, slots, raids_taken, low_taken)
     }
-    chosen: dict[str, _AttackCandidate] = {}
+    chosen = (
+        _greedy_assign_raid_pairs(open_pairs, docked, planet_of, ctx, slots, raids_taken, low_taken, score)
+        if has_fleet
+        else {}
+    )
     tut_fight_active = ctx.tutorial_fight_pending
-    while has_fleet:
-        ranked = [
-            (_rank(cand, target, tutorial_fight=tut_fight_active), origin_id)
-            for origin_id, scored in open_pairs.items()
-            for target, cand in scored.items()
-            if _origin_has_raid_slot(planet_of[origin_id], cand, ctx, slots, raids_taken, low_taken)
-        ]
-        if not ranked:
-            break
-        (_neg_rph, _neg_res, _flight_s, _pid, target), origin_id = min(ranked)
-        cand = open_pairs[origin_id][target]
-        chosen[target] = cand
-        docked[origin_id] = {k: left for k, n in docked[origin_id].items() if (left := n - cand.ships.get(k, 0)) > 0}
-        raids_taken[origin_id] = raids_taken.get(origin_id, 0) + 1
-        if slots is not None and slots.is_low_value_for(
-            cand.planet, kind="ATTACK", priority="P2", rph=cand.rph, is_priority=cand.large
-        ):
-            low_taken[origin_id] = low_taken.get(origin_id, 0) + 1
-        for other_id, scored in open_pairs.items():
-            scored.pop(target, None)
-            if other_id == origin_id:
-                has_slot = _origin_has_raid_slot(planet_of[other_id], None, ctx, slots, raids_taken, low_taken)
-                open_pairs[other_id] = (
-                    _launchable_candidates(score(other_id, list(scored))) if (docked[other_id] and has_slot) else {}
-                )
-
     payloads: list[_AttackWorkPayload] = []
     for target, entry in entry_of.items():
         picked = chosen.get(target)

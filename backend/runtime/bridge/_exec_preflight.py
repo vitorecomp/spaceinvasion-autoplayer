@@ -57,6 +57,7 @@ from backend.runtime.bridge._ledgers_fleet import (
     max_fleet_slots_for_planet as max_fleet_slots_for_planet,
 )
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
+from backend.runtime.bridge._open_price_preflight import check_fleet_open_price_abort_msg
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.auth import AntiBotChallengeError
@@ -194,11 +195,14 @@ def check_fleet_origin_slots_preflight(
     *,
     serialize_action_fn: SerializeActionFn,
 ) -> dict[str, object] | None:
-    """Verify origin ship & fleet-slot capacity (plus starbase escape slot guard) before dispatch."""
+    """Verify origin ship & fleet-slot capacity (plus open-price & escape slot guards) before dispatch."""
     err = _check_fleet_origin_slots_abort_msg(ctx, cmd, state, planned)
-    if err is None:
-        return None
-    return build_abort_response(ctx, cmd, planned, state, err, serialize_action_fn=serialize_action_fn)
+    if err is not None:
+        return build_abort_response(ctx, cmd, planned, state, err, serialize_action_fn=serialize_action_fn)
+    op_err = check_fleet_open_price_abort_msg(ctx, cmd, state, planned)
+    if op_err is not None:
+        return build_abort_response(ctx, cmd, planned, state, op_err, serialize_action_fn=serialize_action_fn)
+    return None
 
 
 def check_hostile_live_galaxy_preflight(
